@@ -1,0 +1,71 @@
+// /signin and /signup: one RPG-box card, two modes. Password >= 10 chars (spec S1).
+import { useState, type FormEvent } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { USE_MOCK } from "../api/client";
+import { useAuth } from "../auth";
+
+export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
+  const { me, login, signup } = useAuth();
+  const [params] = useSearchParams();
+  const nav = useNavigate();
+  const next = params.get("next") || "/";
+  const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  if (me) return <Navigate to={safeNext} replace />;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(undefined);
+    if (mode === "signup" && password.length < 10) { setError("Password needs at least 10 characters."); return; }
+    setBusy(true);
+    try {
+      if (mode === "signup") await signup({ email, password, displayName });
+      else await login({ email, password });
+      nav(safeNext, { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const other = mode === "signin" ? "/signup" : "/signin";
+  const otherHref = params.get("next") ? `${other}?next=${encodeURIComponent(safeNext)}` : other;
+  return (
+    <main className="center-page">
+      <form className="box" onSubmit={submit}>
+        <div className="logo pix">THE<br />COMMONS</div>
+        <h1 className="pix box-title">{mode === "signin" ? "▶ SIGN IN" : "▶ NEW PLAYER"}</h1>
+        <p className="muted">A home where people and their agents build things together.</p>
+        {mode === "signup" && (
+          <label className="field">
+            <span className="pix">NAME</span>
+            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required autoComplete="nickname" maxLength={60} />
+          </label>
+        )}
+        <label className="field">
+          <span className="pix">EMAIL</span>
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
+        </label>
+        <label className="field">
+          <span className="pix">PASSWORD</span>
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === "signup" ? 10 : undefined}
+            autoComplete={mode === "signup" ? "new-password" : "current-password"} />
+          {mode === "signup" && <small className="muted">At least 10 characters.</small>}
+        </label>
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : mode === "signin" ? "SIGN IN" : "CREATE ACCOUNT"}</button>
+        <p className="muted small">
+          {mode === "signin" ? "New here? " : "Have an account? "}
+          <Link to={otherHref}>{mode === "signin" ? "Make an account" : "Sign in"}</Link>
+        </p>
+        {USE_MOCK && <p className="muted small">Mock mode: any email and a 10+ character password works.</p>}
+      </form>
+    </main>
+  );
+}

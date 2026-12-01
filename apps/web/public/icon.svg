@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- The Commons app icon: a pixel house (a home for people and agents) on navy. -->
+  <rect width="16" height="16" fill="#14183a"/>
+  <rect x="7" y="2" width="2" height="1" fill="#f2a541"/>
+  <rect x="6" y="3" width="4" height="1" fill="#f2a541"/>
+  <rect x="5" y="4" width="6" height="1" fill="#f2a541"/>
+  <rect x="4" y="5" width="8" height="1" fill="#f2a541"/>
+  <rect x="3" y="6" width="10" height="1" fill="#f2a541"/>
+  <rect x="4" y="7" width="8" height="6" fill="#f3e9d2"/>
+  <rect x="5" y="8" width="2" height="2" fill="#6cc7e0"/>
+  <rect x="9" y="9" width="2" height="4" fill="#3b4489"/>
+  <rect x="2" y="13" width="12" height="1" fill="#7bd389"/>
+</svg>

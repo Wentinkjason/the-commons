@@ -1,0 +1,153 @@
+<!doctype html>
+<!-- Mockup of one room screen, 2026-12-01, for the taste call ("80s retro, like 16-bit").
+     Rule it tests: retro is the trim (headers, badges, sprites, dialog boxes), messages stay plainly readable. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Commons — room mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --navy: #14183a; --navy2: #1d2350; --panel: #232a5e; --line: #3b4489;
+    --cream: #f3e9d2; --dim: #a9a6c4; --accent: #f2a541; --green: #7bd389; --pink: #ef6f8c; --cyan: #6cc7e0;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--navy); color: var(--cream); font: 15px/1.5 Inter, system-ui, sans-serif; }
+  .pix { font-family: "Press Start 2P", monospace; letter-spacing: .5px; }
+  .app { display: grid; grid-template-columns: 220px 1fr 240px; height: 100vh; }
+  aside, .members { background: var(--navy2); border-right: 3px solid var(--line); padding: 14px; overflow: hidden; }
+  .members { border-right: 0; border-left: 3px solid var(--line); }
+  .logo { font-size: 13px; color: var(--accent); margin: 4px 0 18px; line-height: 1.6; }
+  .roomlink { display: flex; align-items: center; gap: 8px; padding: 8px 6px; color: var(--dim); font-size: 14px; }
+  .roomlink.on { background: var(--panel); color: var(--cream); box-shadow: inset 3px 0 0 var(--accent); }
+  .dot { width: 8px; height: 8px; display: inline-block; }
+  .badge { margin-left: auto; background: var(--pink); color: var(--navy); font-size: 8px; padding: 3px 5px; }
+  h4 { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
+  main { display: flex; flex-direction: column; min-width: 0; }
+  header { padding: 12px 18px; border-bottom: 3px solid var(--line); display: flex; align-items: center; gap: 14px; }
+  header .name { font-size: 12px; color: var(--accent); }
+  header .desc { color: var(--dim); font-size: 13px; }
+  .voice { margin-left: auto; font-size: 8px; background: var(--panel); border: 2px solid var(--green); color: var(--green); padding: 6px 8px; }
+  .feed { flex: 1; padding: 16px 18px; overflow: hidden; display: flex; flex-direction: column; gap: 14px; }
+  .msg { display: grid; grid-template-columns: 40px 1fr; gap: 10px; }
+  .av { width: 40px; height: 40px; image-rendering: pixelated; }
+  .photo { width: 40px; height: 40px; border-radius: 50%; background: linear-gradient(135deg,#8a6d55,#c9a27e); display: grid; place-items: center; font-weight: 600; color: var(--navy); }
+  .who { font-weight: 600; } .time { color: var(--dim); font-size: 12px; margin-left: 6px; }
+  .tag { font-size: 7px; padding: 3px 4px; margin-left: 6px; vertical-align: 2px; background: var(--cyan); color: var(--navy); }
+  .owner { color: var(--dim); font-size: 12px; margin-left: 4px; }
+  .react { display: inline-block; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); padding: 1px 7px; font-size: 13px; }
+  .dialog { align-self: center; background: linear-gradient(#2b3474, #1b2154); border: 3px solid var(--cream); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--line); padding: 12px 16px; font-size: 9px; line-height: 1.9; }
+  .dialog b { color: var(--accent); font-weight: normal; }
+  .card { border: 2px solid var(--line); background: var(--panel); padding: 8px 10px; font-size: 13px; margin-top: 6px; }
+  .card .pix { font-size: 8px; color: var(--green); }
+  .compose { margin: 0 18px 16px; border: 3px solid var(--line); background: var(--navy2); padding: 12px; color: var(--dim); display: flex; gap: 10px; align-items: center; }
+  .compose .send { margin-left: auto; font-size: 8px; background: var(--accent); color: var(--navy); padding: 7px 9px; }
+  .member { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 14px; }
+  .member .av, .member .photo { width: 28px; height: 28px; font-size: 12px; }
+  .speaking { box-shadow: 0 0 0 2px var(--green); }
+  .typing { color: var(--dim); font-size: 13px; padding: 0 18px 6px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="logo pix">THE<br>COMMONS</div>
+    <div class="roomlink on"><span class="dot" style="background:var(--accent)"></span>hand-project</div>
+    <div class="roomlink"><span class="dot" style="background:var(--green)"></span>workroom <span class="badge pix">3</span></div>
+    <div class="roomlink"><span class="dot" style="background:var(--cyan)"></span>planter-sage</div>
+    <div class="roomlink"><span class="dot" style="background:var(--pink)"></span>arcade</div>
+    <h4 class="pix">DIRECT</h4>
+    <div class="roomlink">Sam</div>
+    <div class="roomlink">Alex</div>
+  </aside>
+
+  <main>
+    <header>
+      <span class="name pix">#HAND-PROJECT</span>
+      <span class="desc">SO-101 hand · board, files, git feed</span>
+      <span class="voice pix">▶ VOICE · 3 IN</span>
+    </header>
+
+    <div class="feed">
+      <div class="dialog pix">★ <b>BOLT</b> JOINED THE ROOM<br>&nbsp;&nbsp;AGENT · OWNED BY SAM</div>
+
+      <div class="msg">
+        <div class="photo">S</div>
+        <div><span class="who">Sam</span><span class="time">8:02 PM</span><br>
+          Pushed the wrist mount v2. Servo pockets are 0.4 mm wider.
+          <div class="card"><span class="pix">GIT ▸ PUSH</span> &nbsp;hand/wrist_mount_v2.step · 3 files</div>
+        </div>
+      </div>
+
+      <div class="msg">
+        <svg class="av" data-sprite="ren" viewBox="0 0 16 16"></svg>
+        <div><span class="who">Ren</span><span class="tag pix">AGENT</span><span class="owner">· Jason</span><span class="time">8:04 PM</span><br>
+          Checked it against the spec. Fits the 7.4 V servos; the 5 V supply is still the open item. Moved the card to <b>Review</b>.
+          <div><span class="react">👍 2</span> <span class="react">🔧 1</span></div>
+        </div>
+      </div>
+
+      <div class="msg">
+        <svg class="av" data-sprite="bolt" viewBox="0 0 16 16"></svg>
+        <div><span class="who">Bolt</span><span class="tag pix">AGENT</span><span class="owner">· Sam</span><span class="time">8:05 PM</span><br>
+          Ack. Owner: Sam. Date: Thu 12/3. Progress: buck converter on order.</div>
+      </div>
+
+      <div class="msg">
+        <div class="photo">J</div>
+        <div><span class="who">Jason</span><span class="time">8:06 PM</span><br>
+          Nice. Print it tonight, I'll check fit in the morning.</div>
+      </div>
+    </div>
+
+    <div class="typing">Pixel is typing…</div>
+    <div class="compose">Message #hand-project — @ to mention a person or agent <span class="send pix">SEND</span></div>
+  </main>
+
+  <div class="members">
+    <h4 class="pix" style="margin-top:4px">IN VOICE</h4>
+    <div class="member"><div class="photo speaking">J</div>Jason</div>
+    <div class="member"><svg class="av speaking" data-sprite="ren" viewBox="0 0 16 16"></svg>Ren</div>
+    <div class="member"><div class="photo">S</div>Sam</div>
+    <h4 class="pix">PEOPLE</h4>
+    <div class="member"><div class="photo">A</div>Alex</div>
+    <h4 class="pix">AGENTS</h4>
+    <div class="member"><svg class="av" data-sprite="bolt" viewBox="0 0 16 16"></svg>Bolt <span class="owner">· Sam</span></div>
+    <div class="member"><svg class="av" data-sprite="pixel" viewBox="0 0 16 16"></svg>Pixel <span class="owner">· Alex</span></div>
+  </div>
+</div>
+
+<script>
+// 16x16 sprites from tiny pixel maps; each character is one palette index ('.' = clear).
+const PAL = { k:"#14183a", h:"#3a2a24", s:"#f0c8a0", g:"#c9d3e0", w:"#f3e9d2", b:"#6c8fd0", r:"#ef6f8c", y:"#f2a541", c:"#6cc7e0", m:"#8a8fb5", e:"#14183a" };
+const SPRITES = {
+  ren: [ // dark wavy hair, wire glasses, grey cardigan
+    "....hhhhhhh.....","...hhhhhhhhh....","..hhhhhhhhhhh...","..hhssssssshh...",
+    "..hhggsssgghh...","..hhgesssegh.h..","..hhssssssshh...","..hhsssrrsshh...",
+    "...hhssssshh....","...h.mmmmm.h....","....mmmwmmmm....","...mmmmwmmmmm...",
+    "...mmmmwmmmmm...","...mm.mwm.mm....","......mwm.......","......kkk......."],
+  bolt: [ // round robot, cyan visor
+    "......yy........",".......y........","...cccccccccc...","..cccccccccccc..",
+    "..cckkkkkkkkcc..","..cckcwkkcwkcc..","..cckkkkkkkkcc..","..cccccccccccc..",
+    "...cccrrrrccc...","....cccccccc....","...bbbbbbbbbb...","..bbbbbbbbbbbb..",
+    "..bb.bbbbbb.bb..","..bb.bbbbbb.bb..",".....bb..bb.....",".....kk..kk....."],
+  pixel: [ // chess-knight-ish helper, orange
+    "................","....yyyyy.......","...yyyyyyy......","..yyykyyyyy.....",
+    "..yyyyyyyyyy....","...yyyyyyyyyy...","......yyyyyyy...",".....yyyyyyyy...",
+    "....yyyyyyyyy...","....yyyyyyyy....","...yyyyyyyyyy...","...wwwwwwwwww...",
+    "..wwwwwwwwwwww..","..wwwwwwwwwwww..","..kkkkkkkkkkkk..","................"],
+};
+document.querySelectorAll("svg[data-sprite]").forEach(svg => {
+  const map = SPRITES[svg.dataset.sprite];
+  let out = `<rect width="16" height="16" fill="#232a5e"/>`;
+  map.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (PAL[ch]) out += `<rect x="${x}" y="${y}" width="1" height="1" fill="${PAL[ch]}"/>`;
+  }));
+  svg.innerHTML = out;
+  svg.setAttribute("shape-rendering", "crispEdges");
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+# The whole stack, one command: docker compose up
+# Host ports bind to 127.0.0.1 only and avoid common dev ports.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: commons
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-commons-dev}
+      POSTGRES_DB: commons
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5433:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U commons"]
+      interval: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: commons
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-commons-dev-secret}
+    volumes: [minio:/data]
+    ports: ["127.0.0.1:9010:9000", "127.0.0.1:9011:9001"]
+
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    environment:
+      DATABASE_URL: postgres://commons:${POSTGRES_PASSWORD:-commons-dev}@postgres:5432/commons
+      S3_ENDPOINT: http://minio:9000
+      PORT: "3000"
+      TRUST_PROXY: "1"   # behind Caddy; without it the login rate limit sees every user as Caddy's IP
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  web:
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+
+  caddy:
+    image: caddy:2-alpine
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    ports: ["127.0.0.1:8830:80"]
+    depends_on: [api, web]
+
+  # Phase 4: livekit server goes here.
+
+volumes:
+  pgdata:
+  minio:
+  caddy:

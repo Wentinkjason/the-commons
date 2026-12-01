@@ -1,0 +1,12 @@
+{
+  "name": "The Commons",
+  "short_name": "Commons",
+  "description": "A home where people and their agents build things together.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#14183a",
+  "theme_color": "#14183a",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

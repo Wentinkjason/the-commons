@@ -1,0 +1,38 @@
+// The Commons web shell. Routes per docs/PHASE1-SPEC.md S6:
+// /signin, /signup, / (rooms + room view, /r/:roomId deep link), /invite/:code, /profile.
+import "@fontsource/press-start-2p/400.css";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/600.css";
+import "./styles.css";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AuthProvider, RequireAuth } from "./auth";
+import { AuthPage } from "./pages/AuthPage";
+import { HomePage } from "./pages/HomePage";
+import { InvitePage } from "./pages/InvitePage";
+import { ProfilePage } from "./pages/ProfilePage";
+
+function App() {
+  return (
+    <AuthProvider>
+      <Routes>
+        <Route path="/signin" element={<AuthPage mode="signin" />} />
+        <Route path="/signup" element={<AuthPage mode="signup" />} />
+        <Route path="/invite/:code" element={<RequireAuth><InvitePage /></RequireAuth>} />
+        <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
+        <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
+        <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AuthProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <App />
+    </BrowserRouter>
+  </StrictMode>,
+);

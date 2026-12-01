@@ -1,0 +1,47 @@
+// Sessions: the cookie value is a random 32-byte id (base64url) that is the sessions.id primary key.
+// 30 days, sliding: an authenticated request pushes expiry out again, at most once a day to spare writes.
+import { randomBytes } from "node:crypto";
+import { eq } from "drizzle-orm";
+import type { Db } from "../db/index.js";
+import { sessions, users } from "../db/schema.js";
+
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SLIDE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export type UserRow = typeof users.$inferSelect;
+
+export async function createSession(db: Db, userId: string, now = new Date()) {
+  const id = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+  await db.insert(sessions).values({ id, userId, expiresAt });
+  return { id, expiresAt };
+}
+
+/** The user behind a live session (sliding its expiry when due), or null. Expired rows are deleted on sight. */
+export async function resolveSession(db: Db, id: string, now = new Date()) {
+  const rows = await db
+    .select({ session: sessions, user: users })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(eq(sessions.id, id))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  if (row.session.expiresAt.getTime() <= now.getTime()) {
+    await db.delete(sessions).where(eq(sessions.id, id));
+    return null;
+  }
+  let expiresAt = row.session.expiresAt;
+  let slid = false;
+  if (expiresAt.getTime() - now.getTime() < SESSION_TTL_MS - SLIDE_AFTER_MS) {
+    expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+    await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id));
+    slid = true;
+  }
+  return { sessionId: id, user: row.user, expiresAt, slid };
+}
+
+export async function deleteSession(db: Db, id: string): Promise<boolean> {
+  const gone = await db.delete(sessions).where(eq(sessions.id, id)).returning({ id: sessions.id });
+  return gone.length > 0;
+}
