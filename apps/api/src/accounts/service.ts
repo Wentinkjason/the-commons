@@ -8,14 +8,11 @@ import { auditLog, users } from "../db/schema.js";
 import { burnVerify, hashPassword, verifyPassword } from "./password.js";
 import { createSession, deleteSession, type UserRow } from "./sessions.js";
 import { parseAvatar, serializeAvatar } from "./avatar.js";
+import { HttpError } from "../errors.js";
 
 export interface RequestMeta { ip?: string }
 
-export class AccountError extends Error {
-  constructor(public readonly status: number, message: string) {
-    super(message);
-  }
-}
+export class AccountError extends HttpError {}
 
 export const BAD_LOGIN = "Invalid email or password";
 

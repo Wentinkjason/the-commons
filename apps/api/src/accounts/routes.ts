@@ -7,7 +7,8 @@ import type { Db } from "../db/index.js";
 import { MIN_PASSWORD_LENGTH } from "./password.js";
 import { LoginLimiter } from "./rate-limit.js";
 import { resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
-import { AccountError, login, logout, normalizeEmail, signup, toMe, updateProfile } from "./service.js";
+import { HttpError } from "../errors.js";
+import { login, logout, normalizeEmail, signup, toMe, updateProfile } from "./service.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -74,7 +75,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   };
 
   app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof AccountError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });
     const e = err as { statusCode?: number; message?: string; validation?: unknown };
     if (e.validation) return reply.code(400).send({ error: e.message });
     const status = e.statusCode && e.statusCode >= 400 && e.statusCode < 500 ? e.statusCode : 500;

@@ -1,0 +1,2 @@
+ALTER TABLE "reactions" ADD COLUMN "created_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "room_members_member" ON "room_members" USING btree ("member_type","member_id");

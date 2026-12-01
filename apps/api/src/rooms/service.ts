@@ -1,0 +1,249 @@
+// S2 rooms: create, list mine (with unread), get, members, invites, leave, role changes.
+// Every write takes an Actor and writes audit_log in the same transaction; live events publish after commit.
+// Works when: rooms.test.ts passes. Stale when: DMs (S4) or public-room browsing land and need new gates here.
+import { randomBytes } from "node:crypto";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
+import type { Actor, Invite, InvitePreview, Room, RoomMember, RoomRole, RoomSummary, RoomVisibility } from "@commons/shared";
+import type { Db } from "../db/index.js";
+import { invites, roomMembers, rooms, users } from "../db/schema.js";
+import { HttpError } from "../errors.js";
+import {
+  audit, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember, toRoomMember,
+  type Ctx, type MemberRow, type RequestMeta, type RoomRow,
+} from "../core/common.js";
+
+export const INVITE_GONE = "That invite has expired or been used up";
+const INVITE_NOT_FOUND = "That invite doesn't exist";
+
+// Messages after my read marker, not mine, not deleted. Row comparison on (created_at, id) matches the
+// message-page order exactly, so "read up to X" and "page before X" agree even when timestamps tie.
+// Outer columns are written table-qualified by hand: drizzle renders ${roomMembers.roomId} unqualified in a
+// single-table select, and inside this subquery an unqualified "room_id" would bind to m.room_id (always true).
+const unreadSql = sql<number>`(
+  select count(*)::int from messages m
+  where m.room_id = "room_members"."room_id"
+    and m.deleted_at is null
+    and not (m.author_type = "room_members"."member_type" and m.author_id = "room_members"."member_id")
+    and ("room_members"."last_read_message_id" is null
+         or (m.created_at, m.id) > (select lr.created_at, lr.id from messages lr where lr.id = "room_members"."last_read_message_id"))
+)`.mapWith(Number);
+
+const lastActivitySql = sql`(select max(m2.created_at) from messages m2 where m2.room_id = "rooms"."id")`;
+
+// The DB enum also has "invite" (schema draft); the REST type only knows private|public. "invite" reads as private.
+const toVisibility = (v: RoomRow["visibility"]): RoomVisibility => (v === "public" ? "public" : "private");
+const isDm = (r: RoomRow) => (r.settings as { dm?: unknown } | null)?.dm === true;
+
+function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummary {
+  return {
+    id: room.id,
+    name: room.name,
+    ...(room.description ? { description: room.description } : {}),
+    visibility: toVisibility(room.visibility),
+    ...(isDm(room) ? { dm: true } : {}),
+    unread,
+    ...(member.lastReadMessageId ? { lastReadMessageId: member.lastReadMessageId } : {}),
+  };
+}
+
+function toRoom(room: RoomRow, member: MemberRow, unread: number): Room {
+  return { ...toSummary(room, member, unread), myRole: member.role, createdAt: room.createdAt.toISOString() };
+}
+
+async function unreadFor(db: Db, roomId: string, actor: Actor): Promise<number> {
+  const [row] = await db
+    .select({ unread: unreadSql })
+    .from(roomMembers)
+    .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)));
+  return row?.unread ?? 0;
+}
+
+export async function createRoom(
+  ctx: Ctx, actor: Actor, input: { name: string; description?: string; visibility: RoomVisibility }, meta: RequestMeta,
+): Promise<Room> {
+  // rooms.created_by references users; agent-created rooms wait for Phase 2.
+  if (actor.type !== "user") throw new HttpError(403, "Only people can create rooms for now");
+  const { room, member } = await ctx.db.transaction(async (tx) => {
+    const [room] = await tx
+      .insert(rooms)
+      .values({ name: input.name.trim(), description: input.description?.trim() || null, visibility: input.visibility, createdBy: actor.id })
+      .returning();
+    const [member] = await tx
+      .insert(roomMembers)
+      .values({ roomId: room.id, memberType: actor.type, memberId: actor.id, role: "owner" })
+      .returning();
+    await audit(tx, actor, "room.create", meta, room.id, `room:${room.id}`);
+    return { room, member };
+  });
+  return toRoom(room, member, 0);
+}
+
+/** Rooms I belong to, most recent activity first (rooms with no messages by creation time). */
+export async function listMyRooms(ctx: Ctx, actor: Actor): Promise<RoomSummary[]> {
+  const rows = await ctx.db
+    .select({ room: rooms, member: roomMembers, unread: unreadSql })
+    .from(roomMembers)
+    .innerJoin(rooms, eq(rooms.id, roomMembers.roomId))
+    .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
+    .orderBy(desc(sql`coalesce(${lastActivitySql}, ${rooms.createdAt})`), asc(rooms.name));
+  return rows.map((r) => toSummary(r.room, r.member, r.unread));
+}
+
+export async function getRoom(ctx: Ctx, actor: Actor, roomId: string): Promise<Room> {
+  const { room, member } = await requireMember(ctx.db, roomId, actor);
+  return toRoom(room, member, await unreadFor(ctx.db, roomId, actor));
+}
+
+const ROLE_ORDER: Record<RoomRole, number> = { owner: 0, mod: 1, member: 2, guest: 3 };
+
+export async function listMembers(ctx: Ctx, actor: Actor, roomId: string): Promise<RoomMember[]> {
+  await requireMember(ctx.db, roomId, actor);
+  const rows = await ctx.db.select().from(roomMembers).where(eq(roomMembers.roomId, roomId)).orderBy(asc(roomMembers.joinedAt));
+  const profiles = await loadProfiles(ctx.db, rows.map((r) => ({ type: r.memberType, id: r.memberId })));
+  return rows
+    .map((r) => toRoomMember(r, profiles.get(keyOf({ type: r.memberType, id: r.memberId }))!))
+    .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]); // stable: join order within a role
+}
+
+// ---------------------------------------------------------------- invites
+
+const toInvite = (i: typeof invites.$inferSelect): Invite => ({
+  code: i.code,
+  roomId: i.roomId,
+  ...(i.maxUses != null ? { maxUses: i.maxUses } : {}),
+  uses: i.uses,
+  ...(i.expiresAt ? { expiresAt: i.expiresAt.toISOString() } : {}),
+});
+
+const inviteValid = (i: typeof invites.$inferSelect, now = new Date()) =>
+  (i.expiresAt == null || i.expiresAt.getTime() > now.getTime()) && (i.maxUses == null || i.uses < i.maxUses);
+
+export async function createInvite(
+  ctx: Ctx, actor: Actor, roomId: string, input: { maxUses?: number; expiresIn?: number }, meta: RequestMeta,
+): Promise<Invite> {
+  const { room, member } = await requireMember(ctx.db, roomId, actor);
+  if (member.role === "guest") throw new HttpError(403, "Guests can't invite people");
+  if (isDm(room)) throw new HttpError(403, "A direct message can't have more people");
+  if (actor.type !== "user") throw new HttpError(403, "Only people can create invites for now"); // invites.created_by -> users
+  const code = randomBytes(9).toString("base64url"); // 12 chars, 72 bits
+  const expiresAt = input.expiresIn ? new Date(Date.now() + input.expiresIn * 1000) : null;
+  const inv = await ctx.db.transaction(async (tx) => {
+    const [inv] = await tx
+      .insert(invites)
+      .values({ code, roomId, createdBy: actor.id, maxUses: input.maxUses ?? null, expiresAt })
+      .returning();
+    await audit(tx, actor, "invite.create", meta, roomId, `invite:${code}`);
+    return inv;
+  });
+  return toInvite(inv);
+}
+
+/** Public preview (no session needed): holding the code is what lets you see the room's name. */
+export async function previewInvite(ctx: Ctx, code: string): Promise<InvitePreview> {
+  const [row] = await ctx.db
+    .select({ invite: invites, room: rooms, invitedBy: users.displayName })
+    .from(invites)
+    .innerJoin(rooms, eq(rooms.id, invites.roomId))
+    .leftJoin(users, eq(users.id, invites.createdBy))
+    .where(eq(invites.code, code))
+    .limit(1);
+  if (!row) throw new HttpError(404, INVITE_NOT_FOUND);
+  return {
+    code,
+    room: { id: row.room.id, name: row.room.name, ...(row.room.description ? { description: row.room.description } : {}) },
+    ...(row.invitedBy ? { invitedBy: row.invitedBy } : {}),
+    valid: inviteValid(row.invite),
+  };
+}
+
+export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: RequestMeta): Promise<Room> {
+  const result = await ctx.db.transaction(async (tx) => {
+    const [inv] = await tx.select().from(invites).where(eq(invites.code, code)).limit(1);
+    if (!inv) throw new HttpError(404, INVITE_NOT_FOUND);
+    const already = await tx
+      .select()
+      .from(roomMembers)
+      .where(and(eq(roomMembers.roomId, inv.roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
+      .limit(1);
+    if (already.length) return { roomId: inv.roomId, joined: false }; // re-accepting doesn't burn a use
+    if (!inviteValid(inv)) throw new HttpError(410, INVITE_GONE);
+    // Conditional increment: two people racing for the last use can't both get in.
+    const bumped = await tx
+      .update(invites)
+      .set({ uses: sql`${invites.uses} + 1` })
+      .where(and(eq(invites.code, code), sql`(${invites.maxUses} is null or ${invites.uses} < ${invites.maxUses})`))
+      .returning({ code: invites.code });
+    if (!bumped.length) throw new HttpError(410, INVITE_GONE);
+    await tx.insert(roomMembers).values({ roomId: inv.roomId, memberType: actor.type, memberId: actor.id, role: "member" });
+    await audit(tx, actor, "invite.accept", meta, inv.roomId, `invite:${code}`);
+    return { roomId: inv.roomId, joined: true };
+  });
+  if (result.joined) {
+    const member = await memberView(ctx.db, { memberType: actor.type, memberId: actor.id, role: "member" });
+    await publish(ctx, { event: "member.joined", roomId: result.roomId, data: member, at: new Date().toISOString() });
+  }
+  return getRoom(ctx, actor, result.roomId);
+}
+
+// ---------------------------------------------------------------- leave + roles
+
+export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: RequestMeta): Promise<void> {
+  const { member } = await requireMember(ctx.db, roomId, actor);
+  if (member.role === "owner") throw new HttpError(409, "Hand the room to someone else before leaving");
+  const view = await memberView(ctx.db, member);
+  await ctx.db.transaction(async (tx) => {
+    await tx
+      .delete(roomMembers)
+      .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)));
+    await audit(tx, actor, "member.leave", meta, roomId, keyOf(actor));
+  });
+  // The websocket hub drops the leaver's subscription to this room when it sees this event.
+  await publish(ctx, { event: "member.left", roomId, data: view, at: new Date().toISOString() });
+}
+
+/**
+ * Role rules (PHASE1-SPEC S2): the owner may set anyone to any role; a mod may only move members/guests
+ * between member and guest; members and guests change nothing. One owner per room: making someone else owner
+ * hands the room off and the old owner becomes a mod, in the same transaction.
+ */
+export async function changeRole(
+  ctx: Ctx, actor: Actor, roomId: string, target: Actor, role: RoomRole, meta: RequestMeta,
+): Promise<RoomMember> {
+  const { member: me } = await requireMember(ctx.db, roomId, actor);
+  if (!isModerator(me.role)) throw new HttpError(403, "Only the owner or a mod can change roles");
+  if (target.type !== "user" && target.type !== "agent") throw new HttpError(404, "No such member");
+  const [them] = isUuid(target.id)
+    ? await ctx.db
+        .select()
+        .from(roomMembers)
+        .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, target.type), eq(roomMembers.memberId, target.id)))
+        .limit(1)
+    : [];
+  if (!them) throw new HttpError(404, "No such member");
+  const self = keyOf(actor) === keyOf(target);
+
+  if (me.role === "mod") {
+    if (role === "owner" || role === "mod") throw new HttpError(403, "Mods can only set member or guest");
+    if (them.role === "owner" || them.role === "mod") throw new HttpError(403, "Mods can only change members and guests");
+  } else if (self) {
+    throw new HttpError(409, "Make someone else owner to step down");
+  }
+
+  if (them.role === role) return memberView(ctx.db, them);
+
+  await ctx.db.transaction(async (tx) => {
+    if (role === "owner") {
+      await tx
+        .update(roomMembers)
+        .set({ role: "mod" })
+        .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)));
+      await audit(tx, actor, "member.role", meta, roomId, `${keyOf(actor)}:mod`);
+    }
+    await tx
+      .update(roomMembers)
+      .set({ role })
+      .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, target.type), eq(roomMembers.memberId, target.id)));
+    await audit(tx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
+  });
+  return memberView(ctx.db, { ...them, role });
+}

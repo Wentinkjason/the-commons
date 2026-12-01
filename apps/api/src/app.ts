@@ -3,10 +3,15 @@
 // Without a db, only /health is served (smoke tests, container healthchecks before the DB is reachable).
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
+import websocket from "@fastify/websocket";
 import { API_VERSION } from "@commons/shared";
 import type { Db } from "./db/index.js";
 import { accountsPlugin } from "./accounts/routes.js";
 import type { LoginLimiter } from "./accounts/rate-limit.js";
+import { InProcessBus, type EventBus } from "./live/bus.js";
+import { livePlugin } from "./live/hub.js";
+import { roomsPlugin } from "./rooms/routes.js";
+import { chatPlugin } from "./chat/routes.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -14,6 +19,8 @@ export interface BuildAppOptions {
   loginLimiter?: LoginLimiter;
   /** Trust X-Forwarded-For (set when running behind Caddy). Default: env TRUST_PROXY=1. */
   trustProxy?: boolean;
+  /** Live-event fan-out. Default: one in-process bus per app (see live/bus.ts for the multi-process plan). */
+  bus?: EventBus;
 }
 
 export function buildApp(opts: BuildAppOptions = {}) {
@@ -25,8 +32,14 @@ export function buildApp(opts: BuildAppOptions = {}) {
   app.get("/api/v1/health", async () => ({ ok: true, version: API_VERSION }));
 
   if (opts.db) {
+    const ctx = { db: opts.db, bus: opts.bus ?? new InProcessBus() };
     app.register(cookie);
+    app.register(websocket, { options: { maxPayload: 64 * 1024 } });
     app.register(accountsPlugin, { db: opts.db, limiter: opts.loginLimiter });
+    app.register(roomsPlugin, ctx);
+    app.register(chatPlugin, ctx);
+    app.register(livePlugin, ctx);
+    app.addHook("onClose", async () => ctx.bus.close());
   }
 
   return app;

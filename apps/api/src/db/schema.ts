@@ -57,7 +57,10 @@ export const roomMembers = pgTable("room_members", {
   permissions: jsonb("permissions").notNull().default({}),
   lastReadMessageId: uuid("last_read_message_id"),
   joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.roomId, t.memberType, t.memberId] })]);
+}, (t) => [
+  primaryKey({ columns: [t.roomId, t.memberType, t.memberId] }),
+  index("room_members_member").on(t.memberType, t.memberId), // GET /rooms ("mine") looks up by member, not room
+]);
 
 export const invites = pgTable("invites", {
   code: text("code").primaryKey(),
@@ -86,6 +89,8 @@ export const reactions = pgTable("reactions", {
   memberType: memberType("member_type").notNull(),
   memberId: uuid("member_id").notNull(),
   emoji: text("emoji").notNull(),
+  // S3: reactions list in first-reacted order, so chips don't jump around as counts change.
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.messageId, t.memberType, t.memberId, t.emoji] })]);
 
 export const directThreads = pgTable("direct_threads", {

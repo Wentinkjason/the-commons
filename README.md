@@ -37,6 +37,8 @@ Routes `/signin`, `/signup`, `/` (redirects to `/r/:roomId`), `/invite/:code`, `
 
 ## Status
 
+- 2026-12-01: S2 rooms + S3 live chat API (`apps/api/src/rooms`, `chat`, `live`): rooms, invites (+ preview), leave, roles, message pages, post/edit/soft-delete, reactions, read markers + unread, @mention notification rows, websocket `/ws` with subscribe/typing over an `EventBus` (in-process now; `PostgresNotifyBus` stub for multi-process). Decisions in `docs/PHASE1-SPEC.md` under S2/S3.
+
 - 2026-12-01: web app shell (S6 UI) against the mock API: room list + unread, room view with scroll-up paging, reply, @mention autocomplete, reactions, typing line, member panel, joined dialog, invite + profile pages, phone layout with drawers, PWA manifest.
 - 2026-12-01: pixel avatar system: shared palette/validator/SVG renderer + tests, AvatarEditor component, `/avatar.html` demo entry.
 
