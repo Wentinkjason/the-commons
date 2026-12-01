@@ -238,9 +238,11 @@ export async function markRead(ctx: Ctx, actor: Actor, roomId: string, messageId
     .where(and(eq(messages.id, messageId), eq(messages.roomId, roomId)))
     .limit(1);
   if (!target) throw new HttpError(400, "messageId is not a message in this room");
+  // Each subquery yields ONE row-valued column so the (created_at, id) pairs compare as rows; selecting two
+  // plain columns here was a Postgres error ("subquery must return only one column") = 500 once a marker existed.
   const forward = member.lastReadMessageId
-    ? sql`(select n.created_at, n.id from messages n where n.id = ${messageId})
-          > (select o.created_at, o.id from messages o where o.id = "room_members"."last_read_message_id")`
+    ? sql`(select row(n.created_at, n.id) from messages n where n.id = ${messageId})
+          > (select row(o.created_at, o.id) from messages o where o.id = "room_members"."last_read_message_id")`
     : sql`true`;
   await ctx.db
     .update(roomMembers)

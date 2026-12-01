@@ -1,6 +1,9 @@
 // RoomList: the left rail (a drawer at phone width). Rooms first, then DIRECT messages, each with
 // an unread badge. Room dot colours cycle the mockup's accents so rooms are easy to tell apart.
+// "+ NEW ROOM" opens a one-field form (POST /rooms, private). WHY: on the real API a fresh account had no
+// way to get a first room (the mock seeds rooms, so the gap only showed with VITE_MOCK=0).
 import type { Me, RoomSummary } from "@commons/shared";
+import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { USE_MOCK } from "../api/client";
 import { Avatar } from "./Avatar";
@@ -12,9 +15,47 @@ export interface RoomListProps {
   activeId?: string;
   me?: Me;
   onNavigate?: () => void;
+  /** Create a private room with this name; the parent adds it to the list and opens it. */
+  onCreateRoom?: (name: string) => Promise<void>;
 }
 
-export function RoomList({ rooms, activeId, me, onNavigate }: RoomListProps) {
+function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  if (!open) {
+    return <button type="button" className="newroom-btn pix" onClick={() => setOpen(true)}>+ NEW ROOM</button>;
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await onCreate(name.trim());
+      setName("");
+      setOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't create the room.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="newroom" onSubmit={submit}>
+      <input aria-label="Room name" placeholder="room name" value={name} maxLength={80} autoFocus required
+        onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }} />
+      <div className="row">
+        <button className="send pix" type="submit" disabled={busy}>{busy ? "…" : "CREATE"}</button>
+        <button className="iconbtn" type="button" onClick={() => setOpen(false)} aria-label="Cancel">✕</button>
+      </div>
+      {error && <div className="compose-error" role="alert">{error}</div>}
+    </form>
+  );
+}
+
+export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom }: RoomListProps) {
   const groups = rooms.filter((r) => !r.dm);
   const dms = rooms.filter((r) => r.dm);
   const item = (r: RoomSummary, i: number) => (
@@ -39,6 +80,7 @@ export function RoomList({ rooms, activeId, me, onNavigate }: RoomListProps) {
         <span className="mock-tag pix" title="Running against the in-browser mock API (build with VITE_MOCK=0 for the real one)">MOCK API</span>
       )}
       <div className="roomgroup">{groups.map(item)}</div>
+      {onCreateRoom && <NewRoom onCreate={onCreateRoom} />}
       {dms.length > 0 && (
         <>
           <h4 className="pix">DIRECT</h4>

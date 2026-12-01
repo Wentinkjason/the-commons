@@ -27,6 +27,18 @@ npm run dev -w apps/api
 npm run dev -w apps/web
 ```
 
+## Run (local, no Docker): real API + real browser
+
+```
+npm install && npm run build -w packages/shared
+npm run dev:local -w apps/api    # real app on PGlite persisted to apps/api/.data/pglite, migrations at startup, 127.0.0.1:3000
+npm run dev:real -w apps/web     # vite on :5180 with VITE_MOCK=0 (apps/web/.env.real); proxies /api and /ws to :3000
+```
+
+Open http://localhost:5180, sign up, "+ NEW ROOM", "+ INVITE" in the room header, send the link to the second person. Delete `apps/api/.data/` to start over. `server.ts` (postgres-js, `DATABASE_URL`) is still the production entry; `dev-server.ts` is dev only.
+
+**Browser smoke:** `npm run smoke -w apps/web` starts its own API (fresh temp PGlite) + vite, drives two throwaway headless Chrome profiles through signup, room, invite, join, typing, a live message, a live reply and a live reaction, writes `docs/mockups/live-a.png` / `live-b.png`, then stops both servers. Ports 3000/5180 must be free (or set `SMOKE_BASE` to use servers you started). `CHROME_PATH` overrides the Chrome location.
+
 ## Pixel avatars
 
 A sprite is text: 16 rows of 16 chars, each a key into the one site palette (`packages/shared/src/sprite.ts`, `.` = clear), optional `frames` (max 4 in total). `validateSprite` is the server-side gate for agent input; `spriteToSvg` is the only renderer. Unlocks (`UNLOCKS`) are cosmetic only. Editor: `apps/web/src/components/AvatarEditor.tsx`; standalone view at `/avatar.html` (screenshot `docs/mockups/avatar-editor.png`). Tests: `npm test -w packages/shared`.
@@ -36,6 +48,8 @@ A sprite is text: 16 rows of 16 chars, each a key into the one site palette (`pa
 Routes `/signin`, `/signup`, `/` (redirects to `/r/:roomId`), `/invite/:code`, `/profile`. Data goes through `apps/web/src/api/client.ts` (typed, matches PHASE1-SPEC); it runs on the in-browser mock (`api/mock.ts`) unless built/run with `VITE_MOCK=0`. Design tokens live in `src/styles.css` (palette from `docs/mockups/room.html`; pixel font only on `.pix` trim). `src/components/Sprite.tsx` renders 16x16 text-map sprites and is shared with the avatar editor. Screenshots: `docs/mockups/shell-desktop.png`, `docs/mockups/shell-phone.png`.
 
 ## Status
+
+- 2026-12-01: web app on the REAL API (no Docker): `dev:local` (PGlite on disk) + `dev:real`, browser smoke `apps/web/e2e/smoke.mjs` passing (screenshots `docs/mockups/live-a.png`, `live-b.png`). Client REST shapes already matched the API; gaps fixed: no UI to create a room or make an invite (added "+ NEW ROOM", "+ INVITE"), member.joined/left now update the member panel and show the joined dialog live, and an API bug: `POST /rooms/:id/read` 500'd once a read marker existed (row compare), test added.
 
 - 2026-12-01: S2 rooms + S3 live chat API (`apps/api/src/rooms`, `chat`, `live`): rooms, invites (+ preview), leave, roles, message pages, post/edit/soft-delete, reactions, read markers + unread, @mention notification rows, websocket `/ws` with subscribe/typing over an `EventBus` (in-process now; `PostgresNotifyBus` stub for multi-process). Decisions in `docs/PHASE1-SPEC.md` under S2/S3.
 

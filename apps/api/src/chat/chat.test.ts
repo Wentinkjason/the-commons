@@ -208,13 +208,20 @@ describe("S3 messages (REST)", () => {
 
     expect((await b.req("POST", `rooms/${roomId}/read`, { messageId: m3.id })).statusCode).toBe(204);
     expect(await unread()).toMatchObject({ unread: 0, lastReadMessageId: m3.id });
-    await b.req("POST", `rooms/${roomId}/read`, { messageId: m1.id }); // stale tab: ignored
+    // stale tab: ignored, and still a 204 (this compare 500'd once a marker existed; found by the browser smoke)
+    expect((await b.req("POST", `rooms/${roomId}/read`, { messageId: m1.id })).statusCode).toBe(204);
     expect(await unread()).toMatchObject({ unread: 0, lastReadMessageId: m3.id });
 
     const m5 = await post(a, roomId, "five");
     expect((await unread()).unread).toBe(1);
     await a.req("DELETE", `messages/${m5.id}`);
     expect((await unread()).unread).toBe(0);
+
+    // moving forward from an existing marker
+    const m6 = await post(a, roomId, "six");
+    expect((await unread()).unread).toBe(1);
+    expect((await b.req("POST", `rooms/${roomId}/read`, { messageId: m6.id })).statusCode).toBe(204);
+    expect(await unread()).toMatchObject({ unread: 0, lastReadMessageId: m6.id });
 
     const other = await roomWith(a);
     const foreign = await post(a, other, "elsewhere");

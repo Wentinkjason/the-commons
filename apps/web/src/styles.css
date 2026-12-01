@@ -167,6 +167,18 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 
 .mock-tag { align-self: flex-start; margin: -10px 0 14px; font-size: 6px; color: var(--navy); background: var(--cyan); padding: 3px 4px; opacity: .8; }
 
+/* new room (left rail) and invite link (room header) */
+.newroom-btn { align-self: flex-start; margin: 10px 0 4px; background: none; border: 2px dashed var(--line); color: var(--dim); font-size: 7px; padding: 6px 8px; cursor: pointer; }
+.newroom-btn:hover { color: var(--cream); border-color: var(--dim); }
+.newroom { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 4px; }
+.newroom input, .invite-link { background: var(--navy); border: 2px solid var(--line); color: var(--cream); font: 14px/1.4 var(--font-body); padding: 6px 8px; border-radius: 0; min-width: 0; }
+.newroom input:focus, .invite-link:focus { border-color: var(--accent); outline: none; }
+.invite-wrap { position: relative; flex: none; }
+.invite-btn { border-color: var(--accent); color: var(--accent); }
+.invite-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 15; width: min(340px, 86vw); display: flex; flex-direction: column; gap: 8px;
+  background: var(--navy2); border: 2px solid var(--line); padding: 10px; box-shadow: 4px 4px 0 var(--navy); }
+.invite-pop .pix { font-size: 7px; }
+
 /* ------------------------------------------------------------------ narrower than desktop: members become a right drawer */
 @media (max-width: 1100px) {
   .app { grid-template-columns: var(--rail-left) minmax(0, 1fr); }

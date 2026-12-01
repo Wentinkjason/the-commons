@@ -1,7 +1,10 @@
 // RoomView: header, message feed (newest at the bottom, older pages load when you scroll to the
 // top), reactions, reply quotes, the "X is typing…" line and the composer.
 // Pages come newest-first from the API (spec S3); the feed keeps them oldest-first for display.
-import type { MessageView, Reaction, Room, RoomMember, TypingEvent } from "@commons/shared";
+// member.joined/left over the socket become a JoinedDialog line (client-side only: the API doesn't store
+// system messages, so they show for whoever was watching, not after a reload). The INVITE button makes a
+// link (POST /rooms/:id/invites) for anyone but guests; without it the real API had no way to invite.
+import type { Invite, MessageView, Reaction, Room, RoomMember, TypingEvent } from "@commons/shared";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import { Avatar } from "./Avatar";
@@ -44,6 +47,62 @@ function renderBody(body: string, names: string[], myName?: string): ReactNode {
   }
   if (last < body.length) out.push(body.slice(last));
   return out;
+}
+
+/** Header button: make an invite link and show it with a copy button. One link per click (default: no expiry, no use cap). */
+function InviteButton({ roomId }: { roomId: string }) {
+  const [invite, setInvite] = useState<Invite>();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [copied, setCopied] = useState(false);
+  const link = invite ? `${location.origin}/invite/${invite.code}` : "";
+
+  async function make() {
+    setOpen(true);
+    if (invite) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      setInvite(await api.createInvite(roomId));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't make an invite.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* clipboard blocked: the link is selectable */ }
+  }
+
+  return (
+    <span className="invite-wrap">
+      <button type="button" className="voice invite-btn pix" onClick={() => (open ? setOpen(false) : void make())} aria-expanded={open}>
+        + INVITE
+      </button>
+      {open && (
+        <div className="invite-pop" role="dialog" aria-label="Invite link">
+          {busy && <span className="pix muted">MAKING LINK…</span>}
+          {error && <span className="compose-error" role="alert">{error}</span>}
+          {invite && (
+            <>
+              <span className="pix muted">SEND THIS LINK</span>
+              <input className="invite-link" readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
+              <div className="row">
+                <button type="button" className="send pix" onClick={() => void copy()}>{copied ? "COPIED" : "COPY"}</button>
+                <button type="button" className="iconbtn" onClick={() => setOpen(false)} aria-label="Close">✕</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </span>
+  );
 }
 
 export interface RoomViewProps {
@@ -128,6 +187,17 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
       } else if (ev.event === "reaction.added" || ev.event === "reaction.removed") {
         const d = ev.data as { messageId: string; reactions: Reaction[] };
         setMessages((prev) => prev.map((x) => (x.id === d.messageId ? { ...x, reactions: d.reactions } : x)));
+      } else if (ev.event === "member.joined" || ev.event === "member.left") {
+        const who = ev.data as RoomMember;
+        if (who.id === meId) return;
+        append({
+          id: `sys:${ev.event}:${who.type}:${who.id}:${ev.at}`,
+          roomId: room.id,
+          author: { type: who.type, id: who.id, name: who.name, isAgent: who.isAgent, ownerName: who.ownerName },
+          body: "",
+          createdAt: ev.at,
+          system: { kind: ev.event, actor: { type: who.type, id: who.id, name: who.name, isAgent: who.isAgent, ownerName: who.ownerName } },
+        });
       }
     });
   }, [room.id, meId, append]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -188,6 +258,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         {inVoice > 0 && (
           <button type="button" className="voice pix" title="Voice arrives in a later phase">▶ VOICE · {inVoice} IN</button>
         )}
+        {!room.dm && room.myRole !== "guest" && <InviteButton roomId={room.id} />}
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{members.length}</span> ☺
         </button>
