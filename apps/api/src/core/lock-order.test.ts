@@ -1,0 +1,197 @@
+// What: every transaction that contends for a room's rows takes its locks in THE order written at the top of
+// core/common.ts: the room row first (lockRoom / lockRooms FOR UPDATE, or FOR KEY SHARE in postMessage), then agent
+// rows, then room_agent_state and room_members rows. Checked from the SQL each service actually sends (drizzle's query
+// logger on a PGlite database), one service call at a time.
+// Why (verifier finding, MEDIUM, 2026-12-02): postMessage read mentioned members FOR SHARE before anything locked the
+// room, then inserted the message (a FOR KEY SHARE on the room through the FK) and agent notifications (a FOR KEY SHARE
+// on the agent). removeRoomAgent, updateRoomAgent and leaveRoom lock the room FOR UPDATE and then delete or update
+// member rows; deleteAgent locked the agent FOR UPDATE and then deleted member rows. On real Postgres each pair can wait
+// on each other: a deadlock (40P01, a 500). PGlite runs one transaction at a time, so no test can show the deadlock
+// itself; this test pins the order that rules it out. changeRole updated two member rows with no room lock (the same
+// cycle against a post that mentions both people).
+// How to tell it works: `npm test -w apps/api`; with the fix reverted, postMessage, deleteAgent and changeRole fail here.
+// Integration with main (2026-12-02, verifier): claimName's name_keys rows too (two renames onto each other's old
+// names): one SELECT ... ORDER BY key FOR UPDATE of old and new key before any delete or insert; with the lock
+// removed, the claimName tests here fail.
+// What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
+// helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { fileURLToPath } from "node:url";
+import type { Actor } from "@commons/shared";
+import { schema, type Db } from "../db/index.js";
+import { buildApp } from "../app.js";
+import { InProcessBus } from "../live/bus.js";
+import { LoginLimiter } from "../accounts/rate-limit.js";
+import { person, roomWith, type Person } from "../testing/people.js";
+import { postMessage, setReaction, editMessage } from "../chat/service.js";
+import { deleteAgent } from "../agents/service.js";
+import { addAgentToRoom, removeRoomAgent, updateRoomAgent, updateRoomSettings } from "../rooms/agents.js";
+import { changeRole, leaveRoom } from "../rooms/service.js";
+
+const log: string[] = [];
+let client: PGlite;
+let db: Db;
+let app: ReturnType<typeof buildApp>;
+const bus = new InProcessBus();
+const ctx = () => ({ db, bus });
+
+beforeAll(async () => {
+  client = new PGlite();
+  const d = drizzle(client, { schema, logger: { logQuery: (q: string) => void log.push(q) } });
+  await migrate(d, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
+  db = d as unknown as Db;
+  app = buildApp({ db, bus, badKeyLimiter: new LoginLimiter(100_000) });
+  await app.ready();
+}, 60_000);
+afterAll(async () => {
+  await app?.close();
+  await client?.close();
+});
+
+type Lock = { rank: number; sql: string; full: string };
+
+/** The statements of one call that lock or change a room, agent, agent-standing or member row, ranked by the order. */
+function locks(statements: string[]): Lock[] {
+  const out: Lock[] = [];
+  for (const raw of statements) {
+    const q = raw.replace(/\s+/g, " ").toLowerCase();
+    const locking = / for (update|no key update|share|key share)\b/.test(q);
+    let rank = -1;
+    if (locking && /from "rooms"/.test(q)) rank = 0;
+    else if ((locking && /from "agents"/.test(q)) || /^update "agents"/.test(q)) rank = 1;
+    else if ((locking && /from "room_agent_state"/.test(q)) || /^(update|insert into) "room_agent_state"/.test(q)) rank = 2;
+    else if ((locking && /from "room_members"/.test(q)) || /^(update|delete from) "room_members"/.test(q)) rank = 3;
+    if (rank >= 0) out.push({ rank, sql: q.slice(0, 120), full: q });
+  }
+  return out;
+}
+
+/** Runs `f`, then checks THE order: a room lock before anything else ranked, and no agent lock after a member lock. */
+async function inOrder(name: string, f: () => Promise<unknown>) {
+  log.length = 0;
+  await f();
+  const got = locks(log);
+  expect(got.length, `${name}: takes no ranked lock at all`).toBeGreaterThan(0);
+  expect(got[0].rank, `${name}: first ranked statement is not a room lock: ${got[0].sql}`).toBe(0);
+  const firstMember = got.findIndex((l) => l.rank === 3);
+  if (firstMember >= 0) {
+    const lateAgent = got.slice(firstMember).find((l) => l.rank === 1);
+    expect(lateAgent, `${name}: agent row locked after a member row`).toBeUndefined();
+  }
+  return got;
+}
+
+let n = 0;
+const unique = (s: string) => `${s} ${++n}`;
+const me = (p: Person): Actor => ({ type: "user", id: p.id });
+
+async function agentIn(owner: Person, roomId: string) {
+  const res = await owner.req("POST", "agents", { name: unique("Bot") });
+  expect(res.statusCode, res.body).toBe(201);
+  const agentId = res.json().agent.id as string;
+  await addAgentToRoom(ctx(), me(owner), roomId, agentId, {});
+  return agentId;
+}
+
+/** Room owner O, member P (policy members, so P brings an agent). */
+async function fixture() {
+  const o = await person(app, unique("Owner"));
+  const p = await person(app, unique("Member"));
+  const roomId = await roomWith(o, [p], unique("room"));
+  await updateRoomSettings(ctx(), me(o), roomId, { policy: "members" }, {});
+  return { o, p, roomId };
+}
+
+describe("lock order (core/common.ts): room row first, then agent rows, then agent-standing and member rows", () => {
+  it("postMessage mentioning a person and an agent by id", async () => {
+    const { o, p, roomId } = await fixture();
+    const agentId = await agentIn(p, roomId);
+    const got = await inOrder("postMessage", () =>
+      postMessage(ctx(), me(o), roomId, { body: "hello", mentions: [{ type: "agent", id: agentId }, { type: "user", id: p.id }] }, {}));
+    expect(got.map((l) => l.rank)).toEqual([0, 1, 3]);
+    expect(got[0].sql).toContain("for key share"); // posts don't block each other
+  });
+
+  it("deleteAgent (two rooms, ascending room id), removeRoomAgent, updateRoomAgent", async () => {
+    const { o, p, roomId } = await fixture();
+    const other = await roomWith(p, [], unique("second room"));
+    const a = await agentIn(p, roomId);
+    await addAgentToRoom(ctx(), me(p), other, a, {});
+    const got = await inOrder("deleteAgent", () => deleteAgent(ctx(), me(p), a, {}));
+    // Both rooms in one statement, in ascending id (lockRooms), before the agent row.
+    const roomLocks = got.filter((l) => l.rank === 0);
+    expect(roomLocks.length).toBe(1);
+    expect(roomLocks[0].full).toContain(`"rooms"."id" in ($1, $2)`);
+    expect(roomLocks[0].full).toContain(`order by "rooms"."id" asc for update`);
+    const b = await agentIn(p, roomId);
+    await inOrder("updateRoomAgent", () => updateRoomAgent(ctx(), me(o), roomId, b, { post: false }, {}));
+    await inOrder("removeRoomAgent", () => removeRoomAgent(ctx(), me(o), roomId, b, {}));
+  });
+
+  it("leaveRoom (a person taking an agent along) and changeRole (owner hand-off: two member rows)", async () => {
+    const { o, p, roomId } = await fixture();
+    await agentIn(p, roomId);
+    await inOrder("changeRole", () => changeRole(ctx(), me(o), roomId, me(p), "owner", {}));
+    await inOrder("leaveRoom", () => leaveRoom(ctx(), me(o), roomId, {}));
+  });
+
+  it("edit and react lock nothing ranked (they never wait on a member or room row)", async () => {
+    const { o, roomId } = await fixture();
+    const msg = await postMessage(ctx(), me(o), roomId, { body: "hi" }, {});
+    log.length = 0;
+    await editMessage(ctx(), me(o), msg.id, { body: "hi there" }, {});
+    await setReaction(ctx(), me(o), msg.id, "👍", true, {});
+    expect(locks(log)).toEqual([]);
+  });
+});
+
+/** The name_keys statements of one call, in the order sent: lock (SELECT ... FOR UPDATE), delete, insert. */
+function nameKeyStatements(statements: string[]) {
+  return statements
+    .map((raw) => raw.replace(/\s+/g, " ").toLowerCase())
+    .filter((q) => /"name_keys"/.test(q) && (/ for update\b/.test(q) || /^(delete from|insert into|update) "name_keys"/.test(q)));
+}
+
+describe("lock order (core/names.ts claimName): name_keys rows locked in key order before any is changed", () => {
+  // Integration with main (2026-12-02, verifier): A renaming X -> Y while B renames Y -> X used to delete its own old
+  // row (a lock on X) and then insert Y (waiting on B's lock on Y), and B the reverse: a deadlock on Postgres. Now
+  // every claim locks its old and new keys in one SELECT ... ORDER BY key FOR UPDATE before changing either.
+  const expectSortedLockFirst = (name: string, keys: number) => {
+    const got = nameKeyStatements(log);
+    expect(got.length, `${name}: touches no name_keys row`).toBeGreaterThan(1);
+    expect(got[0], `${name}: first name_keys statement is not the ordered lock`).toMatch(/ for update$/);
+    expect(got[0]).toContain(`"name_keys"."key" in (${Array.from({ length: keys }, (_, i) => `$${i + 1}`).join(", ")})`);
+    expect(got[0]).toContain(`order by "name_keys"."key" asc for update`);
+    expect(got.slice(1).some((q) => / for update$/.test(q)), `${name}: a second name_keys lock`).toBe(false);
+  };
+
+  it("PATCH /me and an agent rename lock old and new key together; signup locks its one new key", async () => {
+    const p = await person(app, unique("Swap A"));
+    log.length = 0;
+    expect((await p.req("PATCH", "me", { displayName: unique("Swap B") })).statusCode).toBe(200);
+    expectSortedLockFirst("PATCH /me", 2);
+
+    const made = await p.req("POST", "agents", { name: unique("Swap Bot") });
+    expect(made.statusCode).toBe(201);
+    log.length = 0;
+    expect((await p.req("PATCH", `agents/${made.json().agent.id}`, { name: unique("Swap Bot") })).statusCode).toBe(200);
+    expectSortedLockFirst("PATCH /agents/:id", 2);
+
+    log.length = 0;
+    await person(app, unique("Swap C"));
+    expectSortedLockFirst("signup", 1);
+  });
+
+  it("an agent's case-only rename (the key it already holds) locks and changes no name_keys row", async () => {
+    const p = await person(app, unique("Same Key"));
+    const name = unique("Case Bot");
+    const made = await p.req("POST", "agents", { name });
+    expect(made.statusCode).toBe(201);
+    log.length = 0;
+    expect((await p.req("PATCH", `agents/${made.json().agent.id}`, { name: name.toUpperCase() })).statusCode).toBe(200);
+    expect(nameKeyStatements(log)).toEqual([]);
+  });
+});

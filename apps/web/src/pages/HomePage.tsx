@@ -18,6 +18,7 @@ import { MemberPanel } from "../components/MemberPanel";
 import { RoomList } from "../components/RoomList";
 import { RoomView } from "../components/RoomView";
 import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, useMyProfileSync } from "../live/members";
+import { roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
 
 export function HomePage() {
   const { me, refreshMe } = useAuth();
@@ -73,10 +74,11 @@ export function HomePage() {
 
   useEffect(() => { setDrawer(null); }, [loc.pathname]);
 
-  // Unread counts for rooms you're not looking at; member list for the one you are.
+  // Unread counts for rooms you're not looking at; member list for the one you are. The subscription and the deps it
+  // re-runs on live in live/room-list-live.ts, so the random-walk gate drives the same re-subscribe on every room click.
   useEffect(() => {
-    if (!rooms?.length) return;
-    return api.subscribe(rooms.map((r) => r.id), (ev) => {
+    return subscribeRoomList(api, rooms, (ev) => {
+      if (!rooms) return;
       if (ev.event !== "notification.created" && !rooms.some((r) => r.id === ev.roomId)) {
         // S4: an event for a room this list doesn't have: I was just added to it (someone opened a DM with me, and
         // maybe already wrote). Reload, which re-subscribes and brings the room's unread count with it.
@@ -98,7 +100,7 @@ export function HomePage() {
         onMemberUpdated(m);
       }
     });
-  }, [rooms?.length, activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, roomListLiveDeps(rooms, activeId)); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onRead = useCallback((id: string, messageId: string) => {
     setRooms((prev) => prev?.map((r) => (r.id === id ? { ...r, unread: 0, lastReadMessageId: messageId } : r)));

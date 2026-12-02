@@ -29,6 +29,17 @@ export class LoginLimiter {
     return { allowed: entry.count <= this.max, retryAfterSec: Math.ceil((entry.resetAt - t) / 1000) };
   }
 
+  /**
+   * Phase 2 A1b (bad agent keys): would one more attempt be allowed, without counting one? Used where only failures
+   * count: peek before the work, hit() after a failure.
+   */
+  peek(key: string): { allowed: boolean; retryAfterSec: number } {
+    const t = this.now();
+    const entry = this.hits.get(key);
+    if (!entry || entry.resetAt <= t) return { allowed: true, retryAfterSec: 0 };
+    return { allowed: entry.count < this.max, retryAfterSec: Math.ceil((entry.resetAt - t) / 1000) };
+  }
+
   reset(key: string): void {
     this.hits.delete(key);
   }

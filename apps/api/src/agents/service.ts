@@ -1,0 +1,341 @@
+// What: a person's own agents (PHASE2-SPEC A1a): create (with its first key), list, edit, rotate or revoke the key,
+// delete. People only; someone else's agent, or a deleted one, is 404.
+// Why: an agent is a member with a named human owner. Its key is shown once (create, rotate) and only its SHA-256
+// is stored (agents/keys.ts). Caps hold under FOR UPDATE on the owner's users row, so concurrent creates can't slip
+// past them: 5 live agents, 5 created in any 24 hours counting deleted ones (409). A person with a suspended agent
+// can't create another (403) or delete that one (409): suspension isn't escaped by starting over.
+// Delete is a tombstone: status 'deleted', key nulled, out of every room (member.left), name held 30 days, and its
+// old messages read author.gone = true.
+// Every write audits in its own transaction; targets hold ids (agent:<id>), never keys.
+// Repair 2 (2026-12-01): the tombstone locks the agent row before reading its memberships, so an add that committed
+// meanwhile gets its member.left too.
+// Repair 3's rule C (no agent name overlapping a person's or live agent's at a word boundary) was removed by "A3
+// mentions by id" (PHASE2-SPEC): typed "@name" text never reaches an agent, so names need only the one-name rule.
+// How to tell it works: agents/agents.test.ts.
+// A1b: an agent reads itself (getAgentSelf, MCP whoami in A6) and may change only its own avatar (updateAgentSelf);
+// key use (last used, allowed_cidrs, new_ip) is agents/auth.ts.
+// What makes it stale: A4a (agent.access must close
+// sockets on rotate, revoke and delete), A5b (site-admin suspend), Phase 3 (second key, grace rotation, expiry).
+import { and, asc, eq, ne, sql } from "drizzle-orm";
+import {
+  agentNameProblem, type Actor, type AgentSelfView, type AgentView, type CreatedAgentKey, type RoomMember, type SpriteAvatar,
+} from "@commons/shared";
+import { agents, notifications, roomMembers, users } from "../db/schema.js";
+import { HttpError } from "../errors.js";
+import {
+  announceAgentAccess, audit, canonId, isUuid, lockRooms, memberView, publish, publishMemberUpdated, type Ctx, type RequestMeta,
+} from "../core/common.js";
+import { claimName, holdName } from "../core/names.js";
+import { parseAvatar, serializeAvatar } from "../accounts/avatar.js";
+import { newKey, type AgentRow } from "./keys.js";
+import { normalizeCidrs } from "./cidr.js";
+
+export const AGENT_LIVE_CAP = 5;
+export const AGENT_DAILY_CAP = 5;
+export const MODEL_LABEL_MAX = 60;
+export const DESCRIPTION_MAX = 500;
+
+export const AGENT_NOT_FOUND = "Agent not found";
+export const PEOPLE_ONLY = "Only people manage agents";
+export const HAS_SUSPENDED = "One of your agents is suspended";
+export const SUSPENDED_NO_DELETE = "A suspended agent can't be deleted";
+
+export function toAgentView(a: AgentRow): AgentView {
+  const avatar = parseAvatar(a.avatar);
+  return {
+    id: a.id,
+    name: a.name,
+    ...(avatar?.kind === "sprite" ? { avatar } : {}),
+    ...(a.modelLabel ? { modelLabel: a.modelLabel } : {}),
+    ...(a.description ? { description: a.description } : {}),
+    status: a.status === "suspended" ? "suspended" : "active",
+    allowedCidrs: a.allowedCidrs,
+    hasKey: a.keyHash != null,
+    ...(a.keyCreatedAt && a.keyHash ? { keyCreatedAt: a.keyCreatedAt.toISOString() } : {}),
+    ...(a.keyLastUsedAt ? { keyLastUsedAt: a.keyLastUsedAt.toISOString() } : {}),
+    ...(a.keyLastUsedIp ? { keyLastUsedIp: a.keyLastUsedIp } : {}),
+    createdAt: a.createdAt.toISOString(),
+  };
+}
+
+function requirePerson(actor: Actor) {
+  if (actor.type !== "user") throw new HttpError(403, PEOPLE_ONLY);
+}
+
+/** Mine and not deleted, else 404 (someone else's agent must look exactly like no agent). */
+async function ownAgent(ctx: Ctx, actor: Actor, id: string): Promise<AgentRow> {
+  id = canonId(id);
+  requirePerson(actor);
+  if (!isUuid(id)) throw new HttpError(404, AGENT_NOT_FOUND);
+  const [row] = await ctx.db
+    .select()
+    .from(agents)
+    .where(and(eq(agents.id, id), eq(agents.ownerUserId, actor.id), ne(agents.status, "deleted")))
+    .limit(1);
+  if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
+  return row;
+}
+
+// ---------------------------------------------------------------- field rules
+
+function cleanName(name: string): string {
+  const problem = agentNameProblem(name);
+  if (problem) throw new HttpError(400, problem);
+  return name.trim();
+}
+
+/** Agent avatars are sprites only (shown in the agent frame); a photo URL would let an agent wear a face. */
+function cleanAvatar(avatar: SpriteAvatar | null): string | null {
+  if (avatar === null) return null;
+  if ((avatar as { kind?: unknown }).kind !== "sprite") throw new HttpError(400, "Agent avatars are sprites only");
+  const a = serializeAvatar(avatar);
+  if (!a.ok) throw new HttpError(400, a.error);
+  return a.value;
+}
+
+function cleanText(v: string | null, max: number, field: string): string | null {
+  if (v === null) return null;
+  const t = v.trim();
+  if ([...t].length > max) throw new HttpError(400, `${field} max out at ${max} characters`);
+  return t || null;
+}
+
+// ---------------------------------------------------------------- reads
+
+export async function listAgents(ctx: Ctx, actor: Actor): Promise<AgentView[]> {
+  requirePerson(actor);
+  const rows = await ctx.db
+    .select()
+    .from(agents)
+    .where(and(eq(agents.ownerUserId, actor.id), ne(agents.status, "deleted")))
+    .orderBy(asc(agents.createdAt), asc(agents.id));
+  return rows.map(toAgentView);
+}
+
+// ---------------------------------------------------------------- writes
+
+export async function createAgent(
+  ctx: Ctx,
+  actor: Actor,
+  input: { name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null },
+  meta: RequestMeta,
+): Promise<CreatedAgentKey> {
+  requirePerson(actor);
+  const name = cleanName(input.name);
+  const avatar = input.avatar === undefined ? null : cleanAvatar(input.avatar);
+  const modelLabel = cleanText(input.modelLabel ?? null, MODEL_LABEL_MAX, "Model labels");
+  const description = cleanText(input.description ?? null, DESCRIPTION_MAX, "Descriptions");
+  const k = newKey();
+
+  const row = await ctx.db.transaction(async (tx) => {
+    // Serialize this owner's creates: the caps below read, then insert, and two racing creates must not both pass.
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id)).for("update");
+    const [c] = await tx
+      .select({
+        live: sql<number>`count(*) filter (where ${agents.status} <> 'deleted')::int`.mapWith(Number),
+        today: sql<number>`count(*) filter (where ${agents.createdAt} > now() - interval '1 day')::int`.mapWith(Number),
+        suspended: sql<number>`count(*) filter (where ${agents.status} = 'suspended')::int`.mapWith(Number),
+      })
+      .from(agents)
+      .where(eq(agents.ownerUserId, actor.id));
+    if (c.suspended > 0) throw new HttpError(403, HAS_SUSPENDED);
+    if (c.live >= AGENT_LIVE_CAP) throw new HttpError(409, `You can have ${AGENT_LIVE_CAP} agents; delete one first`);
+    if (c.today >= AGENT_DAILY_CAP) throw new HttpError(409, `You can create ${AGENT_DAILY_CAP} agents a day; try again tomorrow`);
+    const [row] = await tx
+      .insert(agents)
+      .values({
+        ownerUserId: actor.id, name, avatar, modelLabel, description,
+        keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: sql`now()`,
+      })
+      .returning();
+    await claimName(tx, ctx.names, { type: "agent", id: row.id }, name);
+    await audit(tx, actor, "agent.create", meta, undefined, `agent:${row.id}`);
+    return row;
+  });
+  return { agent: toAgentView(row), key: k.key };
+}
+
+export async function updateAgent(
+  ctx: Ctx,
+  actor: Actor,
+  id: string,
+  patch: { name?: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null; allowedCidrs?: string[] },
+  meta: RequestMeta,
+): Promise<AgentView> {
+  id = canonId(id);
+  const before = await ownAgent(ctx, actor, id);
+  const set: Partial<typeof agents.$inferInsert> = {};
+  if (patch.name !== undefined) set.name = cleanName(patch.name);
+  if (patch.avatar !== undefined) set.avatar = cleanAvatar(patch.avatar);
+  if (patch.modelLabel !== undefined) set.modelLabel = cleanText(patch.modelLabel, MODEL_LABEL_MAX, "Model labels");
+  if (patch.description !== undefined) set.description = cleanText(patch.description, DESCRIPTION_MAX, "Descriptions");
+  if (patch.allowedCidrs !== undefined) set.allowedCidrs = normalizeCidrs(patch.allowedCidrs);
+  if (Object.keys(set).length === 0) {
+    throw new HttpError(400, "Nothing to update (name, avatar, modelLabel, description, allowedCidrs)");
+  }
+  const after = await ctx.db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(agents)
+      .set(set)
+      .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
+      .returning();
+    if (!row) throw new HttpError(404, AGENT_NOT_FOUND); // deleted between the read and this write
+    if (set.name !== undefined) await claimName(tx, ctx.names, { type: "agent", id }, set.name);
+    await audit(tx, actor, "agent.update", meta, undefined, `agent:${id}`);
+    return row;
+  });
+  // What its RoomMember / Author shows changed: tell every room it's in (after commit, best-effort).
+  if (before.name !== after.name || (before.avatar ?? null) !== (after.avatar ?? null) || (before.modelLabel ?? null) !== (after.modelLabel ?? null)) {
+    await publishMemberUpdated(ctx, { type: "agent", id });
+  }
+  return toAgentView(after);
+}
+
+/** A new key; the old one stops working in the same statement (one key per agent). Shown only in this response. */
+export async function rotateKey(ctx: Ctx, actor: Actor, id: string, meta: RequestMeta): Promise<CreatedAgentKey> {
+  id = canonId(id);
+  await ownAgent(ctx, actor, id);
+  const k = newKey();
+  const row = await ctx.db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(agents)
+      .set({ keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: sql`now()`, keyLastUsedAt: null, keyLastUsedIp: null })
+      .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
+      .returning();
+    if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
+    await audit(tx, actor, "agent.key.rotate", meta, undefined, `agent:${id}`);
+    return row;
+  });
+  return { agent: toAgentView(row), key: k.key };
+}
+
+/** No key at all until the next rotate. Idempotent: revoking a revoked key changes and audits nothing. */
+export async function revokeKey(ctx: Ctx, actor: Actor, id: string, meta: RequestMeta): Promise<AgentView> {
+  id = canonId(id);
+  const before = await ownAgent(ctx, actor, id);
+  if (before.keyHash == null) return toAgentView(before);
+  const row = await ctx.db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(agents)
+      .set({ keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null })
+      .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
+      .returning();
+    if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
+    await audit(tx, actor, "agent.key.revoke", meta, undefined, `agent:${id}`);
+    return row;
+  });
+  return toAgentView(row);
+}
+
+/** deleteAgent starts over this many times when the agent's rooms change under it, then answers 409. */
+const ROOM_SET_RETRIES = 4;
+export const ROOMS_CHANGED = "That agent's rooms changed while it was being deleted; try again";
+
+/** Tombstone. Leaves every room (member.left each, after commit); the name stays held NAME_HOLD_DAYS. */
+export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: RequestMeta): Promise<void> {
+  id = canonId(id);
+  const before = await ownAgent(ctx, actor, id);
+  if (before.status === "suspended") throw new HttpError(409, SUSPENDED_NO_DELETE);
+  // LOCK ORDER (core/common.ts): every room the agent is in (ascending id), THEN the agent row, then its member rows.
+  // Before 2026-12-02 the agent row came first and its member rows were deleted under no room lock: against a post
+  // that mentioned it (member row FOR SHARE, then the notification's FK lock on the agent) that was a deadlock.
+  // The rooms are read before the transaction; if an add committed in between (a membership in a room we didn't
+  // lock), we start over rather than lock that room after the agent row.
+  let views: { roomId: string; view: RoomMember }[] | null = null;
+  for (let attempt = 0; views === null; attempt++) {
+    const roomIds = (await ctx.db
+      .select({ roomId: roomMembers.roomId })
+      .from(roomMembers)
+      .where(and(eq(roomMembers.memberType, "agent"), eq(roomMembers.memberId, id)))).map((r) => r.roomId);
+    views = await ctx.db.transaction(async (tx) => {
+      await lockRooms(tx, roomIds);
+      // Repair 2: the agent row next. An add in flight holds it FOR SHARE (rooms/agents.ts), so this waits for that add
+      // to commit, and the membership read below (a new statement, READ COMMITTED) sees the row it inserted.
+      const [locked] = await tx.select({ status: agents.status }).from(agents).where(eq(agents.id, id)).for("update");
+      if (locked?.status !== "active") throw new HttpError(409, SUSPENDED_NO_DELETE); // suspended (or deleted) since the read above
+      // RoomMember views are built before the delete, so member.left shows the agent as members last saw it.
+      const memberships = await tx
+        .select()
+        .from(roomMembers)
+        .where(and(eq(roomMembers.memberType, "agent"), eq(roomMembers.memberId, id)));
+      if (memberships.some((m) => !roomIds.includes(m.roomId))) {
+        if (attempt >= ROOM_SET_RETRIES) throw new HttpError(409, ROOMS_CHANGED);
+        return null; // a room joined since the read above: end this transaction (nothing written) and start over
+      }
+      const views = await Promise.all(memberships.map(async (m) => ({ roomId: m.roomId, view: await memberView(tx, m) })));
+      await tx
+        .update(agents)
+        .set({ status: "deleted", keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null })
+        .where(eq(agents.id, id));
+      // Every row removed here gets its member.left: the delete returns what it removed, and the views cover it.
+      const gone = await tx
+        .delete(roomMembers)
+        .where(and(eq(roomMembers.memberType, "agent"), eq(roomMembers.memberId, id)))
+        .returning();
+      for (const g of gone) if (!views.some((v) => v.roomId === g.roomId)) views.push({ roomId: g.roomId, view: await memberView(tx, g) });
+      // A2: a removal deletes the agent's notifications for the room; a tombstone leaves every room.
+      await tx.delete(notifications).where(eq(notifications.agentId, id));
+      await holdName(tx, id);
+      await audit(tx, actor, "agent.delete", meta, undefined, `agent:${id}`);
+      return views;
+    });
+  }
+  const at = new Date().toISOString();
+  for (const { roomId, view } of views ?? []) await publish(ctx, { event: "member.left", roomId, data: view, at });
+  await announceAgentAccess(ctx, id, "membership");
+}
+
+// ---------------------------------------------------------------- the agent itself (A1b)
+
+/** Agent only; a person asking is 404 (there is no "me" agent for them). */
+async function selfRow(ctx: Ctx, actor: Actor): Promise<{ agent: AgentRow; ownerName: string }> {
+  if (actor.type !== "agent") throw new HttpError(404, AGENT_NOT_FOUND);
+  const [row] = await ctx.db
+    .select({ agent: agents, ownerName: users.displayName })
+    .from(agents)
+    .innerJoin(users, eq(users.id, agents.ownerUserId))
+    .where(and(eq(agents.id, actor.id), ne(agents.status, "deleted")))
+    .limit(1);
+  if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
+  return row;
+}
+
+function toSelfView(a: AgentRow, ownerName: string): AgentSelfView {
+  const v = toAgentView(a);
+  return {
+    id: v.id, name: v.name,
+    ...(v.avatar ? { avatar: v.avatar } : {}),
+    ...(v.modelLabel ? { modelLabel: v.modelLabel } : {}),
+    ...(v.description ? { description: v.description } : {}),
+    status: v.status,
+    owner: { id: a.ownerUserId, name: ownerName },
+    createdAt: v.createdAt,
+  };
+}
+
+/** GET /agents/me (and A6's whoami): who I am and who owns me. No key fields, no allowed addresses. */
+export async function getAgentSelf(ctx: Ctx, actor: Actor): Promise<AgentSelfView> {
+  const { agent, ownerName } = await selfRow(ctx, actor);
+  return toSelfView(agent, ownerName);
+}
+
+/**
+ * PATCH /agents/me: the avatar only (sprite or null). Never name or description: a leaked key must not be able to
+ * turn the agent into "Jason". Audited as the agent; member.updated to its rooms when the avatar changed.
+ */
+export async function updateAgentSelf(ctx: Ctx, actor: Actor, patch: { avatar: SpriteAvatar | null }, meta: RequestMeta): Promise<AgentSelfView> {
+  const { agent: before, ownerName } = await selfRow(ctx, actor);
+  const avatar = cleanAvatar(patch.avatar);
+  const after = await ctx.db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(agents)
+      .set({ avatar })
+      .where(and(eq(agents.id, actor.id), eq(agents.status, "active")))
+      .returning();
+    if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
+    await audit(tx, actor, "agent.update", meta, undefined, `agent:${actor.id}`);
+    return row;
+  });
+  if ((before.avatar ?? null) !== (after.avatar ?? null)) await publishMemberUpdated(ctx, actor);
+  return toSelfView(after, ownerName);
+}

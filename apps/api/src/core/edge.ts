@@ -127,7 +127,10 @@ export function installEdge(app: FastifyInstance) {
   // Every failure is { error }: our HttpErrors, schema validation, and Fastify's own 4xx (bad JSON, 413, 415).
   // A 5xx never shows its message (driver errors carry SQL state and text).
   app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof HttpError) {
+      if (err.headers) reply.headers(err.headers);
+      return reply.code(err.status).send({ error: err.message });
+    }
     const e = err as { statusCode?: number; message?: string; validation?: unknown };
     if (e.validation) return reply.code(400).send({ error: e.message });
     const status = e.statusCode && e.statusCode >= 400 && e.statusCode < 500 ? e.statusCode : 500;

@@ -3,6 +3,10 @@
 // Request ids (room, target member) are canonicalised (canonId) at each function's edge: core/id-case.test.ts.
 // Works when: rooms.test.ts + dms/dms.test.ts + core/id-case.test.ts pass. Stale when: public-room browsing lands and needs new gates
 // here, or DMs grow past two people (then withDmPeers and the DM gates in leaveRoom/changeRole need rethinking).
+// Phase 2 A2: GET /rooms lists an agent's rooms by name (activity order would leak hidden posts), a Room carries its
+// agentSettings, an agent leaves through members/me, a person leaving takes their agents along, agents hold member or
+// guest only, and an agent joins only through its owner (rooms/agents.ts), never an invite (rooms/agents.test.ts).
+// Phase 2 A3: unread counts only what the member's read scope shows (unreadSql joins visibleSql; chat/scope.test.ts).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Actor, Invite, InvitePreview, Room, RoomMember, RoomRole, RoomSummary, RoomVisibility } from "@commons/shared";
@@ -10,9 +14,12 @@ import type { Db } from "../db/index.js";
 import { invites, roomMembers, rooms, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import {
-  audit, canonId, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember, toRoomMember,
+  announceAgentAccess, audit, canonId, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember,
+  toRoomMember,
   type Ctx, type MemberRow, type RequestMeta, type RoomRow,
 } from "../core/common.js";
+import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
+import { visibleSql } from "../core/access.js";
 
 export const INVITE_GONE = "That invite has expired or been used up";
 const INVITE_NOT_FOUND = "That invite doesn't exist";
@@ -21,6 +28,8 @@ const INVITE_NOT_FOUND = "That invite doesn't exist";
 // message-page order exactly, so "read up to X" and "page before X" agree even when timestamps tie.
 // Outer columns are written table-qualified by hand: drizzle renders ${roomMembers.roomId} unqualified in a
 // single-table select, and inside this subquery an unqualified "room_id" would bind to m.room_id (always true).
+// Phase 2 A3: only messages the member's read scope shows (core/access.ts visibleSql), so an agent's unread count
+// can't reveal hidden posts; for people visibleSql is true.
 const unreadSql = sql<number>`(
   select count(*)::int from messages m
   where m.room_id = "room_members"."room_id"
@@ -28,13 +37,13 @@ const unreadSql = sql<number>`(
     and not (m.author_type = "room_members"."member_type" and m.author_id = "room_members"."member_id")
     and ("room_members"."last_read_message_id" is null
          or (m.created_at, m.id) > (select lr.created_at, lr.id from messages lr where lr.id = "room_members"."last_read_message_id"))
+    and ${visibleSql("m", "room_members")}
 )`.mapWith(Number);
 
 const lastActivitySql = sql`(select max(m2.created_at) from messages m2 where m2.room_id = "rooms"."id")`;
 
 // The DB enum also has "invite" (schema draft); the REST type only knows private|public. "invite" reads as private.
 const toVisibility = (v: RoomRow["visibility"]): RoomVisibility => (v === "public" ? "public" : "private");
-const isDm = (r: RoomRow) => (r.settings as { dm?: unknown } | null)?.dm === true;
 
 function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummary {
   return {
@@ -49,7 +58,10 @@ function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummar
 }
 
 function toRoom(room: RoomRow, member: MemberRow, unread: number): Room {
-  return { ...toSummary(room, member, unread), myRole: member.role, createdAt: room.createdAt.toISOString() };
+  return {
+    ...toSummary(room, member, unread), myRole: member.role, createdAt: room.createdAt.toISOString(),
+    ...(isDm(room) ? {} : { agentSettings: agentSettingsOf(room.settings) }),
+  };
 }
 
 async function unreadFor(db: Db, roomId: string, actor: Actor): Promise<number> {
@@ -80,14 +92,20 @@ export async function createRoom(
   return toRoom(room, member, 0);
 }
 
-/** Rooms I belong to, most recent activity first (rooms with no messages by creation time). */
+/**
+ * Rooms I belong to, most recent activity first (rooms with no messages by creation time). An agent's are by name:
+ * activity order would tell it a room had posts its read scope hides (PHASE2-SPEC A2).
+ */
 export async function listMyRooms(ctx: Ctx, actor: Actor): Promise<RoomSummary[]> {
+  const order = actor.type === "agent"
+    ? [asc(rooms.name), asc(rooms.id)]
+    : [desc(sql`coalesce(${lastActivitySql}, ${rooms.createdAt})`), asc(rooms.name)];
   const rows = await ctx.db
     .select({ room: rooms, member: roomMembers, unread: unreadSql })
     .from(roomMembers)
     .innerJoin(rooms, eq(rooms.id, roomMembers.roomId))
     .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
-    .orderBy(desc(sql`coalesce(${lastActivitySql}, ${rooms.createdAt})`), asc(rooms.name));
+    .orderBy(...order);
   return withDmPeers(ctx.db, actor, rows.map((r) => toSummary(r.room, r.member, r.unread)));
 }
 
@@ -163,6 +181,8 @@ export async function previewInvite(ctx: Ctx, code: string): Promise<InvitePrevi
 }
 
 export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: RequestMeta): Promise<Room> {
+  // Phase 2 A2: an agent joins only when its owner adds it (POST /rooms/:id/agents), under the room's agent policy.
+  if (actor.type !== "user") throw new HttpError(403, "Agents join rooms through their owner");
   const result = await ctx.db.transaction(async (tx) => {
     const [inv] = await tx.select().from(invites).where(eq(invites.code, code)).limit(1);
     if (!inv) throw new HttpError(404, INVITE_NOT_FOUND);
@@ -171,7 +191,7 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
       .from(roomMembers)
       .where(and(eq(roomMembers.roomId, inv.roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
       .limit(1);
-    if (already.length) return { roomId: inv.roomId, joined: false }; // re-accepting doesn't burn a use
+    if (already.length) return { roomId: inv.roomId, joined: null }; // re-accepting doesn't burn a use
     if (!inviteValid(inv)) throw new HttpError(410, INVITE_GONE);
     // Conditional increment: two people racing for the last use can't both get in.
     const bumped = await tx
@@ -180,12 +200,15 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
       .where(and(eq(invites.code, code), sql`(${invites.maxUses} is null or ${invites.uses} < ${invites.maxUses})`))
       .returning({ code: invites.code });
     if (!bumped.length) throw new HttpError(410, INVITE_GONE);
-    await tx.insert(roomMembers).values({ roomId: inv.roomId, memberType: actor.type, memberId: actor.id, role: "member" });
+    const [joined] = await tx
+      .insert(roomMembers)
+      .values({ roomId: inv.roomId, memberType: actor.type, memberId: actor.id, role: "member" })
+      .returning();
     await audit(tx, actor, "invite.accept", meta, inv.roomId, `invite:${code}`);
-    return { roomId: inv.roomId, joined: true };
+    return { roomId: inv.roomId, joined };
   });
   if (result.joined) {
-    const member = await memberView(ctx.db, { memberType: actor.type, memberId: actor.id, role: "member" });
+    const member = await memberView(ctx.db, result.joined);
     await publish(ctx, { event: "member.joined", roomId: result.roomId, data: member, at: new Date().toISOString() });
   }
   return getRoom(ctx, actor, result.roomId);
@@ -193,20 +216,38 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
 
 // ---------------------------------------------------------------- leave + roles
 
+/**
+ * Leave a room (people and, Phase 2 A2, agents). A person's agents in the room leave with them, in the same
+ * transaction (member.left each); an agent leaving loses its notifications for the room. room_agent_state stays.
+ */
 export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: RequestMeta): Promise<void> {
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   roomId = room.id; // the stored id: member.left goes out under it, and the hub's room sets hold stored ids
   if (isDm(room)) throw new HttpError(409, DM_CANT_LEAVE); // S4
   if (member.role === "owner") throw new HttpError(409, "Hand the room to someone else before leaving");
   const view = await memberView(ctx.db, member);
-  await ctx.db.transaction(async (tx) => {
+  const agentsGone = await ctx.db.transaction(async (tx) => {
+    // Repair: the room lock addAgentToRoom holds, so an add racing this leave either commits first (and its agent is
+    // among `mine` below) or reads no membership for me and is 404; never an agent left behind in a room its owner left.
+    await lockRoom(tx, roomId);
     await tx
       .delete(roomMembers)
       .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)));
     await audit(tx, actor, "member.leave", meta, roomId, keyOf(actor));
+    if (actor.type === "agent") {
+      await dropAgentRows(tx, roomId, [actor.id]); // its notifications for the room
+      return [];
+    }
+    const mine = await ownedAgentRows(tx, roomId, actor.id);
+    const views = await Promise.all(mine.map((m) => memberView(tx, m)));
+    await dropAgentRows(tx, roomId, mine.map((m) => m.memberId));
+    for (const m of mine) await audit(tx, actor, "room.agent.remove", meta, roomId, `agent:${m.memberId}`);
+    return views;
   });
   // The websocket hub drops the leaver's subscription to this room when it sees this event.
   await publish(ctx, { event: "member.left", roomId, data: view, at: new Date().toISOString() });
+  if (actor.type === "agent") await announceAgentAccess(ctx, actor.id, "membership");
+  await announceRemoved(ctx, roomId, agentsGone);
 }
 
 /**
@@ -233,6 +274,8 @@ export async function changeRole(
         .limit(1)
     : [];
   if (!them) throw new HttpError(404, "No such member");
+  // Phase 2 A2: agents hold member or guest only (room_members_agent_role CHECK too).
+  if (them.memberType === "agent" && (role === "owner" || role === "mod")) throw new HttpError(403, AGENT_ROLES);
   // Compared on the stored row (canonical ids), not on what the request typed.
   const self = keyOf({ type: them.memberType, id: them.memberId }) === keyOf(actor);
 
@@ -248,6 +291,9 @@ export async function changeRole(
   if (them.role === role) return memberView(ctx.db, them);
 
   await ctx.db.transaction(async (tx) => {
+    // LOCK ORDER (core/common.ts): the room row before the two member rows, so a hand-off can't cross a post that
+    // holds both people's rows FOR SHARE (it mentioned them) while waiting on one of them.
+    await lockRoom(tx, roomId);
     if (role === "owner") {
       await tx
         .update(roomMembers)
@@ -261,6 +307,7 @@ export async function changeRole(
       .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, target.type), eq(roomMembers.memberId, target.id)));
     await audit(tx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
   });
+  if (them.memberType === "agent") await announceAgentAccess(ctx, them.memberId, "permissions"); // A2: its standing changed
   return memberView(ctx.db, { ...them, role });
 }
 
@@ -269,6 +316,7 @@ export async function changeRole(
 // is never stored: every read shows the other person's display name as it is right now, plus dmWith.
 
 const DM_CANT_LEAVE = "You can't leave a direct message";
+export const AGENT_ROLES = "Agents can only be members or guests";
 const DM_NO_ROLES = "Roles don't change in a direct message";
 
 /** Fill `dmWith` + `name` (the other member, read live) on the DM rows of a room list; other rows pass through. */
@@ -276,7 +324,7 @@ export async function withDmPeers<T extends RoomSummary>(db: Db, actor: Actor, l
   const dmIds = list.filter((r) => r.dm).map((r) => r.id);
   if (!dmIds.length) return list;
   const others = await db
-    .select({ roomId: roomMembers.roomId, memberType: roomMembers.memberType, memberId: roomMembers.memberId, role: roomMembers.role })
+    .select()
     .from(roomMembers)
     .where(
       and(

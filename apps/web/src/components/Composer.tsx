@@ -1,9 +1,15 @@
-// Composer: message box with reply-to bar and @mention autocomplete (people AND agents).
+// Composer: message box with reply-to bar and @mention autocomplete (people AND agents, agents with their AGENT tag).
 // Enter sends, Shift+Enter is a newline; while the mention list is open, arrows move, Enter/Tab
 // pick, Esc closes. Typing pings are throttled to one per 3 s (the spec's server limit).
-import type { MessageView, RoomMember } from "@commons/shared";
+// PHASE2-SPEC "A3 mentions by id": picking a member inserts "@Name" and remembers its {type, id} and where; every text
+// change goes through track() (an edit inside "@Name" ends that pick); on send, every pick whose inserted "@Name" is
+// still there goes out as `mentions` (the only way an agent is mentioned).
+// A name typed by hand without picking still reaches people (the server's typed rule). Logic: mention-picks.ts.
+import type { MentionRef, MessageView, RoomMember } from "@commons/shared";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "./Avatar";
+import { AgentBadge } from "./AgentBadge";
+import { insertMention as insertAt, matchMembers, mentionQuery, mentionsToSend, remember, track, type Picked } from "./mention-picks";
 
 export interface ComposerProps {
   roomName: string;
@@ -12,19 +18,11 @@ export interface ComposerProps {
   members: RoomMember[];
   replyTo?: MessageView;
   onCancelReply: () => void;
-  onSend: (body: string, replyTo?: string) => Promise<void>;
+  onSend: (body: string, replyTo?: string, mentions?: MentionRef[]) => Promise<void>;
   onTyping: () => void;
 }
 
 const MAX = 4000;
-
-/** The "@partial" right before the caret, if any. */
-function mentionQuery(text: string, caret: number): { start: number; q: string } | null {
-  const before = text.slice(0, caret);
-  const m = /(^|\s)@([\p{L}\p{N}_.-]*)$/u.exec(before);
-  if (!m) return null;
-  return { start: caret - m[2].length - 1, q: m[2].toLowerCase() };
-}
 
 export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend, onTyping }: ComposerProps) {
   const [text, setText] = useState("");
@@ -33,17 +31,12 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
   const [dismissed, setDismissed] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
+  const [picked, setPicked] = useState<Picked[]>([]);
   const ref = useRef<HTMLTextAreaElement>(null);
   const lastTyping = useRef(0);
 
   const mq = dismissed ? null : mentionQuery(text, caret);
-  const matches = useMemo(() => {
-    if (!mq) return [];
-    return members
-      .filter((m) => m.name.toLowerCase().startsWith(mq.q) || m.name.toLowerCase().includes(mq.q))
-      .sort((a, b) => Number(b.name.toLowerCase().startsWith(mq.q)) - Number(a.name.toLowerCase().startsWith(mq.q)))
-      .slice(0, 6);
-  }, [mq?.q, members]); // eslint-disable-line react-hooks/exhaustive-deps
+  const matches = useMemo(() => (mq ? matchMembers(members, mq.q) : []), [mq?.q, members]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setPick(0); }, [mq?.q]);
   useEffect(() => { if (replyTo) ref.current?.focus(); }, [replyTo]);
@@ -58,13 +51,13 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
 
   function insertMention(m: RoomMember) {
     if (!mq) return;
-    const after = text.slice(caret);
-    const next = `${text.slice(0, mq.start)}@${m.name} ${after.replace(/^\S*/, "")}`;
-    const pos = mq.start + m.name.length + 2;
-    setText(next);
+    const next = insertAt(text, caret, mq, m);
+    const start = mq.start;
+    setPicked((p) => remember(track(p, text, next.text), m, start));
+    setText(next.text);
     requestAnimationFrame(() => {
-      ref.current?.setSelectionRange(pos, pos);
-      setCaret(pos);
+      ref.current?.setSelectionRange(next.caret, next.caret);
+      setCaret(next.caret);
     });
   }
 
@@ -75,9 +68,11 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
     setSending(true);
     setError(undefined);
     try {
-      await onSend(body, replyTo?.id);
+      const mentions = mentionsToSend(text, picked, members); // the untrimmed text: the picks' offsets are into it
+      await onSend(body, replyTo?.id, mentions.length ? mentions : undefined);
       setText("");
       setCaret(0);
+      setPicked([]);
       onCancelReply();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't send.");
@@ -113,8 +108,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
             >
               <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={22} />
               <span>{m.name}</span>
-              {m.isAgent && <span className="tag pix">AGENT</span>}
-              {m.isAgent && m.ownerName && <span className="owner">· {m.ownerName}</span>}
+              {m.isAgent && <AgentBadge ownerName={m.ownerName} />}
             </li>
           ))}
         </ul>
@@ -137,7 +131,9 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
             aria-label={`Message ${dm ? "@" : "#"}${roomName}`}
             maxLength={MAX + 200}
             onChange={(e) => {
-              setText(e.target.value);
+              const next = e.target.value;
+              setPicked((p) => track(p, text, next));
+              setText(next);
               setCaret(e.target.selectionStart);
               setDismissed(false);
               const now = Date.now();

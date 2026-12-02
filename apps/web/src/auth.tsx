@@ -7,7 +7,7 @@ import type { LoginRequest, Me, MePatch, SignupRequest } from "@commons/shared";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { api } from "./api/client";
-import { watchSessionEnd, type SessionWatch } from "./api/session";
+import { signIn, signOut, watchSessionEnd, type SessionWatch } from "./api/session";
 
 interface AuthState {
   me?: Me;
@@ -37,23 +37,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { w.stop(); sessionWatch.current = undefined; };
   }, []);
   // Signing in or out by hand changes the cookie: a re-check still in flight is about the old one (round 3 race).
-  const login = useCallback(async (req: LoginRequest) => {
-    const m = await api.login(req);
-    sessionWatch.current?.sessionChanged();
-    setMe(m);
-  }, []);
-  const signup = useCallback(async (req: SignupRequest) => {
-    const m = await api.signup(req);
-    sessionWatch.current?.sessionChanged();
-    setMe(m);
-  }, []);
-  const logout = useCallback(async () => {
-    // sessionChanged only AFTER the server answered: if the logout request fails on the network, the /me re-check
-    // must keep running, or a session the server already ended would sit here shown as signed in (verifier, round 4).
-    await api.logout();
-    sessionWatch.current?.sessionChanged();
-    setMe(undefined);
-  }, []);
+  // signIn / signOut live in api/session.ts (tested there). signOut ends the re-check only AFTER the server answered:
+  // if the logout request fails on the network, the /me re-check must keep running, or a session the server already
+  // ended would sit here shown as signed in (verifier, round 4).
+  const watch = useCallback(() => sessionWatch.current, []);
+  const login = useCallback((req: LoginRequest) => signIn(() => api.login(req), watch, setMe), [watch]);
+  const signup = useCallback((req: SignupRequest) => signIn(() => api.signup(req), watch, setMe), [watch]);
+  const logout = useCallback(() => signOut(api, watch, setMe), [watch]);
   const updateMe = useCallback(async (patch: MePatch) => setMe(await api.updateMe(patch)), []);
   const refreshMe = useCallback(async () => { try { setMe(await api.me()); } catch { /* keep what we have */ } }, []);
   return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe, refreshMe }}>{children}</Ctx.Provider>;

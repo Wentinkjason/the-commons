@@ -29,7 +29,9 @@ services:
       DATABASE_URL: postgres://commons:${POSTGRES_PASSWORD:-commons-dev}@postgres:5432/commons
       S3_ENDPOINT: http://minio:9000
       PORT: "3000"
-      TRUST_PROXY: "1"   # behind Caddy; without it the login rate limit sees every user as Caddy's IP
+      # Caddy's fixed address below (Phase 2 A1b): only its X-Forwarded-For/-Proto are believed. Never "1" (the API
+      # refuses it): trusting any proxy lets any client pick its own IP past allowed_cidrs and the per-IP limits.
+      TRUST_PROXY: "172.31.88.10"
     depends_on:
       postgres: { condition: service_healthy }
 
@@ -43,8 +45,20 @@ services:
       - caddy:/data
     ports: ["127.0.0.1:8830:80"]
     depends_on: [api, web]
+    networks:
+      default:
+        ipv4_address: 172.31.88.10   # = the api's TRUST_PROXY
 
   # Phase 4: livekit server goes here.
+
+# A fixed subnet so Caddy's address is known (TRUST_PROXY). Other containers get addresses from ip_range, which
+# leaves .10 free for Caddy.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.88.0/24
+          ip_range: 172.31.88.128/25
 
 volumes:
   pgdata:

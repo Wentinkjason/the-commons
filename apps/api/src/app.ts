@@ -1,7 +1,17 @@
 // The app factory. server.ts listens; tests call buildApp() and inject requests without a port.
 // The database is passed in (postgres-js in server.ts, in-memory PGlite in tests) so nothing here opens a socket.
 // Without a db, only /health is served (smoke tests, container healthchecks before the DB is reachable).
-import Fastify from "fastify";
+// Phase 2 A1b: the logger never writes a query string, an Authorization header or a cookie (Fastify logs the whole url
+// before any hook runs, so this is the only place to stop it), and TRUST_PROXY names the proxy instead of trusting any
+// X-Forwarded-For (agents/auth.ts trustProxyFromEnv). Tests: agents/auth.test.ts.
+// Repair (review findings): a path holding an agent key logs as a placeholder, not the path; an unknown route is a
+// plain 404 that neither logs nor echoes its URL (Fastify's default logged "Route GET:<raw url> not found" with the
+// query); and a URL Fastify can't route (a malformed escape, an over-long parameter) goes through frameworkErrors, which
+// runs the key-in-URL check (revoking a live key) and answers without quoting the URL. Fastify answered those itself
+// before any hook ran. Stale when Fastify adds another framework error path that echoes the URL.
+// Integration with main (2026-12-02): core/edge.ts's installEdge runs first (one error handler, the one 404, the
+// NUL/surrogate guard, the strict body validator) and its frameworkErrors answers once the key-in-URL check passes.
+import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { API_VERSION } from "@commons/shared";
@@ -15,39 +25,128 @@ import { roomsPlugin } from "./rooms/routes.js";
 import { chatPlugin } from "./chat/routes.js";
 import { dmsPlugin } from "./dms/routes.js";
 import { notificationsPlugin } from "./notifications/routes.js";
+import { agentsPlugin } from "./agents/routes.js";
+import { KEY_IN_URL, keysInUrl, revokeLeakedKeys, trustProxyFromEnv } from "./agents/auth.js";
+import { startNameBackfill, type BackfillTimers, type NameGate } from "./core/names.js";
+import type { Ctx } from "./core/common.js";
 
 export interface BuildAppOptions {
   db?: Db;
   /** Override for tests; default is 10 tries / 15 min per IP+email. */
   loginLimiter?: LoginLimiter;
-  /** Trust X-Forwarded-For (set when running behind Caddy). Default: env TRUST_PROXY=1. */
-  trustProxy?: boolean;
+  /**
+   * The reverse proxy's address(es) or CIDR(s) whose X-Forwarded-For / -Proto are believed. Default: env TRUST_PROXY
+   * (comma-separated). Never `true`: that believes any client's X-Forwarded-For, and every IP rule rests on req.ip.
+   */
+  trustProxy?: string | string[] | false;
   /** Live-event fan-out. Default: one in-process bus per app (see live/bus.ts for the multi-process plan). */
   bus?: EventBus;
+  /**
+   * false = no logs; true or options = pino logs, always with the path-only req serializer and the
+   * authorization/cookie redaction below added. Default: on, except under tests.
+   */
+  logger?: boolean | { level?: string; stream?: { write(msg: string): void } };
+  /** Phase 2 A1b overrides for tests: bad agent bearers per IP (20 / 15 min), PATCH /agents/me per agent (6 / hour). */
+  badKeyLimiter?: LoginLimiter;
+  agentSelfEditLimiter?: LoginLimiter;
+  /** The name-key backfill's retry timers; tests fire them by hand (core/name-gate.test.ts). Default: setTimeout. */
+  backfillTimers?: BackfillTimers;
+}
+
+export const PATH_WITHHELD = "[path withheld: it held an agent key]";
+
+/**
+ * The request as logged: the path without its query string (a key or any other secret there never reaches a log), and
+ * a placeholder instead of a path that holds a key.
+ */
+export function logReq(req: FastifyRequest) {
+  const path = (req.url ?? "").split("?")[0];
+  return {
+    method: req.method,
+    url: keysInUrl(path).length ? PATH_WITHHELD : path,
+    host: req.host,
+    remoteAddress: req.ip,
+    remotePort: req.socket?.remotePort,
+  };
+}
+
+/** Header values no log line may carry, wherever an object with headers is logged. */
+export const LOG_REDACT = ["headers.authorization", "headers.cookie", "*.headers.authorization", "*.headers.cookie"];
+
+function loggerOptions(opt: BuildAppOptions["logger"]) {
+  const on = opt ?? (process.env.NODE_ENV !== "test" && !process.env.VITEST);
+  if (on === false) return false;
+  return { ...(on === true ? {} : on), serializers: { req: logReq }, redact: { paths: LOG_REDACT, censor: "[redacted]" } };
+}
+
+type FrameworkErrors = NonNullable<FastifyServerOptions["frameworkErrors"]>;
+
+/**
+ * A URL the router refused before any hook (FST_ERR_BAD_URL, FST_ERR_MAX_PARAM_LENGTH, ...). The key-in-URL rule still
+ * holds here (400, a live key revoked), and nothing quotes the URL back. Every other answer is core/edge.ts's (badly
+ * encoded 400, over-long segment 404, all { error }): integration with main (2026-12-02) keeps one mapping, edge's.
+ */
+function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors): FrameworkErrors {
+  const guarded = async (err: FastifyError, req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const leaked = keysInUrl(req.raw.url ?? "");
+      if (leaked.length) {
+        if (db) await revokeLeakedKeys(db, leaked, req.ip);
+        return reply.code(400).send({ error: KEY_IN_URL });
+      }
+    } catch (e) {
+      req.log.error({ err: e }, "framework error handler failed");
+      return reply.code(500).send({ error: "Internal error" });
+    }
+    return edge(err, req, reply);
+  };
+  return guarded as unknown as FrameworkErrors; // Fastify leaves the option's request/reply types generic
 }
 
 export function buildApp(opts: BuildAppOptions = {}) {
+  const edge = edgeServerOptions();
   const app = Fastify({
-    logger: process.env.NODE_ENV !== "test" && !process.env.VITEST,
-    trustProxy: opts.trustProxy ?? process.env.TRUST_PROXY === "1",
-    ...edgeServerOptions(),
+    logger: loggerOptions(opts.logger),
+    trustProxy: opts.trustProxy ?? trustProxyFromEnv(process.env.TRUST_PROXY),
+    ...edge,
+    frameworkErrors: frameworkErrorsFor(opts.db, edge.frameworkErrors!),
   });
   // First, so every route below (health included) gets the one error handler, the 404 and the text guard.
   installEdge(app);
 
   app.get("/api/v1/health", async () => ({ ok: true, version: API_VERSION }));
+  // The 404 (no log line, no echo of the URL) is installEdge's, set once above.
 
   if (opts.db) {
-    const ctx = { db: opts.db, bus: opts.bus ?? new InProcessBus() };
+    // `names` is closed until the name-key backfill below succeeds once (core/names.ts NameGate, read by claimName).
+    const names: NameGate = { ready: false };
+    const ctx: Ctx = { db: opts.db, bus: opts.bus ?? new InProcessBus(), names };
     app.register(cookie);
     app.register(websocket, { options: { maxPayload: 64 * 1024 } });
-    app.register(accountsPlugin, { db: opts.db, limiter: opts.loginLimiter, bus: ctx.bus });
+    app.register(accountsPlugin, {
+      db: opts.db, names: ctx.names, limiter: opts.loginLimiter, bus: ctx.bus, badKeyLimiter: opts.badKeyLimiter,
+    });
     app.register(roomsPlugin, ctx);
     app.register(chatPlugin, ctx);
     app.register(dmsPlugin, ctx); // S4 fills it
     app.register(notificationsPlugin, ctx); // S5 fills it
+    app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter }); // Phase 2 A1a, A1b
     app.register(livePlugin, ctx);
     app.addHook("onClose", async () => ctx.bus.close());
+    // Phase 2 A1a: every person and live agent gets a name_keys row (ensureNameKeys; a no-op once filled), first
+    // attempt in onReady. Integration with main (2026-12-02): /health must answer while the database doesn't
+    // (core/edge.test.ts bug 7), so a failed backfill no longer fails startup: it is logged and retried (1 s doubling
+    // to 30 s) until it succeeds or the app closes. Until it has succeeded once, ctx.names stays closed and every name
+    // claim (signup, PATCH /me with a new name, POST /agents, an agent rename) is 503 STARTING_UP with Retry-After: 5,
+    // so a legacy person's not-yet-keyed name can't be taken in the gap; every other route works
+    // (core/name-gate.test.ts).
+    const db = opts.db;
+    let backfill: ReturnType<typeof startNameBackfill> | undefined;
+    app.addHook("onReady", async () => {
+      backfill = startNameBackfill(db, names, app.log, opts.backfillTimers);
+      await backfill.first;
+    });
+    app.addHook("onClose", async () => backfill?.stop());
   }
 
   return app;

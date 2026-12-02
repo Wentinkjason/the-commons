@@ -3,17 +3,83 @@
 // Why one file: S2 (rooms) and S3 (chat) both need exactly these, and S4 (DMs) / Phase 2 (agents) will too.
 // Works when: rooms.test.ts + chat.test.ts + id-case.test.ts pass. Stale when: agents get their own auth (then
 // actorAuthor and loadAuthors must agree on agent naming), roles gain a fifth value, or ids stop being uuids (canonId).
-import { and, eq, inArray } from "drizzle-orm";
+// Phase 2 A1a: agent authors carry ownerId/modelLabel/gone, and publishMemberUpdated (S7's announceProfileChange,
+// generalized to agents) lives here (agents/agents.test.ts, accounts/profile-live.test.ts).
+// Phase 2 A2: toRoomMember/memberView take the full member row (an agent's RoomMember carries its room permissions),
+// and announceAgentAccess publishes on the bus's agent-access channel (rooms/agents.test.ts).
+//
+// LOCK ORDER (2026-12-02, verifier finding: postMessage's FOR SHARE on member rows ran before anything locked the room,
+// the reverse of removeRoomAgent / updateRoomAgent / leaveRoom / deleteAgent, a deadlock on real Postgres). Every
+// transaction takes row locks in this one order; core/lock-order.test.ts checks it from the SQL each service sends.
+//   1. ROOM rows first. A transaction that locks, updates or deletes an existing room_members or room_agent_state row
+//      first locks that room's rooms row: FOR UPDATE for writers (lockRoom: addAgentToRoom, updateRoomAgent,
+//      removeRoomAgent, updateRoomSettings, leaveRoom, changeRole), FOR KEY SHARE in postMessage (shareRoom: it only
+//      reads member rows FOR SHARE, so posts never block each other, while any writer above excludes it). Several
+//      rooms (deleteAgent): ascending id, all before step 2 (lockRooms).
+//   2. AGENT rows next: deleteAgent FOR UPDATE, addAgentToRoom FOR SHARE, postMessage FOR KEY SHARE on the agents it
+//      mentions (notifications.agent_id's foreign key takes that lock anyway; taken here it comes before step 3).
+//   3. Then room_agent_state and room_members rows, in any order: every transaction that contends for them holds
+//      step 1's lock on their room, so they are never fought over by two transactions at once.
+//      One exception to step 2 coming first (corrected 2026-12-02, verifier): inserting or upserting a room_agent_state
+//      row (addAgentToRoom, updateRoomAgent, bindSiblings, removeRoomAgent's block) takes FOR KEY SHARE through its
+//      foreign keys on the agent row and on the owner's users row AFTER state or member rows. It can't close a cycle:
+//      KEY SHARE waits only for FOR UPDATE, a delete or a key change, and on agent rows only deleteAgent takes one. It
+//      takes it after every room it touches is locked FOR UPDATE (step 1), so no transaction holding a state or member
+//      row in those rooms is running; in any other room it touches no row. On users rows, see "outside the chain".
+//   4. Last, rows the transaction creates or that nothing else holds: messages, message_mentions, notifications,
+//      reactions, audit_log (implicit FOR KEY SHARE from those inserts' foreign keys lands on rows steps 1-2 already
+//      hold, or on users rows, see below).
+// name_keys rows are NOT step-4 rows (corrected 2026-12-02): claimName (signup, updateProfile, createAgent,
+// updateAgent) locks other members' rows too (the key it wants, whoever holds it) as well as its own. It locks all of
+// them in one SELECT ... ORDER BY key FOR UPDATE before deleting or inserting any, so two renames onto each other's
+// old names can't deadlock (core/lock-order.test.ts); a claim then takes no further lock but leaf rows (audit_log; signup's session).
+// The other writers hold one name_keys row at a time: deleteAgent's holdName (its own agent's row, last) and the
+// startup backfill (single statements, no transaction). No transaction holding a name_keys row waits on a step 1-3
+// lock afterwards, so holdName at the end of deleteAgent can wait but never closes a cycle.
+// Outside the chain, each locking only its own row plus step-4 rows and name_keys rows (above), so none ever waits on
+// a step 1-3 lock while holding one: a users row FOR UPDATE (updateProfile, createAgent's caps), the invite row
+// (acceptInvite, then its new member row's FK key share on the room), a single agent row update (updateAgent,
+// rotateKey, revokeKey, updateAgentSelf, touchKey, revokeLeakedKeys), and markRead's one-statement update of the
+// reader's own member row (it holds nothing else, so it can wait but never close a cycle). A state insert waiting on a
+// users row FOR UPDATE therefore waits for a transaction that never needs its room, state or member rows. A new
+// transaction that touches member, agent-standing or agent rows joins the chain here and gets a line in
+// core/lock-order.test.ts.
+import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Actor, Author, RoomMember, RoomRole } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, auditLog, roomMembers, rooms, users } from "../db/schema.js";
 import { parseAvatar } from "../accounts/avatar.js";
 import { HttpError } from "../errors.js";
-import type { EventBus } from "../live/bus.js";
+import type { AgentAccessReason, EventBus } from "../live/bus.js";
+import { agentPerms } from "./access.js";
+import type { NameGate } from "./names.js";
 
-export interface Ctx { db: Db; bus: EventBus }
+/** `names`: the startup name gate (core/names.ts NameGate), closed until the name-key backfill has succeeded once. */
+export interface Ctx { db: Db; bus: EventBus; names: Readonly<NameGate> }
 export interface RequestMeta { ip?: string }
+/** A transaction handle (what db.transaction passes its callback). */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/**
+ * LOCK ORDER step 1 for writers: `SELECT ... FROM rooms WHERE id = $1 FOR UPDATE`, the one lock every writer of
+ * members' or agents' standing in a room takes first, so none of them reads another's half-done work.
+ */
+export async function lockRoom(tx: Tx | Db, roomId: string): Promise<void> {
+  await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, roomId)).for("update");
+}
+
+/** LOCK ORDER step 1 across several rooms (deleteAgent): FOR UPDATE in ascending id, so two of these can't cross. */
+export async function lockRooms(tx: Tx | Db, roomIds: string[]): Promise<void> {
+  const ids = [...new Set(roomIds)].sort();
+  if (!ids.length) return;
+  await tx.select({ id: rooms.id }).from(rooms).where(inArray(rooms.id, ids)).orderBy(asc(rooms.id)).for("update");
+}
+
+/** LOCK ORDER step 1 for postMessage: FOR KEY SHARE (what the message insert's foreign key takes anyway, taken first). */
+export async function shareRoom(tx: Tx | Db, roomId: string): Promise<void> {
+  await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, roomId)).for("key share");
+}
 
 export type RoomRow = typeof rooms.$inferSelect;
 export type MemberRow = typeof roomMembers.$inferSelect;
@@ -82,14 +148,23 @@ export async function loadProfiles(db: Db, who: { type: string; id: string }[]):
     for (const r of rows) out.set(`user:${r.id}`, { author: { type: "user", id: r.id, name: r.name, isAgent: false }, avatar: r.avatar });
   }
   if (agentIds.length) {
+    // Phase 2 (A1a): an agent author carries ownerId (know the owner by id, never by name), modelLabel, and
+    // gone: true once deleted (a tombstone keeps its name so old messages still read).
     const rows = await db
-      .select({ id: agents.id, name: agents.name, avatar: agents.avatar, ownerName: users.displayName })
+      .select({
+        id: agents.id, name: agents.name, avatar: agents.avatar, modelLabel: agents.modelLabel, status: agents.status,
+        ownerId: agents.ownerUserId, ownerName: users.displayName,
+      })
       .from(agents)
-      .innerJoin(users, eq(users.id, agents.ownerUserId))
+      .innerJoin(users, eq(users.id, agents.ownerUserId)) // owner FK is RESTRICT: the owner row always exists
       .where(inArray(agents.id, agentIds));
     for (const r of rows) {
       out.set(`agent:${r.id}`, {
-        author: { type: "agent", id: r.id, name: r.name, isAgent: true, ownerName: r.ownerName },
+        author: {
+          type: "agent", id: r.id, name: r.name, isAgent: true, ownerName: r.ownerName, ownerId: r.ownerId,
+          ...(r.modelLabel ? { modelLabel: r.modelLabel } : {}),
+          ...(r.status === "deleted" ? { gone: true } : {}),
+        },
         avatar: r.avatar,
       });
     }
@@ -97,7 +172,7 @@ export async function loadProfiles(db: Db, who: { type: string; id: string }[]):
   for (const w of who) {
     const k = keyOf(w);
     if (!out.has(k)) {
-      out.set(k, { author: { type: w.type as Author["type"], id: w.id, name: "(gone)", isAgent: w.type === "agent" }, avatar: null });
+      out.set(k, { author: { type: w.type as Author["type"], id: w.id, name: "(gone)", isAgent: w.type === "agent", gone: true }, avatar: null });
     }
   }
   return out;
@@ -112,7 +187,11 @@ export async function authorOf(db: Db, actor: Actor): Promise<Author> {
   return (await loadAuthors(db, [actor])).get(keyOf(actor))!;
 }
 
-export function toRoomMember(m: Pick<MemberRow, "memberType" | "memberId" | "role">, profile: Profile): RoomMember {
+/**
+ * A member row as RoomMember. Takes the full row (PHASE2-SPEC A2): an agent's RoomMember also carries
+ * `agent: {modelLabel?, post, react, scope, muted}`, read from room_members.permissions by core/access.ts only.
+ */
+export function toRoomMember(m: MemberRow, profile: Profile): RoomMember {
   const avatar = parseAvatar(profile.avatar);
   return {
     type: m.memberType,
@@ -122,10 +201,13 @@ export function toRoomMember(m: Pick<MemberRow, "memberType" | "memberId" | "rol
     isAgent: profile.author.isAgent,
     ...(profile.author.ownerName !== undefined ? { ownerName: profile.author.ownerName } : {}),
     ...(avatar ? { avatar } : {}),
+    ...(m.memberType === "agent"
+      ? { agent: { ...(profile.author.modelLabel ? { modelLabel: profile.author.modelLabel } : {}), ...agentPerms(m) } }
+      : {}),
   };
 }
 
-export async function memberView(db: Db, m: Pick<MemberRow, "memberType" | "memberId" | "role">): Promise<RoomMember> {
+export async function memberView(db: Db, m: MemberRow): Promise<RoomMember> {
   const who = { type: m.memberType, id: m.memberId };
   return toRoomMember(m, (await loadProfiles(db, [who])).get(keyOf(who))!);
 }
@@ -136,5 +218,50 @@ export async function publish(ctx: Ctx, event: Parameters<EventBus["publish"]>[0
     await ctx.bus.publish(event);
   } catch {
     /* live delivery is best-effort; clients re-sync from REST on reconnect */
+  }
+}
+
+/**
+ * Phase 2 A2: tell the agent-access channel (live/bus.ts) that an agent's membership or room permissions changed, after
+ * commit. A4a's hub closes that agent's sockets on it. Best-effort like every live event.
+ */
+export async function announceAgentAccess(ctx: Ctx, agentId: string, reason: AgentAccessReason) {
+  try {
+    await ctx.bus.publishAgentAccess({ agentId, reason });
+  } catch {
+    /* the agent's next request still meets the new rules: every service reads them from the database */
+  }
+}
+
+/**
+ * `member.updated` to every room `actor` is in, after a committed change to what RoomMember shows (name, avatar,
+ * model label). Data is that room's RoomMember, built by toRoomMember like GET members, so it never carries an email.
+ * `ownerRenamed`: a person's new name is also their agents' ownerName, so their (live) agents re-emit too.
+ * Replaces S7's people-only announceProfileChange (PHASE2-SPEC A1a). Best-effort: never throws; returns events sent.
+ */
+export async function publishMemberUpdated(ctx: Ctx, actor: Actor, opts: { ownerRenamed?: boolean } = {}): Promise<number> {
+  try {
+    const who: Actor[] = [actor];
+    if (actor.type === "user" && opts.ownerRenamed) {
+      const mine = await ctx.db
+        .select({ id: agents.id })
+        .from(agents)
+        .where(and(eq(agents.ownerUserId, actor.id), ne(agents.status, "deleted")));
+      who.push(...mine.map((a) => ({ type: "agent" as const, id: a.id })));
+    }
+    const rows = await ctx.db
+      .select()
+      .from(roomMembers)
+      .where(or(...who.map((w) => and(eq(roomMembers.memberType, w.type), eq(roomMembers.memberId, w.id)))));
+    if (!rows.length) return 0;
+    const profiles = await loadProfiles(ctx.db, who);
+    const at = new Date().toISOString();
+    for (const r of rows) {
+      const data = toRoomMember(r, profiles.get(keyOf({ type: r.memberType, id: r.memberId }))!);
+      await publish(ctx, { event: "member.updated", roomId: r.roomId, data, at });
+    }
+    return rows.length;
+  } catch {
+    return 0;
   }
 }

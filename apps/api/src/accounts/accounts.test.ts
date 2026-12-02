@@ -24,20 +24,23 @@ function sessionFrom(res: { cookies: { name: string; value: string }[] }) {
   return res.cookies.find((c) => c.name === SESSION_COOKIE)?.value;
 }
 
+// Phase 2 A1a: display names are unique site-wide (name_keys), so every signup here gets its own.
+let names = 0;
 async function signup(app: ReturnType<typeof buildApp>, email = freshEmail()) {
+  const displayName = `Test Person ${++names}`;
   const res = await app.inject({
     method: "POST",
     url: "/api/v1/auth/signup",
     headers: H,
-    payload: { email, password: PASSWORD, displayName: "Test Person" },
+    payload: { email, password: PASSWORD, displayName },
   });
-  return { res, email, sid: sessionFrom(res) };
+  return { res, email, displayName, sid: sessionFrom(res) };
 }
 
 describe("S1 accounts", () => {
   it("signup -> me", async () => {
     const app = buildApp({ db });
-    const { res, email, sid } = await signup(app);
+    const { res, email, displayName, sid } = await signup(app);
     expect(res.statusCode).toBe(201);
     expect(sid).toBeTruthy();
 
@@ -49,7 +52,7 @@ describe("S1 accounts", () => {
 
     const me = await app.inject({ method: "GET", url: "/api/v1/me", cookies: { [SESSION_COOKIE]: sid! } });
     expect(me.statusCode).toBe(200);
-    expect(me.json()).toMatchObject({ email, displayName: "Test Person", avatar: null, bio: null });
+    expect(me.json()).toMatchObject({ email, displayName, avatar: null, bio: null });
     expect(me.json().passwordHash).toBeUndefined();
 
     const [row] = await db.select().from(users).where(eq(users.email, email));

@@ -35,7 +35,7 @@
 // Stale when: the feed stops being oldest-first with newest-first pages (spec S3), the hub stops acknowledging a
 // subscribe with {op:"subscribed"} before it sends that room's events, messages gain a hard delete, or LiveSocket starts
 // replaying missed events itself (then the catch-up is redundant).
-import type { MessagePage, MessageView, Reaction, RoomMember } from "@commons/shared";
+import type { MentionRef, MessagePage, MessageView, Reaction, RoomMember } from "@commons/shared";
 import type { CommonsApi, LiveEvent } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { applyEdit, applyReactions, before, foldPage, insertSorted } from "./messages";
@@ -65,8 +65,11 @@ export interface RoomFeed {
   readonly state: FeedState;
   /** Scroll up: fetch the page before the oldest message. */
   loadOlder(): Promise<void>;
-  /** Post over REST; rejects like api.postMessage (the composer shows the error). */
-  send(body: string, replyTo?: string): Promise<void>;
+  /**
+   * Post over REST; rejects like api.postMessage (the composer shows the error). `mentions` are the composer's picks
+   * (PHASE2-SPEC "A3 mentions by id": the only way to mention an agent); sent only when there are any.
+   */
+  send(body: string, replyTo?: string, mentions?: MentionRef[]): Promise<void>;
   toggleReaction(m: MessageView, emoji: string): Promise<void>;
   stop(): void;
 }
@@ -308,12 +311,12 @@ export function openRoomFeed(opts: {
       emit("older");
     },
 
-    async send(body, replyTo) {
+    async send(body, replyTo, mentions) {
       const seq = ++tick;
       inFlight.add(seq);
       let m: MessageView;
       try {
-        m = await api.postMessage(roomId, { body, replyTo });
+        m = await api.postMessage(roomId, { body, replyTo, ...(mentions?.length ? { mentions } : {}) });
       } catch (e) {
         done(seq);
         throw e;

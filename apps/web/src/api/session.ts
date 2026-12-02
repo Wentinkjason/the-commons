@@ -9,7 +9,10 @@
 // auth.tsx so it is tested without a DOM.
 // Review round 3: a manual sign-out (or sign-in) in this tab ends a re-check in flight (sessionChanged): its answer is
 // about the old cookie, and a late 401 used to sign out the NEXT person who signed in here.
-// How to tell it works: the watchSessionEnd tests in live-socket.test.ts pass; in a browser, sign out in a second tab
+// Round 4: signOut ends the re-check only AFTER the server answered the logout. Ended first, a logout that failed on
+// the network left a session the server had already ended shown as signed in, with nothing checking any more. signIn
+// and signOut are what AuthProvider (auth.tsx) runs, kept here so the tests drive the same code.
+// How to tell it works: the watchSessionEnd / signOut tests in live-socket.test.ts pass; in a browser, sign out in a second tab
 // and the first one lands on the sign-in page instead of hammering /ws.
 // Stale when: the API stops closing sockets with 4001 (live/hub.ts SESSION_ENDED_CLOSE), /me stops answering 401 for
 // a dead session, or sessions get a refresh flow (then "re-check" should become "refresh, then re-check").
@@ -78,4 +81,33 @@ export function watchSessionEnd(
       clearTimeout(timer);
     },
   };
+}
+
+/**
+ * Sign in or up by hand (AuthProvider.login / signup): once the server answered with the new person, a re-check of
+ * the old cookie still in flight ends, then the new person is shown. A failed request changes nothing (it throws).
+ */
+export async function signIn(
+  call: () => Promise<Me>,
+  watch: () => SessionWatch | undefined,
+  setMe: (me: Me | undefined) => void,
+): Promise<void> {
+  const m = await call();
+  watch()?.sessionChanged();
+  setMe(m);
+}
+
+/**
+ * Sign out by hand (AuthProvider.logout). The re-check ends only once the server answered: if POST /auth/logout fails
+ * (network, 5xx) it throws and nothing changes here, so a /me re-check already running keeps going and still signs
+ * me out if the server had ended the session (round 4).
+ */
+export async function signOut(
+  api: Pick<CommonsApi, "logout">,
+  watch: () => SessionWatch | undefined,
+  setMe: (me: Me | undefined) => void,
+): Promise<void> {
+  await api.logout();
+  watch()?.sessionChanged();
+  setMe(undefined);
 }

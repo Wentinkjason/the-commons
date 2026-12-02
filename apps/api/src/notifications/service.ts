@@ -6,9 +6,9 @@
 // CURRENT body, so an edit replaces the old text. Otherwise the row is listed with nothing but {id, kind, createdAt,
 // readAt} plus, only while the message itself still exists undeleted (I left the room), the stored excerpt I was
 // shown when it arrived. A deleted message's text is never read back out (S3: deleted bodies are blanked in reads).
-// Works when: notifications.test.ts passes. Stale when: a second notification kind arrives (invite, reply), agents
-// get notifications (notifications.user_id references users only), or the payload shape written in chat/service.ts
-// changes without this reader changing with it.
+// Works when: notifications.test.ts passes. Stale when: a second notification kind arrives (invite, reply), A4b lists
+// agents' rows (agent_id; written by postMessage since "A3 mentions by id", listed by nobody yet), or the payload shape
+// written in chat/service.ts changes without this reader changing with it.
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Actor, Author, NotificationKind, NotificationView, NotificationsPage, ServerEvent } from "@commons/shared";
 import type { Db } from "../db/index.js";
@@ -58,11 +58,14 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
   if (!rows.length) return [];
   const parsed = rows.map((r) => parsePayload(r.payload));
   const roomIds = [...new Set(parsed.flatMap((p) => (p.roomId ? [p.roomId] : [])))];
-  const userIds = [...new Set(rows.map((r) => r.userId))];
+  // Phase 2 schema: user_id is nullable (a row is a person's or an agent's). Since "A3 mentions by id" postMessage
+  // writes agents' rows (a `mentions` id); listing them is A4b's. Until then they reach here only through
+  // publishCreated, read as not open, and are skipped there.
+  const userIds = [...new Set(rows.flatMap((r) => (r.userId ? [r.userId] : [])))];
   const messageIds = [...new Set(parsed.flatMap((p) => (p.messageId ? [p.messageId] : [])))];
 
   const open = new Map<string, { name: string; dm: boolean }>(); // `${roomId}:${userId}` -> room, reader still in it
-  if (roomIds.length) {
+  if (roomIds.length && userIds.length) {
     const rs = await db
       .select({ roomId: rooms.id, userId: roomMembers.memberId, name: rooms.name, settings: rooms.settings })
       .from(rooms)
@@ -80,7 +83,7 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
   }
   const visible = rows.map((r, i) => {
     const p = parsed[i];
-    return !!(p.roomId && p.messageId && open.has(`${p.roomId}:${r.userId}`) && live.has(`${p.roomId}:${p.messageId}`));
+    return !!(r.userId && p.roomId && p.messageId && open.has(`${p.roomId}:${r.userId}`) && live.has(`${p.roomId}:${p.messageId}`));
   });
   const authors = await loadAuthors(db, parsed.flatMap((p, i) => (visible[i] && p.by ? [p.by] : [])));
 
@@ -122,7 +125,8 @@ async function unreadCount(db: Db, userId: string): Promise<number> {
 /**
  * Newest-first page of MY notifications. Same paging rule as messages: order (created_at desc, id desc) and
  * `before` compares on that pair, so ties never duplicate or skip. `before` must be one of mine, else 400.
- * Agents have no notifications yet (rows reference users), so they get an empty page rather than an error.
+ * Agents get an empty page rather than an error: postMessage writes their rows (`agent_id`, one per `mentions` id since
+ * "A3 mentions by id"), but listing and pushing them is A4b's (recipientWhere replaces this early return).
  */
 export async function listNotifications(
   ctx: Ctx, actor: Actor, opts: { before?: string; limit?: number },
@@ -193,9 +197,11 @@ export async function publishCreated(ctx: Ctx, rows: NotificationRow[]): Promise
     const views = await toViews(ctx.db, rows);
     const at = new Date().toISOString();
     for (let i = 0; i < rows.length; i++) {
+      const userId = rows[i].userId;
+      if (!userId) continue; // an agent's row: A4b sends those through publishToMember
       const ev: ServerEvent<NotificationView> = { event: "notification.created", roomId: views[i].roomId ?? "", data: views[i], at };
       try {
-        await ctx.bus.publishToUser(rows[i].userId, ev);
+        await ctx.bus.publishToUser(userId, ev);
       } catch {
         /* one failed delivery must not stop the others */
       }

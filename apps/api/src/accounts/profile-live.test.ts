@@ -2,7 +2,8 @@
 // WHY: an avatar change once only showed for others after a reload; these pin the fix end to end
 // (PATCH /me -> bus -> hub -> another person's socket) on a real listening server and real `ws` clients.
 // Works when: all pass under `npm test` (in-memory PGlite, ephemeral port, no Docker).
-// Stale when: member.updated's payload or trigger rules change (PHASE1-SPEC S7 decisions) or agents get profiles.
+// Stale when: member.updated's payload or trigger rules change (PHASE1-SPEC S7 decisions). Agent renames and an
+// owner's rename re-emitting for their agents are tested in agents/agents.test.ts (PHASE2-SPEC A1a).
 // Negative cases ("receives nothing") use a fence instead of a sleep: the bus delivers in publish order over one
 // socket, so if the fence event arrives and no member.updated came before it, none was sent.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,7 +17,7 @@ import type { Db } from "../db/index.js";
 import type { EventBus } from "../live/bus.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
-import { profileChanged } from "./profile-live.js";
+import { profileChanged } from "./service.js"; // Phase 2 A1a: the publish moved to core/common.ts publishMemberUpdated
 
 let db: Db;
 let close: () => Promise<void>;
@@ -226,6 +227,8 @@ describe("S7 member.updated (live profile updates)", () => {
       subscribeUsers: () => () => undefined,
       publishSessionEnded: () => { throw new Error("bus down"); }, // repair: session channel
       subscribeSessionEnded: () => () => undefined,
+      publishAgentAccess: () => { throw new Error("bus down"); }, // Phase 2 A2: agent access channel
+      subscribeAgentAccess: () => () => undefined,
       close: () => undefined,
     };
     const app2 = buildApp({ db, bus: throwing });

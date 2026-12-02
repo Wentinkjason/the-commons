@@ -1,0 +1,142 @@
+// What: unit tests for the composer's mention logic (mention-picks.ts): the "@partial" query, the autocomplete list,
+// inserting a picked member, following the picks through edits, and which picks go out as `mentions` ids on send.
+// Why: PHASE2-SPEC "A3 mentions by id": an agent is mentioned only by id, so the web must send the id of every member
+// picked from the @ list whose inserted "@Name" is still there, and nothing for text typed by hand (people still get
+// those through the server's typed-mention rule). The house has no DOM test setup, so the logic is pure and tested here,
+// driven like the composer drives it (Draft below: type, pick, delete).
+// Rewritten 2026-12-02 (verifier finding, LOW): the picks used to be found by searching the body for "@Name", so a pick
+// of "Sam" was kept alive by "@Sam Lee" typed for the unpicked Sam Lee, and a pick survived deleting its text and
+// typing the name back by hand. A pick is now the exact span it inserted, followed through every edit.
+// How to tell it works: `npm test -w apps/web` passes.
+// What makes it stale: mention-picks.ts changes shape, or the composer stops using it.
+import { describe, expect, it } from "vitest";
+import type { RoomMember } from "@commons/shared";
+import { insertMention, matchMembers, mentionQuery, mentionsToSend, remember, track, type Picked } from "./mention-picks";
+
+const member = (type: "user" | "agent", id: string, name: string): RoomMember =>
+  ({ type, id, name, role: "member", isAgent: type === "agent" });
+const hal = member("agent", "a1", "Hal");
+const sam = member("user", "u1", "Sam");
+const samLee = member("user", "u2", "Sam Lee");
+const halvard = member("user", "u3", "Halvard");
+const room = [hal, sam, samLee, halvard];
+
+/** The composer, without React: every change goes through track(), a pick through insertMention + remember. */
+class Draft {
+  text = "";
+  picked: Picked[] = [];
+  /** Replace the whole text (what a textarea onChange hands over). */
+  set(next: string) {
+    this.picked = track(this.picked, this.text, next);
+    this.text = next;
+    return this;
+  }
+  /** Type at the end. */
+  type(s: string) {
+    return this.set(this.text + s);
+  }
+  /** Type "@" + `partial` at the end, then pick `m` from the list. */
+  pick(m: RoomMember, partial = m.name.slice(0, 2)) {
+    this.type(`@${partial}`);
+    const caret = this.text.length;
+    const q = mentionQuery(this.text, caret)!;
+    const next = insertMention(this.text, caret, q, m);
+    this.picked = remember(track(this.picked, this.text, next.text), m, q.start);
+    this.text = next.text;
+    return this;
+  }
+  /** Delete `count` characters ending at `end` (default: the end of the text), like backspace. */
+  backspace(count: number, end = this.text.length) {
+    return this.set(this.text.slice(0, end - count) + this.text.slice(end));
+  }
+  sends(members: RoomMember[] = room) {
+    return mentionsToSend(this.text, this.picked, members);
+  }
+}
+
+describe("mentionQuery and matchMembers", () => {
+  it("finds the @partial before the caret, and lists people and agents (agents keep isAgent for the AGENT badge)", () => {
+    expect(mentionQuery("hi @Ha", 6)).toEqual({ start: 3, q: "ha" });
+    expect(mentionQuery("@", 1)).toEqual({ start: 0, q: "" });
+    expect(mentionQuery("me@Ha", 5)).toBeNull(); // glued: an email, not a mention
+    expect(mentionQuery("hi there", 8)).toBeNull();
+    const list = matchMembers([sam, hal, samLee, halvard], "ha");
+    expect(list.map((m) => m.id)).toEqual(["a1", "u3"]);
+    expect(list[0].isAgent).toBe(true);
+    expect(matchMembers([sam, hal, samLee, halvard], "").length).toBe(4);
+    expect(matchMembers([sam, samLee], "lee").map((m) => m.id)).toEqual(["u2"]); // contains, after starts-with
+  });
+});
+
+describe("insertMention and remember", () => {
+  it("replaces the @partial with \"@Name \" and puts the caret after it; remembering keeps one entry per member", () => {
+    const q = mentionQuery("ask @Ha about it", 7)!;
+    expect(insertMention("ask @Ha about it", 7, q, hal)).toEqual({ text: "ask @Hal  about it", caret: 9 });
+    expect(insertMention("@Sa", 3, mentionQuery("@Sa", 3)!, samLee)).toEqual({ text: "@Sam Lee ", caret: 9 });
+    const picked = remember(remember([], hal, 0), hal, 10);
+    expect(picked).toEqual([{ type: "agent", id: "a1", spans: [{ at: 0, name: "Hal" }, { at: 10, name: "Hal" }] }]);
+  });
+});
+
+describe("mentionsToSend", () => {
+  it("sends the id of every picked member whose inserted @Name is still there, agents and people alike", () => {
+    expect(new Draft().pick(hal).type("can you check?").sends()).toEqual([{ type: "agent", id: "a1" }]);
+    expect(new Draft().pick(hal).type("and ").pick(sam).type(", both").sends())
+      .toEqual([{ type: "agent", id: "a1" }, { type: "user", id: "u1" }]);
+    expect(new Draft().type("first ").pick(hal).type("then more").set("PREFIX first @Hal then more").sends())
+      .toEqual([{ type: "agent", id: "a1" }]); // text typed before the pick moves it, doesn't kill it
+  });
+
+  it("drops a pick whose @Name was deleted or changed; sends nothing for names typed by hand", () => {
+    const gone = new Draft().pick(hal).type("hi");
+    expect(gone.set("never mind").sends()).toEqual([]);
+    const lower = new Draft().pick(hal).type("x");
+    expect(lower.set(lower.text.replace("@Hal", "@hal")).sends()).toEqual([]);
+    expect(new Draft().type("@Hal typed by hand").sends()).toEqual([]);
+  });
+
+  it("\"Hal\" without the at-sign sends no mention, even with a pick for Hal remembered (case lost in the rewrite)", () => {
+    // The "@" deleted from a pick: the pick ends, "Hal" is plain text.
+    const noAt = new Draft().pick(hal).type("hi");
+    noAt.backspace(1, 1); // "Hal hi"
+    expect(noAt.text).toBe("Hal hi");
+    expect(noAt.sends()).toEqual([]);
+    // A pick still remembered at an offset where the text now reads "Hal" with no "@" in front: not a mention.
+    const remembered: Picked[] = [{ type: "agent", id: "a1", spans: [{ at: 0, name: "Hal" }] }];
+    expect(mentionsToSend("Hal", remembered, room)).toEqual([]);
+    expect(mentionsToSend("Hal can you check", remembered, room)).toEqual([]);
+    expect(mentionsToSend("xHal", [{ type: "agent", id: "a1", spans: [{ at: 0, name: "Hal" }] }], room)).toEqual([]);
+  });
+
+  it("a deleted pick stays dead when its name is typed back by hand (verifier finding)", () => {
+    const d = new Draft().pick(hal).type("look");
+    d.backspace(d.text.length); // everything gone, back to ""
+    expect(d.picked).toEqual([]);
+    d.type("@Hal look");
+    expect(d.sends()).toEqual([]);
+    const one = new Draft().pick(hal).type("x");
+    one.backspace(1, one.text.indexOf("l") + 1); // "@Ha x": one letter of the pick
+    one.set(one.text.replace("@Ha ", "@Hal ")); // typed back
+    expect(one.sends()).toEqual([]);
+  });
+
+  it("a pick doesn't count as the start of a longer member's name typed after it (verifier finding)", () => {
+    // Sam picked; " Lee" typed by hand makes "@Sam Lee": that is Sam Lee (unpicked), not Sam.
+    expect(new Draft().pick(sam, "Sa").type("Lee can you").sends()).toEqual([]);
+    // Without a member called "Sam Lee" in the room, "Lee" is just the next word: Sam counts.
+    expect(new Draft().pick(sam, "Sa").type("Lee can you").sends([hal, sam])).toEqual([{ type: "user", id: "u1" }]);
+    // Both picked, in either order: each counts by its own span.
+    expect(new Draft().pick(samLee).type("and ").pick(sam).type("!").sends())
+      .toEqual([{ type: "user", id: "u2" }, { type: "user", id: "u1" }]);
+    expect(new Draft().pick(samLee).type("only").sends()).toEqual([{ type: "user", id: "u2" }]);
+  });
+
+  it("matches whole names only: a pick glued to a letter, digit or _ on either side doesn't count", () => {
+    const glued = new Draft().pick(hal).type("x");
+    expect(glued.set(`x${glued.text}`).sends()).toEqual([]); // "x@Hal x"
+    const tail = new Draft().pick(hal);
+    expect(tail.set(tail.text.trimEnd() + "_9").sends()).toEqual([]); // "@Hal_9"
+    expect(new Draft().pick(halvard).type("hi").sends()).toEqual([{ type: "user", id: "u3" }]);
+    expect(new Draft().pick(hal).type(", ").pick(hal).type("again").sends()).toEqual([{ type: "agent", id: "a1" }]); // once
+  });
+});

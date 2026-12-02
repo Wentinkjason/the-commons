@@ -23,6 +23,35 @@ describe("mock API", () => {
     expect(meInDm.name).toBe("Jay");
   });
 
+  // PHASE2-SPEC "A3 mentions by id": the mock answers like the API: a `mentions` id must be a member of the room, and
+  // only an id (never the agent's name typed by hand) makes the mock agent reply.
+  it("postMessage: a mentions id outside the room is 400; an agent replies only when mentioned by id", async () => {
+    await mockApi.login({ email: "jason@example.com", password: "long enough password" });
+    const room = (await mockApi.listRooms()).find((r) => !r.dm)!;
+    const agent = (await mockApi.listMembers(room.id)).find((m) => m.isAgent)!;
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      // Run the mock's timers, and hold the outcome (a rejection caught at once, so it is never unhandled).
+      const settle = async <T>(p: Promise<T>): Promise<{ value?: T; error?: unknown }> => {
+        const outcome = p.then((value) => ({ value }), (error: unknown) => ({ error }));
+        await vi.advanceTimersByTimeAsync(3000);
+        return outcome;
+      };
+      const refused = await settle(mockApi.postMessage(room.id, { body: "hi", mentions: [{ type: "user", id: "u_nobody" }] }));
+      expect(refused.error).toMatchObject({ status: 400, message: "Not in this room: u_nobody" });
+      const typed = (await settle(mockApi.postMessage(room.id, { body: `@${agent.name} typed by hand` }))).value!;
+      const picked = (await settle(mockApi.postMessage(room.id, { body: `@${agent.name} picked`, mentions: [{ type: "agent", id: agent.id }] }))).value!;
+      await vi.advanceTimersByTimeAsync(3000);
+      vi.useRealTimers();
+      const page = await mockApi.listMessages(room.id);
+      const repliesTo = (id: string) => page.messages.filter((m) => m.author.id === agent.id && m.replyTo === id);
+      expect(repliesTo(typed.id)).toEqual([]);
+      expect(repliesTo(picked.id)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the seeded mention is never in the future (loaded at 10:00 local, before the 19:12 seed time)", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

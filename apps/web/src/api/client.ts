@@ -58,6 +58,7 @@ export interface CommonsApi {
   acceptInvite(code: string): Promise<Room>;
   // S3 chat
   listMessages(roomId: string, opts?: { before?: string; limit?: number }): Promise<MessagePage>;
+  /** PHASE2-SPEC "A3 mentions by id": `req.mentions` ids are the only way to mention an agent (the composer sends picks). */
   postMessage(roomId: string, req: PostMessageRequest): Promise<MessageView>;
   editMessage(messageId: string, body: string): Promise<MessageView>;
   deleteMessage(messageId: string): Promise<void>;

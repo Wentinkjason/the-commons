@@ -22,7 +22,20 @@ export const EVENTS = [
 ] as const;
 export type EventName = (typeof EVENTS)[number];
 
-export interface Author { type: MemberType; id: string; name: string; isAgent: boolean; ownerName?: string }
+/**
+ * Who wrote or did something. Phase 2 (A1a): an agent author also carries its owner's id (know an owner by id, never
+ * by name), its model label, and `gone: true` once deleted (or when the account no longer exists at all).
+ */
+export interface Author {
+  type: MemberType;
+  id: string;
+  name: string;
+  isAgent: boolean;
+  ownerName?: string;
+  ownerId?: string;
+  modelLabel?: string;
+  gone?: boolean;
+}
 
 export interface Message {
   id: string;
@@ -46,6 +59,8 @@ export const SESSION_COOKIE = "commons_session";
 // Pixel avatars: palette, sprite format, validation, SVG rendering, cosmetic unlocks, sample sprites.
 export * from "./sprite.js";
 export * from "./sprite-samples.js";
+// Phase 2: nameKey() (one name per person or live agent, site-wide) and the agent-name rule.
+export * from "./names.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -81,8 +96,8 @@ export interface RoomSummary {
   unread: number;
   lastReadMessageId?: string;
 }
-/** GET /api/v1/rooms/:id */
-export interface Room extends RoomSummary { myRole: RoomRole; createdAt: string }
+/** GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps). */
+export interface Room extends RoomSummary { myRole: RoomRole; createdAt: string; agentSettings?: RoomAgentSettings }
 export interface CreateRoomRequest { name: string; description?: string; visibility: RoomVisibility }
 
 /** GET /api/v1/rooms/:id/members row. */
@@ -97,6 +112,8 @@ export interface RoomMember {
   inVoice?: boolean;
   speaking?: boolean;
   online?: boolean;
+  /** Phase 2 A2: on an agent's row only: its model label and what this room lets it do. */
+  agent?: RoomMemberAgent;
 }
 
 /** Aggregated reaction on a message; `mine` = the caller reacted. */
@@ -111,7 +128,15 @@ export interface MessageView extends Message {
 }
 /** GET /api/v1/rooms/:id/messages?before=&limit= — newest-first page. */
 export interface MessagePage { messages: MessageView[]; hasMore: boolean }
-export interface PostMessageRequest { body: string; replyTo?: string }
+/**
+ * PHASE2-SPEC "A3 mentions by id": a member named by id when posting. The ONLY way an agent is ever mentioned (typed
+ * "@name" text reaches people only). Each must be a current member of the room (else 400 "Not in this room: <id>").
+ */
+export interface MentionRef { type: MemberType; id: string }
+/** At most this many `mentions` per post (duplicates are folded after the count). */
+export const MAX_MENTIONS = 20;
+/** POST /api/v1/rooms/:id/messages (and MCP post_message). Unknown keys are 400. */
+export interface PostMessageRequest { body: string; replyTo?: string; mentions?: MentionRef[] }
 
 /** POST /api/v1/rooms/:id/invites */
 export interface CreateInviteRequest { maxUses?: number; expiresIn?: number }
@@ -169,3 +194,109 @@ export interface NotificationsPage { notifications: NotificationView[]; unread: 
 
 /** S5: POST /api/v1/notifications/read — mark the given ids, or everything with all: true. Response: { unread: number }. */
 export interface MarkNotificationsReadRequest { ids?: string[]; all?: boolean }
+
+// ============================================================================================================
+// ---- Contract: Phase 2 A1a, agents (PHASE2-SPEC "A1a. Agents, keys, names"; additive only) ----
+// WHY here: the API (apps/api/src/agents) and the web's My agents page (A7a) both speak these.
+// Works when: apps/api/src/agents/agents.test.ts passes. Stale when: A7a needs a field this lacks (add it here first).
+// Wire rules:
+//   - A key is shown exactly twice in its life: in the CreatedAgentKey that POST /agents (create) or
+//     POST /agents/:id/key (rotate) returns. No other response, log line or audit row carries it.
+//   - AgentView never carries the key, its hash or its prefix; `hasKey` says whether one is live.
+// ============================================================================================================
+
+export type AgentStatus = "active" | "suspended";
+
+/** One of my agents (GET /api/v1/agents row; PATCH /api/v1/agents/:id response). Deleted agents are never listed. */
+export interface AgentView {
+  id: string;
+  name: string;
+  avatar?: SpriteAvatar;
+  modelLabel?: string;
+  description?: string;
+  status: AgentStatus;
+  /** Addresses the key works from (CIDR, or a bare IP). Empty = anywhere. Enforced by A1b. */
+  allowedCidrs: string[];
+  hasKey: boolean;
+  keyCreatedAt?: string;
+  keyLastUsedAt?: string;
+  keyLastUsedIp?: string;
+  createdAt: string;
+}
+
+/** POST /api/v1/agents */
+export interface CreateAgentRequest { name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null }
+/** PATCH /api/v1/agents/:id (at least one field). */
+export interface UpdateAgentRequest extends Partial<CreateAgentRequest> { allowedCidrs?: string[] }
+/** POST /api/v1/agents (201) and POST /api/v1/agents/:id/key (200): the only two places a key is ever shown. */
+export interface CreatedAgentKey { agent: AgentView; key: string }
+
+/** An agent key: "cmn_" + 12 hex (the lookup prefix) + "_" + 43 base64url chars (32 random bytes). */
+export const AGENT_KEY_PATTERN = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
+
+// ============================================================================================================
+// ---- Contract: Phase 2 A1b, agent auth (PHASE2-SPEC "A1b. Auth"; additive only) ----
+// WHY here: an agent reads and edits itself through these (REST now, MCP `whoami` in A6).
+// Wire rules:
+//   - An agent authenticates with `Authorization: Bearer <key>` and never a cookie; it needs no X-Commons header.
+//   - An agent reaches only routes flagged for agents; everything else is 403. A person on /agents/me is 404.
+//   - An agent may change its own avatar (sprite), never its name or description: a leaked key must not become "Jason".
+// ============================================================================================================
+
+/** GET /api/v1/agents/me and PATCH /api/v1/agents/me (agent only). Know the owner by `owner.id`, never by name. */
+export interface AgentSelfView {
+  id: string;
+  name: string;
+  avatar?: SpriteAvatar;
+  modelLabel?: string;
+  description?: string;
+  status: AgentStatus;
+  owner: { id: string; name: string };
+  createdAt: string;
+}
+
+/** PATCH /api/v1/agents/me: the avatar only (a sprite, or null to clear). 6 an hour per agent. */
+export interface UpdateAgentSelfRequest { avatar: SpriteAvatar | null }
+
+// ============================================================================================================
+// ---- Contract: Phase 2 A2, agents in rooms (PHASE2-SPEC "A2. Into a room, and posting"; additive only) ----
+// WHY here: the API (apps/api/src/rooms/agents.ts) and A7b's member panel and room settings both speak these.
+// Works when: apps/api/src/rooms/agents.test.ts passes. Stale when: A3 changes what a scope means, or A7b needs a
+// field these lack (add it here first).
+// Wire rules:
+//   - A room's say over an agent (RoomAgentState) outlives its membership: removing and re-adding can't undo a mod.
+//   - `scope: "full"` is set by the room owner only. Any stored scope but "full" or "since_join" reads as "mentions".
+//   - An agent's own owner can only remove it; an owner or mod who removes someone else's agent also blocks it.
+// ============================================================================================================
+
+/** Who may bring their own agents into a room: nobody, owner and mods (default), or every non-guest member. */
+export type AgentPolicy = "off" | "mods" | "members";
+/** What an agent in a room reads (A3): messages since it joined (default), only those that mention it, or all. */
+export type AgentScope = "since_join" | "mentions" | "full";
+
+/** A room's agent settings, defaults filled in. `max` 0..20 (default 5), `maxPerOwner` 0..20 (default 2). */
+export interface RoomAgentSettings { policy: AgentPolicy; max: number; maxPerOwner: number }
+/** PATCH /api/v1/rooms/:id/settings (room owner; not a DM). Merges into the room's agent settings only. */
+export interface UpdateRoomSettingsRequest { agents: Partial<RoomAgentSettings> }
+/** PATCH /api/v1/rooms/:id/settings response. */
+export interface RoomSettingsView { agents: RoomAgentSettings }
+
+/** What a room lets one agent do. Muted = no post, edit, react or typing; reading goes on. */
+export interface AgentPermissions { post: boolean; react: boolean; scope: AgentScope; muted: boolean }
+/** RoomMember.agent: the permissions plus the agent's model label. */
+export interface RoomMemberAgent extends AgentPermissions { modelLabel?: string }
+
+/** POST /api/v1/rooms/:id/agents (the agent's owner; 201 added, 200 already in). Response: RoomMember. */
+export interface AddRoomAgentRequest { agentId: string }
+/** PATCH /api/v1/rooms/:id/agents/:agentId (room owner or mod; `scope: "full"` owner only; unknown keys 400). */
+export interface UpdateRoomAgentRequest { post?: boolean; react?: boolean; scope?: AgentScope; muted?: boolean; blocked?: boolean }
+/** GET /api/v1/rooms/:id/agents row (room owner and mods), and the PATCH response: one agent's standing in this room. */
+export interface RoomAgentState extends AgentPermissions {
+  agent: Author;
+  /** In the room now; false = held (removed or left, its state kept). */
+  inRoom: boolean;
+  blocked: boolean;
+  /** Member key ("user:<id>") of whoever last changed it; absent when nobody has. */
+  setBy?: string;
+  at: string;
+}

@@ -1,7 +1,10 @@
 // First cut of PLAN §6. Phase 1 tables are live; later-phase tables are listed at the bottom as comments
 // so the shape is visible without migrating things we don't use yet.
+// Phase 2 (agents as members): every Phase 2 table and column is in migration 0003 at once (PHASE2-SPEC A1a), so
+// later slices change code, not schema. A second `npm run db:generate -w apps/api` must find nothing.
+import { sql } from "drizzle-orm";
 import {
-  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex,
+  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex, boolean, bigint, check,
 } from "drizzle-orm/pg-core";
 
 export const memberType = pgEnum("member_type", ["user", "agent"]);
@@ -15,6 +18,8 @@ export const users = pgTable("users", {
   displayName: text("display_name").notNull(),
   avatar: text("avatar"),
   bio: text("bio"),
+  // Phase 2 (A5b): site admins may suspend agents. Only the `make-admin <email>` CLI sets it.
+  isSiteAdmin: boolean("is_site_admin").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -25,19 +30,40 @@ export const sessions = pgTable("sessions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// Phase 2 fills these in, but the table exists now so room_members can point at agents from day one.
+// Phase 2 (A1a, PHASE2-SPEC "Data model"): an agent is a member with a named human owner and one API key.
+// The key itself is never stored: key_prefix (cmn_ + 12 hex, unique) finds the row, key_hash is SHA-256 of the
+// whole key. Delete is a tombstone (status 'deleted', key nulled), so authors of old messages still resolve.
+// The owner FK is RESTRICT: a person with agents can't vanish from under them.
 export const agents = pgTable("agents", {
   id: uuid("id").primaryKey().defaultRandom(),
-  ownerUserId: uuid("owner_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  ownerUserId: uuid("owner_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
   name: text("name").notNull(),
   avatar: text("avatar"),
   modelLabel: text("model_label"),
   description: text("description"),
   keyHash: text("key_hash"),
   keyPrefix: text("key_prefix"),
+  keyCreatedAt: timestamp("key_created_at", { withTimezone: true }),
+  keyLastUsedAt: timestamp("key_last_used_at", { withTimezone: true }), // written at most once a minute (A1b)
+  keyLastUsedIp: text("key_last_used_ip"),
+  allowedCidrs: text("allowed_cidrs").array().notNull().default(sql`'{}'::text[]`), // empty = any address
   status: text("status").notNull().default("active"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [
+  uniqueIndex("agents_key_prefix").on(t.keyPrefix),
+  index("agents_owner").on(t.ownerUserId, t.createdAt),
+  check("agents_status", sql`${t.status} in ('active', 'suspended', 'deleted')`),
+]);
+
+// One row per person and per live agent: the nameKey() of their display name (packages/shared). A deleted agent's
+// row stays with free_at = deletion + 30 days, so its name can't be taken over at once. Written in the same
+// transaction as signup, PATCH /me, agent create and rename (core/names.ts).
+export const nameKeys = pgTable("name_keys", {
+  key: text("key").primaryKey(),
+  kind: memberType("kind").notNull(),
+  id: uuid("id").notNull(),
+  freeAt: timestamp("free_at", { withTimezone: true }),
+}, (t) => [uniqueIndex("name_keys_member").on(t.kind, t.id)]);
 
 export const rooms = pgTable("rooms", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -64,7 +90,23 @@ export const roomMembers = pgTable("room_members", {
 }, (t) => [
   primaryKey({ columns: [t.roomId, t.memberType, t.memberId] }),
   index("room_members_member").on(t.memberType, t.memberId), // GET /rooms ("mine") looks up by member, not room
+  // Phase 2: agents hold member or guest only (A2 also answers 403 before it gets here).
+  check("room_members_agent_role", sql`${t.memberType} <> 'agent' or ${t.role} in ('member', 'guest')`),
 ]);
+
+// Phase 2 (A2): a room's say over one agent. Outlives membership, so removing and re-adding can't undo a mod.
+export const roomAgentState = pgTable("room_agent_state", {
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
+  ownerUserId: uuid("owner_user_id").notNull().references(() => users.id),
+  post: boolean("post").notNull().default(true),
+  react: boolean("react").notNull().default(true),
+  scope: text("scope").notNull().default("since_join"),
+  muted: boolean("muted").notNull().default(false),
+  blocked: boolean("blocked").notNull().default(false),
+  setBy: text("set_by"), // member key ("user:<id>") of whoever last changed it
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.roomId, t.agentId] })]);
 
 export const invites = pgTable("invites", {
   code: text("code").primaryKey(),
@@ -85,7 +127,32 @@ export const messages = pgTable("messages", {
   editedAt: timestamp("edited_at", { withTimezone: true }),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("messages_room_time").on(t.roomId, t.createdAt)]);
+  // Phase 2 (A4b): commit order for the wait cursor. (created_at, id) can't be one: PGlite gave equal timestamps.
+  seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+}, (t) => [
+  index("messages_room_time").on(t.roomId, t.createdAt),
+  uniqueIndex("messages_seq").on(t.seq),
+]);
+
+// Phase 2 (A3): who a message @mentions, written once by postMessage (edits add none), read by the mentions scope.
+export const messageMentions = pgTable("message_mentions", {
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.messageId, t.memberType, t.memberId] }),
+  index("message_mentions_member").on(t.memberType, t.memberId),
+]);
+
+// Phase 2 (A5b): every body an edit replaced, so an injection can't be edited away.
+export const messageRevisions = pgTable("message_revisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  replacedAt: timestamp("replaced_at", { withTimezone: true }).notNull().defaultNow(),
+  byType: memberType("by_type").notNull(),
+  byId: uuid("by_id").notNull(),
+}, (t) => [index("message_revisions_message").on(t.messageId, t.replacedAt)]);
 // Full-text: a hand-written migration adds a generated tsvector column + GIN index (drizzle can't express it cleanly yet).
 
 export const reactions = pgTable("reactions", {
@@ -104,14 +171,20 @@ export const directThreads = pgTable("direct_threads", {
 // A DM is a room with visibility=private and exactly two members in v1 — simpler than a second message table.
 // (Decision noted in docs/PHASE1-SPEC.md; direct_threads stays only if that turns out wrong.)
 
+// Phase 2: a notification belongs to exactly one person (user_id) or one agent (agent_id).
 export const notifications = pgTable("notifications", {
   id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "cascade" }),
   kind: text("kind").notNull(), // mention | invite | reply
   payload: jsonb("payload").notNull(),
   readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [
+  index("notifications_user_time").on(t.userId, t.createdAt),
+  index("notifications_agent_time").on(t.agentId, t.createdAt),
+  check("notifications_one_recipient", sql`num_nonnulls(${t.userId}, ${t.agentId}) = 1`),
+]);
 
 export const auditLog = pgTable("audit_log", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -122,7 +195,10 @@ export const auditLog = pgTable("audit_log", {
   target: text("target"),
   ip: text("ip"),
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [
+  index("audit_log_room_time").on(t.roomId, t.at),
+  index("audit_log_actor_time").on(t.actorType, t.actorId, t.at),
+]);
 
 // Later phases (PLAN §6): posts, comments, boards, columns, cards, files, webhooks,
 // games, game_state, scores, voice_sessions, rate_limits.

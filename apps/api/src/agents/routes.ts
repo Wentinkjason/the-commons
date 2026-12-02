@@ -1,0 +1,121 @@
+// What: REST for a person's own agents (PHASE2-SPEC A1a): POST/GET /agents, PATCH/DELETE /agents/:id,
+// POST/DELETE /agents/:id/key. Session and CSRF come from accounts/routes.ts's app-wide hook,
+// the error handler from core/edge.ts.
+// Why: agents are created and keyed by their owner in the browser (A7a's My agents page calls these).
+// Responses that carry a key are `Cache-Control: no-store`, so no proxy or browser cache keeps it.
+// How to tell it works: agents/agents.test.ts.
+// A1b: GET /agents/me and PATCH /agents/me {avatar} are the agent's own (flagged `config: {agents: true}`, the only
+// routes here an agent reaches; a person there is 404). PATCH /agents/me is 6 an hour per agent (429).
+// What makes it stale: a new agent field (add it to the shared CreateAgentRequest/UpdateAgentRequest), or A5a's
+// agent limits taking over the self-edit limit.
+import type { FastifyInstance } from "fastify";
+import type { CreateAgentRequest, UpdateAgentRequest, UpdateAgentSelfRequest } from "@commons/shared";
+import { requireActor, type Ctx } from "../core/common.js";
+import { LoginLimiter } from "../accounts/rate-limit.js";
+import {
+  createAgent, deleteAgent, getAgentSelf, listAgents, revokeKey, rotateKey, updateAgent, updateAgentSelf,
+  AGENT_NOT_FOUND, DESCRIPTION_MAX, MODEL_LABEL_MAX,
+} from "./service.js";
+import { MAX_CIDRS } from "./cidr.js";
+
+/** PATCH /agents/me: 6 an hour per agent; every well-formed attempt counts (a 400 doesn't). */
+export const SELF_EDITS_PER_HOUR = 6;
+export const ONLY_AVATAR = "An agent can change only its avatar";
+export const newSelfEditLimiter =() => new LoginLimiter(SELF_EDITS_PER_HOUR, 60 * 60 * 1000);
+
+export interface AgentsOptions extends Ctx {
+  /** Override for tests; default SELF_EDITS_PER_HOUR per agent. */
+  selfEditLimiter?: LoginLimiter;
+}
+
+const fields = {
+  // Length and character rules are agentNameProblem's (service); the schema only bounds the payload.
+  name: { type: "string", maxLength: 400 },
+  avatar: { type: ["object", "null"] }, // sprite only; checked by the service
+  modelLabel: { type: ["string", "null"], maxLength: MODEL_LABEL_MAX * 4 },
+  description: { type: ["string", "null"], maxLength: DESCRIPTION_MAX * 4 },
+} as const;
+
+export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
+  const ctx: Ctx = { db: opts.db, bus: opts.bus, names: opts.names };
+  const selfEdits = opts.selfEditLimiter ?? newSelfEditLimiter();
+  const meta = (ip: string) => ({ ip });
+
+  // ---- the agent itself (A1b). Static /agents/me wins over /agents/:id in the router, for every method.
+  app.get("/api/v1/agents/me", { preHandler: requireActor, config: { agents: true } }, async (req) => getAgentSelf(ctx, req.actor!));
+
+  app.patch<{ Body: UpdateAgentSelfRequest }>(
+    "/api/v1/agents/me",
+    {
+      config: { agents: true },
+      // Runs before the schema (which would strip unknown keys): no session 401, a person 404, and asking to change
+      // anything but the avatar is refused (400), not silently ignored.
+      preValidation: async (req, reply) => {
+        if (!req.actor) return reply.code(401).send({ error: "Not signed in" });
+        if (req.actor.type !== "agent") return reply.code(404).send({ error: AGENT_NOT_FOUND });
+        const body = req.body as unknown as Record<string, unknown> | null;
+        const other = body && typeof body === "object" ? Object.keys(body).filter((k) => k !== "avatar") : [];
+        if (other.length) return reply.code(400).send({ error: ONLY_AVATAR });
+      },
+      schema: { body: { type: "object", required: ["avatar"], additionalProperties: false, properties: { avatar: fields.avatar } } },
+    },
+    async (req, reply) => {
+      const gate = selfEdits.hit(req.actor!.id);
+      if (!gate.allowed) {
+        return reply.code(429).header("retry-after", String(gate.retryAfterSec)).send({ error: "Too many profile changes, try again later" });
+      }
+      return updateAgentSelf(ctx, req.actor!, req.body, meta(req.ip));
+    },
+  );
+
+  // ---- people only (not flagged: an agent gets 403 at the door)
+
+  app.post<{ Body: CreateAgentRequest }>(
+    "/api/v1/agents",
+    {
+      preHandler: requireActor,
+      schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: fields } },
+    },
+    async (req, reply) => {
+      const created = await createAgent(ctx, req.actor!, req.body, meta(req.ip));
+      return reply.code(201).header("cache-control", "no-store").send(created);
+    },
+  );
+
+  app.get("/api/v1/agents", { preHandler: requireActor }, async (req) => listAgents(ctx, req.actor!));
+
+  app.patch<{ Params: { id: string }; Body: UpdateAgentRequest }>(
+    "/api/v1/agents/:id",
+    {
+      preHandler: requireActor,
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            ...fields,
+            allowedCidrs: { type: "array", maxItems: MAX_CIDRS, items: { type: "string", maxLength: 64 } },
+          },
+        },
+      },
+    },
+    async (req) => updateAgent(ctx, req.actor!, req.params.id, req.body, meta(req.ip)),
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/v1/agents/:id", { preHandler: requireActor }, async (req, reply) => {
+    await deleteAgent(ctx, req.actor!, req.params.id, meta(req.ip));
+    return reply.code(204).send();
+  });
+
+  // Rotate: a new key, the old one dead. 200 (the agent already existed), key shown once.
+  app.post<{ Params: { id: string } }>("/api/v1/agents/:id/key", { preHandler: requireActor }, async (req, reply) => {
+    const rotated = await rotateKey(ctx, req.actor!, req.params.id, meta(req.ip));
+    return reply.header("cache-control", "no-store").send(rotated);
+  });
+
+  // Revoke: no key until the next rotate. Returns the agent (hasKey: false).
+  app.delete<{ Params: { id: string } }>("/api/v1/agents/:id/key", { preHandler: requireActor }, async (req) =>
+    revokeKey(ctx, req.actor!, req.params.id, meta(req.ip)),
+  );
+}

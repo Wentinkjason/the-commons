@@ -3,7 +3,9 @@
 // like HomePage + RoomView), plus the plain behaviours that must survive (first page, live arrivals, my post, edits,
 // reactions, retry and stop).
 // Why (review round 3, 2026-12-01): every one of these left a silent hole or a read marker past unseen messages on
-// e473eae; the random walk (room-feed.walk.test.ts) is the broad gate, these name the known cases.
+// e473eae; the random walk (room-feed.walk.test.ts) is the broad gate, these name the known cases. Round 4
+// (2026-12-02): the verifier's two room-click inputs (A: no outage, B: after a reconnect) fail with LiveSocket's
+// per-room `pending` count removed ("read marker m0062 in r1 passed 1 unseen (first m0061)").
 // How to tell it works: `npm test -w apps/web` passes. Each test ends with settle() + check(): socket up, every
 // request answered, scrolled to the top, feed == server list, and no read marker ever passed an unseen message.
 // Stale when: the model or RoomView's wiring changes (see room-feed.model.ts), or the verifiers' inputs are retired.
@@ -122,10 +124,11 @@ describe("open room: plain behaviour", () => {
     const sim = app(50, 3);
     sim.openRoom();
     const first = sim.waiting("list")[0];
-    sim.leaveRoom();
+    sim.click("r2"); // switch to another room
     sim.answer(first);
     await flush();
     expect(sim.view.messages).toEqual([]);
+    sim.click(ROOM); // and back
     sim.openRoom();
     await done(sim);
   });
@@ -315,6 +318,78 @@ describe("open room: the round-2 verifiers' breaking inputs", () => {
     expect(sim.view.hasMore).toBe(true);
     expect(sim.problems).toEqual([]);
     await done(sim);
+  });
+});
+
+describe("open room: the round-4 verifier's room-click inputs (HomePage re-subscribes the list on every click)", () => {
+  // r1 = ra, r2 = rb, r3 = rc in the verifier's names; page size 50, r1 holds m0001..m0060 so m0061 is the next post.
+  it("(A) no outage: in ra click rc, rc's view mounts, click ra again while the first click's ack is on the wire", async () => {
+    const sim = app(50, 60);
+    sim.openRoom();
+    await answer(sim, "list");
+    sim.processOps(); // ra's view's own subscribes, handled and acknowledged: ra open and live
+    sim.deliverAll();
+    sim.click("r3"); // unsubscribe [r2, r3] (r1's view still holds r1), subscribe [r1, r2, r3]; r1's view unmounts
+    sim.openRoom(); // rc's view mounts: its feed and typing subscribe [r3]
+    await flush();
+    sim.click(ROOM); // unsubscribe [r1, r2] (r3's view still holds r3), subscribe [r1, r2, r3]; r3's view unmounts
+    expect(sim.opsWaiting.map((o) => o.op)).toEqual(["unsubscribe", "subscribe", "subscribe", "subscribe", "unsubscribe", "subscribe"]);
+    sim.processOne(); // the hub: the first click's unsubscribe...
+    sim.processOne(); // ...and its subscribe (membership query)...
+    sim.processOne(); // ...answered: that ack goes on the wire
+    sim.deliverAll(); // the first click's ack arrives
+    sim.openRoom(); // ra's view mounts
+    const liveAtMount = sim.live.isLiveFor(ROOM); // must be false: the second click's subscribe is still unanswered
+    await answer(sim, "list", "newest"); // its first page is read: m0001..m0060 (rc's own is still pending, ignored)
+    while (sim.opsWaiting[0]?.op !== "unsubscribe") sim.processOne(); // rc's view's subscribes
+    sim.processOne(); // the hub handles the second click's unsubscribe [r1, r2]
+    sim.processOne(); // and starts the re-subscribe [r1, r2, r3]
+    sim.others(1, ROOM); // m0061: the hub has r1 unsubscribed, nothing is sent
+    sim.processOne(); // the re-subscribe's query answers
+    sim.others(1, ROOM); // m0062: live
+    sim.deliverAll();
+    await flush();
+    expect(sim.problems).toEqual([]); // before round 4: "read marker m0062 passed 1 unseen (first m0061)"
+    expect(sim.reads).not.toContain("m0062");
+    expect(liveAtMount).toBe(false);
+    await done(sim);
+    expect(sim.shownIds()).toEqual(range(1, 62));
+  });
+
+  it("(B) rc open, the socket drops and reconnects, click ra before the reconnect's ack arrives", async () => {
+    const sim = app(50, 60);
+    sim.openRoom();
+    await answer(sim, "list");
+    sim.click("r3");
+    sim.openRoom(); // rc open...
+    await answer(sim, "list", "newest");
+    sim.processOps(); // ...and live
+    sim.deliverAll();
+    await flush();
+    expect(sim.live.isLiveFor("r3")).toBe(true);
+    sim.drop();
+    await sim.reconnect(); // onopen sends subscribe [r1, r2, r3]; its ack is not back yet
+    expect(sim.opsWaiting).toEqual([{ op: "subscribe", roomIds: ["r1", "r2", "r3"] }]);
+    sim.click(ROOM); // unsubscribe [r1, r2], subscribe [r1, r2, r3]; rc's view unmounts
+    sim.processOne(); // the hub handles the reconnect's subscribe (membership query)...
+    sim.processOne(); // ...answered
+    sim.deliverAll(); // the old ack arrives
+    sim.openRoom(); // ra's view mounts
+    const liveAtMount = sim.live.isLiveFor(ROOM); // must be false: the click's re-subscribe is still unanswered
+    await answer(sim, "list", "newest"); // its first page is read: m0001..m0060
+    expect(sim.opsWaiting[0]).toEqual({ op: "unsubscribe", roomIds: ["r1", "r2"] });
+    sim.processOne(); // the hub handles the unsubscribe [r1, r2]
+    sim.processOne(); // and starts the re-subscribe
+    sim.others(1, ROOM); // m0061, before the hub finishes the re-subscribe: never sent
+    sim.processOne(); // the re-subscribe's query answers
+    sim.others(1, ROOM); // m0062: live
+    sim.deliverAll();
+    await flush();
+    expect(sim.problems).toEqual([]); // before round 4: m0062 read with m0061 never shown
+    expect(sim.reads).not.toContain("m0062");
+    expect(liveAtMount).toBe(false);
+    await done(sim);
+    expect(sim.shownIds()).toEqual(range(1, 62));
   });
 });
 

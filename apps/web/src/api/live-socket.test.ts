@@ -10,13 +10,15 @@
 // re-check signs out; a network error or a 5xx keeps me signed in and retries with backoff. Round 3: signing out or
 // in by hand ends a re-check in flight (its late 401 used to sign out the next person), and (4) a room counts as live
 // only once the hub acknowledged its subscription on the current socket (isLiveFor / onLiveChange; the open room's
-// catch-up keys on it, live/room-feed.ts).
+// catch-up keys on it, live/room-feed.ts). Round 4: a stale ack can't confirm a room re-subscribed since (`pending`),
+// and signOut (api/session.ts, what AuthProvider.logout runs) ends the /me re-check only after the server answered,
+// so a sign-out that failed on the network still lets a server-ended session sign out.
 // Works when: `npm test -w apps/web` passes. Stale when: LiveSocket stops being one socket per app, or the server
 // stops auto-subscribing sockets on their own member.joined.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Me } from "@commons/shared";
 import { ApiRequestError, LiveSocket, SESSION_ENDED_CLOSE, type LiveEvent } from "./client";
-import { watchSessionEnd } from "./session";
+import { signIn, signOut, watchSessionEnd } from "./session";
 
 class FakeWs {
   static CONNECTING = 0;
@@ -310,6 +312,69 @@ describe("watchSessionEnd (the app's answer to a 4001)", () => {
     setMe(b); // B signs in
     failMe(new ApiRequestError(401, "Not signed in")); // the old /me answers
     void answerMe;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(setMe).toHaveBeenLastCalledWith(b);
+    watch.stop();
+  });
+
+  it("a sign-out whose request fails on the network leaves the /me re-check running: a server-ended session still signs out (round 4)", async () => {
+    const live = new LiveSocket();
+    const getMe = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch")) // the first re-check: the network is flaky
+      .mockRejectedValueOnce(new ApiRequestError(401, "Not signed in")); // the retry: the session is gone
+    const setMe = vi.fn();
+    const watch = watchSessionEnd({ onSessionEnded: (fn) => live.onSessionEnded(fn), me: getMe, resumeLive: () => live.resume() }, setMe);
+    live.add(["r1"], () => undefined);
+    FakeWs.all[0].open();
+    FakeWs.all[0].drop(SESSION_ENDED_CLOSE); // the server ended the session (logout in another tab, expiry)
+    await vi.advanceTimersByTimeAsync(0); // re-check 1: network error, retry in 1 s
+    const logout = vi.fn(async () => { throw new TypeError("Failed to fetch"); });
+    await expect(signOut({ logout }, () => watch, setMe)).rejects.toThrow("Failed to fetch"); // SIGN OUT, on the same bad network
+    expect(setMe).not.toHaveBeenCalled(); // nothing changed yet...
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getMe).toHaveBeenCalledTimes(2); // ...the re-check kept going (ended before the logout answered, it stopped here)
+    expect(setMe).toHaveBeenLastCalledWith(undefined); // and the dead session is not left shown as signed in
+    watch.stop();
+  });
+
+  it("after a sign-out that failed, the next sign-in in the tab is not signed out by the old re-check's late 401", async () => {
+    const live = new LiveSocket();
+    let failMe: (e: unknown) => void = () => undefined;
+    const getMe = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementationOnce(() => new Promise<Me>((_res, rej) => { failMe = rej; }));
+    const setMe = vi.fn();
+    const watch = watchSessionEnd({ onSessionEnded: (fn) => live.onSessionEnded(fn), me: getMe, resumeLive: () => live.resume() }, setMe);
+    live.add(["r1"], () => undefined);
+    FakeWs.all[0].open();
+    FakeWs.all[0].drop(SESSION_ENDED_CLOSE);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(signOut({ logout: async () => { throw new TypeError("Failed to fetch"); } }, () => watch, setMe)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(1000); // the re-check's second /me goes out with A's dead cookie
+    expect(getMe).toHaveBeenCalledTimes(2);
+    const b = { id: "u2", email: "b@example.com", displayName: "B" } as Me;
+    await signIn(async () => b, () => watch, setMe); // B signs in on the sign-in page (what AuthProvider.login runs)
+    failMe(new ApiRequestError(401, "Not signed in")); // A's /me answers late
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(setMe).toHaveBeenLastCalledWith(b);
+    expect(getMe).toHaveBeenCalledTimes(2); // and nothing re-checks B
+    watch.stop();
+  });
+
+  it("a sign-out that the server answered ends the re-check; a later sign-in is not touched by its late answer", async () => {
+    const live = new LiveSocket();
+    let failMe: (e: unknown) => void = () => undefined;
+    const getMe = vi.fn().mockImplementationOnce(() => new Promise<Me>((_res, rej) => { failMe = rej; }));
+    const setMe = vi.fn();
+    const watch = watchSessionEnd({ onSessionEnded: (fn) => live.onSessionEnded(fn), me: getMe, resumeLive: () => live.resume() }, setMe);
+    live.add(["r1"], () => undefined);
+    FakeWs.all[0].open();
+    FakeWs.all[0].drop(SESSION_ENDED_CLOSE); // re-check in flight
+    await signOut({ logout: async () => undefined }, () => watch, setMe);
+    expect(setMe).toHaveBeenLastCalledWith(undefined);
+    const b = { id: "u2", email: "b@example.com", displayName: "B" } as Me;
+    await signIn(async () => b, () => watch, setMe);
+    failMe(new ApiRequestError(401, "Not signed in"));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(setMe).toHaveBeenLastCalledWith(b);
     watch.stop();

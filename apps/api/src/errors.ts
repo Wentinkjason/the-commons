@@ -1,8 +1,9 @@
 // One error type every slice throws for an expected HTTP failure (404, 409, 410...). The app-wide error handler
-// (core/edge.ts) turns it into { error: message } with that status. AccountError (S1) extends it.
+// (core/edge.ts) turns it into { error: message } with that status, plus any `headers` (a 503's Retry-After).
+// AccountError (S1) extends it.
 // Why: S2/S3 need the same handling S1 had; one base class keeps a single handler instead of one per slice.
 export class HttpError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, public readonly headers?: Record<string, string>) {
     super(message);
   }
 }

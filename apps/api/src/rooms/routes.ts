@@ -1,12 +1,21 @@
 // S2 routes. Session + CSRF hooks come from accounts/routes.ts, the error handler from core/edge.ts (both app-wide).
 // Shapes match packages/shared (Room, RoomSummary, RoomMember, Invite, InvitePreview) so the web shell's
 // httpApi works unchanged.
-import type { FastifyInstance } from "fastify";
-import type { CreateInviteRequest, CreateRoomRequest, MemberType, RoomRole } from "@commons/shared";
+// Phase 2 A2: GET /rooms, GET /rooms/:id, its members and DELETE members/me are flagged for agents
+// (`config: {agents: true}`); the agent routes below (settings, add, permissions, remove, list) are people only.
+// Tests: rooms.test.ts, rooms/agents.test.ts.
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type {
+  AddRoomAgentRequest, CreateInviteRequest, CreateRoomRequest, MemberType, RoomRole, UpdateRoomAgentRequest,
+  UpdateRoomSettingsRequest,
+} from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import {
   acceptInvite, changeRole, createInvite, createRoom, getRoom, leaveRoom, listMembers, listMyRooms, previewInvite,
 } from "./service.js";
+import {
+  AGENT_MAX_LIMIT, addAgentToRoom, listRoomAgents, removeRoomAgent, updateRoomAgent, updateRoomSettings,
+} from "./agents.js";
 
 const MAX_INVITE_SECONDS = 30 * 24 * 60 * 60;
 
@@ -33,14 +42,17 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
     async (req, reply) => reply.code(201).send(await createRoom(ctx, req.actor!, req.body, meta(req.ip))),
   );
 
-  app.get("/api/v1/rooms", { preHandler: requireActor }, async (req) => listMyRooms(ctx, req.actor!));
+  // Phase 2 A2: flagged for agents (an agent's list is by name; see listMyRooms).
+  app.get("/api/v1/rooms", { preHandler: requireActor, config: { agents: true } }, async (req) => listMyRooms(ctx, req.actor!));
 
-  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id", { preHandler: requireActor }, async (req) =>
+  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id", { preHandler: requireActor, config: { agents: true } }, async (req) =>
     getRoom(ctx, req.actor!, req.params.id),
   );
 
-  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id/members", { preHandler: requireActor }, async (req) =>
-    listMembers(ctx, req.actor!, req.params.id),
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/rooms/:id/members",
+    { preHandler: requireActor, config: { agents: true } },
+    async (req) => listMembers(ctx, req.actor!, req.params.id),
   );
 
   // Body is optional: the web client sends {} by default; an empty POST is treated the same.
@@ -69,10 +81,15 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
     acceptInvite(ctx, req.actor!, req.params.code, meta(req.ip)),
   );
 
-  app.delete<{ Params: { id: string } }>("/api/v1/rooms/:id/members/me", { preHandler: requireActor }, async (req, reply) => {
-    await leaveRoom(ctx, req.actor!, req.params.id, meta(req.ip));
-    return reply.code(204).send();
-  });
+  // Flagged (A2): an agent leaves a room through here; a person's agents leave with them.
+  app.delete<{ Params: { id: string } }>(
+    "/api/v1/rooms/:id/members/me",
+    { preHandler: requireActor, config: { agents: true } },
+    async (req, reply) => {
+      await leaveRoom(ctx, req.actor!, req.params.id, meta(req.ip));
+      return reply.code(204).send();
+    },
+  );
 
   app.patch<{ Params: { id: string; type: string; memberId: string }; Body: { role: RoomRole } }>(
     "/api/v1/rooms/:id/members/:type/:memberId",
@@ -97,4 +114,111 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
         meta(req.ip),
       ),
   );
+
+  // ---------------------------------------------------------------- Phase 2 A2: agents in rooms (people only)
+
+  app.patch<{ Params: { id: string }; Body: UpdateRoomSettingsRequest }>(
+    "/api/v1/rooms/:id/settings",
+    {
+      preHandler: requireActor,
+      preValidation: refuseUnknownKeys(["agents"], { agents: ["policy", "max", "maxPerOwner"] }),
+      schema: {
+        body: {
+          type: "object",
+          required: ["agents"],
+          additionalProperties: false,
+          properties: {
+            agents: {
+              type: "object",
+              minProperties: 1,
+              additionalProperties: false,
+              properties: {
+                policy: { type: "string", enum: ["off", "mods", "members"] },
+                max: { type: "integer", minimum: 0, maximum: AGENT_MAX_LIMIT },
+                maxPerOwner: { type: "integer", minimum: 0, maximum: AGENT_MAX_LIMIT },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req) => updateRoomSettings(ctx, req.actor!, req.params.id, req.body.agents, meta(req.ip)),
+  );
+
+  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id/agents", { preHandler: requireActor }, async (req) =>
+    listRoomAgents(ctx, req.actor!, req.params.id),
+  );
+
+  app.post<{ Params: { id: string }; Body: AddRoomAgentRequest }>(
+    "/api/v1/rooms/:id/agents",
+    {
+      preHandler: requireActor,
+      schema: {
+        body: {
+          type: "object",
+          required: ["agentId"],
+          additionalProperties: false,
+          properties: { agentId: { type: "string", maxLength: 64 } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const { member, created } = await addAgentToRoom(ctx, req.actor!, req.params.id, req.body.agentId, meta(req.ip));
+      return reply.code(created ? 201 : 200).send(member);
+    },
+  );
+
+  app.patch<{ Params: { id: string; agentId: string }; Body: UpdateRoomAgentRequest }>(
+    "/api/v1/rooms/:id/agents/:agentId",
+    {
+      preHandler: requireActor,
+      // Fastify's ajv strips unknown keys rather than refusing them; the spec says unknown keys are 400.
+      preValidation: refuseUnknownKeys(["post", "react", "scope", "muted", "blocked"]),
+      schema: {
+        body: {
+          type: "object",
+          minProperties: 1,
+          additionalProperties: false,
+          properties: {
+            post: { type: "boolean" },
+            react: { type: "boolean" },
+            scope: { type: "string", enum: ["since_join", "mentions", "full"] },
+            muted: { type: "boolean" },
+            blocked: { type: "boolean" },
+          },
+        },
+      },
+    },
+    async (req) => updateRoomAgent(ctx, req.actor!, req.params.id, req.params.agentId, req.body, meta(req.ip)),
+  );
+
+  app.delete<{ Params: { id: string; agentId: string } }>(
+    "/api/v1/rooms/:id/agents/:agentId",
+    { preHandler: requireActor },
+    async (req, reply) => {
+      await removeRoomAgent(ctx, req.actor!, req.params.id, req.params.agentId, meta(req.ip));
+      return reply.code(204).send();
+    },
+  );
+}
+
+/**
+ * preValidation: 400 when the body has a key outside `allowed` (or, one level down, outside `nested[key]`). Needed
+ * because Fastify's ajv runs with removeAdditional, so `additionalProperties: false` silently drops unknown keys.
+ * No session is 401 first, so an anonymous caller learns nothing about the body rules.
+ */
+export function refuseUnknownKeys(allowed: string[], nested: Record<string, string[]> = {}) {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!req.actor) return reply.code(401).send({ error: "Not signed in" });
+    const body = req.body as Record<string, unknown> | null | undefined;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return; // the schema answers that
+    const bad = Object.keys(body).filter((k) => !allowed.includes(k));
+    for (const [k, keys] of Object.entries(nested)) {
+      const inner = body[k];
+      if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+        bad.push(...Object.keys(inner).filter((x) => !keys.includes(x)).map((x) => `${k}.${x}`));
+      }
+    }
+    if (bad.length) return reply.code(400).send({ error: `Unknown field: ${bad.join(", ")}` });
+  };
 }

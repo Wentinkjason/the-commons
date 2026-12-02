@@ -1,0 +1,30 @@
+// What: HomePage's live subscription for the room list as two plain functions: the effect body (one subscription for
+// every room in the list) and the dependencies React re-runs it on. HomePage.tsx calls exactly these, and the
+// random-walk model (room-feed.model.ts) drives the same two, so the gate exercises the re-subscribe the page really
+// does: every change of the open room (activeId) or of the list's length runs the cleanup (LiveSocket unsubscribes
+// every listed room nobody else holds, i.e. all of them but the one whose RoomView is still mounted) and then
+// subscribes the whole list again.
+// Why (round 4, 2026-12-02): an independent verifier found that this re-subscribe on every room click lets an ack
+// still on the wire from the EARLIER subscribe mark the clicked room live before the hub had re-subscribed it (a
+// message posted in that window was never shown and the next one was marked read). The repo's walk wired one
+// permanent subscription instead, so it could not see that class; moving the wiring here makes it testable.
+// How to tell it works: room-feed.walk.test.ts ("switching rooms" configuration and the others) reports 0 broken,
+// and goes red when LiveSocket's per-room `pending` count is removed (docs/PHASE1-SPEC.md, round 4).
+// Stale when: HomePage stops subscribing the room list from one effect, or that effect's dependencies change (change
+// them HERE, the page and the model both follow).
+import type { CommonsApi, LiveHandler } from "../api/client";
+
+/** The dependency list of HomePage's room-list subscription effect: any change re-subscribes (cleanup, then setup). */
+export function roomListLiveDeps(rooms: readonly { id: string }[] | undefined, activeId: string | undefined): unknown[] {
+  return [rooms?.length, activeId];
+}
+
+/** The effect body: one subscription for every room in the list (none while the list is empty or not loaded). */
+export function subscribeRoomList(
+  api: Pick<CommonsApi, "subscribe">,
+  rooms: readonly { id: string }[] | undefined,
+  onEvent: LiveHandler,
+): (() => void) | undefined {
+  if (!rooms?.length) return undefined;
+  return api.subscribe(rooms.map((r) => r.id), onEvent);
+}

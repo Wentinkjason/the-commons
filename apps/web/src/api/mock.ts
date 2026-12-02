@@ -3,11 +3,13 @@
 // clicked through now. Same CommonsApi interface as the HTTP client; switch with VITE_MOCK=0.
 // Sample content mirrors docs/mockups/room.html. State lives in memory and resets on reload,
 // except the signed-out flag (so sign-out/sign-in can be clicked through).
+import { MAX_MENTIONS } from "@commons/shared";
 import type {
   Author,
   Invite,
   InvitePreview,
   Me,
+  MentionRef,
   MessageView,
   NotificationView,
   Reaction,
@@ -218,9 +220,12 @@ const mentionAt = new Date(Math.min(Date.parse(samMention.createdAt), Date.now()
 notifications.push({ id: nextId("n"), kind: "mention", roomId: work.id, roomName: work.name, messageId: samMention.id, by: author(P.sam), excerpt: samMention.body, createdAt: mentionAt });
 const roomView = (r: MockRoom): Room => ({ ...summary(r), myRole: r.myRole, createdAt: r.createdAt });
 
-/** When you @mention an agent in the mock, it answers, so the flow feels alive. */
-function maybeAgentReply(room: MockRoom, body: string, replyTo: string) {
-  const agent = room.members.find((x) => x.isAgent && new RegExp(`@${x.name}\\b`, "i").test(body));
+/**
+ * When you mention an agent in the mock, it answers, so the flow feels alive. Like the real API (PHASE2-SPEC "A3
+ * mentions by id"), only a `mentions` id reaches an agent: its name typed without picking it from the @ list doesn't.
+ */
+function maybeAgentReply(room: MockRoom, mentions: MentionRef[], replyTo: string) {
+  const agent = room.members.find((x) => x.isAgent && mentions.some((r) => r.type === "agent" && r.id === x.id));
   if (!agent) return;
   setTimeout(() => emit("typing", room.id, { roomId: room.id, actor: author(agent) }), 400);
   setTimeout(() => {
@@ -331,9 +336,14 @@ export const mockApi: CommonsApi = {
     const body = req.body.trim();
     if (!body) throw new ApiRequestError(400, "empty", "Message is empty.");
     if (body.length > 4000) throw new ApiRequestError(400, "too_long", "Messages max out at 4000 characters.");
+    // A3 mentions by id, as the real API: at most MAX_MENTIONS, each a current member of the room.
+    const mentions = req.mentions ?? [];
+    if (mentions.length > MAX_MENTIONS) throw new ApiRequestError(400, "bad_mentions", `mentions: at most ${MAX_MENTIONS}`);
+    const stranger = mentions.find((x) => !r.members.some((m) => m.type === x.type && m.id === x.id));
+    if (stranger) throw new ApiRequestError(400, "not_in_room", `Not in this room: ${stranger.id}`);
     const v = msg(r, { ...P.jason, name: me.displayName }, body, new Date().toISOString(), req.replyTo ? { replyTo: req.replyTo } : {});
     r.lastReadMessageId = v.id;
-    maybeAgentReply(r, body, v.id);
+    maybeAgentReply(r, mentions, v.id);
     return clone(v);
   },
   async editMessage(mid, body) {

@@ -1,0 +1,190 @@
+// What: the agent half of the one auth hook (PHASE2-SPEC A1b). accounts/routes.ts owns the hook and calls these:
+// `keysInUrl` + `revokeLeakedKeys` (a key anywhere in a URL, path or query, is 400 and, if live, revoked; app.ts's
+// frameworkErrors runs the same pair for a URL Fastify can't route), `authenticateAgent` (any
+// Authorization header: bearer key -> req.actor = {type: "agent"}), and `trustProxyFromEnv` (TRUST_PROXY is the
+// proxy's address or CIDR, never "1").
+// Why: a key is an agent's whole identity outside the browser. The checks run in the order the spec gives, so a
+// malformed key costs no database read, a key never rides plain HTTP off this box, and every failure looks the same
+// (401 `Invalid agent key`) so a caller can't tell an unknown key from a revoked one or a wrong address.
+// How to tell it works: agents/auth.test.ts.
+// What makes it stale: A4a (the /ws upgrade takes the bearer: flag the route), A5a (calls counted in the hook),
+// A5b (agent.auth.failed summary rows), a second API process (the bad-key limiter is in memory per process).
+import { and, eq, gte, sql } from "drizzle-orm";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { AGENT_KEY_ANYWHERE, SESSION_COOKIE, type Actor } from "@commons/shared";
+import type { Db } from "../db/index.js";
+import { agents, auditLog } from "../db/schema.js";
+import { audit } from "../core/common.js";
+import { LoginLimiter } from "../accounts/rate-limit.js";
+import { findAgentByKey, findAgentsByKeys, looksLikeKey, type AgentRow } from "./keys.js";
+import { ipAllowed, normalizeCidrs } from "./cidr.js";
+
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /** Default deny: an agent reaches a route only when it says `config: {agents: true}` (PHASE2-SPEC A1b). */
+    agents?: boolean;
+  }
+}
+
+export const INVALID_KEY = "Invalid agent key";
+export const USE_HTTPS = "Use HTTPS";
+export const AGENT_SUSPENDED = "Agent suspended";
+export const BOTH_CREDENTIALS = "Send an agent key or a session cookie, not both";
+export const NOT_FOR_AGENTS = "Agents can't use this route";
+export const KEY_IN_URL = "Agent keys never go in a URL; that key no longer works";
+export const TOO_MANY_BAD_KEYS = "Too many bad agent keys, try again later";
+
+/** 20 bad bearers per IP in 15 minutes; the 21st request with any bearer from that IP is 429. */
+export const BAD_KEY_MAX = 20;
+export const BAD_KEY_WINDOW_MS = 15 * 60 * 1000;
+export const newBadKeyLimiter = () => new LoginLimiter(BAD_KEY_MAX, BAD_KEY_WINDOW_MS);
+
+/** A key's last-used time is written at most once a minute (the address whenever it changes). */
+export const LAST_USED_EVERY_MS = 60_000;
+
+const KEY_ANYWHERE = new RegExp(AGENT_KEY_ANYWHERE.source, "g"); // shared with the message-body rule
+const LOOPBACK = ["127.0.0.0/8", "::1"];
+
+// ---------------------------------------------------------------- a key in a URL
+
+/** Decode only ASCII escapes (%00-%7F), one escape at a time, so a malformed or multi-byte escape elsewhere can't stop it. */
+const decodeAsciiEscapes = (s: string) => s.replace(/%([0-7][0-9a-fA-F])/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+
+/**
+ * Every key-shaped token anywhere in the URL, path and query alike: raw, and percent-decoded up to three times (a key
+ * is ASCII, so ASCII escapes are all that matter, and a double-encoded "%255F" is caught). Empty for almost every
+ * request. Repair (review finding): this scanned only the query, so a key in a path segment was logged and stayed live.
+ */
+export function keysInUrl(url: string): string[] {
+  if (!url.includes("cmn") && !/%[0-7]/.test(url)) return [];
+  const found = new Set<string>();
+  let text = url;
+  for (let pass = 0; pass < 4; pass++) {
+    for (const k of text.match(KEY_ANYWHERE) ?? []) found.add(k);
+    const next = decodeAsciiEscapes(text);
+    if (next === text) break;
+    text = next;
+  }
+  return [...found];
+}
+
+/**
+ * A key that travelled in a URL sits in proxy and browser logs now, so it is dead: each live one is revoked (key
+ * columns nulled, only if it is still that agent's current key) and audited `agent.key.revoke` as the agent, target
+ * `agent:<id>`. Neither the key nor the URL is written anywhere. One lookup query however many tokens the URL holds.
+ */
+export async function revokeLeakedKeys(db: Db, keys: string[], ip: string): Promise<number> {
+  let revoked = 0;
+  for (const { row } of await findAgentsByKeys(db, keys)) {
+    if (!row.keyHash) continue;
+    await db.transaction(async (tx) => {
+      const [hit] = await tx
+        .update(agents)
+        .set({ keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null })
+        .where(and(eq(agents.id, row.id), eq(agents.keyHash, row.keyHash!)))
+        .returning({ id: agents.id });
+      if (!hit) return; // rotated or revoked meanwhile: the leaked key was already dead
+      await audit(tx, { type: "agent", id: row.id }, "agent.key.revoke", { ip }, undefined, `agent:${row.id}`);
+      revoked++;
+    });
+  }
+  return revoked;
+}
+
+// ---------------------------------------------------------------- the bearer path
+
+/** Over TLS (directly, or per a trusted proxy's X-Forwarded-Proto), or loopback with no proxy in between. */
+export function isSecureRequest(req: FastifyRequest): boolean {
+  if (req.protocol === "https") return true;
+  const peer = req.raw.socket?.remoteAddress ?? "";
+  return req.headers["x-forwarded-for"] === undefined && ipAllowed(peer, LOOPBACK);
+}
+
+export interface AgentAuthDeps {
+  db: Db;
+  badKeys: LoginLimiter;
+}
+
+/**
+ * Any request carrying an Authorization header comes here, never to the cookie. In order (PHASE2-SPEC A1b):
+ * session cookie too -> 400; too many bad keys from this IP -> 429; not "Bearer <key shape>" -> 401, no lookup;
+ * plain HTTP -> 400 (loopback with no X-Forwarded-For excepted); unknown, wrong, revoked, deleted or outside
+ * allowed_cidrs -> the same 401; suspended -> 403. Then the actor is the agent (X-Commons is waived only now: a
+ * cross-site page can't set Authorization without a preflight we never grant), the key's use is recorded, and a route
+ * not flagged `agents: true` is 403. Returns the reply when it answered, undefined to let the request through.
+ */
+export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply) {
+  const header = req.headers.authorization ?? "";
+  if (req.cookies[SESSION_COOKIE] !== undefined) return reply.code(400).send({ error: BOTH_CREDENTIALS });
+  const ip = req.ip;
+  const gate = deps.badKeys.peek(ip);
+  if (!gate.allowed) return reply.code(429).header("retry-after", String(gate.retryAfterSec)).send({ error: TOO_MANY_BAD_KEYS });
+  const bad = () => {
+    deps.badKeys.hit(ip);
+    return reply.code(401).send({ error: INVALID_KEY });
+  };
+
+  const m = /^bearer +(\S+) *$/i.exec(header);
+  if (!m || !looksLikeKey(m[1])) return bad();
+  if (!isSecureRequest(req)) return reply.code(400).send({ error: USE_HTTPS });
+  const row = await findAgentByKey(deps.db, m[1]);
+  if (!row || row.status === "deleted" || !ipAllowed(ip, row.allowedCidrs)) return bad();
+  if (row.status !== "active") return reply.code(403).send({ error: AGENT_SUSPENDED });
+
+  req.actor = { type: "agent", id: row.id };
+  req.user = null;
+  req.sessionId = null;
+  req.sessionExpiresAt = null;
+  await touchKey(deps.db, row, ip);
+  if (req.routeOptions.config?.agents !== true) return reply.code(403).send({ error: NOT_FOR_AGENTS });
+}
+
+/**
+ * Last used time (at most once a minute) and address (whenever it changes). The first use of this key from an
+ * address it hasn't been used from writes `agent.key.new_ip` (actor the agent). "Used from" is read from those audit
+ * rows since the key was made, so a rotated key starts fresh and an agent moving between two known machines writes
+ * nothing. Guarded on the key hash, so a rotate landing meanwhile isn't stamped with the old key's use.
+ */
+async function touchKey(db: Db, row: AgentRow, ip: string): Promise<void> {
+  const actor: Actor = { type: "agent", id: row.id };
+  const sameKey = and(eq(agents.id, row.id), eq(agents.keyHash, row.keyHash!));
+  if (row.keyLastUsedIp !== ip) {
+    const [moved] = await db
+      .update(agents)
+      .set({ keyLastUsedIp: ip, keyLastUsedAt: sql`now()` })
+      .where(and(sameKey, sql`${agents.keyLastUsedIp} is distinct from ${ip}`))
+      .returning({ id: agents.id });
+    if (!moved) return; // a concurrent request from this address already recorded it
+    const since = row.keyCreatedAt ?? row.createdAt;
+    const [seen] = await db
+      .select({ id: auditLog.id })
+      .from(auditLog)
+      .where(and(
+        eq(auditLog.actorType, "agent"), eq(auditLog.actorId, row.id), eq(auditLog.action, "agent.key.new_ip"),
+        eq(auditLog.ip, ip), gte(auditLog.at, since),
+      ))
+      .limit(1);
+    if (!seen) await audit(db, actor, "agent.key.new_ip", { ip }, undefined, `agent:${row.id}`);
+    return;
+  }
+  if (!row.keyLastUsedAt || Date.now() - row.keyLastUsedAt.getTime() >= LAST_USED_EVERY_MS) {
+    await db.update(agents).set({ keyLastUsedAt: sql`now()` }).where(sameKey);
+  }
+}
+
+// ---------------------------------------------------------------- TRUST_PROXY
+
+/**
+ * TRUST_PROXY = the reverse proxy's address or CIDR, comma-separated ("172.31.88.10", "10.0.0.0/8,::1"). Unset or
+ * empty = trust no proxy. "1"/"true" are refused: Fastify's `trustProxy: true` believes any X-Forwarded-For, so any
+ * client could pick its own req.ip and step around allowed_cidrs and every per-IP limit.
+ */
+export function trustProxyFromEnv(value: string | undefined): string[] | false {
+  const v = (value ?? "").trim();
+  if (!v) return false;
+  try {
+    return normalizeCidrs(v.split(",").map((s) => s.trim()).filter(Boolean));
+  } catch {
+    throw new Error(`TRUST_PROXY must be the proxy's address or CIDR (comma-separated), not ${JSON.stringify(v.slice(0, 40))}`);
+  }
+}

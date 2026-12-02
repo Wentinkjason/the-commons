@@ -3,7 +3,8 @@
 //   GET  /api/v1/notifications?before=&limit=   -> NotificationsPage (mine, newest first, + my unread count)
 //   POST /api/v1/notifications/read {ids}|{all:true} -> { unread }   (no audit row: the reader's own bookkeeping)
 // The live half (notification.created on the user channel) is publishCreated in ./service.ts, called by chat.
-// Works when: notifications.test.ts passes. Stale when: notification kinds or agent notifications arrive.
+// Works when: notifications.test.ts passes. Stale when: notification kinds arrive, or A4b flags these routes for agents
+// (agents' rows are written by postMessage since "A3 mentions by id"; nothing lists them yet).
 import type { FastifyInstance } from "fastify";
 import type { MarkNotificationsReadRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";

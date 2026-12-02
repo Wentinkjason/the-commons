@@ -1,20 +1,40 @@
 // S3 chat: message pages, post / edit / soft-delete, reactions, read markers, @mention notifications.
 // Every write takes an Actor and writes audit_log in the same transaction; live events publish after commit.
-// Request ids (room, message, before, replyTo) are canonicalised (canonId) at each function's edge, so live events,
-// notification payloads and Map lookups use the stored form (core/id-case.test.ts).
-// Message text has one rule (messageBody: trimmed, 1..MAX_BODY UTF-16 units, invisible-only is empty) and an edit
-// that changes nothing is a no-op (test crew run 1, bugs 16-18; chat/text-rules.test.ts).
-// Works when: chat.test.ts + core/id-case.test.ts + chat/text-rules.test.ts pass. Stale when: threads, attachments or agent read-scopes (Phase 2) arrive.
-import { and, desc, eq, sql } from "drizzle-orm";
-import type { Actor, MessagePage, MessageView, Reaction } from "@commons/shared";
+// Request ids (room, message, before, after, replyTo, mention ids) are canonicalised (canonId) at each function's edge,
+// so live events, notification payloads and Map lookups use the stored form (core/id-case.test.ts).
+// Message text has one rule (messageBody: trimmed, 1..MAX_BODY UTF-16 units, invisible-only is empty, never shaped like
+// an agent key) and an edit that changes nothing is a no-op (test crew run 1, bugs 16-18; chat/text-rules.test.ts).
+// Works when: chat.test.ts + core/id-case.test.ts + chat/text-rules.test.ts + chat/scope.test.ts + rooms/agents.test.ts
+// pass. Stale when: threads or attachments arrive.
+// Phase 2 A2: postMessage, editMessage and setReaction ask core/access.ts assertCan (mute, post, react), and an agent's
+// reaction is one emoji, +1 or -1 (rooms/agents.test.ts).
+// Phase 2 A3: every read here joins core/access.ts visibleSql (an agent's read scope): pages and their cursors (a hidden
+// cursor is 400 like an unknown one), single messages for edit, delete and react (hidden = 404), reply targets and
+// read-marker targets (hidden = 400). `after` pages forward. Edits write no mentions, so an edit can't pull an old
+// message into an agent's scope (chat/scope.test.ts).
+// A3 mentions by id (2026-12-02, PHASE2-SPEC, replacing repairs 1-3's name matching for agents): postMessage writes a
+// message_mentions row and a notification for (1) every `mentions` id, people or agents, each a current member of the
+// room at post time (else 400 "Not in this room: <id>", nothing stored), and (2) every PERSON its body names with
+// "@name" (chat/mentions.ts; agents are never candidates). Never the author; one row per member. Typed text can't give
+// an agent a row, a notification or a read. Agents' notification rows are written now; A4b lists and pushes them.
+// Repair (review findings): a body shaped like an agent key is 400 in postMessage and editMessage, for people and agents
+// alike (PHASE2-SPEC security notes; refused, not revoked: the key never left the request). An agent never sees the
+// id of a message its scope hides through `replyTo` on one it can see: pages and an edit's returned view drop it
+// (people's views and the room event keep it; A4a's event filter must drop it for agents too).
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import {
+  MAX_MENTIONS, containsAgentKey, type Actor, type MentionRef, type MessagePage, type MessageView, type PostMessageRequest,
+  type Reaction,
+} from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { messages, notifications, reactions, roomMembers } from "../db/schema.js";
+import { agents, messageMentions, messages, notifications, reactions, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { isBlankText } from "../core/text.js";
 import {
-  audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember,
+  audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember, shareRoom,
   type Ctx, type MemberRow, type RequestMeta,
 } from "../core/common.js";
+import { AGENT_REACTION_RULE, agentEmojiOk, assertCan, visibleSql } from "../core/access.js";
 import { findMentions } from "./mentions.js";
 import { loadTallies, personalize, validEmoji, type ReactionBusData } from "./reactions.js";
 import { excerptOf, publishCreated, type NotificationRow } from "../notifications/service.js";
@@ -23,18 +43,25 @@ export const MAX_BODY = 4000;
 export const DEFAULT_PAGE = 50;
 export const MAX_PAGE = 100;
 const MESSAGE_NOT_FOUND = "Message not found";
+export const BEFORE_AND_AFTER = "Give before or after, not both";
+export const REPLY_NOT_HERE = "replyTo is not a message in this room";
+export const READ_NOT_HERE = "messageId is not a message in this room";
+export const KEY_IN_BODY = "Messages can't carry an agent key";
 export const TOO_LONG = `Messages max out at ${MAX_BODY} characters`;
 
 /**
- * The one message-length rule (PHASE1-SPEC S3): trimmed, then 1..MAX_BODY UTF-16 units, the unit the web composer
- * counts (Composer.tsx: text.trim().length > 4000). The route schemas carry no length of their own any more: a second,
- * raw-length gate (MAX_BODY + 200, in code points, before the trim) gave a different number and Fastify's own wording.
- * Invisible-only text (zero-width spaces, Hangul fillers, controls) is empty, like whitespace-only.
+ * The one message-body rule (PHASE1-SPEC S3, PHASE2-SPEC security notes), for post and edit, people and agents alike:
+ * trimmed, then 1..MAX_BODY UTF-16 units, the unit the web composer counts (Composer.tsx: text.trim().length > 4000).
+ * The route schemas carry no length of their own any more: a second, raw-length gate (MAX_BODY + 200, in code points,
+ * before the trim) gave a different number and Fastify's own wording. Invisible-only text (zero-width spaces, Hangul
+ * fillers, controls) is empty, like whitespace-only. A body shaped like an agent key (raw, or with a zero-width
+ * character slipped in) is 400: refused, not revoked, since the key never left the request.
  */
 function messageBody(raw: string, emptyMessage: string): string {
   const body = raw.trim();
   if (isBlankText(body)) throw new HttpError(400, emptyMessage);
   if (body.length > MAX_BODY) throw new HttpError(400, TOO_LONG);
+  if (containsAgentKey(body)) throw new HttpError(400, KEY_IN_BODY);
   return body;
 }
 
@@ -55,7 +82,50 @@ function toView(m: MessageRow, author: AuthorLike): MessageView {
   };
 }
 
-/** The message plus the caller's membership in its room; 404 if either is missing (no existence leak). */
+/**
+ * A3: true where the "messages" row (the outer table, by that name) is visible to `actor` in its own room. For a person
+ * visibleSql is true at once; the EXISTS also means "a member of that room", which every caller has checked already.
+ */
+const visibleTo = (actor: Actor) => sql`exists (select 1 from room_members vis_me
+  where vis_me.room_id = "messages"."room_id" and vis_me.member_type = ${actor.type} and vis_me.member_id = ${actor.id}
+    and ${visibleSql("messages", "vis_me")})`;
+
+/** Is `messageId` a message in `roomId` that `actor` can see? (page cursors, reply and read-marker targets) */
+async function visibleInRoom(db: Db, actor: Actor, roomId: string, messageId: string): Promise<boolean> {
+  if (!isUuid(messageId)) return false;
+  const rows = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.id, messageId), eq(messages.roomId, roomId), visibleTo(actor)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * Of these reply targets, the ones `actor` may not see (always none for a person). One query per page, so a reply on
+ * a page never names a message the agent's scope hides.
+ */
+async function hiddenParents(db: Db, actor: Actor, roomId: string, parentIds: string[]): Promise<Set<string>> {
+  const ids = [...new Set(parentIds)];
+  if (actor.type === "user" || !ids.length) return new Set();
+  const seen = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(inArray(messages.id, ids), eq(messages.roomId, roomId), visibleTo(actor)));
+  const visible = new Set(seen.map((r) => r.id));
+  return new Set(ids.filter((id) => !visible.has(id)));
+}
+
+function withoutReplyTo<V extends MessageView>(v: V): V {
+  const rest = { ...v };
+  delete rest.replyTo;
+  return rest;
+}
+
+/**
+ * The message plus the caller's membership in its room; 404 if either is missing (no existence leak), and (A3) 404 when
+ * the caller's read scope hides it: an agent can't learn that a hidden message exists by editing or reacting to it.
+ */
 async function messageForMember(db: Db, actor: Actor, messageId: string): Promise<{ msg: MessageRow; member: MemberRow }> {
   // Callers use msg.id (stored, canonical) from here on, never the request's spelling.
   if (!isUuid(messageId)) throw new HttpError(404, MESSAGE_NOT_FOUND);
@@ -66,7 +136,7 @@ async function messageForMember(db: Db, actor: Actor, messageId: string): Promis
       roomMembers,
       and(eq(roomMembers.roomId, messages.roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)),
     )
-    .where(eq(messages.id, messageId))
+    .where(and(eq(messages.id, messageId), visibleSql("messages", "room_members")))
     .limit(1);
   if (!row) throw new HttpError(404, MESSAGE_NOT_FOUND);
   return row;
@@ -79,94 +149,156 @@ const now = () => new Date().toISOString();
 /**
  * Newest-first page. Order is (created_at desc, id desc): the id breaks timestamp ties, and the `before`
  * cursor compares on that same pair, so pages never repeat or skip a message.
+ * A3: only messages the caller's read scope shows (visibleSql); a cursor it can't see is 400, the same as an unknown
+ * one. `after` pages forward: the `limit` oldest messages after the cursor, still listed newest-first (one order for
+ * every page), and hasMore says more come after them; the next forward page starts after its first (newest) message.
  */
 export async function listMessages(
-  ctx: Ctx, actor: Actor, roomId: string, opts: { before?: string; limit?: number },
+  ctx: Ctx, actor: Actor, roomId: string, opts: { before?: string; after?: string; limit?: number },
 ): Promise<MessagePage> {
   roomId = canonId(roomId);
-  opts = { ...opts, before: canonId(opts.before) };
+  opts = { ...opts, before: canonId(opts.before), after: canonId(opts.after) };
   await requireMember(ctx.db, roomId, actor);
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_PAGE, 1), MAX_PAGE);
-  let where = eq(messages.roomId, roomId);
-  if (opts.before !== undefined) {
-    if (!isUuid(opts.before)) throw new HttpError(400, "before must be a message id");
-    const [cursor] = await ctx.db
-      .select({ id: messages.id })
-      .from(messages)
-      .where(and(eq(messages.id, opts.before), eq(messages.roomId, roomId)))
-      .limit(1);
-    if (!cursor) throw new HttpError(400, "before is not a message in this room");
-    where = and(
-      where,
-      sql`(${messages.createdAt}, ${messages.id}) < (select c.created_at, c.id from messages c where c.id = ${opts.before})`,
-    )!;
+  if (opts.before !== undefined && opts.after !== undefined) throw new HttpError(400, BEFORE_AND_AFTER);
+  let where = and(eq(messages.roomId, roomId), visibleTo(actor))!;
+  const forward = opts.after !== undefined;
+  const cursorId = opts.before ?? opts.after;
+  if (cursorId !== undefined) {
+    const which = forward ? "after" : "before";
+    if (!isUuid(cursorId)) throw new HttpError(400, `${which} must be a message id`);
+    if (!(await visibleInRoom(ctx.db, actor, roomId, cursorId))) throw new HttpError(400, `${which} is not a message in this room`);
+    const cursor = sql`(select c.created_at, c.id from messages c where c.id = ${cursorId})`;
+    const pair = sql`(${messages.createdAt}, ${messages.id})`;
+    where = and(where, forward ? sql`${pair} > ${cursor}` : sql`${pair} < ${cursor}`)!;
   }
   const rows = await ctx.db
     .select()
     .from(messages)
     .where(where)
-    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .orderBy(...(forward ? [asc(messages.createdAt), asc(messages.id)] : [desc(messages.createdAt), desc(messages.id)]))
     .limit(limit + 1);
   const page = rows.slice(0, limit);
+  if (forward) page.reverse(); // newest-first, like every page
   const authors = await loadAuthors(ctx.db, page.map((m) => ({ type: m.authorType, id: m.authorId })));
   const tallies = await loadTallies(ctx.db, page.filter((m) => !m.deletedAt).map((m) => m.id));
   const viewer = keyOf(actor);
+  const hidden = await hiddenParents(ctx.db, actor, roomId, page.flatMap((m) => (m.replyTo ? [m.replyTo] : [])));
   return {
-    messages: page.map((m) => ({
-      ...toView(m, authors.get(keyOf({ type: m.authorType, id: m.authorId }))!),
-      reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
-    })),
+    messages: page.map((m) => {
+      const view = toView(m, authors.get(keyOf({ type: m.authorType, id: m.authorId }))!);
+      return {
+        ...(m.replyTo && hidden.has(m.replyTo) ? withoutReplyTo(view) : view),
+        reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
+      };
+    }),
     hasMore: rows.length > limit,
   };
 }
 
 // ---------------------------------------------------------------- writes
 
+export const MENTION_SHAPE = 'mentions: a list of {type: "user" or "agent", id: a member id}';
+export const TOO_MANY_MENTIONS = `mentions: at most ${MAX_MENTIONS}`;
+export const notInRoom = (id: string) => `Not in this room: ${id}`;
+
+/**
+ * A3 mentions by id, rule 1's shape (here, not in a route schema, so REST and A6's MCP tool share it): absent = none;
+ * else a list of at most MAX_MENTIONS objects with exactly `type` ("user" | "agent") and `id` (a uuid). An unknown key
+ * is 400 `Unknown field: mentions[i].<key>`; anything else malformed is 400 MENTION_SHAPE (a malformed id is not echoed
+ * back). Duplicates are folded after the count. Membership is checked by postMessage, inside its transaction.
+ */
+export function mentionRefs(input: unknown): MentionRef[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) throw new HttpError(400, MENTION_SHAPE);
+  if (input.length > MAX_MENTIONS) throw new HttpError(400, TOO_MANY_MENTIONS);
+  const out = new Map<string, MentionRef>();
+  input.forEach((item: unknown, i) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new HttpError(400, MENTION_SHAPE);
+    const extra = Object.keys(item).filter((k) => k !== "type" && k !== "id");
+    if (extra.length) throw new HttpError(400, `Unknown field: ${extra.map((k) => `mentions[${i}].${k}`).join(", ")}`);
+    const { type, id } = item as Record<string, unknown>;
+    if ((type !== "user" && type !== "agent") || !isUuid(id)) throw new HttpError(400, MENTION_SHAPE);
+    const ref: MentionRef = { type, id: id.toLowerCase() };
+    out.set(keyOf(ref), ref);
+  });
+  return [...out.values()];
+}
+
 export async function postMessage(
-  ctx: Ctx, actor: Actor, roomId: string, input: { body: string; replyTo?: string }, meta: RequestMeta,
+  ctx: Ctx, actor: Actor, roomId: string, input: PostMessageRequest, meta: RequestMeta,
 ): Promise<MessageView> {
   // The loaded row's id from here on: roomId goes into message.created and every mention's payload (the bell's open
-  // check and the hub's room sets compare it as a string), so never the request's spelling of it.
+  // check, the hub's room sets and dropAgentRows' payload match compare it as a string), never the request's spelling.
   input = { ...input, replyTo: canonId(input.replyTo) };
-  roomId = (await requireMember(ctx.db, roomId, actor)).room.id;
+  const { room, member: me } = await requireMember(ctx.db, roomId, actor);
+  roomId = room.id;
+  assertCan(me, "post"); // Phase 2 A2: a muted agent, or one without post, is 403
   const body = messageBody(input.body, "Message is empty");
-  if (input.replyTo !== undefined) {
-    const ok =
-      isUuid(input.replyTo) &&
-      (await ctx.db
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.id, input.replyTo), eq(messages.roomId, roomId)))
-        .limit(1)).length > 0;
-    if (!ok) throw new HttpError(400, "replyTo is not a message in this room");
+  // A3: a reply target the poster's read scope hides is the same 400 as one that isn't here.
+  if (input.replyTo !== undefined && !(await visibleInRoom(ctx.db, actor, roomId, input.replyTo))) {
+    throw new HttpError(400, REPLY_NOT_HERE);
   }
 
-  // Mentions: people in the room other than the author. Agents get no notification row (notifications.user_id
-  // references users; agent read scope is an open Phase 2 question), but they are still matched so a name
-  // shared with an agent can't shadow a person.
-  const memberRows = await ctx.db
+  // A3 mentions by id. Rule 1: `mentions` ids, people or agents, each a current member (checked in the transaction).
+  // Rule 2: "@name" typed in the body, matched against the room's PEOPLE only (findMentions; agents are not even
+  // passed in). Typed text can never name an agent. The author is never mentioned; a member named both ways is one.
+  const refs = mentionRefs(input.mentions);
+  const people = await ctx.db
     .select({ type: roomMembers.memberType, id: roomMembers.memberId })
     .from(roomMembers)
-    .where(eq(roomMembers.roomId, roomId));
-  const profiles = await loadProfiles(ctx.db, [...memberRows, actor]);
+    .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "user")));
+  const profiles = await loadProfiles(ctx.db, [...people, actor]);
   const author = profiles.get(keyOf(actor))!.author;
-  const mentioned = findMentions(
+  const typed = findMentions(
     body,
-    memberRows
-      .filter((m) => keyOf(m) !== keyOf(actor))
-      .map((m) => ({ type: m.type, id: m.id, name: profiles.get(keyOf(m))!.author.name })),
-  ).filter((m) => m.type === "user");
+    people.filter((m) => keyOf(m) !== keyOf(actor)).map((m) => ({ type: m.type, id: m.id, name: profiles.get(keyOf(m))!.author.name })),
+  );
+  const mentioned = new Map<string, MentionRef>();
+  for (const m of [...refs, ...typed.map((t): MentionRef => ({ type: "user", id: t.id }))]) {
+    if (keyOf(m) !== keyOf(actor)) mentioned.set(keyOf(m), m);
+  }
 
-  let created: NotificationRow[] = []; // S5: pushed live to each mentioned user after commit
+  let created: NotificationRow[] = []; // S5: pushed live to each mentioned person after commit (agents' rows: A4b)
   const msg = await ctx.db.transaction(async (tx) => {
+    // LOCK ORDER (core/common.ts): the room row first (FOR KEY SHARE: posts don't block each other, a writer of the
+    // room's members excludes us), then the agents mentioned, then their member rows. Before 2026-12-02 the member
+    // rows came first, the reverse of removeRoomAgent, leaveRoom and deleteAgent: a deadlock on real Postgres.
+    await shareRoom(tx, roomId);
+    if (refs.length) {
+      const agentIds = refs.filter((r) => r.type === "agent").map((r) => r.id).sort();
+      if (agentIds.length) {
+        await tx.select({ id: agents.id }).from(agents).where(inArray(agents.id, agentIds)).orderBy(asc(agents.id)).for("key share");
+      }
+      // Rule 1: current members at post time. FOR SHARE holds their member rows until commit, so a removal can't land
+      // between this check and the rows below (it waits on the room lock anyway, and its notification cleanup then
+      // sees ours). The rows found are what gets stored: ids as loaded, never the request's spelling.
+      const found = await tx
+        .select({ type: roomMembers.memberType, id: roomMembers.memberId })
+        .from(roomMembers)
+        .where(and(
+          eq(roomMembers.roomId, roomId),
+          or(...refs.map((r) => and(eq(roomMembers.memberType, r.type), eq(roomMembers.memberId, r.id)))),
+        ))
+        .for("share");
+      const here = new Set(found.map(keyOf));
+      const missing = refs.find((r) => !here.has(keyOf(r)));
+      if (missing) throw new HttpError(400, notInRoom(missing.id));
+      for (const f of found) if (mentioned.has(keyOf(f))) mentioned.set(keyOf(f), { type: f.type, id: f.id });
+    }
     const [msg] = await tx
       .insert(messages)
       .values({ roomId, authorType: actor.type, authorId: actor.id, body, replyTo: input.replyTo ?? null })
       .returning();
-    if (mentioned.length) {
-      const excerpt = excerptOf(body);
+    const targets = [...mentioned.values()];
+    if (targets.length) {
+      await tx
+        .insert(messageMentions)
+        .values(targets.map((m) => ({ messageId: msg.id, memberType: m.type, memberId: m.id })))
+        .onConflictDoNothing();
+      const payload = { roomId, messageId: msg.id, by: author, excerpt: excerptOf(body) };
       created = await tx.insert(notifications).values(
-        mentioned.map((m) => ({ userId: m.id, kind: "mention", payload: { roomId, messageId: msg.id, by: author, excerpt } })),
+        targets.map((m) => ({ ...(m.type === "agent" ? { agentId: m.id } : { userId: m.id }), kind: "mention", payload })),
       ).returning();
     }
     await audit(tx, actor, "message.post", meta, roomId, `message:${msg.id}`);
@@ -179,15 +311,21 @@ export async function postMessage(
 }
 
 export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, input: { body: string }, meta: RequestMeta): Promise<MessageView> {
-  const { msg } = await messageForMember(ctx.db, actor, messageId);
+  const { msg, member } = await messageForMember(ctx.db, actor, messageId);
   if (keyOf({ type: msg.authorType, id: msg.authorId }) !== keyOf(actor)) throw new HttpError(403, "You can only edit your own messages");
+  assertCan(member, "edit");
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
   const body = messageBody(input.body, "Message is empty (delete it instead)");
   // Nothing changed (same text, maybe re-padded): no editedAt, no audit row, no event -- like a repeat reaction or
   // a same-value profile patch. Before, each identical PATCH marked the message edited and broadcast it.
   if (body === msg.body) {
-    const [author, tallies] = await Promise.all([authorOf(ctx.db, actor), loadTallies(ctx.db, [msg.id])]);
-    return { ...toView(msg, author), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
+    const [author, tallies, hidden] = await Promise.all([
+      authorOf(ctx.db, actor),
+      loadTallies(ctx.db, [msg.id]),
+      hiddenParents(ctx.db, actor, msg.roomId, msg.replyTo ? [msg.replyTo] : []),
+    ]);
+    const view = toView(msg, author);
+    return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
   }
   // Decision: edits don't send new @mention notifications (no re-pinging on typo fixes).
   const updated = await ctx.db.transaction(async (tx) => {
@@ -200,7 +338,8 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   // Event omits `reactions` so clients merging it keep their own (viewer-specific) reaction state.
   await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: view, at: now() });
   const tallies = await loadTallies(ctx.db, [msg.id]);
-  return { ...view, reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
+  const hidden = await hiddenParents(ctx.db, actor, msg.roomId, updated.replyTo ? [updated.replyTo] : []);
+  return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
 }
 
 /** Soft delete by the author or an owner/mod. Idempotent: deleting a deleted message is 204 with no new event. */
@@ -226,8 +365,11 @@ export async function setReaction(
   // U+0001, a stray ZWJ) can still be taken back by its owner (review of run 1, chat/reaction-review.test.ts).
   // The edge already refuses text Postgres can't hold in the path.
   if (on && !validEmoji(emoji)) throw new HttpError(400, "Not a valid emoji");
-  const { msg } = await messageForMember(ctx.db, actor, messageId);
+  // Phase 2 A2: an agent reacts with one emoji, +1 or -1, so a reaction can't carry text (checked on add, like the above).
+  if (on && actor.type === "agent" && !agentEmojiOk(emoji)) throw new HttpError(400, AGENT_REACTION_RULE);
+  const { msg, member } = await messageForMember(ctx.db, actor, messageId);
   messageId = msg.id; // the stored id: tallies are keyed by it, and the event's messageId is matched by clients
+  assertCan(member, "react");
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
   const changed = await ctx.db.transaction(async (tx) => {
     const rows = on
@@ -267,13 +409,8 @@ export async function markRead(ctx: Ctx, actor: Actor, roomId: string, messageId
   roomId = canonId(roomId);
   messageId = canonId(messageId);
   const { member } = await requireMember(ctx.db, roomId, actor);
-  if (!isUuid(messageId)) throw new HttpError(400, "messageId is not a message in this room");
-  const [target] = await ctx.db
-    .select({ id: messages.id })
-    .from(messages)
-    .where(and(eq(messages.id, messageId), eq(messages.roomId, roomId)))
-    .limit(1);
-  if (!target) throw new HttpError(400, "messageId is not a message in this room");
+  // A3: a target the reader's scope hides is the same 400 as one that isn't here.
+  if (!(await visibleInRoom(ctx.db, actor, roomId, messageId))) throw new HttpError(400, READ_NOT_HERE);
   // Each subquery yields ONE row-valued column so the (created_at, id) pairs compare as rows; selecting two
   // plain columns here was a Postgres error ("subquery must return only one column") = 500 once a marker existed.
   const forward = member.lastReadMessageId

@@ -1,0 +1,266 @@
+{
+ "bugs": [
+  {
+   "title": "Request bodies that are not valid UTF-8 are stored with U+FFFD instead of refused, on every JSON route (messages, room names, display names, passwords); a declared charset is ignored",
+   "severity": "medium",
+   "repro": "1. POST /api/v1/auth/signup (x-commons: 1), keep the cookie. POST /api/v1/rooms {\"name\":\"x\",\"visibility\":\"private\"} -> R.\n2. With a raw client (node http.request), POST /api/v1/rooms/R/messages, Content-Type: application/json, body bytes 7b 22 62 6f 64 79 22 3a 22 63 61 66 e9 22 7d ({\"body\":\"caf<0xE9>\"}, Latin-1).\n3. Same bytes with Content-Type: application/json; charset=iso-8859-1.\nControl: {\"body\":\"x\\ud83d\"} (escaped lone surrogate) -> 400.\nPassword case: POST /auth/signup with the Latin-1 bytes of a password \"pässwörd-långt-12\", then POST /auth/login with the same password as UTF-8, then with Latin-1 bytes of \"püsswürd-lüngt-12\".\nReal client: Windows PowerShell 5.1 Invoke-RestMethod -ContentType 'application/json' -Body ('{\"body\":\"caf' + [char]0xE9 + '\"}').",
+   "expected": "400, as the escaped lone surrogate gets, and a non-UTF-8 charset refused (415 or 400). The spec's run-1 section lists \"a lone surrogate was stored as U+FFFD\" as the fault the edge hook fixed; text should come back as sent or be refused.",
+   "actual": "Steps 2 and 3: 201, stored body \"caf�\". The same happens on PATCH /messages/:id (200), POST /rooms name, signup displayName and PATCH /me (the other person's DM row then shows \"Zo� M�ller\"). Raw bytes ED A0 BD (a lone surrogate) are stored as three U+FFFD. Password case: the UTF-8 login is 401 and the different Latin-1 password is 200, because each non-ASCII character was hashed as U+FFFD. PowerShell 5.1 stored \"caf�\"; with 'application/json; charset=utf-8' it stored the correct character. A UTF-16 body is refused 400, so only single-byte-compatible encodings and stray bad bytes get through. The web client always sends valid UTF-8 and is not affected.",
+   "rootCause": "The app registers no JSON content-type parser, so Fastify's default decodes with Buffer.toString('utf8'), which replaces invalid sequences with U+FFFD and ignores the charset parameter. The edge's unstorable-text guard runs afterwards in preValidation on the decoded string and only looks for U+0000 and unpaired surrogates, so U+FFFD passes. Fix site: a parser in installEdge with parseAs 'buffer' that decodes with TextDecoder('utf-8', {fatal:true}) and refuses a non-UTF-8 charset. A UTF-8 BOM before the JSON is accepted today and should stay accepted.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/core/edge.ts:119 (guard after the lenient decode; no addContentTypeParser in apps/api/src); decode at C:/Users/jason/dev/commons/node_modules/fastify/lib/content-type-parser.js:317-319",
+   "foundBy": [
+    "messages",
+    "dms"
+   ]
+  },
+  {
+   "title": "A write request whose headers arrived before a logout still runs as that person when its body arrives after the logout, with no time limit",
+   "severity": "medium",
+   "repro": "1. Sign up O and U. O: POST /api/v1/rooms {\"name\":\"inflight\",\"visibility\":\"private\"} -> R; O: POST /rooms/R/invites {} -> code; U: POST /invites/<code>/accept.\n2. Open a raw TCP connection to 127.0.0.1:3111 and write only the head: POST /api/v1/rooms/R/messages HTTP/1.1, Host, x-commons: 1, content-type: application/json, content-length: <n>, cookie: commons_session=<U>, blank line. No body.\n3. U: POST /api/v1/auth/logout -> 204. GET /api/v1/me with U's cookie -> 401.\n4. Wait (3 s and 150 s both tried), then write the JSON body on the parked connection.",
+   "expected": "401 Not signed in. Spec S1 says logout kills the session, and the websocket side already holds that nothing sent after the session ended is acted on.",
+   "actual": "201 with author U; O's socket gets message.created and the message persists. A parked PATCH /api/v1/me -> 200 (member.updated sent, new name stored), a parked POST /api/v1/rooms -> 201 and a parked DELETE /api/v1/messages/<id> -> 204. After 150 s the server had neither answered nor closed the parked sockets. Controls: leaving the room between head and body gives 404 (membership is re-checked); GET cannot be parked. No ordinary client sends a head and withholds the body; the cost is that logout does not stop writes a cookie holder parked beforehand. Not tested behind the production proxy or for session expiry.",
+   "rootCause": "The session is resolved once in an onRequest hook, which runs when the request head is parsed and before the body is read; requireUser (preHandler) only checks that req.actor is set. Fastify() is built with no requestTimeout or connectionTimeout (both default 0), so a half-sent request is held indefinitely and the 408 branch in core/edge.ts can never fire. Fix direction: re-check the session after the body is read for mutating requests and set a requestTimeout.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:69-90; C:/Users/jason/dev/commons/apps/api/src/app.ts:30-34",
+   "foundBy": [
+    "live"
+   ]
+  },
+  {
+   "title": "Text an author edited out of a mention message comes back in the mentioned person's bell once that person leaves the room",
+   "severity": "medium",
+   "repro": "1. Sign up A and B (displayName \"Blake Reader\"). A: POST /api/v1/rooms {\"name\":\"Repro Room\",\"visibility\":\"private\"} -> R; A: POST /rooms/R/invites {} -> code; B: POST /invites/<code>/accept.\n2. A: POST /rooms/R/messages {\"body\":\"@Blake Reader the alarm code is 4417\"} -> M.\n3. A: PATCH /messages/M {\"body\":\"@Blake Reader (removed)\"} -> 200.\n4. B: GET /notifications -> excerpt shows only the edited text.\n5. B: DELETE /rooms/R/members/me -> 204.\n6. B: GET /notifications.",
+   "expected": "B's row shows no text, or at most the text as it stands after the edit. Spec S5 says the excerpt is cut from the current body so an edit replaces it, and the code justifies the stored excerpt as the one the reader was shown when it arrived, which B never was.",
+   "actual": "Step 6 returns excerpt \"@Blake Reader the alarm code is 4417\" while GET /rooms/R/messages is 404 for B. A further edit by A after B left does not change it; only deleting the message clears it. The web bell prints this excerpt (NotificationBell.tsx:128-129). The text was originally addressed to B in a room B was in, so this is a failed retraction, not exposure to an unauthorised party.",
+   "rootCause": "postMessage stores a snapshot of the body in the notification payload once, and editMessage never refreshes or clears it. toViews cuts the excerpt from the current body while the room is open to the reader, but its not-open branch returns the stored snapshot whenever the message still exists undeleted, with no check for an edit since. Fix: return excerptOf(current body) in that branch, drop the excerpt when the message has editedAt, or rewrite the stored excerpt in editMessage.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/notifications/service.ts:97; snapshot written at C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:167-169, not refreshed by editMessage at :193-197",
+   "foundBy": [
+    "mentions-notifications"
+   ]
+  },
+  {
+   "title": "A person in more than 200 rooms loses live events: the hub refuses a subscribe frame of 201+ ids whole, and the web client sends every room in one frame and ignores the error",
+   "severity": "medium",
+   "repro": "1. POST /api/v1/auth/signup, keep the cookie.\n2. POST /api/v1/rooms {\"name\":\"many <i>\",\"visibility\":\"private\"} 201 times; collect the ids.\n3. Open ws://127.0.0.1:3111/ws with the cookie and send one frame {\"op\":\"subscribe\",\"roomIds\":[<all 201 ids>]}.\n4. POST /api/v1/rooms/<first id>/messages {\"body\":\"live?\"}; wait 600 ms.\nControl: a second socket sending the first 200 ids.",
+   "expected": "The person still gets live events: the hub subscribes what it can and lists the rest under refused, or the client splits its list. Spec S3 names no per-frame limit.",
+   "actual": "Step 3 answers {\"op\":\"error\",\"error\":\"roomIds must be an array of at most 200\"} and nothing is subscribed; step 4 is 201 and the socket receives nothing. Control: 200 acked, message.created arrives; two frames of 200 + 1 both work. 201 copies of one id get the same error (length is checked before de-duplication), and an unsubscribe of 201 ids is refused the same way. The real LiveSocket class from apps/web/src/api/client.ts, run in node against 3111 for a person in 201 rooms: after any reconnect it sends one frame of 201 ids, gets the error, and no room event reaches any handler; on first load the open room may still receive messages through its own 1-id frame but isLiveFor stays false and the other 200 rooms get nothing. With 200 rooms everything works. Messages are stored and a reload shows them; mention notifications still arrive. DMs count as rooms and nothing caps how many a person has. Not driven in a browser.",
+   "rootCause": "hub.ts refuses the whole frame when roomIds.length > MAX_ROOMS_PER_SUBSCRIBE (200). LiveSocket.sendSubscribe puts every wanted room in one frame, onopen sends wanted() (the whole room list from HomePage), and onmessage handles only op \"subscribed\", so the error is dropped and the pending count raised for each room is never settled. Fix on either side: chunk by 200 in sendSubscribe, or subscribe the first 200 and list the rest as refused; the client should also settle pending on op \"error\".",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:172-174 (limit at :36); C:/Users/jason/dev/commons/apps/web/src/api/client.ts:164-168, :186, :198-218; caller C:/Users/jason/dev/commons/apps/web/src/pages/HomePage.tsx:79",
+   "foundBy": [
+    "rooms-roles",
+    "live"
+   ]
+  },
+  {
+   "title": "Logout and every other bodiless write route answer 400 and do nothing when the request carries Content-Type: application/json with no body; the session stays signed in",
+   "severity": "low",
+   "repro": "1. Sign up, keep the cookie.\n2. POST /api/v1/auth/logout with x-commons: 1, content-type: application/json, the cookie, and no body.\n3. GET /api/v1/me with the same cookie.\nControl: the same POST without the content-type header, or with body {}.",
+   "expected": "204 and the session row deleted (spec S1; code comment says logout is idempotent). These routes read no body, and the invite route comment says an empty POST is treated the same as {}.",
+   "actual": "Step 2: 400 {\"error\":\"Body cannot be empty when content-type is set to 'application/json'\"}, no Set-Cookie. Step 3: 200, still signed in. Same 400 on POST /rooms/:id/invites, POST /invites/:code/accept, PUT and DELETE /messages/:id/reactions/:emoji, DELETE /messages/:id and DELETE /rooms/:id/members/me; the controls succeed. The web client sets the header only when it sends a body, so only script and agent clients hit it; one that ignores the status would believe it had signed out.",
+   "rootCause": "Fastify's default application/json parser throws FST_ERR_CTP_EMPTY_JSON_BODY for a zero-byte body, before any hook or handler runs, and the app never replaces it. Fix: a parser in installEdge that treats an empty body as undefined. Framework default, not caused by the run-1 fixes.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/app.ts:30 (fix site C:/Users/jason/dev/commons/apps/api/src/core/edge.ts:115); logout handler at C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:149",
+   "foundBy": [
+    "accounts-security"
+   ]
+  },
+  {
+   "title": "Two overlapping PATCH /me requests lose a member.updated, so open screens keep a name or avatar that is no longer stored",
+   "severity": "low",
+   "repro": "1. Sign up A (displayName \"Tab Orig\") and B. A: POST /api/v1/rooms {name, visibility:\"private\"} -> R; A: POST /rooms/R/invites {} -> code; B: POST /invites/<code>/accept. B opens /ws and sends {\"op\":\"subscribe\",\"roomIds\":[R]}.\n2. Raw TCP: write only the headers of PATCH /api/v1/me with A's cookie, x-commons: 1, content-type and content-length; hold the body.\n3. A, ordinary request: PATCH /api/v1/me {\"displayName\":\"Tab Renamed\"} -> 200.\n4. Write the held body {\"displayName\":\"Tab Orig\"} -> 200.\n5. Read B's frames; GET /rooms/R/members.",
+   "expected": "A second member.updated carrying \"Tab Orig\", so the last event matches what is stored (spec S7: emitted when the stored name or avatar actually changed).",
+   "actual": "B (and A's own other sockets) receive exactly one member.updated, \"Tab Renamed\"; GET /me and GET members say \"Tab Orig\". Avatar variant: screens keep the photo while the stored avatar is null. Mirror: a held save that repeats the intervening value emits a duplicate event though nothing changed. Sequential control gives two events. Two ordinary simultaneous requests never reproduced it on this stack (0 of about 140 rounds across both testers and both checkers); it needed a held body. A pooled Postgres would likely widen the window; that is inference, not observed.",
+   "rootCause": "The handler takes `const before = req.user!`, the row the onRequest session hook read when the request head arrived, not the row its own UPDATE replaced. updateProfile runs a blind UPDATE ... RETURNING, and announceProfileChange compares the stale snapshot with the new row. Fix: read the row inside the transaction (SELECT ... FOR UPDATE) and compare that.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:184; C:/Users/jason/dev/commons/apps/api/src/accounts/service.ts:106-111; C:/Users/jason/dev/commons/apps/api/src/accounts/profile-live.ts:27",
+   "foundBy": [
+    "live",
+    "accounts-security"
+   ]
+  },
+  {
+   "title": "A room created on one device never reaches the creator's other open socket: no event at creation and none of the room's later joins or messages",
+   "severity": "low",
+   "repro": "1. Sign up A and B. A opens /ws with its cookie (a second device) and sends nothing.\n2. A: POST /api/v1/rooms {\"name\":\"made on device one\",\"visibility\":\"private\"} -> Rn. A: POST /rooms/Rn/invites {} -> code.\n3. B: POST /invites/<code>/accept. B then A: POST /rooms/Rn/messages.\n4. Wait 500 ms and read A's socket.\nControl: A accepts an invite to a room B created; B posts there.",
+   "expected": "A's other socket learns about the room and streams it, as it does for an invite accept or a new DM (spec S4: a newly gained room reaches open screens without a reload).",
+   "actual": "Zero frames for Rn while GET /rooms lists it with unread 1. Control: the same socket gets member.joined and message.created for B's room. An explicit subscribe to Rn works. From reading HomePage.tsx (not driven in a browser), a second screen would not show the room until a reload or reconnect. Caveat: the spec never explicitly promises an event for room creation, and line 188 mentions that creating a room produces no member.joined; if that is read as intent this is a feature gap.",
+   "rootCause": "createRoom inserts the room and the owner's membership and publishes nothing. The hub auto-subscribes a socket only on a bus event naming that member; acceptInvite and openDm publish member.joined, room creation does not. Fix: publish member.joined for the creator after the transaction.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/rooms/service.ts:63-81; delivery gate C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:235-245",
+   "foundBy": [
+    "live"
+   ]
+  },
+  {
+   "title": "Signed-out callers get the validation 400 or a path 404 instead of 401 when the request is also malformed",
+   "severity": "low",
+   "repro": "No cookie:\n1. PATCH /api/v1/me (x-commons: 1) {\"displayName\":5}\n2. Control: PATCH /api/v1/me {\"bio\":\"x\"}\nAlso: POST /api/v1/rooms {}, GET /api/v1/notifications?limit=0, GET /api/v1/rooms/%00; same with a logged-out cookie.",
+   "expected": "401 {\"error\":\"Not signed in\"} on every protected route without a session (spec S1).",
+   "actual": "1. 400 {\"error\":\"body/displayName must be string\"}. 2. 401. POST /rooms {} -> 400 \"body must have required property 'name'\"; ?limit=0 -> 400; /rooms/%00 -> 404 \"Not found\" (GET /rooms/x -> 401). No data is exposed and a valid request still gets 401; each route's schema is readable without an account, and signed-out bodies are parsed and validated before being refused.",
+   "rootCause": "The session check is a preHandler (requireActor, requireUser). Fastify runs body parsing, the edge's preValidation hook and schema validation before preHandler, though req.actor is already resolved in the app-wide onRequest hook. Likely fix (untested): register the check as a route-level onRequest.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/core/common.ts:37; C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:88; earlier hook at C:/Users/jason/dev/commons/apps/api/src/core/edge.ts:119",
+   "foundBy": [
+    "accounts-security"
+   ]
+  },
+  {
+   "title": "A websocket handshake succeeds (101) on ordinary GET routes, including the public invite preview with no session and with a cross-site Origin",
+   "severity": "low",
+   "repro": "Raw TCP to 127.0.0.1:3111, no cookie:\nGET /api/v1/invites/nosuchcode00 HTTP/1.1, Host: 127.0.0.1:3111, Upgrade: websocket, Connection: Upgrade, Sec-WebSocket-Key: <16 random bytes base64>, Sec-WebSocket-Version: 13.\nAlso /api/v1/me, /api/v1/rooms, /api/v1/notifications with a cookie and Origin: http://evil.example.\nControls: /api/v1/nope; /ws with Origin: http://evil.example.",
+   "expected": "A refusal in the { error } shape (404 or 400): /ws is the only websocket route and a cross-site Origin is refused there.",
+   "actual": "HTTP/1.1 101 Switching Protocols, then a close frame with no status (bytes 88 00). A plain GET of the same invite path is 404. A subscribe frame on such a socket gets no reply and no data, so nothing leaks. A client that never answers the close frame keeps the connection for 30 s (measured 30004 ms, unauthenticated). Controls: /api/v1/nope -> 404, /ws cross-origin -> 403, protected routes without a cookie -> 401.",
+   "rootCause": "@fastify/websocket is registered globally and wraps every route registered after it; on an upgrade it completes the handshake before checking for a wsHandler, and routes without one get a bare socket.close() with the ws library's 30 s close timeout. The Origin check is a preHandler of /ws only. /api/v1/health is registered before the plugin and is unaffected. Fix sketch (untested): an onRequest hook answering 404 { error } when req.ws is true and the route is not /ws.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/app.ts:43; C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:290-303",
+   "foundBy": [
+    "live"
+   ]
+  },
+  {
+   "title": "Sign-up and profile refusals show the validator's raw wording, and three of them are reachable from the web forms",
+   "severity": "low",
+   "repro": "Each alone, x-commons: 1:\n1. POST /api/v1/auth/signup {\"email\":\"form@localhost\",\"password\":\"form-password-1\",\"displayName\":\"Form One\"}\n2. POST /api/v1/auth/signup with a fresh email and password of five emoji (JS length 10)\n3. POST /api/v1/auth/signup with a fresh email and displayName \"   \"\n4. Signed in: PATCH /api/v1/me {\"displayName\":\"\",\"bio\":\"\"}",
+   "expected": "A sentence a person can act on, like the app's own errors (\"Invalid email or password\", \"photo url must be https\"). The run-1 bug 16 fix treated Fastify's wording on message length as the thing to remove.",
+   "actual": "1. 400 {\"error\":\"body/email must match format \\\"email\\\"\"}. 2. 400 \"body/password must NOT have fewer than 10 characters\". 3. 400 \"body/displayName must match pattern \\\"\\\\S\\\"\". 4. 400 \"body/displayName must NOT have fewer than 1 characters\". The statuses are correct and nothing is stored. From reading the web code (not driven in a browser): AuthPage and ProfilePage print the error as it arrives, and the forms let cases 1-3 through (type=email accepts a dotless domain, the form counts UTF-16 units where the API counts code points, `required` accepts spaces). The same raw wording appears on every schema-validated route, e.g. POST /rooms with a bad visibility.",
+   "rootCause": "The edge error handler sends the ajv message unchanged, and the account rules exist only as schema keywords with no worded check in the service. The messages route was moved to worded service checks in run 1; accounts and rooms were not.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/core/edge.ts:132; schemas at C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:94-95, :107; form checks at C:/Users/jason/dev/commons/apps/web/src/pages/AuthPage.tsx:24, :48, :53 and C:/Users/jason/dev/commons/apps/web/src/pages/ProfilePage.tsx:22",
+   "foundBy": [
+    "accounts-security"
+   ]
+  },
+  {
+   "title": "Sign-up refuses an email with surrounding whitespace, though the spec says emails are trimmed and login accepts the same padded address",
+   "severity": "low",
+   "repro": "1. POST /api/v1/auth/signup {\"email\":\"pad.x@example.test\",\"password\":\"correct horse 1\",\"displayName\":\"Pad One\"} -> 201.\n2. POST /api/v1/auth/signup with email \"pad.x@example.test \" (trailing space).\n3. POST /api/v1/auth/signup with a never-registered address plus a trailing space.\n4. POST /api/v1/auth/login {\"email\":\"  pad.x@example.test  \",\"password\":\"correct horse 1\"}.",
+   "expected": "Spec S1: emails are trimmed and lowercased before storing and lookup, so step 2 is 409 and step 3 is 201.",
+   "actual": "Steps 2 and 3: 400 {\"error\":\"body/email must match format \\\"email\\\"\"} (same for a leading space, tab or trailing newline). Step 4: 200. Uppercase on signup is correctly 409. A browser's type=email strips the spaces, so only script and agent clients hit it.",
+   "rootCause": "The signup schema checks format: \"email\" on the raw value before the handler, so normalizeEmail's trim in signup() never runs for whitespace. The login schema has no format, which is why the two routes disagree.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:94 (unreachable trim at C:/Users/jason/dev/commons/apps/api/src/accounts/service.ts:50)",
+   "foundBy": [
+    "accounts-security"
+   ]
+  },
+  {
+   "title": "Room name, description and display name length is checked before the trim and in code points, so a value that fits after trimming is refused and an 80-emoji name is accepted",
+   "severity": "low",
+   "repro": "Signed in, x-commons: 1:\n1. POST /api/v1/rooms {\"name\":\"<80 x n>\",\"visibility\":\"private\"}\n2. POST /api/v1/rooms {\"name\":\"<80 x n> \",\"visibility\":\"private\"} (one trailing space)\n3. POST /api/v1/rooms {\"name\":\"d\",\"description\":\"<500 x d>\\n\",\"visibility\":\"private\"}\n4. PATCH /api/v1/me {\"displayName\":\"<80 x m> \"}\nContrast: POST /rooms/<id>/messages {\"body\":\"<4000 x y> \\n\"}.",
+   "expected": "Trim, then measure, as messages do since the run-1 bug 16 fix, in one unit. The spec gives no length or trim rule for these fields, so this is a consistency defect, not a contract violation.",
+   "actual": "1. 201. 2. 400 {\"error\":\"body/name must NOT have more than 80 characters\"}, though 79 chars plus a space is 201 and stored as 79. 3. 400 on description. 4. 400 on displayName. The message contrast is 201 with stored length 4000. A name of 80 emoji (160 UTF-16 units) is 201 while a message of 2001 emoji is 400. The web client trims and caps its input at 80, so only API and agent clients hit it.",
+   "rootCause": "maxLength sits in the route schema, which ajv applies to the raw value (counting code points) before the service trims. Only the message rule was moved into the service in run 1.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/rooms/routes.ts:26-27 (trim at C:/Users/jason/dev/commons/apps/api/src/rooms/service.ts:71); same pattern at C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:95",
+   "foundBy": [
+    "rooms-roles"
+   ]
+  },
+  {
+   "title": "One person can hold two reaction chips for the same emoji, and tallies split, because the bare character and its VS16 form are stored as separate reactions",
+   "severity": "low",
+   "repro": "1. Sign up; POST /api/v1/rooms {\"name\":\"min\",\"visibility\":\"private\"} -> R; POST /rooms/R/messages {\"body\":\"solo\"} -> M.\n2. PUT /api/v1/messages/M/reactions/%E2%9D%A4%EF%B8%8F (U+2764 U+FE0F, what the web quick row sends).\n3. PUT /api/v1/messages/M/reactions/%E2%9D%A4 (bare U+2764).\nControl: thumbs up, then thumbs up + U+FE0F.",
+   "expected": "One chip per emoji per person. The spec's glue rule exists so a variant spelling can no longer make another chip that draws the same.",
+   "actual": "Both 200; the message lists [2764 FE0F] x1 and [2764] x1, both mine:true. Same for U+263A, keycap 1 and U+00A9. Two people sending the two spellings get two chips of 1 instead of one chip of 2. Control: thumbs up + FE0F is 400. Accepting each spelling alone is pinned by tests; holding both is not addressed anywhere. The web app only sends the VS16 heart, so it takes an API or agent client. Not rendered, so how alike each pair looks depends on the font.",
+   "rootCause": "validEmoji has two independent accept branches (with glue: whole RGI emoji; without glue: any run with no invisible characters) and nothing canonicalises between them; setReaction stores the raw string and uniqueness and tallies compare raw strings. Fix direction: canonicalise to the fully-qualified form on add and remove.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/reactions.ts:57-61, :30; C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:228-237",
+   "foundBy": [
+    "dms"
+   ]
+  },
+  {
+   "title": "A reaction named \".\" or \"..\" is accepted, but no browser or fetch client can toggle or remove it",
+   "severity": "low",
+   "repro": "1. A owns private room R with message M; B joined by invite.\n2. A, with node http.request (no path normalisation): PUT /api/v1/messages/M/reactions/. and PUT /api/v1/messages/M/reactions/.. (x-commons: 1).\n3. B: GET /api/v1/rooms/R/messages.\n4. With fetch, as the web client builds the URL: B PUT and A DELETE for emoji \".\" and \"..\".",
+   "expected": "Either \".\" and \"..\" are refused as reactions, or every chip shown can be clicked to join or withdraw.",
+   "actual": "Step 2: both 200; step 3 lists both chips. Step 4: fetch resolves the dot segment before sending (also for %2E forms). For \".\": PUT is 400 \"Not a valid emoji\" and DELETE is 200 with both chips unchanged. For \"..\": both are sent as /api/v1/messages/M/ and answer 404. Only a raw client can remove them. The web UI draws every stored reaction as a clickable button. Creating them needs a client that does not normalise paths.",
+   "rootCause": "The emoji travels as a URL path segment and validEmoji accepts any 1..16 code-point run without invisible characters, which admits the two strings every WHATWG URL parser treats as dot segments. Smallest fix: refuse \".\" and \"..\" on add, or carry the emoji in the body or query.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/reactions.ts:57-61; route C:/Users/jason/dev/commons/apps/api/src/chat/routes.ts:61-71",
+   "foundBy": [
+    "messages"
+   ]
+  },
+  {
+   "title": "More than 64 websocket frames in one burst: the \"Too many frames\" errors arrive ahead of the acks for earlier frames",
+   "severity": "low",
+   "repro": "1. A owns private room R; B joined by invite. B opens /ws with the node ws client.\n2. ws._socket.cork(); 70 x ws.send('{\"op\":\"subscribe\",\"roomIds\":[\"<R>\"]}'); ws._socket.uncork().\n3. Wait 1.5 s and list the frames received in order.\nControl: 64 frames.",
+   "expected": "Spec S3: a socket's frames take effect in the order sent, so acks (which include op error) come back in that order.",
+   "actual": "6 x {\"op\":\"error\",\"error\":\"Too many frames at once, slow down\"} arrive first, then 64 \"subscribed\" acks. With 150 plain sends: 30 acks, 56 errors, 64 acks. Replies carry no frame id, so position is the only way to match them and the error leaves its position. Accepted frames are still acked in send order, each ack names its roomIds, and the socket works normally afterwards. The web client cannot reach this.",
+   "rootCause": "The overflow check answers at arrival with this.send() instead of placing the refusal on the per-socket queue, while every accepted frame is answered at its turn on the promise chain. No test sends more than 64 frames. Fix: queue the refusal in order, or echo something identifying the dropped frame.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:88 (queue at :93-101, limit at :38)",
+   "foundBy": [
+    "live"
+   ]
+  },
+  {
+   "title": "The web mention highlight disagrees with who the server notifies: names ending in a non-ASCII letter or punctuation never highlight, and \"x@Name\" highlights with nobody notified",
+   "severity": "low",
+   "repro": "1. Sign up an author, \"Zoë\" and \"Tess Web\"; author creates a private room and the others accept its invite.\n2. Author: POST /rooms/<R>/messages {\"body\":\"@Zoë are you there\"} and {\"body\":\"mail me at tess@Tess Web.example\"}.\n3. GET /notifications as Zoë and as Tess.\n4. Run the regex from RoomView.tsx line 48 on those bodies with the room's member names: new RegExp(`@(${names.map(escapeRe).join(\"|\")})\\\\b`, \"gi\").",
+   "expected": "The message view highlights exactly the mentions the server acted on (spec line 64: @ plus the full name, not glued to a letter, digit or underscore on either side, Unicode-aware).",
+   "actual": "Server: Zoë gets a row; the email-like line notifies nobody. Web regex: no match for \"@Zoë are you there\" (also \"@李雷 hello\", \"@Dana Jr. are you there\"), and [\"@Tess Web\"] for the email-like body. Offline only: \"@Renée hi\" with a member \"Ren\" highlights \"@Ren\". The composer's own autocomplete produces the unhighlighted form. Notifications are correct; only the highlight is wrong. Confirmed by running the regex on API data, not in a browser.",
+   "rootCause": "renderBody builds its own regex with ASCII-only \\b and no left-side check instead of the server's rule `(?<![\\p{L}\\p{N}_])@name(?![\\p{L}\\p{N}_])` with flags iu. Using the server's lookarounds with flags giu matched the server in every case tried.",
+   "file": "C:/Users/jason/dev/commons/apps/web/src/components/RoomView.tsx:48; server rule at C:/Users/jason/dev/commons/apps/api/src/chat/mentions.ts:16",
+   "foundBy": [
+    "mentions-notifications"
+   ]
+  },
+  {
+   "title": "message.deleted for an edited message leaves a spec-style merging client with a stale editedAt that GET never shows",
+   "severity": "low",
+   "repro": "1. Sign up; POST /api/v1/rooms {name, visibility:\"private\"} -> R; open /ws and send {\"op\":\"subscribe\",\"roomIds\":[R]}.\n2. POST /rooms/R/messages {\"body\":\"edit then delete\"} -> M; PATCH /messages/M {\"body\":\"edited\"}; DELETE /messages/M.\n3. Fold the three events with {...old, ...event.data} and compare with GET /rooms/R/messages?limit=1.",
+   "expected": "The merged copy equals the tombstone GET returns; the spec gives this merge as the reason message.deleted carries reactions: [].",
+   "actual": "message.deleted data has no editedAt key, so the merged copy keeps editedAt from message.edited while GET's tombstone has none. The event payload itself equals the GET tombstone exactly. The shipped web client strips editedAt on delete and is unaffected; only a raw-socket consumer merging as the spec describes shows a deleted message as edited.",
+   "rootCause": "toView omits editedAt for a deleted row and deleteMessage publishes that view; an omitted key cannot clear the same key in a spread merge. The bug 23 fix sent an explicit [] for reactions but nothing equivalent for editedAt. Cheapest fix is spec wording: on message.deleted the client replaces its copy with the event data.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:52, :218; C:/Users/jason/dev/commons/docs/PHASE1-SPEC.md:67, :191",
+   "foundBy": [
+    "messages"
+   ]
+  },
+  {
+   "title": "POST /dms answers 400 with the validator's wording for a userId over 64 characters; the spec says every malformed id is the same 404",
+   "severity": "low",
+   "repro": "Signed in, x-commons: 1:\n1. POST /api/v1/dms {\"userId\":\"<65 x a>\"}\n2. POST /api/v1/dms {\"userId\":\"<64 x a>\"}",
+   "expected": "Spec S4: unknown id, malformed id and no shared room are all the same 404 \"There's no one with that id you can message\".",
+   "actual": "1. 400 {\"error\":\"body/userId must NOT have more than 64 characters\"}. 2. 404 with the spec's message. Nothing leaks: the answer depends only on input length. The empty-string 400 that the tester also reported is pinned by dms.test.ts:241 and is intended.",
+   "rootCause": "The body schema declares maxLength 64, so ajv answers before openDm's isUuid check produces the 404. The bound is redundant because isUuid is an anchored regex. Fix: drop the bound, or state the 400 in the spec.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/dms/routes.ts:22",
+   "foundBy": [
+    "dms"
+   ]
+  },
+  {
+   "title": "An HTTP/1.1 request with no Host header is answered 400 with an empty body, not { error }",
+   "severity": "low",
+   "repro": "Open a TCP connection to 127.0.0.1:3111 and write exactly: GET /api/v1/health HTTP/1.1\\r\\n\\r\\n\nControl: HELLO\\r\\n\\r\\n",
+   "expected": "400 with a { error } body; the spec says every failure body is exactly { error }, including Node's client errors written outside the router.",
+   "actual": "HTTP/1.1 400 Bad Request with Connection: close, Transfer-Encoding: chunked, no content-type and an empty body. Control: 400 {\"error\":\"That request couldn't be read\"}. The status is correct; only the body shape is wrong, and no browser or fetch client sends this.",
+   "rootCause": "Node's HTTP server (requireHostHeader defaults to true) answers a Host-less HTTP/1.1 request itself without emitting clientError or calling the request listener, so neither clientErrorHandler nor Fastify's handler runs. Possible fix (untested): http: { requireHostHeader: false } in edgeServerOptions plus an onRequest refusal in the app's shape.",
+   "file": "C:/Users/jason/dev/commons/apps/api/src/core/edge.ts:75-80; server built at C:/Users/jason/dev/commons/apps/api/src/app.ts:30-34",
+   "foundBy": [
+    "accounts-security"
+   ]
+  }
+ ],
+ "rejected": [
+  "Reactions refuse minimally-qualified and unqualified emoji sequences and every VS15 form (messages lens): reproduced, but intended. Spec line 204 and reaction-review.test.ts pin 'glue only inside whole RGI emoji'. Leftover: spec lines 66 and 177 and the reactions.ts comment name VS15 as allowed glue although no VS15 reaction can pass; the wording should be corrected.",
+  "POST /dms {\"userId\":\"\"} -> 400 (part of the dms finding): intended, pinned by dms.test.ts:241. Only the over-64-character half was kept.",
+  "The 64-frame websocket cap, the drop and the error wording (part of the live burst finding): documented in the spec's 'Frames in order' paragraph. Only the reply order was kept. The claim that a client cannot know which rooms are live is overstated, since every ack names its roomIds.",
+  "The '..' reaction 'trap' (DELETE /api/v1/messages/M/ deleting the message): not live. It answers 404 and the message is intact because ignoreTrailingSlash is not set anywhere; worth a test pin only.",
+  "REGRESSION findings: none. Every run-1 bug the lenses re-ran (1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24) stayed fixed. Bugs 8-11 were not re-reported, as instructed."
+ ],
+ "coverage": [
+  "Scope: all six lenses called only http://127.0.0.1:3111 (REST and /ws), including two PowerShell 5.1 calls to that port. Nothing went to 3000 or 5180, the repo was not edited, and no process was started or stopped. /api/v1/health was 200 at the end of every lens.",
+  "Regression re-runs from the run-1 repros with fresh accounts: bugs 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 and 24. None reproduces.",
+  "Messages: 53 odd bodies byte-exact through POST, GET, websocket and PATCH; trim and invisible-only rules; raw request shapes (charsets, BOM, UTF-16, invalid UTF-8, deep nesting, 413, chunked, pipelined); paging over 240 messages at eight limits with every id as a cursor; unread and read marker; post/edit/delete/reply matrix by role; a 300-op model walk; a 1547-request fuzz of the seven message routes; exact error wording.",
+  "Reactions: about 130 emoji forms across lenses (fully qualified, Emoji 15.1 to 17, unqualified, VS15, shortcodes, words), 22 raw path spellings, add/remove idempotence, parallel identical calls, per-viewer 'mine' flags, deleted message 409.",
+  "Mentions and notifications: a 111-body matching table; live delivery order and recipients; row lifecycle across edit, delete, rename, leave and rejoin; list paging up to 520 rows; mark-read table of 21 malformed bodies; a mass mention of 30 members; a 290-op random run reconciled; the web highlighter regex compared with server rows.",
+  "DMs: POST /dms input table of 36 cases; one DM per pair under 24 to 30 simultaneous opens; third-person isolation on 21 REST calls and the websocket, byte-identical to a made-up id; DM gates (invite, leave, all 32 role-change combinations); unread counts and bell rows in DMs; names and avatars on both sides; behaviour after delete, logout and loss of the shared room.",
+  "Rooms and roles: room creation with 60 bodies; invite creation, preview, accept, single-use and a real 62 s expiry; invite races; 700 random role changes against a model; hand-off and leave; two 1800-step lifecycle walks; 512 outsider access checks compared with a made-up id; an uppercase-id sweep on 15 routes; a person in 201 and 205 rooms.",
+  "Live: upgrade refusals; a 36-frame subscribe matrix; raw wire-level frames; frame floods of 64 to 300; typing throttle; a delivery matrix on 10 sockets; ordering of 460 messages on 7 sockets; state rebuilt from events over three 500-op walks; 4111 subscribe toggles under 1007 posts; a slow consumer; reconnect catch-up; logout closing sockets with 4001 (150 sockets, 46 connect races); requests in flight across logout and leave; a 25-minute Lobby listen reconciled with REST.",
+  "Accounts and security: sign-up validation (about 140 calls); duplicate-email races; login parity including timing and the rate limit; logout and multiple sessions; cookie attributes and 19 tampered forms; PATCH /me shapes and avatars; the x-commons rule on 17 write routes x 10 header variants; id swapping by outsiders and ex-members; email and bio privacy on every response and frame; 33 malformed raw HTTP requests; a 699-body type-confusion fuzz; a scan of about 3000 responses for hashes, stack traces and SQL text. No 5xx seen in the run.",
+  "Stricter validation since run 1: no lens found it refusing anything the shipped web client sends. What it refuses for script and agent clients is listed under bugs (padded email, pre-trim lengths, empty JSON body) and under gaps (null for optional fields).",
+  "Shared Lobby: all six testers joined, mentioned, replied to, reacted to and DM'd each other; three long websocket listens (4, 5 and 25 minutes) reconciled against GET with nothing missing, doubled or out of order."
+ ],
+ "gaps": [
+  "No tester returned nothing: all six lenses reported.",
+  "Real database concurrency: this stack (in-process PGlite) ran every parallel request one after another, so every race result says nothing about pooled Postgres. From reading code only, not demonstrated: deleteMessage, editMessage and leaveRoom check then write in separate steps and could double-publish; changeRole reads outside its transaction, so two simultaneous hand-offs could leave two owners or none.",
+  "Same-millisecond ordering and the (created_at, id) tie-break: never reached in any lens (0 ties in bursts of up to 100 posts and 200 notification rows).",
+  "The web UI was not driven in a browser. The web halves of the subscribe-200, mention-highlight, raw-wording, room-create and dot-reaction bugs come from reading apps/web or running its code in node.",
+  "Session expiry (as opposed to logout), the 15-minute login window, more than one API process, agents as members, a kick by someone else, a deleted account's '(gone)' author, audit rows, and behaviour behind the production reverse proxy.",
+  "How many half-open upgrade sockets or parked half-sent requests the server tolerates: not pushed, since the server was shared. There is no socket cap, heartbeat or body timeout.",
+  "Observed but not filed, for Ren and Jason to judge: explicit null for an optional field (replyTo, description, maxUses) is 400 while PATCH /me accepts bio:null and avatar:null; a body with a __proto__ or constructor key gets the misleading 'Body is not valid JSON'; no cap on distinct reactions per person per message (300 gave an 11.6 KB answer per PUT); a leaver's reactions stay counted and cannot be withdrawn; non-string roomIds in a subscribe are dropped without appearing under refused; DELETE .../reactions/ with an empty emoji answers 200.",
+  "Re-observed from run 1, Jason's call: no sign-up rate limit, the duplicate-email 409 confirms an address is registered, photo avatars accept any https URL, the login limit is keyed on IP plus email, there is no 'log out everywhere', and role changes and hand-offs emit no live event.",
+  "Housekeeping: three testers (messages, dms, rooms-roles) overwrote run 1's lib.mjs in the shared scratchpad folders ada, cleo and dov (plus dov.json), so run 1's scripts there may no longer run. The throwaway database now holds roughly 1000 accounts and 1300 rooms, including accounts whose names contain U+FFFD."
+ ]
+}

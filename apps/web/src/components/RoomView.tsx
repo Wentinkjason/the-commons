@@ -10,7 +10,9 @@
 // Review round 3: the feed itself (first page, live events, my posts and reactions, older pages, the catch-up after a
 // drop) is a plain state machine, openRoomFeed in live/room-feed.ts, so the seeded random-walk test drives exactly
 // what this component runs. This component renders its state and keeps the scroll; typing stays here.
-import type { Invite, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
+// Integration with main (2026-12-02): the composer's mention picks (Phase 2 "A3 mentions by id") go through the
+// feed's send, so a post that mentions an agent is the same feed path as any other post.
+import type { Invite, MentionRef, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import { Avatar } from "./Avatar";
@@ -218,8 +220,8 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     void ctl.current?.loadOlder();
   }
 
-  async function send(body: string, reply?: string) {
-    await ctl.current?.send(body, reply);
+  async function send(body: string, reply?: string, mentions?: MentionRef[]) {
+    await ctl.current?.send(body, reply, mentions);
   }
 
   async function toggleReaction(m: MessageView, emoji: string) {
