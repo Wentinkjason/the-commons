@@ -1,4 +1,6 @@
 // Shared between API, web and (later) the agent SDK. One list of event names so nobody spells them twice.
+import { stripInvisible } from "./names.js";
+
 export const API_VERSION = "v1";
 
 export type MemberType = "user" | "agent";
@@ -15,6 +17,7 @@ export const EVENTS = [
   "typing",
   "member.updated", // S7: a member's displayName/avatar changed; data = RoomMember (see contract block at the end)
   "notification.created", // S5: user-scoped, not room-scoped; data = NotificationView (see contract block at the end)
+  "room.deleted", // Room delete (2026-12-02): data = RoomDeletedEvent; people's sockets only (see the block at the end)
   // later phases
   "card.updated",
   "game.state",
@@ -171,9 +174,11 @@ export interface TypingEvent { roomId: string; actor: Author }
  * MAX_QUEUED_FRAMES waiting), the membership query failed, or the frame named more than SUBSCRIBE_MAX_ROOMS rooms;
  * `error` says which. Refused rooms not in `retry` are rooms I'm not in (or no such room): asking again won't help.
  * `auto: true` marks the one unasked `subscribed`: the hub subscribed this socket itself on my own member.joined (it
- * answers no subscribe frame). `unsubscribed` with `left: true` is unasked too: I left that room, the hub dropped it.
+ * answers no subscribe frame). `unsubscribed` with `left: true` is unasked too: I left that room (or, since 2026-12-02, it was deleted), the hub dropped it.
+ * `retryAfter` (Phase 2, agents only): the frame was past the agent's calls a minute (`error` "Slow down", as REST's 429);
+ * the seconds until one fits. Any other agent frame refused that way is answered `{op:"error", error, retryAfter}`.
  */
-export interface SubscribedAck { op: "subscribed"; roomIds: string[]; refused: string[]; retry?: string[]; error?: string; auto?: true }
+export interface SubscribedAck { op: "subscribed"; roomIds: string[]; refused: string[]; retry?: string[]; error?: string; retryAfter?: number; auto?: true }
 export interface UnsubscribedAck { op: "unsubscribed"; roomIds: string[]; left?: true }
 /** Most rooms one subscribe frame takes; the rest come back in `refused` and `retry`. The web sends chunks this size. */
 export const SUBSCRIBE_MAX_ROOMS = 200;
@@ -384,3 +389,36 @@ export interface MessageHistory {
   deletedAt?: string;
   revisions: MessageRevisionView[];
 }
+
+// ============================================================================================================
+// ---- Room delete (2026-12-02, PHASE1-SPEC S2 "Room delete"; additive only) ----
+// DELETE /api/v1/rooms/:id {confirmName} -> 204 (the owner, typing the room's name). A soft delete: for
+// ROOM_RESTORE_DAYS the owner can restore it (GET /api/v1/rooms/deleted, POST /api/v1/rooms/:id/restore), then it is
+// purged. Live: "room.deleted" is a ROOM event (ServerEvent.roomId = the room, data = RoomDeletedEvent) sent once to
+// people's sockets subscribed to it; the hub then drops the room from every socket and says so with the usual
+// {op:"unsubscribed", roomIds:[room], left:true}. A restore reaches members as member.joined, like a new room.
+// ============================================================================================================
+
+/** How long a deleted room can be restored before it is purged for good. */
+export const ROOM_RESTORE_DAYS = 30;
+/** DELETE /api/v1/rooms/:id body: the room's current name, typed by the owner (compared in roomConfirmKey's form). */
+export interface DeleteRoomRequest { confirmName: string }
+/**
+ * The form both sides of the room-delete confirm are compared in (API rooms/delete.ts, web live/room-delete.ts): NFC,
+ * invisible characters out (stripInvisible: zero-width and other format or control characters dropped, a tab or line
+ * break read as a space), every whitespace run one space, trimmed. Case and every visible character still count.
+ * Why (repair 2026-12-02, verifier): the page shows a name with HTML's collapsed whitespace and no invisible
+ * characters, so a room stored as "two  spaces" or "a<tab>b" could never be deleted by typing what the owner sees.
+ */
+export function roomConfirmKey(text: string): string {
+  return stripInvisible(text.normalize("NFC")).replace(/\s+/gu, " ").trim();
+}
+/** The confirm rule itself: equal in roomConfirmKey's form, and never by typing nothing (a name of invisibles only). */
+export function roomConfirmMatches(typed: string, roomName: string): boolean {
+  const key = roomConfirmKey(typed);
+  return key !== "" && key === roomConfirmKey(roomName);
+}
+/** Data of the "room.deleted" event. */
+export interface RoomDeletedEvent { roomId: string }
+/** GET /api/v1/rooms/deleted row: a room I deleted in the last ROOM_RESTORE_DAYS days, newest first. */
+export interface DeletedRoom { id: string; name: string; deletedAt: string; purgeAt: string; memberCount: number }

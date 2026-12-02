@@ -2,7 +2,10 @@
 // useEffect, useRef, useCallback re-implemented below, with re-render until state settles), so its effects run exactly
 // as written, against a fake api. Checks: the room list is subscribed live (subscribeRoomList -> api.subscribe with
 // every listed room), an event for a room the list doesn't have reloads the list and re-subscribes it with the new
-// room (test crew run 2, bug 7: a room created on another device), and unmounting drops the subscription.
+// room (test crew run 2, bug 7: a room created on another device), and unmounting drops the subscription. Room delete
+// (2026-12-02): room.deleted drops the room from the list without a reload and leaves it when it is the open one;
+// repair: a tab that missed room.deleted leaves the open room when a reload (after a reconnect, or after the hub
+// refused a subscribe for a listed room) no longer has it.
 // Why (test crew run 2, R6): no test imported HomePage, so nothing went red if the page stopped calling
 // subscribeRoomList (the random walk drives room-list-live.ts directly). The repo has no DOM or browser runner in
 // `npm test`, so the hooks are emulated instead of rendered.
@@ -76,9 +79,11 @@ const fake = vi.hoisted(() => ({
   getRoom: vi.fn(),
   listMembers: vi.fn(),
   subscribe: vi.fn(),
-  onReconnect: vi.fn(() => () => undefined),
+  onReconnect: vi.fn((_fn: () => void) => () => undefined),
+  onRefused: vi.fn((_fn: (roomIds: string[]) => void) => () => undefined),
   markRead: vi.fn(async () => undefined),
   unsubscribed: vi.fn(),
+  nav: vi.fn(),
 }));
 vi.mock("../api/client", () => ({ api: fake }));
 vi.mock("../auth", () => ({ useAuth: () => ({ me: { id: "u1", email: "me@example.com", displayName: "Me" }, refreshMe: () => undefined }) }));
@@ -86,7 +91,8 @@ vi.mock("react-router-dom", () => ({
   Navigate: () => null,
   useParams: () => ({ roomId: "r1" }),
   useLocation: () => ({ pathname: "/r/r1" }),
-  useNavigate: () => () => undefined,
+  useNavigate: () => fake.nav,
+  Link: () => null,
 }));
 vi.mock("../components/MemberPanel", () => ({ MemberPanel: () => null }));
 vi.mock("../components/RoomList", () => ({ RoomList: () => null }));
@@ -150,6 +156,70 @@ describe("HomePage's room list is live (R6)", () => {
     await render();
     expect(fake.listRooms).toHaveBeenCalledTimes(2);
     expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r3", "r1", "r2"]);
+  });
+
+  it("room delete: room.deleted for the open room drops it, re-subscribes without it and leaves for the next room, no reload", async () => {
+    setup(rooms);
+    await render();
+    const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
+    handler({ event: "room.deleted", roomId: "r1", data: { roomId: "r1" }, at: "" });
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(1); // no reload: the list drops it itself
+    expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r2"]);
+    expect(fake.nav).toHaveBeenCalledWith("/r/r2", { replace: true });
+  });
+
+  it("room delete: room.deleted for another room drops it and stays; for a room the list lacks, nothing happens", async () => {
+    setup(rooms);
+    await render();
+    const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
+    handler({ event: "room.deleted", roomId: "gone-already", data: { roomId: "gone-already" }, at: "" });
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(1);
+    handler({ event: "room.deleted", roomId: "r2", data: { roomId: "r2" }, at: "" });
+    await render();
+    expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r1"]);
+    expect(fake.nav).not.toHaveBeenCalled();
+  });
+
+  // Repair (2026-12-02, verifier): a tab that missed room.deleted (socket down, or the event fell between the list's
+  // unsubscribe and re-subscribe) kept the dead room open with a working-looking composer. Now a list re-read that no
+  // longer has the open room leaves it, and a subscribe the hub refuses for good re-reads the list.
+  it("room delete missed while offline: the reload after the reconnect lacks the open room, so the page leaves it", async () => {
+    setup(rooms);
+    await render();
+    const reconnected = fake.onReconnect.mock.calls.at(-1)![0] as () => void;
+    fake.listRooms.mockResolvedValue([rooms[1]]);
+    reconnected();
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(fake.nav).toHaveBeenCalledWith("/r/r2", { replace: true });
+    expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r2"]);
+  });
+
+  it("a reload that still has the open room (or lacks only another room) doesn't leave", async () => {
+    setup(rooms);
+    await render();
+    const reconnected = fake.onReconnect.mock.calls.at(-1)![0] as () => void;
+    fake.listRooms.mockResolvedValue([rooms[0]]);
+    reconnected();
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(fake.nav).not.toHaveBeenCalled();
+  });
+
+  it("a subscribe the hub refuses for a listed room re-reads the list, and leaves the open room when it is gone", async () => {
+    setup(rooms);
+    await render();
+    const refused = fake.onRefused.mock.calls.at(-1)![0] as (ids: string[]) => void;
+    refused(["not-listed"]);
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(1); // a room the list doesn't have: nothing to re-read
+    fake.listRooms.mockResolvedValue([rooms[1]]);
+    refused(["r1"]);
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(fake.nav).toHaveBeenCalledWith("/r/r2", { replace: true });
   });
 
   it("with no rooms yet it still listens, so a first room made on another device appears (review of run 2, finding 4)", async () => {

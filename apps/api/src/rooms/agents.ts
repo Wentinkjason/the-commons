@@ -233,7 +233,7 @@ export async function addAgentToRoom(
       .from(roomMembers)
       .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "user"), eq(roomMembers.memberId, actor.id)))
       .limit(1);
-    if (!locked || !mine) throw new HttpError(404, "Room not found");
+    if (!locked || locked.deletedAt || !mine) throw new HttpError(404, "Room not found"); // deleted meanwhile: rooms/delete.ts
     // Repair: the agent row again, FOR SHARE, so a delete or suspend that committed meanwhile counts, and one still in
     // flight waits for this add (then deleteAgent's member-row delete sees the row this inserts).
     const [still] = await tx
@@ -409,23 +409,24 @@ export async function updateRoomAgent(
     }
     await audit(tx, actor, "room.agent.permissions", meta, roomId, `agent:${agentId}`);
     const siblings = await bindSiblings(tx, actor, roomId, agentId, base.ownerUserId, saved, meta);
-    return { saved, before, after, inRoom: !!after, siblings };
+    // Repair (A4a review): the views are built here, inside the transaction, so nothing is read between the commit and
+    // the events below. Until an agent's member.updated reaches the hub its sockets still hold the old grant, and an
+    // event another request publishes in that gap would be judged by it (a database round trip per agent, before).
+    const afterView = after ? await memberView(tx, after) : null;
+    return { saved, before, after: afterView, inRoom: !!after, siblings };
   });
 
+  // No await on the database from here until every changed agent has its member.updated and agent.access.
   if (out.before && !out.after) {
     await announceRemoved(ctx, roomId, [out.before]);
-  } else if (out.after) {
-    const view = await memberView(ctx.db, out.after);
-    if (JSON.stringify(view) !== JSON.stringify(out.before)) {
-      await publish(ctx, { event: "member.updated", roomId, data: view, at: new Date().toISOString() });
-      await announceAgentAccess(ctx, agentId, "permissions");
-    }
+  } else if (out.after && JSON.stringify(out.after) !== JSON.stringify(out.before)) {
+    await publish(ctx, { event: "member.updated", roomId, data: out.after, at: new Date().toISOString() });
+    await announceAgentAccess(ctx, agentId, "permissions");
   }
   for (const s of out.siblings) {
-    const view = await memberView(ctx.db, s.after);
-    if (JSON.stringify(view) === JSON.stringify(s.before)) continue;
-    await publish(ctx, { event: "member.updated", roomId, data: view, at: new Date().toISOString() });
-    await announceAgentAccess(ctx, s.after.memberId, "permissions");
+    if (JSON.stringify(s.after) === JSON.stringify(s.before)) continue;
+    await publish(ctx, { event: "member.updated", roomId, data: s.after, at: new Date().toISOString() });
+    await announceAgentAccess(ctx, s.after.id, "permissions");
   }
   return (await toStateViews(ctx.db, [{ state: out.saved, inRoom: out.inRoom }]))[0];
 }
@@ -435,16 +436,16 @@ export async function updateRoomAgent(
  * agents in a room binds, at that moment, that owner's other agents present in the room, by the add path's rule
  * (strictest(): post false wins, react false wins, `mentions` beats `since_join` beats `full`; `muted` and `blocked` stay
  * each agent's own). Each sibling that tightens gets its room_agent_state row and member row written in the caller's
- * transaction (under its room lock) and is returned for member.updated + agent.access after commit. Nothing loosens a
- * sibling. Its `set_by` is who set the restriction it inherits, except that a restriction someone other than the
- * agents' owner already holds on that sibling keeps its setter, so open question 10 can't be sidestepped through a
- * sibling. Agents of that owner not in the room are left alone: addAgentToRoom binds them when they come in.
+ * transaction (under its room lock) and is returned, its after-view built here too, for member.updated + agent.access
+ * right after commit. Nothing loosens a sibling. Its `set_by` is who set the restriction it inherits, except that a
+ * restriction someone other than the agents' owner already holds on that sibling keeps its setter, so open question 10
+ * can't be sidestepped through a sibling. Agents of that owner not in the room are left alone: addAgentToRoom binds them when they come in.
  */
 async function bindSiblings(
   tx: Tx, actor: Actor, roomId: string, agentId: string, ownerUserId: string, saved: StateRow, meta: RequestMeta,
-): Promise<{ before: RoomMember; after: MemberRow }[]> {
+): Promise<{ before: RoomMember; after: RoomMember }[]> {
   const ownerKey = `user:${ownerUserId}`;
-  const out: { before: RoomMember; after: MemberRow }[] = [];
+  const out: { before: RoomMember; after: RoomMember }[] = [];
   for (const row of (await ownedAgentRows(tx, roomId, ownerUserId)).filter((r) => r.memberId !== agentId)) {
     const [state] = await tx
       .select()
@@ -469,7 +470,7 @@ async function bindSiblings(
       .where(agentMember(roomId, row.memberId))
       .returning();
     await audit(tx, actor, "room.agent.permissions", meta, roomId, `agent:${row.memberId}`);
-    out.push({ before, after });
+    out.push({ before, after: await memberView(tx, after) }); // built here: no read after the commit (updateRoomAgent)
   }
   return out;
 }

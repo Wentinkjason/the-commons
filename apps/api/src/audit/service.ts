@@ -31,9 +31,11 @@ const roomFilter = (roomId: string) => and(
   or(eq(auditLog.actorType, "agent"), like(auditLog.action, "room.agent.%"), inArray(auditLog.action, ROOM_ACTIONS)),
 )!;
 
-const agentFilter = (agentId: string) => or(
-  and(eq(auditLog.actorType, "agent"), eq(auditLog.actorId, agentId)),
-  eq(auditLog.target, `agent:${agentId}`),
+// Room delete (2026-12-02): rows in a deleted room wait with the room (they come back with a restore; after a purge
+// they read again, ids only, the room gone), so an agent's audit is no door to a deleted room either.
+const agentFilter = (agentId: string) => and(
+  or(and(eq(auditLog.actorType, "agent"), eq(auditLog.actorId, agentId)), eq(auditLog.target, `agent:${agentId}`)),
+  sql`(${auditLog.roomId} is null or not exists (select 1 from rooms dr where dr.id = ${auditLog.roomId} and dr.deleted_at is not null))`,
 )!;
 
 type AuditRow = typeof auditLog.$inferSelect;

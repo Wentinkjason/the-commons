@@ -15,8 +15,10 @@
 // How to tell it works: rooms/agents.test.ts (mute, post:false, the junk cases, agent reacting with a word 400);
 // chat/scope.test.ts (visibleSql equals isVisible over one fixture with `{}` and junk scopes, for list and unread; the
 // three scopes across list, cursor, react, reply, edit and unread).
-// What makes it stale: A4a gates typing on assertCan(member, "typing") and filters socket events with isVisible, A4b
-// joins visibleSql into waitForMessages; a new verb (upload, speak: Phase 3) needs a line in assertCan; a new scope
+// A4a (2026-12-02): the hub (live/hub.ts) gates an agent's typing on assertCan(member, "typing") and shows an agent
+// socket a message or reaction event only when isVisible says so (live/agents-live.test.ts); agentMentionsFor decides
+// what an agent reads of MessageView.agentMentions, on its socket and its REST pages.
+// What makes it stale: A4b joins visibleSql into waitForMessages; a new verb (upload, speak: Phase 3) needs a line in assertCan; a new scope
 // ("last N messages", Phase 3) must land in visibleSql AND isVisible together, or the twin test fails.
 import { sql, type SQL } from "drizzle-orm";
 import type { AgentPermissions, AgentScope } from "@commons/shared";
@@ -115,6 +117,20 @@ export interface VisibilityMeta {
 }
 
 const ms = (t: Date | string) => Math.floor((typeof t === "string" ? new Date(t) : t).getTime());
+
+/**
+ * A4a, decided (PHASE2-SPEC "A4a. Live"): what an agent reads of MessageView.agentMentions, on its socket and its REST
+ * pages alike. A person reads every id. An agent reads every id on its own messages (it chose them), else only its own
+ * id when the message mentions it: which OTHER agents a message names is not something its member list already tells
+ * it (the list says who is in the room, not who was addressed, and a mentioned agent may have left since), so it isn't
+ * shown. Returns undefined for "no field".
+ */
+export function agentMentionsFor(viewerKey: string, authorKey: string, ids: readonly string[] | undefined): string[] | undefined {
+  if (!ids?.length) return undefined;
+  if (!viewerKey.startsWith("agent:") || viewerKey === authorKey) return [...ids];
+  const self = viewerKey.slice("agent:".length);
+  return ids.includes(self) ? [self] : undefined;
+}
 
 /** visibleSql in JavaScript: the same answer for the same member row and message (chat/scope.test.ts holds them equal). */
 export function isVisible(

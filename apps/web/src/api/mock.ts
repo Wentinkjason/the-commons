@@ -5,7 +5,8 @@
 // except the signed-out flag (so sign-out/sign-in can be clicked through).
 // A7a (2026-12-02): my agents (create, edit, rotate, revoke, delete) with the API's caps and sentences, and model
 // labels on the seeded agents so the AGENT badge's hover has something to say.
-import { MAX_MENTIONS, agentNameProblem, nameKey, validateSprite } from "@commons/shared";
+// Room delete (2026-12-02): delete (owner, name typed), the deleted list and restore, as the API answers them.
+import { MAX_MENTIONS, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, roomConfirmMatches, validateSprite } from "@commons/shared";
 import type {
   AgentView,
   SpriteAvatar,
@@ -101,7 +102,7 @@ const work = addRoom({
   members: [m(P.jason, "member"), m(P.ren, "member"), m(P.sam, "owner"), m(P.pixel, "member")],
 });
 const sage = addRoom({
-  id: "r_sage", name: "planter-sage", description: "S.A.G.E. · soil, water, Pico 2 W", visibility: "private",
+  id: "r_sage", name: "planter-sage", description: "S.A.G.E. · soil, water, Pico 2 W", visibility: "private", myRole: "owner",
   members: [m(P.jason, "owner"), m(P.ren, "member")],
 });
 const arcade = addRoom({
@@ -165,6 +166,10 @@ msg(arcade, P.alex, "New high score on the cabinet. Come at me.", at(-1, 22, 15)
 msg(dmSam, P.sam, "You around Thursday for the fit check?", at(0, 17, 30));
 msg(dmAlex, P.alex, "Sending you the wiring PDF tonight.", at(-1, 21, 2));
 work.lastReadMessageId = undefined;
+
+/** Room delete: rooms I deleted, newest first, with everything they had (restore puts them back as they were). */
+const deletedRooms: { room: MockRoom; deletedAt: string }[] = [];
+const DAY_MS = 86_400_000;
 
 // ---------------------------------------------------------------- invites
 
@@ -415,6 +420,37 @@ export const mockApi: CommonsApi = {
     return roomView(r);
   },
 
+  // Room delete (2026-12-02), the API's rules (rooms/delete.ts): owner only, never a DM, the name typed (the shared
+  // roomConfirmMatches); the room leaves every list and its listeners hear room.deleted; restorable for 30 days with everything.
+  async deleteRoom(id, confirmName) {
+    await wait(); requireSession();
+    const r = findRoom(id);
+    if (r.dm) throw new ApiRequestError(403, "You can't delete a direct message");
+    if (r.myRole !== "owner") throw new ApiRequestError(403, "Only the room's owner can delete it");
+    if (!roomConfirmMatches(confirmName, r.name)) throw new ApiRequestError(400, "Type the room's name to delete it");
+    rooms.splice(rooms.indexOf(r), 1);
+    deletedRooms.unshift({ room: r, deletedAt: new Date().toISOString() });
+    emit("room.deleted", r.id, { roomId: r.id });
+  },
+  async listDeletedRooms() {
+    await wait(60); requireSession();
+    const since = Date.now() - ROOM_RESTORE_DAYS * DAY_MS;
+    return deletedRooms
+      .filter((d) => Date.parse(d.deletedAt) > since)
+      .map((d) => ({
+        id: d.room.id, name: d.room.name, deletedAt: d.deletedAt,
+        purgeAt: new Date(Date.parse(d.deletedAt) + ROOM_RESTORE_DAYS * DAY_MS).toISOString(), memberCount: d.room.members.length,
+      }));
+  },
+  async restoreRoom(id) {
+    await wait(); requireSession();
+    const i = deletedRooms.findIndex((d) => d.room.id === id);
+    if (i < 0) throw new ApiRequestError(404, "Room not found");
+    const [{ room }] = deletedRooms.splice(i, 1);
+    rooms.push(room);
+    return roomView(room);
+  },
+
   async listMessages(id, opts = {}) {
     await wait(opts.before ? 450 : 90); requireSession();
     const all = findRoom(id).messages; // oldest-first internally
@@ -591,6 +627,7 @@ export const mockApi: CommonsApi = {
     return () => { listeners.delete(entry); stopAmbientIfIdle(); };
   },
   onReconnect() { return () => undefined; }, // the mock has no socket to drop
+  onRefused() { return () => undefined; }, // nor a hub to refuse a subscribe (its room.deleted always arrives)
   isLiveFor() { return true; }, // mock events are in-process: never missed
   onLiveChange() { return () => undefined; },
   onSessionEnded() { return () => undefined; }, // ...nor a server to end its session

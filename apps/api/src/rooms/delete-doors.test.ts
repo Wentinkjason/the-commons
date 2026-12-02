@@ -1,0 +1,227 @@
+// What: every route the app registers, walked against one deleted room (PHASE1-SPEC S2 "Room delete": "the room does
+// not exist for anyone through any door"). The routes are read from the app itself (an onRoute hook), and the test
+// fails when a route has no line in DOORS below, so a route added later must say what it does with a deleted room.
+// Why: a delete that left one read path open (an unread count, a message by id, an invite preview, an agent's key)
+// would show a room its owner believes is gone. The rule lives in one place (a deleted room has no member rows: they
+// wait in parked_room_members), and this walk is the proof that no route reaches around it.
+// How to tell it works: `npm test -w apps/api`. Each room route is called by the owner, a member and (where flagged
+// for agents) the agent that was in the room, and must answer exactly as for an unknown room; message routes as for
+// an unknown message; invite codes say expired; lists leave the room out; the rest must not mention the room's id.
+// What makes it stale: a new route (add its line to DOORS: the test says which one is missing), or a route removed
+// (its line then fails as unknown).
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { RouteOptions } from "fastify";
+import type { CreatedAgentKey, DeletedRoom, NotificationsPage, RoomSummary } from "@commons/shared";
+import { buildApp } from "../app.js";
+import type { Db } from "../db/index.js";
+import { testDb } from "../testing/db.js";
+import { person, roomWith, type Person } from "../testing/people.js";
+import { LoginLimiter } from "../accounts/rate-limit.js";
+
+let db: Db;
+let close: () => Promise<void>;
+let app: ReturnType<typeof buildApp>;
+const routes: string[] = [];
+beforeAll(async () => {
+  ({ db, close } = await testDb());
+  app = buildApp({ db, badKeyLimiter: new LoginLimiter(100_000) });
+  app.addHook("onRoute", (r: RouteOptions) => {
+    for (const m of [r.method].flat()) if (m !== "HEAD") routes.push(`${m} ${r.url}`);
+  });
+  await app.ready();
+}, 60_000);
+afterAll(async () => {
+  await app?.close();
+  await close?.();
+});
+
+type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+interface World {
+  o: Person; m: Person; p: Person; roomId: string; name: string; msgId: string; code: string;
+  agentId: string; key: string; spareAgents: string[];
+}
+type Door = (w: World) => Promise<void>;
+
+const ROOM_NOT_FOUND = { error: "Room not found" };
+const MESSAGE_NOT_FOUND = { error: "Message not found" };
+const INVITE_GONE = { error: "That invite has expired or been used up" };
+/** In the deleted room's one message: no door may read it back (the bell's excerpt did, before the 2026-12-02 repair). */
+const DOOR_TEXT = "DOORSECRET41";
+
+function bearer(key: string, method: Method, u: string, payload?: unknown) {
+  return app.inject({
+    method, url: `/api/v1/${u}`, headers: { authorization: `Bearer ${key}` },
+    ...(payload !== undefined ? { payload: payload as object } : {}),
+  });
+}
+
+/** A room route: the owner, a member and (when `agent`) the agent's key all get the unknown-room 404. */
+const roomDoor = (method: Method, path: (w: World) => string, body?: (w: World) => unknown, agent = false): Door => async (w) => {
+  for (const who of [w.o, w.p]) {
+    const res = await who.req(method, path(w), body?.(w));
+    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual(ROOM_NOT_FOUND);
+  }
+  if (agent) {
+    const res = await bearer(w.key, method, path(w), body?.(w));
+    expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual(ROOM_NOT_FOUND);
+  }
+};
+/** A message route: the unknown-message 404 for the owner, the author's fellow member and (when flagged) the agent. */
+const messageDoor = (method: Method, path: (w: World) => string, body?: (w: World) => unknown, agent = false): Door => async (w) => {
+  for (const who of [w.o, w.p]) {
+    const res = await who.req(method, path(w), body?.(w));
+    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual(MESSAGE_NOT_FOUND);
+  }
+  if (agent) {
+    const res = await bearer(w.key, method, path(w), body?.(w));
+    expect(res.statusCode, `${method} ${path(w)} as the agent`).toBe(404);
+  }
+};
+/** A route with no room in it: it works as before and its answer never names the deleted room. */
+const noRoom = (call: (w: World) => Promise<{ statusCode: number; body: string }>, status: number | number[]): Door => async (w) => {
+  const res = await call(w);
+  expect([status].flat(), res.body).toContain(res.statusCode);
+  expect(res.body).not.toContain(w.roomId);
+  expect(res.body).not.toContain(w.msgId);
+  expect(res.body).not.toContain(DOOR_TEXT);
+};
+
+const DOORS: Record<string, Door> = {
+  // ---- rooms (requireMember: no member row, no room)
+  "GET /api/v1/rooms/:id": roomDoor("GET", (w) => `rooms/${w.roomId}`, undefined, true),
+  "GET /api/v1/rooms/:id/members": roomDoor("GET", (w) => `rooms/${w.roomId}/members`, undefined, true),
+  "POST /api/v1/rooms/:id/invites": roomDoor("POST", (w) => `rooms/${w.roomId}/invites`, () => ({})),
+  "DELETE /api/v1/rooms/:id/members/me": roomDoor("DELETE", (w) => `rooms/${w.roomId}/members/me`, undefined, true),
+  "PATCH /api/v1/rooms/:id/members/:type/:memberId": roomDoor("PATCH", (w) => `rooms/${w.roomId}/members/user/${w.m.id}`, () => ({ role: "member" })),
+  "PATCH /api/v1/rooms/:id/settings": roomDoor("PATCH", (w) => `rooms/${w.roomId}/settings`, () => ({ agents: { policy: "members" } })),
+  "GET /api/v1/rooms/:id/agents": roomDoor("GET", (w) => `rooms/${w.roomId}/agents`),
+  "POST /api/v1/rooms/:id/agents": roomDoor("POST", (w) => `rooms/${w.roomId}/agents`, (w) => ({ agentId: w.agentId })),
+  "PATCH /api/v1/rooms/:id/agents/:agentId": roomDoor("PATCH", (w) => `rooms/${w.roomId}/agents/${w.agentId}`, () => ({ post: false })),
+  "DELETE /api/v1/rooms/:id/agents/:agentId": roomDoor("DELETE", (w) => `rooms/${w.roomId}/agents/${w.agentId}`),
+  "GET /api/v1/rooms/:id/messages": roomDoor("GET", (w) => `rooms/${w.roomId}/messages`, undefined, true),
+  "POST /api/v1/rooms/:id/messages": roomDoor("POST", (w) => `rooms/${w.roomId}/messages`, () => ({ body: "anyone there?" }), true),
+  "POST /api/v1/rooms/:id/read": roomDoor("POST", (w) => `rooms/${w.roomId}/read`, (w) => ({ messageId: w.msgId }), true),
+  "GET /api/v1/rooms/:id/audit": roomDoor("GET", (w) => `rooms/${w.roomId}/audit`),
+  "DELETE /api/v1/rooms/:id": roomDoor("DELETE", (w) => `rooms/${w.roomId}`, (w) => ({ confirmName: w.name })),
+  // The one door that is meant to work: the owner at deletion restores (rooms/delete.test.ts). Anyone else: 404.
+  "POST /api/v1/rooms/:id/restore": async (w) => {
+    const res = await w.p.req("POST", `rooms/${w.roomId}/restore`);
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual(ROOM_NOT_FOUND);
+    expect((await bearer(w.key, "POST", `rooms/${w.roomId}/restore`)).statusCode).toBe(403);
+  },
+  // ---- messages by id (a join on my membership of the message's room)
+  "PATCH /api/v1/messages/:id": messageDoor("PATCH", (w) => `messages/${w.msgId}`, () => ({ body: "edited after the end" }), true),
+  "DELETE /api/v1/messages/:id": messageDoor("DELETE", (w) => `messages/${w.msgId}`, undefined, true),
+  "PUT /api/v1/messages/:id/reactions/:emoji": messageDoor("PUT", (w) => `messages/${w.msgId}/reactions/%F0%9F%91%8D`, undefined, true),
+  "DELETE /api/v1/messages/:id/reactions/:emoji": messageDoor("DELETE", (w) => `messages/${w.msgId}/reactions/%F0%9F%91%8D`, undefined, true),
+  "GET /api/v1/messages/:id/history": messageDoor("GET", (w) => `messages/${w.msgId}/history`),
+  // ---- invite codes: the expired wording, and no room name
+  "GET /api/v1/invites/:code": async (w) => {
+    const res = await app.inject({ method: "GET", url: `/api/v1/invites/${w.code}` });
+    expect(res.statusCode).toBe(410);
+    expect(res.json()).toEqual(INVITE_GONE);
+  },
+  "POST /api/v1/invites/:code/accept": async (w) => {
+    const stranger = await person(app);
+    for (const who of [stranger, w.p]) {
+      const res = await who.req("POST", `invites/${w.code}/accept`);
+      expect(res.statusCode).toBe(410);
+      expect(res.json()).toEqual(INVITE_GONE);
+    }
+  },
+  // ---- lists: the room is left out
+  "GET /api/v1/rooms": async (w) => {
+    for (const who of [w.o, w.p]) expect((await who.req("GET", "rooms")).json().map((r: RoomSummary) => r.id)).not.toContain(w.roomId);
+    expect((await bearer(w.key, "GET", "rooms")).body).not.toContain(w.roomId);
+  },
+  "GET /api/v1/rooms/deleted": async (w) => {
+    expect((await w.o.req("GET", "rooms/deleted")).json().map((r: DeletedRoom) => r.id)).toEqual([w.roomId]);
+    expect((await w.p.req("GET", "rooms/deleted")).json()).toEqual([]);
+  },
+  "GET /api/v1/notifications": async (w) => {
+    const page = (await w.p.req("GET", "notifications")).json() as NotificationsPage;
+    expect(page.notifications.length).toBe(1); // still listed, as any notification of a room I can't open
+    expect(JSON.stringify(page)).not.toContain(w.roomId);
+    expect(JSON.stringify(page)).not.toContain(w.name);
+    expect(JSON.stringify(page)).not.toContain(DOOR_TEXT); // the message's text is content too (repair, 2026-12-02)
+  },
+  "POST /api/v1/notifications/read": noRoom((w) => w.p.req("POST", "notifications/read", { all: true }), 200),
+  "POST /api/v1/dms": async (w) => {
+    const res = await w.o.req("POST", "dms", { userId: w.p.id }); // their only shared room is the deleted one
+    expect(res.statusCode).toBe(404);
+  },
+  "GET /api/v1/agents/:id/audit": async (w) => {
+    const res = await w.p.req("GET", `agents/${w.agentId}/audit`);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toContain(w.roomId); // its rows in the deleted room wait with the room
+  },
+  // ---- no room in them: they work as before and never name the room
+  "POST /api/v1/rooms": noRoom((w) => w.o.req("POST", "rooms", { name: w.name, visibility: "private" }), 201), // a new room
+  "GET /api/v1/health": noRoom(() => app.inject({ method: "GET", url: "/api/v1/health" }), 200),
+  "POST /api/v1/auth/signup": noRoom(() => app.inject({
+    method: "POST", url: "/api/v1/auth/signup", headers: { "x-commons": "1" },
+    payload: { email: `door-${Date.now()}@example.com`, password: "correct horse battery", displayName: `Door ${Date.now()}` },
+  }), 201),
+  "POST /api/v1/auth/login": noRoom(() => app.inject({
+    method: "POST", url: "/api/v1/auth/login", headers: { "x-commons": "1" }, payload: { email: "nobody@example.com", password: "wrong password!" },
+  }), 401),
+  "POST /api/v1/auth/logout": noRoom(async () => (await person(app)).req("POST", "auth/logout"), 204),
+  "GET /api/v1/me": noRoom((w) => w.p.req("GET", "me"), 200),
+  "PATCH /api/v1/me": noRoom((w) => w.p.req("PATCH", "me", { bio: "after the room" }), 200),
+  "GET /api/v1/agents/me": noRoom((w) => bearer(w.key, "GET", "agents/me"), 200),
+  "PATCH /api/v1/agents/me": noRoom((w) => bearer(w.key, "PATCH" as Method, "agents/me", { avatar: null }), 200),
+  "GET /api/v1/agents": noRoom((w) => w.p.req("GET", "agents"), 200),
+  "POST /api/v1/agents": noRoom((w) => w.o.req("POST", "agents", { name: `Door Bot ${Date.now()}` }), 201),
+  "PATCH /api/v1/agents/:id": noRoom((w) => w.p.req("PATCH", `agents/${w.agentId}`, { description: "after the room" }), 200),
+  "DELETE /api/v1/agents/:id": noRoom((w) => w.p.req("DELETE", `agents/${w.spareAgents[0]}`), 204),
+  "POST /api/v1/agents/:id/key": noRoom((w) => w.p.req("POST", `agents/${w.spareAgents[1]}/key`), 200),
+  "DELETE /api/v1/agents/:id/key": noRoom((w) => w.p.req("DELETE", `agents/${w.spareAgents[1]}/key`), 200),
+  "POST /api/v1/admin/agents/:id/suspend": noRoom((w) => w.p.req("POST", `admin/agents/${w.agentId}/suspend`), 404),
+  "POST /api/v1/admin/agents/:id/unsuspend": noRoom((w) => w.p.req("POST", `admin/agents/${w.agentId}/unsuspend`), 404),
+  // The socket: a subscribe to the deleted room is refused (no membership); room.deleted itself is in delete.test.ts.
+  "GET /ws": async (w) => {
+    const res = await w.p.req("GET", "/ws"); // a plain GET, no upgrade: the hub's own 404
+    expect(res.statusCode).toBe(404);
+  },
+};
+
+describe("a deleted room, through every door the app has", () => {
+  it("every registered route has a line here, and no line names a route that doesn't exist", () => {
+    expect(routes.length).toBeGreaterThan(30);
+    const missing = routes.filter((r) => !(r in DOORS) && r !== "GET /api/v1/health");
+    expect(missing, `routes with no line in DOORS: ${missing.join(", ")}`).toEqual([]);
+    const stale = Object.keys(DOORS).filter((k) => !routes.includes(k) && k !== "GET /api/v1/health");
+    expect(stale, `lines in DOORS for routes that don't exist: ${stale.join(", ")}`).toEqual([]);
+  });
+
+  it("none reaches the deleted room", async () => {
+    const o = await person(app, "Door Owner");
+    const m = await person(app, "Door Mod");
+    const p = await person(app, "Door Member");
+    const name = "door room";
+    const roomId = await roomWith(o, [m, p], name);
+    expect((await o.req("PATCH", `rooms/${roomId}/members/user/${m.id}`, { role: "mod" })).statusCode).toBe(200);
+    expect((await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members" } })).statusCode).toBe(200);
+    const made = async () => ((await p.req("POST", "agents", { name: `Door Bot ${Math.random()}` })).json() as CreatedAgentKey);
+    const agent = await made();
+    const spareAgents = [(await made()).agent.id, (await made()).agent.id];
+    expect((await p.req("POST", `rooms/${roomId}/agents`, { agentId: agent.agent.id })).statusCode).toBe(201);
+    const msg = await o.req("POST", `rooms/${roomId}/messages`, { body: `hello @${p.name} ${DOOR_TEXT}` });
+    expect(msg.statusCode).toBe(201);
+    const code = (await o.req("POST", `rooms/${roomId}/invites`, {})).json().code as string;
+    expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
+    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents };
+    const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
+    for (const route of order) {
+      try {
+        await DOORS[route](w);
+      } catch (e) {
+        throw new Error(`${route}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+  });
+});

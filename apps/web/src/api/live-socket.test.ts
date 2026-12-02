@@ -394,3 +394,23 @@ describe("watchSessionEnd (the app's answer to a 4001)", () => {
     expect(FakeWs.all).toHaveLength(2);
   });
 });
+
+describe("LiveSocket: onRefused (room delete repair, 2026-12-02)", () => {
+  // Why: a tab whose socket was down when its open room was deleted (or that re-subscribed just after) never hears
+  // room.deleted; the hub only refuses the room on the next subscribe. HomePage re-reads the list on that refusal.
+  it("tells listeners the rooms a subscribe ack refused for good (not under retry), only ones still wanted", () => {
+    const live = new LiveSocket();
+    const refused = vi.fn();
+    const off = live.onRefused(refused);
+    live.add(["r1", "r2", "r3"], () => undefined);
+    FakeWs.all[0].open();
+    FakeWs.all[0].emit({ op: "subscribed", roomIds: ["r3"], refused: ["r1", "r2", "r9"], retry: ["r2"] } as unknown as LiveEvent);
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(refused).toHaveBeenCalledWith(["r1"]); // r2 is asked again later; r9 nobody wants
+    FakeWs.all[0].emit({ op: "subscribed", roomIds: ["r1", "r2", "r3"], refused: [] } as unknown as LiveEvent);
+    expect(refused).toHaveBeenCalledTimes(1); // nothing refused: no call
+    off();
+    FakeWs.all[0].emit({ op: "subscribed", roomIds: [], refused: ["r1"] } as unknown as LiveEvent);
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+});

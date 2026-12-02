@@ -8,9 +8,15 @@
 // someone just opened with me) and after the socket reconnects (anything opened or posted during the gap).
 // Review round 2: the room id from the URL is canonicalised once here (api/ids.ts), so a hand-typed uppercase
 // /r/<ID> still matches the lowercase ids in events and in the room list.
-import type { RoomMember, Room, RoomSummary } from "@commons/shared";
+// Room delete (2026-12-02): room.deleted (or my own delete) drops the room from the list on every open tab, and the
+// open room is left with a notice; a restore arrives as member.joined for a room the list lacks, so it reloads.
+// Repair (2026-12-02): a tab that missed room.deleted leaves the open room when a re-read list (after a reconnect, or
+// after the hub refused a subscribe for a listed room, api.onRefused) no longer has it.
+import { ROOM_RESTORE_DAYS, type RoomMember, type Room, type RoomSummary } from "@commons/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { applyRoomDeleted, nextRoomPath } from "../live/room-delete";
+import "../components/RoomDelete.css";
 import { api } from "../api/client";
 import { canonId } from "../api/ids";
 import { useAuth } from "../auth";
@@ -35,6 +41,36 @@ export function HomePage() {
     api.listRooms().then(setRooms).catch((e) => setError(e instanceof Error ? e.message : "Couldn't load rooms."));
   }, []);
 
+  const activeId = roomId ?? rooms?.find((r) => !r.dm)?.id ?? rooms?.[0]?.id;
+  const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
+
+  // Room delete (2026-12-02): a room.deleted event (any member's tab, any device) or my own DELETE ROOM's 204 drops the
+  // room from the list; if it is the open room, the page leaves it with a notice. Read through refs so the socket
+  // handler and RoomView's callback always see the current list and room (live/room-delete.ts holds the rules).
+  const [notice, setNotice] = useState<{ text: string; mine: boolean }>();
+  const latest = useRef({ rooms, activeId });
+  latest.current = { rooms, activeId };
+  // `after`: the room was found missing from a re-read list (GET /rooms), not announced by room.deleted, so the page
+  // can't tell a delete from a removal: the notice says either, and the next room comes from that list.
+  const roomGone = useCallback((id: string, mine: boolean, name?: string, after?: RoomSummary[]) => {
+    const out = applyRoomDeleted(latest.current.rooms, id, latest.current.activeId);
+    setRooms((prev) => applyRoomDeleted(prev, id, undefined).rooms);
+    const shown = name ?? out.name;
+    // My own 204 may land after the event (the API publishes before it answers): its notice wins either way.
+    if (mine) {
+      setNotice({ text: `You deleted #${shown ?? "that room"}. You can restore it from your profile for ${ROOM_RESTORE_DAYS} days.`, mine: true });
+    } else if (out.leave && after) {
+      setNotice({ text: `#${shown ?? "This room"} is gone: it was deleted, or you're no longer in it.`, mine: false });
+    } else if (out.leave) {
+      setNotice({ text: `#${shown ?? "This room"} was deleted.`, mine: false });
+    }
+    if (out.leave) {
+      setRoom(undefined);
+      setMembers([]);
+      nav(nextRoomPath(after ?? out.rooms), { replace: true });
+    }
+  }, [nav]);
+
   // Re-read the list after something this tab missed. One request at a time (a burst of events asks once more at
   // the end, not once each); a failure retries after 1 s, 2 s, 4 s instead of being dropped.
   const reloadState = useRef({ busy: false, again: false });
@@ -46,6 +82,11 @@ export function HomePage() {
     const attempt = () => {
       api.listRooms()
         .then((list) => {
+          // Room delete repair (2026-12-02, verifier): a tab that missed room.deleted (socket down at the time, or the
+          // event fell between the list's unsubscribe and re-subscribe) learns it here: the open room was listed and
+          // the fresh list lacks it, so leave it the way room.deleted does instead of keeping a dead room on screen.
+          const { rooms: before, activeId: open } = latest.current;
+          if (open && before?.some((r) => r.id === open) && !list.some((r) => r.id === open)) roomGone(open, false, undefined, list);
           setRooms(list);
           st.busy = false;
           if (st.again) { st.again = false; reload(); }
@@ -56,11 +97,13 @@ export function HomePage() {
         });
     };
     attempt();
-  }, []);
+  }, [roomGone]);
   useEffect(() => api.onReconnect(reloadRooms), [reloadRooms]);
-
-  const activeId = roomId ?? rooms?.find((r) => !r.dm)?.id ?? rooms?.[0]?.id;
-  const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
+  // The hub refused a subscribe for good for a room this list has (deleted or removed while this tab didn't hear it):
+  // re-read, which leaves it if it is the open room (above).
+  useEffect(() => api.onRefused((ids) => {
+    if (ids.some((id) => latest.current.rooms?.some((r) => r.id === id))) reloadRooms();
+  }), [reloadRooms]);
 
   useEffect(() => {
     if (!activeId) return;
@@ -79,7 +122,9 @@ export function HomePage() {
   useEffect(() => {
     return subscribeRoomList(api, rooms, (ev) => {
       if (!rooms) return;
-      if (ev.event !== "notification.created" && !rooms.some((r) => r.id === ev.roomId)) {
+      if (ev.event === "room.deleted") {
+        roomGone(ev.roomId, false); // a room the list doesn't have is already gone: nothing to reload
+      } else if (ev.event !== "notification.created" && !rooms.some((r) => r.id === ev.roomId)) {
         // S4: an event for a room this list doesn't have: I was just added to it (someone opened a DM with me, and
         // maybe already wrote). Reload, which re-subscribes and brings the room's unread count with it.
         reloadRooms();
@@ -128,6 +173,13 @@ export function HomePage() {
         <RoomList rooms={rooms ?? []} activeId={activeId} me={me} onNavigate={() => setDrawer(null)} onCreateRoom={onCreateRoom} />
       </aside>
       <main className="center">
+        {notice && (
+          <div className="room-notice" role="status">
+            <span>{notice.text}</span>
+            {notice.mine && <Link to="/profile">PROFILE</Link>}
+            <button type="button" className="iconbtn" aria-label="Dismiss" onClick={() => setNotice(undefined)}>✕</button>
+          </div>
+        )}
         {room && me ? (
           <RoomView
             key={room.id}
@@ -138,6 +190,7 @@ export function HomePage() {
             onOpenRooms={() => setDrawer("rooms")}
             onOpenMembers={() => setDrawer("members")}
             onRead={onRead}
+            onDeleted={(id) => roomGone(id, true, room.name)}
           />
         ) : (
           <div className="empty">

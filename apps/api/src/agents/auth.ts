@@ -7,14 +7,16 @@
 // malformed key costs no database read, a key never rides plain HTTP off this box, and every failure looks the same
 // (401 `Invalid agent key`) so a caller can't tell an unknown key from a revoked one or a wrong address.
 // How to tell it works: agents/auth.test.ts.
+// A4a (2026-12-02): /ws is flagged, so an upgrade takes this same bearer path (bad-key limiter, HTTPS rule, allowed
+// addresses: one code path, live/agents-live.test.ts); a leaked key's revoke tells the bus (agent.access "key").
 // A5a (2026-12-02): every authenticated agent request counts one call (core/limits.ts; 429 past 300 a minute).
 // A5b (2026-12-02): a wrong secret on a real prefix and a suspended key's 403 are marked in `authRefusals` for the
 // ten-minute summary rows (audit/summaries.ts); a suspended agent is 403 here on every route (admin/suspend.test.ts).
 // Repair (2026-12-02): a right key from outside allowed_cidrs is marked too (`wrong_address`); a suspended key's tries
 // count as calls (429 past the limit); the bad-key 429 body carries retryAfter.
-// What makes it stale: A4a (the /ws upgrade takes the bearer: flag the route; a socket op is one call too),
-// a second API process (the bad-key limiter and the call counter are in memory
-// per process).
+// A4a meets A5 (2026-12-02): the /ws upgrade counts one call here like any request; each frame an agent socket sends
+// counts one more in live/hub.ts, through the same AgentLimits (live/agents-limits.test.ts).
+// What makes it stale: a second API process (the bad-key limiter and the call counter are in memory per process).
 import { and, eq, gte, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { AGENT_KEY_ANYWHERE, SESSION_COOKIE, type Actor } from "@commons/shared";
@@ -24,6 +26,7 @@ import { audit } from "../core/common.js";
 import { HttpError } from "../errors.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { findAgentByKey, findAgentsByKeys, looksLikeKey, lookupKey, type AgentRow } from "./keys.js";
+import type { EventBus } from "../live/bus.js";
 import { ipAllowed, normalizeCidrs } from "./cidr.js";
 import type { AgentLimits } from "../core/limits.js";
 
@@ -81,20 +84,26 @@ export function keysInUrl(url: string): string[] {
  * columns nulled, only if it is still that agent's current key) and audited `agent.key.revoke` as the agent, target
  * `agent:<id>`. Neither the key nor the URL is written anywhere. One lookup query however many tokens the URL holds.
  */
-export async function revokeLeakedKeys(db: Db, keys: string[], ip: string): Promise<number> {
+export async function revokeLeakedKeys(db: Db, keys: string[], ip: string, bus?: EventBus): Promise<number> {
   let revoked = 0;
   for (const { row } of await findAgentsByKeys(db, keys)) {
     if (!row.keyHash) continue;
-    await db.transaction(async (tx) => {
+    const done = await db.transaction(async (tx) => {
       const [hit] = await tx
         .update(agents)
         .set({ keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null })
         .where(and(eq(agents.id, row.id), eq(agents.keyHash, row.keyHash!)))
         .returning({ id: agents.id });
-      if (!hit) return; // rotated or revoked meanwhile: the leaked key was already dead
+      if (!hit) return false; // rotated or revoked meanwhile: the leaked key was already dead
       await audit(tx, { type: "agent", id: row.id }, "agent.key.revoke", { ip }, undefined, `agent:${row.id}`);
-      revoked++;
+      return true;
     });
+    if (!done) continue;
+    revoked++;
+    // A4a: sockets opened with the leaked key close (4401), after commit, best-effort like every live event.
+    try {
+      await bus?.publishAgentAccess({ agentId: row.id, reason: "key" });
+    } catch { /* the key is dead in the database either way: the next upgrade is 401 */ }
   }
   return revoked;
 }

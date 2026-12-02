@@ -256,7 +256,12 @@ export function openRoomFeed(opts: {
     } else if (ev.event === "member.joined" || ev.event === "member.left") {
       const who = ev.data as RoomMember;
       if (who.id === opts.meId) return;
-      const actor = { type: who.type, id: who.id, name: who.name, isAgent: who.isAgent, ownerName: who.ownerName };
+      // The model label comes from the event (RoomMember.agent), so a LEFT line keeps it once the agent is gone from the
+      // member list (PHASE2-SPEC A7a repair, done in A4a; room-feed.system.test.ts).
+      const actor = {
+        type: who.type, id: who.id, name: who.name, isAgent: who.isAgent, ownerName: who.ownerName,
+        ...(who.agent?.modelLabel ? { modelLabel: who.agent.modelLabel } : {}),
+      };
       const line: MessageView = {
         id: `sys:${ev.event}:${who.type}:${who.id}:${ev.at}`,
         roomId,

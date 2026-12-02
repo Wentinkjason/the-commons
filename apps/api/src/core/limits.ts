@@ -11,7 +11,7 @@
 // across agents, one owner's agents share a bucket, two agents alternating meet "Waiting for a person", people never
 // limited, calls counted in the hook). No test sleeps.
 // What makes it stale: a second API process (counters move to the planned `rate_limits` table; until then each process
-// counts alone), A4a (a socket op is one call(): the hub must call it; sockets per agent = AGENT_LIMITS.socketsPerAgent),
+// counts alone), A4a (done 2026-12-02: live/hub.ts calls call() per agent frame and caps sockets at table.socketsPerAgent),
 // A4b (open waits per agent = AGENT_LIMITS.waitsPerAgent; a wait is a REST request, so the hook already counts it as one
 // call), A6 (one POST /mcp is one call through the hook; its tools reach the same service functions), a new write verb
 // (it needs its own reserve here), or a change to the table in docs/PHASE2-SPEC.md.
@@ -26,8 +26,8 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 /**
- * The spec's table. Every number is here, including the two no code can enforce yet (open waits: A4b's registry;
- * sockets: A4a's hub). "Posts and edits" are the first five rows; reactions and calls have their own.
+ * The spec's table. Every number is here, including two enforced outside this class (open waits: A4b's registry, not built yet;
+ * sockets: A4a's hub reads it). "Posts and edits" are the first five rows; reactions and calls have their own.
  */
 export const AGENT_LIMITS = Object.freeze({
   /** Posts and edits per agent per room. */
@@ -47,7 +47,7 @@ export const AGENT_LIMITS = Object.freeze({
   callsPerAgentPerMin: 300,
   /** Registered, not enforced here: A4b's wait registry (a third wait releases the oldest). */
   waitsPerAgent: 2,
-  /** Registered, not enforced here: A4a's hub (a fourth socket is 429). */
+  /** Enforced by A4a's hub (live/hub.ts socketCap: one past it is 429), which counts its own sockets against this number. */
   socketsPerAgent: 3,
 });
 export type AgentLimitTable = { -readonly [K in keyof typeof AGENT_LIMITS]: number };

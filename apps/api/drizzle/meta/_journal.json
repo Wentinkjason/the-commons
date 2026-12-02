@@ -36,6 +36,13 @@
       "when": 1796207780445,
       "tag": "0004_audit_summaries",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796213719295,
+      "tag": "0005_room_delete",
+      "breakpoints": true
     }
   ]
 }

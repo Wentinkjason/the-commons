@@ -188,6 +188,9 @@ export async function updateAgent(
       await audit(tx, actor, "agent.update", meta, undefined, `agent:${id}`);
       return { before, after: row };
     });
+    // A4a: its addresses changed, so its open sockets reconnect and meet the new list on upgrade (4401). First, before
+    // publishMemberUpdated's reads (repair, A4a review): its sockets must not keep receiving across them.
+    if (JSON.stringify(before.allowedCidrs) !== JSON.stringify(after.allowedCidrs)) await announceAgentAccess(ctx, id, "key");
     // What its RoomMember / Author shows changed: tell every room it's in (after commit, best-effort).
     if (memberFieldsChanged(before, after)) await publishMemberUpdated(ctx, { type: "agent", id });
     return toAgentView(after);
@@ -238,6 +241,7 @@ export async function rotateKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
     await audit(tx, actor, "agent.key.rotate", meta, undefined, `agent:${id}`);
     return row;
   });
+  await announceAgentAccess(ctx, id, "key"); // A4a: sockets opened with the old key close (4401)
   return { agent: toAgentView(row), key: k.key };
 }
 
@@ -256,6 +260,7 @@ export async function revokeKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
     await audit(tx, actor, "agent.key.revoke", meta, undefined, `agent:${id}`);
     return row;
   });
+  await announceAgentAccess(ctx, id, "key"); // A4a: its open sockets close (4401)
   return toAgentView(row);
 }
 

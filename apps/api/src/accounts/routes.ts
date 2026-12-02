@@ -86,7 +86,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   app.addHook("onRequest", async (req, reply) => {
     const leaked = keysInUrl(req.url);
     if (leaked.length) {
-      await revokeLeakedKeys(db, leaked, req.ip);
+      await revokeLeakedKeys(db, leaked, req.ip, opts.bus); // A4a: the bus closes that key's sockets
       return reply.code(400).send({ error: KEY_IN_URL });
     }
     if (req.routeOptions.url === HEALTH_URL) return;

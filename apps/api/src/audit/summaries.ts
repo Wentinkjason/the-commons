@@ -11,7 +11,7 @@
 // correct key from outside allowed_cidrs counted as agent.auth.failed; a suspended key's 429 as agent.rate_limited.
 // What makes it stale: a second API process (each process writes its own rows for the same window: still correct
 // counts, split across rows), A6 (one POST /mcp is one request here, so a tool's 404 inside a 200 is not seen: A6's
-// tool() wrapper must call record() itself), A4a (socket ops are not HTTP responses: the hub must record its own),
+// tool() wrapper must call record() itself), A4a (decided 2026-12-02: an upgrade is one request, refused ones counted here, one that opens recorded by live/hub.ts; frames are not counted),
 // many more agents than SUMMARY_MAX_KEYS / SUMMARY_KEYS_PER_AGENT (400) active in one window.
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import fp from "fastify-plugin";

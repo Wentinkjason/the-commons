@@ -1,0 +1,106 @@
+// What: the room header's owner menu (⚙) with DELETE ROOM, and the confirm where the owner types the room's name
+// (PHASE1-SPEC S2 "Room delete", 2026-12-02). The confirm says plainly what happens: everyone loses the room now, and
+// it can be restored from the profile for 30 days.
+// Why: Jason made a test room in the live app and had no way to delete it.
+// How to tell it works: e2e/room-delete.mjs (a wrong name keeps DELETE ROOM disabled and a forced submit is refused,
+// the right name deletes and every open tab loses the room); the rules are live/room-delete.ts (unit-tested).
+// What makes it stale: rooms getting a settings page (move DELETE ROOM there), or the API's confirm rule changing.
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { api } from "../api/client";
+import { confirmMatches, deleteWarning } from "../live/room-delete";
+import "./RoomDelete.css";
+
+/** The ⚙ menu in the room header: shown to the room's owner only, never in a DM (the caller decides). */
+export function RoomMenu({ roomId, roomName, onDeleted }: { roomId: string; roomName: string; onDeleted: (roomId: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+
+  // An outside click or Escape closes the menu (not the confirm: that has its own CANCEL).
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+
+  return (
+    <span className="roommenu-wrap" ref={wrap}>
+      <button type="button" className="iconbtn roommenu-btn" aria-label="Room settings" aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen(!open)}>⚙</button>
+      {open && (
+        <div className="roommenu-pop" role="menu" aria-label="Room settings">
+          <span className="pix muted">OWNER</span>
+          <button type="button" role="menuitem" className="roommenu-danger pix" onClick={() => { setOpen(false); setConfirming(true); }}>
+            DELETE ROOM…
+          </button>
+        </div>
+      )}
+      {confirming && (
+        <DeleteRoomDialog roomId={roomId} roomName={roomName} onCancel={() => setConfirming(false)}
+          onDeleted={() => { setConfirming(false); onDeleted(roomId); }} />
+      )}
+    </span>
+  );
+}
+
+export function DeleteRoomDialog({ roomId, roomName, onCancel, onDeleted }: {
+  roomId: string; roomName: string; onCancel: () => void; onDeleted: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const input = useRef<HTMLInputElement>(null);
+  const titleId = useId();
+  const textId = useId();
+  const ok = confirmMatches(typed, roomName);
+
+  useEffect(() => { input.current?.focus(); }, []);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onCancel(); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [busy, onCancel]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    // The button is disabled until the name matches; this is the real check (a forced submit lands here too).
+    if (!ok) { setError("Type the room's name exactly as it is to delete it."); return; }
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.deleteRoom(roomId, typed);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't delete the room.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
+      <form className="modal delete-room" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={textId}
+        onSubmit={(e) => void submit(e)}>
+        <h2 className="pix modal-title" id={titleId}>▶ DELETE #{roomName.toUpperCase()}</h2>
+        <p id={textId}>{deleteWarning(roomName)}</p>
+        <label className="field">
+          <span className="pix">TYPE THE ROOM'S NAME TO CONFIRM</span>
+          <input ref={input} value={typed} onChange={(e) => { setTyped(e.target.value); setError(undefined); }}
+            aria-label="Room name to confirm" autoComplete="off" spellCheck={false} placeholder={roomName} />
+        </label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {/* Repair (2026-12-02): DELETE ROOM disabled with no word why left the owner guessing. */}
+        {!error && typed.trim() && !ok && (
+          <p className="delete-room-hint muted" aria-live="polite">Doesn't match yet: type the name as it reads above, capitals included.</p>
+        )}
+        <div className="row modal-actions">
+          <button type="button" className="btn btn-ghost pix" onClick={onCancel} disabled={busy}>CANCEL</button>
+          <button type="submit" className="btn delete-room-go pix" disabled={!ok || busy}>{busy ? "DELETING…" : "DELETE ROOM"}</button>
+        </div>
+      </form>
+    </div>
+  );
+}

@@ -223,8 +223,8 @@ describe("S7 member.updated (live profile updates)", () => {
     const throwing: EventBus = {
       publish: () => { throw new Error("bus down"); },
       subscribe: () => () => undefined,
-      publishToUser: () => { throw new Error("bus down"); }, // S5 user channel (merge: EventBus gained it)
-      subscribeUsers: () => () => undefined,
+      publishToMember: () => { throw new Error("bus down"); }, // S5 user channel, the member channel since A4a
+      subscribeMembers: () => () => undefined,
       publishSessionEnded: () => { throw new Error("bus down"); }, // repair: session channel
       subscribeSessionEnded: () => () => undefined,
       publishAgentAccess: () => { throw new Error("bus down"); }, // Phase 2 A2: agent access channel

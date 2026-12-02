@@ -16,6 +16,7 @@
 // typed "@name" is highlighted for people only.
 // Repair 2026-12-02: the typing line carries AGENT after an agent's name too (components/typing-line.ts).
 // Test crew run 2 (bug 16): the @mention highlight uses the shared rule the API notifies with (mention-highlight.ts).
+// Room delete (2026-12-02): the owner's ⚙ menu in the header holds DELETE ROOM (components/RoomDelete.tsx).
 import type { Author, Invite, MentionRef, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
@@ -29,6 +30,7 @@ import { DmTitle } from "./DmList";
 import { mentionSegments } from "./mention-highlight";
 import { NotificationBell } from "./NotificationBell";
 import { typerShown, typingParts } from "./typing-line";
+import { RoomMenu } from "./RoomDelete";
 
 const PAGE = 50;
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
@@ -122,11 +124,13 @@ export interface RoomViewProps {
   onOpenRooms: () => void;
   onOpenMembers: () => void;
   onRead: (roomId: string, messageId: string) => void;
+  /** Room delete (2026-12-02): my DELETE ROOM went through (204); the page leaves the room. Owner's ⚙ menu only. */
+  onDeleted?: (roomId: string) => void;
 }
 
 const EMPTY: FeedState = { messages: [], hasMore: false, loading: true, loadingOlder: false };
 
-export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembers, onRead }: RoomViewProps) {
+export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembers, onRead, onDeleted }: RoomViewProps) {
   const [view, setView] = useState<FeedState>(EMPTY);
   const { messages, hasMore, loading, loadingOlder } = view;
   const [replyTo, setReplyTo] = useState<MessageView>();
@@ -245,6 +249,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
           <button type="button" className="voice pix" title="Voice arrives in a later phase">▶ VOICE · {inVoice} IN</button>
         )}
         {!room.dm && room.myRole !== "guest" && <InviteButton roomId={room.id} />}
+        {!room.dm && room.myRole === "owner" && onDeleted && <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} />}
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{members.length}</span> ☺
         </button>
@@ -273,8 +278,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                 {divider}
                 <JoinedDialog
                   name={authorShown(m.system.actor, authors).name}
-                  // The live join line's actor (live/room-feed.ts) carries no model label; the member row does.
-                  actor={{ ...m.system.actor, agent: authors.get(`${m.system.actor.type}:${m.system.actor.id}`)?.agent }}
+                  // The line's actor carries the model label from its event (live/room-feed.ts), so a LEFT line keeps it
+                  // after the agent is gone from the member list (A4a, finishing A7a's repair note).
+                  actor={m.system.actor}
                   kind={m.system.kind}
                 />
               </Fragment>

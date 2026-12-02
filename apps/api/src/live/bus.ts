@@ -5,36 +5,56 @@
 // Works when: chat.test.ts "two clients ... within 500 ms" passes. Stale when: we run >1 API process and
 // InProcessBus is still what server.ts passes (then PostgresNotifyBus below must be finished first).
 // Phase 2 A2: a fourth channel, agent access ({agentId, reason}), published when an agent's membership or room
-// permissions change (rooms/agents.ts); A4a's hub will close that agent's sockets on it (rooms/agents.test.ts).
+// permissions change (rooms/agents.ts).
+// Phase 2 A4a (PHASE2-SPEC "A4a. Live", 2026-12-02), the shape S5 shipped:
+//   - publish(ev, meta?): message and reaction events carry EventMeta (when the message was posted, who wrote it, who
+//     it mentions, who wrote its parent) as a SECOND argument, so meta never rides the object that is serialised to a
+//     socket. The hub decides an agent socket's view from it (core/access.ts isVisible); people never need it.
+//   - publishToMember(key, ev): the member channel (S5's user channel, widened): key `user:<id>` or `agent:<id>`.
+//   - agent.access is its own channel (publishAgentAccess), like session ends, so it can never be forwarded to a
+//     socket: the hub closes that agent's sockets on it (4401 key or status, 4403 permissions or membership).
+// How to tell it works: live/agents-live.test.ts (no frame carries meta or agent.access) and every live/*.test.ts.
+// Stale when: a second API process (PostgresNotifyBus must carry meta beside the event, never inside it).
 import type { ServerEvent } from "@commons/shared";
+import type { VisibilityMeta } from "../core/access.js";
 
 /**
  * A ServerEvent as it travels on the bus. `joins` (test crew run 1, bug 21): member keys (`user:<id>`) whose open
  * sockets join `roomId` BEFORE this event is delivered, so a new DM's two member.joined events reach both members'
  * sockets (a socket already joins on its own member.joined; this covers the one published before it).
- * The hub strips `joins`: clients only ever see the ServerEvent.
+ * The hub strips `joins`: clients only ever see the ServerEvent. Agents are never joined this way (A4a).
  */
 export type BusEvent = ServerEvent & { joins?: string[] };
 
-export type BusHandler = (ev: BusEvent) => void;
-/** S5: user-scoped events (notification.created): `userId` is who gets it, on every socket they have open. */
-export type UserBusHandler = (userId: string, ev: ServerEvent) => void;
+/**
+ * A4a: what the hub needs to decide whether an agent may see a message or reaction event (core/access.ts isVisible),
+ * about the message the event is about. `parent`: the same about the message it replies to, so a reply's `replyTo` is
+ * dropped for an agent whose scope hides the parent (PHASE2-SPEC A3 repair note). Never serialised to a client.
+ */
+export interface EventMeta extends VisibilityMeta {
+  parent?: VisibilityMeta | null;
+}
+
+export type BusHandler = (ev: BusEvent, meta?: EventMeta) => void;
+/** The member channel: `key` (`user:<id>` or `agent:<id>`) is who gets it, on every socket they have open. */
+export type MemberBusHandler = (key: string, ev: ServerEvent) => void;
 
 export interface EventBus {
-  publish(ev: BusEvent): void | Promise<void>;
+  /** A room event. `meta` (message and reaction events) travels beside it, never inside it. */
+  publish(ev: BusEvent, meta?: EventMeta): void | Promise<void>;
   /** Returns an unsubscribe function. */
   subscribe(handler: BusHandler): () => void;
-  /** S5: the user channel. Separate from the room path above so room fan-out is untouched by it. */
-  publishToUser(userId: string, ev: ServerEvent): void | Promise<void>;
-  /** S5: returns an unsubscribe function. */
-  subscribeUsers(handler: UserBusHandler): () => void;
+  /** S5's user channel, widened by A4a: notification.created to one member's sockets (`user:<id>` / `agent:<id>`). */
+  publishToMember(key: string, ev: ServerEvent): void | Promise<void>;
+  /** Returns an unsubscribe function. */
+  subscribeMembers(handler: MemberBusHandler): () => void;
   /** Repair: a session ended (logout). Every process's hub closes the sockets that session opened. */
   publishSessionEnded(sessionId: string): void | Promise<void>;
   /** Returns an unsubscribe function. */
   subscribeSessionEnded(handler: SessionEndedHandler): () => void;
   /**
-   * Phase 2 A2: an agent's access changed (membership, permissions; A4a adds key and status). Its own channel, like
-   * session ends, so it is never forwarded to a socket as an event. A4a's hub closes that agent's sockets on it.
+   * Phase 2 A2/A4a: an agent's access changed. Its own channel, like session ends, so it is never forwarded to a socket
+   * as an event. The hub closes that agent's sockets on it, and the agent reconnects under the new rules.
    */
   publishAgentAccess(ev: AgentAccessEvent): void | Promise<void>;
   /** Returns an unsubscribe function. */
@@ -43,7 +63,11 @@ export interface EventBus {
 }
 
 export type SessionEndedHandler = (sessionId: string) => void;
-/** Why an agent's access changed. A2 sends membership and permissions; A4a adds key and status. */
+/**
+ * Why an agent's access changed. `key`: rotated, revoked (by its owner or because it travelled in a URL), or its
+ * allowed addresses changed. `status`: suspended or unsuspended (A5b publishes it). `permissions`: its room permissions
+ * or role. `membership`: added, removed, blocked, left, its owner left, room policy `off`, or the agent deleted.
+ */
 export type AgentAccessReason = "membership" | "permissions" | "key" | "status";
 export interface AgentAccessEvent { agentId: string; reason: AgentAccessReason }
 export type AgentAccessHandler = (ev: AgentAccessEvent) => void;
@@ -51,14 +75,14 @@ export type AgentAccessHandler = (ev: AgentAccessEvent) => void;
 /** One process: publish calls every subscriber synchronously. A throwing subscriber never blocks the others. */
 export class InProcessBus implements EventBus {
   private handlers = new Set<BusHandler>();
-  private userHandlers = new Set<UserBusHandler>();
+  private memberHandlers = new Set<MemberBusHandler>();
   private sessionHandlers = new Set<SessionEndedHandler>();
   private agentAccessHandlers = new Set<AgentAccessHandler>();
 
-  publish(ev: BusEvent): void {
+  publish(ev: BusEvent, meta?: EventMeta): void {
     for (const h of this.handlers) {
       try {
-        h(ev);
+        h(ev, meta);
       } catch {
         /* a broken socket handler must not break the write path that published */
       }
@@ -70,19 +94,27 @@ export class InProcessBus implements EventBus {
     return () => this.handlers.delete(handler);
   }
 
-  publishToUser(userId: string, ev: ServerEvent): void {
-    for (const h of this.userHandlers) {
+  publishToMember(key: string, ev: ServerEvent): void {
+    for (const h of this.memberHandlers) {
       try {
-        h(userId, ev);
+        h(key, ev);
       } catch {
         /* same rule as publish: delivery problems never reach the write path */
       }
     }
   }
 
-  subscribeUsers(handler: UserBusHandler): () => void {
-    this.userHandlers.add(handler);
-    return () => this.userHandlers.delete(handler);
+  /**
+   * S5's name for `publishToMember("user:<id>", ev)`, kept on this class only (not on EventBus) so the Phase 1 hub tests
+   * that call it stay untouched. Write paths use publishToMember.
+   */
+  publishToUser(userId: string, ev: ServerEvent): void {
+    this.publishToMember(`user:${userId}`, ev);
+  }
+
+  subscribeMembers(handler: MemberBusHandler): () => void {
+    this.memberHandlers.add(handler);
+    return () => this.memberHandlers.delete(handler);
   }
 
   publishSessionEnded(sessionId: string): void {
@@ -117,7 +149,7 @@ export class InProcessBus implements EventBus {
 
   close(): void {
     this.handlers.clear();
-    this.userHandlers.clear();
+    this.memberHandlers.clear();
     this.sessionHandlers.clear();
     this.agentAccessHandlers.clear();
   }
@@ -130,16 +162,18 @@ export class InProcessBus implements EventBus {
 //   - publish: `select pg_notify(CHANNEL, json)`; NOTIFY payloads cap at 8000 bytes, so events bigger than ~7.5 KB
 //     (a 4000-char message body plus author + reactions can get close) go as { ref: <outbox id> } and the
 //     listener re-reads the row from an `event_outbox` table (to add then).
+//   - A4a: the payload is `{ ev, meta }`, and the listener calls each handler as h(ev, meta): meta stays a separate
+//     argument on the receiving side too, so the hub never serialises it to a socket.
 //   - NOTIFY is transactional: publishing after commit (as the services already do) is what we want.
 //   - the publisher's own process also receives its NOTIFY, so it must NOT also deliver locally (no double send).
-//   - S5 user channel: publishToUser sends `{ userId, ev }` on PG_USER_EVENTS_CHANNEL (same size/outbox rule; a
-//     NotificationView is small), and the listener calls every subscribeUsers handler with (userId, ev).
+//   - member channel (S5's user channel, A4a): publishToMember sends `{ key, ev }` on PG_MEMBER_EVENTS_CHANNEL (same
+//     size/outbox rule; a NotificationView is small), and the listener calls every subscribeMembers handler with (key, ev).
 //   - session ends (logout): publishSessionEnded sends the session id on PG_SESSION_EVENTS_CHANNEL; the listener
 //     calls every subscribeSessionEnded handler, so a socket on another process closes too.
 //   - agent access (Phase 2 A2/A4a): publishAgentAccess sends {agentId, reason} on PG_AGENT_ACCESS_CHANNEL, same shape.
 // ============================================================================================================
 export const PG_EVENTS_CHANNEL = "commons_events";
-export const PG_USER_EVENTS_CHANNEL = "commons_user_events";
+export const PG_MEMBER_EVENTS_CHANNEL = "commons_member_events";
 export const PG_SESSION_EVENTS_CHANNEL = "commons_session_events";
 export const PG_AGENT_ACCESS_CHANNEL = "commons_agent_access";
 
@@ -147,16 +181,16 @@ export class PostgresNotifyBus implements EventBus {
   constructor(_databaseUrl: string) {
     throw new Error("PostgresNotifyBus is a stub; use InProcessBus until more than one API process runs (see live/bus.ts)");
   }
-  publish(_ev: BusEvent): Promise<void> {
+  publish(_ev: BusEvent, _meta?: EventMeta): Promise<void> {
     throw new Error("not implemented");
   }
   subscribe(_handler: BusHandler): () => void {
     throw new Error("not implemented");
   }
-  publishToUser(_userId: string, _ev: ServerEvent): Promise<void> {
+  publishToMember(_key: string, _ev: ServerEvent): Promise<void> {
     throw new Error("not implemented");
   }
-  subscribeUsers(_handler: UserBusHandler): () => void {
+  subscribeMembers(_handler: MemberBusHandler): () => void {
     throw new Error("not implemented");
   }
   publishSessionEnded(_sessionId: string): Promise<void> {

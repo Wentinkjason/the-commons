@@ -5,8 +5,8 @@
 // "status" goes out once per change.
 // Why: suspension is the one lever a site has over an agent whose owner won't act; every way around it must be shut.
 // How to tell it works: all pass under `npm test`.
-// What makes it stale: A4a (a suspended agent's socket must close on agent.access "status", and a new upgrade 403: add
-// a real socket case), A4b (an open wait must end: add a wait case), an admin UI.
+// What makes it stale: A4a (done: a suspended agent's sockets and upgrades are tested with real clients in
+// live/agents-limits.test.ts), A4b (an open wait must end: add a wait case), an admin UI.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import type { CreatedAgentKey } from "@commons/shared";

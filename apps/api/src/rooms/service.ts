@@ -9,8 +9,10 @@
 // Phase 2 A3: unread counts only what the member's read scope shows (unreadSql joins visibleSql; chat/scope.test.ts).
 // Test crew run 2: createRoom trims the name and description, then counts UTF-16 units (accounts/run2.test.ts), and
 // publishes the creator's member.joined so their other sockets get the room (bug 7, live/run2.test.ts).
+// Room delete (2026-12-02, rooms/delete.ts): a deleted room's invite code is 410 (preview and accept), and accept takes
+// the room row FOR KEY SHARE before it adds a member, so no member row lands in a room being deleted.
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   ROOM_DESCRIPTION_MAX, ROOM_NAME_MAX,
   type Actor, type Invite, type InvitePreview, type Room, type RoomMember, type RoomRole, type RoomSummary, type RoomVisibility,
@@ -21,7 +23,7 @@ import { invites, roomMembers, rooms, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import {
   announceAgentAccess, audit, canonId, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember,
-  toRoomMember,
+  shareRoom, toRoomMember,
   type Ctx, type MemberRow, type RequestMeta, type RoomRow,
 } from "../core/common.js";
 import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
@@ -124,7 +126,7 @@ export async function listMyRooms(ctx: Ctx, actor: Actor): Promise<RoomSummary[]
   const rows = await ctx.db
     .select({ room: rooms, member: roomMembers, unread: unreadSql })
     .from(roomMembers)
-    .innerJoin(rooms, eq(rooms.id, roomMembers.roomId))
+    .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt))) // a deleted room has no members anyway
     .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
     .orderBy(...order);
   return withDmPeers(ctx.db, actor, rows.map((r) => toSummary(r.room, r.member, r.unread)));
@@ -173,6 +175,10 @@ export async function createInvite(
   const code = randomBytes(9).toString("base64url"); // 12 chars, 72 bits
   const expiresAt = input.expiresIn ? new Date(Date.now() + input.expiresIn * 1000) : null;
   const inv = await ctx.db.transaction(async (tx) => {
+    // Room delete repair (2026-12-02, verifier): the room FOR KEY SHARE first (LOCK ORDER step 1; the invite's foreign
+    // key takes the same lock anyway), and a delete that committed since requireMember is the unknown-room 404 here
+    // instead of a new invite in the deleted room.
+    await shareRoom(tx, roomId);
     const [inv] = await tx
       .insert(invites)
       .values({ code, roomId, createdBy: actor.id, maxUses: input.maxUses ?? null, expiresAt })
@@ -193,6 +199,8 @@ export async function previewInvite(ctx: Ctx, code: string): Promise<InvitePrevi
     .where(eq(invites.code, code))
     .limit(1);
   if (!row) throw new HttpError(404, INVITE_NOT_FOUND);
+  // Room delete (2026-12-02): a deleted room's code says what an expired one says, and names no room.
+  if (row.room.deletedAt) throw new HttpError(410, INVITE_GONE);
   return {
     code,
     room: { id: row.room.id, name: row.room.name, ...(row.room.description ? { description: row.room.description } : {}) },
@@ -207,6 +215,11 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
   const result = await ctx.db.transaction(async (tx) => {
     const [inv] = await tx.select().from(invites).where(eq(invites.code, code)).limit(1);
     if (!inv) throw new HttpError(404, INVITE_NOT_FOUND);
+    // Room delete (2026-12-02): the room row FOR KEY SHARE (what the member insert's foreign key takes anyway, taken
+    // first), so a delete waits for this accept and then parks its new member too, or committed first and the code is
+    // expired. A deleted room's former member is no member either (their row is parked): the same 410.
+    const [room] = await tx.select({ deletedAt: rooms.deletedAt }).from(rooms).where(eq(rooms.id, inv.roomId)).for("key share");
+    if (!room || room.deletedAt) throw new HttpError(410, INVITE_GONE);
     const already = await tx
       .select()
       .from(roomMembers)

@@ -15,6 +15,7 @@
 // reactions); BuildAppOptions.agentLimits injects one with a test clock (chat/limits.test.ts).
 // Phase 2 A5b: admin/routes.ts (suspend), audit/routes.ts (audit and history reads), audit/summaries.ts (the onResponse
 // hook counting agent reads, denials and bad secrets into ten-minute rows; BuildAppOptions.auditSummaries for tests).
+// Room delete (2026-12-02): rooms/delete.ts's routes and its purge (at start, then daily; BuildAppOptions.roomPurge).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -37,6 +38,7 @@ import { AgentLimits } from "./core/limits.js";
 import { adminPlugin } from "./admin/routes.js";
 import { auditPlugin } from "./audit/routes.js";
 import { AuditSummaries, auditSummaryPlugin } from "./audit/summaries.js";
+import { RoomPurge, roomDeletePlugin } from "./rooms/delete.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -71,6 +73,11 @@ export interface BuildAppOptions {
    * `new AuditSummaries({ now })` and call its flush(db) by hand.
    */
   auditSummaries?: AuditSummaries;
+  /**
+   * Room delete (2026-12-02, rooms/delete.ts): the clock deletes, restores and the 30-day window read, and the purge
+   * that runs at start and once a day (app.close() stops it). Tests pass `new RoomPurge({ now, everyMs, onRun })`.
+   */
+  roomPurge?: RoomPurge;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -109,13 +116,13 @@ type FrameworkErrors = NonNullable<FastifyServerOptions["frameworkErrors"]>;
  * holds here (400, a live key revoked), and nothing quotes the URL back. Every other answer is core/edge.ts's (badly
  * encoded 400, over-long segment 404, all { error }): integration with main (2026-12-02) keeps one mapping, edge's.
  */
-function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors): FrameworkErrors {
+function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors, bus?: EventBus): FrameworkErrors {
   const guarded = async (err: FastifyError, req: FastifyRequest, reply: FastifyReply) => {
     closeAfterUpgradeAnswer(req.raw, reply.raw); // no hooks run on this path (review of run 2, finding 3)
     try {
       const leaked = keysInUrl(req.raw.url ?? "");
       if (leaked.length) {
-        if (db) await revokeLeakedKeys(db, leaked, req.ip);
+        if (db) await revokeLeakedKeys(db, leaked, req.ip, bus); // A4a: the bus closes that key's sockets
         return reply.code(400).send({ error: KEY_IN_URL });
       }
     } catch (e) {
@@ -155,11 +162,13 @@ function refuseUpgradesOffTheHub(app: FastifyInstance) {
 
 export function buildApp(opts: BuildAppOptions = {}) {
   const edge = edgeServerOptions(opts.timeouts);
+  // Made before the server so the router's own error path can tell the hub about a leaked key (A4a).
+  const bus = opts.bus ?? new InProcessBus();
   const app = Fastify({
     logger: loggerOptions(opts.logger),
     trustProxy: opts.trustProxy ?? trustProxyFromEnv(process.env.TRUST_PROXY),
     ...edge,
-    frameworkErrors: frameworkErrorsFor(opts.db, edge.frameworkErrors!),
+    frameworkErrors: frameworkErrorsFor(opts.db, edge.frameworkErrors!, bus),
   });
   // First, so every route below (health included) gets the one error handler, the 404 and the text guard.
   installEdge(app);
@@ -171,7 +180,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
   if (opts.db) {
     // `names` is closed until the name-key backfill below succeeds once (core/names.ts NameGate, read by claimName).
     const names: NameGate = { ready: false };
-    const ctx: Ctx = { db: opts.db, bus: opts.bus ?? new InProcessBus(), names, limits: opts.agentLimits ?? new AgentLimits() };
+    // A4a: the one bus (also the framework-error path's, for a key leaked in a URL); A5a: the one limiter.
+    const ctx: Ctx = { db: opts.db, bus, names, limits: opts.agentLimits ?? new AgentLimits() };
     app.register(cookie);
     app.register(websocket, { options: { maxPayload: 64 * 1024 } });
     app.register(accountsPlugin, {
@@ -179,15 +189,19 @@ export function buildApp(opts: BuildAppOptions = {}) {
       agentLimits: ctx.limits, // A5a: the hook counts every agent call
     });
     app.register(roomsPlugin, ctx);
+    const roomPurge = opts.roomPurge ?? new RoomPurge();
+    app.register(roomDeletePlugin, { ctx, purge: roomPurge }); // room delete, restore and the deleted list
     app.register(chatPlugin, ctx);
     app.register(dmsPlugin, ctx); // S4 fills it
     app.register(notificationsPlugin, ctx); // S5 fills it
     app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter }); // Phase 2 A1a, A1b
-    app.register(livePlugin, ctx);
+    // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
+    const summaries = opts.auditSummaries ?? new AuditSummaries();
+    app.register(livePlugin, { ...ctx, summaries });
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).
     app.register(adminPlugin, ctx);
     app.register(auditPlugin, ctx);
-    app.register(auditSummaryPlugin, { db: opts.db, summaries: opts.auditSummaries ?? new AuditSummaries() });
+    app.register(auditSummaryPlugin, { db: opts.db, summaries });
     app.addHook("onClose", async () => ctx.bus.close());
     // Phase 2 A1a: every person and live agent gets a name_keys row (ensureNameKeys; a no-op once filled), first
     // attempt in onReady. Integration with main (2026-12-02): /health must answer while the database doesn't
@@ -203,6 +217,9 @@ export function buildApp(opts: BuildAppOptions = {}) {
       await backfill.first;
     });
     app.addHook("onClose", async () => backfill?.stop());
+    // Room delete: purge rooms deleted more than 30 days ago at start (logged, never failing startup) and once a day.
+    app.addHook("onReady", async () => roomPurge.start(db, app.log));
+    app.addHook("onClose", async () => roomPurge.stop());
   }
 
   return app;

@@ -1,0 +1,32 @@
+/* What: styles for room delete (PHASE1-SPEC S2, 2026-12-02): the owner's ⚙ menu in the room header, the confirm modal,
+   the "room was deleted" notice, and the profile's deleted-rooms list. Why its own file: the slice stays merge-free of
+   styles.css. Works when e2e/room-delete.mjs passes at 1280 and 390 px with no sideways scroll. Stale when styles.css
+   renames its tokens or .btn/.field/.box. */
+.roommenu-wrap { position: relative; flex: none; }
+.roommenu-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 15; width: min(220px, 80vw); display: flex; flex-direction: column; gap: 8px;
+  background: var(--navy2); border: 2px solid var(--line); padding: 10px; box-shadow: 4px 4px 0 var(--navy); }
+.roommenu-pop .pix.muted { font-size: 7px; }
+.roommenu-danger { background: none; border: 2px solid var(--pink); color: var(--pink); font-size: 8px; padding: 8px; cursor: pointer; text-align: left; }
+.roommenu-danger:hover, .roommenu-danger:focus-visible { background: rgba(239, 111, 140, .12); }
+
+.modal-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(8, 10, 30, .72); display: grid; place-items: center; padding: 16px; }
+.modal { width: 100%; max-width: 440px; max-height: calc(100dvh - 32px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+  background: var(--navy2); border: var(--bar) solid var(--pink); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--panel); padding: 20px; }
+.modal p { margin: 0; overflow-wrap: anywhere; }
+.modal-title { font-size: 10px; line-height: 1.7; color: var(--pink); margin: 0; overflow-wrap: anywhere; }
+.modal-actions { justify-content: flex-end; }
+.delete-room-go { background: var(--pink); }
+.delete-room-hint { font-size: 13px; color: var(--dim); }
+
+.room-notice { display: flex; align-items: center; gap: 10px; margin: 8px 12px 0; padding: 8px 10px; border: 2px solid var(--pink);
+  background: rgba(239, 111, 140, .08); font-size: 13px; }
+.room-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.room-notice a { white-space: nowrap; }
+
+.deleted-rooms { display: flex; flex-direction: column; gap: 8px; }
+.deleted-rooms ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.deleted-room { display: flex; align-items: center; gap: 10px; border: 2px solid var(--line); padding: 8px 10px; flex-wrap: wrap; }
+.deleted-room-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.deleted-room-name { font-weight: 600; overflow-wrap: anywhere; }
+.deleted-room-when { font-size: 7px; color: var(--dim); line-height: 1.6; }
+.deleted-room .btn { padding: 8px 10px; font-size: 8px; }

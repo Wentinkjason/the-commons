@@ -24,6 +24,9 @@
 // Test crew run 2 (chat/run2.test.ts): a reaction is stored and matched under one spelling (canonEmoji: "❤" and "❤️"
 // are one reaction, rows of either spelling removable), "." and ".." are refused, and message.deleted's data is the
 // whole tombstone, the same object GET returns (a client replaces its copy; PHASE1-SPEC "Test crew, run 2").
+// Phase 2 A4a: every message and reaction event is published with its meta beside it (live/meta.ts eventMeta), from
+// which the hub decides an agent socket's view; an agent's pages show agentMentions through core/access.ts
+// agentMentionsFor (live/agents-live.test.ts).
 // Phase 2 A5a: an agent's post, edit and reaction is counted against core/limits.ts's windows here (not in the routes),
 // so MCP shares them; 429 before the transaction, refunded if it fails. A person's committed post resets the room's
 // "agent posts in a row" counter; people are never limited (chat/limits.test.ts).
@@ -40,9 +43,11 @@ import { HttpError } from "../errors.js";
 import { isBlankText } from "../core/text.js";
 import {
   audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember, shareRoom,
-  type Ctx, type MemberRow, type RequestMeta,
+  type Ctx, type MemberRow, type RequestMeta, type Tx,
 } from "../core/common.js";
-import { AGENT_REACTION_RULE, agentEmojiOk, assertCan, visibleSql } from "../core/access.js";
+import { AGENT_REACTION_RULE, agentEmojiOk, agentMentionsFor, assertCan, visibleSql } from "../core/access.js";
+import { eventMeta } from "../live/meta.js";
+import type { EventMeta } from "../live/bus.js";
 import { findMentions } from "./mentions.js";
 import { canonEmoji, loadTallies, personalize, validEmoji, type ReactionBusData } from "./reactions.js";
 import { excerptOf, publishCreated, type NotificationRow } from "../notifications/service.js";
@@ -175,7 +180,29 @@ async function messageForMember(db: Db, actor: Actor, messageId: string): Promis
   return row;
 }
 
+/**
+ * LOCK ORDER step 1 for the message-by-id writers (edit, delete, react): the message's room FOR KEY SHARE (shareRoom),
+ * first in their transaction. Room delete repair (2026-12-02, verifier): they checked membership before the
+ * transaction and never looked at the room again, so a room delete committing in between let the write land in the
+ * deleted room with a 2xx. Under this lock a delete either finished first (deleted_at set: the unknown-message 404,
+ * the answer every message route gives for a deleted room) or waits for this write (its FOR UPDATE conflicts).
+ */
+async function shareMessageRoom(tx: Tx, roomId: string): Promise<void> {
+  try {
+    await shareRoom(tx, roomId);
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 404) throw new HttpError(404, MESSAGE_NOT_FOUND);
+    throw err;
+  }
+}
+
 const now = () => new Date().toISOString();
+
+/**
+ * A4a: the meta a message or reaction event carries beside it (live/meta.ts), read after commit. A failed read gives
+ * none, which only keeps the event from agent sockets (the hub's default); people's sockets get it either way.
+ */
+const metaOf = (ctx: Ctx, m: MessageRow): Promise<EventMeta | undefined> => eventMeta(ctx.db, m).catch(() => undefined);
 
 // ---------------------------------------------------------------- reads
 
@@ -220,7 +247,9 @@ export async function listMessages(
   const hidden = await hiddenParents(ctx.db, actor, roomId, page.flatMap((m) => (m.replyTo ? [m.replyTo] : [])));
   return {
     messages: page.map((m) => {
-      const view = withAgentMentions(toView(m, authors.get(keyOf({ type: m.authorType, id: m.authorId }))!), agentMentions.get(m.id));
+      const authorKey = keyOf({ type: m.authorType, id: m.authorId });
+      // A4a: an agent reads its own id here, or every id on its own messages (core/access.ts agentMentionsFor).
+      const view = withAgentMentions(toView(m, authors.get(authorKey)!), agentMentionsFor(viewer, authorKey, agentMentions.get(m.id)));
       return {
         ...(m.replyTo && hidden.has(m.replyTo) ? withoutReplyTo(view) : view),
         reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
@@ -343,7 +372,7 @@ export async function postMessage(
   slot.done(); // A5a: a person's post lets the room's agents post again
   const mentionedAgents = [...mentioned.values()].filter((m) => m.type === "agent").map((m) => m.id).sort();
   const view: MessageView = { ...withAgentMentions(toView(msg, author), mentionedAgents), reactions: [] };
-  await publish(ctx, { event: "message.created", roomId, data: view, at: now() });
+  await publish(ctx, { event: "message.created", roomId, data: view, at: now() }, await metaOf(ctx, msg));
   await publishCreated(ctx, created);
   return view;
 }
@@ -381,6 +410,7 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   // Decision: edits don't send new @mention notifications (no re-pinging on typo fixes).
   const slot = await reserveWrite(ctx, actor, undefined, msg.roomId, "edit"); // A5a: a no-op edit above isn't counted
   const result = await ctx.db.transaction(async (tx) => {
+    await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
     // A5b: the body this edit replaces goes to message_revisions, read under the row lock so two edits in flight each
     // save the body they actually replaced (GET /messages/:id/history; audit/service.ts).
     if (!(await saveRevision(tx, msg.id, actor, body))) throw new SameBody(); // repair: see SameBody
@@ -393,7 +423,7 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   const author = await authorOf(ctx.db, actor);
   const view = withAgentMentions(toView(updated, author), agentMentions.get(msg.id));
   // Event omits `reactions` so clients merging it keep their own (viewer-specific) reaction state.
-  await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: view, at: now() });
+  await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: view, at: now() }, await metaOf(ctx, updated));
   const tallies = await loadTallies(ctx.db, [msg.id]);
   const hidden = await hiddenParents(ctx.db, actor, msg.roomId, updated.replyTo ? [updated.replyTo] : []);
   return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
@@ -406,13 +436,14 @@ export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, m
   if (!mine && !isModerator(member.role)) throw new HttpError(403, "Only the author or a mod can delete this");
   if (msg.deletedAt) return;
   const updated = await ctx.db.transaction(async (tx) => {
+    await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
     const [u] = await tx.update(messages).set({ deletedAt: new Date() }).where(eq(messages.id, msg.id)).returning();
     await audit(tx, actor, "message.delete", meta, msg.roomId, `message:${msg.id}`);
     return u;
   });
   const authors = await loadAuthors(ctx.db, [{ type: msg.authorType, id: msg.authorId }]);
   const view = { ...toView(updated, authors.get(keyOf({ type: msg.authorType, id: msg.authorId }))!), reactions: [] };
-  await publish(ctx, { event: "message.deleted", roomId: msg.roomId, data: view, at: now() });
+  await publish(ctx, { event: "message.deleted", roomId: msg.roomId, data: view, at: now() }, await metaOf(ctx, updated));
 }
 
 export async function setReaction(
@@ -434,6 +465,7 @@ export async function setReaction(
   const mineHere = and(eq(reactions.messageId, messageId), eq(reactions.memberType, actor.type), eq(reactions.memberId, actor.id));
   const slot = reserveReaction(ctx, actor); // A5a: an agent's add or remove is counted; refunded if the write throws
   const changed = await ctx.db.transaction(async (tx) => {
+    await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
     // My rows on this message stored under any spelling of this emoji (a bare "❤" from before run 2, or exactly what
     // was sent): adding when one exists changes nothing; removing takes them all.
     const spellings = (await tx.select({ emoji: reactions.emoji }).from(reactions).where(mineHere))
@@ -455,7 +487,7 @@ export async function setReaction(
   const tallies = (await loadTallies(ctx.db, [messageId])).get(messageId) ?? [];
   if (changed) {
     const data: ReactionBusData = { messageId, emoji, actor: await authorOf(ctx.db, actor), tallies };
-    await publish(ctx, { event: on ? "reaction.added" : "reaction.removed", roomId: msg.roomId, data, at: now() });
+    await publish(ctx, { event: on ? "reaction.added" : "reaction.removed", roomId: msg.roomId, data, at: now() }, await metaOf(ctx, msg));
   }
   return personalize(tallies, keyOf(actor));
 }

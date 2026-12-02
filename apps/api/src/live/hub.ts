@@ -1,7 +1,7 @@
 // Websocket /ws (PHASE1-SPEC S3). Cookie-authenticated through the same session hook as REST (the upgrade is a GET).
 // Client -> server: {op:"subscribe"|"unsubscribe", roomIds} and {op:"typing", roomId}.
-// Server -> client: ServerEvent {event, roomId, data, at} for subscribed rooms, user-scoped events (S5
-// notification.created) to all of that user's sockets regardless of subscriptions, plus acks
+// Server -> client: ServerEvent {event, roomId, data, at} for subscribed rooms, member-scoped events (S5
+// notification.created) to all of that member's sockets regardless of subscriptions, plus acks
 // {op:"subscribed", roomIds, refused} / {op:"unsubscribed", roomIds} / {op:"error", error}.
 // Membership is checked per room at subscribe time; a member.left event drops that member's subscription.
 // Typing is relayed through the bus (never stored), throttled to 1 per 3 s per member per room.
@@ -25,19 +25,49 @@
 // answer goes out in frame order (bug 15); past MAX_REFUSED_FRAMES more the socket is closed 1008. A member.left of
 // mine that drops a room is followed by {op:"unsubscribed", left:true}, and my own member.joined that subscribes a room
 // is preceded by {op:"subscribed", auto:true}, so a client knows exactly when the room stops and starts streaming (R4).
-// Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: agents connect here
-// (Phase 2: key auth), or several API processes run (then the throttle map below is per-process and needs to move
-// or be accepted).
+// Room delete (2026-12-02): room.deleted goes to people's sockets in the room once, then every socket drops the room
+// with the same {op:"unsubscribed", left:true} (rooms/delete.test.ts).
+// Phase 2 A4a (PHASE2-SPEC "A4a. Live", live/agents-live.test.ts, 2026-12-02): agents connect with their key.
+//   - The route is agent-flagged, so the upgrade takes the one bearer path in the auth hook (bad-key limiter, HTTPS
+//     rule, allowed addresses, as on REST). An agent upgrade with an Origin header is 403 (no browser opens an agent's
+//     socket); a fourth open socket for one agent is 429 (A5a's socketsPerAgent, see "A4a meets A5" below).
+//   - Conn.rooms maps each room to the grant read at subscribe time {scope, joinedAt, post, muted}. An agent socket gets
+//     listed event types only (default deny: AGENT_ROOM_EVENTS, AGENT_MEMBER_EVENTS): message.* and reaction.* only
+//     when core/access.ts isVisible (visibleSql's twin) says the event's meta shows it, with a hidden parent's replyTo
+//     dropped and agentMentions cut by agentMentionsFor; member.* under every scope; typing except under `mentions`;
+//     notification.created addressed to it. Its own member.joined never subscribes it (people only).
+//   - It sends typing only with `post` and unmuted (assertCan). agent.access closes its sockets at once (no event is
+//     sent after the access change reaches the hub): 4401 key or status, 4403 permissions or membership.
+//   - More than AGENT_OPS_MAX frames in AGENT_OPS_WINDOW_MS closes an agent socket 4429. Any socket, person or agent,
+//     with more than MAX_BUFFERED_BYTES waiting to be sent is cut off (a reader that stopped reading).
+//   - Repair of the A4a review (live/access-races.test.ts): an agent socket re-reads its key once it is in the set
+//     (attach's `recheck`), so an access change that published while the upgrade was between its key read and the
+//     attach can't leave it open; an agent's own member.updated only ever narrows its grant (narrowed()).
+// A4a meets A5 (2026-12-02, live/agents-limits.test.ts): every frame an agent socket sends is one call in ctx.limits'
+// 300-a-minute bucket (shared with REST and the upgrade itself); past it the frame is answered "Slow down" with
+// retryAfter and the socket stays open. The socket cap is ctx.limits.table.socketsPerAgent. A5b's suspend publishes
+// agent.access "status", which closes the agent's sockets 4401. An upgrade that opens is one agent.read summary row
+// (livePlugin's `summaries`); frames are not requests and are not counted there.
+// Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: a new event type is added (an
+// agent never sees it until it is listed here), a new socket op (it is one call like the rest), or several API
+// processes run (then the throttle map, socket counts and call counters are per-process).
 import type { Socket } from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import { and, eq, inArray } from "drizzle-orm";
-import { SUBSCRIBE_MAX_ROOMS, type Actor, type ServerEvent, type SubscribedAck, type TypingEvent, type UnsubscribedAck } from "@commons/shared";
+import {
+  SUBSCRIBE_MAX_ROOMS, type Actor, type AgentScope, type EventName, type MessageView, type RoomMember, type ServerEvent,
+  type SubscribedAck, type TypingEvent, type UnsubscribedAck,
+} from "@commons/shared";
 import { roomMembers } from "../db/schema.js";
-import { authorOf, canonId, isUuid, keyOf, requireActor, type Ctx } from "../core/common.js";
+import { authorOf, canonId, isUuid, keyOf, requireActor, type Ctx, type MemberRow } from "../core/common.js";
+import { agentMentionsFor, agentPerms, assertCan, isVisible, scopeOf } from "../core/access.js";
 import { writeRawError } from "../core/edge.js";
+import { HttpError } from "../errors.js";
+import { AGENT_LIMITS, RateLimitError, type AgentLimits } from "../core/limits.js";
+import type { AuditSummaries } from "../audit/summaries.js";
 import { personalize, type ReactionBusData, type ReactionEventData } from "../chat/reactions.js";
-import type { BusEvent } from "./bus.js";
+import type { AgentAccessEvent, BusEvent, EventMeta } from "./bus.js";
 
 /** The hub's path: the only route that may upgrade to a websocket (app.ts refuses an upgrade anywhere else, bug 9). */
 export const LIVE_PATH = "/ws";
@@ -53,8 +83,70 @@ export const ROOM_IDS_ARRAY = "roomIds must be an array";
 /** After a session ends: how long a socket gets to answer the close frame before the TCP connection is cut. */
 export const CLOSE_GRACE_MS = 1000;
 
+// ---------------------------------------------------------------- A4a: agents
+// A4a meets A5 (2026-12-02, live/agents-limits.test.ts): the open-socket cap is A5a's number
+// (ctx.limits.table.socketsPerAgent; A5a registered a number, not a counter, so the hub counts its own sockets against
+// it) and every frame an agent socket sends is one ctx.limits.call(agentId), the same 300-a-minute bucket as REST. The
+// flood rule (AGENT_OPS_MAX in AGENT_OPS_WINDOW_MS) and the 1 MiB rule stay here: they protect the process, not a quota.
+
+/** Close code: the agent's key or status changed (rotated, revoked, addresses changed, suspended). Reconnect re-auths. */
+export const AGENT_KEY_CLOSE = 4401;
+/** Close code: the agent's permissions or membership changed. Reconnect and subscribe again under the new rules. */
+export const AGENT_ACCESS_CLOSE = 4403;
+/** Close code: the key re-check after attach couldn't run (a database error). Nothing is known; reconnect. */
+export const RECHECK_FAILED_CLOSE = 1011;
+/** Close code: an agent socket sent more than AGENT_OPS_MAX frames in AGENT_OPS_WINDOW_MS (or one socket too many raced in). */
+export const AGENT_FLOOD_CLOSE = 4429;
+/** Frames one agent socket may send in AGENT_OPS_WINDOW_MS; one more closes it 4429. */
+export const AGENT_OPS_MAX = 20;
+export const AGENT_OPS_WINDOW_MS = 10_000;
+/** Bytes waiting to go out on one socket, any socket. Past this the reader has stopped reading: the socket is cut off. */
+export const MAX_BUFFERED_BYTES = 1024 * 1024;
+export const AGENT_ORIGIN_REFUSED = "Agents connect without an Origin header";
+/** The upgrade's 429 past the cap (PHASE2-SPEC rate limits: "Open waits / sockets per agent 2 / 3"). */
+export const tooManySockets = (max: number) => `At most ${max} open socket${max === 1 ? "" : "s"} per agent`;
+
+/**
+ * Room events an agent socket may get, by type (default deny: an event type not listed never reaches an agent, so a
+ * future one stays hidden until someone lists it here and decides its rule in agentView).
+ */
+export const AGENT_ROOM_EVENTS: ReadonlySet<EventName> = new Set<EventName>([
+  "message.created", "message.edited", "message.deleted", "reaction.added", "reaction.removed",
+  "member.joined", "member.left", "member.updated", "typing",
+]);
+/** Member-channel events an agent socket may get (addressed to it). */
+export const AGENT_MEMBER_EVENTS: ReadonlySet<EventName> = new Set<EventName>(["notification.created"]);
+
+/** What a socket holds for one room: read once at subscribe time, updated by its own member.updated. */
+export interface RoomGrant { scope: AgentScope; joinedAt: Date; post: boolean; muted: boolean }
+/** People see everything in their rooms; their grant is never read for visibility (isVisible is true for people). */
+const PERSON_GRANT: RoomGrant = { scope: "full", joinedAt: new Date(0), post: true, muted: false };
+/** An agent row missing its joined_at (never in practice) sees nothing posted, ever. */
+const NEVER = new Date(8.64e15);
+
+type MembershipRow = { roomId: string; permissions?: unknown; joinedAt?: Date };
+
+const SCOPE_RANK: Record<AgentScope, number> = { mentions: 0, since_join: 1, full: 2 };
+
+/** A grant narrowed by what a member.updated says (never widened): the stricter scope, post only if both, muted if either. */
+export function narrowed(g: RoomGrant, a: { scope?: unknown; post?: unknown; muted?: unknown }): RoomGrant {
+  const scope = scopeOf(a.scope);
+  return {
+    ...g,
+    scope: SCOPE_RANK[scope] < SCOPE_RANK[g.scope] ? scope : g.scope,
+    post: g.post && a.post === true,
+    muted: g.muted || a.muted === true,
+  };
+}
+
+function grantOf(actor: Actor, row: MembershipRow): RoomGrant {
+  if (actor.type !== "agent") return PERSON_GRANT;
+  const p = agentPerms({ permissions: row.permissions as MemberRow["permissions"] });
+  return { scope: p.scope, joinedAt: row.joinedAt ?? NEVER, post: p.post, muted: p.muted };
+}
+
 interface Conn {
-  socket: WebSocket; actor: Actor; key: string; rooms: Set<string>;
+  socket: WebSocket; actor: Actor; key: string; rooms: Map<string, RoomGrant>;
   /** The session that opened this socket (absent only in tests that attach without one). */
   sessionId?: string; expiresAtMs?: number;
   /** Bug 12: this socket's frames, chained so each one finishes before the next starts. */
@@ -68,6 +160,10 @@ interface Conn {
    * query may have read the row before the leave, so its answer must not subscribe them (live/leave-race.test.ts).
    */
   leftDuringSubscribe?: Set<string>;
+  /** A4a: when an agent socket's recent frames arrived (at most AGENT_OPS_MAX + 1 kept). */
+  ops?: number[];
+  /** A4a repair: the key is being re-read after attach. Nothing is sent to the socket and its frames wait meanwhile. */
+  checking?: boolean;
 }
 
 /**
@@ -80,28 +176,100 @@ export class LiveHub {
   private conns = new Set<Conn>();
   private lastTyping = new Map<string, number>();
   private unsubscribeBus: () => void;
-  private unsubscribeUsers: () => void;
+  private unsubscribeMembers: () => void;
   private unsubscribeSessions: () => void;
+  private unsubscribeAgentAccess: () => void;
 
   constructor(private ctx: Ctx, private nowMs: () => number = Date.now) {
-    this.unsubscribeBus = ctx.bus.subscribe((ev) => this.deliver(ev));
-    this.unsubscribeUsers = ctx.bus.subscribeUsers((userId, ev) => this.deliverToUser(userId, ev));
+    this.unsubscribeBus = ctx.bus.subscribe((ev, meta) => this.deliver(ev, meta));
+    this.unsubscribeMembers = ctx.bus.subscribeMembers((key, ev) => this.deliverToMember(key, ev));
     this.unsubscribeSessions = ctx.bus.subscribeSessionEnded((sessionId) => this.dropSession(sessionId));
+    this.unsubscribeAgentAccess = ctx.bus.subscribeAgentAccess((ev) => this.dropAgent(ev));
   }
 
   get connectionCount() {
     return this.conns.size;
   }
 
-  attach(socket: WebSocket, actor: Actor, session?: { id: string; expiresAt: Date }) {
+  /** A4a: this agent's open sockets on this process (the upgrade refuses one past socketCap). */
+  agentSockets(agentId: string): number {
+    const key = keyOf({ type: "agent", id: agentId });
+    let n = 0;
+    for (const c of this.conns) if (c.key === key && !c.ended) n++;
+    return n;
+  }
+
+  /**
+   * A4a meets A5: open sockets per agent, from A5a's table (ctx.limits.table.socketsPerAgent, 3 by default): the one
+   * number. A hub built by hand with no limits (some hub-level tests) uses the table's default.
+   */
+  get socketCap(): number {
+    return (this.ctx.limits as AgentLimits | undefined)?.table.socketsPerAgent ?? AGENT_LIMITS.socketsPerAgent;
+  }
+
+  /**
+   * A4a meets A5: one frame from an agent socket is one call (PHASE2-SPEC rate limits: "a socket op is one"), in the
+   * same bucket the auth hook counts REST requests and upgrades in. Returns the refusal when the bucket is full (nothing
+   * counted then, as on REST); people are never counted. A hub with no limits counts nothing.
+   */
+  private overCalls(conn: Conn): RateLimitError | null {
+    const limits = this.ctx.limits as AgentLimits | undefined;
+    if (conn.actor.type !== "agent" || !limits) return null;
+    try {
+      limits.call(conn.actor.id);
+      return null;
+    } catch (e) {
+      if (e instanceof RateLimitError) return e;
+      throw e;
+    }
+  }
+
+  /**
+   * `recheck` (A4a repair, agents): re-reads what the upgrade was authenticated with (the auth hook's req.reauth: key,
+   * status, allowed addresses) once the socket is in the set. The upgrade read the key before this socket was here, so
+   * a rotate, revoke, address change or suspension that committed and published agent.access in between found nothing
+   * to close, and nothing ever would (agent sockets have no expiry). Checked after the add, a change committed before
+   * the re-read fails it (closed 4401), and one committed after it publishes after the attach (dropAgent closes it).
+   * Until the check passes the socket's frames wait in its queue and nothing is sent to it.
+   */
+  attach(socket: WebSocket, actor: Actor, session?: { id: string; expiresAt: Date }, recheck?: () => Promise<void>) {
+    if (actor.type === "agent" && this.agentSockets(actor.id) >= this.socketCap) {
+      // Two upgrades raced past the 429 check in the route: the later one is closed at once, never attached.
+      try { socket.close(AGENT_FLOOD_CLOSE, tooManySockets(this.socketCap)); } catch { /* already closing */ }
+      return;
+    }
     const conn: Conn = {
-      socket, actor, key: keyOf(actor), rooms: new Set(), queue: Promise.resolve(), queued: 0, refusing: 0, ended: false,
+      socket, actor, key: keyOf(actor), rooms: new Map(), queue: Promise.resolve(), queued: 0, refusing: 0, ended: false,
       ...(session ? { sessionId: session.id, expiresAtMs: session.expiresAt.getTime() } : {}),
     };
     this.conns.add(conn);
+    if (recheck) {
+      conn.checking = true;
+      conn.queue = recheck().then(
+        () => { conn.checking = false; },
+        (e: unknown) => {
+          // 401 (key gone, wrong address) or 403 (suspended): what the upgrade itself would answer now.
+          if (e instanceof HttpError && (e.status === 401 || e.status === 403)) this.end(conn, AGENT_KEY_CLOSE, "Agent key or status changed");
+          else this.end(conn, RECHECK_FAILED_CLOSE, "Couldn't check the agent key, reconnect");
+        },
+      );
+    }
     socket.on("message", (raw) => {
       if (!this.alive(conn)) return;
+      if (conn.actor.type === "agent" && this.flooding(conn)) {
+        this.end(conn, AGENT_FLOOD_CLOSE, "Too many frames");
+        return;
+      }
       const text = raw.toString();
+      // A4a meets A5: counted when it arrives (as REST counts in the hook), answered at its turn so the refusal can't
+      // overtake the answers of the frames before it (bug 15). The socket stays open; the flood rule above still closes.
+      const limited = this.overCalls(conn);
+      if (limited) {
+        conn.queue = conn.queue.then(() => {
+          if (this.alive(conn)) this.refuseForCalls(conn, text, limited);
+        });
+        return;
+      }
       if (conn.queued >= MAX_QUEUED_FRAMES) {
         // Bug 15: refused at its turn, not now, so its answer can't overtake the answers of the frames before it.
         if (conn.refusing >= MAX_REFUSED_FRAMES) {
@@ -134,14 +302,27 @@ export class LiveHub {
 
   close() {
     this.unsubscribeBus();
-    this.unsubscribeUsers();
+    this.unsubscribeMembers();
     this.unsubscribeSessions();
+    this.unsubscribeAgentAccess();
     this.conns.clear();
   }
 
   /** Logout: close every socket that session opened (on this process; the bus brings it to the others). */
   dropSession(sessionId: string) {
     for (const conn of this.conns) if (conn.sessionId === sessionId) this.end(conn);
+  }
+
+  /**
+   * A4a: an agent's access changed (live/bus.ts agent.access). Every socket it has open stops at once and is asked to
+   * close: 4401 when its key or status changed, 4403 when its permissions or membership did. It reconnects and
+   * subscribes again, meeting the new rules on the upgrade and in the membership read.
+   */
+  dropAgent({ agentId, reason }: AgentAccessEvent) {
+    const key = keyOf({ type: "agent", id: agentId });
+    const code = reason === "key" || reason === "status" ? AGENT_KEY_CLOSE : AGENT_ACCESS_CLOSE;
+    const why = code === AGENT_KEY_CLOSE ? "Agent key or status changed" : "Agent access changed";
+    for (const conn of this.conns) if (conn.key === key) this.end(conn, code, why);
   }
 
   /** False (and the socket closed) once the session ended or its expiry has passed. */
@@ -152,19 +333,28 @@ export class LiveHub {
     return false;
   }
 
+  /** A4a: one more frame from an agent socket; true when that is more than AGENT_OPS_MAX in AGENT_OPS_WINDOW_MS. */
+  private flooding(conn: Conn): boolean {
+    const t = this.nowMs();
+    const ops = (conn.ops ?? []).filter((at) => t - at < AGENT_OPS_WINDOW_MS);
+    ops.push(t);
+    conn.ops = ops;
+    return ops.length > AGENT_OPS_MAX;
+  }
+
   /**
-   * The session is over: stop acting on this socket now (not when the close handshake finishes), ask it to close,
-   * and cut the connection if it hasn't closed within CLOSE_GRACE_MS (a client may ignore the close frame; the ws
-   * library alone would wait 30 s).
+   * The socket is done (session over, access changed, flooding): stop acting on it now (not when the close handshake
+   * finishes), ask it to close, and cut the connection if it hasn't closed within CLOSE_GRACE_MS (a client may ignore
+   * the close frame; the ws library alone would wait 30 s).
    */
-  private end(conn: Conn) {
+  private end(conn: Conn, code = SESSION_ENDED_CLOSE, reason = "Session ended") {
     if (conn.ended) return;
     conn.ended = true;
     conn.rooms.clear();
     this.conns.delete(conn);
     const { socket } = conn;
     try {
-      socket.close(SESSION_ENDED_CLOSE, "Session ended");
+      socket.close(code, reason);
     } catch {
       /* already closing */
     }
@@ -178,6 +368,21 @@ export class LiveHub {
       }
     }, CLOSE_GRACE_MS);
     cut.unref?.();
+  }
+
+  /**
+   * A4a: more than MAX_BUFFERED_BYTES waiting to go out. A close frame would wait behind the same buffer, so the
+   * connection is cut at once; the client sees an abnormal close and reconnects (catching up from REST).
+   */
+  private cut(conn: Conn) {
+    conn.ended = true;
+    conn.rooms.clear();
+    this.conns.delete(conn);
+    try {
+      conn.socket.terminate();
+    } catch {
+      /* already gone */
+    }
   }
 
   /**
@@ -196,13 +401,34 @@ export class LiveHub {
     this.send(conn, { op: "error", error: TOO_MANY_FRAMES });
   }
 
+  /**
+   * A4a meets A5: an agent frame past its calls, not acted on. REST's 429 wording and retryAfter: `{op:"error", error:
+   * "Slow down", retryAfter}`; a subscribe still gets its one `subscribed` (R2), every room refused and in `retry`.
+   */
+  private refuseForCalls(conn: Conn, raw: string, err: RateLimitError) {
+    let msg: { op?: unknown; roomIds?: unknown } | undefined;
+    try {
+      msg = JSON.parse(raw);
+    } catch { /* answered below */ }
+    if (msg && typeof msg === "object" && msg.op === "subscribe") {
+      const ids = Array.isArray(msg.roomIds) ? this.idsOf(msg.roomIds) : [];
+      return this.send(conn, {
+        op: "subscribed", roomIds: [], refused: ids, ...(ids.length ? { retry: ids } : {}), error: err.message, retryAfter: err.retryAfter,
+      } satisfies SubscribedAck);
+    }
+    this.send(conn, { op: "error", error: err.message, retryAfter: err.retryAfter });
+  }
+
   /** The room ids of a frame: strings only, canonical case (conn.rooms and every event use the stored id), deduplicated. */
   private idsOf(roomIds: unknown[]): string[] {
     return [...new Set(roomIds.filter((x): x is string => typeof x === "string").map(canonId))];
   }
 
   private send(conn: Conn, msg: unknown) {
-    if (!conn.ended && conn.socket.readyState === conn.socket.OPEN) conn.socket.send(JSON.stringify(msg));
+    if (conn.ended || conn.socket.readyState !== conn.socket.OPEN) return;
+    conn.socket.send(JSON.stringify(msg));
+    // A4a: a reader that stopped reading must not grow this process's memory without bound.
+    if ((conn.socket.bufferedAmount ?? 0) > MAX_BUFFERED_BYTES) this.cut(conn);
   }
 
   private async onMessage(conn: Conn, raw: string) {
@@ -236,7 +462,7 @@ export class LiveHub {
       const candidates = taken.filter(isUuid);
       // Frames run one at a time per socket, so at most one subscribe per socket is ever in flight.
       const leftMeanwhile = (conn.leftDuringSubscribe = new Set());
-      let rows: { roomId: string }[] = [];
+      let rows: MembershipRow[] = [];
       try {
         rows = candidates.length ? await this.membership(conn.actor, candidates) : [];
       } catch {
@@ -248,7 +474,8 @@ export class LiveHub {
       }
       if (conn.ended) return; // the session ended while the query ran
       // A member.left delivered while the query ran found the room not yet subscribed, so deliver() couldn't drop it.
-      rows.forEach((r) => { if (!leftMeanwhile.has(r.roomId)) conn.rooms.add(r.roomId); });
+      // A4a: each room keeps the grant its member row gave (an agent's scope, joined_at, post, muted).
+      rows.forEach((r) => { if (!leftMeanwhile.has(r.roomId)) conn.rooms.set(r.roomId, grantOf(conn.actor, r)); });
       // What this socket holds now: also a room my own member.joined subscribed while the query ran (R4).
       const ok = new Set(taken.filter((id) => conn.rooms.has(id)));
       const refused = ids.filter((id) => !ok.has(id));
@@ -262,6 +489,9 @@ export class LiveHub {
       if (typeof roomId !== "string" || !conn.rooms.has(roomId)) {
         return this.send(conn, { op: "error", error: "Subscribe to a room before typing in it" });
       }
+      // A4a: an agent types only with post, unmuted (core/access.ts, the rule REST posts meet).
+      const refusal = this.typingRefusal(conn, roomId);
+      if (refusal) return this.send(conn, { op: "error", error: refusal });
       const k = `${conn.key}:${roomId}`;
       const t = this.nowMs();
       const last = this.lastTyping.get(k);
@@ -272,6 +502,7 @@ export class LiveHub {
       // member.updated reaches anyone then). One primary-key read per relayed typing, at most 1 per 3 s per room.
       const actor = await authorOf(this.ctx.db, conn.actor);
       if (!this.alive(conn) || !conn.rooms.has(roomId)) return; // ended or left while the name loaded
+      if (this.typingRefusal(conn, roomId)) return; // muted while the name loaded
       const data: TypingEvent = { roomId, actor };
       await this.ctx.bus.publish({ event: "typing", roomId, data, at: new Date(t).toISOString() });
       return;
@@ -279,10 +510,25 @@ export class LiveHub {
     return this.send(conn, { op: "error", error: "Unknown op" });
   }
 
-  /** The rooms of `roomIds` this member is in. A method so a test can make it fail (live/run2.test.ts, R2). */
-  protected membership(actor: Actor, roomIds: string[]): Promise<{ roomId: string }[]> {
+  /** Why this socket may not send typing in this room (an agent without post, or muted), or null. People: null. */
+  private typingRefusal(conn: Conn, roomId: string): string | null {
+    const g = conn.rooms.get(roomId);
+    if (conn.actor.type !== "agent" || !g) return null;
+    try {
+      assertCan({ memberType: "agent", permissions: { post: g.post, react: false, scope: g.scope, muted: g.muted } }, "typing");
+      return null;
+    } catch (e) {
+      return e instanceof HttpError ? e.message : "You can't type in this room";
+    }
+  }
+
+  /**
+   * The rooms of `roomIds` this member is in, with what A4a's grant needs (permissions, joined_at). A method so a test
+   * can make it fail (live/run2.test.ts, R2).
+   */
+  protected membership(actor: Actor, roomIds: string[]): Promise<MembershipRow[]> {
     return this.ctx.db
-      .select({ roomId: roomMembers.roomId })
+      .select({ roomId: roomMembers.roomId, permissions: roomMembers.permissions, joinedAt: roomMembers.joinedAt })
       .from(roomMembers)
       .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id), inArray(roomMembers.roomId, roomIds)));
   }
@@ -291,32 +537,48 @@ export class LiveHub {
     for (const [k, at] of this.lastTyping) if (t - at >= TYPING_THROTTLE_MS) this.lastTyping.delete(k);
   }
 
-  private deliver(busEv: BusEvent) {
+  private deliver(busEv: BusEvent, meta?: EventMeta) {
     const { joins: hinted, ...ev } = busEv; // the routing hint never goes out to a client
     const typingFrom = ev.event === "typing" ? keyOf((ev.data as TypingEvent).actor) : null;
     const left = ev.event === "member.left" ? keyOf(ev.data as { type: string; id: string }) : null;
+    // Room delete (2026-12-02, rooms/delete.ts): the room is gone for every socket, as if each one's member left.
+    // People's sockets get the event first (agents' don't: not on A4a's list); then the room is dropped everywhere.
+    const gone = ev.event === "room.deleted";
+    const updated = ev.event === "member.updated" ? (ev.data as RoomMember) : null;
     // S4: your own member.joined subscribes your open sockets to that room (a DM someone just opened with you,
     // or an invite accepted in another tab), so it streams without a reload. The event itself proves membership.
     // `joins` names more members the publisher just added (both people of a new DM), so the first of the DM's two
-    // joins reaches the second person too (bug 21).
+    // joins reaches the second person too (bug 21). People only (A4a): an agent added to a room gets agent.access,
+    // which closes its sockets, and it subscribes again under the new rules.
     const joins = new Set(hinted ?? []);
     if (ev.event === "member.joined") joins.add(keyOf(ev.data as { type: string; id: string }));
     for (const conn of this.conns) {
-      if (!this.alive(conn)) continue;
+      if (conn.checking || !this.alive(conn)) continue;
+      const agent = conn.actor.type === "agent";
       // A subscribe in flight must not add a room this member left meanwhile; a rejoin after the leave undoes that.
-      if (left === conn.key) conn.leftDuringSubscribe?.add(ev.roomId);
-      if (joins.has(conn.key)) {
+      if (left === conn.key || gone) conn.leftDuringSubscribe?.add(ev.roomId);
+      if (!agent && joins.has(conn.key)) {
         conn.leftDuringSubscribe?.delete(ev.roomId);
         if (!conn.rooms.has(ev.roomId)) {
-          conn.rooms.add(ev.roomId);
+          conn.rooms.set(ev.roomId, PERSON_GRANT);
           // R4: from here on this socket carries the room, so say so before the event (no subscribe frame asked).
           this.send(conn, { op: "subscribed", roomIds: [ev.roomId], refused: [], auto: true } satisfies SubscribedAck);
         }
       }
-      if (!conn.rooms.has(ev.roomId)) continue;
+      const grant = conn.rooms.get(ev.roomId);
+      if (!grant) continue;
       if (typingFrom === conn.key) continue; // don't echo your own typing
-      this.send(conn, this.viewFor(ev, conn));
-      if (left === conn.key) {
+      // A4a: an agent's own member.updated narrows its grant from this event on, before the access change that follows
+      // closes the socket. Narrow only (A4a repair): a member.updated can arrive stale (a rename's, built from a member
+      // row read before a scope cut), and a real widening always comes through the 4403 close and a fresh membership
+      // read. The writers publish it with no database read between their commit and it (rooms/agents.ts), so the gap
+      // in which another request's event is judged by the old grant is a few microtasks in one process.
+      if (agent && updated && keyOf(updated) === conn.key && updated.agent) {
+        conn.rooms.set(ev.roomId, narrowed(grant, updated.agent));
+      }
+      const out = agent ? this.agentView(ev, meta, conn, conn.rooms.get(ev.roomId)!) : this.viewFor(ev, conn);
+      if (out && (!gone || conn.actor.type === "user")) this.send(conn, out); // room.deleted: people only
+      if (left === conn.key || gone) {
         conn.rooms.delete(ev.roomId);
         // R4: the room stopped streaming on this socket. A client that kept calling it live would anchor what comes
         // after a rejoin to what came before the leave, across messages it never got.
@@ -325,10 +587,47 @@ export class LiveHub {
     }
   }
 
-  /** S5 user channel: every socket of that user, whatever rooms it subscribed to (or none); nobody else. */
-  private deliverToUser(userId: string, ev: ServerEvent) {
+  /**
+   * A4a: what an agent socket gets of a room event, or null. Listed types only (AGENT_ROOM_EVENTS); message and
+   * reaction events only when isVisible (the same twin of visibleSql that REST uses) says this agent's grant shows the
+   * message the meta describes, so an event published without meta never reaches an agent.
+   */
+  private agentView(ev: ServerEvent, meta: EventMeta | undefined, conn: Conn, grant: RoomGrant): ServerEvent | null {
+    if (!AGENT_ROOM_EVENTS.has(ev.event)) return null;
+    const me = { memberType: "agent" as const, memberId: conn.actor.id, permissions: { scope: grant.scope }, joinedAt: grant.joinedAt };
+    switch (ev.event) {
+      case "member.joined":
+      case "member.left":
+      case "member.updated":
+        return ev;
+      case "typing":
+        return grant.scope === "mentions" ? null : ev;
+      case "reaction.added":
+      case "reaction.removed":
+        return meta && isVisible(me, meta) ? this.viewFor(ev, conn) : null;
+      case "message.created":
+      case "message.edited":
+      case "message.deleted": {
+        if (!meta || !isVisible(me, meta)) return null;
+        const data = { ...(ev.data as MessageView) };
+        // A hidden parent's id is not the agent's to learn (PHASE2-SPEC A3 repair: pages drop it too).
+        if (data.replyTo !== undefined && !(meta.parent && isVisible(me, meta.parent))) delete data.replyTo;
+        const ids = agentMentionsFor(conn.key, meta.authorKey, data.agentMentions);
+        if (ids) data.agentMentions = ids;
+        else delete data.agentMentions;
+        return { ...ev, data };
+      }
+      default:
+        return null;
+    }
+  }
+
+  /** The member channel (S5's user channel): every socket of that member, whatever rooms it subscribed to; nobody else. */
+  private deliverToMember(key: string, ev: ServerEvent) {
     for (const conn of this.conns) {
-      if (conn.actor.type === "user" && conn.actor.id === userId && this.alive(conn)) this.send(conn, ev);
+      if (conn.key !== key || conn.checking || !this.alive(conn)) continue;
+      if (conn.actor.type === "agent" && !AGENT_MEMBER_EVENTS.has(ev.event)) continue; // A4a: default deny
+      this.send(conn, ev);
     }
   }
 
@@ -344,7 +643,7 @@ export class LiveHub {
 /** Origin check against cross-site websocket hijacking: a browser Origin must be this host (Caddy/Vite keep Host). */
 function sameOrigin(req: FastifyRequest): boolean {
   const origin = req.headers.origin;
-  if (!origin) return true; // non-browser clients (tests, future agent SDK) send none
+  if (!origin) return true; // non-browser clients (tests, scripts) send none
   try {
     return new URL(origin).host === req.headers.host;
   } catch {
@@ -352,7 +651,14 @@ function sameOrigin(req: FastifyRequest): boolean {
   }
 }
 
-export async function livePlugin(app: FastifyInstance, ctx: Ctx) {
+/**
+ * `summaries` (A4a meets A5b): the app's AuditSummaries. A refused upgrade is an HTTP answer, so the summary hook
+ * (audit/summaries.ts, onResponse) counts it like any request; an upgrade that opens is answered 101 by the websocket
+ * plugin and onResponse never runs for it, so the wsHandler counts that one read here. Frames are not requests and are
+ * never counted (live/agents-limits.test.ts).
+ */
+export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries }) {
+  const { summaries, ...ctx } = opts;
   const hub = new LiveHub(ctx);
   app.addHook("onClose", async () => hub.close());
 
@@ -366,7 +672,16 @@ export async function livePlugin(app: FastifyInstance, ctx: Ctx) {
   app.route({
     method: "GET",
     url: LIVE_PATH,
+    // A4a: agents reach /ws, so an upgrade with a bearer takes the auth hook's one agent path (accounts/routes.ts ->
+    // agents/auth.ts authenticateAgent): bad-key limiter, HTTPS rule, allowed addresses, suspension, exactly as REST.
+    config: { agents: true },
     preHandler: async (req, reply) => {
+      if (req.actor?.type === "agent") {
+        // No browser ever opens an agent's socket: a page that got hold of a key must not use it from a browser.
+        if (req.headers.origin !== undefined) return reply.code(403).send({ error: AGENT_ORIGIN_REFUSED });
+        if (hub.agentSockets(req.actor.id) >= hub.socketCap) return reply.code(429).send({ error: tooManySockets(hub.socketCap) });
+        return requireActor(req, reply);
+      }
       if (!sameOrigin(req)) return reply.code(403).send({ error: "Cross-origin websocket refused" });
       return requireActor(req, reply);
     },
@@ -374,7 +689,11 @@ export async function livePlugin(app: FastifyInstance, ctx: Ctx) {
     handler: async (_req, reply) => reply.code(404).send({ error: "Not found" }),
     wsHandler: (socket, req) => {
       const session = req.sessionId && req.sessionExpiresAt ? { id: req.sessionId, expiresAt: req.sessionExpiresAt } : undefined;
-      hub.attach(socket, req.actor!, session);
+      // A4a repair: an agent's key is read again once the socket is in the hub's set (LiveHub.attach, `recheck`).
+      const reauth = req.actor?.type === "agent" && req.reauth ? req.reauth : undefined;
+      // A4a meets A5b: the upgrade that opened is one agent.read (no room: a socket names its rooms in frames).
+      if (req.actor?.type === "agent") summaries?.record("agent.read", req.actor.id, { ip: req.ip });
+      hub.attach(socket, req.actor!, session, reauth);
     },
   });
 }

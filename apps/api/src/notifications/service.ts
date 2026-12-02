@@ -2,11 +2,12 @@
 // push to the notified user's own sockets (the user channel on the EventBus, live/bus.ts).
 // WHY: @mentions already write `notifications` rows (chat/service.ts); without this nobody could see them.
 // Privacy rule: a notification only reveals its room, message and author while the reader can still open that
-// message (room exists, reader still a member, message not deleted); its excerpt is then cut from the message's
-// CURRENT body, so an edit replaces the old text. Otherwise the row is listed with nothing but {id, kind, createdAt,
-// readAt} plus, only while the message itself still exists undeleted and unedited in that span (I left the room), the
-// stored excerpt I was shown when it arrived. A deleted message's text is never read back out (S3: deleted bodies are
-// blanked in reads), nor text its author has since edited away (test crew run 2, bug 3; notifications/run2.test.ts).
+// message (room exists and isn't deleted, reader still a member, message not deleted); its excerpt is then cut from
+// the message's CURRENT body, so an edit replaces the old text. Otherwise the row is listed with nothing but {id, kind,
+// createdAt, readAt} plus, only while the message itself still exists undeleted and unedited in a room that isn't
+// deleted (I left the room), the stored excerpt I was shown when it arrived. A deleted message's text is never read
+// back out (S3: deleted bodies are blanked in reads), nor text its author has since edited away (test crew run 2,
+// bug 3; notifications/run2.test.ts), nor a deleted room's (room delete repair, 2026-12-02; rooms/delete.test.ts).
 // Works when: notifications.test.ts passes. Stale when: a second notification kind arrives (invite, reply), A4b lists
 // agents' rows (agent_id; written by postMessage since "A3 mentions by id", listed by nobody yet), or the payload shape
 // written in chat/service.ts changes without this reader changing with it.
@@ -74,11 +75,16 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
       .where(and(inArray(rooms.id, roomIds), inArray(roomMembers.memberId, userIds)));
     for (const r of rs) open.set(`${r.roomId}:${r.userId}`, { name: r.name, dm: isDm(r.settings) });
   }
-  const live = new Map<string, string>(); // `${roomId}:${messageId}` -> current body, for messages that exist and aren't deleted
+  // `${roomId}:${messageId}` -> current body, for messages that exist, aren't deleted, and whose room isn't deleted.
+  // Room delete repair (2026-12-02, verifier, critical): a deleted room's message reads as missing here, as it will
+  // after the purge, so its stored excerpt is not shown either (it was, to everyone it mentioned, for the 30 days the
+  // room is meant to be gone); a restore clears rooms.deleted_at and the text comes back with the room.
+  const live = new Map<string, string>();
   if (messageIds.length) {
     const ms = await db
       .select({ id: messages.id, roomId: messages.roomId, body: messages.body })
       .from(messages)
+      .innerJoin(rooms, and(eq(rooms.id, messages.roomId), isNull(rooms.deletedAt)))
       .where(and(inArray(messages.id, messageIds), isNull(messages.deletedAt)));
     for (const m of ms) live.set(`${m.roomId}:${m.id}`, m.body);
   }
@@ -203,10 +209,10 @@ export async function publishCreated(ctx: Ctx, rows: NotificationRow[]): Promise
     const at = new Date().toISOString();
     for (let i = 0; i < rows.length; i++) {
       const userId = rows[i].userId;
-      if (!userId) continue; // an agent's row: A4b sends those through publishToMember
+      if (!userId) continue; // an agent's row: A4b sends those through publishToMember(`agent:<id>`)
       const ev: ServerEvent<NotificationView> = { event: "notification.created", roomId: views[i].roomId ?? "", data: views[i], at };
       try {
-        await ctx.bus.publishToUser(userId, ev);
+        await ctx.bus.publishToMember(`user:${userId}`, ev); // A4a: the member channel (was publishToUser)
       } catch {
         /* one failed delivery must not stop the others */
       }

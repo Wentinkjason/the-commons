@@ -5,6 +5,8 @@
 // Rules every real request follows: credentials "include" (session cookie), and every mutating
 // request sends `X-Commons: 1` (the spec's CSRF guard).
 // A7a (2026-12-02): the My agents calls (list, create, edit, rotate, revoke, delete) and the /mcp probe.
+// Room delete (2026-12-02): deleteRoom, listDeletedRooms, restoreRoom; the hub's room.deleted reaches handlers like any
+// room event, and its {op:"unsubscribed", left:true} after it makes the room not live (the R4 path).
 import type {
   AgentView,
   CreateAgentRequest,
@@ -12,6 +14,7 @@ import type {
   UpdateAgentRequest,
   CreateInviteRequest,
   CreateRoomRequest,
+  DeletedRoom,
   Invite,
   InvitePreview,
   LoginRequest,
@@ -62,6 +65,13 @@ export interface CommonsApi {
   createInvite(roomId: string, req?: CreateInviteRequest): Promise<Invite>;
   previewInvite(code: string): Promise<InvitePreview>;
   acceptInvite(code: string): Promise<Room>;
+  /**
+   * Room delete (PHASE1-SPEC S2, 2026-12-02): the owner, typing the room's name (204). Restorable for ROOM_RESTORE_DAYS
+   * from the profile's deleted list; restoreRoom answers the Room as it was.
+   */
+  deleteRoom(roomId: string, confirmName: string): Promise<void>;
+  listDeletedRooms(): Promise<DeletedRoom[]>;
+  restoreRoom(roomId: string): Promise<Room>;
   // S3 chat
   listMessages(roomId: string, opts?: { before?: string; limit?: number }): Promise<MessagePage>;
   /** PHASE2-SPEC "A3 mentions by id": `req.mentions` ids are the only way to mention an agent (the composer sends picks). */
@@ -90,6 +100,12 @@ export interface CommonsApi {
   subscribe(roomIds: string[], onEvent: LiveHandler): () => void;
   /** Runs after the socket dropped and came back: events sent meanwhile are lost, so re-read what matters. */
   onReconnect(fn: () => void): () => void;
+  /**
+   * Runs with the rooms a subscribe ack refused for good (not under `retry`) that something still wants: rooms I'm no
+   * longer in, or that were deleted while this tab didn't hear it (room delete repair, 2026-12-02). HomePage re-reads
+   * its list on it.
+   */
+  onRefused(fn: (roomIds: string[]) => void): () => void;
   /**
    * True while the socket is open AND the server has acknowledged this room's subscription on it ({op:"subscribed"}):
    * from then on every event for the room reaches me, in order, until the socket closes. The open room's catch-up
@@ -172,6 +188,7 @@ export class LiveSocket {
   private ws?: WebSocket;
   private handlers = new Set<{ rooms: Set<string>; fn: LiveHandler }>();
   private reconnectListeners = new Set<() => void>();
+  private refusedListeners = new Set<(roomIds: string[]) => void>();
   private liveListeners = new Set<() => void>();
   /** Rooms the server acknowledged ({op:"subscribed"}) on the current socket. */
   private confirmed = new Set<string>();
@@ -331,6 +348,17 @@ export class LiveSocket {
           const again = Array.isArray(retry) ? retry.filter((id): id is string => typeof id === "string" && wanted.has(id)) : [];
           if (again.length) this.scheduleRetry(ws, again);
           else if (!this.retryRooms.size && !this.retryTimer) this.retryTries = 0;
+          // Room delete repair (2026-12-02): refused for good (not under retry) and still wanted: the room is gone for
+          // me (deleted, or I was removed) and this tab may not have heard it. onRefused listeners re-read.
+          const retrying = new Set(again);
+          const gone = Array.isArray(refused)
+            ? refused.filter((id): id is string => typeof id === "string" && wanted.has(id) && !retrying.has(id))
+            : [];
+          if (gone.length) {
+            this.refusedListeners.forEach((fn) => {
+              try { fn(gone); } catch { /* one listener must not stop the others */ }
+            });
+          }
           this.tellLive();
         }
         return;
@@ -406,6 +434,11 @@ export class LiveSocket {
     return () => { this.reconnectListeners.delete(fn); };
   }
 
+  onRefused(fn: (roomIds: string[]) => void): () => void {
+    this.refusedListeners.add(fn);
+    return () => { this.refusedListeners.delete(fn); };
+  }
+
   isLiveFor(roomId: string): boolean {
     return this.ws?.readyState === WebSocket.OPEN && this.confirmed.has(roomId);
   }
@@ -450,6 +483,9 @@ export const httpApi: CommonsApi = {
   createInvite: (id, req = {}) => request("POST", `/rooms/${enc(id)}/invites`, req),
   previewInvite: (code) => request("GET", `/invites/${enc(code)}`),
   acceptInvite: (code) => request("POST", `/invites/${enc(code)}/accept`),
+  deleteRoom: (id, confirmName) => request("DELETE", `/rooms/${enc(id)}`, { confirmName }),
+  listDeletedRooms: () => request("GET", "/rooms/deleted"),
+  restoreRoom: (id) => request("POST", `/rooms/${enc(id)}/restore`),
 
   listMessages: (id, opts = {}) => {
     const q = new URLSearchParams();
@@ -492,6 +528,7 @@ export const httpApi: CommonsApi = {
 
   subscribe: (roomIds, fn) => live.add(roomIds, fn),
   onReconnect: (fn) => live.onReconnect(fn),
+  onRefused: (fn) => live.onRefused(fn),
   isLiveFor: (roomId) => live.isLiveFor(roomId),
   onLiveChange: (fn) => live.onLiveChange(fn),
   onSessionEnded: (fn) => live.onSessionEnded(fn),

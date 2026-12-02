@@ -26,10 +26,12 @@ import { buildApp } from "../app.js";
 import { InProcessBus } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { person, roomWith, type Person } from "../testing/people.js";
-import { postMessage, setReaction, editMessage } from "../chat/service.js";
+import { deleteMessage, postMessage, setReaction, editMessage } from "../chat/service.js";
 import { deleteAgent } from "../agents/service.js";
 import { addAgentToRoom, removeRoomAgent, updateRoomAgent, updateRoomSettings } from "../rooms/agents.js";
-import { changeRole, leaveRoom } from "../rooms/service.js";
+import { changeRole, createInvite, leaveRoom } from "../rooms/service.js";
+import { AgentLimits } from "./limits.js";
+import { deleteRoom, restoreRoom } from "../rooms/delete.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -138,13 +140,34 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     await inOrder("leaveRoom", () => leaveRoom(ctx(), me(o), roomId, {}));
   });
 
-  it("edit and react lock nothing ranked (they never wait on a member or room row)", async () => {
+  it("room delete (moves every member row aside) and restore (agent rows FOR SHARE, then the member rows back)", async () => {
+    const { o, p, roomId } = await fixture();
+    await agentIn(p, roomId);
+    const name = (await o.req("GET", `rooms/${roomId}`)).json().name as string;
+    const at = new Date();
+    const del = await inOrder("deleteRoom", () => deleteRoom(ctx() as never, me(o), roomId, { confirmName: name }, {}, at));
+    expect(del.map((l) => l.rank)).toEqual([0, 3]);
+    const back = await inOrder("restoreRoom", () => restoreRoom(ctx() as never, me(o), roomId, {}, at));
+    expect(back.map((l) => l.rank)).toEqual([0, 1]);
+  });
+
+  it("edit, react, delete-message and create-invite take only the room FOR KEY SHARE, first (room delete repair)", async () => {
+    // Repair (2026-12-02, verifier): they took no room lock, so a room delete committing after their membership check
+    // let them write into the deleted room. Now the room row FOR KEY SHARE (shareRoom) comes first and nothing else
+    // ranked: they never wait on a member or agent row, and posts and these never block each other.
     const { o, roomId } = await fixture();
     const msg = await postMessage(ctx(), me(o), roomId, { body: "hi" }, {});
-    log.length = 0;
-    await editMessage(ctx(), me(o), msg.id, { body: "hi there" }, {});
-    await setReaction(ctx(), me(o), msg.id, "👍", true, {});
-    expect(locks(log)).toEqual([]);
+    const full = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits() }) as never;
+    for (const [name, call] of [
+      ["editMessage", () => editMessage(ctx(), me(o), msg.id, { body: "hi there" }, {})],
+      ["setReaction", () => setReaction(ctx(), me(o), msg.id, "👍", true, {})],
+      ["deleteMessage", () => deleteMessage(full(), me(o), msg.id, {})],
+      ["createInvite", () => createInvite(full(), me(o), roomId, {}, {})],
+    ] as const) {
+      const got = await inOrder(name, call);
+      expect(got.map((l) => l.rank), name).toEqual([0]);
+      expect(got[0].sql, name).toContain("for key share");
+    }
   });
 });
 

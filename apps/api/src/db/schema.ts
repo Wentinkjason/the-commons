@@ -77,7 +77,14 @@ export const rooms = pgTable("rooms", {
   // "one DM per pair" a database rule, so two people opening the same DM at the same instant get one room.
   // NULL on every other room (Postgres unique indexes let NULLs repeat).
   dmKey: text("dm_key"),
-}, (t) => [uniqueIndex("rooms_dm_key").on(t.dmKey)]);
+  // Room delete (2026-12-02, PHASE1-SPEC S2 "Room delete", migration 0005): a soft delete, restorable for 30 days by the
+  // owner, then purged. A deleted room has no members (its rows wait in parked_room_members), so no door reaches it.
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  deletedBy: uuid("deleted_by").references(() => users.id),
+}, (t) => [
+  uniqueIndex("rooms_dm_key").on(t.dmKey),
+  index("rooms_deleted").on(t.deletedBy, t.deletedAt), // GET /rooms/deleted (mine) and the purge (by deleted_at)
+]);
 
 export const roomMembers = pgTable("room_members", {
   roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
@@ -93,6 +100,19 @@ export const roomMembers = pgTable("room_members", {
   // Phase 2: agents hold member or guest only (A2 also answers 403 before it gets here).
   check("room_members_agent_role", sql`${t.memberType} <> 'agent' or ${t.role} in ('member', 'guest')`),
 ]);
+
+// Room delete (2026-12-02): a deleted room's member rows, moved here unchanged (role, permissions, read marker, join
+// time) and moved back on restore. Every door into a room checks membership in room_members, so a room whose rows sit
+// here is unreachable through all of them at once, including routes written later. Purged with the room (cascade).
+export const parkedRoomMembers = pgTable("parked_room_members", {
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+  role: roomRole("role").notNull(),
+  permissions: jsonb("permissions").notNull(),
+  lastReadMessageId: uuid("last_read_message_id"),
+  joinedAt: timestamp("joined_at", { withTimezone: true }).notNull(),
+}, (t) => [primaryKey({ columns: [t.roomId, t.memberType, t.memberId] })]);
 
 // Phase 2 (A2): a room's say over one agent. Outlives membership, so removing and re-adding can't undo a mod.
 export const roomAgentState = pgTable("room_agent_state", {

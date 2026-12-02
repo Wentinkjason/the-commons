@@ -15,7 +15,12 @@
 //      first locks that room's rooms row: FOR UPDATE for writers (lockRoom: addAgentToRoom, updateRoomAgent,
 //      removeRoomAgent, updateRoomSettings, leaveRoom, changeRole), FOR KEY SHARE in postMessage (shareRoom: it only
 //      reads member rows FOR SHARE, so posts never block each other, while any writer above excludes it). Several
-//      rooms (deleteAgent): ascending id, all before step 2 (lockRooms).
+//      rooms (deleteAgent): ascending id, all before step 2 (lockRooms). Room delete (2026-12-02, rooms/delete.ts):
+//      deleteRoom, restoreRoom and the purge lock the room FOR UPDATE first too; restoreRoom then takes the parked
+//      agents' rows FOR SHARE (step 2, ascending id) before it moves member rows (step 3). lockRoom and shareRoom now
+//      answer 404 for a room deleted since the caller's membership check. Room delete repair (2026-12-02, verifier):
+//      editMessage, deleteMessage, setReaction and createInvite take shareRoom (FOR KEY SHARE) first too, and nothing
+//      else ranked, so a delete committing after their membership check stops them instead of being written past.
 //   2. AGENT rows next: deleteAgent FOR UPDATE, addAgentToRoom FOR SHARE, postMessage FOR KEY SHARE on the agents it
 //      mentions (notifications.agent_id's foreign key takes that lock anyway; taken here it comes before step 3).
 //   3. Then room_agent_state and room_members rows, in any order: every transaction that contends for them holds
@@ -41,19 +46,19 @@
 // (acceptInvite, then its new member row's FK key share on the room), a single agent row update (updateAgent,
 // rotateKey, revokeKey, updateAgentSelf, touchKey, revokeLeakedKeys; A5b: the admin's suspend and unsuspend,
 // admin/service.ts), editMessage's message row (A5b: FOR NO KEY UPDATE to save the replaced body, then its own
-// message_revisions row: step-4 rows only), and markRead's one-statement update of the
+// message_revisions row: step-4 rows only, after its step-1 room KEY SHARE since the room delete repair), and markRead's one-statement update of the
 // reader's own member row (it holds nothing else, so it can wait but never close a cycle). A state insert waiting on a
 // users row FOR UPDATE therefore waits for a transaction that never needs its room, state or member rows. A new
 // transaction that touches member, agent-standing or agent rows joins the chain here and gets a line in
 // core/lock-order.test.ts.
-import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Actor, Author, RoomMember, RoomRole } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, auditLog, roomMembers, rooms, users } from "../db/schema.js";
 import { parseAvatar } from "../accounts/avatar.js";
 import { HttpError } from "../errors.js";
-import type { AgentAccessReason, EventBus } from "../live/bus.js";
+import type { AgentAccessReason, EventBus, EventMeta } from "../live/bus.js";
 import { agentPerms } from "./access.js";
 import type { NameGate } from "./names.js";
 import type { AgentLimits } from "./limits.js";
@@ -71,9 +76,12 @@ export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 /**
  * LOCK ORDER step 1 for writers: `SELECT ... FROM rooms WHERE id = $1 FOR UPDATE`, the one lock every writer of
  * members' or agents' standing in a room takes first, so none of them reads another's half-done work.
+ * Room delete (2026-12-02): every caller checked membership before its transaction; a delete that committed in between
+ * (or a purge) is found here, under the lock, and the write stops with the unknown-room 404 (rooms/delete.ts).
  */
 export async function lockRoom(tx: Tx | Db, roomId: string): Promise<void> {
-  await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, roomId)).for("update");
+  const [row] = await tx.select({ id: rooms.id, deletedAt: rooms.deletedAt }).from(rooms).where(eq(rooms.id, roomId)).for("update");
+  if (!row || row.deletedAt) throw new HttpError(404, ROOM_NOT_FOUND);
 }
 
 /** LOCK ORDER step 1 across several rooms (deleteAgent): FOR UPDATE in ascending id, so two of these can't cross. */
@@ -85,7 +93,8 @@ export async function lockRooms(tx: Tx | Db, roomIds: string[]): Promise<void> {
 
 /** LOCK ORDER step 1 for postMessage: FOR KEY SHARE (what the message insert's foreign key takes anyway, taken first). */
 export async function shareRoom(tx: Tx | Db, roomId: string): Promise<void> {
-  await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, roomId)).for("key share");
+  const [row] = await tx.select({ id: rooms.id, deletedAt: rooms.deletedAt }).from(rooms).where(eq(rooms.id, roomId)).for("key share");
+  if (!row || row.deletedAt) throw new HttpError(404, ROOM_NOT_FOUND); // a delete committed since the membership check
 }
 
 export type RoomRow = typeof rooms.$inferSelect;
@@ -133,13 +142,17 @@ export async function findMembership(db: Db, roomId: string, member: Actor): Pro
   return row ?? null;
 }
 
-/** The caller's membership + the room, or 404 (never 403: a non-member must not learn the room exists). */
+/**
+ * The caller's membership + the room, or 404 (never 403: a non-member must not learn the room exists).
+ * Room delete (2026-12-02): a deleted room has no member rows (they wait in parked_room_members, rooms/delete.ts), so
+ * it is 404 here like an unknown room; deleted_at is checked as well, so the rule doesn't rest on the move alone.
+ */
 export async function requireMember(db: Db, roomId: string, actor: Actor): Promise<{ room: RoomRow; member: MemberRow }> {
   if (!isUuid(roomId)) throw new HttpError(404, ROOM_NOT_FOUND);
   const [row] = await db
     .select({ room: rooms, member: roomMembers })
     .from(roomMembers)
-    .innerJoin(rooms, eq(rooms.id, roomMembers.roomId))
+    .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt)))
     .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
     .limit(1);
   if (!row) throw new HttpError(404, ROOM_NOT_FOUND);
@@ -227,10 +240,13 @@ export async function memberView(db: Db, m: MemberRow): Promise<RoomMember> {
   return toRoomMember(m, (await loadProfiles(db, [who])).get(keyOf(who))!);
 }
 
-/** Publish after commit; a failing bus must never turn a committed write into a 500. */
-export async function publish(ctx: Pick<Ctx, "bus">, event: Parameters<EventBus["publish"]>[0]) {
+/**
+ * Publish after commit; a failing bus must never turn a committed write into a 500. `meta` (A4a, live/bus.ts EventMeta)
+ * rides beside a message or reaction event, never inside it; without it no agent socket gets that event.
+ */
+export async function publish(ctx: Pick<Ctx, "bus">, event: Parameters<EventBus["publish"]>[0], meta?: EventMeta) {
   try {
-    await ctx.bus.publish(event);
+    await ctx.bus.publish(event, meta);
   } catch {
     /* live delivery is best-effort; clients re-sync from REST on reconnect */
   }
