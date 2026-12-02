@@ -1,0 +1,162 @@
+// What: reading the audit log and a message's history (PHASE2-SPEC A5b). listRoomAudit (GET /rooms/:id/audit, the
+// room's owner and mods): the agent-related rows of one room, newest first, never an IP. listAgentAudit
+// (GET /agents/:id/audit, the agent's owner): rows by the agent or targeting `agent:<id>`, with an IP only where the actor
+// is the agent itself or its owner (a mod's or an admin's address never reaches an owner). messageHistory
+// (GET /messages/:id/history, the room's owner and mods): every body an edit replaced, and a deleted message's kept body.
+// saveRevision is what editMessage (chat/service.ts) calls inside its transaction to keep the replaced body.
+// Why: an agent's owner and a room's mods need to see what an agent did and what was done to it, and an injection
+// posted into a room must not be edit-able or delete-able out of the record.
+// How to tell it works: audit/audit.test.ts.
+// What makes it stale: a new agent action outside the room filter's three clauses (it won't show in a room's audit),
+// A7b (the popover reads these: add fields to the shared AuditEntry first), a person-facing audit view (Phase 3).
+import { and, asc, desc, eq, inArray, like, or, sql, type SQL } from "drizzle-orm";
+import type { Actor, AuditEntry, AuditPage, MessageHistory } from "@commons/shared";
+import { agents, auditLog, messageRevisions, messages, roomMembers } from "../db/schema.js";
+import { HttpError } from "../errors.js";
+import { canonId, isModerator, isUuid, keyOf, loadAuthors, requireMember, type Ctx, type Tx } from "../core/common.js";
+
+export const DEFAULT_AUDIT_PAGE = 50;
+export const MAX_AUDIT_PAGE = 100;
+export const ROOM_AUDIT_MODS_ONLY = "Only the room owner and mods read its audit log";
+export const HISTORY_MODS_ONLY = "Only the room owner and mods read message history";
+export const BEFORE_NOT_HERE = "before is not an entry here";
+const MESSAGE_NOT_FOUND = "Message not found";
+const AGENT_NOT_FOUND = "Agent not found";
+const PEOPLE_ONLY = "Only people read the audit log";
+
+/** The room filter, exactly as the spec writes it (the room id is the caller's). */
+const ROOM_ACTIONS = ["room.settings", "message.edit", "message.delete"];
+const roomFilter = (roomId: string) => and(
+  eq(auditLog.roomId, roomId),
+  or(eq(auditLog.actorType, "agent"), like(auditLog.action, "room.agent.%"), inArray(auditLog.action, ROOM_ACTIONS)),
+)!;
+
+const agentFilter = (agentId: string) => or(
+  and(eq(auditLog.actorType, "agent"), eq(auditLog.actorId, agentId)),
+  eq(auditLog.target, `agent:${agentId}`),
+)!;
+
+type AuditRow = typeof auditLog.$inferSelect;
+
+/**
+ * One newest-first page of `filter`. Order (at desc, id desc); the cursor is an entry id that must itself pass the
+ * filter (else 400), compared as the stored (at, id) pair in SQL, so microsecond timestamps never repeat or skip a row.
+ */
+async function page(ctx: Ctx, filter: SQL, opts: { before?: string; limit?: number }): Promise<{ rows: AuditRow[]; hasMore: boolean }> {
+  const limit = Math.min(Math.max(opts.limit ?? DEFAULT_AUDIT_PAGE, 1), MAX_AUDIT_PAGE);
+  let where = filter;
+  const before = canonId(opts.before);
+  if (before !== undefined) {
+    if (!isUuid(before)) throw new HttpError(400, BEFORE_NOT_HERE);
+    const [c] = await ctx.db.select({ id: auditLog.id }).from(auditLog).where(and(eq(auditLog.id, before), filter)).limit(1);
+    if (!c) throw new HttpError(400, BEFORE_NOT_HERE);
+    where = and(where, sql`(${auditLog.at}, ${auditLog.id}) < (select c.at, c.id from audit_log c where c.id = ${before})`)!;
+  }
+  const rows = await ctx.db.select().from(auditLog).where(where).orderBy(desc(auditLog.at), desc(auditLog.id)).limit(limit + 1);
+  return { rows: rows.slice(0, limit), hasMore: rows.length > limit };
+}
+
+async function toEntries(ctx: Ctx, rows: AuditRow[], showIp: (r: AuditRow) => boolean): Promise<AuditEntry[]> {
+  const authors = await loadAuthors(ctx.db, rows.map((r) => ({ type: r.actorType, id: r.actorId })));
+  return rows.map((r) => ({
+    id: r.id,
+    at: r.at.toISOString(),
+    action: r.action,
+    actor: authors.get(keyOf({ type: r.actorType, id: r.actorId }))!,
+    ...(r.roomId ? { roomId: r.roomId } : {}),
+    ...(r.target ? { target: r.target } : {}),
+    ...(r.ip && showIp(r) ? { ip: r.ip } : {}),
+    ...(r.count != null ? { count: r.count } : {}),
+    ...(r.status != null ? { status: r.status } : {}),
+  }));
+}
+
+/** GET /rooms/:id/audit: owner and mods (a member 403, anyone else 404). No IPs, no bodies (audit rows hold none). */
+export async function listRoomAudit(ctx: Ctx, actor: Actor, roomId: string, opts: { before?: string; limit?: number }): Promise<AuditPage> {
+  roomId = canonId(roomId);
+  const { room, member } = await requireMember(ctx.db, roomId, actor);
+  if (actor.type !== "user" || !isModerator(member.role)) throw new HttpError(403, ROOM_AUDIT_MODS_ONLY);
+  const { rows, hasMore } = await page(ctx, roomFilter(room.id), opts);
+  return { entries: await toEntries(ctx, rows, () => false), hasMore };
+}
+
+/**
+ * GET /agents/:id/audit: the agent's owner only (anyone else's agent, or a deleted one, is 404, like every :id route).
+ * IPs only on rows whose actor is the agent itself or its owner.
+ */
+export async function listAgentAudit(ctx: Ctx, actor: Actor, agentId: string, opts: { before?: string; limit?: number }): Promise<AuditPage> {
+  agentId = canonId(agentId);
+  if (actor.type !== "user") throw new HttpError(403, PEOPLE_ONLY);
+  if (!isUuid(agentId)) throw new HttpError(404, AGENT_NOT_FOUND);
+  const [agent] = await ctx.db
+    .select({ id: agents.id, ownerUserId: agents.ownerUserId, status: agents.status })
+    .from(agents)
+    .where(eq(agents.id, agentId))
+    .limit(1);
+  if (!agent || agent.ownerUserId !== actor.id || agent.status === "deleted") throw new HttpError(404, AGENT_NOT_FOUND);
+  const { rows, hasMore } = await page(ctx, agentFilter(agent.id), opts);
+  const own = (r: AuditRow) =>
+    (r.actorType === "agent" && r.actorId === agent.id) || (r.actorType === "user" && r.actorId === agent.ownerUserId);
+  return { entries: await toEntries(ctx, rows, own), hasMore };
+}
+
+/**
+ * Inside editMessage's transaction, before its UPDATE: lock the message row (FOR NO KEY UPDATE), refuse a message deleted meanwhile (409,
+ * like the check before the transaction), and keep the body being replaced. Locks only the message row (LOCK ORDER
+ * step 4: nothing else in the chain holds message rows).
+ * Repair (2026-12-02): returns false, saving nothing, when the locked body already equals `newBody` (an identical edit
+ * committed after the caller's no-op check): the caller then treats the edit as the no-op it is.
+ */
+export async function saveRevision(tx: Tx, messageId: string, by: Actor, newBody: string): Promise<boolean> {
+  const [cur] = await tx
+    .select({ body: messages.body, deletedAt: messages.deletedAt })
+    .from(messages)
+    .where(eq(messages.id, messageId))
+    .for("no key update"); // the lock the UPDATE after it takes anyway: reactions' FK key shares aren't blocked
+  if (!cur || cur.deletedAt) throw new HttpError(409, "That message was deleted");
+  if (cur.body === newBody) return false;
+  await tx.insert(messageRevisions).values({ messageId, body: cur.body, byType: by.type, byId: by.id });
+  return true;
+}
+
+/**
+ * GET /messages/:id/history: the room's owner and mods (a member 403; a message in a room I'm not in, or no such
+ * message, 404). The body as stored, kept for a deleted message, and every replaced body oldest first.
+ */
+export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string): Promise<MessageHistory> {
+  messageId = canonId(messageId);
+  if (!isUuid(messageId)) throw new HttpError(404, MESSAGE_NOT_FOUND);
+  const [row] = await ctx.db
+    .select({ msg: messages, role: roomMembers.role })
+    .from(messages)
+    .innerJoin(
+      roomMembers,
+      and(eq(roomMembers.roomId, messages.roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)),
+    )
+    .where(eq(messages.id, messageId))
+    .limit(1);
+  if (!row) throw new HttpError(404, MESSAGE_NOT_FOUND);
+  if (actor.type !== "user" || !isModerator(row.role)) throw new HttpError(403, HISTORY_MODS_ONLY);
+  const { msg } = row;
+  const revs = await ctx.db
+    .select()
+    .from(messageRevisions)
+    .where(eq(messageRevisions.messageId, msg.id))
+    .orderBy(asc(messageRevisions.replacedAt), asc(messageRevisions.id));
+  const who = [{ type: msg.authorType, id: msg.authorId }, ...revs.map((r) => ({ type: r.byType, id: r.byId }))];
+  const authors = await loadAuthors(ctx.db, who);
+  return {
+    messageId: msg.id,
+    roomId: msg.roomId,
+    author: authors.get(keyOf({ type: msg.authorType, id: msg.authorId }))!,
+    body: msg.body,
+    createdAt: msg.createdAt.toISOString(),
+    ...(msg.editedAt ? { editedAt: msg.editedAt.toISOString() } : {}),
+    ...(msg.deletedAt ? { deleted: true, deletedAt: msg.deletedAt.toISOString() } : {}),
+    revisions: revs.map((r) => ({
+      body: r.body,
+      replacedAt: r.replacedAt.toISOString(),
+      by: authors.get(keyOf({ type: r.byType, id: r.byId }))!,
+    })),
+  };
+}

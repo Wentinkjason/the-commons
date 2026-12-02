@@ -5,6 +5,8 @@
 // Migrations: the same drizzle-kit SQL in apps/api/drizzle that tests and production use, applied at startup.
 // Listens on 127.0.0.1:3000 (PORT/HOST override), which is where the vite dev proxy sends /api and /ws.
 // Works when: `npm run dev:local -w apps/api` then GET http://127.0.0.1:3000/api/v1/health -> {"ok":true}.
+// Repair (2026-12-02): holds `<data dir>/commons.lock` while running (db/pglite-lock.ts; a second dev-server or an
+// operator CLI on the same directory is refused), and stops through shutdown.ts like server.ts.
 // Stale when: production moves off postgres-js, or PGlite can't open a data dir written by an older version
 // (then wipe .data/pglite).
 import { mkdirSync } from "node:fs";
@@ -14,12 +16,24 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { buildApp } from "./app.js";
 import { schema, type Db } from "./db/index.js";
+import { lockPgliteDir } from "./db/pglite-lock.js";
+import { closeOnSignals } from "./shutdown.js";
 
 const apiRoot = fileURLToPath(new URL("..", import.meta.url));
 const dataDir = process.env.PGLITE_DIR ?? fileURLToPath(new URL("../.data/pglite", import.meta.url));
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 
 mkdirSync(dataDir, { recursive: true });
+// Repair (2026-12-02): hold the directory's lock while running, so make-admin (and A8's convert) refuse to open it
+// behind our back whatever port their shell names; PGlite itself doesn't stop a second process (db/pglite-lock.ts).
+let releaseLock: () => void;
+try {
+  releaseLock = lockPgliteDir(dataDir, "dev-server");
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
+process.on("exit", () => releaseLock());
 const client = new PGlite(dataDir);
 const pg = drizzle(client, { schema });
 await migrate(pg, { migrationsFolder });
@@ -28,17 +42,13 @@ const app = buildApp({ db: pg as unknown as Db });
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";
 
-let closing = false;
-async function shutdown(signal: string) {
-  if (closing) return;
-  closing = true;
-  app.log.info({ signal }, "shutting down");
-  await app.close().catch(() => undefined);
-  await client.close().catch(() => undefined); // flushes PGlite to disk
-  process.exit(0);
-}
-process.on("SIGINT", () => void shutdown("SIGINT"));
-process.on("SIGTERM", () => void shutdown("SIGTERM"));
+// app.close() (its onClose hooks: the audit summaries' last flush), then PGlite (flushes to disk), then the lock.
+closeOnSignals(app, {
+  after: async () => {
+    await client.close().catch(() => undefined);
+    releaseLock();
+  },
+});
 
 try {
   await app.listen({ port, host });
@@ -46,5 +56,6 @@ try {
 } catch (err) {
   app.log.error(err);
   await client.close().catch(() => undefined);
+  releaseLock();
   process.exit(1);
 }

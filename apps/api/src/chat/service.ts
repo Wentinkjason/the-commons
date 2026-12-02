@@ -24,6 +24,11 @@
 // Test crew run 2 (chat/run2.test.ts): a reaction is stored and matched under one spelling (canonEmoji: "❤" and "❤️"
 // are one reaction, rows of either spelling removable), "." and ".." are refused, and message.deleted's data is the
 // whole tombstone, the same object GET returns (a client replaces its copy; PHASE1-SPEC "Test crew, run 2").
+// Phase 2 A5a: an agent's post, edit and reaction is counted against core/limits.ts's windows here (not in the routes),
+// so MCP shares them; 429 before the transaction, refunded if it fails. A person's committed post resets the room's
+// "agent posts in a row" counter; people are never limited (chat/limits.test.ts).
+// Phase 2 A5b: editMessage saves the body it replaces to message_revisions (audit/service.ts saveRevision; read back by
+// GET /messages/:id/history, audit/audit.test.ts).
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
   MAX_MENTIONS, containsAgentKey, type Actor, type MentionRef, type MessagePage, type MessageView, type PostMessageRequest,
@@ -41,6 +46,8 @@ import { AGENT_REACTION_RULE, agentEmojiOk, assertCan, visibleSql } from "../cor
 import { findMentions } from "./mentions.js";
 import { canonEmoji, loadTallies, personalize, validEmoji, type ReactionBusData } from "./reactions.js";
 import { excerptOf, publishCreated, type NotificationRow } from "../notifications/service.js";
+import { reserveReaction, reserveWrite } from "../core/limits.js";
+import { saveRevision } from "../audit/service.js";
 
 export const MAX_BODY = 4000;
 export const DEFAULT_PAGE = 50;
@@ -286,6 +293,8 @@ export async function postMessage(
     if (keyOf(m) !== keyOf(actor)) mentioned.set(keyOf(m), m);
   }
 
+  // A5a: an agent's post is counted (and may be 429) here, after every cheap check; refunded if the transaction throws.
+  const slot = await reserveWrite(ctx, actor, author.ownerId, roomId, "post");
   let created: NotificationRow[] = []; // S5: pushed live to each mentioned person after commit (agents' rows: A4b)
   const msg = await ctx.db.transaction(async (tx) => {
     // LOCK ORDER (core/common.ts): the room row first (FOR KEY SHARE: posts don't block each other, a writer of the
@@ -330,12 +339,25 @@ export async function postMessage(
     }
     await audit(tx, actor, "message.post", meta, roomId, `message:${msg.id}`);
     return msg;
-  });
+  }).catch(slot.failed);
+  slot.done(); // A5a: a person's post lets the room's agents post again
   const mentionedAgents = [...mentioned.values()].filter((m) => m.type === "agent").map((m) => m.id).sort();
   const view: MessageView = { ...withAgentMentions(toView(msg, author), mentionedAgents), reactions: [] };
   await publish(ctx, { event: "message.created", roomId, data: view, at: now() });
   await publishCreated(ctx, created);
   return view;
+}
+
+/**
+ * Repair (2026-12-02): an identical edit committed between editMessage's no-op check and its transaction. The
+ * transaction throws this (rolling back, and slot.failed refunding the write), and editMessage answers as a no-op:
+ * no revision equal to the new body, no second message.edit row, no second event.
+ */
+class SameBody extends Error {
+  static toNull(err: unknown): null {
+    if (err instanceof SameBody) return null;
+    throw err;
+  }
 }
 
 export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, input: { body: string }, meta: RequestMeta): Promise<MessageView> {
@@ -357,11 +379,17 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
     return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
   }
   // Decision: edits don't send new @mention notifications (no re-pinging on typo fixes).
-  const { updated, agentMentions } = await ctx.db.transaction(async (tx) => {
+  const slot = await reserveWrite(ctx, actor, undefined, msg.roomId, "edit"); // A5a: a no-op edit above isn't counted
+  const result = await ctx.db.transaction(async (tx) => {
+    // A5b: the body this edit replaces goes to message_revisions, read under the row lock so two edits in flight each
+    // save the body they actually replaced (GET /messages/:id/history; audit/service.ts).
+    if (!(await saveRevision(tx, msg.id, actor, body))) throw new SameBody(); // repair: see SameBody
     const [u] = await tx.update(messages).set({ body, editedAt: new Date() }).where(eq(messages.id, msg.id)).returning();
     await audit(tx, actor, "message.edit", meta, msg.roomId, `message:${msg.id}`);
     return { updated: u, agentMentions: await loadAgentMentions(tx, [msg.id]) };
-  });
+  }).catch(slot.failed).catch(SameBody.toNull);
+  if (!result) return editMessage(ctx, actor, messageId, input, meta); // the same text now: the no-op path answers
+  const { updated, agentMentions } = result;
   const author = await authorOf(ctx.db, actor);
   const view = withAgentMentions(toView(updated, author), agentMentions.get(msg.id));
   // Event omits `reactions` so clients merging it keep their own (viewer-specific) reaction state.
@@ -404,6 +432,7 @@ export async function setReaction(
   assertCan(member, "react");
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
   const mineHere = and(eq(reactions.messageId, messageId), eq(reactions.memberType, actor.type), eq(reactions.memberId, actor.id));
+  const slot = reserveReaction(ctx, actor); // A5a: an agent's add or remove is counted; refunded if the write throws
   const changed = await ctx.db.transaction(async (tx) => {
     // My rows on this message stored under any spelling of this emoji (a bare "❤" from before run 2, or exactly what
     // was sent): adding when one exists changes nothing; removing takes them all.
@@ -422,7 +451,7 @@ export async function setReaction(
         : [];
     if (rows.length) await audit(tx, actor, on ? "reaction.add" : "reaction.remove", meta, msg.roomId, `message:${messageId}:${emoji}`);
     return rows.length > 0;
-  });
+  }).catch(slot.failed);
   const tallies = (await loadTallies(ctx.db, [messageId])).get(messageId) ?? [];
   if (changed) {
     const data: ReactionBusData = { messageId, emoji, actor: await authorOf(ctx.db, actor), tallies };

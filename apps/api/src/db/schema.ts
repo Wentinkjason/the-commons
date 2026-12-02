@@ -195,9 +195,16 @@ export const auditLog = pgTable("audit_log", {
   target: text("target"),
   ip: text("ip"),
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  // Phase 2 A5b (migration 0004): ten-minute summary rows (agent.read, agent.denied, agent.auth.failed,
+  // agent.rate_limited; audit/summaries.ts) carry how many times it happened in the window, and agent.denied /
+  // agent.rate_limited the HTTP status. NULL on every ordinary row.
+  count: integer("count"),
+  status: integer("status"),
 }, (t) => [
   index("audit_log_room_time").on(t.roomId, t.at),
   index("audit_log_actor_time").on(t.actorType, t.actorId, t.at),
+  // A5b: GET /agents/:id/audit reads rows targeting `agent:<id>` as well as rows by it.
+  index("audit_log_target_time").on(t.target, t.at),
 ]);
 
 // Later phases (PLAN §6): posts, comments, boards, columns, cards, files, webhooks,

@@ -332,3 +332,55 @@ export interface RoomAgentState extends AgentPermissions {
   setBy?: string;
   at: string;
 }
+
+// ============================================================================================================
+// ---- Contract: Phase 2 A5b, suspend, audit, history (PHASE2-SPEC "A5b. Suspend, audit, history"; additive only) ----
+// WHY here: the API (apps/api/src/audit, apps/api/src/admin) and A7b's audit popover both speak these.
+// Works when: apps/api/src/audit/audit.test.ts and admin/suspend.test.ts pass. Stale when: A7b needs a field these lack
+// (add it here first), or an audit action gains a detail column.
+// Wire rules:
+//   - People only. An agent key is 403 on every route here (default deny); a person who isn't a site admin gets 404 on
+//     the admin routes, as if they didn't exist.
+//   - `target` holds ids only ("agent:<id>", "message:<id>", ...): never a key, a body or a name.
+//   - A room's audit never carries an IP. An agent's audit carries `ip` only on rows by the agent itself or by its owner.
+//   - Summary rows (agent.read, agent.denied, agent.auth.failed, agent.rate_limited) cover ten minutes starting at
+//     `at`; `count` says how many, `status` is the HTTP status a denial answered.
+// ============================================================================================================
+
+/** POST /api/v1/admin/agents/:id/suspend and /unsuspend (site admins only): the agent's status after the call. */
+export interface AgentStatusChange { id: string; status: AgentStatus }
+
+/** One audit_log row as a reader sees it. */
+export interface AuditEntry {
+  id: string;
+  at: string;
+  action: string;
+  actor: Author;
+  roomId?: string;
+  target?: string;
+  ip?: string;
+  count?: number;
+  status?: number;
+}
+
+/** GET /api/v1/rooms/:id/audit and GET /api/v1/agents/:id/audit?before=&limit=: newest first. */
+export interface AuditPage { entries: AuditEntry[]; hasMore: boolean }
+
+/** One body an edit replaced, and who replaced it. */
+export interface MessageRevisionView { body: string; replacedAt: string; by: Author }
+
+/**
+ * GET /api/v1/messages/:id/history (the room's owner and mods): the message as stored, its body kept even when it was
+ * deleted, and every earlier body oldest first, so an injection can't be edited or deleted away.
+ */
+export interface MessageHistory {
+  messageId: string;
+  roomId: string;
+  author: Author;
+  body: string;
+  createdAt: string;
+  editedAt?: string;
+  deleted?: boolean;
+  deletedAt?: string;
+  revisions: MessageRevisionView[];
+}

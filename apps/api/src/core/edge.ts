@@ -353,6 +353,7 @@ export function installEdge(app: FastifyInstance) {
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError) {
       if (err.headers) reply.headers(err.headers);
+      if (err.body) return reply.code(err.status).send({ error: err.message, ...err.body }); // A5a: 429's retryAfter
       return reply.code(err.status).send({ error: err.message });
     }
     const e = err as { statusCode?: number; message?: string; validation?: unknown; validationContext?: string };

@@ -1,17 +1,25 @@
+// Production entry: the app on Postgres (DATABASE_URL, postgres-js), listening on 0.0.0.0:PORT (default 3000).
+// Repair (2026-12-02): SIGTERM/SIGINT close the app before exiting (shutdown.ts), so its onClose hooks run and the
+// open audit-summary window is written (PHASE2-SPEC A5b); before, a container stop dropped it.
+// Works when: the compose stack's /api/v1/health answers, and a stop logs "shutting down".
+// Stale when: the store moves off postgres-js, or another entry point appears (it needs closeOnSignals too).
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { buildApp } from "./app.js";
 import { schema } from "./db/index.js";
+import { closeOnSignals } from "./shutdown.js";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
   console.error("DATABASE_URL is not set");
   process.exit(1);
 }
-const db = drizzle(postgres(url), { schema });
+const client = postgres(url);
+const db = drizzle(client, { schema });
 
 const port = Number(process.env.PORT ?? 3000);
 const app = buildApp({ db });
+closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {
   app.log.error(err);
   process.exit(1);

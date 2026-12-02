@@ -632,7 +632,8 @@ describe("A1a migration 0003 (all Phase 2 schema)", () => {
     try {
       cpSync(full, old, { recursive: true });
       const journal = JSON.parse(readFileSync(join(old, "meta", "_journal.json"), "utf8"));
-      journal.entries = journal.entries.filter((e: { tag: string }) => !e.tag.startsWith("0003"));
+      // 0000-0002 only (A5b added 0004 after 0003: drop every entry from 0003 on).
+      journal.entries = journal.entries.filter((e: { idx: number }) => e.idx < 3);
       expect(journal.entries).toHaveLength(3);
       writeFileSync(join(old, "meta", "_journal.json"), JSON.stringify(journal));
 

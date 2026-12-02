@@ -37,6 +37,17 @@ export async function findAgentByKey(db: Db, key: string): Promise<AgentRow | nu
   return row && keyMatches(row, key) ? row : null;
 }
 
+/**
+ * findAgentByKey, plus whose prefix it was when the secret was wrong (A5b's agent.auth.failed counts "a wrong secret on
+ * a real prefix"). A revoked or deleted agent's prefix is nulled, so it is no one's.
+ */
+export async function lookupKey(db: Db, key: string): Promise<{ row: AgentRow | null; prefixOf: string | null }> {
+  if (!looksLikeKey(key)) return { row: null, prefixOf: null };
+  const [row] = await db.select().from(agents).where(eq(agents.keyPrefix, key.slice(0, KEY_PREFIX_LENGTH))).limit(1);
+  if (!row) return { row: null, prefixOf: null };
+  return keyMatches(row, key) ? { row, prefixOf: null } : { row: null, prefixOf: row.id };
+}
+
 function keyMatches(row: AgentRow, key: string): boolean {
   if (!row.keyHash) return false;
   const want = Buffer.from(row.keyHash, "hex");

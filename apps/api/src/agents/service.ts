@@ -15,7 +15,8 @@
 // A1b: an agent reads itself (getAgentSelf, MCP whoami in A6) and may change only its own avatar (updateAgentSelf);
 // key use (last used, allowed_cidrs, new_ip) is agents/auth.ts.
 // What makes it stale: A4a (agent.access must close
-// sockets on rotate, revoke and delete), A5b (site-admin suspend), Phase 3 (second key, grace rotation, expiry).
+// sockets on rotate, revoke and delete), Phase 3 (second key, grace rotation, expiry). A5b's site-admin suspend is
+// admin/service.ts; the HAS_SUSPENDED and SUSPENDED_NO_DELETE checks here are what keep the owner from escaping it.
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import {
   agentNameProblem, type Actor, type AgentSelfView, type AgentView, type CreatedAgentKey, type RoomMember, type SpriteAvatar,

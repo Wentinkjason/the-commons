@@ -7,8 +7,14 @@
 // malformed key costs no database read, a key never rides plain HTTP off this box, and every failure looks the same
 // (401 `Invalid agent key`) so a caller can't tell an unknown key from a revoked one or a wrong address.
 // How to tell it works: agents/auth.test.ts.
-// What makes it stale: A4a (the /ws upgrade takes the bearer: flag the route), A5a (calls counted in the hook),
-// A5b (agent.auth.failed summary rows), a second API process (the bad-key limiter is in memory per process).
+// A5a (2026-12-02): every authenticated agent request counts one call (core/limits.ts; 429 past 300 a minute).
+// A5b (2026-12-02): a wrong secret on a real prefix and a suspended key's 403 are marked in `authRefusals` for the
+// ten-minute summary rows (audit/summaries.ts); a suspended agent is 403 here on every route (admin/suspend.test.ts).
+// Repair (2026-12-02): a right key from outside allowed_cidrs is marked too (`wrong_address`); a suspended key's tries
+// count as calls (429 past the limit); the bad-key 429 body carries retryAfter.
+// What makes it stale: A4a (the /ws upgrade takes the bearer: flag the route; a socket op is one call too),
+// a second API process (the bad-key limiter and the call counter are in memory
+// per process).
 import { and, eq, gte, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { AGENT_KEY_ANYWHERE, SESSION_COOKIE, type Actor } from "@commons/shared";
@@ -17,8 +23,9 @@ import { agents, auditLog } from "../db/schema.js";
 import { audit } from "../core/common.js";
 import { HttpError } from "../errors.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
-import { findAgentByKey, findAgentsByKeys, looksLikeKey, type AgentRow } from "./keys.js";
+import { findAgentByKey, findAgentsByKeys, looksLikeKey, lookupKey, type AgentRow } from "./keys.js";
 import { ipAllowed, normalizeCidrs } from "./cidr.js";
+import type { AgentLimits } from "../core/limits.js";
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -94,6 +101,13 @@ export async function revokeLeakedKeys(db: Db, keys: string[], ip: string): Prom
 
 // ---------------------------------------------------------------- the bearer path
 
+/**
+ * A5b: requests the bearer path refused before an actor existed, for the ten-minute summary rows (audit/summaries.ts
+ * reads it in onResponse): a wrong secret on a key prefix that belongs to a live agent, or a suspended agent's key.
+ * Keyed by the request object, so it is gone with the request.
+ */
+export const authRefusals = new WeakMap<FastifyRequest, { agentId: string; why: "wrong_secret" | "wrong_address" | "suspended" }>();
+
 /** Over TLS (directly, or per a trusted proxy's X-Forwarded-Proto), or loopback with no proxy in between. */
 export function isSecureRequest(req: FastifyRequest): boolean {
   if (req.protocol === "https") return true;
@@ -104,6 +118,8 @@ export function isSecureRequest(req: FastifyRequest): boolean {
 export interface AgentAuthDeps {
   db: Db;
   badKeys: LoginLimiter;
+  /** A5a: every authenticated agent request is one call (callsPerAgentPerMin); absent = not counted (tests only). */
+  limits?: AgentLimits;
 }
 
 /**
@@ -119,7 +135,10 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
   if (req.cookies[SESSION_COOKIE] !== undefined) return reply.code(400).send({ error: BOTH_CREDENTIALS });
   const ip = req.ip;
   const gate = deps.badKeys.peek(ip);
-  if (!gate.allowed) return reply.code(429).header("retry-after", String(gate.retryAfterSec)).send({ error: TOO_MANY_BAD_KEYS });
+  if (!gate.allowed) {
+    // Repair (2026-12-02): retryAfter in the body too, A5a's one 429 shape.
+    return reply.code(429).header("retry-after", String(gate.retryAfterSec)).send({ error: TOO_MANY_BAD_KEYS, retryAfter: gate.retryAfterSec });
+  }
   const bad = () => {
     deps.badKeys.hit(ip);
     return reply.code(401).send({ error: INVALID_KEY });
@@ -128,9 +147,24 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
   const m = /^bearer +(\S+) *$/i.exec(header);
   if (!m || !looksLikeKey(m[1])) return bad();
   if (!isSecureRequest(req)) return reply.code(400).send({ error: USE_HTTPS });
-  const row = await findAgentByKey(deps.db, m[1]);
-  if (!row || row.status === "deleted" || !ipAllowed(ip, row.allowedCidrs)) return bad();
-  if (row.status !== "active") return reply.code(403).send({ error: AGENT_SUSPENDED });
+  const { row, prefixOf } = await lookupKey(deps.db, m[1]);
+  // A5b: a wrong secret on a real (live) prefix is marked for the ten-minute agent.auth.failed row (audit/summaries.ts);
+  // the answer stays the one 401 every failure gets.
+  if (!row && prefixOf) authRefusals.set(req, { agentId: prefixOf, why: "wrong_secret" });
+  if (!row || row.status === "deleted") return bad();
+  if (!ipAllowed(ip, row.allowedCidrs)) {
+    // Repair (2026-12-02): the right key from an address the owner didn't pin is the case the pin exists for, so it is
+    // counted (agent.auth.failed, with the address) like a wrong secret; the answer is the same 401.
+    authRefusals.set(req, { agentId: row.id, why: "wrong_address" });
+    return bad();
+  }
+  if (row.status !== "active") {
+    authRefusals.set(req, { agentId: row.id, why: "suspended" }); // A5b: counted as agent.denied 403
+    // Repair (2026-12-02): a suspended key's tries spend its calls too (300 a minute, then 429), so it can't send
+    // unlimited lookups and summary keys.
+    deps.limits?.call(row.id);
+    return reply.code(403).send({ error: AGENT_SUSPENDED });
+  }
 
   req.actor = { type: "agent", id: row.id };
   req.user = null;
@@ -148,6 +182,9 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
     if (again.status !== "active") throw new HttpError(403, AGENT_SUSPENDED);
   };
   await touchKey(deps.db, row, ip);
+  // A5a: one call, counted before the route check so probing people's routes costs calls too. Over the limit this
+  // throws RateLimitError, which the one error handler (core/edge.ts) answers 429 { error, retryAfter } + Retry-After.
+  deps.limits?.call(row.id);
   if (req.routeOptions.config?.agents !== true) return reply.code(403).send({ error: NOT_FOR_AGENTS });
 }
 

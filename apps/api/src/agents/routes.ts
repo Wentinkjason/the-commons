@@ -39,7 +39,7 @@ const fields = {
 } as const;
 
 export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
-  const ctx: Ctx = { db: opts.db, bus: opts.bus, names: opts.names };
+  const ctx: Ctx = { db: opts.db, bus: opts.bus, names: opts.names, limits: opts.limits };
   const selfEdits = opts.selfEditLimiter ?? newSelfEditLimiter();
   const meta = (ip: string) => ({ ip });
 
@@ -65,7 +65,8 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
     async (req, reply) => {
       const gate = selfEdits.hit(req.actor!.id);
       if (!gate.allowed) {
-        return reply.code(429).header("retry-after", String(gate.retryAfterSec)).send({ error: "Too many profile changes, try again later" });
+        return reply.code(429).header("retry-after", String(gate.retryAfterSec))
+          .send({ error: "Too many profile changes, try again later", retryAfter: gate.retryAfterSec }); // repair: A5a's 429 shape
       }
       return updateAgentSelf(ctx, req.actor!, req.body, meta(req.ip));
     },

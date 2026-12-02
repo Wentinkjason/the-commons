@@ -17,6 +17,7 @@ import { EMAIL_LONG, login, logout, normalizeEmail, profileChanged, signup, toMe
 import { NOT_SIGNED_IN, publishMemberUpdated, requireActor } from "../core/common.js";
 import { HttpError } from "../errors.js";
 import { authenticateAgent, keysInUrl, KEY_IN_URL, newBadKeyLimiter, revokeLeakedKeys } from "../agents/auth.js";
+import type { AgentLimits } from "../core/limits.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -41,6 +42,8 @@ export interface AccountsOptions {
   bus?: EventBus;
   /** Phase 2 A1b: bad agent bearers per IP (default 20 / 15 min, agents/auth.ts). */
   badKeyLimiter?: LoginLimiter;
+  /** Phase 2 A5a: agents' rate limits; the hook counts each authenticated agent request as one call (core/limits.ts). */
+  agentLimits?: AgentLimits;
 }
 
 // Wrapped in fastify-plugin (see bottom) so the one auth hook covers every route,
@@ -87,7 +90,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       return reply.code(400).send({ error: KEY_IN_URL });
     }
     if (req.routeOptions.url === HEALTH_URL) return;
-    if (req.headers.authorization !== undefined) return authenticateAgent({ db, badKeys }, req, reply);
+    if (req.headers.authorization !== undefined) return authenticateAgent({ db, badKeys, limits: opts.agentLimits }, req, reply);
 
     if (MUTATING.has(req.method) && req.headers[CSRF_HEADER] !== "1") {
       return reply.code(403).send({ error: "Missing X-Commons header" });

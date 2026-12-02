@@ -39,7 +39,9 @@
 // Outside the chain, each locking only its own row plus step-4 rows and name_keys rows (above), so none ever waits on
 // a step 1-3 lock while holding one: a users row FOR UPDATE (updateProfile, createAgent's caps), the invite row
 // (acceptInvite, then its new member row's FK key share on the room), a single agent row update (updateAgent,
-// rotateKey, revokeKey, updateAgentSelf, touchKey, revokeLeakedKeys), and markRead's one-statement update of the
+// rotateKey, revokeKey, updateAgentSelf, touchKey, revokeLeakedKeys; A5b: the admin's suspend and unsuspend,
+// admin/service.ts), editMessage's message row (A5b: FOR NO KEY UPDATE to save the replaced body, then its own
+// message_revisions row: step-4 rows only), and markRead's one-statement update of the
 // reader's own member row (it holds nothing else, so it can wait but never close a cycle). A state insert waiting on a
 // users row FOR UPDATE therefore waits for a transaction that never needs its room, state or member rows. A new
 // transaction that touches member, agent-standing or agent rows joins the chain here and gets a line in
@@ -54,9 +56,14 @@ import { HttpError } from "../errors.js";
 import type { AgentAccessReason, EventBus } from "../live/bus.js";
 import { agentPerms } from "./access.js";
 import type { NameGate } from "./names.js";
+import type { AgentLimits } from "./limits.js";
 
-/** `names`: the startup name gate (core/names.ts NameGate), closed until the name-key backfill has succeeded once. */
-export interface Ctx { db: Db; bus: EventBus; names: Readonly<NameGate> }
+/**
+ * `names`: the startup name gate (core/names.ts NameGate), closed until the name-key backfill has succeeded once.
+ * `limits`: agents' rate limits (core/limits.ts, PHASE2-SPEC A5a), one per app; required so a plugin that rebuilds its
+ * own Ctx can't drop it without a type error.
+ */
+export interface Ctx { db: Db; bus: EventBus; names: Readonly<NameGate>; limits: AgentLimits }
 export interface RequestMeta { ip?: string }
 /** A transaction handle (what db.transaction passes its callback). */
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -221,7 +228,7 @@ export async function memberView(db: Db, m: MemberRow): Promise<RoomMember> {
 }
 
 /** Publish after commit; a failing bus must never turn a committed write into a 500. */
-export async function publish(ctx: Ctx, event: Parameters<EventBus["publish"]>[0]) {
+export async function publish(ctx: Pick<Ctx, "bus">, event: Parameters<EventBus["publish"]>[0]) {
   try {
     await ctx.bus.publish(event);
   } catch {
@@ -247,7 +254,7 @@ export async function announceAgentAccess(ctx: Ctx, agentId: string, reason: Age
  * `ownerRenamed`: a person's new name is also their agents' ownerName, so their (live) agents re-emit too.
  * Replaces S7's people-only announceProfileChange (PHASE2-SPEC A1a). Best-effort: never throws; returns events sent.
  */
-export async function publishMemberUpdated(ctx: Ctx, actor: Actor, opts: { ownerRenamed?: boolean } = {}): Promise<number> {
+export async function publishMemberUpdated(ctx: Omit<Ctx, "limits">, actor: Actor, opts: { ownerRenamed?: boolean } = {}): Promise<number> {
   try {
     const who: Actor[] = [actor];
     if (actor.type === "user" && opts.ownerRenamed) {

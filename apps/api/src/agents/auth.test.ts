@@ -10,8 +10,8 @@
 // How to tell it works: all pass under `npm test` (in-memory PGlite, no ports: app.inject, with `remoteAddress` and
 // X-Forwarded-* headers standing in for other machines and a proxy).
 // What makes it stale: A3-A6 flag more routes for agents (A3: messages GET, edits, reactions, read; A4a: /ws;
-// A4b: notifications), and each must leave the default-deny list below (A2's and A3's already did); A5b adds agent.auth.failed
-// summary rows.
+// A4b: notifications), and each must leave the default-deny list below (A2's and A3's already did). A5b's
+// agent.auth.failed summary rows (a wrong secret on a real prefix) are tested in audit/summaries.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { SAMPLE_SPRITES, SESSION_COOKIE, type AgentSelfView, type AgentView, type CreatedAgentKey, type ServerEvent } from "@commons/shared";
@@ -144,7 +144,8 @@ describe("A1b bad keys", () => {
       for (let i = 0; i < 20; i++) expect((await from("198.51.100.20", `Bearer bad${i}`)).statusCode).toBe(401);
       const tripped = await from("198.51.100.20", "Bearer bad");
       expect(tripped.statusCode).toBe(429);
-      expect(tripped.json()).toEqual({ error: TOO_MANY_BAD_KEYS });
+      // Repair: the body carries retryAfter too, the one 429 shape agent builders are told to read (spec, security notes).
+      expect(tripped.json()).toEqual({ error: TOO_MANY_BAD_KEYS, retryAfter: Number(tripped.headers["retry-after"]) });
       expect(Number(tripped.headers["retry-after"])).toBeGreaterThan(0);
       expect((await from("198.51.100.20", `Bearer ${key}`)).statusCode).toBe(429);
       expect((await from("198.51.100.21", "Bearer bad")).statusCode).toBe(401); // another address
@@ -328,6 +329,7 @@ describe("A1b /agents/me", () => {
     const seventh = await bearer(one.key, "PATCH", "agents/me", { avatar: sprite() });
     expect(seventh.statusCode).toBe(429);
     expect(Number(seventh.headers["retry-after"])).toBeGreaterThan(3000);
+    expect(seventh.json()).toEqual({ error: "Too many profile changes, try again later", retryAfter: Number(seventh.headers["retry-after"]) });
     expect((await bearer(two.key, "PATCH", "agents/me", { avatar: sprite() })).statusCode).toBe(200);
     expect((await bearer(one.key, "GET", "agents/me")).statusCode).toBe(200); // reads aren't limited
   });

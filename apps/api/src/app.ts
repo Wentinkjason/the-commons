@@ -11,6 +11,10 @@
 // before any hook ran. Stale when Fastify adds another framework error path that echoes the URL.
 // Integration with main (2026-12-02): core/edge.ts's installEdge runs first (one error handler, the one 404, the
 // NUL/surrogate guard, the strict body validator) and its frameworkErrors answers once the key-in-URL check passes.
+// Phase 2 A5a: one AgentLimits per app (ctx.limits), shared by the auth hook (calls) and the services (posts, edits,
+// reactions); BuildAppOptions.agentLimits injects one with a test clock (chat/limits.test.ts).
+// Phase 2 A5b: admin/routes.ts (suspend), audit/routes.ts (audit and history reads), audit/summaries.ts (the onResponse
+// hook counting agent reads, denials and bad secrets into ten-minute rows; BuildAppOptions.auditSummaries for tests).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -29,6 +33,10 @@ import { agentsPlugin } from "./agents/routes.js";
 import { KEY_IN_URL, keysInUrl, revokeLeakedKeys, trustProxyFromEnv } from "./agents/auth.js";
 import { startNameBackfill, type BackfillTimers, type NameGate } from "./core/names.js";
 import type { Ctx } from "./core/common.js";
+import { AgentLimits } from "./core/limits.js";
+import { adminPlugin } from "./admin/routes.js";
+import { auditPlugin } from "./audit/routes.js";
+import { AuditSummaries, auditSummaryPlugin } from "./audit/summaries.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -53,6 +61,16 @@ export interface BuildAppOptions {
   backfillTimers?: BackfillTimers;
   /** Test crew run 2, bug 2: how long a request may take to arrive whole (default 30 s, core/edge.ts). Tests shorten it. */
   timeouts?: EdgeTimeouts;
+  /**
+   * Phase 2 A5a: agents' rate limits (core/limits.ts). Default: the spec's table on the real clock; tests pass
+   * `new AgentLimits({ now })` to drive time by hand.
+   */
+  agentLimits?: AgentLimits;
+  /**
+   * Phase 2 A5b: the ten-minute agent summary rows (audit/summaries.ts). Default: the real clock; tests pass
+   * `new AuditSummaries({ now })` and call its flush(db) by hand.
+   */
+  auditSummaries?: AuditSummaries;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -153,11 +171,12 @@ export function buildApp(opts: BuildAppOptions = {}) {
   if (opts.db) {
     // `names` is closed until the name-key backfill below succeeds once (core/names.ts NameGate, read by claimName).
     const names: NameGate = { ready: false };
-    const ctx: Ctx = { db: opts.db, bus: opts.bus ?? new InProcessBus(), names };
+    const ctx: Ctx = { db: opts.db, bus: opts.bus ?? new InProcessBus(), names, limits: opts.agentLimits ?? new AgentLimits() };
     app.register(cookie);
     app.register(websocket, { options: { maxPayload: 64 * 1024 } });
     app.register(accountsPlugin, {
       db: opts.db, names: ctx.names, limiter: opts.loginLimiter, bus: ctx.bus, badKeyLimiter: opts.badKeyLimiter,
+      agentLimits: ctx.limits, // A5a: the hook counts every agent call
     });
     app.register(roomsPlugin, ctx);
     app.register(chatPlugin, ctx);
@@ -165,6 +184,10 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(notificationsPlugin, ctx); // S5 fills it
     app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter }); // Phase 2 A1a, A1b
     app.register(livePlugin, ctx);
+    // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).
+    app.register(adminPlugin, ctx);
+    app.register(auditPlugin, ctx);
+    app.register(auditSummaryPlugin, { db: opts.db, summaries: opts.auditSummaries ?? new AuditSummaries() });
     app.addHook("onClose", async () => ctx.bus.close());
     // Phase 2 A1a: every person and live agent gets a name_keys row (ensureNameKeys; a no-op once filled), first
     // attempt in onReady. Integration with main (2026-12-02): /health must answer while the database doesn't

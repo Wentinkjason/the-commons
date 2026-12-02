@@ -1,0 +1,31 @@
+// What: the read side of A5b (PHASE2-SPEC): GET /api/v1/rooms/:id/audit (owner, mods), GET /api/v1/agents/:id/audit
+// (the agent's owner), GET /api/v1/messages/:id/history (owner, mods). Newest-first pages with `before` (an entry id)
+// and `limit` (1..100, default 50).
+// Why: people read these; none is flagged for agents (default deny, 403), so an agent can never read who watched it or
+// what was edited away.
+// How to tell it works: audit/audit.test.ts.
+// What makes it stale: A7b's popover needing a filter (by action, by agent) these don't take.
+import type { FastifyInstance } from "fastify";
+import { requireActor, type Ctx } from "../core/common.js";
+import { DEFAULT_AUDIT_PAGE, MAX_AUDIT_PAGE, listAgentAudit, listRoomAudit, messageHistory } from "./service.js";
+
+export async function auditPlugin(app: FastifyInstance, ctx: Ctx) {
+  const querystring = {
+    type: "object",
+    properties: {
+      before: { type: "string", maxLength: 64 },
+      limit: { type: "integer", minimum: 1, maximum: MAX_AUDIT_PAGE, default: DEFAULT_AUDIT_PAGE },
+    },
+  } as const;
+  type Q = { Params: { id: string }; Querystring: { before?: string; limit?: number } };
+
+  app.get<Q>("/api/v1/rooms/:id/audit", { preHandler: requireActor, schema: { querystring } }, async (req) =>
+    listRoomAudit(ctx, req.actor!, req.params.id, req.query),
+  );
+  app.get<Q>("/api/v1/agents/:id/audit", { preHandler: requireActor, schema: { querystring } }, async (req) =>
+    listAgentAudit(ctx, req.actor!, req.params.id, req.query),
+  );
+  app.get<{ Params: { id: string } }>("/api/v1/messages/:id/history", { preHandler: requireActor }, async (req) =>
+    messageHistory(ctx, req.actor!, req.params.id),
+  );
+}
