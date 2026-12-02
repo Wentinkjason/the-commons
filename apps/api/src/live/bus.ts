@@ -7,17 +7,31 @@
 import type { ServerEvent } from "@commons/shared";
 
 export type BusHandler = (ev: ServerEvent) => void;
+/** S5: user-scoped events (notification.created): `userId` is who gets it, on every socket they have open. */
+export type UserBusHandler = (userId: string, ev: ServerEvent) => void;
 
 export interface EventBus {
   publish(ev: ServerEvent): void | Promise<void>;
   /** Returns an unsubscribe function. */
   subscribe(handler: BusHandler): () => void;
+  /** S5: the user channel. Separate from the room path above so room fan-out is untouched by it. */
+  publishToUser(userId: string, ev: ServerEvent): void | Promise<void>;
+  /** S5: returns an unsubscribe function. */
+  subscribeUsers(handler: UserBusHandler): () => void;
+  /** Repair: a session ended (logout). Every process's hub closes the sockets that session opened. */
+  publishSessionEnded(sessionId: string): void | Promise<void>;
+  /** Returns an unsubscribe function. */
+  subscribeSessionEnded(handler: SessionEndedHandler): () => void;
   close(): void | Promise<void>;
 }
+
+export type SessionEndedHandler = (sessionId: string) => void;
 
 /** One process: publish calls every subscriber synchronously. A throwing subscriber never blocks the others. */
 export class InProcessBus implements EventBus {
   private handlers = new Set<BusHandler>();
+  private userHandlers = new Set<UserBusHandler>();
+  private sessionHandlers = new Set<SessionEndedHandler>();
 
   publish(ev: ServerEvent): void {
     for (const h of this.handlers) {
@@ -34,8 +48,40 @@ export class InProcessBus implements EventBus {
     return () => this.handlers.delete(handler);
   }
 
+  publishToUser(userId: string, ev: ServerEvent): void {
+    for (const h of this.userHandlers) {
+      try {
+        h(userId, ev);
+      } catch {
+        /* same rule as publish: delivery problems never reach the write path */
+      }
+    }
+  }
+
+  subscribeUsers(handler: UserBusHandler): () => void {
+    this.userHandlers.add(handler);
+    return () => this.userHandlers.delete(handler);
+  }
+
+  publishSessionEnded(sessionId: string): void {
+    for (const h of this.sessionHandlers) {
+      try {
+        h(sessionId);
+      } catch {
+        /* same rule: a hub problem never fails the logout that published */
+      }
+    }
+  }
+
+  subscribeSessionEnded(handler: SessionEndedHandler): () => void {
+    this.sessionHandlers.add(handler);
+    return () => this.sessionHandlers.delete(handler);
+  }
+
   close(): void {
     this.handlers.clear();
+    this.userHandlers.clear();
+    this.sessionHandlers.clear();
   }
 }
 
@@ -48,8 +94,14 @@ export class InProcessBus implements EventBus {
 //     listener re-reads the row from an `event_outbox` table (to add then).
 //   - NOTIFY is transactional: publishing after commit (as the services already do) is what we want.
 //   - the publisher's own process also receives its NOTIFY, so it must NOT also deliver locally (no double send).
+//   - S5 user channel: publishToUser sends `{ userId, ev }` on PG_USER_EVENTS_CHANNEL (same size/outbox rule; a
+//     NotificationView is small), and the listener calls every subscribeUsers handler with (userId, ev).
+//   - session ends (logout): publishSessionEnded sends the session id on PG_SESSION_EVENTS_CHANNEL; the listener
+//     calls every subscribeSessionEnded handler, so a socket on another process closes too.
 // ============================================================================================================
 export const PG_EVENTS_CHANNEL = "commons_events";
+export const PG_USER_EVENTS_CHANNEL = "commons_user_events";
+export const PG_SESSION_EVENTS_CHANNEL = "commons_session_events";
 
 export class PostgresNotifyBus implements EventBus {
   constructor(_databaseUrl: string) {
@@ -59,6 +111,18 @@ export class PostgresNotifyBus implements EventBus {
     throw new Error("not implemented");
   }
   subscribe(_handler: BusHandler): () => void {
+    throw new Error("not implemented");
+  }
+  publishToUser(_userId: string, _ev: ServerEvent): Promise<void> {
+    throw new Error("not implemented");
+  }
+  subscribeUsers(_handler: UserBusHandler): () => void {
+    throw new Error("not implemented");
+  }
+  publishSessionEnded(_sessionId: string): Promise<void> {
+    throw new Error("not implemented");
+  }
+  subscribeSessionEnded(_handler: SessionEndedHandler): () => void {
     throw new Error("not implemented");
   }
   close(): void {}

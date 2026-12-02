@@ -1,8 +1,9 @@
 // S2 rooms: create, list mine (with unread), get, members, invites, leave, role changes.
 // Every write takes an Actor and writes audit_log in the same transaction; live events publish after commit.
-// Works when: rooms.test.ts passes. Stale when: DMs (S4) or public-room browsing land and need new gates here.
+// Works when: rooms.test.ts + dms/dms.test.ts pass. Stale when: public-room browsing lands and needs new gates
+// here, or DMs grow past two people (then withDmPeers and the DM gates in leaveRoom/changeRole need rethinking).
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Actor, Invite, InvitePreview, Room, RoomMember, RoomRole, RoomSummary, RoomVisibility } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { invites, roomMembers, rooms, users } from "../db/schema.js";
@@ -86,12 +87,13 @@ export async function listMyRooms(ctx: Ctx, actor: Actor): Promise<RoomSummary[]
     .innerJoin(rooms, eq(rooms.id, roomMembers.roomId))
     .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
     .orderBy(desc(sql`coalesce(${lastActivitySql}, ${rooms.createdAt})`), asc(rooms.name));
-  return rows.map((r) => toSummary(r.room, r.member, r.unread));
+  return withDmPeers(ctx.db, actor, rows.map((r) => toSummary(r.room, r.member, r.unread)));
 }
 
 export async function getRoom(ctx: Ctx, actor: Actor, roomId: string): Promise<Room> {
   const { room, member } = await requireMember(ctx.db, roomId, actor);
-  return toRoom(room, member, await unreadFor(ctx.db, roomId, actor));
+  const [view] = await withDmPeers(ctx.db, actor, [toRoom(room, member, await unreadFor(ctx.db, roomId, actor))]);
+  return view;
 }
 
 const ROLE_ORDER: Record<RoomRole, number> = { owner: 0, mod: 1, member: 2, guest: 3 };
@@ -188,7 +190,8 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
 // ---------------------------------------------------------------- leave + roles
 
 export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: RequestMeta): Promise<void> {
-  const { member } = await requireMember(ctx.db, roomId, actor);
+  const { room, member } = await requireMember(ctx.db, roomId, actor);
+  if (isDm(room)) throw new HttpError(409, DM_CANT_LEAVE); // S4
   if (member.role === "owner") throw new HttpError(409, "Hand the room to someone else before leaving");
   const view = await memberView(ctx.db, member);
   await ctx.db.transaction(async (tx) => {
@@ -209,7 +212,8 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
 export async function changeRole(
   ctx: Ctx, actor: Actor, roomId: string, target: Actor, role: RoomRole, meta: RequestMeta,
 ): Promise<RoomMember> {
-  const { member: me } = await requireMember(ctx.db, roomId, actor);
+  const { room, member: me } = await requireMember(ctx.db, roomId, actor);
+  if (isDm(room)) throw new HttpError(403, DM_NO_ROLES); // S4
   if (!isModerator(me.role)) throw new HttpError(403, "Only the owner or a mod can change roles");
   if (target.type !== "user" && target.type !== "agent") throw new HttpError(404, "No such member");
   const [them] = isUuid(target.id)
@@ -246,4 +250,32 @@ export async function changeRole(
     await audit(tx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
   });
   return memberView(ctx.db, { ...them, role });
+}
+
+// ---------------------------------------------------------------- S4 direct messages
+// A DM is a private room with exactly two members and settings.dm = true (dms/service.ts creates them). Its name
+// is never stored: every read shows the other person's display name as it is right now, plus dmWith.
+
+const DM_CANT_LEAVE = "You can't leave a direct message";
+const DM_NO_ROLES = "Roles don't change in a direct message";
+
+/** Fill `dmWith` + `name` (the other member, read live) on the DM rows of a room list; other rows pass through. */
+export async function withDmPeers<T extends RoomSummary>(db: Db, actor: Actor, list: T[]): Promise<T[]> {
+  const dmIds = list.filter((r) => r.dm).map((r) => r.id);
+  if (!dmIds.length) return list;
+  const others = await db
+    .select({ roomId: roomMembers.roomId, memberType: roomMembers.memberType, memberId: roomMembers.memberId, role: roomMembers.role })
+    .from(roomMembers)
+    .where(
+      and(
+        inArray(roomMembers.roomId, dmIds),
+        sql`not (${roomMembers.memberType} = ${actor.type} and ${roomMembers.memberId} = ${actor.id})`,
+      ),
+    );
+  const profiles = await loadProfiles(db, others.map((o) => ({ type: o.memberType, id: o.memberId })));
+  const peer = new Map(others.map((o) => [o.roomId, toRoomMember(o, profiles.get(keyOf({ type: o.memberType, id: o.memberId }))!)]));
+  return list.map((r) => {
+    const dmWith = r.dm ? peer.get(r.id) : undefined;
+    return dmWith ? { ...r, name: dmWith.name, dmWith } : r;
+  });
 }

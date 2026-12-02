@@ -12,6 +12,8 @@ import { InProcessBus, type EventBus } from "./live/bus.js";
 import { livePlugin } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
 import { chatPlugin } from "./chat/routes.js";
+import { dmsPlugin } from "./dms/routes.js";
+import { notificationsPlugin } from "./notifications/routes.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -35,9 +37,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
     const ctx = { db: opts.db, bus: opts.bus ?? new InProcessBus() };
     app.register(cookie);
     app.register(websocket, { options: { maxPayload: 64 * 1024 } });
-    app.register(accountsPlugin, { db: opts.db, limiter: opts.loginLimiter });
+    app.register(accountsPlugin, { db: opts.db, limiter: opts.loginLimiter, bus: ctx.bus });
     app.register(roomsPlugin, ctx);
     app.register(chatPlugin, ctx);
+    app.register(dmsPlugin, ctx); // S4 fills it
+    app.register(notificationsPlugin, ctx); // S5 fills it
     app.register(livePlugin, ctx);
     app.addHook("onClose", async () => ctx.bus.close());
   }

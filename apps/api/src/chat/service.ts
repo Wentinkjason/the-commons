@@ -12,6 +12,7 @@ import {
 } from "../core/common.js";
 import { findMentions } from "./mentions.js";
 import { loadTallies, personalize, validEmoji, type ReactionBusData } from "./reactions.js";
+import { excerptOf, publishCreated, type NotificationRow } from "../notifications/service.js";
 
 export const MAX_BODY = 4000;
 export const DEFAULT_PAGE = 50;
@@ -133,22 +134,24 @@ export async function postMessage(
       .map((m) => ({ type: m.type, id: m.id, name: profiles.get(keyOf(m))!.author.name })),
   ).filter((m) => m.type === "user");
 
+  let created: NotificationRow[] = []; // S5: pushed live to each mentioned user after commit
   const msg = await ctx.db.transaction(async (tx) => {
     const [msg] = await tx
       .insert(messages)
       .values({ roomId, authorType: actor.type, authorId: actor.id, body, replyTo: input.replyTo ?? null })
       .returning();
     if (mentioned.length) {
-      const excerpt = body.length > 140 ? `${body.slice(0, 139)}…` : body;
-      await tx.insert(notifications).values(
+      const excerpt = excerptOf(body);
+      created = await tx.insert(notifications).values(
         mentioned.map((m) => ({ userId: m.id, kind: "mention", payload: { roomId, messageId: msg.id, by: author, excerpt } })),
-      );
+      ).returning();
     }
     await audit(tx, actor, "message.post", meta, roomId, `message:${msg.id}`);
     return msg;
   });
   const view: MessageView = { ...toView(msg, author), reactions: [] };
   await publish(ctx, { event: "message.created", roomId, data: view, at: now() });
+  await publishCreated(ctx, created);
   return view;
 }
 

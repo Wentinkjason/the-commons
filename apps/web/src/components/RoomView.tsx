@@ -4,6 +4,8 @@
 // member.joined/left over the socket become a JoinedDialog line (client-side only: the API doesn't store
 // system messages, so they show for whoever was watching, not after a reload). The INVITE button makes a
 // link (POST /rooms/:id/invites) for anyone but guests; without it the real API had no way to invite.
+// S7: names/avatars on messages, quotes, the typing line and the reply bar come from the CURRENT member list
+// (kept live by member.updated), falling back to the name stored on the message (live/members.ts).
 import type { Invite, MessageView, Reaction, Room, RoomMember, TypingEvent } from "@commons/shared";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
@@ -11,6 +13,9 @@ import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { Composer } from "./Composer";
 import { JoinedDialog } from "./JoinedDialog";
+import { authorShown, memberIndex } from "../live/members";
+import { DmTitle } from "./DmList";
+import { NotificationBell } from "./NotificationBell";
 
 const PAGE = 50;
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
@@ -126,9 +131,13 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   const feed = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ mode: "bottom" } | { mode: "keep"; height: number; top: number } | null>(null);
 
-  const memberById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const authors = useMemo(() => memberIndex(members), [members]);
   const names = useMemo(() => members.map((m) => m.name), [members]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  const replyShown = useMemo(
+    () => replyTo && { ...replyTo, author: { ...replyTo.author, name: authorShown(replyTo.author, authors).name } },
+    [replyTo, authors],
+  );
 
   // Initial page whenever the room changes.
   useEffect(() => {
@@ -240,7 +249,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, reactions } : x)));
   }
 
-  const typers = Object.values(typing).map((t) => t.name);
+  const typers = Object.entries(typing).map(([id, t]) => members.find((x) => x.id === id)?.name ?? t.name);
   const typingLine =
     typers.length === 0 ? "" :
     typers.length === 1 ? `${typers[0]} is typing…` :
@@ -252,7 +261,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     <section className="roomview" aria-label={`#${room.name}`}>
       <header className="roomhead">
         <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
-        <span className="name pix">{room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
+        {room.dm && room.dmWith ? <DmTitle member={room.dmWith} /> : (
+          <span className="name pix">{room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
+        )}
         {room.description && <span className="desc">{room.description}</span>}
         <span className="head-spacer" />
         {inVoice > 0 && (
@@ -262,6 +273,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{members.length}</span> ☺
         </button>
+        <NotificationBell meId={meId} />
       </header>
 
       <div className="feed" ref={feed} onScroll={(e) => { if (e.currentTarget.scrollTop < 80) void loadOlder(); }} role="log" aria-live="polite">
@@ -284,26 +296,26 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
             return (
               <Fragment key={m.id}>
                 {divider}
-                <JoinedDialog name={m.system.actor.name} isAgent={m.system.actor.isAgent} ownerName={m.system.actor.ownerName} kind={m.system.kind} />
+                <JoinedDialog name={authorShown(m.system.actor, authors).name} isAgent={m.system.actor.isAgent} ownerName={m.system.actor.ownerName} kind={m.system.kind} />
               </Fragment>
             );
           }
-          const member = memberById.get(m.author.id);
+          const shown = authorShown(m.author, authors);
           const quoted = m.replyTo ? byId.get(m.replyTo) : undefined;
           return (
             <Fragment key={m.id}>
               {divider}
               <article className={`msg${m.author.id === meId ? " mine" : ""}`}>
-                <Avatar name={m.author.name} isAgent={m.author.isAgent} avatar={member?.avatar} size={40} />
+                <Avatar name={shown.name} isAgent={m.author.isAgent} avatar={shown.avatar} size={40} />
                 <div className="msg-main">
                   {m.replyTo && (
                     <div className="quote">
                       <span className="quote-arrow">↪</span>
-                      {quoted ? <><b>{quoted.author.name}</b> {quoted.deleted ? "(deleted)" : quoted.body}</> : <i>an earlier message</i>}
+                      {quoted ? <><b>{authorShown(quoted.author, authors).name}</b> {quoted.deleted ? "(deleted)" : quoted.body}</> : <i>an earlier message</i>}
                     </div>
                   )}
                   <div className="msg-head">
-                    <span className="who">{m.author.name}</span>
+                    <span className="who">{shown.name}</span>
                     {m.author.isAgent && <AgentBadge ownerName={m.author.ownerName} />}
                     <time className="time" dateTime={m.createdAt}>{timeFmt.format(new Date(m.createdAt))}</time>
                     {m.editedAt && <span className="time">(edited)</span>}
@@ -348,8 +360,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
       <div className="typing" aria-live="polite">{typingLine}</div>
       <Composer
         roomName={room.name}
+        dm={room.dm}
         members={members.filter((m) => m.id !== meId)}
-        replyTo={replyTo}
+        replyTo={replyShown}
         onCancelReply={() => setReplyTo(undefined)}
         onSend={send}
         onTyping={() => api.sendTyping(room.id)}

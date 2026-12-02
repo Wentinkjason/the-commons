@@ -15,6 +15,13 @@
       "when": 1796168335056,
       "tag": "0001_great_rafael_vega",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796175051163,
+      "tag": "0002_dm_key",
+      "breakpoints": true
     }
   ]
 }

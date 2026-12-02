@@ -9,6 +9,7 @@ import type {
   InvitePreview,
   Me,
   MessageView,
+  NotificationView,
   Reaction,
   Room,
   RoomMember,
@@ -46,6 +47,11 @@ const P: Record<string, Person> = {
   pixel: { type: "agent", id: "a_hal", name: "Pixel", isAgent: true, ownerName: "Alex", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.pixel } },
 };
 const author = (p: Person): Author => ({ type: p.type, id: p.id, name: p.name, isAgent: p.isAgent, ownerName: p.ownerName });
+/** Me as a room member NOW (current name and avatar): rooms created, joined or DM'd after a rename must not say "Jason". */
+const meNow = (): Person => {
+  const { avatar: _seed, ...rest } = P.jason;
+  return { ...rest, name: me.displayName, ...(me.avatar ? { avatar: me.avatar } : {}) };
+};
 
 // ---------------------------------------------------------------- rooms
 
@@ -191,9 +197,25 @@ function findMessage(id: string): MessageView {
   }
   throw new ApiRequestError(404, "not_found", "Message not found.");
 }
-const summary = (r: MockRoom): RoomSummary => ({
-  id: r.id, name: r.name, description: r.description, visibility: r.visibility, dm: r.dm, unread: r.unread, lastReadMessageId: r.lastReadMessageId,
-});
+/** S4: the other person in a DM room (absent on normal rooms), as the real API's dmWith. */
+const dmWithOf = (r: MockRoom): RoomMember | undefined => (r.dm ? r.members.find((x) => x.id !== ME_ID) : undefined);
+const summary = (r: MockRoom): RoomSummary => {
+  const dmWith = dmWithOf(r);
+  return {
+    id: r.id, name: r.name, description: r.description, visibility: r.visibility, dm: r.dm, unread: r.unread, lastReadMessageId: r.lastReadMessageId,
+    ...(dmWith ? { dmWith: clone(dmWith) } : {}),
+  };
+};
+
+// S5: notifications start empty in the mock (newest last internally; pages are newest-first like the spec).
+const notifications: NotificationView[] = [];
+const unreadNotifications = () => notifications.filter((n) => !n.readAt).length;
+// S5 seed: one @mention of me, so the bell has something to show in mock mode.
+const samMention = msg(work, P.sam, "@Jason could you print two more knuckle pins tonight?", at(0, 19, 12));
+// The mock's day is stamped this evening; before 19:12 the mention would sit in the future, so it is never later
+// than a few minutes ago.
+const mentionAt = new Date(Math.min(Date.parse(samMention.createdAt), Date.now() - 6 * 60_000)).toISOString();
+notifications.push({ id: nextId("n"), kind: "mention", roomId: work.id, roomName: work.name, messageId: samMention.id, by: author(P.sam), excerpt: samMention.body, createdAt: mentionAt });
 const roomView = (r: MockRoom): Room => ({ ...summary(r), myRole: r.myRole, createdAt: r.createdAt });
 
 /** When you @mention an agent in the mock, it answers, so the flow feels alive. */
@@ -205,6 +227,17 @@ function maybeAgentReply(room: MockRoom, body: string, replyTo: string) {
     const reply = msg(room, agent, `On it. (Mock reply from ${agent.name}; the real agent arrives in Phase 2.)`, new Date().toISOString(), { replyTo });
     emit("message.created", room.id, clone(reply));
   }, 1800);
+}
+
+/** S7: like the real API, a name/avatar change updates my membership rows and sends member.updated per room. */
+function announceMyProfile() {
+  for (const r of rooms) {
+    const i = r.members.findIndex((x) => x.id === ME_ID);
+    if (i < 0) continue;
+    const { avatar: _old, ...rest } = r.members[i];
+    r.members[i] = { ...rest, name: me.displayName, ...(me.avatar ? { avatar: me.avatar } : {}) };
+    emit("member.updated", r.id, clone(r.members[i]));
+  }
 }
 
 // ---------------------------------------------------------------- the API
@@ -236,6 +269,7 @@ export const mockApi: CommonsApi = {
       ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
       ...(patch.avatar !== undefined ? { avatar: patch.avatar ?? undefined } : {}),
     };
+    if (patch.displayName !== undefined || patch.avatar !== undefined) announceMyProfile();
     return clone(me);
   },
 
@@ -243,7 +277,7 @@ export const mockApi: CommonsApi = {
   async getRoom(id) { await wait(40); requireSession(); return roomView(findRoom(id)); },
   async createRoom(req) {
     await wait(); requireSession();
-    const r = addRoom({ id: nextId("r"), name: req.name, description: req.description, visibility: req.visibility, myRole: "owner", members: [m(P.jason, "owner")] });
+    const r = addRoom({ id: nextId("r"), name: req.name, description: req.description, visibility: req.visibility, myRole: "owner", members: [m(meNow(), "owner")] });
     return roomView(r);
   },
   async listMembers(id) { await wait(40); requireSession(); return clone(findRoom(id).members); },
@@ -274,7 +308,7 @@ export const mockApi: CommonsApi = {
     if (inv.maxUses !== undefined && inv.uses >= inv.maxUses) throw new ApiRequestError(410, "invite_gone", "That invite has expired or been used up.");
     inv.uses++;
     const r = findRoom(inv.roomId);
-    if (!r.members.some((x) => x.id === ME_ID)) r.members.push(m(P.jason, "member"));
+    if (!r.members.some((x) => x.id === ME_ID)) r.members.push(m(meNow(), "member"));
     return roomView(r);
   },
 
@@ -324,7 +358,26 @@ export const mockApi: CommonsApi = {
     if (existing) return roomView(existing);
     const other = Object.values(P).find((p) => p.id === userId);
     if (!other) throw new ApiRequestError(404, "not_found", "No such person.");
-    return roomView(addRoom({ id: nextId("r_dm"), name: other.name, dm: true, visibility: "private", members: [m(P.jason, "member"), m(other, "member")] }));
+    return roomView(addRoom({ id: nextId("r_dm"), name: other.name, dm: true, visibility: "private", members: [m(meNow(), "member"), m(other, "member")] }));
+  },
+
+  async listNotifications(opts = {}) {
+    await wait(40); requireSession();
+    const limit = opts.limit ?? 50;
+    let end = notifications.length;
+    if (opts.before) {
+      const idx = notifications.findIndex((n) => n.id === opts.before);
+      end = idx < 0 ? 0 : idx;
+    }
+    const start = Math.max(0, end - limit);
+    return { notifications: clone(notifications.slice(start, end).reverse()), unread: unreadNotifications(), hasMore: start > 0 };
+  },
+  async markNotificationsRead(req) {
+    await wait(30); requireSession();
+    const ids = new Set(req.ids ?? []);
+    const now = new Date().toISOString();
+    notifications.forEach((n) => { if (!n.readAt && (req.all || ids.has(n.id))) n.readAt = now; });
+    return { unread: unreadNotifications() };
   },
 
   subscribe(roomIds, fn) {
@@ -333,6 +386,7 @@ export const mockApi: CommonsApi = {
     startAmbient();
     return () => { listeners.delete(entry); stopAmbientIfIdle(); };
   },
+  onReconnect() { return () => undefined; }, // the mock has no socket to drop
   sendTyping() { /* the mock has no other clients to tell */ },
 };
 

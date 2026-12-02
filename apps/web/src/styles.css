@@ -216,3 +216,32 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 @media (prefers-reduced-motion: reduce) {
   .rail-left, .rail-right { transition: none; }
 }
+
+/* ------------------------------------------------------------------ S5 notification bell (room header) */
+.nbell { position: relative; flex: none; display: inline-flex; }
+.nbell-btn { position: relative; display: inline-flex; align-items: center; padding: 4px; }
+.nbell-btn[aria-expanded="true"] { color: var(--accent); }
+.nbell-badge { position: absolute; top: -4px; right: -6px; background: var(--pink); color: var(--navy); font-size: 7px; padding: 2px 3px; line-height: 1; min-width: 12px; text-align: center; }
+.nbell-panel { position: absolute; top: calc(100% + 10px); right: -6px; z-index: 25; width: min(380px, 92vw); max-height: min(70vh, 540px); overflow-y: auto;
+  display: flex; flex-direction: column; background: var(--navy2); border: 2px solid var(--line); box-shadow: 4px 4px 0 var(--navy); }
+.nbell-head { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; background: var(--navy2); border-bottom: 2px solid var(--line); }
+.nbell-head > .pix { font-size: 8px; color: var(--accent); }
+.nbell-all { background: none; border: 2px solid var(--line); color: var(--dim); font-size: 6px; padding: 5px 6px; cursor: pointer; }
+.nbell-all:hover:not(:disabled) { color: var(--cream); border-color: var(--dim); }
+.nbell-all:disabled { opacity: .5; cursor: default; }
+.nbell-list { list-style: none; margin: 0; padding: 0; }
+.nbell-item { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line);
+  padding: 9px 12px; color: var(--dim); font-size: 14px; cursor: pointer; }
+.nbell-item:hover { background: rgba(255, 255, 255, .03); color: var(--cream); }
+.nbell-item.unread { color: var(--cream); box-shadow: inset 3px 0 0 var(--accent); background: rgba(242, 165, 65, .06); }
+.nbell-item.gone { cursor: default; }
+.nbell-item b { font-weight: 600; }
+.nbell-line { overflow-wrap: anywhere; }
+.nbell-excerpt { font-size: 13px; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.nbell-time { font-size: 12px; color: var(--dim); }
+.nbell-empty { font-size: 8px; line-height: 1.8; padding: 12px; margin: 0; }
+.nbell-more { align-self: center; margin: 10px; }
+
+@media (max-width: 760px) {
+  .nbell-panel { position: fixed; top: 54px; left: 8px; right: 8px; width: auto; max-height: calc(100dvh - 70px); }
+}

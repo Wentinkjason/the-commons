@@ -1,0 +1,49 @@
+// S5 notifications: REST routes. Shapes match packages/shared (NotificationsPage, MarkNotificationsReadRequest).
+// WHY its own plugin: registered in app.ts by the 2026-12-01 scaffold so S4/S5/S7 never race on app.ts.
+//   GET  /api/v1/notifications?before=&limit=   -> NotificationsPage (mine, newest first, + my unread count)
+//   POST /api/v1/notifications/read {ids}|{all:true} -> { unread }   (no audit row: the reader's own bookkeeping)
+// The live half (notification.created on the user channel) is publishCreated in ./service.ts, called by chat.
+// Works when: notifications.test.ts passes. Stale when: notification kinds or agent notifications arrive.
+import type { FastifyInstance } from "fastify";
+import type { MarkNotificationsReadRequest } from "@commons/shared";
+import { requireActor, type Ctx } from "../core/common.js";
+import {
+  DEFAULT_NOTIFICATIONS_PAGE, MAX_MARK_IDS, MAX_NOTIFICATIONS_PAGE, listNotifications, markNotificationsRead,
+} from "./service.js";
+
+export async function notificationsPlugin(app: FastifyInstance, ctx: Ctx) {
+  app.get<{ Querystring: { before?: string; limit?: number } }>(
+    "/api/v1/notifications",
+    {
+      preHandler: requireActor,
+      schema: {
+        querystring: {
+          type: "object",
+          properties: {
+            before: { type: "string", maxLength: 64 },
+            limit: { type: "integer", minimum: 1, maximum: MAX_NOTIFICATIONS_PAGE, default: DEFAULT_NOTIFICATIONS_PAGE },
+          },
+        },
+      },
+    },
+    async (req) => listNotifications(ctx, req.actor!, req.query),
+  );
+
+  app.post<{ Body: MarkNotificationsReadRequest }>(
+    "/api/v1/notifications/read",
+    {
+      preHandler: requireActor,
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            ids: { type: "array", maxItems: MAX_MARK_IDS, items: { type: "string", maxLength: 64 } },
+            all: { type: "boolean" },
+          },
+        },
+      },
+    },
+    async (req) => markNotificationsRead(ctx, req.actor!, req.body ?? {}),
+  );
+}

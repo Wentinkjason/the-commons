@@ -8,6 +8,7 @@
     "dev:real": "vite --mode real",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "smoke": "node e2e/smoke.mjs"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
     "@vitejs/plugin-react": "^4.3.0",
     "puppeteer-core": "^23.11.1",
     "typescript": "^5.6.0",
-    "vite": "^5.4.0"
+    "vite": "^5.4.0",
+    "vitest": "^2.1.0"
   }
 }

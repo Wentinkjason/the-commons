@@ -8,13 +8,17 @@ import { MIN_PASSWORD_LENGTH } from "./password.js";
 import { LoginLimiter } from "./rate-limit.js";
 import { resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
 import { HttpError } from "../errors.js";
+import type { EventBus } from "../live/bus.js";
 import { login, logout, normalizeEmail, signup, toMe, updateProfile } from "./service.js";
+import { announceProfileChange } from "./profile-live.js";
 
 declare module "fastify" {
   interface FastifyRequest {
     actor: Actor | null;
     user: UserRow | null;
     sessionId: string | null;
+    /** When that session expires as of this request (the websocket hub closes the socket then). */
+    sessionExpiresAt: Date | null;
   }
 }
 
@@ -24,6 +28,8 @@ export interface AccountsOptions {
   db: Db;
   limiter?: LoginLimiter;
   secureCookies?: boolean;
+  /** Live-event bus: S7 publishes member.updated through it when PATCH /me changes name or avatar (profile-live.ts). */
+  bus?: EventBus;
 }
 
 // Wrapped in fastify-plugin (see bottom) so the CSRF + session hooks and error handler cover every route,
@@ -47,6 +53,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   app.decorateRequest("actor", null);
   app.decorateRequest("user", null);
   app.decorateRequest("sessionId", null);
+  app.decorateRequest("sessionExpiresAt", null);
 
   // CSRF: browsers can't add a custom header cross-site without a CORS preflight, and we allow no CORS.
   app.addHook("onRequest", async (req, reply) => {
@@ -67,6 +74,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     req.user = s.user;
     req.actor = { type: "user", id: s.user.id };
     req.sessionId = s.sessionId;
+    req.sessionExpiresAt = s.expiresAt;
     if (s.slid) setSessionCookie(reply, s.sessionId);
   });
 
@@ -139,7 +147,16 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
 
   // Idempotent: 204 with or without a live session; the audit row is written only when a session died.
   app.post("/api/v1/auth/logout", async (req, reply) => {
-    if (req.actor && req.sessionId) await logout(db, req.actor, req.sessionId, { ip: req.ip });
+    if (req.actor && req.sessionId) {
+      await logout(db, req.actor, req.sessionId, { ip: req.ip });
+      // Close the websockets this session opened (live/hub.ts), on every process. Best-effort: the session row is
+      // already gone, so a bus failure must not turn the logout into an error.
+      try {
+        await opts.bus?.publishSessionEnded(req.sessionId);
+      } catch {
+        /* sockets still end at their next expiry check or on reconnect (401) */
+      }
+    }
     clearSessionCookie(reply);
     return reply.code(204).send();
   });
@@ -163,7 +180,13 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         },
       },
     },
-    async (req) => toMe(await updateProfile(db, req.actor!, req.body, { ip: req.ip })),
+    async (req) => {
+      const before = req.user!;
+      const user = await updateProfile(db, req.actor!, req.body, { ip: req.ip });
+      // S7: name/avatar changes go live to every room this person is in (after commit; never fails the PATCH).
+      if (opts.bus) await announceProfileChange({ db, bus: opts.bus }, before, user);
+      return toMe(user);
+    },
   );
 }
 

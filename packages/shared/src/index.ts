@@ -13,6 +13,8 @@ export const EVENTS = [
   "member.joined",
   "member.left",
   "typing",
+  "member.updated", // S7: a member's displayName/avatar changed; data = RoomMember (see contract block at the end)
+  "notification.created", // S5: user-scoped, not room-scoped; data = NotificationView (see contract block at the end)
   // later phases
   "card.updated",
   "game.state",
@@ -70,6 +72,8 @@ export interface RoomSummary {
   description?: string;
   visibility: RoomVisibility;
   dm?: boolean;
+  /** S4: the other person in a DM (dm: true). Absent on normal rooms. */
+  dmWith?: RoomMember;
   unread: number;
   lastReadMessageId?: string;
 }
@@ -113,3 +117,51 @@ export interface InvitePreview { code: string; room: { id: string; name: string;
 
 export interface TypingEvent { roomId: string; actor: Author }
 export interface ApiError { error: string; message?: string }
+
+// ============================================================================================================
+// ---- Contract: S4 DMs, S5 notifications, S7 live profile updates (scaffold, 2026-12-01; additive only) ----
+// WHY here: three slices are built in parallel against these names, so they are fixed once, before any of them.
+// Works when: API, web client and mock all compile against these and the slice tests in PHASE1-SPEC S4/S5/S7 pass.
+// Stale when: a slice ships a shape that differs from this block (then this block, not the slice, is wrong: fix it).
+//
+// Wire rules:
+//   - "member.updated" is a ROOM event (ServerEvent.roomId = the room). Its data is the changed member's RoomMember
+//     (name, avatar, role in that room, ...), never an email or any other private account field. Sent once per
+//     room the member is in, to sockets subscribed to that room, when PATCH /me changes displayName or avatar.
+//   - "notification.created" is a USER-scoped event: delivered to every socket of the notified user, whatever rooms
+//     they subscribed to, and to nobody else. Its data is a NotificationView; ServerEvent.roomId is the
+//     notification's roomId, or "" when it has none.
+// ============================================================================================================
+
+/** S4: POST /api/v1/dms. Response is a Room with dm: true and dmWith set (the existing DM if the pair has one). */
+export interface OpenDmRequest { userId: string }
+
+/** S5: what kinds of notification exist. Only @mentions for now (chat/service.ts writes them). */
+export type NotificationKind = "mention";
+
+/**
+ * S5: one notification as the web reads it (GET /api/v1/notifications row, and notification.created data).
+ * When the room or message is gone, or the reader has left the room, only {id, kind, excerpt?, createdAt, readAt}
+ * are present (no roomId/roomName/dm/messageId/by): "no roomId" is how a client tells it can't be opened.
+ * `excerpt` is absent when the message is deleted or gone (deleted text is never read back); on an open row it is
+ * cut from the message's current (edited) body.
+ */
+export interface NotificationView {
+  id: string;
+  kind: NotificationKind;
+  roomId?: string;
+  roomName?: string;
+  /** S5 (added while building): the room is a DM, so the web says "in a direct message" rather than a room name. */
+  dm?: boolean;
+  messageId?: string;
+  by?: Author;
+  excerpt?: string;
+  createdAt: string;
+  readAt?: string;
+}
+
+/** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
+export interface NotificationsPage { notifications: NotificationView[]; unread: number; hasMore: boolean }
+
+/** S5: POST /api/v1/notifications/read — mark the given ids, or everything with all: true. Response: { unread: number }. */
+export interface MarkNotificationsReadRequest { ids?: string[]; all?: boolean }

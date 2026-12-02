@@ -5,21 +5,18 @@
 // { rows, palette?, size? } and nothing else. Output is crisp SVG (crispEdges, one rect per
 // horizontal run of same-colour pixels), so it scales to any size without blur.
 import { memo } from "react";
+import { PALETTE } from "@commons/shared";
 
-/** The mockup's palette. Keys are single characters used in sprite rows. */
-export const DEFAULT_PALETTE: Record<string, string> = {
-  k: "#14183a", // navy (outline / dark)
-  h: "#3a2a24", // hair brown
-  s: "#f0c8a0", // skin
-  g: "#c9d3e0", // glass / light grey
-  w: "#f3e9d2", // cream
-  b: "#6c8fd0", // blue
-  r: "#ef6f8c", // pink-red
-  y: "#f2a541", // accent orange
-  c: "#6cc7e0", // cyan
-  m: "#8a8fb5", // muted lilac grey
-  e: "#14183a", // eyes
-};
+/**
+ * The ONE site palette (packages/shared/src/sprite.ts), as key -> hex.
+ * WHY derived, not copied: this file used to carry its own 11-key copy of the mockup palette. The shared palette
+ * grew (night, umber, tan, leaf, the unlockables) and every pixel drawn in a newer colour rendered transparent in
+ * the room while the server and the editor accepted it. Found 2026-12-01 in the first real room, on Ren's own avatar.
+ * Stale when: sprites get per-member palettes on purpose (then this stays the fallback only).
+ */
+export const DEFAULT_PALETTE: Record<string, string> = Object.fromEntries(
+  Object.entries(PALETTE).map(([key, color]) => [key, color.hex]),
+);
 
 export interface SpriteProps {
   rows: string[];

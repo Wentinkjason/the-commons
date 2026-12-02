@@ -1,7 +1,7 @@
 // First cut of PLAN §6. Phase 1 tables are live; later-phase tables are listed at the bottom as comments
 // so the shape is visible without migrating things we don't use yet.
 import {
-  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer,
+  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const memberType = pgEnum("member_type", ["user", "agent"]);
@@ -47,7 +47,11 @@ export const rooms = pgTable("rooms", {
   createdBy: uuid("created_by").notNull().references(() => users.id),
   settings: jsonb("settings").notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+  // S4: set only on DM rooms: the two members' keys sorted, e.g. "user:<a>|user:<b>". The unique index makes
+  // "one DM per pair" a database rule, so two people opening the same DM at the same instant get one room.
+  // NULL on every other room (Postgres unique indexes let NULLs repeat).
+  dmKey: text("dm_key"),
+}, (t) => [uniqueIndex("rooms_dm_key").on(t.dmKey)]);
 
 export const roomMembers = pgTable("room_members", {
   roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),

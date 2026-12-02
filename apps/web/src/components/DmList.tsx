@@ -1,0 +1,60 @@
+// S4 direct messages, the two read-side pieces: DmList (the DIRECT group under the rooms in the left rail) and
+// DmTitle (a DM's header shows the person, not a room name).
+// WHY its own file: RoomList/RoomView are shared with the other Phase 1 slices; keeping DM rendering here leaves
+// those files with one line of wiring each.
+// Works when: a DM (RoomSummary with dm: true + dmWith from GET /rooms) shows under DIRECT with that person's avatar,
+// name and unread badge, and opening it shows them in the header; at phone width the list lives in the rooms drawer.
+// Stale when: DMs get more than two people (one dmWith no longer describes the room) or agents become DM-able
+// (then the agent badge here is the first thing to check).
+// Names are user text: always rendered as React text children, never as HTML.
+import type { RoomMember, RoomSummary } from "@commons/shared";
+import { Link } from "react-router-dom";
+import { AgentBadge } from "./AgentBadge";
+import { Avatar } from "./Avatar";
+import "./Dm.css";
+
+export interface DmListProps {
+  dms: RoomSummary[];
+  activeId?: string;
+  onNavigate?: () => void;
+}
+
+export function DmList({ dms, activeId, onNavigate }: DmListProps) {
+  if (dms.length === 0) return null;
+  return (
+    <>
+      <h4 className="pix">DIRECT</h4>
+      <div className="roomgroup">
+        {dms.map((r) => {
+          const who = r.dmWith;
+          const name = who?.name ?? r.name;
+          return (
+            <Link
+              key={r.id}
+              to={`/r/${r.id}`}
+              className={`roomlink dmlink${r.id === activeId ? " on" : ""}${r.unread ? " unread" : ""}`}
+              aria-current={r.id === activeId ? "page" : undefined}
+              aria-label={`Direct message with ${name}${r.unread ? `, ${r.unread} unread` : ""}`}
+              onClick={onNavigate}
+            >
+              <Avatar name={name} isAgent={who?.isAgent ?? false} avatar={who?.avatar} size={22} />
+              <span className="roomname">{name}</span>
+              {r.unread > 0 && <span className="badge pix" aria-hidden="true">{r.unread > 99 ? "99+" : r.unread}</span>}
+            </Link>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/** Header for a DM: the other person's avatar and name in place of "#ROOM". */
+export function DmTitle({ member }: { member: RoomMember }) {
+  return (
+    <span className="dm-title">
+      <Avatar name={member.name} isAgent={member.isAgent} avatar={member.avatar} size={28} />
+      <span className="dm-title-name">{member.name}</span>
+      {member.isAgent && <AgentBadge ownerName={member.ownerName} />}
+    </span>
+  );
+}

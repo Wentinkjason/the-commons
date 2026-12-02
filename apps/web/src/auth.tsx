@@ -12,6 +12,8 @@ interface AuthState {
   signup: (req: SignupRequest) => Promise<void>;
   logout: () => Promise<void>;
   updateMe: (patch: MePatch) => Promise<void>;
+  /** S7: re-read GET /me (my profile changed elsewhere, seen via member.updated). Never throws. */
+  refreshMe: () => Promise<void>;
 }
 
 const Ctx = createContext<AuthState | null>(null);
@@ -26,7 +28,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signup = useCallback(async (req: SignupRequest) => setMe(await api.signup(req)), []);
   const logout = useCallback(async () => { await api.logout(); setMe(undefined); }, []);
   const updateMe = useCallback(async (patch: MePatch) => setMe(await api.updateMe(patch)), []);
-  return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe }}>{children}</Ctx.Provider>;
+  const refreshMe = useCallback(async () => { try { setMe(await api.me()); } catch { /* keep what we have */ } }, []);
+  return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe, refreshMe }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthState {

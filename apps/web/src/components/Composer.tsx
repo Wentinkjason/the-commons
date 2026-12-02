@@ -7,6 +7,8 @@ import { Avatar } from "./Avatar";
 
 export interface ComposerProps {
   roomName: string;
+  /** S4: a DM reads "Message @Name", not "#Name". */
+  dm?: boolean;
   members: RoomMember[];
   replyTo?: MessageView;
   onCancelReply: () => void;
@@ -24,7 +26,7 @@ function mentionQuery(text: string, caret: number): { start: number; q: string }
   return { start: caret - m[2].length - 1, q: m[2].toLowerCase() };
 }
 
-export function Composer({ roomName, members, replyTo, onCancelReply, onSend, onTyping }: ComposerProps) {
+export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend, onTyping }: ComposerProps) {
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
   const [pick, setPick] = useState(0);
@@ -131,8 +133,8 @@ export function Composer({ roomName, members, replyTo, onCancelReply, onSend, on
             ref={ref}
             rows={1}
             value={text}
-            placeholder={`Message #${roomName} — @ to mention a person or agent`}
-            aria-label={`Message #${roomName}`}
+            placeholder={`Message ${dm ? "@" : "#"}${roomName} — @ to mention a person or agent`}
+            aria-label={`Message ${dm ? "@" : "#"}${roomName}`}
             maxLength={MAX + 200}
             onChange={(e) => {
               setText(e.target.value);

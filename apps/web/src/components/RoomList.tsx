@@ -7,6 +7,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { USE_MOCK } from "../api/client";
 import { Avatar } from "./Avatar";
+import { DmList } from "./DmList";
 
 const DOT_COLOURS = ["var(--accent)", "var(--green)", "var(--cyan)", "var(--pink)"];
 
@@ -81,12 +82,7 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom }: Room
       )}
       <div className="roomgroup">{groups.map(item)}</div>
       {onCreateRoom && <NewRoom onCreate={onCreateRoom} />}
-      {dms.length > 0 && (
-        <>
-          <h4 className="pix">DIRECT</h4>
-          <div className="roomgroup">{dms.map(item)}</div>
-        </>
-      )}
+      <DmList dms={dms} activeId={activeId} onNavigate={onNavigate} />{/* S4 */}
       {me && (
         <Link to="/profile" className="me-link" onClick={onNavigate}>
           <Avatar name={me.displayName} isAgent={false} avatar={me.avatar ?? undefined} size={28} />
