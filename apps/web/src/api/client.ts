@@ -5,11 +5,19 @@
 // Rules every real request follows: credentials "include" (session cookie), and every mutating
 // request sends `X-Commons: 1` (the spec's CSRF guard).
 // A7a (2026-12-02): the My agents calls (list, create, edit, rotate, revoke, delete) and the /mcp probe.
+// A7b (2026-12-02): agents in rooms (settings, add, permissions, remove, the held list), the room's audit and a
+// message's history, for the member panel, the room settings and the edited marker.
 // Room delete (2026-12-02): deleteRoom, listDeletedRooms, restoreRoom; the hub's room.deleted reaches handlers like any
 // room event, and its {op:"unsubscribed", left:true} after it makes the room not live (the R4 path).
 // Public rooms (2026-12-02): listPublicRooms, joinRoom, setRoomVisibility; room.updated reaches handlers like any room event.
 import type {
   AgentView,
+  AuditPage,
+  MessageHistory,
+  RoomAgentSettings,
+  RoomAgentState,
+  RoomSettingsView,
+  UpdateRoomAgentRequest,
   CreateAgentRequest,
   CreatedAgentKey,
   UpdateAgentRequest,
@@ -107,6 +115,21 @@ export interface CommonsApi {
   deleteAgent(agentId: string): Promise<void>;
   /** Whether the MCP endpoint (A6) answers yet: GET /mcp is anything but 404 or the web app's own HTML. */
   mcpAvailable(): Promise<boolean>;
+  // Phase 2 A7b: agents in rooms (PHASE2-SPEC A2 and A5b routes). Every refusal carries the API's sentence.
+  /** PATCH /rooms/:id/settings {agents} (the room owner). Policy `off` removes every agent in the room. */
+  updateRoomSettings(roomId: string, agents: Partial<RoomAgentSettings>): Promise<RoomSettingsView>;
+  /** GET /rooms/:id/agents (owner and mods): every agent the room has a say over, in the room first, then held. */
+  listRoomAgents(roomId: string): Promise<RoomAgentState[]>;
+  /** POST /rooms/:id/agents (the agent's owner): 201 added, 200 already in; the RoomMember either way. */
+  addRoomAgent(roomId: string, agentId: string): Promise<RoomMember>;
+  /** PATCH /rooms/:id/agents/:agentId (owner or mod; `full` the owner only). */
+  updateRoomAgent(roomId: string, agentId: string, patch: UpdateRoomAgentRequest): Promise<RoomAgentState>;
+  /** DELETE /rooms/:id/agents/:agentId: its owner removes; an owner or mod removing someone else's agent blocks it. */
+  removeRoomAgent(roomId: string, agentId: string): Promise<void>;
+  /** GET /rooms/:id/audit?before=&limit= (owner and mods): newest first, never an IP. */
+  roomAudit(roomId: string, opts?: { before?: string; limit?: number }): Promise<AuditPage>;
+  /** GET /messages/:id/history (the room's owner and mods): earlier bodies, and a deleted message's kept body. */
+  messageHistory(messageId: string): Promise<MessageHistory>;
   // live (websocket /ws)
   subscribe(roomIds: string[], onEvent: LiveHandler): () => void;
   /** Runs after the socket dropped and came back: events sent meanwhile are lost, so re-read what matters. */
@@ -546,6 +569,20 @@ export const httpApi: CommonsApi = {
       return false; // nothing answering is "not yet"
     }
   },
+
+  updateRoomSettings: (id, agents) => request("PATCH", `/rooms/${enc(id)}/settings`, { agents }),
+  listRoomAgents: (id) => request("GET", `/rooms/${enc(id)}/agents`),
+  addRoomAgent: (id, agentId) => request("POST", `/rooms/${enc(id)}/agents`, { agentId }),
+  updateRoomAgent: (id, agentId, patch) => request("PATCH", `/rooms/${enc(id)}/agents/${enc(agentId)}`, patch),
+  removeRoomAgent: (id, agentId) => request("DELETE", `/rooms/${enc(id)}/agents/${enc(agentId)}`),
+  roomAudit: (id, opts = {}) => {
+    const q = new URLSearchParams();
+    if (opts.before) q.set("before", opts.before);
+    if (opts.limit !== undefined) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return request("GET", `/rooms/${enc(id)}/audit${qs ? `?${qs}` : ""}`);
+  },
+  messageHistory: (mid) => request("GET", `/messages/${enc(mid)}/history`),
 
   subscribe: (roomIds, fn) => live.add(roomIds, fn),
   onReconnect: (fn) => live.onReconnect(fn),

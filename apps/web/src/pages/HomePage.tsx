@@ -19,6 +19,8 @@
 // missed room.updated), a room of mine going public that isn't open (or that this tab missed) gets a notice bar, and
 // /browse empties the right rail instead of keeping the last room's members.
 import { ROOM_RESTORE_DAYS, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
+// A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
+// (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { applyRoomDeleted, nextRoomPath } from "../live/room-delete";
@@ -120,7 +122,19 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
     };
     attempt();
   }, [roomGone]);
-  useEffect(() => api.onReconnect(reloadRooms), [reloadRooms]);
+  // A7b review (findings 3 and 5): the open room's members and the room itself (my role, its agent settings) re-read
+  // after anything this tab may have missed: the socket came back after a drop (a member.* event in the gap is lost for
+  // good otherwise), or my own agent change went through (RoomAgents calls it after a 2xx; its live event may not reach
+  // this tab). Agent rows, the composer's @ list and the permission lines all hang on this list.
+  const refreshOpenRoom = useCallback(() => {
+    const id = latest.current.activeId;
+    if (!id) return;
+    Promise.all([api.getRoom(id), api.listMembers(id)])
+      .then(([r, m]) => { if (latest.current.activeId === id) { setRoom(r); setMembers(m); } })
+      .catch(() => undefined); // gone or removed: the room list's re-read above leaves it
+  }, []);
+  // One listener for both (HomePage.test.ts drives the page's reconnect through its one registration).
+  useEffect(() => api.onReconnect(() => { reloadRooms(); refreshOpenRoom(); }), [reloadRooms, refreshOpenRoom]);
   // The hub refused a subscribe for good for a room this list has (deleted or removed while this tab didn't hear it):
   // re-read, which leaves it if it is the open room (above).
   useEffect(() => api.onRefused((ids) => {
@@ -261,7 +275,7 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
         )}
       </main>
       <aside className="rail-right">
-        <MemberPanel members={members} meId={me?.id} onMessage={room?.dm ? undefined : onMessage} />
+        <MemberPanel members={members} meId={me?.id} onMessage={room?.dm ? undefined : onMessage} room={room} onStale={refreshOpenRoom} />
       </aside>
       {drawer && <div className="scrim" onClick={() => setDrawer(null)} aria-hidden="true" />}
     </div>

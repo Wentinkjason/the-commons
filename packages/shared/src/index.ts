@@ -403,6 +403,11 @@ export interface MessageHistory {
   deleted?: boolean;
   deletedAt?: string;
   revisions: MessageRevisionView[];
+  /**
+   * A7b (2026-12-02): the agents the message named by id (MessageView.agentMentions), kept on a deleted message too
+   * (its rows stay); absent when none. People only read history, so every id is shown. Edits never change it.
+   */
+  agentMentions?: string[];
 }
 
 // ============================================================================================================

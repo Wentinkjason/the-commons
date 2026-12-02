@@ -7,11 +7,14 @@
 // Why: an agent's owner and a room's mods need to see what an agent did and what was done to it, and an injection
 // posted into a room must not be edit-able or delete-able out of the record.
 // How to tell it works: audit/audit.test.ts.
+// A7b (2026-12-02): messageHistory also carries agentMentions (the agents the message named by id), so the history
+// view highlights what the room showed; tested in chat/mention-views.test.ts.
 // What makes it stale: a new agent action outside the room filter's three clauses (it won't show in a room's audit),
-// A7b (the popover reads these: add fields to the shared AuditEntry first), a person-facing audit view (Phase 3).
+// the web's AGENT ACTIVITY view (components/agent-activity.ts) needing a field (add it to the shared AuditEntry first),
+// a person-facing audit view (Phase 3).
 import { and, asc, desc, eq, inArray, like, or, sql, type SQL } from "drizzle-orm";
 import type { Actor, AuditEntry, AuditPage, MessageHistory } from "@commons/shared";
-import { agents, auditLog, messageRevisions, messages, roomMembers } from "../db/schema.js";
+import { agents, auditLog, messageMentions, messageRevisions, messages, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { canonId, isModerator, isUuid, keyOf, loadAuthors, requireMember, type Ctx, type Tx } from "../core/common.js";
 
@@ -147,6 +150,13 @@ export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string):
     .orderBy(asc(messageRevisions.replacedAt), asc(messageRevisions.id));
   const who = [{ type: msg.authorType, id: msg.authorId }, ...revs.map((r) => ({ type: r.byType, id: r.byId }))];
   const authors = await loadAuthors(ctx.db, who);
+  // A7b: the agents it named by id, as pages and events carry them (MessageView.agentMentions), kept for a deleted
+  // message as its body is. Only people reach this route, so every id is shown (A4a's agentMentionsFor is for agents).
+  const named = await ctx.db
+    .select({ id: messageMentions.memberId })
+    .from(messageMentions)
+    .where(and(eq(messageMentions.messageId, msg.id), eq(messageMentions.memberType, "agent")))
+    .orderBy(asc(messageMentions.memberId));
   return {
     messageId: msg.id,
     roomId: msg.roomId,
@@ -160,5 +170,6 @@ export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string):
       replacedAt: r.replacedAt.toISOString(),
       by: authors.get(keyOf({ type: r.byType, id: r.byId }))!,
     })),
+    ...(named.length ? { agentMentions: named.map((n) => n.id) } : {}),
   };
 }

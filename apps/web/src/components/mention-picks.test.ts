@@ -25,11 +25,15 @@ const room = [hal, sam, samLee, halvard];
 class Draft {
   text = "";
   picked: Picked[] = [];
-  /** Replace the whole text (what a textarea onChange hands over). */
-  set(next: string) {
-    this.picked = track(this.picked, this.text, next);
+  /** Replace the whole text (what a textarea onChange hands over), with the caret where the textarea puts it. */
+  set(next: string, caret?: number) {
+    this.picked = track(this.picked, this.text, next, caret);
     this.text = next;
     return this;
+  }
+  /** Select [from, to) and press Backspace: the caret ends at `from` (A7b repair: the composer passes it). */
+  cut(from: number, to: number) {
+    return this.set(this.text.slice(0, from) + this.text.slice(to), from);
   }
   /** Type at the end. */
   type(s: string) {
@@ -138,5 +142,47 @@ describe("mentionsToSend", () => {
     expect(tail.set(tail.text.trimEnd() + "_9").sends()).toEqual([]); // "@Hal_9"
     expect(new Draft().pick(halvard).type("hi").sends()).toEqual([{ type: "user", id: "u3" }]);
     expect(new Draft().pick(hal).type(", ").pick(hal).type("again").sends()).toEqual([{ type: "agent", id: "a1" }]); // once
+  });
+});
+
+// A7b review (finding 4): the picked "@Name " deleted right before an identical "@Name" typed by hand. Read from the
+// text alone the deletion looks like the SECOND token going and the pick lived on over hand-typed text, so the agent
+// was mentioned by id for a name nobody picked. The composer now hands track() the caret: the edit ends there.
+describe("A7b review: a deleted pick before an identical hand-typed name", () => {
+  it("drops the pick when its own token is deleted, and keeps it when the hand-typed twin is deleted", () => {
+    const twin = new Draft().pick(hal).type("@Hal twin"); // "@Hal @Hal twin": the first is picked, the second typed
+    expect(twin.text).toBe("@Hal @Hal twin");
+    expect(twin.sends()).toEqual([{ type: "agent", id: "a1" }]);
+    twin.cut(0, 5); // the picked "@Hal " selected and deleted: "@Hal twin", all of it typed by hand
+    expect(twin.text).toBe("@Hal twin");
+    expect(twin.picked).toEqual([]);
+    expect(twin.sends()).toEqual([]);
+    // The other way round: the hand-typed one deleted, the pick stays where it was.
+    const keep = new Draft().pick(hal).type("@Hal twin");
+    keep.cut(5, 10); // "@Hal twin" with the picked span at 0 untouched
+    expect(keep.text).toBe("@Hal twin");
+    expect(keep.sends()).toEqual([{ type: "agent", id: "a1" }]);
+    // Typing right after the pick, caret known: the pick stays.
+    const after = new Draft().pick(hal);
+    after.set("@Hal x", 6);
+    expect(after.sends()).toEqual([{ type: "agent", id: "a1" }]);
+    // A caret that doesn't fit the change (its tail isn't the old text's tail) falls back to the text diff.
+    const odd = new Draft().pick(hal).type("hi");
+    odd.set("@Hal hi!", 2);
+    expect(odd.sends()).toEqual([{ type: "agent", id: "a1" }]);
+  });
+});
+
+// A7b (2026-12-02): a member who left the room (or an agent removed) between the pick and the send is never sent: the
+// API would refuse the whole post 400 "Not in this room: <id>". The text stays; the server's typed rule may still
+// reach a person by name, never an agent.
+describe("A7b: picks for members no longer in the room", () => {
+  it("drops a pick whose member left, keeps the others, and keeps a pick that is still there", () => {
+    const d = new Draft().pick(hal).type("and ").pick(sam).type("look");
+    expect(d.sends()).toEqual([{ type: "agent", id: "a1" }, { type: "user", id: "u1" }]);
+    expect(d.sends([sam, samLee, halvard])).toEqual([{ type: "user", id: "u1" }]); // Hal removed
+    expect(d.sends([hal, samLee, halvard])).toEqual([{ type: "agent", id: "a1" }]); // Sam left
+    // Same id string but another member type is someone else: not sent.
+    expect(d.sends([member("user", "a1", "Hal"), sam])).toEqual([{ type: "user", id: "u1" }]);
   });
 });

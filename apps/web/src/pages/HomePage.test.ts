@@ -239,6 +239,22 @@ describe("HomePage's room list is live (R6)", () => {
     expect(fake.nav).not.toHaveBeenCalled();
   });
 
+  // A7b review (finding 3): a member.* event that landed while the socket was down was lost for good: the open room's
+  // agent rows and @ list kept the old standing until a reload. The reconnect now re-reads the room and its members.
+  it("a reconnect re-reads the open room and its members, not only the room list", async () => {
+    setup(rooms);
+    await render();
+    expect(fake.getRoom).toHaveBeenCalledTimes(1);
+    expect(fake.listMembers).toHaveBeenCalledTimes(1);
+    const reconnected = fake.onReconnect.mock.calls.at(-1)![0] as () => void;
+    reconnected();
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(fake.getRoom).toHaveBeenCalledTimes(2);
+    expect(fake.listMembers).toHaveBeenCalledTimes(2);
+    expect(fake.listMembers.mock.calls.at(-1)![0]).toBe("r1");
+  });
+
   it("a subscribe the hub refuses for a listed room re-reads the list, and leaves the open room when it is gone", async () => {
     setup(rooms);
     await render();
@@ -292,6 +308,9 @@ describe("HomePage's room list is live (R6)", () => {
     expect(propsOf(RoomView)!.room.visibility).toBe("private");
     const reconnected = fake.onReconnect.mock.calls.at(-1)![0] as () => void;
     fake.listRooms.mockResolvedValue([{ ...rooms[0], visibility: "public" }, rooms[1]]);
+    // Merge of A7b with public rooms (2026-12-02): a reconnect now also re-reads the open room (refreshOpenRoom), so the
+    // fake server answers that read with the same truth as the list. Before this line the stale fake put PRIVATE back.
+    fake.getRoom.mockImplementation(async (id: string) => ({ ...rooms.find((r) => r.id === id)!, visibility: id === rooms[0].id ? "public" : rooms.find((r) => r.id === id)!.visibility, myRole: "owner", createdAt: "2026-12-02T00:00:00Z" }));
     reconnected();
     await render();
     expect(fake.listRooms).toHaveBeenCalledTimes(2);

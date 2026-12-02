@@ -1,10 +1,15 @@
 // MemberPanel: right rail (a drawer below desktop width). Three sections like the mockup:
 // IN VOICE (anyone in the voice channel, speaking ring when talking), PEOPLE, AGENTS (with owner).
 // A7a: every agent row carries the AGENT tag, in voice too (the tag used to be hidden in the AGENTS section).
-import type { RoomMember } from "@commons/shared";
+// A7b (2026-12-02): with the open room passed in, the AGENTS section is RoomAgents.tsx (each row says what the agent
+// may do; owner and mods get a popover; held agents; + ADD MY AGENT; AGENT ACTIVITY; the owner's settings dialog),
+// and it lists every agent, an agent in voice too (IN VOICE still shows it there as well).
+// Without a room (or in a DM) the plain rows are drawn as before.
+import type { Room, RoomMember } from "@commons/shared";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { MemberMenu } from "./MemberActions";
+import { RoomAgents } from "./RoomAgents";
 
 function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => Promise<void> }) {
   return (
@@ -22,9 +27,13 @@ export interface MemberPanelProps {
   /** S4: with both set, choosing a person who isn't me offers MESSAGE (MemberActions.tsx). */
   meId?: string;
   onMessage?: (m: RoomMember) => Promise<void>;
+  /** A7b: the open room (my role, its agent settings): the AGENTS section becomes RoomAgents. */
+  room?: Room;
+  /** A7b repair: re-read the open room's members (after my own agent change went through). */
+  onStale?: () => void;
 }
 
-export function MemberPanel({ members, meId, onMessage }: MemberPanelProps) {
+export function MemberPanel({ members, meId, onMessage, room, onStale }: MemberPanelProps) {
   const dmable = (m: RoomMember) => (onMessage && meId && m.type === "user" && m.id !== meId ? onMessage : undefined);
   const voice = members.filter((m) => m.inVoice);
   const people = members.filter((m) => !m.inVoice && !m.isAgent);
@@ -40,7 +49,11 @@ export function MemberPanel({ members, meId, onMessage }: MemberPanelProps) {
     <div className="memberpanel" aria-label="Members">
       {section("IN VOICE", voice)}
       {section("PEOPLE", people)}
-      {section("AGENTS", agents)}
+      {/* A7b: every agent is listed here, in voice or not: the row is where it says what it may do and where its
+          popover lives (IN VOICE above still shows who is in the channel). */}
+      {room && !room.dm && meId
+        ? <RoomAgents room={room} agents={members.filter((m) => m.isAgent)} members={members} meId={meId} onStale={onStale} />
+        : section("AGENTS", agents)}
     </div>
   );
 }

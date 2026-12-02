@@ -1,0 +1,332 @@
+// What: the AGENTS part of the member panel (PHASE2-SPEC A7b item 2). Each agent row says in plain words what it can
+// do (reads everything / since it joined / only when mentioned; can or can't post and react; MUTED). The room's owner
+// and mods get a popover on any agent row: post on/off, react on/off, read scope (full the owner's to give), mute or
+// unmute, remove (someone else's agent is also blocked), AGENT ACTIVITY; an agent's own owner gets REMOVE on theirs.
+// Destructive actions ask inline (role="alertdialog", focus on CANCEL, Escape cancels). Below the rows: the agents the
+// room holds but that aren't in it (owner and mods: blocked, or out with their standing kept; UNBLOCK), and
+// "+ ADD MY AGENT" (my live agents not in the room; the API's refusal in its own words). Every refusal shows the API's
+// sentence, the "nobody loosens what someone else set on their own agent" 403 included.
+// Also mounts AgentSettingsHost (the owner's ⚙ AGENT SETTINGS dialog, RoomAgentSettings.tsx).
+// Why: A2's routes existed and nothing in the web reached them; the people in a room should read what an agent may do.
+// How to tell it works: room-agents.test.ts (every rule this renders); e2e/agents-in-rooms.mjs (add, popover, mute,
+// remove, activity, at five widths).
+// Repair (2026-12-02, A7b review): the acting tab uses the API's answer, not only the live event (after a 2xx it asks the
+// page to re-read the room's members, onStale; a REMOVE closes its confirm); the held list leaves deleted agents out and
+// is re-read after a reconnect and when the tab is shown again (a held agent's change has no live event); + ADD MY
+// AGENT judges by the re-read room's role; the name button is a full-size target and the popover repeats the full name.
+// What makes it stale: RoomMember gaining an owner id (then ownership needn't come from GET /agents), the API's room
+// agent rules changing (room-agents.ts first), or members getting roles that manage agents.
+import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, UpdateRoomAgentRequest } from "@commons/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { api } from "../api/client";
+import { Avatar } from "./Avatar";
+import { AgentBadge } from "./AgentBadge";
+import { InlineConfirm } from "./AgentModal";
+import { AgentActivity } from "./AgentActivity";
+import { AgentSettingsHost, useAgentSettings } from "./RoomAgentSettings";
+import { abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, loosenLock, rowActions, scopeWords } from "./room-agents";
+import "./RoomAgents.css";
+
+const errText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+
+export interface RoomAgentsProps {
+  room: Room;
+  /** Every agent in the room (an agent in voice too: this row is where its words and popover are). */
+  agents: RoomMember[];
+  /** Everyone in the room, for the settings' "removes N agents" count and the activity's names. */
+  members: RoomMember[];
+  meId: string;
+  /** Re-read the room's members (HomePage): after my own change went through, its live event may not reach this tab. */
+  onStale?: () => void;
+}
+
+export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsProps) {
+  const myRole = room.myRole;
+  const mod = !room.dm && (myRole === "owner" || myRole === "mod");
+  const [mine, setMine] = useState<AgentView[]>();
+  const [states, setStates] = useState<RoomAgentState[]>([]);
+  const [openRow, setOpenRow] = useState<string>();
+  const [activity, setActivity] = useState(false);
+  const { saved } = useAgentSettings();
+
+  // My agents: which rows are mine (RoomMember carries no owner id) and what I can add.
+  const loadMine = useCallback(() => {
+    api.listAgents().then(setMine).catch(() => setMine([]));
+  }, []);
+  useEffect(() => { if (!room.dm) loadMine(); }, [room.id, room.dm, loadMine]);
+
+  // The room's standing over every agent (owner and mods): who set what, and the held ones. Re-read when the room's
+  // agents change (a join, a leave, a member.updated) and after a settings save.
+  const agentKey = agents.map((a) => `${a.id}:${JSON.stringify(a.agent)}`).join("|");
+  const loadStates = useCallback(() => {
+    if (!mod) { setStates([]); return; }
+    api.listRoomAgents(room.id).then(setStates).catch(() => undefined);
+  }, [mod, room.id]);
+  useEffect(() => { loadStates(); }, [loadStates, agentKey, saved]);
+  // A held agent's change (an UNBLOCK in another mod's tab) publishes no live event: re-read after a reconnect and when
+  // the tab is shown again (review finding 11; a live event for it is not built, PHASE2-SPEC A7b UNVERIFIED).
+  useEffect(() => {
+    const shown = () => { if (document.visibilityState === "visible") loadStates(); };
+    document.addEventListener("visibilitychange", shown);
+    const off = api.onReconnect(loadStates);
+    return () => { document.removeEventListener("visibilitychange", shown); off(); };
+  }, [loadStates]);
+  const changed = useCallback(() => { loadStates(); onStale?.(); }, [loadStates, onStale]);
+
+  const mineIds = useMemo(() => new Set((mine ?? []).map((a) => a.id)), [mine]);
+  const held = heldAgents(states);
+  const names = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of states) m.set(s.agent.id, s.agent.name);
+    for (const x of members) if (x.isAgent) m.set(x.id, x.name);
+    return m;
+  }, [states, members]);
+
+  if (room.dm) return null;
+  return (
+    <section className="room-agents" aria-label="Agents">
+      <div className="ra-head">
+        <h4 className="pix">AGENTS</h4>
+        {mod && (
+          <button type="button" className="ra-link pix" onClick={() => setActivity(true)}>ACTIVITY</button>
+        )}
+      </div>
+      {agents.length > 0 && (
+        <ul>
+          {agents.map((a) => (
+            <AgentRow
+              key={a.id}
+              room={room}
+              agent={a}
+              state={states.find((s) => s.agent.id === a.id)}
+              ownsAgent={mineIds.has(a.id)}
+              meId={meId}
+              open={openRow === a.id}
+              onToggle={() => setOpenRow(openRow === a.id ? undefined : a.id)}
+              onActivity={() => setActivity(true)}
+              onChanged={changed}
+            />
+          ))}
+        </ul>
+      )}
+      {mod && held.length > 0 && (
+        <div className="ra-held">
+          <h4 className="pix">HELD HERE</h4>
+          <ul>{held.map((s) => <HeldRow key={s.agent.id} roomId={room.id} state={s} onChanged={loadStates} />)}</ul>
+        </div>
+      )}
+      <AddMyAgent room={room} mine={mine} members={members} onAdded={() => { loadMine(); changed(); }} />
+      {myRole === "owner" && <AgentSettingsHost roomId={room.id} roomName={room.name} agentsInRoom={members.filter((m) => m.isAgent).length} />}
+      {activity && <AgentActivity roomId={room.id} roomName={room.name} names={names} onClose={() => setActivity(false)} />}
+    </section>
+  );
+}
+
+function AgentRow({ room, agent, state, ownsAgent, meId, open, onToggle, onActivity, onChanged }: {
+  room: Room; agent: RoomMember; state?: RoomAgentState; ownsAgent: boolean; meId: string; open: boolean;
+  onToggle: () => void; onActivity: () => void; onChanged: () => void;
+}) {
+  const can = rowActions({ myRole: room.myRole, ownsAgent, dm: room.dm });
+  const perms = agent.agent ?? { post: false, react: false, scope: "mentions" as AgentScope, muted: false };
+  return (
+    <li className={`ra-agent${agent.online === false ? " offline" : ""}`}>
+      <div className="member ra-agent-head">
+        <Avatar name={agent.name} isAgent avatar={agent.avatar} size={28} speaking={agent.speaking} />
+        {can.open ? (
+          <button type="button" className="member-name ra-name-btn" aria-expanded={open} title={`Options for ${agent.name}`} onClick={onToggle}>
+            {agent.name}
+          </button>
+        ) : <span className="member-name">{agent.name}</span>}
+        <AgentBadge who={agent} />
+      </div>
+      <p className="ra-abilities">{abilitySentence(perms)}</p>
+      {open && can.open && (
+        <AgentPopover room={room} agent={agent} perms={perms} state={state} meId={meId} can={can}
+          onActivity={onActivity} onChanged={onChanged} onClose={onToggle} />
+      )}
+    </li>
+  );
+}
+
+function AgentPopover({ room, agent, perms, state, meId, can, onActivity, onChanged, onClose }: {
+  room: Room; agent: RoomMember; perms: NonNullable<RoomMember["agent"]>; state?: RoomAgentState; meId: string;
+  can: ReturnType<typeof rowActions>; onActivity: () => void; onChanged: () => void; onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [asking, setAsking] = useState(false);
+  const lock = loosenLock(state, { myRole: room.myRole, meId });
+
+  async function change(patch: UpdateRoomAgentRequest) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      // member.updated brings the new standing to every tab; onChanged re-reads it here too, in case that event doesn't
+      // reach this tab (its socket between drops): applying the same state twice is harmless.
+      await api.updateRoomAgent(room.id, agent.id, patch);
+      onChanged();
+    } catch (e) {
+      setError(errText(e, "Couldn't change that."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.removeRoomAgent(room.id, agent.id); // member.left takes the row away; the re-read does it without it
+      setBusy(false);
+      setAsking(false);
+      onClose();
+      onChanged();
+    } catch (e) {
+      setError(errText(e, "Couldn't remove it."));
+      setBusy(false);
+      setAsking(false);
+    }
+  }
+  const scopes: AgentScope[] = can.scopes.includes(perms.scope) ? can.scopes : [...can.scopes, perms.scope];
+
+  return (
+    <div className="ra-pop" role="group" aria-label={`Options for ${agent.name}`}
+      onKeyDown={(e) => { if (e.key === "Escape" && !asking) onClose(); }}>
+      <p className="ra-pop-name">{agent.name}</p>
+      {can.manage && (
+        <>
+          <div className="ra-toggles">
+            <button type="button" className={`ra-toggle pix${perms.post ? " on" : ""}`} aria-pressed={perms.post} disabled={busy}
+              onClick={() => void change({ post: !perms.post })}>POSTS {perms.post ? "ON" : "OFF"}</button>
+            <button type="button" className={`ra-toggle pix${perms.react ? " on" : ""}`} aria-pressed={perms.react} disabled={busy}
+              onClick={() => void change({ react: !perms.react })}>REACTS {perms.react ? "ON" : "OFF"}</button>
+            <button type="button" className={`ra-toggle pix${perms.muted ? " on warn" : ""}`} aria-pressed={perms.muted} disabled={busy}
+              onClick={() => void change({ muted: !perms.muted })}>{perms.muted ? "UNMUTE" : "MUTE"}</button>
+          </div>
+          <label className="ra-scope">
+            <span className="pix">READS</span>
+            <select value={perms.scope} disabled={busy} onChange={(e) => void change({ scope: e.target.value as AgentScope })}>
+              {scopes.map((s) => (
+                <option key={s} value={s} disabled={!can.scopes.includes(s)}>{scopeWords(s)}</option>
+              ))}
+            </select>
+          </label>
+          {room.myRole !== "owner" && <p className="muted ra-small">Only the room's owner can let an agent read everything.</p>}
+        </>
+      )}
+      {lock && <p className="ra-note ra-small">{lock}</p>}
+      {error && <p className="ra-error" role="alert">{error}</p>}
+      {asking ? (
+        <InlineConfirm
+          ask={can.remove === "block"
+            ? `Remove ${agent.name} and block it here? Its owner can't bring it back until a mod or the owner unblocks it.`
+            : `Remove ${agent.name} from #${room.name}? You can bring it back later.`}
+          go={can.remove === "block" ? "REMOVE AND BLOCK" : "REMOVE"} busy={busy}
+          onGo={() => void remove()} onCancel={() => setAsking(false)} />
+      ) : (
+        <div className="ra-row">
+          {can.remove && (
+            <button type="button" className="ra-btn ra-danger-line pix" disabled={busy} onClick={() => setAsking(true)}>
+              {can.remove === "block" ? "REMOVE…" : "REMOVE MY AGENT…"}
+            </button>
+          )}
+          {can.activity && <button type="button" className="ra-btn pix" onClick={onActivity}>ACTIVITY</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HeldRow({ roomId, state, onChanged }: { roomId: string; state: RoomAgentState; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  async function unblock() {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.updateRoomAgent(roomId, state.agent.id, { blocked: false });
+      onChanged();
+    } catch (e) {
+      setError(errText(e, "Couldn't unblock it."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <li className="ra-agent ra-held-row">
+      <div className="member ra-agent-head">
+        <span className="member-name">{state.agent.name}</span>
+        <AgentBadge who={state.agent} />
+      </div>
+      <p className="ra-abilities">{heldSentence(state)}</p>
+      {state.blocked && (
+        <button type="button" className="ra-btn pix" onClick={() => void unblock()} disabled={busy}>{busy ? "…" : "UNBLOCK"}</button>
+      )}
+      {error && <p className="ra-error" role="alert">{error}</p>}
+    </li>
+  );
+}
+
+function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: AgentView[]; members: RoomMember[]; onAdded: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [fresh, setFresh] = useState<Room>();
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
+  const { saved } = useAgentSettings();
+
+  // The room's settings as they are now (the owner may have changed them since the page loaded).
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    api.getRoom(room.id).then((r) => live && setFresh(r)).catch(() => undefined);
+    return () => { live = false; };
+  }, [open, room.id, saved]);
+
+  const refusal = addPanelRefusal(room, fresh); // the re-read room's settings AND my role in it now
+  const list = addableAgents(mine ?? [], members);
+
+  async function add(a: AgentView) {
+    setBusy(a.id);
+    setError(undefined);
+    try {
+      await api.addRoomAgent(room.id, a.id); // member.joined brings the row to every tab
+      setOpen(false);
+      onAdded();
+    } catch (e) {
+      setError(errText(e, "Couldn't add it."));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  if ((fresh ?? room).myRole === "guest") return null; // a guest can't bring agents (the API's rule); nothing to offer
+  return (
+    <div className="ra-add">
+      <button type="button" className="newroom-btn pix ra-add-btn" aria-expanded={open} onClick={() => { setOpen(!open); setError(undefined); }}>
+        + ADD MY AGENT
+      </button>
+      {open && (
+        <div className="ra-pop" role="group" aria-label="Add my agent" onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
+          {refusal ? <p className="ra-note">{refusal}</p> : !mine ? <p className="pix muted ra-small">LOADING…</p> : list.length === 0 ? (
+            <p className="ra-small">
+              {mine.length ? "All your agents are already here." : "You have no agents yet."} <Link to="/agents">MY AGENTS</Link>
+            </p>
+          ) : (
+            <ul className="ra-add-list">
+              {list.map((a) => (
+                <li key={a.id}>
+                  <span className="member-name">{a.name}</span>
+                  {a.status === "suspended" && <span className="ra-tag pix">SUSPENDED</span>}
+                  <button type="button" className="ra-btn ra-go pix" onClick={() => void add(a)} disabled={!!busy}>
+                    {busy === a.id ? "…" : "ADD"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {error && <p className="ra-error" role="alert">{error}</p>}
+        </div>
+      )}
+    </div>
+  );
+}

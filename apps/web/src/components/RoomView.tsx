@@ -33,6 +33,10 @@ import { NotificationBell } from "./NotificationBell";
 import { typerShown, typingParts } from "./typing-line";
 import { RoomMenu } from "./RoomDelete";
 import { VisibilityTag } from "./RoomVisibility";
+// A7b (2026-12-02): an agent's permission change draws a line in the feed (live/agent-lines.ts), and the room's owner
+// and mods open a message's history from its "(edited)" marker (MessageHistory.tsx).
+import { EditedMark } from "./MessageHistory";
+import { isAgentLine, mergeLines, useAgentLines } from "../live/agent-lines";
 
 const PAGE = 50;
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
@@ -146,17 +150,22 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   const readRef = useRef(onRead);
   readRef.current = onRead;
 
+  const nearBottom = () => {
+    const el = feed.current;
+    return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
+
   const authors = useMemo(() => memberIndex(members), [members]);
+  // A7b; review finding 1: a new line follows the bottom like a new message (decided before it renders; an older page's
+  // "keep" anchor still pending wins).
+  const agentLines = useAgentLines(api, room.id, members, () => { if (!anchor.current && nearBottom()) anchor.current = { mode: "bottom" }; });
+  const items = useMemo(() => mergeLines(messages, agentLines, hasMore), [messages, agentLines, hasMore]);
+  const modView = !room.dm && (room.myRole === "owner" || room.myRole === "mod"); // A7b: history for owner and mods
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const replyShown = useMemo(
     () => replyTo && { ...replyTo, author: { ...replyTo.author, name: authorShown(replyTo.author, authors).name } },
     [replyTo, authors],
   );
-
-  const nearBottom = () => {
-    const el = feed.current;
-    return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-  };
 
   // One feed per open room (live/room-feed.ts). Its changes arrive here before React renders them, so the scroll
   // anchor is decided against the old layout: older pages keep the reading place, everything else follows the
@@ -183,7 +192,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     return () => { feedCtl.stop(); ctl.current = undefined; };
   }, [room.id, meId]);
 
-  // Keep the scroll where it should be after messages change.
+  // Keep the scroll where it should be after the feed's items change (messages, and A7b's permission lines).
   useLayoutEffect(() => {
     const el = feed.current;
     const a = anchor.current;
@@ -191,7 +200,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     if (a.mode === "bottom") el.scrollTop = el.scrollHeight;
     else el.scrollTop = a.top + (el.scrollHeight - a.height);
     anchor.current = null;
-  }, [messages]);
+  }, [items]);
 
   // Typing for this room (messages, edits, reactions and join/leave lines are the feed's).
   useEffect(() => {
@@ -279,10 +288,11 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
             )}
         </div>
 
-        {messages.map((m, i) => {
-          const prev = messages[i - 1];
+        {items.map((m, i) => {
+          const prev = items[i - 1];
           const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
           const divider = newDay && <div className="daydiv pix"><span>{dayLabel(m.createdAt)}</span></div>;
+          if (isAgentLine(m)) return <Fragment key={m.id}>{divider}<div className="agent-line" role="status">{m.line}</div></Fragment>;
           if (m.system) {
             return (
               <Fragment key={m.id}>
@@ -315,7 +325,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                     <span className="who">{shown.name}</span>
                     {m.author.isAgent && <AgentBadge who={m.author} />}
                     <time className="time" dateTime={m.createdAt}>{timeFmt.format(new Date(m.createdAt))}</time>
-                    {m.editedAt && <span className="time">(edited)</span>}
+                    <EditedMark m={m} canSee={modView} members={members} meId={meId} />
                   </div>
                   <div className="body">{m.deleted ? <i className="muted">message deleted</i> : renderBody(m.body, members, meId, m.agentMentions)}</div>
                   {!!m.reactions?.length && (

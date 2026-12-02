@@ -54,7 +54,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
     if (!mq) return;
     const next = insertAt(text, caret, mq, m);
     const start = mq.start;
-    setPicked((p) => remember(track(p, text, next.text), m, start));
+    setPicked((p) => remember(track(p, text, next.text, next.caret), m, start));
     setText(next.text);
     requestAnimationFrame(() => {
       ref.current?.setSelectionRange(next.caret, next.caret);
@@ -134,7 +134,8 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
             maxLength={MAX + 200}
             onChange={(e) => {
               const next = e.target.value;
-              setPicked((p) => track(p, text, next));
+              const at = e.target.selectionStart; // A7b repair: the edit ends at the caret (mention-picks.ts track)
+              setPicked((p) => track(p, text, next, at));
               setText(next);
               setCaret(e.target.selectionStart);
               setDismissed(false);

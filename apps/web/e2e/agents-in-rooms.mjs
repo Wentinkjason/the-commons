@@ -1,0 +1,715 @@
+// What: browser check for PHASE2-SPEC A7b, agents in rooms, against the REAL API, plus mock mode. Runs by hand, not in
+// `npm test` (CI has no browser job).
+// Why: the spec's "done" for A7b is this check. Two people (Avery, the room's owner, and Blake) and Avery's agent:
+// Avery creates the agent on My agents and copies its key; adds it from the member panel (+ ADD MY AGENT); Blake picks
+// it from the composer's @ list and posts; the agent, with its key over REST, sees its own id in the message's
+// agentMentions (and, where A4b's routes answer, a notification); the agent posts and both rooms show AGENT with the
+// owner on hover; an edited message shows its earlier body to the owner and no control to a member; Avery cuts the
+// agent to "only when mentioned" and BOTH people see the line; Blake (made a mod) mutes it and its next post is 403;
+// Avery opens AGENT ACTIVITY and reads rows, and the room's AGENT SETTINGS. The whole flow runs at 1440 and at 390 px
+// (fresh people each time); the member panel, the popover and the settings are then shown at 344, 768 and 1024 px
+// (Jason's five widths, 2026-12-02), each checked for no sideways scroll and every control inside the viewport.
+// How: like agents.mjs and room-delete.mjs, it binds NO fixed port. The API (dev-server.ts on a fresh temp PGLITE_DIR)
+// and `vite preview` take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway
+// profiles in temp folders, and at the end it stops only the processes it started, by pid, and removes its temp folders.
+// Run:   node apps/web/e2e/agents-in-rooms.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
+// Output: docs/mockups/agents-in-rooms-<width>-panel.png, -popover.png, -settings.png (344, 390, 768, 1024, 1440),
+// agents-in-rooms-activity.png, agents-in-rooms-history.png, agents-in-rooms-line.png, agents-in-rooms-mock.png.
+// Prints "AGENTS IN ROOMS PASS" or "AGENTS IN ROOMS FAIL: ...".
+// Repair (2026-12-02, A7b review): the room is filled past one screen before the scope cut and the line must be INSIDE
+// the feed's visible area on both tabs (and Avery's for the mute line); at 390 a member's tab with its socket held
+// down across an owner's change must show the new standing after it reconnects, and a mod acting with his socket down
+// must see his MUTE and REMOVE AND BLOCK take (popover closed, row gone, HELD HERE says blocked); every agent name
+// button, the ACTIVITY link and the "(edited)" button are at least 24 px tall and wide at 344 and 390 and the popover
+// repeats the full name; the -panel shots are taken with the popover closed (and must differ from the -popover shots);
+// mock mode leaves a room with AGENT SETTINGS open through Back and checks it doesn't reopen by itself.
+// Stale when: the labels change (selectors are class names, button text and aria-labels), A4b's notification routes
+// open to agents (the notification branch then runs instead of the agentMentions fallback), or the room routes move.
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import puppeteer from "puppeteer-core";
+import { build, preview } from "vite";
+
+const webDir = fileURLToPath(new URL("..", import.meta.url));
+const repo = fileURLToPath(new URL("../../..", import.meta.url));
+const apiDir = join(repo, "apps", "api");
+const outDir = join(repo, "docs", "mockups");
+const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const T = 15_000;
+// Ports other things on this machine own: never bind one, even by chance.
+const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
+const KEY_SHAPE = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
+const WIDTHS_SHOT = [344, 768, 1024];
+
+const children = [];
+const servers = [];
+const browsers = [];
+const temps = [];
+const log = (...a) => console.log(`[agents-in-rooms ${new Date().toISOString().slice(11, 19)}]`, ...a);
+const tmp = (label) => { const d = mkdtempSync(join(tmpdir(), `commons-air-${label}-`)); temps.push(d); return d; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const shot = (page, name) => page.screenshot({ path: join(outDir, `agents-in-rooms-${name}.png`) });
+const BLOCKED_DIAL = /127\.0\.0\.1:9\/blocked/; // the dials a held-down socket makes (__wsDown below)
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => (PROTECTED.has(port) ? freePort().then(resolve, reject) : resolve(port)));
+    });
+  });
+}
+
+async function waitFor(url, ms = 60_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
+    await sleep(300);
+  }
+  throw new Error(`timed out waiting for ${url}`);
+}
+
+async function browserAt(label, viewport) {
+  const browser = await puppeteer.launch({
+    executablePath: CHROME, headless: true, userDataDir: tmp(`chrome-${label}`), // throwaway profile, never the owner's
+    args: ["--no-first-run", "--no-default-browser-check", "--disable-extensions"], defaultViewport: viewport,
+  });
+  browsers.push(browser);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(T);
+  // Hold this tab's live socket down and let it back up (room-delete.mjs's tap): __wsDown closes it and sends every
+  // re-dial to a closed port until __wsUp.
+  await page.evaluateOnNewDocument(() => {
+    const Real = window.WebSocket;
+    const all = [];
+    let down = false;
+    window.WebSocket = class extends Real {
+      constructor(url, protocols) { super(down ? "ws://127.0.0.1:9/blocked" : url, protocols); all.push(this); }
+    };
+    window.__wsDown = () => { down = true; for (const s of all) if (s.readyState <= 1) s.close(); };
+    window.__wsUp = () => { down = false; };
+  });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(`console: ${m.text()}`); });
+  page.on("response", (r) => { if (r.status() >= 500) errors.push(`http ${r.status()} ${r.url()}`); });
+  return { label, browser, page, errors };
+}
+
+async function clickText(page, selector, text) {
+  const h = await page.waitForFunction(
+    (sel, t) => [...document.querySelectorAll(sel)].find((el) => el.textContent?.trim() === t || el.textContent?.includes(t)),
+    { timeout: T }, selector, text,
+  );
+  await h.asElement().click();
+}
+
+const textOf = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.trim()));
+
+async function signup(page, name, email) {
+  await page.waitForSelector('input[autocomplete="nickname"]');
+  await page.type('input[autocomplete="nickname"]', name);
+  await page.type('input[type="email"]', email);
+  await page.type('input[type="password"]', "agents-in-rooms-password-123");
+  await clickText(page, "button", "CREATE ACCOUNT");
+  await page.waitForFunction(() => location.pathname !== "/signup", { timeout: T });
+}
+
+/** The page's own session calls (cookie + X-Commons), for what the web has no control for (a room, an invite, a role). */
+const pageFetch = (page, method, path, body) => page.evaluate(async (m, p, b) => {
+  const res = await fetch(`/api/v1${p}`, { method: m, headers: { "content-type": "application/json", "x-commons": "1" }, body: b === undefined ? undefined : JSON.stringify(b) });
+  let json = null;
+  try { json = await res.json(); } catch { /* 204 */ }
+  return { status: res.status, body: json };
+}, method, path, body);
+
+/** The agent's own REST calls, from Node, with its key (through the same origin the page's curl line names). */
+async function agentCall(base, key, method, path, body) {
+  const r = await fetch(`${base}/api/v1${path}`, {
+    method, headers: { authorization: `Bearer ${key}`, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let json = null;
+  try { json = await r.json(); } catch { /* none */ }
+  return { status: r.status, body: json };
+}
+
+/** Where the permission line `text` is against the feed's visible area (review finding 1: in the DOM is not enough). */
+const lineProbe = (t) => {
+  const l = [...document.querySelectorAll(".agent-line")].find((x) => x.textContent === t);
+  const f = document.querySelector(".feed");
+  if (!l || !f) return { found: !!l, inside: false };
+  const a = l.getBoundingClientRect();
+  const b = f.getBoundingClientRect();
+  return {
+    found: true, inside: a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5,
+    line: [Math.round(a.top), Math.round(a.bottom)], feed: [Math.round(b.top), Math.round(b.bottom)],
+    gap: Math.round(f.scrollHeight - f.scrollTop - f.clientHeight),
+  };
+};
+async function lineInView(P, text, what) {
+  const src = lineProbe.toString();
+  await P.page.waitForFunction((t, fn) => new Function(`return (${fn})`)()(t).inside, { timeout: 4000 }, text, src).catch(async () => {
+    const m = await P.page.evaluate((t, fn) => new Function(`return (${fn})`)()(t), text, src);
+    throw new Error(`${what}: "${text}" is not inside the feed's visible area: ${JSON.stringify(m)}`);
+  });
+}
+
+/** Fill the room past one screen (people aren't rate limited) and wait until both tabs show the last one at the bottom. */
+async function fillRoom(A, B, roomId, n) {
+  for (let i = 1; i <= n; i++) {
+    const r = await pageFetch(A.page, "POST", `/rooms/${roomId}/messages`, { body: `filler ${i} of ${n}` });
+    if (r.status !== 201) throw new Error(`filler ${i}: ${r.status}`);
+  }
+  for (const P of [A, B]) {
+    await P.page.waitForFunction((t) => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === t), { timeout: T }, `filler ${n} of ${n}`);
+    await P.page.waitForFunction(() => {
+      const f = document.querySelector(".feed");
+      return f && f.scrollHeight > f.clientHeight + 100 && f.scrollHeight - f.scrollTop - f.clientHeight < 2;
+    }, { timeout: T }).catch(async () => {
+      const m = await P.page.evaluate(() => { const f = document.querySelector(".feed"); return f && [f.scrollHeight, f.scrollTop, f.clientHeight]; });
+      throw new Error(`${P.label}: the filled feed isn't a screenful deep and at the bottom: ${JSON.stringify(m)}`);
+    });
+  }
+}
+
+const SMALL_TARGETS = ".rail-right .ra-name-btn, .rail-right .ra-head .ra-link, article.msg .ra-edited";
+/** Review finding 9: the agent name buttons, the ACTIVITY link and every "(edited)" button are at least 24 px each way. */
+async function targetsBigEnough(page, what) {
+  const all = await page.$$eval(SMALL_TARGETS, (els) => els.map((el) => {
+    const b = el.getBoundingClientRect();
+    return { t: el.textContent.trim().slice(0, 24), cls: el.className, w: Math.round(b.width), h: Math.round(b.height) };
+  }));
+  const small = all.filter((x) => x.w < 24 || x.h < 24);
+  if (small.length) throw new Error(`${what}: targets under 24 px: ${JSON.stringify(small)}`);
+  for (const k of ["ra-name-btn", "ra-link", "ra-edited"]) {
+    if (!all.some((x) => x.cls.includes(k))) throw new Error(`${what}: no .${k} to measure`);
+  }
+  return all;
+}
+
+/** The popover for `name` closed (the name button toggles it). */
+async function closePopover(page, name) {
+  const pop = `.ra-pop[aria-label="Options for ${name}"]`;
+  if (await page.$(pop)) await clickText(page, ".room-agents .ra-name-btn", name);
+  await page.waitForFunction((s) => !document.querySelector(s), { timeout: T }, pop);
+}
+
+async function noSidewaysScroll(page, what) {
+  const fit = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth, w: innerWidth }));
+  if (fit.sw > fit.w || fit.bw > fit.w) throw new Error(`${what}: wider than the screen at ${fit.w}px (${JSON.stringify(fit)})`);
+}
+
+/** Every button, select and input inside `sel` lies across inside the viewport (after scrolling it into view vertically). */
+async function controlsReachable(page, sel, what) {
+  const bad = await page.evaluate((s) => {
+    const out = [];
+    const root = document.querySelector(s);
+    if (!root) return [`${s} not found`];
+    for (const el of root.querySelectorAll("button, select, input, a")) {
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const b = el.getBoundingClientRect();
+      if (b.width === 0 && b.height === 0) continue; // not drawn (e.g. a hidden radio's twin)
+      if (b.left < -0.5 || b.right > innerWidth + 0.5 || b.top < -0.5 || b.bottom > innerHeight + 0.5) {
+        out.push(`${el.tagName.toLowerCase()} "${(el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 30)}" at [${b.left.toFixed(0)},${b.top.toFixed(0)},${b.right.toFixed(0)},${b.bottom.toFixed(0)}] in ${innerWidth}x${innerHeight}`);
+      }
+    }
+    return out;
+  }, sel);
+  if (bad.length) throw new Error(`${what}: controls outside the screen: ${bad.join("; ")}`);
+}
+
+/** Open the member panel: the right rail above 1100 px, the drawer below it. */
+async function openMembers(page) {
+  const wide = await page.evaluate(() => innerWidth > 1100);
+  if (!wide && !(await page.$(".app.drawer-members"))) await page.click('button[aria-label="Show members"]');
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".rail-right .room-agents");
+    if (!el) return false;
+    const b = el.getBoundingClientRect();
+    return b.right <= innerWidth + 0.5 && b.left >= -0.5 && b.width > 0;
+  }, { timeout: T });
+  await sleep(250); // the drawer's slide
+}
+async function closeMembers(page) {
+  if (await page.$(".app.drawer-members")) {
+    // The scrim's uncovered strip is at the left edge (the drawer sits on the right): click there, not its centre.
+    await page.mouse.click(4, Math.round((await page.evaluate(() => innerHeight)) / 2));
+    await page.waitForFunction(() => !document.querySelector(".app.drawer-members"), { timeout: T });
+    await sleep(300); // the drawer's slide out: until it ends it still covers the feed's right side
+  }
+}
+
+async function startReal() {
+  const apiPort = await freePort();
+  const webPort = await freePort();
+  const child = spawn(process.execPath, ["--import", "tsx", "src/dev-server.ts"], {
+    cwd: apiDir, env: { ...process.env, PGLITE_DIR: tmp("pglite"), PORT: String(apiPort) }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { out += d; });
+  child.on("exit", (code) => { if (code && !child.stopping) log(`api exited ${code}\n${out.slice(-2000)}`); });
+  children.push(child);
+  const dist = tmp("dist-real");
+  await build({ root: webDir, mode: "real", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // .env.real: VITE_MOCK=0
+  const server = await preview({
+    root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist },
+    preview: {
+      port: webPort, strictPort: true, host: "127.0.0.1",
+      proxy: { "/api": `http://127.0.0.1:${apiPort}`, "/ws": { target: `ws://127.0.0.1:${apiPort}`, ws: true } },
+    },
+  });
+  servers.push(server);
+  const base = `http://127.0.0.1:${webPort}`;
+  await waitFor(`http://127.0.0.1:${apiPort}/api/v1/health`);
+  await waitFor(`${base}/api/v1/health`);
+  log(`api :${apiPort} (pid ${child.pid}) + preview :${webPort} up`);
+  return { base };
+}
+
+/** Create an agent on My agents, copy its key with COPY KEY, close the box; returns {key, name}. */
+async function createAgentOnPage(page, base, name) {
+  await page.goto(`${base}/agents`);
+  await clickText(page, "button", "+ NEW AGENT");
+  const form = 'form[aria-label="New agent"]';
+  await page.waitForSelector(form);
+  await page.type(`${form} input`, name);
+  const inputs = await page.$$(`${form} input`);
+  await inputs[1].type("Claude Haiku");
+  await clickText(page, `${form} button`, "CREATE");
+  await page.waitForSelector('input[aria-label="Agent key"]');
+  const shown = await page.$eval('input[aria-label="Agent key"]', (el) => el.value);
+  if (!KEY_SHAPE.test(shown)) throw new Error("the key box holds something that isn't a key");
+  await clickText(page, "button", "COPY KEY");
+  await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "COPIED"), { timeout: T });
+  const key = await page.evaluate(() => navigator.clipboard.readText());
+  if (key !== shown) throw new Error("the clipboard doesn't hold the key after COPY KEY");
+  await clickText(page, "button", "I'VE SAVED IT · CLOSE");
+  await page.waitForFunction(() => !document.querySelector(".keybox"), { timeout: T });
+  return key;
+}
+
+/** The whole A7b flow at one width, with fresh people. Returns what the shots at other widths reuse. */
+async function realFlow({ base }, width) {
+  const stamp = `${Date.now()}`.slice(-6);
+  const vp = { width, height: width < 700 ? 820 : 900 };
+  const A = await browserAt(`owner-${width}`, vp);
+  const B = await browserAt(`blake-${width}`, vp);
+  await A.browser.defaultBrowserContext().overridePermissions(base, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
+  const agentName = `Porch Bot ${width}`;
+
+  // 1. Avery signs up and creates the agent on My agents, copying the key.
+  await A.page.goto(`${base}/signup`);
+  await signup(A.page, `Avery ${width}`, `avery-${width}-${stamp}@example.test`);
+  const key = await createAgentOnPage(A.page, base, agentName);
+  const me = await agentCall(base, key, "GET", "/agents/me");
+  if (me.status !== 200 || me.body?.name !== agentName) throw new Error(`the copied key: GET /agents/me ${me.status} ${JSON.stringify(me.body)}`);
+  const agentId = me.body.id;
+  log(`${width}px: Avery created ${agentName} on My agents and copied its key (GET /agents/me 200)`);
+
+  // 2. A room (made through the API: the left drawer isn't what this checks), Blake in through the invite page.
+  const room = await pageFetch(A.page, "POST", "/rooms", { name: `porch ${width}`, visibility: "private" });
+  if (room.status !== 201) throw new Error(`room: ${room.status}`);
+  const roomId = room.body.id;
+  const inv = await pageFetch(A.page, "POST", `/rooms/${roomId}/invites`, {});
+  await B.page.goto(`${base}/signup`);
+  await signup(B.page, `Blake ${width}`, `blake-${width}-${stamp}@example.test`);
+  await B.page.goto(`${base}/invite/${inv.body.code}`);
+  await clickText(B.page, "button", "JOIN ROOM");
+  await B.page.waitForFunction((r) => location.pathname === `/r/${r}`, { timeout: T }, roomId);
+  const blakeId = (await pageFetch(B.page, "GET", "/me")).body.id;
+  await A.page.goto(`${base}/r/${roomId}`);
+  await A.page.waitForSelector(".roomview");
+  await noSidewaysScroll(A.page, `room at ${width}`);
+  await controlsReachable(A.page, ".roomhead", `room header at ${width}`);
+
+  // 3. Avery adds the agent from the member panel.
+  await openMembers(A.page);
+  await clickText(A.page, ".room-agents button", "+ ADD MY AGENT");
+  await A.page.waitForSelector(".ra-add-list li");
+  const offered = await textOf(A.page, ".ra-add-list .member-name");
+  if (!offered.includes(agentName)) throw new Error(`ADD MY AGENT offers ${JSON.stringify(offered)}`);
+  await clickText(A.page, ".ra-add-list li button", "ADD");
+  await A.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
+  const rowSentence = await A.page.$eval(".room-agents .ra-agent .ra-abilities", (e) => e.textContent);
+  if (rowSentence !== "Reads since it joined · can post · can react") throw new Error(`agent row says: ${rowSentence}`);
+  await openMembers(B.page);
+  await B.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
+  if (await B.page.$(".room-agents .ra-name-btn")) throw new Error("Blake (a member, not its owner) has a popover on the agent's row");
+  if (await B.page.$(".room-agents .ra-head .ra-link")) throw new Error("Blake (a member) sees ACTIVITY");
+  await closeMembers(B.page);
+  log(`${width}px: + ADD MY AGENT offered it and added it; its row says "${rowSentence}"; Blake's panel shows it live, with no popover and no ACTIVITY`);
+
+  // 4. Blake picks the agent from the @ list and posts.
+  const box = `textarea[aria-label="Message #porch ${width}"]`;
+  await B.page.waitForSelector(box);
+  await B.page.type(box, "@Por");
+  await B.page.waitForFunction((n) => [...document.querySelectorAll("ul.mentions li[role=option]")].some((li) => li.textContent.includes(n)), { timeout: T }, agentName);
+  await clickText(B.page, "ul.mentions li[role=option]", agentName);
+  await sleep(150); // the composer puts the caret after "@Name " on the next frame; a person never types faster
+  await B.page.type(box, "is the porch light on?");
+  await B.page.keyboard.press("Enter");
+  const asked = `@${agentName} is the porch light on?`;
+  for (const P of [B, A]) {
+    await P.page.waitForFunction((t) => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === t), { timeout: T }, asked).catch(async (e) => {
+      const seen = await textOf(P.page, "article.msg .body, .compose-error");
+      throw new Error(`${P.label}: Blake's message never showed as "${asked}"; the feed holds ${JSON.stringify(seen)} (${e.message})`);
+    });
+  }
+  const hl = await A.page.evaluate((t) => [...document.querySelectorAll("article.msg .body")].find((b) => b.textContent === t)?.querySelector(".mention")?.textContent, asked);
+  if (hl !== `@${agentName}`) throw new Error(`the picked agent isn't highlighted in Avery's feed (got ${hl})`);
+  log(`${width}px: Blake picked ${agentName} from the @ list and posted; Avery's feed highlights "@${agentName}"`);
+
+  // 5. The agent, with its key: a notification if A4b's routes answer on this base, else its id in agentMentions.
+  const notes = await agentCall(base, key, "GET", "/notifications");
+  let reached;
+  if (notes.status === 200) {
+    const n = (notes.body?.notifications ?? []).length;
+    if (n !== 1) throw new Error(`agent notifications: ${n} (${JSON.stringify(notes.body)})`);
+    reached = "one notification (A4b's route answered)";
+  } else {
+    reached = `GET /notifications with the key -> ${notes.status} ${JSON.stringify(notes.body)} (A4b not on this base)`;
+  }
+  const page1 = await agentCall(base, key, "GET", `/rooms/${roomId}/messages`);
+  const mine = page1.body?.messages?.find((m) => m.body === asked);
+  if (!mine || JSON.stringify(mine.agentMentions) !== JSON.stringify([agentId])) throw new Error(`agent's page: ${page1.status} ${JSON.stringify(mine)}`);
+  log(`${width}px: the agent with its key: ${reached}; its REST page shows the message with agentMentions [its own id]`);
+
+  // 6. The agent posts with its key; both rooms show AGENT, owner on hover.
+  const said = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "The porch light is on." });
+  if (said.status !== 201) throw new Error(`agent post: ${said.status} ${JSON.stringify(said.body)}`);
+  for (const P of [A, B]) {
+    await P.page.waitForFunction(() => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === "The porch light is on."), { timeout: T });
+    const tag = await P.page.evaluate(() => {
+      const art = [...document.querySelectorAll("article.msg")].find((a) => a.querySelector(".body")?.textContent === "The porch light is on.");
+      const t = art?.querySelector(".msg-head .agent-tag");
+      return t ? [t.textContent, t.getAttribute("title")] : null;
+    });
+    if (!tag || tag[0] !== "AGENT" || !tag[1]?.startsWith(`Agent · owned by Avery ${width} · Claude Haiku`)) throw new Error(`${P.label}: the agent's message tag: ${JSON.stringify(tag)}`);
+  }
+  log(`${width}px: the agent posted with its key; both rooms show AGENT, hover "Agent · owned by Avery ${width} · Claude Haiku"`);
+
+  // 7. Blake edits his message (the web has no edit control; the API does it): Avery (owner) reads the earlier body,
+  //    Blake (a member) has no control.
+  const edit = await pageFetch(B.page, "PATCH", `/messages/${mine.id}`, { body: `@${agentName} is the porch light on? (asking again)` });
+  if (edit.status !== 200) throw new Error(`edit: ${edit.status}`);
+  await A.page.waitForSelector("article.msg .ra-edited");
+  await B.page.waitForFunction(() => [...document.querySelectorAll("article.msg .msg-head .time")].some((t) => t.textContent === "(edited)"), { timeout: T });
+  if (await B.page.$("article.msg .ra-edited")) throw new Error("Blake (a member) has a history control");
+  await closeMembers(A.page);
+  await A.page.click("article.msg .ra-edited");
+  await A.page.waitForSelector(".ra-modal .ra-rev:not(.ra-rev-now) .ra-rev-body");
+  const earlier = await A.page.$eval(".ra-modal .ra-rev:not(.ra-rev-now) .ra-rev-body", (e) => e.textContent);
+  if (earlier !== asked) throw new Error(`history's earlier body: ${earlier}`);
+  const earlierHl = await A.page.$eval(".ra-modal .ra-rev:not(.ra-rev-now) .ra-rev-body .mention", (e) => e.textContent).catch(() => null);
+  if (earlierHl !== `@${agentName}`) throw new Error(`history doesn't highlight the agent named by id (got ${earlierHl})`);
+  await noSidewaysScroll(A.page, `history at ${width}`);
+  await controlsReachable(A.page, ".ra-modal", `history at ${width}`);
+  if (width === 1440) await shot(A.page, "history");
+  await A.page.keyboard.press("Escape");
+  await A.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+  log(`${width}px: Blake's edit: Avery's "(edited)" opens the history with the earlier body ("${earlier}", the agent highlighted); Blake sees plain "(edited)", no control`);
+
+  // 8. Avery cuts it to "only when mentioned" from the popover: both people see the line, in view, in a room a screenful
+  //    deep (review finding 1: the line used to land just under the visible feed).
+  await fillRoom(A, B, roomId, 40);
+  await openMembers(A.page);
+  await clickText(A.page, ".room-agents .ra-name-btn", agentName);
+  const pop = `.ra-pop[aria-label="Options for ${agentName}"]`;
+  await A.page.waitForSelector(pop);
+  await noSidewaysScroll(A.page, `popover at ${width}`);
+  await controlsReachable(A.page, pop, `popover at ${width}`);
+  await shot(A.page, `${width}-popover`);
+  await A.page.select(`${pop} .ra-scope select`, "mentions");
+  const line = `${agentName} now reads only when mentioned`;
+  for (const P of [A, B]) {
+    await P.page.waitForFunction((t) => [...document.querySelectorAll(".agent-line")].some((l) => l.textContent === t), { timeout: T }, line);
+    await lineInView(P, line, `${P.label} at ${width}`);
+  }
+  await A.page.waitForFunction(() => document.querySelector(".room-agents .ra-agent .ra-abilities")?.textContent === "Reads only when mentioned · can post · can react", { timeout: T });
+  const pname = await A.page.$eval(`${pop} .ra-pop-name`, (e) => e.textContent);
+  if (pname !== agentName) throw new Error(`the popover's name line says "${pname}"`);
+  log(`${width}px: 40 messages deep; Avery chose "reads only when mentioned" in the popover; Avery and Blake both see "${line}" inside the feed's visible area; the row says so; the popover's first line is the full name`);
+  if (width === 1440) { await closeMembers(A.page); await shot(B.page, "line"); }
+
+  // 9. Blake is made a mod (no role control in the web yet; through the API), reloads, mutes it; its next post is 403.
+  const promote = await pageFetch(A.page, "PATCH", `/rooms/${roomId}/members/user/${blakeId}`, { role: "mod" });
+  if (promote.status !== 200) throw new Error(`promote: ${promote.status} ${JSON.stringify(promote.body)}`);
+  await B.page.reload();
+  await B.page.waitForSelector(".roomview");
+  await openMembers(B.page);
+  await clickText(B.page, ".room-agents .ra-name-btn", agentName);
+  await B.page.waitForSelector(pop);
+  const fullOpt = await B.page.$eval(`${pop} .ra-scope select`, (s) => [...s.options].find((o) => o.value === "full")?.disabled ?? "absent");
+  if (fullOpt !== "absent" && fullOpt !== true) throw new Error("a mod is offered 'reads everything'");
+  await clickText(B.page, `${pop} .ra-toggle`, "MUTE");
+  await B.page.waitForFunction(() => document.querySelector(".room-agents .ra-agent .ra-abilities")?.textContent?.startsWith("MUTED"), { timeout: T });
+  await A.page.waitForFunction((t) => [...document.querySelectorAll(".agent-line")].some((l) => l.textContent === t), { timeout: T }, `${agentName} is muted`);
+  await lineInView(A, `${agentName} is muted`, `${A.label} at ${width}`);
+  const muted = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "still here" });
+  if (muted.status !== 403 || muted.body?.error !== "You are muted in this room") throw new Error(`muted agent's post: ${muted.status} ${JSON.stringify(muted.body)}`);
+  log(`${width}px: Blake (now a mod) muted it from the popover; Avery sees "${agentName} is muted"; the agent's next post -> 403 "${muted.body.error}"`);
+  await closeMembers(B.page);
+
+  // 10. AGENT ACTIVITY for the owner.
+  await openMembers(A.page);
+  await clickText(A.page, ".room-agents .ra-head button", "ACTIVITY");
+  await A.page.waitForSelector(".ra-modal .ra-activity-row");
+  await A.page.waitForFunction(() => document.querySelectorAll(".ra-modal .ra-activity-row").length >= 4, { timeout: T });
+  const rows = await textOf(A.page, ".ra-modal .ra-activity-row > span");
+  const want = [`Avery ${width} brought ${agentName} into the room`, `Blake ${width} changed what ${agentName} may do here`, `${agentName} posted a message`, `Blake ${width} edited a message`];
+  for (const w of want) if (!rows.includes(w)) throw new Error(`AGENT ACTIVITY lacks "${w}": ${JSON.stringify(rows)}`);
+  if (rows.some((r) => /\b\d+\.\d+\.\d+\.\d+\b/.test(r))) throw new Error("an address in AGENT ACTIVITY");
+  await noSidewaysScroll(A.page, `activity at ${width}`);
+  await controlsReachable(A.page, ".ra-modal", `activity at ${width}`);
+  if (width === 1440) await shot(A.page, "activity");
+  await A.page.keyboard.press("Escape");
+  log(`${width}px: AGENT ACTIVITY (owner): ${rows.length} rows, newest first: ${rows.slice(0, 4).map((r) => `"${r}"`).join(", ")}`);
+
+  // 11. The owner's AGENT SETTINGS from the ⚙ menu: read, change, saved.
+  await closeMembers(A.page);
+  await settingsOpen(A.page);
+  const now = await settingsRead(A.page);
+  if (now.policy !== "mods" || now.max !== "5" || now.per !== "2") throw new Error(`settings read: ${JSON.stringify(now)}`);
+  await noSidewaysScroll(A.page, `settings at ${width}`);
+  await controlsReachable(A.page, ".ra-modal", `settings at ${width}`);
+  await shot(A.page, `${width}-settings`);
+  const maxInput = (await A.page.$$(".ra-modal .ra-settings input[inputmode=numeric]"))[0];
+  await maxInput.click({ clickCount: 3 });
+  await maxInput.type("6");
+  await clickText(A.page, ".ra-modal button", "SAVE");
+  await A.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+  const after = await pageFetch(A.page, "GET", `/rooms/${roomId}`);
+  if (after.body?.agentSettings?.max !== 6) throw new Error(`settings after save: ${JSON.stringify(after.body?.agentSettings)}`);
+  if (await B.page.$('button[aria-label="Room settings"]')) throw new Error("Blake (a mod, not the owner) has the ⚙ menu");
+  log(`${width}px: ⚙ AGENT SETTINGS read policy mods, max 5, per person 2; saved max 6 (GET /rooms/:id agrees); a mod has no ⚙`);
+
+  // The panel at this width, the popover closed.
+  await openMembers(A.page);
+  await closePopover(A.page, agentName);
+  await noSidewaysScroll(A.page, `member panel at ${width}`);
+  await controlsReachable(A.page, ".rail-right", `member panel at ${width}`);
+  if (width < 700) {
+    const t = await targetsBigEnough(A.page, `owner at ${width}`);
+    log(`${width}px: small targets: ${t.map((x) => `${x.t} ${x.w}x${x.h}`).join(", ")}`);
+  }
+  await shot(A.page, `${width}-panel`);
+  await closeMembers(A.page);
+
+  if (width === 390) await socketDropCases({ A, B, roomId, agentId, agentName, width });
+
+  for (const P of [A, B]) {
+    const errs = P.errors.filter((e) => !/40[134] \((Unauthorized|Forbidden|Not Found)\)/.test(e) && !BLOCKED_DIAL.test(e));
+    if (errs.length) throw new Error(`${P.label} browser errors:\n${errs.join("\n")}`);
+  }
+  return { A, agentName, roomId };
+}
+
+/**
+ * Review findings 3 and 5, at 390 px. (a) Blake's socket is held down while Avery unmutes the agent, takes its post away
+ * and posts; after it comes back Blake's row must say so (the members are re-read on reconnect). (b) Blake, a mod, acts
+ * with his socket down: his MUTE must show, and REMOVE AND BLOCK must close the confirm, take the row away and list it
+ * under HELD HERE as blocked (the acting tab uses the API's answer, not only the live event).
+ */
+async function socketDropCases({ A, B, roomId, agentId, agentName, width }) {
+  const rowOf = (n) => {
+    const li = [...document.querySelectorAll(".room-agents > ul > .ra-agent")].find((x) => x.querySelector(".member-name")?.textContent === n);
+    return li ? li.querySelector(".ra-abilities")?.textContent ?? "" : null;
+  };
+  const src = rowOf.toString();
+  const row = () => B.page.evaluate((n, fn) => new Function(`return (${fn})`)()(n), agentName, src);
+  // (a) an observer's tab across a drop.
+  await B.page.evaluate(() => window.__wsDown());
+  await sleep(300);
+  const ch = await pageFetch(A.page, "PATCH", `/rooms/${roomId}/agents/${agentId}`, { muted: false, post: false });
+  if (ch.status !== 200) throw new Error(`owner's change during the drop: ${ch.status} ${JSON.stringify(ch.body)}`);
+  const gap = `posted while Blake ${width} was offline`;
+  if ((await pageFetch(A.page, "POST", `/rooms/${roomId}/messages`, { body: gap })).status !== 201) throw new Error("gap post");
+  await sleep(1500);
+  const during = await row();
+  await B.page.evaluate(() => window.__wsUp());
+  await B.page.waitForFunction((t) => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === t), { timeout: T }, gap);
+  const want = "Reads only when mentioned · can't post · can react";
+  await B.page.waitForFunction((n, w, fn) => new Function(`return (${fn})`)()(n) === w, { timeout: 8000 }, agentName, want, src).catch(async () => {
+    throw new Error(`Blake's row after his socket came back says "${await row()}" (during the drop "${during}"), the API says "${want}"`);
+  });
+  log(`${width}px: Blake's socket held down across Avery's change: his feed caught up and his row went from "${during}" to "${want}"`);
+
+  // (b) the acting tab with its socket down.
+  await B.page.evaluate(() => window.__wsDown());
+  await sleep(300);
+  const pop = `.ra-pop[aria-label="Options for ${agentName}"]`;
+  await openMembers(B.page);
+  if (!(await B.page.$(pop))) await clickText(B.page, ".room-agents .ra-name-btn", agentName);
+  await B.page.waitForSelector(pop);
+  await clickText(B.page, `${pop} .ra-toggle`, "MUTE");
+  await B.page.waitForFunction((n, fn) => (new Function(`return (${fn})`)()(n) ?? "").startsWith("MUTED"), { timeout: 8000 }, agentName, src)
+    .catch(async () => { throw new Error(`Blake muted with his socket down; his row still says "${await row()}"`); });
+  await clickText(B.page, `${pop} button`, "REMOVE…");
+  await B.page.waitForSelector(`${pop} [role="alertdialog"]`);
+  await clickText(B.page, `${pop} [role="alertdialog"] button`, "REMOVE AND BLOCK");
+  await B.page.waitForFunction((n, s) => {
+    const inRoom = [...document.querySelectorAll(".room-agents > ul > .ra-agent .member-name")].some((e) => e.textContent === n);
+    const held = [...document.querySelectorAll(".ra-held .ra-held-row")].find((li) => li.querySelector(".member-name")?.textContent === n);
+    return !document.querySelector(s) && !inRoom && !!held?.querySelector(".ra-abilities")?.textContent?.startsWith("Blocked");
+  }, { timeout: 8000 }, agentName, pop).catch(async () => {
+    const seen = await B.page.evaluate((s) => ({
+      pop: !!document.querySelector(s), confirm: document.querySelector(`${s} [role="alertdialog"]`)?.textContent ?? null,
+      agents: [...document.querySelectorAll(".room-agents .ra-agent")].map((l) => l.textContent),
+    }), pop);
+    throw new Error(`Blake's REMOVE AND BLOCK with his socket down didn't take in his panel: ${JSON.stringify(seen)}`);
+  });
+  const members = await pageFetch(A.page, "GET", `/rooms/${roomId}/members`);
+  if (!Array.isArray(members.body) || members.body.some((m) => m.isAgent)) throw new Error(`members after the remove: ${JSON.stringify(members.body)}`);
+  await B.page.evaluate(() => window.__wsUp());
+  await closeMembers(B.page);
+  log(`${width}px: Blake (a mod) with his socket down: MUTE showed MUTED; REMOVE AND BLOCK closed the confirm, took the row away and listed it under HELD HERE as blocked (GET members: no agent)`);
+}
+
+async function settingsOpen(page) {
+  await page.click('button[aria-label="Room settings"]');
+  await clickText(page, ".roommenu-pop button", "AGENT SETTINGS");
+  await page.waitForSelector(".ra-modal .ra-settings");
+}
+async function settingsRead(page) {
+  return page.evaluate(() => {
+    const ins = [...document.querySelectorAll(".ra-modal .ra-settings input[inputmode=numeric]")];
+    return { policy: document.querySelector(".ra-modal input[name=agent-policy]:checked")?.value, max: ins[0]?.value, per: ins[1]?.value };
+  });
+}
+
+/** The member panel, the popover and the settings at 344, 768 and 1024 px, on the 1440 run's room. */
+async function otherWidths({ A, agentName }) {
+  const pop = `.ra-pop[aria-label="Options for ${agentName}"]`;
+  for (const width of WIDTHS_SHOT) {
+    await A.page.setViewport({ width, height: width < 700 ? 760 : 900 });
+    await sleep(300);
+    await noSidewaysScroll(A.page, `room at ${width}`);
+    await controlsReachable(A.page, ".roomhead", `room header at ${width}`);
+    await openMembers(A.page);
+    // Review findings 8 and 12: the plain panel, popover closed (the 1440 run may have left it open).
+    await closePopover(A.page, agentName);
+    await noSidewaysScroll(A.page, `member panel at ${width}`);
+    await controlsReachable(A.page, ".rail-right", `member panel at ${width}`);
+    let sizes = "";
+    if (width < 700) sizes = (await targetsBigEnough(A.page, `owner at ${width}`)).map((x) => `${x.t} ${x.w}x${x.h}`).join(", ");
+    const panelPng = await A.page.screenshot({ path: join(outDir, `agents-in-rooms-${width}-panel.png`) });
+    await clickText(A.page, ".room-agents .ra-name-btn", agentName);
+    await A.page.waitForSelector(pop);
+    await noSidewaysScroll(A.page, `popover at ${width}`);
+    await controlsReachable(A.page, pop, `popover at ${width}`);
+    const popPng = await A.page.screenshot({ path: join(outDir, `agents-in-rooms-${width}-popover.png`) });
+    if (Buffer.compare(Buffer.from(panelPng), Buffer.from(popPng)) === 0) throw new Error(`${width}: the panel and popover screenshots are the same picture`);
+    if (sizes) log(`${width}px: small targets: ${sizes}`);
+    await closeMembers(A.page);
+    await settingsOpen(A.page);
+    await noSidewaysScroll(A.page, `settings at ${width}`);
+    await controlsReachable(A.page, ".ra-modal", `settings at ${width}`);
+    await shot(A.page, `${width}-settings`);
+    await A.page.keyboard.press("Escape");
+    await A.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+    log(`${width}px: member panel (popover closed), popover and settings fit (no sideways scroll; every control on screen); room header controls on screen; the panel and popover shots differ`);
+  }
+}
+
+async function mockFlow() {
+  const port = await freePort();
+  const dist = tmp("dist-mock");
+  await build({ root: webDir, logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // default mode: mock
+  const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
+  servers.push(server);
+  const M = await browserAt("mock", { width: 1440, height: 900 });
+  // Review finding 7: AGENT SETTINGS open, Back to another room, then this room again: the dialog stays closed.
+  await M.page.goto(`http://127.0.0.1:${port}/r/r_work`);
+  await M.page.waitForSelector(".roomview");
+  const handLink = '.rail-left a[href="/r/r_hand"]';
+  await (await M.page.waitForSelector(handLink)).click();
+  await M.page.waitForSelector('button[aria-label="Room settings"]'); // #hand-project drawn (its owner's gear)
+  await settingsOpen(M.page);
+  await M.page.evaluate(() => history.back());
+  await M.page.waitForFunction(() => location.pathname === "/r/r_work" && !document.querySelector(".ra-modal"), { timeout: T });
+  await (await M.page.waitForSelector(handLink)).click();
+  await M.page.waitForSelector('button[aria-label="Room settings"]');
+  await M.page.waitForSelector(".room-agents .ra-agent");
+  await sleep(500);
+  if (await M.page.$(".ra-modal")) throw new Error("AGENT SETTINGS opened by itself on coming back to the room");
+  const sentences = await textOf(M.page, ".room-agents .ra-agent .ra-abilities");
+  // Ren (in voice, full scope) is listed here too: its row is where its words and popover are.
+  if (sentences.length !== 3 || !sentences.includes("Reads everything · can post · can react")) throw new Error(`mock rows: ${JSON.stringify(sentences)}`);
+  await clickText(M.page, ".room-agents .ra-name-btn", "Bolt");
+  await M.page.waitForSelector('.ra-pop[aria-label="Options for Bolt"]');
+  await clickText(M.page, '.ra-pop[aria-label="Options for Bolt"] .ra-toggle', "MUTE");
+  await M.page.waitForFunction(() => [...document.querySelectorAll(".agent-line")].some((l) => l.textContent === "Bolt is muted"), { timeout: T });
+  await clickText(M.page, ".room-agents .ra-head button", "ACTIVITY");
+  await M.page.waitForFunction(() => document.querySelectorAll(".ra-modal .ra-activity-row").length >= 4, { timeout: T });
+  await M.page.keyboard.press("Escape");
+  await M.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+  await M.page.click("article.msg .ra-edited");
+  await M.page.waitForSelector(".ra-modal .ra-rev:not(.ra-rev-now)");
+  await M.page.keyboard.press("Escape");
+  await M.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+  // Remove someone else's agent: asks inline, focus on CANCEL, Escape cancels; then remove and block.
+  await clickText(M.page, ".room-agents .ra-name-btn", "Pixel");
+  await clickText(M.page, '.ra-pop[aria-label="Options for Pixel"] button', "REMOVE…");
+  await M.page.waitForSelector('.ra-pop [role="alertdialog"]');
+  const focused = await M.page.evaluate(() => document.activeElement?.textContent);
+  if (focused !== "CANCEL") throw new Error(`the remove confirm focuses ${focused}`);
+  await M.page.keyboard.press("Escape");
+  await M.page.waitForFunction(() => !document.querySelector('.ra-pop [role="alertdialog"]'), { timeout: T });
+  await clickText(M.page, '.ra-pop[aria-label="Options for Pixel"] button', "REMOVE…");
+  await clickText(M.page, '.ra-pop [role="alertdialog"] button', "REMOVE AND BLOCK");
+  await M.page.waitForFunction(() => document.querySelector(".ra-held")?.textContent?.includes("Pixel"), { timeout: T });
+  await settingsOpen(M.page);
+  const s = await settingsRead(M.page);
+  if (s.policy !== "mods") throw new Error(`mock settings: ${JSON.stringify(s)}`);
+  await M.page.keyboard.press("Escape");
+  await shot(M.page, "mock");
+  log("mock mode: AGENT SETTINGS left open through Back stays closed on coming back; row sentences, popover MUTE draws \"Bolt is muted\", ACTIVITY rows, the seeded history, remove asks (focus CANCEL, Escape cancels) then blocks into HELD HERE, ⚙ AGENT SETTINGS");
+  if (M.errors.length) throw new Error(`mock browser errors:\n${M.errors.join("\n")}`);
+}
+
+let failed = false;
+try {
+  mkdirSync(outDir, { recursive: true });
+  // AIR_ONLY=mock runs the mock half alone (it writes only agents-in-rooms-mock.png); a PASS needs the whole run.
+  const mockOnly = process.env.AIR_ONLY === "mock";
+  if (!mockOnly) {
+    const real = await startReal();
+    const wide = await realFlow(real, 1440);
+    await realFlow(real, 390);
+    await otherWidths(wide);
+  }
+  await mockFlow();
+  if (mockOnly) console.log("AGENTS IN ROOMS MOCK ONLY PASS (not the whole check)");
+  else console.log("AGENTS IN ROOMS PASS: create + copy key, add from the member panel, @-pick by id, the agent sees its id, posts as AGENT with its owner on hover, history for the owner only, scope cut line for both people inside the feed's visible area 40 messages deep, a mod's mute makes its post 403, AGENT ACTIVITY, AGENT SETTINGS; at 390 a dropped socket catches up the agent row, and a mod's MUTE and REMOVE AND BLOCK take with his socket down; full runs at 1440 and 390, panel (popover closed)/popover/settings at 344, 768, 1024; small targets at least 24 px at 344 and 390; mock mode (settings don't reopen after Back)");
+} catch (e) {
+  failed = true;
+  console.error("AGENTS IN ROOMS FAIL:", e instanceof Error ? e.stack : e);
+  // What each browser showed at the failure, outside the repo (FAIL_SHOTS names a folder; default: none taken).
+  if (process.env.FAIL_SHOTS) {
+    for (const [i, b] of browsers.entries()) {
+      for (const p of await b.pages().catch(() => [])) await p.screenshot({ path: join(process.env.FAIL_SHOTS, `fail-${i}.png`) }).catch(() => undefined);
+    }
+  }
+} finally {
+  for (const b of browsers) await b.close().catch(() => undefined);
+  for (const s of servers) await s.close().catch(() => undefined);
+  for (const c of children) {
+    c.stopping = true;
+    if (c.exitCode === null && c.pid) {
+      // Our own child by pid (never by name): /T takes tsx's node child with it.
+      if (process.platform === "win32") { try { execFileSync("taskkill", ["/pid", String(c.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* gone */ } }
+      else c.kill("SIGTERM");
+    }
+  }
+  await sleep(500);
+  for (const d of temps) { try { rmSync(d, { recursive: true, force: true }); } catch { /* chrome may hold a file briefly */ } }
+}
+process.exit(failed ? 1 : 0);

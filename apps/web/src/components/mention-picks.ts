@@ -10,6 +10,8 @@
 // was kept alive by "@Sam Lee" typed for an unpicked Sam Lee, and a pick survived deleting its text and typing the name
 // back by hand. Now a pick counts only while the exact "@Name" it inserted is still there, at a word boundary, and not
 // as the start of a longer room member's name typed after it.
+// A7b (2026-12-02): a pick whose member is no longer in the room (left, removed, blocked since the pick) is not sent:
+// the API refuses the whole post with "Not in this room".
 // How to tell it works: mention-picks.test.ts passes (`npm test -w apps/web`); in the browser, picking an agent from
 // the @ list and sending reaches it (its `mentions` scope shows the message), typing its name by hand does not.
 // What makes it stale: the request's `mentions` shape (packages/shared MentionRef) changes, the composer stops inserting
@@ -64,14 +66,26 @@ export function remember(picked: Picked[], m: Pick<RoomMember, "type" | "id" | "
  * and suffix are untouched); a span wholly before or after it stays (moved by the length change), and a span the edit
  * touches ends: typing or deleting inside "@Name" drops that pick there for good, so typing the name back by hand never
  * revives it. Typing right before or right after a span keeps it. A pick with no span left is forgotten.
+ * `caret`: where the caret is in `after` (the textarea's selectionStart after the change); the edit ends there.
  */
-export function track(picked: Picked[], before: string, after: string): Picked[] {
+export function track(picked: Picked[], before: string, after: string, caret?: number): Picked[] {
   if (before === after || !picked.length) return picked;
   let s = 0;
-  while (s < before.length && s < after.length && before[s] === after[s]) s++;
   let e1 = before.length;
   let e2 = after.length;
-  while (e1 > s && e2 > s && before[e1 - 1] === after[e2 - 1]) { e1--; e2--; }
+  // Repair (A7b review, finding 4): with the caret after the edit, the edit's end is known instead of guessed. Without
+  // it, deleting a picked "@Name " right before an identical hand-typed "@Name" reads as the SECOND one going, and the
+  // pick lives on over text typed by hand. The caret is trusted only when the text after it is the old text's tail.
+  const tail = caret === undefined ? -1 : after.length - caret;
+  if (caret !== undefined && caret >= 0 && caret <= after.length && tail <= before.length && before.endsWith(after.slice(caret))) {
+    e2 = caret;
+    e1 = before.length - tail;
+    const lim = Math.min(e1, e2);
+    while (s < lim && before[s] === after[s]) s++;
+  } else {
+    while (s < before.length && s < after.length && before[s] === after[s]) s++;
+    while (e1 > s && e2 > s && before[e1 - 1] === after[e2 - 1]) { e1--; e2--; }
+  }
   const delta = e2 - e1;
   const out: Picked[] = [];
   for (const p of picked) {
@@ -102,5 +116,8 @@ export function mentionsToSend(text: string, picked: Picked[], members: Pick<Roo
   const counts = (p: Picked, sp: Span) =>
     wholeAt(text, sp.at, sp.name) &&
     !members.some((o) => !(o.type === p.type && o.id === p.id) && o.name.length > sp.name.length && wholeAt(text, sp.at, o.name));
-  return picked.filter((p) => p.spans.some((sp) => counts(p, sp))).map((p) => ({ type: p.type, id: p.id }));
+  // A7b: never an id for someone no longer in the room (left, removed, or blocked since the pick): the API refuses the
+  // whole post with "Not in this room". `members` is the room's current list (live through member.left).
+  const here = (p: Picked) => members.some((o) => o.type === p.type && o.id === p.id);
+  return picked.filter((p) => here(p) && p.spans.some((sp) => counts(p, sp))).map((p) => ({ type: p.type, id: p.id }));
 }

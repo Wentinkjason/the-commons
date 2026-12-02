@@ -1,0 +1,162 @@
+// What: the member panel's agent rules (room-agents.ts): the plain-words sentence on every agent row, which controls
+// each role gets on an agent row, who may bring an agent (the API's own sentences), which of my agents can be added,
+// the line a permission change draws for everyone watching, and the held-agent sentence.
+// Why: PHASE2-SPEC A7b; the house has no DOM test runner, so every rule the panel follows is a pure function here.
+// How to tell it works: `npm test -w apps/web`. Stale when: the API's add rule (rooms/agents.ts policyRefusal), a
+// permission, or a role's say over agents changes.
+import { describe, expect, it } from "vitest";
+import type { AgentView, RoomAgentState, RoomMember } from "@commons/shared";
+import {
+  abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, loosenLock, permissionLine, rowActions, scopeWords,
+} from "./room-agents";
+
+const perms = { post: true, react: true, scope: "since_join" as const, muted: false };
+const agentRow = (over: Partial<RoomMember["agent"]> = {}, name = "Ren"): RoomMember => ({
+  type: "agent", id: "a1", name, role: "member", isAgent: true, ownerName: "Jason", agent: { ...perms, ...over },
+});
+
+describe("abilitySentence: what an agent row says", () => {
+  it("each scope in plain words, and post and react", () => {
+    expect(abilitySentence({ ...perms, scope: "full" })).toBe("Reads everything · can post · can react");
+    expect(abilitySentence(perms)).toBe("Reads since it joined · can post · can react");
+    expect(abilitySentence({ ...perms, scope: "mentions", post: false })).toBe("Reads only when mentioned · can't post · can react");
+    expect(abilitySentence({ ...perms, react: false })).toBe("Reads since it joined · can post · can't react");
+  });
+  it("muted says MUTED first and that it can't post or react, whatever post and react say", () => {
+    expect(abilitySentence({ ...perms, muted: true })).toBe("MUTED · reads since it joined · can't post or react");
+  });
+  it("scopeWords for the three scopes", () => {
+    expect(scopeWords("full")).toBe("reads everything");
+    expect(scopeWords("since_join")).toBe("reads since it joined");
+    expect(scopeWords("mentions")).toBe("reads only when mentioned");
+  });
+});
+
+describe("rowActions: the popover's allowed actions per role", () => {
+  it("the room owner: everything, full scope included; removing someone else's agent blocks it", () => {
+    const a = rowActions({ myRole: "owner", ownsAgent: false });
+    expect(a).toEqual({ open: true, manage: true, scopes: ["since_join", "mentions", "full"], remove: "block", activity: true });
+    expect(rowActions({ myRole: "owner", ownsAgent: true }).remove).toBe("remove");
+  });
+  it("a mod: everything but giving full scope", () => {
+    const a = rowActions({ myRole: "mod", ownsAgent: false });
+    expect(a).toEqual({ open: true, manage: true, scopes: ["since_join", "mentions"], remove: "block", activity: true });
+    expect(rowActions({ myRole: "mod", ownsAgent: true }).remove).toBe("remove");
+  });
+  it("a member or guest who owns the agent: remove only (no block), no activity", () => {
+    for (const myRole of ["member", "guest"] as const) {
+      expect(rowActions({ myRole, ownsAgent: true })).toEqual({ open: true, manage: false, scopes: [], remove: "remove", activity: false });
+    }
+  });
+  it("a member or guest with someone else's agent, a DM, or no role: no popover", () => {
+    const none = { open: false, manage: false, scopes: [], remove: null, activity: false };
+    expect(rowActions({ myRole: "member", ownsAgent: false })).toEqual(none);
+    expect(rowActions({ myRole: "guest", ownsAgent: false })).toEqual(none);
+    expect(rowActions({ myRole: "owner", ownsAgent: true, dm: true })).toEqual(none);
+    expect(rowActions({ myRole: undefined, ownsAgent: false })).toEqual(none);
+  });
+});
+
+describe("loosenLock: the API's no-self-loosening rule, said before anyone presses", () => {
+  const state = (over: Partial<RoomAgentState>): RoomAgentState => ({
+    agent: { type: "agent", id: "a1", name: "Ren", isAgent: true, ownerId: "u_me" }, inRoom: true, blocked: false,
+    ...perms, at: "2026-12-02T00:00:00.000Z", ...over,
+  });
+  it("a mod who owns the agent, restricted by someone else: the API's sentence", () => {
+    expect(loosenLock(state({ muted: true, setBy: "user:u_other" }), { myRole: "mod", meId: "u_me" }))
+      .toBe("Someone else restricted your agent here; only the room owner or another mod can lift it");
+    expect(loosenLock(state({ scope: "mentions", setBy: "user:u_other" }), { myRole: "mod", meId: "u_me" })).not.toBeNull();
+  });
+  it("no lock: set by me, nothing restricted, the room owner, or not my agent", () => {
+    expect(loosenLock(state({ muted: true, setBy: "user:u_me" }), { myRole: "mod", meId: "u_me" })).toBeNull();
+    expect(loosenLock(state({ setBy: "user:u_other" }), { myRole: "mod", meId: "u_me" })).toBeNull();
+    expect(loosenLock(state({ muted: true, setBy: "user:u_other" }), { myRole: "owner", meId: "u_me" })).toBeNull();
+    expect(loosenLock(state({ muted: true, setBy: "user:u_other", agent: { type: "agent", id: "a1", name: "Ren", isAgent: true, ownerId: "u_x" } }), { myRole: "mod", meId: "u_me" })).toBeNull();
+    expect(loosenLock(undefined, { myRole: "mod", meId: "u_me" })).toBeNull();
+  });
+});
+
+describe("addRefusal: who may bring their own agent, in the API's words", () => {
+  const s = (policy: "off" | "mods" | "members") => ({ policy, max: 5, maxPerOwner: 2 });
+  it("matches the API's policy x role matrix", () => {
+    for (const role of ["owner", "mod", "member", "guest"] as const) expect(addRefusal(s("off"), role)).toBe("This room doesn't allow agents");
+    expect(addRefusal(s("mods"), "owner")).toBeNull();
+    expect(addRefusal(s("mods"), "mod")).toBeNull();
+    expect(addRefusal(s("mods"), "member")).toBe("Only the owner and mods can bring agents here");
+    expect(addRefusal(s("mods"), "guest")).toBe("Guests can't bring agents");
+    expect(addRefusal(s("members"), "member")).toBeNull();
+    expect(addRefusal(s("members"), "guest")).toBe("Guests can't bring agents");
+  });
+  it("a DM has no agents; unknown settings read as the API's default (mods)", () => {
+    expect(addRefusal(s("members"), "member", true)).toBe("A direct message has no agents");
+    expect(addRefusal(undefined, "member")).toBe("Only the owner and mods can bring agents here");
+    expect(addRefusal(undefined, "mod")).toBeNull();
+  });
+});
+
+describe("addableAgents: my agents not in this room", () => {
+  const mine = (id: string, status: AgentView["status"] = "active"): AgentView =>
+    ({ id, name: id, status, allowedCidrs: [], hasKey: true, createdAt: "2026-12-01T00:00:00.000Z" });
+  it("leaves out the ones already in, by agent id only (a person with the same id string doesn't count)", () => {
+    const members: RoomMember[] = [agentRow(), { type: "user", id: "a2", name: "Odd", role: "member", isAgent: false }];
+    expect(addableAgents([mine("a1"), mine("a2"), mine("a3", "suspended")], members).map((a) => a.id)).toEqual(["a2", "a3"]);
+  });
+});
+
+describe("permissionLine: the line a permission change draws (from member.updated)", () => {
+  it("a scope cut", () => {
+    expect(permissionLine(agentRow(), agentRow({ scope: "mentions" }))).toBe("Ren now reads only when mentioned");
+    expect(permissionLine(agentRow({ scope: "mentions" }), agentRow({ scope: "full" }))).toBe("Ren now reads everything");
+  });
+  it("mute, unmute, post and react, several at once", () => {
+    expect(permissionLine(agentRow(), agentRow({ muted: true }))).toBe("Ren is muted");
+    expect(permissionLine(agentRow({ muted: true }), agentRow())).toBe("Ren is no longer muted");
+    expect(permissionLine(agentRow(), agentRow({ post: false, react: false }))).toBe("Ren can no longer post, can no longer react");
+    expect(permissionLine(agentRow({ post: false }), agentRow({ post: true, scope: "full" }))).toBe("Ren now reads everything, can post again");
+  });
+  it("no line for a rename, an avatar, a person, or an agent the panel didn't have", () => {
+    expect(permissionLine(agentRow(), agentRow({}, "Ren Two"))).toBeNull();
+    expect(permissionLine(undefined, agentRow({ muted: true }))).toBeNull();
+    const p: RoomMember = { type: "user", id: "u1", name: "Sam", role: "member", isAgent: false };
+    expect(permissionLine(p, { ...p, name: "Samuel" })).toBeNull();
+  });
+  it("uses the new name when a rename and a change arrive together", () => {
+    expect(permissionLine(agentRow(), agentRow({ muted: true }, "Ren Two"))).toBe("Ren Two is muted");
+  });
+});
+
+describe("heldSentence: an agent the room holds but that isn't in it", () => {
+  const held = (over: Partial<RoomAgentState>): RoomAgentState => ({
+    agent: { type: "agent", id: "a1", name: "Ren", isAgent: true }, inRoom: false, blocked: false, ...perms,
+    at: "2026-12-02T00:00:00.000Z", ...over,
+  });
+  it("blocked, or out with its settings kept", () => {
+    expect(heldSentence(held({ blocked: true }))).toBe("Blocked: its owner can't add it back until it is unblocked");
+    expect(heldSentence(held({}))).toBe("Out of the room; if it comes back: reads since it joined · can post · can react");
+    expect(heldSentence(held({ muted: true }))).toBe("Out of the room; if it comes back: MUTED · reads since it joined · can't post or react");
+  });
+});
+
+// A7b review (findings 6 and 10).
+describe("A7b review: the held list and + ADD MY AGENT's refusal", () => {
+  const st = (id: string, over: Partial<RoomAgentState> = {}, gone?: boolean): RoomAgentState => ({
+    agent: { type: "agent", id, name: id, isAgent: true, ...(gone ? { gone: true } : {}) }, inRoom: false, blocked: false, ...perms,
+    at: "2026-12-02T00:00:00.000Z", ...over,
+  });
+  it("heldAgents: out of the room and not deleted; a deleted agent's kept row never shows (blocked or not)", () => {
+    const list = [st("in", { inRoom: true }), st("out"), st("blk", { blocked: true }), st("dead", {}, true), st("deadblk", { blocked: true }, true)];
+    expect(heldAgents(list).map((s) => s.agent.id)).toEqual(["out", "blk"]);
+  });
+  it("addPanelRefusal judges by the re-read room's role as well as its settings", () => {
+    const mods = { policy: "mods" as const, max: 5, maxPerOwner: 2 };
+    const page = { agentSettings: mods, myRole: "member" as const, dm: false };
+    expect(addPanelRefusal(page)).toBe("Only the owner and mods can bring agents here");
+    // Made a mod since the page loaded: the fresh read says so, and the panel offers the list.
+    expect(addPanelRefusal(page, { ...page, myRole: "mod" })).toBeNull();
+    // Turned off since: the fresh settings refuse.
+    expect(addPanelRefusal({ ...page, myRole: "mod" }, { ...page, myRole: "mod", agentSettings: { ...mods, policy: "off" } })).toBe("This room doesn't allow agents");
+    // Made a guest since: refused.
+    const open = { ...mods, policy: "members" as const };
+    expect(addPanelRefusal({ ...page, agentSettings: open }, { ...page, agentSettings: open, myRole: "guest" })).toBe("Guests can't bring agents");
+  });
+});

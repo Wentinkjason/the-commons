@@ -30,6 +30,7 @@ import type { CommonsApi, LiveHandler } from "./client";
 import { ApiRequestError } from "./errors";
 import { SAMPLE_SPRITES } from "../components/sprites";
 import { normalizeCidrs } from "../pages/agents-state";
+import { roomAgentsMock } from "./mock-room-agents";
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -266,7 +267,9 @@ const samMention = msg(work, P.sam, "@Jason could you print two more knuckle pin
 // than a few minutes ago.
 const mentionAt = new Date(Math.min(Date.parse(samMention.createdAt), Date.now() - 6 * 60_000)).toISOString();
 notifications.push({ id: nextId("n"), kind: "mention", roomId: work.id, roomName: work.name, messageId: samMention.id, by: author(P.sam), excerpt: samMention.body, createdAt: mentionAt });
-const roomView = (r: MockRoom): Room => ({ ...summary(r), myRole: r.myRole, createdAt: r.createdAt });
+const roomView = (r: MockRoom): Room => ({
+  ...summary(r), myRole: r.myRole, createdAt: r.createdAt, ...(r.dm ? {} : { agentSettings: { ...roomAgents.settingsOf(r.id) } }), // A7b
+});
 
 /**
  * When you mention an agent in the mock, it answers, so the flow feels alive. Like the real API (PHASE2-SPEC "A3
@@ -320,6 +323,13 @@ function mockKey(): string {
   const b64 = btoa(String.fromCharCode(...bytes.slice(6))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `cmn_${hex}_${b64.slice(0, 43)}`;
 }
+// A7b (2026-12-02): agents in rooms, the room's audit and message history, as the API answers them (mock-room-agents.ts).
+const meAuthor = (): Author => ({ type: "user", id: ME_ID, name: me.displayName, isAgent: false });
+const roomAgents = roomAgentsMock({
+  meId: ME_ID, me: meAuthor, findRoom, rooms: () => rooms, myAgents: () => myAgents.map((a) => a.view), emit,
+  ownerIdOf: (name) => Object.values(P).find((p) => p.type === "user" && p.name === name)?.id, wait, requireSession,
+});
+
 function ownAgent(id: string): MockAgent {
   const a = myAgents.find((x) => x.view.id === id);
   if (!a) throw new ApiRequestError(404, "Agent not found");
@@ -558,12 +568,15 @@ export const mockApi: CommonsApi = {
     await wait(); requireSession();
     const v = findMessage(mid);
     if (v.author.id !== ME_ID) throw new ApiRequestError(403, "forbidden", "You can only edit your own messages.");
+    if (body.trim() === v.body) return clone(v); // the same text: a no-op (no revision, no editedAt), as the API
+    roomAgents.saveRevision(v, meAuthor()); // A7b: history keeps the body being replaced
     v.body = body; v.editedAt = new Date().toISOString();
     return clone(v);
   },
   async deleteMessage(mid) {
     await wait(); requireSession();
     const v = findMessage(mid);
+    roomAgents.keepDeleted(v, meAuthor()); // A7b: history keeps a deleted message's body
     v.deleted = true; v.body = "";
   },
   async addReaction(mid, emoji) { await wait(40); requireSession(); return clone(toggleReaction(findMessage(mid), emoji, true)); },
@@ -690,6 +703,7 @@ export const mockApi: CommonsApi = {
     }
   },
   async mcpAvailable() { await wait(30); return false; }, // the mock has no MCP endpoint (A6 isn't built)
+  ...roomAgents.api, // A7b: settings, add, permissions, remove, held list, room audit, message history
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };

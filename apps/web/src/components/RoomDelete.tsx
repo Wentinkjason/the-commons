@@ -14,6 +14,7 @@ import { makePrivateNote } from "../live/public-rooms";
 import { MakePublicDialog, makePrivate } from "./RoomVisibility";
 import "./RoomDelete.css";
 import "./PublicRooms.css";
+import { AgentSettingsMenuItem } from "./RoomAgentSettings"; // A7b: the menu's AGENT SETTINGS line
 
 /** The ⚙ menu in the room header: shown to the room's owner only, never in a DM (the caller decides). */
 export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility }: {
@@ -70,6 +71,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
             </button>
           )}
           {switchNote && <p className={`roommenu-note${switchNote.error ? " is-error" : ""}`} role={switchNote.error ? "alert" : "status"}>{switchNote.text}</p>}
+          <AgentSettingsMenuItem roomId={roomId} onChoose={() => setOpen(false)} />
           <button type="button" role="menuitem" className="roommenu-danger pix" onClick={() => { setOpen(false); setConfirming(true); }}>
             DELETE ROOM…
           </button>
