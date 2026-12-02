@@ -12,7 +12,10 @@
 // what this component runs. This component renders its state and keeps the scroll; typing stays here.
 // Integration with main (2026-12-02): the composer's mention picks (Phase 2 "A3 mentions by id") go through the
 // feed's send, so a post that mentions an agent is the same feed path as any other post.
-import type { Invite, MentionRef, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
+// A7a (2026-12-02): AGENT on every agent author, quote and join line (AgentBadge, hover/focus from the author alone);
+// typed "@name" is highlighted for people only.
+// Repair 2026-12-02: the typing line carries AGENT after an agent's name too (components/typing-line.ts).
+import type { Author, Invite, MentionRef, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import { Avatar } from "./Avatar";
@@ -23,6 +26,7 @@ import { authorShown, memberIndex } from "../live/members";
 import { openRoomFeed, type FeedState, type RoomFeed } from "../live/room-feed";
 import { DmTitle } from "./DmList";
 import { NotificationBell } from "./NotificationBell";
+import { typerShown, typingParts } from "./typing-line";
 
 const PAGE = 50;
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
@@ -133,7 +137,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   const [view, setView] = useState<FeedState>(EMPTY);
   const { messages, hasMore, loading, loadingOlder } = view;
   const [replyTo, setReplyTo] = useState<MessageView>();
-  const [typing, setTyping] = useState<Record<string, { name: string; until: number }>>({});
+  const [typing, setTyping] = useState<Record<string, { actor: Author; until: number }>>({});
   const [pickerFor, setPickerFor] = useState<string>();
   const feed = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ mode: "bottom" } | { mode: "keep"; height: number; top: number } | null>(null);
@@ -142,7 +146,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   readRef.current = onRead;
 
   const authors = useMemo(() => memberIndex(members), [members]);
-  const names = useMemo(() => members.map((m) => m.name), [members]);
+  // A7a (PHASE2-SPEC "A3 mentions by id", not built there): typed "@name" text reaches people only, so only people's
+  // names are highlighted; "@AgentName" typed by hand stays plain text, as the server treats it.
+  const names = useMemo(() => members.filter((m) => m.type === "user" && !m.isAgent).map((m) => m.name), [members]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const replyShown = useMemo(
     () => replyTo && { ...replyTo, author: { ...replyTo.author, name: authorShown(replyTo.author, authors).name } },
@@ -196,7 +202,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
       if (ev.event === "typing") {
         const t = ev.data as TypingEvent;
         if (t.actor.id === meId) return;
-        setTyping((prev) => ({ ...prev, [t.actor.id]: { name: t.actor.name, until: Date.now() + TYPING_TTL } }));
+        setTyping((prev) => ({ ...prev, [t.actor.id]: { actor: t.actor, until: Date.now() + TYPING_TTL } }));
       } else if (ev.event === "message.created") {
         const m = ev.data as MessageView;
         setTyping((prev) => { const n = { ...prev }; delete n[m.author.id]; return n; });
@@ -229,12 +235,11 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     await ctl.current?.toggleReaction(m, emoji);
   }
 
-  const typers = Object.entries(typing).map(([id, t]) => members.find((x) => x.id === id)?.name ?? t.name);
-  const typingLine =
-    typers.length === 0 ? "" :
-    typers.length === 1 ? `${typers[0]} is typing…` :
-    typers.length === 2 ? `${typers[0]} and ${typers[1]} are typing…` :
-    "Several people are typing…";
+  const typingLine = typingParts(Object.values(typing).map((t) => typerShown(t.actor, members))).map((p, i) =>
+    typeof p === "string" ? <Fragment key={i}>{p}</Fragment> : (
+      <Fragment key={i}>{p.name}{p.agent && <AgentBadge who={p.agent} showOwner={false} focusable={false} />}</Fragment>
+    ),
+  );
   const inVoice = members.filter((m) => m.inVoice).length;
 
   return (
@@ -276,7 +281,12 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
             return (
               <Fragment key={m.id}>
                 {divider}
-                <JoinedDialog name={authorShown(m.system.actor, authors).name} isAgent={m.system.actor.isAgent} ownerName={m.system.actor.ownerName} kind={m.system.kind} />
+                <JoinedDialog
+                  name={authorShown(m.system.actor, authors).name}
+                  // The live join line's actor (live/room-feed.ts) carries no model label; the member row does.
+                  actor={{ ...m.system.actor, agent: authors.get(`${m.system.actor.type}:${m.system.actor.id}`)?.agent }}
+                  kind={m.system.kind}
+                />
               </Fragment>
             );
           }
@@ -291,12 +301,12 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                   {m.replyTo && (
                     <div className="quote">
                       <span className="quote-arrow">↪</span>
-                      {quoted ? <><b>{authorShown(quoted.author, authors).name}</b> {quoted.deleted ? "(deleted)" : quoted.body}</> : <i>an earlier message</i>}
+                      {quoted ? <><b>{authorShown(quoted.author, authors).name}</b>{quoted.author.isAgent && <AgentBadge who={quoted.author} showOwner={false} focusable={false} />} {quoted.deleted ? "(deleted)" : quoted.body}</> : <i>an earlier message</i>}
                     </div>
                   )}
                   <div className="msg-head">
                     <span className="who">{shown.name}</span>
-                    {m.author.isAgent && <AgentBadge ownerName={m.author.ownerName} />}
+                    {m.author.isAgent && <AgentBadge who={m.author} />}
                     <time className="time" dateTime={m.createdAt}>{timeFmt.format(new Date(m.createdAt))}</time>
                     {m.editedAt && <span className="time">(edited)</span>}
                   </div>

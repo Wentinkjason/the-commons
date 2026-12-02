@@ -1,5 +1,6 @@
 // MemberPanel: right rail (a drawer below desktop width). Three sections like the mockup:
 // IN VOICE (anyone in the voice channel, speaking ring when talking), PEOPLE, AGENTS (with owner).
+// A7a: every agent row carries the AGENT tag, in voice too (the tag used to be hidden in the AGENTS section).
 import type { RoomMember } from "@commons/shared";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
@@ -10,7 +11,7 @@ function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => P
     <li className={`member${m.online === false ? " offline" : ""}`}>
       <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={28} speaking={m.speaking} />
       {onMessage ? <MemberMenu member={m} onMessage={onMessage} /> : <span className="member-name">{m.name}</span>}
-      {m.isAgent && !m.inVoice && <AgentBadge ownerName={m.ownerName} showTag={false} />}
+      {m.isAgent && <AgentBadge who={m} />}
       {(m.role === "owner" || m.role === "mod") && <span className="role pix" title={m.role}>{m.role === "owner" ? "OWN" : "MOD"}</span>}
     </li>
   );

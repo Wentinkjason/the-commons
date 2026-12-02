@@ -1,0 +1,297 @@
+// What: the My agents page's logic, kept out of React so it can be tested: field rules (as the API checks them),
+// the allowed-addresses list (a browser twin of apps/api/src/agents/cidr.ts normalizeCidrs), the key shown once,
+// the copy-ready command lines, the edit diff, the caps line and the words each destructive action asks with.
+// Why: PHASE2-SPEC A7a. A key is shown once and must never be stored, logged, put in a URL or echoed in an error;
+// the command lines read it from an environment variable so it never lands in shell history; a form the API would
+// refuse should say so before the request, in the API's own words.
+// How to tell it works: agents-state.test.ts (the IP check is compared with node:net's isIP over a corpus).
+// What makes it stale: the API's field limits, caps or CIDR rules change (apps/api/src/agents/service.ts, cidr.ts:
+// change both sides), A6 ships /mcp with a different shape than the spec's, or A8 names PUBLIC_ORIGIN.
+// Repair 2026-12-02 (verifier findings): one key at a time (KeySlot, checked at the request), lines withheld on a
+// plain-HTTP origin that isn't loopback, a PowerShell set beside bash/zsh, a 5xx or 429 from /mcp is not "built",
+// and a failed create or rotate with no answer says it may have gone through.
+import {
+  agentNameProblem, AGENT_KEY_ANYWHERE, type AgentView, type CreatedAgentKey, type SpriteAvatar, type UpdateAgentRequest,
+} from "@commons/shared";
+import { ApiRequestError } from "../api/errors";
+
+// ---------------------------------------------------------------- limits (mirrors apps/api/src/agents/service.ts)
+
+/** The API's caps: 5 live agents, 5 created in any 24 hours (deleted ones count). It answers 409 past either. */
+export const AGENT_LIVE_CAP = 5;
+export const AGENT_DAILY_CAP = 5;
+export const MODEL_LABEL_MAX = 60;
+export const DESCRIPTION_MAX = 500;
+/** apps/api/src/agents/cidr.ts MAX_CIDRS */
+export const MAX_CIDRS = 20;
+
+// ---------------------------------------------------------------- fields
+
+export interface AgentFields { name: string; modelLabel: string; description: string }
+export type FieldErrors = Partial<Record<keyof AgentFields, string>>;
+
+/** Code points, as the API counts ([...t].length after trim). */
+const chars = (s: string) => [...s.trim()].length;
+
+/** The API's sentences for the same mistakes (agentNameProblem is shared; the length sentences are service.ts'). */
+export function fieldErrors(f: AgentFields): FieldErrors {
+  const out: FieldErrors = {};
+  const name = agentNameProblem(f.name);
+  if (name) out.name = name;
+  if (chars(f.modelLabel) > MODEL_LABEL_MAX) out.modelLabel = `Model labels max out at ${MODEL_LABEL_MAX} characters`;
+  if (chars(f.description) > DESCRIPTION_MAX) out.description = `Descriptions max out at ${DESCRIPTION_MAX} characters`;
+  return out;
+}
+
+const orNull = (s: string) => (s.trim() ? s.trim() : null);
+
+/** POST /agents body: empty optional text is left out (the API stores "none" either way). */
+export function createBody(f: AgentFields, avatar: SpriteAvatar | null) {
+  return {
+    name: f.name.trim(),
+    ...(avatar ? { avatar } : {}),
+    ...(orNull(f.modelLabel) ? { modelLabel: f.modelLabel.trim() } : {}),
+    ...(orNull(f.description) ? { description: f.description.trim() } : {}),
+  };
+}
+
+/** PATCH /agents/:id body: only what changed; cleared text is null. Empty object = nothing to save. */
+export function editPatch(a: AgentView, f: AgentFields, avatar: SpriteAvatar | null, cidrs: string[]): UpdateAgentRequest {
+  const p: UpdateAgentRequest = {};
+  if (f.name.trim() !== a.name) p.name = f.name.trim();
+  if (orNull(f.modelLabel) !== (a.modelLabel ?? null)) p.modelLabel = orNull(f.modelLabel);
+  if (orNull(f.description) !== (a.description ?? null)) p.description = orNull(f.description);
+  if (JSON.stringify(avatar ?? null) !== JSON.stringify(a.avatar ?? null)) p.avatar = avatar;
+  if (JSON.stringify(cidrs) !== JSON.stringify(a.allowedCidrs)) p.allowedCidrs = cidrs;
+  return p;
+}
+
+// ---------------------------------------------------------------- allowed addresses (twin of node:net isIP)
+
+// The same expressions as Node's lib/internal/net.js (isIPv4 / isIPv6), so the page refuses exactly what the API's
+// isIP refuses. agents-state.test.ts compares them with node:net over a corpus, and fails if Node ever moves.
+const V4_SEG = "(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])";
+const V4_STR = `(?:${V4_SEG}\\.){3}${V4_SEG}`;
+const IPV4 = new RegExp(`^${V4_STR}$`);
+const V6_SEG = "(?:[0-9a-fA-F]{1,4})";
+const IPV6 = new RegExp(
+  "^(?:" +
+  `(?:${V6_SEG}:){7}(?:${V6_SEG}|:)|` +
+  `(?:${V6_SEG}:){6}(?:${V4_STR}|:${V6_SEG}|:)|` +
+  `(?:${V6_SEG}:){5}(?::${V4_STR}|(?::${V6_SEG}){1,2}|:)|` +
+  `(?:${V6_SEG}:){4}(?:(?::${V6_SEG}){0,1}:${V4_STR}|(?::${V6_SEG}){1,3}|:)|` +
+  `(?:${V6_SEG}:){3}(?:(?::${V6_SEG}){0,2}:${V4_STR}|(?::${V6_SEG}){1,4}|:)|` +
+  `(?:${V6_SEG}:){2}(?:(?::${V6_SEG}){0,3}:${V4_STR}|(?::${V6_SEG}){1,5}|:)|` +
+  `(?:${V6_SEG}:){1}(?:(?::${V6_SEG}){0,4}:${V4_STR}|(?::${V6_SEG}){1,6}|:)|` +
+  `(?::(?:(?::${V6_SEG}){0,5}:${V4_STR}|(?::${V6_SEG}){1,7}|:))` +
+  ")(?:%[0-9a-zA-Z-.:]{1,})?$",
+);
+
+/** 4, 6 or 0, like node:net isIP. */
+export function ipFamily(s: string): 0 | 4 | 6 {
+  if (IPV4.test(s)) return 4;
+  if (IPV6.test(s)) return 6;
+  return 0;
+}
+
+export type CidrResult = { ok: true; list: string[] } | { ok: false; error: string };
+
+/** apps/api/src/agents/cidr.ts normalizeCidrs, line for line, returning the API's 400 sentence instead of throwing. */
+export function normalizeCidrs(list: string[]): CidrResult {
+  if (list.length > MAX_CIDRS) return { ok: false, error: `At most ${MAX_CIDRS} allowed addresses` };
+  const out: string[] = [];
+  for (const raw of list) {
+    const s = raw.trim().toLowerCase();
+    const [addr, bits, extra] = s.split("/");
+    const family = ipFamily(addr ?? "");
+    const max = family === 4 ? 32 : 128;
+    const ok = family !== 0 && extra === undefined && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= max));
+    if (!ok) return { ok: false, error: `Not an address or CIDR: ${raw.slice(0, 60)}` };
+    const v = bits === undefined ? addr! : `${addr}/${Number(bits)}`;
+    if (!out.includes(v)) out.push(v);
+  }
+  return { ok: true, list: out };
+}
+
+/** The page's text box: one address per line (commas and spaces also split); blank lines ignored. */
+export function parseCidrText(text: string): CidrResult {
+  return normalizeCidrs(text.split(/[\s,]+/).filter(Boolean));
+}
+
+// ---------------------------------------------------------------- the key, shown once
+
+/** A key on screen: only in React state, only until its box is closed. Never stored anywhere else. */
+export interface ShownKey { agentId: string; agentName: string; key: string; why: "created" | "rotated" }
+
+export function shownKey(res: CreatedAgentKey, why: ShownKey["why"]): ShownKey {
+  return { agentId: res.agent.id, agentName: res.agent.name, key: res.key, why };
+}
+
+/**
+ * One key at a time (repair 2026-12-02, verifier: a create form or rotate confirm already open could overwrite a key
+ * not yet copied). The page holds one KeySlot; a create or rotate must `beginKey` BEFORE its request and is refused
+ * while a key is on screen or another key request is in flight; `endKey` puts the answer (or nothing, on failure) on
+ * screen. Checked at the moment of the request, not only on the buttons that open a form, so no path can replace a
+ * key: two requests can't both be in flight, and none can start while a box is open.
+ */
+export interface KeySlot { shown: ShownKey | null; pending: boolean }
+export const NO_KEY: KeySlot = { shown: null, pending: false };
+
+/** Why a new key can't be asked for right now, or null when it can. */
+export function keyBlocked(s: KeySlot): string | null {
+  if (s.shown) return "Close the key box first.";
+  if (s.pending) return "Wait: another key is on its way.";
+  return null;
+}
+
+/** The slot with a key request started, or null when one may not start (keyBlocked says why). */
+export function beginKey(s: KeySlot): KeySlot | null {
+  return keyBlocked(s) ? null : { shown: null, pending: true };
+}
+
+/** A key request answered: its key goes on screen (null: it failed, nothing to show). Never replaces a shown key. */
+export function endKey(s: KeySlot, key: ShownKey | null): KeySlot {
+  if (s.shown) return s;
+  return { shown: key, pending: false };
+}
+
+// ---------------------------------------------------------------- errors after a request that may have gone through
+
+export type AgentAction = Danger | "create";
+
+/**
+ * The words for a failed create, rotate, revoke or delete. An HTTP answer (ApiRequestError) means the server said no:
+ * its sentence. No answer at all (a dropped connection, "Failed to fetch") means the request may have been carried
+ * out before the answer was lost; create and rotate are not idempotent, so say so rather than "nothing happened".
+ * The caller re-reads the list either way.
+ */
+export function actionErrorText(kind: AgentAction, e: unknown): string {
+  if (e instanceof ApiRequestError) return safeErrorText(e, "That didn't work.");
+  switch (kind) {
+    case "rotate":
+      return "No answer from the server: the rotate may have gone through. If it did, the old key no longer works and nobody has the new one. If the agent stops working, rotate again.";
+    case "create":
+      return "No answer from the server: the agent may have been made anyway. If it is in the list, rotate its key to get one.";
+    case "revoke":
+      return "No answer from the server: the key may have been revoked anyway. The list has been re-read.";
+    case "delete":
+      return "No answer from the server: the agent may have been deleted anyway. The list has been re-read.";
+  }
+}
+
+const KEY_ANYWHERE_G = new RegExp(AGENT_KEY_ANYWHERE.source, "g");
+
+/**
+ * The text of an error, safe to put on screen: anything shaped like an agent key is withheld. The API never echoes a
+ * key (PHASE2-SPEC A1b), so this is a seatbelt: the page shows error messages and must not be the thing that leaks.
+ */
+export function safeErrorText(e: unknown, fallback: string): string {
+  const raw = e instanceof Error && e.message ? e.message : fallback;
+  return raw.replace(KEY_ANYWHERE_G, "[key withheld]");
+}
+
+// ---------------------------------------------------------------- copy-ready command lines
+
+/** The environment variable the lines read the key from. */
+export const KEY_ENV = "COMMONS_AGENT_KEY";
+
+/**
+ * The site's public origin for agents. PHASE2-SPEC names PUBLIC_ORIGIN, but nothing sets it yet (A8 does): the web
+ * takes VITE_PUBLIC_ORIGIN at build time when given, else the origin this page was loaded from.
+ */
+export function publicOrigin(env: { VITE_PUBLIC_ORIGIN?: string }, loc: { origin: string }): string {
+  const fromEnv = (env.VITE_PUBLIC_ORIGIN ?? "").trim().replace(/\/+$/, "");
+  return /^https?:\/\/[^\s/]+$/i.test(fromEnv) ? fromEnv : loc.origin;
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * True when the origin the lines name is plain HTTP to another machine (repair 2026-12-02). The API refuses a key
+ * over plain HTTP except on loopback (apps/api/src/agents/auth.ts isSecureRequest: 400 "Use HTTPS"), and a key sent
+ * that way has already crossed the network in the clear; the page then withholds the lines and says why.
+ */
+export function insecureOrigin(origin: string): boolean {
+  let u: URL;
+  try { u = new URL(origin); } catch { return true; }
+  if (u.protocol === "https:") return false;
+  if (u.protocol !== "http:") return true;
+  return !LOOPBACK_HOSTS.has(u.hostname.toLowerCase()) && !/^127\.\d+\.\d+\.\d+$/.test(u.hostname);
+}
+
+export type Shell = "posix" | "powershell";
+
+/** PowerShell on Windows, bash/zsh anywhere else (the person can switch; both sets are always one click away). */
+export function defaultShell(userAgent: string): Shell {
+  return /Windows/i.test(userAgent) ? "powershell" : "posix";
+}
+
+export interface CommandLines { setKey: string; curl: string; mcp: string }
+
+/**
+ * Lines that take the key from the COMMONS_AGENT_KEY environment variable, never the literal key. Takes no key on
+ * purpose. bash/zsh (Git Bash on Windows too): `read -rs` asks for it without echo or history; the others expand
+ * $COMMONS_AGENT_KEY. PowerShell (5.1 and 7; repair 2026-12-02, the POSIX lines sent "Bearer " with no key there):
+ * Read-Host -AsSecureString asks without echo or history and NetworkCredential turns it back into the plain string
+ * (5.1 has no -MaskInput); `$env:` is how PowerShell reads an environment variable; `curl.exe`, because `curl` is an
+ * alias for Invoke-WebRequest in 5.1.
+ */
+export function commandLines(origin: string, shell: Shell = "posix"): CommandLines {
+  if (shell === "powershell") {
+    return {
+      setKey: `$env:${KEY_ENV} = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'Agent key')).Password`,
+      curl: `curl.exe -sS -H "Authorization: Bearer $env:${KEY_ENV}" ${origin}/api/v1/agents/me`,
+      mcp: `claude mcp add --transport http commons ${origin}/mcp --header "Authorization: Bearer $env:${KEY_ENV}"`,
+    };
+  }
+  return {
+    setKey: `read -rs ${KEY_ENV} && export ${KEY_ENV}`,
+    curl: `curl -sS -H "Authorization: Bearer $${KEY_ENV}" ${origin}/api/v1/agents/me`,
+    mcp: `claude mcp add --transport http commons ${origin}/mcp --header "Authorization: Bearer $${KEY_ENV}"`,
+  };
+}
+
+/**
+ * /mcp is "built" when it answers as an endpoint would: not 404, not the web app's own HTML page (a dev server's SPA
+ * fallback), and not a 5xx or 429 (repair 2026-12-02: a proxy's 502/503/504 while the API restarts, or a rate limit,
+ * says nothing about whether /mcp exists). A6 has GET /mcp answer 405 (401 for a cookie).
+ */
+export function mcpAnswered(status: number, contentType: string | null): boolean {
+  if (status === 404 || status === 429 || status >= 500) return false;
+  return !(contentType ?? "").toLowerCase().includes("text/html");
+}
+
+// ---------------------------------------------------------------- caps, last use, confirmations
+
+export function capsLine(live: number): string {
+  return `${live} of ${AGENT_LIVE_CAP} agents · at most ${AGENT_DAILY_CAP} new in any 24 hours (deleted ones count)`;
+}
+
+export function lastUsedLine(a: Pick<AgentView, "hasKey" | "keyLastUsedAt" | "keyLastUsedIp">, rel: (iso: string) => string): string {
+  if (!a.hasKey) return "No key: revoked, or never rotated since. Rotate to make one.";
+  if (!a.keyLastUsedAt) return a.keyLastUsedIp ? `Key used from ${a.keyLastUsedIp}` : "Key never used yet";
+  return `Key last used ${rel(a.keyLastUsedAt)}${a.keyLastUsedIp ? ` from ${a.keyLastUsedIp}` : ""}`;
+}
+
+export type Danger = "rotate" | "revoke" | "delete";
+
+/** What each destructive action says before it runs, and its button. */
+export function dangerText(kind: Danger, name: string): { ask: string; go: string } {
+  switch (kind) {
+    case "rotate":
+      return {
+        ask: `Make a new key for ${name}? The old key stops working at once: anything still using it gets 401 until you give it the new one. The new key is shown once.`,
+        go: "ROTATE KEY",
+      };
+    case "revoke":
+      return {
+        ask: `Revoke ${name}'s key? It stops working at once and ${name} has no key until you rotate. The agent stays in its rooms.`,
+        go: "REVOKE KEY",
+      };
+    case "delete":
+      return {
+        ask: `Delete ${name}? Its key dies, it leaves every room it is in, and its name stays held for 30 days. Its old messages stay, marked gone. This can't be undone.`,
+        go: "DELETE AGENT",
+      };
+  }
+}

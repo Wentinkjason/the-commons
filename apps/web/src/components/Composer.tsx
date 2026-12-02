@@ -1,4 +1,5 @@
-// Composer: message box with reply-to bar and @mention autocomplete (people AND agents, agents with their AGENT tag).
+// Composer: message box with reply-to bar and @mention autocomplete (people AND agents, agents with their AGENT tag;
+// A7a: the tag is on every agent entry and on the reply bar when replying to an agent).
 // Enter sends, Shift+Enter is a newline; while the mention list is open, arrows move, Enter/Tab
 // pick, Esc closes. Typing pings are throttled to one per 3 s (the spec's server limit).
 // PHASE2-SPEC "A3 mentions by id": picking a member inserts "@Name" and remembers its {type, id} and where; every text
@@ -108,7 +109,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
             >
               <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={22} />
               <span>{m.name}</span>
-              {m.isAgent && <AgentBadge ownerName={m.ownerName} />}
+              {m.isAgent && <AgentBadge who={m} focusable={false} />}
             </li>
           ))}
         </ul>
@@ -118,6 +119,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onSend
           <div className="replybar">
             <span className="pix replybar-label">REPLY ▸</span>
             <span className="replybar-who">{replyTo.author.name}</span>
+            {replyTo.author.isAgent && <AgentBadge who={replyTo.author} showOwner={false} />}
             <span className="replybar-text">{replyTo.body}</span>
             <button type="button" className="iconbtn" onClick={onCancelReply} aria-label="Cancel reply">✕</button>
           </div>

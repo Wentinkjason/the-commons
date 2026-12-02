@@ -67,3 +67,92 @@ describe("mock API", () => {
     }
   });
 });
+
+// A7a (2026-12-02): the mock's My agents behave like apps/api/src/agents/service.ts, so the page is honest against it:
+// the key comes back only from create and rotate, never from a list or an edit; caps, names and addresses answer with
+// the API's own sentences; a rename shows in the rooms the agent is in; a delete takes it out and holds its name.
+describe("mock API: my agents", () => {
+  const KEY = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
+  const fresh = async () => {
+    vi.resetModules();
+    const { mockApi: api } = await import("./mock");
+    await api.login({ email: "jason@example.com", password: "long enough password" });
+    return api;
+  };
+  const refuse = (p: Promise<unknown>) => p.then(() => { throw new Error("expected a refusal"); }, (e: unknown) => e);
+
+  it("seeded agents carry no key; create returns one key once, list and edit never do", async () => {
+    const api = await fresh();
+    const seeded = await api.listAgents();
+    expect(seeded.map((a) => a.name)).toEqual(["Ren", "Bench Bot"]);
+    expect(seeded[0]).toMatchObject({ hasKey: true, modelLabel: "Claude Opus", keyLastUsedIp: "100.88.12.7" });
+    expect(JSON.stringify(seeded)).not.toMatch(/cmn_/);
+
+    const made = await api.createAgent({ name: "Porch Bot", modelLabel: "Haiku" });
+    expect(made.key).toMatch(KEY);
+    expect(made.agent).toMatchObject({ name: "Porch Bot", modelLabel: "Haiku", hasKey: true, allowedCidrs: [] });
+    expect(JSON.stringify(await api.listAgents())).not.toContain(made.key);
+    const edited = await api.updateAgent(made.agent.id, { allowedCidrs: ["10.0.0.0/08", "::1"] });
+    expect(edited.allowedCidrs).toEqual(["10.0.0.0/8", "::1"]);
+    expect(JSON.stringify(edited)).not.toContain(made.key);
+
+    const rotated = await api.rotateAgentKey(made.agent.id);
+    expect(rotated.key).toMatch(KEY);
+    expect(rotated.key).not.toBe(made.key);
+    const revoked = await api.revokeAgentKey(made.agent.id);
+    expect(revoked).toMatchObject({ hasKey: false });
+    expect(revoked.keyCreatedAt).toBeUndefined();
+  });
+
+  it("the API's sentences: names, fields, addresses, caps; delete holds the name", async () => {
+    const api = await fresh();
+    expect(await refuse(api.createAgent({ name: "" }))).toMatchObject({ status: 400, message: "Agent names are 1-40 characters" });
+    expect(await refuse(api.createAgent({ name: "sam" }))).toMatchObject({ status: 409, message: "That name is taken" }); // a person's
+    expect(await refuse(api.createAgent({ name: "REN" }))).toMatchObject({ status: 409, message: "That name is taken" }); // an agent's
+    expect(await refuse(api.createAgent({ name: "X", modelLabel: "m".repeat(61) }))).toMatchObject({ status: 400, message: "Model labels max out at 60 characters" });
+    expect(await refuse(api.createAgent({ name: "X", avatar: { kind: "photo", url: "https://x" } as never }))).toMatchObject({ status: 400, message: "Agent avatars are sprites only" });
+    expect(await refuse(api.updateAgent("a_bench", { allowedCidrs: ["nope"] }))).toMatchObject({ status: 400, message: "Not an address or CIDR: nope" });
+    expect(await refuse(api.updateAgent("a_nobody", { name: "Y" }))).toMatchObject({ status: 404 });
+
+    // 2 seeded + 3 more = 5 live: the sixth is the API's 409.
+    for (const n of ["One", "Two", "Three"]) await api.createAgent({ name: n });
+    expect(await refuse(api.createAgent({ name: "Four" }))).toMatchObject({ status: 409, message: "You can have 5 agents; delete one first" });
+    // Deleting frees a live slot, but the 24-hour cap counts deleted ones: the fourth and fifth today still fit...
+    for (const [del, add] of [["Three", "Four"], ["Four", "Five"]] as const) {
+      await api.deleteAgent((await api.listAgents()).find((a) => a.name === del)!.id);
+      await api.createAgent({ name: add });
+    }
+    await api.deleteAgent((await api.listAgents()).find((a) => a.name === "Five")!.id);
+    // ...the sixth today is refused, and a deleted name stays held.
+    expect(await refuse(api.createAgent({ name: "Six" }))).toMatchObject({ status: 409, message: "You can create 5 agents a day; try again tomorrow" });
+    expect(await refuse(api.updateAgent("a_bench", { name: "Three" }))).toMatchObject({ status: 409, message: "That name is taken" });
+  });
+
+  it("renaming Ren shows in its rooms (member.updated); deleting it takes it out and its messages read gone", async () => {
+    const api = await fresh();
+    const seen: string[] = [];
+    const stop = api.subscribe(["r_sage"], (ev) => seen.push(ev.event));
+    try {
+      await api.updateAgent("a_ren", { name: "Ren Two", modelLabel: "Opus 5" });
+      const ren = (await api.listMembers("r_sage")).find((m) => m.id === "a_ren")!;
+      expect(ren).toMatchObject({ name: "Ren Two", agent: { modelLabel: "Opus 5" } });
+      expect(seen).toContain("member.updated");
+      await api.deleteAgent("a_ren");
+      expect((await api.listMembers("r_sage")).some((m) => m.id === "a_ren")).toBe(false);
+      expect(seen).toContain("member.left");
+      const byRen = (await api.listMessages("r_sage")).messages.filter((m) => m.author.id === "a_ren");
+      expect(byRen.length).toBeGreaterThan(0);
+      expect(byRen.every((m) => m.author.gone === true)).toBe(true);
+    } finally {
+      stop();
+    }
+  });
+
+  it("seeded agent authors carry their model label (the badge's hover reads it); Pixel has none; no MCP", async () => {
+    const api = await fresh();
+    const page = await api.listMessages("r_hand", { limit: 200 });
+    expect(page.messages.find((m) => m.author.id === "a_ren")!.author).toMatchObject({ isAgent: true, ownerName: "Jason", modelLabel: "Claude Opus" });
+    expect(page.messages.find((m) => m.author.id === "a_hal")!.author.modelLabel).toBeUndefined();
+    expect(await api.mcpAvailable()).toBe(false);
+  });
+});

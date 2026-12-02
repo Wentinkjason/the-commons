@@ -245,3 +245,31 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 @media (max-width: 760px) {
   .nbell-panel { position: fixed; top: 54px; left: 8px; right: 8px; width: auto; max-height: calc(100dvh - 70px); }
 }
+
+/* ------------------------------------------------------------------ A7a: the AGENT badge everywhere, and the shell's MY AGENTS link */
+/* Hover shows the badge's native title; focus (keyboard, or a tap) shows the same words in this tip (AgentBadge.tsx). */
+.agent-tag { position: relative; }
+.agent-tag:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+/* Repair 2026-12-02: the tip wraps inside a bounded width (it ran past the member panel's right edge and was clipped,
+   so a keyboard or phone user couldn't read the model label). In a member row, a message head and an agent card's
+   name row the tip's box is the ROW (the row is positioned, the tag isn't), so it starts at the row's left edge and
+   is never wider than the row, which already fits its panel. agents.mjs checks the focused tip lies inside the
+   viewport and widens no scroll box, in the member panel at 1280 and 390 and in the feed. */
+.agent-tag:focus::after {
+  content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: 40;
+  box-sizing: border-box; width: max-content; max-width: min(260px, calc(100vw - 32px)); white-space: normal; overflow-wrap: anywhere; text-align: left;
+  font: 12px/1.3 var(--font-body); letter-spacing: 0; color: var(--cream); background: var(--navy2); border: 2px solid var(--line); padding: 4px 6px;
+}
+.member, .msg-head, .agent-name-row { position: relative; }
+.member .agent-tag, .msg-head .agent-tag, .agent-name-row .agent-tag { position: static; }
+.member .agent-tag:focus::after, .msg-head .agent-tag:focus::after, .agent-name-row .agent-tag:focus::after { max-width: min(260px, 100%); }
+.agent-tag.gone { background: var(--dim); }
+.dialog-tag { color: var(--cyan); }
+.quote .tag, .replybar .tag, .nbell-line .tag, .dmlink .tag { margin-left: 4px; }
+/* Member rows are narrow: the tag never shrinks, the owner gives way before the name does. */
+.member .tag { flex: none; margin-left: 0; }
+.member .owner { flex: 0 3 auto; min-width: 0; margin-left: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member .member-name { flex: 0 1 auto; min-width: 0; }
+.agents-link { display: flex; align-items: center; gap: 8px; padding: 8px 6px 0; color: var(--dim); text-decoration: none; font-size: 14px; }
+.agents-link:hover, .agents-link.on { color: var(--cream); }
+.agents-link .pix { font-size: 7px; margin-left: auto; }

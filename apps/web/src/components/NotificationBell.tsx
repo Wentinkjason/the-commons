@@ -9,10 +9,12 @@
 // Repair: the reducer, relative time and the mount cache live in notification-state.ts (unit-tested); the cache is
 // keyed by `meId`, so a different account signing in on this tab never sees the last one's list. After the socket
 // reconnects the bell re-reads GET /notifications (a mention sent while it was down never came as an event).
+// A7a: a mention by an agent carries the AGENT tag after its name.
 import type { NotificationView } from "@commons/shared";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { AgentBadge } from "./AgentBadge";
 import { bellSeed, reduceBell, relativeTime, rememberBell } from "./notification-state";
 
 const PAGE = 30;
@@ -125,7 +127,7 @@ export function NotificationBell({ meId }: { meId: string }) {
               return (
                 <li key={n.id}>
                   <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId ? "" : " gone"}`} onClick={() => void openOne(n)}>
-                    <span className="nbell-line"><b>{who}</b> mentioned you in <b>{where}</b>{n.excerpt ? ":" : ""}</span>
+                    <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} mentioned you in <b>{where}</b>{n.excerpt ? ":" : ""}</span>
                     {n.excerpt && <span className="nbell-excerpt">{n.excerpt}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>
                   </button>

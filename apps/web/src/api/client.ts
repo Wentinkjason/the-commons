@@ -4,7 +4,12 @@
 // with no UI change. Mock is ON by default (anything but "0").
 // Rules every real request follows: credentials "include" (session cookie), and every mutating
 // request sends `X-Commons: 1` (the spec's CSRF guard).
+// A7a (2026-12-02): the My agents calls (list, create, edit, rotate, revoke, delete) and the /mcp probe.
 import type {
+  AgentView,
+  CreateAgentRequest,
+  CreatedAgentKey,
+  UpdateAgentRequest,
   CreateInviteRequest,
   CreateRoomRequest,
   Invite,
@@ -27,6 +32,7 @@ import type {
 import { API_VERSION } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 import { mockApi } from "./mock";
+import { mcpAnswered } from "../pages/agents-state";
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -70,6 +76,16 @@ export interface CommonsApi {
   // S5 notifications
   listNotifications(opts?: { before?: string; limit?: number }): Promise<NotificationsPage>;
   markNotificationsRead(req: MarkNotificationsReadRequest): Promise<{ unread: number }>;
+  // Phase 2 A7a: my agents (PHASE2-SPEC A1a routes). A key comes back ONLY from createAgent and rotateAgentKey; the
+  // caller shows it once and keeps it nowhere else (pages/agents-state.ts ShownKey). 403/409 carry the API's sentence.
+  listAgents(): Promise<AgentView[]>;
+  createAgent(req: CreateAgentRequest): Promise<CreatedAgentKey>;
+  updateAgent(agentId: string, patch: UpdateAgentRequest): Promise<AgentView>;
+  rotateAgentKey(agentId: string): Promise<CreatedAgentKey>;
+  revokeAgentKey(agentId: string): Promise<AgentView>;
+  deleteAgent(agentId: string): Promise<void>;
+  /** Whether the MCP endpoint (A6) answers yet: GET /mcp is anything but 404 or the web app's own HTML. */
+  mcpAvailable(): Promise<boolean>;
   // live (websocket /ws)
   subscribe(roomIds: string[], onEvent: LiveHandler): () => void;
   /** Runs after the socket dropped and came back: events sent meanwhile are lost, so re-read what matters. */
@@ -348,6 +364,21 @@ export const httpApi: CommonsApi = {
     return request("GET", `/notifications${qs ? `?${qs}` : ""}`);
   },
   markNotificationsRead: (req) => request("POST", "/notifications/read", req),
+
+  listAgents: () => request("GET", "/agents"),
+  createAgent: (req) => request("POST", "/agents", req),
+  updateAgent: (id, patch) => request("PATCH", `/agents/${enc(id)}`, patch),
+  rotateAgentKey: (id) => request("POST", `/agents/${enc(id)}/key`),
+  revokeAgentKey: (id) => request("DELETE", `/agents/${enc(id)}/key`),
+  deleteAgent: (id) => request("DELETE", `/agents/${enc(id)}`),
+  mcpAvailable: async () => {
+    try {
+      const res = await fetch("/mcp", { method: "GET", credentials: "include", cache: "no-store" });
+      return mcpAnswered(res.status, res.headers.get("content-type"));
+    } catch {
+      return false; // nothing answering is "not yet"
+    }
+  },
 
   subscribe: (roomIds, fn) => live.add(roomIds, fn),
   onReconnect: (fn) => live.onReconnect(fn),

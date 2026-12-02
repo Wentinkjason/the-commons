@@ -1,0 +1,60 @@
+/* My agents page (PHASE2-SPEC A7a) and the AGENT badge's focus tip. House look: the styles.css tokens, pixel font
+   on trim only (.pix), Inter for anything you read. Works when the page fits 390 px with no sideways scroll (checked
+   by apps/web/e2e/agents.mjs). Stale when styles.css renames its tokens or .btn/.field. */
+.agents-page { min-height: 100vh; min-height: 100dvh; padding: 24px 16px 48px; overflow-x: hidden; }
+.agents-wrap { width: 100%; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.agents-wrap p { margin: 0; }
+.agents-caps-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.agents-caps { font-size: 10px; color: var(--cyan); }
+.agent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.agent-card { background: var(--navy2); border: var(--bar) solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; box-shadow: 4px 4px 0 rgba(0, 0, 0, .25); }
+.card-title { font-size: 10px; color: var(--accent); margin: 0; font-weight: normal; }
+.agent-head { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.agent-id { min-width: 0; }
+.agent-name-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.agent-name-row .who { overflow-wrap: anywhere; }
+.agent-name-row .tag { margin-left: 2px; }
+.agent-desc { color: var(--cream); overflow-wrap: anywhere; white-space: pre-wrap; }
+.agent-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13px; }
+.agent-facts dt { font-size: 7px; color: var(--dim); padding-top: 4px; }
+.agent-facts dd { margin: 0; overflow-wrap: anywhere; }
+.agent-actions .btn { font-size: 8px; padding: 9px 10px; }
+.agent-edit { display: flex; flex-direction: column; gap: 12px; border-top: 2px dashed var(--line); padding-top: 12px; }
+.agent-editor { margin-top: 8px; max-width: 100%; overflow-x: auto; }
+.field-error { color: var(--pink); font-size: 13px; }
+.field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--pink); }
+.field textarea { resize: vertical; }
+.btn-danger { background: var(--pink); }
+.btn-danger-ghost { color: var(--pink); border-color: var(--pink); }
+.btn:focus-visible, .send:focus-visible, .small-link:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.suspended-tag { background: var(--pink); }
+.soon-tag { background: var(--line); color: var(--cream); margin-left: 8px; }
+
+.confirm { border: 2px solid var(--pink); background: rgba(239, 111, 140, .08); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+
+.keybox { background: linear-gradient(var(--dialog-top), var(--dialog-bottom)); border: 3px solid var(--cream); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; outline: none; }
+.keybox:focus-visible { box-shadow: 0 0 0 3px var(--green); }
+.keybox-title { font-size: 10px; color: var(--accent); margin: 0; font-weight: normal; overflow-wrap: anywhere; line-height: 1.6; }
+.keybox-warn { color: var(--cream); font-weight: 600; border-left: 3px solid var(--accent); padding-left: 10px; }
+.keybox-key { flex: 1; min-width: 0; background: var(--navy); border: 2px solid var(--accent); color: var(--cream); font: 13px/1.4 ui-monospace, Consolas, monospace; padding: 9px 10px; border-radius: 0; }
+
+.cmds { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.cmd { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cmd-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.cmd-label { font-size: 7px; color: var(--dim); line-height: 1.6; }
+.cmd-row { display: flex; gap: 8px; align-items: stretch; min-width: 0; }
+.cmd-text { flex: 1; min-width: 0; display: block; background: var(--navy); border: 2px solid var(--line); padding: 7px 9px; font: 12px/1.5 ui-monospace, Consolas, monospace; color: var(--cream); white-space: pre; overflow-x: auto; }
+.cmd-row .send { flex: none; }
+/* Repair 2026-12-02: shell switch (bash/zsh, PowerShell), the clipboard-refused line, the not-on-HTTPS warning. */
+.shell-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.shell-pick .btn { font-size: 7px; padding: 7px 8px; }
+.shell-pick .btn.on { color: var(--navy); background: var(--cyan); border-color: var(--cyan); }
+.copy-refused { color: var(--accent); margin: 0; }
+.insecure-warn { color: var(--cream); border-left: 3px solid var(--pink); padding-left: 10px; margin: 0; overflow-wrap: anywhere; }
+.connect code { font-family: ui-monospace, Consolas, monospace; }
+
+@media (max-width: 760px) {
+  .agents-page { padding: 16px 10px 40px; }
+  .agent-card { padding: 12px 10px; }
+  .agent-actions .btn { font-size: 7px; padding: 8px 8px; }
+}

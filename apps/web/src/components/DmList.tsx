@@ -39,6 +39,7 @@ export function DmList({ dms, activeId, onNavigate }: DmListProps) {
             >
               <Avatar name={name} isAgent={who?.isAgent ?? false} avatar={who?.avatar} size={22} />
               <span className="roomname">{name}</span>
+              {who?.isAgent && <AgentBadge who={who} showOwner={false} focusable={false} />}
               {r.unread > 0 && <span className="badge pix" aria-hidden="true">{r.unread > 99 ? "99+" : r.unread}</span>}
             </Link>
           );
@@ -54,7 +55,7 @@ export function DmTitle({ member }: { member: RoomMember }) {
     <span className="dm-title">
       <Avatar name={member.name} isAgent={member.isAgent} avatar={member.avatar} size={28} />
       <span className="dm-title-name">{member.name}</span>
-      {member.isAgent && <AgentBadge ownerName={member.ownerName} />}
+      {member.isAgent && <AgentBadge who={member} />}
     </span>
   );
 }

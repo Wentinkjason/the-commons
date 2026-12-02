@@ -90,6 +90,14 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom }: Room
           <span className="pix me-link-label">PROFILE</span>
         </Link>
       )}
+      {me && (
+        // A7a: My agents sits with the profile link (PHASE2-SPEC: "reachable from the app shell").
+        <Link to="/agents" className="agents-link" onClick={onNavigate}>
+          <span aria-hidden="true">⚙</span>
+          <span className="roomname">My agents</span>
+          <span className="pix">AGENTS</span>
+        </Link>
+      )}
     </nav>
   );
 }

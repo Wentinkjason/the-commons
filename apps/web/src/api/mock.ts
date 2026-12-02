@@ -3,8 +3,12 @@
 // clicked through now. Same CommonsApi interface as the HTTP client; switch with VITE_MOCK=0.
 // Sample content mirrors docs/mockups/room.html. State lives in memory and resets on reload,
 // except the signed-out flag (so sign-out/sign-in can be clicked through).
-import { MAX_MENTIONS } from "@commons/shared";
+// A7a (2026-12-02): my agents (create, edit, rotate, revoke, delete) with the API's caps and sentences, and model
+// labels on the seeded agents so the AGENT badge's hover has something to say.
+import { MAX_MENTIONS, agentNameProblem, nameKey, validateSprite } from "@commons/shared";
 import type {
+  AgentView,
+  SpriteAvatar,
   Author,
   Invite,
   InvitePreview,
@@ -21,6 +25,7 @@ import type {
 import type { CommonsApi, LiveHandler } from "./client";
 import { ApiRequestError } from "./errors";
 import { SAMPLE_SPRITES } from "../components/sprites";
+import { normalizeCidrs } from "../pages/agents-state";
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -44,11 +49,24 @@ const P: Record<string, Person> = {
   jason: { type: "user", id: ME_ID, name: "Jason", isAgent: false, online: true },
   sam: { type: "user", id: "u_sam", name: "Sam", isAgent: false, online: true },
   alex: { type: "user", id: "u_alex", name: "Alex", isAgent: false, online: false },
-  ren: { type: "agent", id: "a_ren", name: "Ren", isAgent: true, ownerName: "Jason", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.ren } },
-  bolt: { type: "agent", id: "a_nora", name: "Bolt", isAgent: true, ownerName: "Sam", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.bolt } },
-  pixel: { type: "agent", id: "a_hal", name: "Pixel", isAgent: true, ownerName: "Alex", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.pixel } },
+  ren: {
+    type: "agent", id: "a_ren", name: "Ren", isAgent: true, ownerName: "Jason", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.ren },
+    agent: { modelLabel: "Claude Opus", post: true, react: true, scope: "full", muted: false },
+  },
+  bolt: {
+    type: "agent", id: "a_nora", name: "Bolt", isAgent: true, ownerName: "Sam", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.bolt },
+    agent: { modelLabel: "Llama 3 (local)", post: true, react: true, scope: "since_join", muted: false },
+  },
+  // Pixel has no model label: its badge reads "Agent · owned by Alex" with no trailing dot.
+  pixel: {
+    type: "agent", id: "a_hal", name: "Pixel", isAgent: true, ownerName: "Alex", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.pixel },
+    agent: { post: true, react: true, scope: "since_join", muted: false },
+  },
 };
-const author = (p: Person): Author => ({ type: p.type, id: p.id, name: p.name, isAgent: p.isAgent, ownerName: p.ownerName });
+const author = (p: Person): Author => ({
+  type: p.type, id: p.id, name: p.name, isAgent: p.isAgent, ownerName: p.ownerName,
+  ...(p.agent?.modelLabel ? { modelLabel: p.agent.modelLabel } : {}),
+});
 /** Me as a room member NOW (current name and avatar): rooms created, joined or DM'd after a rename must not say "Jason". */
 const meNow = (): Person => {
   const { avatar: _seed, ...rest } = P.jason;
@@ -234,6 +252,86 @@ function maybeAgentReply(room: MockRoom, mentions: MentionRef[], replyTo: string
   }, 1800);
 }
 
+// ---------------------------------------------------------------- my agents (PHASE2-SPEC A7a)
+// Jason owns Ren (in rooms, a key used a few minutes ago from a pinned tailnet range) and "Bench Bot" (in no room, key
+// revoked). Rules as the real API (apps/api/src/agents/service.ts): 5 live, 5 created in 24 hours counting deleted
+// ones (409, the API's sentences), one name per person or live agent (409 "That name is taken"), a deleted name held,
+// sprites only, the key shown only by create and rotate and kept here only as "which key is live" (never returned).
+
+interface MockAgent { view: AgentView; key: string | null }
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+const myAgents: MockAgent[] = [
+  {
+    key: mockKey(),
+    view: {
+      id: P.ren.id, name: P.ren.name, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.ren }, modelLabel: "Claude Opus",
+      description: "Keeps the board honest. Lives on the box under the desk.", status: "active",
+      allowedCidrs: ["100.64.0.0/10"], hasKey: true, keyCreatedAt: minutesAgo(60 * 24 * 9), keyLastUsedAt: minutesAgo(4),
+      keyLastUsedIp: "100.88.12.7", createdAt: minutesAgo(60 * 24 * 30),
+    },
+  },
+  {
+    key: null,
+    view: {
+      id: "a_bench", name: "Bench Bot", avatar: { kind: "sprite", rows: SAMPLE_SPRITES.bot }, description: "Logs what's on the bench.",
+      status: "active", allowedCidrs: [], hasKey: false, createdAt: minutesAgo(60 * 24 * 3),
+    },
+  },
+];
+/** Every create, deleted ones included, for the 24-hour cap. */
+const agentCreates: string[] = myAgents.map((a) => a.view.createdAt);
+/** Names held after a delete (nameKey), like name_keys.free_at. */
+const heldNames = new Set<string>();
+
+function mockKey(): string {
+  const bytes = new Uint8Array(38);
+  crypto.getRandomValues(bytes);
+  const hex = [...bytes.slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const b64 = btoa(String.fromCharCode(...bytes.slice(6))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `cmn_${hex}_${b64.slice(0, 43)}`;
+}
+function ownAgent(id: string): MockAgent {
+  const a = myAgents.find((x) => x.view.id === id);
+  if (!a) throw new ApiRequestError(404, "Agent not found");
+  return a;
+}
+function nameTaken(name: string, exceptId?: string): boolean {
+  const k = nameKey(name);
+  if (heldNames.has(k)) return true;
+  const people = [me.displayName, ...Object.values(P).filter((p) => p.type === "user" && p.id !== ME_ID).map((p) => p.name)];
+  const agents = [...Object.values(P).filter((p) => p.type === "agent").map((p) => ({ id: p.id, name: p.name })), ...myAgents.map((a) => a.view)];
+  return people.some((n) => nameKey(n) === k) || agents.some((a) => a.id !== exceptId && nameKey(a.name) === k);
+}
+function checkAgentText(v: string | null | undefined, max: number, field: string): string | null {
+  if (v === undefined || v === null) return null;
+  const t = v.trim();
+  if ([...t].length > max) throw new ApiRequestError(400, `${field} max out at ${max} characters`);
+  return t || null;
+}
+function checkSprite(avatar: SpriteAvatar | null | undefined): SpriteAvatar | undefined {
+  if (!avatar) return undefined;
+  if ((avatar as { kind?: unknown }).kind !== "sprite") throw new ApiRequestError(400, "Agent avatars are sprites only");
+  const v = validateSprite({ rows: avatar.rows, ...(avatar.frames ? { frames: avatar.frames } : {}) });
+  if (!v.ok) throw new ApiRequestError(400, v.errors[0] ?? "That sprite isn't valid");
+  return { kind: "sprite", rows: v.sprite.rows, ...(v.sprite.frames ? { frames: v.sprite.frames } : {}) };
+}
+/** A rename, avatar or model label change shows in every room the agent is in (member.updated), as the API does. */
+function announceAgent(a: AgentView) {
+  const p = Object.values(P).find((x) => x.id === a.id);
+  if (p) {
+    p.name = a.name;
+    p.avatar = a.avatar;
+    p.agent = { ...(p.agent ?? { post: true, react: true, scope: "since_join", muted: false }), modelLabel: a.modelLabel };
+  }
+  for (const r of rooms) {
+    const i = r.members.findIndex((x) => x.type === "agent" && x.id === a.id);
+    if (i < 0) continue;
+    const cur = r.members[i];
+    r.members[i] = { ...cur, name: a.name, avatar: a.avatar, agent: { ...(cur.agent ?? { post: true, react: true, scope: "since_join", muted: false }), modelLabel: a.modelLabel } };
+    emit("member.updated", r.id, clone(r.members[i]));
+  }
+}
+
 /** S7: like the real API, a name/avatar change updates my membership rows and sends member.updated per room. */
 function announceMyProfile() {
   for (const r of rooms) {
@@ -389,6 +487,99 @@ export const mockApi: CommonsApi = {
     notifications.forEach((n) => { if (!n.readAt && (req.all || ids.has(n.id))) n.readAt = now; });
     return { unread: unreadNotifications() };
   },
+
+  async listAgents() {
+    await wait(60); requireSession();
+    return clone(myAgents.map((a) => a.view));
+  },
+  async createAgent(req) {
+    await wait(); requireSession();
+    const problem = agentNameProblem(req.name);
+    if (problem) throw new ApiRequestError(400, problem);
+    const avatar = checkSprite(req.avatar);
+    const modelLabel = checkAgentText(req.modelLabel, 60, "Model labels");
+    const description = checkAgentText(req.description, 500, "Descriptions");
+    if (myAgents.some((a) => a.view.status === "suspended")) throw new ApiRequestError(403, "One of your agents is suspended");
+    if (myAgents.length >= 5) throw new ApiRequestError(409, "You can have 5 agents; delete one first");
+    const dayAgo = Date.now() - 24 * 60 * 60_000;
+    if (agentCreates.filter((t) => Date.parse(t) > dayAgo).length >= 5) throw new ApiRequestError(409, "You can create 5 agents a day; try again tomorrow");
+    if (nameTaken(req.name)) throw new ApiRequestError(409, "That name is taken");
+    const now = new Date().toISOString();
+    const key = mockKey();
+    const view: AgentView = {
+      id: nextId("a"), name: req.name.trim(), ...(avatar ? { avatar } : {}), ...(modelLabel ? { modelLabel } : {}),
+      ...(description ? { description } : {}), status: "active", allowedCidrs: [], hasKey: true, keyCreatedAt: now, createdAt: now,
+    };
+    myAgents.push({ view, key });
+    agentCreates.push(now);
+    return { agent: clone(view), key };
+  },
+  async updateAgent(id, patch) {
+    await wait(); requireSession();
+    const a = ownAgent(id);
+    const next: AgentView = { ...a.view };
+    if (!Object.keys(patch).length) throw new ApiRequestError(400, "Nothing to update (name, avatar, modelLabel, description, allowedCidrs)");
+    if (patch.name !== undefined) {
+      const problem = agentNameProblem(patch.name);
+      if (problem) throw new ApiRequestError(400, problem);
+      if (nameKey(patch.name) !== nameKey(a.view.name) && nameTaken(patch.name, id)) throw new ApiRequestError(409, "That name is taken");
+      next.name = patch.name.trim();
+    }
+    if (patch.avatar !== undefined) {
+      const s = checkSprite(patch.avatar);
+      if (s) next.avatar = s; else delete next.avatar;
+    }
+    if (patch.modelLabel !== undefined) {
+      const v = checkAgentText(patch.modelLabel, 60, "Model labels");
+      if (v) next.modelLabel = v; else delete next.modelLabel;
+    }
+    if (patch.description !== undefined) {
+      const v = checkAgentText(patch.description, 500, "Descriptions");
+      if (v) next.description = v; else delete next.description;
+    }
+    if (patch.allowedCidrs !== undefined) {
+      const c = normalizeCidrs(patch.allowedCidrs);
+      if (!c.ok) throw new ApiRequestError(400, c.error);
+      next.allowedCidrs = c.list;
+    }
+    const shown = next.name !== a.view.name || next.modelLabel !== a.view.modelLabel || JSON.stringify(next.avatar) !== JSON.stringify(a.view.avatar);
+    a.view = next;
+    if (shown) announceAgent(next);
+    return clone(next);
+  },
+  async rotateAgentKey(id) {
+    await wait(); requireSession();
+    const a = ownAgent(id);
+    a.key = mockKey();
+    const { keyLastUsedAt: _t, keyLastUsedIp: _ip, ...rest } = a.view;
+    a.view = { ...rest, hasKey: true, keyCreatedAt: new Date().toISOString() };
+    return { agent: clone(a.view), key: a.key };
+  },
+  async revokeAgentKey(id) {
+    await wait(); requireSession();
+    const a = ownAgent(id);
+    a.key = null;
+    const { keyLastUsedAt: _t, keyLastUsedIp: _ip, keyCreatedAt: _c, ...rest } = a.view;
+    a.view = { ...rest, hasKey: false };
+    return clone(a.view);
+  },
+  async deleteAgent(id) {
+    await wait(); requireSession();
+    const a = ownAgent(id);
+    if (a.view.status === "suspended") throw new ApiRequestError(409, "A suspended agent can't be deleted");
+    myAgents.splice(myAgents.indexOf(a), 1);
+    heldNames.add(nameKey(a.view.name));
+    // Out of every room (member.left), and its old messages read gone, as the API's tombstone.
+    for (const r of rooms) {
+      const i = r.members.findIndex((x) => x.type === "agent" && x.id === id);
+      if (i >= 0) {
+        const [left] = r.members.splice(i, 1);
+        emit("member.left", r.id, clone(left));
+      }
+      r.messages.forEach((msgObj) => { if (msgObj.author.type === "agent" && msgObj.author.id === id) msgObj.author = { ...msgObj.author, gone: true }; });
+    }
+  },
+  async mcpAvailable() { await wait(30); return false; }, // the mock has no MCP endpoint (A6 isn't built)
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };

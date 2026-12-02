@@ -111,3 +111,28 @@ export async function signOut(
   watch()?.sessionChanged();
   setMe(undefined);
 }
+
+/**
+ * Re-read /me once, for a page that has no live socket to hear a 4001 (repair 2026-12-02, /agents: a sign-out or a
+ * different sign-in in another tab left the page showing the first person's agents). The page calls it when an
+ * agents request answers 401 and when the tab comes back into view. A 401 signs out (RequireAuth takes over); a
+ * different person replaces me (the page keys its data on me.id); a network error or 5xx keeps what we have. If I
+ * changed by hand in this tab while it was in flight (`current()` is no longer what it was), its answer is about the
+ * old cookie and is dropped (the round-3 race).
+ */
+export async function recheckSession<M>(
+  api: { me: () => Promise<M> },
+  current: () => M | undefined,
+  setMe: (me: M | undefined) => void,
+): Promise<void> {
+  const before = current();
+  let next: M | undefined;
+  try {
+    next = await api.me();
+  } catch (e) {
+    if (!(e instanceof ApiRequestError && e.status === 401)) return;
+    next = undefined;
+  }
+  if (current() !== before) return;
+  setMe(next);
+}

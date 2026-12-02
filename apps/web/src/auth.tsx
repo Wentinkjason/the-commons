@@ -7,7 +7,7 @@ import type { LoginRequest, Me, MePatch, SignupRequest } from "@commons/shared";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { api } from "./api/client";
-import { signIn, signOut, watchSessionEnd, type SessionWatch } from "./api/session";
+import { recheckSession, signIn, signOut, watchSessionEnd, type SessionWatch } from "./api/session";
 
 interface AuthState {
   me?: Me;
@@ -18,13 +18,18 @@ interface AuthState {
   updateMe: (patch: MePatch) => Promise<void>;
   /** S7: re-read GET /me (my profile changed elsewhere, seen via member.updated). Never throws. */
   refreshMe: () => Promise<void>;
+  /** Re-check the session once (a page without a live socket saw a 401 or came back into view): a 401 signs out. */
+  recheckMe: () => Promise<void>;
 }
 
 const Ctx = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [me, setMe] = useState<Me>();
+  const [me, setMeState] = useState<Me>();
   const [ready, setReady] = useState(false);
+  // Who I am as of the last change, readable at once (not after the next render): recheckSession compares it.
+  const meRef = useRef<Me>();
+  const setMe = useCallback((m: Me | undefined) => { meRef.current = m; setMeState(m); }, []);
   useEffect(() => {
     api.me().then(setMe).catch(() => setMe(undefined)).finally(() => setReady(true));
   }, []);
@@ -46,7 +51,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => signOut(api, watch, setMe), [watch]);
   const updateMe = useCallback(async (patch: MePatch) => setMe(await api.updateMe(patch)), []);
   const refreshMe = useCallback(async () => { try { setMe(await api.me()); } catch { /* keep what we have */ } }, []);
-  return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe, refreshMe }}>{children}</Ctx.Provider>;
+  // Repair 2026-12-02: /agents has no socket, so it asks for this itself (api/session.ts recheckSession).
+  const recheckMe = useCallback(() => recheckSession(api, () => meRef.current, setMe), []);
+  return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe, refreshMe, recheckMe }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthState {

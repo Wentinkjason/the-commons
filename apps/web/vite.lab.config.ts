@@ -17,6 +17,7 @@ export default mergeConfig(
       strictPort: true,
       proxy: {
         "/api": `http://127.0.0.1:${apiPort}`,
+        "/mcp": `http://127.0.0.1:${apiPort}`, // A7a: mirrors vite.config.ts
         "/ws": { target: `ws://127.0.0.1:${apiPort}`, ws: true },
       },
     },
