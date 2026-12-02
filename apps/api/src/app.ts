@@ -94,6 +94,11 @@ export interface BuildAppOptions {
   joinLimiter?: LoginLimiter;
   /** Home page (2026-12-02, live/presence.ts): who is online; tests pass `new Presence({ graceMs })` for a short grace. */
   presence?: Presence;
+  /**
+   * WHO'S ONLINE repair (2026-12-02, live/hub.ts HEARTBEAT_MS): how often the hub pings every socket; one that hasn't
+   * answered the previous ping is cut. Default HEARTBEAT_MS; live/heartbeat.test.ts passes a short one.
+   */
+  heartbeatMs?: number;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -225,7 +230,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter }); // Phase 2 A1a, A1b
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
     const summaries = opts.auditSummaries ?? new AuditSummaries();
-    app.register(livePlugin, { ...ctx, summaries, presence });
+    app.register(livePlugin, { ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs });
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).
     app.register(adminPlugin, ctx);

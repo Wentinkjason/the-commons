@@ -7,7 +7,7 @@
 //        SMOKE_BASE=http://127.0.0.1:5180 npm run smoke -w apps/web   (use servers you already started)
 // Needs: Chrome at CHROME_PATH (default C:/Program Files/Google/Chrome/Application/chrome.exe), puppeteer-core.
 // Each user gets a THROWAWAY Chrome profile (--user-data-dir in a temp folder): never point this at a real profile.
-// Output: docs/mockups/live-a.png, docs/mockups/live-b.png (A's and B's views at the end).
+// Output (a temp folder; with --mockups, docs/mockups): live-a.png, live-b.png (A's and B's views at the end).
 // Works when: it prints "SMOKE PASS". Stale when: the UI's labels change (selectors below are by visible text/aria).
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
@@ -15,11 +15,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
-const outDir = join(repo, "docs", "mockups");
+const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-smoke-shots-")); // --mockups: refresh the committed copies
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const API_PORT = 3000;
 const WEB_PORT = 5180;
@@ -102,11 +103,13 @@ async function clickText(page, selector, text) {
 }
 
 async function signup(page, base, name, email) {
+  await loadScreenGone(page); // a cold load of /signup shows the load screen until the session check answers
   await page.waitForSelector('input[autocomplete="nickname"]');
   await page.type('input[autocomplete="nickname"]', name);
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', "smoke-password-123");
   await clickText(page, "button", "CREATE ACCOUNT");
+  await signedIn(page); // off /signup, then the load screen gone (its clicks would land on the picture)
 }
 
 const feedHas = (page, text) =>
@@ -133,7 +136,7 @@ async function main() {
   const B = await newUser("b");
   try {
     // A: sign up, create a room, make an invite.
-    await A.page.goto(`${base}/signup`);
+    await gotoReady(A.page, `${base}/signup`);
     await signup(A.page, base, "Avery", `avery-${stamp}@example.test`);
     await clickText(A.page, "button", "+ NEW ROOM");
     await A.page.type('input[aria-label="Room name"]', "porch");
@@ -150,7 +153,7 @@ async function main() {
     await A.page.click('button[aria-label="Close"]');
 
     // B: open the invite link signed out -> sign-in page -> make an account (keeps ?next) -> join.
-    await B.page.goto(link.replace(/^https?:\/\/[^/]+/, base));
+    await gotoReady(B.page, link.replace(/^https?:\/\/[^/]+/, base));
     await B.page.waitForFunction(() => location.pathname === "/signin");
     await clickText(B.page, "a", "Make an account");
     await signup(B.page, base, "Blake", `blake-${stamp}@example.test`);

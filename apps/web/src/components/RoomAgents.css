@@ -26,7 +26,8 @@
 .ra-pop { margin: 6px 0 4px; padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--navy);
   border: 2px solid var(--line); box-shadow: 3px 3px 0 var(--navy2); min-width: 0; }
 .ra-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
-.ra-toggle { flex: 1 1 auto; min-width: 0; background: var(--panel); color: var(--dim); border: 2px solid var(--line); font-size: 7px; padding: 7px 6px; cursor: pointer; }
+/* Repair (2026-12-02, verifier): the toggles and + ADD MY AGENT were under 32 px tall at 344. */
+.ra-toggle { flex: 1 1 auto; min-width: 0; min-height: 32px; background: var(--panel); color: var(--dim); border: 2px solid var(--line); font-size: 7px; padding: 7px 6px; cursor: pointer; }
 .ra-toggle.on { color: var(--green); border-color: var(--green); }
 .ra-toggle.on.warn { color: var(--pink); border-color: var(--pink); }
 .ra-toggle:disabled { opacity: .6; cursor: default; }
@@ -51,7 +52,11 @@
 
 .ra-held h4 { margin-top: 12px; }
 .ra-add { margin-top: 6px; }
-.ra-add-btn { margin: 4px 0; }
+.ra-add-btn { margin: 4px 0; min-height: 32px; }
+/* Repair (2026-12-02, verifier): a long agent name took the whole row and its owner shrank to nothing. The name now
+   wraps in what is left after the owner's share (at most 45%, at least 8 characters, ellipsis past that). */
+.ra-agent-head .member-name { flex: 1 1 0; }
+.ra-agent-head .owner { flex: 0 1 auto; min-width: min(8ch, 40%); max-width: 45%; }
 .ra-add-list li { display: flex; align-items: center; gap: 6px; padding: 3px 0; min-width: 0; font-size: 14px; }
 .ra-add-list .member-name { flex: 1 1 auto; min-width: 0; }
 .ra-add-list .ra-btn { flex: none; }

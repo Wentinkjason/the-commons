@@ -52,6 +52,10 @@
 // once its key re-check passed) counts in Presence until it closes, ends or is cut; Presence's online / offline edges go
 // out as the user-scoped "presence" event, only to people's sockets whose person shares an undeleted room with that
 // member at that moment (one database read per edge), never to the member and never to an agent socket.
+// WHO'S ONLINE repair (2026-12-02, live/heartbeat.test.ts): every HEARTBEAT_MS each socket is pinged and one that hasn't
+// answered the previous ping is cut, so a connection whose far end vanished without a close frame (a phone asleep, a
+// changed network) stops counting within 2 * HEARTBEAT_MS, then Presence's grace. A tab sent to another address is the
+// web's half: it closes its socket on pagehide (a page in Chrome's back/forward cache still answers pings).
 // Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: a new event type is added (an
 // agent never sees it until it is listed here), a new socket op (it is one call like the rest), or several API
 // processes run (then the throttle map, socket counts and call counters are per-process).
@@ -87,6 +91,8 @@ export const TOO_MANY_ROOMS = `At most ${SUBSCRIBE_MAX_ROOMS} rooms per subscrib
 export const ROOM_IDS_ARRAY = "roomIds must be an array";
 /** After a session ends: how long a socket gets to answer the close frame before the TCP connection is cut. */
 export const CLOSE_GRACE_MS = 1000;
+/** WHO'S ONLINE repair: how often every socket is pinged; one that has not answered the previous ping is cut. */
+export const HEARTBEAT_MS = 10_000;
 
 // ---------------------------------------------------------------- A4a: agents
 // A4a meets A5 (2026-12-02, live/agents-limits.test.ts): the open-socket cap is A5a's number
@@ -171,6 +177,8 @@ interface Conn {
   checking?: boolean;
   /** Home page: this socket is counted in Presence (once, from when it is trusted until it is gone). */
   counted?: boolean;
+  /** WHO'S ONLINE repair: the hub pinged this socket and no pong has come back yet. */
+  awaitingPong?: boolean;
 }
 
 /**
@@ -189,8 +197,10 @@ export class LiveHub {
   private unsubscribePresence: () => void;
   /** Home page: presence events go out one at a time, in the order the edges happened. */
   private presenceChain: Promise<void> = Promise.resolve();
+  /** WHO'S ONLINE repair: the heartbeat's timer (see beat()). */
+  private heartbeat?: ReturnType<typeof setInterval>;
 
-  constructor(private ctx: Ctx, private nowMs: () => number = Date.now, private presence?: Presence) {
+  constructor(private ctx: Ctx, private nowMs: () => number = Date.now, private presence?: Presence, heartbeatMs = HEARTBEAT_MS) {
     this.unsubscribeBus = ctx.bus.subscribe((ev, meta) => this.deliver(ev, meta));
     this.unsubscribeMembers = ctx.bus.subscribeMembers((key, ev) => this.deliverToMember(key, ev));
     this.unsubscribeSessions = ctx.bus.subscribeSessionEnded((sessionId) => this.dropSession(sessionId));
@@ -198,6 +208,33 @@ export class LiveHub {
     this.unsubscribePresence = presence?.onChange((key, online) => {
       this.presenceChain = this.presenceChain.then(() => this.announcePresence(key, online)).catch(() => undefined);
     }) ?? (() => undefined);
+    if (heartbeatMs > 0) {
+      this.heartbeat = setInterval(() => this.beat(), heartbeatMs);
+      this.heartbeat.unref?.();
+    }
+  }
+
+  /**
+   * WHO'S ONLINE repair (2026-12-02, live/heartbeat.test.ts): the hub learned that a socket was gone only from its close
+   * event, and a connection whose far end vanished with no close frame and no FIN (a phone that slept, a network that
+   * changed, a client that crashed) never gives one, so its person stayed online for good. Every
+   * HEARTBEAT_MS each socket is pinged (browsers and the ws library answer by themselves); one still owing the previous
+   * ping's pong is cut, which uncounts it, and Presence's grace follows: offline within 2 * HEARTBEAT_MS + the grace.
+   */
+  private beat() {
+    for (const conn of this.conns) {
+      if (conn.ended) continue;
+      if (conn.awaitingPong) {
+        this.cut(conn);
+        continue;
+      }
+      conn.awaitingPong = true;
+      try {
+        conn.socket.ping();
+      } catch {
+        /* closing: its close event removes it */
+      }
+    }
   }
 
   /** Home page: count a trusted socket in Presence (people at once, an agent after its key re-check). */
@@ -344,11 +381,13 @@ export class LiveHub {
         }
       });
     });
+    socket.on("pong", () => { conn.awaitingPong = false; });
     socket.on("close", () => { this.conns.delete(conn); this.uncount(conn); });
     socket.on("error", () => { this.conns.delete(conn); this.uncount(conn); });
   }
 
   close() {
+    clearInterval(this.heartbeat);
     this.unsubscribeBus();
     this.unsubscribeMembers();
     this.unsubscribeSessions();
@@ -709,9 +748,9 @@ function sameOrigin(req: FastifyRequest): boolean {
  * plugin and onResponse never runs for it, so the wsHandler counts that one read here. Frames are not requests and are
  * never counted (live/agents-limits.test.ts).
  */
-export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries; presence?: Presence }) {
-  const { summaries, presence, ...ctx } = opts;
-  const hub = new LiveHub(ctx, Date.now, presence);
+export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries; presence?: Presence; heartbeatMs?: number }) {
+  const { summaries, presence, heartbeatMs, ...ctx } = opts;
+  const hub = new LiveHub(ctx, Date.now, presence, heartbeatMs);
   app.addHook("onClose", async () => hub.close());
 
   // A handshake the ws library refuses (bad Sec-WebSocket-Version or -Key, ...) was answered in plain text; with a

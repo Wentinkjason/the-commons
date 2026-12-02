@@ -4,7 +4,8 @@
 // mention also sat in the future before 19:12 local, so the bell said "in 9 hours".
 // Works when: `npm test -w apps/web` passes. Stale when: the mock is retired for a fixture-backed real API.
 import { describe, expect, it, vi } from "vitest";
-import { mockApi } from "./mock";
+import type { RoomMember } from "@commons/shared";
+import { mockApi, sharedOnline } from "./mock";
 
 describe("mock API", () => {
   it("rooms created, joined or DM'd after a rename list me under my CURRENT name and avatar", async () => {
@@ -182,5 +183,14 @@ describe("mock API: the home page", () => {
     expect(l.agents.length).toBeGreaterThan(0);
     expect(JSON.stringify(l)).not.toContain("@example.com");
     expect(l.more).toEqual({ people: 0, agents: 0 });
+  });
+
+  it("who's online: a DM is no shared room (the API's rule; repair 2026-12-02)", () => {
+    const mem = (id: string, online = true): RoomMember =>
+      ({ type: "user", id, name: id, isAgent: false, role: "member", online } as unknown as RoomMember);
+    const dmOnly = [{ dm: true, members: [mem("me"), mem("dana")] }];
+    expect([...sharedOnline(dmOnly, "me").keys()]).toEqual([]);
+    const both = [...dmOnly, { members: [mem("me"), mem("dana"), mem("eli", false)] }];
+    expect([...sharedOnline(both, "me").keys()]).toEqual(["user:dana"]); // shares a group room; never me; never offline
   });
 });

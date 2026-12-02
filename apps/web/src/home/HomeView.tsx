@@ -24,7 +24,7 @@ import { joinPublicRoom } from "../live/join-room";
 import { coverFor } from "./covers";
 import { EmptyState } from "./EmptyState";
 import {
-  HOME_LIST_MAX, hotRooms, membershipKey, newRooms, onlineSummary, roomAction, unreadText, yourRooms,
+  HOME_LIST_MAX, hotRooms, membershipKey, newRoomMeta, newRooms, onlineSummary, roomAction, unreadText, yourRooms,
 } from "./home-state";
 import { OnlineFollower, type OnlineState } from "./online-sync";
 import "./Home.css";
@@ -42,6 +42,8 @@ export interface HomeViewProps {
   onCreateRoom: (name: string) => Promise<void>;
   /** Bumped by the shell on every member.joined / member.left in my rooms: WHO'S ONLINE re-reads (debounced). */
   memberTick?: number;
+  /** Bumped by the shell when one of my rooms changes visibility: WHAT'S HOT and NEW ROOMS read again (repair 2026-12-02). */
+  visibilityTick?: number;
 }
 
 function RoomCard({ r, eager }: { r: RoomSummary; eager: boolean }) {
@@ -66,15 +68,17 @@ function RoomCard({ r, eager }: { r: RoomSummary; eager: boolean }) {
   );
 }
 
-function PublicRow({ r, action, busy, onJoin, onOpen }: {
-  r: PublicRoom; action: "OPEN" | "JOIN"; busy: boolean; onJoin: () => void; onOpen: () => void;
+function PublicRow({ r, list, action, busy, onJoin, onOpen }: {
+  r: PublicRoom; list: PublicList; action: "OPEN" | "JOIN"; busy: boolean; onJoin: () => void; onOpen: () => void;
 }) {
+  // Repair (2026-12-02, verifier): a NEW ROOMS row says when the room was made, not when it was last active.
+  const meta = list === "new" ? newRoomMeta(r) : publicRoomMeta(r);
   return (
     <li className="browse-room home-public">
       <div className="browse-room-text">
         <span className="browse-room-name">#{r.name}</span>
         {r.description && <span className="browse-room-desc">{r.description}</span>}
-        <span className="browse-room-meta pix">{publicRoomMeta(r).toUpperCase()}</span>
+        <span className="browse-room-meta pix">{meta.toUpperCase()}</span>
       </div>
       {action === "OPEN" ? (
         <button type="button" className="btn btn-ghost pix" onClick={onOpen} aria-label={`Open #${r.name}`}>OPEN</button>
@@ -120,7 +124,7 @@ function PublicSection({ list, title, rooms, empty, loadError, onRetry, joinErro
       ) : (
         <ul className="browse-list">
           {rooms.map((r) => [
-            <PublicRow key={r.id} r={r} action={roomAction(r, myIds)} busy={joining === r.id} onJoin={() => onJoin(r, list)} onOpen={() => onOpen(r.id)} />,
+            <PublicRow key={r.id} r={r} list={list} action={roomAction(r, myIds)} busy={joining === r.id} onJoin={() => onJoin(r, list)} onOpen={() => onOpen(r.id)} />,
             rowShown && mineErr!.roomId === r.id ? <JoinError key={`${r.id}-error`} item message={mineErr!.message} /> : null,
           ])}
         </ul>
@@ -167,7 +171,7 @@ function NewRoomForm({ onCreate }: { onCreate: (name: string) => Promise<void> }
   );
 }
 
-export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateRoom, memberTick = 0 }: HomeViewProps) {
+export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateRoom, memberTick = 0, visibilityTick = 0 }: HomeViewProps) {
   const nav = useNavigate();
   // YOUR ROOMS: the shell's list, most recent activity first. Repair (2026-12-02): the activity stamps come from the
   // shell (home/room-activity.ts), which outlives this view, so a visit to a room no longer forgets what moved.
@@ -197,6 +201,14 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
     }
   }).current;
   useEffect(() => { void loadPublic(); }, [loadPublic]);
+  // Repair (2026-12-02, verifier): one of my rooms went public or private (room.updated, my own switch, a re-read list):
+  // it joins or leaves the public lists, so read them again (the first render's read is the one above).
+  const seenVisibilityTick = useRef(visibilityTick);
+  useEffect(() => {
+    if (seenVisibilityTick.current === visibilityTick) return;
+    seenVisibilityTick.current = visibilityTick;
+    void loadPublic();
+  }, [visibilityTick, loadPublic]);
   async function join(r: PublicRoom, list: PublicList) {
     if (joining) return;
     setJoining(r.id);

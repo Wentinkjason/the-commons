@@ -422,3 +422,46 @@ describe("POST /rooms: new rooms are private by default", () => {
     expect((await list(stranger, "?limit=100")).rooms.map((r) => r.id)).toContain(pub.json().id);
   });
 });
+
+describe("the room audit view (repair 2026-12-02, verifier)", () => {
+  it("GET /rooms/:id/audit shows room.visibility and room.join to the owner, ids only; a member is still 403", async () => {
+    const o = await person(app, unique("Owner"));
+    const roomId = await roomWith(o, [], unique("audited"));
+    await makePublic(o, roomId);
+    freshMinute();
+    const q = await person(app, unique("Joiner"));
+    expect((await q.req("POST", `rooms/${roomId}/join`)).statusCode).toBe(200);
+    const res = await o.req("GET", `rooms/${roomId}/audit`);
+    expect(res.statusCode, res.body).toBe(200);
+    const entries = res.json().entries as { action: string; actor: { id: string }; roomId?: string; target?: string; ip?: string }[];
+    expect(entries.find((e) => e.action === "room.visibility")).toMatchObject({ actor: { id: o.id }, roomId, target: `room:${roomId}:private->public` });
+    expect(entries.find((e) => e.action === "room.join")).toMatchObject({ actor: { id: q.id }, roomId, target: `room:${roomId}` });
+    for (const e of entries) expect(e.ip, e.action).toBeUndefined();
+    expect((await q.req("GET", `rooms/${roomId}/audit`)).statusCode).toBe(403);
+  });
+});
+
+describe("a role change is live (repair 2026-12-02, verifier)", () => {
+  it("PATCH role sends member.updated with the new role to the room, the person's own tab included; a hand-off sends both rows; same role sends nothing", async () => {
+    const o = await person(app, unique("Role Owner"));
+    const p = await person(app, unique("Role Member"));
+    const roomId = await roomWith(o, [p], unique("role room"));
+    const sp = await sockOf(p);
+    const so = await sockOf(o);
+    await subscribed(sp, roomId);
+    await subscribed(so, roomId);
+    expect((await o.req("PATCH", `rooms/${roomId}/members/user/${p.id}`, { role: "mod" })).statusCode).toBe(200);
+    const mine = await sp.next((x) => x.event === "member.updated" && x.data.id === p.id);
+    expect(mine).toMatchObject({ roomId, data: { type: "user", id: p.id, role: "mod" } });
+    await so.next((x) => x.event === "member.updated" && x.data.id === p.id && x.data.role === "mod");
+    // The same role again: a no-op, no event.
+    expect((await o.req("PATCH", `rooms/${roomId}/members/user/${p.id}`, { role: "mod" })).statusCode).toBe(200);
+    // A hand-off: the new owner's row and the old owner's (now mod) row.
+    expect((await o.req("PATCH", `rooms/${roomId}/members/user/${p.id}`, { role: "owner" })).statusCode).toBe(200);
+    await sp.next((x) => x.event === "member.updated" && x.data.id === p.id && x.data.role === "owner");
+    await so.next((x) => x.event === "member.updated" && x.data.id === o.id && x.data.role === "mod");
+    expect(sp.received.filter((x) => x.event === "member.updated" && x.data.id === p.id && x.data.role === "mod").length).toBe(1);
+    sp.close();
+    so.close();
+  });
+});

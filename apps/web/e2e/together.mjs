@@ -8,7 +8,7 @@
 // are on the protected list), a throwaway PGlite dir (never apps/api/.data), vite in-process with configFile: false
 // (vite.config.ts's proxy to :3000 is never loaded), and it stops only the processes it started (by pid).
 // Run:   node apps/web/e2e/together.mjs        (needs Chrome at CHROME_PATH, default the standard Windows path)
-// Output: docs/mockups/together-phone.png (B's DM at 390x844 after the rename), together-drawer.png (B's drawer).
+// Output (a temp folder; with --mockups, docs/mockups): together-phone.png (B's DM at 390x844 after the rename), together-drawer.png (B's drawer).
 // Works when: it prints "TOGETHER PASS". Stale when: UI labels/classes used below change, or the dev server's
 // PORT/PGLITE_DIR env names change.
 import { spawn, execFileSync } from "node:child_process";
@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -28,7 +29,7 @@ if (PROTECTED.has(API_PORT) || PROTECTED.has(WEB_PORT)) throw new Error("refusin
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
-const outDir = join(repo, "docs", "mockups");
+const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-together-shots-")); // --mockups: refresh the committed copies
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const T = 15_000;
 const temps = [];
@@ -88,11 +89,13 @@ async function clickText(page, selector, text) {
   await h.asElement().click();
 }
 async function signup(page, name, email) {
+  await loadScreenGone(page); // a cold load of /signup shows the load screen until the session check answers
   await page.waitForSelector('input[autocomplete="nickname"]');
   await page.type('input[autocomplete="nickname"]', name);
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', "smoke-password-123");
   await clickText(page, "button", "CREATE ACCOUNT");
+  await signedIn(page); // off /signup, then the load screen gone (its clicks would land on the picture)
 }
 const textIn = (page, selector, text) =>
   page.waitForFunction((s, t) => [...document.querySelectorAll(s)].some((el) => el.textContent?.includes(t)), { timeout: T }, selector, text);
@@ -140,7 +143,7 @@ async function main() {
   const B = await newUser("b");
   try {
     // A and B share a room.
-    await A.page.goto(`${base}/signup`);
+    await gotoReady(A.page, `${base}/signup`);
     await signup(A.page, "Avery", `avery-${stamp}@example.test`);
     await clickText(A.page, "button", "+ NEW ROOM");
     await A.page.type('input[aria-label="Room name"]', "porch");
@@ -152,7 +155,7 @@ async function main() {
     await A.page.waitForSelector(".invite-link");
     const link = await A.page.$eval(".invite-link", (el) => el.value);
     await A.page.click('button[aria-label="Close"]');
-    await B.page.goto(link.replace(/^https?:\/\/[^/]+/, base));
+    await gotoReady(B.page, link.replace(/^https?:\/\/[^/]+/, base));
     await B.page.waitForFunction(() => location.pathname === "/signin");
     await clickText(B.page, "a", "Make an account");
     await signup(B.page, "Blake", `blake-${stamp}@example.test`);
@@ -173,7 +176,7 @@ async function main() {
 
     // B goes to phone width (fresh load: setViewport with isMobile reloads anyway) and opens the DM from the drawer.
     await B.page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
-    await B.page.goto(`${base}/r/${roomId}`);
+    await gotoReady(B.page, `${base}/r/${roomId}`);
     await B.page.waitForFunction((id) => window.__ws.some((f) => f.op === "subscribed" && f.roomIds.includes(id)), { timeout: T }, dmId);
     await B.page.click('button[aria-label="Open rooms"]');
     await B.page.waitForFunction(() => document.querySelector(".app")?.classList.contains("drawer-rooms"));

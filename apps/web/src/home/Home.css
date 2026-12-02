@@ -96,6 +96,17 @@
   .home-public .btn { min-height: 44px; padding: 12px 14px; }
   .home-more { display: inline-flex; align-items: center; min-height: 44px; margin-top: -16px; }
   .loadscreen-title { font-size: 12px; }
+  /* Repair (2026-12-02, verifier): the home empty state's buttons, the error page's, and every link in the rooms drawer
+     are thumb-sized too (at least 44 px tall). */
+  .empty-actions .btn, .error-actions .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
+  .rail-left .roomlink, .rail-left .browse-link, .rail-left .agents-link, .rail-left .me-link, .rail-left .dmlink { min-height: 44px; box-sizing: border-box; }
+  .rail-left .agents-link { padding-bottom: 8px; }
+  /* YOUR ROOMS on a phone: compact rows, the cover a small square at the left, so two rooms don't fill the first screen. */
+  .home-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; } /* minmax(0, ...): a long name ellipsises, never widens */
+  .home-card { flex-direction: row; align-items: stretch; height: auto; }
+  .home-cover { width: 60px; height: 60px; aspect-ratio: 1 / 1; flex: none; border-bottom: 0; border-right: 2px solid var(--line); }
+  .home-card-text { justify-content: center; padding: 6px 10px; gap: 2px; }
+  .home-card-foot { margin-top: 2px; padding-top: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .loadscreen { transition: none; }

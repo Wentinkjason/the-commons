@@ -29,6 +29,8 @@ import { abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSenten
 import "./RoomAgents.css";
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+/** How often a mod's visible tab re-reads the room's agents while HELD HERE lists anyone (no event carries an UNBLOCK). */
+export const HELD_REFRESH_MS = 10_000;
 
 export interface RoomAgentsProps {
   room: Room;
@@ -76,6 +78,15 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
 
   const mineIds = useMemo(() => new Set((mine ?? []).map((a) => a.id)), [mine]);
   const held = heldAgents(states);
+  // Repair (2026-12-02, verifier): an UNBLOCK in another mod's tab changes no member (the agent isn't in the room), so no
+  // event carries it and none is built (an event would tell every member, mods' business included). While HELD HERE
+  // lists anyone, a visible mod's tab reads the room's agents again every HELD_REFRESH_MS.
+  const anyHeld = mod && held.length > 0;
+  useEffect(() => {
+    if (!anyHeld) return;
+    const t = setInterval(() => { if (document.visibilityState === "visible") loadStates(); }, HELD_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [anyHeld, loadStates]);
   const names = useMemo(() => {
     const m = new Map<string, string>();
     for (const s of states) m.set(s.agent.id, s.agent.name);

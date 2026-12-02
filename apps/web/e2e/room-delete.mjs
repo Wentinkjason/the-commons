@@ -11,7 +11,7 @@
 // take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway profiles in temp
 // folders, and at the end it stops only the processes it started, by pid, and removes its temp folders.
 // Run:   node apps/web/e2e/room-delete.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output: docs/mockups/room-delete-confirm.png, room-delete-phone.png, room-delete-gone.png, room-delete-profile.png,
+// Output (a temp folder; with --mockups, docs/mockups): room-delete-confirm.png, room-delete-phone.png, room-delete-gone.png, room-delete-profile.png,
 // room-delete-restored.png. Prints "ROOM DELETE PASS" or "ROOM DELETE FAIL: ...".
 // Stale when: the labels change (selectors are button text and aria-labels), or the room routes move.
 import { spawn, execFileSync } from "node:child_process";
@@ -21,12 +21,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
-const outDir = join(repo, "docs", "mockups");
+const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-room-delete-shots-")); // --mockups: refresh the committed copies
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
@@ -97,11 +98,13 @@ async function clickText(page, selector, text) {
 }
 
 async function signup(page, name, email) {
+  await loadScreenGone(page); // a cold load of /signup shows the load screen until the session check answers
   await page.waitForSelector('input[autocomplete="nickname"]');
   await page.type('input[autocomplete="nickname"]', name);
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', "room-delete-password-123");
   await clickText(page, "button", "CREATE ACCOUNT");
+  await signedIn(page); // off /signup, then the load screen gone (its clicks would land on the picture)
 }
 
 async function noSidewaysScroll(page, what) {
@@ -152,7 +155,7 @@ async function realFlow({ base }) {
   const B = await browserAt("member", { width: 1280, height: 900 });
 
   // Owner signs up, makes the room, says something.
-  await A.page.goto(`${base}/signup`);
+  await gotoReady(A.page, `${base}/signup`);
   await signup(A.page, "Avery", `avery-${stamp}@example.test`);
   await clickText(A.page, "button", "+ NEW ROOM");
   await A.page.type('input[aria-label="Room name"]', roomName);
@@ -171,7 +174,7 @@ async function realFlow({ base }) {
   log(`Avery made #${roomName} (${roomId}) and posted; invite ${code}`);
 
   // The second person joins through the invite page and answers.
-  await B.page.goto(`${base}/signup`);
+  await gotoReady(B.page, `${base}/signup`);
   await signup(B.page, "Blake", `blake-${stamp}@example.test`);
   await B.page.waitForSelector(".roomlist");
   // A room of Blake's own, so a tab that leaves the deleted room lands in a room view (the bell lives in its header).
@@ -179,7 +182,7 @@ async function realFlow({ base }) {
     method: "POST", headers: { "content-type": "application/json", "x-commons": "1" }, body: JSON.stringify({ name: "blake corner", visibility: "private" }),
   })).status);
   if (own !== 201) throw new Error(`Blake's own room: ${own}`);
-  await B.page.goto(`${base}/invite/${code}`);
+  await gotoReady(B.page, `${base}/invite/${code}`);
   await clickText(B.page, "button", "JOIN ROOM");
   await B.page.waitForFunction((r) => location.pathname === `/r/${r}`, { timeout: T }, roomId);
   await B.page.waitForFunction(() => document.querySelector(".feed")?.textContent?.includes("first words in the test room"));
@@ -374,7 +377,7 @@ async function mockFlow() {
   servers.push(server);
   const M = await browserAt("mock", { width: 1280, height: 900 });
   const mbase = `http://127.0.0.1:${port}`;
-  await M.page.goto(`${mbase}/r/r_sage`);
+  await gotoReady(M.page, `${mbase}/r/r_sage`);
   await M.page.waitForSelector(".mock-tag");
   await M.page.waitForSelector('button[aria-label="Room settings"]');
   await M.page.click('button[aria-label="Room settings"]');

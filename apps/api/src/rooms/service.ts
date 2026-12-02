@@ -325,7 +325,11 @@ export async function changeRole(
 
   if (them.role === role) return memberView(ctx.db, them);
 
-  await ctx.db.transaction(async (tx) => {
+  // Repair (2026-12-02, verifier): a role change was never live, so a new mod's open tab gained its controls only on a
+  // reload. The changed rows' views are built inside the transaction and go out as member.updated after the commit (the
+  // old owner's row first on a hand-off, then the target's), to everyone in the room: roles are what the member list
+  // already shows them.
+  const changed = await ctx.db.transaction(async (tx) => {
     // LOCK ORDER (core/common.ts): the room row before the two member rows, so a hand-off can't cross a post that
     // holds both people's rows FOR SHARE (it mentioned them) while waiting on one of them.
     await lockRoom(tx, roomId);
@@ -341,9 +345,14 @@ export async function changeRole(
       .set({ role })
       .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, target.type), eq(roomMembers.memberId, target.id)));
     await audit(tx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
+    const views = role === "owner" ? [await memberView(tx, { ...me, role: "mod" })] : [];
+    views.push(await memberView(tx, { ...them, role }));
+    return views;
   });
+  const at = new Date().toISOString();
+  for (const view of changed) await publish(ctx, { event: "member.updated", roomId, data: view, at });
   if (them.memberType === "agent") await announceAgentAccess(ctx, them.memberId, "permissions"); // A2: its standing changed
-  return memberView(ctx.db, { ...them, role });
+  return changed[changed.length - 1];
 }
 
 // ---------------------------------------------------------------- S4 direct messages

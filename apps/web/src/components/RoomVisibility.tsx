@@ -14,13 +14,20 @@ import { api } from "../api/client";
 import { makePublicWarning, visibilityTag, visibilityTagTitle } from "../live/public-rooms";
 
 /** The header tag: PUBLIC or PRIVATE (none in a DM). */
-export function VisibilityTag({ room }: { room: Pick<Room, "visibility" | "dm"> }) {
+/**
+ * `compact` (repair 2026-12-02): an icon instead of the word, when the word would cut the room's name short
+ * (components/compact-tag.ts); the word stays in the tooltip and the accessible name.
+ */
+export function VisibilityTag({ room, compact = false }: { room: Pick<Room, "visibility" | "dm">; compact?: boolean }) {
   const tag = visibilityTag(room);
   if (!tag) return null;
   const title = visibilityTagTitle(room.visibility);
   return (
-    <span className={`vis-tag pix ${room.visibility === "public" ? "is-public" : "is-private"}`} title={title} aria-label={title} role="note">
-      {tag}
+    <span
+      className={`vis-tag pix ${room.visibility === "public" ? "is-public" : "is-private"}${compact ? " is-compact" : ""}`}
+      title={compact ? `${tag}: ${title}` : title} aria-label={compact ? `${tag}. ${title}` : title} role="note" data-tag={tag}
+    >
+      {compact ? <span aria-hidden="true">{room.visibility === "public" ? "🌐" : "🔒"}</span> : tag}
     </span>
   );
 }

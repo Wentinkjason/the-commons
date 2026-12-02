@@ -8,7 +8,7 @@
 // 2026-12-01 with two headless Chromes against the real API, one at phone width). Stale when: RoomMember gains
 // presence fields the server starts sending (then mergeMember must stop preserving them), or authors
 // can be something other than a room member (then authorShown needs another source).
-import type { Author, Avatar, Me, RoomMember, RoomSummary } from "@commons/shared";
+import type { Author, Avatar, Me, Room, RoomMember, RoomSummary } from "@commons/shared";
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 
 const sameMember = (a: { type: string; id: string }, b: { type: string; id: string }) => a.type === b.type && a.id === b.id;
@@ -40,6 +40,16 @@ export function applyMemberUpdate(members: RoomMember[], next: RoomMember): Room
 export function applyMemberUpdateToRoom<R extends RoomSummary>(room: R, next: RoomMember): R {
   if (!room.dmWith || !sameMember(room.dmWith, next)) return room;
   return { ...room, name: next.name, dmWith: mergeMember(room.dmWith, next) };
+}
+
+/**
+ * A member.updated about ME in the open room carries my role (a role change is live since 2026-12-02, verifier): the
+ * room's myRole follows, so a new mod's tab gains its controls (and a demoted one loses them) without a reload. The same
+ * room back when nothing changes.
+ */
+export function applyMyRole<R extends Pick<Room, "id" | "myRole">>(room: R | undefined, roomId: string, next: RoomMember, meId: string | undefined): R | undefined {
+  if (!room || room.id !== roomId || next.type !== "user" || next.id !== meId || room.myRole === next.role) return room;
+  return { ...room, myRole: next.role };
 }
 
 /** applyMemberUpdateToRoom over the room list (same array back when no DM row shows that person). */

@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
@@ -36,6 +37,8 @@ const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
 const WIDTHS = [344, 390, 768, 1024, 1440];
+/** What headerFits saw of the room's name at each width: "<width>:<characters shown>/<characters>[ icon]". */
+const headerShown = [];
 const WARNING = "Making a room public lets anyone here join and read everything already said in it";
 
 const children = [];
@@ -103,11 +106,13 @@ async function clickText(page, selector, text) {
 }
 
 async function signup(page, name, email) {
+  await loadScreenGone(page); // a cold load of /signup shows the load screen until the session check answers
   await page.waitForSelector('input[autocomplete="nickname"]');
   await page.type('input[autocomplete="nickname"]', name);
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', "public-rooms-password-123");
   await clickText(page, "button", "CREATE ACCOUNT");
+  await signedIn(page); // off /signup, then the load screen gone (its clicks would land on the picture)
 }
 
 async function noSidewaysScroll(page, what) {
@@ -129,7 +134,8 @@ async function onScreen(page, sel, what) {
 }
 
 const feedHas = (page, text) => page.waitForFunction((t) => document.querySelector(".feed")?.textContent?.includes(t), { timeout: T }, text);
-const tagIs = (page, word) => page.waitForFunction((w) => document.querySelector(".roomhead .vis-tag")?.textContent?.trim() === w, { timeout: T }, word);
+// The tag's word: its text, or (shrunk to an icon, compact-tag.ts) its data-tag.
+const tagIs = (page, word) => page.waitForFunction((w) => document.querySelector(".roomhead .vis-tag")?.getAttribute("data-tag") === w, { timeout: T }, word);
 const api = (page, method, path, body) => page.evaluate(async (m, p, b) => {
   const res = await fetch(`/api/v1/${p}`, { method: m, headers: { "content-type": "application/json", "x-commons": "1" }, ...(b ? { body: JSON.stringify(b) } : {}) });
   return { status: res.status, body: await res.json().catch(() => null) };
@@ -203,6 +209,18 @@ async function headerFits(owner, w, what) {
   // The tag must not squeeze the room's name out of the header (it did at 344 before the name and tag shared a box).
   const nameWidth = await owner.$eval(".roomhead .name", (e) => e.getBoundingClientRect().width);
   if (nameWidth < 40) throw new Error(`${what} ${w}: the room's name is ${nameWidth}px wide`);
+  // Repair (2026-12-02, verifier): the name shows at least 12 characters (all of a shorter one); the tag, beside it, has
+  // shrunk to an icon if it had to (its word kept in data-tag, the tooltip and the accessible name).
+  await sleep(150); // the tag's measure runs on the header's resize
+  const shown = await owner.$eval(".roomhead", (h) => {
+    const n = h.querySelector(".name");
+    const t = h.querySelector(".vis-tag");
+    const chars = n.textContent.length;
+    return { chars, visible: Math.floor(n.clientWidth / (n.scrollWidth / chars) + 0.25), tag: t?.getAttribute("data-tag"), compact: t?.classList.contains("is-compact"), label: t?.getAttribute("aria-label") ?? "", title: t?.getAttribute("title") ?? "" };
+  });
+  if (shown.visible < Math.min(12, shown.chars)) throw new Error(`${what} ${w}: the room's name shows ${shown.visible} of ${shown.chars} characters ${JSON.stringify(shown)}`);
+  if (shown.compact && (!shown.label.startsWith(shown.tag) || !shown.title.startsWith(shown.tag))) throw new Error(`${what} ${w}: the icon tag lost its word ${JSON.stringify(shown)}`);
+  headerShown.push(`${w}:${shown.visible}/${shown.chars}${shown.compact ? " icon" : ""}`);
   return nameWidth;
 }
 
@@ -222,13 +240,13 @@ async function screenSizes(base, owner, browserPage, roomId) {
     await sleep(300);
     const longWidths = [];
     for (const { n, id } of long) {
-      await owner.goto(`${base}/r/${id}`);
+      await gotoReady(owner, `${base}/r/${id}`);
       await owner.waitForSelector(".roomhead .vis-tag");
       longWidths.push(`${n} chars ${Math.round(await headerFits(owner, w, `${n}-character room header`))}px`);
       if (n === 80) await owner.screenshot({ path: join(outDir, `public-rooms-long-${w}.png`) });
     }
     // Owner's room view: header controls on screen.
-    await owner.goto(`${base}/r/${roomId}`);
+    await gotoReady(owner, `${base}/r/${roomId}`);
     await owner.waitForSelector(".roomhead .vis-tag");
     const nameWidth = await headerFits(owner, w, "room header");
     // The ⚙ menu with its switch item.
@@ -256,7 +274,7 @@ async function screenSizes(base, owner, browserPage, roomId) {
     await noSidewaysScroll(browserPage, `browse ${w}`);
     await onScreen(browserPage, ".browse-room .btn", `browse JOIN/OPEN ${w}`);
     await onScreen(browserPage, ".browse .roomhead .name", `browse title ${w}`);
-    report.push(`${w}px: header name (${Math.round(nameWidth)}px wide; ${longWidths.join(", ")}, ellipsis) + tag + INVITE + ⚙ + bell${w <= 1100 ? " + members" : ""}${w <= 760 ? " + ☰" : ""} on screen, ⚙ menu (${item}) and ${item === "MAKE PUBLIC…" ? "the confirm with both buttons" : "its items"} on screen, BROWSE reached ${w <= 760 ? "through the ☰ drawer" : "from the rail"} with every JOIN/OPEN on screen, no sideways scroll`);
+    report.push(`${w}px: header name (${Math.round(nameWidth)}px wide; ${longWidths.join(", ")}, ellipsis; characters shown ${headerShown.splice(0).join(" ")}) + tag + INVITE + ⚙ + bell${w <= 1100 ? " + members" : ""}${w <= 760 ? " + ☰" : ""} on screen, ⚙ menu (${item}) and ${item === "MAKE PUBLIC…" ? "the confirm with both buttons" : "its items"} on screen, BROWSE reached ${w <= 760 ? "through the ☰ drawer" : "from the rail"} with every JOIN/OPEN on screen, no sideways scroll`);
   }
   for (const p of [owner, browserPage]) await p.setViewport({ width: 1440, height: 900 });
   return report;
@@ -270,7 +288,7 @@ async function realFlow({ base }) {
   const C = await browserAt("third", { width: 1440, height: 900 });
 
   // The owner makes a room (private by default: the tag says so) and says something before it goes public.
-  await A.page.goto(`${base}/signup`);
+  await gotoReady(A.page, `${base}/signup`);
   await signup(A.page, "Avery", `avery-${stamp}@example.test`);
   await clickText(A.page, "button", "+ NEW ROOM");
   await A.page.type('input[aria-label="Room name"]', roomName);
@@ -291,10 +309,10 @@ async function realFlow({ base }) {
   log(`PATCH {visibility:"public"} without confirm: 400 "${noConfirm.body.error}"`);
 
   // The second and third people exist before the switch; the third can't find the private room.
-  await B.page.goto(`${base}/signup`);
+  await gotoReady(B.page, `${base}/signup`);
   await signup(B.page, "Blake", `blake-${stamp}@example.test`);
   await B.page.waitForSelector(".roomlist");
-  await C.page.goto(`${base}/signup`);
+  await gotoReady(C.page, `${base}/signup`);
   await signup(C.page, "Casey", `casey-${stamp}@example.test`);
   await C.page.waitForSelector(".roomlist");
   await openBrowse(B.page);
@@ -364,7 +382,7 @@ async function realFlow({ base }) {
   const pub = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true });
   if (pub.status !== 200 || pub.body?.visibility !== "public") throw new Error(`PATCH public with confirm: ${JSON.stringify(pub)}`);
   await sleep(1500);
-  const missed = await B.page.$eval(".roomhead .vis-tag", (e) => e.textContent.trim());
+  const missed = await B.page.$eval(".roomhead .vis-tag", (e) => e.getAttribute("data-tag"));
   if (missed !== "PRIVATE") throw new Error(`Blake's socket wasn't down during the switch (tag ${missed}): the check proves nothing`);
   const offlineFor = Date.now();
   await B.page.evaluate(() => { window.__wsBlocked = false; });
@@ -381,7 +399,7 @@ async function realFlow({ base }) {
   if (other.status !== 201) throw new Error(`a second public room: ${JSON.stringify(other)}`);
   const priv = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "private" });
   if (priv.status !== 200) throw new Error(`PATCH private: ${JSON.stringify(priv)}`);
-  await B.page.goto(`${base}/r/${other.body.id}`);
+  await gotoReady(B.page, `${base}/r/${other.body.id}`);
   await tagIs(B.page, "PUBLIC");
   await B.page.waitForFunction((n) => document.querySelector(".roomlist")?.textContent?.includes(n), { timeout: T }, roomName);
   await sleep(500); // the list's subscription is in place
@@ -392,6 +410,51 @@ async function realFlow({ base }) {
   const afterPrivate = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "private" });
   if (afterPrivate.status !== 200) throw new Error(`PATCH private again: ${JSON.stringify(afterPrivate)}`);
   log(`Blake in #${other.body.name} when #${roomName} went public: the notice said so; the room is private again`);
+
+  // Repair (2026-12-02, verifier): Blake has no tab open (it went to another address) when the room goes public. On his
+  // return the first room-list read compares with what this browser last saw (localStorage) and the notice says so.
+  await B.page.waitForFunction((n) => document.querySelector(".roomlist")?.textContent?.includes(n), { timeout: T }, roomName);
+  await sleep(500); // the room.updated "private" above has reached Blake's list (and so what this browser saw)
+  await B.page.goto("about:blank");
+  const pub3 = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true });
+  if (pub3.status !== 200) throw new Error(`PATCH public while Blake is away: ${JSON.stringify(pub3)}`);
+  await gotoReady(B.page, `${base}/`);
+  await noticeHas(B.page, `#${roomName} is now public`);
+  await B.page.screenshot({ path: join(outDir, "public-rooms-returned.png") });
+  // Said once: the next load has seen it public and says nothing.
+  await B.page.click('.vis-notice button[aria-label="Dismiss"]');
+  await reloadReady(B.page);
+  await sleep(800);
+  if (await B.page.$(".vis-notice")) throw new Error("the notice came back on the next load: it should be said once");
+  const back = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "private" });
+  if (back.status !== 200) throw new Error(`PATCH private after the return: ${JSON.stringify(back)}`);
+  log(`Blake away (tab elsewhere) while #${roomName} went public: on his return the notice said so, once; the room is private again`);
+
+  // Repair (2026-12-02, verifier): public -> private -> public with no navigation. Blake's page was loaded while the room
+  // was public (the reload above), then it went private (live); going public again must bring the notice again.
+  await B.page.waitForFunction((n) => {
+    const card = [...document.querySelectorAll(".home-card")].find((c) => c.textContent.includes(`#${n}`));
+    return !document.querySelector(".vis-notice") && !!card?.textContent.includes("PRIVATE");
+  }, { timeout: T }, roomName); // the "private" above has reached Blake's page, live
+  await sleep(300);
+  const pub4 = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true });
+  if (pub4.status !== 200) throw new Error(`PATCH public a third time: ${JSON.stringify(pub4)}`);
+  await noticeHas(B.page, `#${roomName} is now public`);
+  log(`public -> private -> public with no navigation in Blake's tab: the notice came again`);
+
+  // Repair (2026-12-02, verifier): Casey has BROWSE open with the room listed; it goes private; her JOIN is the 404, and
+  // the sentence stays on screen after the list is read again (the re-read used to clear it at once).
+  await openBrowse(C.page);
+  await C.page.waitForFunction((n) => document.querySelector(".browse")?.textContent?.includes(n), { timeout: T }, roomName);
+  const priv4 = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "private" });
+  if (priv4.status !== 200) throw new Error(`PATCH private again: ${JSON.stringify(priv4)}`);
+  await C.page.click(`.browse button[aria-label="Join #${roomName}"]`);
+  const gone = `#${roomName} isn't open to join any more.`;
+  await C.page.waitForFunction((n) => !document.querySelector(".browse-list")?.textContent?.includes(n), { timeout: T }, `#${roomName}`); // re-read
+  await sleep(800);
+  const said = await C.page.$eval(".browse", (e) => e.querySelector(".form-error")?.textContent ?? "");
+  if (said !== gone) throw new Error(`after the refused JOIN and the re-read, BROWSE says "${said}" (want "${gone}")`);
+  log(`Casey's JOIN after it went private: 404, and "${gone}" stayed on screen after the list was read again`);
 
   // The five widths (Avery's owner view, Casey's BROWSE with Blake's own public room in it so a JOIN shows).
   for (const line of await screenSizes(base, A.page, C.page, roomId)) log(line);
@@ -413,7 +476,7 @@ async function mockFlow() {
   servers.push(server);
   const M = await browserAt("mock", { width: 1440, height: 900 });
   const mbase = `http://127.0.0.1:${port}`;
-  await M.page.goto(`${mbase}/r/r_sage`);
+  await gotoReady(M.page, `${mbase}/r/r_sage`);
   await M.page.waitForSelector(".mock-tag");
   await tagIs(M.page, "PRIVATE");
   await M.page.click('button[aria-label="Room settings"]');

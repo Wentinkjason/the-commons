@@ -13,6 +13,10 @@
 // inner scrollers from scrolling sideways; on a phone JOIN / OPEN and ALL PUBLIC ROOMS are >= 40 px tall and a refused
 // JOIN (an intercepted 429) shows its sentence on screen; a failed public read offers RETRY; every sign-up waits for
 // the load screen to go (a click under it never submitted the form: the old intermittent timeout).
+// Repair (2026-12-02, verifiers): the load screen and a click: while it covers the page a real click on a control under
+// it lands on the picture and does nothing; from the moment it starts to leave (the fade) the same spot is the control's
+// (step 9b, at 1440 where the rail shows). WHO'S ONLINE when a tab is sent to another address without closing it: the
+// other person's list drops it within 30 s (step 6b2). The waits use the shared e2e/lib/load-screen.mjs.
 // Why: the slice's "done" is this check; the rules are unit-tested (src/home/*.test.ts, api live/presence.test.ts).
 // How: like public-rooms.mjs it binds NO fixed port. The API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite
 // preview` take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway profiles in
@@ -30,6 +34,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { build, preview } from "vite";
+import { clickLandsOn, gotoReady } from "./lib/load-screen.mjs";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -296,6 +301,10 @@ async function realFlow(base, [w, h]) {
   const pub = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true });
   if (pub.status !== 200) throw new Error(`make public: ${JSON.stringify(pub)}`);
   await A.page.waitForFunction(() => document.querySelector(".home-card .vis-tag")?.textContent === "PUBLIC", { timeout: T });
+  // Repair (2026-12-02, verifier): WHAT'S HOT and NEW ROOMS read again when one of my rooms changes visibility, so the
+  // room appears in them on this page with no reload.
+  await waitSection(A.page, "home-hot", `#${roomName}`);
+  await waitSection(A.page, "home-new", `#${roomName}`);
 
   // 4. Blake signs up, finds it under WHAT'S HOT and NEW ROOMS, joins from home.
   await B.page.goto(`${base}/signup`);
@@ -306,6 +315,12 @@ async function realFlow(base, [w, h]) {
   const joinLabel = `Join #${roomName}`;
   const joins = await B.page.$$eval(`button[aria-label="${joinLabel}"]`, (els) => els.length);
   if (joins !== 2) throw new Error(`JOIN buttons for the room on Blake's home: ${joins}`);
+  // Repair (2026-12-02, verifier): a NEW ROOMS row says when the room was made; WHAT'S HOT's says when it was active.
+  const rowText = (id) => B.page.$$eval(`[aria-labelledby="${id}"] .browse-room`, (els, n) => els.find((e) => e.textContent.includes(n))?.textContent ?? "", `#${roomName}`);
+  const newRow = await rowText("home-new");
+  const hotRow = await rowText("home-hot");
+  if (!newRow.includes("NEW TODAY") || newRow.includes("ACTIVE")) throw new Error(`the NEW ROOMS row: ${newRow}`);
+  if (!hotRow.includes("ACTIVE")) throw new Error(`the WHAT'S HOT row: ${hotRow}`);
   await B.page.screenshot({ path: join(outDir, `home-flow-hot-${w}.png`) });
   await B.page.click(`[aria-labelledby="home-hot"] button[aria-label="${joinLabel}"]`);
   await B.page.waitForFunction((r) => location.pathname === `/r/${r}`, { timeout: T }, roomId);
@@ -392,6 +407,20 @@ async function realFlow(base, [w, h]) {
   if (afterMine !== `#${otherName}`) throw new Error(`after my own post in #${otherName}, home's first card is ${afterMine}`);
   log(`${w}: YOUR ROOMS order: a message in #${roomName} while #${otherName} was open put it first on HOME (${afterOther}); my own post in #${otherName} put that first (${afterMine})`);
 
+  // 6b2. Repair (2026-12-02, verifier): WHO'S ONLINE when a tab is sent to another address without being closed. Blake's
+  // tab goes elsewhere; Avery's list drops him within 30 s (the page closes its socket on pagehide, and the hub's
+  // heartbeat cuts a socket whose close never arrives, apps/api live/heartbeat.test.ts). Then he comes back.
+  await waitSection(A.page, "home-online", names.B);
+  const awayAt = Date.now();
+  await B.page.goto("about:blank");
+  await A.page.waitForFunction((n) => !document.querySelector('[aria-labelledby="home-online"]')?.textContent?.includes(n), { timeout: 30_000 }, names.B)
+    .catch(async () => { throw new Error(`30 s after ${names.B}'s tab went to another address ${names.A}'s WHO'S ONLINE still reads "${(await sectionText(A.page, "home-online")).replace(/\s+/g, " ").trim()}"`); });
+  const awayMs = Date.now() - awayAt;
+  if ((await api(A.page, "GET", "presence")).body.people.some((p) => p.name === names.B)) throw new Error(`GET /presence still lists ${names.B} after his tab left`);
+  await gotoReady(B.page, `${base}/`);
+  await waitSection(A.page, "home-online", names.B);
+  log(`${w}: ${names.B}'s tab went to another address (not closed): ${names.A}'s WHO'S ONLINE dropped him after ${awayMs} ms; he came back and is listed again`);
+
   // 6c. Repair (2026-12-02): WHO'S ONLINE after a socket gap. Avery's socket drops and can't re-dial (window.__blockWs);
   // Blake closes his browser meanwhile and goes offline after the 5 s grace (an event Avery's socket never gets); the
   // socket comes back: Avery's list must drop Blake (it is read again on the reconnect) and match her GET /presence.
@@ -445,6 +474,47 @@ async function realFlow(base, [w, h]) {
   await atHome(A.page);
   log(`${w}: a hung room list: the load screen left after ${capped.gone - capped.seen} ms; a failed one: the error page ("${failed.text.replace(/\s+/g, " ").trim().slice(0, 50)}…"), TRY AGAIN went home`);
 
+  // 9b. The picture and a click (repair 2026-12-02). With the room list held, the picture covers the page: a real click
+  // at the middle of the rail's AGENTS link lands on the picture and does nothing. The moment it starts to leave (the
+  // class "leaving" appears: recorded inside the page, so the fade's 450 ms can't be missed) that spot is the link's, and
+  // a real click there opens /agents. Only where the rail shows (at 390 it is a drawer behind ☰).
+  if (w >= 1024) {
+    A.ctl.hold = { ms: 2500 };
+    await A.page.evaluate(() => { window.__fadeHit = undefined; });
+    await A.page.goto(`${base}/`);
+    await A.page.waitForSelector(".loadscreen:not(.leaving)");
+    await A.page.waitForSelector(".agents-link");
+    await A.page.evaluate(() => {
+      window.__fadeHit = "not seen";
+      const mo = new MutationObserver(() => {
+        if (!document.querySelector(".loadscreen.leaving")) return;
+        const el = document.querySelector(".agents-link");
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        window.__fadeHit = hit?.closest(".loadscreen") ? "picture" : hit && el.contains(hit) ? "control" : `other: ${hit?.className}`;
+        mo.disconnect();
+      });
+      mo.observe(document, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
+    });
+    const covering = await clickLandsOn(A.page, ".agents-link");
+    if (covering !== "picture") throw new Error(`while the load screen covers the page, a click on AGENTS lands on: ${covering}`);
+    const spot = await A.page.$eval(".agents-link", (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+    await A.page.mouse.click(spot.x, spot.y);
+    await sleep(300);
+    const stillThere = await A.page.evaluate(() => ({ path: location.pathname, covering: !!document.querySelector(".loadscreen:not(.leaving)") }));
+    if (stillThere.path !== "/") throw new Error(`a click under the covering load screen reached the link (now at ${stillThere.path})`);
+    if (!stillThere.covering) throw new Error("the load screen left before the blocked click could be checked (hold longer)");
+    A.ctl.hold = null;
+    await A.page.waitForFunction(() => window.__fadeHit !== "not seen", { timeout: T });
+    const fadeHit = await A.page.evaluate(() => window.__fadeHit);
+    if (fadeHit !== "control") throw new Error(`once the load screen starts to leave, a click on AGENTS lands on: ${fadeHit}`);
+    await A.page.mouse.click(spot.x, spot.y);
+    await A.page.waitForFunction(() => location.pathname === "/agents", { timeout: T });
+    await gotoReady(A.page, `${base}/`);
+    await atHome(A.page);
+    log(`${w}: the load screen and a click: covering, a real click on AGENTS landed on the picture and did nothing; from the first frame of the fade the spot was the link's, and the click opened /agents`);
+  }
+
   for (const who of [A, B, C]) {
     // Expected: the signed-out GET /me before sign-up (401) and the unknown address's... nothing else.
     // And the blocked re-dials of step 6c (ws://127.0.0.1:9/blocked).
@@ -487,6 +557,11 @@ async function screenSizes(base) {
   const dmLong = await api(P.page, "POST", "dms", { userId: (await api(R.page, "GET", "me")).body.id });
   if (dmLong.status !== 201 && dmLong.status !== 200) throw new Error(`the long-name DM: ${JSON.stringify(dmLong)}`);
   await R.browser.close().catch(() => undefined);
+  // Repair (2026-12-02, verifier): someone with no rooms, for the home empty state's buttons on a phone.
+  const E = await browserAt("sizes-empty", { width: 390, height: 844 });
+  await E.page.goto(`${base}/signup`);
+  await signup(E.page, `Emmy${stamp.slice(-3)}`, `emmy-${stamp}@example.test`);
+  await atHome(E.page);
   const report = [];
   for (const [w, h] of SIZES) {
     await P.page.setViewport({ width: w, height: h });
@@ -517,6 +592,12 @@ async function screenSizes(base) {
       await sleep(300);
       await onScreen(P.page, ".home-link", `HOME in the drawer ${w}`);
       await onScreen(P.page, ".browse-link:not(.home-link)", `BROWSE in the drawer ${w}`);
+      if (w <= 390) {
+        // Repair (2026-12-02, verifier): every link in the drawer is thumb-sized.
+        for (const sel of [".rail-left .roomlink", ".rail-left .browse-link", ".rail-left .agents-link", ".rail-left .me-link"]) {
+          await tallEnough(P.page, sel, 44, `${sel} at ${w}`);
+        }
+      }
       await P.page.mouse.click(w - 12, Math.round(h / 2)); // the scrim beside the drawer (its centre is under the drawer)
       await P.page.waitForFunction(() => !document.querySelector(".drawer-rooms"), { timeout: T });
       await sleep(300);
@@ -558,6 +639,25 @@ async function screenSizes(base) {
       P.ctl.refuseJoin = false;
       await P.page.screenshot({ path: join(outDir, `home-join-refused-${w}.png`) });
       phone = `; JOIN / OPEN >= ${btnH} px and ALL PUBLIC ROOMS ${moreH} px tall; a refused JOIN (429) on the last NEW ROOMS row showed its sentence on screen under that row`;
+      // Repair (2026-12-02, verifier): YOUR ROOMS on a phone are compact rows (a small square cover at the left), so
+      // both of Pat's rooms are on the first screen; the empty state's buttons are thumb-sized.
+      await P.page.evaluate(() => document.querySelector(".home-body")?.scrollTo(0, 0));
+      const cards = await P.page.$$eval(".home-card", (els) => els.map((e) => {
+        const b = e.getBoundingClientRect();
+        const c = e.querySelector(".home-cover")?.getBoundingClientRect();
+        return { h: Math.round(b.height), bottom: Math.round(b.bottom), coverW: Math.round(c?.width ?? 0), coverH: Math.round(c?.height ?? 0), coverLeft: Math.round((c?.left ?? 0) - b.left) };
+      }));
+      if (cards.length < 2) throw new Error(`Pat's cards at ${w}: ${cards.length}`);
+      for (const c of cards) {
+        if (c.h > 80 || c.coverW > 70 || Math.abs(c.coverW - c.coverH) > 1 || c.coverLeft > 4) throw new Error(`a YOUR ROOMS card at ${w} is no compact row: ${JSON.stringify(c)}`);
+      }
+      if (cards[1].bottom > h) throw new Error(`the second room's card ends at ${cards[1].bottom} px, below the first screen (${h})`);
+      await E.page.setViewport({ width: w, height: h });
+      await gotoReady(E.page, `${base}/`);
+      await E.page.waitForSelector(".home .empty-state .empty-actions .btn");
+      const emptyH = await tallEnough(E.page, ".home .empty-actions .btn", 44, `the empty state's buttons at ${w}`);
+      await E.page.screenshot({ path: join(outDir, `home-empty-${w}.png`) });
+      phone += `; YOUR ROOMS are compact rows (${cards.map((c) => `${c.h} px`).join(", ")}, a ${cards[0].coverW} px square cover at the left), both on the first screen; the empty state's buttons >= ${emptyH} px`;
     }
     // The error page.
     await P.page.goto(`${base}/nowhere-${w}`);
@@ -567,6 +667,7 @@ async function screenSizes(base) {
     await noSidewaysScroll(P.page, `error page ${w}`);
     await withinWidth(P.page, ".error-page .btn", `error page ${w}`);
     await withinWidth(P.page, ".error-art", `error art ${w}`);
+    if (w <= 390) await tallEnough(P.page, ".error-page .btn", 44, `the error page's button at ${w}`);
     await P.page.screenshot({ path: join(outDir, `home-error-${w}.png`) });
     report.push(`${w}x${h}: load screen (${art}) fits, card on screen; home: no sideways scroll (the document and .home-body, .home-dms, .home-pair, .home-cards, with an 80-character DM name), within the width: ${counts.join(", ")}${phone}; bell on screen, its empty panel (art) on screen; ${w <= 760 ? "☰ on screen, HOME and BROWSE reachable in the drawer" : "HOME in the rail"}; error page fits with GO HOME`);
   }

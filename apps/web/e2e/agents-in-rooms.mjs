@@ -13,7 +13,7 @@
 // and `vite preview` take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway
 // profiles in temp folders, and at the end it stops only the processes it started, by pid, and removes its temp folders.
 // Run:   node apps/web/e2e/agents-in-rooms.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output: docs/mockups/agents-in-rooms-<width>-panel.png, -popover.png, -settings.png (344, 390, 768, 1024, 1440),
+// Output (a temp folder; with --mockups, docs/mockups): agents-in-rooms-<width>-panel.png, -popover.png, -settings.png (344, 390, 768, 1024, 1440),
 // agents-in-rooms-activity.png, agents-in-rooms-history.png, agents-in-rooms-line.png, agents-in-rooms-mock.png.
 // Prints "AGENTS IN ROOMS PASS" or "AGENTS IN ROOMS FAIL: ...".
 // Repair (2026-12-02, A7b review): the room is filled past one screen before the scope cut and the line must be INSIDE
@@ -32,12 +32,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
-const outDir = join(repo, "docs", "mockups");
+const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-agents-in-rooms-shots-")); // --mockups: refresh the committed copies
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
@@ -113,12 +114,13 @@ async function clickText(page, selector, text) {
 const textOf = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.trim()));
 
 async function signup(page, name, email) {
+  await loadScreenGone(page); // a cold load of /signup shows the load screen until the session check answers
   await page.waitForSelector('input[autocomplete="nickname"]');
   await page.type('input[autocomplete="nickname"]', name);
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', "agents-in-rooms-password-123");
   await clickText(page, "button", "CREATE ACCOUNT");
-  await page.waitForFunction(() => location.pathname !== "/signup", { timeout: T });
+  await signedIn(page); // off /signup, then the load screen gone (its clicks would land on the picture)
 }
 
 /** The page's own session calls (cookie + X-Commons), for what the web has no control for (a room, an invite, a role). */
@@ -276,7 +278,7 @@ async function startReal() {
 
 /** Create an agent on My agents, copy its key with COPY KEY, close the box; returns {key, name}. */
 async function createAgentOnPage(page, base, name) {
-  await page.goto(`${base}/agents`);
+  await gotoReady(page, `${base}/agents`);
   await clickText(page, "button", "+ NEW AGENT");
   const form = 'form[aria-label="New agent"]';
   await page.waitForSelector(form);
@@ -306,7 +308,7 @@ async function realFlow({ base }, width) {
   const agentName = `Porch Bot ${width}`;
 
   // 1. Avery signs up and creates the agent on My agents, copying the key.
-  await A.page.goto(`${base}/signup`);
+  await gotoReady(A.page, `${base}/signup`);
   await signup(A.page, `Avery ${width}`, `avery-${width}-${stamp}@example.test`);
   const key = await createAgentOnPage(A.page, base, agentName);
   const me = await agentCall(base, key, "GET", "/agents/me");
@@ -319,13 +321,13 @@ async function realFlow({ base }, width) {
   if (room.status !== 201) throw new Error(`room: ${room.status}`);
   const roomId = room.body.id;
   const inv = await pageFetch(A.page, "POST", `/rooms/${roomId}/invites`, {});
-  await B.page.goto(`${base}/signup`);
+  await gotoReady(B.page, `${base}/signup`);
   await signup(B.page, `Blake ${width}`, `blake-${width}-${stamp}@example.test`);
-  await B.page.goto(`${base}/invite/${inv.body.code}`);
+  await gotoReady(B.page, `${base}/invite/${inv.body.code}`);
   await clickText(B.page, "button", "JOIN ROOM");
   await B.page.waitForFunction((r) => location.pathname === `/r/${r}`, { timeout: T }, roomId);
   const blakeId = (await pageFetch(B.page, "GET", "/me")).body.id;
-  await A.page.goto(`${base}/r/${roomId}`);
+  await gotoReady(A.page, `${base}/r/${roomId}`);
   await A.page.waitForSelector(".roomview");
   await noSidewaysScroll(A.page, `room at ${width}`);
   await controlsReachable(A.page, ".roomhead", `room header at ${width}`);
@@ -439,12 +441,17 @@ async function realFlow({ base }, width) {
   log(`${width}px: 40 messages deep; Avery chose "reads only when mentioned" in the popover; Avery and Blake both see "${line}" inside the feed's visible area; the row says so; the popover's first line is the full name`);
   if (width === 1440) { await closeMembers(A.page); await shot(B.page, "line"); }
 
-  // 9. Blake is made a mod (no role control in the web yet; through the API), reloads, mutes it; its next post is 403.
+  // 9. Blake is made a mod (no role control in the web yet; through the API), mutes it; its next post is 403.
+  // Repair (2026-12-02, verifier): a role change is live (member.updated), so Blake's open tab gains a mod's controls
+  // with no reload (it used to need one).
+  await B.page.evaluate(() => { window.__beforePromote = "same page"; });
   const promote = await pageFetch(A.page, "PATCH", `/rooms/${roomId}/members/user/${blakeId}`, { role: "mod" });
   if (promote.status !== 200) throw new Error(`promote: ${promote.status} ${JSON.stringify(promote.body)}`);
-  await B.page.reload();
   await B.page.waitForSelector(".roomview");
   await openMembers(B.page);
+  await B.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-name-btn")].some((b) => b.textContent.includes(n)), { timeout: T }, agentName)
+    .catch(() => { throw new Error("Blake's tab didn't gain a mod's agent controls after the promotion (no reload)"); });
+  if ((await B.page.evaluate(() => window.__beforePromote)) !== "same page") throw new Error("Blake's tab reloaded");
   await clickText(B.page, ".room-agents .ra-name-btn", agentName);
   await B.page.waitForSelector(pop);
   const fullOpt = await B.page.$eval(`${pop} .ra-scope select`, (s) => [...s.options].find((o) => o.value === "full")?.disabled ?? "absent");
@@ -571,6 +578,25 @@ async function socketDropCases({ A, B, roomId, agentId, agentName, width }) {
   await B.page.evaluate(() => window.__wsUp());
   await closeMembers(B.page);
   log(`${width}px: Blake (a mod) with his socket down: MUTE showed MUTED; REMOVE AND BLOCK closed the confirm, took the row away and listed it under HELD HERE as blocked (GET members: no agent)`);
+
+  // (c) Repair (2026-12-02, verifier): Blake unblocks it; Avery's open tab (no reload) drops "Blocked" from HELD HERE.
+  // No live event carries an unblock (the agent isn't in the room): her tab re-reads while HELD HERE lists anyone.
+  const heldText = (page) => page.evaluate((n) => [...document.querySelectorAll(".ra-held .ra-held-row")]
+    .find((li) => li.querySelector(".member-name")?.textContent === n)?.querySelector(".ra-abilities")?.textContent ?? null, agentName);
+  await openMembers(A.page);
+  await A.page.waitForFunction((n) => [...document.querySelectorAll(".ra-held .ra-held-row .ra-abilities")].some((p) => p.closest("li")?.querySelector(".member-name")?.textContent === n && p.textContent.startsWith("Blocked")), { timeout: T }, agentName)
+    .catch(async () => { throw new Error(`Avery's HELD HERE after the block: ${await heldText(A.page)}`); });
+  await A.page.evaluate(() => { window.__heldNoReload = "same page"; });
+  const t0 = Date.now();
+  const unblock = await pageFetch(B.page, "PATCH", `/rooms/${roomId}/agents/${agentId}`, { blocked: false });
+  if (unblock.status !== 200) throw new Error(`Blake's unblock: ${unblock.status} ${JSON.stringify(unblock.body)}`);
+  await A.page.waitForFunction((n) => {
+    const p = [...document.querySelectorAll(".ra-held .ra-held-row")].find((li) => li.querySelector(".member-name")?.textContent === n);
+    return !p || !p.querySelector(".ra-abilities")?.textContent?.startsWith("Blocked");
+  }, { timeout: 25_000 }, agentName).catch(async () => { throw new Error(`25 s after Blake's unblock Avery's HELD HERE still says "${await heldText(A.page)}"`); });
+  if ((await A.page.evaluate(() => window.__heldNoReload)) !== "same page") throw new Error("Avery's tab reloaded");
+  log(`${width}px: Blake unblocked it; Avery's open tab (no reload) took "Blocked" off HELD HERE after ${Date.now() - t0} ms (now: ${JSON.stringify(await heldText(A.page))})`);
+  await closeMembers(A.page);
 }
 
 async function settingsOpen(page) {
@@ -586,8 +612,22 @@ async function settingsRead(page) {
 }
 
 /** The member panel, the popover and the settings at 344, 768 and 1024 px, on the 1440 run's room. */
-async function otherWidths({ A, agentName }) {
+async function otherWidths({ A, agentName, roomId }) {
   const pop = `.ra-pop[aria-label="Options for ${agentName}"]`;
+  // Repair (2026-12-02, verifier): an agent whose name is long still shows its owner in its row.
+  const longName = `${"Featherstonehaugh".repeat(2)} ${String(Date.now()).slice(-4)}`; // 39 of the 40 allowed, one long word
+  // Blake's mute (step 9) holds Avery's agents here ("an owner with an agent muted ... can't add another"): lift it.
+  const listed = await pageFetch(A.page, "GET", `/rooms/${roomId}/members`);
+  const first = listed.body?.find((m) => m.isAgent && m.name === agentName);
+  if (first?.agent?.muted) {
+    const lift = await pageFetch(A.page, "PATCH", `/rooms/${roomId}/agents/${first.id}`, { muted: false });
+    if (lift.status !== 200) throw new Error(`unmuting ${agentName}: ${JSON.stringify(lift)}`);
+  }
+  const made = await pageFetch(A.page, "POST", "/agents", { name: longName });
+  if (made.status !== 201) throw new Error(`the long-named agent: ${JSON.stringify(made)}`);
+  const added = await pageFetch(A.page, "POST", `/rooms/${roomId}/agents`, { agentId: made.body.agent.id });
+  if (added.status !== 201) throw new Error(`adding the long-named agent: ${JSON.stringify(added)}`);
+  await A.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent")].some((r) => r.textContent.includes(n)), { timeout: T }, longName);
   for (const width of WIDTHS_SHOT) {
     await A.page.setViewport({ width, height: width < 700 ? 760 : 900 });
     await sleep(300);
@@ -600,11 +640,27 @@ async function otherWidths({ A, agentName }) {
     await controlsReachable(A.page, ".rail-right", `member panel at ${width}`);
     let sizes = "";
     if (width < 700) sizes = (await targetsBigEnough(A.page, `owner at ${width}`)).map((x) => `${x.t} ${x.w}x${x.h}`).join(", ");
+    // The long-named agent's row shows its owner (at least a few characters of it, on screen), at every width.
+    const owner = await A.page.$$eval(".room-agents .ra-agent", (rows, n) => {
+      const row = rows.find((r) => r.textContent.includes(n));
+      const o = row?.querySelector(".owner");
+      if (!o) return null;
+      const b = o.getBoundingClientRect();
+      return { w: Math.round(b.width), l: Math.round(b.left), r: Math.round(b.right), vw: innerWidth, text: o.textContent };
+    }, longName);
+    if (!owner || owner.w < 40 || owner.l < 0 || owner.r > owner.vw) throw new Error(`${width}: the long-named agent's owner: ${JSON.stringify(owner)}`);
+    // + ADD MY AGENT at least 32 px tall.
+    const addH = await A.page.$eval(".room-agents .ra-add-btn", (e) => Math.round(e.getBoundingClientRect().height));
+    if (addH < 32) throw new Error(`${width}: + ADD MY AGENT is ${addH} px tall`);
     const panelPng = await A.page.screenshot({ path: join(outDir, `agents-in-rooms-${width}-panel.png`) });
     await clickText(A.page, ".room-agents .ra-name-btn", agentName);
     await A.page.waitForSelector(pop);
     await noSidewaysScroll(A.page, `popover at ${width}`);
     await controlsReachable(A.page, pop, `popover at ${width}`);
+    // The popover's toggles at least 32 px tall.
+    const toggleHs = await A.page.$$eval(`${pop} .ra-toggle`, (els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    if (!toggleHs.length || toggleHs.some((x) => x < 32)) throw new Error(`${width}: the popover's toggles are ${toggleHs.join(", ")} px tall`);
+    sizes += `${sizes ? ", " : ""}toggles ${toggleHs.join("/")} px, + ADD MY AGENT ${addH} px, a long-named agent's owner "${owner.text}" ${owner.w} px`;
     const popPng = await A.page.screenshot({ path: join(outDir, `agents-in-rooms-${width}-popover.png`) });
     if (Buffer.compare(Buffer.from(panelPng), Buffer.from(popPng)) === 0) throw new Error(`${width}: the panel and popover screenshots are the same picture`);
     if (sizes) log(`${width}px: small targets: ${sizes}`);
@@ -627,7 +683,7 @@ async function mockFlow() {
   servers.push(server);
   const M = await browserAt("mock", { width: 1440, height: 900 });
   // Review finding 7: AGENT SETTINGS open, Back to another room, then this room again: the dialog stays closed.
-  await M.page.goto(`http://127.0.0.1:${port}/r/r_work`);
+  await gotoReady(M.page, `http://127.0.0.1:${port}/r/r_work`);
   await M.page.waitForSelector(".roomview");
   const handLink = '.rail-left a[href="/r/r_hand"]';
   await (await M.page.waitForSelector(handLink)).click();

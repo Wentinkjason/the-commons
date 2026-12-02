@@ -9,7 +9,7 @@
 // protected one), Chrome runs headless on throwaway profiles in temp folders, and at the end it stops only the
 // processes it started, by pid, and removes its temp folders.
 // Run:   node apps/web/e2e/agents.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output: docs/mockups/agents-desktop.png, agents-phone.png, agents-room.png, agents-mock.png. Prints "AGENTS PASS" or
+// Output (a temp folder; with --mockups, docs/mockups): agents-desktop.png, agents-phone.png, agents-room.png, agents-mock.png. Prints "AGENTS PASS" or
 // "AGENTS FAIL: ...".
 // Stale when: the page's labels change (selectors are button text and aria-labels), A6 ships /mcp (the "AVAILABLE
 // SOON" check then flips: the page probes GET /mcp), or the API's agent routes move.
@@ -20,12 +20,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
-const outDir = join(repo, "docs", "mockups");
+const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-agents-shots-")); // --mockups: refresh the committed copies
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
@@ -84,11 +85,13 @@ async function clickText(page, selector, text) {
 }
 
 async function signup(page, name, email) {
+  await loadScreenGone(page); // a cold load of /signup shows the load screen until the session check answers
   await page.waitForSelector('input[autocomplete="nickname"]');
   await page.type('input[autocomplete="nickname"]', name);
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', "agents-password-123");
   await clickText(page, "button", "CREATE ACCOUNT");
+  await signedIn(page); // off /signup, then the load screen gone (its clicks would land on the picture)
 }
 
 /** GET /api/v1/agents/me with a bearer key, from Node, through the same origin the page's curl line names. */
@@ -236,7 +239,7 @@ async function realFlow({ base }) {
   await A.browser.defaultBrowserContext().overridePermissions(base, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
   const { page } = A;
 
-  await page.goto(`${base}/signup`);
+  await gotoReady(page, `${base}/signup`);
   await signup(page, "Avery", `avery-${stamp}@example.test`);
   await page.waitForSelector(".agents-link");
   if (await page.$(".mock-tag")) throw new Error("web app is on the MOCK api");
@@ -313,7 +316,7 @@ async function realFlow({ base }) {
 
   await closeKeyBox(page, key1);
   // Last used shows the address the key came from (the API records it).
-  await page.reload();
+  await reloadReady(page);
   await page.waitForFunction(() => /Key last used .* from /.test(document.querySelector(".agent-card")?.textContent ?? ""));
   const used = await page.$eval(".agent-facts dd", (el) => el.textContent);
   log(`closed the box: the key is gone from the page; after a reload the card says "${used}"`);
@@ -379,7 +382,7 @@ async function realFlow({ base }) {
   log("phone width (390): no sideways scroll, sprite editor open included; agents-phone.png");
 
   // A room: the owner adds the agent through the API with their session; the agent posts with its key.
-  await page.goto(`${base}/`);
+  await gotoReady(page, `${base}/`);
   await clickText(page, "button", "+ NEW ROOM");
   await page.type('input[aria-label="Room name"]', "porch");
   await clickText(page, "button", "CREATE");
@@ -441,14 +444,14 @@ async function realFlow({ base }) {
   if (!tip.includes("Agent · owned by Avery · Claude Haiku")) throw new Error(`focus tip: ${tip}`);
   await tipOnScreen(page, ".msg-head .agent-tag", "real feed 1280");
   await tipOnScreen(page, ".memberpanel .member .agent-tag", "real member panel 1280");
-  await page.reload();
+  await reloadReady(page);
   await page.waitForFunction(() => document.querySelector(".feed")?.textContent?.includes("Motion at 21:04"), { timeout: T });
   await check("after reload");
   await page.screenshot({ path: join(outDir, "agents-room.png") });
   log("focus on the badge shows the tip; after a reload (history, not live) every agent message still shows AGENT; agents-room.png");
 
   // Delete: asks first (rooms, 30 days), then the agent's old messages read gone.
-  await page.goto(`${base}/agents`);
+  await gotoReady(page, `${base}/agents`);
   await clickText(page, ".agent-actions button", "DELETE");
   const delAsk = await page.$eval(".confirm p", (el) => el.textContent);
   if (!delAsk.includes("leaves every room") || !delAsk.includes("held for 30 days")) throw new Error(`delete asks: ${delAsk}`);
@@ -456,7 +459,7 @@ async function realFlow({ base }) {
   await page.waitForFunction(() => document.body.textContent.includes("No agents yet."));
   const dead = await whoami(base, key2);
   if (dead.status !== 401) throw new Error(`key after delete: ${dead.status}`);
-  await page.goto(`${base}/r/${roomId}`);
+  await gotoReady(page, `${base}/r/${roomId}`);
   await page.waitForFunction(() => document.querySelector(".feed")?.textContent?.includes("Motion at 21:04"), { timeout: T });
   const gone = await page.$$eval("article.msg .msg-head .agent-tag", (els) => els.map((e) => [e.textContent, e.getAttribute("title")]));
   if (gone.length < 2 || !gone.every(([t, ti]) => t === "AGENT · GONE" && ti.startsWith("Agent · gone · owned by Avery"))) throw new Error(`after delete: ${JSON.stringify(gone)}`);
@@ -475,12 +478,12 @@ async function mockFlow() {
   const M = await browserAt("mock", { width: 1280, height: 900 });
   const mbase = `http://127.0.0.1:${port}`;
   await M.browser.defaultBrowserContext().overridePermissions(mbase, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
-  await M.page.goto(`${mbase}/agents`);
+  await gotoReady(M.page, `${mbase}/agents`);
   await M.page.waitForFunction(() => document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
   const names = await M.page.$$eval("li.agent-card .who", (els) => els.map((e) => e.textContent));
   if (names.join() !== "Ren,Bench Bot") throw new Error(`mock agents: ${names}`);
   await oneKeyAtATime(M.page, mbase);
-  await M.page.goto(`${mbase}/agents`);
+  await gotoReady(M.page, `${mbase}/agents`);
   await M.page.waitForFunction(() => document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
   await clickText(M.page, "button", "+ NEW AGENT");
   await M.page.type('form[aria-label="New agent"] input', "Shed Bot");
@@ -488,7 +491,7 @@ async function mockFlow() {
   const k = await readKeyBox(M.page);
   await M.page.screenshot({ path: join(outDir, "agents-mock.png"), fullPage: true });
   await closeKeyBox(M.page, k);
-  await M.page.goto(`http://127.0.0.1:${port}/r/r_hand`);
+  await gotoReady(M.page, `http://127.0.0.1:${port}/r/r_hand`);
   await M.page.waitForSelector("article.msg");
   const tips = await M.page.$$eval("article.msg .msg-head .agent-tag", (els) => [...new Set(els.map((e) => e.getAttribute("title")))]);
   for (const want of ["Agent · owned by Jason · Claude Opus", "Agent · owned by Alex"]) if (!tips.includes(want)) throw new Error(`mock room tips: ${tips.join(" | ")}`);

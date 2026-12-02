@@ -20,7 +20,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import type { CreatedAgentKey, MessagePage, MessageView, WaitResult } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { schema, type Db } from "../db/index.js";
-import { auditLog, messages, users } from "../db/schema.js";
+import { auditLog, messages, rooms as roomsTable, users } from "../db/schema.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { AgentLimits } from "../core/limits.js";
@@ -706,5 +706,95 @@ describe("A4b: the message-order lock in postMessage", () => {
     expect((await bearerOn(lim, a.key, "POST", `rooms/${roomId}/messages`, { body: "now it goes" })).statusCode).toBe(201);
     expect((await bearerOn(lim, a.key, "POST", `rooms/${roomId}/messages`, { body: "one too many" })).statusCode).toBe(429);
     await lim.close();
+  });
+});
+
+describe("A4b wait: verifier leftovers (repair 2026-12-02)", () => {
+  it("timeout and cursor that aren't plain whole numbers (1e1, 0x5, ...) are the worded 400, not read as numbers", async () => {
+    const { a } = await scene();
+    for (const bad of ["1e1", "0x5", "+5", " 5", "5 ", "0b1", "1_0", "Infinity", "26", "-1", "1.5", "x", ""]) {
+      const res = await wait(a.key, `cursor=0&timeout=${encodeURIComponent(bad)}`);
+      expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+      expect(res.json(), JSON.stringify(bad)).toEqual({ error: "timeout must be a whole number of seconds from 0 to 25" });
+    }
+    for (const bad of ["1e1", "0x5", "0x0", "0e0", "+0", "-0", "0.0"]) {
+      const res = await wait(a.key, `cursor=${encodeURIComponent(bad)}&timeout=0`);
+      expect(res.statusCode, bad).toBe(400);
+      expect(res.json(), bad).toEqual({ error: BAD_CURSOR });
+    }
+    for (const ok of ["0", "7", "25", "007"]) {
+      const pending = wait(a.key, `cursor=0&timeout=${ok}`);
+      if (ok !== "0") {
+        await until(() => waits.open(a.agent.id) === 1, 2000, `the wait with timeout=${ok}`);
+        expect(timers.durations()).toContain(Number(ok) * 1000);
+        timers.fireAll();
+      }
+      expect((await pending).statusCode, ok).toBe(200);
+    }
+    expect(waits.open(a.agent.id)).toBe(0);
+  });
+
+  it("an agent deleted mid-wait is 401 Invalid agent key (its key is gone), not 403", async () => {
+    const { o, a } = await scene();
+    const c = await head(a.key);
+    const pending = wait(a.key, `cursor=${c}`);
+    await until(() => waits.open(a.agent.id) === 1);
+    expect((await o.req("DELETE", `agents/${a.agent.id}`)).statusCode).toBe(204);
+    const res = await pending;
+    expect(res.statusCode, res.body).toBe(401);
+    expect(res.json()).toEqual({ error: "Invalid agent key" });
+    expect(waits.open(a.agent.id)).toBe(0);
+  });
+
+  it("the read query itself leaves out a deleted room (not only through the parked membership rows)", async () => {
+    // A room row marked deleted whose member rows are still in room_members (as if a delete had committed the mark
+    // before moving them): only the read's own deleted_at test keeps its messages out.
+    const { m, roomId, a } = await scene();
+    const c = await head(a.key);
+    const hidden = await post(m, roomId, "MARKED-DELETED message");
+    await db.update(roomsTable).set({ deletedAt: new Date() }).where(eq(roomsTable.id, roomId));
+    try {
+      const got = await result(wait(a.key, `cursor=${c}&timeout=0`));
+      expect(JSON.stringify(got)).not.toContain(hidden.id);
+      expect(got.messages).toEqual([]);
+    } finally {
+      await db.update(roomsTable).set({ deletedAt: null }).where(eq(roomsTable.id, roomId));
+    }
+  });
+
+  it("a wait whose own timeout fires in the same instant as an access change answers by the access change, never with a message", async () => {
+    const { o, m, roomId, a } = await scene();
+    const c = await head(a.key);
+    const plain = await post(m, roomId, "SAME-INSTANT plain post");
+    // Between the wait's read (which found the post) and its answer: the timeout fires, and in the same moment the owner
+    // cuts the agent to `mentions`. The timeout came first; the access change must still decide the answer.
+    afterRead.hook = {
+      match: WAIT_READ,
+      run: async () => {
+        timers.fireAll();
+        await o.req("PATCH", `rooms/${roomId}/agents/${a.agent.id}`, { scope: "mentions" });
+      },
+    };
+    const res = await wait(a.key, `cursor=${c}&timeout=5`);
+    expect(afterRead.hook).toBeUndefined();
+    expect(res.statusCode, res.body).toBe(403);
+    expect(res.json()).toEqual({ error: WAIT_ACCESS_CHANGED });
+    expect(res.body).not.toContain(plain.id);
+  });
+
+  it("the same with a key revoke: 401, never the message", async () => {
+    const { o, m, roomId, a } = await scene();
+    const c = await head(a.key);
+    const plain = await post(m, roomId, "SAME-INSTANT-2");
+    afterRead.hook = {
+      match: WAIT_READ,
+      run: async () => {
+        timers.fireAll();
+        await o.req("DELETE", `agents/${a.agent.id}/key`);
+      },
+    };
+    const res = await wait(a.key, `cursor=${c}&timeout=5`);
+    expect(res.statusCode, res.body).toBe(401);
+    expect(res.body).not.toContain(plain.id);
   });
 });

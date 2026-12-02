@@ -26,6 +26,11 @@
 //     can't be missed (A4a's attach re-check, the same race).
 //   - A wait is one call in A5a's 300-a-minute bucket (the auth hook counts it) and, answered 2xx, one agent.read in
 //     A5b's summaries (the onResponse hook counts it). Nothing here counts again.
+// Repair (2026-12-02, verifiers' leftovers, chat/wait.test.ts "verifier leftovers"): `timeout` is plain decimal digits
+// only (the schema's integer coercion read 1e1 as 10 and 0x5 as 5), every bad one the worded 400 BAD_TIMEOUT; an access
+// change re-reads the key before anything else, so an agent deleted mid-wait (it publishes "membership") is 401 like its
+// next request; an access change overrides a release not yet answered, so a timeout firing in the same moment never
+// answers with rows read under the old rules; the read's own deleted_at test has a test of its own.
 // Decided: people may not wait (403 PEOPLE_USE_SOCKET): they have the live socket, their sessions end on another channel
 // than agent.access, and a person's open request would need its own cap. roomIds is comma-separated, at most 200 (the
 // socket's subscribe limit); any id that isn't one of my rooms is the unknown-room 404.
@@ -83,8 +88,13 @@ class Waiter {
     this.dirty = true;
     this.fire();
   }
+  /**
+   * The first end wins, except that an access change overrides a release not yet answered (repair 2026-12-02, verifier):
+   * a timeout (or a hang-up, or the slot cap) landing in the same moment as an access change must not answer with rows
+   * read under the old rules. A room delete still wins over the access change that follows it (a clean 200).
+   */
   finish(end: End) {
-    if (!this.end) this.end = end;
+    if (!this.end || (this.end.kind === "release" && end.kind === "access")) this.end = end;
     this.fire();
   }
   /** Resolves at the next wake or end (at once if one is already pending). */
@@ -198,7 +208,8 @@ export class MessageWaits {
   }
 }
 
-export interface WaitQuery { cursor?: string; timeout?: number; roomIds?: string }
+/** `timeout` arrives as the query's text (a direct caller may pass a number); parseTimeout reads it. */
+export interface WaitQuery { cursor?: string; timeout?: number | string; roomIds?: string }
 export interface WaitIo {
   /** The auth hook's key re-read (req.reauth): throws the 401 or 403 the next request would get. */
   reauth?: () => Promise<void>;
@@ -210,6 +221,19 @@ function parseCursor(keys: CursorKeys, agentId: string, raw: string): number {
   const seq = openCursor(keys, agentId, raw);
   if (seq === undefined) throw new HttpError(400, BAD_CURSOR);
   return seq;
+}
+
+export const BAD_TIMEOUT = `timeout must be a whole number of seconds from 0 to ${WAIT_MAX_SECONDS}`;
+
+/**
+ * Plain decimal digits only (repair 2026-12-02, verifier): the query schema's integer coercion read "1e1" as 10 and
+ * "0x5" as 5, and refused "x" in the schema's own words. Now the text is checked here and every refusal is BAD_TIMEOUT.
+ */
+function parseTimeout(raw: number | string | undefined): number {
+  if (raw === undefined) return WAIT_DEFAULT_SECONDS;
+  const n = typeof raw === "number" ? raw : /^[0-9]{1,6}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > WAIT_MAX_SECONDS) throw new HttpError(400, BAD_TIMEOUT);
+  return n;
 }
 
 function parseRoomIds(raw: string | undefined): string[] | undefined {
@@ -296,10 +320,7 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   const keys = await waits.cursorKeys(ctx.db);
   const seal = (seq: number) => sealCursor(keys, actor.id, seq);
   const cursor = q.cursor === undefined ? undefined : parseCursor(keys, actor.id, q.cursor);
-  const seconds = q.timeout ?? WAIT_DEFAULT_SECONDS;
-  if (!Number.isInteger(seconds) || seconds < 0 || seconds > WAIT_MAX_SECONDS) {
-    throw new HttpError(400, `timeout must be a whole number of seconds from 0 to ${WAIT_MAX_SECONDS}`);
-  }
+  const seconds = parseTimeout(q.timeout);
   const wanted = parseRoomIds(q.roomIds);
   const watched = await myRooms(ctx.db, actor, wanted);
   if (cursor === undefined) return { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)) };
@@ -334,9 +355,12 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
         return reply(again);
       }
       case "access":
+        // The key is read again first, whatever the reason (repair 2026-12-02, verifier): an agent deleted mid-wait
+        // publishes "membership" (it left every room) but its key is gone too, and the answer is what its next request
+        // would get, 401 Invalid agent key, not the 403 that says "wait again".
+        if (io.reauth) await io.reauth(); // throws 401 Invalid agent key or 403 Agent suspended when that is what changed
         if (end.reason === "permissions" || end.reason === "membership") throw new HttpError(403, WAIT_ACCESS_CHANGED);
         if (!io.reauth) throw new HttpError(401, INVALID_KEY);
-        await io.reauth(); // throws 401 Invalid agent key or 403 Agent suspended when that is what changed
         return empty(); // an address-list change that still admits this address, or an unsuspend: nothing stops it
     }
   };
@@ -374,7 +398,7 @@ export async function waitPlugin(app: FastifyInstance, opts: { ctx: Ctx; waits: 
           type: "object",
           properties: {
             cursor: { type: "string" },
-            timeout: { type: "integer", minimum: 0, maximum: WAIT_MAX_SECONDS },
+            timeout: { type: "string" }, // read by parseTimeout: plain digits only, one worded 400
             roomIds: { type: "string" },
           },
         },

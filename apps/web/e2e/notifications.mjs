@@ -5,7 +5,7 @@
 // Unlike smoke.mjs it binds NO fixed ports: the API (dev-server.ts on a temp PGlite dir) and `vite preview`
 // (inline config, its own proxy) take free ephemeral ports, so it can run while 3000/5180 serve a live room.
 // Run:   node apps/web/e2e/notifications.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output: docs/mockups/bell-desktop.png, bell-phone.png, bell-mock.png. Prints "BELL PASS" or "BELL FAIL".
+// Output (a temp folder; with --mockups, docs/mockups): bell-desktop.png, bell-phone.png, bell-mock.png. Prints "BELL PASS" or "BELL FAIL".
 // Works when: it prints BELL PASS. Stale when: the bell's labels/classes change (selectors are .nbell-*).
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
@@ -14,12 +14,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
-const outDir = join(repo, "docs", "mockups");
+const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-notifications-shots-")); // --mockups: refresh the committed copies
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const T = 15_000;
 const PROTECTED = new Set([3000, 5180, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
@@ -81,11 +82,13 @@ async function clickText(page, selector, text) {
 }
 
 async function signup(page, name, email) {
+  await loadScreenGone(page); // a cold load of /signup shows the load screen until the session check answers
   await page.waitForSelector('input[autocomplete="nickname"]');
   await page.type('input[autocomplete="nickname"]', name);
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', "bell-password-123");
   await clickText(page, "button", "CREATE ACCOUNT");
+  await signedIn(page); // off /signup, then the load screen gone (its clicks would land on the picture)
 }
 
 const badge = (page) => page.evaluate(() => document.querySelector(".nbell-badge")?.textContent ?? null);
@@ -136,7 +139,7 @@ async function realFlow(base) {
   const A = await browserAt("a", { width: 1280, height: 800 });
   const B = await browserAt("b", { width: 1280, height: 800 });
 
-  await A.page.goto(`${base}/signup`);
+  await gotoReady(A.page, `${base}/signup`);
   await signup(A.page, "Avery", `avery-${stamp}@example.test`);
   await clickText(A.page, "button", "+ NEW ROOM");
   await A.page.type('input[aria-label="Room name"]', "porch");
@@ -149,7 +152,7 @@ async function realFlow(base) {
   const link = await A.page.$eval(".invite-link", (el) => el.value);
   await A.page.click('button[aria-label="Close"]');
 
-  await B.page.goto(link.replace(/^https?:\/\/[^/]+/, base));
+  await gotoReady(B.page, link.replace(/^https?:\/\/[^/]+/, base));
   await B.page.waitForFunction(() => location.pathname === "/signin");
   await clickText(B.page, "a", "Make an account");
   await signup(B.page, "Blake", `blake-${stamp}@example.test`);
@@ -239,7 +242,7 @@ async function mockFlow() {
   const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
   servers.push(server);
   const M = await browserAt("mock", { width: 1280, height: 800 });
-  await M.page.goto(`http://127.0.0.1:${port}/`);
+  await gotoReady(M.page, `http://127.0.0.1:${port}/`);
   await M.page.waitForSelector(".mock-tag");
   await waitBadge(M.page, "1");
   await M.page.click(".nbell-btn");

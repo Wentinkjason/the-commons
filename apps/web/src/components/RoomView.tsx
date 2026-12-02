@@ -34,6 +34,7 @@ import { EmptyState } from "../home/EmptyState";
 import { typerShown, typingParts } from "./typing-line";
 import { RoomMenu } from "./RoomDelete";
 import { VisibilityTag } from "./RoomVisibility";
+import { useCompactTag } from "./compact-tag";
 // A7b (2026-12-02): an agent's permission change draws a line in the feed (live/agent-lines.ts), and the room's owner
 // and mods open a message's history from its "(edited)" marker (MessageHistory.tsx).
 import { EditedMark } from "./MessageHistory";
@@ -100,8 +101,10 @@ function InviteButton({ roomId }: { roomId: string }) {
 
   return (
     <span className="invite-wrap">
-      <button type="button" className="voice invite-btn pix" onClick={() => (open ? setOpen(false) : void make())} aria-expanded={open}>
-        + INVITE
+      {/* Repair (2026-12-02): on a narrow phone the word goes (the button reads "+", its name stays), so the room's name
+          keeps at least 12 characters of the header (PublicRooms.css). */}
+      <button type="button" className="voice invite-btn pix" onClick={() => (open ? setOpen(false) : void make())} aria-expanded={open} aria-label="Invite people" title="Invite people">
+        + <span className="invite-word">INVITE</span>
       </button>
       {open && (
         <div className="invite-pop" role="dialog" aria-label="Invite link">
@@ -249,17 +252,20 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     ),
   );
   const inVoice = members.filter((m) => m.inVoice).length;
+  const headRef = useRef<HTMLElement>(null);
+  const compactTag = useCompactTag(headRef, room.name, room.visibility);
 
   return (
     <section className="roomview" aria-label={`#${room.name}`}>
-      <header className="roomhead">
+      <header className="roomhead" ref={headRef}>
         <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
         {room.dm && room.dmWith ? <DmTitle member={room.dmWith} /> : (
           // Public rooms: the name and its PUBLIC / PRIVATE tag share one box, stacked on a narrow phone so the tag
-          // never squeezes the name out of the header (PublicRooms.css).
+          // never squeezes the name out of the header (PublicRooms.css); beside the name, the tag shrinks to an icon
+          // before the name would show fewer than 12 characters (compact-tag.ts, repair 2026-12-02).
           <span className="head-title">
             <span className="name pix" title={`#${room.name}`}>{room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
-            <VisibilityTag room={room} />
+            <VisibilityTag room={room} compact={compactTag} />
           </span>
         )}
         {room.description && <span className="desc">{room.description}</span>}

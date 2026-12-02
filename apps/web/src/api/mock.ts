@@ -724,8 +724,7 @@ export const mockApi: CommonsApi = {
   // only a room I'm not in), by name; nobody comes or goes in the mock, so there are no presence events.
   async getPresence() {
     await wait(50); requireSession();
-    const seen = new Map<string, RoomMember>();
-    for (const r of rooms) for (const x of r.members) if (x.online && x.id !== ME_ID) seen.set(`${x.type}:${x.id}`, x);
+    const seen = sharedOnline(rooms, ME_ID);
     const view = (x: RoomMember) => ({
       type: x.type, id: x.id, name: x.name, isAgent: x.isAgent, ...(x.avatar ? { avatar: clone(x.avatar) } : {}),
       ...(x.ownerName ? { ownerName: x.ownerName } : {}), ...(x.agent?.modelLabel ? { modelLabel: x.agent.modelLabel } : {}),
@@ -735,6 +734,20 @@ export const mockApi: CommonsApi = {
   },
   onPresence() { return () => undefined; },
 };
+
+/**
+ * The mock's who-is-online rule, the API's (live/presence.ts): members online in a group room I'm in, by member key,
+ * never me. A DM is no shared room (repair 2026-12-02, verifier: the mock counted one; the API never has). Exported for
+ * mock.test.ts.
+ */
+export function sharedOnline(myRooms: readonly { dm?: boolean; members: readonly RoomMember[] }[], meId: string): Map<string, RoomMember> {
+  const seen = new Map<string, RoomMember>();
+  for (const r of myRooms) {
+    if (r.dm) continue;
+    for (const x of r.members) if (x.online && !(x.type === "user" && x.id === meId)) seen.set(`${x.type}:${x.id}`, x);
+  }
+  return seen;
+}
 
 function toggleReaction(v: MessageView, emoji: string, on: boolean): Reaction[] {
   const list = (v.reactions ??= []);

@@ -84,6 +84,30 @@ export function hotRooms(page: readonly PublicRoom[], max = HOME_LIST_MAX): Publ
   return [...page].sort((a, b) => time(b.lastActivityAt) - time(a.lastActivityAt) || b.id.localeCompare(a.id)).slice(0, max);
 }
 
+/** Midnight that starts the local calendar day of `t`. */
+const dayStart = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+/**
+ * When a room was made, by the reader's calendar day (repair 2026-12-02, verifier: NEW ROOMS said when a room was last
+ * active): "new today", "made yesterday", "made 3 days ago". A time a little in the future (a clock ahead) is today.
+ */
+export function madeText(createdAt: string, now = Date.now()): string {
+  const t = Date.parse(createdAt);
+  if (Number.isNaN(t)) return "";
+  const days = Math.max(0, Math.round((dayStart(now) - dayStart(t)) / 86_400_000)); // round: a DST day is 23 or 25 h
+  if (days === 0) return "new today";
+  if (days === 1) return "made yesterday";
+  return `made ${days} days ago`;
+}
+
+/** A NEW ROOMS row's small print: "3 people · 1 agent · made 3 days ago" (BROWSE and WHAT'S HOT say "active ..."). */
+export function newRoomMeta(r: Pick<PublicRoom, "memberCount" | "agentCount" | "createdAt">, now = Date.now()): string {
+  const people = `${r.memberCount} ${r.memberCount === 1 ? "person" : "people"}`;
+  const agents = r.agentCount ? ` · ${r.agentCount} agent${r.agentCount === 1 ? "" : "s"}` : "";
+  const made = madeText(r.createdAt, now);
+  return `${people}${agents}${made ? ` · ${made}` : ""}`;
+}
+
 /** NEW ROOMS: public rooms newest made first (the API's sort=new page), at most `max`. */
 export function newRooms(page: readonly PublicRoom[], max = HOME_LIST_MAX): PublicRoom[] {
   return [...page].sort((a, b) => time(b.createdAt) - time(a.createdAt) || b.id.localeCompare(a.id)).slice(0, max);

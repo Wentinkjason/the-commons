@@ -307,8 +307,9 @@ export class LiveSocket {
   }
 
   private connect() {
-    // Ended: the cookie is dead until the app re-checks /me (resume) or everyone unsubscribes (sign-out).
-    if (this.ended || this.handlers.size === 0) return;
+    // Ended: the cookie is dead until the app re-checks /me (resume) or everyone unsubscribes (sign-out). Hidden: the
+    // page went away (pageHidden) and dials again only if it comes back (pageShown).
+    if (this.ended || this.hidden || this.handlers.size === 0) return;
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
     // Replacing a socket that is closing or closed but whose close event hasn't run (the hub or a proxy closed it, and
     // a new subscriber came first): R1 makes that late close a no-op, so the gap is counted here, and the new socket's
@@ -508,6 +509,41 @@ export class LiveSocket {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(obj));
   }
 
+  /** WHO'S ONLINE repair (2026-12-02): the page is going away (pagehide). */
+  private hidden = false;
+
+  /**
+   * The page is going away (pagehide: another address, the tab closing, or the back/forward cache). Say goodbye now so
+   * the hub counts this tab gone at once. This is the fix that matters for a tab sent elsewhere: Chrome kept such a page
+   * in its back/forward cache with the socket open, and its network layer kept answering the hub's pings (so the
+   * heartbeat in apps/api live/hub.ts, which catches connections that vanished, could not tell). A hidden page dials
+   * nothing; if it comes back from the cache, pageShown dials again as a reconnect (the lists re-read).
+   */
+  pageHidden() {
+    if (this.hidden) return;
+    this.hidden = true;
+    const ws = this.ws;
+    if (!ws) return;
+    this.ws = undefined; // its close event is a socket we left behind (R1)
+    this.dropped = true;
+    this.pending.clear();
+    this.stopRetries();
+    // 1000: a page may close with 1000 or 3000-4999 only (1001 "going away" is the browser's own, and throws here).
+    try { ws.close(1000, "Page hidden"); } catch { /* already closing */ }
+    if (this.confirmed.size) {
+      this.confirmed.clear();
+      this.tellLive();
+    }
+  }
+
+  /** The page is back (pageshow from the back/forward cache): dial again if anyone still wants live. */
+  pageShown() {
+    if (!this.hidden) return;
+    this.hidden = false;
+    this.retry = 0;
+    this.connect();
+  }
+
   /** Home page: hear "presence" events (they ride the socket some subscription keeps open). */
   private presenceListeners = new Set<(ev: PresenceEvent) => void>();
   onPresence(fn: (ev: PresenceEvent) => void): () => void {
@@ -517,6 +553,12 @@ export class LiveSocket {
 }
 
 const live = new LiveSocket();
+// WHO'S ONLINE repair (2026-12-02): the app's one socket closes when the page goes away and dials again if the
+// back/forward cache brings the page back (LiveSocket.pageHidden / pageShown).
+if (typeof addEventListener === "function") {
+  addEventListener("pagehide", () => live.pageHidden());
+  addEventListener("pageshow", (e) => { if ((e as PageTransitionEvent).persisted) live.pageShown(); });
+}
 
 export const httpApi: CommonsApi = {
   isMock: false,

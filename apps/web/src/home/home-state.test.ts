@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import type { PresenceList, PresenceMember, PublicRoom, RoomSummary } from "@commons/shared";
 import {
-  applyPresence, hotRooms, membershipKey, newRooms, onlineSummary, roomAction, stampNewRooms, stampRoom, stampsSince, unreadText, yourRooms,
+  applyPresence, hotRooms, madeText, membershipKey, newRoomMeta, newRooms, onlineSummary, roomAction, stampNewRooms, stampRoom,
+  stampsSince, unreadText, yourRooms,
 } from "./home-state";
 
 const room = (id: string, unread = 0, dm = false): RoomSummary => ({ id, name: id, visibility: "private", unread, ...(dm ? { dm: true } : {}) });
@@ -102,5 +103,28 @@ describe("WHO'S ONLINE", () => {
   it("re-reads when the rooms I'm in change, not when their unread does", () => {
     expect(membershipKey([room("b"), room("a")])).toBe(membershipKey([room("a", 4), room("b")]));
     expect(membershipKey([room("a")])).not.toBe(membershipKey([room("a"), room("b")]));
+  });
+});
+
+describe("NEW ROOMS says when a room was made (repair 2026-12-02, verifier)", () => {
+  // Local dates: "today" is the reader's calendar day, not the last 24 hours.
+  const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime();
+  const iso = (t: number) => new Date(t).toISOString();
+  it("made today is 'new today' (even 23 h ago on the same day); yesterday; then days ago, by calendar day", () => {
+    const now = at(10, 23, 30);
+    expect(madeText(iso(at(10, 0, 5)), now)).toBe("new today");
+    expect(madeText(iso(at(10, 23, 29)), now)).toBe("new today");
+    expect(madeText(iso(at(9, 23, 50)), at(10, 0, 10))).toBe("made yesterday"); // 20 minutes ago, but yesterday
+    expect(madeText(iso(at(7, 12)), now)).toBe("made 3 days ago");
+    expect(madeText(iso(at(10, 23, 45)), now)).toBe("new today"); // a clock a little ahead is still today
+    expect(madeText("not a date", now)).toBe("");
+  });
+
+  it("the NEW ROOMS row: people, agents, then when it was made (never when it was last active)", () => {
+    const now = at(10, 12);
+    const r = { ...pub("n", iso(at(10, 11, 59)), iso(at(7, 9))), memberCount: 3, agentCount: 1 };
+    expect(newRoomMeta(r, now)).toBe("3 people · 1 agent · made 3 days ago");
+    expect(newRoomMeta({ ...r, memberCount: 1, agentCount: 0, createdAt: iso(at(10, 8)) }, now)).toBe("1 person · new today");
+    expect(newRoomMeta(r, now)).not.toContain("active");
   });
 });

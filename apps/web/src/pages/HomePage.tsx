@@ -35,9 +35,10 @@ import { useAuth } from "../auth";
 import { MemberPanel } from "../components/MemberPanel";
 import { RoomList } from "../components/RoomList";
 import { RoomView } from "../components/RoomView";
-import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, useMyProfileSync } from "../live/members";
+import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, applyMyRole, useMyProfileSync } from "../live/members";
 import { roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
 import { applyRoomUpdated, applyRoomUpdatedToRoom, visibilityNotice, wentPublic } from "../live/public-rooms";
+import { browserStore, missedPublic, readSeen, writeSeen } from "../live/seen-visibility";
 import { BrowseRooms } from "../components/BrowseRooms";
 import { HomeView } from "../home/HomeView";
 import { ErrorPage } from "../home/ErrorPage";
@@ -61,6 +62,9 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
   const [tries, setTries] = useState(0);
   // Home page: counts member.joined / member.left in my rooms; WHO'S ONLINE re-reads on it (a new roommate may be online).
   const [memberTick, setMemberTick] = useState(0);
+  // Home page repair (2026-12-02, verifier): counts visibility changes of my rooms (room.updated, my own switch, or a
+  // re-read list that differs); WHAT'S HOT and NEW ROOMS read again on it (a room joins or leaves the public lists).
+  const [visibilityTick, setVisibilityTick] = useState(0);
   // Home page repair (2026-12-02): YOUR ROOMS' activity order is kept here, not in HomeView (gone while a room is open).
   const activity = useRoomActivity(rooms);
 
@@ -70,7 +74,14 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
 
   useEffect(() => {
     api.listRooms()
-      .then((list) => { setRooms(list); setLoadFailed(false); bootGate.dataReady(); })
+      .then((list) => {
+        // Public rooms repair (2026-12-02, verifier): rooms of mine that went public while this browser had no tab open
+        // (signed out, or closed) get the same notice the live path gives; compared with what this browser last saw
+        // (live/seen-visibility.ts; a new device has nothing to compare and says nothing).
+        const missed = me ? missedPublic(readSeen(browserStore(), me.id), list) : [];
+        if (missed.length) setVisNotice(visibilityNotice(missed.map((r) => r.name), "public"));
+        setRooms(list); setLoadFailed(false); bootGate.dataReady();
+      })
       .catch((e) => { setError(e instanceof Error ? e.message : "Couldn't load rooms."); setLoadFailed(true); bootGate.failed(); });
   }, [tries]);
 
@@ -87,6 +98,10 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
   // Public rooms repair (2026-12-02, verifier): a room of mine changed visibility and no feed line showed it (it wasn't
   // the open room, or this tab's socket was down). Its own bar, so it never hides a room-delete notice.
   const [visNotice, setVisNotice] = useState<string>();
+  // What this browser has seen of my rooms' visibility, saved whenever the list changes (live/seen-visibility.ts).
+  useEffect(() => { if (rooms && me) writeSeen(browserStore(), me.id, rooms); }, [rooms, me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const latestMe = useRef(me?.id);
+  latestMe.current = me?.id;
   const latest = useRef({ rooms, activeId, room });
   latest.current = { rooms, activeId, room };
   // `after`: the room was found missing from a re-read list (GET /rooms), not announced by room.deleted, so the page
@@ -138,6 +153,7 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
           if (openChanged?.visibility === "public") others.unshift(openChanged);
           if (others.length) setVisNotice(visibilityNotice(others.map((r) => r.name), "public"));
           else if (openChanged) setVisNotice(visibilityNotice([openChanged.name], openChanged.visibility));
+          if (list.some((r) => before?.some((b) => b.id === r.id && b.visibility !== r.visibility))) setVisibilityTick((t) => t + 1);
           setRooms(list);
           st.busy = false;
           if (st.again) { st.again = false; reload(); }
@@ -205,12 +221,16 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
         const d = ev.data as RoomUpdatedEvent;
         // Repair (verifier): a room that isn't open has no feed to draw "This room is now public" in, so going public
         // (everything already said there is now readable by anyone signed in) gets the page's notice instead.
-        const was = rooms.find((r) => r.id === d.roomId);
-        if (d.roomId !== activeId && d.visibility === "public" && was && was.visibility !== "public") {
+        // Repair (2026-12-02, verifier): the list as it is now (latest), not as it was when this subscription was made:
+        // the subscription re-runs only when the list's length or the open room changes, so after public -> private ->
+        // public with no navigation the captured list still said "public" and the notice never came.
+        const was = latest.current.rooms?.find((r) => r.id === d.roomId);
+        if (d.roomId !== latest.current.activeId && d.visibility === "public" && was && was.visibility !== "public") {
           setVisNotice(visibilityNotice([was.name], "public"));
         }
         setRooms((prev) => applyRoomUpdated(prev, d));
         setRoom((prev) => applyRoomUpdatedToRoom(prev, d));
+        setVisibilityTick((t) => t + 1);
       } else if (ev.event === "message.created" && ev.roomId !== activeId) {
         setRooms((prev) => prev?.map((r) => (r.id === ev.roomId ? { ...r, unread: r.unread + 1 } : r)));
       } else if ((ev.event === "member.joined" || ev.event === "member.left") && ev.roomId === activeId) {
@@ -225,6 +245,9 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
         if (ev.roomId === activeId) setMembers((prev) => applyMemberUpdate(prev, m));
         setRooms((prev) => applyMemberUpdateToRooms(prev, m));
         setRoom((prev) => prev && applyMemberUpdateToRoom(prev, m)); // the open DM's header + composer label
+        // Repair (2026-12-02, verifier): my role changed in the open room (a role change is live now): the room's
+        // myRole follows, so a new mod's tab gains its controls without a reload.
+        setRoom((prev) => applyMyRole(prev, ev.roomId, m, latestMe.current));
         onMemberUpdated(m);
       }
     });
@@ -258,6 +281,7 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
     const d = { roomId: r.id, visibility: r.visibility };
     setRooms((prev) => applyRoomUpdated(prev, d));
     setRoom((prev) => applyRoomUpdatedToRoom(prev, d));
+    setVisibilityTick((t) => t + 1);
   }, []);
 
   if (loadFailed && !rooms) {
@@ -289,7 +313,7 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
         ) : home ? (
           // Home page (2026-12-02): your rooms (this list, so the unread counts are the room list's), what's hot, new,
           // who's online. Keyed on the navigation so clicking HOME again reads the public lists afresh.
-          <HomeView key={loc.key} rooms={rooms} activity={activity.stamps} me={me} memberTick={memberTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} />
+          <HomeView key={loc.key} rooms={rooms} activity={activity.stamps} me={me} memberTick={memberTick} visibilityTick={visibilityTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} />
         ) : room && me ? (
           <RoomView
             key={room.id}

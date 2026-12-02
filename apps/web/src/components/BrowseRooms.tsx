@@ -26,8 +26,10 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<string>(); // the room id a JOIN is in flight for, or "more"
 
-  const load = useCallback(async (before?: string) => {
-    setError(undefined);
+  // `keepError`: the re-read after a refused JOIN keeps its sentence on screen (repair 2026-12-02, verifier: the re-read
+  // cleared "#name isn't open to join any more." the moment it was shown).
+  const load = useCallback(async (before?: string, keepError = false) => {
+    if (!keepError) setError(undefined);
     try {
       const page = await api.listPublicRooms({ before, limit: PAGE });
       setRooms((prev) => (before && prev ? mergePublicPages(prev, page.rooms) : page.rooms));
@@ -47,7 +49,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
     if (out.ok) { onJoined(out.room); return; }
     // A 404 here: the room went private or was deleted since the list was read. Say so and re-read the list.
     setError(out.message);
-    if (out.gone) void load();
+    if (out.gone) void load(undefined, true);
     setBusy(undefined);
   }
 

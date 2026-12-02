@@ -27,8 +27,11 @@ const MESSAGE_NOT_FOUND = "Message not found";
 const AGENT_NOT_FOUND = "Agent not found";
 const PEOPLE_ONLY = "Only people read the audit log";
 
-/** The room filter, exactly as the spec writes it (the room id is the caller's). */
-const ROOM_ACTIONS = ["room.settings", "message.edit", "message.delete"];
+/**
+ * The room filter, as the spec writes it (the room id is the caller's). Repair (2026-12-02, verifier): public rooms'
+ * room.visibility (target room:<id>:<was>-><now>) and room.join (target room:<id>) rows were written but never shown.
+ */
+const ROOM_ACTIONS = ["room.settings", "message.edit", "message.delete", "room.visibility", "room.join"];
 const roomFilter = (roomId: string) => and(
   eq(auditLog.roomId, roomId),
   or(eq(auditLog.actorType, "agent"), like(auditLog.action, "room.agent.%"), inArray(auditLog.action, ROOM_ACTIONS)),

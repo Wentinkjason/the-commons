@@ -33,7 +33,12 @@ class FakeWs {
   onclose?: (e: { code: number }) => void;
   constructor(public url: string) { FakeWs.all.push(this); }
   send(s: string) { this.sent.push(JSON.parse(s)); }
-  close() { this.readyState = FakeWs.CLOSED; this.onclose?.({ code: 1000 }); }
+  close(code?: number) {
+    // As a browser: a page may close with 1000 or 3000-4999 only; anything else throws (InvalidAccessError).
+    if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) throw new Error(`InvalidAccessError: close(${code})`);
+    this.readyState = FakeWs.CLOSED;
+    this.onclose?.({ code: code ?? 1000 });
+  }
   // test controls
   open() { this.readyState = FakeWs.OPEN; this.onopen?.(); }
   drop(code = 1006) { this.readyState = FakeWs.CLOSED; this.onclose?.({ code }); }
@@ -412,5 +417,44 @@ describe("LiveSocket: onRefused (room delete repair, 2026-12-02)", () => {
     off();
     FakeWs.all[0].emit({ op: "subscribed", roomIds: [], refused: ["r1"] } as unknown as LiveEvent);
     expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("LiveSocket: a page that goes away closes its socket (WHO'S ONLINE repair, 2026-12-02)", () => {
+  // Why: a person who sent their tab to another address stayed under WHO'S ONLINE. The hub now pings and cuts a socket
+  // that stops answering (apps/api live/heartbeat.test.ts); the page also says goodbye itself on pagehide (1001), so the
+  // hub hears it at once, and a page the back/forward cache brings back dials again and re-reads what it missed.
+  it("pageHidden closes the socket (with a code a page may use) and dials nothing while hidden; pageShown dials again as a reconnect", () => {
+    const live = new LiveSocket();
+    const resync = vi.fn();
+    live.onReconnect(resync);
+    live.add(["r1"], () => undefined);
+    FakeWs.all[0].open();
+    FakeWs.all[0].emit({ op: "subscribed", roomIds: ["r1"], refused: [] } as unknown as LiveEvent);
+    expect(live.isLiveFor("r1")).toBe(true);
+    const close = vi.spyOn(FakeWs.all[0], "close");
+    live.pageHidden();
+    expect(close).toHaveBeenCalledWith(1000, "Page hidden");
+    expect(FakeWs.all[0].readyState).toBe(FakeWs.CLOSED); // really closed: a 1001 would have thrown and left it open
+    expect(live.isLiveFor("r1")).toBe(false);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWs.all).toHaveLength(1); // no re-dial from a hidden page
+    live.add(["r2"], () => undefined); // nor from a subscriber added meanwhile
+    expect(FakeWs.all).toHaveLength(1);
+    live.pageShown();
+    expect(FakeWs.all).toHaveLength(2);
+    FakeWs.all[1].open();
+    expect(FakeWs.all[1].sent).toContainEqual({ op: "subscribe", roomIds: ["r1", "r2"] });
+    expect(resync).toHaveBeenCalledTimes(1); // a gap: the lists re-read what they missed
+  });
+
+  it("pageShown on a page that never hid, or with nobody subscribed, dials nothing", () => {
+    const live = new LiveSocket();
+    live.pageShown();
+    expect(FakeWs.all).toHaveLength(0);
+    live.add(["r1"], () => undefined);
+    FakeWs.all[0].open();
+    live.pageShown();
+    expect(FakeWs.all).toHaveLength(1);
   });
 });
