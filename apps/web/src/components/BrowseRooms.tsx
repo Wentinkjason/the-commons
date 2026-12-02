@@ -1,0 +1,101 @@
+// What: BROWSE ROOMS (PHASE1-SPEC S2 "Public rooms", 2026-12-02): the public rooms anyone signed in may join, most
+// recently active first, each with JOIN (not in it yet) or OPEN (already in), and MORE ROOMS for the next page. Shown
+// in the centre column at /browse (HomePage), with the room list beside it as usual.
+// Why: Jason asked for public rooms (2026-12-02); before this the only way into a room was an invite code.
+// How to tell it works: e2e/public-rooms.mjs (a second person finds the owner's room here and joins it; after MAKE
+// PRIVATE a third person doesn't see it); the row text is live/public-rooms.ts (unit-tested).
+// What makes it stale: the API's page shape (PublicRoomsPage) or join answers changing (apps/api/src/rooms/public.ts).
+import { useCallback, useEffect, useState } from "react";
+import type { PublicRoom, Room } from "@commons/shared";
+import { api } from "../api/client";
+import { mergePublicPages, publicRoomMeta } from "../live/public-rooms";
+import "./PublicRooms.css";
+
+const PAGE = 30;
+
+export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
+  /** JOIN answered: the parent adds the room to the list and opens it. */
+  onJoined: (room: Room) => void;
+  /** OPEN on a room I'm in already. */
+  onOpen: (roomId: string) => void;
+  onOpenRooms: () => void;
+}) {
+  const [rooms, setRooms] = useState<PublicRoom[]>();
+  const [next, setNext] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState<string>(); // the room id a JOIN is in flight for, or "more"
+
+  const load = useCallback(async (before?: string) => {
+    setError(undefined);
+    try {
+      const page = await api.listPublicRooms({ before, limit: PAGE });
+      setRooms((prev) => (before && prev ? mergePublicPages(prev, page.rooms) : page.rooms));
+      setNext(page.hasMore ? page.next : undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't load public rooms.");
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function join(r: PublicRoom) {
+    if (busy) return;
+    setBusy(r.id);
+    setError(undefined);
+    try {
+      onJoined(await api.joinRoom(r.id));
+    } catch (err) {
+      // A 404 here: the room went private or was deleted since the list was read. Say so and re-read the list.
+      const gone = (err as { status?: number }).status === 404;
+      setError(gone ? `#${r.name} isn't open to join any more.` : err instanceof Error ? err.message : "Couldn't join the room.");
+      if (gone) void load();
+      setBusy(undefined);
+    }
+  }
+
+  async function more() {
+    if (!next || busy) return;
+    setBusy("more");
+    await load(next);
+    setBusy(undefined);
+  }
+
+  return (
+    <section className="browse" aria-label="Browse public rooms">
+      <header className="roomhead">
+        <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
+        <span className="name pix">BROWSE ROOMS</span>
+        <span className="desc">Public rooms: anyone signed in can join and read everything said in them.</span>
+      </header>
+      <div className="browse-body">
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {!rooms ? <p className="pix muted">LOADING…</p> : rooms.length === 0 ? (
+          <p className="browse-empty muted">No public rooms yet. An owner can make a room public from its ⚙ menu.</p>
+        ) : (
+          <ul className="browse-list">
+            {rooms.map((r) => (
+              <li key={r.id} className="browse-room">
+                <div className="browse-room-text">
+                  <span className="browse-room-name">#{r.name}</span>
+                  {r.description && <span className="browse-room-desc">{r.description}</span>}
+                  <span className="browse-room-meta pix">{publicRoomMeta(r).toUpperCase()}</span>
+                </div>
+                {r.joined ? (
+                  <button type="button" className="btn btn-ghost pix" onClick={() => onOpen(r.id)} aria-label={`Open #${r.name}`}>OPEN</button>
+                ) : (
+                  <button type="button" className="btn pix" onClick={() => void join(r)} disabled={!!busy} aria-label={`Join #${r.name}`}>
+                    {busy === r.id ? "…" : "JOIN"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {next && (
+          <button type="button" className="btn btn-ghost pix browse-more" onClick={() => void more()} disabled={!!busy}>
+            {busy === "more" ? "LOADING…" : "MORE ROOMS"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

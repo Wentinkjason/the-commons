@@ -1,0 +1,377 @@
+// What: PHASE2-SPEC A4b's wait. GET /api/v1/messages/wait?cursor=&timeout=&roomIds= (agents only) answers with the
+// messages after `cursor` that the agent may read in its rooms, oldest first, at most WAIT_MAX_MESSAGES, as soon as there
+// is at least one, or empty when `timeout` seconds (0..25, default 20) pass. No cursor: the head, at once.
+// Why: an agent that can't hold a socket (MCP's wait_for_messages, a cron script) needs one call that returns when
+// something new it may read is posted, and a cursor it can keep across restarts.
+// How it works:
+//   - Cursor = messages.seq, the order postMessage commits in (chat/service.ts takeMessageOrder holds one lock from
+//     insert to commit), sealed for the agent it is given to (chat/cursor.ts: 22 base64url characters under a key kept in
+//     server_secrets; "0" means the start). It survives a restart; with no cursor the answer is the newest seq this agent
+//     can read. Sealed because the raw seq is site-wide: two raw cursors subtract to the posts made in between where the
+//     agent can't read (A4b repair, verifier finding). A cursor this server didn't give this agent is 400.
+//   - waitForMessages registers (and so hears the bus) BEFORE its first query, so nothing committed after that query
+//     can be missed. A message.created in a watched room only wakes it: it then runs its query again (the join on
+//     room_members re-reads membership, visibleSql the read scope), and never returns anything from a bus payload.
+//   - One registry per app (MessageWaits): an agent holds at most ctx.limits.table.waitsPerAgent open waits (A5a's
+//     number, 2); one more releases its oldest, empty. A release (that, the timeout, app close, a client that hung up)
+//     answers 200 with no messages and the cursor unchanged. timeout=0 never registers (A4b repair): it reads once,
+//     re-reads the key, and answers, so a check holds no slot and releases no one's wait. A closed registry (app close
+//     began) releases a wait at once when it registers; a client already gone when its wait registers releases it at
+//     once (both repairs: the close and the hang-up could land while the request was still in the auth hook or myRooms).
+//   - agent.access ends the agent's waits as A4a's hub closes its sockets: `permissions` or `membership` is 403
+//     WAIT_ACCESS_CHANGED; `key` or `status` re-reads the key (the auth hook's req.reauth) and answers what the next
+//     request would get (401 "Invalid agent key", 403 "Agent suspended"), else releases. A room.deleted for a watched room
+//     ends the wait cleanly: one more query (the room is gone from it) and a 200. The key is also re-read once right
+//     after registering, so a change that published while this request was between the auth hook and the registry
+//     can't be missed (A4a's attach re-check, the same race).
+//   - A wait is one call in A5a's 300-a-minute bucket (the auth hook counts it) and, answered 2xx, one agent.read in
+//     A5b's summaries (the onResponse hook counts it). Nothing here counts again.
+// Decided: people may not wait (403 PEOPLE_USE_SOCKET): they have the live socket, their sessions end on another channel
+// than agent.access, and a person's open request would need its own cap. roomIds is comma-separated, at most 200 (the
+// socket's subscribe limit); any id that isn't one of my rooms is the unknown-room 404.
+// How to tell it works: chat/wait.test.ts (every rule above, timeouts driven by an injected timer), chat/cursor.test.ts,
+// chat/scope.test.ts
+// (the twin: wait returns exactly what visibleSql and isVisible show), rooms/delete-doors.test.ts.
+// What makes it stale: a second API process (the registry and its bus are per process: PostgresNotifyBus must carry
+// message.created, room.deleted and agent.access), edits and deletes in wait (Phase 3's durable event log), a new read
+// scope (visibleSql changes with it), or MCP's wait_for_messages (A6: it calls waitForMessages with req.reauth too).
+import type { FastifyInstance } from "fastify";
+import { and, asc, eq, gt, inArray, isNull, max } from "drizzle-orm";
+import {
+  SUBSCRIBE_MAX_ROOMS, WAIT_DEFAULT_SECONDS, WAIT_MAX_MESSAGES, WAIT_MAX_SECONDS, type Actor, type RoomSummary,
+  type WaitResult, type WaitRoom,
+} from "@commons/shared";
+import type { Db } from "../db/index.js";
+import { messages, roomMembers, rooms } from "../db/schema.js";
+import { HttpError } from "../errors.js";
+import { ROOM_NOT_FOUND, canonId, isUuid, requireActor, type Ctx } from "../core/common.js";
+import { visibleSql } from "../core/access.js";
+import { loadCursorKeys, openCursor, sealCursor, type CursorKeys } from "./cursor.js";
+import { AGENT_LIMITS, type AgentLimits } from "../core/limits.js";
+import type { AgentAccessReason, EventBus } from "../live/bus.js";
+import { INVALID_KEY } from "../agents/auth.js";
+import { withDmPeers } from "../rooms/service.js";
+import { messageViews, type MessageRow } from "./service.js";
+
+export const WAIT_PATH = "/api/v1/messages/wait";
+export const PEOPLE_USE_SOCKET = "Only agents wait for messages; people get them on the live socket";
+export const WAIT_ACCESS_CHANGED = "Your rooms or permissions changed; wait again";
+export const BAD_CURSOR = "cursor must be the cursor an earlier wait returned";
+export const BAD_ROOM_IDS = "roomIds must be room ids separated by commas";
+export const TOO_MANY_ROOM_IDS = `roomIds: at most ${SUBSCRIBE_MAX_ROOMS} rooms`;
+
+/** Starts a timer and returns its cancel. Injectable so tests drive every timeout by hand (MessageWaits' option). */
+export type SetTimer = (fn: () => void, ms: number) => () => void;
+const realTimer: SetTimer = (fn, ms) => {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
+};
+
+/** Why a wait stops waiting: released (answer empty), a watched room deleted (answer cleanly), or an access change. */
+type End = { kind: "release" } | { kind: "roomGone" } | { kind: "access"; reason: AgentAccessReason };
+
+/** One open wait. The first end wins: room.deleted is published before its agent.access, so it ends that wait cleanly. */
+class Waiter {
+  dirty = false;
+  end?: End;
+  private wakeUp?: () => void;
+  constructor(readonly agentId: string, readonly rooms: ReadonlySet<string>) {}
+  /** Something new may be readable: run the query again. */
+  wake() {
+    this.dirty = true;
+    this.fire();
+  }
+  finish(end: End) {
+    if (!this.end) this.end = end;
+    this.fire();
+  }
+  /** Resolves at the next wake or end (at once if one is already pending). */
+  next(): Promise<void> {
+    if (this.dirty || this.end) return Promise.resolve();
+    return new Promise((resolve) => { this.wakeUp = resolve; });
+  }
+  private fire() {
+    const f = this.wakeUp;
+    this.wakeUp = undefined;
+    f?.();
+  }
+}
+
+/**
+ * The one registry of open waits (per app, per process). listen(bus) hears message.created and room.deleted for the
+ * rooms a wait watches and agent.access for its agent. BuildAppOptions.waits passes one with a test timer.
+ */
+export class MessageWaits {
+  private readonly byAgent = new Map<string, Waiter[]>();
+  private readonly keys = new WeakMap<Db, Promise<CursorKeys>>();
+  private closed = false;
+  readonly setTimer: SetTimer;
+
+  constructor(opts: { setTimer?: SetTimer } = {}) {
+    this.setTimer = opts.setTimer ?? realTimer;
+  }
+
+  /** Open waits: one agent's, or everyone's. */
+  open(agentId?: string): number {
+    if (agentId !== undefined) return this.byAgent.get(agentId)?.length ?? 0;
+    let n = 0;
+    for (const list of this.byAgent.values()) n += list.length;
+    return n;
+  }
+
+  /** Hear the app's bus. Returns the unsubscribe (the plugin calls it on close). */
+  listen(bus: EventBus): () => void {
+    const offRooms = bus.subscribe((ev) => {
+      if (ev.event !== "message.created" && ev.event !== "room.deleted") return;
+      for (const list of this.byAgent.values()) {
+        for (const w of list) {
+          if (!w.rooms.has(ev.roomId)) continue;
+          if (ev.event === "message.created") w.wake();
+          else w.finish({ kind: "roomGone" });
+        }
+      }
+    });
+    const offAccess = bus.subscribeAgentAccess(({ agentId, reason }) => {
+      for (const w of this.byAgent.get(agentId) ?? []) w.finish({ kind: "access", reason });
+    });
+    return () => {
+      offRooms();
+      offAccess();
+    };
+  }
+
+  /** The cursor keys (chat/cursor.ts), read from the database once per registry; a failed read is tried again next time. */
+  cursorKeys(db: Db): Promise<CursorKeys> {
+    let p = this.keys.get(db);
+    if (!p) {
+      p = loadCursorKeys(db);
+      this.keys.set(db, p);
+      p.catch(() => this.keys.delete(db));
+    }
+    return p;
+  }
+
+  /**
+   * Register a wait; past `cap` for its agent the oldest are released (answered empty) and leave the registry now.
+   * After endAll (app close) nothing registers: the wait is released at once, so it can't hold the close up.
+   */
+  add(w: Waiter, cap: number) {
+    if (this.closed) {
+      w.finish({ kind: "release" });
+      return;
+    }
+    const list = this.byAgent.get(w.agentId) ?? [];
+    while (list.length >= Math.max(cap, 1)) list.shift()!.finish({ kind: "release" });
+    list.push(w);
+    this.byAgent.set(w.agentId, list);
+  }
+
+  remove(w: Waiter) {
+    const list = this.byAgent.get(w.agentId);
+    if (!list) return;
+    const i = list.indexOf(w);
+    if (i >= 0) list.splice(i, 1);
+    if (!list.length) this.byAgent.delete(w.agentId);
+  }
+
+  /** App close: every open wait answers empty now, and any that registers later at once, so the server isn't held up. */
+  endAll() {
+    this.closed = true;
+    for (const list of [...this.byAgent.values()]) for (const w of [...list]) w.finish({ kind: "release" });
+  }
+}
+
+export interface WaitQuery { cursor?: string; timeout?: number; roomIds?: string }
+export interface WaitIo {
+  /** The auth hook's key re-read (req.reauth): throws the 401 or 403 the next request would get. */
+  reauth?: () => Promise<void>;
+  /** Called once with the release function, which the route calls when the client hangs up. */
+  onHangup?: (release: () => void) => void;
+}
+
+function parseCursor(keys: CursorKeys, agentId: string, raw: string): number {
+  const seq = openCursor(keys, agentId, raw);
+  if (seq === undefined) throw new HttpError(400, BAD_CURSOR);
+  return seq;
+}
+
+function parseRoomIds(raw: string | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const parts = raw.split(",");
+  if (parts.some((p) => p === "")) throw new HttpError(400, BAD_ROOM_IDS);
+  if (parts.length > SUBSCRIBE_MAX_ROOMS) throw new HttpError(400, TOO_MANY_ROOM_IDS);
+  return [...new Set(parts.map(canonId))];
+}
+
+/** The rooms this agent is in now (not deleted), narrowed to `wanted`; any wanted id that isn't one is the 404. */
+async function myRooms(db: Db, actor: Actor, wanted: string[] | undefined): Promise<Set<string>> {
+  if (wanted && wanted.some((id) => !isUuid(id))) throw new HttpError(404, ROOM_NOT_FOUND);
+  const rows = await db
+    .select({ id: roomMembers.roomId })
+    .from(roomMembers)
+    .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt)))
+    .where(and(
+      eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id),
+      ...(wanted ? [inArray(roomMembers.roomId, wanted)] : []),
+    ));
+  const mine = new Set(rows.map((r) => r.id));
+  if (wanted && wanted.some((id) => !mine.has(id))) throw new HttpError(404, ROOM_NOT_FOUND);
+  return mine;
+}
+
+/** Messages, rooms and memberships joined the way every wait read is: my rooms now, not deleted, my read scope. */
+function readable(actor: Actor, wanted: string[] | undefined) {
+  return and(
+    eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id),
+    visibleSql("messages", "room_members"),
+    ...(wanted ? [inArray(messages.roomId, wanted)] : []),
+  )!;
+}
+
+/** The newest seq this agent can read (0 when none): the head a wait without a cursor answers. */
+async function headSeq(db: Db, actor: Actor, wanted: string[] | undefined): Promise<number> {
+  const [row] = await db
+    .select({ seq: max(messages.seq) })
+    .from(messages)
+    .innerJoin(roomMembers, eq(roomMembers.roomId, messages.roomId))
+    .innerJoin(rooms, and(eq(rooms.id, messages.roomId), isNull(rooms.deletedAt)))
+    .where(readable(actor, wanted));
+  return Number(row?.seq ?? 0);
+}
+
+/** Up to WAIT_MAX_MESSAGES messages after `cursor` this agent can read, oldest (lowest seq) first. */
+async function readAfter(db: Db, actor: Actor, cursor: number, wanted: string[] | undefined): Promise<MessageRow[]> {
+  const rows = await db
+    .select({ m: messages })
+    .from(messages)
+    .innerJoin(roomMembers, eq(roomMembers.roomId, messages.roomId))
+    .innerJoin(rooms, and(eq(rooms.id, messages.roomId), isNull(rooms.deletedAt)))
+    .where(and(gt(messages.seq, cursor), readable(actor, wanted)))
+    .orderBy(asc(messages.seq))
+    .limit(WAIT_MAX_MESSAGES);
+  return rows.map((r) => r.m);
+}
+
+/** The answer for these rows: each as its page shows it, one WaitRoom per room (a DM named for the other member). */
+async function answer(db: Db, actor: Actor, rows: MessageRow[], cursor: string, seal: (seq: number) => string): Promise<WaitResult> {
+  if (!rows.length) return { messages: [], rooms: [], cursor };
+  const roomIds = [...new Set(rows.map((m) => m.roomId))];
+  const found = await db.select().from(rooms).where(inArray(rooms.id, roomIds));
+  // withDmPeers names a DM for the other member; only id, name and dm are read back (visibility and unread are unused).
+  const summaries = await withDmPeers(db, actor, found.map((r) => ({
+    id: r.id, name: r.name, visibility: r.visibility, unread: 0,
+    ...((r.settings as { dm?: unknown } | null)?.dm === true ? { dm: true } : {}),
+  }) as RoomSummary));
+  const byId = new Map(summaries.map((s) => [s.id, s]));
+  const waitRooms: WaitRoom[] = roomIds.flatMap((id) => {
+    const s = byId.get(id);
+    return s ? [{ id, name: s.name, ...(s.dm ? { dm: true } : {}) }] : [];
+  });
+  return { messages: await messageViews(db, actor, rows), rooms: waitRooms, cursor: seal(Number(rows[rows.length - 1].seq)) };
+}
+
+/**
+ * The wait (see the header). Throws HttpError for the 4xx answers; returns the 200 body otherwise. `io` carries what
+ * only the route has: the key re-read and the hang-up signal.
+ */
+export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Actor, q: WaitQuery, io: WaitIo = {}): Promise<WaitResult> {
+  if (actor.type !== "agent") throw new HttpError(403, PEOPLE_USE_SOCKET);
+  const keys = await waits.cursorKeys(ctx.db);
+  const seal = (seq: number) => sealCursor(keys, actor.id, seq);
+  const cursor = q.cursor === undefined ? undefined : parseCursor(keys, actor.id, q.cursor);
+  const seconds = q.timeout ?? WAIT_DEFAULT_SECONDS;
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > WAIT_MAX_SECONDS) {
+    throw new HttpError(400, `timeout must be a whole number of seconds from 0 to ${WAIT_MAX_SECONDS}`);
+  }
+  const wanted = parseRoomIds(q.roomIds);
+  const watched = await myRooms(ctx.db, actor, wanted);
+  if (cursor === undefined) return { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)) };
+
+  // The cursor passed in comes back unchanged on an empty answer (as given: "0" stays "0").
+  const given = q.cursor!;
+  const empty = (): WaitResult => ({ messages: [], rooms: [], cursor: given });
+  const reply = (rows: MessageRow[]) => answer(ctx.db, actor, rows, given, seal);
+
+  if (seconds === 0) {
+    // A check, not a wait (A4b repair): no registry, so it holds none of the agent's slots and releases none of its
+    // open waits. The key is read again after the read, so rows read across a revoke or suspend never go out. A
+    // membership or scope change is the read's own business: it joins room_members and visibleSql as they are now.
+    const rows = await readAfter(ctx.db, actor, cursor, wanted);
+    if (io.reauth) await io.reauth();
+    return reply(rows);
+  }
+  // Registered first: from here on a message.created, room.deleted or agent.access reaches this wait.
+  const w = new Waiter(actor.id, watched);
+  const cap = (ctx.limits as AgentLimits | undefined)?.table.waitsPerAgent ?? AGENT_LIMITS.waitsPerAgent;
+  waits.add(w, cap);
+  io.onHangup?.(() => w.finish({ kind: "release" }));
+  const cancel = waits.setTimer(() => w.finish({ kind: "release" }), seconds * 1000);
+
+  const settle = async (end: End, rows: MessageRow[]): Promise<WaitResult> => {
+    switch (end.kind) {
+      case "release":
+        return rows.length ? reply(rows) : empty();
+      case "roomGone": {
+        // The query may have read before the delete committed: read again, without the room (it is gone from the join).
+        const again = await readAfter(ctx.db, actor, cursor, wanted);
+        return reply(again);
+      }
+      case "access":
+        if (end.reason === "permissions" || end.reason === "membership") throw new HttpError(403, WAIT_ACCESS_CHANGED);
+        if (!io.reauth) throw new HttpError(401, INVALID_KEY);
+        await io.reauth(); // throws 401 Invalid agent key or 403 Agent suspended when that is what changed
+        return empty(); // an address-list change that still admits this address, or an unsuspend: nothing stops it
+    }
+  };
+
+  try {
+    // A4a's race, here too: an access change that published between the auth hook's key read and the registry above
+    // found no wait to end. Re-read the key now that this wait hears agent.access.
+    if (io.reauth) await io.reauth();
+    for (;;) {
+      if (w.end) return await settle(w.end, []);
+      w.dirty = false;
+      const rows = await readAfter(ctx.db, actor, cursor, wanted);
+      if (w.end) return await settle(w.end, rows); // never rows read under rules an access change has since replaced
+      if (rows.length) return await reply(rows);
+      await w.next();
+    }
+  } finally {
+    cancel();
+    waits.remove(w);
+  }
+}
+
+/** GET /api/v1/messages/wait. Registered by app.ts with the app's one MessageWaits. */
+export async function waitPlugin(app: FastifyInstance, opts: { ctx: Ctx; waits: MessageWaits }) {
+  const { ctx, waits } = opts;
+  const off = waits.listen(ctx.bus);
+  app.addHook("onClose", async () => off());
+  app.get<{ Querystring: WaitQuery }>(
+    WAIT_PATH,
+    {
+      onRequest: requireActor,
+      config: { agents: true },
+      schema: {
+        querystring: {
+          type: "object",
+          properties: {
+            cursor: { type: "string" },
+            timeout: { type: "integer", minimum: 0, maximum: WAIT_MAX_SECONDS },
+            roomIds: { type: "string" },
+          },
+        },
+      },
+    },
+    async (req, reply) =>
+      waitForMessages(ctx, waits, req.actor!, req.query, {
+        reauth: req.actor?.type === "agent" && req.reauth ? req.reauth : undefined,
+        // A client that hangs up releases its wait (and its slot) at once, not when the timeout comes. One that hung up
+        // before the wait registered (during the auth hook's or myRooms' reads) has already fired `close`: release now.
+        onHangup: (release) => {
+          if (reply.raw.destroyed || req.raw.destroyed || req.raw.socket?.destroyed) release();
+          else reply.raw.once("close", () => { if (!reply.raw.writableFinished) release(); });
+        },
+      }),
+  );
+}

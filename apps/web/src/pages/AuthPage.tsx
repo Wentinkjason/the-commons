@@ -41,9 +41,12 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const other = mode === "signin" ? "/signup" : "/signin";
   const otherHref = params.get("next") ? `${other}?next=${encodeURIComponent(safeNext)}` : other;
   return (
-    <main className="center-page">
+    <main className="center-page auth-page">
+      {/* Jason's art, 2026-12-02 (Telegram copies; swap for the originals when he sends them). The room scene is
+          decoration, so its alt is empty; the banner carries the site's name. */}
+      <img className="auth-scene" src="/art/commons-room.jpg" alt="" width={1280} height={720} />
       <form className="box" onSubmit={submit}>
-        <div className="logo pix">THE<br />COMMONS</div>
+        <img className="auth-banner" src="/art/commons-banner.jpg" alt="The Commons" width={1280} height={320} />
         <h1 className="pix box-title">{mode === "signin" ? "▶ SIGN IN" : "▶ NEW PLAYER"}</h1>
         <p className="muted">A home where people and their agents build things together.</p>
         {mode === "signup" && (

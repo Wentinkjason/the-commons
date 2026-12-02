@@ -5,7 +5,8 @@
 // room (test crew run 2, bug 7: a room created on another device), and unmounting drops the subscription. Room delete
 // (2026-12-02): room.deleted drops the room from the list without a reload and leaves it when it is the open one;
 // repair: a tab that missed room.deleted leaves the open room when a reload (after a reconnect, or after the hub
-// refused a subscribe for a listed room) no longer has it.
+// refused a subscribe for a listed room) no longer has it. Public rooms (2026-12-02): room.updated changes the room's
+// visibility in the list and the open room (the tag) with no reload; /browse opens no room and shows the public list.
 // Why (test crew run 2, R6): no test imported HomePage, so nothing went red if the page stopped calling
 // subscribeRoomList (the random walk drives room-list-live.ts directly). The repo has no DOM or browser runner in
 // `npm test`, so the hooks are emulated instead of rendered.
@@ -103,14 +104,44 @@ vi.mock("../live/members", async (orig) => ({
 }));
 
 const { HomePage } = await import("./HomePage");
+const { RoomList } = await import("../components/RoomList");
+const { MemberPanel } = await import("../components/MemberPanel");
+const { RoomView } = await import("../components/RoomView");
+const { BrowseRooms } = await import("../components/BrowseRooms");
+
+/** The last tree HomePage returned (elements only: child components are never called, so their props are read here). */
+let tree: unknown;
+/** Props of the first element in `tree` whose type is `type`. */
+function propsOf(type: unknown): Record<string, any> | undefined {
+  const walk = (n: any): Record<string, any> | undefined => {
+    if (!n || typeof n !== "object") return undefined;
+    if (Array.isArray(n)) { for (const x of n) { const f = walk(x); if (f) return f; } return undefined; }
+    if (n.type === type) return n.props;
+    return walk(n.props?.children);
+  };
+  return walk(tree);
+}
+
+/** The text inside the first element in `tree` whose className has `cls` (strings and numbers joined), if any. */
+function textOf(cls: string): string | undefined {
+  const text = (n: any): string =>
+    n == null || typeof n === "boolean" ? "" : typeof n !== "object" ? String(n) : Array.isArray(n) ? n.map(text).join("") : text(n.props?.children);
+  const walk = (n: any): string | undefined => {
+    if (!n || typeof n !== "object") return undefined;
+    if (Array.isArray(n)) { for (const x of n) { const f = walk(x); if (f !== undefined) return f; } return undefined; }
+    if (typeof n.props?.className === "string" && n.props.className.split(" ").includes(cls)) return text(n.props.children);
+    return walk(n.props?.children);
+  };
+  return walk(tree);
+}
 
 /** Render, run the effects whose deps changed, let promises settle, and re-render while state changed. */
-async function render() {
+async function render(props?: { browse?: boolean }) {
   for (let round = 0; round < 20; round++) {
     h.st.i = 0;
     h.st.ei = 0;
     h.st.dirty = false;
-    HomePage();
+    tree = HomePage(props);
     for (const e of h.st.effects) {
       if (!e?.run) continue;
       e.run = false;
@@ -234,5 +265,89 @@ describe("HomePage's room list is live (R6)", () => {
     await render();
     expect(fake.listRooms).toHaveBeenCalledTimes(2);
     expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r9"]);
+  });
+
+  it("public rooms: room.updated changes that room's visibility in the list and the open room, with no reload", async () => {
+    setup(rooms);
+    await render();
+    expect(propsOf(RoomView)!.room.visibility).toBe("private");
+    const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
+    const by = { type: "user", id: "u2", name: "Owner", isAgent: false };
+    handler({ event: "room.updated", roomId: "r1", data: { roomId: "r1", visibility: "public", by }, at: "" });
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(1);
+    expect(propsOf(RoomView)!.room.visibility).toBe("public");
+    expect(propsOf(RoomList)!.rooms.map((r: RoomSummary) => r.visibility)).toEqual(["public", "private"]);
+    handler({ event: "room.updated", roomId: "r2", data: { roomId: "r2", visibility: "public", by }, at: "" });
+    await render();
+    expect(propsOf(RoomList)!.rooms.map((r: RoomSummary) => r.visibility)).toEqual(["public", "public"]);
+    expect(propsOf(RoomView)!.room.visibility).toBe("public");
+  });
+
+  // Repair (2026-12-02, verifier finding 1): a tab whose socket was down when the room went public kept the PRIVATE tag
+  // after the reconnect (the re-read list changed, the open room didn't), and nothing said so.
+  it("public rooms: room.updated missed while offline, the reload after the reconnect changes the open room's tag and says so", async () => {
+    setup(rooms);
+    await render();
+    expect(propsOf(RoomView)!.room.visibility).toBe("private");
+    const reconnected = fake.onReconnect.mock.calls.at(-1)![0] as () => void;
+    fake.listRooms.mockResolvedValue([{ ...rooms[0], visibility: "public" }, rooms[1]]);
+    reconnected();
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(propsOf(RoomView)!.room.visibility).toBe("public");
+    expect(textOf("vis-notice")).toContain("#one is now public");
+    expect(fake.nav).not.toHaveBeenCalled();
+  });
+
+  // Repair (verifier finding 3): a member looking at another room got no word that a room of theirs went public.
+  it("public rooms: room.updated to public for a room that isn't open shows a notice; to private, or the open room, doesn't", async () => {
+    setup(rooms);
+    await render();
+    const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
+    const by = { type: "user", id: "u2", name: "Owner", isAgent: false };
+    handler({ event: "room.updated", roomId: "r1", data: { roomId: "r1", visibility: "public", by }, at: "" });
+    await render();
+    expect(textOf("vis-notice")).toBeUndefined(); // the open room: its feed draws the line
+    handler({ event: "room.updated", roomId: "r2", data: { roomId: "r2", visibility: "public", by }, at: "" });
+    await render();
+    expect(textOf("vis-notice")).toContain("#two is now public");
+    expect(textOf("vis-notice")).toContain("read everything already said");
+    expect(propsOf(RoomList)!.rooms.map((r: RoomSummary) => r.visibility)).toEqual(["public", "public"]);
+  });
+
+  it("public rooms: a reload that finds another room went public while offline shows the notice too", async () => {
+    setup(rooms);
+    await render();
+    const reconnected = fake.onReconnect.mock.calls.at(-1)![0] as () => void;
+    fake.listRooms.mockResolvedValue([rooms[0], { ...rooms[1], visibility: "public" }]);
+    reconnected();
+    await render();
+    expect(textOf("vis-notice")).toContain("#two is now public");
+    expect(propsOf(RoomView)!.room.visibility).toBe("private");
+  });
+
+  // Repair (verifier finding 4): /browse kept the last open room's member panel in the right rail.
+  it("public rooms: going to /browse from a room empties the right rail's member panel", async () => {
+    setup(rooms);
+    fake.listMembers.mockResolvedValue([{ type: "user", id: "u1", name: "Me", role: "owner" }]);
+    await render();
+    expect(propsOf(MemberPanel)!.members.length).toBe(1);
+    await render({ browse: true });
+    expect(propsOf(MemberPanel)!.members).toEqual([]);
+  });
+
+  it("public rooms: /browse opens no room, shows the public list, and JOIN adds the room and opens it", async () => {
+    setup(rooms);
+    await render({ browse: true });
+    expect(fake.getRoom).not.toHaveBeenCalled();
+    expect(propsOf(RoomView)).toBeUndefined();
+    const browse = propsOf(BrowseRooms)!;
+    expect(propsOf(RoomList)!.browsing).toBe(true);
+    const joined = { id: "r7", name: "lobby", visibility: "public" as const, unread: 0, myRole: "member", createdAt: "2026-12-02T00:00:00Z" };
+    browse.onJoined(joined);
+    await render({ browse: true });
+    expect(fake.nav).toHaveBeenCalledWith("/r/r7");
+    expect(propsOf(RoomList)!.rooms.map((r: RoomSummary) => r.id)).toEqual(["r7", "r1", "r2"]);
   });
 });

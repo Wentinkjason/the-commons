@@ -4,8 +4,9 @@
 // Why: a suspended agent's key is 403 "Agent suspended" on every route (agents/auth.ts), and its owner can't lift it,
 // delete it (409) or create another agent while it stands (403): suspension is a site decision, not the owner's.
 // How to tell it works: admin/suspend.test.ts.
-// What makes it stale: A4a (agent.access "status" closes the agent's sockets 4401: live/agents-limits.test.ts), A4b (the same
-// event must end its open waits), an admin UI or more admin powers (Phase 3), a second way to set is_site_admin.
+// The same agent.access "status" closes the agent's sockets 4401 (A4a, live/agents-limits.test.ts) and ends its open
+// waits 403 "Agent suspended" (A4b, chat/wait.test.ts).
+// What makes it stale: an admin UI or more admin powers (Phase 3), a second way to set is_site_admin.
 import { eq, and } from "drizzle-orm";
 import type { Actor, AgentStatusChange } from "@commons/shared";
 import { agents, users } from "../db/schema.js";

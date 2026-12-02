@@ -106,6 +106,16 @@ const DOORS: Record<string, Door> = {
   "POST /api/v1/rooms/:id/read": roomDoor("POST", (w) => `rooms/${w.roomId}/read`, (w) => ({ messageId: w.msgId }), true),
   "GET /api/v1/rooms/:id/audit": roomDoor("GET", (w) => `rooms/${w.roomId}/audit`),
   "DELETE /api/v1/rooms/:id": roomDoor("DELETE", (w) => `rooms/${w.roomId}`, (w) => ({ confirmName: w.name })),
+  // Public rooms (2026-12-02, rooms/public.ts): the room was public when it was deleted. The switch is a room route;
+  // joining is the unknown-room 404 for its old members and a stranger alike (no member row: the delete parked it).
+  "PATCH /api/v1/rooms/:id": roomDoor("PATCH", (w) => `rooms/${w.roomId}`, () => ({ visibility: "private" })),
+  "POST /api/v1/rooms/:id/join": async (w) => {
+    await roomDoor("POST", (x) => `rooms/${x.roomId}/join`)(w);
+    const res = await (await person(app)).req("POST", `rooms/${w.roomId}/join`);
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json()).toEqual(ROOM_NOT_FOUND);
+    expect((await bearer(w.key, "POST", `rooms/${w.roomId}/join`)).statusCode).toBe(403); // people only
+  },
   // The one door that is meant to work: the owner at deletion restores (rooms/delete.test.ts). Anyone else: 404.
   "POST /api/v1/rooms/:id/restore": async (w) => {
     const res = await w.p.req("POST", `rooms/${w.roomId}/restore`);
@@ -138,6 +148,14 @@ const DOORS: Record<string, Door> = {
     for (const who of [w.o, w.p]) expect((await who.req("GET", "rooms")).json().map((r: RoomSummary) => r.id)).not.toContain(w.roomId);
     expect((await bearer(w.key, "GET", "rooms")).body).not.toContain(w.roomId);
   },
+  // Public rooms: a deleted public room is in nobody's public list (it was in a stranger's before the delete).
+  "GET /api/v1/rooms/public": async (w) => {
+    for (const who of [w.o, w.p, await person(app)]) {
+      const res = await who.req("GET", "rooms/public?limit=100");
+      expect(res.statusCode).toBe(200);
+      expect(res.body).not.toContain(w.roomId);
+    }
+  },
   "GET /api/v1/rooms/deleted": async (w) => {
     expect((await w.o.req("GET", "rooms/deleted")).json().map((r: DeletedRoom) => r.id)).toEqual([w.roomId]);
     expect((await w.p.req("GET", "rooms/deleted")).json()).toEqual([]);
@@ -148,8 +166,26 @@ const DOORS: Record<string, Door> = {
     expect(JSON.stringify(page)).not.toContain(w.roomId);
     expect(JSON.stringify(page)).not.toContain(w.name);
     expect(JSON.stringify(page)).not.toContain(DOOR_TEXT); // the message's text is content too (repair, 2026-12-02)
+    // A4b: the agent the message named by id lists its row the same way: there, with nothing of the room in it.
+    const res = await bearer(w.key, "GET", "notifications");
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as NotificationsPage).notifications.length).toBe(1);
+    for (const secret of [w.roomId, w.msgId, w.name, DOOR_TEXT]) expect(res.body).not.toContain(secret);
   },
-  "POST /api/v1/notifications/read": noRoom((w) => w.p.req("POST", "notifications/read", { all: true }), 200),
+  "POST /api/v1/notifications/read": async (w) => {
+    await noRoom((x) => x.p.req("POST", "notifications/read", { all: true }), 200)(w);
+    await noRoom((x) => bearer(x.key, "POST", "notifications/read", { all: true }), 200)(w); // A4b: flagged for agents
+  },
+  // A4b: a wait naming the deleted room is the unknown-room 404; one over all its rooms never returns the room's
+  // message; a person is 403 (agents only).
+  "GET /api/v1/messages/wait": async (w) => {
+    const named = await bearer(w.key, "GET", `messages/wait?cursor=0&timeout=0&roomIds=${w.roomId}`);
+    expect(named.statusCode).toBe(404);
+    expect(named.json()).toEqual(ROOM_NOT_FOUND);
+    await noRoom((x) => bearer(x.key, "GET", "messages/wait?cursor=0&timeout=0"), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", "messages/wait"), 200)(w); // the head
+    expect((await w.p.req("GET", "messages/wait?cursor=0&timeout=0")).statusCode).toBe(403);
+  },
   "POST /api/v1/dms": async (w) => {
     const res = await w.o.req("POST", "dms", { userId: w.p.id }); // their only shared room is the deleted one
     expect(res.statusCode).toBe(404);
@@ -210,9 +246,14 @@ describe("a deleted room, through every door the app has", () => {
     const agent = await made();
     const spareAgents = [(await made()).agent.id, (await made()).agent.id];
     expect((await p.req("POST", `rooms/${roomId}/agents`, { agentId: agent.agent.id })).statusCode).toBe(201);
-    const msg = await o.req("POST", `rooms/${roomId}/messages`, { body: `hello @${p.name} ${DOOR_TEXT}` });
+    const msg = await o.req("POST", `rooms/${roomId}/messages`, {
+      body: `hello @${p.name} ${DOOR_TEXT}`, mentions: [{ type: "agent", id: agent.agent.id }], // A4b: the agent's row too
+    });
     expect(msg.statusCode).toBe(201);
     const code = (await o.req("POST", `rooms/${roomId}/invites`, {})).json().code as string;
+    // Public rooms (2026-12-02): public when deleted, and listed for a stranger until then.
+    expect((await o.req("PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
+    expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
     const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));

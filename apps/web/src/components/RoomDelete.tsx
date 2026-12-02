@@ -5,16 +5,42 @@
 // How to tell it works: e2e/room-delete.mjs (a wrong name keeps DELETE ROOM disabled and a forced submit is refused,
 // the right name deletes and every open tab loses the room); the rules are live/room-delete.ts (unit-tested).
 // What makes it stale: rooms getting a settings page (move DELETE ROOM there), or the API's confirm rule changing.
+// Public rooms (2026-12-02): the menu also holds MAKE PUBLIC… (a confirm, components/RoomVisibility.tsx) or MAKE PRIVATE.
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import type { Room, RoomVisibility } from "@commons/shared";
 import { api } from "../api/client";
 import { confirmMatches, deleteWarning } from "../live/room-delete";
+import { makePrivateNote } from "../live/public-rooms";
+import { MakePublicDialog, makePrivate } from "./RoomVisibility";
 import "./RoomDelete.css";
+import "./PublicRooms.css";
 
 /** The ⚙ menu in the room header: shown to the room's owner only, never in a DM (the caller decides). */
-export function RoomMenu({ roomId, roomName, onDeleted }: { roomId: string; roomName: string; onDeleted: (roomId: string) => void }) {
+export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility }: {
+  roomId: string; roomName: string; onDeleted: (roomId: string) => void;
+  /** Public rooms: the room's visibility now, and what to do with the Room the switch answers. */
+  visibility?: RoomVisibility; onVisibility?: (room: Room) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [switchNote, setSwitchNote] = useState<{ text: string; error: boolean }>();
+  const [switching, setSwitching] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
+
+  async function goPrivate() {
+    setSwitching(true);
+    setSwitchNote(undefined);
+    try {
+      const room = await makePrivate(roomId);
+      onVisibility?.(room);
+      setSwitchNote({ text: makePrivateNote(roomName), error: false });
+    } catch (err) {
+      setSwitchNote({ text: err instanceof Error ? err.message : "Couldn't make the room private.", error: true });
+    } finally {
+      setSwitching(false);
+    }
+  }
 
   // An outside click or Escape closes the menu (not the confirm: that has its own CANCEL).
   useEffect(() => {
@@ -29,14 +55,29 @@ export function RoomMenu({ roomId, roomName, onDeleted }: { roomId: string; room
   return (
     <span className="roommenu-wrap" ref={wrap}>
       <button type="button" className="iconbtn roommenu-btn" aria-label="Room settings" aria-haspopup="menu" aria-expanded={open}
-        onClick={() => setOpen(!open)}>⚙</button>
+        onClick={() => { setSwitchNote(undefined); setOpen(!open); }}>⚙</button>
       {open && (
         <div className="roommenu-pop" role="menu" aria-label="Room settings">
           <span className="pix muted">OWNER</span>
+          {onVisibility && visibility === "private" && (
+            <button type="button" role="menuitem" className="roommenu-item pix" onClick={() => { setOpen(false); setSwitchNote(undefined); setPublishing(true); }}>
+              MAKE PUBLIC…
+            </button>
+          )}
+          {onVisibility && visibility === "public" && (
+            <button type="button" role="menuitem" className="roommenu-item pix" disabled={switching} onClick={() => void goPrivate()}>
+              {switching ? "…" : "MAKE PRIVATE"}
+            </button>
+          )}
+          {switchNote && <p className={`roommenu-note${switchNote.error ? " is-error" : ""}`} role={switchNote.error ? "alert" : "status"}>{switchNote.text}</p>}
           <button type="button" role="menuitem" className="roommenu-danger pix" onClick={() => { setOpen(false); setConfirming(true); }}>
             DELETE ROOM…
           </button>
         </div>
+      )}
+      {publishing && (
+        <MakePublicDialog roomId={roomId} roomName={roomName} onCancel={() => setPublishing(false)}
+          onDone={(room) => { setPublishing(false); onVisibility?.(room); }} />
       )}
       {confirming && (
         <DeleteRoomDialog roomId={roomId} roomName={roomName} onCancel={() => setConfirming(false)}

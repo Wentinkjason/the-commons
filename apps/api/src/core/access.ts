@@ -18,7 +18,9 @@
 // A4a (2026-12-02): the hub (live/hub.ts) gates an agent's typing on assertCan(member, "typing") and shows an agent
 // socket a message or reaction event only when isVisible says so (live/agents-live.test.ts); agentMentionsFor decides
 // what an agent reads of MessageView.agentMentions, on its socket and its REST pages.
-// What makes it stale: A4b joins visibleSql into waitForMessages; a new verb (upload, speak: Phase 3) needs a line in assertCan; a new scope
+// A4b (2026-12-02): chat/wait.ts's reads and notifications/service.ts toViews (an agent's row is open only while it may
+// see the message) join visibleSql too (chat/wait.test.ts, notifications/agents.test.ts).
+// What makes it stale: a new verb (upload, speak: Phase 3) needs a line in assertCan; a new scope
 // ("last N messages", Phase 3) must land in visibleSql AND isVisible together, or the twin test fails.
 import { sql, type SQL } from "drizzle-orm";
 import type { AgentPermissions, AgentScope } from "@commons/shared";

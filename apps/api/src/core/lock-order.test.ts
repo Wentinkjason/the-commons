@@ -32,6 +32,7 @@ import { addAgentToRoom, removeRoomAgent, updateRoomAgent, updateRoomSettings } 
 import { changeRole, createInvite, leaveRoom } from "../rooms/service.js";
 import { AgentLimits } from "./limits.js";
 import { deleteRoom, restoreRoom } from "../rooms/delete.js";
+import { joinPublicRoom, setRoomVisibility } from "../rooms/public.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -115,6 +116,16 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
       postMessage(ctx(), me(o), roomId, { body: "hello", mentions: [{ type: "agent", id: agentId }, { type: "user", id: p.id }] }, {}));
     expect(got.map((l) => l.rank)).toEqual([0, 1, 3]);
     expect(got[0].sql).toContain("for key share"); // posts don't block each other
+    // A4b: the message-order lock (one advisory lock, 2 s lock_timeout) comes after every ranked lock and right before
+    // the message insert, and the transaction's own lock_timeout is put back before anything else waits.
+    const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+    const order = q.findIndex((s) => s.includes("pg_advisory_xact_lock"));
+    const lastRanked = q.findIndex((s) => s === got[got.length - 1].full);
+    const insert = q.findIndex((s) => s.startsWith(`insert into "messages"`));
+    expect(order, "the message-order lock").toBeGreaterThan(lastRanked);
+    expect(q[order - 1]).toContain("set_config('lock_timeout'");
+    expect(q[order + 1]).toContain("set_config('lock_timeout'");
+    expect(insert).toBe(order + 2);
   });
 
   it("deleteAgent (two rooms, ascending room id), removeRoomAgent, updateRoomAgent", async () => {
@@ -168,6 +179,19 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
       expect(got.map((l) => l.rank), name).toEqual([0]);
       expect(got[0].sql, name).toContain("for key share");
     }
+  });
+
+  it("public rooms: the switch locks the room FOR UPDATE first; a join takes it FOR KEY SHARE first (2026-12-02)", async () => {
+    // The switch to private and a join must not cross: the join reads visibility under KEY SHARE, the switch writes it
+    // under FOR UPDATE, so one waits for the other and a join never lands after the room went private.
+    const { o, roomId } = await fixture();
+    const full = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits() }) as never;
+    const sw = await inOrder("setRoomVisibility", () => setRoomVisibility(full(), me(o), roomId, { visibility: "public", confirm: true }, {}));
+    expect(sw[0].sql).toContain("for update");
+    const q = await person(app, unique("Joiner"));
+    const join = await inOrder("joinPublicRoom", () => joinPublicRoom(full(), me(q), roomId, new LoginLimiter(), {}));
+    expect(join.map((l) => l.rank)).toEqual([0]);
+    expect(join[0].sql).toContain("for key share");
   });
 });
 

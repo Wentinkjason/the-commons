@@ -29,7 +29,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
       schema: {
         body: {
           type: "object",
-          required: ["name", "visibility"],
+          required: ["name"], // visibility left out = private (public rooms, 2026-12-02)
           additionalProperties: false,
           // Types only for the text: createRoom trims and then measures, in the web's unit, with its own wording
           // (test crew run 2, bugs 10 and 12; ajv measured the raw value in code points).

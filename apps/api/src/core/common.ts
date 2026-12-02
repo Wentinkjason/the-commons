@@ -21,6 +21,9 @@
 //      answer 404 for a room deleted since the caller's membership check. Room delete repair (2026-12-02, verifier):
 //      editMessage, deleteMessage, setReaction and createInvite take shareRoom (FOR KEY SHARE) first too, and nothing
 //      else ranked, so a delete committing after their membership check stops them instead of being written past.
+//      Public rooms (2026-12-02, rooms/public.ts): setRoomVisibility locks the room FOR UPDATE (lockRoom), and
+//      joinPublicRoom reads it FOR KEY SHARE before inserting its member row, so a join never lands after the switch to
+//      private or a delete committed.
 //   2. AGENT rows next: deleteAgent FOR UPDATE, addAgentToRoom FOR SHARE, postMessage FOR KEY SHARE on the agents it
 //      mentions (notifications.agent_id's foreign key takes that lock anyway; taken here it comes before step 3).
 //   3. Then room_agent_state and room_members rows, in any order: every transaction that contends for them holds
@@ -34,6 +37,11 @@
 //   4. Last, rows the transaction creates or that nothing else holds: messages, message_mentions, notifications,
 //      reactions, audit_log (implicit FOR KEY SHARE from those inserts' foreign keys lands on rows steps 1-2 already
 //      hold, or on users rows, see below).
+//      A4b (2026-12-02): postMessage takes the message-order lock (chat/service.ts takeMessageOrder: one transaction-
+//      scoped advisory lock, MESSAGE_ORDER_LOCK) after steps 1-3 and right before its message insert, and holds it to
+//      commit, so messages.seq order is commit order (the wait's cursor). Nothing takes it while waiting on a step 1-3
+//      lock: after it postMessage only inserts step-4 rows, whose foreign keys land on the room and agent rows it already
+//      holds or on users rows (outside the chain, below, and never waiting on this lock). It waits at most 2 s (503).
 // name_keys rows are NOT step-4 rows (corrected 2026-12-02): claimName (signup, updateProfile, createAgent,
 // updateAgent) locks other members' rows too (the key it wants, whoever holds it) as well as its own. It locks all of
 // them in one SELECT ... ORDER BY key FOR UPDATE before deleting or inserting any, so two renames onto each other's
@@ -48,7 +56,9 @@
 // admin/service.ts), editMessage's message row (A5b: FOR NO KEY UPDATE to save the replaced body, then its own
 // message_revisions row: step-4 rows only, after its step-1 room KEY SHARE since the room delete repair), and markRead's one-statement update of the
 // reader's own member row (it holds nothing else, so it can wait but never close a cycle). A state insert waiting on a
-// users row FOR UPDATE therefore waits for a transaction that never needs its room, state or member rows. A new
+// users row FOR UPDATE therefore waits for a transaction that never needs its room, state or member rows. (A4b repair:
+// chat/cursor.ts loadCursorKeys' insert ... on conflict do nothing into server_secrets is one statement in no
+// transaction, on a table nothing else touches.) A new
 // transaction that touches member, agent-standing or agent rows joins the chain here and gets a line in
 // core/lock-order.test.ts.
 import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";

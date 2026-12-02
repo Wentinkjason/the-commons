@@ -225,7 +225,11 @@ describe("A4a: what an agent socket sees, under each scope", () => {
 
       const events = ag.received.filter((m) => m.event);
       for (const e of events) expect(LISTED.has(e.event), e.event).toBe(true);
-      expect(events.some((e) => e.event === "notification.created")).toBe(false); // not addressed to it
+      // The room-channel notification.created published by hand above is not addressed to it and never arrives. Since A4b
+      // its own do, on its member channel: one per message that named it by id (m2, m6, end), under every scope.
+      expect(events.some((e) => e.event === "notification.created" && JSON.stringify(e.data).includes("secret"))).toBe(false);
+      expect(events.filter((e) => e.event === "notification.created").map((e) => e.data.excerpt))
+        .toEqual(["m2 names the agent", "m6 names both agents", "end"]);
       expect(events.some((e) => JSON.stringify(e).includes("never"))).toBe(false);
 
       const all = ["m1 plain", "m2 names the agent", "m3 replies to the agent", "m4 names the other agent", "m5 replies to m0", "m6 names both agents", "end"];

@@ -150,6 +150,14 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .box { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; background: var(--navy2); border: var(--bar) solid var(--line);
   box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--panel); padding: 22px 22px 18px; }
 .box .logo { margin: 0; }
+/* Sign-in art (2026-12-02): the scene sits above the form on narrow screens and beside it from 900px. */
+.auth-page { grid-template-columns: minmax(0, 420px); justify-content: center; align-content: center; gap: 18px; }
+.auth-scene, .auth-banner { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+.auth-scene { border: var(--bar) solid var(--line); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--panel); }
+.auth-banner { margin: -6px 0 0; }
+@media (min-width: 900px) {
+  .auth-page { grid-template-columns: minmax(0, 620px) minmax(0, 420px); align-items: center; gap: 36px; }
+}
 .box-title { font-size: 11px; color: var(--cream); margin: 4px 0 0; }
 .box p { margin: 0; }
 .field { display: flex; flex-direction: column; gap: 6px; }

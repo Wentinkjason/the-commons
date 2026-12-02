@@ -16,7 +16,7 @@
 // message_mentions row and a notification for (1) every `mentions` id, people or agents, each a current member of the
 // room at post time (else 400 "Not in this room: <id>", nothing stored), and (2) every PERSON its body names with
 // "@name" (chat/mentions.ts; agents are never candidates). Never the author; one row per member. Typed text can't give
-// an agent a row, a notification or a read. Agents' notification rows are written now; A4b lists and pushes them.
+// an agent a row, a notification or a read. Agents' notification rows are listed and pushed since A4b.
 // Repair (review findings): a body shaped like an agent key is 400 in postMessage and editMessage, for people and agents
 // alike (PHASE2-SPEC security notes; refused, not revoked: the key never left the request). An agent never sees the
 // id of a message its scope hides through `replyTo` on one it can see: pages and an edit's returned view drop it
@@ -32,6 +32,9 @@
 // "agent posts in a row" counter; people are never limited (chat/limits.test.ts).
 // Phase 2 A5b: editMessage saves the body it replaces to message_revisions (audit/service.ts saveRevision; read back by
 // GET /messages/:id/history, audit/audit.test.ts).
+// Phase 2 A4b: postMessage takes the message-order lock right before its insert (takeMessageOrder: seq order is commit
+// order, so the wait's seq cursor never skips a message; 2 s on it is 503), and messageViews builds what the pages and
+// the wait (chat/wait.ts) show of a row (chat/wait.test.ts, core/lock-order.test.ts).
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
   MAX_MENTIONS, containsAgentKey, type Actor, type MentionRef, type MessagePage, type MessageView, type PostMessageRequest,
@@ -80,7 +83,7 @@ function messageBody(raw: string, emptyMessage: string): string {
   return body;
 }
 
-type MessageRow = typeof messages.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;
 type AuthorLike = MessageView["author"];
 
 function toView(m: MessageRow, author: AuthorLike): MessageView {
@@ -240,23 +243,35 @@ export async function listMessages(
     .limit(limit + 1);
   const page = rows.slice(0, limit);
   if (forward) page.reverse(); // newest-first, like every page
-  const authors = await loadAuthors(ctx.db, page.map((m) => ({ type: m.authorType, id: m.authorId })));
-  const tallies = await loadTallies(ctx.db, page.filter((m) => !m.deletedAt).map((m) => m.id));
-  const agentMentions = await loadAgentMentions(ctx.db, page.filter((m) => !m.deletedAt).map((m) => m.id));
+  return { messages: await messageViews(ctx.db, actor, page), hasMore: rows.length > limit };
+}
+
+/**
+ * Rows `actor` may read (the caller has run visibleSql) -> what the page shows, in the given order: author, reactions with
+ * the viewer's `mine`, agentMentions as agentMentionsFor cuts it, and no `replyTo` naming a parent the actor's scope hides.
+ * One builder for the pages and A4b's wait (chat/wait.ts), so a waited message reads exactly as the page shows it
+ * (chat/wait.test.ts compares them). Rows may come from several rooms (a wait): parents are checked room by room.
+ */
+export async function messageViews(db: Db, actor: Actor, rows: MessageRow[]): Promise<MessageView[]> {
+  const live = rows.filter((m) => !m.deletedAt).map((m) => m.id);
+  const authors = await loadAuthors(db, rows.map((m) => ({ type: m.authorType, id: m.authorId })));
+  const tallies = await loadTallies(db, live);
+  const agentMentions = await loadAgentMentions(db, live);
   const viewer = keyOf(actor);
-  const hidden = await hiddenParents(ctx.db, actor, roomId, page.flatMap((m) => (m.replyTo ? [m.replyTo] : [])));
-  return {
-    messages: page.map((m) => {
-      const authorKey = keyOf({ type: m.authorType, id: m.authorId });
-      // A4a: an agent reads its own id here, or every id on its own messages (core/access.ts agentMentionsFor).
-      const view = withAgentMentions(toView(m, authors.get(authorKey)!), agentMentionsFor(viewer, authorKey, agentMentions.get(m.id)));
-      return {
-        ...(m.replyTo && hidden.has(m.replyTo) ? withoutReplyTo(view) : view),
-        reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
-      };
-    }),
-    hasMore: rows.length > limit,
-  };
+  const hidden = new Set<string>();
+  for (const roomId of new Set(rows.map((m) => m.roomId))) {
+    const parents = rows.flatMap((m) => (m.roomId === roomId && m.replyTo ? [m.replyTo] : []));
+    for (const id of await hiddenParents(db, actor, roomId, parents)) hidden.add(`${roomId}:${id}`);
+  }
+  return rows.map((m) => {
+    const authorKey = keyOf({ type: m.authorType, id: m.authorId });
+    // A4a: an agent reads its own id here, or every id on its own messages (core/access.ts agentMentionsFor).
+    const view = withAgentMentions(toView(m, authors.get(authorKey)!), agentMentionsFor(viewer, authorKey, agentMentions.get(m.id)));
+    return {
+      ...(m.replyTo && hidden.has(`${m.roomId}:${m.replyTo}`) ? withoutReplyTo(view) : view),
+      reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
+    };
+  });
 }
 
 // ---------------------------------------------------------------- writes
@@ -286,6 +301,36 @@ export function mentionRefs(input: unknown): MentionRef[] {
     out.set(keyOf(ref), ref);
   });
   return [...out.values()];
+}
+
+/**
+ * A4b (PHASE2-SPEC "A4b", lock order step 5 in core/common.ts): the wait's cursor is messages.seq, and Postgres hands a
+ * seq out at insert time, not at commit, so two posts in flight can commit out of seq order and a wait that already
+ * passed the later seq would never return the earlier one. One transaction-scoped advisory lock, taken right before
+ * the message insert and released by the commit, makes seq order commit order. (created_at, id) can't be the cursor:
+ * 200 quick PGlite inserts gave 118 distinct timestamps and 77 rows out of order (verified for the spec).
+ * The lock waits at most MESSAGE_ORDER_WAIT (lock_timeout, this statement only: the transaction's own setting is put
+ * back at once, so nothing else in the post changes); past it the post is 503 POSTS_BUSY with Retry-After: 1, nothing
+ * stored, and an agent's write slot refunded (the transaction's .catch(slot.failed)). On PGlite (one transaction at a
+ * time) the lock is never contended; chat/wait.test.ts fakes the timeout's SQLSTATE (55P03) to pin the 503.
+ */
+export const MESSAGE_ORDER_LOCK = 0x636d6e01; // a code constant: the one advisory lock key this app uses
+export const MESSAGE_ORDER_WAIT = "2s";
+export const POSTS_BUSY = "Too many messages at once, try again in a moment";
+
+const pgCode = (e: unknown): unknown => (e as { code?: unknown })?.code ?? (e as { cause?: { code?: unknown } })?.cause?.code;
+
+async function takeMessageOrder(tx: Tx): Promise<void> {
+  const res = (await tx.execute(sql`select current_setting('lock_timeout') as prev`)) as unknown as { rows?: { prev: string }[] } & { prev: string }[];
+  const prev = (res.rows ?? res)[0]?.prev ?? "0";
+  await tx.execute(sql`select set_config('lock_timeout', ${MESSAGE_ORDER_WAIT}, true)`);
+  try {
+    await tx.execute(sql`select pg_advisory_xact_lock(${sql.raw(String(MESSAGE_ORDER_LOCK))})`);
+  } catch (err) {
+    if (pgCode(err) === "55P03") throw new HttpError(503, POSTS_BUSY, { "retry-after": "1" });
+    throw err;
+  }
+  await tx.execute(sql`select set_config('lock_timeout', ${prev}, true)`);
 }
 
 export async function postMessage(
@@ -324,7 +369,7 @@ export async function postMessage(
 
   // A5a: an agent's post is counted (and may be 429) here, after every cheap check; refunded if the transaction throws.
   const slot = await reserveWrite(ctx, actor, author.ownerId, roomId, "post");
-  let created: NotificationRow[] = []; // S5: pushed live to each mentioned person after commit (agents' rows: A4b)
+  let created: NotificationRow[] = []; // S5/A4b: pushed live to each mentioned member (person or agent) after commit
   const msg = await ctx.db.transaction(async (tx) => {
     // LOCK ORDER (core/common.ts): the room row first (FOR KEY SHARE: posts don't block each other, a writer of the
     // room's members excludes us), then the agents mentioned, then their member rows. Before 2026-12-02 the member
@@ -351,6 +396,7 @@ export async function postMessage(
       if (missing) throw new HttpError(400, notInRoom(missing.id));
       for (const f of found) if (mentioned.has(keyOf(f))) mentioned.set(keyOf(f), { type: f.type, id: f.id });
     }
+    await takeMessageOrder(tx); // A4b: from here to commit, one post at a time, so seq order is commit order
     const [msg] = await tx
       .insert(messages)
       .values({ roomId, authorType: actor.type, authorId: actor.id, body, replyTo: input.replyTo ?? null })

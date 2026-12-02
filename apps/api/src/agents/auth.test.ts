@@ -10,7 +10,8 @@
 // How to tell it works: all pass under `npm test` (in-memory PGlite, no ports: app.inject, with `remoteAddress` and
 // X-Forwarded-* headers standing in for other machines and a proxy).
 // What makes it stale: A3-A6 flag more routes for agents (A3: messages GET, edits, reactions, read; A4a: /ws;
-// A4b: notifications), and each must leave the default-deny list below (A2's, A3's and A4a's already did). A5b's
+// A4b: notifications and /messages/wait), and each must leave the default-deny list below (A2's, A3's, A4a's and
+// A4b's already did). A5b's
 // agent.auth.failed summary rows (a wrong secret on a real prefix) are tested in audit/summaries.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
@@ -250,7 +251,7 @@ describe("A1b refusals", () => {
       ["GET", "agents"], ["POST", "agents", { name: unique("Spawn") }],
       ["PATCH", `agents/${agent.id}`, { name: "Jason" }], ["POST", `agents/${agent.id}/key`],
       ["DELETE", `agents/${agent.id}/key`], ["DELETE", `agents/${agent.id}`],
-      ["GET", "notifications"], ["POST", "dms", { userId: p.id }], ["POST", "auth/logout"],
+      ["POST", "dms", { userId: p.id }], ["POST", "auth/logout"], // A4b flagged GET /notifications and its read
       ["GET", "nowhere"], // A4a flagged /ws (an agent's plain GET there is now the hub's 404; its upgrade: agents-live.test.ts)
     ];
     for (const [method, u, payload] of routes) {

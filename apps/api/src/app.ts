@@ -16,14 +16,15 @@
 // Phase 2 A5b: admin/routes.ts (suspend), audit/routes.ts (audit and history reads), audit/summaries.ts (the onResponse
 // hook counting agent reads, denials and bad secrets into ten-minute rows; BuildAppOptions.auditSummaries for tests).
 // Room delete (2026-12-02): rooms/delete.ts's routes and its purge (at start, then daily; BuildAppOptions.roomPurge).
+// Phase 2 A4b: chat/wait.ts (GET /messages/wait, BuildAppOptions.waits); app close releases its open waits first.
+// Public rooms (2026-12-02): rooms/public.ts's routes and its join limiter (BuildAppOptions.joinLimiter).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
-import { API_VERSION } from "@commons/shared";
+import { API_VERSION, JOINS_PER_MINUTE } from "@commons/shared";
 import type { Db } from "./db/index.js";
 import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeouts } from "./core/edge.js";
 import { accountsPlugin } from "./accounts/routes.js";
-import type { LoginLimiter } from "./accounts/rate-limit.js";
 import { InProcessBus, type EventBus } from "./live/bus.js";
 import { LIVE_PATH, livePlugin } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
@@ -39,6 +40,9 @@ import { adminPlugin } from "./admin/routes.js";
 import { auditPlugin } from "./audit/routes.js";
 import { AuditSummaries, auditSummaryPlugin } from "./audit/summaries.js";
 import { RoomPurge, roomDeletePlugin } from "./rooms/delete.js";
+import { MessageWaits, waitPlugin } from "./chat/wait.js";
+import { publicRoomsPlugin } from "./rooms/public.js";
+import { LoginLimiter } from "./accounts/rate-limit.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -78,6 +82,13 @@ export interface BuildAppOptions {
    * that runs at start and once a day (app.close() stops it). Tests pass `new RoomPurge({ now, everyMs, onRun })`.
    */
   roomPurge?: RoomPurge;
+  /**
+   * Phase 2 A4b: the open waits of GET /messages/wait (chat/wait.ts). Default: one per app on the real clock; tests pass
+   * `new MessageWaits({ setTimer })` to fire every wait's timeout by hand.
+   */
+  waits?: MessageWaits;
+  /** Public rooms (2026-12-02, rooms/public.ts): joins per person, default JOINS_PER_MINUTE a minute; tests pass a clock. */
+  joinLimiter?: LoginLimiter;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -191,7 +202,14 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(roomsPlugin, ctx);
     const roomPurge = opts.roomPurge ?? new RoomPurge();
     app.register(roomDeletePlugin, { ctx, purge: roomPurge }); // room delete, restore and the deleted list
+    // Public rooms: the list, join without a code, the owner's switch (one in-memory join limiter per app).
+    app.register(publicRoomsPlugin, { ctx, joinLimiter: opts.joinLimiter ?? new LoginLimiter(JOINS_PER_MINUTE, 60_000) });
     app.register(chatPlugin, ctx);
+    // Phase 2 A4b: GET /messages/wait and its one registry; app close answers every open wait first (preClose, before
+    // the server waits for in-flight requests), so a stop isn't held up 25 s.
+    const waits = opts.waits ?? new MessageWaits();
+    app.register(waitPlugin, { ctx, waits });
+    app.addHook("preClose", async () => waits.endAll());
     app.register(dmsPlugin, ctx); // S4 fills it
     app.register(notificationsPlugin, ctx); // S5 fills it
     app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter }); // Phase 2 A1a, A1b

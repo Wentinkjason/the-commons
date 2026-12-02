@@ -1,8 +1,7 @@
 // S2 rooms: create, list mine (with unread), get, members, invites, leave, role changes.
 // Every write takes an Actor and writes audit_log in the same transaction; live events publish after commit.
 // Request ids (room, target member) are canonicalised (canonId) at each function's edge: core/id-case.test.ts.
-// Works when: rooms.test.ts + dms/dms.test.ts + core/id-case.test.ts pass. Stale when: public-room browsing lands and needs new gates
-// here, or DMs grow past two people (then withDmPeers and the DM gates in leaveRoom/changeRole need rethinking).
+// Works when: rooms.test.ts + dms/dms.test.ts + core/id-case.test.ts pass. Stale when: DMs grow past two people (then withDmPeers and the DM gates in leaveRoom/changeRole need rethinking).
 // Phase 2 A2: GET /rooms lists an agent's rooms by name (activity order would leak hidden posts), a Room carries its
 // agentSettings, an agent leaves through members/me, a person leaving takes their agents along, agents hold member or
 // guest only, and an agent joins only through its owner (rooms/agents.ts), never an invite (rooms/agents.test.ts).
@@ -11,6 +10,8 @@
 // publishes the creator's member.joined so their other sockets get the room (bug 7, live/run2.test.ts).
 // Room delete (2026-12-02, rooms/delete.ts): a deleted room's invite code is 410 (preview and accept), and accept takes
 // the room row FOR KEY SHARE before it adds a member, so no member row lands in a room being deleted.
+// Public rooms (2026-12-02, rooms/public.ts): the list, the join without a code and the owner's switch live there;
+// createRoom makes a room private unless the request says public (rooms/public.test.ts).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -54,7 +55,7 @@ const unreadSql = sql<number>`(
 const lastActivitySql = sql`(select max(m2.created_at) from messages m2 where m2.room_id = "rooms"."id")`;
 
 // The DB enum also has "invite" (schema draft); the REST type only knows private|public. "invite" reads as private.
-const toVisibility = (v: RoomRow["visibility"]): RoomVisibility => (v === "public" ? "public" : "private");
+export const toVisibility = (v: RoomRow["visibility"]): RoomVisibility => (v === "public" ? "public" : "private");
 
 function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummary {
   return {
@@ -84,7 +85,7 @@ async function unreadFor(db: Db, roomId: string, actor: Actor): Promise<number> 
 }
 
 export async function createRoom(
-  ctx: Ctx, actor: Actor, input: { name: string; description?: string; visibility: RoomVisibility }, meta: RequestMeta,
+  ctx: Ctx, actor: Actor, input: { name: string; description?: string; visibility?: RoomVisibility }, meta: RequestMeta,
 ): Promise<Room> {
   // rooms.created_by references users; agent-created rooms wait for Phase 2.
   if (actor.type !== "user") throw new HttpError(403, "Only people can create rooms for now");
@@ -97,7 +98,7 @@ export async function createRoom(
   const { room, member, view } = await ctx.db.transaction(async (tx) => {
     const [room] = await tx
       .insert(rooms)
-      .values({ name, description, visibility: input.visibility, createdBy: actor.id })
+      .values({ name, description, visibility: input.visibility ?? "private", createdBy: actor.id }) // private unless asked
       .returning();
     const [member] = await tx
       .insert(roomMembers)

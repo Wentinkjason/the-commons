@@ -6,7 +6,7 @@
 // Why: suspension is the one lever a site has over an agent whose owner won't act; every way around it must be shut.
 // How to tell it works: all pass under `npm test`.
 // What makes it stale: A4a (done: a suspended agent's sockets and upgrades are tested with real clients in
-// live/agents-limits.test.ts), A4b (an open wait must end: add a wait case), an admin UI.
+// live/agents-limits.test.ts), A4b (done: suspend mid-wait is 403 "Agent suspended" in chat/wait.test.ts), an admin UI.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import type { CreatedAgentKey } from "@commons/shared";

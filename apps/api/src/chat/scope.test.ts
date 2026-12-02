@@ -1,6 +1,6 @@
 // What: PHASE2-SPEC A3 tests (read scope), plus one test for every status code the slice states.
 // Named on the spec's "Tests:" line: SQL equals isVisible over one fixture (with `{}` and junk scopes) for list and
-// unread (wait is A4b's: waitForMessages doesn't exist yet, and its case joins this fixture when it does), its fixture
+// unread and (since A4b) wait, its fixture
 // holding id mentions and typed-only mentions too; three scopes x list, cursor, react, reply, edit, unread; a re-added
 // agent can't see its first stay; people unaffected.
 // Repair 2: a key split by whitespace in a body.
@@ -17,10 +17,11 @@
 // can't pull an old message into scope; the routes A3 flags take an agent key (A1b's default deny no longer refuses
 // them).
 // Why: read scope is the only thing between an agent and every post in a room it was added to; these pin that every
-// read path (pages, cursors, single messages, unread) agrees with the one predicate and its JavaScript twin.
+// read path (pages, cursors, single messages, unread, and since A4b the wait) agrees with the one predicate and its
+// JavaScript twin.
 // How to tell it works: all pass under `npm test` (in-memory PGlite, app.inject, no ports).
-// What makes it stale: A4a (socket events filtered by isVisible: add its case beside the twin test), A4b (wait joins
-// visibleSql: add `wait` to the twin test's readers), a new scope (Phase 3's "last N messages").
+// What makes it stale: A4a (socket events filtered by isVisible: add its case beside the twin test), a new reader of
+// messages (add it to the twin test's readers, as A4b added `wait`), a new scope (Phase 3's "last N messages").
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -156,7 +157,7 @@ async function scene() {
 // ---------------------------------------------------------------- the twin: visibleSql == isVisible
 
 describe("A3 visibleSql and isVisible", () => {
-  it("SQL equals isVisible over one fixture (full, since_join, mentions, {} and junk scopes; a person) for list and unread", async () => {
+  it("SQL equals isVisible over one fixture (full, since_join, mentions, {} and junk scopes; a person) for list, unread and wait", async () => {
     const p = await person(app, unique("Host"));
     const q = await person(app, unique("Guest Person"));
     const roomId = await roomWith(p, [q], unique("twin room"));
@@ -264,6 +265,12 @@ describe("A3 visibleSql and isVisible", () => {
       const who = r.memberType === "agent" ? bot! : r.memberId === p.id ? p : q;
       const list = "key" in who ? await agentList(who.key, roomId) : await personList(who as Person, roomId);
       expect(new Set(ids(list)), `list ${key}`).toEqual(new Set(visible.map((m) => m.id)));
+      // A4b: wait joins the same predicate (agents only: a person is 403 there).
+      if ("key" in who) {
+        const w = await bearer(who.key, "GET", `messages/wait?cursor=0&timeout=0&roomIds=${roomId}`);
+        expect(w.statusCode, w.body).toBe(200);
+        expect(new Set((w.json() as { messages: MessageView[] }).messages.map((m) => m.id)), `wait ${key}`).toEqual(new Set(visible.map((m) => m.id)));
+      }
 
       const othersLive = visible.filter((m) => !m.deletedAt && `${m.authorType}:${m.authorId}` !== key);
       const after = (m: typeof all[number]) =>

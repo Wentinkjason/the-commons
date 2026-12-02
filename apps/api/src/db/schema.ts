@@ -227,5 +227,14 @@ export const auditLog = pgTable("audit_log", {
   index("audit_log_target_time").on(t.target, t.at),
 ]);
 
+// Phase 2 A4b repair (migration 0006): secrets the server keeps across restarts and processes, by name. Today one row,
+// "wait_cursor": the key that seals GET /messages/wait's cursor (chat/cursor.ts), so an agent can't subtract two
+// cursors to count posts it can't read. Created on first use (insert ... on conflict do nothing), never sent anywhere.
+export const serverSecrets = pgTable("server_secrets", {
+  name: text("name").primaryKey(),
+  value: text("value").notNull(), // base64url
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Later phases (PLAN §6): posts, comments, boards, columns, cards, files, webhooks,
 // games, game_state, scores, voice_sessions, rate_limits.

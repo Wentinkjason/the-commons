@@ -12,7 +12,13 @@
 // open room is left with a notice; a restore arrives as member.joined for a room the list lacks, so it reloads.
 // Repair (2026-12-02): a tab that missed room.deleted leaves the open room when a re-read list (after a reconnect, or
 // after the hub refused a subscribe for a listed room, api.onRefused) no longer has it.
-import { ROOM_RESTORE_DAYS, type RoomMember, type Room, type RoomSummary } from "@commons/shared";
+// Public rooms (2026-12-02): /browse shows the public rooms in the centre (BrowseRooms; JOIN adds the room here and
+// opens it); room.updated changes a room's PUBLIC / PRIVATE tag on every open tab (live/public-rooms.ts), and the
+// owner's switch answer does the same at once on theirs.
+// Public rooms repair (2026-12-02, verifier): the re-read list after a reconnect also corrects the open room's tag (a
+// missed room.updated), a room of mine going public that isn't open (or that this tab missed) gets a notice bar, and
+// /browse empties the right rail instead of keeping the last room's members.
+import { ROOM_RESTORE_DAYS, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { applyRoomDeleted, nextRoomPath } from "../live/room-delete";
@@ -25,8 +31,10 @@ import { RoomList } from "../components/RoomList";
 import { RoomView } from "../components/RoomView";
 import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, useMyProfileSync } from "../live/members";
 import { roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
+import { applyRoomUpdated, applyRoomUpdatedToRoom, visibilityNotice, wentPublic } from "../live/public-rooms";
+import { BrowseRooms } from "../components/BrowseRooms";
 
-export function HomePage() {
+export function HomePage({ browse = false }: { browse?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
   const roomId = canonId(useParams().roomId); // the URL is the edge: every compare below sees the API's spelling
   const loc = useLocation();
@@ -41,15 +49,19 @@ export function HomePage() {
     api.listRooms().then(setRooms).catch((e) => setError(e instanceof Error ? e.message : "Couldn't load rooms."));
   }, []);
 
-  const activeId = roomId ?? rooms?.find((r) => !r.dm)?.id ?? rooms?.[0]?.id;
+  // Public rooms: on /browse no room is open (the centre shows the public list).
+  const activeId = browse ? undefined : roomId ?? rooms?.find((r) => !r.dm)?.id ?? rooms?.[0]?.id;
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
 
   // Room delete (2026-12-02): a room.deleted event (any member's tab, any device) or my own DELETE ROOM's 204 drops the
   // room from the list; if it is the open room, the page leaves it with a notice. Read through refs so the socket
   // handler and RoomView's callback always see the current list and room (live/room-delete.ts holds the rules).
   const [notice, setNotice] = useState<{ text: string; mine: boolean }>();
-  const latest = useRef({ rooms, activeId });
-  latest.current = { rooms, activeId };
+  // Public rooms repair (2026-12-02, verifier): a room of mine changed visibility and no feed line showed it (it wasn't
+  // the open room, or this tab's socket was down). Its own bar, so it never hides a room-delete notice.
+  const [visNotice, setVisNotice] = useState<string>();
+  const latest = useRef({ rooms, activeId, room });
+  latest.current = { rooms, activeId, room };
   // `after`: the room was found missing from a re-read list (GET /rooms), not announced by room.deleted, so the page
   // can't tell a delete from a removal: the notice says either, and the next room comes from that list.
   const roomGone = useCallback((id: string, mine: boolean, name?: string, after?: RoomSummary[]) => {
@@ -85,8 +97,18 @@ export function HomePage() {
           // Room delete repair (2026-12-02, verifier): a tab that missed room.deleted (socket down at the time, or the
           // event fell between the list's unsubscribe and re-subscribe) learns it here: the open room was listed and
           // the fresh list lacks it, so leave it the way room.deleted does instead of keeping a dead room on screen.
-          const { rooms: before, activeId: open } = latest.current;
+          const { rooms: before, activeId: open, room: shown } = latest.current;
           if (open && before?.some((r) => r.id === open) && !list.some((r) => r.id === open)) roomGone(open, false, undefined, list);
+          // Public rooms repair (2026-12-02, verifier): a tab that missed room.updated (socket down) kept the old PUBLIC /
+          // PRIVATE tag on the open room and heard nothing about other rooms. The fresh list is the truth: the open
+          // room takes its visibility, and the notice says what changed (the feed's line was never drawn).
+          const fresh = shown && list.find((r) => r.id === shown.id);
+          const openChanged = fresh && fresh.visibility !== shown.visibility ? fresh : undefined;
+          if (openChanged) setRoom((prev) => applyRoomUpdatedToRoom(prev, { roomId: openChanged.id, visibility: openChanged.visibility }));
+          const others = wentPublic(before, list).filter((r) => r.id !== openChanged?.id);
+          if (openChanged?.visibility === "public") others.unshift(openChanged);
+          if (others.length) setVisNotice(visibilityNotice(others.map((r) => r.name), "public"));
+          else if (openChanged) setVisNotice(visibilityNotice([openChanged.name], openChanged.visibility));
           setRooms(list);
           st.busy = false;
           if (st.again) { st.again = false; reload(); }
@@ -106,7 +128,13 @@ export function HomePage() {
   }), [reloadRooms]);
 
   useEffect(() => {
-    if (!activeId) return;
+    if (!activeId) {
+      // Repair (verifier): /browse (or no room yet) opens no room, so the right rail mustn't keep the last room's
+      // members (with their MESSAGE action) beside the public list.
+      setRoom(undefined);
+      setMembers((prev) => (prev.length ? [] : prev));
+      return;
+    }
     let live = true;
     setRoom(undefined);
     Promise.all([api.getRoom(activeId), api.listMembers(activeId)])
@@ -128,6 +156,17 @@ export function HomePage() {
         // S4: an event for a room this list doesn't have: I was just added to it (someone opened a DM with me, and
         // maybe already wrote). Reload, which re-subscribes and brings the room's unread count with it.
         reloadRooms();
+      } else if (ev.event === "room.updated") {
+        // Public rooms: the room went public or private (the owner's switch, on any tab or device).
+        const d = ev.data as RoomUpdatedEvent;
+        // Repair (verifier): a room that isn't open has no feed to draw "This room is now public" in, so going public
+        // (everything already said there is now readable by anyone signed in) gets the page's notice instead.
+        const was = rooms.find((r) => r.id === d.roomId);
+        if (d.roomId !== activeId && d.visibility === "public" && was && was.visibility !== "public") {
+          setVisNotice(visibilityNotice([was.name], "public"));
+        }
+        setRooms((prev) => applyRoomUpdated(prev, d));
+        setRoom((prev) => applyRoomUpdatedToRoom(prev, d));
       } else if (ev.event === "message.created" && ev.roomId !== activeId) {
         setRooms((prev) => prev?.map((r) => (r.id === ev.roomId ? { ...r, unread: r.unread + 1 } : r)));
       } else if ((ev.event === "member.joined" || ev.event === "member.left") && ev.roomId === activeId) {
@@ -165,12 +204,24 @@ export function HomePage() {
     nav(`/r/${r.id}`);
   }, [nav]);
 
-  if (rooms && rooms.length > 0 && !roomId && activeId) return <Navigate to={`/r/${activeId}`} replace />;
+  // Public rooms: JOIN on the browse page (the API answered the Room): list it and open it.
+  const onJoined = useCallback((r: Room) => {
+    setRooms((prev) => (prev?.some((x) => x.id === r.id) ? prev : [r, ...(prev ?? [])]));
+    nav(`/r/${r.id}`);
+  }, [nav]);
+  // The owner's switch answered: the tag changes at once here (room.updated tells every other tab).
+  const onVisibility = useCallback((r: Room) => {
+    const d = { roomId: r.id, visibility: r.visibility };
+    setRooms((prev) => applyRoomUpdated(prev, d));
+    setRoom((prev) => applyRoomUpdatedToRoom(prev, d));
+  }, []);
+
+  if (!browse && rooms && rooms.length > 0 && !roomId && activeId) return <Navigate to={`/r/${activeId}`} replace />;
 
   return (
     <div className={`app${drawer ? ` drawer-${drawer}` : ""}`}>
       <aside className="rail-left">
-        <RoomList rooms={rooms ?? []} activeId={activeId} me={me} onNavigate={() => setDrawer(null)} onCreateRoom={onCreateRoom} />
+        <RoomList rooms={rooms ?? []} activeId={activeId} me={me} onNavigate={() => setDrawer(null)} onCreateRoom={onCreateRoom} browsing={browse} />
       </aside>
       <main className="center">
         {notice && (
@@ -180,7 +231,16 @@ export function HomePage() {
             <button type="button" className="iconbtn" aria-label="Dismiss" onClick={() => setNotice(undefined)}>✕</button>
           </div>
         )}
-        {room && me ? (
+        {visNotice && (
+          <div className="room-notice vis-notice" role="status">
+            <span>{visNotice}</span>
+            <button type="button" className="iconbtn" aria-label="Dismiss" onClick={() => setVisNotice(undefined)}>✕</button>
+          </div>
+        )}
+        {browse ? (
+          // Keyed on the navigation: clicking BROWSE ROOMS again (already on /browse) reads the list afresh.
+          <BrowseRooms key={loc.key} onJoined={onJoined} onOpen={(id) => nav(`/r/${id}`)} onOpenRooms={() => setDrawer("rooms")} />
+        ) : room && me ? (
           <RoomView
             key={room.id}
             room={room}
@@ -191,6 +251,7 @@ export function HomePage() {
             onOpenMembers={() => setDrawer("members")}
             onRead={onRead}
             onDeleted={(id) => roomGone(id, true, room.name)}
+            onVisibility={onVisibility}
           />
         ) : (
           <div className="empty">

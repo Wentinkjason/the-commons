@@ -6,7 +6,9 @@
 // A7a (2026-12-02): my agents (create, edit, rotate, revoke, delete) with the API's caps and sentences, and model
 // labels on the seeded agents so the AGENT badge's hover has something to say.
 // Room delete (2026-12-02): delete (owner, name typed), the deleted list and restore, as the API answers them.
-import { MAX_MENTIONS, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, roomConfirmMatches, validateSprite } from "@commons/shared";
+// Public rooms (2026-12-02): BROWSE lists public rooms (two seeded ones Jason isn't in), JOIN, and the owner's switch
+// with the API's rules and sentences (confirm required to go public, owner only, never a DM); no join rate limit here.
+import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, roomConfirmMatches, validateSprite } from "@commons/shared";
 import type {
   AgentView,
   SpriteAvatar,
@@ -15,6 +17,7 @@ import type {
   InvitePreview,
   Me,
   MentionRef,
+  PublicRoom,
   MessageView,
   NotificationView,
   Reaction,
@@ -109,6 +112,25 @@ const arcade = addRoom({
   id: "r_arcade", name: "arcade", description: "Games, high scores, trash talk", visibility: "public",
   members: [m(P.jason, "member"), m(P.ren, "member"), m(P.alex, "owner"), m(P.pixel, "member")],
 });
+/**
+ * Public rooms (2026-12-02): rooms Jason is NOT in, so BROWSE has something to JOIN. Kept apart from `rooms` (which are
+ * the rooms I'm in); joining moves one across. The private one is never listed and can't be joined (404).
+ */
+const elsewhere: MockRoom[] = [];
+function addElsewhere(r: Omit<MockRoom, "unread" | "messages" | "createdAt" | "myRole">) {
+  const room: MockRoom = { unread: 0, myRole: "member", createdAt: "2026-11-25T12:00:00.000Z", messages: [], ...r };
+  elsewhere.push(room);
+  return room;
+}
+const lobby = addElsewhere({
+  id: "r_lobby", name: "lobby", description: "Say hello. Anyone signed in can join.", visibility: "public",
+  members: [m(P.sam, "owner"), m(P.alex, "member"), m(P.bolt, "member")],
+});
+const printFarm = addElsewhere({
+  id: "r_printfarm", name: "print-farm", description: "Queue, filament, failures", visibility: "public",
+  members: [m(P.alex, "owner"), m(P.pixel, "member")],
+});
+addElsewhere({ id: "r_secret", name: "sam-private", visibility: "private", members: [m(P.sam, "owner")] });
 const dmSam = addRoom({ id: "r_dm_sam", name: "Sam", dm: true, visibility: "private", members: [m(P.jason, "member"), m(P.sam, "member")] });
 const dmAlex = addRoom({ id: "r_dm_alex", name: "Alex", dm: true, visibility: "private", members: [m(P.jason, "member"), m(P.alex, "member")] });
 
@@ -163,6 +185,9 @@ msg(work, P.pixel, "Alex has two in the red drawer.", at(0, 18, 42));
 msg(work, P.sam, "Found it, thanks.", at(0, 19, 10));
 msg(sage, P.ren, "Soil at 41% this morning. Watered 120 ml at 07:10.", at(0, 7, 12));
 msg(arcade, P.alex, "New high score on the cabinet. Come at me.", at(-1, 22, 15));
+msg(lobby, P.sam, "Welcome in. This room is public: anyone signed in can join and read back.", at(0, 9, 30));
+msg(lobby, P.alex, "Hi all.", at(0, 9, 41));
+msg(printFarm, P.pixel, "Bed 2 is free after 14:00.", at(-1, 13, 5));
 msg(dmSam, P.sam, "You around Thursday for the fit check?", at(0, 17, 30));
 msg(dmAlex, P.alex, "Sending you the wiring PDF tonight.", at(-1, 21, 2));
 work.lastReadMessageId = undefined;
@@ -385,7 +410,7 @@ export const mockApi: CommonsApi = {
   async getRoom(id) { await wait(40); requireSession(); return roomView(findRoom(id)); },
   async createRoom(req) {
     await wait(); requireSession();
-    const r = addRoom({ id: nextId("r"), name: req.name, description: req.description, visibility: req.visibility, myRole: "owner", members: [m(meNow(), "owner")] });
+    const r = addRoom({ id: nextId("r"), name: req.name, description: req.description, visibility: req.visibility ?? "private", myRole: "owner", members: [m(meNow(), "owner")] });
     return roomView(r);
   },
   async listMembers(id) { await wait(40); requireSession(); return clone(findRoom(id).members); },
@@ -449,6 +474,52 @@ export const mockApi: CommonsApi = {
     const [{ room }] = deletedRooms.splice(i, 1);
     rooms.push(room);
     return roomView(room);
+  },
+
+  // Public rooms (2026-12-02), the API's rules (apps/api/src/rooms/public.ts): newest activity first, `next` cursor.
+  async listPublicRooms(opts = {}) {
+    await wait(60); requireSession();
+    const lastAt = (r: MockRoom) => r.messages[r.messages.length - 1]?.createdAt ?? r.createdAt;
+    const all: PublicRoom[] = [...rooms.map((r) => ({ r, joined: true })), ...elsewhere.map((r) => ({ r, joined: false }))]
+      .filter(({ r }) => r.visibility === "public" && !r.dm)
+      .map(({ r, joined }) => ({
+        id: r.id, name: r.name, ...(r.description ? { description: r.description } : {}),
+        memberCount: r.members.filter((x) => x.type === "user").length, agentCount: r.members.filter((x) => x.type === "agent").length,
+        lastActivityAt: lastAt(r), joined,
+      }))
+      .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt) || b.id.localeCompare(a.id));
+    const key = (x: PublicRoom) => `${Date.parse(x.lastActivityAt)}_${x.id}`;
+    const start = opts.before ? all.findIndex((x) => key(x) === opts.before) + 1 : 0;
+    const limit = opts.limit ?? 30;
+    const page = all.slice(start, start + limit);
+    const hasMore = start + limit < all.length;
+    return { rooms: clone(page), hasMore, ...(hasMore ? { next: key(page[page.length - 1]) } : {}) };
+  },
+  async joinRoom(id) {
+    await wait(); requireSession();
+    const mine = rooms.find((r) => r.id === id);
+    const there = elsewhere.find((r) => r.id === id);
+    const r = mine ?? there;
+    if (!r || r.visibility !== "public" || r.dm) throw new ApiRequestError(404, "not_found", "Room not found");
+    if (mine) return roomView(mine); // already a member: nothing changes
+    elsewhere.splice(elsewhere.indexOf(r), 1);
+    r.myRole = "member";
+    const joined = m(meNow(), "member");
+    r.members.push(joined);
+    rooms.push(r);
+    emit("member.joined", r.id, joined);
+    return roomView(r);
+  },
+  async setRoomVisibility(id, visibility, confirm) {
+    await wait(); requireSession();
+    const r = findRoom(id);
+    if (r.dm) throw new ApiRequestError(403, "forbidden", visibility === "public" ? "You can't make a direct message public" : "A direct message has no room settings");
+    if (r.myRole !== "owner") throw new ApiRequestError(403, "forbidden", "Only the room's owner can make it public or private");
+    if (r.visibility === visibility) return roomView(r); // the same value: nothing written, nothing sent
+    if (visibility === "public" && confirm !== true) throw new ApiRequestError(400, "confirm", PUBLIC_ROOM_WARNING);
+    r.visibility = visibility;
+    emit("room.updated", r.id, { roomId: r.id, visibility, by: author(meNow()) });
+    return roomView(r);
   },
 
   async listMessages(id, opts = {}) {

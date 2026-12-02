@@ -35,7 +35,8 @@
 // Stale when: the feed stops being oldest-first with newest-first pages (spec S3), the hub stops acknowledging a
 // subscribe with {op:"subscribed"} before it sends that room's events, messages gain a hard delete, or LiveSocket starts
 // replaying missed events itself (then the catch-up is redundant).
-import type { MentionRef, MessagePage, MessageView, Reaction, RoomMember } from "@commons/shared";
+import type { MentionRef, MessagePage, MessageView, Reaction, RoomMember, RoomUpdatedEvent } from "@commons/shared";
+import { visibilityLine } from "./public-rooms";
 import type { CommonsApi, LiveEvent } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { applyEdit, applyReactions, before, foldPage, insertSorted } from "./messages";
@@ -270,6 +271,11 @@ export function openRoomFeed(opts: {
         createdAt: ev.at,
         system: { kind: ev.event, actor },
       };
+      if (!belowRange(line)) setMessages(insertSorted(state.messages, line), "live");
+    } else if (ev.event === "room.updated") {
+      // Public rooms (2026-12-02): "This room is now public / private", drawn from the event like join lines (the API
+      // stores no system lines; Phase 3 B1 will). live/public-rooms.test.ts.
+      const line = visibilityLine(roomId, ev.data as RoomUpdatedEvent, ev.at);
       if (!belowRange(line)) setMessages(insertSorted(state.messages, line), "live");
     }
   });

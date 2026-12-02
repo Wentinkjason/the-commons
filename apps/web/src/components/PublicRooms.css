@@ -1,0 +1,67 @@
+/* What: styles for public rooms (PHASE1-SPEC S2 "Public rooms", 2026-12-02): the BROWSE ROOMS entry in the room list,
+   the browse page, the header's PUBLIC / PRIVATE tag, the ⚙ menu's switch items and the MAKE PUBLIC confirm, and the
+   feed's "This room is now public" line, and the page's notice when a room went public out of sight. Why its own file: the slice stays merge-free of styles.css. Works when
+   e2e/public-rooms.mjs passes at 344, 390, 768, 1024 and 1440 px with no sideways scroll and every control on screen.
+   Stale when styles.css renames its tokens or .btn / .roomhead / .dialog / .modal. */
+
+/* The room list's BROWSE ROOMS entry (under + NEW ROOM). */
+.browse-link { display: flex; align-items: center; gap: 8px; padding: 6px 6px; margin: 2px 0 4px; color: var(--dim); text-decoration: none; font-size: 14px; }
+.browse-link:hover, .browse-link.on { color: var(--cream); }
+.browse-link .pix { font-size: 8px; white-space: nowrap; }
+.browse-link.on { background: var(--panel); box-shadow: inset 3px 0 0 var(--cyan); }
+
+/* The header: the room's name and its tag in one box (RoomView), so on a narrow phone they stack instead of the tag
+   taking the name's room.
+   Repair (2026-12-02, verifier): the box used to be `flex: none` above 760 px, so a long name plus the tag pushed the ⚙,
+   members and bell buttons off screen at 768 and 1024 (names may be 80 characters). Now the box shrinks at every width
+   and the name ends in an ellipsis (its full text is the title attribute); the description gives way first. */
+.head-title { display: flex; align-items: center; gap: 10px; flex: 0 1 auto; min-width: 0; }
+.head-title .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.roomhead .head-title ~ .desc { flex-shrink: 1000; } /* the description shrinks to nothing before the name gives up a pixel */
+@media (max-width: 480px) {
+  .head-title { flex-direction: column; align-items: flex-start; gap: 4px; flex: 1 1 auto; }
+  .head-title .name { max-width: 100%; }
+}
+/* The header tag. */
+.vis-tag { flex: none; font-size: 7px; line-height: 1; padding: 4px 5px; border: 2px solid var(--line); color: var(--dim); white-space: nowrap; }
+.vis-tag.is-public { border-color: var(--cyan); color: var(--cyan); }
+
+/* The ⚙ menu's switch. */
+.roommenu-item { background: none; border: 2px solid var(--cyan); color: var(--cyan); font-size: 8px; padding: 8px; cursor: pointer; text-align: left; }
+.roommenu-item:hover, .roommenu-item:focus-visible { background: rgba(108, 199, 224, .12); }
+.roommenu-item:disabled { opacity: .7; cursor: default; }
+.roommenu-note { margin: 0; font-size: 13px; color: var(--cream); overflow-wrap: anywhere; }
+.roommenu-note.is-error { color: var(--pink); }
+
+/* The MAKE PUBLIC confirm (a .modal, RoomDelete.css). */
+.modal.make-public { border-color: var(--cyan); }
+.make-public .modal-title { color: var(--cyan); }
+.make-public-text { display: flex; flex-direction: column; gap: 10px; }
+.make-public-warning { font-weight: 600; color: var(--cream); }
+.make-public-go { background: var(--cyan); }
+.make-public .btn:disabled, .browse .btn:disabled { opacity: .7; cursor: default; }
+
+/* The browse page. */
+.browse { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.browse .roomhead .desc { white-space: normal; }
+.browse-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; }
+.browse-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.browse-room { display: flex; align-items: center; gap: 12px; border: 2px solid var(--line); padding: 10px 12px; flex-wrap: wrap; }
+.browse-room-text { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.browse-room-name { font-weight: 600; overflow-wrap: anywhere; }
+.browse-room-desc { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+.browse-room-meta { font-size: 7px; color: var(--dim); line-height: 1.6; }
+.browse-room .btn { flex: none; padding: 9px 12px; font-size: 8px; }
+.browse-more { align-self: flex-start; font-size: 8px; padding: 9px 12px; }
+.browse-empty { font-size: 14px; }
+
+/* The feed's visibility line. */
+.dialog-visibility.is-public { border-color: var(--cyan); }
+/* The page's notice when a room of mine went public with no feed line to show it (HomePage; a .room-notice). */
+.room-notice.vis-notice { border-color: var(--cyan); }
+
+@media (max-width: 760px) {
+  .browse-body { padding: 12px; }
+  .browse .roomhead .desc { display: none; }
+  .vis-tag { font-size: 6px; padding: 3px 4px; }
+}

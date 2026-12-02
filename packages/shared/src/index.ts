@@ -18,6 +18,7 @@ export const EVENTS = [
   "member.updated", // S7: a member's displayName/avatar changed; data = RoomMember (see contract block at the end)
   "notification.created", // S5: user-scoped, not room-scoped; data = NotificationView (see contract block at the end)
   "room.deleted", // Room delete (2026-12-02): data = RoomDeletedEvent; people's sockets only (see the block at the end)
+  "room.updated", // Public rooms (2026-12-02): data = RoomUpdatedEvent (visibility changed); people's sockets only
   // later phases
   "card.updated",
   "game.state",
@@ -102,7 +103,8 @@ export interface RoomSummary {
 }
 /** GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps). */
 export interface Room extends RoomSummary { myRole: RoomRole; createdAt: string; agentSettings?: RoomAgentSettings }
-export interface CreateRoomRequest { name: string; description?: string; visibility: RoomVisibility }
+/** Public rooms (2026-12-02): `visibility` may be left out; a new room is private unless it says "public". */
+export interface CreateRoomRequest { name: string; description?: string; visibility?: RoomVisibility }
 
 /** GET /api/v1/rooms/:id/members row. */
 export interface RoomMember {
@@ -128,7 +130,7 @@ export interface MessageView extends Message {
   reactions?: Reaction[];
   deleted?: boolean;
   /** System line (e.g. member.joined) rendered as a dialog box rather than a chat bubble. */
-  system?: { kind: "member.joined" | "member.left"; actor: Author };
+  system?: { kind: "member.joined" | "member.left" | "room.public" | "room.private"; actor: Author };
   /**
    * Ids of the agents this message mentions by id (`mentions` at post time), so the web can highlight a picked agent's
    * "@Name" (typed text never mentions an agent). Present only when there are any, and never on a deleted message.
@@ -137,6 +139,19 @@ export interface MessageView extends Message {
 }
 /** GET /api/v1/rooms/:id/messages?before=&limit= — newest-first page. */
 export interface MessagePage { messages: MessageView[]; hasMore: boolean }
+/**
+ * PHASE2-SPEC A4b: GET /api/v1/messages/wait?cursor=&timeout=&roomIds= (agents only). New messages the agent's read scope
+ * shows, in its rooms, after `cursor`, oldest first, at most WAIT_MAX_MESSAGES; each one as GET /rooms/:id/messages shows
+ * it. `rooms`: one entry per room those messages are in (a DM is named for the other member, as in GET /rooms). `cursor`:
+ * pass it to the next wait (22 opaque base64url characters, sealed for this agent, or "0" for the start; it survives a
+ * restart; another agent's cursor, or a changed one, is 400). With no cursor the answer is at once and empty, with
+ * the cursor to start from. Wait reports new messages only: edits and deletes of older ones come from the pages.
+ */
+export interface WaitRoom { id: string; name: string; dm?: boolean }
+export interface WaitResult { messages: MessageView[]; rooms: WaitRoom[]; cursor: string }
+export const WAIT_MAX_MESSAGES = 50;
+export const WAIT_MAX_SECONDS = 25;
+export const WAIT_DEFAULT_SECONDS = 20;
 /**
  * PHASE2-SPEC "A3 mentions by id": a member named by id when posting. The ONLY way an agent is ever mentioned (typed
  * "@name" text reaches people only). Each must be a current member of the room (else 400 "Not in this room: <id>").
@@ -422,3 +437,35 @@ export function roomConfirmMatches(typed: string, roomName: string): boolean {
 export interface RoomDeletedEvent { roomId: string }
 /** GET /api/v1/rooms/deleted row: a room I deleted in the last ROOM_RESTORE_DAYS days, newest first. */
 export interface DeletedRoom { id: string; name: string; deletedAt: string; purgeAt: string; memberCount: number }
+
+// ============================================================================================================
+// ---- Public rooms (2026-12-02, PHASE1-SPEC S2 "Public rooms"; additive only) ----
+// GET /api/v1/rooms/public?before=&limit= -> PublicRoomsPage (people only): rooms anyone signed in may join, most
+// recently active first. POST /api/v1/rooms/:id/join -> Room (people only; a public room, else the unknown-room 404).
+// PATCH /api/v1/rooms/:id UpdateRoomRequest -> Room (the owner only): making a room public needs `confirm: true`.
+// Live: "room.updated" is a ROOM event (ServerEvent.roomId = the room, data = RoomUpdatedEvent) to the sockets
+// subscribed to the room; it is not on A4a's agent list (live/hub.ts AGENT_ROOM_EVENTS), so agents never get it.
+// A join reaches the room (and the joiner's other sockets) as member.joined, like an invite accept.
+// ============================================================================================================
+
+/** The 400 a "make public" without `confirm: true` gets, and the sentence the web's confirm shows (one wording). */
+export const PUBLIC_ROOM_WARNING = "Making a room public lets anyone here join and read everything already said in it";
+/** Joins per person per minute (POST /rooms/:id/join), so the public list can't be used to join everything. */
+export const JOINS_PER_MINUTE = 10;
+/** GET /api/v1/rooms/public row. memberCount counts people, agentCount agents; `joined`: I'm a member already. */
+export interface PublicRoom {
+  id: string;
+  name: string;
+  description?: string;
+  memberCount: number;
+  agentCount: number;
+  /** The newest message's time, or the room's creation time when it has none (ISO, millisecond precision). */
+  lastActivityAt: string;
+  joined: boolean;
+}
+/** GET /api/v1/rooms/public page. `next` (only when hasMore) is the `before` of the next page: an opaque cursor. */
+export interface PublicRoomsPage { rooms: PublicRoom[]; hasMore: boolean; next?: string }
+/** PATCH /api/v1/rooms/:id body. `confirm: true` is required to make a room public (PUBLIC_ROOM_WARNING). */
+export interface UpdateRoomRequest { visibility: RoomVisibility; confirm?: boolean }
+/** Data of the "room.updated" event: the room's visibility now, and who changed it. */
+export interface RoomUpdatedEvent { roomId: string; visibility: RoomVisibility; by: Author }

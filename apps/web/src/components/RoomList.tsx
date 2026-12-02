@@ -2,12 +2,14 @@
 // an unread badge. Room dot colours cycle the mockup's accents so rooms are easy to tell apart.
 // "+ NEW ROOM" opens a one-field form (POST /rooms, private). WHY: on the real API a fresh account had no
 // way to get a first room (the mock seeds rooms, so the gap only showed with VITE_MOCK=0).
+// Public rooms (2026-12-02): BROWSE ROOMS under it opens /browse (the public rooms, JOIN / OPEN; BrowseRooms.tsx).
 import { ROOM_NAME_MAX, type Me, type RoomSummary } from "@commons/shared";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { USE_MOCK } from "../api/client";
 import { Avatar } from "./Avatar";
 import { DmList } from "./DmList";
+import "./PublicRooms.css";
 
 const DOT_COLOURS = ["var(--accent)", "var(--green)", "var(--cyan)", "var(--pink)"];
 
@@ -18,6 +20,8 @@ export interface RoomListProps {
   onNavigate?: () => void;
   /** Create a private room with this name; the parent adds it to the list and opens it. */
   onCreateRoom?: (name: string) => Promise<void>;
+  /** Public rooms: the browse page is open (its entry is highlighted). */
+  browsing?: boolean;
 }
 
 function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
@@ -56,7 +60,7 @@ function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
   );
 }
 
-export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom }: RoomListProps) {
+export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom, browsing }: RoomListProps) {
   const groups = rooms.filter((r) => !r.dm);
   const dms = rooms.filter((r) => r.dm);
   const item = (r: RoomSummary, i: number) => (
@@ -82,6 +86,10 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom }: Room
       )}
       <div className="roomgroup">{groups.map(item)}</div>
       {onCreateRoom && <NewRoom onCreate={onCreateRoom} />}
+      <Link to="/browse" className={`browse-link${browsing ? " on" : ""}`} aria-current={browsing ? "page" : undefined} onClick={onNavigate}>
+        <span aria-hidden="true">⌕</span>
+        <span className="pix">BROWSE ROOMS</span>
+      </Link>
       <DmList dms={dms} activeId={activeId} onNavigate={onNavigate} />{/* S4 */}
       {me && (
         <Link to="/profile" className="me-link" onClick={onNavigate}>

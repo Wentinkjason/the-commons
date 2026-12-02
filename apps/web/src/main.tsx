@@ -1,5 +1,6 @@
 // The Commons web shell. Routes per docs/PHASE1-SPEC.md S6:
-// /signin, /signup, / (rooms + room view, /r/:roomId deep link), /invite/:code, /profile, /agents (PHASE2-SPEC A7a).
+// /signin, /signup, / (rooms + room view, /r/:roomId deep link), /invite/:code, /profile, /agents (PHASE2-SPEC A7a),
+// /browse (public rooms, 2026-12-02: HomePage's shell with the public list in the centre).
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -24,6 +25,7 @@ function App() {
         <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
         <Route path="/agents" element={<RequireAuth><AgentsPage /></RequireAuth>} />
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
+        <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

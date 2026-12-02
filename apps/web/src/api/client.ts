@@ -7,6 +7,7 @@
 // A7a (2026-12-02): the My agents calls (list, create, edit, rotate, revoke, delete) and the /mcp probe.
 // Room delete (2026-12-02): deleteRoom, listDeletedRooms, restoreRoom; the hub's room.deleted reaches handlers like any
 // room event, and its {op:"unsubscribed", left:true} after it makes the room not live (the R4 path).
+// Public rooms (2026-12-02): listPublicRooms, joinRoom, setRoomVisibility; room.updated reaches handlers like any room event.
 import type {
   AgentView,
   CreateAgentRequest,
@@ -16,6 +17,7 @@ import type {
   CreateRoomRequest,
   DeletedRoom,
   Invite,
+  PublicRoomsPage,
   InvitePreview,
   LoginRequest,
   MarkNotificationsReadRequest,
@@ -29,6 +31,7 @@ import type {
   Room,
   RoomMember,
   RoomSummary,
+  RoomVisibility,
   ServerEvent,
   SignupRequest,
 } from "@commons/shared";
@@ -72,6 +75,14 @@ export interface CommonsApi {
   deleteRoom(roomId: string, confirmName: string): Promise<void>;
   listDeletedRooms(): Promise<DeletedRoom[]>;
   restoreRoom(roomId: string): Promise<Room>;
+  /**
+   * Public rooms (PHASE1-SPEC S2, 2026-12-02): the rooms anyone signed in may join (`before` = the last page's `next`),
+   * joining one without a code (200 Room, already a member too), and the owner's switch (`confirm` must be true to make
+   * a room public; the API answers 400 with PUBLIC_ROOM_WARNING otherwise).
+   */
+  listPublicRooms(opts?: { before?: string; limit?: number }): Promise<PublicRoomsPage>;
+  joinRoom(roomId: string): Promise<Room>;
+  setRoomVisibility(roomId: string, visibility: RoomVisibility, confirm?: boolean): Promise<Room>;
   // S3 chat
   listMessages(roomId: string, opts?: { before?: string; limit?: number }): Promise<MessagePage>;
   /** PHASE2-SPEC "A3 mentions by id": `req.mentions` ids are the only way to mention an agent (the composer sends picks). */
@@ -486,6 +497,16 @@ export const httpApi: CommonsApi = {
   deleteRoom: (id, confirmName) => request("DELETE", `/rooms/${enc(id)}`, { confirmName }),
   listDeletedRooms: () => request("GET", "/rooms/deleted"),
   restoreRoom: (id) => request("POST", `/rooms/${enc(id)}/restore`),
+  listPublicRooms: (opts = {}) => {
+    const q = new URLSearchParams();
+    if (opts.before) q.set("before", opts.before);
+    if (opts.limit) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return request("GET", `/rooms/public${qs ? `?${qs}` : ""}`);
+  },
+  joinRoom: (id) => request("POST", `/rooms/${enc(id)}/join`),
+  setRoomVisibility: (id, visibility, confirm) =>
+    request("PATCH", `/rooms/${enc(id)}`, visibility === "public" ? { visibility, confirm: confirm === true } : { visibility }),
 
   listMessages: (id, opts = {}) => {
     const q = new URLSearchParams();

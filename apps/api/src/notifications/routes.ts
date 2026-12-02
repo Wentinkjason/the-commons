@@ -3,8 +3,9 @@
 //   GET  /api/v1/notifications?before=&limit=   -> NotificationsPage (mine, newest first, + my unread count)
 //   POST /api/v1/notifications/read {ids}|{all:true} -> { unread }   (no audit row: the reader's own bookkeeping)
 // The live half (notification.created on the user channel) is publishCreated in ./service.ts, called by chat.
-// Works when: notifications.test.ts passes. Stale when: notification kinds arrive, or A4b flags these routes for agents
-// (agents' rows are written by postMessage since "A3 mentions by id"; nothing lists them yet).
+// Phase 2 A4b: both routes are flagged for agents (`config: {agents: true}`): an agent lists and marks its own rows
+// (agent_id), never anyone else's (service.ts recipientWhere; notifications/agents.test.ts).
+// Works when: notifications.test.ts and notifications/agents.test.ts pass. Stale when: notification kinds arrive.
 // Test crew run 2: 401 in onRequest (bug 8); ids carry no schema length, so an over-long `before` is the service's 400
 // and an over-long id in `ids` is ignored like any id that isn't mine (bug 18).
 import type { FastifyInstance } from "fastify";
@@ -19,6 +20,7 @@ export async function notificationsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/notifications",
     {
       onRequest: requireActor,
+      config: { agents: true }, // A4b
       schema: {
         querystring: {
           type: "object",
@@ -36,6 +38,7 @@ export async function notificationsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/notifications/read",
     {
       onRequest: requireActor,
+      config: { agents: true }, // A4b
       schema: {
         body: {
           type: "object",

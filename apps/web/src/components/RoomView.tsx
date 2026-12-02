@@ -17,6 +17,7 @@
 // Repair 2026-12-02: the typing line carries AGENT after an agent's name too (components/typing-line.ts).
 // Test crew run 2 (bug 16): the @mention highlight uses the shared rule the API notifies with (mention-highlight.ts).
 // Room delete (2026-12-02): the owner's ⚙ menu in the header holds DELETE ROOM (components/RoomDelete.tsx).
+// Public rooms (2026-12-02): a PUBLIC / PRIVATE tag after the room's name, and MAKE PUBLIC… / MAKE PRIVATE in that menu.
 import type { Author, Invite, MentionRef, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
@@ -31,6 +32,7 @@ import { mentionSegments } from "./mention-highlight";
 import { NotificationBell } from "./NotificationBell";
 import { typerShown, typingParts } from "./typing-line";
 import { RoomMenu } from "./RoomDelete";
+import { VisibilityTag } from "./RoomVisibility";
 
 const PAGE = 50;
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
@@ -126,11 +128,13 @@ export interface RoomViewProps {
   onRead: (roomId: string, messageId: string) => void;
   /** Room delete (2026-12-02): my DELETE ROOM went through (204); the page leaves the room. Owner's ⚙ menu only. */
   onDeleted?: (roomId: string) => void;
+  /** Public rooms (2026-12-02): the owner's switch answered with this Room (HomePage updates the tag at once). */
+  onVisibility?: (room: Room) => void;
 }
 
 const EMPTY: FeedState = { messages: [], hasMore: false, loading: true, loadingOlder: false };
 
-export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembers, onRead, onDeleted }: RoomViewProps) {
+export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility }: RoomViewProps) {
   const [view, setView] = useState<FeedState>(EMPTY);
   const { messages, hasMore, loading, loadingOlder } = view;
   const [replyTo, setReplyTo] = useState<MessageView>();
@@ -241,7 +245,12 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
       <header className="roomhead">
         <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
         {room.dm && room.dmWith ? <DmTitle member={room.dmWith} /> : (
-          <span className="name pix">{room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
+          // Public rooms: the name and its PUBLIC / PRIVATE tag share one box, stacked on a narrow phone so the tag
+          // never squeezes the name out of the header (PublicRooms.css).
+          <span className="head-title">
+            <span className="name pix" title={`#${room.name}`}>{room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
+            <VisibilityTag room={room} />
+          </span>
         )}
         {room.description && <span className="desc">{room.description}</span>}
         <span className="head-spacer" />
@@ -249,7 +258,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
           <button type="button" className="voice pix" title="Voice arrives in a later phase">▶ VOICE · {inVoice} IN</button>
         )}
         {!room.dm && room.myRole !== "guest" && <InviteButton roomId={room.id} />}
-        {!room.dm && room.myRole === "owner" && onDeleted && <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} />}
+        {!room.dm && room.myRole === "owner" && onDeleted && (
+          <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} visibility={room.visibility} onVisibility={onVisibility} />
+        )}
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{members.length}</span> ☺
         </button>
