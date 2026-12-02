@@ -7,6 +7,9 @@
 // repair: a tab that missed room.deleted leaves the open room when a reload (after a reconnect, or after the hub
 // refused a subscribe for a listed room) no longer has it. Public rooms (2026-12-02): room.updated changes the room's
 // visibility in the list and the open room (the tag) with no reload; /browse opens no room and shows the public list.
+// Home page (2026-12-02): "/" opens no room and shows HomeView with this list (no redirect), member events bump its
+// WHO'S ONLINE re-read, the shell's empty keeper subscription outlives every re-subscribe, and a failed first load
+// shows the error page with TRY AGAIN. Repair (2026-12-02): YOUR ROOMS' activity order survives a visit to a room.
 // Why (test crew run 2, R6): no test imported HomePage, so nothing went red if the page stopped calling
 // subscribeRoomList (the random walk drives room-list-live.ts directly). The repo has no DOM or browser runner in
 // `npm test`, so the hooks are emulated instead of rendered.
@@ -85,12 +88,14 @@ const fake = vi.hoisted(() => ({
   markRead: vi.fn(async () => undefined),
   unsubscribed: vi.fn(),
   nav: vi.fn(),
+  /** The URL's params: a room by default; `{}` is "/" (the home page, 2026-12-02). */
+  params: { roomId: "r1" } as { roomId?: string },
 }));
 vi.mock("../api/client", () => ({ api: fake }));
 vi.mock("../auth", () => ({ useAuth: () => ({ me: { id: "u1", email: "me@example.com", displayName: "Me" }, refreshMe: () => undefined }) }));
 vi.mock("react-router-dom", () => ({
   Navigate: () => null,
-  useParams: () => ({ roomId: "r1" }),
+  useParams: () => fake.params,
   useLocation: () => ({ pathname: "/r/r1" }),
   useNavigate: () => fake.nav,
   Link: () => null,
@@ -98,6 +103,8 @@ vi.mock("react-router-dom", () => ({
 vi.mock("../components/MemberPanel", () => ({ MemberPanel: () => null }));
 vi.mock("../components/RoomList", () => ({ RoomList: () => null }));
 vi.mock("../components/RoomView", () => ({ RoomView: () => null }));
+vi.mock("../home/HomeView", () => ({ HomeView: () => null }));
+vi.mock("../home/ErrorPage", () => ({ ErrorPage: () => null }));
 vi.mock("../live/members", async (orig) => ({
   ...(await orig<typeof import("../live/members")>()),
   useMyProfileSync: () => () => undefined,
@@ -108,6 +115,9 @@ const { RoomList } = await import("../components/RoomList");
 const { MemberPanel } = await import("../components/MemberPanel");
 const { RoomView } = await import("../components/RoomView");
 const { BrowseRooms } = await import("../components/BrowseRooms");
+const { HomeView } = await import("../home/HomeView");
+const { ErrorPage } = await import("../home/ErrorPage");
+const { yourRooms } = await import("../home/home-state");
 
 /** The last tree HomePage returned (elements only: child components are never called, so their props are read here). */
 let tree: unknown;
@@ -158,6 +168,7 @@ async function render(props?: { browse?: boolean }) {
 afterEach(() => {
   h.unmount();
   vi.clearAllMocks();
+  fake.params = { roomId: "r1" };
 });
 
 describe("HomePage's room list is live (R6)", () => {
@@ -368,5 +379,95 @@ describe("HomePage's room list is live (R6)", () => {
     await render({ browse: true });
     expect(fake.nav).toHaveBeenCalledWith("/r/r7");
     expect(propsOf(RoomList)!.rooms.map((r: RoomSummary) => r.id)).toEqual(["r7", "r1", "r2"]);
+  });
+
+  // Home page (2026-12-02): "/" used to redirect to the first room (a <Navigate>); now it is the home page.
+  it("home page: \"/\" opens no room and shows the home page with the room list's own rows, never redirecting", async () => {
+    setup(rooms);
+    fake.params = {};
+    await render();
+    expect(fake.getRoom).not.toHaveBeenCalled();
+    expect(propsOf(RoomView)).toBeUndefined();
+    const home = propsOf(HomeView)!;
+    expect(home.rooms).toBe(propsOf(RoomList)!.rooms); // the same list: one source for the unread counts
+    expect(fake.nav).not.toHaveBeenCalled();
+    // A message in another room raises the unread the home card shows, as the room list's.
+    const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
+    handler({ event: "message.created", roomId: "r2", data: {}, at: "" });
+    await render();
+    expect(propsOf(HomeView)!.rooms.find((r: RoomSummary) => r.id === "r2").unread).toBe(1);
+    // Someone joins one of my rooms: WHO'S ONLINE is told to re-read (a new roommate may be online already).
+    const tick = propsOf(HomeView)!.memberTick as number;
+    handler({ event: "member.joined", roomId: "r2", data: { type: "user", id: "u5", name: "New", role: "member" }, at: "" });
+    await render();
+    expect(propsOf(HomeView)!.memberTick).toBe(tick + 1);
+    // JOIN from the home page adds the room and opens it, as BROWSE does.
+    propsOf(HomeView)!.onJoined({ id: "r8", name: "hot", visibility: "public", unread: 0, myRole: "member", createdAt: "2026-12-02T00:00:00Z" });
+    await render();
+    expect(fake.nav).toHaveBeenCalledWith("/r/r8");
+  });
+
+  it("home page: the shell holds one empty subscription from mount to unmount, so home <-> room never drops the socket", async () => {
+    setup(rooms);
+    const keeperOff = vi.fn();
+    fake.subscribe.mockImplementation((ids: string[]) => (ids.length === 0 ? keeperOff : fake.unsubscribed));
+    fake.params = {};
+    await render();
+    expect(fake.subscribe.mock.calls[0][0]).toEqual([]); // the keeper, first
+    const listSubs = () => fake.subscribe.mock.calls.filter((c) => (c[0] as string[]).length > 0).length;
+    const before = listSubs();
+    // Home -> a room -> home: the list re-subscribes each time (activeId changes); the keeper stays put throughout.
+    fake.params = { roomId: "r1" };
+    await render();
+    fake.params = {};
+    await render();
+    expect(listSubs()).toBeGreaterThan(before);
+    expect(fake.subscribe.mock.calls.filter((c) => (c[0] as string[]).length === 0)).toHaveLength(1);
+    expect(keeperOff).not.toHaveBeenCalled();
+    h.unmount(); // sign-out: the shell goes, and the keeper with it
+    expect(keeperOff).toHaveBeenCalledTimes(1);
+  });
+
+  // Repair (2026-12-02, reviewers): HomeView kept the activity order itself and is gone while a room is open, so coming
+  // home showed the order of the app's first GET /rooms: the room with the newest message (and the only unread) last,
+  // and my own post in the open room moved nothing. The shell keeps the stamps now and hands them to HomeView.
+  it("home page: YOUR ROOMS order survives a visit to a room (a message elsewhere, then my own post in the open room)", async () => {
+    setup([...rooms, { id: "r3", name: "three", visibility: "private", unread: 0 }]);
+    fake.params = { roomId: "r1" };
+    await render();
+    const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
+    handler({ event: "message.created", roomId: "r3", data: {}, at: "" }); // someone posts in r3 while r1 is open
+    await render();
+    fake.params = {};
+    await render();
+    const order = () => yourRooms(propsOf(HomeView)!.rooms, propsOf(HomeView)!.activity).rooms.map((r: RoomSummary) => r.id);
+    expect(order()).toEqual(["r3", "r1", "r2"]);
+    // My own post in r2 (message.created reaches the poster's tabs too), then home again.
+    fake.params = { roomId: "r2" };
+    await render();
+    (fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void)({ event: "message.created", roomId: "r2", data: {}, at: "" });
+    await render();
+    fake.params = {};
+    await render();
+    expect(order()).toEqual(["r2", "r3", "r1"]);
+    // A reconnect's fresh GET /rooms is the truth for everything before it was sent: the old stamps go.
+    fake.listRooms.mockResolvedValue([{ ...rooms[1] }, { ...rooms[0] }, { id: "r3", name: "three", visibility: "private", unread: 0 }]);
+    (fake.onReconnect.mock.calls.at(-1)![0] as () => void)();
+    await render();
+    expect(propsOf(HomeView)!.activity.size).toBe(0);
+    expect(order()).toEqual(["r2", "r1", "r3"]);
+  });
+
+  it("home page: a failed first load shows the error page (TRY AGAIN reads again), not a frozen LOADING", async () => {
+    setup(rooms);
+    fake.params = {};
+    fake.listRooms.mockRejectedValueOnce(new Error("network down"));
+    await render();
+    expect(propsOf(ErrorPage)).toMatchObject({ kind: "load", detail: "network down" });
+    propsOf(ErrorPage)!.onRetry();
+    await render();
+    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(propsOf(ErrorPage)).toBeUndefined();
+    expect(propsOf(HomeView)!.rooms.map((r: RoomSummary) => r.id)).toEqual(["r1", "r2"]);
   });
 });

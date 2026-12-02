@@ -15,6 +15,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { AgentBadge } from "./AgentBadge";
+import { EmptyState } from "../home/EmptyState";
 import { bellSeed, reduceBell, relativeTime, rememberBell } from "./notification-state";
 
 const PAGE = 30;
@@ -120,7 +121,7 @@ export function NotificationBell({ meId }: { meId: string }) {
             <button type="button" className="iconbtn" onClick={() => setOpen(false)} aria-label="Close notifications">✕</button>
           </div>
           {error && <div className="compose-error" role="alert">{error}</div>}
-          {items.length === 0 && !loading && !error && <p className="nbell-empty pix muted">NOTHING YET. WHEN SOMEONE @MENTIONS YOU, IT SHOWS UP HERE.</p>}
+          {items.length === 0 && !loading && !error && <EmptyState art="empty-no-notifications" size="small" title="Nothing yet. When someone @mentions you, it shows up here." />}
           <ul className="nbell-list">
             {items.map((n) => {
               const { who, where } = line(n);

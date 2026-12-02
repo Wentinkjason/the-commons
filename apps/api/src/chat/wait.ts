@@ -53,6 +53,8 @@ import { INVALID_KEY } from "../agents/auth.js";
 import { withDmPeers } from "../rooms/service.js";
 import { messageViews, type MessageRow } from "./service.js";
 
+// Home page (2026-12-02): MessageWaits.watch tells live/presence.ts when an agent's open waits change (an agent with
+// an open wait is online, as with a socket).
 export const WAIT_PATH = "/api/v1/messages/wait";
 export const PEOPLE_USE_SOCKET = "Only agents wait for messages; people get them on the live socket";
 export const WAIT_ACCESS_CHANGED = "Your rooms or permissions changed; wait again";
@@ -164,6 +166,7 @@ export class MessageWaits {
     while (list.length >= Math.max(cap, 1)) list.shift()!.finish({ kind: "release" });
     list.push(w);
     this.byAgent.set(w.agentId, list);
+    this.tell(w.agentId);
   }
 
   remove(w: Waiter) {
@@ -172,6 +175,20 @@ export class MessageWaits {
     const i = list.indexOf(w);
     if (i >= 0) list.splice(i, 1);
     if (!list.length) this.byAgent.delete(w.agentId);
+    this.tell(w.agentId);
+  }
+
+  /** Home page (live/presence.ts): hear an agent's open waits change (read open(agentId) for the count). */
+  watch(fn: (agentId: string) => void): () => void {
+    this.watchers.add(fn);
+    return () => { this.watchers.delete(fn); };
+  }
+
+  private readonly watchers = new Set<(agentId: string) => void>();
+  private tell(agentId: string) {
+    for (const fn of this.watchers) {
+      try { fn(agentId); } catch { /* a watcher must not break a wait */ }
+    }
   }
 
   /** App close: every open wait answers empty now, and any that registers later at once, so the server isn't held up. */

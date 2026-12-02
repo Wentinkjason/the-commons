@@ -218,6 +218,13 @@ const DOORS: Record<string, Door> = {
   "DELETE /api/v1/agents/:id/key": noRoom((w) => w.p.req("DELETE", `agents/${w.spareAgents[1]}/key`), 200),
   "POST /api/v1/admin/agents/:id/suspend": noRoom((w) => w.p.req("POST", `admin/agents/${w.agentId}/suspend`), 404),
   "POST /api/v1/admin/agents/:id/unsuspend": noRoom((w) => w.p.req("POST", `admin/agents/${w.agentId}/unsuspend`), 404),
+  // Home page (2026-12-02): who is online reads only undeleted shared rooms (live/presence.test.ts shows a member of
+  // the deleted room drop out with real sockets); here: it answers, never names the room, and an agent key is 403.
+  "GET /api/v1/presence": async (w) => {
+    await noRoom((x) => x.p.req("GET", "presence"), 200)(w);
+    await noRoom((x) => x.o.req("GET", "presence"), 200)(w);
+    expect((await bearer(w.key, "GET", "presence")).statusCode).toBe(403);
+  },
   // The socket: a subscribe to the deleted room is refused (no membership); room.deleted itself is in delete.test.ts.
   "GET /ws": async (w) => {
     const res = await w.p.req("GET", "/ws"); // a plain GET, no upgrade: the hub's own 404

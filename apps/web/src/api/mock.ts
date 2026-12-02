@@ -8,6 +8,7 @@
 // Room delete (2026-12-02): delete (owner, name typed), the deleted list and restore, as the API answers them.
 // Public rooms (2026-12-02): BROWSE lists public rooms (two seeded ones Jason isn't in), JOIN, and the owner's switch
 // with the API's rules and sentences (confirm required to go public, owner only, never a DM); no join rate limit here.
+// Home page (2026-12-02): the public list's sort=new and createdAt, and who is online (getPresence; no live changes).
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, roomConfirmMatches, validateSprite } from "@commons/shared";
 import type {
   AgentView,
@@ -495,10 +496,11 @@ export const mockApi: CommonsApi = {
       .map(({ r, joined }) => ({
         id: r.id, name: r.name, ...(r.description ? { description: r.description } : {}),
         memberCount: r.members.filter((x) => x.type === "user").length, agentCount: r.members.filter((x) => x.type === "agent").length,
-        lastActivityAt: lastAt(r), joined,
+        lastActivityAt: lastAt(r), createdAt: r.createdAt, joined,
       }))
-      .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt) || b.id.localeCompare(a.id));
-    const key = (x: PublicRoom) => `${Date.parse(x.lastActivityAt)}_${x.id}`;
+      // Home page (2026-12-02): sort "new" is newest made first with a `c` cursor, as the API.
+      .sort((a, b) => (opts.sort === "new" ? b.createdAt.localeCompare(a.createdAt) : b.lastActivityAt.localeCompare(a.lastActivityAt)) || b.id.localeCompare(a.id));
+    const key = (x: PublicRoom) => (opts.sort === "new" ? `c${Date.parse(x.createdAt)}_${x.id}` : `${Date.parse(x.lastActivityAt)}_${x.id}`);
     const start = opts.before ? all.findIndex((x) => key(x) === opts.before) + 1 : 0;
     const limit = opts.limit ?? 30;
     const page = all.slice(start, start + limit);
@@ -718,6 +720,20 @@ export const mockApi: CommonsApi = {
   onSessionEnded() { return () => undefined; }, // ...nor a server to end its session
   resumeLive() { /* nothing to resume */ },
   sendTyping() { /* the mock has no other clients to tell */ },
+  // Home page (2026-12-02), the API's rule: online people and agents who share a room with me (never me, never anyone in
+  // only a room I'm not in), by name; nobody comes or goes in the mock, so there are no presence events.
+  async getPresence() {
+    await wait(50); requireSession();
+    const seen = new Map<string, RoomMember>();
+    for (const r of rooms) for (const x of r.members) if (x.online && x.id !== ME_ID) seen.set(`${x.type}:${x.id}`, x);
+    const view = (x: RoomMember) => ({
+      type: x.type, id: x.id, name: x.name, isAgent: x.isAgent, ...(x.avatar ? { avatar: clone(x.avatar) } : {}),
+      ...(x.ownerName ? { ownerName: x.ownerName } : {}), ...(x.agent?.modelLabel ? { modelLabel: x.agent.modelLabel } : {}),
+    });
+    const all = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return { people: all.filter((x) => !x.isAgent).map(view), agents: all.filter((x) => x.isAgent).map(view), more: { people: 0, agents: 0 } };
+  },
+  onPresence() { return () => undefined; },
 };
 
 function toggleReaction(v: MessageView, emoji: string, on: boolean): Reaction[] {

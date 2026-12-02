@@ -48,6 +48,10 @@
 // retryAfter and the socket stays open. The socket cap is ctx.limits.table.socketsPerAgent. A5b's suspend publishes
 // agent.access "status", which closes the agent's sockets 4401. An upgrade that opens is one agent.read summary row
 // (livePlugin's `summaries`); frames are not requests and are not counted there.
+// Home page (2026-12-02, live/presence.ts, live/presence.test.ts): each trusted socket (a person's at once, an agent's
+// once its key re-check passed) counts in Presence until it closes, ends or is cut; Presence's online / offline edges go
+// out as the user-scoped "presence" event, only to people's sockets whose person shares an undeleted room with that
+// member at that moment (one database read per edge), never to the member and never to an agent socket.
 // Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: a new event type is added (an
 // agent never sees it until it is listed here), a new socket op (it is one call like the rest), or several API
 // processes run (then the throttle map, socket counts and call counters are per-process).
@@ -56,8 +60,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import { and, eq, inArray } from "drizzle-orm";
 import {
-  SUBSCRIBE_MAX_ROOMS, type Actor, type AgentScope, type EventName, type MessageView, type RoomMember, type ServerEvent,
-  type SubscribedAck, type TypingEvent, type UnsubscribedAck,
+  SUBSCRIBE_MAX_ROOMS, type Actor, type AgentScope, type EventName, type MessageView, type PresenceEvent, type RoomMember,
+  type ServerEvent, type SubscribedAck, type TypingEvent, type UnsubscribedAck,
 } from "@commons/shared";
 import { roomMembers } from "../db/schema.js";
 import { authorOf, canonId, isUuid, keyOf, requireActor, type Ctx, type MemberRow } from "../core/common.js";
@@ -68,6 +72,7 @@ import { AGENT_LIMITS, RateLimitError, type AgentLimits } from "../core/limits.j
 import type { AuditSummaries } from "../audit/summaries.js";
 import { personalize, type ReactionBusData, type ReactionEventData } from "../chat/reactions.js";
 import type { AgentAccessEvent, BusEvent, EventMeta } from "./bus.js";
+import { memberOfKey, peopleSharingWith, presenceViews, type Presence } from "./presence.js";
 
 /** The hub's path: the only route that may upgrade to a websocket (app.ts refuses an upgrade anywhere else, bug 9). */
 export const LIVE_PATH = "/ws";
@@ -164,6 +169,8 @@ interface Conn {
   ops?: number[];
   /** A4a repair: the key is being re-read after attach. Nothing is sent to the socket and its frames wait meanwhile. */
   checking?: boolean;
+  /** Home page: this socket is counted in Presence (once, from when it is trusted until it is gone). */
+  counted?: boolean;
 }
 
 /**
@@ -179,12 +186,52 @@ export class LiveHub {
   private unsubscribeMembers: () => void;
   private unsubscribeSessions: () => void;
   private unsubscribeAgentAccess: () => void;
+  private unsubscribePresence: () => void;
+  /** Home page: presence events go out one at a time, in the order the edges happened. */
+  private presenceChain: Promise<void> = Promise.resolve();
 
-  constructor(private ctx: Ctx, private nowMs: () => number = Date.now) {
+  constructor(private ctx: Ctx, private nowMs: () => number = Date.now, private presence?: Presence) {
     this.unsubscribeBus = ctx.bus.subscribe((ev, meta) => this.deliver(ev, meta));
     this.unsubscribeMembers = ctx.bus.subscribeMembers((key, ev) => this.deliverToMember(key, ev));
     this.unsubscribeSessions = ctx.bus.subscribeSessionEnded((sessionId) => this.dropSession(sessionId));
     this.unsubscribeAgentAccess = ctx.bus.subscribeAgentAccess((ev) => this.dropAgent(ev));
+    this.unsubscribePresence = presence?.onChange((key, online) => {
+      this.presenceChain = this.presenceChain.then(() => this.announcePresence(key, online)).catch(() => undefined);
+    }) ?? (() => undefined);
+  }
+
+  /** Home page: count a trusted socket in Presence (people at once, an agent after its key re-check). */
+  private count(conn: Conn) {
+    if (conn.counted || conn.ended || !this.presence) return;
+    conn.counted = true;
+    this.presence.socketOpened(conn.key);
+  }
+
+  private uncount(conn: Conn) {
+    if (!conn.counted) return;
+    conn.counted = false;
+    this.presence?.socketClosed(conn.key);
+  }
+
+  /**
+   * Home page (live/presence.ts): `key` went online or offline. The event goes to the people with a socket here who
+   * share an undeleted room with that member now (read from the database at this moment, so a leave or a delete stops
+   * it), never to the member themselves and never to an agent socket. One user-scoped event: roomId "".
+   */
+  private async announcePresence(key: string, online: boolean) {
+    const listening = new Set<string>();
+    for (const c of this.conns) if (c.actor.type === "user" && c.key !== key && !c.ended) listening.add(c.actor.id);
+    if (!listening.size) return;
+    const member = memberOfKey(key);
+    const sharers = await peopleSharingWith(this.ctx.db, member, [...listening]);
+    if (!sharers.size) return;
+    const [view] = await presenceViews(this.ctx.db, [member]);
+    if (!view) return;
+    const ev: ServerEvent<PresenceEvent> = { event: "presence", roomId: "", data: { member: view, online }, at: new Date(this.nowMs()).toISOString() };
+    for (const c of this.conns) {
+      if (c.actor.type !== "user" || !sharers.has(c.actor.id) || c.checking || !this.alive(c)) continue;
+      this.send(c, ev);
+    }
   }
 
   get connectionCount() {
@@ -243,10 +290,11 @@ export class LiveHub {
       ...(session ? { sessionId: session.id, expiresAtMs: session.expiresAt.getTime() } : {}),
     };
     this.conns.add(conn);
+    if (!recheck) this.count(conn); // Home page: online from now (an agent's socket once its key re-check passed)
     if (recheck) {
       conn.checking = true;
       conn.queue = recheck().then(
-        () => { conn.checking = false; },
+        () => { conn.checking = false; this.count(conn); },
         (e: unknown) => {
           // 401 (key gone, wrong address) or 403 (suspended): what the upgrade itself would answer now.
           if (e instanceof HttpError && (e.status === 401 || e.status === 403)) this.end(conn, AGENT_KEY_CLOSE, "Agent key or status changed");
@@ -296,8 +344,8 @@ export class LiveHub {
         }
       });
     });
-    socket.on("close", () => this.conns.delete(conn));
-    socket.on("error", () => this.conns.delete(conn));
+    socket.on("close", () => { this.conns.delete(conn); this.uncount(conn); });
+    socket.on("error", () => { this.conns.delete(conn); this.uncount(conn); });
   }
 
   close() {
@@ -305,6 +353,8 @@ export class LiveHub {
     this.unsubscribeMembers();
     this.unsubscribeSessions();
     this.unsubscribeAgentAccess();
+    this.unsubscribePresence();
+    for (const conn of this.conns) this.uncount(conn);
     this.conns.clear();
   }
 
@@ -352,6 +402,7 @@ export class LiveHub {
     conn.ended = true;
     conn.rooms.clear();
     this.conns.delete(conn);
+    this.uncount(conn);
     const { socket } = conn;
     try {
       socket.close(code, reason);
@@ -378,6 +429,7 @@ export class LiveHub {
     conn.ended = true;
     conn.rooms.clear();
     this.conns.delete(conn);
+    this.uncount(conn);
     try {
       conn.socket.terminate();
     } catch {
@@ -657,9 +709,9 @@ function sameOrigin(req: FastifyRequest): boolean {
  * plugin and onResponse never runs for it, so the wsHandler counts that one read here. Frames are not requests and are
  * never counted (live/agents-limits.test.ts).
  */
-export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries }) {
-  const { summaries, ...ctx } = opts;
-  const hub = new LiveHub(ctx);
+export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries; presence?: Presence }) {
+  const { summaries, presence, ...ctx } = opts;
+  const hub = new LiveHub(ctx, Date.now, presence);
   app.addHook("onClose", async () => hub.close());
 
   // A handshake the ws library refuses (bad Sec-WebSocket-Version or -Key, ...) was answered in plain text; with a

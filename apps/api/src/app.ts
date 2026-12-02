@@ -18,6 +18,8 @@
 // Room delete (2026-12-02): rooms/delete.ts's routes and its purge (at start, then daily; BuildAppOptions.roomPurge).
 // Phase 2 A4b: chat/wait.ts (GET /messages/wait, BuildAppOptions.waits); app close releases its open waits first.
 // Public rooms (2026-12-02): rooms/public.ts's routes and its join limiter (BuildAppOptions.joinLimiter).
+// Home page (2026-12-02): live/presence.ts (who is online: the hub's sockets and the waits feed one Presence; GET
+// /presence; BuildAppOptions.presence).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -43,6 +45,7 @@ import { RoomPurge, roomDeletePlugin } from "./rooms/delete.js";
 import { MessageWaits, waitPlugin } from "./chat/wait.js";
 import { publicRoomsPlugin } from "./rooms/public.js";
 import { LoginLimiter } from "./accounts/rate-limit.js";
+import { Presence, presencePlugin } from "./live/presence.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -89,6 +92,8 @@ export interface BuildAppOptions {
   waits?: MessageWaits;
   /** Public rooms (2026-12-02, rooms/public.ts): joins per person, default JOINS_PER_MINUTE a minute; tests pass a clock. */
   joinLimiter?: LoginLimiter;
+  /** Home page (2026-12-02, live/presence.ts): who is online; tests pass `new Presence({ graceMs })` for a short grace. */
+  presence?: Presence;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -208,6 +213,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // Phase 2 A4b: GET /messages/wait and its one registry; app close answers every open wait first (preClose, before
     // the server waits for in-flight requests), so a stop isn't held up 25 s.
     const waits = opts.waits ?? new MessageWaits();
+    // Home page: one Presence per app. An agent with an open wait is online (as with a socket); closed before the
+    // waits end, so app close announces nobody offline.
+    const presence = opts.presence ?? new Presence();
+    const offWaits = waits.watch((agentId) => presence.setWaiting(`agent:${agentId}`, waits.open(agentId) > 0));
+    app.addHook("preClose", async () => { offWaits(); presence.close(); });
     app.register(waitPlugin, { ctx, waits });
     app.addHook("preClose", async () => waits.endAll());
     app.register(dmsPlugin, ctx); // S4 fills it
@@ -215,7 +225,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter }); // Phase 2 A1a, A1b
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
     const summaries = opts.auditSummaries ?? new AuditSummaries();
-    app.register(livePlugin, { ...ctx, summaries });
+    app.register(livePlugin, { ...ctx, summaries, presence });
+    app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).
     app.register(adminPlugin, ctx);
     app.register(auditPlugin, ctx);

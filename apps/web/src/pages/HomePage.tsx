@@ -18,11 +18,15 @@
 // Public rooms repair (2026-12-02, verifier): the re-read list after a reconnect also corrects the open room's tag (a
 // missed room.updated), a room of mine going public that isn't open (or that this tab missed) gets a notice bar, and
 // /browse empties the right rail instead of keeping the last room's members.
+// Home page (2026-12-02, PHASE1-SPEC "Home page"): "/" no longer redirects to the first room: the centre shows the home
+// page (home/HomeView.tsx) with this shell's room list, socket and drawers around it; /r/:roomId and /browse are as
+// before. The shell holds an empty subscription (home/keep-live.ts) so the socket survives home <-> room; the first
+// GET /rooms ends the load screen (home/load-gate.ts), and its failure shows the error page.
 import { ROOM_RESTORE_DAYS, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { applyRoomDeleted, nextRoomPath } from "../live/room-delete";
 import "../components/RoomDelete.css";
 import { api } from "../api/client";
@@ -35,6 +39,11 @@ import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, u
 import { roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
 import { applyRoomUpdated, applyRoomUpdatedToRoom, visibilityNotice, wentPublic } from "../live/public-rooms";
 import { BrowseRooms } from "../components/BrowseRooms";
+import { HomeView } from "../home/HomeView";
+import { ErrorPage } from "../home/ErrorPage";
+import { bootGate } from "../home/load-gate";
+import { keepLive } from "../home/keep-live";
+import { useRoomActivity } from "../home/room-activity";
 
 export function HomePage({ browse = false }: { browse?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
@@ -46,13 +55,29 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
   const [members, setMembers] = useState<RoomMember[]>([]);
   const [drawer, setDrawer] = useState<"rooms" | "members" | null>(null);
   const [error, setError] = useState<string>();
+  // Home page (2026-12-02): the first GET /rooms is the load screen's "first data" (home/load-gate.ts); if it fails the
+  // shell shows the error page with TRY AGAIN (`tries` re-runs the read) instead of a frozen picture.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [tries, setTries] = useState(0);
+  // Home page: counts member.joined / member.left in my rooms; WHO'S ONLINE re-reads on it (a new roommate may be online).
+  const [memberTick, setMemberTick] = useState(0);
+  // Home page repair (2026-12-02): YOUR ROOMS' activity order is kept here, not in HomeView (gone while a room is open).
+  const activity = useRoomActivity(rooms);
+
+  // Home page: one subscription with no rooms for as long as the shell is mounted, so going between home and a room
+  // never leaves the live socket without a handler (it would close and dial again). Before the room list's effect.
+  useEffect(() => keepLive(api), []);
 
   useEffect(() => {
-    api.listRooms().then(setRooms).catch((e) => setError(e instanceof Error ? e.message : "Couldn't load rooms."));
-  }, []);
+    api.listRooms()
+      .then((list) => { setRooms(list); setLoadFailed(false); bootGate.dataReady(); })
+      .catch((e) => { setError(e instanceof Error ? e.message : "Couldn't load rooms."); setLoadFailed(true); bootGate.failed(); });
+  }, [tries]);
 
-  // Public rooms: on /browse no room is open (the centre shows the public list).
-  const activeId = browse ? undefined : roomId ?? rooms?.find((r) => !r.dm)?.id ?? rooms?.[0]?.id;
+  // Public rooms: on /browse no room is open (the centre shows the public list). Home page (2026-12-02): "/" opens no
+  // room either: the centre shows the home page (it used to redirect to the first room).
+  const home = !browse && !roomId;
+  const activeId = browse || home ? undefined : roomId;
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
 
   // Room delete (2026-12-02): a room.deleted event (any member's tab, any device) or my own DELETE ROOM's 204 drops the
@@ -94,8 +119,10 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
     st.busy = true;
     let tries = 0;
     const attempt = () => {
+      const since = activity.sent();
       api.listRooms()
         .then((list) => {
+          activity.reloaded(since); // the fresh order holds everything older (home/room-activity.ts)
           // Room delete repair (2026-12-02, verifier): a tab that missed room.deleted (socket down at the time, or the
           // event fell between the list's unsubscribe and re-subscribe) learns it here: the open room was listed and
           // the fresh list lacks it, so leave it the way room.deleted does instead of keeping a dead room on screen.
@@ -121,7 +148,7 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
         });
     };
     attempt();
-  }, [roomGone]);
+  }, [roomGone]); // eslint-disable-line react-hooks/exhaustive-deps -- activity's callbacks are stable
   // A7b review (findings 3 and 5): the open room's members and the room itself (my role, its agent settings) re-read
   // after anything this tab may have missed: the socket came back after a drop (a member.* event in the gap is lost for
   // good otherwise), or my own agent change went through (RoomAgents calls it after a 2xx; its live event may not reach
@@ -164,6 +191,9 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
   useEffect(() => {
     return subscribeRoomList(api, rooms, (ev) => {
       if (!rooms) return;
+      // Home page: someone joined or left one of my rooms, so who shares a room with me may have changed.
+      if (ev.event === "member.joined" || ev.event === "member.left") setMemberTick((t) => t + 1);
+      if (ev.event === "message.created") activity.message(ev.roomId); // any room, the open one and my own posts too
       if (ev.event === "room.deleted") {
         roomGone(ev.roomId, false); // a room the list doesn't have is already gone: nothing to reload
       } else if (ev.event !== "notification.created" && !rooms.some((r) => r.id === ev.roomId)) {
@@ -230,7 +260,9 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
     setRoom((prev) => applyRoomUpdatedToRoom(prev, d));
   }, []);
 
-  if (!browse && rooms && rooms.length > 0 && !roomId && activeId) return <Navigate to={`/r/${activeId}`} replace />;
+  if (loadFailed && !rooms) {
+    return <ErrorPage kind="load" detail={error} onRetry={() => { setLoadFailed(false); setError(undefined); setTries((t) => t + 1); }} />;
+  }
 
   return (
     <div className={`app${drawer ? ` drawer-${drawer}` : ""}`}>
@@ -254,6 +286,10 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
         {browse ? (
           // Keyed on the navigation: clicking BROWSE ROOMS again (already on /browse) reads the list afresh.
           <BrowseRooms key={loc.key} onJoined={onJoined} onOpen={(id) => nav(`/r/${id}`)} onOpenRooms={() => setDrawer("rooms")} />
+        ) : home ? (
+          // Home page (2026-12-02): your rooms (this list, so the unread counts are the room list's), what's hot, new,
+          // who's online. Keyed on the navigation so clicking HOME again reads the public lists afresh.
+          <HomeView key={loc.key} rooms={rooms} activity={activity.stamps} me={me} memberTick={memberTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} />
         ) : room && me ? (
           <RoomView
             key={room.id}

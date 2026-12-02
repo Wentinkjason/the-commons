@@ -65,7 +65,7 @@ describe("public-rooms rules", () => {
     const now = Date.parse("2026-12-02T10:10:00.000Z");
     expect(publicRoomMeta({ memberCount: 1, agentCount: 0, lastActivityAt: "2026-12-02T10:09:50.000Z" }, now)).toBe("1 person · active just now");
     expect(publicRoomMeta({ memberCount: 3, agentCount: 2, lastActivityAt: "2026-12-02T10:05:00.000Z" }, now)).toBe("3 people · 2 agents · active 5 min ago");
-    const r = (id: string) => ({ id, name: id, memberCount: 1, agentCount: 0, lastActivityAt: "2026-12-02T10:00:00.000Z", joined: false });
+    const r = (id: string) => ({ id, name: id, memberCount: 1, agentCount: 0, lastActivityAt: "2026-12-02T10:00:00.000Z", createdAt: "2026-12-01T10:00:00.000Z", joined: false });
     expect(mergePublicPages([r("a"), r("b")], [r("b"), r("c")]).map((x) => x.id)).toEqual(["a", "b", "c"]);
   });
 });

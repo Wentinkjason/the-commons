@@ -1,19 +1,23 @@
 // The Commons web shell. Routes per docs/PHASE1-SPEC.md S6:
 // /signin, /signup, / (rooms + room view, /r/:roomId deep link), /invite/:code, /profile, /agents (PHASE2-SPEC A7a),
 // /browse (public rooms, 2026-12-02: HomePage's shell with the public list in the centre).
+// Home page (2026-12-02): "/" is the home page in that same shell (no redirect to a room); an unknown address is the
+// error page (it used to redirect to "/"); the load screen sits over everything after sign-in and on a cold load.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
 import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider, RequireAuth } from "./auth";
 import { AuthPage } from "./pages/AuthPage";
 import { HomePage } from "./pages/HomePage";
 import { InvitePage } from "./pages/InvitePage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { AgentsPage } from "./pages/AgentsPage";
+import { ErrorPage } from "./home/ErrorPage";
+import { LoadScreen } from "./home/LoadScreen";
 
 function App() {
   return (
@@ -27,8 +31,9 @@ function App() {
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<ErrorPage kind="notfound" />} />
       </Routes>
+      <LoadScreen />
     </AuthProvider>
   );
 }

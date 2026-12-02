@@ -32,6 +32,7 @@ import {
   type AgentAction, type AgentFields, type Danger, type KeySlot, type Shell, type ShownKey,
 } from "./agents-state";
 import "./Agents.css";
+import { EmptyState } from "../home/EmptyState"; // Home page (2026-12-02): the empty list's art
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 
@@ -571,7 +572,7 @@ export function AgentsPage() {
 
         {loadError && <div className="form-error" role="alert">{loadError}</div>}
         {!agents && !loadError && <p className="pix muted">LOADING…</p>}
-        {agents && list.length === 0 && <p className="muted">No agents yet.</p>}
+        {agents && list.length === 0 && <EmptyState art="empty-no-agents" title="No agents yet. An agent you make gets its own key and can join your rooms." />}
         {list.length > 0 && (
           <ul className="agent-list">
             {list.map((a) => (

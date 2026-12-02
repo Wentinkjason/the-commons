@@ -156,3 +156,31 @@ describe("mock API: my agents", () => {
     expect(await api.mcpAvailable()).toBe(false);
   });
 });
+
+// Home page (2026-12-02): the mock follows the API's rules for NEW ROOMS and WHO'S ONLINE.
+describe("mock API: the home page", () => {
+  it("public rooms by sort=new are newest made first with createdAt; sort=active (the default) is unchanged", async () => {
+    await mockApi.login({ email: "jason@example.com", password: "long enough password" });
+    const fresh = (await mockApi.listPublicRooms({ sort: "new", limit: 100 })).rooms;
+    const times = fresh.map((r) => Date.parse(r.createdAt));
+    expect(times.every((t) => !Number.isNaN(t))).toBe(true);
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+    const plain = (await mockApi.listPublicRooms({ limit: 100 })).rooms.map((r) => r.id);
+    expect((await mockApi.listPublicRooms({ sort: "active", limit: 100 })).rooms.map((r) => r.id)).toEqual(plain);
+  });
+
+  it("who's online: people and agents online in a room I'm in, never me, never someone offline", async () => {
+    await mockApi.login({ email: "jason@example.com", password: "long enough password" });
+    const me = await mockApi.me();
+    const l = await mockApi.getPresence();
+    const all = [...l.people, ...l.agents];
+    expect(all.map((m) => m.id)).not.toContain(me.id);
+    expect(l.people.every((m) => !m.isAgent)).toBe(true);
+    expect(l.agents.every((m) => m.isAgent)).toBe(true);
+    expect(all.map((m) => m.name)).not.toContain("Alex"); // offline in the seed
+    expect(l.people.map((m) => m.name)).toContain("Sam");
+    expect(l.agents.length).toBeGreaterThan(0);
+    expect(JSON.stringify(l)).not.toContain("@example.com");
+    expect(l.more).toEqual({ people: 0, agents: 0 });
+  });
+});

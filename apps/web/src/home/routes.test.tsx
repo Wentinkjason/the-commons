@@ -1,0 +1,104 @@
+// What: the routing decision of the home page (PHASE1-SPEC "Home page", 2026-12-02), on the app's REAL route table: it
+// imports main.tsx (react-dom/client is replaced so nothing mounts, and the App it renders is taken from that call) and
+// renders it with react-dom/server at each address. Every old deep link still reaches the same page (/r/:roomId the
+// room shell with that room, /browse, /invite/:code, /profile, /agents, /signin, /signup); "/" is the shell's home when
+// signed in and the sign-in page (via the real RequireAuth) when not; an unknown address is the error page with a way
+// home, signed in or not.
+// Why: "/" used to redirect to the first room and an unknown address to "/"; this pins what replaced them, and that
+// nothing else moved.
+// How to tell it works: `npm test -w apps/web`. Stale when: a route is added or moved in main.tsx (add its line here).
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { ReactElement } from "react";
+import { renderToString } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+
+const h = vi.hoisted(() => ({
+  root: null as ReactElement | null,
+  auth: { me: undefined as unknown, ready: true },
+}));
+
+vi.mock("react-dom/client", () => ({ createRoot: () => ({ render: (el: ReactElement) => { h.root = el; } }) }));
+vi.mock("react-router-dom", async (orig) => {
+  const real = await orig<typeof import("react-router-dom")>();
+  return { ...real, Navigate: ({ to }: { to: string }) => <span>NAVIGATE {to}</span> };
+});
+vi.mock("./LoadScreen", () => ({ LoadScreen: () => null }));
+vi.mock("../pages/HomePage", async () => {
+  const { useParams } = await import("react-router-dom");
+  return {
+    HomePage: ({ browse }: { browse?: boolean }) => {
+      const { roomId } = useParams();
+      return <div>SHELL {browse ? "browse" : roomId ? `room=${roomId}` : "home"}</div>;
+    },
+  };
+});
+vi.mock("../pages/AuthPage", () => ({ AuthPage: ({ mode }: { mode: string }) => <div>AUTH {mode}</div> }));
+vi.mock("../pages/InvitePage", () => ({ InvitePage: () => <div>INVITE</div> }));
+vi.mock("../pages/ProfilePage", () => ({ ProfilePage: () => <div>PROFILE</div> }));
+vi.mock("../pages/AgentsPage", () => ({ AgentsPage: () => <div>AGENTS</div> }));
+vi.mock("../auth", async (orig) => {
+  const real = await orig<typeof import("../auth")>();
+  const value = () => ({ ...h.auth, login: async () => undefined, signup: async () => undefined, logout: async () => undefined,
+    updateMe: async () => undefined, refreshMe: async () => undefined, recheckMe: async () => undefined });
+  return {
+    ...real,
+    // The session as the test sets it; the real RequireAuth reads it through the real context.
+    AuthProvider: ({ children }: { children: ReactElement }) => <real.AuthContext.Provider value={value() as never}>{children}</real.AuthContext.Provider>,
+  };
+});
+
+let App: () => ReactElement;
+beforeAll(async () => {
+  // react-router's <Link> uses useLayoutEffect, which React warns about under a server render; nothing else is muted.
+  const error = console.error.bind(console);
+  vi.spyOn(console, "error").mockImplementation((msg?: unknown, ...rest: unknown[]) => {
+    if (String(msg).includes("useLayoutEffect does nothing on the server")) return;
+    error(msg, ...rest);
+  });
+  vi.stubGlobal("document", { getElementById: () => ({}) });
+  await import("../main");
+  // <StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>
+  const router = (h.root!.props as { children: ReactElement }).children;
+  App = ((router.props as { children: ReactElement }).children.type) as () => ReactElement;
+});
+afterAll(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+function at(path: string): string {
+  return renderToString(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>).replace(/<!-- -->/g, "");
+}
+const ROOM = "0a1b2c3d-0000-4000-8000-000000000000";
+
+describe("routes (main.tsx)", () => {
+  it("signed in: every old deep link reaches the same page, and \"/\" is the shell's home page", () => {
+    h.auth = { me: { id: "u1", displayName: "Me" }, ready: true };
+    expect(at("/")).toContain("SHELL home");
+    expect(at(`/r/${ROOM}`)).toContain(`SHELL room=${ROOM}`);
+    expect(at("/browse")).toContain("SHELL browse");
+    expect(at("/invite/abc123")).toContain("INVITE");
+    expect(at("/profile")).toContain("PROFILE");
+    expect(at("/agents")).toContain("AGENTS");
+    expect(at("/signin")).toContain("AUTH signin");
+    expect(at("/signup")).toContain("AUTH signup");
+  });
+
+  it("signed out: \"/\" and a room go to sign-in with the way back kept; sign-in itself shows", () => {
+    h.auth = { me: undefined, ready: true };
+    expect(at("/")).toContain("NAVIGATE /signin?next=%2F");
+    expect(at(`/r/${ROOM}`)).toContain(`NAVIGATE /signin?next=${encodeURIComponent(`/r/${ROOM}`)}`);
+    expect(at("/invite/abc123")).toContain(`NAVIGATE /signin?next=${encodeURIComponent("/invite/abc123")}`);
+    expect(at("/signin")).toContain("AUTH signin");
+  });
+
+  it("an unknown address is the error page with a way home (signed in or not), never a silent redirect", () => {
+    for (const me of [{ id: "u1", displayName: "Me" }, undefined]) {
+      h.auth = { me, ready: true };
+      for (const path of ["/nope", "/r/x/y", "/rooms", "/browse/more"]) {
+        const html = at(path);
+        expect(html, path).toContain("There&#x27;s nothing at this address.");
+        expect(html, path).toMatch(/<a[^>]+href="\/"[^>]*>GO HOME<\/a>/);
+        expect(html, path).toContain('src="/art/error-tangled.jpg"');
+        expect(html, path).not.toContain("NAVIGATE");
+      }
+    }
+  });
+});

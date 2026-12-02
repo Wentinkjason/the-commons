@@ -226,8 +226,9 @@ describe("GET /rooms/public", () => {
     const msg = (await p.req("POST", `rooms/${roomId}/messages`, { body: "public hello" })).json() as { createdAt: string };
     page = await list(stranger, "?limit=100");
     const row = page.rooms.find((r) => r.id === roomId)!;
-    const name = (await o.req("GET", `rooms/${roomId}`)).json().name as string;
-    expect(row).toEqual({ id: roomId, name, memberCount: 4, agentCount: 1, lastActivityAt: msg.createdAt, joined: false });
+    const { name, createdAt } = (await o.req("GET", `rooms/${roomId}`)).json() as { name: string; createdAt: string };
+    // Home page (2026-12-02): every row also says when the room was made (NEW ROOMS sorts on it).
+    expect(row).toEqual({ id: roomId, name, memberCount: 4, agentCount: 1, lastActivityAt: msg.createdAt, createdAt, joined: false });
     expect(page.rooms.map((r) => r.id)).not.toContain(privateRoom);
     // A member sees joined: true; the newest activity is first.
     const mine = await list(p, "?limit=100");

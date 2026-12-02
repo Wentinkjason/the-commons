@@ -62,6 +62,9 @@ export function useAuth(): AuthState {
   return v;
 }
 
+/** Home page (2026-12-02): exported for routes.test.tsx only, which renders the real RequireAuth under a given session. */
+export { Ctx as AuthContext };
+
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { me, ready } = useAuth();
   const loc = useLocation();

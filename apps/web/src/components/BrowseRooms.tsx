@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PublicRoom, Room } from "@commons/shared";
 import { api } from "../api/client";
 import { mergePublicPages, publicRoomMeta } from "../live/public-rooms";
+import { joinPublicRoom } from "../live/join-room";
 import "./PublicRooms.css";
 
 const PAGE = 30;
@@ -41,15 +42,13 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
     if (busy) return;
     setBusy(r.id);
     setError(undefined);
-    try {
-      onJoined(await api.joinRoom(r.id));
-    } catch (err) {
-      // A 404 here: the room went private or was deleted since the list was read. Say so and re-read the list.
-      const gone = (err as { status?: number }).status === 404;
-      setError(gone ? `#${r.name} isn't open to join any more.` : err instanceof Error ? err.message : "Couldn't join the room.");
-      if (gone) void load();
-      setBusy(undefined);
-    }
+    // Home page (2026-12-02): the rule lives in live/join-room.ts, shared with the home page's JOIN.
+    const out = await joinPublicRoom(api, r);
+    if (out.ok) { onJoined(out.room); return; }
+    // A 404 here: the room went private or was deleted since the list was read. Say so and re-read the list.
+    setError(out.message);
+    if (out.gone) void load();
+    setBusy(undefined);
   }
 
   async function more() {

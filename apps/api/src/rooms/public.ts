@@ -4,6 +4,8 @@
 // is the auth hook's default-deny 403: an agent joins a room only when its owner adds it, under the room's agent policy).
 // Why: Jason asked in the live app (2026-12-02) for "a toggle to make a room private or public". Before this every room
 // was invite-only: rooms.visibility was stored on create and nothing read it.
+// Home page (2026-12-02): `sort=new` (newest made first, its own `c`-cursor) and `createdAt` on every row, for NEW ROOMS
+// (rooms/public-sort.test.ts); the list's rule (public, not deleted, not a DM) is the same WHERE for both orders.
 // How to tell it works: rooms/public.test.ts (every status code, the switch's role matrix, paging, live events, the
 // join limit), rooms/delete-doors.test.ts (a deleted public room: not listed, not joinable), core/lock-order.test.ts.
 // What makes it stale: Phase 3 M1 (a demotion that sticks: joinPublicRoom must seat a capped person as a guest) and M3
@@ -14,7 +16,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import {
   PUBLIC_ROOM_WARNING,
-  type Actor, type PublicRoom, type PublicRoomsPage, type Room, type RoomVisibility, type UpdateRoomRequest,
+  type Actor, type PublicRoom, type PublicRoomsPage, type PublicRoomsSort, type Room, type RoomVisibility, type UpdateRoomRequest,
 } from "@commons/shared";
 import { roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -55,35 +57,48 @@ const notDm = sql`coalesce("rooms"."settings"->'dm' = 'true'::jsonb, false) = fa
  * .next). Why not a room id: a room's activity moves while someone pages, so "the rows after room X" read later would
  * hand back rows already shown; a fixed (time, id) pair can't, because activity only ever moves a room up the list.
  */
-const CURSOR = /^(\d{1,16})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-function parseCursor(before: string): { ms: number; id: string } | null {
+const CURSOR = /^(c?)(\d{1,16})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+/**
+ * Home page (2026-12-02): `sort=new` orders by creation and its cursor is `c<created ms>_<id>`; the `c` keeps a cursor of
+ * one order from being read as the other's (a mixed one is the same 400 as any foreign string).
+ */
+function parseCursor(before: string, sort: PublicRoomsSort): { ms: number; id: string } | null {
   const m = CURSOR.exec(before);
-  return m ? { ms: Number(m[1]), id: m[2].toLowerCase() } : null;
+  // The prefix is read case-blind like the rest (repair, 2026-12-02): an upper-case "C" cursor is still a new cursor.
+  if (!m || (m[1].toLowerCase() === "c") !== (sort === "new")) return null;
+  return { ms: Number(m[2]), id: m[3].toLowerCase() };
 }
+// A room's creation time, cut to the millisecond like the activity (the cursor compares exactly).
+const createdMs = sql<number>`(extract(epoch from date_trunc('milliseconds', "rooms"."created_at")) * 1000)::bigint`.mapWith(Number);
 
-/** GET /rooms/public: public, not deleted, not a DM; most recently active first, then by id; `limit` 1..100. */
+/**
+ * GET /rooms/public: public, not deleted, not a DM; most recently active first (or, `sort: "new"`, newest made first),
+ * then by id; `limit` 1..100.
+ */
 export async function listPublicRooms(
-  ctx: Ctx, actor: Actor, opts: { before?: string; limit?: number },
+  ctx: Ctx, actor: Actor, opts: { before?: string; limit?: number; sort?: PublicRoomsSort },
 ): Promise<PublicRoomsPage> {
   if (actor.type !== "user") throw new HttpError(403, PEOPLE_ONLY); // the auth hook's default deny answers first
   const limit = opts.limit ?? PUBLIC_PAGE_DEFAULT;
-  const cursor = opts.before === undefined ? null : parseCursor(opts.before);
+  const sort: PublicRoomsSort = opts.sort ?? "active";
+  const cursor = opts.before === undefined ? null : parseCursor(opts.before, sort);
   if (opts.before !== undefined && !cursor) throw new HttpError(400, BAD_CURSOR);
+  const key = sort === "new" ? createdMs : activityMs;
   const joined = sql<boolean>`exists(select 1 from room_members rm
     where rm.room_id = "rooms"."id" and rm.member_type = 'user' and rm.member_id = ${actor.id})`;
   const rows = await ctx.db
     .select({
       id: rooms.id, name: rooms.name, description: rooms.description,
-      memberCount: peopleCount, agentCount, activity: activityMs, joined,
+      memberCount: peopleCount, agentCount, activity: activityMs, created: createdMs, joined,
     })
     .from(rooms)
     .where(and(
       eq(rooms.visibility, "public"),
       isNull(rooms.deletedAt),
       notDm,
-      cursor ? sql`(${activityMs}, "rooms"."id") < (${cursor.ms}::bigint, ${cursor.id}::uuid)` : undefined,
+      cursor ? sql`(${key}, "rooms"."id") < (${cursor.ms}::bigint, ${cursor.id}::uuid)` : undefined,
     ))
-    .orderBy(desc(activityMs), desc(rooms.id))
+    .orderBy(desc(key), desc(rooms.id))
     .limit(limit + 1);
   const page = rows.slice(0, limit);
   const out: PublicRoom[] = page.map((r) => ({
@@ -93,11 +108,13 @@ export async function listPublicRooms(
     memberCount: r.memberCount,
     agentCount: r.agentCount,
     lastActivityAt: new Date(r.activity).toISOString(),
+    createdAt: new Date(r.created).toISOString(),
     joined: Boolean(r.joined),
   }));
   const hasMore = rows.length > limit;
   const last = page[page.length - 1];
-  return { rooms: out, hasMore, ...(hasMore && last ? { next: `${last.activity}_${last.id}` } : {}) };
+  const next = last && (sort === "new" ? `c${last.created}_${last.id}` : `${last.activity}_${last.id}`);
+  return { rooms: out, hasMore, ...(hasMore && next ? { next } : {}) };
 }
 
 // ---------------------------------------------------------------- join
@@ -213,7 +230,7 @@ export async function publicRoomsPlugin(app: FastifyInstance, opts: { ctx: Ctx; 
   const meta = (ip: string) => ({ ip });
 
   // A static path: it wins over GET /rooms/:id in the router (as /rooms/deleted does).
-  app.get<{ Querystring: { before?: string; limit?: number } }>(
+  app.get<{ Querystring: { before?: string; limit?: number; sort?: PublicRoomsSort } }>(
     "/api/v1/rooms/public",
     {
       onRequest: requireActor,
@@ -223,6 +240,7 @@ export async function publicRoomsPlugin(app: FastifyInstance, opts: { ctx: Ctx; 
           properties: {
             before: { type: "string" },
             limit: { type: "integer", minimum: 1, maximum: PUBLIC_PAGE_MAX, default: PUBLIC_PAGE_DEFAULT },
+            sort: { type: "string", enum: ["active", "new"], default: "active" }, // Home page (2026-12-02): NEW ROOMS
           },
         },
       },

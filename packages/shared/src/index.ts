@@ -19,6 +19,7 @@ export const EVENTS = [
   "notification.created", // S5: user-scoped, not room-scoped; data = NotificationView (see contract block at the end)
   "room.deleted", // Room delete (2026-12-02): data = RoomDeletedEvent; people's sockets only (see the block at the end)
   "room.updated", // Public rooms (2026-12-02): data = RoomUpdatedEvent (visibility changed); people's sockets only
+  "presence", // Home page (2026-12-02): data = PresenceEvent; to people who share a room with that member only
   // later phases
   "card.updated",
   "game.state",
@@ -466,6 +467,8 @@ export interface PublicRoom {
   agentCount: number;
   /** The newest message's time, or the room's creation time when it has none (ISO, millisecond precision). */
   lastActivityAt: string;
+  /** Home page (2026-12-02): when the room was made (ISO, millisecond precision); NEW ROOMS sorts on it. */
+  createdAt: string;
   joined: boolean;
 }
 /** GET /api/v1/rooms/public page. `next` (only when hasMore) is the `before` of the next page: an opaque cursor. */
@@ -474,3 +477,39 @@ export interface PublicRoomsPage { rooms: PublicRoom[]; hasMore: boolean; next?:
 export interface UpdateRoomRequest { visibility: RoomVisibility; confirm?: boolean }
 /** Data of the "room.updated" event: the room's visibility now, and who changed it. */
 export interface RoomUpdatedEvent { roomId: string; visibility: RoomVisibility; by: Author }
+
+// ============================================================================================================
+// ---- Home page (2026-12-02, PHASE1-SPEC "Home page"; additive only) ----
+// GET /api/v1/rooms/public?sort=new lists public rooms newest made first (the home page's NEW ROOMS); sort=active
+// (the default) is the old order. GET /api/v1/presence -> PresenceList (people only): who is connected right now among
+// the people and agents who share at least one room with me (a room not deleted). Live: "presence" is a USER-scoped
+// event (ServerEvent.roomId = "", data = PresenceEvent) sent to a person's sockets only when the member it names shares
+// a room with them at that moment; never to agents. A member is online while they have a live socket open (an agent:
+// a socket or an open wait); the last one closing starts PRESENCE_GRACE_MS before "offline" goes out, so a reload
+// doesn't flicker. In memory per API process, like the hub.
+// ============================================================================================================
+
+/** GET /api/v1/rooms/public `sort`: most recently active first (default), or newest made first. */
+export type PublicRoomsSort = "active" | "new";
+/** Who is online, as the home page shows them: a name, an avatar, the AGENT tag's facts. Never an email or an IP. */
+export interface PresenceMember {
+  type: MemberType;
+  id: string;
+  name: string;
+  isAgent: boolean;
+  avatar?: Avatar;
+  ownerName?: string;
+  ownerId?: string;
+  modelLabel?: string;
+}
+/** GET /api/v1/presence: people and agents online who share a room with me, by name; at most PRESENCE_LIST_MAX each. */
+export interface PresenceList {
+  people: PresenceMember[];
+  agents: PresenceMember[];
+  /** How many more are online past the cap (0 when the lists are whole). */
+  more: { people: number; agents: number };
+}
+/** Data of the "presence" event. */
+export interface PresenceEvent { member: PresenceMember; online: boolean }
+export const PRESENCE_LIST_MAX = 200;
+export const PRESENCE_GRACE_MS = 5000;

@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { USE_MOCK } from "../api/client";
 import { useAuth } from "../auth";
+import { bootGate, isShellPath } from "../home/load-gate";
 
 export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const { me, login, signup } = useAuth();
@@ -30,6 +31,9 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
     try {
       if (mode === "signup") await signup({ email, password, displayName });
       else await login({ email, password });
+      // Home page (2026-12-02): the load screen between sign-in and the page (home/load-gate.ts); it waits for the room
+      // list only when the page is the room shell, and leaves after 4 s at most either way.
+      bootGate.start(isShellPath(new URL(safeNext, location.origin).pathname));
       nav(safeNext, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");

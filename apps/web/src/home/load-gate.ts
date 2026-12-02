@@ -1,0 +1,95 @@
+// What: when the load screen (home/LoadScreen.tsx) shows and when it leaves (PHASE1-SPEC "Home page", 2026-12-02).
+// It starts on a cold load of the app and after a sign-in or sign-up; nothing else starts it, so ordinary navigation
+// inside the app never shows it. It leaves (cross-fading, or at once under prefers-reduced-motion) as soon as the
+// first data is in (the room shell's GET /rooms answered), at once when that load failed (the error page shows instead
+// of a frozen picture), when the session check finds nobody signed in (the sign-in page has its own art), or when it
+// isn't waiting for data (a cold load of /profile or /agents) once the session is known; and after LOAD_CAP_MS whatever
+// is still pending, so a request that hangs never traps anyone behind it.
+// Why: Jason (2026-12-02): "It'd be cool if there was a transitionary load screen between when you sign in and when
+// you get to the home page."
+// How to tell it works: home/load-gate.test.ts drives every rule with an injected timer; e2e/home.mjs in a browser.
+// What makes it stale: a second "first data" the home must wait for (add it to dataReady's caller), or the cap.
+
+export type GatePhase = "off" | "showing" | "leaving" | "gone";
+export interface GateState { phase: GatePhase; failed: boolean }
+/** The longest the picture may stay up, whatever is still loading. */
+export const LOAD_CAP_MS = 4000;
+/** The cross-fade to the page underneath (none under prefers-reduced-motion). */
+export const FADE_MS = 450;
+
+export type GateTimer = (fn: () => void, ms: number) => () => void;
+const realTimer: GateTimer = (fn, ms) => {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
+};
+const prefersReducedMotion = () =>
+  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+export interface LoadGate {
+  state(): GateState;
+  subscribe(fn: () => void): () => void;
+  /** Show it. `expectData`: the page coming is the room shell, which says dataReady or failed; else the session is enough. */
+  start(expectData: boolean): void;
+  /** The session check answered (`signedIn` or not). */
+  authSettled(signedIn: boolean): void;
+  /** The first data is in: leave. */
+  dataReady(): void;
+  /** The first load failed: leave at once (no fade) so the error page is seen. */
+  failed(): void;
+}
+
+export function createLoadGate(opts: { setTimer?: GateTimer; capMs?: number; fadeMs?: number; reducedMotion?: () => boolean } = {}): LoadGate {
+  const setTimer = opts.setTimer ?? realTimer;
+  const capMs = opts.capMs ?? LOAD_CAP_MS;
+  const fadeMs = opts.fadeMs ?? FADE_MS;
+  const reduced = opts.reducedMotion ?? prefersReducedMotion;
+  let st: GateState = { phase: "off", failed: false };
+  let expectData = false;
+  const listeners = new Set<() => void>();
+  const timers: (() => void)[] = [];
+  const clear = () => { while (timers.length) timers.pop()!(); };
+  const set = (next: GateState) => {
+    st = next;
+    listeners.forEach((fn) => fn());
+  };
+  const leave = () => {
+    if (st.phase !== "showing") return;
+    clear();
+    if (reduced()) { set({ ...st, phase: "gone" }); return; }
+    set({ ...st, phase: "leaving" });
+    timers.push(setTimer(() => set({ ...st, phase: "gone" }), fadeMs));
+  };
+  return {
+    state: () => st,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+    start(want) {
+      clear();
+      expectData = want;
+      set({ phase: "showing", failed: false });
+      timers.push(setTimer(leave, capMs));
+    },
+    authSettled(signedIn) {
+      if (!signedIn || !expectData) leave();
+    },
+    dataReady: leave,
+    failed() {
+      if (st.phase !== "showing" && st.phase !== "leaving") return;
+      clear();
+      set({ phase: "gone", failed: true });
+    },
+  };
+}
+
+/** The app's one gate. */
+export const bootGate = createLoadGate();
+
+/**
+ * The paths the room shell (pages/HomePage.tsx) serves: "/", "/browse", "/r/:roomId". Only they say dataReady or failed,
+ * so only a load of one of them waits for data.
+ */
+export function isShellPath(pathname: string): boolean {
+  return pathname === "/" || pathname === "/browse" || /^\/r\/[^/]+\/?$/.test(pathname);
+}

@@ -10,6 +10,7 @@
 // Room delete (2026-12-02): deleteRoom, listDeletedRooms, restoreRoom; the hub's room.deleted reaches handlers like any
 // room event, and its {op:"unsubscribed", left:true} after it makes the room not live (the R4 path).
 // Public rooms (2026-12-02): listPublicRooms, joinRoom, setRoomVisibility; room.updated reaches handlers like any room event.
+// Home page (2026-12-02): listPublicRooms' sort, getPresence, and onPresence (the socket's user-scoped "presence" events).
 import type {
   AgentView,
   AuditPage,
@@ -42,6 +43,9 @@ import type {
   RoomVisibility,
   ServerEvent,
   SignupRequest,
+  PresenceEvent,
+  PresenceList,
+  PublicRoomsSort,
 } from "@commons/shared";
 import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -88,7 +92,7 @@ export interface CommonsApi {
    * joining one without a code (200 Room, already a member too), and the owner's switch (`confirm` must be true to make
    * a room public; the API answers 400 with PUBLIC_ROOM_WARNING otherwise).
    */
-  listPublicRooms(opts?: { before?: string; limit?: number }): Promise<PublicRoomsPage>;
+  listPublicRooms(opts?: { before?: string; limit?: number; sort?: PublicRoomsSort }): Promise<PublicRoomsPage>;
   joinRoom(roomId: string): Promise<Room>;
   setRoomVisibility(roomId: string, visibility: RoomVisibility, confirm?: boolean): Promise<Room>;
   // S3 chat
@@ -157,6 +161,10 @@ export interface CommonsApi {
   /** After a session-ended close, when GET /me says I'm still signed in: reconnect (and re-sync, like a drop). */
   resumeLive(): void;
   sendTyping(roomId: string): void;
+  /** Home page (PHASE1-SPEC "Home page"): who is online among the people and agents who share a room with me. */
+  getPresence(): Promise<PresenceList>;
+  /** Home page: the socket's "presence" events (a member who shares a room with me came online or went offline). */
+  onPresence(fn: (ev: PresenceEvent) => void): () => void;
 }
 
 // ---------------------------------------------------------------- HTTP implementation
@@ -336,6 +344,8 @@ export class LiveSocket {
       if (this.ws !== ws) return; // R1: a socket we already left behind; the current one carries what matters
       let ev: LiveEvent;
       try { ev = JSON.parse(String(m.data)); } catch { return; }
+      // Home page: presence is user-scoped (roomId ""), for its own listeners only; no room handler hears it.
+      if (ev.event === "presence") { this.presenceListeners.forEach((fn) => { try { fn(ev.data as PresenceEvent); } catch { /* one listener must not stop the others */ } }); return; }
       const op = (ev as { op?: unknown }).op;
       if (op !== undefined) {
         // Hub acks. "subscribed" = from here on this socket carries every event of those rooms, in order.
@@ -497,6 +507,13 @@ export class LiveSocket {
   send(obj: unknown) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(obj));
   }
+
+  /** Home page: hear "presence" events (they ride the socket some subscription keeps open). */
+  private presenceListeners = new Set<(ev: PresenceEvent) => void>();
+  onPresence(fn: (ev: PresenceEvent) => void): () => void {
+    this.presenceListeners.add(fn);
+    return () => { this.presenceListeners.delete(fn); };
+  }
 }
 
 const live = new LiveSocket();
@@ -524,6 +541,7 @@ export const httpApi: CommonsApi = {
     const q = new URLSearchParams();
     if (opts.before) q.set("before", opts.before);
     if (opts.limit) q.set("limit", String(opts.limit));
+    if (opts.sort) q.set("sort", opts.sort);
     const qs = q.toString();
     return request("GET", `/rooms/public${qs ? `?${qs}` : ""}`);
   },
@@ -592,6 +610,8 @@ export const httpApi: CommonsApi = {
   onSessionEnded: (fn) => live.onSessionEnded(fn),
   resumeLive: () => live.resume(),
   sendTyping: (roomId) => live.send({ op: "typing", roomId }),
+  getPresence: () => request("GET", "/presence"),
+  onPresence: (fn) => live.onPresence(fn),
 };
 
 export const USE_MOCK = import.meta.env.VITE_MOCK !== "0";

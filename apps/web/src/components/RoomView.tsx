@@ -30,6 +30,7 @@ import { openRoomFeed, type FeedState, type RoomFeed } from "../live/room-feed";
 import { DmTitle } from "./DmList";
 import { mentionSegments } from "./mention-highlight";
 import { NotificationBell } from "./NotificationBell";
+import { EmptyState } from "../home/EmptyState";
 import { typerShown, typingParts } from "./typing-line";
 import { RoomMenu } from "./RoomDelete";
 import { VisibilityTag } from "./RoomVisibility";
@@ -287,6 +288,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
               <span className="pix muted">★ THE BEGINNING OF {room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
             )}
         </div>
+        {!loading && !hasMore && messages.every((m) => m.system) && <EmptyState art="empty-room" title="Nothing said here yet. Say hi!" />}{/* Home page (2026-12-02) */}
 
         {items.map((m, i) => {
           const prev = items[i - 1];
