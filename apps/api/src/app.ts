@@ -20,10 +20,13 @@
 // Public rooms (2026-12-02): rooms/public.ts's routes and its join limiter (BuildAppOptions.joinLimiter).
 // Home page (2026-12-02): live/presence.ts (who is online: the hub's sockets and the waits feed one Presence; GET
 // /presence; BuildAppOptions.presence).
+// Closed beta gate (2026-12-02): beta/routes.ts (signup mode, reports, the site admin's invites and reports), and the
+// sign-up mode handed to accounts (BuildAppOptions.signupMode, default open; siteInviteClock; reportLimiter).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
-import { API_VERSION, JOINS_PER_MINUTE } from "@commons/shared";
+import { API_VERSION, JOINS_PER_MINUTE, REPORTS_PER_HOUR, type SignupMode } from "@commons/shared";
+import { betaPlugin } from "./beta/routes.js";
 import type { Db } from "./db/index.js";
 import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeouts } from "./core/edge.js";
 import { accountsPlugin } from "./accounts/routes.js";
@@ -99,6 +102,15 @@ export interface BuildAppOptions {
    * answered the previous ping is cut. Default HEARTBEAT_MS; live/heartbeat.test.ts passes a short one.
    */
   heartbeatMs?: number;
+  /**
+   * Closed beta gate (2026-12-02, beta/): "open" (the default HERE, so tests keep S1's sign-up) or "invite". buildApp
+   * never reads SIGNUP_MODE itself: server.ts defaults it to invite, dev-server.ts to open (beta/config.ts).
+   */
+  signupMode?: SignupMode;
+  /** Closed beta gate: the clock site invites are minted, expired and revoked on, and reports closed on. Default Date.now. */
+  siteInviteClock?: () => number;
+  /** Closed beta gate: "Something wrong?" reports per person, default REPORTS_PER_HOUR an hour. */
+  reportLimiter?: LoginLimiter;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -205,9 +217,16 @@ export function buildApp(opts: BuildAppOptions = {}) {
     const ctx: Ctx = { db: opts.db, bus, names, limits: opts.agentLimits ?? new AgentLimits() };
     app.register(cookie);
     app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+    const signupMode = opts.signupMode ?? "open";
+    const clock = opts.siteInviteClock ?? Date.now;
     app.register(accountsPlugin, {
       db: opts.db, names: ctx.names, limiter: opts.loginLimiter, bus: ctx.bus, badKeyLimiter: opts.badKeyLimiter,
       agentLimits: ctx.limits, // A5a: the hook counts every agent call
+      signupMode, now: clock, // closed beta gate: invite-only sign-up when asked
+    });
+    // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports.
+    app.register(betaPlugin, {
+      ctx, signupMode, now: clock, reportLimiter: opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000),
     });
     app.register(roomsPlugin, ctx);
     const roomPurge = opts.roomPurge ?? new RoomPurge();

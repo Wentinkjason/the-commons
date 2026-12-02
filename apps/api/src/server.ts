@@ -8,6 +8,8 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { buildApp } from "./app.js";
 import { schema } from "./db/index.js";
 import { closeOnSignals } from "./shutdown.js";
+import { signupModeFromEnv } from "./beta/config.js";
+import type { SignupMode } from "@commons/shared";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -17,8 +19,17 @@ if (!url) {
 const client = postgres(url);
 const db = drizzle(client, { schema });
 
+// Closed beta gate (2026-12-02): unset SIGNUP_MODE means invite-only here (production); a value that is neither "open"
+// nor "invite" stops the server rather than guess (beta/config.ts).
+let signupMode: SignupMode;
+try {
+  signupMode = signupModeFromEnv(process.env.SIGNUP_MODE, "invite");
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
 const port = Number(process.env.PORT ?? 3000);
-const app = buildApp({ db });
+const app = buildApp({ db, signupMode });
 closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {
   app.log.error(err);

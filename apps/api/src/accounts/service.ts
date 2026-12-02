@@ -6,9 +6,16 @@
 // and names are trimmed and then counted in UTF-16 units, the web's count (bug 12; limits in packages/shared).
 // updateProfile returns the row it replaced, read under its lock, so PATCH /me compares against what it really changed
 // (bug 6).
+// Closed beta gate (2026-12-02, docs/PHASE1-SPEC.md "Closed beta gate"): signup takes a SignupGate; in invite mode the
+// site invite code is taken inside the sign-up's transaction, and an email already used answers as a bad code does.
+// toMe says isSiteAdmin for a site admin.
+// Repair (2026-12-02, review): signup claims the name before it inserts the users row, so in invite mode a taken name
+// can't be used to ask whether an email has an account (beta/beta-gate.test.ts "a good code with a taken name").
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
-  BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, PASSWORD_MAX, PASSWORD_MIN, nameCharsProblem, nameKey, type Actor, type Me,
+  BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, INVITE_CODE_INVALID, PASSWORD_MAX, PASSWORD_MIN, nameCharsProblem, nameKey, type Actor,
+  type Me, type SignupMode,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { auditLog, users } from "../db/schema.js";
@@ -17,6 +24,7 @@ import { createSession, deleteSession, type UserRow } from "./sessions.js";
 import { parseAvatar, serializeAvatar } from "./avatar.js";
 import { HttpError } from "../errors.js";
 import { claimName, type NameGate } from "../core/names.js";
+import { recordSiteInviteUse, takeSiteInvite } from "../beta/site-invites.js";
 
 export interface RequestMeta { ip?: string }
 
@@ -78,6 +86,7 @@ export function toMe(u: UserRow): Me {
     avatar: parseAvatar(u.avatar),
     bio: u.bio,
     createdAt: u.createdAt.toISOString(),
+    ...(u.isSiteAdmin ? { isSiteAdmin: true as const } : {}), // closed beta gate: the web's admin links
   };
 }
 
@@ -92,30 +101,49 @@ async function audit(tx: Tx | Db, actor: Actor, action: string, meta: RequestMet
   await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action, target, ip: meta.ip });
 }
 
+/**
+ * Closed beta gate (2026-12-02): how sign-up is gated. "open" is S1 as it was (a code sent anyway is ignored, not
+ * spent). "invite": the code is taken first, in the same transaction (beta/site-invites.ts takeSiteInvite), so a
+ * refused sign-up (a wrong, used-up, expired or revoked code, or an email already used) changes nothing and spends no use.
+ */
+export interface SignupGate { mode: SignupMode; now: () => number }
+export const EMAIL_TAKEN = "An account with that email already exists";
+
 export async function signup(
   db: Db,
   names: Readonly<NameGate>,
-  input: { email: string; password: string; displayName: string },
+  input: { email: string; password: string; displayName: string; inviteCode?: string },
   meta: RequestMeta,
+  gate: SignupGate = { mode: "open", now: Date.now },
 ) {
   const email = signupEmail(input.email);
   checkPassword(input.password);
   const displayName = displayNameOf(input.displayName);
+  // Hashed before the code is looked at, so a wrong code and a good one cost the same time up to the lookup.
   const passwordHash = await hashPassword(input.password);
+  const invite = gate.mode === "invite";
   try {
     return await db.transaction(async (tx) => {
+      const inviteId = invite ? await takeSiteInvite(tx, input.inviteCode, gate.now()) : null;
+      if (invite && !inviteId) throw new AccountError(400, INVITE_CODE_INVALID);
+      // Repair (review finding): the name is settled BEFORE the users insert, under an id made here, so a taken name
+      // answers 409 whatever the email is. With the insert first, a good code plus a known name told a taken email
+      // (400) from a free one (409, refunded by the limiter) for free. name_keys has no foreign key to users.
+      const actor: Actor = { type: "user", id: randomUUID() };
+      await claimName(tx, names, actor, displayName); // Phase 2: one name per person or live agent (409 when taken)
       const [user] = await tx
         .insert(users)
-        .values({ email, passwordHash, displayName })
+        .values({ id: actor.id, email, passwordHash, displayName })
         .returning();
-      const actor: Actor = { type: "user", id: user.id };
-      await claimName(tx, names, actor, user.displayName); // Phase 2: one name per person or live agent (409 when taken)
       const session = await createSession(tx, user.id);
       await audit(tx, actor, "auth.signup", meta, `user:${user.id}`);
+      if (inviteId) await recordSiteInviteUse(tx, inviteId, user.id, meta);
       return { user, session };
     });
   } catch (err) {
-    if (isUniqueViolation(err)) throw new AccountError(409, "An account with that email already exists");
+    // Invite mode: an email already used gets the code's own answer, so the answer never says whether the code was good
+    // (it was, to get this far) or whether the email has an account. The rollback gives the code's use back.
+    if (isUniqueViolation(err)) throw new AccountError(invite ? 400 : 409, invite ? INVITE_CODE_INVALID : EMAIL_TAKEN);
     throw err;
   }
 }

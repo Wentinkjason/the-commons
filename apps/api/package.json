@@ -12,7 +12,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "make-admin": "tsx src/cli/make-admin.ts"
+    "make-admin": "tsx src/cli/make-admin.ts",
+    "invite": "tsx src/cli/invite.ts"
   },
   "dependencies": {
     "@commons/shared": "*",

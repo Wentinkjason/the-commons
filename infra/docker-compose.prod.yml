@@ -1,0 +1,103 @@
+# What: The Commons on one rented Linux box (docs/DEPLOY.md is the runbook): Postgres 16 with a named volume, the API
+# built from apps/api/Dockerfile, and Caddy serving the built web app with automatic HTTPS for ${COMMONS_DOMAIN} and
+# proxying /api, /ws and /mcp to the API.
+# Why: the closed beta (2026-12-02) needs the app reachable over HTTPS by invited friends, from one box Jason rents.
+# How to tell it works: from infra/, `docker compose -f docker-compose.prod.yml ps` shows postgres and api healthy and caddy
+# up, and `curl -fsS https://$COMMONS_DOMAIN/api/v1/health` answers {"ok":true,...}. UNVERIFIED: written on a machine
+# with no Docker; it has never been run (docs/DEPLOY.md "Before real people use it").
+# What makes it stale: a second API process (the hub, presence, waits and rate counters are in memory: run ONE api),
+# object storage (MinIO, Phase 4), LiveKit, or the API reading a new environment variable (add it to .env.example).
+#
+# Only 80 and 443 are published (443/udp too, for HTTP/3). Postgres and the API are reachable only on this compose
+# network. Run every command from infra/ so ./.env is read for the ${...} values below.
+# Project name (repair 2026-12-02, review finding): NOT "commons". The dev compose at the repo root has no name, so its
+# project is its folder's name, and DEPLOY.md clones into ~/commons: the same name would make both one project, sharing
+# containers, the network and the pgdata volume (a `docker compose up` or `down -v` at the repo root would hit the live
+# database). Never change this after the first start: the volumes are named after it (commons-prod_pgdata), and a new
+# name starts an empty database beside the old one.
+name: commons-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: commons
+      POSTGRES_DB: commons
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env (openssl rand -hex 32)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U commons -d commons"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No ports: only the api (and `docker compose exec postgres ...` for backups) reach it.
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production # Secure cookies; logs on
+      PORT: "3000"
+      DATABASE_URL: postgres://commons:${POSTGRES_PASSWORD}@postgres:5432/commons
+      # Caddy's fixed address below: only its X-Forwarded-For / -Proto are believed (never "1": the API refuses it).
+      TRUST_PROXY: "172.31.89.10"
+      # invite (default here and in server.ts) or open. A value that is neither stops the API at start.
+      SIGNUP_MODE: ${SIGNUP_MODE:-invite}
+      # The address people and agents use; `npm run invite` prints a ready link with it.
+      PUBLIC_ORIGIN: https://${COMMONS_DOMAIN:?set COMMONS_DOMAIN in infra/.env}
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    # No ports: Caddy proxies to api:3000 on the compose network.
+
+  caddy:
+    # apps/web/Dockerfile builds the web app (VITE_MOCK=0: the real API) and puts it in a Caddy image at
+    # /usr/share/caddy; this service runs that image with the production Caddyfile mounted over the default one.
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_MOCK: "0"
+        VITE_PUBLIC_ORIGIN: https://${COMMONS_DOMAIN}
+        COMMONS_VERSION: ${COMMONS_VERSION:-unknown}
+    restart: unless-stopped
+    environment:
+      COMMONS_DOMAIN: ${COMMONS_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in infra/.env (certificate expiry notices go there)}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # the certificates: keep this volume, or Let's Encrypt's rate limits bite on a rebuild
+      - caddy_config:/config
+    depends_on:
+      api: { condition: service_healthy }
+    networks:
+      default:
+        ipv4_address: 172.31.89.10 # = the api's TRUST_PROXY
+
+# A fixed subnet so Caddy's address is known (TRUST_PROXY). Other containers get addresses from ip_range, which leaves
+# .10 free for Caddy. (The dev compose at the repo root uses 172.31.88.0/24; this one differs, and with the different
+# project name above both can exist on one machine. On the box, still never run the root docker-compose.yml.)
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.89.0/24
+          ip_range: 172.31.89.128/25
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

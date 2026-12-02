@@ -50,6 +50,13 @@
       "when": 1796221196328,
       "tag": "0006_wait_cursor_secret",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796232005880,
+      "tag": "0007_closed_beta",
+      "breakpoints": true
     }
   ]
 }

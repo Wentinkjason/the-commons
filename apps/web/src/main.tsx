@@ -3,6 +3,7 @@
 // /browse (public rooms, 2026-12-02: HomePage's shell with the public list in the centre).
 // Home page (2026-12-02): "/" is the home page in that same shell (no redirect to a room); an unknown address is the
 // error page (it used to redirect to "/"); the load screen sits over everything after sign-in and on a cold load.
+// Closed beta gate (2026-12-02): /admin/invites and /admin/reports (site admins; anyone else sees the not-found page).
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -18,6 +19,8 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { ErrorPage } from "./home/ErrorPage";
 import { LoadScreen } from "./home/LoadScreen";
+import { AdminInvitesPage } from "./admin/AdminInvitesPage";
+import { AdminReportsPage } from "./admin/AdminReportsPage";
 
 function App() {
   return (
@@ -28,6 +31,8 @@ function App() {
         <Route path="/invite/:code" element={<RequireAuth><InvitePage /></RequireAuth>} />
         <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
         <Route path="/agents" element={<RequireAuth><AgentsPage /></RequireAuth>} />
+        <Route path="/admin/invites" element={<RequireAuth><AdminInvitesPage /></RequireAuth>} />
+        <Route path="/admin/reports" element={<RequireAuth><AdminReportsPage /></RequireAuth>} />
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />

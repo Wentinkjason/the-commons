@@ -58,7 +58,11 @@
 // reader's own member row (it holds nothing else, so it can wait but never close a cycle). A state insert waiting on a
 // users row FOR UPDATE therefore waits for a transaction that never needs its room, state or member rows. (A4b repair:
 // chat/cursor.ts loadCursorKeys' insert ... on conflict do nothing into server_secrets is one statement in no
-// transaction, on a table nothing else touches.) A new
+// transaction, on a table nothing else touches.) Closed beta gate (2026-12-02, beta/site-invites.ts): an invite-mode
+// sign-up locks its site_invites row first (the conditional UPDATE that takes a use), then only claimName's name_keys
+// rows and leaf rows (users, sessions, audit_log, site_invite_uses); a revoke is one single-row UPDATE; reports are
+// single-row inserts and updates. None of them touches a step 1-3 row, and nothing holding a name_keys row waits on a
+// site_invites row (core/lock-order.test.ts "an invite-mode sign-up"). A new
 // transaction that touches member, agent-standing or agent rows joins the chain here and gets a line in
 // core/lock-order.test.ts.
 import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";

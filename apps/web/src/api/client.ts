@@ -11,6 +11,7 @@
 // room event, and its {op:"unsubscribed", left:true} after it makes the room not live (the R4 path).
 // Public rooms (2026-12-02): listPublicRooms, joinRoom, setRoomVisibility; room.updated reaches handlers like any room event.
 // Home page (2026-12-02): listPublicRooms' sort, getPresence, and onPresence (the socket's user-scoped "presence" events).
+// Closed beta gate (2026-12-02): signupMode, the site admin's invites and reports, sendReport (client.beta.test.ts).
 import type {
   AgentView,
   AuditPage,
@@ -46,6 +47,14 @@ import type {
   PresenceEvent,
   PresenceList,
   PublicRoomsSort,
+  CreateSiteInviteRequest,
+  CreatedSiteInvite,
+  ReportView,
+  ReportsPage,
+  SendReportRequest,
+  SentReport,
+  SignupModeView,
+  SiteInviteView,
 } from "@commons/shared";
 import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -165,6 +174,17 @@ export interface CommonsApi {
   getPresence(): Promise<PresenceList>;
   /** Home page: the socket's "presence" events (a member who shares a room with me came online or went offline). */
   onPresence(fn: (ev: PresenceEvent) => void): () => void;
+  // Closed beta gate (PHASE1-SPEC "Closed beta gate", 2026-12-02). Refusals carry the API's sentence.
+  /** GET /auth/signup-mode (no session): "open" or "invite"; the sign-up page shows the code field in invite mode. */
+  signupMode(): Promise<SignupModeView>;
+  /** Site admins only (anyone else: 404). A minted code comes back ONCE; the page shows it and keeps it nowhere else. */
+  listSiteInvites(): Promise<SiteInviteView[]>;
+  createSiteInvite(req: CreateSiteInviteRequest): Promise<CreatedSiteInvite>;
+  revokeSiteInvite(inviteId: string): Promise<SiteInviteView>;
+  /** "Something wrong?": people only, REPORTS_PER_HOUR an hour. */
+  sendReport(req: SendReportRequest): Promise<SentReport>;
+  listReports(state?: "open" | "closed" | "all"): Promise<ReportsPage>;
+  closeReport(reportId: string): Promise<ReportView>;
 }
 
 // ---------------------------------------------------------------- HTTP implementation
@@ -654,6 +674,13 @@ export const httpApi: CommonsApi = {
   sendTyping: (roomId) => live.send({ op: "typing", roomId }),
   getPresence: () => request("GET", "/presence"),
   onPresence: (fn) => live.onPresence(fn),
+  signupMode: () => request("GET", "/auth/signup-mode"),
+  listSiteInvites: () => request("GET", "/admin/invites"),
+  createSiteInvite: (req) => request("POST", "/admin/invites", req),
+  revokeSiteInvite: (id) => request("POST", `/admin/invites/${enc(id)}/revoke`),
+  sendReport: (req) => request("POST", "/reports", req),
+  listReports: (state = "open") => request("GET", `/admin/reports?state=${enc(state)}`),
+  closeReport: (id) => request("POST", `/admin/reports/${enc(id)}/close`),
 };
 
 export const USE_MOCK = import.meta.env.VITE_MOCK !== "0";

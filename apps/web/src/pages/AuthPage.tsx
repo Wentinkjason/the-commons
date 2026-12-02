@@ -1,12 +1,19 @@
 // /signin and /signup: one RPG-box card, two modes. Password >= 10 chars (spec S1).
 // Test crew run 2 (bugs 10, 12): limits come from packages/shared and are counted as the API counts them (UTF-16 units,
 // the name trimmed first); any refusal the API words is shown here as it arrives.
-import { DISPLAY_NAME_MAX, PASSWORD_MIN } from "@commons/shared";
-import { useState, type FormEvent } from "react";
+// Closed beta gate (2026-12-02): the sign-up page asks the API which mode is on (GET /auth/signup-mode); in invite mode
+// it says "The Commons is invite-only right now." and shows an INVITE CODE field, filled from ?code= (the link an admin
+// sends). A room invite link survives sign-up as before (?next=/invite/<code>); in invite mode it needs a site code too.
+// Repair (2026-12-02, review): the mode request is retried; the code field shows while the mode is unknown, or still
+// loading with a code from the link; any code present is sent; Sign in / Make an account carry code= (admin/beta-state.ts).
+import { DISPLAY_NAME_MAX, INVITE_ONLY_LINE, PASSWORD_MIN, SITE_INVITE_CODE_INPUT_MAX } from "@commons/shared";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { USE_MOCK } from "../api/client";
+import { api, USE_MOCK } from "../api/client";
 import { useAuth } from "../auth";
 import { bootGate, isShellPath } from "../home/load-gate";
+import { authSwitchHref, loadSignupMode, showInviteField, signupCode, type SignupModeState } from "../admin/beta-state";
+import "../admin/Admin.css";
 
 export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const { me, login, signup } = useAuth();
@@ -19,6 +26,16 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [signupMode, setSignupMode] = useState<SignupModeState>("loading");
+  const [inviteCode, setInviteCode] = useState(() => params.get("code") ?? "");
+  useEffect(() => {
+    if (mode !== "signup") return;
+    let live = true;
+    void loadSignupMode(() => api.signupMode()).then((m) => { if (live) setSignupMode(m); });
+    return () => { live = false; };
+  }, [mode]);
+  const inviteOnly = mode === "signup" && signupMode === "invite";
+  const codeField = mode === "signup" && showInviteField(signupMode, inviteCode);
 
   if (me) return <Navigate to={safeNext} replace />;
 
@@ -29,7 +46,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
     if (mode === "signup" && password.length < PASSWORD_MIN) { setError(`Passwords need at least ${PASSWORD_MIN} characters.`); return; }
     setBusy(true);
     try {
-      if (mode === "signup") await signup({ email, password, displayName });
+      if (mode === "signup") await signup({ email, password, displayName, ...signupCode(inviteCode) });
       else await login({ email, password });
       // Home page (2026-12-02): the load screen between sign-in and the page (home/load-gate.ts); it waits for the room
       // list only when the page is the room shell, and leaves after 4 s at most either way.
@@ -43,7 +60,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   }
 
   const other = mode === "signin" ? "/signup" : "/signin";
-  const otherHref = params.get("next") ? `${other}?next=${encodeURIComponent(safeNext)}` : other;
+  const otherHref = authSwitchHref(other, params.get("next") ? safeNext : null, inviteCode);
   return (
     <main className="center-page auth-page">
       {/* Jason's art, 2026-12-02 (Telegram copies; swap for the originals when he sends them). The room scene is
@@ -53,6 +70,15 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         <img className="auth-banner" src="/art/commons-banner.jpg" alt="The Commons" width={1280} height={320} />
         <h1 className="pix box-title">{mode === "signin" ? "▶ SIGN IN" : "▶ NEW PLAYER"}</h1>
         <p className="muted">A home where people and their agents build things together.</p>
+        {inviteOnly && <p className="invite-only" role="note">{INVITE_ONLY_LINE}</p>}
+        {codeField && (
+          <label className="field">
+            <span className="pix">INVITE CODE</span>
+            <input value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} name="inviteCode" autoComplete="off" spellCheck={false}
+              autoCapitalize="characters" maxLength={SITE_INVITE_CODE_INPUT_MAX} placeholder="XXXXX-XXXXX-XXXXX-XXXXX" />
+            <small className="muted">From the person who invited you (it's in the link they sent).</small>
+          </label>
+        )}
         {mode === "signup" && (
           <label className="field">
             <span className="pix">NAME</span>

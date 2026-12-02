@@ -236,5 +236,47 @@ export const serverSecrets = pgTable("server_secrets", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Closed beta gate (2026-12-02, migration 0007, docs/PHASE1-SPEC.md "Closed beta gate"). A site invite lets someone with
+// no account sign up while SIGNUP_MODE is "invite" (not a room invite: those are `invites`). The code is never stored:
+// code_hash is SHA-256 of the normalized code (100 random bits, so no slow hash is needed, like agent keys). uses only
+// grows, by one conditional UPDATE per sign-up (two sign-ups can't both take the last use). created_by NULL: minted at
+// the server's shell (cli/invite.ts). A revoked or expired invite is kept, so the admin list still says who used it.
+export const siteInvites = pgTable("site_invites", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  codeHash: text("code_hash").notNull(),
+  note: text("note"),
+  maxUses: integer("max_uses").notNull(),
+  uses: integer("uses").notNull().default(0),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("site_invites_code_hash").on(t.codeHash),
+  index("site_invites_created").on(t.createdAt),
+  check("site_invites_max_uses", sql`${t.maxUses} between 1 and 100`),
+  check("site_invites_uses", sql`${t.uses} between 0 and ${t.maxUses}`),
+]);
+
+// Who signed up with which site invite (the admin list's "used by"). One row per sign-up, written in its transaction.
+export const siteInviteUses = pgTable("site_invite_uses", {
+  inviteId: uuid("invite_id").notNull().references(() => siteInvites.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  usedAt: timestamp("used_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.inviteId, t.userId] })]);
+
+// "Something wrong?" reports (closed beta gate): what a person said happened, the page's path and the app version the
+// web attached (shown to them before sending), never a message body, key or cookie. Site admins read and close them.
+export const reports = pgTable("reports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  page: text("page"),
+  appVersion: text("app_version"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [index("reports_open_time").on(t.closedAt, t.createdAt)]);
+
 // Later phases (PLAN §6): posts, comments, boards, columns, cards, files, webhooks,
 // games, game_state, scores, voice_sessions, rate_limits.

@@ -1,0 +1,105 @@
+// What: the closed beta gate's routes (docs/PHASE1-SPEC.md "Closed beta gate"):
+//   GET  /api/v1/auth/signup-mode              anyone (no session): {mode}
+//   POST /api/v1/reports                       people (requireActor; not flagged, so an agent key is the hook's 403)
+//   GET  /api/v1/admin/invites                 site admins; 404 to everyone else
+//   POST /api/v1/admin/invites                 site admins: mint, the code shown this once
+//   POST /api/v1/admin/invites/:id/revoke      site admins
+//   GET  /api/v1/admin/reports?state=          site admins
+//   POST /api/v1/admin/reports/:id/close       site admins
+// Sign-up itself stays in accounts/routes.ts (it reads the mode and the limiter there).
+// Why: the admin routes must look like they don't exist to anyone but a site admin, agents included, so they are
+// flagged for agents (the auth hook lets a key through) and every caller meets siteAdminOnly first, in onRequest: before
+// the body is read or checked, so a non-admin's malformed body is the same 404 as a good one.
+// How to tell it works: beta/beta-gate.test.ts, beta/reports.test.ts, rooms/delete-doors.test.ts (each route's line).
+// What makes it stale: a second admin page, or admin routes for agents (then the flag means more than "answer 404").
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { CreateSiteInviteRequest, SendReportRequest, SignupMode } from "@commons/shared";
+import { requireActor, type Ctx } from "../core/common.js";
+import { NOT_FOUND, requireSiteAdmin } from "../admin/service.js";
+import { HttpError } from "../errors.js";
+import type { LoginLimiter } from "../accounts/rate-limit.js";
+import { listSiteInvites, mintSiteInvite, revokeSiteInvite } from "./site-invites.js";
+import { closeReport, listReports, sendReport } from "./reports.js";
+import { refuseUnknownKeys } from "../rooms/routes.js";
+
+export interface BetaOptions {
+  ctx: Ctx;
+  signupMode: SignupMode;
+  /** The clock invite expiry and revoke/close times read (tests drive it). */
+  now: () => number;
+  /** "Something wrong?" reports per person: REPORTS_PER_HOUR an hour. */
+  reportLimiter: LoginLimiter;
+}
+
+export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
+  const { ctx, now } = opts;
+  const meta = (ip: string) => ({ ip });
+
+  /** 404 unless the caller is a person with users.is_site_admin (read now, from the database). */
+  const siteAdminOnly = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!req.actor) return reply.code(404).send({ error: NOT_FOUND });
+    try {
+      await requireSiteAdmin(ctx, req.actor);
+    } catch (e) {
+      if (e instanceof HttpError) return reply.code(e.status).send({ error: e.message });
+      throw e;
+    }
+    req.actorRequired = true; // a write's session is checked again once its body is in (core/edge.ts, run 2 bug 2)
+  };
+  // A fresh options object per route: Fastify hooks (app.ts refuseUpgradesOffTheHub) rewrite a route's onRequest.
+  const admin = () => ({ onRequest: siteAdminOnly, config: { agents: true } });
+
+  app.get("/api/v1/auth/signup-mode", async () => ({ mode: opts.signupMode }));
+
+  app.post<{ Body: SendReportRequest }>(
+    "/api/v1/reports",
+    {
+      onRequest: requireActor,
+      preValidation: refuseUnknownKeys(["body", "page", "appVersion"]),
+      schema: {
+        body: {
+          type: "object",
+          required: ["body"],
+          additionalProperties: false,
+          properties: { body: { type: "string" }, page: { type: "string" }, appVersion: { type: "string" } },
+        },
+      },
+    },
+    async (req, reply) => reply.code(201).send(await sendReport(ctx.db, req.actor!, req.body, opts.reportLimiter, meta(req.ip))),
+  );
+
+  app.get("/api/v1/admin/invites", admin(), async () => listSiteInvites(ctx.db, now()));
+
+  app.post<{ Body: CreateSiteInviteRequest }>(
+    "/api/v1/admin/invites",
+    {
+      ...admin(),
+      preValidation: refuseUnknownKeys(["uses", "expiresInDays", "note"]),
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          properties: { uses: { type: "number" }, expiresInDays: { type: "number" }, note: { type: "string" } },
+        },
+      },
+    },
+    async (req, reply) => reply.code(201).send(await mintSiteInvite(ctx.db, req.actor!, req.body ?? {}, now(), meta(req.ip))),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/admin/invites/:id/revoke", admin(), async (req) =>
+    revokeSiteInvite(ctx.db, req.actor!, req.params.id, now(), meta(req.ip)),
+  );
+
+  app.get<{ Querystring: { state: "open" | "closed" | "all" } }>(
+    "/api/v1/admin/reports",
+    {
+      ...admin(),
+      schema: { querystring: { type: "object", properties: { state: { type: "string", enum: ["open", "closed", "all"], default: "open" } } } },
+    },
+    async (req) => listReports(ctx.db, req.query.state),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/admin/reports/:id/close", admin(), async (req) =>
+    closeReport(ctx.db, req.actor!, req.params.id, now(), meta(req.ip)),
+  );
+}

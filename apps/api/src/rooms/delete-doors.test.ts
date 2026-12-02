@@ -225,6 +225,16 @@ const DOORS: Record<string, Door> = {
     await noRoom((x) => x.o.req("GET", "presence"), 200)(w);
     expect((await bearer(w.key, "GET", "presence")).statusCode).toBe(403);
   },
+  // Closed beta gate (2026-12-02, beta/routes.ts): no room in any of them. The mode answers anyone; a report stores the
+  // person's text and answers only its id; the site admin's routes are 404 to a member who isn't one (beta-gate.test.ts
+  // and reports.test.ts have the admin's side).
+  "GET /api/v1/auth/signup-mode": noRoom(() => app.inject({ method: "GET", url: "/api/v1/auth/signup-mode" }), 200),
+  "POST /api/v1/reports": noRoom((w) => w.p.req("POST", "reports", { body: `after the room ${w.name}`, page: `/r/${w.roomId}` }), 201),
+  "GET /api/v1/admin/invites": noRoom((w) => w.p.req("GET", "admin/invites"), 404),
+  "POST /api/v1/admin/invites": noRoom((w) => w.p.req("POST", "admin/invites", { uses: 1 }), 404),
+  "POST /api/v1/admin/invites/:id/revoke": noRoom((w) => w.p.req("POST", `admin/invites/${w.agentId}/revoke`), 404),
+  "GET /api/v1/admin/reports": noRoom((w) => w.p.req("GET", "admin/reports"), 404),
+  "POST /api/v1/admin/reports/:id/close": noRoom((w) => w.p.req("POST", `admin/reports/${w.agentId}/close`), 404),
   // The socket: a subscribe to the deleted room is refused (no membership); room.deleted itself is in delete.test.ts.
   "GET /ws": async (w) => {
     const res = await w.p.req("GET", "/ws"); // a plain GET, no upgrade: the hub's own 404

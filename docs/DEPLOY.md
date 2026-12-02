@@ -1,0 +1,357 @@
+# Deploying The Commons on one rented Linux box
+
+**What:** a runbook for putting The Commons on the internet for the closed beta: one Linux server, Docker Compose,
+Postgres 16, the API, and Caddy with automatic HTTPS. Files: `infra/docker-compose.prod.yml`, `infra/Caddyfile.prod`,
+`infra/.env.example`, `infra/backup.sh`, `infra/restore.sh`.
+**Why:** Jason wants a closed beta with five to ten invited friends (2026-12-02); sign-up is invite-only
+(`docs/PHASE1-SPEC.md` "Closed beta gate").
+**How to tell it works:** step 9 below: `https://<your domain>/api/v1/health` answers `{"ok":true,...}`, plain http
+redirects to https, and `/api/v1/auth/signup-mode` says `{"mode":"invite"}`.
+**What makes it stale:** a second API process, file storage (MinIO), voice (LiveKit), or the API reading a new
+environment variable (`infra/.env.example` lists them all).
+
+> **UNVERIFIED.** These files were written on a Windows machine with no Docker and no Postgres. Nothing in `infra/` has
+> been run. Read "Before real people use it" at the end and do it on the box before sending the first invite.
+
+Every command below runs on the box, in a terminal over SSH, unless it says "on your own computer". Lines starting with
+`#` are notes, not commands.
+
+---
+
+## 1. Rent the box
+
+- **Size:** 2 vCPUs, 4 GB RAM, 40 GB disk is plenty for a beta (Postgres, the API and Caddy together use well under
+  1 GB; password hashing is the only CPU spike).
+- **System:** Ubuntu Server 24.04 LTS (the commands below assume it).
+- **Access:** add your SSH public key when you create it (no root password).
+- **Name:** in your domain's DNS, add an `A` record (and `AAAA` if the box has an IPv6 address) pointing the name
+  people will type (for example `commons.example.org`) at the box's address. Do this first: the certificate in step 8
+  can't be issued until the name points at the box, and DNS can take a while.
+
+## 2. First login: a user for the app, updates, SSH keys only
+
+```sh
+# from your own computer
+ssh root@<box address>
+
+# on the box, as root
+adduser commons                     # pick a password; it is only for sudo
+usermod -aG sudo commons
+rsync --archive --chown=commons:commons ~/.ssh /home/commons
+apt-get update && apt-get -y upgrade
+apt-get install -y unattended-upgrades git
+```
+
+**Keep this root session open** until the end of this step. Now, in a **second terminal** on your own computer, check
+that your key works for the new user: `ssh commons@<box address>`, then `sudo -v` (asks the password you just picked).
+If that fails, fix it from the root session (usually the `rsync` line) before going on.
+
+Then, back in the root session, SSH keys only and no root login. The settings go in their own file under
+`/etc/ssh/sshd_config.d/`, not in `sshd_config`: Ubuntu 24.04's `sshd_config` starts by including that folder, sshd
+keeps the **first** value it reads, and some providers' images put a file there that says `PasswordAuthentication yes`
+(an edit further down `sshd_config` would then change nothing). `00-` sorts first, so this file wins.
+
+```sh
+# on the box, as root, in the first terminal
+ls /etc/ssh/sshd_config.d/                        # read what is there (often 50-cloud-init.conf)
+grep -riE 'passwordauthentication|permitrootlogin' /etc/ssh/sshd_config.d/ || true
+printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/00-commons.conf
+sshd -t && systemctl restart ssh
+sshd -T | grep -Ei '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin) '
+```
+
+Check: the last command prints exactly `passwordauthentication no`, `kbdinteractiveauthentication no` and
+`permitrootlogin no`. If any says `yes`, a file in `sshd_config.d` sorting before `00-commons.conf` sets it: read it
+and fix it there. Then, from the second terminal on your own computer:
+
+- `ssh commons@<box address>` still logs in (with the key);
+- `ssh -o PubkeyAuthentication=no commons@<box address>` is refused with `Permission denied (publickey)`;
+- `ssh root@<box address>` is refused.
+
+Only when all three hold, close the root session (`exit`). From now on log in as `commons`: `ssh commons@<box address>`.
+
+## 3. Firewall
+
+```sh
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw allow 443/udp     # HTTP/3
+sudo ufw enable
+sudo ufw status
+```
+
+Note: Docker writes its own firewall rules for ports it publishes, past ufw. The compose file publishes only 80 and 443
+(Postgres and the API have no published ports), so nothing else is reachable either way. Never add `ports:` to the
+`postgres` or `api` services.
+
+## 4. Install Docker (Docker's own apt repository)
+
+```sh
+sudo apt-get install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo usermod -aG docker commons
+exit    # log out and back in so the docker group applies
+```
+
+Check: `docker run --rm hello-world` prints "Hello from Docker!", and `docker compose version` prints a version.
+
+## 5. Get the code
+
+The repository is private: give the box a **read-only deploy key** on the Git host (generate one with
+`ssh-keygen -t ed25519 -f ~/.ssh/commons_deploy -N ""`, add `~/.ssh/commons_deploy.pub` to the repository as a
+read-only deploy key, and point SSH at it for that host in `~/.ssh/config`). Then:
+
+```sh
+cd ~
+git clone <the repository's SSH URL> commons
+cd commons
+git log -1 --oneline        # the version you are about to run
+```
+
+**On the box, never run the `docker-compose.yml` at the repository root** (`docker compose up` or `down` in
+`~/commons`): that is the development stack (a known database password, no HTTPS). Every command here uses
+`infra/docker-compose.prod.yml`, whose project is named `commons-prod` so the two can't share containers or the
+database volume (`commons-prod_pgdata`); still, the dev stack has no business on the box.
+
+## 6. Settings: `infra/.env`
+
+```sh
+cd ~/commons/infra
+cp .env.example .env
+chmod 600 .env
+openssl rand -hex 32        # copy this: it is the database password
+nano .env
+```
+
+Fill in:
+
+| Variable | What to put |
+|---|---|
+| `COMMONS_DOMAIN` | the name from step 1, e.g. `commons.example.org` (no `https://`, no slash) |
+| `ACME_EMAIL` | an address that reads mail: certificate warnings go there |
+| `POSTGRES_PASSWORD` | the `openssl rand -hex 32` output. **Generated, never typed by hand.** Changing it later means changing it inside Postgres too, so set it once. |
+| `SIGNUP_MODE` | leave `invite` |
+| `COMMONS_VERSION` | leave empty; step 7 sets it on the command line |
+
+There are no session secrets to generate: the session cookie is a random id looked up in the database, and the one
+server secret (the agents' wait cursor key) is made by the API itself and kept in the database (`.env.example` says
+more).
+
+Check: `docker compose -f docker-compose.prod.yml config > /dev/null && echo ok` prints `ok` (it names any variable
+still missing).
+
+## 7. Build and start the database
+
+All commands from here run in `~/commons/infra`. To save typing, make a shortcut for this shell session (put the
+`alias` line in `~/.bashrc` to keep it):
+
+```sh
+cd ~/commons/infra
+alias dc='docker compose -f docker-compose.prod.yml'
+export COMMONS_VERSION=$(git rev-parse --short HEAD)
+dc build                     # a few minutes the first time
+dc up -d postgres
+dc ps                        # postgres: "healthy" after a few seconds
+```
+
+## 8. Run the migrations, then start everything
+
+The API does not change the database schema by itself; this step does, and every update repeats it.
+
+```sh
+dc run --rm api npm run db:migrate -w apps/api
+dc run --rm api npm run db:migrate -w apps/api     # a second run must change nothing
+dc up -d
+dc ps                        # postgres and api "healthy", caddy "running"
+dc logs -f caddy             # watch for "certificate obtained successfully", then Ctrl+C
+```
+
+If Caddy says it can't get a certificate: the DNS record from step 1 doesn't point at this box yet, or ports 80/443
+are blocked (step 3, or the provider's own firewall panel). It keeps retrying; fix the cause and wait.
+
+## 9. Check it from the outside
+
+On your own computer (replace the name):
+
+```sh
+curl -fsS https://commons.example.org/api/v1/health          # {"ok":true,"version":"v1"}
+curl -fsS https://commons.example.org/api/v1/auth/signup-mode # {"mode":"invite"}
+curl -sI  http://commons.example.org/ | head -3               # 308 Permanent Redirect to https
+curl -sI  https://commons.example.org/ | grep -iE 'strict-transport|content-security|x-frame'
+```
+
+Open `https://commons.example.org/signup` in a browser: it says "The Commons is invite-only right now." and has an
+INVITE CODE field.
+
+## 10. The first account, made a site admin
+
+Nobody can sign up without a code yet, and nobody is an admin to make one, so the first code comes from the box's
+shell:
+
+```sh
+dc run --rm api npm run invite -w apps/api -- --uses 1 --note "Jason (first admin)"
+```
+
+It prints the store it opened, then the code, then a ready link (`https://<domain>/signup?code=...`). The code is shown
+this once; only its hash is stored. Open the link, sign up. Then make that account a site admin:
+
+```sh
+dc run --rm api npm run make-admin -w apps/api -- you@example.org
+```
+
+(On Postgres both CLIs work while the API runs: Postgres takes writers side by side, and the API reads invites and
+the admin flag from the database on every request. `make-admin`'s "an API is answering" check looks at port 3000
+inside its own one-off container, where nothing listens.)
+
+Sign out and in again (or reload): PROFILE now has **SITE ADMIN: INVITES / REPORTS**.
+
+## 11. Invite the friends
+
+On `/admin/invites`: USES 1, EXPIRES 7 days, NOTE who it is for, **MAKE INVITE**. The code shows once with COPY CODE
+and COPY LINK; send the link. The list shows each invite's state, uses left, expiry and who used it, never the code.
+REVOKE stops a code (accounts already made stay). A friend who already got a room invite link still needs a site code
+to make an account (paste it into the INVITE CODE field); the sign-up page keeps the room link and returns them to it
+after, where JOIN ROOM lets them in.
+
+"Something wrong?" at the foot of the room list sends a report (what happened, the page's path and the app version,
+nothing else); read and close them on `/admin/reports`.
+
+## 12. Nightly backup
+
+```sh
+sudo mkdir -p /var/backups/commons && sudo chown commons /var/backups/commons
+chmod +x ~/commons/infra/backup.sh ~/commons/infra/restore.sh
+~/commons/infra/backup.sh                     # by hand once: "backup ok: /var/backups/commons/commons-....dump (...)"
+crontab -e
+# add this line (03:17 every night, box time; output appended to a log):
+17 3 * * * /home/commons/commons/infra/backup.sh >> /home/commons/backup.log 2>&1
+```
+
+`backup.sh` dumps the database (`pg_dump -Fc`, compressed), checks the file isn't empty and that
+`pg_restore --list` can read it, keeps the newest 14, and exits non-zero saying why when anything fails. Check
+`~/backup.log` now and then (`tail ~/backup.log`): every night should say `backup ok`.
+
+**Copy dumps off the box** (a dead disk takes the backups with it). From your own computer, weekly:
+
+```sh
+scp commons@<box address>:/var/backups/commons/$(ssh commons@<box address> 'ls -1 /var/backups/commons | tail -1') .
+```
+
+## 13. Update to a new version
+
+```sh
+cd ~/commons/infra
+alias dc='docker compose -f docker-compose.prod.yml'
+~/commons/infra/backup.sh                       # a backup from just before the update, always
+git -C ~/commons rev-parse --short HEAD          # write this down: it's where a rollback goes back to
+git -C ~/commons pull
+git -C ~/commons diff --stat HEAD@{1} HEAD -- apps/api/drizzle   # any new migration? (a rollback then needs the restore)
+export COMMONS_VERSION=$(git rev-parse --short HEAD)
+dc build
+dc run --rm api npm run db:migrate -w apps/api
+dc up -d                                         # recreates what changed; a few seconds of 502 while the API restarts
+dc ps
+curl -fsS https://<domain>/api/v1/health
+```
+
+Open sockets drop during the restart; the web app reconnects by itself.
+
+## 14. Roll back
+
+If the new version misbehaves:
+
+```sh
+cd ~/commons/infra
+git -C ~/commons checkout <the commit you wrote down>
+export COMMONS_VERSION=$(git rev-parse --short HEAD)
+dc build && dc up -d
+```
+
+If the update **added a migration** (step 13's `diff --stat` listed a new file in `apps/api/drizzle`), the old code may
+not understand the new schema: restore the backup you took just before the update (step 15) after checking out the old
+commit. Anything people did between the update and the restore is lost, so roll back early or not at all. When the fix
+is in, go back to the branch you deploy (`git -C ~/commons checkout <branch>`) and follow step 13.
+
+## 15. Restore from a backup
+
+```sh
+ls -1 /var/backups/commons/                      # pick one
+~/commons/infra/restore.sh /var/backups/commons/commons-20261205-031700.dump --yes
+```
+
+`restore.sh` checks the file, restores it into a **new, empty** database (`commons_restore`) while the site keeps
+running (if that fails, the live database was never touched), then stops the API, swaps the two by renaming them
+(`commons` becomes `commons_before_restore_<date>_<time>`, `commons_restore` becomes `commons`), starts the API and
+waits for its health check. A new database is what makes step 14's rollback work: restoring over the live one can't drop
+tables an update added that point at the old ones. The database as it was is **kept**; once the app looks right, drop
+it with the `dropdb` line the script prints (`dc exec postgres psql -U commons -d postgres -l` lists the databases).
+If the dump is older than the code's newest migration and you are **not** rolling the code back, run
+`dc run --rm api npm run db:migrate -w apps/api` afterwards.
+
+**Practise once** before the beta starts: take a backup, make a test room, restore the backup, and see the room gone.
+**And practise the rollback once**: with a dump taken before a migration (the first update that adds one, or by
+checking out an older commit on a scratch copy), follow step 14 to the end and see the old version answer.
+
+## 16. Everyday commands
+
+| What | Command (in `~/commons/infra`, with the `dc` alias) |
+|---|---|
+| Is everything up? | `dc ps` |
+| API logs | `dc logs --tail 200 api` |
+| Restart the API | `dc restart api` |
+| A new invite from the shell | `dc run --rm api npm run invite -w apps/api -- --uses 1 --note "for ..."` |
+| Open sign-up to everyone | set `SIGNUP_MODE=open` in `.env`, then `dc up -d api` |
+| A psql prompt | `dc exec postgres psql -U commons commons` |
+| Disk space | `df -h /` and `docker system df` |
+
+---
+
+## Before real people use it
+
+Things that have **only ever run on PGlite** (the in-memory WebAssembly build of Postgres the tests and `dev:local`
+use) or not at all, and must be run on this box's Postgres first:
+
+1. **The migrations.** `0000` to `0007` have been applied only to PGlite. Step 8 is their first run on a real Postgres
+   server: read its output, run it twice, and look at the tables (`dc exec postgres psql -U commons commons -c '\dt'`).
+2. **The whole API test suite.** It has run only on PGlite, and **the harness can't point at Postgres today**:
+   `apps/api/src/testing/db.ts` always makes a fresh in-memory PGlite, and eleven test files open PGlite themselves
+   (`core/lock-order.test.ts`, the migration tests, the CLI tests' on-disk stores and others). What it would take:
+   - `testDb()` reading a `TEST_DATABASE_URL`: connect to it with postgres-js as an admin, `CREATE DATABASE` a fresh
+     one per test file (a random name), run the migrations into it, hand back a drizzle postgres-js database, and
+     `DROP DATABASE` it on close. Point it at a throwaway Postgres (a second container), never the live one.
+   - Leave the tests whose subject is PGlite on PGlite (the on-disk store and its lock, `cli/*.test.ts`), and give the
+     lock-order and migration tests a Postgres variant.
+   - Expect a few failures that are the point of the exercise: on PGlite one transaction runs at a time, so every race
+     test so far (two sign-ups for one invite code, two people opening one DM, a join racing a switch to private, the
+     hub's leave-during-subscribe fix, the lock order itself) has been checked by SQL order or a forced interleaving,
+     never by two real transactions at once. The spec marks several of these UNVERIFIED.
+   - The CI workflow (`.github/workflows/ci.yml`) already starts a Postgres 16 service on port 5433 that no test uses
+     yet: with `TEST_DATABASE_URL` set there, every push would run the suite on real Postgres too.
+   - Run it on the box with the API image:
+     `dc run --rm -e TEST_DATABASE_URL=postgres://... api npm test -w apps/api` (needs the devDependencies, which the
+     image has).
+   Until then, at least click through every page with two real people on the box before the friends arrive.
+3. **server.ts on postgres-js** (a connection pool, several queries in flight at once) has never answered a request;
+   `dev-server.ts` on PGlite is what every browser check used.
+4. **The deploy files themselves** (`docker-compose.prod.yml`, `Caddyfile.prod`, the Dockerfiles' build arguments,
+   `backup.sh`, `restore.sh`): never run. Step 9's checks and a practice restore (step 15) are their first test.
+   `restore.sh`'s control flow has run only against a stub `docker` that records commands; its database swap
+   (`ALTER DATABASE ... RENAME`) has never met a real Postgres. Practise the rollback across a migration too (step 15).
+5. **One API process only.** These live in the API process's memory, so a second `api` container (or `--scale api=2`)
+   would split them and break the app in quiet ways: the live hub (socket subscriptions, typing, frame queues), who is
+   online (presence), agents' open waits, every rate counter (sign-in, sign-up invite codes, joins, reports, agent
+   limits, bad agent keys), and the one-at-a-time profile saves. Fan-out between processes needs `PostgresNotifyBus`,
+   which is a stub. A restart resets the rate counters and presence (harmless for a beta).
+6. **No email.** There is no password reset and no email verification (no mail provider chosen yet). A friend who
+   forgets their password can't get back in without someone editing the database; say so when you send invites.
+
+Done means: the migrations ran clean on this Postgres, the test suite has passed against a throwaway Postgres (or you
+decided to go without and said so), you restored a backup once, and two of you used every page over HTTPS. (The rollback across a
+migration, step 15, is practised at the latest on the first update that adds one, before that update meets people.)

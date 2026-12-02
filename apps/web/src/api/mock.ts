@@ -9,6 +9,8 @@
 // Public rooms (2026-12-02): BROWSE lists public rooms (two seeded ones Jason isn't in), JOIN, and the owner's switch
 // with the API's rules and sentences (confirm required to go public, owner only, never a DM); no join rate limit here.
 // Home page (2026-12-02): the public list's sort=new and createdAt, and who is online (getPresence; no live changes).
+// Closed beta gate (2026-12-02): the sign-up mode, site invites, reports and the admin's lists (mock-beta.ts); Jason is
+// a site admin here.
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, roomConfirmMatches, validateSprite } from "@commons/shared";
 import type {
   AgentView,
@@ -32,6 +34,7 @@ import { ApiRequestError } from "./errors";
 import { SAMPLE_SPRITES } from "../components/sprites";
 import { normalizeCidrs } from "../pages/agents-state";
 import { roomAgentsMock } from "./mock-room-agents";
+import { mockBeta } from "./mock-beta";
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -48,6 +51,7 @@ let me: Me = {
   bio: "Builder. Maintenance supervisor by day.",
   avatar: null,
   createdAt: "2026-12-01T12:00:00.000Z",
+  isSiteAdmin: true, // closed beta gate: so /admin/invites and /admin/reports can be clicked through on the mock
 };
 
 type Person = Omit<RoomMember, "role" | "inVoice" | "speaking">;
@@ -330,6 +334,8 @@ const roomAgents = roomAgentsMock({
   meId: ME_ID, me: meAuthor, findRoom, rooms: () => rooms, myAgents: () => myAgents.map((a) => a.view), emit,
   ownerIdOf: (name) => Object.values(P).find((p) => p.type === "user" && p.name === name)?.id, wait, requireSession,
 });
+// Closed beta gate (2026-12-02): sign-up mode, site invites, reports (mock-beta.ts).
+const beta = mockBeta({ me: () => me, requireSession, wait });
 
 function ownAgent(id: string): MockAgent {
   const a = myAgents.find((x) => x.view.id === id);
@@ -392,8 +398,10 @@ export const mockApi: CommonsApi = {
   async signup(req) {
     await wait();
     if (req.password.length < 10) throw new ApiRequestError(400, "weak_password", "Password must be at least 10 characters.");
+    const takeUse = beta.checkSignup(req); // closed beta gate: invite mode needs a code minted on /admin/invites
     if (req.email.toLowerCase() === "taken@example.com") throw new ApiRequestError(409, "email_taken", "That email already has an account.");
     me = { ...me, email: req.email, displayName: req.displayName || me.displayName };
+    takeUse();
     setSignedIn(true);
     return clone(me);
   },
@@ -733,6 +741,13 @@ export const mockApi: CommonsApi = {
     return { people: all.filter((x) => !x.isAgent).map(view), agents: all.filter((x) => x.isAgent).map(view), more: { people: 0, agents: 0 } };
   },
   onPresence() { return () => undefined; },
+  signupMode: () => beta.signupMode(),
+  listSiteInvites: () => beta.listSiteInvites(),
+  createSiteInvite: (req) => beta.createSiteInvite(req),
+  revokeSiteInvite: (id) => beta.revokeSiteInvite(id),
+  sendReport: (req) => beta.sendReport(req),
+  listReports: (state) => beta.listReports(state),
+  closeReport: (id) => beta.closeReport(id),
 };
 
 /**

@@ -5,15 +5,18 @@
 // (bug 2: a logout between a request's head and its body no longer lets the body run as that person); /me needs a
 // caller in onRequest (bug 8); sign-up and profile schemas check types only and the service words every rule (bugs
 // 10-12); PATCH /me runs one at a time per person and announces from the row it replaced (bug 6).
+// Closed beta gate (2026-12-02): sign-up takes the mode (AccountsOptions.signupMode) and, in invite mode, an invite
+// code and the per-IP limiter (beta/beta-gate.test.ts).
 import type { FastifyInstance, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
-import { CSRF_HEADER, EMAIL_MAX, SESSION_COOKIE, type Actor } from "@commons/shared";
+import { CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, SESSION_COOKIE, type Actor, type SignupMode } from "@commons/shared";
+import { SIGNUP_TOO_FAST } from "../beta/config.js";
 import type { Db } from "../db/index.js";
 import type { NameGate } from "../core/names.js";
 import { LoginLimiter } from "./rate-limit.js";
 import { isSessionIdShape, liveSessionUser, resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
 import type { EventBus } from "../live/bus.js";
-import { EMAIL_LONG, login, logout, normalizeEmail, profileChanged, signup, toMe, updateProfileChange } from "./service.js";
+import { EMAIL_LONG, login, logout, normalizeEmail, profileChanged, signup, toMe, updateProfileChange, type SignupGate } from "./service.js";
 import { NOT_SIGNED_IN, publishMemberUpdated, requireActor } from "../core/common.js";
 import { HttpError } from "../errors.js";
 import { authenticateAgent, keysInUrl, KEY_IN_URL, newBadKeyLimiter, revokeLeakedKeys } from "../agents/auth.js";
@@ -44,6 +47,10 @@ export interface AccountsOptions {
   badKeyLimiter?: LoginLimiter;
   /** Phase 2 A5a: agents' rate limits; the hook counts each authenticated agent request as one call (core/limits.ts). */
   agentLimits?: AgentLimits;
+  /** Closed beta gate: "open" (default here and in buildApp) or "invite" (beta/config.ts says where each default lives). */
+  signupMode?: SignupMode;
+  /** Closed beta gate: the clock invite expiry is read on (tests drive it). Default Date.now. */
+  now?: () => number;
 }
 
 // Wrapped in fastify-plugin (see bottom) so the one auth hook covers every route,
@@ -143,7 +150,12 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   // 10-12), so the forms show a sentence, the email is trimmed before it is judged, and names are trimmed before they
   // are counted.
 
-  app.post<{ Body: { email: string; password: string; displayName: string } }>(
+  // Closed beta gate (2026-12-02): in invite mode every attempt is counted per IP up front by the login limiter's class
+  // (one hit, so a burst of parallel guesses can't slip past a check made before any of them counted), and refunded
+  // when it wasn't a refusal of the code (a sign-up that worked, a form error, a taken name). Ten refusals in 15
+  // minutes from one address, then 429 for every sign-up from it, a good code included. Open mode counts nothing (S1).
+  const gate: SignupGate = { mode: opts.signupMode ?? "open", now: opts.now ?? Date.now };
+  app.post<{ Body: { email: string; password: string; displayName: string; inviteCode?: string } }>(
     "/api/v1/auth/signup",
     {
       schema: {
@@ -151,14 +163,27 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
           type: "object",
           required: ["email", "password", "displayName"],
           additionalProperties: false,
-          properties: { email: { type: "string" }, password: { type: "string" }, displayName: { type: "string" } },
+          properties: {
+            email: { type: "string" }, password: { type: "string" }, displayName: { type: "string" }, inviteCode: { type: "string" },
+          },
         },
       },
     },
     async (req, reply) => {
-      const { user, session } = await signup(db, names, req.body, { ip: req.ip });
-      setSessionCookie(reply, session.id);
-      return reply.code(201).send(toMe(user));
+      const key = `signup|${req.ip}`;
+      if (gate.mode === "invite") {
+        const g = limiter.hit(key);
+        if (!g.allowed) return reply.code(429).header("retry-after", String(g.retryAfterSec)).send({ error: SIGNUP_TOO_FAST });
+      }
+      try {
+        const { user, session } = await signup(db, names, req.body, { ip: req.ip }, gate);
+        if (gate.mode === "invite") limiter.refund(key);
+        setSessionCookie(reply, session.id);
+        return reply.code(201).send(toMe(user));
+      } catch (err) {
+        if (gate.mode === "invite" && !(err instanceof HttpError && err.message === INVITE_CODE_INVALID)) limiter.refund(key);
+        throw err;
+      }
     },
   );
 

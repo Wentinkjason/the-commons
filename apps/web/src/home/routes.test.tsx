@@ -89,6 +89,16 @@ describe("routes (main.tsx)", () => {
     expect(at("/signin")).toContain("AUTH signin");
   });
 
+  it("closed beta gate: /admin/invites and /admin/reports are the admin pages for a site admin, the error page for anyone else, sign-in when signed out", () => {
+    h.auth = { me: { id: "u1", displayName: "Me", isSiteAdmin: true }, ready: true };
+    expect(at("/admin/invites")).toContain("SIGN-UP INVITES");
+    expect(at("/admin/reports")).toContain("REPORTS");
+    h.auth = { me: { id: "u2", displayName: "Not Admin" }, ready: true };
+    for (const path of ["/admin/invites", "/admin/reports"]) expect(at(path), path).toContain("There&#x27;s nothing at this address.");
+    h.auth = { me: undefined, ready: true };
+    expect(at("/admin/invites")).toContain(`NAVIGATE /signin?next=${encodeURIComponent("/admin/invites")}`);
+  });
+
   it("an unknown address is the error page with a way home (signed in or not), never a silent redirect", () => {
     for (const me of [{ id: "u1", displayName: "Me" }, undefined]) {
       h.auth = { me, ready: true };

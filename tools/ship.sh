@@ -13,7 +13,12 @@ cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain)" ] || { echo "tree not clean: commit first"; exit 1; }
 [ "$(git branch --show-current)" = "main" ] || { echo "not on main"; exit 1; }
 npm run typecheck >/dev/null 2>&1 || { echo "typecheck RED: not shipping"; exit 1; }
-npm test >/dev/null 2>&1 || { echo "tests RED: not shipping"; exit 1; }
+# The API suite runs with at most 3 worker processes: with crews or a test lab loading the machine, the default
+# pool loses workers or times out with no failed test (2026-12-02 14:05: plain `npm test` red here, the same commit
+# 550/294/73 green a minute later with these flags). Web and shared run as they are.
+npm test -w apps/api -- --poolOptions.forks.maxForks=3 --poolOptions.forks.minForks=1 >/dev/null 2>&1 || { echo "API tests RED: not shipping"; exit 1; }
+npm test -w apps/web >/dev/null 2>&1 || { echo "web tests RED: not shipping"; exit 1; }
+npm test -w packages/shared >/dev/null 2>&1 || { echo "shared tests RED: not shipping"; exit 1; }
 bash tools/publish-snapshot.sh "$msg"
 echo
 echo "POST IN DISCORD (Skynet Capital #ai), by hand:"

@@ -82,12 +82,16 @@ export interface SpriteAvatar { kind: "sprite"; rows: string[]; frames?: string[
 export interface PhotoAvatar { kind: "photo"; url: string }
 export type Avatar = SpriteAvatar | PhotoAvatar;
 
-/** GET /api/v1/me */
-export interface Me { id: string; email: string; displayName: string; bio: string | null; avatar: Avatar | null; createdAt: string }
+/**
+ * GET /api/v1/me. `isSiteAdmin` (closed beta gate, 2026-12-02) is present, and true, only for a site admin: the web
+ * shows the admin links from it; the admin routes check the database themselves.
+ */
+export interface Me { id: string; email: string; displayName: string; bio: string | null; avatar: Avatar | null; createdAt: string; isSiteAdmin?: true }
 /** PATCH /api/v1/me */
 export interface MePatch { displayName?: string; bio?: string; avatar?: Avatar | null }
 
-export interface SignupRequest { email: string; password: string; displayName: string }
+/** `inviteCode`: a site invite code (closed beta gate); needed when the sign-up mode is "invite", ignored when "open". */
+export interface SignupRequest { email: string; password: string; displayName: string; inviteCode?: string }
 export interface LoginRequest { email: string; password: string }
 
 /** GET /api/v1/rooms row: rooms I belong to, with my unread count. */
@@ -513,3 +517,87 @@ export interface PresenceList {
 export interface PresenceEvent { member: PresenceMember; online: boolean }
 export const PRESENCE_LIST_MAX = 200;
 export const PRESENCE_GRACE_MS = 5000;
+
+// ============================================================================================================
+// Closed beta gate (2026-12-02, docs/PHASE1-SPEC.md "Closed beta gate"). Sign-up is open or invite-only (SIGNUP_MODE on
+// the API); in invite mode POST /auth/signup needs a site invite code (not a room invite): minted by a site admin
+// (/admin/invites or the `npm run invite -w apps/api` CLI), shown once, stored as a SHA-256 hash, single- or N-use,
+// optional expiry and note. Every wrong, used-up, expired or revoked code gets the one answer INVITE_CODE_INVALID (400).
+// Plus "Something wrong?" reports from people, read and closed by site admins at /admin/reports.
+// ============================================================================================================
+
+export type SignupMode = "open" | "invite";
+/** GET /api/v1/auth/signup-mode (no session needed): which sign-up the web should show. */
+export interface SignupModeView { mode: SignupMode }
+/**
+ * The one answer to a sign-up whose invite code is missing, wrong, used up, expired or revoked, and (in invite mode)
+ * whose email already has an account, so the answer never tells whether a code or an email exists.
+ */
+export const INVITE_CODE_INVALID = "That invite code isn't valid";
+/** The plain line the sign-up page shows in invite mode. */
+export const INVITE_ONLY_LINE = "The Commons is invite-only right now.";
+export const SITE_INVITE_MAX_USES = 100;
+export const SITE_INVITE_MAX_DAYS = 90;
+export const SITE_INVITE_NOTE_MAX = 200;
+/** Longest text accepted as an invite code before it is read (dashes and spaces included); longer is simply invalid. */
+export const SITE_INVITE_CODE_INPUT_MAX = 64;
+/** Crockford's base32 (no I, L, O, U): what a code is made of. A code is SITE_INVITE_CODE_LENGTH of these (100 bits). */
+export const SITE_INVITE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const SITE_INVITE_CODE_LENGTH = 20;
+
+/**
+ * An invite code as typed, read the way the API reads it: upper case, spaces and dashes dropped, and the letters people
+ * mistake for digits (O, I, L) read as 0, 1, 1. Anything that isn't a code comes out as something that matches none.
+ */
+export function normalizeInviteCode(raw: string): string {
+  return raw.toUpperCase().replace(/[\s-]+/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+}
+
+/** A code as shown: four groups of five, e.g. "7KQ2M-XW3PZ-9D4RT-B6NHV". */
+export function formatInviteCode(code: string): string {
+  return (normalizeInviteCode(code).match(/.{1,5}/g) ?? []).join("-");
+}
+
+/** POST /api/v1/admin/invites. `uses` 1..SITE_INVITE_MAX_USES (default 1); `expiresInDays` 1..SITE_INVITE_MAX_DAYS (none: never). */
+export interface CreateSiteInviteRequest { uses?: number; expiresInDays?: number; note?: string }
+export type SiteInviteState = "active" | "used" | "expired" | "revoked";
+export interface SitePerson { id: string; name: string }
+/** A site invite as an admin lists it: never the code (it is shown once, when minted). */
+export interface SiteInviteView {
+  id: string;
+  note?: string;
+  maxUses: number;
+  uses: number;
+  usesLeft: number;
+  expiresAt?: string;
+  revokedAt?: string;
+  createdAt: string;
+  /** null: minted at the server's shell (the CLI). */
+  createdBy: SitePerson | null;
+  /** Who signed up with it, oldest first. */
+  usedBy: (SitePerson & { at: string })[];
+  state: SiteInviteState;
+}
+/** The answer to a mint: the code, this once (formatted, formatInviteCode). */
+export interface CreatedSiteInvite { invite: SiteInviteView; code: string }
+
+export const REPORT_BODY_MAX = 2000;
+export const REPORT_PAGE_MAX = 500;
+export const REPORT_VERSION_MAX = 100;
+export const REPORTS_PER_HOUR = 5;
+/** POST /api/v1/reports (people only). `page` is the address shown (the path only: a query or #part is cut off). */
+export interface SendReportRequest { body: string; page?: string; appVersion?: string }
+export interface SentReport { id: string; createdAt: string }
+export interface ReportView {
+  id: string;
+  body: string;
+  page?: string;
+  appVersion?: string;
+  createdAt: string;
+  by: SitePerson;
+  closedAt?: string;
+  closedBy?: SitePerson;
+}
+/** GET /api/v1/admin/reports?state=open|closed|all: newest first, at most REPORTS_PAGE_MAX; `more` when there are older ones. */
+export interface ReportsPage { reports: ReportView[]; more: boolean }
+export const REPORTS_PAGE_MAX = 200;

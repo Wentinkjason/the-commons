@@ -1,0 +1,16 @@
+# What: what never goes into a Docker build context (apps/api/Dockerfile and apps/web/Dockerfile both `COPY . .`).
+# Why (closed beta gate, 2026-12-02): without it the images would carry the local PGlite store (apps/api/.data*, real
+# people's messages), any .env, every node_modules folder and the git history. The images install their own modules.
+# How to tell it works: `docker build` sends a small context ("transferring context: ... kB", not hundreds of MB).
+# What makes it stale: a new folder of local data or secrets (add it here too).
+**/node_modules
+**/dist
+.git
+.claude
+apps/api/.data*
+**/.env
+infra/.env
+*.log
+coverage
+playwright-report
+docs/mockups

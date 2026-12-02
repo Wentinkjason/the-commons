@@ -1,0 +1,47 @@
+# What: the production Caddyfile (infra/docker-compose.prod.yml mounts it into the caddy service): HTTPS for
+# {$COMMONS_DOMAIN} with a certificate Caddy gets and renews by itself (Let's Encrypt; port 80 answers the challenge and
+# redirects everything else to HTTPS), /api/*, /ws and /mcp to the API, the web app's files for everything else (with
+# the single-page fallback to index.html), and security headers on every answer.
+# Why: the closed beta is reached over the internet; cookies are Secure and agent keys refuse plain HTTP off loopback.
+# How to tell it works: `curl -fsS https://$COMMONS_DOMAIN/api/v1/health` answers {"ok":true,...}; `curl -sI
+# http://$COMMONS_DOMAIN/` is a 308 to https; the response headers below are present (docs/DEPLOY.md step 9).
+# UNVERIFIED: written on a machine with no Docker or Caddy; never run.
+# What makes it stale: a new API path outside /api, /ws and /mcp; images or connections to another origin (widen the
+# Content-Security-Policy); LiveKit (Phase 4) needing its own ports.
+{
+	email {$ACME_EMAIL}
+}
+
+{$COMMONS_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		# The web app is one origin: its scripts, styles (React sets style attributes, hence 'unsafe-inline' for styles
+		# only), fonts and the API. Photo avatars may be https images from elsewhere. Nothing may frame the site.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss://{$COMMONS_DOMAIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		-Server
+	}
+
+	# The API: REST, the live socket and the MCP endpoint. reverse_proxy passes a websocket Upgrade (and its
+	# Connection header) through by itself and keeps the socket open; it sets X-Forwarded-For and X-Forwarded-Proto,
+	# which the API believes only from this container's address (TRUST_PROXY).
+	@api path /api/* /ws /mcp /mcp/*
+	handle @api {
+		reverse_proxy api:3000 {
+			# Live sockets and the agents' wait call (up to 25 s) hold connections open: no short timeouts here.
+			flush_interval -1
+		}
+	}
+
+	# The web app: files from the image, and index.html for any other path (/r/<id>, /signup?code=..., /admin/invites).
+	handle {
+		root * /usr/share/caddy
+		try_files {path} /index.html
+		file_server
+	}
+}

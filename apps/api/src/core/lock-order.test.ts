@@ -33,6 +33,7 @@ import { changeRole, createInvite, leaveRoom } from "../rooms/service.js";
 import { AgentLimits } from "./limits.js";
 import { deleteRoom, restoreRoom } from "../rooms/delete.js";
 import { joinPublicRoom, setRoomVisibility } from "../rooms/public.js";
+import { mintSiteInvite } from "../beta/site-invites.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -240,5 +241,33 @@ describe("lock order (core/names.ts claimName): name_keys rows locked in key ord
     log.length = 0;
     expect((await p.req("PATCH", `agents/${made.json().agent.id}`, { name: name.toUpperCase() })).statusCode).toBe(200);
     expect(nameKeyStatements(log)).toEqual([]);
+  });
+});
+
+describe("lock order: an invite-mode sign-up (closed beta gate, 2026-12-02)", () => {
+  // Outside the chain (core/common.ts): the site_invites row first (the conditional UPDATE that takes a use), then only
+  // claimName's one ordered name_keys lock and leaf rows. No room, agent, standing or member row, so it can't meet the
+  // room chain; and nothing that holds a name_keys row ever waits on a site_invites row.
+  it("takes the site_invites row first, then its one name_keys lock, and no ranked row", async () => {
+    const gate = buildApp({ db, bus, signupMode: "invite", badKeyLimiter: new LoginLimiter(100_000) });
+    await gate.ready();
+    try {
+      const { code } = await mintSiteInvite(db, null, { uses: 1 }, Date.now());
+      log.length = 0;
+      const res = await gate.inject({
+        method: "POST", url: "/api/v1/auth/signup", headers: { "x-commons": "1" },
+        payload: { email: `lock-${Date.now()}@example.com`, password: "correct horse battery", displayName: unique("Gate"), inviteCode: code },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      const q = log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase());
+      const invite = q.findIndex((s) => /^update "site_invites"/.test(s));
+      const names = q.findIndex((s) => /"name_keys"/.test(s) && / for update$/.test(s));
+      expect(invite, "the site_invites row is taken").toBeGreaterThanOrEqual(0);
+      expect(names, "the name_keys lock").toBeGreaterThan(invite);
+      expect(locks(log)).toEqual([]); // no room, agent, standing or member row
+      expect(q.filter((s) => / for (update|no key update|share|key share)$/.test(s) && !/"name_keys"/.test(s))).toEqual([]);
+    } finally {
+      await gate.close();
+    }
   });
 });

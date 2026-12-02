@@ -3,6 +3,7 @@
 // Test crew run 2 (bug 12): the name limit is the API's (packages/shared), counted the same way; the API's refusals
 // (worded since run 2, bug 10) show in the note under the form.
 // Room delete (2026-12-02): a "Deleted rooms" section with RESTORE and each room's purge date (live/room-delete.ts).
+// Closed beta gate (2026-12-02): a site admin also gets SITE ADMIN links to /admin/invites and /admin/reports.
 import { DISPLAY_NAME_MAX, type DeletedRoom } from "@commons/shared";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -12,6 +13,7 @@ import { useAuth } from "../auth";
 import { Avatar } from "../components/Avatar";
 import { memberCountLabel, purgeLabel, withoutDeleted } from "../live/room-delete";
 import "../components/RoomDelete.css";
+import "../admin/Admin.css";
 
 export function ProfilePage() {
   const { me, updateMe, logout } = useAuth();
@@ -68,6 +70,16 @@ export function ProfilePage() {
           <button className="btn btn-ghost pix" type="button" onClick={() => void logout().then(() => nav("/signin"))}>SIGN OUT</button>
         </div>
         <DeletedRooms />
+        {me.isSiteAdmin && (
+          // Closed beta gate (2026-12-02): shown only to a site admin (the routes are 404 to everyone else anyway).
+          <section className="profile-admin" aria-label="Site admin">
+            <h2 className="pix box-title">▶ SITE ADMIN</h2>
+            <div className="row">
+              <Link to="/admin/invites" className="btn pix">INVITES</Link>
+              <Link to="/admin/reports" className="btn pix">REPORTS</Link>
+            </div>
+          </section>
+        )}
       </form>
     </main>
   );

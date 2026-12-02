@@ -4,6 +4,7 @@
 // way to get a first room (the mock seeds rooms, so the gap only showed with VITE_MOCK=0).
 // Public rooms (2026-12-02): BROWSE ROOMS under it opens /browse (the public rooms, JOIN / OPEN; BrowseRooms.tsx).
 // Home page (2026-12-02): ⌂ HOME under BROWSE ROOMS goes back to "/" (home/HomeLink.tsx).
+// Closed beta gate (2026-12-02): "Something wrong?" at the foot of the rail (ReportProblem.tsx).
 import { ROOM_NAME_MAX, type Me, type RoomSummary } from "@commons/shared";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -12,6 +13,7 @@ import { Avatar } from "./Avatar";
 import { DmList } from "./DmList";
 import "./PublicRooms.css";
 import { HomeLink } from "../home/HomeLink";
+import { ReportProblem } from "./ReportProblem";
 
 const DOT_COLOURS = ["var(--accent)", "var(--green)", "var(--cyan)", "var(--pink)"];
 
@@ -109,6 +111,7 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom, browsi
           <span className="pix">AGENTS</span>
         </Link>
       )}
+      {me && <ReportProblem />}{/* closed beta gate (2026-12-02): the rail footer's "Something wrong?" */}
     </nav>
   );
 }

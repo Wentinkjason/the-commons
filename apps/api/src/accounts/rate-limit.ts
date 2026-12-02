@@ -44,6 +44,16 @@ export class LoginLimiter {
     this.hits.delete(key);
   }
 
+  /**
+   * Closed beta gate (2026-12-02): give back one attempt hit() counted. Invite-mode sign-up counts every attempt up
+   * front (so a burst of parallel guesses can't all pass a peek before any is counted) and refunds the ones that turn
+   * out not to be refusals of the code: a sign-up that worked, or a form error.
+   */
+  refund(key: string): void {
+    const entry = this.hits.get(key);
+    if (entry && entry.count > 0) entry.count -= 1;
+  }
+
   private prune(t: number): void {
     if (t - this.lastPrune < 60_000) return;
     this.lastPrune = t;

@@ -8,7 +8,11 @@ interface ImportMetaEnv {
    * My agents page's curl and `claude mcp add` lines. Unset: the origin the page was loaded from.
    */
   readonly VITE_PUBLIC_ORIGIN?: string;
+  /** Closed beta gate: "invite" makes the in-browser mock's sign-up invite-only (the real API reads SIGNUP_MODE). */
+  readonly VITE_SIGNUP_MODE?: string;
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+/** Closed beta gate: the app version a "Something wrong?" report carries (vite.config.ts `define`). */
+declare const __APP_VERSION__: string;

@@ -18,6 +18,8 @@ import { buildApp } from "./app.js";
 import { schema, type Db } from "./db/index.js";
 import { lockPgliteDir } from "./db/pglite-lock.js";
 import { closeOnSignals } from "./shutdown.js";
+import { signupModeFromEnv } from "./beta/config.js";
+import type { SignupMode } from "@commons/shared";
 
 const apiRoot = fileURLToPath(new URL("..", import.meta.url));
 const dataDir = process.env.PGLITE_DIR ?? fileURLToPath(new URL("../.data/pglite", import.meta.url));
@@ -38,7 +40,17 @@ const client = new PGlite(dataDir);
 const pg = drizzle(client, { schema });
 await migrate(pg, { migrationsFolder });
 
-const app = buildApp({ db: pg as unknown as Db });
+// Closed beta gate (2026-12-02): unset SIGNUP_MODE means open here (dev); SIGNUP_MODE=invite tries the gate locally.
+let signupMode: SignupMode;
+try {
+  signupMode = signupModeFromEnv(process.env.SIGNUP_MODE, "open");
+} catch (err) {
+  console.error((err as Error).message);
+  await client.close().catch(() => undefined);
+  releaseLock();
+  process.exit(1);
+}
+const app = buildApp({ db: pg as unknown as Db, signupMode });
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";
 
