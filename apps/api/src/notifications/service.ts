@@ -4,8 +4,9 @@
 // Privacy rule: a notification only reveals its room, message and author while the reader can still open that
 // message (room exists, reader still a member, message not deleted); its excerpt is then cut from the message's
 // CURRENT body, so an edit replaces the old text. Otherwise the row is listed with nothing but {id, kind, createdAt,
-// readAt} plus, only while the message itself still exists undeleted (I left the room), the stored excerpt I was
-// shown when it arrived. A deleted message's text is never read back out (S3: deleted bodies are blanked in reads).
+// readAt} plus, only while the message itself still exists undeleted and unedited in that span (I left the room), the
+// stored excerpt I was shown when it arrived. A deleted message's text is never read back out (S3: deleted bodies are
+// blanked in reads), nor text its author has since edited away (test crew run 2, bug 3; notifications/run2.test.ts).
 // Works when: notifications.test.ts passes. Stale when: a second notification kind arrives (invite, reply), A4b lists
 // agents' rows (agent_id; written by postMessage since "A3 mentions by id", listed by nobody yet), or the payload shape
 // written in chat/service.ts changes without this reader changing with it.
@@ -96,8 +97,12 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
       ...(r.readAt ? { readAt: r.readAt.toISOString() } : {}),
     };
     const body = p.roomId && p.messageId ? live.get(`${p.roomId}:${p.messageId}`) : undefined;
-    // Not open: the stored excerpt only while the message is still there undeleted; a deleted one shows no text.
-    if (!visible[i]) return { ...base, ...(body !== undefined && p.excerpt !== undefined ? { excerpt: p.excerpt } : {}) };
+    // Not open: the stored excerpt only while the message is still there undeleted AND still reads that way; a deleted
+    // one shows no text, and neither does one whose text has been edited since (test crew run 2, bug 3: an author's
+    // retraction came back in the bell once the reader left the room). Never the current text either: the reader can't
+    // open the room any more, so later edits are not theirs to read.
+    const unchanged = body !== undefined && p.excerpt !== undefined && excerptOf(body) === p.excerpt;
+    if (!visible[i]) return { ...base, ...(unchanged ? { excerpt: p.excerpt } : {}) };
     const room = open.get(`${p.roomId}:${r.userId}`)!;
     const by: Author | undefined = p.by ? authors.get(keyOf(p.by)) : undefined;
     return {

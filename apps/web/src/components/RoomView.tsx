@@ -15,6 +15,7 @@
 // A7a (2026-12-02): AGENT on every agent author, quote and join line (AgentBadge, hover/focus from the author alone);
 // typed "@name" is highlighted for people only.
 // Repair 2026-12-02: the typing line carries AGENT after an agent's name too (components/typing-line.ts).
+// Test crew run 2 (bug 16): the @mention highlight uses the shared rule the API notifies with (mention-highlight.ts).
 import type { Author, Invite, MentionRef, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
@@ -25,6 +26,7 @@ import { JoinedDialog } from "./JoinedDialog";
 import { authorShown, memberIndex } from "../live/members";
 import { openRoomFeed, type FeedState, type RoomFeed } from "../live/room-feed";
 import { DmTitle } from "./DmList";
+import { mentionSegments } from "./mention-highlight";
 import { NotificationBell } from "./NotificationBell";
 import { typerShown, typingParts } from "./typing-line";
 
@@ -44,25 +46,16 @@ function dayLabel(iso: string): string {
   return dayFmt.format(d).toUpperCase();
 }
 
-function escapeRe(s: string) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Plain text with @mentions of real members highlighted. No HTML is ever injected. */
-function renderBody(body: string, names: string[], myName?: string): ReactNode {
-  if (!names.length) return body;
-  const re = new RegExp(`@(${names.map(escapeRe).join("|")})\\b`, "gi");
-  const out: ReactNode[] = [];
-  let last = 0;
-  for (const m of body.matchAll(re)) {
-    const i = m.index ?? 0;
-    if (i > last) out.push(body.slice(last, i));
-    const isMe = myName && m[1].toLowerCase() === myName.toLowerCase();
-    out.push(<span key={i} className={`mention${isMe ? " me" : ""}`}>{m[0]}</span>);
-    last = i + m[0].length;
-  }
-  if (last < body.length) out.push(body.slice(last));
-  return out;
+/**
+ * Plain text with typed @mentions highlighted: the shared rule's spans (components/mention-highlight.ts), so what lights
+ * up is exactly who the server notified (test crew run 2, bug 16), agents picked in the composer included (by id,
+ * MessageView.agentMentions; review of run 2, finding 2). Cached per member list and body (finding 13). No HTML is
+ * ever injected.
+ */
+function renderBody(body: string, members: RoomMember[], meId: string, agentIds?: string[]): ReactNode {
+  const segs = mentionSegments(body, members, meId, agentIds);
+  if (segs.length === 1 && !segs[0].mention) return body;
+  return segs.map((s, i) => (s.mention ? <span key={i} className={`mention${s.mention.me ? " me" : ""}`}>{s.text}</span> : s.text));
 }
 
 /** Header button: make an invite link and show it with a copy button. One link per click (default: no expiry, no use cap). */
@@ -146,9 +139,6 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   readRef.current = onRead;
 
   const authors = useMemo(() => memberIndex(members), [members]);
-  // A7a (PHASE2-SPEC "A3 mentions by id", not built there): typed "@name" text reaches people only, so only people's
-  // names are highlighted; "@AgentName" typed by hand stays plain text, as the server treats it.
-  const names = useMemo(() => members.filter((m) => m.type === "user" && !m.isAgent).map((m) => m.name), [members]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const replyShown = useMemo(
     () => replyTo && { ...replyTo, author: { ...replyTo.author, name: authorShown(replyTo.author, authors).name } },
@@ -310,7 +300,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                     <time className="time" dateTime={m.createdAt}>{timeFmt.format(new Date(m.createdAt))}</time>
                     {m.editedAt && <span className="time">(edited)</span>}
                   </div>
-                  <div className="body">{m.deleted ? <i className="muted">message deleted</i> : renderBody(m.body, names, meName)}</div>
+                  <div className="body">{m.deleted ? <i className="muted">message deleted</i> : renderBody(m.body, members, meId, m.agentMentions)}</div>
                   {!!m.reactions?.length && (
                     <div className="reactions">
                       {m.reactions.map((r) => (

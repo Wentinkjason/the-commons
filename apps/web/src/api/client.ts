@@ -29,7 +29,7 @@ import type {
   ServerEvent,
   SignupRequest,
 } from "@commons/shared";
-import { API_VERSION } from "@commons/shared";
+import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 import { mockApi } from "./mock";
 import { mcpAnswered } from "../pages/agents-state";
@@ -98,7 +98,11 @@ export interface CommonsApi {
   isLiveFor(roomId: string): boolean;
   /** Runs whenever isLiveFor may have changed for some room (a subscription acknowledged, the socket closed). */
   onLiveChange(fn: () => void): () => void;
-  /** Runs once when the server closed the socket with 4001 (session ended); the socket then stays down. */
+  /**
+   * Runs when my session may have ended: once when the server closed the socket with 4001 (the socket then stays down
+   * until resumeLive), and each time DIAL_CHECK_AFTER dials in a row failed before opening (a 401 on the upgrade looks
+   * exactly like that from a browser; the socket keeps retrying meanwhile). The app re-checks GET /me (api/session.ts).
+   */
   onSessionEnded(fn: () => void): () => void;
   /** After a session-ended close, when GET /me says I'm still signed in: reconnect (and re-sync, like a drop). */
   resumeLive(): void;
@@ -134,6 +138,18 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 const enc = encodeURIComponent;
 
+/** R5: after this many dials in a row that never opened, LiveSocket asks the app to re-check GET /me. */
+export const DIAL_CHECK_AFTER = 3;
+/** R2: waits before asking again for rooms the hub answered with `retry` (busy, query failed); the last one repeats. */
+export const SUBSCRIBE_RETRY_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
+
+/** Ids in frames of at most SUBSCRIBE_MAX_ROOMS (the hub takes no more per subscribe; R3, bug 4). */
+function chunks(ids: string[]): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length; i += SUBSCRIBE_MAX_ROOMS) out.push(ids.slice(i, i + SUBSCRIBE_MAX_ROOMS));
+  return out;
+}
+
 /**
  * One shared websocket for the whole app; reconnects with backoff and re-subscribes. After a drop it also tells
  * onReconnect listeners (the room list and the bell re-read what they missed). It tracks which rooms the server has
@@ -143,6 +159,14 @@ const enc = encodeURIComponent;
  * (the server ended the session: logout in any tab, or expiry) is not retried: onSessionEnded listeners run once
  * and the socket stays down until resume() (auth re-checked /me and I'm still in) or every handler is gone (signed
  * out; the next sign-in connects fresh). Exported for live-socket.test.ts.
+ * Test crew run 2 (2026-12-02): subscribes and unsubscribes go out in chunks of SUBSCRIBE_MAX_ROOMS (a person in 201
+ * rooms got nothing live: the hub refused the one big frame, R3 / bug 4); rooms an answer lists under `retry` are asked
+ * for again with backoff (R2); a close or a message from a socket that is no longer the current one is ignored (R1: a
+ * late 4001 from the socket closed when the last handler left used to end the NEW socket's session and forget it);
+ * DIAL_CHECK_AFTER failed dials in a row ask the app to re-check /me (R5: a session ended while the socket was down
+ * gives a 401 on the upgrade, which a browser reports only as close 1006); and the hub's unasked
+ * {op:"unsubscribed", left} / {op:"subscribed", auto} make a room stop / start being live (R4: a leave and rejoin
+ * through the API used to leave the room "live" across messages it never got, so an unseen one was marked read).
  */
 export class LiveSocket {
   private ws?: WebSocket;
@@ -165,6 +189,40 @@ export class LiveSocket {
   private closedByUs = false;
   /** The socket closed without us asking: the next open is a reconnect, with a gap in the event stream. */
   private dropped = false;
+  /** R5: dials in a row that closed before they opened. */
+  private failedDials = 0;
+  /** R2: rooms the hub asked us to subscribe again later, on the current socket; one timer for all of them. */
+  private retryRooms = new Set<string>();
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private retryTries = 0;
+
+  private stopRetries() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.retryRooms.clear();
+    this.retryTries = 0;
+  }
+
+  /** R2: ask again for `ids` after the next backoff step (if still wanted, unanswered by nothing newer, not live). */
+  private scheduleRetry(ws: WebSocket, ids: string[]) {
+    ids.forEach((id) => this.retryRooms.add(id));
+    if (this.retryTimer || !this.retryRooms.size) return;
+    const delay = SUBSCRIBE_RETRY_DELAYS[Math.min(this.retryTries++, SUBSCRIBE_RETRY_DELAYS.length - 1)];
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+      const wanted = new Set(this.wanted());
+      const again = [...this.retryRooms].filter((id) => wanted.has(id) && !this.pending.has(id) && !this.confirmed.has(id));
+      this.retryRooms.clear();
+      this.sendSubscribe(ws, again);
+    }, delay);
+  }
+
+  private tellSessionEnded() {
+    this.sessionEndedListeners.forEach((fn) => {
+      try { fn(); } catch { /* one listener must not stop the others */ }
+    });
+  }
 
   private tellLive() {
     this.liveListeners.forEach((fn) => {
@@ -179,16 +237,27 @@ export class LiveSocket {
   }
 
   private sendSubscribe(ws: WebSocket, roomIds: string[]) {
-    if (!roomIds.length) return;
-    roomIds.forEach((r) => this.pending.set(r, (this.pending.get(r) ?? 0) + 1));
-    ws.send(JSON.stringify({ op: "subscribe", roomIds }));
+    for (const part of chunks(roomIds)) {
+      part.forEach((r) => this.pending.set(r, (this.pending.get(r) ?? 0) + 1));
+      ws.send(JSON.stringify({ op: "subscribe", roomIds: part }));
+    }
+  }
+
+  private sendUnsubscribe(ws: WebSocket, roomIds: string[]) {
+    for (const part of chunks(roomIds)) ws.send(JSON.stringify({ op: "unsubscribe", roomIds: part }));
   }
 
   private connect() {
     // Ended: the cookie is dead until the app re-checks /me (resume) or everyone unsubscribes (sign-out).
     if (this.ended || this.handlers.size === 0) return;
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
+    // Replacing a socket that is closing or closed but whose close event hasn't run (the hub or a proxy closed it, and
+    // a new subscriber came first): R1 makes that late close a no-op, so the gap is counted here, and the new socket's
+    // open runs the reconnect listeners (room list reload, bell re-read). Review of run 2, finding 7. A socket we
+    // closed ourselves is forgotten at once (this.ws cleared), so it never gets here.
+    if (this.ws && !this.closedByUs) this.dropped = true;
     this.pending.clear();
+    this.stopRetries();
     if (this.confirmed.size) {
       // A new socket: nothing is acknowledged on it yet (the old one may have closed without telling us).
       this.confirmed.clear();
@@ -198,8 +267,12 @@ export class LiveSocket {
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
     this.ws = ws;
     this.closedByUs = false;
+    let opened = false;
     ws.onopen = () => {
+      if (this.ws !== ws) return; // R1: not the current socket any more
+      opened = true;
       this.retry = 0;
+      this.failedDials = 0;
       this.sendSubscribe(ws, this.wanted());
       if (this.dropped) {
         this.dropped = false;
@@ -209,13 +282,35 @@ export class LiveSocket {
       }
     };
     ws.onmessage = (m) => {
+      if (this.ws !== ws) return; // R1: a socket we already left behind; the current one carries what matters
       let ev: LiveEvent;
       try { ev = JSON.parse(String(m.data)); } catch { return; }
       const op = (ev as { op?: unknown }).op;
       if (op !== undefined) {
         // Hub acks. "subscribed" = from here on this socket carries every event of those rooms, in order.
         const ids = (ev as { roomIds?: unknown }).roomIds;
-        if (op === "subscribed" && this.ws === ws && Array.isArray(ids)) {
+        if (op === "unsubscribed" && (ev as { left?: unknown }).left === true && Array.isArray(ids)) {
+          // R4: I left the room (any tab, the API): the hub dropped it from this socket. Not live until it says again.
+          let changed = false;
+          ids.forEach((id) => { if (typeof id === "string" && this.confirmed.delete(id)) changed = true; });
+          if (changed) this.tellLive();
+          return;
+        }
+        if (op === "subscribed" && (ev as { auto?: unknown }).auto === true && Array.isArray(ids)) {
+          // R4: my own member.joined subscribed this socket (no subscribe of ours asked). Live now, unless a subscribe
+          // of ours is still unanswered: its answer says what the socket holds and counts it off as usual.
+          const wanted = new Set(this.wanted());
+          let changed = false;
+          ids.forEach((id) => {
+            if (typeof id === "string" && wanted.has(id) && !this.pending.has(id) && !this.confirmed.has(id)) {
+              this.confirmed.add(id);
+              changed = true;
+            }
+          });
+          if (changed) this.tellLive();
+          return;
+        }
+        if (op === "subscribed" && Array.isArray(ids)) {
           // One ack answers one subscribe: count it off for every room it names, accepted or refused.
           const refused = (ev as { refused?: unknown }).refused;
           const settle = (id: unknown) => {
@@ -230,6 +325,12 @@ export class LiveSocket {
           ids.forEach((id) => {
             if (typeof id === "string" && !this.pending.has(id) && wanted.has(id)) this.confirmed.add(id);
           });
+          // R2: refused for a passing reason (the hub was busy, its membership query failed, too many in one frame):
+          // ask again later. Refused rooms not in `retry` are rooms I'm not in: asking again won't help.
+          const retry = (ev as { retry?: unknown }).retry;
+          const again = Array.isArray(retry) ? retry.filter((id): id is string => typeof id === "string" && wanted.has(id)) : [];
+          if (again.length) this.scheduleRetry(ws, again);
+          else if (!this.retryRooms.size && !this.retryTimer) this.retryTries = 0;
           this.tellLive();
         }
         return;
@@ -244,8 +345,13 @@ export class LiveSocket {
       });
     };
     ws.onclose = (e) => {
-      if (this.ws === ws) this.pending.clear();
-      if (this.ws === ws && this.confirmed.size) {
+      // R1: the close of a socket that is no longer the current one (we closed it when the last handler left, and a
+      // new one opened since) says nothing about the current socket or the session: a late 4001 here used to set
+      // `ended` and forget the live new socket.
+      if (this.ws !== ws) return;
+      this.pending.clear();
+      this.stopRetries();
+      if (this.confirmed.size) {
         this.confirmed.clear();
         this.tellLive();
       }
@@ -255,11 +361,13 @@ export class LiveSocket {
         // Logout (any tab) or an expired session: retrying would only get 401s. Stop, and let the app decide.
         this.ended = true;
         this.ws = undefined;
-        this.sessionEndedListeners.forEach((fn) => {
-          try { fn(); } catch { /* one listener must not stop the others */ }
-        });
+        this.tellSessionEnded();
         return;
       }
+      // R5: a dial that never opened. A session that ended while the socket was down gets 401 on the upgrade, which
+      // the browser reports as a plain 1006: every DIAL_CHECK_AFTER such dials, the app re-checks /me (a 401 there
+      // signs out as a 4001 would); the socket keeps retrying meanwhile.
+      if (!opened && ++this.failedDials % DIAL_CHECK_AFTER === 0) this.tellSessionEnded();
       const delay = Math.min(30_000, 500 * 2 ** this.retry++);
       setTimeout(() => this.connect(), delay);
     };
@@ -274,7 +382,7 @@ export class LiveSocket {
       this.handlers.delete(entry);
       const still = new Set(this.wanted());
       const drop = roomIds.filter((r) => !still.has(r));
-      if (drop.length && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ op: "unsubscribe", roomIds: drop }));
+      if (drop.length && this.ws?.readyState === WebSocket.OPEN) this.sendUnsubscribe(this.ws, drop);
       let unconfirmed = false;
       drop.forEach((r) => { if (this.confirmed.delete(r)) unconfirmed = true; });
       if (unconfirmed) this.tellLive();
@@ -284,6 +392,8 @@ export class LiveSocket {
         this.ws = undefined;
         this.confirmed.clear();
         this.pending.clear();
+        this.stopRetries();
+        this.failedDials = 0;
         // Everyone unsubscribed (signed out, or nothing on screen needs live): the next subscriber starts fresh.
         this.ended = false;
         this.dropped = false;

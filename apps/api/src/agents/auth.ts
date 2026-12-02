@@ -15,6 +15,7 @@ import { AGENT_KEY_ANYWHERE, SESSION_COOKIE, type Actor } from "@commons/shared"
 import type { Db } from "../db/index.js";
 import { agents, auditLog } from "../db/schema.js";
 import { audit } from "../core/common.js";
+import { HttpError } from "../errors.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { findAgentByKey, findAgentsByKeys, looksLikeKey, type AgentRow } from "./keys.js";
 import { ipAllowed, normalizeCidrs } from "./cidr.js";
@@ -135,6 +136,17 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
   req.user = null;
   req.sessionId = null;
   req.sessionExpiresAt = null;
+  // Test crew run 2, bug 2: core/edge.ts runs this once a write's body is in. A key rotated, revoked or deleted, an
+  // address dropped from allowed_cidrs, or a suspension while the body was on its way answers what this hook would
+  // answer now. Not counted as a bad bearer: the key was good when the request began.
+  const key = m[1];
+  req.reauth = async () => {
+    const again = await findAgentByKey(deps.db, key);
+    if (!again || again.id !== row.id || again.status === "deleted" || !ipAllowed(ip, again.allowedCidrs)) {
+      throw new HttpError(401, INVALID_KEY);
+    }
+    if (again.status !== "active") throw new HttpError(403, AGENT_SUSPENDED);
+  };
   await touchKey(deps.db, row, ip);
   if (req.routeOptions.config?.agents !== true) return reply.code(403).send({ error: NOT_FOR_AGENTS });
 }

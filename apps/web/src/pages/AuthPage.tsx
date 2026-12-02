@@ -1,4 +1,7 @@
 // /signin and /signup: one RPG-box card, two modes. Password >= 10 chars (spec S1).
+// Test crew run 2 (bugs 10, 12): limits come from packages/shared and are counted as the API counts them (UTF-16 units,
+// the name trimmed first); any refusal the API words is shown here as it arrives.
+import { DISPLAY_NAME_MAX, PASSWORD_MIN } from "@commons/shared";
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { USE_MOCK } from "../api/client";
@@ -21,7 +24,8 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(undefined);
-    if (mode === "signup" && password.length < 10) { setError("Password needs at least 10 characters."); return; }
+    if (mode === "signup" && !displayName.trim()) { setError("Your name can't be empty."); return; }
+    if (mode === "signup" && password.length < PASSWORD_MIN) { setError(`Passwords need at least ${PASSWORD_MIN} characters.`); return; }
     setBusy(true);
     try {
       if (mode === "signup") await signup({ email, password, displayName });
@@ -45,7 +49,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         {mode === "signup" && (
           <label className="field">
             <span className="pix">NAME</span>
-            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required autoComplete="nickname" maxLength={60} />
+            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required autoComplete="nickname" maxLength={DISPLAY_NAME_MAX} />
           </label>
         )}
         <label className="field">
@@ -54,9 +58,9 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         </label>
         <label className="field">
           <span className="pix">PASSWORD</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === "signup" ? 10 : undefined}
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === "signup" ? PASSWORD_MIN : undefined}
             autoComplete={mode === "signup" ? "new-password" : "current-password"} />
-          {mode === "signup" && <small className="muted">At least 10 characters.</small>}
+          {mode === "signup" && <small className="muted">At least {PASSWORD_MIN} characters.</small>}
         </label>
         {error && <div className="form-error" role="alert">{error}</div>}
         <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : mode === "signin" ? "SIGN IN" : "CREATE ACCOUNT"}</button>

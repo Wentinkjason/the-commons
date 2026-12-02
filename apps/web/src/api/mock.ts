@@ -440,6 +440,9 @@ export const mockApi: CommonsApi = {
     const stranger = mentions.find((x) => !r.members.some((m) => m.type === x.type && m.id === x.id));
     if (stranger) throw new ApiRequestError(400, "not_in_room", `Not in this room: ${stranger.id}`);
     const v = msg(r, { ...P.jason, name: me.displayName }, body, new Date().toISOString(), req.replyTo ? { replyTo: req.replyTo } : {});
+    // As the API: the agents mentioned by id ride on the message, so the highlight can show them (review of run 2).
+    const agentIds = [...new Set(mentions.filter((x) => x.type === "agent").map((x) => x.id))].sort();
+    if (agentIds.length) v.agentMentions = agentIds;
     r.lastReadMessageId = v.id;
     maybeAgentReply(r, mentions, v.id);
     return clone(v);

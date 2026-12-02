@@ -7,9 +7,15 @@
 // agentSettings, an agent leaves through members/me, a person leaving takes their agents along, agents hold member or
 // guest only, and an agent joins only through its owner (rooms/agents.ts), never an invite (rooms/agents.test.ts).
 // Phase 2 A3: unread counts only what the member's read scope shows (unreadSql joins visibleSql; chat/scope.test.ts).
+// Test crew run 2: createRoom trims the name and description, then counts UTF-16 units (accounts/run2.test.ts), and
+// publishes the creator's member.joined so their other sockets get the room (bug 7, live/run2.test.ts).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import type { Actor, Invite, InvitePreview, Room, RoomMember, RoomRole, RoomSummary, RoomVisibility } from "@commons/shared";
+import {
+  ROOM_DESCRIPTION_MAX, ROOM_NAME_MAX,
+  type Actor, type Invite, type InvitePreview, type Room, type RoomMember, type RoomRole, type RoomSummary, type RoomVisibility,
+} from "@commons/shared";
+import { isBlankText } from "../core/text.js";
 import type { Db } from "../db/index.js";
 import { invites, roomMembers, rooms, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -21,6 +27,9 @@ import {
 import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
 import { visibleSql } from "../core/access.js";
 
+export const ROOM_NAME_EMPTY = "Room name can't be empty";
+export const ROOM_NAME_LONG = `Room names max out at ${ROOM_NAME_MAX} characters`;
+export const ROOM_DESCRIPTION_LONG = `Room descriptions max out at ${ROOM_DESCRIPTION_MAX} characters`;
 export const INVITE_GONE = "That invite has expired or been used up";
 const INVITE_NOT_FOUND = "That invite doesn't exist";
 
@@ -77,18 +86,30 @@ export async function createRoom(
 ): Promise<Room> {
   // rooms.created_by references users; agent-created rooms wait for Phase 2.
   if (actor.type !== "user") throw new HttpError(403, "Only people can create rooms for now");
-  const { room, member } = await ctx.db.transaction(async (tx) => {
+  // Trimmed, then measured in UTF-16 units, the web's count (test crew run 2, bug 12); worded here, not by the schema.
+  const name = input.name.trim();
+  if (isBlankText(name)) throw new HttpError(400, ROOM_NAME_EMPTY);
+  if (name.length > ROOM_NAME_MAX) throw new HttpError(400, ROOM_NAME_LONG);
+  const description = input.description?.trim() || null;
+  if (description && description.length > ROOM_DESCRIPTION_MAX) throw new HttpError(400, ROOM_DESCRIPTION_LONG);
+  const { room, member, view } = await ctx.db.transaction(async (tx) => {
     const [room] = await tx
       .insert(rooms)
-      .values({ name: input.name.trim(), description: input.description?.trim() || null, visibility: input.visibility, createdBy: actor.id })
+      .values({ name, description, visibility: input.visibility, createdBy: actor.id })
       .returning();
     const [member] = await tx
       .insert(roomMembers)
       .values({ roomId: room.id, memberType: actor.type, memberId: actor.id, role: "owner" })
       .returning();
     await audit(tx, actor, "room.create", meta, room.id, `room:${room.id}`);
-    return { room, member };
+    // The event's member view is read here, inside the transaction: a read after commit could fail and turn a room
+    // that exists into a 500, and a second CREATE into a second room (review of run 2, finding 6).
+    return { room, member, view: await memberView(tx, member) };
   });
+  // Test crew run 2, bug 7: the creator's member.joined, after commit, so the hub subscribes every open socket of
+  // theirs (another device, another tab) and the web there adds the room without a reload, as an invite accept does.
+  // Nothing after the commit touches the database; publish() is best-effort.
+  await publish(ctx, { event: "member.joined", roomId: room.id, data: view, at: new Date().toISOString() });
   return toRoom(room, member, 0);
 }
 

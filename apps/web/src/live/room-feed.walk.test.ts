@@ -19,6 +19,9 @@
 // feed invariant and the live contract). With LiveSocket's per-room `pending` count removed (any `subscribed` ack
 // trusted, the pre-round-4 rule) the same walks break: 10, 24 and 333 of 6000, of them 0, 0 and 4 on the feed
 // invariant itself (docs/PHASE1-SPEC.md, round 4).
+// Test crew run 2 (2026-12-02, R4): two more steps, I leave a room through the API and I join one again; settle()
+// rejoins every room before the verdict. With LiveSocket ignoring the hub's {op:"unsubscribed", left} (the pre-R4
+// client), these walks break (docs/PHASE1-SPEC.md, "Test crew, run 2: websocket side").
 // Stale when: RoomView/HomePage wire the feed differently from room-feed.model.ts, or the step list stops covering
 // something the client can do (add it here first).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,6 +147,15 @@ export async function walk(seed: number, cfg: WalkConfig): Promise<{ problems: s
     }],
     [2, () => { sim.iReact(pick); t.push("I toggle a reaction"); }],
     [1, () => { sim.memberJoined(here()); t.push("someone joins (join line)"); }],
+    // Test crew run 2, R4: I leave a room through the API (mostly the one on screen) and later join it again.
+    [1, () => {
+      const room = pick(10) < 7 ? here() : ROOMS[pick(ROOMS.length)];
+      if (sim.member.has(room)) { sim.iLeave(room); t.push(`I leave ${room} through the API`); }
+    }],
+    [2, () => {
+      const out = ROOMS.filter((x) => !sim.member.has(x));
+      if (out.length) { const room = out[pick(out.length)]; sim.iRejoin(room); t.push(`I join ${room} again`); }
+    }],
     [5, () => {
       const open = sim.pending.filter((p) => !p.result);
       if (open.length) { const p = open[pick(open.length)]; sim.read(p); t.push(`server reads a ${p.kind} request`); }

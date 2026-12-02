@@ -19,12 +19,17 @@ export function roomListLiveDeps(rooms: readonly { id: string }[] | undefined, a
   return [rooms?.length, activeId];
 }
 
-/** The effect body: one subscription for every room in the list (none while the list is empty or not loaded). */
+/**
+ * The effect body: one subscription for every room in the list (none while the list isn't loaded). A loaded EMPTY
+ * list still subscribes (no rooms, like NotificationBell's []), so the socket is dialled and my own member.joined for
+ * a first room made or joined on another device reaches this page (review of run 2, finding 4: with zero rooms no
+ * component held a subscription, the socket was never opened, and bug 7's fix never reached the most likely case).
+ */
 export function subscribeRoomList(
   api: Pick<CommonsApi, "subscribe">,
   rooms: readonly { id: string }[] | undefined,
   onEvent: LiveHandler,
 ): (() => void) | undefined {
-  if (!rooms?.length) return undefined;
+  if (!rooms) return undefined;
   return api.subscribe(rooms.map((r) => r.id), onEvent);
 }

@@ -1,8 +1,15 @@
 // Account write paths. Each takes an Actor (PHASE1-SPEC "Agent hooks") and writes audit_log in the same
 // transaction as the change, so an audit row exists if and only if the change happened.
 // signup/login have no actor before they run: the actor is the user being created / logging in.
+// Test crew run 2 (2026-12-02; accounts/run2.test.ts): sign-up and profile rules are worded checks here, not schema
+// keywords, so a refusal reads as a sentence on the web form (bug 10), the email is trimmed before it is checked (bug 11),
+// and names are trimmed and then counted in UTF-16 units, the web's count (bug 12; limits in packages/shared).
+// updateProfile returns the row it replaced, read under its lock, so PATCH /me compares against what it really changed
+// (bug 6).
 import { eq } from "drizzle-orm";
-import { nameCharsProblem, nameKey, type Actor, type Me } from "@commons/shared";
+import {
+  BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, PASSWORD_MAX, PASSWORD_MIN, nameCharsProblem, nameKey, type Actor, type Me,
+} from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { auditLog, users } from "../db/schema.js";
 import { burnVerify, hashPassword, verifyPassword } from "./password.js";
@@ -27,6 +34,40 @@ export const BAD_LOGIN = "Invalid email or password";
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
+}
+
+export const EMAIL_EMPTY = "Enter your email address";
+export const EMAIL_LONG = `Email addresses max out at ${EMAIL_MAX} characters`;
+export const EMAIL_BAD = "That doesn't look like an email address (like name@example.com)";
+export const PASSWORD_SHORT = `Passwords need at least ${PASSWORD_MIN} characters`;
+export const PASSWORD_LONG = `Passwords max out at ${PASSWORD_MAX} characters`;
+export const NAME_EMPTY = "Your name can't be empty";
+export const NAME_LONG = `Names max out at ${DISPLAY_NAME_MAX} characters`;
+export const BIO_LONG = `Bios max out at ${BIO_MAX} characters`;
+
+// The rule the sign-up schema's `format: "email"` applied (ajv-formats, full mode), unchanged: a dot in the domain.
+const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
+
+/** The sign-up email, trimmed and lowercased, or a 400 in words. */
+export function signupEmail(raw: string): string {
+  const email = normalizeEmail(raw);
+  if (!email) throw new AccountError(400, EMAIL_EMPTY);
+  if (email.length > EMAIL_MAX) throw new AccountError(400, EMAIL_LONG);
+  if (!EMAIL.test(email)) throw new AccountError(400, EMAIL_BAD);
+  return email;
+}
+
+/** A display name as stored: trimmed, then 1..DISPLAY_NAME_MAX UTF-16 units. Character rules are nameCharsProblem's. */
+export function displayNameOf(raw: string): string {
+  const name = raw.trim();
+  if (!name) throw new AccountError(400, NAME_EMPTY);
+  if (name.length > DISPLAY_NAME_MAX) throw new AccountError(400, NAME_LONG);
+  return name;
+}
+
+function checkPassword(password: string) {
+  if (password.length < PASSWORD_MIN) throw new AccountError(400, PASSWORD_SHORT);
+  if (password.length > PASSWORD_MAX) throw new AccountError(400, PASSWORD_LONG);
 }
 
 export function toMe(u: UserRow): Me {
@@ -57,13 +98,15 @@ export async function signup(
   input: { email: string; password: string; displayName: string },
   meta: RequestMeta,
 ) {
-  const email = normalizeEmail(input.email);
+  const email = signupEmail(input.email);
+  checkPassword(input.password);
+  const displayName = displayNameOf(input.displayName);
   const passwordHash = await hashPassword(input.password);
   try {
     return await db.transaction(async (tx) => {
       const [user] = await tx
         .insert(users)
-        .values({ email, passwordHash, displayName: input.displayName.trim() })
+        .values({ email, passwordHash, displayName })
         .returning();
       const actor: Actor = { type: "user", id: user.id };
       await claimName(tx, names, actor, user.displayName); // Phase 2: one name per person or live agent (409 when taken)
@@ -97,16 +140,28 @@ export async function logout(db: Db, actor: Actor, sessionId: string, meta: Requ
   });
 }
 
-export async function updateProfile(
+type ProfilePatch = { displayName?: string; avatar?: unknown; bio?: string | null };
+
+/** PATCH /me's write; the new row. */
+export async function updateProfile(db: Db, names: Readonly<NameGate>, actor: Actor, patch: ProfilePatch, meta: RequestMeta): Promise<UserRow> {
+  return (await updateProfileChange(db, names, actor, patch, meta)).user;
+}
+
+/** The same write, also returning the row it replaced (read FOR UPDATE inside the transaction). */
+export async function updateProfileChange(
   db: Db,
   names: Readonly<NameGate>,
   actor: Actor,
-  patch: { displayName?: string; avatar?: unknown; bio?: string | null },
+  patch: ProfilePatch,
   meta: RequestMeta,
-) {
+): Promise<{ before: UserRow; user: UserRow }> {
   if (actor.type !== "user") throw new AccountError(403, "Only people have a profile here"); // agents: Phase 2
   const set: Partial<typeof users.$inferInsert> = {};
-  if (patch.displayName !== undefined) set.displayName = patch.displayName.trim();
+  if (patch.displayName !== undefined) {
+    // Trimmed and non-empty here; the length is checked under the lock, and only when the name changes (below).
+    set.displayName = patch.displayName.trim();
+    if (!set.displayName) throw new AccountError(400, NAME_EMPTY);
+  }
   if (patch.avatar !== undefined) {
     const a = serializeAvatar(patch.avatar);
     if (!a.ok) throw new AccountError(400, a.error);
@@ -116,14 +171,20 @@ export async function updateProfile(
   // Fastify's ajv strips unknown keys (removeAdditional) after minProperties passed, so {email} arrives as {}.
   if (Object.keys(set).length === 0) throw new AccountError(400, "Nothing to update (displayName, avatar, bio)");
   return db.transaction(async (tx) => {
-    const [before] = await tx.select({ displayName: users.displayName }).from(users).where(eq(users.id, actor.id)).for("update");
+    // The whole row, under the lock: PATCH /me compares it with the result to decide whether to announce (run 2, bug 6;
+    // the row the auth hook read when the request's head arrived can be older than a save that committed since).
+    const [before] = await tx.select().from(users).where(eq(users.id, actor.id)).for("update");
     if (!before) throw new AccountError(404, "No such user");
     if (set.displayName !== undefined && set.displayName !== before.displayName) {
       // Checked even when the key stays (a direction mark folds away), and only when the name changes: a name stored
-      // before repair 3's "@" and special-space rules (D, E) is kept until its owner's next rename.
+      // before repair 3's "@" and special-space rules (D, E), or before run 2 counted UTF-16 units (bug 12: 41-80
+      // astral characters were allowed), is kept until its owner's next rename. The web sends the name with every save.
+      if (set.displayName.length > DISPLAY_NAME_MAX) throw new AccountError(400, NAME_LONG);
       const bad = nameCharsProblem(set.displayName);
       if (bad) throw new AccountError(400, bad);
     }
+    // The same for a bio stored when 1000 code points were allowed: re-sending it unchanged is not a new bio.
+    if (set.bio != null && set.bio !== before.bio && set.bio.length > BIO_MAX) throw new AccountError(400, BIO_LONG);
     const [user] = await tx.update(users).set(set).where(eq(users.id, actor.id)).returning();
     if (!user) throw new AccountError(404, "No such user");
     // Phase 2: 409 when taken. Claimed only when the name's key changes (repair): the web profile page sends the name
@@ -132,6 +193,6 @@ export async function updateProfile(
       await claimName(tx, names, actor, set.displayName); // 503 while the startup gate is closed
     }
     await audit(tx, actor, "me.update", meta, `fields:${Object.keys(set).join(",")}`);
-    return user;
+    return { before, user };
   });
 }

@@ -15,7 +15,10 @@ export interface ReactionBusData { messageId: string; emoji: string; actor: Auth
 /** What a websocket client receives (matches the web shell's RoomView handler). */
 export interface ReactionEventData { messageId: string; emoji: string; actor: Author; reactions: Reaction[] }
 
-/** Per message, emojis in first-reacted order. */
+/**
+ * Per message, emojis in first-reacted order. Rows are grouped by canonEmoji, so a bare "❤" stored before test crew run
+ * 2 and a "❤️" are one chip (shown as "❤️"), and a person holding both counts once.
+ */
 export async function loadTallies(db: Db, messageIds: string[]): Promise<Map<string, Tally[]>> {
   const out = new Map<string, Tally[]>();
   if (!messageIds.length) return out;
@@ -27,10 +30,13 @@ export async function loadTallies(db: Db, messageIds: string[]): Promise<Map<str
   for (const r of rows) {
     let list = out.get(r.messageId);
     if (!list) out.set(r.messageId, (list = []));
-    let t = list.find((x) => x.emoji === r.emoji);
-    if (!t) list.push((t = { emoji: r.emoji, count: 0, by: [] }));
+    const emoji = canonEmoji(r.emoji);
+    let t = list.find((x) => x.emoji === emoji);
+    if (!t) list.push((t = { emoji, count: 0, by: [] }));
+    const who = `${r.memberType}:${r.memberId}`;
+    if (t.by.includes(who)) continue;
     t.count++;
-    t.by.push(`${r.memberType}:${r.memberId}`);
+    t.by.push(who);
   }
   return out;
 }
@@ -56,6 +62,39 @@ const WHOLE_RGI_EMOJI = new RegExp(String.raw`^\p{RGI_Emoji}+$`, "v");
  */
 export function validEmoji(e: string): boolean {
   if (e.length < 1 || e.length > 64 || [...e].length > 16) return false;
+  // Test crew run 2, bug 14: "." and ".." are dot segments to every URL parser (fetch, browsers), so a chip with that
+  // name could never be toggled or removed by the web client.
+  if (e === "." || e === "..") return false;
   if (EMOJI_GLUE.test(e)) return WHOLE_RGI_EMOJI.test(e);
   return !hasInvisible(e);
+}
+
+const RGI_HERE = new RegExp(String.raw`\p{RGI_Emoji}`, "vy"); // sticky: an RGI emoji starting exactly at lastIndex
+
+/**
+ * One spelling per emoji (test crew run 2, bug 13): the fully-qualified form, the one pickers and the web's quick row
+ * send. A run with no glue in it whose characters are all emoji once each missing VS16 is put back ("❤" -> "❤️",
+ * "©" -> "©️", keycap "1⃣" -> "1️⃣", "❤❤" -> "❤️❤️") becomes that; anything else (shortcodes like "+1", text, a string
+ * that already has glue) is returned unchanged. Applied on add and remove and when tallying, so the bare character and
+ * its VS16 form are one reaction, and rows stored under either spelling before this rule stay removable.
+ */
+export function canonEmoji(e: string): string {
+  if (EMOJI_GLUE.test(e)) return e;
+  let out = "";
+  let rest = e;
+  while (rest) {
+    RGI_HERE.lastIndex = 0;
+    let m = RGI_HERE.exec(rest);
+    if (!m) {
+      const first = String.fromCodePoint(rest.codePointAt(0)!);
+      const qualified = `${first}️${rest.slice(first.length)}`;
+      RGI_HERE.lastIndex = 0;
+      m = RGI_HERE.exec(qualified);
+      if (!m) return e;
+      rest = qualified;
+    }
+    out += m[0];
+    rest = rest.slice(m[0].length);
+  }
+  return out;
 }

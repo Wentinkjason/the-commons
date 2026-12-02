@@ -18,6 +18,13 @@
 // Review of run 1: a member.left delivered while a subscribe's membership query is in flight keeps that room out of
 // the answer (live/leave-race.test.ts); a plain GET /ws and a handshake ws refuses answer { error }
 // (core/edge-review.test.ts).
+// Test crew run 2 (live/run2.test.ts, 2026-12-02): every subscribe frame gets exactly one `subscribed` answer
+// (SubscribedAck in packages/shared): rooms it could not take are listed in `refused`, and those worth asking again
+// (hub busy, membership query failed, more than SUBSCRIBE_MAX_ROOMS in one frame: the first 200 are taken) also in
+// `retry`, with `error` saying why (R2, bug 4). Frames past MAX_QUEUED_FRAMES are answered at their turn, so every
+// answer goes out in frame order (bug 15); past MAX_REFUSED_FRAMES more the socket is closed 1008. A member.left of
+// mine that drops a room is followed by {op:"unsubscribed", left:true}, and my own member.joined that subscribes a room
+// is preceded by {op:"subscribed", auto:true}, so a client knows exactly when the room stops and starts streaming (R4).
 // Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: agents connect here
 // (Phase 2: key auth), or several API processes run (then the throttle map below is per-process and needs to move
 // or be accepted).
@@ -25,17 +32,24 @@ import type { Socket } from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import { and, eq, inArray } from "drizzle-orm";
-import type { Actor, ServerEvent, TypingEvent } from "@commons/shared";
+import { SUBSCRIBE_MAX_ROOMS, type Actor, type ServerEvent, type SubscribedAck, type TypingEvent, type UnsubscribedAck } from "@commons/shared";
 import { roomMembers } from "../db/schema.js";
 import { authorOf, canonId, isUuid, keyOf, requireActor, type Ctx } from "../core/common.js";
 import { writeRawError } from "../core/edge.js";
 import { personalize, type ReactionBusData, type ReactionEventData } from "../chat/reactions.js";
 import type { BusEvent } from "./bus.js";
 
+/** The hub's path: the only route that may upgrade to a websocket (app.ts refuses an upgrade anywhere else, bug 9). */
+export const LIVE_PATH = "/ws";
 export const TYPING_THROTTLE_MS = 3000;
-const MAX_ROOMS_PER_SUBSCRIBE = 200;
 /** Frames waiting their turn on one socket. Past this the socket is flooding: extra frames are answered and dropped. */
 export const MAX_QUEUED_FRAMES = 64;
+/** Refused frames waiting for their turn to be answered (bug 15). Past this as well, the socket is closed (1008). */
+export const MAX_REFUSED_FRAMES = 64;
+export const TOO_MANY_FRAMES = "Too many frames at once, slow down";
+export const SUBSCRIBE_FAILED = "Couldn't check membership just now, try again";
+export const TOO_MANY_ROOMS = `At most ${SUBSCRIBE_MAX_ROOMS} rooms per subscribe frame`;
+export const ROOM_IDS_ARRAY = "roomIds must be an array";
 /** After a session ends: how long a socket gets to answer the close frame before the TCP connection is cut. */
 export const CLOSE_GRACE_MS = 1000;
 
@@ -45,6 +59,8 @@ interface Conn {
   sessionId?: string; expiresAtMs?: number;
   /** Bug 12: this socket's frames, chained so each one finishes before the next starts. */
   queue: Promise<void>; queued: number;
+  /** Bug 15: frames past MAX_QUEUED_FRAMES, waiting on the same chain to be refused at their turn. */
+  refusing: number;
   /** Bug 19: set when the session ended. From then on nothing this socket sends is acted on. */
   ended: boolean;
   /**
@@ -79,22 +95,34 @@ export class LiveHub {
 
   attach(socket: WebSocket, actor: Actor, session?: { id: string; expiresAt: Date }) {
     const conn: Conn = {
-      socket, actor, key: keyOf(actor), rooms: new Set(), queue: Promise.resolve(), queued: 0, ended: false,
+      socket, actor, key: keyOf(actor), rooms: new Set(), queue: Promise.resolve(), queued: 0, refusing: 0, ended: false,
       ...(session ? { sessionId: session.id, expiresAtMs: session.expiresAt.getTime() } : {}),
     };
     this.conns.add(conn);
     socket.on("message", (raw) => {
       if (!this.alive(conn)) return;
-      if (conn.queued >= MAX_QUEUED_FRAMES) return this.send(conn, { op: "error", error: "Too many frames at once, slow down" });
-      conn.queued++;
       const text = raw.toString();
+      if (conn.queued >= MAX_QUEUED_FRAMES) {
+        // Bug 15: refused at its turn, not now, so its answer can't overtake the answers of the frames before it.
+        if (conn.refusing >= MAX_REFUSED_FRAMES) {
+          try { conn.socket.close(1008, TOO_MANY_FRAMES); } catch { /* already closing */ }
+          return;
+        }
+        conn.refusing++;
+        conn.queue = conn.queue.then(() => {
+          conn.refusing--;
+          if (this.alive(conn)) this.refuse(conn, text);
+        });
+        return;
+      }
+      conn.queued++;
       // In order: a subscribe waiting on its membership query is never overtaken by the unsubscribe or typing
       // sent after it. The liveness check runs again at the frame's turn: a logout in between drops it.
       conn.queue = conn.queue.then(async () => {
         try {
           if (this.alive(conn)) await this.onMessage(conn, text);
         } catch {
-          this.send(conn, { op: "error", error: "Internal error" });
+          this.send(conn, { op: "error", error: "Internal error" }); // never a subscribe: onMessage answers those itself
         } finally {
           conn.queued--;
         }
@@ -152,6 +180,27 @@ export class LiveHub {
     cut.unref?.();
   }
 
+  /**
+   * A frame that came while MAX_QUEUED_FRAMES were waiting, answered at its turn and not acted on. A subscribe still
+   * gets its one `subscribed`, every room in `refused` and `retry` (R2: the client counts it off and asks again later).
+   */
+  private refuse(conn: Conn, raw: string) {
+    let msg: { op?: unknown; roomIds?: unknown } | undefined;
+    try {
+      msg = JSON.parse(raw);
+    } catch { /* answered below */ }
+    if (msg && typeof msg === "object" && msg.op === "subscribe") {
+      const ids = Array.isArray(msg.roomIds) ? this.idsOf(msg.roomIds) : [];
+      return this.send(conn, { op: "subscribed", roomIds: [], refused: ids, ...(ids.length ? { retry: ids } : {}), error: TOO_MANY_FRAMES } satisfies SubscribedAck);
+    }
+    this.send(conn, { op: "error", error: TOO_MANY_FRAMES });
+  }
+
+  /** The room ids of a frame: strings only, canonical case (conn.rooms and every event use the stored id), deduplicated. */
+  private idsOf(roomIds: unknown[]): string[] {
+    return [...new Set(roomIds.filter((x): x is string => typeof x === "string").map(canonId))];
+  }
+
   private send(conn: Conn, msg: unknown) {
     if (!conn.ended && conn.socket.readyState === conn.socket.OPEN) conn.socket.send(JSON.stringify(msg));
   }
@@ -168,35 +217,45 @@ export class LiveHub {
       return this.send(conn, { op: "error", error: "Unknown op" });
     }
     const msg = parsed as { op?: unknown; roomIds?: unknown; roomId?: unknown };
-    if (msg.op === "subscribe" || msg.op === "unsubscribe") {
-      if (!Array.isArray(msg.roomIds) || msg.roomIds.length > MAX_ROOMS_PER_SUBSCRIBE) {
-        return this.send(conn, { op: "error", error: `roomIds must be an array of at most ${MAX_ROOMS_PER_SUBSCRIBE}` });
+    if (msg.op === "unsubscribe") {
+      if (!Array.isArray(msg.roomIds)) return this.send(conn, { op: "error", error: ROOM_IDS_ARRAY });
+      const ids = this.idsOf(msg.roomIds); // no database work: any number is fine
+      ids.forEach((id) => conn.rooms.delete(id));
+      return this.send(conn, { op: "unsubscribed", roomIds: ids } satisfies UnsubscribedAck);
+    }
+    if (msg.op === "subscribe") {
+      // R2: whatever happens, this frame gets exactly one `subscribed`.
+      if (!Array.isArray(msg.roomIds)) {
+        return this.send(conn, { op: "subscribed", roomIds: [], refused: [], error: ROOM_IDS_ARRAY } satisfies SubscribedAck);
       }
-      // Canonical case: conn.rooms and every published event use the stored (lowercase) room id.
-      const ids = [...new Set(msg.roomIds.filter((x): x is string => typeof x === "string").map(canonId))];
-      if (msg.op === "unsubscribe") {
-        ids.forEach((id) => conn.rooms.delete(id));
-        return this.send(conn, { op: "unsubscribed", roomIds: ids });
-      }
-      const candidates = ids.filter(isUuid);
+      const ids = this.idsOf(msg.roomIds);
+      // Bug 4: the first SUBSCRIBE_MAX_ROOMS are taken, the rest are answered "ask again" (the web sends chunks).
+      const taken = ids.slice(0, SUBSCRIBE_MAX_ROOMS);
+      const retry = new Set(ids.slice(SUBSCRIBE_MAX_ROOMS));
+      let error = retry.size ? TOO_MANY_ROOMS : undefined;
+      const candidates = taken.filter(isUuid);
       // Frames run one at a time per socket, so at most one subscribe per socket is ever in flight.
       const leftMeanwhile = (conn.leftDuringSubscribe = new Set());
-      let rows: { roomId: string }[];
+      let rows: { roomId: string }[] = [];
       try {
-        rows = candidates.length
-          ? await this.ctx.db
-              .select({ roomId: roomMembers.roomId })
-              .from(roomMembers)
-              .where(and(eq(roomMembers.memberType, conn.actor.type), eq(roomMembers.memberId, conn.actor.id), inArray(roomMembers.roomId, candidates)))
-          : [];
+        rows = candidates.length ? await this.membership(conn.actor, candidates) : [];
+      } catch {
+        // R2: the membership query failed. Nothing is known about these rooms: refused, worth asking again.
+        candidates.forEach((id) => retry.add(id));
+        error = SUBSCRIBE_FAILED;
       } finally {
         conn.leftDuringSubscribe = undefined;
       }
       if (conn.ended) return; // the session ended while the query ran
       // A member.left delivered while the query ran found the room not yet subscribed, so deliver() couldn't drop it.
-      const ok = new Set(rows.map((r) => r.roomId).filter((id) => !leftMeanwhile.has(id)));
-      ok.forEach((id) => conn.rooms.add(id));
-      return this.send(conn, { op: "subscribed", roomIds: [...ok], refused: ids.filter((id) => !ok.has(id)) });
+      rows.forEach((r) => { if (!leftMeanwhile.has(r.roomId)) conn.rooms.add(r.roomId); });
+      // What this socket holds now: also a room my own member.joined subscribed while the query ran (R4).
+      const ok = new Set(taken.filter((id) => conn.rooms.has(id)));
+      const refused = ids.filter((id) => !ok.has(id));
+      const again = refused.filter((id) => retry.has(id));
+      return this.send(conn, {
+        op: "subscribed", roomIds: [...ok], refused, ...(again.length ? { retry: again, error } : {}),
+      } satisfies SubscribedAck);
     }
     if (msg.op === "typing") {
       const roomId = canonId(msg.roomId);
@@ -220,6 +279,14 @@ export class LiveHub {
     return this.send(conn, { op: "error", error: "Unknown op" });
   }
 
+  /** The rooms of `roomIds` this member is in. A method so a test can make it fail (live/run2.test.ts, R2). */
+  protected membership(actor: Actor, roomIds: string[]): Promise<{ roomId: string }[]> {
+    return this.ctx.db
+      .select({ roomId: roomMembers.roomId })
+      .from(roomMembers)
+      .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id), inArray(roomMembers.roomId, roomIds)));
+  }
+
   private pruneTyping(t: number) {
     for (const [k, at] of this.lastTyping) if (t - at >= TYPING_THROTTLE_MS) this.lastTyping.delete(k);
   }
@@ -240,12 +307,21 @@ export class LiveHub {
       if (left === conn.key) conn.leftDuringSubscribe?.add(ev.roomId);
       if (joins.has(conn.key)) {
         conn.leftDuringSubscribe?.delete(ev.roomId);
-        conn.rooms.add(ev.roomId);
+        if (!conn.rooms.has(ev.roomId)) {
+          conn.rooms.add(ev.roomId);
+          // R4: from here on this socket carries the room, so say so before the event (no subscribe frame asked).
+          this.send(conn, { op: "subscribed", roomIds: [ev.roomId], refused: [], auto: true } satisfies SubscribedAck);
+        }
       }
       if (!conn.rooms.has(ev.roomId)) continue;
       if (typingFrom === conn.key) continue; // don't echo your own typing
       this.send(conn, this.viewFor(ev, conn));
-      if (left === conn.key) conn.rooms.delete(ev.roomId);
+      if (left === conn.key) {
+        conn.rooms.delete(ev.roomId);
+        // R4: the room stopped streaming on this socket. A client that kept calling it live would anchor what comes
+        // after a rejoin to what came before the leave, across messages it never got.
+        this.send(conn, { op: "unsubscribed", roomIds: [ev.roomId], left: true } satisfies UnsubscribedAck);
+      }
     }
   }
 
@@ -289,7 +365,7 @@ export async function livePlugin(app: FastifyInstance, ctx: Ctx) {
 
   app.route({
     method: "GET",
-    url: "/ws",
+    url: LIVE_PATH,
     preHandler: async (req, reply) => {
       if (!sameOrigin(req)) return reply.code(403).send({ error: "Cross-origin websocket refused" });
       return requireActor(req, reply);

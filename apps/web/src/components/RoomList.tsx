@@ -2,7 +2,7 @@
 // an unread badge. Room dot colours cycle the mockup's accents so rooms are easy to tell apart.
 // "+ NEW ROOM" opens a one-field form (POST /rooms, private). WHY: on the real API a fresh account had no
 // way to get a first room (the mock seeds rooms, so the gap only showed with VITE_MOCK=0).
-import type { Me, RoomSummary } from "@commons/shared";
+import { ROOM_NAME_MAX, type Me, type RoomSummary } from "@commons/shared";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { USE_MOCK } from "../api/client";
@@ -45,7 +45,7 @@ function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
   }
   return (
     <form className="newroom" onSubmit={submit}>
-      <input aria-label="Room name" placeholder="room name" value={name} maxLength={80} autoFocus required
+      <input aria-label="Room name" placeholder="room name" value={name} maxLength={ROOM_NAME_MAX} autoFocus required
         onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }} />
       <div className="row">
         <button className="send pix" type="submit" disabled={busy}>{busy ? "…" : "CREATE"}</button>

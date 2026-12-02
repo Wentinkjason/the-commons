@@ -99,12 +99,13 @@ describe("an expired session's socket gets nothing and is closed", () => {
     bus.publish(ev("member.joined", { ...me })); // own member.joined subscribes the socket (S4), no DB needed
     bus.publish(ev("message.created", { body: "before expiry" }));
     bus.publishToUser(me.id, ev("notification.created", { excerpt: "before expiry" }));
-    expect(sock.sent.map((m) => m.event)).toEqual(["member.joined", "message.created", "notification.created"]);
+    // Test crew run 2 (R4): the hub says it subscribed the socket ({op:"subscribed", auto:true}) before the event.
+    expect(sock.sent.map((m) => m.event ?? m.op)).toEqual(["subscribed", "member.joined", "message.created", "notification.created"]);
 
     now = 2_000;
     bus.publish(ev("message.created", { body: "after expiry" }));
     bus.publishToUser(me.id, ev("notification.created", { excerpt: "after expiry" }));
-    expect(sock.sent).toHaveLength(3);
+    expect(sock.sent).toHaveLength(4);
     expect(sock.closedWith).toBe(4001);
     expect(hub.connectionCount).toBe(0);
     hub.close();
@@ -142,7 +143,7 @@ describe("an expired session's socket gets nothing and is closed", () => {
     const sock = new StubbornSocket();
     hub.attach(sock as never, me, { id: "sid-s", expiresAt: new Date(10_000) });
     bus.publish({ event: "member.joined", roomId, data: { ...me }, at: "" }); // subscribes the socket (S4)
-    expect(sock.sent).toHaveLength(1);
+    expect(sock.sent).toHaveLength(2); // run 2 (R4): the auto `subscribed`, then the event
 
     bus.publishSessionEnded("sid-s");
     expect(sock.closedWith).toBe(4001);
@@ -151,7 +152,7 @@ describe("an expired session's socket gets nothing and is closed", () => {
     sock.emit("message", Buffer.from(JSON.stringify({ op: "subscribe", roomIds: [roomId] })));
     await sleep(100);
     expect(published.filter((e) => e.event === "typing")).toEqual([]);
-    expect(sock.sent).toHaveLength(1); // no ack, no error, nothing
+    expect(sock.sent).toHaveLength(2); // no ack, no error, nothing more
 
     await sleep(CLOSE_GRACE_MS + 100);
     expect(sock.terminated).toBe(true);

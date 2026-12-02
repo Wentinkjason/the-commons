@@ -3,6 +3,8 @@
 // delete, reactions, read markers) now that the services apply an agent's read scope (core/access.ts visibleSql).
 // A3 mentions by id: POST takes `mentions: [{type, id}]` (checked in the service); unknown keys are 400 on POST and
 // PATCH (an edit takes no `mentions`).
+// Test crew run 2: requireActor is an onRequest hook (401 before any 400/404, bug 8), and id fields (replyTo, messageId,
+// before, after) carry no schema length, so an over-long id gets the service's own answer, not ajv's (bug 18).
 import type { FastifyInstance } from "fastify";
 import type { PostMessageRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
@@ -21,14 +23,14 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
   app.get<{ Params: { id: string }; Querystring: { before?: string; after?: string; limit?: number } }>(
     "/api/v1/rooms/:id/messages",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       config: agents(),
       schema: {
         querystring: {
           type: "object",
           properties: {
-            before: { type: "string", maxLength: 64 },
-            after: { type: "string", maxLength: 64 }, // A3: pages forward (newest-first like every page)
+            before: { type: "string" },
+            after: { type: "string" }, // A3: pages forward (newest-first like every page)
             limit: { type: "integer", minimum: 1, maximum: MAX_PAGE, default: DEFAULT_PAGE },
           },
         },
@@ -40,7 +42,7 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
   app.post<{ Params: { id: string }; Body: PostMessageRequest }>(
     "/api/v1/rooms/:id/messages",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       config: agents(), // Phase 2 A2: agents post (core/access.ts decides whether this one may)
       // A3 mentions by id: an unknown key is 400 (ajv would drop it: a misspelt "mention" must not post unmentioned).
       preValidation: refuseUnknownKeys(["body", "replyTo", "mentions"]),
@@ -50,7 +52,7 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
           required: ["body"],
           additionalProperties: false,
           // `mentions` is any JSON here: the service checks its shape (mentionRefs), so REST and MCP answer alike.
-          properties: { body, replyTo: { type: "string", maxLength: 64 }, mentions: {} },
+          properties: { body, replyTo: { type: "string" }, mentions: {} },
         },
       },
     },
@@ -60,7 +62,7 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
   app.patch<{ Params: { id: string }; Body: { body: string } }>(
     "/api/v1/messages/:id",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       config: agents(),
       preValidation: refuseUnknownKeys(["body"]), // A3 mentions by id, rule 4: an edit takes no `mentions` (400)
       schema: { body: { type: "object", required: ["body"], additionalProperties: false, properties: { body } } },
@@ -70,7 +72,7 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
 
   app.delete<{ Params: { id: string } }>(
     "/api/v1/messages/:id",
-    { preHandler: requireActor, config: agents() },
+    { onRequest: requireActor, config: agents() },
     async (req, reply) => {
       await deleteMessage(ctx, req.actor!, req.params.id, meta(req.ip));
       return reply.code(204).send();
@@ -79,23 +81,23 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
 
   app.put<{ Params: { id: string; emoji: string } }>(
     "/api/v1/messages/:id/reactions/:emoji",
-    { preHandler: requireActor, config: agents() },
+    { onRequest: requireActor, config: agents() },
     async (req) => setReaction(ctx, req.actor!, req.params.id, req.params.emoji, true, meta(req.ip)),
   );
 
   app.delete<{ Params: { id: string; emoji: string } }>(
     "/api/v1/messages/:id/reactions/:emoji",
-    { preHandler: requireActor, config: agents() },
+    { onRequest: requireActor, config: agents() },
     async (req) => setReaction(ctx, req.actor!, req.params.id, req.params.emoji, false, meta(req.ip)),
   );
 
   app.post<{ Params: { id: string }; Body: { messageId: string } }>(
     "/api/v1/rooms/:id/read",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       config: agents(),
       schema: {
-        body: { type: "object", required: ["messageId"], additionalProperties: false, properties: { messageId: { type: "string", maxLength: 64 } } },
+        body: { type: "object", required: ["messageId"], additionalProperties: false, properties: { messageId: { type: "string" } } },
       },
     },
     async (req, reply) => {

@@ -15,6 +15,11 @@
 // a page may be read early or late; every socket frame waits in a queue to be delivered or lost (a lost frame leaves
 // the socket half-open: nothing more arrives until its close is reported); every op the client sends waits until
 // the hub handles it.
+// Test crew run 2 (2026-12-02, R4): I can leave a room through the API and rejoin it (iLeave / iRejoin). The hub
+// model then does what apps/api live/hub.ts does: member.left reaches my socket and is followed by
+// {op:"unsubscribed", left:true}, the room drops off the socket, a page or post there is 403 while I'm out, a
+// subscribe for it is refused, and my rejoin puts it back on the socket with {op:"subscribed", auto:true} before my
+// member.joined. A subscribe's ack names exactly the rooms the socket holds when the query finishes.
 // How to tell it works: the walk test reports 0 broken walks; check() returns [] for a correct feed and names the
 // first difference otherwise. Mutations go red: anchoring REST posts in room-feed.ts, or trusting any `subscribed`
 // ack in LiveSocket (dropping the per-room `pending` count, docs/PHASE1-SPEC.md round 4).
@@ -140,6 +145,11 @@ export class Sim {
   // ------------------------------------------------------------------ server side
 
   private now(): string { this.clock += 1; return new Date(T0 + this.clock * 1000).toISOString(); }
+  /** Rooms I'm a member of (R4: iLeave / iRejoin through the API). */
+  member = new Set(ROOMS);
+  private mustBeIn(room: string) {
+    if (!this.member.has(room)) throw new ApiRequestError(403, "You're not in that room");
+  }
   private find(id: string): SMsg {
     const m = this.msgs.find((x) => x.id === id);
     if (!m) throw new ApiRequestError(404, "not_found");
@@ -164,6 +174,7 @@ export class Sim {
     return f;
   }
   post(room: string, author: typeof ME, body: string): MessageView {
+    if (author.id === ME.id) this.mustBeIn(room);
     const n = this.msgs.length + 1;
     const m: SMsg = { id: `m${String(n).padStart(4, "0")}`, roomId: room, createdAt: this.now(), author, body, reacts: new Map() };
     this.msgs.push(m);
@@ -188,6 +199,7 @@ export class Sim {
   }
   react(id: string, emoji: string, who: string, on: boolean): Reaction[] {
     const m = this.find(id);
+    if (who === ME.id) this.mustBeIn(m.roomId);
     if (m.deleted) throw new ApiRequestError(404, "not_found");
     this.now();
     const set = m.reacts.get(emoji) ?? new Set<string>();
@@ -203,7 +215,32 @@ export class Sim {
     this.publish(room, "member.joined", { type: "user", id: `u-x${this.clock}`, name: "X", isAgent: false, role: "member" });
   }
   msgsIn(room: string) { return this.msgs.filter((m) => m.roomId === room); }
+
+  /**
+   * R4: I leave `room` through the API (another tab, a script). My socket hears member.left, then the hub drops the
+   * room and says so ({op:"unsubscribed", left:true}).
+   */
+  iLeave(room = this.activeId) {
+    if (!this.member.delete(room)) return;
+    this.publish(room, "member.left", { ...ME, role: "member" });
+    const c = this.conn;
+    if (c && c.rooms.delete(room) && !c.silent && c.ws.readyState === FakeWs.OPEN) {
+      c.queue.push({ data: { op: "unsubscribed", roomIds: [room], left: true }, delivered: false });
+    }
+  }
+  /** R4: I join `room` again (an invite): the hub puts it on my socket ({op:"subscribed", auto:true}), then member.joined. */
+  iRejoin(room = this.activeId) {
+    if (this.member.has(room)) return;
+    this.member.add(room);
+    const c = this.conn;
+    if (c && c.ws.readyState === FakeWs.OPEN && !c.rooms.has(room)) {
+      c.rooms.add(room);
+      if (!c.silent) c.queue.push({ data: { op: "subscribed", roomIds: [room], refused: [], auto: true }, delivered: false });
+    }
+    this.publish(room, "member.joined", { ...ME, role: "member" });
+  }
   page(room: string, opts: { before?: string; limit?: number }): MessagePage {
+    this.mustBeIn(room);
     const limit = opts.limit ?? 50;
     const all = this.msgsIn(room);
     let end = all.length;
@@ -378,8 +415,10 @@ export class Sim {
       const ids = c.querying;
       c.querying = undefined;
       if (c.silent) return true;
-      ids.forEach((r) => c.rooms.add(r));
-      c.queue.push({ data: { op: "subscribed", roomIds: ids, refused: [] }, delivered: false });
+      // As the hub: the rooms I'm in are added; the ack names what the socket holds now (R4: a rejoin meanwhile too).
+      ids.forEach((r) => { if (this.member.has(r)) c.rooms.add(r); });
+      const ok = ids.filter((r) => c.rooms.has(r));
+      c.queue.push({ data: { op: "subscribed", roomIds: ok, refused: ids.filter((r) => !ok.includes(r)) }, delivered: false });
       return true;
     }
     const op = c.ws.ops.shift();
@@ -482,6 +521,7 @@ export class Sim {
 
   /** Socket up, everything handled, answered and delivered, retries run out of reasons, then scroll up to the top. */
   async settle(flush: () => Promise<void>) {
+    for (const r of ROOMS) this.iRejoin(r); // R4: the verdict is about a room I'm in
     if (!this.feed) this.openRoom();
     let quiet = 0;
     for (let round = 0; round < 40 && quiet < 2; round++) {
@@ -514,7 +554,12 @@ export class Sim {
   liveLie(): string | undefined {
     const c = this.served;
     if (!c || c.silent) return undefined;
-    return ROOMS.find((r) => this.live.isLiveFor(r) && !c.rooms.has(r));
+    // R4: the hub dropped a room I left and its {op:"unsubscribed", left} is still on the wire: that close is coming.
+    const leaving = (r: string) => c.queue.some((f) => {
+      const d = f.data as { op?: string; left?: boolean; roomIds?: string[] };
+      return d.op === "unsubscribed" && d.left && d.roomIds?.includes(r);
+    });
+    return ROOMS.find((r) => this.live.isLiveFor(r) && !c.rooms.has(r) && !leaving(r));
   }
 
   /** The verdict after settle(): [] when the feed is exactly the server's list (see the header for content rules). */

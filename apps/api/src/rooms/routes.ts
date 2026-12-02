@@ -25,15 +25,17 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   app.post<{ Body: CreateRoomRequest }>(
     "/api/v1/rooms",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       schema: {
         body: {
           type: "object",
           required: ["name", "visibility"],
           additionalProperties: false,
+          // Types only for the text: createRoom trims and then measures, in the web's unit, with its own wording
+          // (test crew run 2, bugs 10 and 12; ajv measured the raw value in code points).
           properties: {
-            name: { type: "string", minLength: 1, maxLength: 80, pattern: "\\S" },
-            description: { type: "string", maxLength: 500 },
+            name: { type: "string" },
+            description: { type: "string" },
             visibility: { type: "string", enum: ["private", "public"] },
           },
         },
@@ -43,15 +45,15 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   );
 
   // Phase 2 A2: flagged for agents (an agent's list is by name; see listMyRooms).
-  app.get("/api/v1/rooms", { preHandler: requireActor, config: { agents: true } }, async (req) => listMyRooms(ctx, req.actor!));
+  app.get("/api/v1/rooms", { onRequest: requireActor, config: { agents: true } }, async (req) => listMyRooms(ctx, req.actor!));
 
-  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id", { preHandler: requireActor, config: { agents: true } }, async (req) =>
+  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id", { onRequest: requireActor, config: { agents: true } }, async (req) =>
     getRoom(ctx, req.actor!, req.params.id),
   );
 
   app.get<{ Params: { id: string } }>(
     "/api/v1/rooms/:id/members",
-    { preHandler: requireActor, config: { agents: true } },
+    { onRequest: requireActor, config: { agents: true } },
     async (req) => listMembers(ctx, req.actor!, req.params.id),
   );
 
@@ -59,7 +61,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   app.post<{ Params: { id: string }; Body: CreateInviteRequest | undefined }>(
     "/api/v1/rooms/:id/invites",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       schema: {
         body: {
           type: ["object", "null"],
@@ -77,14 +79,14 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   // No session needed: the code itself is the secret that reveals the room's name.
   app.get<{ Params: { code: string } }>("/api/v1/invites/:code", async (req) => previewInvite(ctx, req.params.code));
 
-  app.post<{ Params: { code: string } }>("/api/v1/invites/:code/accept", { preHandler: requireActor }, async (req) =>
+  app.post<{ Params: { code: string } }>("/api/v1/invites/:code/accept", { onRequest: requireActor }, async (req) =>
     acceptInvite(ctx, req.actor!, req.params.code, meta(req.ip)),
   );
 
   // Flagged (A2): an agent leaves a room through here; a person's agents leave with them.
   app.delete<{ Params: { id: string } }>(
     "/api/v1/rooms/:id/members/me",
-    { preHandler: requireActor, config: { agents: true } },
+    { onRequest: requireActor, config: { agents: true } },
     async (req, reply) => {
       await leaveRoom(ctx, req.actor!, req.params.id, meta(req.ip));
       return reply.code(204).send();
@@ -94,7 +96,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   app.patch<{ Params: { id: string; type: string; memberId: string }; Body: { role: RoomRole } }>(
     "/api/v1/rooms/:id/members/:type/:memberId",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       schema: {
         body: {
           type: "object",
@@ -120,7 +122,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   app.patch<{ Params: { id: string }; Body: UpdateRoomSettingsRequest }>(
     "/api/v1/rooms/:id/settings",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       preValidation: refuseUnknownKeys(["agents"], { agents: ["policy", "max", "maxPerOwner"] }),
       schema: {
         body: {
@@ -145,20 +147,20 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
     async (req) => updateRoomSettings(ctx, req.actor!, req.params.id, req.body.agents, meta(req.ip)),
   );
 
-  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id/agents", { preHandler: requireActor }, async (req) =>
+  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id/agents", { onRequest: requireActor }, async (req) =>
     listRoomAgents(ctx, req.actor!, req.params.id),
   );
 
   app.post<{ Params: { id: string }; Body: AddRoomAgentRequest }>(
     "/api/v1/rooms/:id/agents",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       schema: {
         body: {
           type: "object",
           required: ["agentId"],
           additionalProperties: false,
-          properties: { agentId: { type: "string", maxLength: 64 } },
+          properties: { agentId: { type: "string" } }, // any malformed id is the service's 404 (run 2, bug 18)
         },
       },
     },
@@ -171,7 +173,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   app.patch<{ Params: { id: string; agentId: string }; Body: UpdateRoomAgentRequest }>(
     "/api/v1/rooms/:id/agents/:agentId",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       // Fastify's ajv strips unknown keys rather than refusing them; the spec says unknown keys are 400.
       preValidation: refuseUnknownKeys(["post", "react", "scope", "muted", "blocked"]),
       schema: {
@@ -194,7 +196,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
 
   app.delete<{ Params: { id: string; agentId: string } }>(
     "/api/v1/rooms/:id/agents/:agentId",
-    { preHandler: requireActor },
+    { onRequest: requireActor },
     async (req, reply) => {
       await removeRoomAgent(ctx, req.actor!, req.params.id, req.params.agentId, meta(req.ip));
       return reply.code(204).send();

@@ -397,9 +397,10 @@ describe("bug 22: every malformed frame gets a clean answer, never Internal erro
     ['{"__proto__":{"op":"subscribe","roomIds":[]}}', { op: "error", error: "Unknown op" }],
     ["garbage", { op: "error", error: "Not JSON" }],
     ["", { op: "error", error: "Not JSON" }],
-    ['{"op":"subscribe"}', { op: "error", error: "roomIds must be an array of at most 200" }],
-    ['{"op":"subscribe","roomIds":null}', { op: "error", error: "roomIds must be an array of at most 200" }],
-    ['{"op":"unsubscribe","roomIds":"x"}', { op: "error", error: "roomIds must be an array of at most 200" }],
+    // Test crew run 2 (R2): a subscribe frame always gets its one `subscribed`; no per-frame limit on an unsubscribe.
+    ['{"op":"subscribe"}', { op: "subscribed", roomIds: [], refused: [], error: "roomIds must be an array" }],
+    ['{"op":"subscribe","roomIds":null}', { op: "subscribed", roomIds: [], refused: [], error: "roomIds must be an array" }],
+    ['{"op":"unsubscribe","roomIds":"x"}', { op: "error", error: "roomIds must be an array" }],
     ['{"op":"subscribe","roomIds":[null,5,{},[]]}', { op: "subscribed", roomIds: [], refused: [] }],
     ['{"op":"subscribe","roomIds":["not-a-room","\\u0000"]}', { op: "subscribed", roomIds: [], refused: ["not-a-room", "\u0000"] }],
     ['{"op":"typing"}', { op: "error", error: "Subscribe to a room before typing in it" }],

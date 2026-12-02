@@ -21,6 +21,9 @@
 // alike (PHASE2-SPEC security notes; refused, not revoked: the key never left the request). An agent never sees the
 // id of a message its scope hides through `replyTo` on one it can see: pages and an edit's returned view drop it
 // (people's views and the room event keep it; A4a's event filter must drop it for agents too).
+// Test crew run 2 (chat/run2.test.ts): a reaction is stored and matched under one spelling (canonEmoji: "❤" and "❤️"
+// are one reaction, rows of either spelling removable), "." and ".." are refused, and message.deleted's data is the
+// whole tombstone, the same object GET returns (a client replaces its copy; PHASE1-SPEC "Test crew, run 2").
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
   MAX_MENTIONS, containsAgentKey, type Actor, type MentionRef, type MessagePage, type MessageView, type PostMessageRequest,
@@ -36,7 +39,7 @@ import {
 } from "../core/common.js";
 import { AGENT_REACTION_RULE, agentEmojiOk, assertCan, visibleSql } from "../core/access.js";
 import { findMentions } from "./mentions.js";
-import { loadTallies, personalize, validEmoji, type ReactionBusData } from "./reactions.js";
+import { canonEmoji, loadTallies, personalize, validEmoji, type ReactionBusData } from "./reactions.js";
 import { excerptOf, publishCreated, type NotificationRow } from "../notifications/service.js";
 
 export const MAX_BODY = 4000;
@@ -81,6 +84,29 @@ function toView(m: MessageRow, author: AuthorLike): MessageView {
     ...(deleted ? { deleted: true } : {}),
   };
 }
+
+/**
+ * The agents each message mentions by id (review of run 2, finding 2): MessageView.agentMentions, so the web can
+ * highlight a picked agent's "@Name". One query per page; people's mentions are left to the typed-text rule.
+ */
+async function loadAgentMentions(db: Db, messageIds: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!messageIds.length) return out;
+  const rows = await db
+    .select({ messageId: messageMentions.messageId, id: messageMentions.memberId })
+    .from(messageMentions)
+    .where(and(inArray(messageMentions.messageId, messageIds), eq(messageMentions.memberType, "agent")))
+    .orderBy(asc(messageMentions.memberId));
+  for (const r of rows) {
+    const list = out.get(r.messageId);
+    if (list) list.push(r.id);
+    else out.set(r.messageId, [r.id]);
+  }
+  return out;
+}
+
+const withAgentMentions = <V extends MessageView>(v: V, ids: string[] | undefined): V =>
+  ids?.length && !v.deleted ? { ...v, agentMentions: ids } : v;
 
 /**
  * A3: true where the "messages" row (the outer table, by that name) is visible to `actor` in its own room. For a person
@@ -182,11 +208,12 @@ export async function listMessages(
   if (forward) page.reverse(); // newest-first, like every page
   const authors = await loadAuthors(ctx.db, page.map((m) => ({ type: m.authorType, id: m.authorId })));
   const tallies = await loadTallies(ctx.db, page.filter((m) => !m.deletedAt).map((m) => m.id));
+  const agentMentions = await loadAgentMentions(ctx.db, page.filter((m) => !m.deletedAt).map((m) => m.id));
   const viewer = keyOf(actor);
   const hidden = await hiddenParents(ctx.db, actor, roomId, page.flatMap((m) => (m.replyTo ? [m.replyTo] : [])));
   return {
     messages: page.map((m) => {
-      const view = toView(m, authors.get(keyOf({ type: m.authorType, id: m.authorId }))!);
+      const view = withAgentMentions(toView(m, authors.get(keyOf({ type: m.authorType, id: m.authorId }))!), agentMentions.get(m.id));
       return {
         ...(m.replyTo && hidden.has(m.replyTo) ? withoutReplyTo(view) : view),
         reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
@@ -304,7 +331,8 @@ export async function postMessage(
     await audit(tx, actor, "message.post", meta, roomId, `message:${msg.id}`);
     return msg;
   });
-  const view: MessageView = { ...toView(msg, author), reactions: [] };
+  const mentionedAgents = [...mentioned.values()].filter((m) => m.type === "agent").map((m) => m.id).sort();
+  const view: MessageView = { ...withAgentMentions(toView(msg, author), mentionedAgents), reactions: [] };
   await publish(ctx, { event: "message.created", roomId, data: view, at: now() });
   await publishCreated(ctx, created);
   return view;
@@ -319,22 +347,23 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   // Nothing changed (same text, maybe re-padded): no editedAt, no audit row, no event -- like a repeat reaction or
   // a same-value profile patch. Before, each identical PATCH marked the message edited and broadcast it.
   if (body === msg.body) {
-    const [author, tallies, hidden] = await Promise.all([
+    const [author, tallies, hidden, agentMentions] = await Promise.all([
       authorOf(ctx.db, actor),
       loadTallies(ctx.db, [msg.id]),
       hiddenParents(ctx.db, actor, msg.roomId, msg.replyTo ? [msg.replyTo] : []),
+      loadAgentMentions(ctx.db, [msg.id]),
     ]);
-    const view = toView(msg, author);
+    const view = withAgentMentions(toView(msg, author), agentMentions.get(msg.id));
     return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
   }
   // Decision: edits don't send new @mention notifications (no re-pinging on typo fixes).
-  const updated = await ctx.db.transaction(async (tx) => {
+  const { updated, agentMentions } = await ctx.db.transaction(async (tx) => {
     const [u] = await tx.update(messages).set({ body, editedAt: new Date() }).where(eq(messages.id, msg.id)).returning();
     await audit(tx, actor, "message.edit", meta, msg.roomId, `message:${msg.id}`);
-    return u;
+    return { updated: u, agentMentions: await loadAgentMentions(tx, [msg.id]) };
   });
   const author = await authorOf(ctx.db, actor);
-  const view = toView(updated, author);
+  const view = withAgentMentions(toView(updated, author), agentMentions.get(msg.id));
   // Event omits `reactions` so clients merging it keep their own (viewer-specific) reaction state.
   await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: view, at: now() });
   const tallies = await loadTallies(ctx.db, [msg.id]);
@@ -364,6 +393,9 @@ export async function setReaction(
   // Only adding is checked. A remove matches whatever is stored, so a chip an older, looser rule let in (U+200B,
   // U+0001, a stray ZWJ) can still be taken back by its owner (review of run 1, chat/reaction-review.test.ts).
   // The edge already refuses text Postgres can't hold in the path.
+  // Test crew run 2, bug 13: one spelling per emoji ("❤" and "❤️" are one reaction), on add and remove alike.
+  const raw = emoji;
+  emoji = canonEmoji(emoji);
   if (on && !validEmoji(emoji)) throw new HttpError(400, "Not a valid emoji");
   // Phase 2 A2: an agent reacts with one emoji, +1 or -1, so a reaction can't carry text (checked on add, like the above).
   if (on && actor.type === "agent" && !agentEmojiOk(emoji)) throw new HttpError(400, AGENT_REACTION_RULE);
@@ -371,24 +403,23 @@ export async function setReaction(
   messageId = msg.id; // the stored id: tallies are keyed by it, and the event's messageId is matched by clients
   assertCan(member, "react");
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
+  const mineHere = and(eq(reactions.messageId, messageId), eq(reactions.memberType, actor.type), eq(reactions.memberId, actor.id));
   const changed = await ctx.db.transaction(async (tx) => {
+    // My rows on this message stored under any spelling of this emoji (a bare "❤" from before run 2, or exactly what
+    // was sent): adding when one exists changes nothing; removing takes them all.
+    const spellings = (await tx.select({ emoji: reactions.emoji }).from(reactions).where(mineHere))
+      .map((r) => r.emoji)
+      .filter((e) => e === raw || canonEmoji(e) === emoji);
+    if (on && spellings.length) return false;
     const rows = on
       ? await tx
           .insert(reactions)
           .values({ messageId, memberType: actor.type, memberId: actor.id, emoji })
           .onConflictDoNothing()
           .returning({ emoji: reactions.emoji })
-      : await tx
-          .delete(reactions)
-          .where(
-            and(
-              eq(reactions.messageId, messageId),
-              eq(reactions.memberType, actor.type),
-              eq(reactions.memberId, actor.id),
-              eq(reactions.emoji, emoji),
-            ),
-          )
-          .returning({ emoji: reactions.emoji });
+      : spellings.length
+        ? await tx.delete(reactions).where(and(mineHere, inArray(reactions.emoji, spellings))).returning({ emoji: reactions.emoji })
+        : [];
     if (rows.length) await audit(tx, actor, on ? "reaction.add" : "reaction.remove", meta, msg.roomId, `message:${messageId}:${emoji}`);
     return rows.length > 0;
   });

@@ -99,9 +99,17 @@ export const canonId = <T>(s: T): T => (isUuid(s) ? (s.toLowerCase() as T) : s);
 
 export const ROOM_NOT_FOUND = "Room not found";
 
-/** preHandler: 401 unless a session resolved an actor (accounts/routes.ts sets request.actor). */
+export const NOT_SIGNED_IN = "Not signed in";
+
+/**
+ * Route-level `onRequest`: 401 unless the auth hook (accounts/routes.ts) resolved a caller. An onRequest hook so a
+ * signed-out caller gets 401 before the body is parsed, validated (400) or a path id refused (404) (test crew run 2,
+ * bug 8; it was a preHandler, which runs after all of those). It also marks the route as needing a caller, so the
+ * edge checks the session or key again once a write's body is in (core/edge.ts, run 2 bug 2).
+ */
 export async function requireActor(req: FastifyRequest, reply: FastifyReply) {
-  if (!req.actor) return reply.code(401).send({ error: "Not signed in" });
+  if (!req.actor) return reply.code(401).send({ error: NOT_SIGNED_IN });
+  req.actorRequired = true;
 }
 
 export async function audit(db: Db, actor: Actor, action: string, meta: RequestMeta, roomId?: string, target?: string) {

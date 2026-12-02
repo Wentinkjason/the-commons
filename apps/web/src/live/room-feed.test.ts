@@ -407,3 +407,63 @@ describe("LiveSocket wiring used by the feed", () => {
     expect(sim.live.isLiveFor(ROOM)).toBe(false);
   });
 });
+
+// Test crew run 2, R4 (2026-12-02): leaving the open room through the API and rejoining marked an unseen message read.
+// Cause: the hub drops a room from my socket when I leave it, but LiveSocket kept calling the room live (no ack ever
+// said otherwise), so the feed stayed CLEAN across the gap and anchored the first live message after the rejoin to the
+// messages before the leave. Fixed in LiveSocket with the hub's {op:"unsubscribed", left} / {op:"subscribed", auto}:
+// the room stops being live at the leave (a drop for the feed) and its return runs the catch-up.
+describe("open room: leave through the API and rejoin (run 2, R4)", () => {
+  it("a message posted while I was out is fetched, never jumped over by the read marker", async () => {
+    const sim = app(50, 3);
+    sim.openRoom();
+    await answer(sim, "list");
+    sim.processOps();
+    sim.deliverAll();
+    await flush();
+    expect(sim.live.isLiveFor(ROOM)).toBe(true);
+    expect(sim.reads.at(-1)).toBe("m0003");
+
+    sim.iLeave(); // another tab, or a script with my cookie
+    sim.deliverAll(); // member.left, then the hub's unsubscribed {left}
+    await flush();
+    expect(sim.live.isLiveFor(ROOM)).toBe(false);
+    sim.others(1); // m0004: I'm not in the room, so it never reaches my socket
+    sim.iRejoin(); // an invite accepted again
+    sim.deliverAll(); // subscribed {auto}, member.joined
+    await flush();
+    expect(sim.live.isLiveFor(ROOM)).toBe(true);
+    sim.others(1); // m0005 arrives live, before the catch-up answers
+    sim.deliverAll();
+    await flush();
+    expect(sim.reads).not.toContain("m0005"); // not before m0004 is in the feed
+    await answer(sim, "list", "newest"); // the catch-up the rejoin started
+    expect(sim.shownIds()).toEqual(range(1, 5));
+    expect(sim.reads.at(-1)).toBe("m0005");
+    await done(sim);
+  });
+
+  it("left while the socket was down: the reconnect's subscribe is refused; the rejoin makes the room live again", async () => {
+    const sim = app(50, 2);
+    sim.openRoom();
+    await answer(sim, "list");
+    sim.processOps();
+    sim.deliverAll();
+    await flush();
+    sim.drop();
+    sim.iLeave();
+    sim.others(1); // m0003 while I'm out and offline
+    await sim.up(); // subscribe refused: not a member
+    await flush();
+    expect(sim.live.isLiveFor(ROOM)).toBe(false);
+    sim.iRejoin();
+    sim.deliverAll();
+    await flush();
+    expect(sim.live.isLiveFor(ROOM)).toBe(true);
+    sim.others(1); // m0004
+    sim.deliverAll();
+    await flush();
+    expect(sim.reads).not.toContain("m0004");
+    await done(sim);
+  });
+});

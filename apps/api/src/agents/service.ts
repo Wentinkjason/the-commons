@@ -24,6 +24,7 @@ import { agents, notifications, roomMembers, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import {
   announceAgentAccess, audit, canonId, isUuid, lockRooms, memberView, publish, publishMemberUpdated, type Ctx, type RequestMeta,
+  type Tx,
 } from "../core/common.js";
 import { claimName, holdName } from "../core/names.js";
 import { parseAvatar, serializeAvatar } from "../accounts/avatar.js";
@@ -163,7 +164,7 @@ export async function updateAgent(
   meta: RequestMeta,
 ): Promise<AgentView> {
   id = canonId(id);
-  const before = await ownAgent(ctx, actor, id);
+  await ownAgent(ctx, actor, id); // 404 first for someone else's (or no) agent; the compared row is read under lock below
   const set: Partial<typeof agents.$inferInsert> = {};
   if (patch.name !== undefined) set.name = cleanName(patch.name);
   if (patch.avatar !== undefined) set.avatar = cleanAvatar(patch.avatar);
@@ -173,22 +174,52 @@ export async function updateAgent(
   if (Object.keys(set).length === 0) {
     throw new HttpError(400, "Nothing to update (name, avatar, modelLabel, description, allowedCidrs)");
   }
-  const after = await ctx.db.transaction(async (tx) => {
-    const [row] = await tx
-      .update(agents)
-      .set(set)
-      .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
-      .returning();
-    if (!row) throw new HttpError(404, AGENT_NOT_FOUND); // deleted between the read and this write
-    if (set.name !== undefined) await claimName(tx, ctx.names, { type: "agent", id }, set.name);
-    await audit(tx, actor, "agent.update", meta, undefined, `agent:${id}`);
-    return row;
+  return onePerAgent(id, async () => {
+    const { before, after } = await ctx.db.transaction(async (tx) => {
+      const before = await lockAgentRow(tx, id);
+      const [row] = await tx
+        .update(agents)
+        .set(set)
+        .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
+        .returning();
+      if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
+      if (set.name !== undefined) await claimName(tx, ctx.names, { type: "agent", id }, set.name);
+      await audit(tx, actor, "agent.update", meta, undefined, `agent:${id}`);
+      return { before, after: row };
+    });
+    // What its RoomMember / Author shows changed: tell every room it's in (after commit, best-effort).
+    if (memberFieldsChanged(before, after)) await publishMemberUpdated(ctx, { type: "agent", id });
+    return toAgentView(after);
   });
-  // What its RoomMember / Author shows changed: tell every room it's in (after commit, best-effort).
-  if (before.name !== after.name || (before.avatar ?? null) !== (after.avatar ?? null) || (before.modelLabel ?? null) !== (after.modelLabel ?? null)) {
-    await publishMemberUpdated(ctx, { type: "agent", id });
-  }
-  return toAgentView(after);
+}
+
+/**
+ * Review of run 2, finding 9 (bug 6's root cause on the agent routes): updateAgent and updateAgentSelf compared the
+ * result with a row read before their transaction, so a save landing in between (the owner's and the agent's own, or
+ * two owner tabs) wrote the old value back and announced nothing, leaving every screen on a value no longer stored.
+ * Now each reads the row it replaces FOR UPDATE inside its transaction (a single agent row: outside the lock chain,
+ * core/common.ts), and saves of one agent run one at a time in this process, each with its member.updated, so the last
+ * event sent carries the last state committed (the same per-process limit as PATCH /me).
+ */
+async function lockAgentRow(tx: Tx, id: string): Promise<AgentRow> {
+  const [row] = await tx.select().from(agents).where(and(eq(agents.id, id), ne(agents.status, "deleted"))).for("update");
+  if (!row) throw new HttpError(404, AGENT_NOT_FOUND); // deleted since the caller's check
+  return row;
+}
+
+const memberFieldsChanged = (a: AgentRow, b: AgentRow) =>
+  a.name !== b.name || (a.avatar ?? null) !== (b.avatar ?? null) || (a.modelLabel ?? null) !== (b.modelLabel ?? null);
+
+const agentSaveQueue = new Map<string, Promise<unknown>>();
+function onePerAgent<T>(id: string, job: () => Promise<T>): Promise<T> {
+  const prev = agentSaveQueue.get(id) ?? Promise.resolve();
+  const run = prev.then(job, job);
+  const tail = run.catch(() => undefined);
+  agentSaveQueue.set(id, tail);
+  void tail.then(() => {
+    if (agentSaveQueue.get(id) === tail) agentSaveQueue.delete(id);
+  });
+  return run;
 }
 
 /** A new key; the old one stops working in the same statement (one key per agent). Shown only in this response. */
@@ -324,18 +355,22 @@ export async function getAgentSelf(ctx: Ctx, actor: Actor): Promise<AgentSelfVie
  * turn the agent into "Jason". Audited as the agent; member.updated to its rooms when the avatar changed.
  */
 export async function updateAgentSelf(ctx: Ctx, actor: Actor, patch: { avatar: SpriteAvatar | null }, meta: RequestMeta): Promise<AgentSelfView> {
-  const { agent: before, ownerName } = await selfRow(ctx, actor);
+  const { ownerName } = await selfRow(ctx, actor);
   const avatar = cleanAvatar(patch.avatar);
-  const after = await ctx.db.transaction(async (tx) => {
-    const [row] = await tx
-      .update(agents)
-      .set({ avatar })
-      .where(and(eq(agents.id, actor.id), eq(agents.status, "active")))
-      .returning();
-    if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
-    await audit(tx, actor, "agent.update", meta, undefined, `agent:${actor.id}`);
-    return row;
+  return onePerAgent(actor.id, async () => {
+    // The row this save replaces, under its lock (finding 9), not the one selfRow read before the transaction.
+    const { before, after } = await ctx.db.transaction(async (tx) => {
+      const before = await lockAgentRow(tx, actor.id);
+      const [row] = await tx
+        .update(agents)
+        .set({ avatar })
+        .where(and(eq(agents.id, actor.id), eq(agents.status, "active")))
+        .returning();
+      if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
+      await audit(tx, actor, "agent.update", meta, undefined, `agent:${actor.id}`);
+      return { before, after: row };
+    });
+    if ((before.avatar ?? null) !== (after.avatar ?? null)) await publishMemberUpdated(ctx, actor);
+    return toSelfView(after, ownerName);
   });
-  if ((before.avatar ?? null) !== (after.avatar ?? null)) await publishMemberUpdated(ctx, actor);
-  return toSelfView(after, ownerName);
 }

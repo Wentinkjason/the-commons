@@ -1,17 +1,21 @@
 // S1 routes: signup, login, logout, GET/PATCH /me. Plus the one app-wide auth hook every later slice relies on
 // (Phase 2 A1b): a key in a URL, the agent bearer path (agents/auth.ts), the CSRF header rule and session resolution
 // (request.actor / request.user).
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+// Test crew run 2 (2026-12-02): the hook leaves req.reauth behind, which core/edge.ts runs once a write's body is in
+// (bug 2: a logout between a request's head and its body no longer lets the body run as that person); /me needs a
+// caller in onRequest (bug 8); sign-up and profile schemas check types only and the service words every rule (bugs
+// 10-12); PATCH /me runs one at a time per person and announces from the row it replaced (bug 6).
+import type { FastifyInstance, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
-import { CSRF_HEADER, SESSION_COOKIE, type Actor } from "@commons/shared";
+import { CSRF_HEADER, EMAIL_MAX, SESSION_COOKIE, type Actor } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import type { NameGate } from "../core/names.js";
-import { MIN_PASSWORD_LENGTH } from "./password.js";
 import { LoginLimiter } from "./rate-limit.js";
-import { isSessionIdShape, resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
+import { isSessionIdShape, liveSessionUser, resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
 import type { EventBus } from "../live/bus.js";
-import { login, logout, normalizeEmail, profileChanged, signup, toMe, updateProfile } from "./service.js";
-import { publishMemberUpdated } from "../core/common.js";
+import { EMAIL_LONG, login, logout, normalizeEmail, profileChanged, signup, toMe, updateProfileChange } from "./service.js";
+import { NOT_SIGNED_IN, publishMemberUpdated, requireActor } from "../core/common.js";
+import { HttpError } from "../errors.js";
 import { authenticateAgent, keysInUrl, KEY_IN_URL, newBadKeyLimiter, revokeLeakedKeys } from "../agents/auth.js";
 
 declare module "fastify" {
@@ -104,16 +108,37 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     req.sessionId = s.sessionId;
     req.sessionExpiresAt = s.expiresAt;
     if (s.slid) setSessionCookie(reply, s.sessionId);
+    // Run by core/edge.ts after a write's body is read, on routes that need a caller: the session may have ended (a
+    // logout, an expiry) while the body was on its way. The user row is re-read too, so the handler sees it as of now.
+    req.reauth = async () => {
+      const user = await liveSessionUser(db, s.sessionId);
+      if (!user) {
+        clearSessionCookie(reply);
+        throw new HttpError(401, NOT_SIGNED_IN);
+      }
+      req.user = user;
+    };
   });
 
-  const requireUser = async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!req.actor) return reply.code(401).send({ error: "Not signed in" });
+  // PATCH /me one at a time per person in this process (run 2, bug 6): a save and its member.updated finish before the
+  // next save starts, so the last event sent carries the last state committed. A second API process would need the
+  // event to carry a version instead; the comparison itself already uses the row the save replaced.
+  const profileQueue = new Map<string, Promise<unknown>>();
+  const onePerPerson = <T>(id: string, job: () => Promise<T>): Promise<T> => {
+    const prev = profileQueue.get(id) ?? Promise.resolve();
+    const run = prev.then(job, job);
+    const tail = run.catch(() => undefined);
+    profileQueue.set(id, tail);
+    void tail.then(() => {
+      if (profileQueue.get(id) === tail) profileQueue.delete(id);
+    });
+    return run;
   };
 
   // The app-wide error handler (HttpError -> { error }) lives in core/edge.ts, installed before any route.
-
-  const email = { type: "string", format: "email", maxLength: 254 } as const;
-  const displayName = { type: "string", minLength: 1, maxLength: 80, pattern: "\\S" } as const;
+  // Sign-up and profile schemas check types only: every other rule is a worded check in the service (run 2, bugs
+  // 10-12), so the forms show a sentence, the email is trimmed before it is judged, and names are trimmed before they
+  // are counted.
 
   app.post<{ Body: { email: string; password: string; displayName: string } }>(
     "/api/v1/auth/signup",
@@ -123,11 +148,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
           type: "object",
           required: ["email", "password", "displayName"],
           additionalProperties: false,
-          properties: {
-            email,
-            password: { type: "string", minLength: MIN_PASSWORD_LENGTH, maxLength: 1024 },
-            displayName,
-          },
+          properties: { email: { type: "string" }, password: { type: "string" }, displayName: { type: "string" } },
         },
       },
     },
@@ -146,12 +167,15 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
           type: "object",
           required: ["email", "password"],
           additionalProperties: false,
-          properties: { email: { type: "string", maxLength: 254 }, password: { type: "string", maxLength: 1024 } },
+          // No bound on email here: it is trimmed first, then measured (review of run 2, finding 12), as sign-up does.
+          properties: { email: { type: "string" }, password: { type: "string", maxLength: 1024 } },
         },
       },
     },
     async (req, reply) => {
-      const key = LoginLimiter.key(req.ip, normalizeEmail(req.body.email));
+      const email = normalizeEmail(req.body.email);
+      if (email.length > EMAIL_MAX) throw new HttpError(400, EMAIL_LONG); // keeps the limiter's keys bounded
+      const key = LoginLimiter.key(req.ip, email);
       const gate = limiter.hit(key);
       if (!gate.allowed) {
         return reply
@@ -182,35 +206,37 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     return reply.code(204).send();
   });
 
-  app.get("/api/v1/me", { preHandler: requireUser }, async (req) => toMe(req.user!));
+  app.get("/api/v1/me", { onRequest: requireActor }, async (req) => toMe(req.user!));
 
   app.patch<{ Body: { displayName?: string; avatar?: unknown; bio?: string | null } }>(
     "/api/v1/me",
     {
-      preHandler: requireUser,
+      onRequest: requireActor,
       schema: {
         body: {
           type: "object",
           additionalProperties: false,
           minProperties: 1,
           properties: {
-            displayName,
+            displayName: { type: "string" },
             avatar: { type: ["object", "null"] }, // photo or sprite; checked by serializeAvatar
-            bio: { type: ["string", "null"], maxLength: 1000 },
+            bio: { type: ["string", "null"] },
           },
         },
       },
     },
-    async (req) => {
-      const before = req.user!;
-      const user = await updateProfile(db, names, req.actor!, req.body, { ip: req.ip });
-      // S7: name/avatar changes go live to every room this person is in (after commit; never fails the PATCH).
-      // Phase 2: a rename also re-emits their agents (ownerName changed).
-      if (opts.bus && profileChanged(before, user)) {
-        await publishMemberUpdated({ db, bus: opts.bus, names }, req.actor!, { ownerRenamed: before.displayName !== user.displayName });
-      }
-      return toMe(user);
-    },
+    async (req) =>
+      onePerPerson(req.actor!.id, async () => {
+        // `before` is the row this save replaced (read under its lock), not req.user: a save that committed after this
+        // request's head arrived must count (run 2, bug 6).
+        const { before, user } = await updateProfileChange(db, names, req.actor!, req.body, { ip: req.ip });
+        // S7: name/avatar changes go live to every room this person is in (after commit; never fails the PATCH).
+        // Phase 2: a rename also re-emits their agents (ownerName changed).
+        if (opts.bus && profileChanged(before, user)) {
+          await publishMemberUpdated({ db, bus: opts.bus, names }, req.actor!, { ownerRenamed: before.displayName !== user.displayName });
+        }
+        return toMe(user);
+      }),
   );
 }
 

@@ -1,7 +1,7 @@
 // Sessions: the cookie value is a random 32-byte id (base64url) that is the sessions.id primary key.
 // 30 days, sliding: an authenticated request pushes expiry out again, at most once a day to spare writes.
 import { randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import { sessions, users } from "../db/schema.js";
 
@@ -42,6 +42,20 @@ export async function resolveSession(db: Db, id: string, now = new Date()) {
     slid = true;
   }
   return { sessionId: id, user: row.user, expiresAt, slid };
+}
+
+/**
+ * The user behind session `id` if it is still live now, else null. No slide, no delete: the edge's second look after a
+ * write's body arrived (test crew run 2, bug 2; core/edge.ts), one primary-key read.
+ */
+export async function liveSessionUser(db: Db, id: string, now = new Date()): Promise<UserRow | null> {
+  const [row] = await db
+    .select({ user: users })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(and(eq(sessions.id, id), gt(sessions.expiresAt, now)))
+    .limit(1);
+  return row?.user ?? null;
 }
 
 export async function deleteSession(db: Db, id: string): Promise<boolean> {

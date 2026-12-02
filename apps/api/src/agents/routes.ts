@@ -14,7 +14,7 @@ import { requireActor, type Ctx } from "../core/common.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import {
   createAgent, deleteAgent, getAgentSelf, listAgents, revokeKey, rotateKey, updateAgent, updateAgentSelf,
-  AGENT_NOT_FOUND, DESCRIPTION_MAX, MODEL_LABEL_MAX,
+  AGENT_NOT_FOUND,
 } from "./service.js";
 import { MAX_CIDRS } from "./cidr.js";
 
@@ -29,11 +29,13 @@ export interface AgentsOptions extends Ctx {
 }
 
 const fields = {
-  // Length and character rules are agentNameProblem's (service); the schema only bounds the payload.
-  name: { type: "string", maxLength: 400 },
+  // Length and character rules are the service's (agentNameProblem, cleanText), worded there. No schema bound here
+  // (review of run 2, finding 12): validationMessage turned the old payload bounds (400, 60*4, 500*4) into sentences
+  // naming limits that aren't the rule; the 1 MiB body limit already bounds the payload, as for rooms and accounts.
+  name: { type: "string" },
   avatar: { type: ["object", "null"] }, // sprite only; checked by the service
-  modelLabel: { type: ["string", "null"], maxLength: MODEL_LABEL_MAX * 4 },
-  description: { type: ["string", "null"], maxLength: DESCRIPTION_MAX * 4 },
+  modelLabel: { type: ["string", "null"] },
+  description: { type: ["string", "null"] },
 } as const;
 
 export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
@@ -42,12 +44,13 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
   const meta = (ip: string) => ({ ip });
 
   // ---- the agent itself (A1b). Static /agents/me wins over /agents/:id in the router, for every method.
-  app.get("/api/v1/agents/me", { preHandler: requireActor, config: { agents: true } }, async (req) => getAgentSelf(ctx, req.actor!));
+  app.get("/api/v1/agents/me", { onRequest: requireActor, config: { agents: true } }, async (req) => getAgentSelf(ctx, req.actor!));
 
   app.patch<{ Body: UpdateAgentSelfRequest }>(
     "/api/v1/agents/me",
     {
       config: { agents: true },
+      onRequest: requireActor, // run 2, bug 8: 401 before anything about the body
       // Runs before the schema (which would strip unknown keys): no session 401, a person 404, and asking to change
       // anything but the avatar is refused (400), not silently ignored.
       preValidation: async (req, reply) => {
@@ -73,7 +76,7 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
   app.post<{ Body: CreateAgentRequest }>(
     "/api/v1/agents",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: fields } },
     },
     async (req, reply) => {
@@ -82,12 +85,12 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
     },
   );
 
-  app.get("/api/v1/agents", { preHandler: requireActor }, async (req) => listAgents(ctx, req.actor!));
+  app.get("/api/v1/agents", { onRequest: requireActor }, async (req) => listAgents(ctx, req.actor!));
 
   app.patch<{ Params: { id: string }; Body: UpdateAgentRequest }>(
     "/api/v1/agents/:id",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       schema: {
         body: {
           type: "object",
@@ -103,19 +106,19 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
     async (req) => updateAgent(ctx, req.actor!, req.params.id, req.body, meta(req.ip)),
   );
 
-  app.delete<{ Params: { id: string } }>("/api/v1/agents/:id", { preHandler: requireActor }, async (req, reply) => {
+  app.delete<{ Params: { id: string } }>("/api/v1/agents/:id", { onRequest: requireActor }, async (req, reply) => {
     await deleteAgent(ctx, req.actor!, req.params.id, meta(req.ip));
     return reply.code(204).send();
   });
 
   // Rotate: a new key, the old one dead. 200 (the agent already existed), key shown once.
-  app.post<{ Params: { id: string } }>("/api/v1/agents/:id/key", { preHandler: requireActor }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>("/api/v1/agents/:id/key", { onRequest: requireActor }, async (req, reply) => {
     const rotated = await rotateKey(ctx, req.actor!, req.params.id, meta(req.ip));
     return reply.header("cache-control", "no-store").send(rotated);
   });
 
   // Revoke: no key until the next rotate. Returns the agent (hasKey: false).
-  app.delete<{ Params: { id: string } }>("/api/v1/agents/:id/key", { preHandler: requireActor }, async (req) =>
+  app.delete<{ Params: { id: string } }>("/api/v1/agents/:id/key", { onRequest: requireActor }, async (req) =>
     revokeKey(ctx, req.actor!, req.params.id, meta(req.ip)),
   );
 }

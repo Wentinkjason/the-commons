@@ -8,22 +8,28 @@ import type { FastifyInstance } from "fastify";
 import type { OpenDmRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { openDm } from "./service.js";
+import { HttpError } from "../errors.js";
+
+export const USER_ID_EMPTY = "Say who to message (userId)";
 
 export async function dmsPlugin(app: FastifyInstance, ctx: Ctx) {
   app.post<{ Body: OpenDmRequest }>(
     "/api/v1/dms",
     {
-      preHandler: requireActor,
+      onRequest: requireActor,
       schema: {
         body: {
           type: "object",
           required: ["userId"],
           additionalProperties: false,
-          properties: { userId: { type: "string", minLength: 1, maxLength: 64 } },
+          // No length bounds (test crew run 2, bug 18): an over-long id was ajv's 400; now every malformed id is the
+          // service's one 404. An empty one stays a 400 (dms.test.ts), in the app's words.
+          properties: { userId: { type: "string" } },
         },
       },
     },
     async (req, reply) => {
+      if (req.body.userId === "") throw new HttpError(400, USER_ID_EMPTY);
       // Users only for now; the service already takes any Actor so Phase 2 can open person -> agent DMs.
       const { room, created } = await openDm(ctx, req.actor!, { type: "user", id: req.body.userId }, { ip: req.ip });
       return reply.code(created ? 201 : 200).send(room);

@@ -16,7 +16,7 @@ import { SESSION_COOKIE } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith } from "../testing/people.js";
-import { edgeServerOptions, findUnstorable, MAX_PARAM_LENGTH } from "./edge.js";
+import { edgeServerOptions, findUnstorable, MAX_PARAM_LENGTH, ROUTER_PARAM_LIMIT } from "./edge.js";
 
 // Registered before beforeAll builds the app, so a warning printed at Fastify() construction is caught.
 const warnings: string[] = [];
@@ -83,7 +83,10 @@ describe("Fastify options: maxParamLength goes through routerOptions", () => {
   it("no FSTDEP022 warning, and the 512-character segment limit still holds", async () => {
     const opts = edgeServerOptions() as Record<string, unknown>;
     expect(opts.maxParamLength).toBeUndefined();
-    expect((opts.routerOptions as { maxParamLength?: number }).maxParamLength).toBe(MAX_PARAM_LENGTH);
+    // Test crew run 2, bug 8: the router no longer enforces the 512 limit (it answered before the 401); the edge's
+    // preValidation does, so the two answers below are unchanged.
+    expect((opts.routerOptions as { maxParamLength?: number }).maxParamLength).toBe(ROUTER_PARAM_LIMIT);
+    expect(MAX_PARAM_LENGTH).toBe(512);
     await sleep(20); // process warnings are emitted on the next tick
     expect(warnings.filter((w) => w.includes("FSTDEP022") || w.includes("maxParamLength"))).toEqual([]);
     // 300 chars reaches the route's own 404; 600 is the edge's 404.

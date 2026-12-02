@@ -11,16 +11,16 @@
 // before any hook ran. Stale when Fastify adds another framework error path that echoes the URL.
 // Integration with main (2026-12-02): core/edge.ts's installEdge runs first (one error handler, the one 404, the
 // NUL/surrogate guard, the strict body validator) and its frameworkErrors answers once the key-in-URL check passes.
-import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { API_VERSION } from "@commons/shared";
 import type { Db } from "./db/index.js";
-import { edgeServerOptions, installEdge } from "./core/edge.js";
+import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeouts } from "./core/edge.js";
 import { accountsPlugin } from "./accounts/routes.js";
 import type { LoginLimiter } from "./accounts/rate-limit.js";
 import { InProcessBus, type EventBus } from "./live/bus.js";
-import { livePlugin } from "./live/hub.js";
+import { LIVE_PATH, livePlugin } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
 import { chatPlugin } from "./chat/routes.js";
 import { dmsPlugin } from "./dms/routes.js";
@@ -51,7 +51,12 @@ export interface BuildAppOptions {
   agentSelfEditLimiter?: LoginLimiter;
   /** The name-key backfill's retry timers; tests fire them by hand (core/name-gate.test.ts). Default: setTimeout. */
   backfillTimers?: BackfillTimers;
+  /** Test crew run 2, bug 2: how long a request may take to arrive whole (default 30 s, core/edge.ts). Tests shorten it. */
+  timeouts?: EdgeTimeouts;
 }
+
+/** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
+export const UPGRADE_UNSUPPORTED = "This server doesn't switch protocols here; send the request without an Upgrade header";
 
 export const PATH_WITHHELD = "[path withheld: it held an agent key]";
 
@@ -88,6 +93,7 @@ type FrameworkErrors = NonNullable<FastifyServerOptions["frameworkErrors"]>;
  */
 function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors): FrameworkErrors {
   const guarded = async (err: FastifyError, req: FastifyRequest, reply: FastifyReply) => {
+    closeAfterUpgradeAnswer(req.raw, reply.raw); // no hooks run on this path (review of run 2, finding 3)
     try {
       const leaked = keysInUrl(req.raw.url ?? "");
       if (leaked.length) {
@@ -103,8 +109,34 @@ function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors): Framewor
   return guarded as unknown as FrameworkErrors; // Fastify leaves the option's request/reply types generic
 }
 
+/**
+ * Test crew run 2, bug 9: @fastify/websocket wraps every route registered after it and completes the handshake (101)
+ * before it checks for a wsHandler, so GET /api/v1/invites/:code (public, no session, any Origin), /me, /rooms ... all
+ * upgraded and then closed with no status, after a 30 s close timeout for a client that never answered. Only the hub's
+ * path (LIVE_PATH, live/hub.ts: its own Origin check and requireActor) may upgrade. Every other route gets, as its first
+ * route-level onRequest hook (ahead of requireActor), a check that answers an upgrade 404 { error } and closes.
+ * Stale when: a second websocket route is added (allow it here) or the hub moves.
+ */
+function refuseUpgradesOffTheHub(app: FastifyInstance) {
+  const refuse = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (req.ws || (req.raw as { upgrade?: boolean }).upgrade === true) {
+      // Review of run 2, finding 8: only a websocket upgrade is "no websocket here" (404). Any other protocol (h2c from
+      // `curl --http2` or Java's HttpClient) can't be served as plain HTTP either, because Node already handed the
+      // socket to the websocket plugin, so the answer says that, not that a route which exists isn't found.
+      const offered = String(req.headers.upgrade ?? "").toLowerCase().split(",").map((p) => p.trim());
+      if (!offered.includes("websocket")) return reply.code(400).header("connection", "close").send({ error: UPGRADE_UNSUPPORTED });
+      return reply.code(404).header("connection", "close").send({ error: "Not found" });
+    }
+  };
+  app.addHook("onRoute", (route: RouteOptions) => {
+    if (route.url === LIVE_PATH) return;
+    const own = route.onRequest ? (Array.isArray(route.onRequest) ? route.onRequest : [route.onRequest]) : [];
+    route.onRequest = [refuse as never, ...own];
+  });
+}
+
 export function buildApp(opts: BuildAppOptions = {}) {
-  const edge = edgeServerOptions();
+  const edge = edgeServerOptions(opts.timeouts);
   const app = Fastify({
     logger: loggerOptions(opts.logger),
     trustProxy: opts.trustProxy ?? trustProxyFromEnv(process.env.TRUST_PROXY),
@@ -113,6 +145,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
   });
   // First, so every route below (health included) gets the one error handler, the 404 and the text guard.
   installEdge(app);
+  refuseUpgradesOffTheHub(app);
 
   app.get("/api/v1/health", async () => ({ ok: true, version: API_VERSION }));
   // The 404 (no log line, no echo of the URL) is installEdge's, set once above.

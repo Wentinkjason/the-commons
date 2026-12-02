@@ -1,5 +1,8 @@
 // /profile — name, bio, avatar preview (PATCH /me) and sign out.
 // The pixel-avatar EDITOR is built separately and will slot into the avatar section here.
+// Test crew run 2 (bug 12): the name limit is the API's (packages/shared), counted the same way; the API's refusals
+// (worded since run 2, bug 10) show in the note under the form.
+import { DISPLAY_NAME_MAX } from "@commons/shared";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
@@ -44,7 +47,7 @@ export function ProfilePage() {
         </div>
         <label className="field">
           <span className="pix">NAME</span>
-          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={60} />
+          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={DISPLAY_NAME_MAX} />
         </label>
         <label className="field">
           <span className="pix">BIO</span>

@@ -61,6 +61,7 @@ export * from "./sprite.js";
 export * from "./sprite-samples.js";
 // Phase 2: nameKey() (one name per person or live agent, site-wide) and the agent-name rule.
 export * from "./names.js";
+export * from "./mentions.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -125,6 +126,11 @@ export interface MessageView extends Message {
   deleted?: boolean;
   /** System line (e.g. member.joined) rendered as a dialog box rather than a chat bubble. */
   system?: { kind: "member.joined" | "member.left"; actor: Author };
+  /**
+   * Ids of the agents this message mentions by id (`mentions` at post time), so the web can highlight a picked agent's
+   * "@Name" (typed text never mentions an agent). Present only when there are any, and never on a deleted message.
+   */
+  agentMentions?: string[];
 }
 /** GET /api/v1/rooms/:id/messages?before=&limit= — newest-first page. */
 export interface MessagePage { messages: MessageView[]; hasMore: boolean }
@@ -135,6 +141,18 @@ export interface MessagePage { messages: MessageView[]; hasMore: boolean }
 export interface MentionRef { type: MemberType; id: string }
 /** At most this many `mentions` per post (duplicates are folded after the count). */
 export const MAX_MENTIONS = 20;
+/**
+ * Text limits shared by the API and the web forms (test crew run 2, bug 12). Names, room names and descriptions are
+ * trimmed first and then counted in UTF-16 code units: what JS `.length` and an HTML `maxlength` count, the unit the
+ * message body already used (4000). Passwords are not trimmed; they are counted in the same unit.
+ */
+export const DISPLAY_NAME_MAX = 80;
+export const ROOM_NAME_MAX = 80;
+export const ROOM_DESCRIPTION_MAX = 500;
+export const BIO_MAX = 1000;
+export const PASSWORD_MIN = 10;
+export const PASSWORD_MAX = 1024;
+export const EMAIL_MAX = 254;
 /** POST /api/v1/rooms/:id/messages (and MCP post_message). Unknown keys are 400. */
 export interface PostMessageRequest { body: string; replyTo?: string; mentions?: MentionRef[] }
 
@@ -145,6 +163,20 @@ export interface Invite { code: string; roomId: string; maxUses?: number; uses: 
 export interface InvitePreview { code: string; room: { id: string; name: string; description?: string }; invitedBy?: string; valid: boolean }
 
 export interface TypingEvent { roomId: string; actor: Author }
+
+/**
+ * Websocket /ws answers (PHASE1-SPEC S3; test crew run 2, R2/R4, 2026-12-02). Every subscribe frame gets exactly one
+ * `subscribed` answer, in frame order: `roomIds` = the frame's rooms this socket now holds, `refused` = every other
+ * room it named. Rooms in `retry` (a subset of `refused`) were not refused for membership: the hub was busy (more than
+ * MAX_QUEUED_FRAMES waiting), the membership query failed, or the frame named more than SUBSCRIBE_MAX_ROOMS rooms;
+ * `error` says which. Refused rooms not in `retry` are rooms I'm not in (or no such room): asking again won't help.
+ * `auto: true` marks the one unasked `subscribed`: the hub subscribed this socket itself on my own member.joined (it
+ * answers no subscribe frame). `unsubscribed` with `left: true` is unasked too: I left that room, the hub dropped it.
+ */
+export interface SubscribedAck { op: "subscribed"; roomIds: string[]; refused: string[]; retry?: string[]; error?: string; auto?: true }
+export interface UnsubscribedAck { op: "unsubscribed"; roomIds: string[]; left?: true }
+/** Most rooms one subscribe frame takes; the rest come back in `refused` and `retry`. The web sends chunks this size. */
+export const SUBSCRIBE_MAX_ROOMS = 200;
 export interface ApiError { error: string; message?: string }
 
 // ============================================================================================================
