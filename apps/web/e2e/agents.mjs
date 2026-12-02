@@ -11,8 +11,10 @@
 // Run:   node apps/web/e2e/agents.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
 // Output (a temp folder; with --mockups, docs/mockups): agents-desktop.png, agents-phone.png, agents-room.png, agents-mock.png. Prints "AGENTS PASS" or
 // "AGENTS FAIL: ...".
-// Stale when: the page's labels change (selectors are button text and aria-labels), A6 ships /mcp (the "AVAILABLE
-// SOON" check then flips: the page probes GET /mcp), or the API's agent routes move.
+// A6 (2026-12-02): /mcp is built, so the check now asserts the AVAILABLE SOON tag is gone (GET /mcp with the page's
+// cookie is 401 JSON) and makes one real MCP call (whoami) through the preview's proxy with the key in a header.
+// Stale when: the page's labels change (selectors are button text and aria-labels), GET /mcp answers something else
+// (the tag rests on the page's probe of it), or the API's agent routes move.
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -30,7 +32,7 @@ const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups"
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
-const PROTECTED = new Set([3000, 3111, 5180, 5181, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
+const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
 const KEY_SHAPE = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
 
 const children = [];
@@ -289,9 +291,28 @@ async function realFlow({ base }) {
   const bashCurl = lines.find((l) => l.startsWith("curl -sS "));
   if (bashCurl !== `curl -sS -H "Authorization: Bearer $COMMONS_AGENT_KEY" ${base}/api/v1/agents/me`) throw new Error(`curl line: ${lines.join(" | ")}`);
   if (!lines.some((l) => l.startsWith("claude mcp add --transport http commons ") && l.includes(`${base}/mcp`))) throw new Error(`mcp line: ${lines.join(" | ")}`);
-  const soon = await page.evaluate(() => document.querySelector(".keybox .soon-tag")?.textContent ?? null);
-  if (soon !== "AVAILABLE SOON") throw new Error(`MCP line should say AVAILABLE SOON while /mcp is 404 (got ${soon})`);
-  log("COPY KEY put it on the clipboard; not in storage, URL or any command line; bash/zsh and PowerShell lines read the key from the environment; MCP marked AVAILABLE SOON");
+  // A6 (2026-12-02): /mcp is built. The page's own probe (GET /mcp with its cookie) gets 401 { error } from the API, not
+  // 404 or HTML, so the AVAILABLE SOON tag goes by itself; with the key, GET is 405 Allow: POST and a tools/call answers.
+  const probe = await page.evaluate(async () => {
+    const r = await fetch("/mcp", { method: "GET", credentials: "include", cache: "no-store" });
+    return { status: r.status, type: r.headers.get("content-type"), body: await r.text() };
+  });
+  if (probe.status !== 401 || !String(probe.type).includes("application/json") || !JSON.parse(probe.body).error) {
+    throw new Error(`GET /mcp with the page's cookie should be 401 JSON (got ${probe.status} ${probe.type} ${probe.body.slice(0, 80)})`);
+  }
+  await page.waitForFunction(() => !document.querySelector(".keybox .soon-tag"), { timeout: T }).catch(async () => {
+    throw new Error(`MCP line still says ${await page.evaluate(() => document.querySelector(".keybox .soon-tag")?.textContent)} while /mcp answers`);
+  });
+  const mcpGet = await fetch(`${base}/mcp`, { headers: { authorization: `Bearer ${key1}` } });
+  if (mcpGet.status !== 405 || mcpGet.headers.get("allow") !== "POST") throw new Error(`GET /mcp with the key: ${mcpGet.status} allow=${mcpGet.headers.get("allow")}`);
+  const mcpCall = await fetch(`${base}/mcp`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key1}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "whoami", arguments: {} } }),
+  });
+  const mcpMe = mcpCall.status === 200 ? JSON.parse((await mcpCall.json()).result.content[0].text) : null;
+  if (!mcpMe || mcpMe.name !== "Porch Bot" || mcpMe.owner?.name !== "Avery") throw new Error(`MCP whoami through the preview proxy: ${mcpCall.status} ${JSON.stringify(mcpMe)}`);
+  log("COPY KEY put it on the clipboard; not in storage, URL or any command line; bash/zsh and PowerShell lines read the key from the environment; /mcp answers (cookie 401, key GET 405, whoami over POST), so no AVAILABLE SOON tag");
   // Run each shell's CHECK IT line exactly as the page gives it, with the key only in the environment.
   // Async (never execFileSync): the preview server proxying /api runs in this same process and must keep answering.
   const runLine = (file, args) => new Promise((resolve, reject) => {

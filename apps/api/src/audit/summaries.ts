@@ -200,6 +200,20 @@ function roomOf(req: FastifyRequest): string | null {
 }
 
 /**
+ * The one rule for an agent's answered call (REST's onResponse hook below and mcp/routes.ts's tool() wrapper, whose
+ * calls all ride one POST answered 200): a 2xx read is agent.read (room, address); a 403 or 404 agent.denied; a 429
+ * agent.rate_limited. Anything else (a 2xx write, a 400, a 5xx) is no summary row.
+ */
+export function recordAgentOutcome(
+  summaries: AuditSummaries, agentId: string, o: { read: boolean; status: number; roomId: string | null; ip: string },
+): void {
+  if (o.status >= 200 && o.status < 300) {
+    if (o.read) summaries.record("agent.read", agentId, { roomId: o.roomId, ip: o.ip });
+  } else if (o.status === 403 || o.status === 404) summaries.record("agent.denied", agentId, { roomId: o.roomId, status: o.status });
+  else if (o.status === 429) summaries.record("agent.rate_limited", agentId, { roomId: o.roomId, status: o.status });
+}
+
+/**
  * Counts every agent request as it is answered (onResponse, so whichever hook, handler or error handler answered):
  * a 2xx GET is a read; a 403 or 404 a denial; a 429 after the key was accepted is rate_limited. Before the key is
  * accepted there is no actor: agents/auth.ts marks a wrong secret on a real prefix (auth.failed, with the IP) and a
@@ -220,10 +234,7 @@ async function summaryPlugin(app: FastifyInstance, opts: { db: Db; summaries: Au
       return;
     }
     if (req.actor?.type !== "agent") return;
-    const agentId = req.actor.id;
-    if (code >= 200 && code < 300 && req.method === "GET") summaries.record("agent.read", agentId, { roomId: roomOf(req), ip: req.ip });
-    else if (code === 403 || code === 404) summaries.record("agent.denied", agentId, { roomId: roomOf(req), status: code });
-    else if (code === 429) summaries.record("agent.rate_limited", agentId, { roomId: roomOf(req), status: code });
+    recordAgentOutcome(summaries, req.actor.id, { read: req.method === "GET", status: code, roomId: roomOf(req), ip: req.ip });
   });
   const tick = () => summaries.flush(db, { log: app.log }).catch((err) => app.log.error({ err }, "audit summaries flush failed"));
   const timer = setInterval(tick, opts.flushEveryMs ?? SUMMARY_FLUSH_EVERY_MS);

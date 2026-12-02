@@ -17,6 +17,7 @@ import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
+import { mcpDoors } from "../testing/mcp.js"; // Phase 2 A6: POST, GET and DELETE /mcp (every tool, as the agent)
 
 let db: Db;
 let close: () => Promise<void>;
@@ -240,6 +241,7 @@ const DOORS: Record<string, Door> = {
     const res = await w.p.req("GET", "/ws"); // a plain GET, no upgrade: the hub's own 404
     expect(res.statusCode).toBe(404);
   },
+  ...mcpDoors(() => app, DOOR_TEXT),
 };
 
 describe("a deleted room, through every door the app has", () => {

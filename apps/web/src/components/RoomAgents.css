@@ -57,6 +57,14 @@
    wraps in what is left after the owner's share (at most 45%, at least 8 characters, ellipsis past that). */
 .ra-agent-head .member-name { flex: 1 1 0; }
 .ra-agent-head .owner { flex: 0 1 auto; min-width: min(8ch, 40%); max-width: 45%; }
+/* Fix (2026-12-02, Jason's photo of the lab's Lobby, TG 36623: "it makes their names go vertical"): with the name on
+   one line with the AGENT tag and the owner, and allowed to break anywhere, a 250 px panel squeezed "Dov Relay" to one
+   letter per line. The name now has the first line to itself and breaks only inside a word too long to fit; the tag
+   and the owner sit on a second line under it, indented past the avatar (28 px + the row's 8 px gap). */
+.ra-agent-head { flex-wrap: wrap; row-gap: 0; }
+.ra-agent-head .member-name { flex: 1 1 calc(100% - 44px); overflow-wrap: break-word; }
+.ra-agent-head .tag { margin-left: 36px; }
+.ra-agent-head .owner { flex: 1 1 0; max-width: none; min-width: 0; }
 .ra-add-list li { display: flex; align-items: center; gap: 6px; padding: 3px 0; min-width: 0; font-size: 14px; }
 .ra-add-list .member-name { flex: 1 1 auto; min-width: 0; }
 .ra-add-list .ra-btn { flex: none; }

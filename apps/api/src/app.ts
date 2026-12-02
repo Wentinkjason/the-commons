@@ -49,6 +49,7 @@ import { MessageWaits, waitPlugin } from "./chat/wait.js";
 import { publicRoomsPlugin } from "./rooms/public.js";
 import { LoginLimiter } from "./accounts/rate-limit.js";
 import { Presence, presencePlugin } from "./live/presence.js";
+import { mcpPlugin } from "./mcp/routes.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -250,6 +251,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
     const summaries = opts.auditSummaries ?? new AuditSummaries();
     app.register(livePlugin, { ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs });
+    app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).
     app.register(adminPlugin, ctx);
