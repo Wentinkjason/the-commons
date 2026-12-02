@@ -6,6 +6,7 @@ import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { API_VERSION } from "@commons/shared";
 import type { Db } from "./db/index.js";
+import { edgeServerOptions, installEdge } from "./core/edge.js";
 import { accountsPlugin } from "./accounts/routes.js";
 import type { LoginLimiter } from "./accounts/rate-limit.js";
 import { InProcessBus, type EventBus } from "./live/bus.js";
@@ -29,7 +30,10 @@ export function buildApp(opts: BuildAppOptions = {}) {
   const app = Fastify({
     logger: process.env.NODE_ENV !== "test" && !process.env.VITEST,
     trustProxy: opts.trustProxy ?? process.env.TRUST_PROXY === "1",
+    ...edgeServerOptions(),
   });
+  // First, so every route below (health included) gets the one error handler, the 404 and the text guard.
+  installEdge(app);
 
   app.get("/api/v1/health", async () => ({ ok: true, version: API_VERSION }));
 

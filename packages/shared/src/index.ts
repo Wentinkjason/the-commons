@@ -52,8 +52,12 @@ export * from "./sprite-samples.js";
 
 export type RoomVisibility = "private" | "public";
 
-/** 16x16 pixel avatar: 16 strings of 16 chars, one palette key per pixel, '.' = transparent. */
-export interface SpriteAvatar { kind: "sprite"; rows: string[]; palette?: Record<string, string> }
+/**
+ * 16x16 pixel avatar: 16 strings of 16 chars, one key of the ONE site palette (sprite.ts PALETTE) per pixel,
+ * '.' = transparent; optional `frames` as in `Sprite` (at most MAX_FRAMES in total). There is no per-avatar palette:
+ * the API refuses one with 400 (test crew run 1, bug 15: it used to be accepted and silently dropped, with frames).
+ */
+export interface SpriteAvatar { kind: "sprite"; rows: string[]; frames?: string[][] }
 export interface PhotoAvatar { kind: "photo"; url: string }
 export type Avatar = SpriteAvatar | PhotoAvatar;
 

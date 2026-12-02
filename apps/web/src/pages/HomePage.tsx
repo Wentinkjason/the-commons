@@ -6,10 +6,13 @@
 // S7: member.updated (name/avatar change) replaces that member; my own entry takes my newest profile (live/members.ts).
 // Repair: the room list re-reads GET /rooms (with retries) when any event arrives for a room it doesn't have (a DM
 // someone just opened with me) and after the socket reconnects (anything opened or posted during the gap).
+// Review round 2: the room id from the URL is canonicalised once here (api/ids.ts), so a hand-typed uppercase
+// /r/<ID> still matches the lowercase ids in events and in the room list.
 import type { RoomMember, Room, RoomSummary } from "@commons/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
+import { canonId } from "../api/ids";
 import { useAuth } from "../auth";
 import { MemberPanel } from "../components/MemberPanel";
 import { RoomList } from "../components/RoomList";
@@ -18,7 +21,7 @@ import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, u
 
 export function HomePage() {
   const { me, refreshMe } = useAuth();
-  const { roomId } = useParams();
+  const roomId = canonId(useParams().roomId); // the URL is the edge: every compare below sees the API's spelling
   const loc = useLocation();
   const nav = useNavigate();
   const [rooms, setRooms] = useState<RoomSummary[]>();

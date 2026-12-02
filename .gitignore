@@ -6,3 +6,6 @@ coverage/
 playwright-report/
 .claude/
 .data/
+
+# backups of the local dev database
+apps/api/.data*/

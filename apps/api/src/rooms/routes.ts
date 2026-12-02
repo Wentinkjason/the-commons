@@ -1,4 +1,4 @@
-// S2 routes. Session + CSRF hooks and the error handler come from accounts/routes.ts (registered app-wide).
+// S2 routes. Session + CSRF hooks come from accounts/routes.ts, the error handler from core/edge.ts (both app-wide).
 // Shapes match packages/shared (Room, RoomSummary, RoomMember, Invite, InvitePreview) so the web shell's
 // httpApi works unchanged.
 import type { FastifyInstance } from "fastify";

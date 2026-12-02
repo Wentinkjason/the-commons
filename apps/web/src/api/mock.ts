@@ -387,6 +387,10 @@ export const mockApi: CommonsApi = {
     return () => { listeners.delete(entry); stopAmbientIfIdle(); };
   },
   onReconnect() { return () => undefined; }, // the mock has no socket to drop
+  isLiveFor() { return true; }, // mock events are in-process: never missed
+  onLiveChange() { return () => undefined; },
+  onSessionEnded() { return () => undefined; }, // ...nor a server to end its session
+  resumeLive() { /* nothing to resume */ },
   sendTyping() { /* the mock has no other clients to tell */ },
 };
 

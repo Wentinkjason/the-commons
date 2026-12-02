@@ -1,9 +1,13 @@
 // Session state for the whole app: who am I (GET /me), plus sign-in / sign-up / sign-out.
 // RequireAuth bounces to /signin?next=<where you were>, so invite links survive the detour.
+// When the server ends the websocket's session (close 4001), watchSessionEnd re-checks /me: a 401 signs out, a network
+// error or 5xx retries with backoff until /me answers (api/session.ts). Signing out or in by hand ends a re-check in
+// flight (sessionChanged), so its late answer about the old cookie can't sign out whoever signs in next in this tab.
 import type { LoginRequest, Me, MePatch, SignupRequest } from "@commons/shared";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { api } from "./api/client";
+import { watchSessionEnd, type SessionWatch } from "./api/session";
 
 interface AuthState {
   me?: Me;
@@ -24,9 +28,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     api.me().then(setMe).catch(() => setMe(undefined)).finally(() => setReady(true));
   }, []);
-  const login = useCallback(async (req: LoginRequest) => setMe(await api.login(req)), []);
-  const signup = useCallback(async (req: SignupRequest) => setMe(await api.signup(req)), []);
-  const logout = useCallback(async () => { await api.logout(); setMe(undefined); }, []);
+  // The server ended the websocket's session (4001): re-check /me until it answers; still in -> resume the socket, a
+  // 401 -> sign out (RequireAuth then shows the sign-in page). See api/session.ts.
+  const sessionWatch = useRef<SessionWatch>();
+  useEffect(() => {
+    const w = watchSessionEnd(api, setMe);
+    sessionWatch.current = w;
+    return () => { w.stop(); sessionWatch.current = undefined; };
+  }, []);
+  // Signing in or out by hand changes the cookie: a re-check still in flight is about the old one (round 3 race).
+  const login = useCallback(async (req: LoginRequest) => {
+    const m = await api.login(req);
+    sessionWatch.current?.sessionChanged();
+    setMe(m);
+  }, []);
+  const signup = useCallback(async (req: SignupRequest) => {
+    const m = await api.signup(req);
+    sessionWatch.current?.sessionChanged();
+    setMe(m);
+  }, []);
+  const logout = useCallback(async () => {
+    // sessionChanged only AFTER the server answered: if the logout request fails on the network, the /me re-check
+    // must keep running, or a session the server already ended would sit here shown as signed in (verifier, round 4).
+    await api.logout();
+    sessionWatch.current?.sessionChanged();
+    setMe(undefined);
+  }, []);
   const updateMe = useCallback(async (patch: MePatch) => setMe(await api.updateMe(patch)), []);
   const refreshMe = useCallback(async () => { try { setMe(await api.me()); } catch { /* keep what we have */ } }, []);
   return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe, refreshMe }}>{children}</Ctx.Provider>;

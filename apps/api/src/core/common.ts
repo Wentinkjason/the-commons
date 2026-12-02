@@ -1,8 +1,8 @@
 // Helpers every room/chat write path shares: the service context, audit rows, membership gates, and the
 // Author/RoomMember serializers (PHASE1-SPEC "Agent hooks": author.isAgent + ownerName always present for agents).
 // Why one file: S2 (rooms) and S3 (chat) both need exactly these, and S4 (DMs) / Phase 2 (agents) will too.
-// Works when: rooms.test.ts + chat.test.ts pass. Stale when: agents get their own auth (then actorAuthor
-// and loadAuthors must agree on agent naming) or roles gain a fifth value.
+// Works when: rooms.test.ts + chat.test.ts + id-case.test.ts pass. Stale when: agents get their own auth (then
+// actorAuthor and loadAuthors must agree on agent naming), roles gain a fifth value, or ids stop being uuids (canonId).
 import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Actor, Author, RoomMember, RoomRole } from "@commons/shared";
@@ -22,6 +22,14 @@ export const keyOf = (a: { type: string; id: string }) => `${a.type}:${a.id}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (s: unknown): s is string => typeof s === "string" && UUID.test(s);
+
+/**
+ * The canonical form of an id that came in on a request: a uuid lowercased, anything else untouched (so the
+ * existing 404/400 checks still see the bad value). Postgres matches uuids in any letter case, but our own compares
+ * don't: keyOf strings ("is this me", author checks), Map keys and the hub's room sets. Every service function
+ * applies it to request ids at its edge, the way dms/service.ts lowercases its target id (core/id-case.test.ts).
+ */
+export const canonId = <T>(s: T): T => (isUuid(s) ? (s.toLowerCase() as T) : s);
 
 export const ROOM_NOT_FOUND = "Room not found";
 

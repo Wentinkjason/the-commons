@@ -6,14 +6,19 @@
 // link (POST /rooms/:id/invites) for anyone but guests; without it the real API had no way to invite.
 // S7: names/avatars on messages, quotes, the typing line and the reply bar come from the CURRENT member list
 // (kept live by member.updated), falling back to the name stored on the message (live/members.ts).
-import type { Invite, MessageView, Reaction, Room, RoomMember, TypingEvent } from "@commons/shared";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+// Repair 2026-12-01: after the socket reconnects, the open room catches up on what it missed.
+// Review round 3: the feed itself (first page, live events, my posts and reactions, older pages, the catch-up after a
+// drop) is a plain state machine, openRoomFeed in live/room-feed.ts, so the seeded random-walk test drives exactly
+// what this component runs. This component renders its state and keeps the scroll; typing stays here.
+import type { Invite, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { Composer } from "./Composer";
 import { JoinedDialog } from "./JoinedDialog";
 import { authorShown, memberIndex } from "../live/members";
+import { openRoomFeed, type FeedState, type RoomFeed } from "../live/room-feed";
 import { DmTitle } from "./DmList";
 import { NotificationBell } from "./NotificationBell";
 
@@ -120,16 +125,19 @@ export interface RoomViewProps {
   onRead: (roomId: string, messageId: string) => void;
 }
 
+const EMPTY: FeedState = { messages: [], hasMore: false, loading: true, loadingOlder: false };
+
 export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembers, onRead }: RoomViewProps) {
-  const [messages, setMessages] = useState<MessageView[]>([]);
-  const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [view, setView] = useState<FeedState>(EMPTY);
+  const { messages, hasMore, loading, loadingOlder } = view;
   const [replyTo, setReplyTo] = useState<MessageView>();
   const [typing, setTyping] = useState<Record<string, { name: string; until: number }>>({});
   const [pickerFor, setPickerFor] = useState<string>();
   const feed = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ mode: "bottom" } | { mode: "keep"; height: number; top: number } | null>(null);
+  const ctl = useRef<RoomFeed>();
+  const readRef = useRef(onRead);
+  readRef.current = onRead;
 
   const authors = useMemo(() => memberIndex(members), [members]);
   const names = useMemo(() => members.map((m) => m.name), [members]);
@@ -139,23 +147,35 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     [replyTo, authors],
   );
 
-  // Initial page whenever the room changes.
+  const nearBottom = () => {
+    const el = feed.current;
+    return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
+
+  // One feed per open room (live/room-feed.ts). Its changes arrive here before React renders them, so the scroll
+  // anchor is decided against the old layout: older pages keep the reading place, everything else follows the
+  // bottom when the reader is there (and always for my own post, the first page and a restart).
   useEffect(() => {
-    let live = true;
-    setLoading(true);
-    setMessages([]);
+    const roomId = room.id;
     setReplyTo(undefined);
     setTyping({});
-    api.listMessages(room.id, { limit: PAGE }).then((page) => {
-      if (!live) return;
-      anchor.current = { mode: "bottom" };
-      setMessages([...page.messages].reverse());
-      setHasMore(page.hasMore);
-      setLoading(false);
-      if (page.messages[0]) onRead(room.id, page.messages[0].id);
-    }).catch(() => live && setLoading(false));
-    return () => { live = false; };
-  }, [room.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const feedCtl = openRoomFeed({
+      api,
+      roomId,
+      meId,
+      limit: PAGE,
+      visible: () => document.visibilityState === "visible",
+      onRead: (messageId) => readRef.current(roomId, messageId),
+      onChange: (state, why) => {
+        const el = feed.current;
+        if (why === "older") { if (el) anchor.current = { mode: "keep", height: el.scrollHeight, top: el.scrollTop }; }
+        else if (why === "first" || why === "restart" || why === "mine" || nearBottom()) anchor.current = { mode: "bottom" };
+        setView(state);
+      },
+    });
+    ctl.current = feedCtl;
+    return () => { feedCtl.stop(); ctl.current = undefined; };
+  }, [room.id, meId]);
 
   // Keep the scroll where it should be after messages change.
   useLayoutEffect(() => {
@@ -167,17 +187,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     anchor.current = null;
   }, [messages]);
 
-  const nearBottom = () => {
-    const el = feed.current;
-    return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-  };
-
-  const append = useCallback((m: MessageView) => {
-    if (nearBottom() || m.author.id === meId) anchor.current = { mode: "bottom" };
-    setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
-  }, [meId]);
-
-  // Live events for this room.
+  // Typing for this room (messages, edits, reactions and join/leave lines are the feed's).
   useEffect(() => {
     return api.subscribe([room.id], (ev) => {
       if (ev.roomId !== room.id) return;
@@ -188,28 +198,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
       } else if (ev.event === "message.created") {
         const m = ev.data as MessageView;
         setTyping((prev) => { const n = { ...prev }; delete n[m.author.id]; return n; });
-        append(m);
-        if (document.visibilityState === "visible") onRead(room.id, m.id);
-      } else if (ev.event === "message.edited" || ev.event === "message.deleted") {
-        const m = ev.data as MessageView;
-        setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, ...m } : x)));
-      } else if (ev.event === "reaction.added" || ev.event === "reaction.removed") {
-        const d = ev.data as { messageId: string; reactions: Reaction[] };
-        setMessages((prev) => prev.map((x) => (x.id === d.messageId ? { ...x, reactions: d.reactions } : x)));
-      } else if (ev.event === "member.joined" || ev.event === "member.left") {
-        const who = ev.data as RoomMember;
-        if (who.id === meId) return;
-        append({
-          id: `sys:${ev.event}:${who.type}:${who.id}:${ev.at}`,
-          roomId: room.id,
-          author: { type: who.type, id: who.id, name: who.name, isAgent: who.isAgent, ownerName: who.ownerName },
-          body: "",
-          createdAt: ev.at,
-          system: { kind: ev.event, actor: { type: who.type, id: who.id, name: who.name, isAgent: who.isAgent, ownerName: who.ownerName } },
-        });
       }
     });
-  }, [room.id, meId, append]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [room.id, meId]);
 
   // Expire stale typing entries.
   useEffect(() => {
@@ -223,30 +214,17 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     return () => clearInterval(t);
   }, []);
 
-  async function loadOlder() {
-    if (loadingOlder || !hasMore || !messages[0]) return;
-    setLoadingOlder(true);
-    try {
-      const page = await api.listMessages(room.id, { before: messages[0].id, limit: PAGE });
-      const el = feed.current;
-      if (el) anchor.current = { mode: "keep", height: el.scrollHeight, top: el.scrollTop };
-      setMessages((prev) => [...[...page.messages].reverse().filter((m) => !prev.some((p) => p.id === m.id)), ...prev]);
-      setHasMore(page.hasMore);
-    } finally {
-      setLoadingOlder(false);
-    }
+  function loadOlder() {
+    void ctl.current?.loadOlder();
   }
 
   async function send(body: string, reply?: string) {
-    const m = await api.postMessage(room.id, { body, replyTo: reply });
-    append(m);
+    await ctl.current?.send(body, reply);
   }
 
   async function toggleReaction(m: MessageView, emoji: string) {
     setPickerFor(undefined);
-    const mine = m.reactions?.find((r) => r.emoji === emoji)?.mine;
-    const reactions = mine ? await api.removeReaction(m.id, emoji) : await api.addReaction(m.id, emoji);
-    setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, reactions } : x)));
+    await ctl.current?.toggleReaction(m, emoji);
   }
 
   const typers = Object.entries(typing).map(([id, t]) => members.find((x) => x.id === id)?.name ?? t.name);
@@ -276,11 +254,11 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         <NotificationBell meId={meId} />
       </header>
 
-      <div className="feed" ref={feed} onScroll={(e) => { if (e.currentTarget.scrollTop < 80) void loadOlder(); }} role="log" aria-live="polite">
+      <div className="feed" ref={feed} onScroll={(e) => { if (e.currentTarget.scrollTop < 80) loadOlder(); }} role="log" aria-live="polite">
         <div className="feed-top">
           {loading ? <span className="pix muted">LOADING…</span> :
             hasMore ? (
-              <button type="button" className="pix older" onClick={() => void loadOlder()} disabled={loadingOlder}>
+              <button type="button" className="pix older" onClick={loadOlder} disabled={loadingOlder}>
                 {loadingOlder ? "▲ LOADING OLDER…" : "▲ SCROLL UP FOR OLDER"}
               </button>
             ) : (

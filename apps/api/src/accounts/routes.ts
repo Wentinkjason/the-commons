@@ -6,8 +6,7 @@ import { CSRF_HEADER, SESSION_COOKIE, type Actor } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { MIN_PASSWORD_LENGTH } from "./password.js";
 import { LoginLimiter } from "./rate-limit.js";
-import { resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
-import { HttpError } from "../errors.js";
+import { isSessionIdShape, resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
 import type { EventBus } from "../live/bus.js";
 import { login, logout, normalizeEmail, signup, toMe, updateProfile } from "./service.js";
 import { announceProfileChange } from "./profile-live.js";
@@ -23,6 +22,7 @@ declare module "fastify" {
 }
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const HEALTH_URL = "/api/v1/health";
 
 export interface AccountsOptions {
   db: Db;
@@ -63,9 +63,16 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   });
 
   // Session: resolve the cookie once per request; slide the expiry (and re-send the cookie) when due.
+  // A cookie that can't be one of our ids (createSession: 32 random bytes, base64url) is no session and is cleared
+  // without a query: a NUL in it was a Postgres error that 500'd every route, login and logout included.
+  // /health never looks at sessions, so it answers even when the database doesn't.
   app.addHook("onRequest", async (req, reply) => {
     const id = req.cookies[SESSION_COOKIE];
-    if (!id) return;
+    if (!id || req.routeOptions.url === HEALTH_URL) return;
+    if (!isSessionIdShape(id)) {
+      clearSessionCookie(reply);
+      return;
+    }
     const s = await resolveSession(db, id);
     if (!s) {
       clearSessionCookie(reply);
@@ -82,14 +89,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     if (!req.actor) return reply.code(401).send({ error: "Not signed in" });
   };
 
-  app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });
-    const e = err as { statusCode?: number; message?: string; validation?: unknown };
-    if (e.validation) return reply.code(400).send({ error: e.message });
-    const status = e.statusCode && e.statusCode >= 400 && e.statusCode < 500 ? e.statusCode : 500;
-    if (status === 500) reply.log.error(err);
-    return reply.code(status).send({ error: status === 500 ? "Internal error" : e.message });
-  });
+  // The app-wide error handler (HttpError -> { error }) lives in core/edge.ts, installed before any route.
 
   const email = { type: "string", format: "email", maxLength: 254 } as const;
   const displayName = { type: "string", minLength: 1, maxLength: 80, pattern: "\\S" } as const;

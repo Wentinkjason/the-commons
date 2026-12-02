@@ -155,7 +155,7 @@ export function validateSprite(input: unknown, opts: ValidateOptions = {}): Vali
   }
 
   for (const k of Object.keys(obj)) {
-    if (k !== "rows" && k !== "frames") errors.push(`unknown field "${k.slice(0, 40)}" (only "rows" and "frames" are allowed)`);
+    if (k !== "rows" && k !== "frames") errors.push(`unknown field "${[...k].slice(0, 40).join("")}" (only "rows" and "frames" are allowed)`);
   }
 
   const unlocked = opts.unlocked ? new Set(opts.unlocked) : null;

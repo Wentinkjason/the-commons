@@ -1,0 +1,81 @@
+// What: the app's answer when the server ends the websocket's session (close code 4001, LiveSocket stops retrying):
+// re-check GET /me. Still signed in (the session had only slid past the expiry the socket was opened with): keep me
+// and resume the socket. A 401 (the session is really gone): sign out, so RequireAuth shows the sign-in page.
+// Anything else (a network error, a 5xx: the API is down or restarting) says nothing about the session, so I stay
+// signed in and the /me check retries after 1, 2, 4, 8, 15 s, then every 30 s, until it gets an answer.
+// Why (repair 2026-12-01): the socket used to retry /ws forever with a dead cookie after a logout in another tab or
+// an expired session, while the page kept looking signed in. Second round: the first version signed out on ANY /me
+// failure, so an API restart (which closes sockets) could throw a signed-in user to the sign-in page. Kept out of
+// auth.tsx so it is tested without a DOM.
+// Review round 3: a manual sign-out (or sign-in) in this tab ends a re-check in flight (sessionChanged): its answer is
+// about the old cookie, and a late 401 used to sign out the NEXT person who signed in here.
+// How to tell it works: the watchSessionEnd tests in live-socket.test.ts pass; in a browser, sign out in a second tab
+// and the first one lands on the sign-in page instead of hammering /ws.
+// Stale when: the API stops closing sockets with 4001 (live/hub.ts SESSION_ENDED_CLOSE), /me stops answering 401 for
+// a dead session, or sessions get a refresh flow (then "re-check" should become "refresh, then re-check").
+import type { Me } from "@commons/shared";
+import type { CommonsApi } from "./client";
+import { ApiRequestError } from "./errors";
+
+/** Waits between /me re-checks that got no answer about the session (network error, 5xx); the last one repeats. */
+export const SESSION_RECHECK_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
+
+export interface SessionWatch {
+  /** AuthProvider unmounted: no more re-checks. */
+  stop(): void;
+  /**
+   * I signed out or in by hand in this tab: a re-check in flight (or waiting to retry) is about the old cookie, so it
+   * ends and its answer is ignored. A later 4001 starts a new one.
+   */
+  sessionChanged(): void;
+}
+
+export function watchSessionEnd(
+  api: Pick<CommonsApi, "onSessionEnded" | "me" | "resumeLive">,
+  setMe: (me: Me | undefined) => void,
+): SessionWatch {
+  let checking = false;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Bumped by sessionChanged(): answers to an older check are dropped. */
+  let generation = 0;
+
+  const check = (tries: number, gen: number) => {
+    api.me().then(
+      (me) => {
+        if (stopped || gen !== generation) return;
+        checking = false;
+        setMe(me);
+        api.resumeLive();
+      },
+      (e: unknown) => {
+        if (stopped || gen !== generation) return;
+        if (e instanceof ApiRequestError && e.status === 401) {
+          checking = false;
+          setMe(undefined);
+          return;
+        }
+        const delay = SESSION_RECHECK_DELAYS[Math.min(tries, SESSION_RECHECK_DELAYS.length - 1)];
+        timer = setTimeout(() => check(tries + 1, gen), delay);
+      },
+    );
+  };
+
+  const off = api.onSessionEnded(() => {
+    if (checking || stopped) return;
+    checking = true;
+    check(0, generation);
+  });
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      off();
+    },
+    sessionChanged() {
+      generation++;
+      checking = false;
+      clearTimeout(timer);
+    },
+  };
+}

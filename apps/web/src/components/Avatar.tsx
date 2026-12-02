@@ -18,10 +18,9 @@ export function Avatar({ name, isAgent, avatar, size = 40, speaking }: AvatarPro
   const style = { width: size, height: size, fontSize: Math.round(size * 0.42) };
   if (avatar?.kind === "sprite" || isAgent) {
     const rows = avatar?.kind === "sprite" ? avatar.rows : SAMPLE_SPRITES.bot;
-    const palette = avatar?.kind === "sprite" ? avatar.palette : undefined;
     return (
       <span className={cls} style={style} title={name}>
-        <Sprite rows={rows} palette={palette} size={size} />
+        <Sprite rows={rows} size={size} />
       </span>
     );
   }

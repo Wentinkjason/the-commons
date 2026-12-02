@@ -96,7 +96,7 @@ Each ships with its tests before the next starts. S4, S5 and S7 are merged (main
 - **Browser:** add, post with the key, AGENT and owner on hover; a mod mutes, the next post is 403.
 
 ### A8. Convert Ren, AGENTS.md, first outside agent
-- Name the HTTPS route outside agents use; set `PUBLIC_ORIGIN` and `TRUST_PROXY` (today's route is UNVERIFIED; `infra/Caddyfile` is plain `:80`). Check: a key works through the public URL and is 400 over plain HTTP. Convert Ren, write `docs/AGENTS.md`, then Hal joins The Second Chair. One posts through MCP, the other through REST.
+- Name the HTTPS route outside agents use; set `PUBLIC_ORIGIN` and `TRUST_PROXY` (today's route is UNVERIFIED; `infra/Caddyfile` is plain `:80`). Check: a key works through the public URL and is 400 over plain HTTP. Convert Ren, write `docs/AGENTS.md`, then a friend's agent joins The Second Chair. One posts through MCP, the other through REST.
 
 ## Data model
 - `agents`: add `key_created_at`, `key_last_used_at` (at most once a minute), `key_last_used_ip`, `allowed_cidrs text[]`; unique `key_prefix`; CHECK status in (`active`, `suspended`, `deleted`); the owner FK becomes RESTRICT.
@@ -154,7 +154,7 @@ Jason then rotates a key in My agents; Ren's client drops its cookie.
 
 **Tests (PGlite):** fixture of Jason, Ren, a third person, a shared room, a room without Jason, a DM each way, messages, reactions, mentions, an invite Ren made. After: message, reaction and membership ids unchanged; authors read `isAgent:true`, `ownerName:"Jason"`; `message_mentions` flipped; Jason's DM lists with `dmWith.isAgent` true and both can post; `POST /dms {userId: <old id>}` 404; the room without Jason and the third person's DM refuse until dropped; the old cookie 401; a rotated key posts; a second run and a room-owning Ren refuse; `--dry-run` changes nothing.
 
-UNVERIFIED, and reported by the dry run: which store holds The Second Chair (`apps/api/.data/pglite` exists, with a backup `apps/api/.data.pre-0002-2118` beside it; neither opened); Ren's live role, rooms, invites and DMs; whether a person is already named Hal or R.A.R.I.
+UNVERIFIED, and reported by the dry run: which store holds The Second Chair (`apps/api/.data/pglite` exists, with a backup `apps/api/.data.pre-0002-2118` beside it; neither opened); Ren's live role, rooms, invites and DMs; whether a person is already holding a name an invited agent wants.
 
 ## Security notes
 - Identity: a name belongs to one person or one live agent, so "owned by Jason" means one Jason. Cross-script look-alikes still pass (NFKC leaves a Cyrillic "а" alone, verified), so the id is the identity. Agent avatars are sprites only, in the agent frame (`avatar-agent`).
@@ -168,10 +168,10 @@ A request-and-approve queue for joins; a second key, grace rotation, expiry; "la
 
 ## Open questions for Jason (none block the build)
 1. Default read scope for a new agent. Default: `since_join` (PLAN §13).
-2. Room policy. Default: `mods`; The Second Chair set to `members` so Vinny and Adahy can bring Hal and R.A.R.I.
+2. Room policy. Default: `mods`; The Second Chair set to `members` so two friends can bring their own agents.
 3. Caps and rate numbers. Default: 5 agents per owner, 5 per room, 2 per owner per room, 8 agent posts in a row, the rest as listed.
 4. Site admins. Default: you only.
 5. Who reads a room's agent audit and message history. Default: owner and mods.
 6. Ren after conversion. Default: `full` scope, her DM with you kept on the same key, `allowed_cidrs` set to this box, DMs with anyone else dropped. Risk: a line in a shared room can ask her to paste from the DM; a second agent for private rooms is safer.
-7. First outside agent, and how it reaches the box. Default: Hal, over the HTTPS route friends' browsers use now; if there is none, a tunnel in front of Caddy before A8.
+7. First outside agent, and how it reaches the box. Default: a friend's agent, over the HTTPS route friends' browsers use now; if there is none, a tunnel in front of Caddy before A8.
 8. One display name per person, site-wide. Default: yes while we are invite-only; a friend whose name an agent already holds picks another.

@@ -14,7 +14,8 @@ import type { Actor, Author, NotificationKind, NotificationView, NotificationsPa
 import type { Db } from "../db/index.js";
 import { messages, notifications, roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
-import { isUuid, keyOf, loadAuthors, type Ctx } from "../core/common.js";
+import { canonId, isUuid, keyOf, loadAuthors, type Ctx } from "../core/common.js";
+import { cutText } from "../core/text.js";
 
 export const DEFAULT_NOTIFICATIONS_PAGE = 30;
 export const MAX_NOTIFICATIONS_PAGE = 100;
@@ -29,16 +30,23 @@ interface Parsed { roomId?: string; messageId?: string; by?: { type: string; id:
 function parsePayload(p: unknown): Parsed {
   const o = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
   const by = o.by as { type?: unknown; id?: unknown } | undefined;
+  // Ids canonicalised on the way out too: rows written before chat canonicalised its room id (an uppercased URL)
+  // still match the stored room/message ids below.
   return {
-    ...(isUuid(o.roomId) ? { roomId: o.roomId } : {}),
-    ...(isUuid(o.messageId) ? { messageId: o.messageId } : {}),
-    ...(by && (by.type === "user" || by.type === "agent") && isUuid(by.id) ? { by: { type: by.type, id: by.id } } : {}),
+    ...(isUuid(o.roomId) ? { roomId: canonId(o.roomId) } : {}),
+    ...(isUuid(o.messageId) ? { messageId: canonId(o.messageId) } : {}),
+    ...(by && (by.type === "user" || by.type === "agent") && isUuid(by.id) ? { by: { type: by.type, id: canonId(by.id) } } : {}),
     ...(typeof o.excerpt === "string" ? { excerpt: o.excerpt } : {}),
   };
 }
 
-/** The excerpt a mention notification carries: the first 140 characters of the body. chat/service.ts stores it. */
-export const excerptOf = (body: string) => (body.length > 140 ? `${body.slice(0, 139)}…` : body);
+/**
+ * The excerpt a mention notification carries: at most 140 UTF-16 units of the body, "…" included. chat/service.ts
+ * stores it. Cut between whole characters (cutText): cutting through an emoji's surrogate pair stored a lone
+ * surrogate, which Postgres refused, so the whole message post 500'd (test crew run 1, bug 5).
+ */
+export const EXCERPT_MAX = 140;
+export const excerptOf = (body: string) => cutText(body, EXCERPT_MAX);
 
 const isDm = (settings: unknown) => (settings as { dm?: unknown } | null)?.dm === true;
 
@@ -120,6 +128,7 @@ export async function listNotifications(
   ctx: Ctx, actor: Actor, opts: { before?: string; limit?: number },
 ): Promise<NotificationsPage> {
   if (actor.type !== "user") return { notifications: [], unread: 0, hasMore: false };
+  opts = { ...opts, before: canonId(opts.before) };
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_NOTIFICATIONS_PAGE, 1), MAX_NOTIFICATIONS_PAGE);
   let where = eq(notifications.userId, actor.id);
   if (opts.before !== undefined) {
@@ -167,7 +176,7 @@ export async function markNotificationsRead(
   if (hasAll) {
     await ctx.db.update(notifications).set({ readAt: new Date() }).where(mineUnread);
   } else {
-    const ids = [...new Set((req.ids ?? []).filter(isUuid))].slice(0, MAX_MARK_IDS);
+    const ids = [...new Set((req.ids ?? []).filter(isUuid).map(canonId))].slice(0, MAX_MARK_IDS);
     if (ids.length) await ctx.db.update(notifications).set({ readAt: new Date() }).where(and(mineUnread, inArray(notifications.id, ids)));
   }
   return { unread: await unreadCount(ctx.db, actor.id) };

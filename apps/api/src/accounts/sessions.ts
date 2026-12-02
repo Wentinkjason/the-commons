@@ -10,6 +10,9 @@ const SLIDE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export type UserRow = typeof users.$inferSelect;
 
+/** True when `id` could be a cookie createSession issued (32 bytes base64url = 43 chars); anything else never queries. */
+export const isSessionIdShape = (id: string) => /^[A-Za-z0-9_-]{43}$/.test(id);
+
 export async function createSession(db: Db, userId: string, now = new Date()) {
   const id = randomBytes(32).toString("base64url");
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);

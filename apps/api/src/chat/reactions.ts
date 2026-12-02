@@ -6,6 +6,7 @@ import { asc, inArray } from "drizzle-orm";
 import type { Author, Reaction } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { reactions } from "../db/schema.js";
+import { hasInvisible } from "../core/text.js";
 
 export interface Tally { emoji: string; count: number; by: string[] }
 
@@ -38,7 +39,23 @@ export function personalize(tallies: Tally[] | undefined, viewerKey: string): Re
   return (tallies ?? []).map((t) => ({ emoji: t.emoji, count: t.count, mine: t.by.includes(viewerKey) }));
 }
 
-/** Emoji path segment: a short run with no whitespace (unicode emoji, or a shortcode like "+1"). */
+// Invisible characters a real emoji sequence is built from: ZWJ (families, professions), VS15/VS16 (text vs emoji
+// presentation, keycaps) and the tag characters of subdivision flags. Any other invisible, format or control
+// character in a reaction made a blank or look-alike chip (test crew run 1, bug 17: U+200B and U+0001 were accepted).
+// The review of run 1 found the glue was stripped wherever it sat, so a trailing ZWJ, a stray VS16 or a tag character
+// made another chip that draws the same as the plain emoji (seven thumbs-up chips from one person). Now a reaction
+// with any glue in it must be made only of whole RGI emoji (Unicode's recommended-for-interchange list, which every
+// family, keycap, flag and presentation sequence a picker offers is on). \p{RGI_Emoji} needs the v flag, hence the
+// RegExp constructor (the build targets ES2022).
+const EMOJI_GLUE = /[‍︎️\u{E0020}-\u{E007F}]/u;
+const WHOLE_RGI_EMOJI = new RegExp(String.raw`^\p{RGI_Emoji}+$`, "v");
+
+/**
+ * Emoji path segment, checked when a reaction is ADDED: a short run with nothing invisible in it (unicode emoji, or a
+ * shortcode like "+1"). The characters that glue an emoji sequence together are allowed only inside whole emoji.
+ */
 export function validEmoji(e: string): boolean {
-  return e.length >= 1 && e.length <= 64 && [...e].length <= 16 && !/\s/u.test(e);
+  if (e.length < 1 || e.length > 64 || [...e].length > 16) return false;
+  if (EMOJI_GLUE.test(e)) return WHOLE_RGI_EMOJI.test(e);
+  return !hasInvisible(e);
 }

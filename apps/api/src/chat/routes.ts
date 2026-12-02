@@ -2,12 +2,14 @@
 import type { FastifyInstance } from "fastify";
 import type { PostMessageRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
-import { DEFAULT_PAGE, MAX_BODY, MAX_PAGE, deleteMessage, editMessage, listMessages, markRead, postMessage, setReaction } from "./service.js";
+import { DEFAULT_PAGE, MAX_PAGE, deleteMessage, editMessage, listMessages, markRead, postMessage, setReaction } from "./service.js";
 
 export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
   const meta = (ip: string) => ({ ip });
-  // Raw length cap is a little above MAX_BODY so surrounding whitespace doesn't 400; the trimmed body is checked too.
-  const body = { type: "string", minLength: 1, maxLength: MAX_BODY + 200 } as const;
+  // Type only: emptiness and the length limit are ONE rule, in the service (messageBody: trimmed, 1..MAX_BODY UTF-16
+  // units, the composer's count), so every too-long body gets the same number and wording. Raw size is bounded by
+  // Fastify's 1 MiB bodyLimit (413).
+  const body = { type: "string" } as const;
 
   app.get<{ Params: { id: string }; Querystring: { before?: string; limit?: number } }>(
     "/api/v1/rooms/:id/messages",

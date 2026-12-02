@@ -70,33 +70,38 @@ export async function openDm(ctx: Ctx, actor: Actor, target: Actor, meta: Reques
 
   if (!(await exists(ctx.db, target)) || !(await shareARoom(ctx.db, actor, target))) throw new HttpError(404, DM_NOBODY);
 
-  const createdId = await ctx.db.transaction(async (tx) => {
+  const created = await ctx.db.transaction(async (tx) => {
     const [room] = await tx
       .insert(rooms)
       .values({ name: DM_STORED_NAME, visibility: "private", createdBy: actor.id, settings: { dm: true }, dmKey })
       .onConflictDoNothing({ target: rooms.dmKey })
       .returning({ id: rooms.id });
     if (!room) return null; // someone else opened this pair's DM a moment ago
-    await tx.insert(roomMembers).values([
-      { roomId: room.id, memberType: actor.type, memberId: actor.id, role: DM_ROLE },
-      { roomId: room.id, memberType: target.type, memberId: target.id, role: DM_ROLE },
-    ]);
+    const members = await tx
+      .insert(roomMembers)
+      .values([
+        { roomId: room.id, memberType: target.type, memberId: target.id, role: DM_ROLE },
+        { roomId: room.id, memberType: actor.type, memberId: actor.id, role: DM_ROLE },
+      ])
+      .returning();
     await audit(tx, actor, "dm.open", meta, room.id, keyOf(target));
-    return room.id;
+    return { roomId: room.id, members };
   });
 
-  if (!createdId) {
+  if (!created) {
     const winner = await findDm(ctx.db, dmKey);
     if (!winner) throw new HttpError(409, "Couldn't open that conversation, try again"); // the winner rolled back
     return { room: await getRoom(ctx, actor, winner), created: false };
   }
 
-  // member.joined for both, after commit. The hub adds the room to each joiner's open sockets when it sees their own
-  // member.joined (live/hub.ts), so the other person's screen learns about the DM and streams it without a reload.
+  // member.joined for both, after commit, built from the inserted rows (stored ids, never the request's spelling).
+  // `joins` (live/bus.ts) puts BOTH members' open sockets in the room before the first event goes out, so each
+  // person hears both joins once (test crew run 1, bug 21: the opener used to miss the other person's), and the
+  // other person's screen learns about the DM and streams it without a reload.
   const at = new Date().toISOString();
-  for (const who of [target, actor]) {
-    const data = await memberView(ctx.db, { memberType: who.type, memberId: who.id, role: DM_ROLE });
-    await publish(ctx, { event: "member.joined", roomId: createdId, data, at });
+  const joins = created.members.map((m) => keyOf({ type: m.memberType, id: m.memberId }));
+  for (const m of created.members) {
+    await publish(ctx, { event: "member.joined", roomId: created.roomId, data: await memberView(ctx.db, m), at, joins });
   }
-  return { room: await getRoom(ctx, actor, createdId), created: true };
+  return { room: await getRoom(ctx, actor, created.roomId), created: true };
 }

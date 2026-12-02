@@ -1,6 +1,6 @@
 // S4 direct messages: the route. POST /api/v1/dms {userId} (OpenDmRequest) -> Room with dm: true + dmWith;
-// 201 when the DM was created, 200 when the pair already had one. Session + CSRF hooks and the error handler come
-// from accounts/routes.ts (app-wide); the rules live in dms/service.ts.
+// 201 when the DM was created, 200 when the pair already had one. Session + CSRF hooks come from
+// accounts/routes.ts, the error handler from core/edge.ts (both app-wide); the rules live in dms/service.ts.
 // WHY a route file of its own: S4 was built in parallel with S5/S7, and this plugin was registered in app.ts up front.
 // Works when: dms/dms.test.ts passes. Stale when: DMs with agents open up (then the body grows a member type) or
 // DMs get more than two people.

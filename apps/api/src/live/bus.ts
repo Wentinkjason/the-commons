@@ -6,12 +6,20 @@
 // InProcessBus is still what server.ts passes (then PostgresNotifyBus below must be finished first).
 import type { ServerEvent } from "@commons/shared";
 
-export type BusHandler = (ev: ServerEvent) => void;
+/**
+ * A ServerEvent as it travels on the bus. `joins` (test crew run 1, bug 21): member keys (`user:<id>`) whose open
+ * sockets join `roomId` BEFORE this event is delivered, so a new DM's two member.joined events reach both members'
+ * sockets (a socket already joins on its own member.joined; this covers the one published before it).
+ * The hub strips `joins`: clients only ever see the ServerEvent.
+ */
+export type BusEvent = ServerEvent & { joins?: string[] };
+
+export type BusHandler = (ev: BusEvent) => void;
 /** S5: user-scoped events (notification.created): `userId` is who gets it, on every socket they have open. */
 export type UserBusHandler = (userId: string, ev: ServerEvent) => void;
 
 export interface EventBus {
-  publish(ev: ServerEvent): void | Promise<void>;
+  publish(ev: BusEvent): void | Promise<void>;
   /** Returns an unsubscribe function. */
   subscribe(handler: BusHandler): () => void;
   /** S5: the user channel. Separate from the room path above so room fan-out is untouched by it. */
@@ -33,7 +41,7 @@ export class InProcessBus implements EventBus {
   private userHandlers = new Set<UserBusHandler>();
   private sessionHandlers = new Set<SessionEndedHandler>();
 
-  publish(ev: ServerEvent): void {
+  publish(ev: BusEvent): void {
     for (const h of this.handlers) {
       try {
         h(ev);
@@ -107,7 +115,7 @@ export class PostgresNotifyBus implements EventBus {
   constructor(_databaseUrl: string) {
     throw new Error("PostgresNotifyBus is a stub; use InProcessBus until more than one API process runs (see live/bus.ts)");
   }
-  publish(_ev: ServerEvent): Promise<void> {
+  publish(_ev: BusEvent): Promise<void> {
     throw new Error("not implemented");
   }
   subscribe(_handler: BusHandler): () => void {

@@ -1,13 +1,18 @@
 // S3 chat: message pages, post / edit / soft-delete, reactions, read markers, @mention notifications.
 // Every write takes an Actor and writes audit_log in the same transaction; live events publish after commit.
-// Works when: chat.test.ts passes. Stale when: threads, attachments or agent read-scopes (Phase 2) arrive.
+// Request ids (room, message, before, replyTo) are canonicalised (canonId) at each function's edge, so live events,
+// notification payloads and Map lookups use the stored form (core/id-case.test.ts).
+// Message text has one rule (messageBody: trimmed, 1..MAX_BODY UTF-16 units, invisible-only is empty) and an edit
+// that changes nothing is a no-op (test crew run 1, bugs 16-18; chat/text-rules.test.ts).
+// Works when: chat.test.ts + core/id-case.test.ts + chat/text-rules.test.ts pass. Stale when: threads, attachments or agent read-scopes (Phase 2) arrive.
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Actor, MessagePage, MessageView, Reaction } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { messages, notifications, reactions, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
+import { isBlankText } from "../core/text.js";
 import {
-  audit, authorOf, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember,
+  audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember,
   type Ctx, type MemberRow, type RequestMeta,
 } from "../core/common.js";
 import { findMentions } from "./mentions.js";
@@ -18,6 +23,20 @@ export const MAX_BODY = 4000;
 export const DEFAULT_PAGE = 50;
 export const MAX_PAGE = 100;
 const MESSAGE_NOT_FOUND = "Message not found";
+export const TOO_LONG = `Messages max out at ${MAX_BODY} characters`;
+
+/**
+ * The one message-length rule (PHASE1-SPEC S3): trimmed, then 1..MAX_BODY UTF-16 units, the unit the web composer
+ * counts (Composer.tsx: text.trim().length > 4000). The route schemas carry no length of their own any more: a second,
+ * raw-length gate (MAX_BODY + 200, in code points, before the trim) gave a different number and Fastify's own wording.
+ * Invisible-only text (zero-width spaces, Hangul fillers, controls) is empty, like whitespace-only.
+ */
+function messageBody(raw: string, emptyMessage: string): string {
+  const body = raw.trim();
+  if (isBlankText(body)) throw new HttpError(400, emptyMessage);
+  if (body.length > MAX_BODY) throw new HttpError(400, TOO_LONG);
+  return body;
+}
 
 type MessageRow = typeof messages.$inferSelect;
 type AuthorLike = MessageView["author"];
@@ -38,6 +57,7 @@ function toView(m: MessageRow, author: AuthorLike): MessageView {
 
 /** The message plus the caller's membership in its room; 404 if either is missing (no existence leak). */
 async function messageForMember(db: Db, actor: Actor, messageId: string): Promise<{ msg: MessageRow; member: MemberRow }> {
+  // Callers use msg.id (stored, canonical) from here on, never the request's spelling.
   if (!isUuid(messageId)) throw new HttpError(404, MESSAGE_NOT_FOUND);
   const [row] = await db
     .select({ msg: messages, member: roomMembers })
@@ -63,6 +83,8 @@ const now = () => new Date().toISOString();
 export async function listMessages(
   ctx: Ctx, actor: Actor, roomId: string, opts: { before?: string; limit?: number },
 ): Promise<MessagePage> {
+  roomId = canonId(roomId);
+  opts = { ...opts, before: canonId(opts.before) };
   await requireMember(ctx.db, roomId, actor);
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_PAGE, 1), MAX_PAGE);
   let where = eq(messages.roomId, roomId);
@@ -103,10 +125,11 @@ export async function listMessages(
 export async function postMessage(
   ctx: Ctx, actor: Actor, roomId: string, input: { body: string; replyTo?: string }, meta: RequestMeta,
 ): Promise<MessageView> {
-  await requireMember(ctx.db, roomId, actor);
-  const body = input.body.trim();
-  if (!body) throw new HttpError(400, "Message is empty");
-  if (body.length > MAX_BODY) throw new HttpError(400, `Messages max out at ${MAX_BODY} characters`);
+  // The loaded row's id from here on: roomId goes into message.created and every mention's payload (the bell's open
+  // check and the hub's room sets compare it as a string), so never the request's spelling of it.
+  input = { ...input, replyTo: canonId(input.replyTo) };
+  roomId = (await requireMember(ctx.db, roomId, actor)).room.id;
+  const body = messageBody(input.body, "Message is empty");
   if (input.replyTo !== undefined) {
     const ok =
       isUuid(input.replyTo) &&
@@ -159,9 +182,13 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   const { msg } = await messageForMember(ctx.db, actor, messageId);
   if (keyOf({ type: msg.authorType, id: msg.authorId }) !== keyOf(actor)) throw new HttpError(403, "You can only edit your own messages");
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
-  const body = input.body.trim();
-  if (!body) throw new HttpError(400, "Message is empty (delete it instead)");
-  if (body.length > MAX_BODY) throw new HttpError(400, `Messages max out at ${MAX_BODY} characters`);
+  const body = messageBody(input.body, "Message is empty (delete it instead)");
+  // Nothing changed (same text, maybe re-padded): no editedAt, no audit row, no event -- like a repeat reaction or
+  // a same-value profile patch. Before, each identical PATCH marked the message edited and broadcast it.
+  if (body === msg.body) {
+    const [author, tallies] = await Promise.all([authorOf(ctx.db, actor), loadTallies(ctx.db, [msg.id])]);
+    return { ...toView(msg, author), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
+  }
   // Decision: edits don't send new @mention notifications (no re-pinging on typo fixes).
   const updated = await ctx.db.transaction(async (tx) => {
     const [u] = await tx.update(messages).set({ body, editedAt: new Date() }).where(eq(messages.id, msg.id)).returning();
@@ -195,8 +222,12 @@ export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, m
 export async function setReaction(
   ctx: Ctx, actor: Actor, messageId: string, emoji: string, on: boolean, meta: RequestMeta,
 ): Promise<Reaction[]> {
-  if (!validEmoji(emoji)) throw new HttpError(400, "Not a valid emoji");
+  // Only adding is checked. A remove matches whatever is stored, so a chip an older, looser rule let in (U+200B,
+  // U+0001, a stray ZWJ) can still be taken back by its owner (review of run 1, chat/reaction-review.test.ts).
+  // The edge already refuses text Postgres can't hold in the path.
+  if (on && !validEmoji(emoji)) throw new HttpError(400, "Not a valid emoji");
   const { msg } = await messageForMember(ctx.db, actor, messageId);
+  messageId = msg.id; // the stored id: tallies are keyed by it, and the event's messageId is matched by clients
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
   const changed = await ctx.db.transaction(async (tx) => {
     const rows = on
@@ -233,6 +264,8 @@ export async function setReaction(
  * anything another member sees.
  */
 export async function markRead(ctx: Ctx, actor: Actor, roomId: string, messageId: string): Promise<void> {
+  roomId = canonId(roomId);
+  messageId = canonId(messageId);
   const { member } = await requireMember(ctx.db, roomId, actor);
   if (!isUuid(messageId)) throw new HttpError(400, "messageId is not a message in this room");
   const [target] = await ctx.db

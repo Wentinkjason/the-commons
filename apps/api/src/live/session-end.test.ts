@@ -17,7 +17,7 @@ import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith } from "../testing/people.js";
 import { InProcessBus } from "./bus.js";
-import { LiveHub } from "./hub.js";
+import { CLOSE_GRACE_MS, LiveHub } from "./hub.js";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -75,11 +75,14 @@ describe("a socket ends with its session", () => {
 
 class FakeSocket extends EventEmitter {
   readonly OPEN = 1;
+  readonly CLOSED = 3;
   readyState = 1;
   sent: any[] = [];
   closedWith?: number;
+  terminated = false;
   send(s: string) { this.sent.push(JSON.parse(s)); }
   close(code?: number) { this.closedWith = code; this.readyState = 3; this.emit("close"); }
+  terminate() { this.terminated = true; this.readyState = 3; this.emit("close"); }
 }
 
 describe("an expired session's socket gets nothing and is closed", () => {
@@ -89,7 +92,7 @@ describe("an expired session's socket gets nothing and is closed", () => {
     const hub = new LiveHub({ db: db, bus }, () => now);
     const sock = new FakeSocket();
     const me = { type: "user" as const, id: "11111111-1111-4111-8111-111111111111" };
-    hub.attach(sock as never, me, { ...me, name: "Me", isAgent: false }, { id: "sid-1", expiresAt: new Date(2_000) });
+    hub.attach(sock as never, me, { id: "sid-1", expiresAt: new Date(2_000) });
     const roomId = "22222222-2222-4222-8222-222222222222";
     const ev = (event: ServerEvent["event"], data: unknown): ServerEvent => ({ event, roomId, data, at: new Date(now).toISOString() });
 
@@ -113,14 +116,45 @@ describe("an expired session's socket gets nothing and is closed", () => {
     const me = { type: "user" as const, id: "33333333-3333-4333-8333-333333333333" };
     const a = new FakeSocket();
     const b = new FakeSocket();
-    hub.attach(a as never, me, { ...me, name: "Me", isAgent: false }, { id: "sid-a", expiresAt: new Date(10_000) });
-    hub.attach(b as never, me, { ...me, name: "Me", isAgent: false }, { id: "sid-b", expiresAt: new Date(10_000) });
+    hub.attach(a as never, me, { id: "sid-a", expiresAt: new Date(10_000) });
+    hub.attach(b as never, me, { id: "sid-b", expiresAt: new Date(10_000) });
     bus.publishSessionEnded("sid-a");
     expect(a.closedWith).toBe(4001);
     expect(b.closedWith).toBeUndefined();
     bus.publishToUser(me.id, { event: "notification.created", roomId: "", data: {}, at: "" });
     expect(a.sent).toHaveLength(0);
     expect(b.sent).toHaveLength(1);
+    hub.close();
+  });
+
+  // Test crew run 1, bug 19: a client that ignores the close frame used to keep a working socket until the ws
+  // library's own 30 s close timer. Real-socket version: live/test-crew-ws.test.ts.
+  it("an ended socket's frames are ignored at once, and one that won't close is cut off after CLOSE_GRACE_MS", async () => {
+    class StubbornSocket extends FakeSocket {
+      close(code?: number) { this.closedWith = code; } // never closes
+    }
+    const bus = new InProcessBus();
+    const published: ServerEvent[] = [];
+    bus.subscribe((e) => published.push(e));
+    const hub = new LiveHub({ db: db, bus }, () => 0);
+    const me = { type: "user" as const, id: "44444444-4444-4444-8444-444444444444" };
+    const roomId = "55555555-5555-4555-8555-555555555555";
+    const sock = new StubbornSocket();
+    hub.attach(sock as never, me, { id: "sid-s", expiresAt: new Date(10_000) });
+    bus.publish({ event: "member.joined", roomId, data: { ...me }, at: "" }); // subscribes the socket (S4)
+    expect(sock.sent).toHaveLength(1);
+
+    bus.publishSessionEnded("sid-s");
+    expect(sock.closedWith).toBe(4001);
+    expect(sock.readyState).toBe(1); // still open: it ignored the close
+    sock.emit("message", Buffer.from(JSON.stringify({ op: "typing", roomId })));
+    sock.emit("message", Buffer.from(JSON.stringify({ op: "subscribe", roomIds: [roomId] })));
+    await sleep(100);
+    expect(published.filter((e) => e.event === "typing")).toEqual([]);
+    expect(sock.sent).toHaveLength(1); // no ack, no error, nothing
+
+    await sleep(CLOSE_GRACE_MS + 100);
+    expect(sock.terminated).toBe(true);
     hub.close();
   });
 });

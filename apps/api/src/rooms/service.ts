@@ -1,6 +1,7 @@
 // S2 rooms: create, list mine (with unread), get, members, invites, leave, role changes.
 // Every write takes an Actor and writes audit_log in the same transaction; live events publish after commit.
-// Works when: rooms.test.ts + dms/dms.test.ts pass. Stale when: public-room browsing lands and needs new gates
+// Request ids (room, target member) are canonicalised (canonId) at each function's edge: core/id-case.test.ts.
+// Works when: rooms.test.ts + dms/dms.test.ts + core/id-case.test.ts pass. Stale when: public-room browsing lands and needs new gates
 // here, or DMs grow past two people (then withDmPeers and the DM gates in leaveRoom/changeRole need rethinking).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
@@ -9,7 +10,7 @@ import type { Db } from "../db/index.js";
 import { invites, roomMembers, rooms, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import {
-  audit, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember, toRoomMember,
+  audit, canonId, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember, toRoomMember,
   type Ctx, type MemberRow, type RequestMeta, type RoomRow,
 } from "../core/common.js";
 
@@ -91,6 +92,7 @@ export async function listMyRooms(ctx: Ctx, actor: Actor): Promise<RoomSummary[]
 }
 
 export async function getRoom(ctx: Ctx, actor: Actor, roomId: string): Promise<Room> {
+  roomId = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   const [view] = await withDmPeers(ctx.db, actor, [toRoom(room, member, await unreadFor(ctx.db, roomId, actor))]);
   return view;
@@ -99,6 +101,7 @@ export async function getRoom(ctx: Ctx, actor: Actor, roomId: string): Promise<R
 const ROLE_ORDER: Record<RoomRole, number> = { owner: 0, mod: 1, member: 2, guest: 3 };
 
 export async function listMembers(ctx: Ctx, actor: Actor, roomId: string): Promise<RoomMember[]> {
+  roomId = canonId(roomId);
   await requireMember(ctx.db, roomId, actor);
   const rows = await ctx.db.select().from(roomMembers).where(eq(roomMembers.roomId, roomId)).orderBy(asc(roomMembers.joinedAt));
   const profiles = await loadProfiles(ctx.db, rows.map((r) => ({ type: r.memberType, id: r.memberId })));
@@ -123,6 +126,7 @@ const inviteValid = (i: typeof invites.$inferSelect, now = new Date()) =>
 export async function createInvite(
   ctx: Ctx, actor: Actor, roomId: string, input: { maxUses?: number; expiresIn?: number }, meta: RequestMeta,
 ): Promise<Invite> {
+  roomId = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   if (member.role === "guest") throw new HttpError(403, "Guests can't invite people");
   if (isDm(room)) throw new HttpError(403, "A direct message can't have more people");
@@ -191,6 +195,7 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
 
 export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: RequestMeta): Promise<void> {
   const { room, member } = await requireMember(ctx.db, roomId, actor);
+  roomId = room.id; // the stored id: member.left goes out under it, and the hub's room sets hold stored ids
   if (isDm(room)) throw new HttpError(409, DM_CANT_LEAVE); // S4
   if (member.role === "owner") throw new HttpError(409, "Hand the room to someone else before leaving");
   const view = await memberView(ctx.db, member);
@@ -212,6 +217,10 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
 export async function changeRole(
   ctx: Ctx, actor: Actor, roomId: string, target: Actor, role: RoomRole, meta: RequestMeta,
 ): Promise<RoomMember> {
+  // Canonical case first: the "is this me" check below is a string compare, while Postgres finds the row in any
+  // case. Without this an owner sending their own id UPPERCASED demoted themselves and left the room ownerless.
+  roomId = canonId(roomId);
+  target = { type: target.type, id: canonId(target.id) };
   const { room, member: me } = await requireMember(ctx.db, roomId, actor);
   if (isDm(room)) throw new HttpError(403, DM_NO_ROLES); // S4
   if (!isModerator(me.role)) throw new HttpError(403, "Only the owner or a mod can change roles");
@@ -224,12 +233,15 @@ export async function changeRole(
         .limit(1)
     : [];
   if (!them) throw new HttpError(404, "No such member");
-  const self = keyOf(actor) === keyOf(target);
+  // Compared on the stored row (canonical ids), not on what the request typed.
+  const self = keyOf({ type: them.memberType, id: them.memberId }) === keyOf(actor);
 
   if (me.role === "mod") {
     if (role === "owner" || role === "mod") throw new HttpError(403, "Mods can only set member or guest");
     if (them.role === "owner" || them.role === "mod") throw new HttpError(403, "Mods can only change members and guests");
-  } else if (self) {
+  } else if (self || them.role === "owner") {
+    // One owner, always: the owner's row only changes through a hand-off (someone else made owner). The role on the
+    // row is checked too, so no id spelling can ever reach an update that leaves the room without an owner.
     throw new HttpError(409, "Make someone else owner to step down");
   }
 

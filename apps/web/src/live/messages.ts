@@ -1,0 +1,84 @@
+// What: the pure merge rules for the open room's feed: fold a server page into the feed, apply a live edit / delete /
+// reaction to one message, and put a message in its place by (createdAt, id). The open room's state machine that
+// decides WHEN a page joins the feed or restarts it lives in live/room-feed.ts; this file only says HOW.
+// Why: repair 2026-12-01 (review round 3). Rounds 1 and 2 decided "did the reconnect page reach the feed" here with a
+// drop-time snapshot of ids; verifiers broke it twice. Contiguity is now tracked explicitly in room-feed.ts (anchored
+// messages), and this file keeps only rules that need no history: one entry per id, server order, and a page never
+// undoing what a newer live event already showed.
+// Merge rules: a message in the page replaces our copy (the server's edits, deletes and per-viewer reactions win),
+// except that a delete is never undone, the later editedAt keeps its text, and reactions the caller says are newer
+// than the page (a live event or my own toggle answered after the page was asked for) are kept.
+// How to tell it works: messages.test.ts and room-feed.walk.test.ts pass.
+// Stale when: the feed stops being oldest-first with newest-first pages (spec S3), or messages gain a hard delete.
+import type { MessageView, Reaction } from "@commons/shared";
+
+/** Feed order: (createdAt, id), the same pair the API pages on. */
+export function before(a: MessageView, b: MessageView): boolean {
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt;
+  return a.id < b.id;
+}
+
+/** Insert `m` at its (createdAt, id) place; a copy of `feed`, or `feed` itself when `m.id` is already there. */
+export function insertSorted(feed: readonly MessageView[], m: MessageView): MessageView[] {
+  if (feed.some((x) => x.id === m.id)) return feed as MessageView[];
+  let i = feed.length;
+  while (i > 0 && before(m, feed[i - 1])) i--;
+  return [...feed.slice(0, i), m, ...feed.slice(i)];
+}
+
+/** The page's copy of a message, reconciled with ours (see the header for why each rule). */
+export function reconcile(server: MessageView, ours: MessageView | undefined, keepOurReactions: boolean): MessageView {
+  if (!ours) return server;
+  const { editedAt: _e, ...rest } = server;
+  if (server.deleted || ours.deleted) return { ...rest, body: "", deleted: true, reactions: [] };
+  const text = (ours.editedAt ?? "") > (server.editedAt ?? "") ? ours : server;
+  return {
+    ...rest,
+    body: text.body,
+    ...(text.editedAt ? { editedAt: text.editedAt } : {}),
+    reactions: keepOurReactions && ours.reactions ? ours.reactions : server.reactions,
+  };
+}
+
+/** A live message.edited / message.deleted applied to our copy: a delete sticks, an older edit never wins. */
+export function applyEdit(ours: MessageView, ev: MessageView, deleted: boolean): MessageView {
+  if (ours.deleted) return ours;
+  if (deleted) {
+    const { editedAt: _e, ...rest } = ours;
+    return { ...rest, body: "", deleted: true, reactions: [] };
+  }
+  if ((ev.editedAt ?? "") < (ours.editedAt ?? "")) return ours;
+  return { ...ours, body: ev.body, ...(ev.editedAt ? { editedAt: ev.editedAt } : {}) };
+}
+
+/** A live reaction event (or my own toggle's answer) applied to our copy. */
+export function applyReactions(ours: MessageView, reactions: Reaction[]): MessageView {
+  return ours.deleted ? ours : { ...ours, reactions };
+}
+
+/**
+ * Fold an oldest-first, contiguous server read into an oldest-first feed. `restart` drops everything that sits before
+ * the read's oldest message (it is no longer known to be contiguous with it). `keepOurReactions(id)` says our copy's
+ * reactions are newer than the read's. Returns `feed` itself for an empty read without a restart.
+ */
+export function foldPage(
+  feed: readonly MessageView[],
+  fresh: readonly MessageView[],
+  restart: boolean,
+  keepOurReactions: (id: string) => boolean,
+): MessageView[] {
+  if (!fresh.length) return feed as MessageView[];
+  const ours = new Map(feed.map((m) => [m.id, m]));
+  const pageIds = new Set(fresh.map((m) => m.id));
+  const merged = fresh.map((m) => reconcile(m, ours.get(m.id), keepOurReactions(m.id)));
+  const rest = feed.filter((m) => !pageIds.has(m.id)); // still in feed order
+  const keep = restart ? rest.filter((m) => !before(m, fresh[0])) : rest;
+  const out: MessageView[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < keep.length || j < merged.length) {
+    if (j >= merged.length || (i < keep.length && before(keep[i], merged[j]))) out.push(keep[i++]);
+    else out.push(merged[j++]);
+  }
+  return out;
+}
