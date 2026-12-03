@@ -47,7 +47,17 @@ export const BOARD_ASSIGNS_PER_PERSON_ROOM_MIN = 30;
 export const BOARD_COMMENT_PERSON = "board.comment.person";
 export const BOARD_COMMENTS_PER_PERSON_ROOM_MIN = 30;
 
+/**
+ * TEMPLATES-SPEC T1 (2026-12-03): a person's board creates that lay starter cards from a template, per room. Taken with
+ * board.write.person in one take() (a refusal in either costs nothing in both); Blank and no template take none. Why:
+ * archived boards don't count toward the 20-board cap, so create, archive, create would otherwise lay hundreds of cards
+ * a minute; at 4 the worst is the hand path's own rate. boards/templates.test.ts "the 5th templated create".
+ */
+export const BOARD_TEMPLATE_PERSON = "board.template.person";
+export const BOARD_TEMPLATES_PER_PERSON_ROOM_MIN = 4;
+
 registerBuckets([
+  { name: BOARD_TEMPLATE_PERSON, limit: BOARD_TEMPLATES_PER_PERSON_ROOM_MIN, windowMs: 60_000, keys: ["person", "room"] },
   { name: BOARD_WRITE_PERSON, limit: BOARD_WRITES_PER_PERSON_ROOM_MIN, windowMs: 60_000, keys: ["person", "room"] },
   { name: BOARD_WRITE_AGENT, limit: BOARD_WRITES_PER_AGENT_ROOM_MIN, windowMs: 60_000, keys: ["agent", "room"] },
   { name: BOARD_WRITE_OWNER, limit: BOARD_WRITES_PER_OWNER_ROOM_MIN, windowMs: 60_000, keys: ["owner", "room"] },

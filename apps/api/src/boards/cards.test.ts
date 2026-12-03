@@ -31,6 +31,7 @@ import { NOT_FOR_AGENTS } from "../agents/auth.js";
 import {
   BOARD_LINES_ROOM, BOARD_LINES_PER_ROOM_MIN, BOARD_WRITE_AGENT, BOARD_WRITE_OWNER, BOARD_WRITE_ROOM,
   BOARD_WRITES_PER_AGENT_ROOM_MIN, BOARD_WRITES_PER_OWNER_ROOM_MIN, BOARD_WRITES_PER_ROOM_MIN,
+  BOARD_TEMPLATE_PERSON, BOARD_TEMPLATES_PER_PERSON_ROOM_MIN,
 } from "./limits.js";
 import { registeredBuckets } from "../core/limits.js";
 
@@ -552,6 +553,9 @@ describe("B3a: lines, buckets", () => {
     expect(byName.get(BOARD_WRITE_ROOM)).toMatchObject({ limit: BOARD_WRITES_PER_ROOM_MIN, windowMs: 60_000, keys: ["room"] });
     expect(byName.get(BOARD_LINES_ROOM)).toMatchObject({ limit: BOARD_LINES_PER_ROOM_MIN, windowMs: 60_000, keys: ["room"] });
     expect([BOARD_WRITES_PER_AGENT_ROOM_MIN, BOARD_WRITES_PER_OWNER_ROOM_MIN, BOARD_WRITES_PER_ROOM_MIN, BOARD_LINES_PER_ROOM_MIN]).toEqual([20, 30, 60, 10]);
+    // TEMPLATES-SPEC T1: a person's creates that lay starter cards, 4 a minute per room.
+    expect(byName.get(BOARD_TEMPLATE_PERSON)).toMatchObject({ limit: 4, windowMs: 60_000, keys: ["person", "room"] });
+    expect(BOARD_TEMPLATES_PER_PERSON_ROOM_MIN).toBe(4);
   });
 
   it("agent buckets mirror A5a: one owner's two agents share; the room counts across owners; a refused write is refunded", async () => {

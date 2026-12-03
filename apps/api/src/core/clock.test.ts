@@ -266,6 +266,11 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     tick();
     ok(await friend.req("POST", `cards/${card.id}/archive`));
     ok(await owner.req("PATCH", `boards/${board.board.id}`, { archived: true }));
+    // TEMPLATES-SPEC T1 (2026-12-03): a board made from a site template (its columns, six starter cards, their
+    // card_events and audit rows and its line, all on the clock).
+    tick();
+    const fromTemplate = ok(await owner.req("POST", `rooms/${roomId}/boards`, { name: "Clock Build", template: "plan-a-build" }), 201).json() as BoardView;
+    expect(fromTemplate.cards.map((c) => Date.parse(c.createdAt))).toEqual(Array(6).fill(t));
     // A room deleted (parked members), an agent deleted (its name held 30 days), a login and a logout.
     tick();
     const doomed = ok(await owner.req("POST", "rooms", { name: "Doomed Clock Room" }), 201).json();

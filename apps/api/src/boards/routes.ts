@@ -32,7 +32,8 @@ export async function boardsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/rooms/:id/boards",
     {
       onRequest: requireActor,
-      schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: str, description: str } } },
+      // TEMPLATES-SPEC T1: `template`, a site template's key (a non-string is this schema's 400; an unknown key the service's).
+      schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: str, description: str, template: str } } },
     },
     async (req, reply) => reply.code(201).send(await createBoard(ctx, req.actor!, req.params.id, req.body, meta(req.ip), req.log)),
   );

@@ -1,7 +1,11 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `f0-pictures.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `templates.mjs`
+(2026-12-03, TEMPLATES-SPEC T1: + NEW BOARD's "Start from" makes a board from Plan a build with its preview and the
+filled name, five columns and cards #1 to #6; the other person sees it come into the board picker live and opens it to
+the same cards; card #2's checklist as typed; Run a campaign by keyboard alone; five widths, one column across on a
+phone; Plan a print on a touch phone; mock mode); before it `f0-pictures.mjs`
 (2026-12-03, uploads spec F0: a picture pasted or dropped on the message box shows "Pictures are coming soon; paste
 a link for now." and nothing goes in, a text paste is untouched, a real file dropped on the page (a trusted CDP drag, with a
 control on a plain page) never opens it, five widths, mock mode); before it `art.mjs`

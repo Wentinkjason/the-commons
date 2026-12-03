@@ -35,12 +35,15 @@
 // comment in the mock is the viewer's own, the author is never told of their own, and the mock writes no notification.
 // The composer's new words (who a comment reaches, "<name> will be told when you press COMMENT.", the refusal for an
 // empty box) are the page's and show in mock mode the same (e2e/card-comments.mjs checks them there).
+// TEMPLATES-SPEC T1 (2026-12-03): createBoard takes `template`, a site template's key (packages/shared templates.ts):
+// its columns and starter cards #1..#n at rev 1 made by me, next number n + 1, the API's "Unknown template" sentence
+// after the name and before the cap, and board.created then board.reset (never card.created per starter card).
 // How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's, B3a's, B4a's, B5's or B6's rules or
 // sentences changing (change both).
 import {
   BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_BODY_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX, COMMENT_BODY_MAX,
   MAX_AGENT_CARDS_PER_BOARD, MAX_ASSIGNEES, MAX_BOARDS_PER_ROOM, MAX_CARDS_PER_BOARD, MAX_COLUMNS_PER_BOARD, MAX_COMMENT_MENTIONS,
-  NAME_BAD_CHARS, NAME_BLANK_CHARS,
+  NAME_BAD_CHARS, NAME_BLANK_CHARS, BLANK_TEMPLATE, UNKNOWN_TEMPLATE, siteTemplate,
   containsAgentKey, isBlankText, keyBetween, keysAfter, keysSpread, keysWithin, nameCharsProblem,
   type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type CardEventKind, type CardEventView,
   type CardSummary, type CardView, type CommentView, type MentionRef, type RevisionView, type RoomMember, type RoomRole,
@@ -344,21 +347,45 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       mayWork(r.myRole);
       const name = nameOf(req.name, "Board", BOARD_NAME_EMPTY, BOARD_NAME_LONG, BOARD_NAME_MAX);
       const description = req.description === undefined ? null : descriptionOf(req.description);
+      // TEMPLATES-SPEC T1: the same site templates (packages/shared templates.ts), the same sentence, checked after the
+      // name and before the cap; no template is Blank.
+      const template = req.template === undefined ? siteTemplate(BLANK_TEMPLATE)! : siteTemplate(req.template);
+      if (!template) return refuse(400, UNKNOWN_TEMPLATE);
       if (live(roomId) >= MAX_BOARDS_PER_ROOM) refuse(409, TOO_MANY_BOARDS);
       const id = nextId("b");
-      const keys = keysAfter(null, 3);
+      const keys = keysAfter(null, template.columns.length);
+      const me = deps.me();
+      const at = iso();
       const b: Board = {
-        summary: { id, roomId, name, rev: 1, createdBy: deps.me(), createdAt: iso() },
+        summary: { id, roomId, name, rev: 1, createdBy: me, createdAt: at },
         description,
-        columns: [["To do", false], ["Doing", false], ["Done", true]].map(([n, done], i) => ({
-          id: nextId("c"), boardId: id, name: n as string, position: keys[i], done: done as boolean,
-        })),
+        columns: template.columns.map((c, i) => ({ id: nextId("c"), boardId: id, name: c.name, position: keys[i], done: c.done === true })),
         cards: [],
-        nextNumber: 1,
+        nextNumber: template.cards.length + 1,
       };
+      // Starter cards #1..#n in template order at rev 1, each column's keys from keysAfter(null, k) as the API's.
+      const positions = template.cards.map(() => "");
+      template.columns.forEach((_, i) => {
+        const mine = template.cards.flatMap((k, j) => (k.column === i ? [j] : []));
+        keysAfter(null, mine.length).forEach((key, j) => { positions[mine[j]] = key; });
+      });
+      template.cards.forEach((k, i) => {
+        const cardId = nextId("k");
+        const columnId = b.columns[k.column].id;
+        b.cards.push({
+          summary: {
+            id: cardId, boardId: id, roomId, columnId, number: i + 1, title: k.title, position: positions[i],
+            version: 1, rev: 1, assignees: [], createdBy: me, createdAt: at, updatedAt: at,
+          },
+          body: k.body ?? "", revisions: [], comments: [],
+          events: [{ id: ++seq, boardId: id, cardId, actor: me, kind: "card.created", data: { columnId }, at }],
+        });
+      });
       boards.push(b);
       deps.emit("board.created", roomId, eventOf(b));
-      return { ...eventOf(b), cards: [] } satisfies BoardView;
+      // board.created carries no cards: open boards read the starter cards again on board.reset (no card.created each).
+      if (b.cards.length) deps.emit("board.reset", roomId, { boardId: id, rev: 1 });
+      return boardView(b);
     },
 
     async getBoard(boardId) {

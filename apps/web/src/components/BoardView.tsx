@@ -33,12 +33,16 @@
 // gets who I am, my role and whether the board is archived for its COMMENTS section (components/CardComments.tsx).
 // Reactions (2026-12-03): when I move a card into a done column with MOVE, the thumbs-up robot plays once in the
 // corner (art/reaction-rules.ts decides, art/ReactionLayer.tsx plays it); never for a live event or a create.
+// TEMPLATES-SPEC T1 (2026-12-03): + NEW BOARD opens NewBoardForm (below): "Board name" and "Start from", a native select
+// of the site templates with a preview of each; a template board's answer carries its starter cards and goes in as a
+// read, as before. e2e/templates.mjs.
 // What makes it stale: the description's agent rule changing, DOCS joining the switch, drag (it must send the intents
 // the menu sends, and ask art/reaction-rules.ts the same question).
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX,
+  BLANK_TEMPLATE, BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX, pickableTemplates, siteTemplate,
+  templateOptionLabel, templatePreview,
   type BoardColumn, type BoardSummary, type BoardView as Board, type CardSummary, type MoveCardRequest, type Room, type RoomMember,
 } from "@commons/shared";
 import { api } from "../api/client";
@@ -53,6 +57,7 @@ import { playReaction } from "../art/reactions";
 import { CardDialog } from "./CardDialog";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { MyCards } from "./MyCards";
+import { nameAfterPick, nameAfterTyping, type NameState } from "./new-board-form";
 import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
@@ -179,9 +184,10 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
     }
   }
 
-  async function createBoard(name: string) {
+  async function createBoard(name: string, template: string) {
     let made: Board | undefined;
-    const ok = await act(async () => { made = await api.createBoard(room.id, { name }); });
+    // TEMPLATES-SPEC T1: Blank sends no `template`, so its request is today's create word for word.
+    const ok = await act(async () => { made = await api.createBoard(room.id, { name, ...(template !== BLANK_TEMPLATE ? { template } : {}) }); });
     if (ok && made) {
       const b = made;
       setCreating(false);
@@ -237,10 +243,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
         </div>
         {mineOpen && <MyCards roomId={room.id} boards={boards} />}
         {creating && (
-          <NameForm
-            label="New board name" max={BOARD_NAME_MAX} submit="CREATE" busy={busy}
-            onSubmit={createBoard} onCancel={() => setCreating(false)} className="board-form"
-          />
+          <NewBoardForm busy={busy} onSubmit={createBoard} onCancel={() => setCreating(false)} />
         )}
         {error && <p className="board-error" role="alert">{error}</p>}
 
@@ -252,7 +255,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
           <div className="board-empty">
             <p className="pix">NO BOARDS IN #{room.name.toUpperCase()} YET.</p>
             <p className="muted">
-              {work ? "Make one with + NEW BOARD: it starts with To do, Doing and Done." : room.dm ? "A direct message has no boards." : "Guests can look at boards but can't make one."}
+              {work ? `Make one with + NEW BOARD: start blank, or from a template like ${siteTemplate("plan-a-build")?.name ?? "Plan a build"}.` : room.dm ? "A direct message has no boards." : "Guests can look at boards but can't make one."}
             </p>
           </div>
         ) : !view ? (
@@ -496,6 +499,54 @@ function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last,
         <button type="button" className="btn btn-ghost pix card-add-btn" disabled={busy} onClick={() => setAdding(true)} aria-label={`Add a card to ${c.name}`}>+ CARD</button>
       ))}
     </li>
+  );
+}
+
+/**
+ * TEMPLATES-SPEC T1: + NEW BOARD's form. It keeps the `board-form` class, the name as its first input and CREATE as its
+ * submit button (the board e2e checks type into `.board-form input` and press `.board-form button[type=submit]`).
+ * "Start from" is a native select of the site templates (packages/shared templates.ts, Blank first), with a preview
+ * under it; picking one fills the name by components/new-board-form.ts's rule. Enter creates, Escape cancels.
+ */
+function NewBoardForm({ busy, onSubmit, onCancel }: {
+  busy: boolean; onSubmit: (name: string, template: string) => void | Promise<void>; onCancel: () => void;
+}) {
+  const templates = pickableTemplates();
+  const [state, setState] = useState<NameState>({ name: "" });
+  const [key, setKey] = useState(BLANK_TEMPLATE);
+  const picked = templates.find((t) => t.key === key) ?? templates[0];
+  return (
+    <form
+      className="board-form board-new" aria-label="New board"
+      onSubmit={(e) => { e.preventDefault(); void onSubmit(state.name, picked.key); }}
+      onKeyDown={(e) => { if (e.key === "Escape") onCancel(); }}
+    >
+      <label className="field">
+        <span className="pix">BOARD NAME</span>
+        <input value={state.name} maxLength={BOARD_NAME_MAX} autoFocus onChange={(e) => setState(nameAfterTyping(e.target.value))} />
+      </label>
+      <label className="field">
+        <span className="pix">START FROM</span>
+        <select
+          value={picked.key}
+          onChange={(e) => {
+            const next = templates.find((t) => t.key === e.target.value);
+            if (!next) return;
+            setKey(next.key);
+            setState((s) => nameAfterPick(s, next));
+          }}
+        >
+          {templates.map((t) => <option key={t.key} value={t.key}>{templateOptionLabel(t)}</option>)}
+        </select>
+      </label>
+      <div className="board-preview muted small" aria-live="polite">
+        {templatePreview(picked).map((line) => <p key={line}>{line}</p>)}
+      </div>
+      <div className="board-form-buttons">
+        <button type="submit" className="btn pix" disabled={busy || !state.name.trim()}>CREATE</button>
+        <button type="button" className="btn btn-ghost pix" onClick={onCancel}>CANCEL</button>
+      </div>
+    </form>
   );
 }
 

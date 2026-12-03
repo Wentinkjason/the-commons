@@ -117,6 +117,45 @@ describe("mock boards follow the API's B2a rules", () => {
 
 // PHASE3-SPEC B3b: the mock's cards follow B3a (apps/api/src/boards/cards.ts): numbers per board never reused, a rev per
 // change, the version check, archive and restore, the column delete that carries cards, the history for owner and mods.
+describe("mock boards follow TEMPLATES-SPEC T1: a board from a site template", () => {
+  it("plan-a-build: its five columns, six cards #1..#6 at rev 1 made by me, next card #7; board.created then board.reset", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Our build", template: "plan-a-build" });
+    expect(v.board.rev).toBe(1);
+    expect(v.columns.map((c) => [c.name, c.done])).toEqual([["Ideas", false], ["Planned", false], ["Building", false], ["Testing", false], ["Done", true]]);
+    const byNumber = [...v.cards].sort((a, b) => a.number - b.number);
+    expect(byNumber.map((c) => c.number)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(byNumber.map((c) => v.columns.find((k) => k.id === c.columnId)!.name)).toEqual(["Planned", "Planned", "Planned", "Planned", "Planned", "Ideas"]);
+    expect(v.cards.every((c) => c.rev === 1 && c.version === 1 && c.createdBy.id === jason.id)).toBe(true);
+    expect((await api.getCard(byNumber[1].id)).body).toBe("- [ ] parts\n- [ ] tools we already have\n- [ ] what we need to buy, and where");
+    expect(await api.getBoard(v.board.id)).toEqual(v);
+    expect(events.map((e) => e.event)).toEqual(["board.created", "board.reset"]);
+    expect(events[1].data).toEqual({ boardId: v.board.id, rev: 1 });
+    expect((await api.createCard(v.board.id, { title: "by hand" })).number).toBe(7);
+  });
+
+  it("an unknown key is the API's sentence (unknown, empty, mis-cased), after the name and before the cap; nothing made", async () => {
+    const { api, events } = setup();
+    for (const template of ["nope", "", "Plan-A-Build"]) {
+      await expect(api.createBoard("r1", { name: "x", template })).rejects.toMatchObject({ status: 400, message: "Unknown template. Pick one from the list." });
+    }
+    await expect(api.createBoard("r1", { name: " ", template: "nope" })).rejects.toMatchObject({ status: 400, message: "Board name can't be empty" });
+    expect(await api.listBoards("r1")).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  it('no template is Blank, and so is "blank": To do, Doing, Done, no cards, no board.reset', async () => {
+    const { api, events } = setup();
+    for (const req of [{ name: "Plain" }, { name: "Blank", template: "blank" }]) {
+      const v = await api.createBoard("r1", req);
+      expect(v.columns.map((c) => [c.name, c.done])).toEqual([["To do", false], ["Doing", false], ["Done", true]]);
+      expect(v.cards).toEqual([]);
+      expect((await api.createCard(v.board.id, { title: "first" })).number).toBe(1);
+    }
+    expect(events.filter((e) => e.event === "board.reset")).toEqual([]);
+  });
+});
+
 describe("mock cards follow the API's B3a rules", () => {
   it("create: the first column by default, numbers 1, 2, 3, the board's rev on the card, card.created to the room", async () => {
     const { api, events } = setup();

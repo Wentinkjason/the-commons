@@ -954,7 +954,8 @@ export interface BoardView { board: BoardSummary; columns: BoardColumn[]; cards:
 export interface BoardEvent { board: BoardSummary; columns: BoardColumn[] }
 /** board.reset: re-read the board. */
 export interface BoardResetEvent { boardId: string; rev: number }
-export interface CreateBoardRequest { name: string; description?: string }
+/** TEMPLATES-SPEC T1: `template` is a site template's key (templates.ts); absent or "blank" is the plain create. */
+export interface CreateBoardRequest { name: string; description?: string; template?: string }
 export interface UpdateBoardRequest { name?: string; description?: string; archived?: boolean }
 export interface CreateColumnRequest { name: string; done?: boolean; before?: string; after?: string }
 export interface UpdateColumnRequest { name?: string; done?: boolean }
@@ -1155,3 +1156,4 @@ export interface PointsLedgerEntry {
 }
 export interface PointsLedgerPage { entries: PointsLedgerEntry[]; hasMore: boolean }
 export * from "./model/walk.js"; // MODEL-DOCS-SPEC CAD1b: the binary STL walker, run by the API and the browser
+export * from "./templates.js"; // TEMPLATES-SPEC T1: the site's board templates, checkTemplate and "Start from"'s words

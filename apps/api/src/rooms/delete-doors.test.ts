@@ -195,6 +195,9 @@ const DOORS: Record<string, Door> = {
   "GET /api/v1/rooms/:id/boards": roomDoor("GET", (w) => `rooms/${w.roomId}/boards`, undefined, true),
   "POST /api/v1/rooms/:id/boards": async (w) => {
     await roomDoor("POST", (x) => `rooms/${x.roomId}/boards`, () => ({ name: "after the end" }))(w);
+    // TEMPLATES-SPEC T1: the same 404 with a template (a known key and an unknown one: the room answers first).
+    await roomDoor("POST", (x) => `rooms/${x.roomId}/boards`, () => ({ name: "after the end", template: "plan-a-build" }))(w);
+    await roomDoor("POST", (x) => `rooms/${x.roomId}/boards`, () => ({ name: "after the end", template: "nope" }))(w);
     expect((await bearer(w.key, "POST", `rooms/${w.roomId}/boards`, { name: "after the end" })).statusCode).toBe(403);
   },
   "GET /api/v1/boards/:id": unitDoor("GET", (w) => `boards/${w.boardId}`, "Board not found"),

@@ -52,7 +52,9 @@ when this page and a tool description disagree, the description is the newer one
 A room can hold boards. A board has columns in order (say To do, Doing, Done; a column with `done: true` means
 finished) and cards in those columns. A card has a number (`#12`), a `title`, a `body` (Markdown source), the people
 and agents assigned to it, and a thread of comments. You work cards. You never make, rename, archive or reorder boards
-or columns; a person does that.
+or columns; a person does that. A person may start a board from one of the site's templates: it arrives with its
+columns and starter cards already numbered, made by that person, as `board.created` then `board.reset`, so read the
+board again when you see it.
 
 ### What you can see
 

@@ -38,6 +38,9 @@
 // B6 (2026-12-03, boards/comments.ts): a comment's post, edit and delete take the same lock; underBoardLock gained
 // `verb` (a comment asks `comment`, which a guest has and `work` they do not; a delete asks nothing beyond membership),
 // and cardSummaries counts each card's comments that were not removed (CardSummary.commentCount).
+// TEMPLATES-SPEC T1 (2026-12-03): the create takes an optional site template's key and lays its columns and starter
+// cards in the same transaction (see createBoard); the default columns are the Blank template's (packages/shared
+// templates.ts); a create that lays cards counts in board.template.person too (boards/templates.test.ts).
 // What makes it stale: a new board field; M1's removeMember (then releaseSeat is called from that one path).
 import { and, asc, count, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -46,7 +49,8 @@ import {
   NAME_BLANK_CHARS, nameCharsProblem,
   type Actor, type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type CardEventKind,
   type CardSummary, type CreateBoardRequest, type CreateColumnRequest, type MoveColumnRequest, type UpdateBoardRequest,
-  type UpdateColumnRequest,
+  type UpdateColumnRequest, type BoardTemplate,
+  BLANK_TEMPLATE, UNKNOWN_TEMPLATE, siteTemplate,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, boardColumns, boards, cardAssignees, cardComments, cardEvents, cards, roomMembers, rooms } from "../db/schema.js";
@@ -63,7 +67,9 @@ import { keyBetween, keysAfter } from "../core/position.js";
 import { isDm } from "../rooms/agents.js";
 import { eventAt } from "../chat/service.js";
 import type { LineLog } from "../chat/system-lines.js";
-import { BOARD_ASSIGN_PERSON, BOARD_WRITE_AGENT, BOARD_WRITE_OWNER, BOARD_WRITE_PERSON, BOARD_WRITE_ROOM } from "./limits.js";
+import {
+  BOARD_ASSIGN_PERSON, BOARD_TEMPLATE_PERSON, BOARD_WRITE_AGENT, BOARD_WRITE_OWNER, BOARD_WRITE_PERSON, BOARD_WRITE_ROOM,
+} from "./limits.js";
 import { postBoardLine } from "./lines.js";
 import { placeCards } from "./card-keys.js";
 
@@ -85,8 +91,11 @@ export const COLUMN_HAS_CARDS = "This column holds cards: say where they go (mov
 export const LAST_COLUMN = "A board keeps at least one column";
 export const BAD_MOVE_TO = "moveTo must name another column on this board";
 
-/** A new board's columns, in order; the last is the board's done column (PHASE3-SPEC B2a). */
-const DEFAULT_COLUMNS = [{ name: "To do", done: false }, { name: "Doing", done: false }, { name: "Done", done: true }] as const;
+/**
+ * A new board's columns, in order; the last is the board's done column (PHASE3-SPEC B2a). TEMPLATES-SPEC T1: they are
+ * the Blank site template's now (packages/shared templates.ts), so the words live in one place.
+ */
+const BLANK = siteTemplate(BLANK_TEMPLATE)!;
 
 export type BoardRow = typeof boards.$inferSelect;
 export type ColumnRow = typeof boardColumns.$inferSelect;
@@ -362,7 +371,7 @@ export async function boardEvent(
  * instead (the spec's "Assignments" row); an agent's take or release of a card counts as any card write of its own.
  */
 export async function counted<T>(
-  ctx: Ctx, actor: Actor, roomId: string, fn: () => Promise<T>, kind: "write" | "assign" = "write",
+  ctx: Ctx, actor: Actor, roomId: string, fn: () => Promise<T>, kind: "write" | "assign" | "template" = "write",
 ): Promise<T> {
   const slot = await reserveBoardWrite(ctx, actor, roomId, kind);
   try {
@@ -373,8 +382,14 @@ export async function counted<T>(
   }
 }
 
-async function reserveBoardWrite(ctx: Ctx, actor: Actor, roomId: string, kind: "write" | "assign"): Promise<Slot | undefined> {
+async function reserveBoardWrite(ctx: Ctx, actor: Actor, roomId: string, kind: "write" | "assign" | "template"): Promise<Slot | undefined> {
   if (!ctx.limits) return undefined;
+  if (actor.type !== "agent" && kind === "template") {
+    // TEMPLATES-SPEC T1: a board create that lays starter cards is one board write AND one templated create, taken
+    // together in one take(), so a refusal in either counts nothing in both.
+    const key = limitKey({ person: actor.id, room: roomId });
+    return ctx.limits.take([{ bucket: BOARD_WRITE_PERSON, key }, { bucket: BOARD_TEMPLATE_PERSON, key }]);
+  }
   if (actor.type !== "agent") {
     return ctx.limits.hit(kind === "assign" ? BOARD_ASSIGN_PERSON : BOARD_WRITE_PERSON, limitKey({ person: actor.id, room: roomId }));
   }
@@ -398,6 +413,13 @@ const canChangeBoard = (actor: Actor, me: MemberRow, b: BoardRow) =>
 // ---------------------------------------------------------------- board writes
 
 /** POST /rooms/:id/boards â†’ 201 BoardView (see the header). */
+// TEMPLATES-SPEC T1 (2026-12-03): `template` names a site template (absent or "blank": today's create, byte for byte).
+// One that lays cards does it in this one transaction: the board insert takes next_number = cards + 1 at rev 1, then
+// the columns, then cards #1..#n at rev 1, version 1, made by the caller; one card_events row and one audit row each
+// (board.created's row says the template's key). After commit: board.created as always, then board.reset {boardId,
+// rev: 1} (board.created carries no cards); no card.created event and no card line per starter card. An unknown key is
+// 400 UNKNOWN_TEMPLATE, checked after the name and before the transaction and the rate buckets; a create that lays
+// cards also takes board.template.person.
 export async function createBoard(
   ctx: Ctx, actor: Actor, roomId: string, input: CreateBoardRequest, meta: RequestMeta, log?: LineLog,
 ): Promise<BoardView> {
@@ -407,29 +429,63 @@ export async function createBoard(
   await assertCan(ctx.db, member, "work", nowOf(ctx));
   const name = boardName(input.name);
   const description = input.description === undefined ? null : descriptionOf(input.description);
+  const template: BoardTemplate | undefined = input.template === undefined ? BLANK : siteTemplate(input.template);
+  if (!template) throw new HttpError(400, UNKNOWN_TEMPLATE);
+  const laysCards = template.cards.length > 0;
   const made = await counted(ctx, actor, id, () => ctx.db.transaction(async (tx) => {
     // NO KEY UPDATE: two creates in one room queue here, so the count below is the count the insert lands on.
     await holdRoom(tx, id, "no key update", ROOM_NOT_FOUND);
     await meNow(ctx, tx, id, actor, ROOM_NOT_FOUND);
     const [{ live }] = await tx.select({ live: count() }).from(boards).where(and(eq(boards.roomId, id), isNull(boards.archivedAt)));
     if (Number(live) >= MAX_BOARDS_PER_ROOM) throw new HttpError(409, TOO_MANY_BOARDS);
+    // The board is new and nobody else can lock it: its card numbers are taken in this insert, and it stays at rev 1.
     const [board] = await tx
       .insert(boards)
-      .values({ roomId: id, name, description, createdByType: actor.type, createdById: actor.id, rev: 1, createdAt: stamp(ctx) })
+      .values({
+        roomId: id, name, description, createdByType: actor.type, createdById: actor.id, rev: 1, createdAt: stamp(ctx),
+        ...(laysCards ? { nextNumber: template.cards.length + 1 } : {}),
+      })
       .returning();
-    const keys = keysAfter(null, DEFAULT_COLUMNS.length);
+    const keys = keysAfter(null, template.columns.length);
     const columns = await tx
       .insert(boardColumns)
-      .values(DEFAULT_COLUMNS.map((c, i) => ({ boardId: board.id, name: c.name, done: c.done, position: keys[i], createdAt: stamp(ctx) })))
+      .values(template.columns.map((c, i) => ({ boardId: board.id, name: c.name, done: c.done === true, position: keys[i], createdAt: stamp(ctx) })))
       .returning();
-    if (columns.length !== DEFAULT_COLUMNS.length) throw new HttpError(500, "Internal error");
-    await boardEvent(ctx, tx, actor, board, "board.created", {});
+    if (columns.length !== template.columns.length) throw new HttpError(500, "Internal error");
+    const inOrder = columns.sort((a, b) => (a.position < b.position ? -1 : 1));
+    await boardEvent(ctx, tx, actor, board, "board.created", laysCards ? { template: template.key } : {});
     await audit(tx, ctx, actor, "board.create", meta, id, `board:${board.id}`);
-    return { board: await summaryOf(tx, board, true), columns: columns.sort((a, b) => (a.position < b.position ? -1 : 1)).map(toColumn) };
-  }));
-  await announce(ctx, "board.created", made);
+    if (!laysCards) return { board: await summaryOf(tx, board, true), columns: inOrder.map(toColumn), cards: [] as CardSummary[] };
+    // Each column's cards get keysAfter(null, k): every column is new and empty, so no key collides and none is long.
+    const positions = template.cards.map(() => "");
+    template.columns.forEach((_, i) => {
+      const mine = template.cards.flatMap((k, at) => (k.column === i ? [at] : []));
+      keysAfter(null, mine.length).forEach((key, j) => { positions[mine[j]] = key; });
+    });
+    const at = stamp(ctx);
+    const laid = await tx
+      .insert(cards)
+      .values(template.cards.map((k, i) => ({
+        boardId: board.id, roomId: id, columnId: inOrder[k.column].id, number: i + 1, title: k.title, body: k.body ?? "",
+        position: positions[i], version: 1, rev: 1, createdByType: actor.type, createdById: actor.id, createdAt: at, updatedAt: at,
+      })))
+      .returning();
+    if (laid.length !== template.cards.length) throw new HttpError(500, "Internal error");
+    laid.sort((a, b) => a.number - b.number);
+    for (const c of laid) {
+      await boardEvent(ctx, tx, actor, board, "card.created", { columnId: c.columnId }, c.id);
+      await audit(tx, ctx, actor, "card.create", meta, id, `card:${c.id}`);
+    }
+    // The answer's cards in getBoard's order: by position, then id.
+    const shown = [...laid].sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : 1));
+    return { board: await summaryOf(tx, board, true), columns: inOrder.map(toColumn), cards: await cardSummaries(tx, shown) };
+  }), laysCards ? "template" : "write");
+  await announce(ctx, "board.created", { board: made.board, columns: made.columns });
+  if (laysCards) {
+    await publish(ctx, { event: "board.reset", roomId: id, data: { boardId: made.board.id, rev: made.board.rev }, at: eventAt(ctx) });
+  }
   await postBoardLine(ctx, { roomId: id, actor, system: { kind: "board.created", boardId: made.board.id } }, log);
-  return { ...made, cards: [] };
+  return made;
 }
 
 /**

@@ -36,7 +36,8 @@ import { LoginLimiter } from "../accounts/rate-limit.js";
 import { MessageWaits } from "../chat/wait.js";
 import { registeredBuckets } from "../core/limits.js";
 import {
-  BOARD_ASSIGN_PERSON, BOARD_COMMENT_PERSON, BOARD_LINES_ROOM, BOARD_WRITE_AGENT, BOARD_WRITE_OWNER, BOARD_WRITE_PERSON, BOARD_WRITE_ROOM,
+  BOARD_ASSIGN_PERSON, BOARD_COMMENT_PERSON, BOARD_LINES_ROOM, BOARD_TEMPLATE_PERSON, BOARD_WRITE_AGENT, BOARD_WRITE_OWNER,
+  BOARD_WRITE_PERSON, BOARD_WRITE_ROOM,
 } from "../boards/limits.js";
 import { BOARD_DATA_SENTENCE, CARD_SCOPE_SENTENCE, MCP_PATH, SERVER_INSTRUCTIONS } from "./routes.js";
 
@@ -533,6 +534,7 @@ describe("X1 board tools: writes", () => {
     expect(row("Assignments")).toMatch(/^person 30\/min per room;/);
     expect(row("Card comments")).toMatch(/4 agent comments in a row on one card.*person 30\/min per room$/);
     expect(row("Board system lines")).toMatch(/^10\/min per room;/);
+    expect(row("Board templates")).toMatch(/^person 4\/min per room/);
     expect(row("Every Phase 3 agent call")).toBe("counts in Phase 2's 300/min");
     const boardsLane = registeredBuckets().filter((b) => b.name.startsWith("board."))
       .map((b) => [b.name, b.limit, b.windowMs, b.keys.join("+")]).sort();
@@ -540,6 +542,7 @@ describe("X1 board tools: writes", () => {
       [BOARD_ASSIGN_PERSON, 30, 60_000, "person+room"],
       [BOARD_COMMENT_PERSON, 30, 60_000, "person+room"],
       [BOARD_LINES_ROOM, 10, 60_000, "room"],
+      [BOARD_TEMPLATE_PERSON, 4, 60_000, "person+room"],
       [BOARD_WRITE_AGENT, 20, 60_000, "agent+room"],
       [BOARD_WRITE_OWNER, 30, 60_000, "owner+room"],
       [BOARD_WRITE_PERSON, 120, 60_000, "person+room"],
