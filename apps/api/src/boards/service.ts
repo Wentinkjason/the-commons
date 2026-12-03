@@ -31,8 +31,14 @@
 // Review fix (2026-12-03): the column delete that carries cards gets their keys from boards/card-keys.ts placeCards
 // like every other writer of a card's position (it used to append with keysAfter and never checked the key length);
 // archived cards change column and keep their key, since an archived card holds no place.
-// What makes it stale: B5's assignees, M1's releaseSeat (it adds a board rev and a
-// live event), a new board field.
+// B5 (2026-12-03, boards/assignees.ts): the assign and unassign writes take the same lock; underBoardLock gained
+// `first` (a step 2 lock on an agent row, taken after the room and before the board), and counted() a second kind, a
+// person's assignment, which counts in board.assign.person instead of board.write.person. boards/release.ts
+// (releaseSeat) takes board rows FOR UPDATE on its own, inside the transaction of whoever removes a member.
+// B6 (2026-12-03, boards/comments.ts): a comment's post, edit and delete take the same lock; underBoardLock gained
+// `verb` (a comment asks `comment`, which a guest has and `work` they do not; a delete asks nothing beyond membership),
+// and cardSummaries counts each card's comments that were not removed (CardSummary.commentCount).
+// What makes it stale: a new board field; M1's removeMember (then releaseSeat is called from that one path).
 import { and, asc, count, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
@@ -43,13 +49,13 @@ import {
   type UpdateColumnRequest,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { agents, boardColumns, boards, cardAssignees, cardEvents, cards, roomMembers, rooms } from "../db/schema.js";
+import { agents, boardColumns, boards, cardAssignees, cardComments, cardEvents, cards, roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import {
   audit, canonId, isModerator, isUuid, keyOf, loadAuthors, publish, requireMember, ROOM_NOT_FOUND,
   type Ctx, type MemberRow, type RequestMeta, type Tx,
 } from "../core/common.js";
-import { agentPerms, assertCan, unitVisibleSql } from "../core/access.js";
+import { agentPerms, assertCan, unitVisibleSql, type Verb } from "../core/access.js";
 import { isBlankText, refuseText } from "../core/text.js";
 import { limitKey, type Slot } from "../core/limits.js";
 import { nowOf, stamp } from "../core/clock.js";
@@ -57,7 +63,7 @@ import { keyBetween, keysAfter } from "../core/position.js";
 import { isDm } from "../rooms/agents.js";
 import { eventAt } from "../chat/service.js";
 import type { LineLog } from "../chat/system-lines.js";
-import { BOARD_WRITE_AGENT, BOARD_WRITE_OWNER, BOARD_WRITE_PERSON, BOARD_WRITE_ROOM } from "./limits.js";
+import { BOARD_ASSIGN_PERSON, BOARD_WRITE_AGENT, BOARD_WRITE_OWNER, BOARD_WRITE_PERSON, BOARD_WRITE_ROOM } from "./limits.js";
 import { postBoardLine } from "./lines.js";
 import { placeCards } from "./card-keys.js";
 
@@ -211,6 +217,17 @@ export async function cardSummaries(db: Db | Tx, rows: CardRow[]): Promise<CardS
     ...assigned.map((a) => ({ type: a.memberType, id: a.memberId })),
   ];
   const authors = await loadAuthors(db as Db, who);
+  // B6: the comments of each card that were not removed. A card the caller may see is seen whole, so the number is the
+  // same for every reader the card is shown to.
+  const counts = new Map<string, number>();
+  if (ids.length) {
+    const counted = await db
+      .select({ cardId: cardComments.cardId, n: count() })
+      .from(cardComments)
+      .where(and(inArray(cardComments.cardId, ids), isNull(cardComments.deletedAt)))
+      .groupBy(cardComments.cardId);
+    for (const r of counted) counts.set(r.cardId, Number(r.n));
+  }
   return rows.map((c) => ({
     id: c.id,
     boardId: c.boardId,
@@ -226,6 +243,7 @@ export async function cardSummaries(db: Db | Tx, rows: CardRow[]): Promise<CardS
     createdAt: c.createdAt.toISOString(),
     updatedAt: c.updatedAt.toISOString(),
     ...(c.archivedAt ? { archived: true as const } : {}),
+    ...(counts.get(c.id) ? { commentCount: counts.get(c.id)! } : {}),
   }));
 }
 
@@ -267,11 +285,14 @@ async function holdRoom(tx: Tx, roomId: string, mode: "key share" | "no key upda
   if (!row || row.deletedAt) throw new HttpError(404, missing);
 }
 
-/** The caller's member row read again under the room lock, and assertCan(work) on it (H5's pattern). */
-async function meNow(ctx: Ctx, tx: Tx, roomId: string, actor: Actor, missing: string): Promise<MemberRow> {
+/**
+ * The caller's member row read again under the room lock, and assertCan on it (H5's pattern): `work` for every board
+ * and card write; B6's comments ask `comment`, and a comment's delete asks nothing beyond the row being there (null).
+ */
+async function meNow(ctx: Ctx, tx: Tx, roomId: string, actor: Actor, missing: string, verb: Verb | null = "work"): Promise<MemberRow> {
   const [me] = await tx.select().from(roomMembers).where(memberWhere(roomId, actor)).limit(1);
   if (!me) throw new HttpError(404, missing);
-  await assertCan(tx, me, "work", nowOf(ctx));
+  if (verb) await assertCan(tx, me, verb, nowOf(ctx));
   return me;
 }
 
@@ -283,12 +304,24 @@ export interface Locked { tx: Tx; me: MemberRow; board: BoardRow; columns: Colum
  */
 export async function underBoardLock<T>(
   ctx: Ctx, actor: Actor, board: BoardRow, missing: string,
-  opts: { roomMode?: "key share" | "no key update"; may?: (me: MemberRow, b: BoardRow) => void },
+  opts: {
+    roomMode?: "key share" | "no key update";
+    may?: (me: MemberRow, b: BoardRow) => void;
+    /**
+     * B5: LOCK ORDER step 2 for a write that will insert a row pointing at an agent (a notification for an assigned
+     * agent): its agent row FOR KEY SHARE here, after the room and before the board, so the foreign key's own lock
+     * never arrives after the board lock.
+     */
+    first?: (tx: Tx) => Promise<void>;
+    /** B6: the verb asked again under the lock (default `work`); null asks for membership only (a comment's delete). */
+    verb?: Verb | null;
+  },
   fn: (l: Locked) => Promise<T>,
 ): Promise<T> {
   return ctx.db.transaction(async (tx) => {
     await holdRoom(tx, board.roomId, opts.roomMode ?? "key share", missing);
-    const me = await meNow(ctx, tx, board.roomId, actor, missing);
+    const me = await meNow(ctx, tx, board.roomId, actor, missing, opts.verb === undefined ? "work" : opts.verb);
+    await opts.first?.(tx);
     const [locked] = await tx.select().from(boards).where(eq(boards.id, board.id)).for("update");
     if (!locked) throw new HttpError(404, missing);
     opts.may?.(me, locked);
@@ -325,10 +358,13 @@ export async function boardEvent(
  * One board write, counted before it runs and refunded if it is refused, so a refused write costs nothing. A person in
  * board.write.person; an agent (B3a: card writes) in board.write.agent, board.write.owner and board.write.room together
  * (every bucket checked before any is counted, Phase 2 A5a's shape). A Ctx built by hand without limits counts nothing
- * (core/clock.ts C0a decision 2).
+ * (core/clock.ts C0a decision 2). B5: `kind: "assign"` is a person's assign or unassign, counted in board.assign.person
+ * instead (the spec's "Assignments" row); an agent's take or release of a card counts as any card write of its own.
  */
-export async function counted<T>(ctx: Ctx, actor: Actor, roomId: string, fn: () => Promise<T>): Promise<T> {
-  const slot = await reserveBoardWrite(ctx, actor, roomId);
+export async function counted<T>(
+  ctx: Ctx, actor: Actor, roomId: string, fn: () => Promise<T>, kind: "write" | "assign" = "write",
+): Promise<T> {
+  const slot = await reserveBoardWrite(ctx, actor, roomId, kind);
   try {
     return await fn();
   } catch (err) {
@@ -337,9 +373,11 @@ export async function counted<T>(ctx: Ctx, actor: Actor, roomId: string, fn: () 
   }
 }
 
-async function reserveBoardWrite(ctx: Ctx, actor: Actor, roomId: string): Promise<Slot | undefined> {
+async function reserveBoardWrite(ctx: Ctx, actor: Actor, roomId: string, kind: "write" | "assign"): Promise<Slot | undefined> {
   if (!ctx.limits) return undefined;
-  if (actor.type !== "agent") return ctx.limits.hit(BOARD_WRITE_PERSON, limitKey({ person: actor.id, room: roomId }));
+  if (actor.type !== "agent") {
+    return ctx.limits.hit(kind === "assign" ? BOARD_ASSIGN_PERSON : BOARD_WRITE_PERSON, limitKey({ person: actor.id, room: roomId }));
+  }
   const [row] = await ctx.db.select({ ownerId: agents.ownerUserId }).from(agents).where(eq(agents.id, actor.id)).limit(1);
   const ownerId = row?.ownerId ?? actor.id; // a missing row can't write (membership), but never share a bucket by accident
   return ctx.limits.take([

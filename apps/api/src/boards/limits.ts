@@ -14,7 +14,15 @@
 // registeredBuckets().
 // B4a (2026-12-03): a card move counts in the same buckets (boards/card-moves.test.ts), and its card.moved line in the
 // room's line window.
-// What makes it stale: a number changing in the spec's table; B5's take (it counts here too).
+// B5 (2026-12-03): assignments. A person's assign or unassign counts in board.assign.person, 30 a minute per person per
+// room (the spec's "Assignments" row), and not in board.write.person; an agent's take or release of a card (it can only
+// assign itself) counts where its other card writes count (board.write.agent, .owner, .room: the spec's "take").
+// boards/assignees.test.ts "the 31st person assignment in a minute".
+// B6 (2026-12-03): card comments. A person's comment or edit of one counts in board.comment.person, 30 a minute per
+// person per room (the spec's "Card comments" row); an agent's counts in Phase 2's post windows (core/limits.ts
+// reserveWrite), and the loop guard (4 agent comments in a row on one card) is read from the card's own rows under the
+// board lock (boards/comments.ts). boards/comments.test.ts "the 31st person comment in a minute".
+// What makes it stale: a number changing in the spec's table.
 import { registerBuckets } from "../core/limits.js";
 
 export const BOARD_WRITE_PERSON = "board.write.person";
@@ -30,6 +38,13 @@ export const BOARD_WRITES_PER_ROOM_MIN = 60;
 /** B3a: board system lines (board.created, card.created, card.archived; B4a's card.moved) per room. */
 export const BOARD_LINES_ROOM = "board.lines.room";
 export const BOARD_LINES_PER_ROOM_MIN = 10;
+/** B5: a person's assignments (assign and unassign alike) per room. */
+export const BOARD_ASSIGN_PERSON = "board.assign.person";
+export const BOARD_ASSIGNS_PER_PERSON_ROOM_MIN = 30;
+
+/** B6: a person's card comments (a post or an edit) per room. */
+export const BOARD_COMMENT_PERSON = "board.comment.person";
+export const BOARD_COMMENTS_PER_PERSON_ROOM_MIN = 30;
 
 registerBuckets([
   { name: BOARD_WRITE_PERSON, limit: BOARD_WRITES_PER_PERSON_ROOM_MIN, windowMs: 60_000, keys: ["person", "room"] },
@@ -37,4 +52,6 @@ registerBuckets([
   { name: BOARD_WRITE_OWNER, limit: BOARD_WRITES_PER_OWNER_ROOM_MIN, windowMs: 60_000, keys: ["owner", "room"] },
   { name: BOARD_WRITE_ROOM, limit: BOARD_WRITES_PER_ROOM_MIN, windowMs: 60_000, keys: ["room"] },
   { name: BOARD_LINES_ROOM, limit: BOARD_LINES_PER_ROOM_MIN, windowMs: 60_000, keys: ["room"] },
+  { name: BOARD_ASSIGN_PERSON, limit: BOARD_ASSIGNS_PER_PERSON_ROOM_MIN, windowMs: 60_000, keys: ["person", "room"] },
+  { name: BOARD_COMMENT_PERSON, limit: BOARD_COMMENTS_PER_PERSON_ROOM_MIN, windowMs: 60_000, keys: ["person", "room"] },
 ]);

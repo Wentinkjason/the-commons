@@ -16,6 +16,11 @@
 // PHASE3-SPEC B2a (2026-12-02): board writes rank their board row as step 3b (rank 4): after the room, and nothing of
 // steps 1-3 after it. B3a (2026-12-03): card writes take the same board lock, a person's and an agent's alike.
 // B4a (2026-12-03): so does a card move (boards/cards.ts moveCard).
+// B5 (2026-12-03): assign and unassign take the same board lock, with an assigned agent's row FOR KEY SHARE before it
+// (step 2); and every transaction that takes a member out of a room (leave, remove, block, policy off, agent delete)
+// ends with boards/release.ts releaseSeat, whose board locks (one statement, ascending id) come after everything else.
+// B6 (2026-12-03): a card comment's post, edit and delete take the same board lock (boards/comments.ts); a post takes
+// the agents it may notify (those it names, and the card's agent assignees) FOR KEY SHARE before it, in id order.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -42,6 +47,8 @@ import {
   createBoard, createColumn, deleteColumn, getBoard, listBoards, moveColumn, updateBoard, updateColumn,
 } from "../boards/service.js";
 import { archiveCard, createCard, listCards, moveCard, restoreCard, updateCard } from "../boards/cards.js";
+import { assignCard, unassignCard } from "../boards/assignees.js";
+import { createComment, deleteComment, editComment } from "../boards/comments.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -288,6 +295,131 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
         expect(got[1].full, name).toMatch(/from "boards" .* for update$/);
       }
     }
+  });
+
+  it("assignments (PHASE3-SPEC B5): the room, an assigned agent's row FOR KEY SHARE, then the board FOR UPDATE and its rev", async () => {
+    const { o, p, roomId } = await fixture();
+    const quiet = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits({ overrides: { "board.lines.room": 0 } }) }) as never;
+    const board = await createBoard(quiet(), me(o), roomId, { name: unique("Assign Lock Board") }, {});
+    const agentId = await agentIn(p, roomId);
+    const bot = { type: "agent" as const, id: agentId };
+    const card = await createCard(quiet(), me(o), board.board.id, { title: unique("Handed") }, {});
+    // An assignment posts its room line in a transaction of its own after the write commits (postSystemLine's order
+    // has its own test above), so the write's transaction is what the log holds up to its audit row.
+    const write = async (name: string, f: () => Promise<unknown>) => {
+      log.length = 0;
+      await f();
+      const end = log.findIndex((q) => /insert into "audit_log"/i.test(q));
+      expect(end, `${name}: wrote an audit row`).toBeGreaterThan(0);
+      return locks(log.slice(0, end + 1));
+    };
+    // A person assigns a person: nothing of step 2.
+    let got = await write("assign a person", () => assignCard(quiet(), me(o), card.id, "user", p.id, {}));
+    expect(got.map((l) => l.rank)).toEqual([0, 4, 4]);
+    expect(got[0].sql).toContain("for key share");
+    expect(got[1].full).toMatch(/from "boards" .* for update$/);
+    // A person assigns an agent: the agent's row FOR KEY SHARE after the room and before the board, so the lock its
+    // notification's foreign key takes is already held when the board is locked.
+    got = await write("assign an agent", () => assignCard(quiet(), me(o), card.id, "agent", agentId, {}));
+    expect(got.map((l) => l.rank)).toEqual([0, 1, 4, 4]);
+    expect(got[1].full).toMatch(/from "agents" .* for key share$/);
+    expect(log.some((q) => /insert into "notifications"/i.test(q))).toBe(true);
+    for (const [name, call] of [
+      ["unassign an agent", () => unassignCard(quiet(), me(o), card.id, "agent", agentId, {})],
+      ["unassign a person", () => unassignCard(quiet(), me(o), card.id, "user", p.id, {})],
+    ] as const) {
+      got = await write(name, call);
+      expect(got.map((l) => l.rank), name).toEqual([0, 4, 4]);
+    }
+    // An agent takes the card and lets it go: the same chain (its own row is the agent row).
+    got = await write("an agent takes a card", () => assignCard(quiet(), bot, card.id, "agent", agentId, {}));
+    expect(got.map((l) => l.rank)).toEqual([0, 1, 4, 4]);
+    got = await write("an agent lets a card go", () => unassignCard(quiet(), bot, card.id, "agent", agentId, {}));
+    expect(got.map((l) => l.rank)).toEqual([0, 4, 4]);
+  });
+
+  it("comments (PHASE3-SPEC B6): the room, the agents a post may notify FOR KEY SHARE in id order, then the board FOR UPDATE and its rev", async () => {
+    const { o, p, roomId } = await fixture();
+    const quiet = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits({ overrides: { "board.lines.room": 0 } }) }) as never;
+    const board = await createBoard(quiet(), me(o), roomId, { name: unique("Comment Lock Board") }, {});
+    const named = await agentIn(p, roomId);
+    const holder = await agentIn(o, roomId);
+    const card = await createCard(quiet(), me(o), board.board.id, { title: unique("Talked about") }, {});
+    await assignCard(quiet(), me(o), card.id, "agent", holder, {});
+    /** The write's one transaction: everything up to its audit row. */
+    const write = async <T>(name: string, f: () => Promise<T>) => {
+      log.length = 0;
+      const out = await f();
+      const end = log.findIndex((q) => /insert into "audit_log"/i.test(q));
+      expect(end, `${name}: wrote an audit row`).toBeGreaterThan(0);
+      const got = locks(log.slice(0, end + 1));
+      expect(got[0].rank, `${name}: the room first`).toBe(0);
+      expect(got[0].sql, name).toContain("for key share");
+      const firstBoard = got.findIndex((l) => l.rank === 4);
+      expect(got.slice(firstBoard).every((l) => l.rank === 4), `${name}: nothing of steps 1-3 after the board lock`).toBe(true);
+      return { got, out };
+    };
+    // A person's comment naming one agent, on a card another agent holds: both agent rows in ONE statement, by id,
+    // after the room and before the board; then the board FOR UPDATE and its rev.
+    const posted = await write("post, naming an agent", () =>
+      createComment(quiet(), me(o), card.id, { body: "over to you", mentions: [{ type: "agent", id: named }] }, {}));
+    expect(posted.got.map((l) => l.rank)).toEqual([0, 1, 4, 4]);
+    expect(posted.got[1].full).toMatch(/from "agents" .* order by "agents"\."id" asc for key share$/);
+    expect(posted.got[2].full).toMatch(/from "boards" .* for update$/);
+    expect(log.filter((q) => /insert into "notifications"/i.test(q)).length).toBe(2); // card.mention, card.comment
+    expect(log.some((q) => /insert into "unit_mentions"/i.test(q))).toBe(true);
+    // A comment that can notify no agent takes no agent lock at all.
+    const plainCard = await createCard(quiet(), me(o), board.board.id, { title: unique("Quiet") }, {});
+    const plain = await write("post, nobody named", () => createComment(quiet(), me(p), plainCard.id, { body: "just words" }, {}));
+    expect(plain.got.map((l) => l.rank)).toEqual([0, 4, 4]);
+    // An agent's comment: the same chain (its own row is not locked: nothing it writes points at it).
+    const bot = { type: "agent" as const, id: named };
+    const fromBot = await write("an agent posts", () => createComment(quiet(), bot, plainCard.id, { body: "noted" }, {}));
+    expect(fromBot.got.map((l) => l.rank)).toEqual([0, 4, 4]);
+    // An edit spends no rev: the room and the board lock only. A delete spends one.
+    const edited = await write("edit", () => editComment(quiet(), me(o), posted.out.id, { body: "over to you, please" }, {}));
+    expect(edited.got.map((l) => l.rank)).toEqual([0, 4]);
+    expect(edited.got[1].full).toMatch(/from "boards" .* for update$/);
+    const removed = await write("delete", () => deleteComment(quiet(), me(o), posted.out.id, {}));
+    expect(removed.got.map((l) => l.rank)).toEqual([0, 4, 4]);
+  });
+
+  it("a member leaving releases their cards last (B5, boards/release.ts): the boards in one statement, by id, after every member row", async () => {
+    const { o, p, roomId } = await fixture();
+    const quiet = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits({ overrides: { "board.lines.room": 0 } }) }) as never;
+    const boardsMade = [
+      await createBoard(quiet(), me(o), roomId, { name: unique("Release A") }, {}),
+      await createBoard(quiet(), me(o), roomId, { name: unique("Release B") }, {}),
+    ];
+    const cardsMade = await Promise.all(boardsMade.map((b) => createCard(quiet(), me(o), b.board.id, { title: unique("Held") }, {})));
+    /** `who` on a card of each board; then the way out; the release's board lock must be there and come last. */
+    const released = async (name: string, who: Actor, leave: () => Promise<unknown>) => {
+      for (const c of cardsMade) await assignCard(quiet(), me(o), c.id, who.type, who.id, {});
+      const got = await inOrder(name, leave); // inOrder: nothing of steps 1-3 after the first board lock
+      const boardLocks = got.filter((l) => l.rank === 4 && / for update$/.test(l.full));
+      expect(boardLocks.length, `${name}: one statement locks every board`).toBe(1);
+      expect(boardLocks[0].full, name).toContain(`order by "boards"."id" asc for update`);
+      expect(got.filter((l) => l.rank === 4 && /^update "boards"/.test(l.full)).length, `${name}: one rev a board`).toBe(2);
+      expect(got.at(-1)!.rank, name).toBe(4);
+    };
+    const a1 = await agentIn(p, roomId);
+    await released("removeRoomAgent", { type: "agent", id: a1 }, () => removeRoomAgent(ctx(), me(o), roomId, a1, {}));
+    const p2 = await person(app, unique("Second Member"));
+    const code = (await o.req("POST", `rooms/${roomId}/invites`, {})).json().code as string;
+    expect((await p2.req("POST", `invites/${code}/accept`)).statusCode).toBe(200);
+    const a2 = await agentIn(p2, roomId);
+    await released("updateRoomAgent (a block)", { type: "agent", id: a2 }, () => updateRoomAgent(ctx(), me(o), roomId, a2, { blocked: true }, {}));
+    const p3 = await person(app, unique("Third Member"));
+    expect((await p3.req("POST", `invites/${code}/accept`)).statusCode).toBe(200);
+    const a3 = await agentIn(p3, roomId);
+    await released("deleteAgent", { type: "agent", id: a3 }, () => deleteAgent(ctx(), me(p3), a3, {}));
+    const a4 = await agentIn(p3, roomId);
+    await released("leaveRoom (a person and their agent)", { type: "agent", id: a4 }, () => leaveRoom(ctx(), me(p3), roomId, {}));
+    await released("leaveRoom (a person)", me(p2), () => leaveRoom(ctx(), me(p2), roomId, {}));
+    const p4 = await person(app, unique("Fourth Member"));
+    expect((await p4.req("POST", `invites/${code}/accept`)).statusCode).toBe(200);
+    const a5 = await agentIn(p4, roomId);
+    await released("updateRoomSettings (policy off)", { type: "agent", id: a5 }, () => updateRoomSettings(ctx(), me(o), roomId, { policy: "off" }, {}));
   });
 
   it("public rooms: the switch locks the room FOR UPDATE first; a join takes it FOR KEY SHARE first (2026-12-02)", async () => {

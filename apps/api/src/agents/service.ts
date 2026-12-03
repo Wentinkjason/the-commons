@@ -14,6 +14,8 @@
 // How to tell it works: agents/agents.test.ts.
 // A1b: an agent reads itself (getAgentSelf, MCP whoami in A6) and may change only its own avatar (updateAgentSelf);
 // key use (last used, allowed_cidrs, new_ip) is agents/auth.ts.
+// PHASE3-SPEC B5 (2026-12-03): deleteAgent releases the agent's card assignments in every room it leaves
+// (boards/release.ts releaseSeat, in the same transaction, before holdName).
 // What makes it stale: A4a (agent.access must close
 // sockets on rotate, revoke and delete), Phase 3 (second key, grace rotation, expiry). A5b's site-admin suspend is
 // admin/service.ts; the HAS_SUSPENDED and SUSPENDED_NO_DELETE checks here are what keep the owner from escaping it.
@@ -31,6 +33,8 @@ import { claimName, holdName } from "../core/names.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { parseAvatar, serializeAvatar } from "../accounts/avatar.js";
 import { newKey, type AgentRow } from "./keys.js";
+import { announceReleased, releaseSeat } from "../boards/release.js";
+import type { CardRow } from "../boards/service.js";
 import { normalizeCidrs } from "./cidr.js";
 
 export const AGENT_LIVE_CAP = 5;
@@ -298,6 +302,7 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
   // The rooms are read before the transaction; if an add committed in between (a membership in a room we didn't
   // lock), we start over rather than lock that room after the agent row.
   let views: { roomId: string; view: RoomMember }[] | null = null;
+  let released: CardRow[] = []; // PHASE3-SPEC B5: the cards that lost it as an assignee (boards/release.ts)
   for (let attempt = 0; views === null; attempt++) {
     const roomIds = (await ctx.db
       .select({ roomId: roomMembers.roomId })
@@ -331,6 +336,10 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       for (const g of gone) if (!views.some((v) => v.roomId === g.roomId)) views.push({ roomId: g.roomId, view: await memberView(tx, g) });
       // A2: a removal deletes the agent's notifications for the room; a tombstone leaves every room.
       await tx.delete(notifications).where(eq(notifications.agentId, id));
+      // B5: every room it leaves lets go of its cards: board locks come after the rooms, the agent row and its member
+      // rows (LOCK ORDER step 3b; every one of those rooms is locked FOR UPDATE above, so no board write of theirs is
+      // in flight), and before holdName, which stays the last lock this transaction waits for.
+      released = await releaseSeat(tx, ctx, actor, gone.map((g) => ({ roomId: g.roomId, member: { type: "agent" as const, id } })));
       await holdName(tx, id, ctx);
       await audit(tx, ctx, actor, "agent.delete", meta, undefined, `agent:${id}`);
       return views;
@@ -338,6 +347,7 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
   }
   const at = nowOf(ctx).toISOString();
   for (const { roomId, view } of views ?? []) await publish(ctx, { event: "member.left", roomId, data: view, at });
+  await announceReleased(ctx, released);
   // Test crew run 3 (UX 33): announced as a key change, so its sockets close 4401 ("your key is dead"), not 4403 (which
   // says reconnect and subscribe again, a try that could only be 401 and spends one of its address's bad-key tries).
   await announceAgentAccess(ctx, id, "key");

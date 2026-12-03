@@ -8,11 +8,12 @@
 // room's chat with "card #n created"; the line is a courtesy, the history is card_events.
 // How it works: called after the caller's commit, best-effort like postSystemLine (it never throws: a failure is logged
 // through `log`). Assignment lines (B5, card.assigned) are outside both rules ("collapsed instead", the spec's rate
-// table) and never count toward the skip rule here; B5 posts them its own way.
+// table) and never count toward the skip rule here; B5 posts them straight through postSystemLine (boards/assignees.ts:
+// at most one per card and assignee in ten minutes, decided under the board lock from card_events).
 // How to tell it works: boards/cards.test.ts "the skip rule on a fake clock" (same actor and card within 60 s skipped,
 // another actor not, the 11th line in a minute dropped, a minute later posted again; card_events complete).
 // B4a (2026-12-03): the card.moved line (a move to another column) comes through here too.
-// What makes it stale: B5's assignment lines (they don't come through here), a second API
+// What makes it stale: a second API
 // process (the window is per process; the skip rule reads rows, so it holds across processes).
 import { and, eq, gt, ne, sql } from "drizzle-orm";
 import type { Actor, StoredSystemLine } from "@commons/shared";

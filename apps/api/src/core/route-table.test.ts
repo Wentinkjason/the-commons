@@ -66,7 +66,7 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
   });
 
   it("B3a's rows and B4a's move: every card route reaches agents but the history; every card write needs work", () => {
-    const b3a = ROUTE_TABLE.filter((r) => /\/cards\b/.test(r.url));
+    const b3a = ROUTE_TABLE.filter((r) => /\/cards\b/.test(r.url) && !/\/assignees\/|\/cards\/mine$|\/comments$/.test(r.url)); // B5's and B6's below
     expect(b3a.map((r) => `${r.method} ${r.url}`).sort()).toEqual([
       "GET /api/v1/boards/:id/cards", "GET /api/v1/cards/:id", "GET /api/v1/cards/:id/activity", "GET /api/v1/cards/:id/history",
       "PATCH /api/v1/cards/:id", "POST /api/v1/boards/:id/cards", "POST /api/v1/cards/:id/archive", "POST /api/v1/cards/:id/move",
@@ -77,6 +77,28 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
       else if (r.method === "GET") expect(r, r.url).toEqual({ method: "GET", url: r.url, agents: true });
       else expect(r, `${r.method} ${r.url}`).toEqual({ method: r.method, url: r.url, agents: true, verb: "work" });
     }
+  });
+
+  it("B5's rows: assign and unassign reach agents and need work; /cards/mine is a read agents reach", () => {
+    const b5 = ROUTE_TABLE.filter((r) => /\/assignees\/|\/cards\/mine$/.test(r.url));
+    expect(b5).toEqual([
+      { method: "PUT", url: "/api/v1/cards/:id/assignees/:type/:memberId", agents: true, verb: "work" },
+      { method: "DELETE", url: "/api/v1/cards/:id/assignees/:type/:memberId", agents: true, verb: "work" },
+      { method: "GET", url: "/api/v1/cards/mine", agents: true },
+    ]);
+    for (const r of b5) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: true });
+  });
+
+  it("B6's rows: comments reach agents and need comment to post or edit; a delete asks no verb; the history is people only", () => {
+    const b6 = ROUTE_TABLE.filter((r) => /\/comments$|\/card-comments\//.test(r.url));
+    expect(b6).toEqual([
+      { method: "GET", url: "/api/v1/cards/:id/comments", agents: true },
+      { method: "POST", url: "/api/v1/cards/:id/comments", agents: true, verb: "comment" },
+      { method: "PATCH", url: "/api/v1/card-comments/:id", agents: true, verb: "comment" },
+      { method: "DELETE", url: "/api/v1/card-comments/:id", agents: true },
+      { method: "GET", url: "/api/v1/card-comments/:id/history", agents: false },
+    ]);
+    for (const r of b6) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
   });
 
   it("PRE_PHASE3_ROUTES is the app as C0b found it: no entry names a route that is gone", () => {

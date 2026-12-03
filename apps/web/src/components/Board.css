@@ -4,7 +4,7 @@
    wraps anywhere, so an 80-character name with no spaces can't widen the page; below 1280 px the switch takes its own
    row under the room's name, so the header never squeezes the name. B3b (2026-12-03): cards and the card dialog below
    (e2e/cards.mjs measures them; `.cardview-title`, not `.card-title`, which pages/Agents.css already styles). Stale when
-   styles.css renames its tokens, .btn, .field or .roomhead, or B5 adds controls to the cards. B4b's MOVE menu is below. */
+   styles.css renames its tokens, .btn, .field or .roomhead. B4b's MOVE menu, B5's assignees and B6's comments are below. */
 
 .room-tabs { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .room-tab { font-size: 9px; color: var(--dim); text-decoration: none; padding: 8px 6px; border-bottom: 2px solid transparent; }
@@ -92,6 +92,72 @@
 .card-move-step { padding: 8px 10px; }
 .card-move-step[aria-disabled="true"] { opacity: .4; cursor: default; }
 
+/* B5 (2026-12-03): assignees. On the board, a card's "Assigned to ..." line takes its own row under the card and its
+   MOVE button (and above the open MOVE menu); a 40-character name wraps. In the card dialog (CardAssignees.tsx) each
+   assignee is a row: name, the word person or agent, REMOVE; the ASSIGN control is a select as wide as the dialog
+   allows and a button. MY CARDS (MyCards.tsx) is a list of links under the board bar. Buttons and the select are at
+   least 40 px tall (44 on a touch screen). e2e/assignees.mjs measures these at 390 and 1440. */
+.card-chip-assigned { order: 1; flex: 1 1 100%; margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.card-move-menu { order: 2; }
+.card-assignees { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 10px; border-top: 2px solid var(--line); }
+.card-assign-head { margin: 0; font-size: 8px; color: var(--dim); font-weight: normal; }
+.card-assign-none { margin: 0; }
+.card-assignee-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.card-assignee { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.card-assignee-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.card-assignee-kind { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.card-assignee-remove { flex: none; min-height: 40px; padding: 8px 10px; font-size: 8px; }
+.card-assign { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; min-width: 0; }
+.card-assign .field { flex: 1 1 220px; min-width: 0; }
+.card-assign select { width: 100%; min-width: 0; min-height: 40px; box-sizing: border-box; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 8px; font: 14px var(--font-body); }
+.card-assign-go { min-height: 40px; }
+.card-assign-note { order: 1; flex: 1 1 100%; margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: rgba(255, 255, 255, .04); overflow-wrap: anywhere; line-height: 1.4; }
+.my-cards-toggle { min-height: 40px; }
+.my-cards-toggle[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.my-cards { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 720px; padding: 10px; border: 2px solid var(--line); background: var(--navy2); }
+.my-cards-head { margin: 0; font-size: 9px; color: var(--dim); font-weight: normal; }
+.my-cards-note { margin: 0; }
+.my-cards-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.my-card { display: block; padding: 8px 10px; background: var(--navy); border: 2px solid var(--line); color: var(--cream); text-decoration: none; overflow-wrap: anywhere; line-height: 1.35; font-size: 14px; }
+.my-card:hover, .my-card:focus-visible { border-color: var(--accent); }
+
+/* B6 (2026-12-03): comments. On the board a card's "3 comments" line takes its own row under the card, after the
+   assigned line. In the card dialog (CardComments.tsx) the thread is a list, oldest first: a head row (name, the word
+   person or agent, when, "edited"), the text as typed (line breaks kept, a long word wraps), who it mentions, and EDIT
+   and DELETE in words. The composer is a textarea as wide as the dialog, the limit in words under it, the MENTION list
+   (a select and a button, styled as the assign control's) and COMMENT. Buttons, the select and the textarea are at least 40 px tall
+   (44 on a touch screen). e2e/card-comments.mjs measures these at 390 and 1440. */
+.card-chip-comments { order: 1; flex: 1 1 100%; margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.card-comments { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-top: 10px; padding-top: 10px; border-top: 2px solid var(--line); }
+.comment-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.comment { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px; background: var(--navy); border: 2px solid var(--line); }
+.comment-removed { border-style: dashed; }
+.comment-head { margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.comment-author { font-weight: 600; }
+.comment-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.comment-mentions { margin: 0; overflow-wrap: anywhere; }
+.comment-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.comment-act, .comment-unpick, .comment-older { flex: none; min-height: 40px; padding: 8px 10px; font-size: 8px; }
+.comment-older { align-self: flex-start; }
+.comment-form, .comment-edit { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.comment-form .field textarea, .comment-edit .field textarea { width: 100%; min-width: 0; min-height: 64px; box-sizing: border-box; resize: vertical; font: 14px var(--font-body); }
+.comment-limit { margin: 0; overflow-wrap: anywhere; }
+.comment-picked { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.comment-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.comment-pick-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.comment-pick-kind { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.comment-send { align-self: flex-start; min-height: 40px; }
+.comment-edit .btn { min-height: 40px; }
+/* The section's own classes throughout (none of B5's .card-assign ones: e2e/assignees.mjs finds its controls by them). */
+.comment-title { margin: 0; font-size: 8px; color: var(--dim); font-weight: normal; }
+.comment-none { margin: 0; }
+.comment-mention { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; min-width: 0; }
+.comment-mention .field { flex: 1 1 220px; min-width: 0; }
+.comment-mention select { width: 100%; min-width: 0; min-height: 40px; box-sizing: border-box; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 8px; font: 14px var(--font-body); }
+.comment-mention-add { min-height: 40px; }
+.comment-note, .comment-waiting { margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: rgba(255, 255, 255, .04); overflow-wrap: anywhere; line-height: 1.4; }
+.card-comments .ra-confirm .ra-btn { min-height: 40px; }
+
 @media (min-width: 1200px) {
   .board-cols { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 }
@@ -113,4 +179,7 @@
   .col-actions .iconbtn { min-width: 44px; min-height: 44px; }
   .board-card, .card-add-btn { min-height: 44px; }
   .card-move-toggle, .card-move-menu .btn { min-height: 44px; }
+  .card-assignee-remove, .card-assign select, .card-assign-go, .my-card, .my-cards-toggle { min-height: 44px; }
+  .comment-act, .comment-unpick, .comment-older, .comment-send, .comment-edit .btn, .card-comments .ra-confirm .ra-btn { min-height: 44px; }
+  .comment-mention select, .comment-mention-add { min-height: 44px; }
 }

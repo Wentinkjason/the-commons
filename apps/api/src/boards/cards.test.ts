@@ -9,7 +9,8 @@
 // agent must start clean, and nothing typed into a card may address, mention or notify anyone.
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite, app.inject, a fake app clock, no port).
 // What makes it stale: B4a's card move route (then "a move leaves version alone" can use it), B5's assignees (an
-// assignment row is inserted straight into card_assignees here), B6's comments (unit_mentions rows likewise), a number
+// assignment row is inserted straight into card_assignees here), B6's comments (a unit_mentions row likewise: the
+// routes that write them are tested in boards/assignees.test.ts and boards/comments.test.ts), a number
 // in the rate table (boards/limits.ts) or the caps (packages/shared MAX_*).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
@@ -89,14 +90,14 @@ async function agentIn(owner: Person, roomId: string, scope: "full" | "since_joi
   return made;
 }
 
-/** A unit_mentions row, as B6 (a person's comment) will write it: addressed to one member, by a person. */
+/** A unit_mentions row, as B6 (a person's comment naming a member by id) writes it: addressed to one member, by a person. */
 async function mention(cardId: string, roomId: string, to: { type: "user" | "agent"; id: string }, by: Person) {
   await db.insert(unitMentions).values({
     unitType: "card", unitId: cardId, roomId, memberType: to.type, memberId: to.id, via: "comment", sourceId: cardId,
     byType: "user", byId: by.id, at: new Date(t),
   });
 }
-/** A card_assignees row, as B5 will write it. */
+/** A card_assignees row, as B5's route writes it (boards/assignees.ts; its own rules are in boards/assignees.test.ts). */
 async function assign(cardId: string, roomId: string, to: { type: "user" | "agent"; id: string }, by: Person) {
   await db.insert(cardAssignees).values({ cardId, roomId, memberType: to.type, memberId: to.id, byType: "user", byId: by.id, at: new Date(t) });
 }

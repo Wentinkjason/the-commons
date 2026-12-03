@@ -14,7 +14,7 @@
 // stays on the button, so it can be pressed again. A refusal is shown by the caller in the API's words.
 // How to tell it works: e2e/card-moves.mjs (two people, keyboard alone, five widths, a phone, mock mode);
 // live/board-state.test.ts (moveChoices: which request each button sends).
-// What makes it stale: drag being added (it must send the same intents), B5's assignees joining the card's row, the
+// What makes it stale: drag being added (it must send the same intents), the
 // column names' length limit (COLUMN_NAME_MAX: a name wraps inside its button).
 import { useId, useState } from "react";
 import type { BoardView, CardSummary, MoveCardRequest } from "@commons/shared";

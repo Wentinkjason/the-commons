@@ -8,11 +8,20 @@
 // How to tell it works: boards/cards.test.ts, core/route-table.test.ts, core/edge-run3.test.ts, rooms/delete-doors.test.ts.
 // B4a (2026-12-03): POST /cards/:id/move {columnId, before?, after?}, agent-flagged like the other card writes; its
 // body is closed too (boards/card-moves.test.ts).
-// What makes it stale: B5's assignee routes and /cards/mine, B6's comment routes.
+// B5 (2026-12-03, boards/assignees.ts): PUT and DELETE /cards/:id/assignees/:type/:memberId (no body: the assignee
+// is the URL's type and id) and GET /cards/mine[?roomId=], all agent-flagged: an agent assigns and removes only itself
+// and lists its own cards (boards/assignees.test.ts).
+// B6 (2026-12-03, boards/comments.ts): GET and POST /cards/:id/comments, PATCH and DELETE /card-comments/:id, all
+// agent-flagged (an agent lists, posts, edits its own and deletes its own), and GET /card-comments/:id/history, people
+// only like the card's. `mentions` is any JSON here: the service checks its shape in chat's words, so REST and (X1) MCP
+// answer alike; a misspelt key is 400 "Unknown field" (boards/comments.test.ts).
+// What makes it stale: a new card route.
 import type { FastifyInstance } from "fastify";
-import type { CreateCardRequest, MoveCardRequest, UpdateCardRequest } from "@commons/shared";
+import type { CreateCardRequest, CreateCommentRequest, MoveCardRequest, UpdateCardRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { archiveCard, cardActivity, cardHistory, createCard, getCard, listCards, moveCard, PAGE_MAX, restoreCard, updateCard } from "./cards.js";
+import { assignCard, myCards, unassignCard } from "./assignees.js";
+import { commentHistory, createComment, deleteComment, editComment, listComments } from "./comments.js";
 
 export async function cardsPlugin(app: FastifyInstance, ctx: Ctx) {
   const meta = (ip: string) => ({ ip });
@@ -24,6 +33,8 @@ export async function cardsPlugin(app: FastifyInstance, ctx: Ctx) {
   // and came back as a 500 (review 2026-12-03). Past the ceiling is a 400 like any other bad paging value.
   const beforeNumber = { type: "integer", minimum: 1, maximum: 2147483647 } as const;
   const beforeEvent = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } as const;
+  // card_comments.seq is bigint, read as a number: the same ceiling.
+  const beforeSeq = beforeEvent;
 
   app.post<{ Params: { id: string }; Body: CreateCardRequest }>(
     "/api/v1/boards/:id/cards",
@@ -49,10 +60,34 @@ export async function cardsPlugin(app: FastifyInstance, ctx: Ctx) {
     async (req) => listCards(ctx, req.actor!, req.params.id, { archived: req.query.archived === 1, before: req.query.before, limit: req.query.limit }),
   );
 
+  // B5: the cards assigned to the caller. A fixed path beside /cards/:id: the router takes the fixed one first.
+  app.get<{ Querystring: { roomId?: string } }>(
+    "/api/v1/cards/mine",
+    {
+      onRequest: requireActor,
+      config: agents(),
+      schema: { querystring: { type: "object", additionalProperties: false, properties: { roomId: str } } },
+    },
+    async (req) => myCards(ctx, req.actor!, { roomId: req.query.roomId }),
+  );
+
   app.get<{ Params: { id: string } }>(
     "/api/v1/cards/:id",
     { onRequest: requireActor, config: agents() },
     async (req) => getCard(ctx, req.actor!, req.params.id),
+  );
+
+  // B5: assign and unassign. The assignee is the URL's (type, id), never anything typed into a body.
+  app.put<{ Params: { id: string; type: string; memberId: string } }>(
+    "/api/v1/cards/:id/assignees/:type/:memberId",
+    { onRequest: requireActor, config: agents() },
+    async (req) => assignCard(ctx, req.actor!, req.params.id, req.params.type, req.params.memberId, meta(req.ip), req.log),
+  );
+
+  app.delete<{ Params: { id: string; type: string; memberId: string } }>(
+    "/api/v1/cards/:id/assignees/:type/:memberId",
+    { onRequest: requireActor, config: agents() },
+    async (req) => unassignCard(ctx, req.actor!, req.params.id, req.params.type, req.params.memberId, meta(req.ip)),
   );
 
   app.patch<{ Params: { id: string }; Body: UpdateCardRequest }>(
@@ -108,5 +143,53 @@ export async function cardsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/cards/:id/history",
     { onRequest: requireActor },
     async (req) => cardHistory(ctx, req.actor!, req.params.id),
+  );
+
+  // ---- B6: comments. Newest first on seq; `before` is a seq.
+  app.get<{ Params: { id: string }; Querystring: { before?: number; limit?: number } }>(
+    "/api/v1/cards/:id/comments",
+    {
+      onRequest: requireActor,
+      config: agents(),
+      schema: { querystring: { type: "object", additionalProperties: false, properties: { before: beforeSeq, limit } } },
+    },
+    async (req) => listComments(ctx, req.actor!, req.params.id, { before: req.query.before, limit: req.query.limit }),
+  );
+
+  app.post<{ Params: { id: string }; Body: CreateCommentRequest }>(
+    "/api/v1/cards/:id/comments",
+    {
+      onRequest: requireActor,
+      config: agents(),
+      schema: { body: { type: "object", required: ["body"], additionalProperties: false, properties: { body: str, mentions: {} } } },
+    },
+    async (req, reply) => reply.code(201).send(await createComment(ctx, req.actor!, req.params.id, req.body, meta(req.ip))),
+  );
+
+  // An edit takes the text only: no `mentions` (an edit never addresses anyone), so that key is 400 like any unknown one.
+  app.patch<{ Params: { id: string }; Body: { body: string } }>(
+    "/api/v1/card-comments/:id",
+    {
+      onRequest: requireActor,
+      config: agents(),
+      schema: { body: { type: "object", required: ["body"], additionalProperties: false, properties: { body: str } } },
+    },
+    async (req) => editComment(ctx, req.actor!, req.params.id, req.body, meta(req.ip)),
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/v1/card-comments/:id",
+    { onRequest: requireActor, config: agents() },
+    async (req, reply) => {
+      await deleteComment(ctx, req.actor!, req.params.id, meta(req.ip));
+      return reply.code(204).send();
+    },
+  );
+
+  // People only: the owner and mods read what edits and deletes replaced (an agent's comment's first text included).
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/card-comments/:id/history",
+    { onRequest: requireActor },
+    async (req) => commentHistory(ctx, req.actor!, req.params.id),
   );
 }

@@ -8,9 +8,17 @@
 // Review fix (2026-12-03): the mock's one allocator (place()) follows the API's boards/card-keys.ts (the last describe):
 // creates and restores keep keys within the limit and send board.reset when they rewrite, an archived card holds no
 // place, the column delete carries live cards through the same allocator.
+// B5 (2026-12-03): the mock's assignees follow the API's boards/assignees.ts (the last describe): a current member only,
+// one 404 for anyone else, a guest refused, the archived 409s, ten a card, a repeat writing nothing, my cards.
+// B6 (2026-12-03): the mock's comments follow the API's boards/comments.ts (the last describe): the text rule and its
+// sentences, mentions by id (shape, 20, never myself, members only, a guest only the assignees and the creator), edit
+// and delete rights, tombstones, the history, paging on seq, the card's count and rev, and the events.
 // How to tell it works: `npm test -w apps/web`. What makes it stale: B2a's rules changing (change mock-boards.ts too).
 import { describe, expect, it } from "vitest";
-import { MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, POSITION_KEY_MAX, isPositionKey, keysSpread, type Author, type RoomRole } from "@commons/shared";
+import {
+  MAX_ASSIGNEES, MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, POSITION_KEY_MAX, isPositionKey, keysSpread,
+  type Author, type RoomMember, type RoomRole,
+} from "@commons/shared";
 import { mockBoards } from "./mock-boards";
 
 const jason: Author = { type: "user", id: "u_jason", name: "Jason", isAgent: false };
@@ -424,5 +432,254 @@ describe("mock cards follow the API's key rules: one allocator, archived cards h
     expect([now[0].position, now[0].rev]).toEqual([stay.position, stay.rev]); // no rewrite: what was there is untouched
     const moved = await api.getCard(y.id);
     expect([moved.columnId, moved.position, moved.archived, moved.rev]).toEqual([doing.id, shelved.position, true, now[1].rev]);
+  });
+});
+
+describe("mock assignees follow the API's B5 rules", () => {
+  const member = (type: "user" | "agent", id: string, name: string): RoomMember =>
+    ({ type, id, name, role: "member", isAgent: type === "agent", ...(type === "agent" ? { ownerName: "Jason", ownerId: "u_jason" } : {}) });
+  const sam = member("user", "u_sam", "Sam");
+  const ren = member("agent", "a_ren", "Ren");
+  function world(rooms: Record<string, { dm?: boolean; myRole: RoomRole }> = { r1: { myRole: "member" }, r2: { myRole: "member" } }) {
+    const events: { event: string; roomId: string; data: any }[] = [];
+    let clock = Date.parse("2026-12-03T10:00:00Z");
+    const members: Record<string, RoomMember[]> = { r1: [member("user", "u_jason", "Jason"), sam, ren], r2: [member("user", "u_jason", "Jason")] };
+    const api = mockBoards({
+      wait: async () => undefined, requireSession: () => undefined, me: () => jason,
+      room: (id) => { const r = rooms[id]; if (!r) throw new Error("not found"); return { id, ...r }; },
+      members: (id) => members[id] ?? [],
+      emit: (event, roomId, data) => events.push({ event, roomId, data }),
+      now: () => (clock += 1000),
+    });
+    return { api, events, rooms, members };
+  }
+
+  it("assign and unassign a member: one rev each, card.updated, an activity row, version untouched; a repeat writes nothing", async () => {
+    const { api, events } = world();
+    const v = await api.createBoard("r1", { name: "Plan" });
+    const card = await api.createCard(v.board.id, { title: "Hand it over" });
+    events.length = 0;
+    const one = await api.assignCard(card.id, "user", "u_sam");
+    expect(one.assignees).toEqual([{ type: "user", id: "u_sam", name: "Sam", isAgent: false }]);
+    expect([one.rev, one.version]).toEqual([card.rev + 1, card.version]);
+    const two = await api.assignCard(card.id, "agent", "a_ren");
+    expect(two.assignees.map((a) => [a.name, a.isAgent, a.ownerName])).toEqual([["Sam", false, undefined], ["Ren", true, "Jason"]]);
+    const again = await api.assignCard(card.id, "user", "u_sam"); // a repeat
+    expect([again.rev, again.updatedAt]).toEqual([two.rev, two.updatedAt]);
+    const off = await api.unassignCard(card.id, "user", "u_sam");
+    expect(off.assignees.map((a) => a.name)).toEqual(["Ren"]);
+    expect((await api.unassignCard(card.id, "user", "u_sam")).rev).toBe(off.rev); // not on it: nothing written
+    expect(events.map((e) => [e.event, e.data.rev, e.data.assignees.length])).toEqual([
+      ["card.updated", card.rev + 1, 1], ["card.updated", card.rev + 2, 2], ["card.updated", card.rev + 3, 1],
+    ]);
+    expect(events.every((e) => !("body" in e.data))).toBe(true);
+    expect((await api.getBoard(v.board.id)).board.rev).toBe(card.rev + 3);
+    expect((await api.cardActivity(card.id)).events.map((e) => [e.kind, e.data])).toEqual([
+      ["card.unassigned", { memberType: "user", memberId: "u_sam" }],
+      ["card.assigned", { memberType: "agent", memberId: "a_ren" }],
+      ["card.assigned", { memberType: "user", memberId: "u_sam" }],
+      ["card.created", { columnId: card.columnId }],
+    ]);
+  });
+
+  it("refusals in the API's order and words: the card's 404, No such member, a guest's 403, the archived 409s, ten a card", async () => {
+    const { api, rooms, members } = world();
+    const v = await api.createBoard("r1", { name: "Plan" });
+    const card = await api.createCard(v.board.id, { title: "Rules" });
+    const said = async (p: Promise<unknown>) => p.then(() => "", (e: { status: number; message: string }) => `${e.status} ${e.message}`);
+    expect(await said(api.assignCard("nope", "user", "u_sam"))).toBe("404 Card not found");
+    for (const [type, id] of [["user", "u_stranger"], ["robot", "u_sam"], ["agent", "u_sam"], ["user", ""]] as const) {
+      expect(await said(api.assignCard(card.id, type as "user", id))).toBe("404 No such member");
+      expect(await said(api.unassignCard(card.id, type as "user", id))).toBe("404 No such member");
+    }
+    rooms.r1.myRole = "guest";
+    expect(await said(api.assignCard(card.id, "user", "u_stranger"))).toBe("404 No such member"); // the member's 404 first
+    expect(await said(api.assignCard(card.id, "user", "u_sam"))).toBe("403 You can't change boards or docs in this room");
+    expect(await said(api.unassignCard(card.id, "user", "u_sam"))).toBe("403 You can't change boards or docs in this room");
+    rooms.r1.myRole = "member";
+    await api.assignCard(card.id, "user", "u_sam");
+    await api.archiveCard(card.id);
+    expect(await said(api.assignCard(card.id, "agent", "a_ren"))).toBe("409 This card is archived");
+    expect(await said(api.unassignCard(card.id, "user", "u_sam"))).toBe("409 This card is archived");
+    await api.restoreCard(card.id);
+    await api.updateBoard(v.board.id, { archived: true });
+    expect(await said(api.assignCard(card.id, "agent", "a_ren"))).toBe("409 This board is archived");
+    await api.updateBoard(v.board.id, { archived: false });
+    // Ten a card; someone already on it still answers; someone who left the room but is on the card can be taken off.
+    for (let i = 0; i < MAX_ASSIGNEES; i++) members.r1.push(member("user", `u_x${i}`, `Extra ${i}`));
+    for (let i = 0; i < MAX_ASSIGNEES - 1; i++) await api.assignCard(card.id, "user", `u_x${i}`);
+    expect(await said(api.assignCard(card.id, "agent", "a_ren"))).toBe(`409 A card holds at most ${MAX_ASSIGNEES} assignees`);
+    expect((await api.assignCard(card.id, "user", "u_sam")).assignees).toHaveLength(MAX_ASSIGNEES);
+    members.r1 = members.r1.filter((m) => m.id !== "u_sam");
+    expect(await said(api.assignCard(card.id, "user", "u_sam"))).toBe("404 No such member");
+    expect((await api.unassignCard(card.id, "user", "u_sam")).assignees).toHaveLength(MAX_ASSIGNEES - 1);
+    expect(await said(api.unassignCard(card.id, "user", "u_sam"))).toBe("404 No such member");
+  });
+
+  it("my cards: assigned to me, live, on a live board, in a room I am in; newest change first; one room on request", async () => {
+    const { api, rooms } = world();
+    const [b1, b2] = [await api.createBoard("r1", { name: "One" }), await api.createBoard("r1", { name: "Shelved" })];
+    const b3 = await api.createBoard("r2", { name: "Elsewhere" });
+    const [first, second, archived] = [
+      await api.createCard(b1.board.id, { title: "first" }), await api.createCard(b1.board.id, { title: "second" }),
+      await api.createCard(b1.board.id, { title: "archived" }),
+    ];
+    const shelved = await api.createCard(b2.board.id, { title: "on a shelved board" });
+    const elsewhere = await api.createCard(b3.board.id, { title: "elsewhere" });
+    const notMine = await api.createCard(b1.board.id, { title: "Sam's" });
+    for (const c of [first, second, archived, shelved, elsewhere]) await api.assignCard(c.id, "user", "u_jason");
+    await api.assignCard(notMine.id, "user", "u_sam");
+    await api.archiveCard(archived.id);
+    await api.updateBoard(b2.board.id, { archived: true });
+    await api.updateCard(first.id, { version: 1, body: "touched last" });
+    expect((await api.myCards()).map((c) => c.title)).toEqual(["first", "elsewhere", "second"]);
+    expect((await api.myCards("r1")).map((c) => c.title)).toEqual(["first", "second"]);
+    expect((await api.myCards("r2")).map((c) => c.title)).toEqual(["elsewhere"]);
+    expect("body" in (await api.myCards())[0]).toBe(false);
+    expect(await status(api.myCards("nowhere"))).toBe(404);
+    delete rooms.r2; // I left that room
+    expect((await api.myCards()).map((c) => c.title)).toEqual(["first", "second"]);
+  });
+});
+
+describe("mock comments follow the API's B6 rules", () => {
+  const member = (type: "user" | "agent", id: string, name: string, role: RoomRole = "member"): RoomMember =>
+    ({ type, id, name, role, isAgent: type === "agent", ...(type === "agent" ? { ownerName: "Jason", ownerId: "u_jason" } : {}) });
+  const sam = member("user", "u_sam", "Sam");
+  const ren = member("agent", "a_ren", "Ren");
+  const samAuthor: Author = { type: "user", id: "u_sam", name: "Sam", isAgent: false };
+  function world(myRole: RoomRole = "member", who: Author = jason) {
+    const events: { event: string; roomId: string; data: any }[] = [];
+    let clock = Date.parse("2026-12-03T10:00:00Z");
+    let me = who;
+    const rooms: Record<string, { myRole: RoomRole }> = { r1: { myRole } };
+    const api = mockBoards({
+      wait: async () => undefined, requireSession: () => undefined, me: () => me,
+      room: (id) => { const r = rooms[id]; if (!r) throw new Error("not found"); return { id, ...r }; },
+      members: () => [member("user", "u_jason", "Jason"), sam, ren],
+      emit: (event, roomId, data) => events.push({ event, roomId, data }),
+      now: () => (clock += 1000),
+    });
+    return { api, events, rooms, as: (a: Author, role: RoomRole) => { me = a; rooms.r1.myRole = role; } };
+  }
+  const said = async (p: Promise<unknown>) => p.then(() => "ok", (e: { status: number; message: string }) => `${e.status} ${e.message}`);
+  async function card(w: ReturnType<typeof world>) {
+    const v = await w.api.createBoard("r1", { name: "Plan" });
+    return { board: v, card: await w.api.createCard(v.board.id, { title: "Talked about" }) };
+  }
+
+  it("post: the comment back, its mentions kept as ids, one rev for the card with its count, comment.created then card.updated", async () => {
+    const w = world();
+    const { card: k } = await card(w);
+    w.events.length = 0;
+    const made = await w.api.postCardComment(k.id, { body: "  over to you  ", mentions: [{ type: "agent", id: "a_ren" }, { type: "user", id: "u_sam" }] });
+    expect(made).toMatchObject({ cardId: k.id, roomId: "r1", seq: 1, body: "over to you", author: jason, mentions: [{ type: "agent", id: "a_ren" }, { type: "user", id: "u_sam" }] });
+    expect(made).not.toHaveProperty("editedAt");
+    expect(w.events.map((e) => e.event)).toEqual(["comment.created", "card.updated"]);
+    expect(w.events[0].data).toEqual(made);
+    expect(w.events[1].data).toMatchObject({ id: k.id, rev: k.rev + 1, commentCount: 1, version: k.version, updatedAt: k.updatedAt });
+    const two = await w.api.postCardComment(k.id, { body: "and again" });
+    expect(two).not.toHaveProperty("mentions");
+    expect((await w.api.getCard(k.id)).commentCount).toBe(2);
+    expect((await w.api.getBoard(k.boardId)).cards[0].commentCount).toBe(2);
+    expect((await w.api.listCardComments(k.id)).comments.map((c) => c.body)).toEqual(["and again", "over to you"]); // newest first
+  });
+
+  it("post refusals, in the API's words and order: the card, the text, the mentions, archived, then the members", async () => {
+    const w = world();
+    const { board, card: k } = await card(w);
+    expect(await said(w.api.postCardComment("nope", { body: "" }))).toBe("404 Card not found");
+    for (const empty of ["", "   ", "\u200b"]) expect(await said(w.api.postCardComment(k.id, { body: empty }))).toBe("400 Comment is empty");
+    expect(await said(w.api.postCardComment(k.id, { body: "x".repeat(4001) }))).toBe("400 Comments max out at 4000 characters");
+    expect(await said(w.api.postCardComment(k.id, { body: `  ${"x".repeat(4000)}  ` }))).toBe("ok");
+    expect(await said(w.api.postCardComment(k.id, { body: `cmn_${"0".repeat(12)}_${"a".repeat(43)}` }))).toBe("400 Text can't carry an agent key");
+    expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: "all" as never }))).toMatch(/^400 mentions: a list of/);
+    expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: [{ type: "user", id: "u_sam", name: "Sam" } as never] }))).toBe("400 Unknown field: mentions[0].name");
+    const many = Array.from({ length: 21 }, (_, i) => ({ type: "user" as const, id: `u${i}` }));
+    expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: many }))).toBe("400 mentions: at most 20");
+    expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: [{ type: "user", id: "u_jason" }] }))).toBe("400 You can't mention yourself");
+    expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: [{ type: "user", id: "u_stranger" }] }))).toBe("400 Not in this room: u_stranger");
+    await w.api.archiveCard(k.id);
+    expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: [{ type: "user", id: "u_stranger" }] }))).toBe("409 This card is archived");
+    await w.api.restoreCard(k.id);
+    await w.api.updateBoard(board.board.id, { archived: true });
+    expect(await said(w.api.postCardComment(k.id, { body: "x" }))).toBe("409 This board is archived");
+    expect((await w.api.listCardComments(k.id)).comments).toHaveLength(1); // only the 4000-character one was written
+  });
+
+  it("a guest comments; its mentions reach only the card's assignees and creator, and are not kept", async () => {
+    const w = world();
+    const { card: k } = await card(w); // Jason made the card
+    await w.api.assignCard(k.id, "agent", "a_ren");
+    w.as(samAuthor, "guest");
+    expect(await said(w.api.postCardComment(k.id, { body: "plain" }))).toBe("ok");
+    const made = await w.api.postCardComment(k.id, { body: "to the two I may name", mentions: [{ type: "user", id: "u_jason" }, { type: "agent", id: "a_ren" }] });
+    expect(made).not.toHaveProperty("mentions");
+    await w.api.unassignCard(k.id, "agent", "a_ren").catch(() => undefined); // a guest can't work: Ren stays assigned
+    w.as(jason, "member");
+    await w.api.unassignCard(k.id, "agent", "a_ren");
+    w.as(samAuthor, "guest");
+    expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: [{ type: "agent", id: "a_ren" }] }))).toBe("400 Guests can mention only this card's assignees and creator");
+    expect(await said(w.api.moveCard(k.id, { columnId: "anything" }))).toBe("403 You can't change boards or docs in this room"); // comments, cannot move
+  });
+
+  it("edit: mine only, the same text writes nothing, the replaced text kept, comment.edited and no rev; never removed or archived", async () => {
+    const w = world();
+    const { card: k } = await card(w);
+    const made = await w.api.postCardComment(k.id, { body: "first words", mentions: [{ type: "user", id: "u_sam" }] });
+    const rev = (await w.api.getCard(k.id)).rev;
+    w.events.length = 0;
+    expect(await w.api.editCardComment(made.id, "  first words ")).toEqual(made); // the same text
+    expect(w.events).toEqual([]);
+    const edited = await w.api.editCardComment(made.id, "second words");
+    expect(edited).toMatchObject({ id: made.id, body: "second words", mentions: [{ type: "user", id: "u_sam" }] });
+    expect(typeof edited.editedAt).toBe("string");
+    expect(w.events.map((e) => e.event)).toEqual(["comment.edited"]);
+    expect((await w.api.getCard(k.id)).rev).toBe(rev);
+    expect(await said(w.api.editCardComment(made.id, " "))).toBe("400 Comment is empty (delete it instead)");
+    expect(await said(w.api.editCardComment("nope", "x"))).toBe("404 Comment not found");
+    w.as(samAuthor, "owner");
+    expect(await said(w.api.editCardComment(made.id, "not mine"))).toBe("403 You can only edit your own comments");
+    expect((await w.api.cardCommentHistory(made.id)).revisions.map((r) => [r.field, r.oldText, r.cause])).toEqual([["body", "first words", "edit"]]);
+    w.as(jason, "member");
+    expect(await said(w.api.cardCommentHistory(made.id))).toBe("403 Only the room owner or a mod can read a comment's history");
+    await w.api.archiveCard(k.id);
+    expect(await said(w.api.editCardComment(made.id, "after the archive"))).toBe("409 This card is archived");
+    await w.api.deleteCardComment(made.id); // removing is still allowed on an archived card
+    expect(await said(w.api.editCardComment(made.id, "after the delete"))).toBe("409 That comment was deleted");
+  });
+
+  it("delete: mine, or anyone's for the owner and mods; a tombstone; one rev and the count; a repeat writes nothing", async () => {
+    const w = world();
+    const { card: k } = await card(w);
+    const mine = await w.api.postCardComment(k.id, { body: "mine", mentions: [{ type: "agent", id: "a_ren" }] });
+    const other = await w.api.postCardComment(k.id, { body: "also mine" });
+    w.as(samAuthor, "member");
+    expect(await said(w.api.deleteCardComment(mine.id))).toBe("403 Only the author, the room owner or a mod can delete this");
+    w.as(samAuthor, "mod");
+    const rev = (await w.api.getCard(k.id)).rev;
+    w.events.length = 0;
+    await w.api.deleteCardComment(mine.id);
+    expect(w.events.map((e) => e.event)).toEqual(["comment.deleted", "card.updated"]);
+    expect(w.events[0].data).toEqual({ id: mine.id, cardId: k.id, roomId: "r1", seq: mine.seq, author: jason, body: "", createdAt: mine.createdAt, deleted: true });
+    expect(w.events[1].data).toMatchObject({ rev: rev + 1, commentCount: 1 });
+    await w.api.deleteCardComment(mine.id); // a repeat
+    expect(w.events).toHaveLength(2);
+    expect((await w.api.listCardComments(k.id)).comments.map((c) => [c.body, c.deleted === true])).toEqual([["also mine", false], ["", true]]);
+    expect((await w.api.cardCommentHistory(mine.id)).revisions.map((r) => [r.oldText, r.cause, r.by.id])).toEqual([["mine", "delete", "u_sam"]]);
+    w.as(jason, "member");
+    await w.api.deleteCardComment(other.id);
+    expect(await w.api.getCard(k.id)).not.toHaveProperty("commentCount"); // none left: the field is gone
+  });
+
+  it("paging: newest first on seq, `before` a seq, 50 by default, no comment twice", async () => {
+    const w = world();
+    const { card: k } = await card(w);
+    for (let i = 1; i <= 55; i++) await w.api.postCardComment(k.id, { body: `n${i}` });
+    const first = await w.api.listCardComments(k.id);
+    expect([first.comments.length, first.hasMore, first.comments[0].body, first.comments[49].body]).toEqual([50, true, "n55", "n6"]);
+    const rest = await w.api.listCardComments(k.id, { before: String(first.comments[49].seq), limit: 50 });
+    expect([rest.comments.map((c) => c.body), rest.hasMore]).toEqual([["n5", "n4", "n3", "n2", "n1"], false]);
+    expect(await said(w.api.listCardComments("nope"))).toBe("404 Card not found");
   });
 });

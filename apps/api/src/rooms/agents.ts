@@ -31,8 +31,12 @@
 // (rooms/role-races.test.ts).
 // How to tell it works: rooms/agents.test.ts (the "A2 repair 2" tests use testing/race.ts for the remove race; "rule F"
 // for the siblings).
+// PHASE3-SPEC B5 (2026-12-03): every removal here (removeRoomAgent, updateRoomAgent's block, policy off) ends its
+// transaction with boards/release.ts releaseSeat, so the cards the agent was assigned to let go of it (one board rev,
+// card.updated after commit) and a re-added agent starts clean (boards/assignees.test.ts "every way out of a room").
 // What makes it stale: A3 (scope starts deciding reads), A4a (the hub consumes agent.access), A5b (room audit reads
-// room.agent.* rows), a join-request queue (Phase 3), or agents getting roles above member.
+// room.agent.* rows), a join-request queue (Phase 3), or agents getting roles above member; M1's removeMember (it
+// becomes the one path that deletes a member row, and the one caller of releaseSeat).
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type {
   Actor, AgentPermissions, AgentPolicy, AgentScope, RoomAgentSettings, RoomAgentState, RoomMember, RoomRole, RoomSettingsView,
@@ -49,6 +53,7 @@ import {
 import { DEFAULT_AGENT_PERMISSIONS, agentPerms, scopeOf, toPermissionsJson } from "../core/access.js";
 import { nowOf, stamp, type Clocked } from "../core/clock.js";
 import type { Tx } from "../core/names.js";
+import { announceReleased, releaseSeat } from "../boards/release.js";
 
 export const AGENT_MAX_LIMIT = 20;
 export const AGENT_SETTINGS_DEFAULTS: RoomAgentSettings = { policy: "mods", max: 5, maxPerOwner: 2 };
@@ -186,7 +191,7 @@ export async function updateRoomSettings(
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   if (isDm(room)) throw new HttpError(403, DM_NO_SETTINGS);
   if (member.role !== "owner") throw new HttpError(403, OWNER_ONLY_SETTINGS);
-  const { settings, removed } = await ctx.db.transaction(async (tx) => {
+  const { settings, removed, released } = await ctx.db.transaction(async (tx) => {
     await lockRoom(tx, roomId);
     // Outside review 2026-12-02, H5: my role again, under the lock: an owner whose hand-off committed since
     // requireMember is a mod now, and changed the settings anyway. The same answers as above for what is found.
@@ -200,9 +205,13 @@ export async function updateRoomSettings(
       for (const r of rows) await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${r.memberId}`);
     }
     await audit(tx, ctx, actor, "room.settings", meta, roomId, `room:${roomId}`);
-    return { settings, removed };
+    // PHASE3-SPEC B5: the cards those agents were assigned to let go of them (boards/release.ts), last: board locks
+    // come after every member row (LOCK ORDER step 3b).
+    const released = await releaseSeat(tx, ctx, actor, removed.map((r) => ({ roomId, member: { type: "agent" as const, id: r.id } })));
+    return { settings, removed, released };
   });
   await announceRemoved(ctx, roomId, removed);
+  await announceReleased(ctx, released);
   return { agents: settings };
 }
 
@@ -476,7 +485,7 @@ export async function updateRoomAgent(
     // says the same (else the write below is what brings it in line). Siblings were bound when this standing was set.
     if (state && setBy === state.setBy && sameStanding(state, next)
       && (!membership || (!next.blocked && sameStanding({ ...agentPerms(membership), blocked: false }, next)))) {
-      return { saved: state, before, after: null, inRoom: !!membership, siblings: [], noop: true };
+      return { saved: state, before, after: null, inRoom: !!membership, siblings: [], noop: true, released: [] };
     }
     const values = { ...next, setBy, at: stamp(ctx) };
     const [saved] = await tx
@@ -505,7 +514,12 @@ export async function updateRoomAgent(
     // the events below. Until an agent's member.updated reaches the hub its sockets still hold the old grant, and an
     // event another request publishes in that gap would be judged by it (a database round trip per agent, before).
     const afterView = after ? await memberView(tx, after) : null;
-    return { saved, before, after: afterView, inRoom: !!after, siblings, noop: false };
+    // PHASE3-SPEC B5: a block takes the agent out of the room, so its cards let go of it (boards/release.ts); last,
+    // after every standing and member row this transaction writes (LOCK ORDER step 3b).
+    const released = membership && next.blocked
+      ? await releaseSeat(tx, ctx, actor, [{ roomId, member: { type: "agent", id: agentId } }])
+      : [];
+    return { saved, before, after: afterView, inRoom: !!after, siblings, noop: false, released };
   });
 
   if (out.noop) return (await toStateViews(ctx.db, [{ state: out.saved, inRoom: out.inRoom }]))[0];
@@ -521,6 +535,7 @@ export async function updateRoomAgent(
     await publish(ctx, { event: "member.updated", roomId, data: s.after, at: nowOf(ctx).toISOString() });
     await announceAgentAccess(ctx, s.after.id, "permissions", roomId);
   }
+  await announceReleased(ctx, out.released); // B5: after every member event (it reads the database)
   const [view, ...also] = await toStateViews(ctx.db, [
     { state: out.saved, inRoom: out.inRoom }, ...out.siblings.map((s) => ({ state: s.state, inRoom: true })),
   ]);
@@ -624,7 +639,7 @@ export async function removeRoomAgent(ctx: Ctx, actor: Actor, roomId: string, ag
   await requireMember(ctx.db, roomId, actor);
   if (!isUuid(agentId)) throw new HttpError(404, AGENT_NOT_HERE);
 
-  const view = await ctx.db.transaction(async (tx) => {
+  const { view, released } = await ctx.db.transaction(async (tx) => {
     await lockRoom(tx, roomId); // serialized with adds, permission changes and other removes (see updateRoomAgent)
     const [me] = await tx
       .select({ role: roomMembers.role })
@@ -659,9 +674,12 @@ export async function removeRoomAgent(ctx: Ctx, actor: Actor, roomId: string, ag
         .onConflictDoUpdate({ target: [roomAgentState.roomId, roomAgentState.agentId], set: block });
       await audit(tx, ctx, actor, "room.agent.block", meta, roomId, `agent:${agentId}`); // test crew run 3: its own code
     }
-    return view;
+    // PHASE3-SPEC B5: its cards let go of it (boards/release.ts), last, after the standing row (LOCK ORDER step 3b).
+    const released = membership ? await releaseSeat(tx, ctx, actor, [{ roomId, member: { type: "agent", id: agentId } }]) : [];
+    return { view, released };
   });
   if (view) await announceRemoved(ctx, roomId, [view]);
+  await announceReleased(ctx, released);
 }
 
 /** GET /rooms/:id/agents (room owner and mods): every agent this room has a say over, in the room first, then held. */

@@ -17,14 +17,30 @@
 // card's key: create, restore, move and the column delete that carries cards. An archived card holds no place: the
 // order is told on live cards only, a restore lands after the last LIVE card, a rewrite gives fresh keys to live cards
 // only, and a create or a restore that rewrote its column sends board.reset after its own event, as a move does.
-// How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's, B3a's or B4a's rules or sentences changing
-// (change both), B5's assignees (their methods stay stubs here until then).
+// B5 (2026-12-03), as the API's boards/assignees.ts: assign and unassign a current member of the room (the same 404
+// "No such member" for a stranger, a bad type and an unknown id; a guest's 403; the archived 409s; 10 assignees a
+// card; a repeat writes nothing), one rev and one activity row a change, card.updated to the room, and my cards (live,
+// on a live board, in a room I am in, newest change first). The mock's one viewer is a person, so the agent-only
+// refusals never arise here; it writes no notification and posts no room line (no mock board write posts a line).
+// B6 (2026-12-03), as the API's boards/comments.ts answers a person: a card's comments newest first on seq with
+// `before` and `limit`; a post (the text rule and its sentences, `mentions` by id: its shape, at most 20, never
+// myself, current members only; a guest only the card's assignees and creator; the archived 409s), an edit (mine only,
+// never a removed one, the same text writes nothing, the replaced text kept), a delete (mine, or anyone's for the
+// owner and mods; a tombstone; a repeat writes nothing) and the history (owner and mods). A post and a delete spend one
+// rev, which the card takes with its new commentCount: comment.created | edited | deleted and card.updated go to the
+// room. Kept from a person's comment: its mentions; a guest's are not kept (they only notify, and the mock writes no
+// notification). Never arising here, because the mock's one viewer is a person who sees every card: the hidden-card
+// 404s, "That member can't see this card", the loop guard and an agent's windows. The mock has no rate limit anywhere.
+// How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's, B3a's, B4a's, B5's or B6's rules or
+// sentences changing (change both).
 import {
-  BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_BODY_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX, MAX_AGENT_CARDS_PER_BOARD,
-  MAX_BOARDS_PER_ROOM, MAX_CARDS_PER_BOARD, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS,
+  BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_BODY_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX, COMMENT_BODY_MAX,
+  MAX_AGENT_CARDS_PER_BOARD, MAX_ASSIGNEES, MAX_BOARDS_PER_ROOM, MAX_CARDS_PER_BOARD, MAX_COLUMNS_PER_BOARD, MAX_COMMENT_MENTIONS,
+  NAME_BAD_CHARS, NAME_BLANK_CHARS,
   containsAgentKey, isBlankText, keyBetween, keysAfter, keysSpread, keysWithin, nameCharsProblem,
   type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type CardEventKind, type CardEventView,
-  type CardSummary, type CardView, type RevisionView, type RoomRole, type ServerEvent,
+  type CardSummary, type CardView, type CommentView, type MentionRef, type RevisionView, type RoomMember, type RoomRole,
+  type ServerEvent,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 import type { Phase3Api } from "./phase3";
@@ -64,11 +80,30 @@ const CARD_NOTHING = "Nothing to update (title, body)";
 const HISTORY_MODS_ONLY = "Only the room owner or a mod can read a card's history";
 // B4a's words (boards/cards.ts).
 const BAD_HINT = "before and after must be card ids";
+// B5's words (boards/assignees.ts).
+const NO_SUCH_MEMBER = "No such member";
+const TOO_MANY_ASSIGNEES = `A card holds at most ${MAX_ASSIGNEES} assignees`;
+const MY_CARDS_MAX = 200;
+// B6's words (boards/comments.ts; the mention ones are chat's, chat/service.ts).
+const COMMENT_NOT_FOUND = "Comment not found";
+const COMMENT_EMPTY = "Comment is empty";
+const COMMENT_EMPTY_EDIT = "Comment is empty (delete it instead)";
+const COMMENT_LONG = `Comments max out at ${COMMENT_BODY_MAX} characters`;
+const CANT_MENTION_SELF = "You can't mention yourself";
+const GUESTS_MENTION = "Guests can mention only this card's assignees and creator";
+const ONLY_YOUR_COMMENTS = "You can only edit your own comments";
+const COMMENT_DELETED = "That comment was deleted";
+const DELETE_RIGHTS = "Only the author, the room owner or a mod can delete this";
+const COMMENT_HISTORY_MODS_ONLY = "Only the room owner or a mod can read a comment's history";
+const MENTION_SHAPE = 'mentions: a list of {type: "user" or "agent", id: a member id}';
+const TOO_MANY_MENTIONS = `mentions: at most ${MAX_COMMENT_MENTIONS}`;
+const notInRoom = (id: string) => `Not in this room: ${id}`;
 
 export type MockBoardsApi = Pick<Phase3Api,
   "listBoards" | "createBoard" | "getBoard" | "updateBoard" | "addColumn" | "updateColumn" | "moveColumn" | "deleteColumn"
   | "createCard" | "getCard" | "updateCard" | "moveCard" | "archiveCard" | "restoreCard" | "listArchivedCards" | "cardActivity"
-  | "cardHistory">;
+  | "cardHistory" | "assignCard" | "unassignCard" | "myCards"
+  | "listCardComments" | "postCardComment" | "editCardComment" | "deleteCardComment" | "cardCommentHistory">;
 
 export interface MockBoardsDeps {
   wait: (ms?: number) => Promise<void>;
@@ -76,12 +111,16 @@ export interface MockBoardsDeps {
   /** The room as I'm in it (404 otherwise): whether it is a DM and my role. */
   room: (roomId: string) => { id: string; dm?: boolean; myRole: RoomRole };
   me: () => Author;
+  /** B5: the room's current members (who can be assigned). Absent: only me. */
+  members?: (roomId: string) => readonly RoomMember[];
   emit: (event: ServerEvent["event"], roomId: string, data: unknown) => void;
   now?: () => number;
 }
 
-/** A card as the mock keeps it: its summary (archived marked), body, the texts edits replaced and its activity. */
-interface Card { summary: CardSummary; body: string; revisions: RevisionView[]; events: CardEventView[] }
+/** B6: a comment as the mock keeps it: its view (a removed one is the tombstone) and the texts edits and a delete replaced. */
+interface Comment { view: CommentView; revisions: RevisionView[] }
+/** A card as the mock keeps it: its summary (archived marked), body, the texts edits replaced, its activity, its comments. */
+interface Card { summary: CardSummary; body: string; revisions: RevisionView[]; events: CardEventView[]; comments: Comment[] }
 interface Board { summary: BoardSummary; description: string | null; columns: BoardColumn[]; cards: Card[]; nextNumber: number }
 
 const refuse = (status: number, sentence: string): never => { throw new ApiRequestError(status, sentence); };
@@ -117,6 +156,34 @@ function cardBody(raw: unknown): string {
   if (containsAgentKey(raw)) refuse(400, "Text can't carry an agent key");
   if (raw.length > CARD_BODY_MAX) refuse(400, CARD_BODY_LONG);
   return raw;
+}
+
+/** B6: the API's commentBody: the message rule in a comment's words. */
+function commentBody(raw: unknown, empty: string): string {
+  if (typeof raw !== "string") return refuse(400, empty);
+  const body = raw.trim();
+  if (isBlankText(body)) refuse(400, empty);
+  if (body.length > COMMENT_BODY_MAX) refuse(400, COMMENT_LONG);
+  if (body.includes("\u0000")) refuse(400, "Text can't contain the NUL character (U+0000)");
+  if (containsAgentKey(body)) refuse(400, "Text can't carry an agent key");
+  return body;
+}
+
+/** B6: the API's mentionRefs: a list of at most 20 {type, id}, each exactly those two keys; duplicates folded. */
+function mentionRefs(input: unknown): MentionRef[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) return refuse(400, MENTION_SHAPE);
+  if (input.length > MAX_COMMENT_MENTIONS) refuse(400, TOO_MANY_MENTIONS);
+  const out = new Map<string, MentionRef>();
+  input.forEach((item: unknown, i) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) refuse(400, MENTION_SHAPE);
+    const extra = Object.keys(item as object).filter((k) => k !== "type" && k !== "id");
+    if (extra.length) refuse(400, `Unknown field: ${extra.map((k) => `mentions[${i}].${k}`).join(", ")}`);
+    const { type, id } = item as Record<string, unknown>;
+    if ((type !== "user" && type !== "agent") || typeof id !== "string" || !id.trim()) refuse(400, MENTION_SHAPE);
+    out.set(`${type as string}:${id as string}`, { type: type as MentionRef["type"], id: id as string });
+  });
+  return [...out.values()];
 }
 
 function descriptionOf(raw: unknown): string | null {
@@ -222,6 +289,41 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
     if (byAgent && liveCards(b).filter((k) => k.summary.createdBy.isAgent).length >= MAX_AGENT_CARDS_PER_BOARD) refuse(409, AGENTS_SHARE_FULL);
   }
   const page = <T>(rows: T[], limit = 50) => ({ rows: rows.slice(0, limit), hasMore: rows.length > limit });
+  // ---- B5: assignees
+  const sameMember = (a: { type: string; id: string }, type: string, id: string) => a.type === type && a.id === id;
+  /** The (type, id) a call names, as a current member of the room; anything else is the API's one 404. */
+  function memberOf(roomId: string, type: string, id: string): Author {
+    const me = deps.me();
+    const all: readonly (RoomMember | Author)[] = deps.members?.(roomId) ?? [me];
+    const m = type === "user" || type === "agent" ? all.find((x) => sameMember(x, type, id)) : undefined;
+    if (!m) return refuse(404, NO_SUCH_MEMBER);
+    return {
+      type: m.type, id: m.id, name: m.name, isAgent: m.isAgent,
+      ...(m.ownerName ? { ownerName: m.ownerName } : {}), ...(m.ownerId ? { ownerId: m.ownerId } : {}),
+    };
+  }
+
+  // ---- B6: comments
+  let commentSeq = 0;
+  /** The comment, its card and board and my role, or the API's 404 (a comment in a room I'm not in reads as unknown). */
+  function commentFor(commentId: string): { b: Board; k: Card; c: Comment; role: RoomRole } {
+    for (const b of boards) {
+      for (const k of b.cards) {
+        const c = k.comments.find((x) => x.view.id === commentId);
+        if (!c) continue;
+        try { return { b, k, c, role: deps.room(b.summary.roomId).myRole }; } catch { return refuse(404, COMMENT_NOT_FOUND); }
+      }
+    }
+    return refuse(404, COMMENT_NOT_FOUND);
+  }
+  /** A post or a delete: one rev, which the card takes with its new count of comments that were not removed. */
+  function countComments(b: Board, k: Card) {
+    bump(b);
+    const n = k.comments.filter((c) => !c.view.deleted).length;
+    const { commentCount: _old, ...rest } = k.summary;
+    k.summary = { ...rest, rev: b.summary.rev, ...(n ? { commentCount: n } : {}) };
+  }
+  const isMine = (c: Comment) => { const me = deps.me(); return c.view.author.type === me.type && c.view.author.id === me.id; };
 
   return {
     async listBoards(roomId, opts = {}) {
@@ -383,7 +485,7 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
           id, boardId, roomId: b.summary.roomId, columnId: column.id, number: b.nextNumber++, title, position: placed.keys[0],
           version: 1, rev: b.summary.rev, assignees: [], createdBy: me, createdAt: at, updatedAt: at,
         },
-        body, revisions: [], events: [],
+        body, revisions: [], events: [], comments: [],
       };
       k.events.push({ id: ++seq, boardId, cardId: id, actor: me, kind: "card.created", data: { columnId: column.id }, at });
       b.cards.push(k);
@@ -499,6 +601,126 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       const { k, role } = cardFor(cardId);
       if (role !== "owner" && role !== "mod") refuse(403, HISTORY_MODS_ONLY);
       return { targetType: "card", targetId: k.summary.id, revisions: clone(k.revisions) };
+    },
+
+    // ---- B5: assignees, as boards/assignees.ts answers a person
+    async assignCard(cardId, type, memberId) {
+      await deps.wait(); deps.requireSession();
+      const { b, k, role } = cardFor(cardId); // the card's 404 first
+      const target = memberOf(b.summary.roomId, type, memberId); // then the member's
+      mayWork(role);
+      writable(b);
+      if (k.summary.archived) refuse(409, CARD_ARCHIVED);
+      if (k.summary.assignees.some((a) => sameMember(a, type, memberId))) return viewOfCard(k); // a repeat: nothing written
+      if (k.summary.assignees.length >= MAX_ASSIGNEES) refuse(409, TOO_MANY_ASSIGNEES);
+      cardWrite(b, k, "card.assigned", { memberType: type, memberId }, { assignees: [...k.summary.assignees, target] });
+      deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      return viewOfCard(k);
+    },
+
+    async unassignCard(cardId, type, memberId) {
+      await deps.wait(); deps.requireSession();
+      const { b, k, role } = cardFor(cardId);
+      // A current member, or someone still on the card: anyone else is unknown.
+      const on = k.summary.assignees.some((a) => sameMember(a, type, memberId));
+      if (!on) memberOf(b.summary.roomId, type, memberId);
+      mayWork(role);
+      writable(b);
+      if (k.summary.archived) refuse(409, CARD_ARCHIVED);
+      if (!on) return viewOfCard(k);
+      cardWrite(b, k, "card.unassigned", { memberType: type, memberId }, { assignees: k.summary.assignees.filter((a) => !sameMember(a, type, memberId)) });
+      deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      return viewOfCard(k);
+    },
+
+    // ---- B6: comments, as boards/comments.ts answers a person
+    async listCardComments(cardId, opts = {}) {
+      await deps.wait(40); deps.requireSession();
+      const { k } = cardFor(cardId);
+      const before = opts.before === undefined ? Infinity : Number(opts.before);
+      const p = page(k.comments.filter((c) => c.view.seq < before).sort((x, y) => y.view.seq - x.view.seq), opts.limit);
+      return { comments: p.rows.map((c) => clone(c.view)), hasMore: p.hasMore };
+    },
+
+    async postCardComment(cardId, req) {
+      await deps.wait(); deps.requireSession();
+      const { b, k, role } = cardFor(cardId); // the card's 404 first; every role may comment, a guest too
+      const body = commentBody(req.body, COMMENT_EMPTY);
+      const refs = mentionRefs(req.mentions);
+      const me = deps.me();
+      if (refs.some((r) => sameMember(r, me.type, me.id))) refuse(400, CANT_MENTION_SELF);
+      writable(b);
+      if (k.summary.archived) refuse(409, CARD_ARCHIVED);
+      const all: readonly (RoomMember | Author)[] = deps.members?.(b.summary.roomId) ?? [me];
+      const missing = refs.find((r) => !all.some((m) => sameMember(m, r.type, r.id)));
+      if (missing) refuse(400, notInRoom(missing.id));
+      const guest = role === "guest";
+      const guestMay = [...k.summary.assignees, k.summary.createdBy];
+      if (guest && refs.some((r) => !guestMay.some((m) => sameMember(m, r.type, r.id)))) refuse(400, GUESTS_MENTION);
+      const c: Comment = {
+        view: {
+          id: nextId("cm"), cardId: k.summary.id, roomId: b.summary.roomId, seq: ++commentSeq, author: me, body,
+          // A guest's mentions only notify and are not kept, so no read shows them (the API's rule).
+          ...(refs.length && !guest ? { mentions: refs } : {}),
+          createdAt: iso(),
+        },
+        revisions: [],
+      };
+      k.comments.push(c);
+      countComments(b, k);
+      deps.emit("comment.created", b.summary.roomId, clone(c.view));
+      deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      return clone(c.view);
+    },
+
+    async editCardComment(commentId, text) {
+      await deps.wait(); deps.requireSession();
+      const { b, k, c } = commentFor(commentId);
+      if (!isMine(c)) refuse(403, ONLY_YOUR_COMMENTS);
+      if (c.view.deleted) refuse(409, COMMENT_DELETED);
+      const body = commentBody(text, COMMENT_EMPTY_EDIT);
+      if (body === c.view.body) return clone(c.view);
+      writable(b);
+      if (k.summary.archived) refuse(409, CARD_ARCHIVED);
+      const at = iso();
+      c.revisions.push({ id: ++seq, field: "body", oldText: c.view.body, cause: "edit", by: deps.me(), at });
+      c.view = { ...c.view, body, editedAt: at };
+      deps.emit("comment.edited", b.summary.roomId, clone(c.view));
+      return clone(c.view);
+    },
+
+    async deleteCardComment(commentId) {
+      await deps.wait(); deps.requireSession();
+      const { b, k, c, role } = commentFor(commentId);
+      if (!isMine(c) && role !== "owner" && role !== "mod") refuse(403, DELETE_RIGHTS);
+      if (c.view.deleted) return; // a repeat: nothing written
+      c.revisions.push({ id: ++seq, field: "body", oldText: c.view.body, cause: "delete", by: deps.me(), at: iso() });
+      const { id, cardId, roomId, seq: at, author, createdAt } = c.view;
+      c.view = { id, cardId, roomId, seq: at, author, body: "", createdAt, deleted: true };
+      countComments(b, k);
+      deps.emit("comment.deleted", b.summary.roomId, clone(c.view));
+      deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+    },
+
+    async cardCommentHistory(commentId) {
+      await deps.wait(40); deps.requireSession();
+      const { c, role } = commentFor(commentId);
+      if (role !== "owner" && role !== "mod") refuse(403, COMMENT_HISTORY_MODS_ONLY);
+      return { targetType: "comment", targetId: c.view.id, revisions: clone(c.revisions) };
+    },
+
+    async myCards(roomId) {
+      await deps.wait(40); deps.requireSession();
+      if (roomId !== undefined) { try { deps.room(roomId); } catch { refuse(404, ROOM_NOT_FOUND); } }
+      const me = deps.me();
+      const inMyRooms = (b: Board) => { try { deps.room(b.summary.roomId); return true; } catch { return false; } };
+      return boards
+        .filter((b) => !b.summary.archived && (roomId === undefined || b.summary.roomId === roomId) && inMyRooms(b))
+        .flatMap((b) => liveCards(b))
+        .filter((k) => k.summary.assignees.some((a) => sameMember(a, me.type, me.id)))
+        .sort((x, y) => (x.summary.updatedAt > y.summary.updatedAt ? -1 : x.summary.updatedAt < y.summary.updatedAt ? 1 : x.summary.id > y.summary.id ? -1 : 1))
+        .slice(0, MY_CARDS_MAX)
+        .map(summaryOfCard);
     },
   };
 }

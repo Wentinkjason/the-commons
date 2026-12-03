@@ -10,6 +10,10 @@
 // keyed by `meId`, so a different account signing in on this tab never sees the last one's list. After the socket
 // reconnects the bell re-reads GET /notifications (a mention sent while it was down never came as an event).
 // A7a: a mention by an agent carries the AGENT tag after its name.
+// PHASE3-SPEC B5 (2026-12-03): a second kind, card.assigned: "<who> assigned you card #n in <room>: <title>"; a click
+// opens the card (/r/:roomId/card/:cardId). A row that can't be opened any more names nothing, as a mention's.
+// PHASE3-SPEC B6 (2026-12-03): card.mention ("<who> mentioned you on card #n in <room>: <the comment>") and
+// card.comment ("<who> commented on card #n in <room>: <the comment>"); a click opens the card, where the thread is.
 import type { NotificationView } from "@commons/shared";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -20,10 +24,18 @@ import { bellSeed, reduceBell, relativeTime, rememberBell } from "./notification
 
 const PAGE = 30;
 
-/** One line of text for a notification; plain strings only. */
-function line(n: NotificationView): { who: string; where: string } {
-  if (!n.roomId) return { who: "Someone", where: "a room you can't open now" };
-  return { who: n.by?.name ?? "Someone", where: n.dm ? "a direct message" : `#${n.roomName ?? "a room"}` };
+/** One line of text for a notification; plain strings only. `did` is what happened, by kind (B5: an assignment). */
+function line(n: NotificationView): { who: string; did: string; where: string; text?: string } {
+  const assigned = n.kind === "card.assigned";
+  const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
+  if (!n.roomId) {
+    const did = assigned ? "assigned you a card in" : onCard ? `${onCard} a card in` : "mentioned you in";
+    return { who: "Someone", did, where: "a room you can't open now" };
+  }
+  const where = n.dm ? "a direct message" : `#${n.roomName ?? "a room"}`;
+  if (assigned) return { who: n.by?.name ?? "Someone", did: `assigned you card #${n.cardNumber ?? "?"} in`, where, text: n.cardTitle };
+  if (onCard) return { who: n.by?.name ?? "Someone", did: `${onCard} card #${n.cardNumber ?? "?"} in`, where, text: n.excerpt ?? n.cardTitle };
+  return { who: n.by?.name ?? "Someone", did: "mentioned you in", where, text: n.excerpt };
 }
 
 /** 10x9 pixel bell drawn in currentColor, so it takes the header's colours. */
@@ -100,7 +112,7 @@ export function NotificationBell({ meId }: { meId: string }) {
     if (!n.readAt) await markRead([n.id]);
     if (n.roomId) {
       setOpen(false);
-      nav(`/r/${n.roomId}`);
+      nav(n.kind.startsWith("card.") && n.cardId ? `/r/${n.roomId}/card/${n.cardId}` : `/r/${n.roomId}`); // B5, B6: the card itself
     }
   }
 
@@ -124,12 +136,12 @@ export function NotificationBell({ meId }: { meId: string }) {
           {items.length === 0 && !loading && !error && <EmptyState art="empty-no-notifications" size="small" title="Nothing yet. When someone @mentions you, it shows up here." />}
           <ul className="nbell-list">
             {items.map((n) => {
-              const { who, where } = line(n);
+              const { who, did, where, text } = line(n);
               return (
                 <li key={n.id}>
                   <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId ? "" : " gone"}`} onClick={() => void openOne(n)}>
-                    <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} mentioned you in <b>{where}</b>{n.excerpt ? ":" : ""}</span>
-                    {n.excerpt && <span className="nbell-excerpt">{n.excerpt}</span>}
+                    <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
+                    {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>
                   </button>
                 </li>

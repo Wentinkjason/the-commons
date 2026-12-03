@@ -11,15 +11,31 @@
 // B4b (2026-12-03): MOVE TO (components/CardMoveMenu.tsx, always open here) for anyone who may work on a live card: the
 // board's other columns, and UP, DOWN, TOP, BOTTOM in its column, with a line saying where the card is now. It needs
 // the board behind the dialog (`view`) to know the columns and what is above and below the card.
+// B5 (2026-12-03): ASSIGNED TO (components/CardAssignees.tsx): who the card is assigned to, REMOVE beside each, and the
+// ASSIGN control with the room's current members to pick from; an assignment's answer goes into the dialog and onto the
+// board like any other write of mine, and another person's arrives as card.updated (the dialog reads the card again).
 // How to tell it works: e2e/card-moves.mjs (a move from the dialog), e2e/cards.mjs (the dialog by its address, an edit with a stale version shows the reload
-// message, phone width); live/board-state.test.ts (the board's rules for the answers).
-// What makes it stale: B5's assignees and B6's comments (they join the dialog), Markdown rendering of the body if ever wanted (a decision, then a sanitiser, not innerHTML).
+// message, phone width), e2e/assignees.mjs (assigning and removing from the dialog); live/board-state.test.ts (the board's rules for the answers).
+// B6 (2026-12-03): COMMENTS (components/CardComments.tsx) under the assignees: the thread, the composer with its
+// MENTION list, EDIT and DELETE. Everyone in the room may comment, a guest too, so it shows whoever may open the card;
+// on an archived card or board comments can only be removed. Text typed there and not sent counts as unsaved: closing
+// the dialog asks first, as it does for an unsaved edit (e2e/card-comments.mjs).
+// Review fixes (2026-12-03): every copy of the card that lands here (a read, my write's answer) goes through newerCard
+// (live/board-state.ts), so a late answer can't put an older assignee list back; with anything typed and not saved, a
+// reload or closing the tab asks first (beforeunload); DISCARD also forgets the comment kept for this card.
+// What makes it stale: Markdown rendering of the body if ever wanted (a decision, then a sanitiser, not innerHTML).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  CARD_BODY_MAX, CARD_TITLE_MAX, type BoardColumn, type BoardView, type CardSummary, type CardView, type MoveCardRequest,
+  CARD_BODY_MAX, CARD_TITLE_MAX, type BoardColumn, type BoardView, type CardSummary, type CardView, type MemberType, type MoveCardRequest,
+  type RoomMember,
 } from "@commons/shared";
 import { api } from "../api/client";
+import { commentDraftKey } from "../live/comments";
+import { newerCard } from "../live/board-state";
 import { AgentModal, InlineConfirm } from "./AgentModal";
+import { saveDraft } from "./composer-draft";
+import { CardAssignees } from "./CardAssignees";
+import { CardComments } from "./CardComments";
 import { CardMoveMenu } from "./CardMoveMenu";
 
 export interface CardDialogProps {
@@ -28,8 +44,14 @@ export interface CardDialogProps {
   columns: BoardColumn[];
   /** B4b: the board behind the dialog, once read: the MOVE TO menu needs its columns and cards. */
   view?: BoardView;
+  /** B5: the room's current members, for the ASSIGN control. */
+  members: readonly RoomMember[];
   /** May I write (not a guest, the board not archived)? */
   work: boolean;
+  /** B6: who I am and my role in the room (a guest comments too), and whether the board behind is archived. */
+  meId: string;
+  role?: string;
+  boardArchived?: boolean;
   onClose: () => void;
   /** My own write's answer, for the board behind the dialog. */
   onAnswer: (card: CardSummary) => void;
@@ -39,7 +61,7 @@ export interface CardDialogProps {
 
 const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "That didn't work. Try again.");
 
-export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAnswer, onMoved }: CardDialogProps) {
+export function CardDialog({ roomId, cardId, columns, view, members, work, meId, role, boardArchived, onClose, onAnswer, onMoved }: CardDialogProps) {
   const [card, setCard] = useState<CardView>();
   const [missing, setMissing] = useState<string>();
   const [editing, setEditing] = useState(false);
@@ -52,11 +74,13 @@ export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAns
   // Escape, the scrim and the X close the modal; with typed text unsaved they ask first (review 2026-12-03: a reflex
   // Escape threw away up to 10,000 typed characters). The confirm is an alertdialog, so the modal leaves Escape to it.
   const [discardAsk, setDiscardAsk] = useState(false);
+  // B6: a comment typed and not sent (CardComments tells us), which closing would lose too.
+  const [commentTyped, setCommentTyped] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const c = await api.getCard(cardId);
-      setCard((prev) => (prev && prev.id === c.id && prev.rev > c.rev ? prev : c));
+      setCard((prev) => newerCard(prev, c));
       setMissing(undefined);
       return c;
     } catch (e) {
@@ -93,7 +117,9 @@ export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAns
     setError(undefined);
     try {
       const out = await fn();
-      setCard(out);
+      // An answer can land after a newer read of the card (an assign's answer waits on its notification and room
+      // line while card.updated for someone else's later change arrives): keep the higher rev, as load() does.
+      setCard((prev) => newerCard(prev, out));
       onAnswer(out);
       return out;
     } catch (e) {
@@ -111,6 +137,10 @@ export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAns
     return !!out;
   }
 
+  /** B5: assign and unassign; the answer goes into the dialog and onto the board; a refusal shows the API's sentence. */
+  const assign = async (type: MemberType, id: string) => !!(await write(() => api.assignCard(cardId, type, id)));
+  const unassign = async (type: MemberType, id: string) => !!(await write(() => api.unassignCard(cardId, type, id)));
+
   async function save(e: FormEvent) {
     e.preventDefault();
     setStale(false);
@@ -118,7 +148,7 @@ export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAns
     setError(undefined);
     try {
       const out = await api.updateCard(cardId, { version, title, body });
-      setCard(out);
+      setCard((prev) => newerCard(prev, out));
       onAnswer(out);
       setEditing(false);
     } catch (err) {
@@ -141,8 +171,20 @@ export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAns
   }
 
   const column = card && columns.find((c) => c.id === card.columnId);
-  const dirty = editing && !!card && (title !== card.title || body !== card.body);
+  const dirty = (editing && !!card && (title !== card.title || body !== card.body)) || commentTyped;
   const close = () => { if (dirty) setDiscardAsk(true); else onClose(); };
+  // DISCARD means what it says: the comment kept in this tab for this card goes too.
+  const discard = () => { saveDraft(commentDraftKey(meId, cardId), { text: "", picked: [] }); onClose(); };
+
+  // A reload or closing the tab with something typed and not saved asks first, in the browser's own words. (Back is a
+  // route change, which this BrowserRouter can't stop; the comment's text is kept per card in this tab and comes back
+  // when the card is opened again.)
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [dirty]);
   const heading = card ? `CARD #${card.number}` : "CARD";
 
   return (
@@ -163,7 +205,7 @@ export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAns
           </label>
           {error && <p className="board-error" role="alert">{error}</p>}
           {discardAsk && (
-            <InlineConfirm ask="Close without saving? What you typed here will be lost." go="DISCARD" onGo={onClose} onCancel={() => setDiscardAsk(false)} />
+            <InlineConfirm ask="Close without saving? What you typed here will be lost." go="DISCARD" onGo={discard} onCancel={() => setDiscardAsk(false)} />
           )}
           <div className="board-form-buttons">
             {stale ? (
@@ -182,6 +224,7 @@ export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAns
             {card.createdBy.isAgent ? " (agent)" : ""}
           </p>
           {card.body ? <p className="card-body">{card.body}</p> : <p className="card-body muted">No text yet.</p>}
+          <CardAssignees card={card} members={members} work={work} busy={busy} onAssign={assign} onUnassign={unassign} />
           {error && <p className="board-error" role="alert">{error}</p>}
           {work && !card.archived && view && view.board.id === card.boardId && (
             <CardMoveMenu card={card} view={view} busy={busy} onMove={move} inline />
@@ -197,6 +240,17 @@ export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAns
             </div>
           )}
         </div>
+      )}
+      {/* B6: the thread last, under the card's own controls (it is the part that grows). It stays mounted while the
+          card is being edited, so a comment typed and not sent is not lost by pressing EDIT. */}
+      {card && (
+        <CardComments
+          roomId={roomId} card={card} members={members} meId={meId} role={role}
+          open={!card.archived && !boardArchived} onDraft={setCommentTyped}
+        />
+      )}
+      {card && !editing && discardAsk && (
+        <InlineConfirm ask="Close without sending? What you typed here will be lost." go="DISCARD" onGo={discard} onCancel={() => setDiscardAsk(false)} />
       )}
     </AgentModal>
   );

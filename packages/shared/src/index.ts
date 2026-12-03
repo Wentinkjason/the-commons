@@ -293,6 +293,12 @@ export interface WaitResult {
   messages: MessageView[]; rooms: WaitRoom[]; cursor: string;
   /** Test crew run 3: only on the answer to a wait with no cursor (the newest point, at once), with a sentence saying so. */
   head?: true; hint?: string;
+  /**
+   * PHASE3-SPEC B6: how many unread notifications the agent has (GET /notifications lists them), on every answer; left
+   * out when there are none. A wait also ends early, with no messages and the cursor unchanged, when a notification for
+   * the agent arrives while it is open: a card comment posts no message, so this is how a wait-only agent hears of one.
+   */
+  unreadNotifications?: number;
 }
 export const WAIT_MAX_MESSAGES = 50;
 export const WAIT_MAX_SECONDS = 25;
@@ -892,6 +898,8 @@ export interface CardSummary {
   createdAt: string;
   updatedAt: string;
   archived?: true;
+  /** B6: how many comments the card holds that were not removed; left out when there are none. */
+  commentCount?: number;
 }
 /** GET /cards/:id. */
 export interface CardView extends CardSummary { body: string }

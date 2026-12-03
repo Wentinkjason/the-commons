@@ -24,8 +24,15 @@
 // and adds and renames a column, the other sees both without a reload; phone width; nothing scrolls sideways),
 // e2e/cards.mjs (a card made by one person shows for the other without a reload; the dialog by its address; the stale
 // edit's reload message; phone width).
-// What makes it stale: B5's assignees on the cards, the description's agent rule changing, DOCS joining the switch, drag
-// (it must send the intents the menu sends).
+// B5 (2026-12-03): a card on the board says who it is assigned to in one short line under it ("Assigned to Avery and
+// Blake": live/assignees.ts), the card dialog gets the room's members for its ASSIGN control, and MY CARDS in the board
+// bar opens the list of this room's cards assigned to me (components/MyCards.tsx, GET /cards/mine). An assignment by
+// someone else arrives as card.updated like any other card change.
+// B6 (2026-12-03): a card on the board says how many comments it holds, in words ("3 comments": live/comments.ts;
+// the number is CardSummary.commentCount and follows card.updated like every other card change), and the card dialog
+// gets who I am, my role and whether the board is archived for its COMMENTS section (components/CardComments.tsx).
+// What makes it stale: the description's agent rule changing, DOCS joining the switch, drag (it must send the intents
+// the menu sends).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -37,8 +44,11 @@ import {
   applyBoardEvent, applyBoardList, applyBoardRead, applyBoardSummary, applyCardAnswer, canChangeBoard, canWork, cardsIn, pickBoard,
   type ShownBoard,
 } from "../live/board-state";
+import { assignedLine } from "../live/assignees";
+import { commentCountWords } from "../live/comments";
 import { CardDialog } from "./CardDialog";
 import { CardMoveMenu } from "./CardMoveMenu";
+import { MyCards } from "./MyCards";
 import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
@@ -66,6 +76,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [mineOpen, setMineOpen] = useState(false); // B5: the MY CARDS panel
   const work = canWork(room);
   // B3b: a card's address names no board; the card says which (until it has answered, no board is picked for it).
   const [cardBoard, setCardBoard] = useState<{ cardId: string; boardId?: string }>();
@@ -216,7 +227,11 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
           {work && !creating && (
             <button type="button" className="btn pix" onClick={() => { setCreating(true); setError(undefined); }}>+ NEW BOARD</button>
           )}
+          {!room.dm && (
+            <button type="button" className="btn btn-ghost pix my-cards-toggle" aria-expanded={mineOpen} onClick={() => setMineOpen((o) => !o)}>MY CARDS</button>
+          )}
         </div>
+        {mineOpen && <MyCards roomId={room.id} boards={boards} />}
         {creating && (
           <NameForm
             label="New board name" max={BOARD_NAME_MAX} submit="CREATE" busy={busy}
@@ -249,7 +264,8 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
       </div>
       {cardId && !cardPending && (
         <CardDialog
-          key={cardId} roomId={room.id} cardId={cardId} columns={view?.columns ?? []} view={view} work={work && !archivedShown}
+          key={cardId} roomId={room.id} cardId={cardId} columns={view?.columns ?? []} view={view} members={members} work={work && !archivedShown}
+          meId={meId} role={room.myRole} boardArchived={archivedShown}
           onClose={closeCard} onAnswer={onCard} onMoved={() => void reread()}
         />
       )}
@@ -437,6 +453,10 @@ function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last,
                 <span className="card-num pix">#{k.number}</span> <span className="card-chip-title">{k.title}</span>
               </Link>
               {work && <CardMoveMenu card={k} view={view} busy={busy} onMove={(req) => moveCard(k.id, req)} />}
+              {/* B5: who it is assigned to, in words, under the card (names as text). */}
+              {k.assignees.length > 0 && <p className="card-chip-assigned muted small">{assignedLine(k)}</p>}
+              {/* B6: how many comments it holds, in words (nothing at none). */}
+              {commentCountWords(k) && <p className="card-chip-comments muted small">{commentCountWords(k)}</p>}
             </li>
           ))}
         </ol>

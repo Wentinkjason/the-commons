@@ -716,6 +716,22 @@ export const httpApi: CommonsApi = {
     return request("GET", `/cards/${enc(kid)}/activity${qs ? `?${qs}` : ""}`);
   },
   cardHistory: (kid) => request("GET", `/cards/${enc(kid)}/history`),
+  // PHASE3-SPEC B5's routes: the assignee is the (type, id) in the address, never anything in a body.
+  assignCard: (kid, type, memberId) => request("PUT", `/cards/${enc(kid)}/assignees/${enc(type)}/${enc(memberId)}`),
+  unassignCard: (kid, type, memberId) => request("DELETE", `/cards/${enc(kid)}/assignees/${enc(type)}/${enc(memberId)}`),
+  myCards: (roomId) => request("GET", `/cards/mine${roomId ? `?roomId=${enc(roomId)}` : ""}`),
+  // PHASE3-SPEC B6's routes: a card's comments, newest first; `before` is a comment's seq. Mentions go as ids.
+  listCardComments: (kid, opts = {}) => {
+    const q = new URLSearchParams();
+    if (opts.before) q.set("before", opts.before);
+    if (opts.limit) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return request("GET", `/cards/${enc(kid)}/comments${qs ? `?${qs}` : ""}`);
+  },
+  postCardComment: (kid, req) => request("POST", `/cards/${enc(kid)}/comments`, req),
+  editCardComment: (cid, body) => request("PATCH", `/card-comments/${enc(cid)}`, { body }),
+  deleteCardComment: (cid) => request("DELETE", `/card-comments/${enc(cid)}`),
+  cardCommentHistory: (cid) => request("GET", `/card-comments/${enc(cid)}/history`),
   markRead: (id, messageId) => request("POST", `/rooms/${enc(id)}/read`, { messageId }),
 
   openDm: (userId) => request("POST", "/dms", { userId }),

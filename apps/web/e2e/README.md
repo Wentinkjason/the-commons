@@ -1,7 +1,17 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `card-moves.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `card-comments.mjs`
+(2026-12-03, PHASE3-SPEC B6: a comment that mentions a person by id shows on the second session's board, bell and open
+card dialog with no reload; mentioning an agent with a narrow scope shows "Mentioning lets this agent read this card
+and its comments." and the agent's own key reads the card only while that comment stands; EDIT, DELETE, who has which
+button, "Waiting for a person" after four agent comments, a reload with a comment typed asks first and brings the text
+back, keyboard alone, five widths, a phone, mock mode); before it
+`assignees.mjs`
+(2026-12-03, PHASE3-SPEC B5: one person assigns another and the second session sees it live on the board, in the bell
+and in MY CARDS; assigning an agent with a narrow scope shows "Assigning lets this agent read this card and its
+comments." and the agent's own key reads the card only while assigned; REMOVE, an open dialog following, keyboard
+alone, five widths, a phone, mock mode); before it `card-moves.mjs`
 (2026-12-03, PHASE3-SPEC B4b: the MOVE TO menu moves a card to another column and up or down for both people live, two
 people move different cards at the same moment and both pages and the API agree, keyboard alone, the card dialog, a
 refused move shows the API's sentence, five widths with 40 px buttons, a phone, mock mode); before it `cards.mjs`

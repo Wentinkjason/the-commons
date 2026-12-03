@@ -8,6 +8,8 @@
 // Why: three lanes build side by side after C0b; each seam lets a lane add a file and register, so no two lanes edit the
 // same function. Each test registers, proves the call reaches it, and unregisters (no registration leaks between tests).
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite, fake sockets and app.inject; no port).
+// B5 (2026-12-03): the registry test's example kind is `moderation` now (it was `card.assigned`, which boards/
+// assignees.ts registers for real since B5; one builder a kind). M2a must move it again when it registers `moderation`.
 // What makes it stale: a lane needing a hook point none of these gives (add it here, with its test, before the lane).
 import { EventEmitter } from "node:events";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -74,33 +76,33 @@ describe("notification view registry (toViews)", () => {
     const { userId } = await roomWithAgent("full");
     const t = new Date(Date.UTC(2031, 0, 1));
     const rows = await db.insert(notifications).values([
-      { userId, kind: "card.assigned", payload: { cardId: "c1" }, createdAt: t },
+      { userId, kind: "moderation", payload: { cardId: "c1" }, createdAt: t },
       { userId, kind: "mention", payload: {}, createdAt: t },
-      { userId, kind: "card.assigned", payload: { cardId: "c2" }, createdAt: t },
+      { userId, kind: "moderation", payload: { cardId: "c2" }, createdAt: t },
       { userId, kind: "no.such.kind", payload: { secret: "never shown" }, createdAt: t, readAt: t },
     ]).returning();
     const seen: NotificationRow[][] = [];
-    const off = registerNotificationView("card.assigned", async (_db, rs) => {
+    const off = registerNotificationView("moderation", async (_db, rs) => {
       seen.push(rs);
-      return rs.map((r) => ({ id: r.id, kind: "card.assigned", createdAt: r.createdAt.toISOString(), cardId: (r.payload as { cardId: string }).cardId }));
+      return rs.map((r) => ({ id: r.id, kind: "moderation", createdAt: r.createdAt.toISOString(), cardId: (r.payload as { cardId: string }).cardId }));
     });
     try {
       const views = await toViews(db, rows);
       expect(seen).toHaveLength(1); // one call for the kind's rows, batched
       expect(seen[0].map((r) => r.id)).toEqual([rows[0].id, rows[2].id]);
       expect(views.map((v) => v.id)).toEqual(rows.map((r) => r.id));
-      expect(views[0]).toMatchObject({ kind: "card.assigned", cardId: "c1" });
-      expect(views[2]).toMatchObject({ kind: "card.assigned", cardId: "c2" });
+      expect(views[0]).toMatchObject({ kind: "moderation", cardId: "c1" });
+      expect(views[2]).toMatchObject({ kind: "moderation", cardId: "c2" });
       // The mention builder: nothing to open, which main's test crew run 3 (UX 35) says with `closed` (joined 2026-12-02).
       expect(views[1]).toEqual({ id: rows[1].id, kind: "mention", createdAt: t.toISOString(), closed: true });
       expect(views[3]).toEqual({ id: rows[3].id, kind: "no.such.kind", createdAt: t.toISOString(), readAt: t.toISOString() });
-      expect(() => registerNotificationView("card.assigned", async () => [])).toThrow(); // one builder per kind
+      expect(() => registerNotificationView("moderation", async () => [])).toThrow(); // one builder per kind
       expect(() => registerNotificationView("mention", async () => [])).toThrow();
     } finally {
       off();
     }
     const after = await toViews(db, [rows[0]]);
-    expect(after[0]).toEqual({ id: rows[0].id, kind: "card.assigned", createdAt: t.toISOString() } satisfies NotificationView);
+    expect(after[0]).toEqual({ id: rows[0].id, kind: "moderation", createdAt: t.toISOString() } satisfies NotificationView);
   });
 });
 

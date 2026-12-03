@@ -40,6 +40,13 @@
 //      boards WHERE id = $1 FOR UPDATE`, the board lock. Every board, column and card write (B3a, 2026-12-03:
 //      boards/cards.ts, people's and agents' alike; the card is then re-read, unlocked, under it) takes it; nothing
 //      takes a step 1-3 lock after it, and it is taken before any board_columns, cards or card_events row is written.
+//      PHASE3-SPEC B5 (2026-12-03, boards/assignees.ts): assigning an agent takes that agent's row FOR KEY SHARE (step
+//      2) after the room and before the board lock, since the notification it then inserts points at the agent and its
+//      foreign key would take the same lock after the board. And boards/release.ts releaseSeat, called last by every
+//      transaction that deletes a member row for good (leaveRoom, removeRoomAgent, updateRoomAgent's block,
+//      updateRoomSettings' policy off, deleteAgent), locks the boards that held the leaver's cards in one statement
+//      ordered by board id: each caller already holds the room FOR UPDATE, so no board write of that room is in
+//      flight, and two releases can't cross.
 //      One exception to step 2 coming first (corrected 2026-12-02, verifier): inserting or upserting a room_agent_state
 //      row (addAgentToRoom, updateRoomAgent, bindSiblings, removeRoomAgent's block) takes FOR KEY SHARE through its
 //      foreign keys on the agent row and on the owner's users row AFTER state or member rows. It can't close a cycle:

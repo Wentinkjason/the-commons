@@ -10,14 +10,21 @@
 // event.
 // How to tell it works: boards/boards-live.test.ts (three agents, one per scope; the description only under full; no
 // frame with `meta`); boards/cards-live.test.ts (card events per scope, an assignment opening one, a re-added agent).
-// What makes it stale: a new board.* or card.* event (a board one must be named here, or no agent gets it; a card one
-// passes the same isUnitVisible test), B5's assignees (addressed in meta), B6's comment.* hook.
+// What makes it stale: a new board.*, card.* or comment.* event (it must be named here, or no agent gets it).
+// B5 (2026-12-03): an assignment makes the card addressed to the assignee (its key is in the meta's `addressed` list
+// from that event on), and an unassign's one card.updated still names the member just removed there, so it hears the
+// card leave its hands; after that the card is hidden from it again (boards/assignees-live.test.ts).
 // B4a (2026-12-03): a move sends card.updated (through the same test) and, when a column's keys were rewritten,
 // board.reset (ids only, every scope). There is no card.moved live event: card.moved is a history row and a line.
-import type { BoardEvent, ServerEvent } from "@commons/shared";
+// B6 (2026-12-03): comment.created, comment.edited and comment.deleted (a CommentView) carry their CARD's meta and
+// pass the same test: an agent hears a comment only on a card it may see. Its `mentions` are cut as every read cuts
+// them (boards/comments.ts mentionsFor: an agent reads its own id, or every id on its own comment), so a socket never
+// tells an agent which other members a person's comment addressed (boards/comments-live.test.ts).
+import type { BoardEvent, CommentView, ServerEvent } from "@commons/shared";
 import { isUnitVisible, type UnitVisibilityMeta } from "../core/access.js";
 import type { BusMeta } from "../live/bus.js";
 import type { LiveHub, VisibilityHook } from "../live/hub.js";
+import { mentionsFor } from "./comments.js";
 
 export const boardVisibility: VisibilityHook = (ev: ServerEvent, _meta, viewer) => {
   if (ev.event === "board.reset") return ev; // {boardId, rev}: ids only, for every scope
@@ -41,8 +48,18 @@ export const cardVisibility: VisibilityHook = (ev: ServerEvent, meta, viewer) =>
   return isUnitMeta(meta) && isUnitVisible(viewer, meta) ? ev : null;
 };
 
+/** B6: a comment event reaches an agent socket only when it may see the comment's card; `mentions` cut to its own. */
+export const commentVisibility: VisibilityHook = (ev: ServerEvent, meta, viewer) => {
+  if (ev.event !== "comment.created" && ev.event !== "comment.edited" && ev.event !== "comment.deleted") return null;
+  if (!isUnitMeta(meta) || !isUnitVisible(viewer, meta)) return null;
+  const { mentions, ...rest } = ev.data as CommentView;
+  const mine = mentionsFor(`agent:${viewer.memberId}`, `${rest.author.type}:${rest.author.id}`, mentions);
+  return { ...ev, data: mine ? { ...rest, mentions: mine } : rest };
+};
+
 /** livePlugin's onHub for the boards lane (app.ts). */
 export function registerBoardsLive(hub: Pick<LiveHub, "registerVisibility">): void {
   hub.registerVisibility("board.", boardVisibility);
   hub.registerVisibility("card.", cardVisibility);
+  hub.registerVisibility("comment.", commentVisibility);
 }

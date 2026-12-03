@@ -252,6 +252,17 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     tick();
     // B4a (2026-12-03): a move to another column (cards.updated_at, its card_events row and its line, all on the clock).
     ok(await friend.req("POST", `cards/${card.id}/move`, { columnId: board.columns[2].id }));
+    // B5 (2026-12-03): an assignment (card_assignees.at, its notification, its card_events row and its line).
+    tick();
+    ok(await owner.req("PUT", `cards/${card.id}/assignees/user/${friend.id}`));
+    // B6 (2026-12-03): a comment that names someone by id (card_comments.created_at, unit_mentions.at, its
+    // notification), edited (edited_at, unit_revisions.at), and a second one removed (deleted_at).
+    tick();
+    const said = ok(await owner.req("POST", `cards/${card.id}/comments`, { body: "on the clock", mentions: [{ type: "user", id: friend.id }] }), 201).json();
+    const removed = ok(await friend.req("POST", `cards/${card.id}/comments`, { body: "soon removed" }), 201).json();
+    tick();
+    ok(await owner.req("PATCH", `card-comments/${said.id}`, { body: "on the clock, edited" }));
+    ok(await friend.req("DELETE", `card-comments/${removed.id}`), 204);
     tick();
     ok(await friend.req("POST", `cards/${card.id}/archive`));
     ok(await owner.req("PATCH", `boards/${board.board.id}`, { archived: true }));
@@ -294,7 +305,9 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     expect(filled.sort()).toEqual([
       "agents.created_at", "agents.key_created_at", "agents.key_last_used_at",
       "audit_log.at",
-      "board_columns.created_at", "boards.archived_at", "boards.created_at", "card_events.at", "cards.archived_at", "cards.created_at",
+      "board_columns.created_at", "boards.archived_at", "boards.created_at", "card_assignees.at",
+      "card_comments.created_at", "card_comments.deleted_at", "card_comments.edited_at",
+      "card_events.at", "cards.archived_at", "cards.created_at",
       "cards.updated_at",
       "invites.expires_at",
       "message_revisions.replaced_at",
@@ -311,7 +324,7 @@ describe("every timestamp column a write fills comes from the app clock", () => 
       "sessions.created_at", "sessions.expires_at",
       "site_invite_uses.used_at",
       "site_invites.created_at", "site_invites.expires_at", "site_invites.revoked_at",
-      "unit_revisions.at",
+      "unit_mentions.at", "unit_revisions.at",
       "users.created_at",
     ]);
     // main's profile columns were written by the flow above (no timestamp of their own; their audit rows are swept above).

@@ -18,7 +18,7 @@
 // Output: cards-desktop.png, cards-phone.png and cards-<width>.png in a temp folder whose path is printed (kept); with
 // --mockups the first two are also written to docs/mockups. Prints "CARDS PASS: ..." or "CARDS FAIL: ...".
 // Stale when: the labels change (selectors are aria-labels, button text and the board page's classes), the card
-// address moves, or B4a's "Move to" menu and B5's assignees join the card (measure them here too).
+// address moves. B4b's "Move to" menu is measured by card-moves.mjs and B5's assignees by assignees.mjs.
 import { spawn, execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";

@@ -75,8 +75,9 @@ export function recipientWhere(actor: Actor): SQL {
 /**
  * PHASE3-SPEC C0b: one view builder per notification kind. toViews hands each kind's rows (batched, any recipients) to
  * its builder and puts the answers back in row order; a kind with no builder shows only {id, kind, createdAt, readAt}
- * (nothing a stored payload says reaches anyone until a builder decides what may). `mention` is registered below; B5,
- * B6 and M2a register card.assigned, card.mention and card.comment, and moderation from their own files.
+ * (nothing a stored payload says reaches anyone until a builder decides what may). `mention` is registered below;
+ * card.assigned is registered by boards/assignees.ts (B5, 2026-12-03), card.mention and card.comment by
+ * boards/comments.ts (B6, 2026-12-03); M2a registers moderation from its own file.
  * A builder returns one view per row, in the order given.
  */
 export type NotificationViewBuilder = (db: Db, rows: NotificationRow[]) => Promise<NotificationView[]>;
@@ -207,7 +208,8 @@ async function mentionViews(db: Db, rows: NotificationRow[]): Promise<Notificati
 
 registerNotificationView("mention", mentionViews);
 
-async function unreadCount(db: Db, actor: Actor): Promise<number> {
+/** How many of `actor`'s notifications are unread (the bell's number; B6: chat/wait.ts answers it to a waiting agent). */
+export async function unreadCount(db: Db, actor: Actor): Promise<number> {
   const [row] = await db
     .select({ n: sql<number>`count(*)::int`.mapWith(Number) })
     .from(notifications)

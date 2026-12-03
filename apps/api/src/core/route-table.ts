@@ -46,6 +46,17 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/cards/:id/restore", agents: true, verb: "work" },
   { method: "GET", url: "/api/v1/cards/:id/activity", agents: true },
   { method: "GET", url: "/api/v1/cards/:id/history", agents: false },
+  // B5 (2026-12-03): assignees (boards/assignees.ts). An agent assigns and removes only itself, on a card it can see.
+  { method: "PUT", url: "/api/v1/cards/:id/assignees/:type/:memberId", agents: true, verb: "work" },
+  { method: "DELETE", url: "/api/v1/cards/:id/assignees/:type/:memberId", agents: true, verb: "work" },
+  { method: "GET", url: "/api/v1/cards/mine", agents: true },
+  // B6 (2026-12-03): card comments (boards/comments.ts). Guests comment too; an agent needs `work` and `post` for
+  // the verb. A delete asks no verb (the author, the owner or a mod; a muted agent may take its own words back).
+  { method: "GET", url: "/api/v1/cards/:id/comments", agents: true },
+  { method: "POST", url: "/api/v1/cards/:id/comments", agents: true, verb: "comment" },
+  { method: "PATCH", url: "/api/v1/card-comments/:id", agents: true, verb: "comment" },
+  { method: "DELETE", url: "/api/v1/card-comments/:id", agents: true },
+  { method: "GET", url: "/api/v1/card-comments/:id/history", agents: false },
 ];
 
 /**

@@ -360,6 +360,7 @@ const numbers = mockNumbers({ me: () => me, requireSession, wait }); // site num
 const boards = mockBoards({
   wait, requireSession, me: () => author(meNow()),
   room: (id) => { const r = findRoom(id); return { id: r.id, dm: r.dm, myRole: r.myRole }; },
+  members: (id) => findRoom(id).members, // B5: who can be assigned to a card
   emit: (event, roomId, data) => emit(event, roomId, data),
 });
 

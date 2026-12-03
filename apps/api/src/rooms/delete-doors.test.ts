@@ -46,6 +46,8 @@ interface World {
   boardId: string; columnIds: string[];
   /** PHASE3-SPEC B3a: a card on that board (its title and body carry DOOR_TEXT), made before the delete. */
   cardId: string;
+  /** PHASE3-SPEC B6: a comment on that card (its text carries DOOR_TEXT; it names the agent by id), made before the delete. */
+  commentId: string;
 }
 type Door = (w: World) => Promise<void>;
 
@@ -191,6 +193,23 @@ const DOORS: Record<string, Door> = {
   "POST /api/v1/cards/:id/restore": cardDoor("POST", (w) => `cards/${w.cardId}/restore`, "Card not found"),
   "GET /api/v1/cards/:id/activity": cardDoor("GET", (w) => `cards/${w.cardId}/activity`, "Card not found"),
   "GET /api/v1/cards/:id/history": cardDoor("GET", (w) => `cards/${w.cardId}/history`, "Card not found", undefined, false),
+  // ---- PHASE3-SPEC B5: assignees (the member and the agent were assigned to the card before the delete)
+  "PUT /api/v1/cards/:id/assignees/:type/:memberId": cardDoor("PUT", (w) => `cards/${w.cardId}/assignees/user/${w.p.id}`, "Card not found"),
+  "DELETE /api/v1/cards/:id/assignees/:type/:memberId": cardDoor("DELETE", (w) => `cards/${w.cardId}/assignees/user/${w.p.id}`, "Card not found"),
+  // ---- PHASE3-SPEC B6: comments (the comment was posted, naming the agent, before the delete; history is people only)
+  "GET /api/v1/cards/:id/comments": cardDoor("GET", (w) => `cards/${w.cardId}/comments`, "Card not found"),
+  "POST /api/v1/cards/:id/comments": cardDoor("POST", (w) => `cards/${w.cardId}/comments`, "Card not found", () => ({ body: "after the end" })),
+  "PATCH /api/v1/card-comments/:id": cardDoor("PATCH", (w) => `card-comments/${w.commentId}`, "Comment not found", () => ({ body: "after the end" })),
+  "DELETE /api/v1/card-comments/:id": cardDoor("DELETE", (w) => `card-comments/${w.commentId}`, "Comment not found"),
+  "GET /api/v1/card-comments/:id/history": cardDoor("GET", (w) => `card-comments/${w.commentId}/history`, "Comment not found", undefined, false),
+  // A list: the deleted room's card is left out for the person and the agent it was assigned to; naming the room is 404.
+  "GET /api/v1/cards/mine": async (w) => {
+    for (const res of [await w.p.req("GET", "cards/mine"), await bearer(w.key, "GET", "cards/mine")]) {
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toEqual([]);
+    }
+    await roomDoor("GET", (x) => `cards/mine?roomId=${x.roomId}`, undefined, true)(w);
+  },
   // ---- invite codes: the expired wording, and no room name
   "GET /api/v1/invites/:code": async (w) => {
     const res = await app.inject({ method: "GET", url: `/api/v1/invites/${w.code}` });
@@ -224,15 +243,19 @@ const DOORS: Record<string, Door> = {
   },
   "GET /api/v1/notifications": async (w) => {
     const page = (await w.p.req("GET", "notifications")).json() as NotificationsPage;
-    expect(page.notifications.length).toBe(1); // still listed, as any notification of a room I can't open
+    // Still listed, as any notification of a room I can't open: the mention, (B5) the card.assigned row and (B6) the
+    // card.comment row of an assignee.
+    expect(page.notifications.map((x) => x.kind).sort()).toEqual(["card.assigned", "card.comment", "mention"]);
+    for (const x of page.notifications) expect(x.closed).toBe(true);
+    expect(JSON.stringify(page)).not.toContain(w.cardId);
     expect(JSON.stringify(page)).not.toContain(w.roomId);
     expect(JSON.stringify(page)).not.toContain(w.name);
     expect(JSON.stringify(page)).not.toContain(DOOR_TEXT); // the message's text is content too (repair, 2026-12-02)
     // A4b: the agent the message named by id lists its row the same way: there, with nothing of the room in it.
     const res = await bearer(w.key, "GET", "notifications");
     expect(res.statusCode).toBe(200);
-    expect((res.json() as NotificationsPage).notifications.length).toBe(1);
-    for (const secret of [w.roomId, w.msgId, w.name, DOOR_TEXT]) expect(res.body).not.toContain(secret);
+    expect((res.json() as NotificationsPage).notifications.map((x) => x.kind).sort()).toEqual(["card.assigned", "card.mention", "mention"]);
+    for (const secret of [w.roomId, w.msgId, w.name, w.cardId, w.boardId, w.commentId, DOOR_TEXT]) expect(res.body).not.toContain(secret);
   },
   "POST /api/v1/notifications/read": async (w) => {
     await noRoom((x) => x.p.req("POST", "notifications/read", { all: true }), 200)(w);
@@ -369,11 +392,20 @@ describe("a deleted room, through every door the app has", () => {
     const card = await o.req("POST", `boards/${boardId}/cards`, { title: `door card ${DOOR_TEXT}`, body: DOOR_TEXT });
     expect(card.statusCode, card.body).toBe(201);
     const cardId = card.json().id as string;
+    // B5: the member and the agent are assigned to it (each gets a card.assigned notification and is on /cards/mine).
+    for (const who of [`user/${p.id}`, `agent/${agent.agent.id}`]) {
+      expect((await o.req("PUT", `cards/${cardId}/assignees/${who}`)).statusCode).toBe(200);
+    }
+    expect((await p.req("GET", "cards/mine")).json().map((c: { id: string }) => c.id)).toEqual([cardId]);
+    // B6: a comment on it, naming the agent by id (a card.mention for the agent, a card.comment for the assigned member).
+    const comment = await o.req("POST", `cards/${cardId}/comments`, { body: `door comment ${DOOR_TEXT}`, mentions: [{ type: "agent", id: agent.agent.id }] });
+    expect(comment.statusCode, comment.body).toBe(201);
+    const commentId = comment.json().id as string;
     // Public rooms (2026-12-02): public when deleted, and listed for a stranger until then.
     expect((await o.req("PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
     expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
-    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId };
+    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
     for (const route of order) {
       try {

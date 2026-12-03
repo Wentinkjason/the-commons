@@ -12,7 +12,7 @@ import type { Author, BoardColumn, BoardSummary, BoardView, CardSummary, ServerE
 import { mockBoards } from "../api/mock-boards";
 import {
   applyBoardEvent, applyBoardList, applyBoardRead, applyBoardSummary, applyCardAnswer, canChangeBoard, canWork, cardsIn, moveChoices,
-  pickBoard,
+  newerCard, pickBoard,
 } from "./board-state";
 
 const jason: Author = { type: "user", id: "u1", name: "Jason", isAgent: false };
@@ -419,5 +419,21 @@ describe("board-state: moving cards (B4b)", () => {
       expect(page.columns).toEqual(server.columns);
       for (const c of server.columns) expect(cardsIn(page, c.id), `seed ${seed}: ${c.name}`).toEqual(cardsIn(server, c.id));
     }
+  });
+});
+
+describe("board-state: the card dialog keeps the higher rev (review 2026-12-03)", () => {
+  it("a write's answer older than the card shown does not replace it; an equal or higher one, or another card, does", () => {
+    const at = (rev: number, assignees: string[]) => ({ id: "k1", rev, assignees });
+    const shown = at(11, ["B"]); // someone else's later change, read after my assign committed at rev 10
+    expect(newerCard(shown, at(10, ["A", "B"]))).toBe(shown);
+    const same = at(11, ["B"]);
+    expect(newerCard(shown, same)).toBe(same);
+    const later = at(12, []);
+    expect(newerCard(shown, later)).toBe(later);
+    const other = { id: "k2", rev: 1, assignees: [] };
+    expect(newerCard(shown, other)).toBe(other);
+    const first = at(3, []);
+    expect(newerCard(undefined, first)).toBe(first);
   });
 });

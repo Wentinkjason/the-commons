@@ -10,7 +10,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpApi } from "./client";
 import { mockApi } from "./mock";
-import { BOARD_METHODS, CARD_METHODS, NotBuiltError, PHASE3_BUILT, PHASE3_METHODS, PHASE3_MOCKED, phase3NotBuilt, projectTabsShown } from "./phase3";
+import {
+  BOARD_METHODS, CARD_METHODS, COMMENT_METHODS, NotBuiltError, PHASE3_BUILT, PHASE3_METHODS, PHASE3_MOCKED, phase3NotBuilt, projectTabsShown,
+} from "./phase3";
 
 describe("Phase 3 stubs (C0b)", () => {
   it("PHASE3_METHODS names every stub, once", () => {
@@ -34,7 +36,7 @@ describe("Phase 3 stubs (C0b)", () => {
   });
 
   it("B1: hideMessage is built on the HTTP client (POST /messages/:id/hide {reason}, X-Commons); the mock keeps its stub", async () => {
-    expect(PHASE3_BUILT).toEqual(["hideMessage", ...BOARD_METHODS, ...CARD_METHODS]);
+    expect(PHASE3_BUILT).toEqual(["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS]);
     const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
     const hidden = { id: "m/1", roomId: "r1", author: { type: "user", id: "u", name: "U", isAgent: false }, body: "(hidden by a mod)", createdAt: "2026-12-02T10:00:00.000Z", system: { kind: "hidden" }, hidden: true };
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -80,12 +82,13 @@ describe("Phase 3 stubs (C0b)", () => {
     expect(JSON.parse(calls[5].body!)).toEqual({ name: "Later", after: "c1" });
   });
 
-  it("B3a/B3b and B4a/B4b: the card methods call their routes (ids encoded, X-Commons on writes, paging as queries); assign stays a stub", async () => {
-    expect([...CARD_METHODS].sort()).toEqual(
-      ["archiveCard", "cardActivity", "cardHistory", "createCard", "getCard", "listArchivedCards", "moveCard", "restoreCard", "updateCard"],
-    );
-    expect(PHASE3_MOCKED).toEqual([...BOARD_METHODS, ...CARD_METHODS]);
-    for (const later of ["assignCard", "unassignCard", "myCards"] as const) expect(PHASE3_BUILT).not.toContain(later);
+  it("B3a/B3b and B4a/B4b: the card methods call their routes (ids encoded, X-Commons on writes, paging as queries)", async () => {
+    expect([...CARD_METHODS].sort()).toEqual([
+      "archiveCard", "assignCard", "cardActivity", "cardHistory", "createCard", "getCard", "listArchivedCards", "moveCard", "myCards",
+      "restoreCard", "unassignCard", "updateCard",
+    ]);
+    expect(PHASE3_MOCKED).toEqual([...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS]);
+    for (const later of ["listDocs", "upvoteMessage"] as const) expect(PHASE3_BUILT).not.toContain(later); // D1b's, P1's
     const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
       calls.push({ url, method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: init.body as string | undefined });
@@ -115,6 +118,53 @@ describe("Phase 3 stubs (C0b)", () => {
     expect(JSON.parse(calls[0].body!)).toEqual({ title: "T", columnId: "c1" });
     expect(JSON.parse(calls[2].body!)).toEqual({ version: 2, body: "words" });
     expect(JSON.parse(calls[9].body!)).toEqual({ columnId: "c2", before: "k2" }); // intent only: never a position key
+  });
+
+  it("B6: the comment methods call their routes (ids encoded, mentions sent as ids, an edit sends the text only, X-Commons on the writes)", async () => {
+    expect([...COMMENT_METHODS].sort()).toEqual(["cardCommentHistory", "deleteCardComment", "editCardComment", "listCardComments", "postCardComment"]);
+    const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: init.body as string | undefined });
+      return init.method === "DELETE" ? new Response(null, { status: 204 }) : new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    });
+    try {
+      await httpApi.listCardComments("k/1");
+      await httpApi.listCardComments("k/1", { before: "41", limit: 50 });
+      await httpApi.postCardComment("k/1", { body: "over to you", mentions: [{ type: "agent", id: "a1" }] });
+      await httpApi.editCardComment("c/1", "better words");
+      await httpApi.deleteCardComment("c/1");
+      await httpApi.cardCommentHistory("c/1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET /api/v1/cards/k%2F1/comments", "GET /api/v1/cards/k%2F1/comments?before=41&limit=50", "POST /api/v1/cards/k%2F1/comments",
+      "PATCH /api/v1/card-comments/c%2F1", "DELETE /api/v1/card-comments/c%2F1", "GET /api/v1/card-comments/c%2F1/history",
+    ]);
+    expect(calls.filter((c) => c.method !== "GET").every((c) => c.headers["X-Commons"] === "1")).toBe(true);
+    expect(JSON.parse(calls[2].body!)).toEqual({ body: "over to you", mentions: [{ type: "agent", id: "a1" }] });
+    expect(JSON.parse(calls[3].body!)).toEqual({ body: "better words" }); // an edit can't carry a mention
+  });
+
+  it("B5: assign, unassign and my cards call their routes (the assignee in the address, no body, X-Commons on the writes)", async () => {
+    const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: init.body as string | undefined });
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    });
+    try {
+      await httpApi.assignCard("k/1", "agent", "a/1");
+      await httpApi.unassignCard("k/1", "user", "u/1");
+      await httpApi.myCards();
+      await httpApi.myCards("r/1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "PUT /api/v1/cards/k%2F1/assignees/agent/a%2F1", "DELETE /api/v1/cards/k%2F1/assignees/user/u%2F1",
+      "GET /api/v1/cards/mine", "GET /api/v1/cards/mine?roomId=r%2F1",
+    ]);
+    expect(calls.slice(0, 2).every((c) => c.headers["X-Commons"] === "1" && c.body === undefined)).toBe(true);
   });
 
   it("the BOARD and DOCS tabs are hidden in mock mode", () => {

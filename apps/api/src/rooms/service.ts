@@ -15,6 +15,9 @@
 // Outside review 2026-12-02, H5: leaveRoom and changeRole read the caller's and the target's rows again under the room
 // lock, check every rule again on them, and write audit rows and events only for rows an update or delete returned, so
 // no interleaving leaves a room with two owners or none (rooms/role-races.test.ts).
+// PHASE3-SPEC B5 (2026-12-03): leaveRoom ends its transaction with boards/release.ts releaseSeat for the leaver and the
+// agents that leave with them: their card assignments go, each board that held one spends a rev, and open boards see
+// the assignee go (card.updated after commit). boards/assignees.test.ts "an assignee leaves".
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -31,6 +34,7 @@ import {
   type Ctx, type MemberRow, type RequestMeta, type RoomRow,
 } from "../core/common.js";
 import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
+import { announceReleased, releaseSeat } from "../boards/release.js";
 import { agentPerms, visibleSql } from "../core/access.js";
 import { nowOf, stamp } from "../core/clock.js";
 
@@ -301,7 +305,7 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
   roomId = room.id; // the stored id: member.left goes out under it, and the hub's room sets hold stored ids
   if (isDm(room)) throw new HttpError(409, DM_CANT_LEAVE); // S4
   if (member.role === "owner") throw new HttpError(409, OWNER_CANT_LEAVE);
-  const { view, agentsGone } = await ctx.db.transaction(async (tx) => {
+  const { view, agentsGone, released } = await ctx.db.transaction(async (tx) => {
     // Repair: the room lock addAgentToRoom holds, so an add racing this leave either commits first (and its agent is
     // among `mine` below) or reads no membership for me and is 404; never an agent left behind in a room its owner left.
     await lockRoom(tx, roomId);
@@ -318,18 +322,23 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
     await audit(tx, ctx, actor, "member.leave", meta, roomId, keyOf(actor));
     if (actor.type === "agent") {
       await dropAgentRows(tx, roomId, [actor.id]); // its notifications for the room
-      return { view, agentsGone: [] };
+      // PHASE3-SPEC B5: the cards it was assigned to let go of it (boards/release.ts), last: the board locks come
+      // after every member row (LOCK ORDER step 3b).
+      return { view, agentsGone: [], released: await releaseSeat(tx, ctx, actor, [{ roomId, member: actor }]) };
     }
     const mine = await ownedAgentRows(tx, roomId, actor.id);
     const views = await Promise.all(mine.map((m) => memberView(tx, m)));
     await dropAgentRows(tx, roomId, mine.map((m) => m.memberId));
     for (const m of mine) await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${m.memberId}`);
-    return { view, agentsGone: views };
+    // B5: my cards and my agents' cards let go of us, last (as above).
+    const seats = [actor, ...mine.map((m): Actor => ({ type: "agent", id: m.memberId }))].map((member) => ({ roomId, member }));
+    return { view, agentsGone: views, released: await releaseSeat(tx, ctx, actor, seats) };
   });
   // The websocket hub drops the leaver's subscription to this room when it sees this event.
   await publish(ctx, { event: "member.left", roomId, data: view, at: nowOf(ctx).toISOString() });
   if (actor.type === "agent") await announceAgentAccess(ctx, actor.id, "membership", roomId);
   await announceRemoved(ctx, roomId, agentsGone);
+  await announceReleased(ctx, released); // B5: open boards see the assignee go (card.updated, a higher rev)
 }
 
 /**

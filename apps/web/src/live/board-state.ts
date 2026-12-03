@@ -26,8 +26,10 @@
 // at rev R+1 could reach a page before the reset at rev R, the reset was then judged old, and the page kept the
 // rewritten column's old keys (its new card out of place) until something else read the board. A move's rewrite always
 // had this hole; a create and a restore can rewrite a column now too (boards/card-keys.ts), so it was closed here.
+// Review fix (2026-12-03): the card dialog keeps the higher rev of one card the same way (newerCard), for a read and for
+// a write's answer alike.
 // How to tell it works: live/board-state.test.ts (the rules, and a seeded walk with late, reordered and lost events
-// that ends equal to the server after a re-read). What makes it stale: B5's assignees, a board or card event the API
+// that ends equal to the server after a re-read). What makes it stale: a board or card event the API
 // adds, a write's answer that carries the whole board (it should go through applyBoardRead, as a new board's does).
 import type {
   BoardColumn, BoardEvent, BoardResetEvent, BoardSummary, BoardView, CardSummary, MoveCardRequest, ServerEvent,
@@ -57,6 +59,15 @@ export function applyCardAnswer(view: ShownBoard | undefined, card: CardSummary)
   if (had && had.rev >= card.rev) return view;
   const { body: _body, ...summary } = card as CardSummary & { body?: string }; // the board holds summaries only
   return { ...view, cards: [...view.cards.filter((c) => c.id !== card.id), summary] };
+}
+
+/**
+ * The card dialog's rule for one card: a read or a write's answer replaces the card shown unless the one shown is the
+ * same card at a higher rev (review 2026-12-03: an assign's answer that landed after a newer read put the older
+ * assignee list back). An equal rev takes the new copy (a read brings the body an event does not).
+ */
+export function newerCard<T extends { id: string; rev: number }>(shown: T | undefined, next: T): T {
+  return shown && shown.id === next.id && shown.rev > next.rev ? shown : next;
 }
 
 /**

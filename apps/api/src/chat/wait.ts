@@ -41,12 +41,30 @@
 // Run 3 UX 19 and 20 (chat/wait-run3.test.ts): a wait pushed out by a newer one past the cap is 429 waitReplaced
 // (Retry-After 2; rows it had read still go out), a head answer carries head: true and a hint, and an unknown query word
 // is 400 "Unknown query parameter: <word>".
+// PHASE3-SPEC B6 (2026-12-03), the change agreed with this slice's builder: a wait also hears NOTIFICATIONS.
+//   - Every 200 answer carries `unreadNotifications`, the agent's unread count (notifications/service.ts unreadCount),
+//     left out when it is 0, so Phase 2's answers read as they did for an agent with none.
+//   - An open wait ends early when a notification.created for its agent goes out on the bus's member channel (the
+//     registry hears subscribeMembers as it hears room events): it reads messages once more and answers what it has,
+//     which may be no messages, with the cursor unchanged and the count. A card comment posts no message, so without
+//     this an agent that only waits would hear of a mention or a comment on its card only by polling GET /notifications.
+//   - A notification that goes out while the agent has NO open wait (it is between two calls) is remembered: one flag
+//     per agent, in this process's memory. Its next wait reads the count as it registers and, if there is anything
+//     unread, answers at once the same way; if the agent has read it meanwhile the wait goes on as usual. Any 200
+//     answer clears the flag (the count it carried said the same). A restart forgets the flags: then the news is in
+//     the count on the wait's next answer, at the timeout at the latest.
+//   - What did NOT fit and was not built: the cursor stays a message cursor. A notification has no place in it, so a
+//     wait can't replay notifications or say which one woke it: the agent lists them (GET /notifications,
+//     list_notifications) and marks them read. An agent that never marks them read is woken once per new notification,
+//     never in a loop, because only a NEW notification wakes a wait, not a standing count.
+//   chat/wait-notifications.test.ts.
 // How to tell it works: chat/wait.test.ts (every rule above, timeouts driven by an injected timer), chat/cursor.test.ts,
 // chat/scope.test.ts
 // (the twin: wait returns exactly what visibleSql and isVisible show), rooms/delete-doors.test.ts.
 // What makes it stale: a second API process (the registry and its bus are per process: PostgresNotifyBus must carry
 // message.created, room.deleted and agent.access), edits and deletes in wait (Phase 3's durable event log), a new read
 // scope (visibleSql changes with it), or MCP's wait_for_messages (A6: it calls waitForMessages with req.reauth too).
+// B6's flags are per process too: with a second process PostgresNotifyBus must carry the member channel to each.
 import type { FastifyInstance } from "fastify";
 import { and, asc, eq, gt, inArray, isNull, max } from "drizzle-orm";
 import {
@@ -66,6 +84,7 @@ import { INVALID_KEY } from "../agents/auth.js";
 import { withDmPeers } from "../rooms/service.js";
 import { notCounted } from "../audit/summaries.js";
 import { messageViews, type MessageRow } from "./service.js";
+import { unreadCount } from "../notifications/service.js";
 
 // Home page (2026-12-02): MessageWaits.watch tells live/presence.ts when an agent's open waits change (an agent with
 // an open wait is online, as with a socket).
@@ -104,6 +123,8 @@ type End = { kind: "release" } | { kind: "replaced" } | { kind: "roomGone" } | {
 /** One open wait. The first end wins: room.deleted is published before its agent.access, so it ends that wait cleanly. */
 class Waiter {
   dirty = false;
+  /** B6: a notification for this agent went out while this wait was open (or just before it, see MessageWaits). */
+  notified = false;
   end?: End;
   private wakeUp?: () => void;
   constructor(readonly agentId: string, readonly rooms: ReadonlySet<string>) {}
@@ -122,9 +143,14 @@ class Waiter {
     if (!this.end || (released && end.kind === "access")) this.end = end;
     this.fire();
   }
-  /** Resolves at the next wake or end (at once if one is already pending). */
+  /** B6: a notification for this agent was written: answer with what there is to read and the unread count. */
+  notify() {
+    this.notified = true;
+    this.fire();
+  }
+  /** Resolves at the next wake, notification or end (at once if one is already pending). */
   next(): Promise<void> {
-    if (this.dirty || this.end) return Promise.resolve();
+    if (this.dirty || this.notified || this.end) return Promise.resolve();
     return new Promise((resolve) => { this.wakeUp = resolve; });
   }
   private fire() {
@@ -140,6 +166,11 @@ class Waiter {
  */
 export class MessageWaits {
   private readonly byAgent = new Map<string, Waiter[]>();
+  /**
+   * B6: agents a notification went out for while they had no open wait. Their next wait takes the flag (takeNotified)
+   * and answers at once if anything is unread. One entry per agent at most, cleared by its next 200 answer.
+   */
+  private readonly notifiedAway = new Set<string>();
   private readonly keys = new WeakMap<Db, Promise<CursorKeys>>();
   private closed = false;
   readonly setTimer: SetTimer;
@@ -171,10 +202,24 @@ export class MessageWaits {
     const offAccess = bus.subscribeAgentAccess(({ agentId, reason, roomId }) => {
       for (const w of this.byAgent.get(agentId) ?? []) w.finish({ kind: "access", reason, ...(roomId ? { roomId } : {}) });
     });
+    // B6: notification.created on the member channel, for agents only (people have the live socket).
+    const offMembers = bus.subscribeMembers((key, ev) => {
+      if (ev.event !== "notification.created" || !key.startsWith("agent:")) return;
+      const agentId = key.slice("agent:".length);
+      const list = this.byAgent.get(agentId);
+      if (list?.length) for (const w of list) w.notify();
+      else this.notifiedAway.add(agentId);
+    });
     return () => {
       offRooms();
       offAccess();
+      offMembers();
     };
+  }
+
+  /** B6: was a notification written for this agent while it had no open wait? Reading it clears it. */
+  takeNotified(agentId: string): boolean {
+    return this.notifiedAway.delete(agentId);
   }
 
   /** The cursor keys (chat/cursor.ts), read from the database once per registry; a failed read is tried again next time. */
@@ -328,6 +373,17 @@ async function readAfter(db: Db, actor: Actor, cursor: number, wanted: string[] 
   return rows.map((r) => r.m);
 }
 
+/**
+ * B6: a 200 answer with the agent's unread notification count beside it (left out at 0). The agent's "notified while
+ * away" flag is cleared first, then the count is read: a notification landing after the read sets the flag again, so
+ * it is heard twice at worst, never missed.
+ */
+async function withUnread(db: Db, waits: MessageWaits, actor: Actor, result: WaitResult): Promise<WaitResult> {
+  waits.takeNotified(actor.id);
+  const unread = await unreadCount(db, actor);
+  return unread > 0 ? { ...result, unreadNotifications: unread } : result;
+}
+
 /** The answer for these rows: each as its page shows it, one WaitRoom per room (a DM named for the other member). */
 async function answer(db: Db, actor: Actor, rows: MessageRow[], cursor: string, seal: (seq: number) => string): Promise<WaitResult> {
   if (!rows.length) return { messages: [], rooms: [], cursor };
@@ -363,12 +419,15 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   const seconds = parseTimeout(rawTimeout);
   const watched = await myRooms(ctx.db, actor, wanted);
   // Run 3, UX 20: the head answer says what it is (it looked like a timeout, so a loop that never kept the cursor never waited).
-  if (cursor === undefined) return { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)), head: true, hint: HEAD_HINT };
+  if (cursor === undefined) {
+    return withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)), head: true, hint: HEAD_HINT });
+  }
 
   // The cursor passed in comes back unchanged on an empty answer (as given: "0" stays "0").
   const given = rawCursor!;
-  const empty = (): WaitResult => ({ messages: [], rooms: [], cursor: given });
-  const reply = (rows: MessageRow[]) => answer(ctx.db, actor, rows, given, seal);
+  // B6: every 200 answer goes out through withUnread (the count, and the "notified while away" flag cleared).
+  const empty = (): Promise<WaitResult> => withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: given });
+  const reply = async (rows: MessageRow[]) => withUnread(ctx.db, waits, actor, await answer(ctx.db, actor, rows, given, seal));
 
   if (seconds === 0) {
     // A check, not a wait (A4b repair): no registry, so it holds none of the agent's slots and releases none of its
@@ -382,6 +441,9 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   const w = new Waiter(actor.id, watched);
   const cap = (ctx.limits as AgentLimits | undefined)?.table.waitsPerAgent ?? AGENT_LIMITS.waitsPerAgent;
   waits.add(w, cap);
+  // B6: a notification that went out while this agent had no open wait counts as one arriving now (the loop below
+  // reads the count before it answers, so one the agent has read meanwhile wakes nothing).
+  if (waits.takeNotified(actor.id)) w.notified = true;
   io.onHangup?.(() => w.finish({ kind: "release" }));
   const cancel = waits.setTimer(() => w.finish({ kind: "release" }), seconds * 1000);
 
@@ -422,6 +484,13 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
       const rows = await readAfter(ctx.db, actor, cursor, wanted);
       if (w.end) return await settle(w.end, rows); // never rows read under rules an access change has since replaced
       if (rows.length) return await reply(rows);
+      if (w.notified) {
+        // B6: a notification for this agent. Answer now if anything is unread; one already read is no news.
+        w.notified = false;
+        const told = await empty();
+        if (told.unreadNotifications) return told;
+        if (w.end) return await settle(w.end, []);
+      }
       await w.next();
     }
   } finally {

@@ -48,8 +48,12 @@
 // How to tell it works: boards/cards.test.ts, boards/cards-live.test.ts (the hidden-card doors), boards/card-races.test.ts,
 // boards/card-moves.test.ts (B4a), boards/card-keys.test.ts (the allocator: creates, restores, archived cards left
 // alone), core/lock-order.test.ts, core/clock.test.ts, rooms/delete-doors.test.ts, core/route-table.test.ts.
-// What makes it stale: B5's assignees (`addressed`, card_assignees on reads), B6's comments and mentions
-// (unit_mentions rows; history of comments), X1's MCP tools.
+// B5 (2026-12-03): the assign and unassign writes are in boards/assignees.ts and the board side of a member leaving
+// in boards/release.ts; both use cardForMember, cardView and announce from here (announce takes `alsoTo`: the member
+// an unassign just removed still hears that one card.updated).
+// B6 (2026-12-03, boards/comments.ts): comments use cardForMember, announce and unitMeta from here (a comment's
+// events carry the card's meta; a comment posted or removed sends card.updated with the new commentCount).
+// What makes it stale: X1's MCP tools.
 import { and, asc, count, desc, eq, isNotNull, isNull, lt, ne } from "drizzle-orm";
 import {
   CARD_BODY_MAX, CARD_TITLE_MAX, MAX_AGENT_CARDS_PER_BOARD, MAX_CARDS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS,
@@ -99,7 +103,7 @@ export const PAGE_MAX = 100;
  * card my scope hides all answer the same, so an agent can't tell a hidden card exists. A card is reached by its own
  * id, so rooms.deleted_at is checked here (PHASE3-SPEC M2a "What is true now").
  */
-async function cardForMember(db: Db | Tx, actor: Actor, cardId: string): Promise<{ card: CardRow; board: BoardRow; member: MemberRow }> {
+export async function cardForMember(db: Db | Tx, actor: Actor, cardId: string): Promise<{ card: CardRow; board: BoardRow; member: MemberRow }> {
   const id = canonId(cardId);
   if (!isUuid(id)) throw new HttpError(404, CARD_NOT_FOUND);
   const [row] = await db
@@ -116,7 +120,7 @@ async function cardForMember(db: Db | Tx, actor: Actor, cardId: string): Promise
 
 // ---------------------------------------------------------------- views and events
 
-async function cardView(db: Db | Tx, card: CardRow): Promise<CardView> {
+export async function cardView(db: Db | Tx, card: CardRow): Promise<CardView> {
   const [summary] = await cardSummaries(db, [card]);
   return { ...summary, body: card.body };
 }
@@ -125,7 +129,7 @@ async function cardView(db: Db | Tx, card: CardRow): Promise<CardView> {
  * What the hub needs to decide which agent sockets may hear of this card (core/access.ts isUnitVisible): when it was
  * made, by whom, and every member key it is addressed to (card_assignees, unit_mentions). Never sent to a client.
  */
-async function unitMeta(db: Db, card: CardRow): Promise<UnitVisibilityMeta> {
+export async function unitMeta(db: Db, card: CardRow): Promise<UnitVisibilityMeta> {
   const assigned = await db
     .select({ type: cardAssignees.memberType, id: cardAssignees.memberId })
     .from(cardAssignees)
@@ -141,11 +145,21 @@ async function unitMeta(db: Db, card: CardRow): Promise<UnitVisibilityMeta> {
   };
 }
 
-/** card.created / card.updated (CardSummary, no body) with the card's meta, after commit, best-effort. */
-async function announce(ctx: Ctx, event: "card.created" | "card.updated", card: CardRow): Promise<CardView> {
+/**
+ * card.created / card.updated (CardSummary, no body) with the card's meta, after commit, best-effort. B5: `alsoTo` are
+ * member keys this one event is addressed to beyond the card's rows: the member an unassign just removed, who still
+ * hears that last card.updated (PHASE3-SPEC B5) and so learns the card left its hands.
+ */
+export async function announce(
+  ctx: Ctx, event: "card.created" | "card.updated", card: CardRow, alsoTo: readonly string[] = [],
+): Promise<CardView> {
   const view = await cardView(ctx.db, card);
   const { body: _body, ...summary } = view;
-  await publish(ctx, { event, roomId: card.roomId, data: summary, at: eventAt(ctx) }, await unitMeta(ctx.db, card));
+  const meta = await unitMeta(ctx.db, card);
+  await publish(
+    ctx, { event, roomId: card.roomId, data: summary, at: eventAt(ctx) },
+    alsoTo.length ? { ...meta, addressed: [...new Set([...meta.addressed, ...alsoTo])] } : meta,
+  );
   return view;
 }
 

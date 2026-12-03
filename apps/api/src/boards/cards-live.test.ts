@@ -7,8 +7,9 @@
 // through any route, and naming an agent in a card's text must not address or notify it (explicit mentions are B6).
 // How to tell it works: `npm test -w apps/api` (real sockets on port 0, in-memory PGlite).
 // B4a (2026-12-03): a move's card.updated stays inside the same doors, and board.reset after a rewrite carries ids only.
-// What makes it stale: B5's assignment events and notifications, B6's comments and card.mention
-// notifications (each must stay inside these doors: add them here), MCP's card tools (X1: get_card, list_my_cards).
+// B5 (2026-12-03): assignment events, notifications and lines walk the same doors in boards/assignees-live.test.ts.
+// B6 (2026-12-03): comments, card.mention and card.comment walk the same doors in boards/comments-live.test.ts.
+// What makes it stale: MCP's card tools (X1: get_card, list_my_cards), a new card event.
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";

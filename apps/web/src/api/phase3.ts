@@ -115,20 +115,24 @@ export const BOARD_METHODS: readonly (keyof Phase3Api)[] = [
   "listBoards", "createBoard", "getBoard", "updateBoard", "addColumn", "updateColumn", "moveColumn", "deleteColumn",
 ];
 /**
- * The card methods (B3a's routes; the page is B3b's), and since B4a and B4b (2026-12-03) moveCard. Assignees and
- * /cards/mine (B5) keep their stubs.
+ * The card methods (B3a's routes; the page is B3b's), and since B4a and B4b (2026-12-03) moveCard, and since B5
+ * (2026-12-03) the assignee calls and /cards/mine.
  */
 export const CARD_METHODS: readonly (keyof Phase3Api)[] = [
   "createCard", "getCard", "updateCard", "archiveCard", "restoreCard", "listArchivedCards", "cardActivity", "cardHistory",
-  "moveCard",
+  "moveCard", "assignCard", "unassignCard", "myCards",
 ];
-export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS]; // B1, B2a, B3a, B4a
+/** The comment methods (B6, 2026-12-03: the API's boards/comments.ts and the card dialog's COMMENTS section). */
+export const COMMENT_METHODS: readonly (keyof Phase3Api)[] = [
+  "listCardComments", "postCardComment", "editCardComment", "deleteCardComment", "cardCommentHistory",
+];
+export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS]; // B1, B2a, B3a, B4a, B5, B6
 /**
  * The methods the mock implements with the API's rules (B2b, 2026-12-02: the build brief asked for a working board in
- * mock mode, api/mock-boards.ts; B3b, 2026-12-03: the cards too; B4b: moveCard with them); every other one keeps its
- * stub there.
+ * mock mode, api/mock-boards.ts; B3b, 2026-12-03: the cards too; B4b: moveCard with them; B5: the assignee calls and
+ * myCards; B6: the comment calls); every other one keeps its stub there.
  */
-export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS];
+export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS];
 
 /** What a Phase 3 stub rejects with: the method has no route behind it yet. */
 export class NotBuiltError extends Error {
