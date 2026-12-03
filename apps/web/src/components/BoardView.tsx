@@ -17,6 +17,9 @@
 // and UP, DOWN, TOP, BOTTOM inside the card's column. My move's answer goes on the board like an event and the board is
 // read again after it; another person's move arrives as card.updated (and board.reset when the API rewrote a column's
 // keys). A refusal shows the API's sentence above the board. No drag.
+// Review fix (2026-12-03): a create or a restore can make the API rewrite a column's keys too (board.reset follows its
+// card event). The reset is judged against the last read applied, not the board's rev (live/board-state.ts says why),
+// so the board held here is a ShownBoard and a new board's answer goes in through applyBoardRead.
 // How to tell it works: live/board-state.test.ts (the rules), e2e/card-moves.mjs (moves), e2e/boards.mjs (two people in one room: one makes a board
 // and adds and renames a column, the other sees both without a reload; phone width; nothing scrolls sideways),
 // e2e/cards.mjs (a card made by one person shows for the other without a reload; the dialog by its address; the stale
@@ -32,6 +35,7 @@ import {
 import { api } from "../api/client";
 import {
   applyBoardEvent, applyBoardList, applyBoardRead, applyBoardSummary, applyCardAnswer, canChangeBoard, canWork, cardsIn, pickBoard,
+  type ShownBoard,
 } from "../live/board-state";
 import { CardDialog } from "./CardDialog";
 import { CardMoveMenu } from "./CardMoveMenu";
@@ -57,7 +61,7 @@ const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "Tha
 export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, onOpenMembers }: BoardViewProps) {
   const nav = useNavigate();
   const [boards, setBoards] = useState<BoardSummary[]>();
-  const [board, setBoard] = useState<Board>();
+  const [board, setBoard] = useState<ShownBoard>();
   const [loadError, setLoadError] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -80,10 +84,11 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
   const shownId = cardPending ? undefined : pickBoard(boards, boardId ?? onShown ?? (cardBoard?.cardId === cardId ? cardBoard?.boardId : undefined));
 
   // The board shown, also in a ref: events, reads and write answers each decide against the newest one (board-state).
-  const boardRef = useRef<Board>();
+  // It is a ShownBoard: the view plus the rev of the last read applied, which board.reset is judged against.
+  const boardRef = useRef<ShownBoard>();
   const shownRef = useRef<string>();
   shownRef.current = shownId;
-  const put = useCallback((v: Board | undefined) => { boardRef.current = v; setBoard(v); }, []);
+  const put = useCallback((v: ShownBoard | undefined) => { boardRef.current = v; setBoard(v); }, []);
 
   const loadList = useCallback(() => {
     api.listBoards(room.id).then(setBoards, (e) => setLoadError(said(e)));
@@ -166,7 +171,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
       const b = made;
       setCreating(false);
       setBoards((prev) => (prev && !prev.some((x) => x.id === b.board.id) ? [...prev, b.board] : prev));
-      put(b);
+      put(applyBoardRead(undefined, b).view); // the answer is the whole new board: it goes in as a read does
       nav(`/r/${room.id}/board/${b.board.id}`);
     }
   }

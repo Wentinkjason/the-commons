@@ -297,8 +297,12 @@ describe("B2a: columns", () => {
     expect(await revOf(id)).toBe(rev + 1);
     const moved = await db.select().from(cards).where(eq(cards.boardId, id));
     expect(moved.every((c) => c.columnId === done.id)).toBe(true);
-    const inDone = moved.sort((x, y) => (x.position < y.position ? -1 : 1)).map((c) => c.number);
-    expect(inDone).toEqual([3, 1, 2]); // after what was there, in their old order
+    // Review fix 2026-12-03 (boards/card-keys.ts): an archived card holds no place. The live card goes after what was
+    // there; the archived one changes column and keeps the key it had (here "V", the key the live #3 also holds), so
+    // the order is told on live cards only. Before, all three were sorted by key and expected as [3, 1, 2].
+    const inDone = moved.filter((c) => !c.archivedAt).sort((x, y) => (x.position < y.position ? -1 : 1)).map((c) => c.number);
+    expect(inDone).toEqual([3, 2]);
+    expect(moved.find((c) => c.number === 1)!.position).toBe("V");
     expect(moved.filter((c) => c.number !== 3).every((c) => c.rev === rev + 1)).toBe(true);
     const ev = await db.select().from(cardEvents).where(and(eq(cardEvents.boardId, id), eq(cardEvents.kind, "card.moved")));
     expect(ev.map((e) => e.data)).toEqual([

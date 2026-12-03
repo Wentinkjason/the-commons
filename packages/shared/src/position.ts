@@ -14,6 +14,9 @@
 // rewrites that column's keys with keysSpread(n): n short keys, evenly apart (apps/api boards/cards.ts moveCard, and
 // the web's mock the same). Appends grow a key by one character every five or so, inserts into one gap by one every
 // six, so without the rewrite a busy column's keys would grow without end.
+// Review fix (2026-12-03): keysWithin, the one rule for "can this place take new keys, or must the column be
+// rewritten". Every writer of a card's key asks it (apps/api boards/card-keys.ts placeCards for create, restore, move
+// and the column delete that carries cards; the web's mock the same), so no writer can store a key over the limit.
 // What makes it stale: B3a needing keys that grow slower on appends (fractional-indexing's integer part), or a column
 // collation other than "C".
 
@@ -50,6 +53,30 @@ export function keysSpread(n: number): string[] {
     let key = "";
     for (let d = 0; d < len; d++) { key = POSITION_DIGITS[v % base] + key; v = Math.floor(v / base); }
     out.push(key.replace(/0+$/, ""));
+  }
+  return out;
+}
+
+/**
+ * `n` keys in a row strictly between `lo` and `hi` (null: an open end), each after the last, or undefined when the
+ * place cannot take them inside the rules: a neighbour is not a key this module makes, a neighbour is itself longer
+ * than POSITION_KEY_MAX (so a column holding an old long key is healed the next time that place is written), the two
+ * are equal or out of order, or a new key would be longer than POSITION_KEY_MAX. Undefined means: give the column
+ * fresh keys with keysSpread.
+ */
+export function keysWithin(lo: string | null, hi: string | null, n: number): string[] | undefined {
+  const tooLong = (k: string | null) => k !== null && k.length > POSITION_KEY_MAX;
+  if (tooLong(lo) || tooLong(hi)) return undefined;
+  const out: string[] = [];
+  let last = lo;
+  try {
+    for (let i = 0; i < n; i++) {
+      last = keyBetween(last, hi);
+      if (last.length > POSITION_KEY_MAX) return undefined;
+      out.push(last);
+    }
+  } catch {
+    return undefined; // a bad key, or two that leave no room between them
   }
   return out;
 }

@@ -3,7 +3,7 @@
 // sorts differently from JavaScript, would put a column in the wrong place on one side only.
 // How to tell it works: `npm test -w apps/api`. What makes it stale: a new key scheme (keep these cases).
 import { describe, expect, it } from "vitest";
-import { DIGITS, POSITION_KEY_MAX, isPositionKey, keyBetween, keysAfter, keysSpread } from "./position.js";
+import { DIGITS, POSITION_KEY_MAX, isPositionKey, keyBetween, keysAfter, keysSpread, keysWithin } from "./position.js";
 
 describe("position keys (core/position.ts)", () => {
   it("the digits are in JavaScript `<` order (the order COLLATE \"C\" uses)", () => {
@@ -57,6 +57,43 @@ describe("position keys (core/position.ts)", () => {
       expect(keyBetween(null, ks[0]) < ks[0] && ks[n - 1] < keyBetween(ks[n - 1], null), `n=${n}`).toBe(true);
     }
     expect(POSITION_KEY_MAX).toBe(40);
+  });
+
+  it("keysWithin (review 2026-12-03): n keys in a row in a place, or undefined when the column must be rewritten", () => {
+    // What keyBetween and keysAfter give, when the place can take them.
+    expect(keysWithin(null, null, 1)).toEqual([keyBetween(null, null)]);
+    expect(keysWithin("V", null, 5)).toEqual(keysAfter("V", 5));
+    expect(keysWithin("V", "k", 1)).toEqual([keyBetween("V", "k")]);
+    expect(keysWithin("V", "k", 0)).toEqual([]);
+    const three = keysWithin("V", "W", 3)!;
+    expect(["V", ...three, "W"].every((k, i, a) => i === 0 || a[i - 1] < k)).toBe(true);
+    expect(three.every(isPositionKey)).toBe(true);
+    // Not when a neighbour is no key of ours, when the two are equal or out of order, or when a neighbour is itself
+    // over the limit (an old long key is healed by the next write beside it).
+    expect(keysWithin("a0", null, 1)).toBeUndefined();
+    expect(keysWithin(null, "a-", 1)).toBeUndefined();
+    expect(keysWithin("V", "V", 1)).toBeUndefined();
+    expect(keysWithin("k", "V", 1)).toBeUndefined();
+    const atLimit = `${"z".repeat(POSITION_KEY_MAX - 1)}V`;
+    const over = `${"z".repeat(POSITION_KEY_MAX)}V`;
+    expect(keysWithin(over, null, 1)).toBeUndefined();
+    expect(keysWithin(null, over, 1)).toBeUndefined();
+    expect(keysWithin(null, atLimit, 1)).toEqual([keyBetween(null, atLimit)]);
+    // Not when a new key would be over the limit: the first, or any of the run.
+    expect(keyBetween(atLimit, null).length).toBeLessThanOrEqual(POSITION_KEY_MAX);
+    let last: string | null = null;
+    let fit = 0;
+    for (;;) {
+      const next: string[] | undefined = keysWithin(last, null, 1);
+      if (!next) break;
+      expect(next[0].length).toBeLessThanOrEqual(POSITION_KEY_MAX);
+      last = next[0];
+      fit++;
+    }
+    expect(fit).toBeGreaterThan(100); // appends alone do reach the limit, after a couple of hundred
+    expect(keyBetween(last, null).length).toBe(POSITION_KEY_MAX + 1);
+    expect(keysWithin(null, null, fit)).toHaveLength(fit);
+    expect(keysWithin(null, null, fit + 1)).toBeUndefined(); // all of the run or none of it
   });
 
   it("refuses keys it could not have made, and a range that is not in order", () => {

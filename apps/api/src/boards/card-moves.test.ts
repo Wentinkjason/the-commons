@@ -213,7 +213,8 @@ describe("B4a: where a card lands and what a move writes", () => {
     // `before` gone but `after` there: after it.
     ok(await move(o, d1.id, { columnId: todo.id, before: NO_SUCH, after: c3.id }));
     expect(await liveIn(id, todo.id)).toEqual([c3.id, d1.id, c2.id]);
-    // The archived card kept its key and comes back at the end; no two cards share a key.
+    // The archived card comes back at the end of the live cards (boards/card-keys.ts: the key it held while archived
+    // means nothing); no two cards share a key.
     ok(await o.req("POST", `cards/${c1.id}/restore`));
     expect(await liveIn(id, todo.id)).toEqual([c3.id, d1.id, c2.id, c1.id]);
     const { keys } = await stored(db, id);

@@ -13,12 +13,16 @@
 // `before` if it is a live card of that column, else after `after`, else the end), nothing written when the live order
 // stays as it is, the same refusals in the same order, and the column's keys rewritten (keysSpread) with board.reset
 // when a new key would pass POSITION_KEY_MAX or the neighbours' keys can't take one between them.
+// Review fix (2026-12-03), as the API's boards/card-keys.ts: one allocator here too (place()) for every write of a
+// card's key: create, restore, move and the column delete that carries cards. An archived card holds no place: the
+// order is told on live cards only, a restore lands after the last LIVE card, a rewrite gives fresh keys to live cards
+// only, and a create or a restore that rewrote its column sends board.reset after its own event, as a move does.
 // How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's, B3a's or B4a's rules or sentences changing
 // (change both), B5's assignees (their methods stay stubs here until then).
 import {
   BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_BODY_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX, MAX_AGENT_CARDS_PER_BOARD,
-  MAX_BOARDS_PER_ROOM, MAX_CARDS_PER_BOARD, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS, POSITION_KEY_MAX,
-  containsAgentKey, isBlankText, keyBetween, keysAfter, keysSpread, nameCharsProblem,
+  MAX_BOARDS_PER_ROOM, MAX_CARDS_PER_BOARD, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS,
+  containsAgentKey, isBlankText, keyBetween, keysAfter, keysSpread, keysWithin, nameCharsProblem,
   type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type CardEventKind, type CardEventView,
   type CardSummary, type CardView, type RevisionView, type RoomRole, type ServerEvent,
 } from "@commons/shared";
@@ -177,11 +181,27 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
   const summaryOfCard = (k: Card): CardSummary => clone(k.summary);
   const viewOfCard = (k: Card): CardView => ({ ...summaryOfCard(k), body: k.body });
   const boardView = (b: Board): BoardView => ({ ...eventOf(b), cards: liveCards(b).sort(byPlace).map(summaryOfCard) });
-  /** A key after every card the column holds, archived ones too (the API's endOf). */
-  const endOf = (b: Board, columnId: string) => {
-    const keys = b.cards.filter((k) => k.summary.columnId === columnId).map((k) => k.summary.position).sort();
-    return keyBetween(keys.at(-1) ?? null, null);
-  };
+  /** A column's live cards in board order, without `except` (the API's liveCardsOf, boards/card-keys.ts). */
+  const liveIn = (b: Board, columnId: string, except?: Card) =>
+    liveCards(b).filter((x) => x !== except && x.summary.columnId === columnId).sort(byPlace);
+  /**
+   * The API's one allocator (boards/card-keys.ts placeCards), for every write of a card's key here: keys for `count`
+   * cards going in a row in front of the live card at `slot` of the column's other live cards (no slot: the end).
+   * Archived cards hold no place: they are not looked at and never rewritten. When the place can't take the keys
+   * (keysWithin: too long, or neighbours that are equal, too long or not ours) the column's other live cards get fresh
+   * keys from keysSpread and the board's rev, and `rewrote` is true: the caller sends board.reset. Call it after the
+   * board's rev was bumped; the caller sets the placed cards' own keys.
+   */
+  function place(b: Board, columnId: string, opts: { except?: Card; slot?: number; count?: number } = {}): { keys: string[]; rewrote: boolean } {
+    const count = opts.count ?? 1;
+    const others = liveIn(b, columnId, opts.except);
+    const at = Math.min(opts.slot ?? others.length, others.length);
+    const fit = keysWithin(others[at - 1]?.summary.position ?? null, others[at]?.summary.position ?? null, count);
+    if (fit) return { keys: fit, rewrote: false };
+    const fresh = keysSpread(others.length + count);
+    others.forEach((x, i) => { x.summary = { ...x.summary, position: fresh[i < at ? i : i + count], rev: b.summary.rev }; });
+    return { keys: fresh.slice(at, at + count), rewrote: true };
+  }
   function cardFor(cardId: string): { b: Board; k: Card; role: RoomRole } {
     const b = boards.find((x) => x.cards.some((k) => k.summary.id === cardId));
     if (!b) return refuse(404, CARD_NOT_FOUND);
@@ -321,15 +341,19 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       if (moveTo !== undefined && (moveTo === columnId || !b.columns.some((x) => x.id === moveTo))) refuse(400, BAD_MOVE_TO);
       writable(b);
       if (b.columns.length === 1) refuse(409, LAST_COLUMN);
-      // B3b: every card in the column, archived ones too; without moveTo that is the API's 409, with it they go to the
-      // end of that column in their order, each with the board's new rev (version untouched), then board.reset.
+      // B3b: every card in the column, archived ones too; without moveTo that is the API's 409, with it the live ones
+      // go to the end of that column's live cards in their order (keys from place()) and the archived ones change
+      // column and keep their key (they hold no place), each with the board's new rev (version untouched), then
+      // board.reset.
       const held = b.cards.filter((k) => k.summary.columnId === columnId).sort(byPlace);
       if (held.length && moveTo === undefined) refuse(409, COLUMN_HAS_CARDS);
       bump(b);
       if (held.length) {
-        const keys = keysAfter(b.cards.filter((k) => k.summary.columnId === moveTo).map((k) => k.summary.position).sort().at(-1) ?? null, held.length);
-        held.forEach((k, i) => {
-          k.summary = { ...k.summary, columnId: moveTo!, position: keys[i], rev: b.summary.rev, updatedAt: iso() };
+        const carried = held.filter((k) => !k.summary.archived);
+        const keys = carried.length ? place(b, moveTo!, { count: carried.length }).keys : [];
+        held.forEach((k) => {
+          const at = carried.indexOf(k);
+          k.summary = { ...k.summary, columnId: moveTo!, ...(at >= 0 ? { position: keys[at] } : {}), rev: b.summary.rev, updatedAt: iso() };
           k.events.push({ id: ++seq, boardId: b.summary.id, cardId: k.summary.id, actor: deps.me(), kind: "card.moved", data: { fromColumnId: columnId, toColumnId: moveTo! }, at: iso() });
         });
       }
@@ -351,11 +375,12 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       const me = deps.me();
       roomForOneMore(b, me.isAgent);
       bump(b);
+      const placed = place(b, column.id); // the end of the column's live cards
       const at = iso();
       const id = nextId("k");
       const k: Card = {
         summary: {
-          id, boardId, roomId: b.summary.roomId, columnId: column.id, number: b.nextNumber++, title, position: endOf(b, column.id),
+          id, boardId, roomId: b.summary.roomId, columnId: column.id, number: b.nextNumber++, title, position: placed.keys[0],
           version: 1, rev: b.summary.rev, assignees: [], createdBy: me, createdAt: at, updatedAt: at,
         },
         body, revisions: [], events: [],
@@ -363,6 +388,7 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       k.events.push({ id: ++seq, boardId, cardId: id, actor: me, kind: "card.created", data: { columnId: column.id }, at });
       b.cards.push(k);
       deps.emit("card.created", b.summary.roomId, summaryOfCard(k));
+      if (placed.rewrote) deps.emit("board.reset", b.summary.roomId, { boardId: b.summary.id, rev: b.summary.rev });
       return viewOfCard(k);
     },
 
@@ -405,34 +431,21 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       writable(b);
       if (k.summary.archived) refuse(409, CARD_ARCHIVED);
       if (!b.columns.some((c) => c.id === req.columnId)) refuse(400, NOT_THIS_BOARD);
-      // The target column without the mover, archived cards too (they keep their keys); a hint counts only when it
-      // names a live card there.
-      const others = b.cards.filter((x) => x !== k && x.summary.columnId === req.columnId).sort(byPlace);
-      const at = (id?: string) => (id === undefined ? -1 : others.findIndex((x) => x.summary.id === id && !x.summary.archived));
+      // The target column's live cards without the mover (archived cards hold no place); a hint counts only when it
+      // names one of them.
+      const others = liveIn(b, req.columnId, k);
+      const at = (id?: string) => (id === undefined ? -1 : others.findIndex((x) => x.summary.id === id));
       const bi = at(req.before);
       const ai = at(req.after);
       const slot = bi >= 0 ? bi : ai >= 0 ? ai + 1 : others.length;
-      if (req.columnId === k.summary.columnId) {
-        const liveAhead = others.slice(0, slot).filter((x) => !x.summary.archived).length;
-        const liveAheadNow = others.filter((x) => !x.summary.archived && byPlace(x, k) < 0).length;
-        if (liveAhead === liveAheadNow) return viewOfCard(k);
-      }
-      let position: string | undefined;
-      try {
-        position = keyBetween(others[slot - 1]?.summary.position ?? null, others[slot]?.summary.position ?? null);
-      } catch {
-        position = undefined; // two equal keys, or one this code never made: the rewrite below repairs the column
-      }
-      const rebalanced = position === undefined || position.length > POSITION_KEY_MAX;
+      if (req.columnId === k.summary.columnId && slot === others.filter((x) => byPlace(x, k) < 0).length) return viewOfCard(k);
       const from = k.summary.columnId;
-      cardWrite(b, k, "card.moved", { fromColumnId: from, toColumnId: req.columnId }, { columnId: req.columnId, position: position ?? "" });
-      if (rebalanced) {
-        const order = [...others.slice(0, slot), k, ...others.slice(slot)];
-        const keys = keysSpread(order.length);
-        order.forEach((x, i) => { x.summary = { ...x.summary, position: keys[i], rev: b.summary.rev }; });
-      }
+      cardWrite(b, k, "card.moved", { fromColumnId: from, toColumnId: req.columnId }, { columnId: req.columnId });
+      // Two equal keys, a key this code never made or one that would be too long: place() gives the column fresh ones.
+      const placed = place(b, req.columnId, { except: k, slot });
+      k.summary = { ...k.summary, position: placed.keys[0] };
       deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
-      if (rebalanced) deps.emit("board.reset", b.summary.roomId, { boardId: b.summary.id, rev: b.summary.rev });
+      if (placed.rewrote) deps.emit("board.reset", b.summary.roomId, { boardId: b.summary.id, rev: b.summary.rev });
       return viewOfCard(k);
     },
 
@@ -454,10 +467,13 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       writable(b);
       if (!k.summary.archived) return viewOfCard(k);
       roomForOneMore(b, k.summary.createdBy.isAgent);
-      const position = endOf(b, k.summary.columnId);
-      cardWrite(b, k, "card.restored", {}, { position });
+      cardWrite(b, k, "card.restored", {});
+      // The end of its column's live cards, whatever key it had while archived.
+      const placed = place(b, k.summary.columnId, { except: k });
+      k.summary = { ...k.summary, position: placed.keys[0] };
       delete k.summary.archived;
       deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      if (placed.rewrote) deps.emit("board.reset", b.summary.roomId, { boardId: b.summary.id, rev: b.summary.rev });
       return viewOfCard(k);
     },
 

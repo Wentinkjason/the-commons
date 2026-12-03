@@ -28,9 +28,12 @@
 // writer, the read of cards as summaries and counted() (now with the agents' three buckets) are shared with the card
 // writes from here; a new board's line goes through boards/lines.ts (the room's window of 10 board lines a minute).
 // B4a (2026-12-03): card moves are in boards/cards.ts moveCard, under the same lock.
+// Review fix (2026-12-03): the column delete that carries cards gets their keys from boards/card-keys.ts placeCards
+// like every other writer of a card's position (it used to append with keysAfter and never checked the key length);
+// archived cards change column and keep their key, since an archived card holds no place.
 // What makes it stale: B5's assignees, M1's releaseSeat (it adds a board rev and a
 // live event), a new board field.
-import { and, asc, count, eq, inArray, isNull, max, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, COLUMN_NAME_MAX, MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS,
@@ -56,6 +59,7 @@ import { eventAt } from "../chat/service.js";
 import type { LineLog } from "../chat/system-lines.js";
 import { BOARD_WRITE_AGENT, BOARD_WRITE_OWNER, BOARD_WRITE_PERSON, BOARD_WRITE_ROOM } from "./limits.js";
 import { postBoardLine } from "./lines.js";
+import { placeCards } from "./card-keys.js";
 
 export const BOARD_NOT_FOUND = "Board not found";
 export const COLUMN_NOT_FOUND = "Column not found";
@@ -564,8 +568,9 @@ export async function moveColumn(
 
 /**
  * DELETE /columns/:id[?moveTo=] â†’ 204. 409 for the board's last column, and for one holding any card (archived ones
- * too) unless `moveTo` names another column of the board (400 otherwise); then its cards go to the end of that column in
- * their order, one card_events row each, the board's new rev on each, and board.reset after board.updated.
+ * too) unless `moveTo` names another column of the board (400 otherwise); then its live cards go to the end of that
+ * column's live cards in their order and its archived cards change column only (they hold no place), one card_events
+ * row each, the board's new rev on each, and board.reset after board.updated.
  */
 export async function deleteColumn(
   ctx: Ctx, actor: Actor, columnId: string, input: { moveTo?: string }, meta: RequestMeta,
@@ -585,12 +590,16 @@ export async function deleteColumn(
     if (held.length && moveTo === undefined) throw new HttpError(409, COLUMN_HAS_CARDS);
     const updated = await bumpRev(tx, b.id);
     if (held.length) {
-      const [{ last }] = await tx.select({ last: max(cards.position) }).from(cards).where(eq(cards.columnId, moveTo!));
-      const keys = keysAfter(last ?? null, held.length);
-      for (const [i, c] of held.entries()) {
+      // The live ones go to the end of the target's live cards, in their order, with keys from the one allocator
+      // (boards/card-keys.ts: it rewrites the target's live keys when they would grow too long; board.reset below
+      // covers that too). An archived card holds no place: it changes column and keeps the key it had.
+      const live = held.filter((c) => !c.archivedAt);
+      const keys = live.length ? (await placeCards(tx, { columnId: moveTo!, count: live.length, rev: updated.rev })).keys : [];
+      for (const c of held) {
+        const at = live.indexOf(c);
         const [m] = await tx
           .update(cards)
-          .set({ columnId: moveTo!, position: keys[i], rev: updated.rev, updatedAt: stamp(ctx) })
+          .set({ columnId: moveTo!, ...(at >= 0 ? { position: keys[at] } : {}), rev: updated.rev, updatedAt: stamp(ctx) })
           .where(eq(cards.id, c.id))
           .returning({ id: cards.id });
         if (!m) throw new HttpError(409, COLUMN_HAS_CARDS);

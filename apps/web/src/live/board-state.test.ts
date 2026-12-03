@@ -1,5 +1,6 @@
 // What: live/board-state.ts, the board page's rules: higher rev wins for events, reads and write answers; board.reset
-// asks for a re-read only when newer; the picker list follows board.created / board.updated; which board opens.
+// asks for a re-read unless a read at a higher rev is already in (judged against the last read, so a later board event
+// arriving first can't swallow it); the picker list follows board.created / board.updated; which board opens.
 // Why: these decide whether another person's new column shows up without a reload, and whether a slow read can undo it.
 // B4b (2026-12-03): moves (the last describe): which request each MOVE TO choice sends, a moved card landing in the
 // right column and order from my own answer, another person's event, a late or reordered event and a re-read after
@@ -53,9 +54,10 @@ describe("board-state: higher rev wins", () => {
   });
 
   it("a read replaces what is shown unless an event already showed a newer rev (then it is kept and read again)", () => {
-    expect(applyBoardRead(undefined, view(2))).toEqual({ view: view(2), reread: false });
+    // readRev: the rev of the newest read applied, kept on the view for board.reset (review fix 2026-12-03).
+    expect(applyBoardRead(undefined, view(2))).toEqual({ view: { ...view(2), readRev: 2 }, reread: false });
     expect(applyBoardRead(view(2), view(3)).view!.board.rev).toBe(3);
-    expect(applyBoardRead(view(3), view(3)).view).toEqual(view(3)); // equal: the read is whole, take it
+    expect(applyBoardRead(view(3), view(3)).view).toEqual({ ...view(3), readRev: 3 }); // equal: the read is whole, take it
     const kept = applyBoardRead(view(4), view(3));
     expect(kept.view!.board.rev).toBe(4);
     expect(kept.reread).toBe(true);
@@ -249,6 +251,74 @@ describe("board-state: moving cards (B4b)", () => {
     expect(orderOf(fresh.view!)).toEqual([["k1", "k3", "k2"], [], []]);
     // A reset older than the board shown asks for nothing.
     expect(applyBoardEvent(fresh.view!, ev("board.reset", { boardId: "b1", rev: 8 })).reread).toBe(false);
+  });
+
+  // Review fix (2026-12-03): a create or a restore can rewrite a column too, and its board.reset is published a few
+  // reads after its commit, so another person's column or board change at the next rev can reach a page first.
+  it("board.reset is judged against the last read, not the board's rev: a newer board.updated or my own PATCH's answer arriving first doesn't swallow it", () => {
+    const read = (rev: number, cards: CardSummary[]) => applyBoardRead(undefined, shownWith(rev, cards)).view!;
+    const start = read(5, [card("k1", 1, "c1", "C"), card("k2", 2, "c1", "O")]);
+    // A create at rev 6 rewrote To do: card.created, then (late) board.reset at 6. A column rename at rev 7 gets in between.
+    let shown = applyBoardEvent(start, ev("card.created", card("k3", 6, "c1", "k"))).view!;
+    shown = applyBoardEvent(shown, ev("board.updated", { board: board(7), columns: cols })).view!;
+    expect(shown.board.rev).toBe(7);
+    expect(applyBoardEvent(shown, ev("board.reset", { boardId: "b1", rev: 6 })).reread).toBe(true);
+    // The same when the newer rev came from my own board PATCH's answer.
+    const mine = applyBoardSummary(applyBoardEvent(start, ev("card.created", card("k3", 6, "c1", "k"))).view, board(7, { name: "Renamed" }))!;
+    expect(applyBoardEvent(mine, ev("board.reset", { boardId: "b1", rev: 6 })).reread).toBe(true);
+    // Once a read at rev 7 is in, that reset (a copy arriving late) asks for nothing; one at the read's rev or above does.
+    const fresh = applyBoardRead(shown, shownWith(7, [card("k1", 6, "c1", "F"), card("k2", 6, "c1", "V"), card("k3", 6, "c1", "k")]));
+    expect(fresh.reread).toBe(false);
+    expect(applyBoardEvent(fresh.view!, ev("board.reset", { boardId: "b1", rev: 6 })).reread).toBe(false);
+    expect(applyBoardEvent(fresh.view!, ev("board.reset", { boardId: "b1", rev: 7 })).reread).toBe(true);
+    expect(applyBoardEvent(fresh.view!, ev("board.reset", { boardId: "b1", rev: 8 })).reread).toBe(true);
+    // A slower, older read landing afterwards doesn't lower what has been read: the old reset still asks for nothing.
+    const slow = applyBoardRead(fresh.view!, shownWith(4, [card("k1", 1, "c1", "C")]));
+    expect(slow.reread).toBe(true);
+    expect(applyBoardEvent(slow.view!, ev("board.reset", { boardId: "b1", rev: 6 })).reread).toBe(false);
+    // A card event leaves the last read's rev alone; another board's read starts over at its own rev.
+    const later = applyBoardEvent(fresh.view!, ev("card.updated", card("k1", 9, "c2", "V"))).view!;
+    expect(applyBoardEvent(later, ev("board.reset", { boardId: "b1", rev: 6 })).reread).toBe(false);
+    const other = applyBoardRead(fresh.view!, { ...shownWith(2, []), board: board(2, { id: "b2" }) }).view!;
+    expect(applyBoardEvent(other, ev("board.reset", { boardId: "b2", rev: 2 })).reread).toBe(true);
+    expect(applyBoardEvent(other, ev("board.reset", { boardId: "b2", rev: 1 })).reread).toBe(false);
+  });
+
+  it("against the mock: a create rewrites its column and a column rename's event lands before its board.reset; the page still reads again and ends in the server's order", async () => {
+    const wire: ServerEvent[] = [];
+    const api = mockBoards({
+      wait: async () => undefined, requireSession: () => undefined, me: () => jason,
+      room: (id) => ({ id, myRole: "owner" }),
+      emit: (event, roomId, data) => wire.push({ event, roomId, data, at: "" }),
+    });
+    const made = await api.createBoard("r1", { name: "Appends" });
+    const boardId = made.board.id;
+    const columnId = made.columns[0].id;
+    wire.length = 0;
+    let page = applyBoardRead(undefined, await api.getBoard(boardId)).view!;
+    const take = (e: ServerEvent) => { const step = applyBoardEvent(page, e); page = step.view!; return step.reread; };
+    let reset: ServerEvent | undefined;
+    for (let i = 0; i < 400 && !reset; i++) {
+      await api.createCard(boardId, { title: `card ${i}`, columnId });
+      const sent = wire.splice(0);
+      reset = sent.find((e) => e.event === "board.reset");
+      for (const e of sent) if (e !== reset) expect(take(e)).toBe(false); // card.created: the page shows the new card
+    }
+    expect(reset, "400 appends to one column rewrite it at least once").toBeDefined();
+    // Someone renames a column at the next rev, and that event reaches the page before the create's board.reset.
+    await api.updateColumn(columnId, { name: "Renamed" });
+    const renamed = wire.splice(0);
+    expect(renamed.map((e) => e.event)).toEqual(["board.updated"]);
+    expect(take(renamed[0])).toBe(false);
+    const server = await api.getBoard(boardId);
+    expect(page.board.rev).toBe(server.board.rev);
+    expect(page.board.rev).toBeGreaterThan((reset!.data as { rev: number }).rev);
+    // Until it reads again the page holds the other cards' old keys, so the new card is out of place.
+    expect(cardsIn(page, columnId).map((c) => c.id)).not.toEqual(cardsIn(server, columnId).map((c) => c.id));
+    expect(take(reset!)).toBe(true);
+    const step = applyBoardRead(page, server);
+    expect(step.reread).toBe(false);
+    expect(cardsIn(step.view!, columnId)).toEqual(cardsIn(server, columnId));
   });
 
   /** A small seeded generator (mulberry32): the walk is the same walk on every run. */

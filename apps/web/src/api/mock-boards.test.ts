@@ -5,9 +5,12 @@
 // a page that works in one and fails in the other.
 // B4b (2026-12-03): the mock's move follows B4a (the last describe): the same place for the same intent, nothing
 // written for a move that lands where the card is, the refusals, the rewrite of a column's keys with board.reset.
+// Review fix (2026-12-03): the mock's one allocator (place()) follows the API's boards/card-keys.ts (the last describe):
+// creates and restores keep keys within the limit and send board.reset when they rewrite, an archived card holds no
+// place, the column delete carries live cards through the same allocator.
 // How to tell it works: `npm test -w apps/web`. What makes it stale: B2a's rules changing (change mock-boards.ts too).
 import { describe, expect, it } from "vitest";
-import { MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, POSITION_KEY_MAX, keysSpread, type Author, type RoomRole } from "@commons/shared";
+import { MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, POSITION_KEY_MAX, isPositionKey, keysSpread, type Author, type RoomRole } from "@commons/shared";
 import { mockBoards } from "./mock-boards";
 
 const jason: Author = { type: "user", id: "u_jason", name: "Jason", isAgent: false };
@@ -313,5 +316,113 @@ describe("mock cards follow the API's B4a rules: the move", () => {
       }
     }
     expect(resets).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// Review fix 2026-12-03 (apps/api/src/boards/card-keys.ts, and place() in the mock): one allocator for every write of
+// a card's key, and an archived card holds no place.
+describe("mock cards follow the API's key rules: one allocator, archived cards hold no place", () => {
+  /** After a write: the column's live cards are `want`, on valid keys within the limit, no two on one key. */
+  async function check(api: ReturnType<typeof setup>["api"], boardId: string, columnId: string, want: string[], at: string) {
+    const now = (await api.getBoard(boardId)).cards.filter((x) => x.columnId === columnId);
+    expect(now.map((x) => x.id), at).toEqual(want);
+    expect(now.every((x) => isPositionKey(x.position) && x.position.length <= POSITION_KEY_MAX), at).toBe(true);
+    expect(new Set(now.map((x) => x.position)).size, at).toBe(now.length);
+    return now;
+  }
+
+  it("300 creates into one column, then 300 rounds of create, archive, restore: keys within the limit, board.reset for each rewrite", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Keys" });
+    let id = v.board.id;
+    const doing = v.columns[1];
+    const shelved = await api.createCard(id, { title: "shelved", columnId: doing.id });
+    const archived = await api.archiveCard(shelved.id);
+    const want: string[] = [];
+    const resets = { create: 0, restore: 0 };
+    const wrote = async (first: "card.created" | "card.updated", rev: number, columnId: string, sent: number, at: string) => {
+      const now = await check(api, id, columnId, want, at);
+      const fresh = events.slice(sent).map((e) => e.event);
+      if (!fresh.includes("board.reset")) {
+        expect(fresh, at).toEqual([first]);
+        return;
+      }
+      expect(fresh, at).toEqual([first, "board.reset"]);
+      expect(events.at(-1)!.data, at).toEqual({ boardId: id, rev });
+      expect(now.map((x) => x.position), at).toEqual(keysSpread(now.length));
+      expect(now.every((x) => x.rev === rev), at).toBe(true);
+      resets[first === "card.created" ? "create" : "restore"]++;
+    };
+    for (let i = 0; i < 300; i++) {
+      const sent = events.length;
+      const c = await api.createCard(id, { title: `c ${i}`, columnId: doing.id });
+      want.push(c.id);
+      await wrote("card.created", c.rev, doing.id, sent, `create ${i}`);
+    }
+    expect(resets.create).toBeGreaterThanOrEqual(1);
+    // The archived card in that column was never rewritten: its key, rev and time are its archive's.
+    expect(await api.getCard(shelved.id)).toEqual(archived);
+    // Rounds on a second board (a board holds 500 live cards): a new card, then the column's first card archived and
+    // restored (it lands at the end).
+    const second = await api.createBoard("r1", { name: "Rounds" });
+    id = second.board.id;
+    const todo = second.columns[0];
+    want.length = 0;
+    for (let i = 0; i < 300; i++) {
+      let sent = events.length;
+      const c = await api.createCard(id, { title: `r ${i}`, columnId: todo.id });
+      want.push(c.id);
+      await wrote("card.created", c.rev, todo.id, sent, `round ${i} create`);
+      const first = want.shift()!;
+      await api.archiveCard(first);
+      sent = events.length;
+      const back = await api.restoreCard(first);
+      want.push(first);
+      await wrote("card.updated", back.rev, todo.id, sent, `round ${i} restore`);
+    }
+    expect(resets.create + resets.restore).toBeGreaterThanOrEqual(3);
+  });
+
+  it("restore lands after the last LIVE card; an archived card may share a live card's key; a move ignores archived cards", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Live only" });
+    const id = v.board.id;
+    const [todo] = v.columns;
+    const [a, b, c] = [await api.createCard(id, { title: "a" }), await api.createCard(id, { title: "b" }), await api.createCard(id, { title: "c" })];
+    await api.archiveCard(c.id); // the column's last card, on its highest key
+    await api.archiveCard(a.id);
+    const backA = await api.restoreCard(a.id);
+    await check(api, id, todo.id, [b.id, a.id], "restore a");
+    expect(backA.position).toBe(c.position); // the key an append after b gives: the one c holds in the archive
+    expect((await api.listArchivedCards(id)).cards.map((x) => [x.id, x.position])).toEqual([[c.id, c.position]]);
+    const d = await api.createCard(id, { title: "d" });
+    expect(d.position > backA.position).toBe(true);
+    await api.moveCard(d.id, { columnId: todo.id, before: a.id });
+    await check(api, id, todo.id, [b.id, d.id, a.id], "move d");
+    const rev = (await api.getBoard(id)).board.rev;
+    await api.moveCard(a.id, { columnId: todo.id, before: c.id }); // an archived card is not there: the end, where a is
+    expect((await api.getBoard(id)).board.rev).toBe(rev);
+    const sent = events.length;
+    const backC = await api.restoreCard(c.id);
+    await check(api, id, todo.id, [b.id, d.id, a.id, c.id], "restore c");
+    expect(backC.position > backA.position).toBe(true);
+    expect(events.slice(sent).map((e) => e.event)).toEqual(["card.updated"]);
+  });
+
+  it("a column deleted with moveTo: live cards join the end of the live cards, archived ones change column and keep their key", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Carry" });
+    const id = v.board.id;
+    const [todo, doing] = v.columns;
+    const stay = await api.createCard(id, { title: "stay", columnId: doing.id });
+    const [x, y, z] = [await api.createCard(id, { title: "x" }), await api.createCard(id, { title: "y" }), await api.createCard(id, { title: "z" })];
+    const shelved = await api.archiveCard(y.id);
+    const sent = events.length;
+    await api.deleteColumn(todo.id, doing.id);
+    expect(events.slice(sent).map((e) => e.event)).toEqual(["board.updated", "board.reset"]);
+    const now = await check(api, id, doing.id, [stay.id, x.id, z.id], "carried");
+    expect([now[0].position, now[0].rev]).toEqual([stay.position, stay.rev]); // no rewrite: what was there is untouched
+    const moved = await api.getCard(y.id);
+    expect([moved.columnId, moved.position, moved.archived, moved.rev]).toEqual([doing.id, shelved.position, true, now[1].rev]);
   });
 });

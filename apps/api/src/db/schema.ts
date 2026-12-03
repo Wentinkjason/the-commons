@@ -439,7 +439,12 @@ export const boardColumns = pgTable("board_columns", {
   createdAt: ts("created_at").notNull(),
 }, (t) => [index("board_columns_board").on(t.boardId, t.position)]);
 
-/** No unique (column_id, position): reads order by (position, id) and B4a's walk asserts no duplicates. */
+/**
+ * No unique (column_id, position): reads order by (position, id) and B4a's walk asserts no duplicates among LIVE cards.
+ * An archived card holds no place (review fix 2026-12-03, boards/card-keys.ts): its `position` is whatever it had when
+ * it was archived, is never read for order, and may equal a live card's. A unique index here would have to be partial
+ * (archived_at is null), and would be a migration.
+ */
 export const cards = pgTable("cards", {
   id: uuid("id").primaryKey().defaultRandom(),
   boardId: uuid("board_id").notNull().references(() => boards.id, { onDelete: "cascade" }),
