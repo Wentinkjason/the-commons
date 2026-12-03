@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import { httpApi } from "./client";
 import { mockApi } from "./mock";
 import {
-  BOARD_METHODS, CARD_METHODS, COMMENT_METHODS, NotBuiltError, PHASE3_BUILT, PHASE3_METHODS, PHASE3_MOCKED, phase3NotBuilt, projectTabsShown,
+  BOARD_METHODS, CARD_METHODS, COMMENT_METHODS, DOC_METHODS, NotBuiltError, PHASE3_BUILT, PHASE3_METHODS, PHASE3_MOCKED, phase3NotBuilt, projectTabsShown,
 } from "./phase3";
 
 describe("Phase 3 stubs (C0b)", () => {
@@ -36,7 +36,7 @@ describe("Phase 3 stubs (C0b)", () => {
   });
 
   it("B1: hideMessage is built on the HTTP client (POST /messages/:id/hide {reason}, X-Commons); the mock keeps its stub", async () => {
-    expect(PHASE3_BUILT).toEqual(["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS]);
+    expect(PHASE3_BUILT).toEqual(["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS]);
     const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
     const hidden = { id: "m/1", roomId: "r1", author: { type: "user", id: "u", name: "U", isAgent: false }, body: "(hidden by a mod)", createdAt: "2026-12-02T10:00:00.000Z", system: { kind: "hidden" }, hidden: true };
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -87,8 +87,8 @@ describe("Phase 3 stubs (C0b)", () => {
       "archiveCard", "assignCard", "cardActivity", "cardHistory", "createCard", "getCard", "listArchivedCards", "moveCard", "myCards",
       "restoreCard", "unassignCard", "updateCard",
     ]);
-    expect(PHASE3_MOCKED).toEqual([...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS]);
-    for (const later of ["listDocs", "upvoteMessage"] as const) expect(PHASE3_BUILT).not.toContain(later); // D1b's, P1's
+    expect(PHASE3_MOCKED).toEqual([...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS]);
+    for (const later of ["listDocVersions", "upvoteMessage"] as const) expect(PHASE3_BUILT).not.toContain(later); // D4a's, P1's
     const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
       calls.push({ url, method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: init.body as string | undefined });
@@ -165,6 +165,39 @@ describe("Phase 3 stubs (C0b)", () => {
       "GET /api/v1/cards/mine", "GET /api/v1/cards/mine?roomId=r%2F1",
     ]);
     expect(calls.slice(0, 2).every((c) => c.headers["X-Commons"] === "1" && c.body === undefined)).toBe(true);
+  });
+
+  it("D3: the doc methods call D1b's and D2's routes (ids encoded, X-Commons on writes, the state read as bytes with its epoch)", async () => {
+    expect([...DOC_METHODS].sort()).toEqual(["createDoc", "deleteDoc", "docState", "getDoc", "listDocs", "postDocUpdate", "putDocText", "restoreDoc", "updateDoc"]);
+    const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: init.body as string | undefined });
+      if (url.includes("/state?")) return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "x-doc-epoch": "3", "x-doc-version": "9" } });
+      return init.method === "DELETE" ? new Response(null, { status: 204 }) : new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    });
+    let state: { update: Uint8Array; epoch: number; version: number } | undefined;
+    try {
+      await httpApi.listDocs("r/1");
+      await httpApi.listDocs("r/1", "markdown");
+      await httpApi.createDoc("r/1", { kind: "markdown", title: "Plan" });
+      await httpApi.getDoc("d/1");
+      await httpApi.getDoc("d/1", { startLine: 2, endLine: 4 });
+      await httpApi.putDocText("d/1", { text: "x", baseVersion: 3 });
+      await httpApi.updateDoc("d/1", { title: "New" });
+      await httpApi.deleteDoc("d/1");
+      await httpApi.restoreDoc("d/1");
+      await httpApi.postDocUpdate("d/1", { epoch: 1, update: "AAA=" });
+      state = await httpApi.docState("d/1", new Uint8Array([0]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.map((c) => `${c.method ?? "GET"} ${c.url}`)).toEqual([
+      "GET /api/v1/rooms/r%2F1/docs", "GET /api/v1/rooms/r%2F1/docs?kind=markdown", "POST /api/v1/rooms/r%2F1/docs", "GET /api/v1/docs/d%2F1",
+      "GET /api/v1/docs/d%2F1?startLine=2&endLine=4", "PUT /api/v1/docs/d%2F1/text", "PATCH /api/v1/docs/d%2F1", "DELETE /api/v1/docs/d%2F1",
+      "POST /api/v1/docs/d%2F1/restore", "POST /api/v1/docs/d%2F1/updates", "GET /api/v1/docs/d%2F1/state?sv=AA%3D%3D",
+    ]);
+    expect(calls.filter((c) => c.method && c.method !== "GET").every((c) => c.headers["X-Commons"] === "1")).toBe(true);
+    expect(state).toEqual({ update: new Uint8Array([1, 2, 3]), epoch: 3, version: 9 });
   });
 
   it("the BOARD and DOCS tabs are hidden in mock mode", () => {

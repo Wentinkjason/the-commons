@@ -1,25 +1,27 @@
 // What: PHASE3-SPEC D1b's REST routes for docs (docs/service.ts does the work). Flagged for agents (`config: {agents:
 // true}`): the room's list, create, one doc's read and its whole-text PUT, the four things an agent does with a doc over
 // REST in this slice. People only (an agent key is the auth hook's 403 before anything is looked up): the Yjs state read
-// (D2's large opens), PATCH (rename, agentsWrite), DELETE and restore. Each row is in core/route-table.ts ROUTE_TABLE
+// (D2's large opens), D2's POST /docs/:id/updates (one update too big for a frame, docs/socket.ts), PATCH (rename,
+// agentsWrite), DELETE and restore. Each row is in core/route-table.ts ROUTE_TABLE
 // with its verb.
 // Why: the route schemas close every body and query (additionalProperties: false: a misspelt field is 400 "Unknown
 // field", core/edge-run3.test.ts); kinds, titles and texts are the service's own words, so a bad value is answered the
 // same however it arrives. Range and version numbers are integers in range here, so the service never sees junk.
 // How to tell it works: docs/docs.test.ts, core/route-table.test.ts, core/edge-run3.test.ts, rooms/delete-doors.test.ts.
-// What makes it stale: a new doc route (D2's POST /docs/:id/updates, D4a's edits, versions and compact, D5b's shares
+// What makes it stale: a new doc route (D4a's edits, versions and compact, D5b's shares
 // and discussion), D4b's MCP tools (they call the same service functions).
 import type { FastifyInstance } from "fastify";
-import type { CreateDocRequest, PutDocTextRequest, UpdateDocRequest } from "@commons/shared";
+import type { CreateDocRequest, PostDocUpdateRequest, PutDocTextRequest, UpdateDocRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import type { DocStore } from "./store.js";
+import type { DocLive } from "./socket.js";
 import { createDoc, deleteDoc, docState, getDoc, listDocs, putDocText, restoreDoc, updateDoc } from "./service.js";
 
 /** Line numbers: whole numbers from 1 (a doc holds at most 200,000 characters, so at most that many lines). */
 const LINE = { type: "integer", minimum: 1, maximum: 1_000_000 } as const;
 
-export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: DocStore }) {
-  const { ctx, store } = opts;
+export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: DocStore; live: DocLive }) {
+  const { ctx, store, live } = opts;
   const meta = (ip: string) => ({ ip });
   // A1b default deny: only flagged routes take an agent key. A fresh object per route (Fastify keeps route config).
   const agents = () => ({ agents: true });
@@ -86,6 +88,22 @@ export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: 
       },
     },
     async (req) => putDocText(ctx, store, req.actor!, req.params.id, req.body, meta(req.ip)),
+  );
+
+  // D2, people only: one Yjs update too big for a socket frame (over 45,000 bytes, up to 512 KB), base64 in JSON.
+  // The base64 of 512 KB is about 700,000 characters; a longer string is answered 413 by the service.
+  app.post<{ Params: { id: string }; Body: PostDocUpdateRequest }>(
+    "/api/v1/docs/:id/updates",
+    {
+      onRequest: requireActor,
+      schema: {
+        body: {
+          type: "object", required: ["epoch", "update"], additionalProperties: false,
+          properties: { epoch: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, update: str },
+        },
+      },
+    },
+    async (req) => live.restUpdate(req.actor!, req.params.id, req.body),
   );
 
   app.patch<{ Params: { id: string }; Body: UpdateDocRequest }>(

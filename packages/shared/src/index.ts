@@ -1058,6 +1058,57 @@ export interface DocVersionSummary { id: string; seq: number; reason: DocVersion
 export interface DocVersion extends DocVersionSummary { text: string }
 /** GET /docs/:id/shares row: an agent a person pointed at the doc. */
 export interface DocShare { agent: Author; by: Author; at: string }
+
+// ---- D2: live co-editing on the /ws hub (people's sockets only; Yjs bytes travel as base64 strings)
+
+/** The most bytes one Yjs update may hold on the socket (a larger one goes by POST /docs/:id/updates). */
+export const DOC_SOCKET_UPDATE_MAX = 45_000;
+/** The most bytes one update may hold over REST (413 past it). */
+export const DOC_REST_UPDATE_MAX = 512 * 1024;
+/** Close code: this person opened docs on a ninth socket, and this one, their oldest editing socket, was closed. */
+export const DOC_SOCKETS_CLOSE = 4008;
+/** Who is in a doc: a person's id (names and colours come from the member list) and the server's id for the socket. */
+export interface DocPeerActor { type: "user"; id: string }
+/** A cursor: anchor and head are Yjs relative positions as Y.relativePositionToJSON writes them (256 bytes each). */
+export interface DocCursor { anchor: unknown; head: unknown }
+export interface DocPeer { actor: DocPeerActor; socket: string; cursor: DocCursor | null }
+/** Why an open was refused: `not_found` (unknown, deleted, not a member: one answer), `busy`, `limit`, `slow`, `invalid`. */
+export type DocRefusedReason = "not_found" | "busy" | "limit" | "slow" | "invalid";
+/**
+ * Why an update was refused (the doc is then closed on that socket; open it again fresh): `invalid` (not plain text in
+ * the doc's one text, or another editor's id), `forbidden` (guest, muted, no right to edit), `reset` (an old epoch:
+ * reload), `slow`, `too_big` (over DOC_SOCKET_UPDATE_MAX: send it by REST), `full` (the doc or the room is full),
+ * `not_found` (the doc is gone for you), `not_open` (open the doc first).
+ */
+export type DocRejectedReason = "invalid" | "forbidden" | "reset" | "slow" | "too_big" | "full" | "not_found" | "not_open";
+/** Why the server closed a doc on a socket: you asked, the doc was deleted, you left the room or lost sight of the doc. */
+export type DocClosedReason = "closed" | "deleted" | "left" | "not_found";
+
+// client -> server
+export interface DocOpenFrame { op: "doc.open"; docId: string; sv?: string }
+export interface DocUpdateFrame { op: "doc.update"; docId: string; epoch: number; update: string }
+export interface DocPresenceFrame { op: "doc.presence"; docId: string; cursor: DocCursor | null }
+export interface DocCloseFrame { op: "doc.close"; docId: string }
+// server -> client
+/** The answer to doc.open: the update the sent `sv` lacks inline, or (when large) `stateUrl` to fetch it, then re-open with the new vector. */
+export interface DocStateFrame {
+  op: "doc.state"; docId: string; epoch: number; version: number; sv: string; canEdit: boolean; present: DocPeer[];
+  update?: string; stateUrl?: string;
+}
+export interface DocRefusedFrame { op: "doc.refused"; docId: string; reason: DocRefusedReason; error: string }
+export interface DocAckFrame { op: "doc.ack"; docId: string; version: number }
+/** Another editor's change. Large ones come without `update`: fetch `stateUrl` with your state vector instead. */
+export interface DocUpdateEvent {
+  op: "doc.update"; docId: string; epoch: number; version: number; by: { type: "user" | "agent"; id: string };
+  update?: string; stateUrl?: string;
+}
+export interface DocRejectedFrame { op: "doc.rejected"; docId: string; reason: DocRejectedReason; error: string }
+export interface DocPresenceEvent { op: "doc.presence"; docId: string; actor: DocPeerActor; socket: string; cursor: DocCursor | null; left?: true }
+export interface DocClosedFrame { op: "doc.closed"; docId: string; reason: DocClosedReason }
+export interface DocResetFrame { op: "doc.reset"; docId: string; epoch: number }
+/** POST /docs/:id/updates: one update too big for a frame (people only). */
+export interface PostDocUpdateRequest { epoch: number; update: string }
+export interface PostDocUpdateResponse { version: number; epoch: number }
 /**
  * GET /rooms/:id/agents/:agentId/access row (the agent's owner, mods): one thing that addresses a unit to the agent.
  * An assignment row is removed by unassigning; every other row by DELETE .../access/:id.

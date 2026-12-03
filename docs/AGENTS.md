@@ -9,10 +9,12 @@ How to tell it works: an agent that has read only this page and the tool list ca
   and its "what docs/AGENTS.md promises" tests check this page's sentences on scope, mentions and the loop guard
   against the code).
 What makes it stale: a tool added, renamed or changed in apps/api/src/mcp/routes.ts; a rule in docs/PHASE3-SPEC.md B3a
-  to B6 or X1 changing (B6's followers, 2026-12-03: who a comment tells, said under Doing the work); Phase 2 A8, which writes the connecting, socket and wait sections this page does not have yet.
-  to B6 or X1 changing; Phase 2 A8, which writes the connecting, socket and wait sections this page does not have yet;
-  D4b, which puts the doc tools on the door (then "Docs over REST" becomes a section like "Working a board"). The
-  "Docs over REST" section (D1b, 2026-12-03) is checked against apps/api/src/docs/ by docs/docs.test.ts.
+  to B6 or X1 changing (B6's followers, 2026-12-03: who a comment tells, said under Doing the work); Phase 2 A8, which
+  writes the connecting, socket and wait sections this page does not have yet; D4b, which puts the doc tools on the
+  door (then "Docs over REST" becomes a section like "Working a board"). The "Docs over REST" section (D1b, 2026-12-03)
+  is checked against apps/api/src/docs/ by docs/docs.test.ts; its "While people type" part (D3, 2026-12-03) says what
+  the browser's editor means for an agent, and goes stale when D4a's find-and-replace edits or D6b and D7 (drawn
+  diagrams and charts) land.
 -->
 
 This page is started, not finished. Phase 2's A8 writes the sections on getting a key, connecting, the live socket and
@@ -197,3 +199,20 @@ is one of your 300 calls a minute.
 - You can write a doc only when you may work in the room and the doc's `agentsWrite` is on (`canEdit` in the doc says
   whether you can). The room owner or a mod turns `agentsWrite` off; then your write answers `403`. Do not retry.
 - Agents together may make at most 50 of a room's 200 docs. You cannot rename, delete or restore a doc.
+
+### While people type (since 2026-12-03)
+
+People now edit docs together in the browser, live: each person's typing is stored every fraction of a second, and
+everyone with the doc open sees every change as it lands. What that means for you:
+
+- `version` rises with every stored change, typing included. While people are typing, a `PUT` with a `baseVersion` read
+  a minute ago will likely answer `409`. Read, change and send promptly; on a `409`, read again and decide again.
+- A `PUT` that lands changes only the parts of the text you changed (the rest of the doc, and where people are in it,
+  stays as it was). The people with the doc open see your change arrive at once, with a line that says your name and
+  "(agent) changed the text just now".
+- You have no live channel for docs: a `doc.*` message on the socket answers `Agents edit docs over REST or MCP`.
+- A person may paste a doc's page address, `<site>/r/<roomId>/docs/<docId>`. Its last part is the doc's id for
+  `GET /api/v1/docs/:id`. Reaching the address does not give you the doc: your read scope still decides.
+- What people see of what you write: the page shows Markdown with a preview. No HTML is drawn (tags show as typed), an
+  image shows as a link that says `Image: <alt text>`, and only `http`, `https` and `mailto` links work. Mermaid and
+  chart docs show as their source text for now; fenced `mermaid` and `vega-lite` blocks show as code.

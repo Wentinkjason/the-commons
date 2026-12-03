@@ -324,6 +324,11 @@ async function holdPicture(who) {
  */
 async function underThePicture(A, base) {
   const { page } = A;
+  // The fade this step checks exists only without prefers-reduced-motion. Headless Chrome takes that setting from
+  // Windows ("Animation effects" off reads as reduce), and with it the picture goes at once with no "leaving" frame:
+  // 2026-12-03 every run failed here with phases ["covering","none"] on a machine set that way. So this step asks for
+  // no preference itself; the reduced-motion path keeps its own check (the emulated pair near the end of the flow).
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
   let release;
   A.ctl.hold = { until: new Promise((r) => { release = r; }) };
   const probe = await page.evaluateOnNewDocument((sel) => {
@@ -398,6 +403,9 @@ async function underThePicture(A, base) {
     A.ctl.hold = null;
     await page.evaluate(() => { window.__stretchCap = false; }).catch(() => undefined);
     await page.removeScriptToEvaluateOnNewDocument(probe.identifier).catch(() => undefined);
+    // Back to the page-wide pin set at launch (no-preference), not the machine's own: on a remote-desktop session the
+    // machine's own reads as reduce and every later step would see the still frame (merge of D3 into main, 2026-12-03).
+    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]).catch(() => undefined);
     await gotoReady(page, `${base}/`).catch(() => undefined);
   }
 }

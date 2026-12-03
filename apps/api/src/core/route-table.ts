@@ -65,6 +65,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "GET", url: "/api/v1/docs/:id", agents: true },
   { method: "GET", url: "/api/v1/docs/:id/state", agents: false },
   { method: "PUT", url: "/api/v1/docs/:id/text", agents: true, verb: "work" },
+  // D2 (2026-12-03): one Yjs update too big for a socket frame (people only; docs/socket.ts restUpdate).
+  { method: "POST", url: "/api/v1/docs/:id/updates", agents: false, verb: "work" },
   { method: "PATCH", url: "/api/v1/docs/:id", agents: false, verb: "work" },
   { method: "DELETE", url: "/api/v1/docs/:id", agents: false, verb: "work" },
   { method: "POST", url: "/api/v1/docs/:id/restore", agents: false, verb: "work" },

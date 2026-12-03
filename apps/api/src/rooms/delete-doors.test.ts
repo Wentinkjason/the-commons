@@ -260,6 +260,8 @@ const DOORS: Record<string, Door> = {
   "POST /api/v1/admin/files/:id/remove": filesOffDoor("POST", () => `admin/files/${NO_FILE}/remove`, true),
   "POST /api/v1/admin/files/:id/hold": filesOffDoor("POST", () => `admin/files/${NO_FILE}/hold`, true),
   "POST /api/v1/admin/files/:id/release": filesOffDoor("POST", () => `admin/files/${NO_FILE}/release`, true),
+  // D2: one Yjs update too big for a frame (people only).
+  "POST /api/v1/docs/:id/updates": cardDoor("POST", (w) => `docs/${w.docId}/updates`, "Doc not found", () => ({ epoch: 1, update: "AAA=" }), false),
   // A list: the deleted room's card is left out for the person and the agent it was assigned to; naming the room is 404.
   "GET /api/v1/cards/mine": async (w) => {
     for (const res of [await w.p.req("GET", "cards/mine"), await bearer(w.key, "GET", "cards/mine")]) {

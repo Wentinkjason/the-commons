@@ -30,6 +30,8 @@
 // Files (UPLOADS-SPEC F1a, 2026-12-03): BuildAppOptions.files (absent = files off; buildApp never reads FILES_ENABLED,
 // server.ts and dev-server.ts do), the routes (files/routes.ts, registered either way) and the runtime's sentinel and
 // disk check at start and every 30 s (files/runtime.ts).
+// Phase 3 D2 (2026-12-03): live co-editing (docs/socket.ts DocLive): the hub's "doc." ops, POST /docs/:id/updates, the
+// bus's doc channel, and a timer calling its sweep() every DOC_LIVE_SWEEP_MS (typing's coalesced doc.updated).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -66,6 +68,7 @@ import { registerBoardsLive } from "./boards/live.js";
 import { docsPlugin } from "./docs/routes.js";
 import { registerDocsLive } from "./docs/live.js";
 import { DOC_SWEEP_MS, DocStore } from "./docs/store.js";
+import { DOC_LIVE_SWEEP_MS, DocLive, type DocLiveOptions } from "./docs/socket.js";
 import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
 import { msClock, realClock, type Clock } from "./core/clock.js";
 import { recordRoutes } from "./core/route-table.js";
@@ -166,13 +169,18 @@ export interface BuildAppOptions {
    * one to look at what it holds or to lower its numbers.
    */
   docStore?: DocStore;
-  /** PHASE3-SPEC D1b: how often the doc store's sweep() runs (default DOC_SWEEP_MS); 0 starts no timer (tests). */
+  /**
+   * PHASE3-SPEC D1b: how often the doc store's sweep() runs (default DOC_SWEEP_MS); 0 starts no timer (tests), and then
+   * D2's live sweep timer (DOC_LIVE_SWEEP_MS) doesn't start either.
+   */
   docSweepMs?: number;
   /**
    * UPLOADS-SPEC F1a: files. Absent = off: every file route is the edge's 404 and GET /files/config {enabled: false}.
    * `{store, now?, limits?, disk?}` (files/runtime.ts FilesOptions); tests pass testing/files.ts testFiles().files.
    */
   files?: FilesOptions;
+  /** PHASE3-SPEC D2: live co-editing's limits (docs/socket.ts DOC_LIVE_LIMITS); tests lower some. */
+  docLive?: DocLiveOptions;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -341,22 +349,30 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // PHASE3-SPEC D1b: docs (REST), on the app's one doc store. Its sweep runs on a timer (the store only folds and drops
     // docs nobody used for a minute); app close folds every loaded doc before the database goes.
     const docStore = opts.docStore ?? new DocStore({ db: opts.db, now });
-    app.register(docsPlugin, { ctx, store: docStore });
+    // D2: live co-editing on the same store; its ops join the hub below (onHub), its REST update route the docs plugin.
+    const docLive = new DocLive(ctx, docStore, opts.docLive);
+    app.decorate("docLive", docLive); // tests reach its sweep() and counters (docs/socket.test.ts)
+    app.register(docsPlugin, { ctx, store: docStore, live: docLive });
     const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
     let docSweep: ReturnType<typeof setInterval> | undefined;
+    let liveSweep: ReturnType<typeof setInterval> | undefined;
     app.addHook("onReady", async () => {
       if (sweepMs > 0) {
         docSweep = setInterval(() => void docStore.sweep().catch((err) => app.log.error({ err }, "doc sweep failed")), sweepMs);
         docSweep.unref?.();
+        liveSweep = setInterval(() => void docLive.sweep().catch((err) => app.log.error({ err }, "doc live sweep failed")), DOC_LIVE_SWEEP_MS);
+        liveSweep.unref?.();
       }
     });
     app.addHook("onClose", async () => {
       clearInterval(docSweep);
+      clearInterval(liveSweep);
+      docLive.close();
       await docStore.shutdown();
     });
     app.register(livePlugin, {
       ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits,
-      onHub: [registerBoardsLive, registerDocsLive],
+      onHub: [registerBoardsLive, registerDocsLive, (hub) => docLive.attach(hub)],
     });
     // UPLOADS-SPEC F1a: the file routes, always registered; with files on, the sentinel and the disk are read at start
     // (never failing startup) and every 30 s.

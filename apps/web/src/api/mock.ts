@@ -13,6 +13,7 @@
 // a site admin here.
 // Profiles (2026-12-02): pages per person and agent, and my links, signature and visibility (mock-profiles.ts).
 // PHASE3-SPEC B2b (2026-12-02): boards and columns (mock-boards.ts), the API's rules and live events.
+// D3 (2026-12-03): docs (mock-docs.ts): D1b's rules and D2's frames on the mock's "socket" (sendOp, onOp).
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import type {
   AgentView,
@@ -42,6 +43,7 @@ import { mockNumbers } from "./mock-numbers";
 import { phase3NotBuilt } from "./phase3";
 import { filesNotBuilt } from "./files";
 import { mockBoards } from "./mock-boards";
+import { mockDocs } from "./mock-docs";
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -365,6 +367,13 @@ const boards = mockBoards({
   emit: (event, roomId, data) => emit(event, roomId, data),
 });
 
+// PHASE3-SPEC D3 (2026-12-03): docs with D1b's rules and D2's live frames (mock-docs.ts), starting empty in every room.
+const docs = mockDocs({
+  wait, requireSession, me: () => author(meNow()),
+  room: (id) => { const r = findRoom(id); return { id: r.id, dm: r.dm, myRole: r.myRole }; },
+  emit: (event, roomId, data) => emit(event, roomId, data),
+});
+
 const profiles = profilesMock({
   meId: ME_ID, me: () => me, myRooms: () => rooms, otherRooms: () => elsewhere, member: (id) => Object.values(P).find((p) => p.id === id) as RoomMember | undefined,
   myAgents: () => myAgents.map((a) => a.view), wait, requireSession,
@@ -430,6 +439,7 @@ export const mockApi: CommonsApi = {
   ...phase3NotBuilt(),
   ...filesNotBuilt(), // UPLOADS-SPEC F1a: stubs until F1f (Blobs in memory, the shared limits and sentences)
   ...boards, // PHASE3-SPEC B2b: the board methods follow the API's rules (the rest of Phase 3 stays stubbed)
+  ...docs.api, // D3: the doc methods too
   isMock: true,
 
   async signup(req) {
@@ -784,7 +794,10 @@ export const mockApi: CommonsApi = {
   onSessionEnded() { return () => undefined; }, // ...nor a server to end its session
   resumeLive() { /* nothing to resume */ },
   sendTyping() { /* the mock has no other clients to tell */ },
-  onOp() { return () => undefined; }, // PHASE3-SPEC C0b: no hub, so no op frames
+  // PHASE3-SPEC C0b: no hub; D3: the doc frames are answered by mock-docs.ts as the hub answers them.
+  onOp: (prefix, fn) => docs.onOp(prefix, fn),
+  sendOp: (frame) => docs.sendOp(frame),
+  onSocketClose() { return () => undefined; }, // the mock's socket never closes
   // Home page (2026-12-02), the API's rule: online people and agents who share a room with me (never me, never anyone in
   // only a room I'm not in), by name; nobody comes or goes in the mock, so there are no presence events.
   async getPresence() {

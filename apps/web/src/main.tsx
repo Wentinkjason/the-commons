@@ -8,6 +8,7 @@
 // PHASE3-SPEC B2b (2026-12-02): /r/:roomId/board and /r/:roomId/board/:boardId, the room's board in the same shell.
 // B3b (2026-12-03): /r/:roomId/card/:cardId, a card in a dialog over its board.
 // Reactions (2026-12-03): the reaction layer (art/ReactionLayer.tsx) sits beside the load screen, once for every page.
+// D3 (2026-12-03): /r/:roomId/docs (the room's documents) and /r/:roomId/docs/:docId (one document, edited live).
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -51,6 +52,9 @@ function App() {
         <Route path="/r/:roomId/board/:boardId" element={<RequireAuth><HomePage board /></RequireAuth>} />
         {/* PHASE3-SPEC B3b: one card, in a dialog over its board (the address people paste). */}
         <Route path="/r/:roomId/card/:cardId" element={<RequireAuth><HomePage board /></RequireAuth>} />
+        {/* PHASE3-SPEC D3: a room's documents, and one document by its own address. */}
+        <Route path="/r/:roomId/docs" element={<RequireAuth><HomePage docs /></RequireAuth>} />
+        <Route path="/r/:roomId/docs/:docId" element={<RequireAuth><HomePage docs /></RequireAuth>} />
         <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="*" element={<ErrorPage kind="notfound" />} />

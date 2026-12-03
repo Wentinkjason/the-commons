@@ -17,6 +17,8 @@
 // the subscribe acks (D2's doc.*, K1a's canvas.*, {op:"error"}) to listeners by prefix (api/live-socket.ops.test.ts).
 // Files (UPLOADS-SPEC F1a, 2026-12-03): CommonsApi extends api/files.ts FilesApi, every file method a stub that rejects
 // with FilesNotBuiltError (fileUrl and adminFileUrl throw it) until F1f builds them (api/files.test.ts).
+// D3 (2026-12-03): the doc calls (D1b's routes and D2's large-change and state routes), sendOp for doc frames, and
+// onSocketClose so the doc page can tell close 4008 (docs opened on a ninth connection) from a plain drop.
 import type {
   AgentView,
   AuditPage,
@@ -196,6 +198,16 @@ export interface CommonsApi extends Phase3Api, FilesApi {
    * order, from the current socket only. The subscribe acks keep their own path. Returns the unsubscribe function.
    */
   onOp(prefix: string, fn: (frame: OpFrame) => void): () => void;
+  /**
+   * PHASE3-SPEC D3: send one op frame (doc.open, doc.update, doc.presence, doc.close) on the app's socket. False when the
+   * socket isn't open: the frame is dropped, never queued (the doc page opens again with its state vector when live).
+   */
+  sendOp(frame: OpFrame): boolean;
+  /**
+   * D3: runs with the close code each time the app's socket closes without the app asking (before onLiveChange hears
+   * it), so the doc page can tell DOC_SOCKETS_CLOSE (4008: docs opened on a ninth connection) from a plain drop.
+   */
+  onSocketClose(fn: (code: number) => void): () => void;
   /** Home page (PHASE1-SPEC "Home page"): who is online among the people and agents who share a room with me. */
   getPresence(): Promise<PresenceList>;
   /** Home page: the socket's "presence" events (a member who shares a room with me came online or went offline). */
@@ -246,6 +258,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 const enc = encodeURIComponent;
+
+/** A state vector as base64 for GET /docs/:id/state?sv= (D3). */
+function svText(sv: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < sv.length; i++) s += String.fromCharCode(sv[i]);
+  return btoa(s);
+}
 
 /** R5: after this many dials in a row that never opened, LiveSocket asks the app to re-check GET /me. */
 export const DIAL_CHECK_AFTER = 3;
@@ -480,6 +499,8 @@ export class LiveSocket {
       // new one opened since) says nothing about the current socket or the session: a late 4001 here used to set
       // `ended` and forget the live new socket.
       if (this.ws !== ws) return;
+      // D3: the close code first (4008 must reach the doc page before it hears the room stop being live).
+      if (!this.closedByUs) this.closeListeners.forEach((fn) => { try { fn(e?.code ?? 1006); } catch { /* one listener must not stop the others */ } });
       this.pending.clear();
       this.stopRetries();
       if (this.confirmed.size) {
@@ -571,8 +592,17 @@ export class LiveSocket {
     this.connect();
   }
 
-  send(obj: unknown) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(obj));
+  send(obj: unknown): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify(obj));
+    return true;
+  }
+
+  /** D3: hear the close code of each socket that closed without us asking. */
+  private closeListeners = new Set<(code: number) => void>();
+  onSocketClose(fn: (code: number) => void): () => void {
+    this.closeListeners.add(fn);
+    return () => { this.closeListeners.delete(fn); };
   }
 
   /** WHO'S ONLINE repair (2026-12-02): the page is going away (pagehide). */
@@ -737,6 +767,35 @@ export const httpApi: CommonsApi = {
   editCardComment: (cid, body) => request("PATCH", `/card-comments/${enc(cid)}`, { body }),
   deleteCardComment: (cid) => request("DELETE", `/card-comments/${enc(cid)}`),
   cardCommentHistory: (cid) => request("GET", `/card-comments/${enc(cid)}/history`),
+  // PHASE3-SPEC D1b's and D2's routes, for D3's doc page (phase3.ts DOC_METHODS).
+  listDocs: (id, kind) => request("GET", `/rooms/${enc(id)}/docs${kind ? `?kind=${enc(kind)}` : ""}`),
+  createDoc: (id, req) => request("POST", `/rooms/${enc(id)}/docs`, req),
+  getDoc: (did, range = {}) => {
+    const q = new URLSearchParams();
+    if (range.startLine !== undefined) q.set("startLine", String(range.startLine));
+    if (range.endLine !== undefined) q.set("endLine", String(range.endLine));
+    const qs = q.toString();
+    return request("GET", `/docs/${enc(did)}${qs ? `?${qs}` : ""}`);
+  },
+  putDocText: (did, req) => request("PUT", `/docs/${enc(did)}/text`, req),
+  updateDoc: (did, patch) => request("PATCH", `/docs/${enc(did)}`, patch),
+  deleteDoc: (did) => request("DELETE", `/docs/${enc(did)}`),
+  restoreDoc: (did) => request("POST", `/docs/${enc(did)}/restore`),
+  postDocUpdate: (did, req) => request("POST", `/docs/${enc(did)}/updates`, req),
+  docState: async (did, sv) => {
+    const res = await fetch(`${API_BASE}/docs/${enc(did)}/state?sv=${enc(svText(sv))}`, { credentials: "include" });
+    if (!res.ok) {
+      let code = res.statusText || "error";
+      let message: string | undefined;
+      try { const j = (await res.json()) as { error?: string; message?: string }; code = j.error ?? code; message = j.message; } catch { /* not JSON */ }
+      throw new ApiRequestError(res.status, code, message);
+    }
+    return {
+      update: new Uint8Array(await res.arrayBuffer()),
+      epoch: Number(res.headers.get("x-doc-epoch") ?? "0"),
+      version: Number(res.headers.get("x-doc-version") ?? "0"),
+    };
+  },
   markRead: (id, messageId) => request("POST", `/rooms/${enc(id)}/read`, { messageId }),
 
   openDm: (userId) => request("POST", "/dms", { userId }),
@@ -788,6 +847,8 @@ export const httpApi: CommonsApi = {
   resumeLive: () => live.resume(),
   sendTyping: (roomId) => live.send({ op: "typing", roomId }),
   onOp: (prefix, fn) => live.onOp(prefix, fn),
+  sendOp: (frame) => live.send(frame),
+  onSocketClose: (fn) => live.onSocketClose(fn),
   getPresence: () => request("GET", "/presence"),
   onPresence: (fn) => live.onPresence(fn),
   signupMode: () => request("GET", "/auth/signup-mode"),

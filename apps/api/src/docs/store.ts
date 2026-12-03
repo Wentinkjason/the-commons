@@ -39,8 +39,13 @@
 // (so of two PUTs at one baseVersion one is 200 and one 409); a fold matches both. A copy that misses stores nothing
 // and is dropped: a whole text is made again on a fresh load, a live update is 409 DOC_RESET. The 2 MiB path asks the
 // caller's guard before it compacts, and a write returns the epoch its update was made in even when its fold compacts.
+// D2 (2026-12-03): listen() takes the live side (docs/socket.ts). Every stored change is told to it on the doc's chain
+// right after its row commits and before any fold (StoredChange, with the caller's `origin`), and every compact too, so
+// a socket that opens between two changes gets each one exactly once, in its state or relayed. openState() takes a
+// socket's hold and encodes the state it lacks in one step on the chain. applyUpdate() takes `hooks` (the sender's
+// rights asked again under the room lock, no audit row per keystroke) and `origin`.
 // What makes it stale: a second API process (each would keep its own Y.Doc; the seq and epoch checks drop a copy that
-// another writer moved, but fan-out needs D2's bus), the canvas (K1a keeps elements in their own table), a new cap in
+// another writer moved, and D2's fan-out rides the bus's doc channel, which only InProcessBus carries today), the canvas (K1a keeps elements in their own table), a new cap in
 // the spec's "Rate limits and caps".
 import { and, asc, count, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import * as Y from "yjs";
@@ -156,6 +161,39 @@ export interface CreateDocInput {
   hooks?: WriteHooks;
 }
 
+/**
+ * D2: one stored change, told to the listener on the doc's chain right after its row committed and before any fold, so
+ * a socket that opens the doc after it gets the change in its state and one that opened before gets it here. `origin`
+ * is what the caller passed (D2: the sending socket, which gets an ack instead of its own echo; `rest:<actor>` for a
+ * POST; none when the server wrote the change itself). `epoch` is the epoch
+ * the update was made in.
+ */
+export interface StoredChange {
+  docId: string;
+  roomId: string;
+  by: Actor;
+  version: number;
+  epoch: number;
+  update: Uint8Array;
+  origin?: string;
+}
+
+/** D2: what the live side hears from the store. Both are called on the doc's chain and must not throw or wait. */
+export interface DocStoreListener {
+  onWrite?: (change: StoredChange) => void;
+  onReset?: (reset: { docId: string; roomId: string; epoch: number }) => void;
+}
+
+/** D2: what a socket's open hands back: the Yjs update its state vector lacks, the doc's vector, version and epoch. */
+export interface OpenedState {
+  docId: string;
+  roomId: string;
+  update: Uint8Array;
+  sv: Uint8Array;
+  version: number;
+  epoch: number;
+}
+
 export interface DocStoreOptions extends Partial<DocStoreLimits> {
   /** Called after a compact with the doc's new epoch (D2 sends doc.reset {epoch} to its open sockets). */
   onReset?: (reset: { docId: string; roomId: string; epoch: number }) => void;
@@ -225,12 +263,19 @@ export class DocStore {
   /** Open sockets per doc (D2's doc.open and doc.close), kept apart from entries so a dropped entry keeps them. */
   private readonly holds = new Map<string, number>();
   private readonly onReset?: DocStoreOptions["onReset"];
+  /** D2: the live side (docs/socket.ts), set once the app's hub is up. */
+  private listener: DocStoreListener = {};
 
   constructor(private readonly ctx: { db: Db } & Clocked, opts: DocStoreOptions = {}) {
     const { onReset, ...nums } = opts;
     this.limits = { ...DOC_STORE_LIMITS };
     for (const [k, v] of Object.entries(nums)) if (v !== undefined) this.limits[k as keyof DocStoreLimits] = v;
     this.onReset = onReset;
+  }
+
+  /** D2: who hears every stored change and every compact (docs/socket.ts DocLive). One listener; a second replaces it. */
+  listen(listener: DocStoreListener): void {
+    this.listener = listener;
   }
 
   // ------------------------------------------------ what tests and D2 look at
@@ -314,6 +359,31 @@ export class DocStore {
     });
   }
 
+  /**
+   * D2: a socket opens (or opens again) the doc and gets the update its state vector `sv` lacks (all of it without one).
+   * `hold` takes one hold (a first open; a re-open on the same socket keeps the one it has); as a function it is asked on
+   * the chain, after `opened`, so the caller decides from what is true then. `opened` runs on the doc's chain once the
+   * state is encoded, before any later change to the doc, so the live side registers the socket there and misses
+   * nothing. DocBusyError when every loaded doc is held; 404 for a deleted doc; 400 for a vector that can't be read.
+   */
+  openState(
+    docId: string, opts: { sv?: Uint8Array; hold: boolean | (() => boolean); opened?: (s: OpenedState) => void },
+  ): Promise<OpenedState> {
+    return this.run(docId, "open", async (e) => {
+      if (e.deleted) throw new HttpError(404, DOC_NOT_FOUND);
+      let update: Uint8Array;
+      try {
+        update = opts.sv ? Y.encodeStateAsUpdate(e.doc!, opts.sv) : Y.encodeStateAsUpdate(e.doc!);
+      } catch {
+        throw new HttpError(400, "That state vector can't be read");
+      }
+      const out: OpenedState = { docId: e.id, roomId: e.roomId, update, sv: Y.encodeStateVector(e.doc!), version: e.seq, epoch: e.epoch };
+      opts.opened?.(out); // first: if it throws, no hold was taken
+      if (typeof opts.hold === "function" ? opts.hold() : opts.hold) this.holds.set(e.id, (this.holds.get(e.id) ?? 0) + 1);
+      return out;
+    });
+  }
+
   /** A socket closes the doc: one hold less, then a fold (the spec's "on close"). */
   async close(docId: string): Promise<void> {
     const id = canonId(docId);
@@ -334,7 +404,7 @@ export class DocStore {
    * no new version). 400 over the kind's cap or for text that can't be stored; 409 on a stale `baseVersion`, when the
    * room is full, or when the text itself is over the state cap; 404 for an unknown or deleted doc or room.
    */
-  replaceText(docId: string, by: Actor, text: string, opts: { baseVersion?: number; hooks?: WriteHooks } = {}): Promise<DocWrite> {
+  replaceText(docId: string, by: Actor, text: string, opts: { baseVersion?: number; hooks?: WriteHooks; origin?: string } = {}): Promise<DocWrite> {
     let tries = 0;
     return this.run(docId, "keep", async (e) => {
       if (e.deleted) throw new HttpError(404, DOC_NOT_FOUND);
@@ -344,7 +414,7 @@ export class DocStore {
       const change = (doc: Y.Doc) => capture(doc, () => { diff = replaceYText(text$(doc), text); });
       try {
         // The diff was taken against this copy's text, so the database must still be at this copy's seq and epoch.
-        const out = await this.write(e, by, change, true, false, opts.hooks, true);
+        const out = await this.write(e, by, change, true, false, opts.hooks, true, opts.origin);
         return { ...out, ...(diff ? { diff } : {}) };
       } catch (err) {
         if (!(err instanceof StaleCopy)) throw err;
@@ -362,8 +432,12 @@ export class DocStore {
    * refused and the in-memory doc reloaded. `epoch`, when given, must be the doc's (409 otherwise). When the update would
    * push the state past 2 MiB the doc is compacted and the update refused (409 DOC_RESET): it was made against the old
    * epoch, so the editor opens again and sends its text afresh.
+   * D2: `hooks.guard` asks the sender's rights again inside the write's transaction (a member gone, demoted or muted
+   * since the frame arrived is refused there and nothing is stored); `origin` is handed to the listener.
    */
-  applyUpdate(docId: string, by: Actor, update: Uint8Array, opts: { epoch?: number } = {}): Promise<DocWrite> {
+  applyUpdate(
+    docId: string, by: Actor, update: Uint8Array, opts: { epoch?: number; hooks?: WriteHooks; origin?: string } = {},
+  ): Promise<DocWrite> {
     return this.run(docId, "keep", async (e) => {
       if (e.deleted) throw new HttpError(404, DOC_NOT_FOUND);
       if (opts.epoch !== undefined && opts.epoch !== e.epoch) throw new HttpError(409, DOC_RESET);
@@ -382,7 +456,7 @@ export class DocStore {
         return made;
       };
       try {
-        return await this.write(e, by, change, false);
+        return await this.write(e, by, change, false, false, opts.hooks, false, opts.origin);
       } catch (err) {
         // Another copy compacted the doc: the update names the old epoch's items, so the editor opens it again.
         if (err instanceof StaleCopy) throw new HttpError(409, DOC_RESET);
@@ -582,7 +656,7 @@ export class DocStore {
    */
   private async write(
     e: Entry, by: Actor, change: (doc: Y.Doc) => Uint8Array | null, retry: boolean, compacted = false, hooks?: WriteHooks,
-    sameSeq = false,
+    sameSeq = false, origin?: string,
   ): Promise<DocWrite> {
     let update: Uint8Array | null;
     try {
@@ -621,7 +695,7 @@ export class DocStore {
             throw err;
           }
           if (e.dropped || !retry) throw new HttpError(409, DOC_RESET); // dropped: another writer moved the doc meanwhile
-          return this.write(e, by, change, false, true, hooks, sameSeq);
+          return this.write(e, by, change, false, true, hooks, sameSeq, origin);
         }
         // Already compacted once in this call and the text itself is within the cap: the write goes ahead (the spec's
         // "409 only if the text itself is over").
@@ -657,6 +731,8 @@ export class DocStore {
     }
 
     const epoch = e.epoch;
+    // D2: the change is stored; the live side relays it now, on this chain, before a fold could compact the doc.
+    this.told({ docId: e.id, roomId: e.roomId, by, version: stored.seq, epoch, update, ...(origin ? { origin } : {}) });
     if (stored.seq !== e.seq + 1) {
       // Another writer (another process, or a dropped entry finishing) stored changes this doc has not seen: the row
       // is safe in the database; this copy is behind, so drop it and let the next call load them all.
@@ -671,6 +747,15 @@ export class DocStore {
     // D2 relays it under that epoch (editors already reset to the new one leave it).
     if (e.rows >= this.limits.foldRows || e.rowBytes >= this.limits.foldBytes) await this.foldQuietly(e);
     return { changed: true, version: stored.seq, epoch, update };
+  }
+
+  /** D2: tell the listener of a stored change; a listener that throws never fails the write (it has committed). */
+  private told(change: StoredChange): void {
+    try {
+      this.listener.onWrite?.(change);
+    } catch {
+      /* relaying is best-effort: an editor that missed it meets the version gap on its next open */
+    }
   }
 
   /** A fold that never fails the call it runs in: the rows stay and the next fold tries again. */
@@ -739,10 +824,16 @@ export class DocStore {
       e.doc.destroy();
       e.doc = fresh;
       e.epoch = out.epoch;
+      const reset = { docId: e.id, roomId: out.roomId, epoch: out.epoch };
       try {
-        this.onReset?.({ docId: e.id, roomId: out.roomId, epoch: out.epoch });
+        this.onReset?.(reset);
       } catch {
         /* telling open sockets is best-effort: they meet the new epoch on their next update */
+      }
+      try {
+        this.listener.onReset?.(reset); // D2: doc.reset {epoch} to the open sockets
+      } catch {
+        /* the same rule */
       }
     }
   }

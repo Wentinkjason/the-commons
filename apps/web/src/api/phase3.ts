@@ -6,12 +6,16 @@
 // Why: three lanes build against one interface in parallel; a page can be written against these names before its route
 // exists, and a stub that rejects (never one that quietly resolves) can't make a page look finished.
 // How to tell it works: api/phase3.test.ts; `npm run typecheck -w apps/web` (PHASE3_NAMES must name every method).
+// D3 (2026-12-03): the doc methods D1b and D2 built (DOC_METHODS: the list, create, read, text, rename and the
+// agents' switch, archive and restore, the large-state read and the large-change write) leave the stubs on both
+// implementations; the mock follows the API's rules (api/mock-docs.ts).
 // What makes it stale: a slice's route landing (its method leaves the stub list in httpApi), a method a slice needs
 // that isn't here (add it here first, with its shared types).
 import type {
   AgentAccessRow, BoardColumn, BoardSummary, BoardView, CardActivityPage, CardSummary, CardView, CardsPage, CommentView,
   CommentsPage, CreateBoardRequest, CreateCardRequest, CreateColumnRequest, CreateCommentRequest, CreateDocRequest,
   CreateSanctionRequest, Doc, DocKind, DocShare, DocVersion, DocVersionSummary, DocsPage, Invite, MemberType, MessagePage,
+  PostDocUpdateRequest, PostDocUpdateResponse,
   MessageView, MoveCardRequest, MoveColumnRequest, MySanction, PointsLedgerPage, PointsTotals, PutDocTextRequest, Room,
   Sanction, SanctionPreview, SanctionsPage, UnitHistory, UpdateBoardRequest, UpdateCardRequest, UpdateColumnRequest,
   UpdateDocRequest, Upvotes,
@@ -59,6 +63,10 @@ export interface Phase3Api {
   updateDoc(docId: string, patch: UpdateDocRequest): Promise<Doc>;
   deleteDoc(docId: string): Promise<void>;
   restoreDoc(docId: string): Promise<Doc>;
+  /** D2: POST /docs/:id/updates, one Yjs change too big for a socket frame (people only). */
+  postDocUpdate(docId: string, req: PostDocUpdateRequest): Promise<PostDocUpdateResponse>;
+  /** D1b: GET /docs/:id/state?sv= (people only), the Yjs bytes this state vector lacks, and the epoch they belong to. */
+  docState(docId: string, sv: Uint8Array): Promise<{ update: Uint8Array; epoch: number; version: number }>;
   listDocVersions(docId: string): Promise<DocVersionSummary[]>;
   getDocVersion(docId: string, versionId: string): Promise<DocVersion>;
   saveDocVersion(docId: string, label: string): Promise<DocVersionSummary>;
@@ -102,6 +110,7 @@ const PHASE3_NAMES: Record<keyof Phase3Api, true> = {
   listArchivedCards: true, cardActivity: true, cardHistory: true, assignCard: true, unassignCard: true, myCards: true,
   listCardComments: true, postCardComment: true, editCardComment: true, deleteCardComment: true, cardCommentHistory: true,
   listDocs: true, createDoc: true, getDoc: true, putDocText: true, updateDoc: true, deleteDoc: true, restoreDoc: true,
+  postDocUpdate: true, docState: true,
   listDocVersions: true, getDocVersion: true, saveDocVersion: true, restoreDocVersion: true, compactDoc: true, docDiscussion: true,
   listDocShares: true, shareDoc: true, unshareDoc: true, agentAccess: true, revokeAgentAccess: true, createSanction: true,
   listSanctions: true, liftSanction: true, mySanctions: true, appealSanction: true, returnToRoom: true, listInvites: true,
@@ -126,13 +135,20 @@ export const CARD_METHODS: readonly (keyof Phase3Api)[] = [
 export const COMMENT_METHODS: readonly (keyof Phase3Api)[] = [
   "listCardComments", "postCardComment", "editCardComment", "deleteCardComment", "cardCommentHistory",
 ];
-export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS]; // B1, B2a, B3a, B4a, B5, B6
+/**
+ * The doc methods (D1b's routes and D2's large-change route, 2026-12-03; the page is D3's: components/DocsView.tsx).
+ * Versions, compact, discussion and shares wait for D4a and D5b.
+ */
+export const DOC_METHODS: readonly (keyof Phase3Api)[] = [
+  "listDocs", "createDoc", "getDoc", "putDocText", "updateDoc", "deleteDoc", "restoreDoc", "postDocUpdate", "docState",
+];
+export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS]; // B1, B2a, B3a, B4a, B5, B6, D1b, D2
 /**
  * The methods the mock implements with the API's rules (B2b, 2026-12-02: the build brief asked for a working board in
  * mock mode, api/mock-boards.ts; B3b, 2026-12-03: the cards too; B4b: moveCard with them; B5: the assignee calls and
  * myCards; B6: the comment calls); every other one keeps its stub there.
  */
-export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS];
+export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS]; // D3: mock-docs.ts
 
 /** What a Phase 3 stub rejects with: the method has no route behind it yet. */
 export class NotBuiltError extends Error {
@@ -149,5 +165,8 @@ export function phase3NotBuilt(): Phase3Api {
   return stubs as unknown as Phase3Api;
 }
 
-/** The BOARD and DOCS tabs (B2b, D3): hidden in mock mode, where nothing behind them exists. */
+/**
+ * The BOARD and DOCS tabs (B2b, D3): hidden in mock mode, as the spec says (the mock's boards and docs still answer at
+ * /r/:roomId/board and /r/:roomId/docs when typed).
+ */
 export const projectTabsShown = (api: { readonly isMock: boolean }): boolean => !api.isMock;

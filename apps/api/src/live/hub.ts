@@ -63,6 +63,9 @@
 // slice's socket ops (doc., canvas.) on people's sockets, and registerVisibility(prefix, hook) decides what an agent
 // socket gets of a Phase 3 room event (card., doc., comment., upvote.) from the meta beside it; without a hook an agent
 // gets none of them (default deny, as before).
+// Phase 3 D2 (2026-12-03, docs/socket.test.ts): every socket gets a server-stamped id (OpSocket.id, the `socket` that
+// doc presence is keyed by), an op handler may end its socket (OpSocket.close: a 9th editor socket closes the oldest
+// 4008), and registerOps' onGone hears each person's socket that goes, whichever way, so a doc's holds never outlive it.
 // Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: a new event type is added (an
 // agent never sees it until it is listed here), a new socket op (it is one call like the rest), or several API
 // processes run (then the throttle map, socket counts and call counters are per-process).
@@ -181,14 +184,20 @@ export const AGENT_MEMBER_EVENTS: ReadonlySet<EventName> = new Set<EventName>(["
 export type OpFrame = Record<string, unknown> & { op: string };
 /** What an op handler may do with the socket that sent the frame (a person's). */
 export interface OpSocket {
+  /** PHASE3-SPEC D2: this socket's id on this process, stamped by the server (never sent by a client). */
+  id: string;
   actor: Actor;
   /** "user:<id>". */
   key: string;
   /** Does this socket hold the room (subscribed, and still a member as far as the hub knows)? */
   subscribed(roomId: string): boolean;
   send(msg: unknown): void;
+  /** D2: end this socket with a code and why (as the hub ends one: stop now, close, cut after CLOSE_GRACE_MS). */
+  close(code: number, reason: string): void;
 }
 export type OpHandler = (socket: OpSocket, frame: OpFrame) => void | Promise<void>;
+/** D2: told once when a socket that may have sent the prefix's ops is gone (closed, ended, cut), by its id. */
+export type OpGoneHandler = (socketId: string) => void;
 /** Who an agent socket is in a room, for a visibility hook (the shape core/access.ts isUnitVisible takes). */
 export interface AgentViewer { memberType: "agent"; memberId: string; permissions: { scope: AgentScope }; joinedAt: Date }
 export type VisibilityHook = (ev: ServerEvent, meta: BusMeta | undefined, viewer: AgentViewer) => ServerEvent | null;
@@ -225,6 +234,10 @@ function grantOf(actor: Actor, row: MembershipRow): RoomGrant {
 }
 
 interface Conn {
+  /** PHASE3-SPEC D2: the socket's server-stamped id (OpSocket.id). */
+  id: string;
+  /** D2: set once the registered ops' onGone handlers were told this socket is gone. */
+  goneTold?: boolean;
   socket: WebSocket; actor: Actor; key: string; rooms: Map<string, RoomGrant>;
   /** The session that opened this socket (absent only in tests that attach without one). */
   sessionId?: string; expiresAtMs?: number;
@@ -275,7 +288,10 @@ export class LiveHub {
    */
   private personFrames = new Map<string, { start: number; n: number }>();
   /** PHASE3-SPEC C0b: socket ops a later slice registered, by prefix ("doc.", "canvas."). People's sockets only. */
-  private ops = new Map<string, { handler: OpHandler; agentError: string }>();
+  private ops = new Map<string, { handler: OpHandler; agentError: string; onGone?: OpGoneHandler }>();
+  /** D2: the next socket id (a counter with a per-hub random prefix, so ids from two processes never collide). */
+  private nextSocket = 0;
+  private readonly socketPrefix = Math.random().toString(36).slice(2, 8);
   /** PHASE3-SPEC C0b: per-event-prefix visibility hooks for agent sockets ("card.", "doc.", "comment.", ...). */
   private visibility = new Map<string, VisibilityHook>();
 
@@ -284,12 +300,13 @@ export class LiveHub {
    * in the socket's frame order, on people's sockets; an agent socket's such frame is answered
    * {op:"error", error: agentError} (default "Unknown op"). One handler a prefix; the built-in ops (subscribe,
    * unsubscribe, typing) have no dot, so no prefix can take them. Returns the unregister function. A handler that
-   * throws is answered "Internal error", like any frame.
+   * throws is answered "Internal error", like any frame. D2: `onGone` hears every person's socket that goes (closed,
+   * ended by logout or expiry, cut, refused for a cap, or the hub closing), once, by its id.
    */
-  registerOps(prefix: string, handler: OpHandler, opts: { agentError?: string } = {}): () => void {
+  registerOps(prefix: string, handler: OpHandler, opts: { agentError?: string; onGone?: OpGoneHandler } = {}): () => void {
     if (!OP_PREFIX.test(prefix)) throw new Error(`registerOps: a prefix is a lowercase word and a dot, not ${prefix}`);
     if (this.ops.has(prefix)) throw new Error(`registerOps: ${prefix} is registered already`);
-    const entry = { handler, agentError: opts.agentError ?? "Unknown op" };
+    const entry = { handler, agentError: opts.agentError ?? "Unknown op", ...(opts.onGone ? { onGone: opts.onGone } : {}) };
     this.ops.set(prefix, entry);
     return () => {
       if (this.ops.get(prefix) === entry) this.ops.delete(prefix);
@@ -473,6 +490,7 @@ export class LiveHub {
       return this.refuseSocket(socket, PERSON_LIMIT_CLOSE, tooManyPersonSockets(this.limits.socketsPerPerson));
     }
     const conn: Conn = {
+      id: `${this.socketPrefix}${(++this.nextSocket).toString(36)}`,
       socket, actor, key: keyOf(actor), rooms: new Map(), queue: Promise.resolve(), queued: 0, refusing: 0, ended: false,
       ...(session ? { sessionId: session.id, expiresAtMs: session.expiresAt.getTime() } : {}),
     };
@@ -541,8 +559,21 @@ export class LiveHub {
     socket.on("pong", () => { conn.awaitingPong = false; });
     // Outside review 2026-12-02, H6: a socket that closes on its own is done exactly as end() and cut() leave one (ended,
     // no rooms), or a key re-check still in flight would count it in Presence after this ran (online until restart).
-    socket.on("close", () => { conn.ended = true; conn.rooms.clear(); this.conns.delete(conn); this.uncount(conn); });
-    socket.on("error", () => { conn.ended = true; conn.rooms.clear(); this.conns.delete(conn); this.uncount(conn); });
+    socket.on("close", () => { conn.ended = true; conn.rooms.clear(); this.conns.delete(conn); this.uncount(conn); this.gone(conn); });
+    socket.on("error", () => { conn.ended = true; conn.rooms.clear(); this.conns.delete(conn); this.uncount(conn); this.gone(conn); });
+  }
+
+  /** D2: tell every registered op prefix's onGone, once, that this socket is gone (its docs close, its holds go). */
+  private gone(conn: Conn) {
+    if (conn.goneTold || conn.actor.type !== "user") return;
+    conn.goneTold = true;
+    for (const entry of this.ops.values()) {
+      try {
+        entry.onGone?.(conn.id);
+      } catch {
+        /* a lane's cleanup must not stop the others' or the hub's */
+      }
+    }
   }
 
   close() {
@@ -552,7 +583,10 @@ export class LiveHub {
     this.unsubscribeSessions();
     this.unsubscribeAgentAccess();
     this.unsubscribePresence();
-    for (const conn of this.conns) this.uncount(conn);
+    for (const conn of this.conns) {
+      this.uncount(conn);
+      this.gone(conn);
+    }
     this.conns.clear();
   }
 
@@ -634,6 +668,7 @@ export class LiveHub {
     conn.rooms.clear();
     this.conns.delete(conn);
     this.uncount(conn);
+    this.gone(conn);
     const { socket } = conn;
     try {
       socket.close(code, reason);
@@ -661,6 +696,7 @@ export class LiveHub {
     conn.rooms.clear();
     this.conns.delete(conn);
     this.uncount(conn);
+    this.gone(conn);
     try {
       conn.socket.terminate();
     } catch {
@@ -798,7 +834,8 @@ export class LiveHub {
         if (!msg.op.startsWith(prefix)) continue;
         if (conn.actor.type !== "user") return this.send(conn, { op: "error", error: entry.agentError });
         const sock: OpSocket = {
-          actor: conn.actor, key: conn.key, subscribed: (roomId) => conn.rooms.has(roomId), send: (m) => this.send(conn, m),
+          id: conn.id, actor: conn.actor, key: conn.key, subscribed: (roomId) => conn.rooms.has(roomId), send: (m) => this.send(conn, m),
+          close: (code, reason) => this.end(conn, code, reason),
         };
         return entry.handler(sock, parsed as OpFrame);
       }

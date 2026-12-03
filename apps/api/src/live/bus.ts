@@ -13,7 +13,10 @@
 //   - publishToMember(key, ev): the member channel (S5's user channel, widened): key `user:<id>` or `agent:<id>`.
 //   - agent.access is its own channel (publishAgentAccess), like session ends, so it can never be forwarded to a
 //     socket: the hub closes that agent's sockets on it (4401 key or status, 4403 permissions or membership).
-// How to tell it works: live/agents-live.test.ts (no frame carries meta or agent.access) and every live/*.test.ts.
+// PHASE3-SPEC D2 (2026-12-03): a fifth channel, the doc channel (publishDoc / subscribeDoc), for live co-editing's
+// stored changes, resets and cursors (docs/socket.ts), kept off the room channel so it is never a ServerEvent.
+// How to tell it works: live/agents-live.test.ts (no frame carries meta or agent.access) and every live/*.test.ts;
+// docs/socket.test.ts for the doc channel.
 // Stale when: a second API process (PostgresNotifyBus must carry meta beside the event, never inside it).
 import type { ServerEvent } from "@commons/shared";
 import type { UnitVisibilityMeta, VisibilityMeta } from "../core/access.js";
@@ -68,8 +71,28 @@ export interface EventBus {
   publishAgentAccess(ev: AgentAccessEvent): void | Promise<void>;
   /** Returns an unsubscribe function. */
   subscribeAgentAccess(handler: AgentAccessHandler): () => void;
+  /**
+   * PHASE3-SPEC D2: live co-editing's own channel (docs/socket.ts): a stored Yjs change, a compact's reset, a cursor.
+   * Never forwarded to a socket as it is: each process's DocLive turns it into frames for its own open editors.
+   */
+  publishDoc(ev: DocBusEvent): void | Promise<void>;
+  /** Returns an unsubscribe function. */
+  subscribeDoc(handler: DocBusHandler): () => void;
   close(): void | Promise<void>;
 }
+
+/**
+ * D2's channel. `update`: a change stored at `version`, made in `epoch`, by `by`; `origin` is the sending socket (it
+ * gets an ack, never its echo), or `rest:<actor>` for a change sent by POST (every socket gets that one), or absent
+ * for a change the server wrote itself. `reset`: a compact raised the epoch. `presence`: a cursor of `socket` (server-stamped),
+ * or `left` when that socket closed the doc. Bytes travel as bytes in one process (a NOTIFY bus would send them by
+ * reference, see the stub below).
+ */
+export type DocBusEvent =
+  | { kind: "update"; docId: string; roomId: string; epoch: number; version: number; update: Uint8Array; by: { type: "user" | "agent"; id: string }; origin?: string }
+  | { kind: "reset"; docId: string; roomId: string; epoch: number }
+  | { kind: "presence"; docId: string; epoch: number; actor: { type: "user" | "agent"; id: string }; socket: string; cursor: unknown; left?: true };
+export type DocBusHandler = (ev: DocBusEvent) => void;
 
 export type SessionEndedHandler = (sessionId: string) => void;
 /**
@@ -88,6 +111,7 @@ export class InProcessBus implements EventBus {
   private memberHandlers = new Set<MemberBusHandler>();
   private sessionHandlers = new Set<SessionEndedHandler>();
   private agentAccessHandlers = new Set<AgentAccessHandler>();
+  private docHandlers = new Set<DocBusHandler>();
 
   publish(ev: BusEvent, meta?: BusMeta): void {
     for (const h of this.handlers) {
@@ -157,11 +181,28 @@ export class InProcessBus implements EventBus {
     return () => this.agentAccessHandlers.delete(handler);
   }
 
+  /** D2: synchronous, like publish, so a change is relayed in the order the doc's chain stored it. */
+  publishDoc(ev: DocBusEvent): void {
+    for (const h of this.docHandlers) {
+      try {
+        h(ev);
+      } catch {
+        /* same rule: relaying never fails the write that stored the change */
+      }
+    }
+  }
+
+  subscribeDoc(handler: DocBusHandler): () => void {
+    this.docHandlers.add(handler);
+    return () => this.docHandlers.delete(handler);
+  }
+
   close(): void {
     this.handlers.clear();
     this.memberHandlers.clear();
     this.sessionHandlers.clear();
     this.agentAccessHandlers.clear();
+    this.docHandlers.clear();
   }
 }
 
@@ -181,11 +222,15 @@ export class InProcessBus implements EventBus {
 //   - session ends (logout): publishSessionEnded sends the session id on PG_SESSION_EVENTS_CHANNEL; the listener
 //     calls every subscribeSessionEnded handler, so a socket on another process closes too.
 //   - agent access (Phase 2 A2/A4a): publishAgentAccess sends {agentId, reason, roomId?} on PG_AGENT_ACCESS_CHANNEL, same shape.
+//   - doc channel (PHASE3-SPEC D2): publishDoc on PG_DOC_EVENTS_CHANNEL. An update is up to 512 KB of bytes, far past
+//     NOTIFY's 8,000, so it goes by reference ({docId, version}: the listener reads doc_updates' row, or the folded
+//     state when the row was folded meanwhile); resets and cursors fit as they are. Order per doc follows `version`.
 // ============================================================================================================
 export const PG_EVENTS_CHANNEL = "commons_events";
 export const PG_MEMBER_EVENTS_CHANNEL = "commons_member_events";
 export const PG_SESSION_EVENTS_CHANNEL = "commons_session_events";
 export const PG_AGENT_ACCESS_CHANNEL = "commons_agent_access";
+export const PG_DOC_EVENTS_CHANNEL = "commons_doc_events";
 
 export class PostgresNotifyBus implements EventBus {
   constructor(_databaseUrl: string) {
@@ -213,6 +258,12 @@ export class PostgresNotifyBus implements EventBus {
     throw new Error("not implemented");
   }
   subscribeAgentAccess(_handler: AgentAccessHandler): () => void {
+    throw new Error("not implemented");
+  }
+  publishDoc(_ev: DocBusEvent): Promise<void> {
+    throw new Error("not implemented");
+  }
+  subscribeDoc(_handler: DocBusHandler): () => void {
     throw new Error("not implemented");
   }
   close(): void {}

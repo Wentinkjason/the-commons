@@ -1,0 +1,80 @@
+/* The DOCS view (PHASE3-SPEC D3: components/DocsView.tsx, the list; DocEditor.tsx, one document). It sits in the
+   board page's frame (Board.css: .boardview .board-page scrolls up and down, never sideways) and uses the same buttons.
+   Why these rules: every title and name wraps anywhere, so a 120-character title with no spaces can't widen the page;
+   the text and its preview sit side by side from 900 px and become two tabs (WRITE, PREVIEW) below it, so a phone at
+   390 px shows one at a time at full width; every button is at least 40 px tall. e2e/docs.mjs measures 390 and 1440 px.
+   Stale when: styles.css renames its tokens, .btn, .field or .roomhead; Board.css's page frame changes; CodeMirror
+   replaces the textarea. */
+
+.docs-heading { margin: 0; font-size: 11px; color: var(--cream); }
+.docs-new { flex-direction: column; align-items: stretch; }
+.docs-kind { margin: 0; }
+.docs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 900px; }
+.docs-row { background: var(--navy2); border: 2px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.docs-row:hover, .docs-row:focus-within { border-color: var(--accent); }
+.docs-link { color: var(--cream); text-decoration: none; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; min-height: 24px; }
+.docs-link:hover .docs-title, .docs-link:focus-visible .docs-title { text-decoration: underline; text-underline-offset: 3px; }
+.docs-meta { overflow-wrap: anywhere; }
+.docs-archived, .doc-confirm, .doc-notice, .doc-stop {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(242, 165, 65, .08); overflow-wrap: anywhere;
+}
+.doc-notice, .doc-stop { border-left-color: var(--pink); background: rgba(239, 111, 140, .08); }
+.doc-notice p, .doc-stop p { margin: 0; }
+.docs-page .btn { min-height: 40px; }
+
+.doc-page { gap: 10px; }
+.doc-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.doc-back { text-decoration: none; display: inline-flex; align-items: center; }
+.doc-title { margin: 0; font-size: 20px; line-height: 1.3; min-width: 0; flex: 1 1 200px; overflow-wrap: anywhere; }
+.doc-rename { flex: 1 1 260px; }
+.doc-meta { margin: 0; overflow-wrap: anywhere; }
+.doc-people { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; }
+.docs-peer { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); background: var(--navy2); overflow-wrap: anywhere; }
+.docs-peer-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.doc-agent-edit { margin: 0; color: var(--cyan); }
+.doc-line { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.doc-readonly { margin: 0; padding: 8px 10px; border-left: 3px solid var(--cyan); background: rgba(108, 199, 224, .08); overflow-wrap: anywhere; }
+.doc-unsent { width: 100%; box-sizing: border-box; min-height: 90px; background: var(--navy); color: var(--cream); border: 2px solid var(--line); font: 14px/1.45 var(--font-body); padding: 8px; }
+
+.doc-panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.doc-pane-tabs { display: flex; gap: 6px; }
+.doc-pane-tabs .room-tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; min-height: 40px; padding: 8px 10px; }
+.doc-pane-tabs .room-tab.on { border-bottom-color: var(--accent); }
+.doc-write { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.doc-text {
+  width: 100%; box-sizing: border-box; min-height: 55vh; resize: vertical; background: var(--navy); color: var(--cream); border: 2px solid var(--line);
+  font: 15px/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 12px; tab-size: 4; overflow-wrap: anywhere;
+}
+.doc-text:focus { border-color: var(--accent); outline: none; }
+.doc-text[readonly] { border-style: dashed; }
+.doc-count { margin: 0; }
+.doc-count.near { color: var(--accent); }
+.doc-preview { min-width: 0; background: var(--navy2); border: 2px solid var(--line); padding: 12px 16px; overflow-wrap: anywhere; min-height: 120px; }
+
+/* Below 900 px: one pane at a time, chosen by the tabs. */
+@media (max-width: 899px) {
+  .doc-panes.pane-write .doc-preview { display: none; }
+  .doc-panes.pane-preview .doc-write { display: none; }
+}
+/* From 900 px: both panes side by side; the tabs are not needed. */
+@media (min-width: 900px) {
+  .doc-panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .doc-pane-tabs { display: none; }
+  .doc-preview { max-height: 75vh; overflow-y: auto; }
+}
+
+/* The preview's Markdown (MarkdownView.tsx): text sizes and code blocks that wrap or scroll inside themselves. */
+.md { line-height: 1.55; }
+.md > :first-child { margin-top: 0; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { line-height: 1.3; margin: 1em 0 .4em; }
+.md h1 { font-size: 22px; } .md h2 { font-size: 19px; } .md h3 { font-size: 17px; } .md h4, .md h5, .md h6 { font-size: 15px; }
+.md p, .md ul, .md ol, .md blockquote, .md pre { margin: 0 0 .8em; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--dim); }
+.md code { font: 13px ui-monospace, Consolas, monospace; background: var(--navy); padding: 1px 4px; }
+.md pre { background: var(--navy); padding: 10px; overflow-x: auto; max-width: 100%; }
+.md pre code { padding: 0; white-space: pre; }
+.md a { color: var(--cyan); }
+.md hr { border: 0; border-top: 2px solid var(--line); }
+.md .md-note { color: var(--dim); font-size: 13px; }
+.md .md-image-link { font-style: italic; }

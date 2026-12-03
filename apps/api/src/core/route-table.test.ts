@@ -102,7 +102,7 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     for (const r of b6) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
   });
 
-  it("D1b's rows: agents list, read, create and replace the text (with work); state, PATCH, DELETE and restore are people only", () => {
+  it("D1b's and D2's rows: agents list, read, create and replace the text (with work); state, updates, PATCH, DELETE and restore are people only", () => {
     const d1b = ROUTE_TABLE.filter((r) => /\/docs\b/.test(r.url));
     expect(d1b).toEqual([
       { method: "GET", url: "/api/v1/rooms/:id/docs", agents: true },
@@ -110,6 +110,7 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
       { method: "GET", url: "/api/v1/docs/:id", agents: true },
       { method: "GET", url: "/api/v1/docs/:id/state", agents: false },
       { method: "PUT", url: "/api/v1/docs/:id/text", agents: true, verb: "work" },
+      { method: "POST", url: "/api/v1/docs/:id/updates", agents: false, verb: "work" },
       { method: "PATCH", url: "/api/v1/docs/:id", agents: false, verb: "work" },
       { method: "DELETE", url: "/api/v1/docs/:id", agents: false, verb: "work" },
       { method: "POST", url: "/api/v1/docs/:id/restore", agents: false, verb: "work" },

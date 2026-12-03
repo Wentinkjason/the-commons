@@ -1,7 +1,15 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `templates.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `docs.mjs`
+(2026-12-03, PHASE3-SPEC D3: two people in one room; DOCS from the header, a document made by one shows in the other's
+list live, both in it see each other's names and typing with no reload, a hostile Markdown line stays inert in the
+preview's DOM, text typed while the socket is closed arrives after the reconnect, an agent's REST write arrives live,
+rename, a reload, a member made a guest mid-edit is refused and told why with his unsent text in a copy box, archive and
+restore, 1440 and 390 px, mock mode; `--mockups` writes docs-list-desktop, docs-list-phone, docs-edit-desktop and
+docs-edit-phone). Same day, `home.mjs` step 9b (the load screen's fade) now asks Chrome for no reduced-motion preference
+itself: on a Windows machine with "Animation effects" off, headless Chrome reads as reduce, the picture goes with no fade,
+and the step failed every run. Before docs.mjs, `templates.mjs`
 (2026-12-03, TEMPLATES-SPEC T1: + NEW BOARD's "Start from" makes a board from Plan a build with its preview and the
 filled name, five columns and cards #1 to #6; the other person sees it come into the board picker live and opens it to
 the same cards; card #2's checklist as typed; Run a campaign by keyboard alone; five widths, one column across on a

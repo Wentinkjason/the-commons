@@ -25,6 +25,8 @@
 // PHASE3-SPEC B2b (2026-12-02): /r/:roomId/board[/:boardId] (`board`) shows the room's board (components/BoardView.tsx)
 // in the centre instead of its chat, with the same room list, members and socket around it. B3b (2026-12-03):
 // /r/:roomId/card/:cardId is the same board view with that card open in a dialog (`cardId`).
+// D3 (2026-12-03): /r/:roomId/docs[/:docId] (`docs`) shows the room's documents, or one document edited live
+// (components/DocsView.tsx), in the centre the same way.
 import { ROOM_RESTORE_DAYS, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
@@ -39,6 +41,7 @@ import { MemberPanel } from "../components/MemberPanel";
 import { RoomList } from "../components/RoomList";
 import { RoomView } from "../components/RoomView";
 import { BoardView } from "../components/BoardView";
+import { DocsView } from "../components/DocsView";
 import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, applyMyRole, useMyProfileSync } from "../live/members";
 import { bumpUnread, roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
 import { applyRoomUpdated, applyRoomUpdatedToRoom, visibilityNotice, wentPublic } from "../live/public-rooms";
@@ -50,12 +53,13 @@ import { bootGate } from "../home/load-gate";
 import { keepLive } from "../home/keep-live";
 import { useRoomActivity } from "../home/room-activity";
 
-export function HomePage({ browse = false, board = false }: { browse?: boolean; board?: boolean } = {}) {
+export function HomePage({ browse = false, board = false, docs = false }: { browse?: boolean; board?: boolean; docs?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
   const boardId = canonId(params.boardId); // PHASE3-SPEC B2b: /r/:roomId/board/:boardId
   const cardId = canonId(params.cardId); // PHASE3-SPEC B3b: /r/:roomId/card/:cardId (the board view with the card open)
+  const docId = canonId(params.docId); // PHASE3-SPEC D3: /r/:roomId/docs/:docId
   const loc = useLocation();
   const nav = useNavigate();
   const [rooms, setRooms] = useState<RoomSummary[]>();
@@ -347,6 +351,17 @@ export function HomePage({ browse = false, board = false }: { browse?: boolean; 
           // Home page (2026-12-02): your rooms (this list, so the unread counts are the room list's), what's hot, new,
           // who's online. Keyed on the navigation so clicking HOME again reads the public lists afresh.
           <HomeView key={loc.key} rooms={rooms} activity={activity.stamps} me={me} memberTick={memberTick} visibilityTick={visibilityTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} />
+        ) : room && me && docs ? (
+          // PHASE3-SPEC D3: the room's documents, or one of them, in place of its chat (CHAT | BOARD | DOCS).
+          <DocsView
+            key={room.id}
+            room={room}
+            docId={docId}
+            members={members}
+            meId={me.id}
+            onOpenRooms={() => setDrawer("rooms")}
+            onOpenMembers={() => setDrawer("members")}
+          />
         ) : room && me && board ? (
           // PHASE3-SPEC B2b: the room's board in place of its chat (the CHAT | BOARD switch in either header).
           <BoardView

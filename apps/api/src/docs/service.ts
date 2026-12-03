@@ -29,8 +29,11 @@
 // How to tell it works: docs/docs.test.ts (every test in D1b's Tests line, the hidden-doc 404 on every route, rights,
 // audit and event bodies), docs/docs-live.test.ts (real sockets), rooms/delete-doors.test.ts, core/route-table.test.ts,
 // core/lock-order.test.ts.
-// What makes it stale: D2 (sockets open docs through the store; doc.closed on delete; doc.updated from typing is
-// coalesced there), D4a's edits and versions (they write through the same rights and buckets), D5a's grants (a
+// D2 (2026-12-03): docs/socket.ts opens docs for sockets through docForMember and canEditDoc, writes typing through the
+// store with liveWriteHooks (the read predicate and the write verb asked again under the room lock, no audit row), and
+// announces typing's doc.updated through announceDocUpdated (coalesced there); a delete's doc.deleted event is what
+// closes the doc on open sockets (doc.closed).
+// What makes it stale: D4a's edits and versions (they write through the same rights and buckets), D5a's grants (a
 // unit_mentions row with via 'message' or 'share' widens the predicate and joins the unit meta here on its own), D7's
 // checkChart (create and PUT call it for a chart), a new doc field or route.
 import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
@@ -127,9 +130,46 @@ export async function docForMember(
 // ---------------------------------------------------------------- rights
 
 /** May this member change the doc's text? A person who may `work`; an agent that may `work`, when agentsWrite is on. */
-async function refuseTextWrite(db: Db | Tx, ctx: Ctx, member: MemberRow, doc: Pick<DocRow, "agentsWrite">): Promise<void> {
+export async function refuseTextWrite(db: Db | Tx, ctx: Ctx, member: MemberRow, doc: Pick<DocRow, "agentsWrite">): Promise<void> {
   await assertCan(db, member, "work", nowOf(ctx));
   if (member.memberType === "agent" && !doc.agentsWrite) throw new HttpError(403, AGENTS_WRITE_OFF);
+}
+
+/** D2: may this member change the doc's text now (doc.state's canEdit)? The same rule as refuseTextWrite. */
+export async function canEditDoc(ctx: Ctx, member: MemberRow, doc: Pick<DocRow, "agentsWrite">): Promise<boolean> {
+  try {
+    await refuseTextWrite(ctx.db, ctx, member, doc);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * D2: the guard a live update (a socket's doc.update, POST /docs/:id/updates) runs inside the store's write, right
+ * after the room lock: the sender's member row and the doc read again with the read-scope predicate (404 when the member
+ * left or the doc is gone), then the write verb on that row (403: a guest, a member demoted or muted since). No audit row
+ * (typing writes none per keystroke; a fold writes `doc.edit.live` per actor).
+ */
+export function liveWriteHooks(ctx: Ctx, actor: Actor, docId: string): WriteHooks {
+  return {
+    guard: async (tx) => {
+      const now = await docForMember(tx, actor, docId);
+      await refuseTextWrite(tx, ctx, now.member, now.doc);
+    },
+  };
+}
+
+/** D2: doc.updated for a doc changed by typing (docs/socket.ts coalesces these to one per doc per 10 s). */
+export async function announceDocUpdated(ctx: Ctx, docId: string): Promise<void> {
+  let row: DocRow;
+  try {
+    row = await rowOf(ctx.db, docId);
+  } catch {
+    return;
+  }
+  if (row.deletedAt) return;
+  await announce(ctx, "doc.updated", row);
 }
 
 const canDeleteDoc = (actor: Actor, member: MemberRow, doc: DocRow) =>

@@ -81,4 +81,20 @@ describe("LiveSocket.onOp (PHASE3-SPEC C0b)", () => {
     second.frame({ op: "doc.state", from: "new" });
     expect(got).toEqual([{ op: "doc.state", from: "new" }]);
   });
+
+  it("D3: send says whether the frame went out; onSocketClose hears the code of a close we didn't ask for, before the room stops being live", () => {
+    const live = new LiveSocket();
+    live.add(["r1"], () => undefined);
+    const ws = FakeWs.all[0];
+    expect(live.send({ op: "doc.open", docId: "d1" })).toBe(false); // not open yet: dropped, not queued
+    ws.open();
+    ws.frame({ op: "subscribed", roomIds: ["r1"] });
+    expect(live.send({ op: "doc.open", docId: "d1" })).toBe(true);
+    expect(ws.sent.some((f) => f.op === "doc.open")).toBe(true);
+    const heard: string[] = [];
+    live.onSocketClose((code) => heard.push(`close ${code}`));
+    live.onLiveChange(() => heard.push(`live=${live.isLiveFor("r1")}`));
+    ws.drop(4008);
+    expect(heard).toEqual(["close 4008", "live=false"]);
+  });
 });

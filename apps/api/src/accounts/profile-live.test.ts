@@ -229,6 +229,8 @@ describe("S7 member.updated (live profile updates)", () => {
       subscribeSessionEnded: () => () => undefined,
       publishAgentAccess: () => { throw new Error("bus down"); }, // Phase 2 A2: agent access channel
       subscribeAgentAccess: () => () => undefined,
+      publishDoc: () => { throw new Error("bus down"); }, // PHASE3-SPEC D2: doc channel
+      subscribeDoc: () => () => undefined,
       close: () => undefined,
     };
     const app2 = buildApp({ db, bus: throwing });
