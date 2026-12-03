@@ -1,0 +1,577 @@
+// What: PHASE3-SPEC B2a, boards and columns. Reads: a room's boards (GET /rooms/:id/boards) and one board with its columns
+// and the cards the caller may see (GET /boards/:id). Writes (people only): create a board (three default columns, Done
+// last and `done`), rename, describe, archive and restore it; add, rename, mark done, move and delete a column.
+// Why: the board is the room's shared list of work; every rule here is one the spec names (who may write, the caps, the
+// archived board being read-only, the column that holds cards) and each is checked again under the board lock, so no
+// interleaving writes past it.
+// How it works:
+//   - THE BOARD LOCK: every write runs, in one transaction, LOCK ORDER (core/common.ts) step 1 on the room (FOR KEY SHARE,
+//     so a room delete or a role change, which lock it FOR UPDATE, can't commit under the write; creating or restoring a
+//     board takes FOR NO KEY UPDATE instead, so two of them in one room queue and the 20-board cap holds), then re-reads
+//     the caller's member row and asks assertCan(work) on it (H5's pattern: a member demoted or gone since the first
+//     check is refused as that first check would refuse them), then `SELECT ... FROM boards WHERE id = $1 FOR UPDATE`,
+//     re-reads the columns, decides, and only when something changes runs `UPDATE boards SET rev = rev + 1 ...
+//     RETURNING rev`: the write's number. A same-value write (the same name, a column move that lands where it was)
+//     spends no rev and writes no audit row, no card_events row and no event.
+//   - Every change writes one card_events row (the board's history: ids and enum words only) and one audit row
+//     (board.create|update|archive|restore, column.add|update|move|remove; target board:<id> or column:<id>), checked
+//     against the rows `.returning()` gave back first; events go out only after commit: board.created or board.updated
+//     {board, columns}, plus board.reset {boardId, rev} when a column's cards were moved into another column.
+//   - A new board posts B1's `board.created` line (ids only) after commit.
+//   - Agents: the two GETs only (routes.ts flags them); names under every scope, the description only under `full`
+//     (seesDescription here, and boards/live.ts trims the events the same way).
+//   - Rate: the person bucket board.write.person (boards/limits.ts), counted before the transaction and refunded when the
+//     write is refused, so only writes that could happen are counted.
+// How to tell it works: boards/boards.test.ts, boards/board-races.test.ts, boards/boards-live.test.ts,
+// core/lock-order.test.ts, core/clock.test.ts (every timestamp from the app clock), rooms/delete-doors.test.ts.
+// What makes it stale: B3a's cards (their routes, the agent buckets, card.* events), B4a's card moves (the cards' keys),
+// B5's assignees, M1's releaseSeat (it adds a board rev and a live event), a new board field.
+import { and, asc, count, eq, inArray, isNull, max, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import {
+  BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, COLUMN_NAME_MAX, MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS,
+  NAME_BLANK_CHARS, nameCharsProblem,
+  type Actor, type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type CardEventKind,
+  type CardSummary, type CreateBoardRequest, type CreateColumnRequest, type MoveColumnRequest, type UpdateBoardRequest,
+  type UpdateColumnRequest,
+} from "@commons/shared";
+import type { Db } from "../db/index.js";
+import { boardColumns, boards, cardAssignees, cardEvents, cards, roomMembers, rooms } from "../db/schema.js";
+import { HttpError } from "../errors.js";
+import {
+  audit, canonId, isModerator, isUuid, keyOf, loadAuthors, publish, requireMember, ROOM_NOT_FOUND,
+  type Ctx, type MemberRow, type RequestMeta, type Tx,
+} from "../core/common.js";
+import { agentPerms, assertCan, unitVisibleSql } from "../core/access.js";
+import { isBlankText, refuseText } from "../core/text.js";
+import { limitKey } from "../core/limits.js";
+import { nowOf, stamp } from "../core/clock.js";
+import { keyBetween, keysAfter } from "../core/position.js";
+import { isDm } from "../rooms/agents.js";
+import { eventAt } from "../chat/service.js";
+import { postSystemLine, type LineLog } from "../chat/system-lines.js";
+import { BOARD_WRITE_PERSON } from "./limits.js";
+
+export const BOARD_NOT_FOUND = "Board not found";
+export const COLUMN_NOT_FOUND = "Column not found";
+export const DM_NO_BOARDS = "A direct message has no boards";
+export const TOO_MANY_BOARDS = `A room holds at most ${MAX_BOARDS_PER_ROOM} live boards: archive one first`;
+export const TOO_MANY_COLUMNS = `A board holds at most ${MAX_COLUMNS_PER_BOARD} columns`;
+export const BOARD_ARCHIVED = "This board is archived";
+export const BOARD_RIGHTS = "Only the room owner, a mod or the board's creator can change this board";
+export const BOARD_NAME_EMPTY = "Board name can't be empty";
+export const BOARD_NAME_LONG = `Board names max out at ${BOARD_NAME_MAX} characters`;
+export const BOARD_DESCRIPTION_LONG = `Board descriptions max out at ${BOARD_DESCRIPTION_MAX} characters`;
+export const COLUMN_NAME_EMPTY = "Column name can't be empty";
+export const COLUMN_NAME_LONG = `Column names max out at ${COLUMN_NAME_MAX} characters`;
+export const NOT_A_NEIGHBOUR = "before and after must name other columns on this board, in order";
+export const SAY_WHERE = "Say where the column goes: before or after another column";
+export const COLUMN_HAS_CARDS = "This column holds cards: say where they go (moveTo)";
+export const LAST_COLUMN = "A board keeps at least one column";
+export const BAD_MOVE_TO = "moveTo must name another column on this board";
+
+/** A new board's columns, in order; the last is the board's done column (PHASE3-SPEC B2a). */
+const DEFAULT_COLUMNS = [{ name: "To do", done: false }, { name: "Doing", done: false }, { name: "Done", done: true }] as const;
+
+type BoardRow = typeof boards.$inferSelect;
+type ColumnRow = typeof boardColumns.$inferSelect;
+
+// ---------------------------------------------------------------- views
+
+/** People and `full`-scope agents read a board's description; names reach every scope (an agent moves cards by them). */
+export const seesDescription = (m: Pick<MemberRow, "memberType" | "permissions">) =>
+  m.memberType === "user" || agentPerms(m).scope === "full";
+
+function toSummary(b: BoardRow, createdBy: Author, withDescription: boolean): BoardSummary {
+  return {
+    id: b.id,
+    roomId: b.roomId,
+    name: b.name,
+    ...(withDescription && b.description ? { description: b.description } : {}),
+    rev: b.rev,
+    ...(b.archivedAt ? { archived: true as const } : {}),
+    createdBy,
+    createdAt: b.createdAt.toISOString(),
+  };
+}
+
+const toColumn = (c: ColumnRow): BoardColumn => ({ id: c.id, boardId: c.boardId, name: c.name, position: c.position, done: c.done });
+
+const creatorOf = (b: BoardRow): Actor => ({ type: b.createdByType, id: b.createdById });
+
+async function summaryOf(db: Db | Tx, b: BoardRow, withDescription: boolean): Promise<BoardSummary> {
+  const who = creatorOf(b);
+  return toSummary(b, (await loadAuthors(db as Db, [who])).get(keyOf(who))!, withDescription);
+}
+
+/** Columns in board order: by position, then id (positions are unique per board; the id only makes the order total). */
+const columnsOf = (db: Db | Tx, boardId: string) =>
+  db.select().from(boardColumns).where(eq(boardColumns.boardId, boardId)).orderBy(asc(boardColumns.position), asc(boardColumns.id));
+
+const memberWhere = (roomId: string, actor: Actor) =>
+  and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id));
+/** The same, joined on a row's room column (a board or card reached by its own id). */
+const memberOn = (roomCol: AnyPgColumn, actor: Actor) =>
+  and(eq(roomMembers.roomId, roomCol), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id));
+
+// ---------------------------------------------------------------- finding a board or column for a member
+
+/**
+ * The board and the caller's membership of its room, or 404 BOARD_NOT_FOUND (an unknown id, a board of a room I'm not
+ * in, or of a deleted room: the same answer, so a non-member can't tell a board exists). A board is reached by its own
+ * id, not through room_members first, so rooms.deleted_at is checked here (PHASE3-SPEC M2a "What is true now").
+ */
+async function boardForMember(db: Db, actor: Actor, boardId: string): Promise<{ board: BoardRow; member: MemberRow }> {
+  const id = canonId(boardId);
+  if (!isUuid(id)) throw new HttpError(404, BOARD_NOT_FOUND);
+  const [row] = await db
+    .select({ board: boards, member: roomMembers })
+    .from(boards)
+    .innerJoin(rooms, and(eq(rooms.id, boards.roomId), isNull(rooms.deletedAt)))
+    .innerJoin(roomMembers, memberOn(boards.roomId, actor))
+    .where(eq(boards.id, id))
+    .limit(1);
+  if (!row) throw new HttpError(404, BOARD_NOT_FOUND);
+  return row;
+}
+
+/** The column, its board and the caller's membership, or 404 COLUMN_NOT_FOUND (as boardForMember). */
+async function columnForMember(db: Db, actor: Actor, columnId: string): Promise<{ column: ColumnRow; board: BoardRow; member: MemberRow }> {
+  const id = canonId(columnId);
+  if (!isUuid(id)) throw new HttpError(404, COLUMN_NOT_FOUND);
+  const [row] = await db
+    .select({ column: boardColumns, board: boards, member: roomMembers })
+    .from(boardColumns)
+    .innerJoin(boards, eq(boards.id, boardColumns.boardId))
+    .innerJoin(rooms, and(eq(rooms.id, boards.roomId), isNull(rooms.deletedAt)))
+    .innerJoin(roomMembers, memberOn(boards.roomId, actor))
+    .where(eq(boardColumns.id, id))
+    .limit(1);
+  if (!row) throw new HttpError(404, COLUMN_NOT_FOUND);
+  return row;
+}
+
+// ---------------------------------------------------------------- reads
+
+/** GET /rooms/:id/boards: live boards oldest first; `archived` adds the archived ones (PHASE3-SPEC B2a). */
+export async function listBoards(ctx: Ctx, actor: Actor, roomId: string, opts: { archived?: boolean } = {}): Promise<BoardSummary[]> {
+  const id = canonId(roomId);
+  const { member } = await requireMember(ctx.db, id, actor);
+  const rows = await ctx.db
+    .select()
+    .from(boards)
+    .where(and(eq(boards.roomId, id), opts.archived ? undefined : isNull(boards.archivedAt)))
+    .orderBy(asc(boards.createdAt), asc(boards.id));
+  const authors = await loadAuthors(ctx.db, rows.map(creatorOf));
+  const desc = seesDescription(member);
+  return rows.map((b) => toSummary(b, authors.get(keyOf(creatorOf(b)))!, desc));
+}
+
+/**
+ * GET /boards/:id: the board, its columns in order, and the live cards the caller may see (no bodies): every card for a
+ * person, the cards core/access.ts unitVisibleSql shows an agent's scope. Archived cards leave the board (B3a lists them).
+ */
+export async function getBoard(ctx: Ctx, actor: Actor, boardId: string): Promise<BoardView> {
+  const { board, member } = await boardForMember(ctx.db, actor, boardId);
+  const columns = await columnsOf(ctx.db, board.id);
+  const rows = await ctx.db
+    .select({ card: cards })
+    .from(cards)
+    .innerJoin(roomMembers, memberOn(cards.roomId, actor))
+    .where(and(eq(cards.boardId, board.id), isNull(cards.archivedAt), unitVisibleSql("card", "cards", "room_members")))
+    .orderBy(asc(cards.position), asc(cards.id));
+  const ids = rows.map((r) => r.card.id);
+  const assigned = ids.length
+    ? await ctx.db.select().from(cardAssignees).where(inArray(cardAssignees.cardId, ids)).orderBy(asc(cardAssignees.at))
+    : [];
+  const who: Actor[] = [
+    creatorOf(board),
+    ...rows.map((r) => ({ type: r.card.createdByType, id: r.card.createdById })),
+    ...assigned.map((a) => ({ type: a.memberType, id: a.memberId })),
+  ];
+  const authors = await loadAuthors(ctx.db, who);
+  const cardViews: CardSummary[] = rows.map(({ card: c }) => ({
+    id: c.id,
+    boardId: c.boardId,
+    roomId: c.roomId,
+    columnId: c.columnId,
+    number: c.number,
+    title: c.title,
+    position: c.position,
+    version: c.version,
+    rev: c.rev,
+    assignees: assigned.filter((a) => a.cardId === c.id).map((a) => authors.get(keyOf({ type: a.memberType, id: a.memberId }))!),
+    createdBy: authors.get(keyOf({ type: c.createdByType, id: c.createdById }))!,
+    createdAt: c.createdAt.toISOString(),
+    updatedAt: c.updatedAt.toISOString(),
+  }));
+  return {
+    board: toSummary(board, authors.get(keyOf(creatorOf(board)))!, seesDescription(member)),
+    columns: columns.map(toColumn),
+    cards: cardViews,
+  };
+}
+
+// ---------------------------------------------------------------- input rules
+
+/** A board or column name: trimmed, storable (refuseText), visible, within `max`, and a room name's character rule. */
+function nameOf(raw: unknown, what: "Board" | "Column", empty: string, long: string, maxLen: number): string {
+  if (typeof raw !== "string") throw new HttpError(400, empty);
+  const name = raw.trim();
+  refuseText(name);
+  if (isBlankText(name)) throw new HttpError(400, empty);
+  if (name.length > maxLen) throw new HttpError(400, long);
+  const p = nameCharsProblem(name);
+  // As rooms/service.ts roomNameProblem: no line breaks, control, direction or blank-looking characters; "@" and special
+  // spaces stay allowed (a board name never addresses anyone: PHASE3-SPEC "The mention rule").
+  if (p === NAME_BAD_CHARS || p === NAME_BLANK_CHARS) throw new HttpError(400, `${what} ${p[0].toLowerCase()}${p.slice(1)}`);
+  return name;
+}
+const boardName = (raw: unknown) => nameOf(raw, "Board", BOARD_NAME_EMPTY, BOARD_NAME_LONG, BOARD_NAME_MAX);
+const columnName = (raw: unknown) => nameOf(raw, "Column", COLUMN_NAME_EMPTY, COLUMN_NAME_LONG, COLUMN_NAME_MAX);
+
+/** A description: trimmed; empty clears it (null); at most BOARD_DESCRIPTION_MAX; storable. */
+function descriptionOf(raw: unknown): string | null {
+  if (typeof raw !== "string") throw new HttpError(400, BOARD_DESCRIPTION_LONG);
+  const d = raw.trim();
+  refuseText(d);
+  if (d.length > BOARD_DESCRIPTION_MAX) throw new HttpError(400, BOARD_DESCRIPTION_LONG);
+  return isBlankText(d) ? null : d;
+}
+
+/** An id a request names (before, after, moveTo): canonical, or a sentinel that matches no column. */
+const optionalId = (v: unknown): string | undefined => (v === undefined ? undefined : typeof v === "string" ? canonId(v) : "");
+
+// ---------------------------------------------------------------- the lock and the counting
+
+/** LOCK ORDER step 1 for a board write: the room row, KEY SHARE or (create, restore) NO KEY UPDATE; 404 when gone. */
+async function holdRoom(tx: Tx, roomId: string, mode: "key share" | "no key update", missing: string): Promise<void> {
+  const [row] = await tx.select({ id: rooms.id, deletedAt: rooms.deletedAt }).from(rooms).where(eq(rooms.id, roomId)).for(mode);
+  if (!row || row.deletedAt) throw new HttpError(404, missing);
+}
+
+/** The caller's member row read again under the room lock, and assertCan(work) on it (H5's pattern). */
+async function meNow(ctx: Ctx, tx: Tx, roomId: string, actor: Actor, missing: string): Promise<MemberRow> {
+  const [me] = await tx.select().from(roomMembers).where(memberWhere(roomId, actor)).limit(1);
+  if (!me) throw new HttpError(404, missing);
+  await assertCan(tx, me, "work", nowOf(ctx));
+  return me;
+}
+
+interface Locked { tx: Tx; me: MemberRow; board: BoardRow; columns: ColumnRow[] }
+
+/**
+ * The board lock (see the header): room, my member row and the work verb again, the board row FOR UPDATE, its columns;
+ * `may` re-checks a write's own rule on what was read under the lock. Then `fn` decides and writes.
+ */
+async function underBoardLock<T>(
+  ctx: Ctx, actor: Actor, board: BoardRow, missing: string,
+  opts: { roomMode?: "key share" | "no key update"; may?: (me: MemberRow, b: BoardRow) => void },
+  fn: (l: Locked) => Promise<T>,
+): Promise<T> {
+  return ctx.db.transaction(async (tx) => {
+    await holdRoom(tx, board.roomId, opts.roomMode ?? "key share", missing);
+    const me = await meNow(ctx, tx, board.roomId, actor, missing);
+    const [locked] = await tx.select().from(boards).where(eq(boards.id, board.id)).for("update");
+    if (!locked) throw new HttpError(404, missing);
+    opts.may?.(me, locked);
+    return fn({ tx, me, board: locked, columns: await columnsOf(tx, locked.id) });
+  });
+}
+
+/** The board's next rev (and any field changes), from the row the UPDATE returned. 404 if the row was gone. */
+async function bumpRev(tx: Tx, boardId: string, set: { name?: string; description?: string | null; archivedAt?: SQL | null } = {}): Promise<BoardRow> {
+  const [row] = await tx
+    .update(boards)
+    .set({ ...set, rev: sql`${boards.rev} + 1` })
+    .where(eq(boards.id, boardId))
+    .returning();
+  if (!row) throw new HttpError(404, BOARD_NOT_FOUND);
+  return row;
+}
+
+async function boardEvent(
+  ctx: Ctx, tx: Tx, actor: Actor, board: BoardRow, kind: CardEventKind, data: Record<string, string | boolean>, cardId?: string,
+): Promise<void> {
+  await tx.insert(cardEvents).values({
+    roomId: board.roomId, boardId: board.id, ...(cardId ? { cardId } : {}), actorType: actor.type, actorId: actor.id, kind, data, at: stamp(ctx),
+  });
+}
+
+/**
+ * One person board write, counted in board.write.person (boards/limits.ts) before it runs and refunded if it is refused,
+ * so a refused write costs nothing. A Ctx built by hand without limits counts nothing (core/clock.ts C0a decision 2).
+ */
+async function counted<T>(ctx: Ctx, actor: Actor, roomId: string, fn: () => Promise<T>): Promise<T> {
+  const slot = ctx.limits?.hit(BOARD_WRITE_PERSON, limitKey({ person: actor.id, room: roomId }));
+  try {
+    return await fn();
+  } catch (err) {
+    if (slot) slot.failed(err);
+    throw err;
+  }
+}
+
+/** board.created / board.updated {board, columns}, after commit, best-effort (boards/live.ts trims it for agents). */
+async function announce(ctx: Ctx, event: "board.created" | "board.updated", data: BoardEvent): Promise<void> {
+  await publish(ctx, { event, roomId: data.board.roomId, data, at: eventAt(ctx) });
+}
+
+const canChangeBoard = (actor: Actor, me: MemberRow, b: BoardRow) =>
+  isModerator(me.role) || keyOf(creatorOf(b)) === keyOf(actor);
+
+// ---------------------------------------------------------------- board writes
+
+/** POST /rooms/:id/boards â†’ 201 BoardView (see the header). */
+export async function createBoard(
+  ctx: Ctx, actor: Actor, roomId: string, input: CreateBoardRequest, meta: RequestMeta, log?: LineLog,
+): Promise<BoardView> {
+  const id = canonId(roomId);
+  const { room, member } = await requireMember(ctx.db, id, actor);
+  if (isDm(room)) throw new HttpError(403, DM_NO_BOARDS);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  const name = boardName(input.name);
+  const description = input.description === undefined ? null : descriptionOf(input.description);
+  const made = await counted(ctx, actor, id, () => ctx.db.transaction(async (tx) => {
+    // NO KEY UPDATE: two creates in one room queue here, so the count below is the count the insert lands on.
+    await holdRoom(tx, id, "no key update", ROOM_NOT_FOUND);
+    await meNow(ctx, tx, id, actor, ROOM_NOT_FOUND);
+    const [{ live }] = await tx.select({ live: count() }).from(boards).where(and(eq(boards.roomId, id), isNull(boards.archivedAt)));
+    if (Number(live) >= MAX_BOARDS_PER_ROOM) throw new HttpError(409, TOO_MANY_BOARDS);
+    const [board] = await tx
+      .insert(boards)
+      .values({ roomId: id, name, description, createdByType: actor.type, createdById: actor.id, rev: 1, createdAt: stamp(ctx) })
+      .returning();
+    const keys = keysAfter(null, DEFAULT_COLUMNS.length);
+    const columns = await tx
+      .insert(boardColumns)
+      .values(DEFAULT_COLUMNS.map((c, i) => ({ boardId: board.id, name: c.name, done: c.done, position: keys[i], createdAt: stamp(ctx) })))
+      .returning();
+    if (columns.length !== DEFAULT_COLUMNS.length) throw new HttpError(500, "Internal error");
+    await boardEvent(ctx, tx, actor, board, "board.created", {});
+    await audit(tx, ctx, actor, "board.create", meta, id, `board:${board.id}`);
+    return { board: await summaryOf(tx, board, true), columns: columns.sort((a, b) => (a.position < b.position ? -1 : 1)).map(toColumn) };
+  }));
+  await announce(ctx, "board.created", made);
+  await postSystemLine(ctx, { roomId: id, actor, system: { kind: "board.created", boardId: made.board.id } }, log);
+  return { ...made, cards: [] };
+}
+
+/**
+ * PATCH /boards/:id {name?, description?, archived?} â†’ 200 BoardSummary. The room owner, a mod or the board's creator
+ * (who may still work in the room). An archived board takes only `archived: false` (with other fields in the same call).
+ */
+export async function updateBoard(
+  ctx: Ctx, actor: Actor, boardId: string, input: UpdateBoardRequest, meta: RequestMeta,
+): Promise<BoardSummary> {
+  const { board, member } = await boardForMember(ctx.db, actor, boardId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  if (!canChangeBoard(actor, member, board)) throw new HttpError(403, BOARD_RIGHTS);
+  const name = input.name === undefined ? undefined : boardName(input.name);
+  const description = input.description === undefined ? undefined : descriptionOf(input.description);
+  const archive = input.archived;
+  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, BOARD_NOT_FOUND, {
+    // A restore counts live boards: it queues with creates on the room row as a create does.
+    roomMode: archive === false ? "no key update" : "key share",
+    may: (me, b) => { if (!canChangeBoard(actor, me, b)) throw new HttpError(403, BOARD_RIGHTS); },
+  }, async ({ tx, board: b, columns }) => {
+    if (b.archivedAt && archive !== false) throw new HttpError(409, BOARD_ARCHIVED);
+    const renamed = name !== undefined && name !== b.name;
+    const described = description !== undefined && description !== b.description;
+    const archiving = archive === true && !b.archivedAt;
+    const restoring = archive === false && !!b.archivedAt;
+    if (!renamed && !described && !archiving && !restoring) return { board: b, columns, wrote: false };
+    if (restoring) {
+      const [{ live }] = await tx.select({ live: count() }).from(boards).where(and(eq(boards.roomId, b.roomId), isNull(boards.archivedAt)));
+      if (Number(live) >= MAX_BOARDS_PER_ROOM) throw new HttpError(409, TOO_MANY_BOARDS);
+    }
+    const updated = await bumpRev(tx, b.id, {
+      ...(renamed ? { name } : {}),
+      ...(described ? { description } : {}),
+      ...(archiving ? { archivedAt: stamp(ctx) } : restoring ? { archivedAt: null } : {}),
+    });
+    if (archiving) {
+      await boardEvent(ctx, tx, actor, b, "board.archived", {});
+      await audit(tx, ctx, actor, "board.archive", meta, b.roomId, `board:${b.id}`);
+    }
+    if (restoring) {
+      await boardEvent(ctx, tx, actor, b, "board.restored", {});
+      await audit(tx, ctx, actor, "board.restore", meta, b.roomId, `board:${b.id}`);
+    }
+    if (renamed || described) {
+      await boardEvent(ctx, tx, actor, b, "board.renamed", { name: renamed, description: described });
+      await audit(tx, ctx, actor, "board.update", meta, b.roomId, `board:${b.id}`);
+    }
+    return { board: updated, columns, wrote: true };
+  }));
+  const summary = await summaryOf(ctx.db, out.board, true);
+  if (out.wrote) await announce(ctx, "board.updated", { board: summary, columns: out.columns.map(toColumn) });
+  return summary;
+}
+
+// ---------------------------------------------------------------- column writes
+
+/**
+ * Where a column goes among `others` (the board's columns in order, the moving one left out): before `before`, after
+ * `after`, both (then after must come first), or at the end. The two columns either side of the slot, or a 400.
+ */
+function slotAmong(others: ColumnRow[], before: string | undefined, after: string | undefined): { lo: ColumnRow | null; hi: ColumnRow | null } {
+  const at = (id: string) => {
+    const i = others.findIndex((c) => c.id === id);
+    if (i < 0) throw new HttpError(400, NOT_A_NEIGHBOUR);
+    return i;
+  };
+  if (before === undefined && after === undefined) return { lo: others[others.length - 1] ?? null, hi: null };
+  if (before !== undefined && after !== undefined) {
+    const a = at(after);
+    const b = at(before);
+    if (a >= b) throw new HttpError(400, NOT_A_NEIGHBOUR);
+    return { lo: others[a], hi: others[a + 1] }; // right after `after`: still before `before`
+  }
+  if (before !== undefined) {
+    const b = at(before);
+    return { lo: others[b - 1] ?? null, hi: others[b] };
+  }
+  const a = at(after!);
+  return { lo: others[a], hi: others[a + 1] ?? null };
+}
+
+const keyFor = (slot: { lo: ColumnRow | null; hi: ColumnRow | null }) => keyBetween(slot.lo?.position ?? null, slot.hi?.position ?? null);
+
+/** POST /boards/:id/columns {name, done?, before?, after?} â†’ 201 BoardColumn. */
+export async function createColumn(
+  ctx: Ctx, actor: Actor, boardId: string, input: CreateColumnRequest, meta: RequestMeta,
+): Promise<BoardColumn> {
+  const { board, member } = await boardForMember(ctx.db, actor, boardId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  const name = columnName(input.name);
+  const before = optionalId(input.before);
+  const after = optionalId(input.after);
+  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, BOARD_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
+    if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
+    if (columns.length >= MAX_COLUMNS_PER_BOARD) throw new HttpError(409, TOO_MANY_COLUMNS);
+    const position = keyFor(slotAmong(columns, before, after));
+    const [column] = await tx
+      .insert(boardColumns)
+      .values({ boardId: b.id, name, done: input.done === true, position, createdAt: stamp(ctx) })
+      .returning();
+    const updated = await bumpRev(tx, b.id);
+    await boardEvent(ctx, tx, actor, b, "column.added", { columnId: column.id });
+    await audit(tx, ctx, actor, "column.add", meta, b.roomId, `column:${column.id}`);
+    return { board: updated, column, columns: await columnsOf(tx, b.id) };
+  }));
+  await announce(ctx, "board.updated", { board: await summaryOf(ctx.db, out.board, true), columns: out.columns.map(toColumn) });
+  return toColumn(out.column);
+}
+
+/** PATCH /columns/:id {name?, done?} â†’ 200 BoardColumn. */
+export async function updateColumn(
+  ctx: Ctx, actor: Actor, columnId: string, input: UpdateColumnRequest, meta: RequestMeta,
+): Promise<BoardColumn> {
+  const { column, board, member } = await columnForMember(ctx.db, actor, columnId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  const name = input.name === undefined ? undefined : columnName(input.name);
+  const done = input.done;
+  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, COLUMN_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
+    if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
+    const col = columns.find((c) => c.id === column.id);
+    if (!col) throw new HttpError(404, COLUMN_NOT_FOUND); // deleted since the first read
+    const renamed = name !== undefined && name !== col.name;
+    const flipped = done !== undefined && done !== col.done;
+    if (!renamed && !flipped) return { column: col, wrote: false as const };
+    const [updated] = await tx
+      .update(boardColumns)
+      .set({ ...(renamed ? { name } : {}), ...(flipped ? { done } : {}) })
+      .where(eq(boardColumns.id, col.id))
+      .returning();
+    if (!updated) throw new HttpError(404, COLUMN_NOT_FOUND);
+    const after = await bumpRev(tx, b.id);
+    await boardEvent(ctx, tx, actor, b, "column.renamed", { columnId: col.id, name: renamed, done: flipped });
+    await audit(tx, ctx, actor, "column.update", meta, b.roomId, `column:${col.id}`);
+    return { column: updated, wrote: true as const, board: after, columns: await columnsOf(tx, b.id) };
+  }));
+  if (out.wrote) {
+    await announce(ctx, "board.updated", { board: await summaryOf(ctx.db, out.board, true), columns: out.columns.map(toColumn) });
+  }
+  return toColumn(out.column);
+}
+
+/** POST /columns/:id/move {before?, after?} â†’ 200 the board's columns in their new order. */
+export async function moveColumn(
+  ctx: Ctx, actor: Actor, columnId: string, input: MoveColumnRequest, meta: RequestMeta,
+): Promise<BoardColumn[]> {
+  const { column, board, member } = await columnForMember(ctx.db, actor, columnId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  const before = optionalId(input.before);
+  const after = optionalId(input.after);
+  if (before === undefined && after === undefined) throw new HttpError(400, SAY_WHERE);
+  if (before === column.id || after === column.id) throw new HttpError(400, NOT_A_NEIGHBOUR);
+  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, COLUMN_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
+    if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
+    const i = columns.findIndex((c) => c.id === column.id);
+    if (i < 0) throw new HttpError(404, COLUMN_NOT_FOUND);
+    const others = columns.filter((c) => c.id !== column.id);
+    const slot = slotAmong(others, before, after);
+    // Where it is now, among the others: the same two neighbours means the move lands where it was (no rev).
+    if ((slot.lo?.id ?? null) === (columns[i - 1]?.id ?? null) && (slot.hi?.id ?? null) === (columns[i + 1]?.id ?? null)) {
+      return { columns, wrote: false as const };
+    }
+    const [moved] = await tx.update(boardColumns).set({ position: keyFor(slot) }).where(eq(boardColumns.id, column.id)).returning();
+    if (!moved) throw new HttpError(404, COLUMN_NOT_FOUND);
+    const updated = await bumpRev(tx, b.id);
+    await boardEvent(ctx, tx, actor, b, "column.moved", { columnId: column.id });
+    await audit(tx, ctx, actor, "column.move", meta, b.roomId, `column:${column.id}`);
+    return { columns: await columnsOf(tx, b.id), wrote: true as const, board: updated };
+  }));
+  if (out.wrote) {
+    await announce(ctx, "board.updated", { board: await summaryOf(ctx.db, out.board, true), columns: out.columns.map(toColumn) });
+  }
+  return out.columns.map(toColumn);
+}
+
+/**
+ * DELETE /columns/:id[?moveTo=] â†’ 204. 409 for the board's last column, and for one holding any card (archived ones
+ * too) unless `moveTo` names another column of the board (400 otherwise); then its cards go to the end of that column in
+ * their order, one card_events row each, the board's new rev on each, and board.reset after board.updated.
+ */
+export async function deleteColumn(
+  ctx: Ctx, actor: Actor, columnId: string, input: { moveTo?: string }, meta: RequestMeta,
+): Promise<void> {
+  const { column, board, member } = await columnForMember(ctx.db, actor, columnId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  const moveTo = optionalId(input.moveTo);
+  if (moveTo !== undefined && (!isUuid(moveTo) || moveTo === column.id)) throw new HttpError(400, BAD_MOVE_TO);
+  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, COLUMN_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
+    if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
+    if (!columns.some((c) => c.id === column.id)) throw new HttpError(404, COLUMN_NOT_FOUND);
+    if (moveTo !== undefined && !columns.some((c) => c.id === moveTo)) throw new HttpError(400, BAD_MOVE_TO);
+    if (columns.length === 1) throw new HttpError(409, LAST_COLUMN);
+    // Every card in the column, archived ones too (column_id is RESTRICT): read under the board lock, which every card
+    // write takes (B3a), so none lands here after this read.
+    const held = await tx.select().from(cards).where(eq(cards.columnId, column.id)).orderBy(asc(cards.position), asc(cards.id));
+    if (held.length && moveTo === undefined) throw new HttpError(409, COLUMN_HAS_CARDS);
+    const updated = await bumpRev(tx, b.id);
+    if (held.length) {
+      const [{ last }] = await tx.select({ last: max(cards.position) }).from(cards).where(eq(cards.columnId, moveTo!));
+      const keys = keysAfter(last ?? null, held.length);
+      for (const [i, c] of held.entries()) {
+        const [m] = await tx
+          .update(cards)
+          .set({ columnId: moveTo!, position: keys[i], rev: updated.rev, updatedAt: stamp(ctx) })
+          .where(eq(cards.id, c.id))
+          .returning({ id: cards.id });
+        if (!m) throw new HttpError(409, COLUMN_HAS_CARDS);
+        await boardEvent(ctx, tx, actor, b, "card.moved", { fromColumnId: column.id, toColumnId: moveTo! }, c.id);
+      }
+    }
+    const gone = await tx.delete(boardColumns).where(eq(boardColumns.id, column.id)).returning({ id: boardColumns.id });
+    if (!gone.length) throw new HttpError(404, COLUMN_NOT_FOUND);
+    await boardEvent(ctx, tx, actor, b, "column.removed", { columnId: column.id, ...(held.length ? { moveTo: moveTo! } : {}) });
+    await audit(tx, ctx, actor, "column.remove", meta, b.roomId, `column:${column.id}`);
+    return { board: updated, columns: await columnsOf(tx, b.id), moved: held.length };
+  }));
+  await announce(ctx, "board.updated", { board: await summaryOf(ctx.db, out.board, true), columns: out.columns.map(toColumn) });
+  if (out.moved) {
+    await publish(ctx, { event: "board.reset", roomId: out.board.roomId, data: { boardId: out.board.id, rev: out.board.rev }, at: eventAt(ctx) });
+  }
+}

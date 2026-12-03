@@ -12,6 +12,7 @@
 // Closed beta gate (2026-12-02): the sign-up mode, site invites, reports and the admin's lists (mock-beta.ts); Jason is
 // a site admin here.
 // Profiles (2026-12-02): pages per person and agent, and my links, signature and visibility (mock-profiles.ts).
+// PHASE3-SPEC B2b (2026-12-02): boards and columns (mock-boards.ts), the API's rules and live events.
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import type {
   AgentView,
@@ -39,6 +40,7 @@ import { mockBeta } from "./mock-beta";
 import { checkProfilePatch, profilesMock } from "./mock-profiles";
 import { mockNumbers } from "./mock-numbers";
 import { phase3NotBuilt } from "./phase3";
+import { mockBoards } from "./mock-boards";
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -351,6 +353,12 @@ const roomAgents = roomAgentsMock({
 // Closed beta gate (2026-12-02): sign-up mode, site invites, reports (mock-beta.ts).
 const beta = mockBeta({ me: () => me, requireSession, wait });
 const numbers = mockNumbers({ me: () => me, requireSession, wait }); // site numbers (2026-12-02): seeded counts
+// PHASE3-SPEC B2b (2026-12-02): boards and columns with the API's rules (mock-boards.ts), starting empty in every room.
+const boards = mockBoards({
+  wait, requireSession, me: () => author(meNow()),
+  room: (id) => { const r = findRoom(id); return { id: r.id, dm: r.dm, myRole: r.myRole }; },
+  emit: (event, roomId, data) => emit(event, roomId, data),
+});
 
 const profiles = profilesMock({
   meId: ME_ID, me: () => me, myRooms: () => rooms, otherRooms: () => elsewhere, member: (id) => Object.values(P).find((p) => p.id === id) as RoomMember | undefined,
@@ -415,6 +423,7 @@ function announceMyProfile() {
 export const mockApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError; only M6 and P4 give the mock behaviour.
   ...phase3NotBuilt(),
+  ...boards, // PHASE3-SPEC B2b: the board methods follow the API's rules (the rest of Phase 3 stays stubbed)
   isMock: true,
 
   async signup(req) {

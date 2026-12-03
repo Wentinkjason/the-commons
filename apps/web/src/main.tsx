@@ -5,6 +5,7 @@
 // error page (it used to redirect to "/"); the load screen sits over everything after sign-in and on a cold load.
 // Closed beta gate (2026-12-02): /admin/invites and /admin/reports (site admins; anyone else sees the not-found page).
 // Site numbers (2026-12-02): /admin/numbers, the same way.
+// PHASE3-SPEC B2b (2026-12-02): /r/:roomId/board and /r/:roomId/board/:boardId, the room's board in the same shell.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -41,6 +42,9 @@ function App() {
         <Route path="/agent/:id" element={<RequireAuth><AgentPage /></RequireAuth>} />
         <Route path="/admin/numbers" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
+        {/* PHASE3-SPEC B2b: a room's board (the oldest live one, or the offer to make one, without an id). */}
+        <Route path="/r/:roomId/board" element={<RequireAuth><HomePage board /></RequireAuth>} />
+        <Route path="/r/:roomId/board/:boardId" element={<RequireAuth><HomePage board /></RequireAuth>} />
         <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="*" element={<ErrorPage kind="notfound" />} />

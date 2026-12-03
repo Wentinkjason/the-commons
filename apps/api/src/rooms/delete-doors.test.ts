@@ -42,6 +42,8 @@ type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 interface World {
   o: Person; m: Person; p: Person; roomId: string; name: string; msgId: string; code: string;
   agentId: string; key: string; spareAgents: string[];
+  /** PHASE3-SPEC B2a: a board in the room, and its columns, made before the delete. */
+  boardId: string; columnIds: string[];
 }
 type Door = (w: World) => Promise<void>;
 
@@ -82,6 +84,20 @@ const messageDoor = (method: Method, path: (w: World) => string, body?: (w: Worl
     const res = await bearer(w.key, method, path(w), body?.(w));
     expect(res.statusCode, `${method} ${path(w)} as the agent`).toBe(404);
   }
+};
+/**
+ * PHASE3-SPEC B2a: a board or column by its own id (not through room_members first: boards/service.ts checks
+ * rooms.deleted_at itself). The owner and the member get the unknown-board (or column) 404; the agent reads as unknown
+ * too, and its key is the auth hook's 403 on a write (people only).
+ */
+const unitDoor = (method: Method, path: (w: World) => string, error: string, body?: (w: World) => unknown): Door => async (w) => {
+  for (const who of [w.o, w.p]) {
+    const res = await who.req(method, path(w), body?.(w));
+    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error });
+  }
+  const res = await bearer(w.key, method, path(w), body?.(w));
+  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(method === "GET" ? 404 : 403);
 };
 /** A route with no room in it: it works as before and its answer never names the deleted room. */
 const noRoom = (call: (w: World) => Promise<{ statusCode: number; body: string }>, status: number | number[]): Door => async (w) => {
@@ -137,6 +153,18 @@ const DOORS: Record<string, Door> = {
     await messageDoor("POST", (x) => `messages/${x.msgId}/hide`, () => ({ reason: "after the end" }))(w);
     expect((await bearer(w.key, "POST", `messages/${w.msgId}/hide`, { reason: "after the end" })).statusCode).toBe(403);
   },
+  // ---- PHASE3-SPEC B2a: boards and columns
+  "GET /api/v1/rooms/:id/boards": roomDoor("GET", (w) => `rooms/${w.roomId}/boards`, undefined, true),
+  "POST /api/v1/rooms/:id/boards": async (w) => {
+    await roomDoor("POST", (x) => `rooms/${x.roomId}/boards`, () => ({ name: "after the end" }))(w);
+    expect((await bearer(w.key, "POST", `rooms/${w.roomId}/boards`, { name: "after the end" })).statusCode).toBe(403);
+  },
+  "GET /api/v1/boards/:id": unitDoor("GET", (w) => `boards/${w.boardId}`, "Board not found"),
+  "PATCH /api/v1/boards/:id": unitDoor("PATCH", (w) => `boards/${w.boardId}`, "Board not found", () => ({ name: "after the end" })),
+  "POST /api/v1/boards/:id/columns": unitDoor("POST", (w) => `boards/${w.boardId}/columns`, "Board not found", () => ({ name: "late" })),
+  "PATCH /api/v1/columns/:id": unitDoor("PATCH", (w) => `columns/${w.columnIds[0]}`, "Column not found", () => ({ name: "late" })),
+  "POST /api/v1/columns/:id/move": unitDoor("POST", (w) => `columns/${w.columnIds[0]}/move`, "Column not found", (w) => ({ after: w.columnIds[2] })),
+  "DELETE /api/v1/columns/:id": unitDoor("DELETE", (w) => `columns/${w.columnIds[0]}`, "Column not found"),
   // ---- invite codes: the expired wording, and no room name
   "GET /api/v1/invites/:code": async (w) => {
     const res = await app.inject({ method: "GET", url: `/api/v1/invites/${w.code}` });
@@ -308,11 +336,15 @@ describe("a deleted room, through every door the app has", () => {
     });
     expect(msg.statusCode).toBe(201);
     const code = (await o.req("POST", `rooms/${roomId}/invites`, {})).json().code as string;
+    const board = await o.req("POST", `rooms/${roomId}/boards`, { name: "door board", description: DOOR_TEXT });
+    expect(board.statusCode, board.body).toBe(201);
+    const boardId = board.json().board.id as string;
+    const columnIds = (board.json().columns as { id: string }[]).map((c) => c.id);
     // Public rooms (2026-12-02): public when deleted, and listed for a stranger until then.
     expect((await o.req("PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
     expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
-    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents };
+    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
     for (const route of order) {
       try {

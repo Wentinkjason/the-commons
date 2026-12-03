@@ -54,6 +54,8 @@ import type { PasswordWork } from "./accounts/password.js";
 import { Presence, presencePlugin } from "./live/presence.js";
 import { mcpPlugin } from "./mcp/routes.js";
 import { profilesPlugin } from "./profiles/routes.js";
+import { boardsPlugin } from "./boards/routes.js";
+import { registerBoardsLive } from "./boards/live.js";
 import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
 import { msClock, realClock, type Clock } from "./core/clock.js";
 import { recordRoutes } from "./core/route-table.js";
@@ -308,7 +310,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(profilesPlugin, { ...ctx, readLimiter: opts.profileReadLimiter }); // Profiles (2026-12-02): a person's and an agent's page
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
     const summaries = opts.auditSummaries ?? new AuditSummaries({ now: ms });
-    app.register(livePlugin, { ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits });
+    // PHASE3-SPEC B2a: boards and columns (REST), and what an agent's socket hears of them (the hub's "board." hook).
+    app.register(boardsPlugin, ctx);
+    app.register(livePlugin, {
+      ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits, onHub: [registerBoardsLive],
+    });
     app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)

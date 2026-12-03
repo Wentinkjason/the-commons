@@ -13,10 +13,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { eq, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { SESSION_COOKIE, type CreatedAgentKey, type MessageView, type SiteNumbers } from "@commons/shared";
+import { SESSION_COOKIE, type BoardView, type CreatedAgentKey, type MessageView, type SiteNumbers } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
-import { agents, users } from "../db/schema.js";
+import { agents, cards, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
@@ -237,6 +237,18 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     expect(Date.parse(numbers.asOf)).toBe(t);
     expect(numbers.people.signupsPerDay.at(-1)!.day).toBe(new Date(t).toISOString().slice(0, 10));
     expect(numbers.people.signedUpLast7Days).toBe(4); // owner, friend, walker, the invitee: all on the app clock's day
+    // PHASE3-SPEC B2a: a board (its columns, its history rows and its stored line), a column added and one deleted with
+    // its card carried over (cards are B3a's: the card is written straight in, on the app clock), the board archived.
+    tick();
+    const board = ok(await owner.req("POST", `rooms/${roomId}/boards`, { name: "Clock Board" }), 201).json() as BoardView;
+    ok(await owner.req("POST", `boards/${board.board.id}/columns`, { name: "Later" }), 201);
+    await db.insert(cards).values({
+      boardId: board.board.id, roomId, columnId: board.columns[0].id, number: 1, title: "on the clock", position: "V", rev: 1,
+      createdByType: "user", createdById: owner.id, createdAt: new Date(t), updatedAt: new Date(t),
+    });
+    tick();
+    ok(await owner.req("DELETE", `columns/${board.columns[0].id}?moveTo=${board.columns[1].id}`), 204);
+    ok(await owner.req("PATCH", `boards/${board.board.id}`, { archived: true }));
     // A room deleted (parked members), an agent deleted (its name held 30 days), a login and a logout.
     tick();
     const doomed = ok(await owner.req("POST", "rooms", { name: "Doomed Clock Room" }), 201).json();
@@ -276,6 +288,7 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     expect(filled.sort()).toEqual([
       "agents.created_at", "agents.key_created_at", "agents.key_last_used_at",
       "audit_log.at",
+      "board_columns.created_at", "boards.archived_at", "boards.created_at", "card_events.at", "cards.created_at", "cards.updated_at",
       "invites.expires_at",
       "message_revisions.replaced_at",
       "messages.created_at", "messages.deleted_at", "messages.edited_at",

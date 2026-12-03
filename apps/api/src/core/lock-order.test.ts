@@ -13,6 +13,8 @@
 // Integration with main (2026-12-02, verifier): claimName's name_keys rows too (two renames onto each other's old
 // names): one SELECT ... ORDER BY key FOR UPDATE of old and new key before any delete or insert; with the lock
 // removed, the claimName tests here fail.
+// PHASE3-SPEC B2a (2026-12-02): board writes rank their board row as step 3b (rank 4): after the room, and nothing of
+// steps 1-3 after it.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -35,6 +37,9 @@ import { deleteRoom, restoreRoom } from "../rooms/delete.js";
 import { joinPublicRoom, setRoomVisibility } from "../rooms/public.js";
 import { mintSiteInvite } from "../beta/site-invites.js";
 import { hideMessage, postSystemLine } from "../chat/system-lines.js";
+import {
+  createBoard, createColumn, deleteColumn, getBoard, listBoards, moveColumn, updateBoard, updateColumn,
+} from "../boards/service.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -69,6 +74,8 @@ function locks(statements: string[]): Lock[] {
     else if ((locking && /from "agents"/.test(q)) || /^update "agents"/.test(q)) rank = 1;
     else if ((locking && /from "room_agent_state"/.test(q)) || /^(update|insert into) "room_agent_state"/.test(q)) rank = 2;
     else if ((locking && /from "room_members"/.test(q)) || /^(update|delete from) "room_members"/.test(q)) rank = 3;
+    // PHASE3-SPEC B2a: step 3b, the board lock (a boards row FOR UPDATE) and the rev bump it guards.
+    else if ((locking && /from "boards"/.test(q)) || /^update "boards"/.test(q)) rank = 4;
     if (rank >= 0) out.push({ rank, sql: q.slice(0, 120), full: q });
   }
   return out;
@@ -85,6 +92,12 @@ async function inOrder(name: string, f: () => Promise<unknown>) {
   if (firstMember >= 0) {
     const lateAgent = got.slice(firstMember).find((l) => l.rank === 1);
     expect(lateAgent, `${name}: agent row locked after a member row`).toBeUndefined();
+  }
+  // B2a: nothing of steps 1-3 after the board lock (step 3b).
+  const firstBoard = got.findIndex((l) => l.rank === 4);
+  if (firstBoard >= 0) {
+    const late = got.slice(firstBoard).find((l) => l.rank < 4);
+    expect(late, `${name}: a room, agent or member row locked after the board lock: ${late?.sql}`).toBeUndefined();
   }
   return got;
 }
@@ -213,6 +226,36 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
       expect(got.map((l) => l.rank), name).toEqual([0]);
       expect(got[0].sql, name).toContain("for key share");
     }
+  });
+
+  it("board writes (PHASE3-SPEC B2a): the room first, then the board row FOR UPDATE, then nothing ranked but its rev", async () => {
+    const { o, roomId } = await fixture();
+    const full = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits() }) as never;
+    const fail = { error: (x: object) => { throw new Error(`line failed: ${JSON.stringify(x)}`); } };
+    // A create holds the room FOR NO KEY UPDATE (creates queue; posts' KEY SHARE does not wait), then posts its line in
+    // its own transaction afterwards (KEY SHARE, the actor's member row).
+    log.length = 0;
+    const made = await inOrder("createBoard", () => createBoard(full(), me(o), roomId, { name: unique("Lock Board") }, {}, fail));
+    expect(made[0].sql).toContain("for no key update");
+    expect(made.map((l) => l.rank)).toEqual([0, 0, 3]);
+    const view = await getBoard(full(), me(o), (await listBoards(full(), me(o), roomId))[0].id);
+    const [todo, doing, done] = view.columns;
+    for (const [name, call] of [
+      ["updateBoard", () => updateBoard(full(), me(o), view.board.id, { name: unique("Renamed") }, {})],
+      ["createColumn", () => createColumn(full(), me(o), view.board.id, { name: "Extra", before: todo.id }, {})],
+      ["updateColumn", () => updateColumn(full(), me(o), doing.id, { done: true }, {})],
+      ["moveColumn", () => moveColumn(full(), me(o), todo.id, { after: done.id }, {})],
+      ["deleteColumn", () => deleteColumn(full(), me(o), doing.id, {}, {})],
+    ] as const) {
+      const got = await inOrder(name, call);
+      expect(got.map((l) => l.rank), name).toEqual([0, 4, 4]); // room, the board FOR UPDATE, the rev bump
+      expect(got[0].sql, name).toContain("for key share");
+      expect(got[1].full, name).toMatch(/from "boards" .* for update$/);
+    }
+    // A restore counts live boards, so it queues on the room as a create does.
+    await updateBoard(full(), me(o), view.board.id, { archived: true }, {});
+    const restore = await inOrder("restore", () => updateBoard(full(), me(o), view.board.id, { archived: false }, {}));
+    expect(restore[0].sql).toContain("for no key update");
   });
 
   it("public rooms: the switch locks the room FOR UPDATE first; a join takes it FOR KEY SHARE first (2026-12-02)", async () => {

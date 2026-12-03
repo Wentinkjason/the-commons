@@ -34,6 +34,11 @@
 //      rows FOR SHARE, the actor's included.
 //   3. Then room_agent_state and room_members rows, in any order: every transaction that contends for them holds
 //      step 1's lock on their room, so they are never fought over by two transactions at once.
+//   3b. PHASE3-SPEC B2a (2026-12-02, boards/service.ts): BOARD rows, after the room (step 1: FOR KEY SHARE, or FOR NO KEY
+//      UPDATE to create or restore a board, so creates queue and the 20-board cap holds) and after the caller's member
+//      row is read again (a plain read: step 1's lock already keeps every writer of member rows out): `SELECT ... FROM
+//      boards WHERE id = $1 FOR UPDATE`, the board lock. Every board, column and (from B3a) card write takes it; nothing
+//      takes a step 1-3 lock after it, and it is taken before any board_columns, cards or card_events row is written.
 //      One exception to step 2 coming first (corrected 2026-12-02, verifier): inserting or upserting a room_agent_state
 //      row (addAgentToRoom, updateRoomAgent, bindSiblings, removeRoomAgent's block) takes FOR KEY SHARE through its
 //      foreign keys on the agent row and on the owner's users row AFTER state or member rows. It can't close a cycle:

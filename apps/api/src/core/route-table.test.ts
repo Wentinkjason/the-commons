@@ -53,6 +53,18 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     expect(appRoutes(app)).toContainEqual({ method: "POST", url: "/api/v1/messages/:id/hide", agents: false });
   });
 
+  it("B2a's rows: the two board reads reach agents; every board and column write is people only and needs work", () => {
+    const b2a = ROUTE_TABLE.filter((r) => /\/(boards|columns)\b/.test(r.url));
+    expect(b2a.map((r) => `${r.method} ${r.url}`).sort()).toEqual([
+      "DELETE /api/v1/columns/:id", "GET /api/v1/boards/:id", "GET /api/v1/rooms/:id/boards", "PATCH /api/v1/boards/:id",
+      "PATCH /api/v1/columns/:id", "POST /api/v1/boards/:id/columns", "POST /api/v1/columns/:id/move", "POST /api/v1/rooms/:id/boards",
+    ]);
+    for (const r of b2a) {
+      if (r.method === "GET") expect(r, r.url).toEqual({ method: "GET", url: r.url, agents: true });
+      else expect(r, `${r.method} ${r.url}`).toMatchObject({ agents: false, verb: "work" });
+    }
+  });
+
   it("PRE_PHASE3_ROUTES is the app as C0b found it: no entry names a route that is gone", () => {
     const have = new Set(appRoutes(app).map(routeKey));
     expect(PRE_PHASE3_ROUTES.filter((k) => !have.has(k))).toEqual([]);

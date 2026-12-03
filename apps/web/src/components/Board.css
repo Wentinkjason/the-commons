@@ -1,0 +1,72 @@
+/* The board page (PHASE3-SPEC B2b, components/BoardView.tsx) and the room header's CHAT | BOARD switch (RoomTabs.tsx).
+   Why these rules: columns wrap onto new rows (a grid of at most four across, one on a phone) instead of scrolling
+   sideways, so at 344, 390, 768, 1024 and 1440 px nothing scrolls sideways (e2e/boards.mjs measures it); every name
+   wraps anywhere, so an 80-character name with no spaces can't widen the page; below 1280 px the switch takes its own
+   row under the room's name, so the header never squeezes the name. Stale when styles.css renames its tokens, .btn, .field or
+   .roomhead, or cards (B3b) fill the columns. */
+
+.room-tabs { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.room-tab { font-size: 9px; color: var(--dim); text-decoration: none; padding: 8px 6px; border-bottom: 2px solid transparent; }
+.room-tab:hover { color: var(--cream); }
+.room-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.room-tab-sep { color: var(--line); font-size: 12px; }
+
+.boardview .board-page { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 18px 28px; display: flex; flex-direction: column; gap: 14px; }
+.board-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.board-pick { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.board-pick > .pix { font-size: 8px; color: var(--dim); }
+.board-pick select { min-width: 0; max-width: min(360px, 70vw); background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 8px; font: 14px var(--font-body); }
+.board-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; max-width: 560px; }
+.board-form .field { flex: 1 1 220px; min-width: 0; }
+.board-form .field input, .board-form .field textarea { width: 100%; min-width: 0; }
+.board-edit { flex-direction: column; align-items: stretch; }
+.board-form-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.board-error { margin: 0; padding: 8px 10px; border-left: 3px solid var(--pink); background: rgba(239, 111, 140, .08); color: var(--cream); overflow-wrap: anywhere; }
+.board-empty { margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.board-empty .pix { font-size: 10px; line-height: 1.8; margin: 0; overflow-wrap: anywhere; }
+.board-empty .muted { margin: 0; }
+
+.board { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.board-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.board-name { margin: 0; font-size: 20px; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
+.board-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.board-desc { margin: 0; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.board-tag { font-size: 7px; color: var(--navy); background: var(--green); padding: 4px 5px; line-height: 1; flex: none; }
+
+.board-cols { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.board-col { background: var(--navy2); border: 2px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.board-col.done { border-color: var(--green); }
+.col-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.col-head form { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.col-head .field input { width: 100%; min-width: 0; }
+.col-name { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.col-actions { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+.col-actions .iconbtn { min-width: 32px; min-height: 32px; }
+.col-actions .iconbtn[aria-pressed="true"] { color: var(--green); }
+.col-actions .iconbtn:disabled { opacity: .35; cursor: default; }
+.col-confirm { padding: 8px 10px; }
+.col-empty { margin: 0; }
+.board-add form { display: flex; flex-direction: column; gap: 8px; }
+.board-add .field input { width: 100%; min-width: 0; }
+.board-add .btn { align-self: flex-start; }
+
+@media (min-width: 1200px) {
+  .board-cols { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+}
+/* Below 1280 px the centre is narrow enough (768: 548 px; 1101-1280: the right rail is back) that the switch beside the
+   room's name squeezed a 40-character name to 6 characters (public-rooms.mjs, 2026-12-02): it takes its own row. Not
+   on a short screen (a phone held sideways, 844x390): there the row cost the feed its last lines under a long draft
+   (room-page.mjs, UX 12), so the switch stays beside a name that ellipsises. Portrait phones (760 and less) always wrap. */
+@media (max-width: 1280px) and (min-height: 501px), (max-width: 760px) {
+  .roomhead.with-tabs { flex-wrap: wrap; row-gap: 4px; }
+  .roomhead.with-tabs .room-tabs { order: 10; flex-basis: 100%; }
+}
+@media (max-width: 760px) {
+  .boardview .board-page { padding: 12px; }
+  .board-cols { grid-template-columns: minmax(0, 1fr); }
+  .board-name { font-size: 17px; }
+}
+@media (pointer: coarse) {
+  .room-tab { min-height: 44px; display: inline-flex; align-items: center; }
+  .col-actions .iconbtn { min-width: 44px; min-height: 44px; }
+}

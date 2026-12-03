@@ -1,8 +1,8 @@
 // What: PHASE3-SPEC C0b's web contract: every Phase 3 method CommonsApi gains (boards, cards, comments, docs, shares and
 // grants, sanctions and invites, upvotes and points), each a stub that rejects with NotBuiltError on BOTH
 // implementations (client.ts httpApi and mock.ts mockApi spread phase3NotBuilt()). The slice that builds a route
-// replaces its stub in httpApi with the real call; only M6 and P4 give the mock behaviour. projectTabsShown(api): the
-// BOARD and DOCS tabs are hidden in mock mode (the mock has no boards or docs).
+// replaces its stub in httpApi with the real call; only M6 and P4 give the mock behaviour (and B2b the board methods:
+// PHASE3_MOCKED). projectTabsShown(api): the BOARD and DOCS tabs are hidden in mock mode, as the spec says.
 // Why: three lanes build against one interface in parallel; a page can be written against these names before its route
 // exists, and a stub that rejects (never one that quietly resolves) can't make a page look finished.
 // How to tell it works: api/phase3.test.ts; `npm run typecheck -w apps/web` (PHASE3_NAMES must name every method).
@@ -110,7 +110,16 @@ const PHASE3_NAMES: Record<keyof Phase3Api, true> = {
 };
 export const PHASE3_METHODS = Object.keys(PHASE3_NAMES) as (keyof Phase3Api)[];
 /** The methods whose route has landed, so httpApi calls it (each slice adds its own; the mock keeps its stub). */
-export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage"]; // B1 (2026-12-02)
+/** The board methods (B2a's routes; the page is B2b's). */
+export const BOARD_METHODS: readonly (keyof Phase3Api)[] = [
+  "listBoards", "createBoard", "getBoard", "updateBoard", "addColumn", "updateColumn", "moveColumn", "deleteColumn",
+];
+export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS]; // B1, B2a (2026-12-02)
+/**
+ * The methods the mock implements with the API's rules (B2b, 2026-12-02: the build brief asked for a working board in
+ * mock mode, api/mock-boards.ts); every other one keeps its stub there.
+ */
+export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS];
 
 /** What a Phase 3 stub rejects with: the method has no route behind it yet. */
 export class NotBuiltError extends Error {

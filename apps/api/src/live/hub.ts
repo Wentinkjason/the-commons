@@ -972,10 +972,15 @@ function sameOrigin(req: FastifyRequest): boolean {
  * plugin and onResponse never runs for it, so the wsHandler counts that one read here. Frames are not requests and are
  * never counted (live/agents-limits.test.ts).
  */
-export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries; presence?: Presence; heartbeatMs?: number; liveLimits?: Partial<LiveLimits> }) {
-  const { summaries, presence, heartbeatMs, liveLimits, ...ctx } = opts;
+export async function livePlugin(app: FastifyInstance, opts: Ctx & {
+  summaries?: AuditSummaries; presence?: Presence; heartbeatMs?: number; liveLimits?: Partial<LiveLimits>;
+  /** PHASE3-SPEC B2a: each lane registers its ops and visibility hooks on the app's one hub here (app.ts). */
+  onHub?: readonly ((hub: LiveHub) => void)[];
+}) {
+  const { summaries, presence, heartbeatMs, liveLimits, onHub, ...ctx } = opts;
   // C0a: nowMs undefined = the app clock (ctx.now), for session expiry, the throttles and H3's person frame window alike.
   const hub = new LiveHub(ctx, undefined, presence, heartbeatMs, liveLimits); // H3: liveLimits, outside review 2026-12-02
+  for (const register of onHub ?? []) register(hub);
   app.addHook("onClose", async () => hub.close());
 
   // A handshake the ws library refuses (bad Sec-WebSocket-Version or -Key, ...) was answered in plain text; with a

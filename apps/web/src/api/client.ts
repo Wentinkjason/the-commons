@@ -684,6 +684,15 @@ export const httpApi: CommonsApi = {
   removeReaction: (mid, emoji) => request("DELETE", `/messages/${enc(mid)}/reactions/${enc(emoji)}`),
   // PHASE3-SPEC B1: a mod hides a stored system line (phase3.ts PHASE3_BUILT).
   hideMessage: (mid, reason) => request("POST", `/messages/${enc(mid)}/hide`, { reason }),
+  // PHASE3-SPEC B2a's routes, for B2b's board page (phase3.ts PHASE3_BUILT).
+  listBoards: (id, opts = {}) => request("GET", `/rooms/${enc(id)}/boards${opts.archived ? "?archived=1" : ""}`),
+  createBoard: (id, req) => request("POST", `/rooms/${enc(id)}/boards`, req),
+  getBoard: (bid) => request("GET", `/boards/${enc(bid)}`),
+  updateBoard: (bid, patch) => request("PATCH", `/boards/${enc(bid)}`, patch),
+  addColumn: (bid, req) => request("POST", `/boards/${enc(bid)}/columns`, req),
+  updateColumn: (cid, patch) => request("PATCH", `/columns/${enc(cid)}`, patch),
+  moveColumn: (cid, req) => request("POST", `/columns/${enc(cid)}/move`, req),
+  deleteColumn: (cid, moveTo) => request("DELETE", `/columns/${enc(cid)}${moveTo ? `?moveTo=${enc(moveTo)}` : ""}`),
   markRead: (id, messageId) => request("POST", `/rooms/${enc(id)}/read`, { messageId }),
 
   openDm: (userId) => request("POST", "/dms", { userId }),

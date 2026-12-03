@@ -79,8 +79,8 @@ describe("assertCan is always awaited", () => {
     const files = sources(SRC).map((p) => ({ name: relative(SRC, p).replace(/\\/g, "/"), text: readFileSync(p, "utf8") }));
     const callers = files.filter((f) => /\bassertCan\(/.test(f.text)).map((f) => f.name).sort();
     // The definition and every caller (REST through chat/service.ts, the hub's typing path; MCP goes through the services;
-    // PHASE3-SPEC B1: chat/system-lines.ts hideMessage asks for moderate).
-    expect(callers).toEqual(["chat/service.ts", "chat/system-lines.ts", "core/access.ts", "live/hub.ts"]);
+    // PHASE3-SPEC B1: chat/system-lines.ts hideMessage asks for moderate; B2a: boards/service.ts asks for work).
+    expect(callers).toEqual(["boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "live/hub.ts"]);
     expect(floatingAssertCan(files)).toEqual([]);
   });
 });

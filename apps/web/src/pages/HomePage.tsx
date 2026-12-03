@@ -22,6 +22,8 @@
 // page (home/HomeView.tsx) with this shell's room list, socket and drawers around it; /r/:roomId and /browse are as
 // before. The shell holds an empty subscription (home/keep-live.ts) so the socket survives home <-> room; the first
 // GET /rooms ends the load screen (home/load-gate.ts), and its failure shows the error page.
+// PHASE3-SPEC B2b (2026-12-02): /r/:roomId/board[/:boardId] (`board`) shows the room's board (components/BoardView.tsx)
+// in the centre instead of its chat, with the same room list, members and socket around it.
 import { ROOM_RESTORE_DAYS, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
@@ -35,6 +37,7 @@ import { useAuth } from "../auth";
 import { MemberPanel } from "../components/MemberPanel";
 import { RoomList } from "../components/RoomList";
 import { RoomView } from "../components/RoomView";
+import { BoardView } from "../components/BoardView";
 import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, applyMyRole, useMyProfileSync } from "../live/members";
 import { bumpUnread, roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
 import { applyRoomUpdated, applyRoomUpdatedToRoom, visibilityNotice, wentPublic } from "../live/public-rooms";
@@ -46,9 +49,11 @@ import { bootGate } from "../home/load-gate";
 import { keepLive } from "../home/keep-live";
 import { useRoomActivity } from "../home/room-activity";
 
-export function HomePage({ browse = false }: { browse?: boolean } = {}) {
+export function HomePage({ browse = false, board = false }: { browse?: boolean; board?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
-  const roomId = canonId(useParams().roomId); // the URL is the edge: every compare below sees the API's spelling
+  const params = useParams();
+  const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
+  const boardId = canonId(params.boardId); // PHASE3-SPEC B2b: /r/:roomId/board/:boardId
   const loc = useLocation();
   const nav = useNavigate();
   const [rooms, setRooms] = useState<RoomSummary[]>();
@@ -340,6 +345,17 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
           // Home page (2026-12-02): your rooms (this list, so the unread counts are the room list's), what's hot, new,
           // who's online. Keyed on the navigation so clicking HOME again reads the public lists afresh.
           <HomeView key={loc.key} rooms={rooms} activity={activity.stamps} me={me} memberTick={memberTick} visibilityTick={visibilityTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} />
+        ) : room && me && board ? (
+          // PHASE3-SPEC B2b: the room's board in place of its chat (the CHAT | BOARD switch in either header).
+          <BoardView
+            key={room.id}
+            room={room}
+            boardId={boardId}
+            members={members}
+            meId={me.id}
+            onOpenRooms={() => setDrawer("rooms")}
+            onOpenMembers={() => setDrawer("members")}
+          />
         ) : room && me ? (
           <RoomView
             key={room.id}

@@ -26,6 +26,15 @@ export interface RouteRow {
 export const ROUTE_TABLE: readonly RouteRow[] = [
   // B1 (2026-12-02): a mod hides a stored system line (chat/system-lines.ts hideMessage).
   { method: "POST", url: "/api/v1/messages/:id/hide", agents: false, verb: "moderate" },
+  // B2a (2026-12-02): boards and columns (boards/routes.ts). Agents read; every write is people only.
+  { method: "GET", url: "/api/v1/rooms/:id/boards", agents: true },
+  { method: "POST", url: "/api/v1/rooms/:id/boards", agents: false, verb: "work" },
+  { method: "GET", url: "/api/v1/boards/:id", agents: true },
+  { method: "PATCH", url: "/api/v1/boards/:id", agents: false, verb: "work" },
+  { method: "POST", url: "/api/v1/boards/:id/columns", agents: false, verb: "work" },
+  { method: "PATCH", url: "/api/v1/columns/:id", agents: false, verb: "work" },
+  { method: "POST", url: "/api/v1/columns/:id/move", agents: false, verb: "work" },
+  { method: "DELETE", url: "/api/v1/columns/:id", agents: false, verb: "work" },
 ];
 
 /**

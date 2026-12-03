@@ -54,6 +54,7 @@ import { RoomOptions } from "./LeaveRoom";
 import { draftKeyOf } from "./composer-draft";
 import { linkPieces } from "./linkify";
 import { Link } from "react-router-dom";
+import { RoomTabs } from "./RoomTabs";
 
 const PAGE = 50;
 const TYPING_TTL = 5000;
@@ -304,7 +305,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
 
   return (
     <section className="roomview" aria-label={`#${room.name}`}>
-      <header className="roomhead" ref={headRef}>
+      <header className="roomhead with-tabs" ref={headRef}>
         <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
         {room.dm && room.dmWith ? <DmTitle member={room.dmWith} /> : (
           // Public rooms: the name and its PUBLIC / PRIVATE tag share one box, stacked on a narrow phone so the tag
@@ -315,6 +316,8 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
             <VisibilityTag room={room} compact={compactTag} />
           </span>
         )}
+        {/* PHASE3-SPEC B2b: CHAT | BOARD (hidden in a DM and in mock mode; on a phone it takes its own row). */}
+        <RoomTabs room={room} current="chat" />
         {room.description && <span className="desc">{room.description}</span>}
         <span className="head-spacer" />
         {inVoice > 0 && (

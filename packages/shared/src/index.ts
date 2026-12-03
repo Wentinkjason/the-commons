@@ -93,6 +93,8 @@ export * from "./profile.js";
 import type { ProfileLink, ProfileVisibility } from "./profile.js";
 // Site numbers (2026-12-02): GET /api/v1/admin/numbers, counts only (numbers.ts).
 export * from "./numbers.js";
+// PHASE3-SPEC B2b (2026-12-02): position keys, shared so the API and the web's mock order a board's columns alike.
+export * from "./position.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
