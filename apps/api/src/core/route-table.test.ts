@@ -101,6 +101,21 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     for (const r of b6) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
   });
 
+  it("D1b's rows: agents list, read, create and replace the text (with work); state, PATCH, DELETE and restore are people only", () => {
+    const d1b = ROUTE_TABLE.filter((r) => /\/docs\b/.test(r.url));
+    expect(d1b).toEqual([
+      { method: "GET", url: "/api/v1/rooms/:id/docs", agents: true },
+      { method: "POST", url: "/api/v1/rooms/:id/docs", agents: true, verb: "work" },
+      { method: "GET", url: "/api/v1/docs/:id", agents: true },
+      { method: "GET", url: "/api/v1/docs/:id/state", agents: false },
+      { method: "PUT", url: "/api/v1/docs/:id/text", agents: true, verb: "work" },
+      { method: "PATCH", url: "/api/v1/docs/:id", agents: false, verb: "work" },
+      { method: "DELETE", url: "/api/v1/docs/:id", agents: false, verb: "work" },
+      { method: "POST", url: "/api/v1/docs/:id/restore", agents: false, verb: "work" },
+    ]);
+    for (const r of d1b) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
+  });
+
   it("PRE_PHASE3_ROUTES is the app as C0b found it: no entry names a route that is gone", () => {
     const have = new Set(appRoutes(app).map(routeKey));
     expect(PRE_PHASE3_ROUTES.filter((k) => !have.has(k))).toEqual([]);

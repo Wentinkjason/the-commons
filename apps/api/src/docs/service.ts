@@ -1,0 +1,551 @@
+// What: PHASE3-SPEC D1b, docs over REST. Reads: a room's docs (GET /rooms/:id/docs?kind=, newest edit first), one doc
+// with its text or a range of its lines (GET /docs/:id?startLine=&endLine=), and for people the Yjs update a state
+// vector lacks (GET /docs/:id/state?sv=, D2's large opens). Writes: create (POST /rooms/:id/docs, a starter text per
+// kind when none is given), a whole new text with the version the writer read (PUT /docs/:id/text, through D1a's
+// bounded diff), rename and the agentsWrite switch (PATCH /docs/:id), soft delete and restore within 30 days.
+// Why: a doc is member text that agents may read and write, so every door joins the read-scope predicate (core/access.ts
+// unitVisibleSql with unit `doc`): a doc outside an agent's scope, an unknown id, a doc of a room I'm not in or of a
+// deleted room, and a deleted doc all answer the same 404 "Doc not found" (restore aside: it reaches deleted docs, for
+// people only). Nothing here parses a title or a text, and no event, line or audit row carries either.
+// How it works:
+//   - Rights: reading is any member under its scope (guests included). Writing the text is a person who may `work`
+//     (owner, mod, member) or an agent that may `work` on a doc it can see whose agentsWrite is true. Rename: anyone who
+//     may work (people only). agentsWrite: the owner or a mod. Delete and restore: the doc's creator, the owner or a mod
+//     (people only; they may still have to `work`). Every write asks again inside its transaction, after the room lock
+//     (H5's pattern): the member row read again, assertCan on it, the predicate and the doc row as they are now.
+//   - Order of refusals: 404 (the doc or room for me), 403 (DM, the verb, the doc's own rule), 400 (the request's own
+//     values), 429 (the buckets, docs/limits.ts, counted only when everything before passed and refunded when the
+//     write is refused), 409 (stale version, the caps, a full doc or room).
+//   - Lock order (core/common.ts step 3c): the room FOR KEY SHARE (a create and a restore: FOR NO KEY UPDATE, so creates
+//     and restores in one room queue and the caps hold), the member row read again (no lock: step 1 already excludes its
+//     writers), then the docs row (FOR UPDATE, or the store's seq UPDATE). Nothing of steps 1-3 after it.
+//   - Every change writes one audit row in its transaction (doc.create, doc.edit, doc.rename, doc.settings,
+//     doc.delete, doc.restore; target doc:<id>; never text), then after commit one live event (doc.created,
+//     doc.updated, doc.deleted: DocEvent, metadata only) with the doc's unit meta beside it, so docs/live.ts lets an
+//     agent's socket hear it only when the agent may see the doc, and the room line (doc.created, doc.deleted,
+//     doc.restored: the doc's id and fixed words) through postDocLine.
+//   - A same-value write (the same text, the same title, the same switch, a restore of a live doc) writes nothing:
+//     no version, no row, no event, no line.
+// How to tell it works: docs/docs.test.ts (every test in D1b's Tests line, the hidden-doc 404 on every route, rights,
+// audit and event bodies), docs/docs-live.test.ts (real sockets), rooms/delete-doors.test.ts, core/route-table.test.ts,
+// core/lock-order.test.ts.
+// What makes it stale: D2 (sockets open docs through the store; doc.closed on delete; doc.updated from typing is
+// coalesced there), D4a's edits and versions (they write through the same rights and buckets), D5a's grants (a
+// unit_mentions row with via 'message' or 'share' widens the predicate and joins the unit meta here on its own), D7's
+// checkChart (create and PUT call it for a chart), a new doc field or route.
+import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import {
+  DOC_TITLE_MAX, NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_RESTORE_DAYS, nameCharsProblem,
+  type Actor, type Author, type CreateDocRequest, type Doc, type DocEvent, type DocKind, type DocSummary, type DocsPage,
+  type PutDocTextRequest, type StoredSystemLine, type UpdateDocRequest,
+} from "@commons/shared";
+import type { Db } from "../db/index.js";
+import { agents, docs, roomMembers, rooms, unitMentions } from "../db/schema.js";
+import { HttpError } from "../errors.js";
+import {
+  audit, canonId, isModerator, isUuid, keyOf, loadAuthors, publish, requireMember, ROOM_NOT_FOUND, shareRoom,
+  type Ctx, type MemberRow, type RequestMeta, type Tx,
+} from "../core/common.js";
+import { assertCan, unitVisibleSql, type UnitVisibilityMeta } from "../core/access.js";
+import { isBlankText, refuseText } from "../core/text.js";
+import { msOf, nowOf, stamp } from "../core/clock.js";
+import { limitKey, RateLimitError, type Hit, type Slot } from "../core/limits.js";
+import { isDm } from "../rooms/agents.js";
+import { eventAt } from "../chat/service.js";
+import { postSystemLine, type LineLog } from "../chat/system-lines.js";
+import { memberOn } from "../boards/service.js";
+import { DOC_NOT_FOUND, NO_CANVAS_YET, roomForOneMoreDoc, textCapOf, tooLong, type DocStore, type WriteHooks } from "./store.js";
+import {
+  DOC_CREATE_AGENT, DOC_CREATE_OWNER, DOC_CREATE_PERSON, DOC_CREATE_ROOM, DOC_LINES_ROOM, DOC_WRITE_AGENT,
+  DOC_WRITE_AGENT_DOC, DOC_WRITE_DOC, DOC_WRITE_OWNER, DOC_WRITE_PERSON, DOC_WRITE_ROOM,
+} from "./limits.js";
+
+export const DM_NO_DOCS = "A direct message has no docs";
+export const DOC_KIND_RULE = "kind must be markdown, mermaid or chart";
+export const DOC_TITLE_EMPTY = "Doc title can't be empty";
+export const DOC_TITLE_LONG = `Doc titles max out at ${DOC_TITLE_MAX} characters`;
+export const AGENTS_WRITE_OFF = "Agents can't change this doc: the room owner or a mod turned agents' writes off";
+export const AGENTS_WRITE_MODS_ONLY = "Only the room owner or a mod can turn agents' writes on or off";
+export const DOC_DELETE_RIGHTS = "Only the doc's creator, the room owner or a mod can do that";
+export const NOTHING_TO_UPDATE = "Nothing to update (title, agentsWrite)";
+export const BAD_RANGE = "startLine can't be after endLine";
+export const BAD_STATE_VECTOR = "sv must be a base64 state vector";
+
+/** A deleted doc may be restored for this long (the same window as a room's). */
+export const DOC_RESTORE_MS = ROOM_RESTORE_DAYS * 86_400_000;
+
+/** What a doc of each kind holds when it is created with no text (PHASE3-SPEC D1b). */
+export const DOC_STARTERS: Readonly<Record<Exclude<DocKind, "canvas">, string>> = Object.freeze({
+  markdown: "",
+  mermaid: "flowchart TD\n  A[Start] --> B[Done]\n",
+  // One bar, its data inline (D7: no url, no generated data, no image mark). No $schema line: nothing to fetch.
+  chart: `${JSON.stringify({
+    data: { values: [{ label: "A", value: 1 }] },
+    mark: "bar",
+    encoding: { x: { field: "label", type: "nominal" }, y: { field: "value", type: "quantitative" } },
+  }, null, 2)}\n`,
+});
+
+/** The columns every read takes: never `state` (bytes) or `text` (the store holds the text a read answers). */
+const DOC_COLUMNS = {
+  id: docs.id, roomId: docs.roomId, kind: docs.kind, title: docs.title,
+  createdByType: docs.createdByType, createdById: docs.createdById, createdAt: docs.createdAt,
+  updatedByType: docs.updatedByType, updatedById: docs.updatedById, updatedAt: docs.updatedAt,
+  seq: docs.seq, epoch: docs.epoch, agentsWrite: docs.agentsWrite, deletedAt: docs.deletedAt,
+};
+type DocRow = { [K in keyof typeof DOC_COLUMNS]: (typeof docs.$inferSelect)[K] };
+
+const creatorOf = (d: Pick<DocRow, "createdByType" | "createdById">): Actor => ({ type: d.createdByType, id: d.createdById });
+const editorOf = (d: Pick<DocRow, "updatedByType" | "updatedById">): Actor => ({ type: d.updatedByType, id: d.updatedById });
+
+// ---------------------------------------------------------------- finding a doc for a member
+
+/**
+ * The doc and the caller's membership of its room, when the caller may see it (unitVisibleSql on the caller's member
+ * row), else 404 DOC_NOT_FOUND: an unknown id, a doc of a room I'm not in or of a deleted room, a doc my scope hides
+ * and (unless `deleted` asks for it) a deleted doc all answer the same, so an agent can't tell a hidden doc exists.
+ * A doc is reached by its own id, so rooms.deleted_at is checked here. `deleted: "only"` finds deleted docs only
+ * (restore), "any" live or deleted.
+ */
+export async function docForMember(
+  db: Db | Tx, actor: Actor, docId: string, opts: { deleted?: "only" | "any" } = {},
+): Promise<{ doc: DocRow; member: MemberRow }> {
+  const id = canonId(docId);
+  if (!isUuid(id)) throw new HttpError(404, DOC_NOT_FOUND);
+  const deleted = opts.deleted === "any" ? undefined : opts.deleted === "only" ? isNotNull(docs.deletedAt) : isNull(docs.deletedAt);
+  const [row] = await db
+    .select({ doc: DOC_COLUMNS, member: roomMembers })
+    .from(docs)
+    .innerJoin(rooms, and(eq(rooms.id, docs.roomId), isNull(rooms.deletedAt)))
+    .innerJoin(roomMembers, memberOn(docs.roomId, actor))
+    .where(and(eq(docs.id, id), deleted, unitVisibleSql("doc", "docs", "room_members")))
+    .limit(1);
+  if (!row) throw new HttpError(404, DOC_NOT_FOUND);
+  return row;
+}
+
+// ---------------------------------------------------------------- rights
+
+/** May this member change the doc's text? A person who may `work`; an agent that may `work`, when agentsWrite is on. */
+async function refuseTextWrite(db: Db | Tx, ctx: Ctx, member: MemberRow, doc: Pick<DocRow, "agentsWrite">): Promise<void> {
+  await assertCan(db, member, "work", nowOf(ctx));
+  if (member.memberType === "agent" && !doc.agentsWrite) throw new HttpError(403, AGENTS_WRITE_OFF);
+}
+
+const canDeleteDoc = (actor: Actor, member: MemberRow, doc: DocRow) =>
+  isModerator(member.role) || (actor.type === "user" && keyOf(creatorOf(doc)) === keyOf(actor));
+
+/**
+ * The caller's member row and the doc read again under the room lock, and the write's rights asked again on them (H5's
+ * pattern). 404 when the member left or the doc is now hidden or deleted; the doc row FOR UPDATE (LOCK ORDER step 3c),
+ * so a rename, the switch, a delete and a text write on one doc queue here.
+ */
+async function underDocLock(
+  ctx: Ctx, tx: Tx, actor: Actor, docId: string, opts: { deleted?: "only" | "any" } = {},
+): Promise<{ doc: DocRow; member: MemberRow }> {
+  const found = await docForMember(tx, actor, docId, opts);
+  const [locked] = await tx.select(DOC_COLUMNS).from(docs).where(eq(docs.id, found.doc.id)).for("update");
+  if (!locked) throw new HttpError(404, DOC_NOT_FOUND);
+  if (opts.deleted === undefined && locked.deletedAt) throw new HttpError(404, DOC_NOT_FOUND);
+  return { doc: locked, member: found.member };
+}
+
+// ---------------------------------------------------------------- input rules
+
+function docKind(raw: unknown): Exclude<DocKind, "canvas"> {
+  if (raw === "canvas") throw new HttpError(400, NO_CANVAS_YET);
+  if (raw === "markdown" || raw === "mermaid" || raw === "chart") return raw;
+  throw new HttpError(400, DOC_KIND_RULE);
+}
+
+/** A title: trimmed, storable and not key-shaped (refuseText), visible, at most DOC_TITLE_MAX, one line of plain text. */
+function docTitle(raw: unknown): string {
+  if (typeof raw !== "string") throw new HttpError(400, DOC_TITLE_EMPTY);
+  const title = raw.trim();
+  refuseText(title);
+  if (isBlankText(title)) throw new HttpError(400, DOC_TITLE_EMPTY);
+  if (title.length > DOC_TITLE_MAX) throw new HttpError(400, DOC_TITLE_LONG);
+  // As card titles and board names: no line breaks, control, direction or blank-looking characters.
+  const p = nameCharsProblem(title);
+  if (p === NAME_BAD_CHARS || p === NAME_BLANK_CHARS) throw new HttpError(400, p.replace(/^Names/, "Doc titles"));
+  return title;
+}
+
+/** A whole text: stored as typed, storable and not key-shaped (refuseText), within the kind's cap (UTF-16 units). */
+function docText(kind: DocKind, raw: unknown): string {
+  if (typeof raw !== "string") throw new HttpError(400, tooLong(kind));
+  refuseText(raw);
+  if (raw.length > textCapOf(kind)) throw new HttpError(400, tooLong(kind));
+  return raw;
+}
+
+// ---------------------------------------------------------------- views
+
+/**
+ * The lines of `text` from `startLine` to `endLine` (1-based, both included), cut from the text itself so every line
+ * keeps its own line break and the pieces of a doc read in ranges join back into the doc. A text ending in a line
+ * break has no empty last line; an empty text has none. `endLine` past the end reads to the end; a range past the
+ * end is empty (`endLine` then says where the text ends).
+ */
+export function linesOf(text: string, startLine?: number, endLine?: number): { text: string; lineCount: number; startLine: number; endLine: number } {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10 && i + 1 < text.length) starts.push(i + 1);
+  const lineCount = text.length === 0 ? 0 : starts.length;
+  const start = startLine ?? 1;
+  const end = Math.min(endLine ?? lineCount, lineCount);
+  if (start > end) return { text: "", lineCount, startLine: start, endLine: end };
+  const from = starts[start - 1];
+  const to = end < lineCount ? starts[end] : text.length;
+  return { text: text.slice(from, to), lineCount, startLine: start, endLine: end };
+}
+
+/** The whole Doc a read or a write answers: its text and version from the store, the rest from the row. */
+async function docView(
+  ctx: Ctx, store: DocStore, doc: DocRow, member: MemberRow, range: { startLine?: number; endLine?: number } = {},
+): Promise<Doc> {
+  const snap = await store.read(doc.id);
+  const authors = await loadAuthors(ctx.db, [creatorOf(doc), editorOf(doc)]);
+  let canEdit = true;
+  try {
+    await refuseTextWrite(ctx.db, ctx, member, doc);
+  } catch {
+    canEdit = false;
+  }
+  const lines = linesOf(snap.text, range.startLine, range.endLine);
+  return {
+    id: doc.id,
+    roomId: doc.roomId,
+    kind: doc.kind as DocKind,
+    title: doc.title,
+    text: lines.text,
+    version: snap.version,
+    epoch: snap.epoch,
+    lineCount: lines.lineCount,
+    startLine: lines.startLine,
+    endLine: lines.endLine,
+    createdBy: authors.get(keyOf(creatorOf(doc)))!,
+    updatedBy: authors.get(keyOf(editorOf(doc)))!,
+    updatedAt: doc.updatedAt.toISOString(),
+    canEdit,
+    agentsWrite: doc.agentsWrite,
+  };
+}
+
+const summaryOf = (d: DocRow, authors: Map<string, Author>): DocSummary => ({
+  id: d.id,
+  roomId: d.roomId,
+  kind: d.kind as DocKind,
+  title: d.title,
+  version: d.seq,
+  createdBy: authors.get(keyOf(creatorOf(d)))!,
+  updatedBy: authors.get(keyOf(editorOf(d)))!,
+  updatedAt: d.updatedAt.toISOString(),
+});
+
+/** The doc row as it is now (after a write committed), for the answer and the event. */
+async function rowOf(db: Db, docId: string): Promise<DocRow> {
+  const [row] = await db.select(DOC_COLUMNS).from(docs).where(eq(docs.id, docId)).limit(1);
+  if (!row) throw new HttpError(404, DOC_NOT_FOUND);
+  return row;
+}
+
+// ---------------------------------------------------------------- events and lines
+
+/**
+ * What the hub needs to decide which agent sockets may hear of this doc (core/access.ts isUnitVisible): when it was
+ * made, by whom, and every member key its unit_mentions rows address (D5a's grants and D5b's shares write them).
+ * Never sent to a client.
+ */
+export async function docMeta(db: Db, doc: Pick<DocRow, "id" | "createdAt" | "createdByType" | "createdById">): Promise<UnitVisibilityMeta> {
+  const rows = await db
+    .select({ type: unitMentions.memberType, id: unitMentions.memberId })
+    .from(unitMentions)
+    .where(and(eq(unitMentions.unitType, "doc"), eq(unitMentions.unitId, doc.id)));
+  return { createdAt: doc.createdAt, creatorKey: keyOf(creatorOf(doc)), addressed: [...new Set(rows.map(keyOf))] };
+}
+
+/** doc.created / doc.updated / doc.deleted (metadata only, never the text) with the doc's meta, after commit. */
+async function announce(ctx: Ctx, event: "doc.created" | "doc.updated" | "doc.deleted", doc: DocRow): Promise<void> {
+  try {
+    const editor = editorOf(doc);
+    const data: DocEvent = {
+      id: doc.id, kind: doc.kind as DocKind, title: doc.title, version: doc.seq,
+      updatedBy: (await loadAuthors(ctx.db, [editor])).get(keyOf(editor))!, updatedAt: doc.updatedAt.toISOString(),
+    };
+    await publish(ctx, { event, roomId: doc.roomId, data, at: eventAt(ctx) }, await docMeta(ctx.db, doc));
+  } catch {
+    /* an event is best-effort: the write has committed, and an open view reads again on its next reconnect */
+  }
+}
+
+/**
+ * A doc line (B1's doc.created, doc.deleted, doc.restored: the doc's id and fixed words), after commit, best-effort. At
+ * most DOC_LINES_PER_ROOM_MIN a minute per room (the doc.lines.room bucket); a line past it is dropped, never the
+ * write. No per-doc skip rule: each line reports a change of state, and a skipped delete or restore would leave the
+ * room reading the wrong one (a person's toggling is bounded by doc.write.person instead).
+ */
+export async function postDocLine(ctx: Ctx, line: { roomId: string; actor: Actor; system: StoredSystemLine }, log?: LineLog): Promise<void> {
+  try {
+    ctx.limits?.hit(DOC_LINES_ROOM, limitKey({ room: line.roomId }));
+  } catch (err) {
+    if (!(err instanceof RateLimitError)) {
+      try {
+        (log ?? console).error({ err, roomId: line.roomId }, "doc line not posted");
+      } catch {
+        /* a logger that throws must not fail the caller either */
+      }
+    }
+    return;
+  }
+  await postSystemLine(ctx, line, log);
+}
+
+// ---------------------------------------------------------------- the buckets
+
+/**
+ * One doc write or create, counted before it runs and refunded if it is refused (docs/limits.ts). A person: per doc
+ * (a write) or per room (a create). An agent: its own, its owner's and every agent's buckets together, every one checked
+ * before any is counted. A Ctx built by hand without limits counts nothing.
+ */
+async function counted<T>(
+  ctx: Ctx, actor: Actor, at: { roomId: string; docId?: string }, fn: () => Promise<T>,
+): Promise<T> {
+  const slot = await reserve(ctx, actor, at);
+  try {
+    return await fn();
+  } catch (err) {
+    if (slot) slot.failed(err);
+    throw err;
+  }
+}
+
+async function reserve(ctx: Ctx, actor: Actor, at: { roomId: string; docId?: string }): Promise<Slot | undefined> {
+  if (!ctx.limits) return undefined;
+  if (actor.type !== "agent") {
+    return at.docId
+      ? ctx.limits.hit(DOC_WRITE_PERSON, limitKey({ person: actor.id, doc: at.docId }))
+      : ctx.limits.hit(DOC_CREATE_PERSON, limitKey({ person: actor.id, room: at.roomId }));
+  }
+  const [row] = await ctx.db.select({ ownerId: agents.ownerUserId }).from(agents).where(eq(agents.id, actor.id)).limit(1);
+  const ownerId = row?.ownerId ?? actor.id; // a missing row can't write (membership), but never share a bucket by accident
+  const hits: Hit[] = at.docId
+    ? [
+      { bucket: DOC_WRITE_AGENT_DOC, key: limitKey({ agent: actor.id, doc: at.docId }) },
+      { bucket: DOC_WRITE_AGENT, key: limitKey({ agent: actor.id }) },
+      { bucket: DOC_WRITE_OWNER, key: limitKey({ owner: ownerId }) },
+      { bucket: DOC_WRITE_DOC, key: limitKey({ doc: at.docId }) },
+      { bucket: DOC_WRITE_ROOM, key: limitKey({ room: at.roomId }) },
+    ]
+    : [
+      { bucket: DOC_CREATE_AGENT, key: limitKey({ agent: actor.id }) },
+      { bucket: DOC_CREATE_OWNER, key: limitKey({ owner: ownerId }) },
+      { bucket: DOC_CREATE_ROOM, key: limitKey({ room: at.roomId }) },
+    ];
+  return ctx.limits.take(hits);
+}
+
+// ---------------------------------------------------------------- reads
+
+/** GET /rooms/:id/docs?kind= → the live docs the caller may see, newest edit first (at most 200 a room). */
+export async function listDocs(ctx: Ctx, actor: Actor, roomId: string, opts: { kind?: string } = {}): Promise<DocsPage> {
+  const id = canonId(roomId);
+  await requireMember(ctx.db, id, actor);
+  const kind = opts.kind === undefined ? undefined : (["markdown", "mermaid", "chart", "canvas"].includes(opts.kind) ? opts.kind : null);
+  if (kind === null) throw new HttpError(400, DOC_KIND_RULE);
+  const rows = await ctx.db
+    .select({ doc: DOC_COLUMNS })
+    .from(docs)
+    .innerJoin(roomMembers, memberOn(docs.roomId, actor))
+    .where(and(
+      eq(docs.roomId, id), isNull(docs.deletedAt), kind ? eq(docs.kind, kind) : undefined,
+      unitVisibleSql("doc", "docs", "room_members"),
+    ))
+    .orderBy(desc(docs.updatedAt), desc(docs.id));
+  const list = rows.map((r) => r.doc);
+  const authors = await loadAuthors(ctx.db, list.flatMap((d) => [creatorOf(d), editorOf(d)]));
+  return { docs: list.map((d) => summaryOf(d, authors)) };
+}
+
+/** GET /docs/:id?startLine=&endLine= → Doc (404 unknown, deleted, not a member, outside scope; 400 a range backwards). */
+export async function getDoc(
+  ctx: Ctx, store: DocStore, actor: Actor, docId: string, range: { startLine?: number; endLine?: number } = {},
+): Promise<Doc> {
+  const { doc, member } = await docForMember(ctx.db, actor, docId);
+  if (range.startLine !== undefined && range.endLine !== undefined && range.startLine > range.endLine) throw new HttpError(400, BAD_RANGE);
+  return docView(ctx, store, doc, member, range);
+}
+
+/** A state vector as sent in a query: base64, plain or URL-safe, padded or not. */
+function stateVectorOf(raw: string): Uint8Array {
+  const s = raw.replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(s) || s.replace(/=+$/, "").length % 4 === 1) throw new HttpError(400, BAD_STATE_VECTOR);
+  return new Uint8Array(Buffer.from(s, "base64"));
+}
+
+/**
+ * GET /docs/:id/state?sv= (people only) → the Yjs update a client holding state vector `sv` lacks (all of it without
+ * one), as bytes, with the doc's version and epoch beside it (D2's large opens fetch here).
+ */
+export async function docState(
+  ctx: Ctx, store: DocStore, actor: Actor, docId: string, sv?: string,
+): Promise<{ update: Uint8Array; version: number; epoch: number }> {
+  const { doc } = await docForMember(ctx.db, actor, docId);
+  const vector = sv === undefined || sv === "" ? undefined : stateVectorOf(sv);
+  const out = await store.encodeState(doc.id, vector);
+  return { update: out.update, version: out.version, epoch: out.epoch };
+}
+
+// ---------------------------------------------------------------- writes
+
+/**
+ * POST /rooms/:id/docs {kind, title, text?} → 201 Doc at version 1. With no text, the kind's starter (DOC_STARTERS).
+ * 404 not a member; 403 a DM, no `work`; 400 kind, title, text; 429; 409 at 200 live docs, or for an agent when
+ * agent-made live docs would pass 50, or when the room's 64 MiB is full.
+ */
+export async function createDoc(
+  ctx: Ctx, store: DocStore, actor: Actor, roomId: string, input: CreateDocRequest, meta: RequestMeta, log?: LineLog,
+): Promise<Doc> {
+  const id = canonId(roomId);
+  const { room, member } = await requireMember(ctx.db, id, actor);
+  if (isDm(room)) throw new HttpError(403, DM_NO_DOCS);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  const kind = docKind(input.kind);
+  const title = docTitle(input.title);
+  const text = input.text === undefined ? DOC_STARTERS[kind] : docText(kind, input.text);
+  const hooks: WriteHooks = {
+    // Under the room's NO KEY UPDATE: the member row again, and the verb on it (a member demoted or gone meanwhile).
+    guard: async (tx) => {
+      const [me] = await tx.select().from(roomMembers).where(and(
+        eq(roomMembers.roomId, id), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id),
+      )).limit(1);
+      if (!me) throw new HttpError(404, ROOM_NOT_FOUND);
+      await assertCan(tx, me, "work", nowOf(ctx));
+    },
+    after: async (tx, docId) => audit(tx, ctx, actor, "doc.create", meta, id, `doc:${docId}`),
+  };
+  const made = await counted(ctx, actor, { roomId: id }, () => store.createDoc({ roomId: id, kind, title, text, by: actor, hooks }));
+  const row = await rowOf(ctx.db, made.id);
+  await announce(ctx, "doc.created", row);
+  await postDocLine(ctx, { roomId: id, actor, system: { kind: "doc.created", docId: row.id } }, log);
+  return docView(ctx, store, row, member);
+}
+
+/**
+ * PUT /docs/:id/text {text, baseVersion} → 200 Doc, through the bounded diff (D1a). The same text writes nothing (the
+ * version stays). 404 a doc I can't see; 403 no `work`, an agent when agentsWrite is off; 400 over the kind's cap or
+ * text that can't be stored; 429; 409 "The doc changed since version N, read it again" when baseVersion isn't the
+ * doc's version, a full doc or room.
+ */
+export async function putDocText(
+  ctx: Ctx, store: DocStore, actor: Actor, docId: string, input: PutDocTextRequest, meta: RequestMeta,
+): Promise<Doc> {
+  const { doc, member } = await docForMember(ctx.db, actor, docId);
+  await refuseTextWrite(ctx.db, ctx, member, doc);
+  const text = docText(doc.kind as DocKind, input.text);
+  const hooks: WriteHooks = {
+    // Inside the write's transaction, after the room's KEY SHARE: the member row and the doc as they are now (a member
+    // gone or narrowed, a doc deleted or hidden: 404; the verb or the switch: 403), the doc row FOR UPDATE.
+    guard: async (tx) => {
+      const now = await underDocLock(ctx, tx, actor, doc.id);
+      await refuseTextWrite(tx, ctx, now.member, now.doc);
+    },
+    after: async (tx, id) => audit(tx, ctx, actor, "doc.edit", meta, doc.roomId, `doc:${id}`),
+  };
+  const out = await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id }, () =>
+    store.replaceText(doc.id, actor, text, { baseVersion: input.baseVersion, hooks }));
+  const row = out.changed ? await rowOf(ctx.db, doc.id) : doc;
+  if (out.changed) await announce(ctx, "doc.updated", row);
+  return docView(ctx, store, row, member);
+}
+
+/**
+ * PATCH /docs/:id {title?, agentsWrite?} → 200 Doc (people only). A title: anyone who may `work`; agentsWrite: the room
+ * owner or a mod. The same values write nothing. Audit doc.rename and doc.settings; doc.updated when anything changed.
+ */
+export async function updateDoc(
+  ctx: Ctx, store: DocStore, actor: Actor, docId: string, input: UpdateDocRequest, meta: RequestMeta,
+): Promise<Doc> {
+  const { doc, member } = await docForMember(ctx.db, actor, docId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  if (input.agentsWrite !== undefined && !isModerator(member.role)) throw new HttpError(403, AGENTS_WRITE_MODS_ONLY);
+  const title = input.title === undefined ? undefined : docTitle(input.title);
+  if (title === undefined && input.agentsWrite === undefined) throw new HttpError(400, NOTHING_TO_UPDATE);
+  const out = await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id }, () => ctx.db.transaction(async (tx) => {
+    await shareRoom(tx, doc.roomId); // LOCK ORDER step 1
+    const now = await underDocLock(ctx, tx, actor, doc.id);
+    await assertCan(tx, now.member, "work", nowOf(ctx));
+    if (input.agentsWrite !== undefined && !isModerator(now.member.role)) throw new HttpError(403, AGENTS_WRITE_MODS_ONLY);
+    const renamed = title !== undefined && title !== now.doc.title;
+    const switched = input.agentsWrite !== undefined && input.agentsWrite !== now.doc.agentsWrite;
+    if (!renamed && !switched) return { wrote: false };
+    await tx.update(docs).set({ ...(renamed ? { title } : {}), ...(switched ? { agentsWrite: input.agentsWrite } : {}) }).where(eq(docs.id, now.doc.id));
+    if (renamed) await audit(tx, ctx, actor, "doc.rename", meta, now.doc.roomId, `doc:${now.doc.id}`);
+    if (switched) await audit(tx, ctx, actor, "doc.settings", meta, now.doc.roomId, `doc:${now.doc.id}`);
+    return { wrote: true };
+  }));
+  const row = await rowOf(ctx.db, doc.id);
+  if (out.wrote) await announce(ctx, "doc.updated", row);
+  return docView(ctx, store, row, member);
+}
+
+/**
+ * DELETE /docs/:id → 204, soft (people only: the doc's creator, the room owner or a mod, who may still `work`). The doc
+ * is 404 on every door from then on but restore; open sockets get doc.closed in D2. No doc.reset.
+ */
+export async function deleteDoc(
+  ctx: Ctx, store: DocStore, actor: Actor, docId: string, meta: RequestMeta, log?: LineLog,
+): Promise<void> {
+  const { doc, member } = await docForMember(ctx.db, actor, docId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  if (!canDeleteDoc(actor, member, doc)) throw new HttpError(403, DOC_DELETE_RIGHTS);
+  await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id }, () => ctx.db.transaction(async (tx) => {
+    await shareRoom(tx, doc.roomId); // LOCK ORDER step 1
+    const now = await underDocLock(ctx, tx, actor, doc.id);
+    await assertCan(tx, now.member, "work", nowOf(ctx));
+    if (!canDeleteDoc(actor, now.member, now.doc)) throw new HttpError(403, DOC_DELETE_RIGHTS);
+    await tx.update(docs).set({ deletedAt: stamp(ctx), deletedByType: actor.type, deletedById: actor.id }).where(eq(docs.id, now.doc.id));
+    await audit(tx, ctx, actor, "doc.delete", meta, now.doc.roomId, `doc:${now.doc.id}`);
+  }));
+  await store.forget(doc.id);
+  await announce(ctx, "doc.deleted", await rowOf(ctx.db, doc.id));
+  await postDocLine(ctx, { roomId: doc.roomId, actor, system: { kind: "doc.deleted", docId: doc.id } }, log);
+}
+
+/**
+ * POST /docs/:id/restore → 200 Doc (people only: the creator, the room owner or a mod), within 30 days of the delete
+ * (after that, 404 as for an unknown doc). A live doc answers as it is. It counts as a create for the caps: 409 at 200
+ * live docs, or an agent-made doc when agent-made live docs are at 50. doc.created goes out (the doc is back in every
+ * list) with the doc.restored line.
+ */
+export async function restoreDoc(
+  ctx: Ctx, store: DocStore, actor: Actor, docId: string, meta: RequestMeta, log?: LineLog,
+): Promise<Doc> {
+  const { doc, member } = await docForMember(ctx.db, actor, docId, { deleted: "any" });
+  // Past the window before any rights check: a doc deleted 30 days ago or more answers as an unknown id to everyone.
+  const restorable = (d: DocRow) => !d.deletedAt || msOf(ctx) - d.deletedAt.getTime() < DOC_RESTORE_MS;
+  if (!restorable(doc)) throw new HttpError(404, DOC_NOT_FOUND);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  if (!canDeleteDoc(actor, member, doc)) throw new HttpError(403, DOC_DELETE_RIGHTS);
+  const out = await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id }, () => ctx.db.transaction(async (tx) => {
+    // NO KEY UPDATE: restores and creates in one room queue, so the counts below are the ones the restore lands on.
+    const [room] = await tx.select({ deletedAt: rooms.deletedAt }).from(rooms).where(eq(rooms.id, doc.roomId)).for("no key update");
+    if (!room || room.deletedAt) throw new HttpError(404, DOC_NOT_FOUND);
+    const now = await underDocLock(ctx, tx, actor, doc.id, { deleted: "any" });
+    if (!restorable(now.doc)) throw new HttpError(404, DOC_NOT_FOUND);
+    await assertCan(tx, now.member, "work", nowOf(ctx));
+    if (!canDeleteDoc(actor, now.member, now.doc)) throw new HttpError(403, DOC_DELETE_RIGHTS);
+    if (!now.doc.deletedAt) return { wrote: false };
+    await roomForOneMoreDoc(tx, now.doc.roomId, now.doc.createdByType === "agent");
+    await tx.update(docs).set({ deletedAt: null, deletedByType: null, deletedById: null })
+      .where(and(eq(docs.id, now.doc.id), gt(docs.deletedAt, new Date(msOf(ctx) - DOC_RESTORE_MS))));
+    await audit(tx, ctx, actor, "doc.restore", meta, now.doc.roomId, `doc:${now.doc.id}`);
+    return { wrote: true };
+  }));
+  const row = await rowOf(ctx.db, doc.id);
+  if (out.wrote) {
+    await store.forget(doc.id);
+    await announce(ctx, "doc.created", row);
+    await postDocLine(ctx, { roomId: doc.roomId, actor, system: { kind: "doc.restored", docId: doc.id } }, log);
+  }
+  return docView(ctx, store, row, member);
+}

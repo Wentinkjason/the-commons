@@ -22,6 +22,8 @@
 // B6 (2026-12-03): a card comment's post, edit and delete take the same board lock (boards/comments.ts); a post takes
 // the agents it may notify (those it names, and the card's agent assignees) FOR KEY SHARE before it, in id order.
 // Followers (2026-12-03): also the card's agent maker and the agents with a comment on it that is not removed.
+// D1b (2026-12-03): doc writes rank their docs row as step 3c (rank 5): the room first (KEY SHARE; a create and a
+// restore NO KEY UPDATE), the docs row FOR UPDATE (or the store's seq UPDATE) after it, and nothing of steps 1-3 after.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -50,6 +52,8 @@ import {
 import { archiveCard, createCard, listCards, moveCard, restoreCard, updateCard } from "../boards/cards.js";
 import { assignCard, unassignCard } from "../boards/assignees.js";
 import { createComment, deleteComment, editComment } from "../boards/comments.js";
+import { DocStore } from "../docs/store.js";
+import { createDoc, deleteDoc, putDocText, restoreDoc, updateDoc } from "../docs/service.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -86,6 +90,8 @@ function locks(statements: string[]): Lock[] {
     else if ((locking && /from "room_members"/.test(q)) || /^(update|delete from) "room_members"/.test(q)) rank = 3;
     // PHASE3-SPEC B2a: step 3b, the board lock (a boards row FOR UPDATE) and the rev bump it guards.
     else if ((locking && /from "boards"/.test(q)) || /^update "boards"/.test(q)) rank = 4;
+    // PHASE3-SPEC D1b: step 3c, a docs row (FOR UPDATE, FOR SHARE, or the store's seq UPDATE).
+    else if ((locking && /from "docs"/.test(q)) || /^update "docs"/.test(q)) rank = 5;
     if (rank >= 0) out.push({ rank, sql: q.slice(0, 120), full: q });
   }
   return out;
@@ -108,6 +114,12 @@ async function inOrder(name: string, f: () => Promise<unknown>) {
   if (firstBoard >= 0) {
     const late = got.slice(firstBoard).find((l) => l.rank < 4);
     expect(late, `${name}: a room, agent or member row locked after the board lock: ${late?.sql}`).toBeUndefined();
+  }
+  // D1b: nothing of steps 1-3 after a docs row lock (step 3c).
+  const firstDoc = got.findIndex((l) => l.rank === 5);
+  if (firstDoc >= 0) {
+    const late = got.slice(firstDoc).find((l) => l.rank < 4);
+    expect(late, `${name}: a room, agent or member row locked after a docs row: ${late?.sql}`).toBeUndefined();
   }
   return got;
 }
@@ -426,6 +438,43 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     expect((await p4.req("POST", `invites/${code}/accept`)).statusCode).toBe(200);
     const a5 = await agentIn(p4, roomId);
     await released("updateRoomSettings (policy off)", { type: "agent", id: a5 }, () => updateRoomSettings(ctx(), me(o), roomId, { policy: "off" }, {}));
+  });
+
+  it("doc writes (PHASE3-SPEC D1b): the room first, then the docs row FOR UPDATE and its UPDATE; nothing ranked after", async () => {
+    const { o, p, roomId } = await fixture();
+    // The lines post in their own transaction after the write (postSystemLine's order has its own test above); the
+    // room's doc line window at 0 drops them here, so each call shows its write's transactions only.
+    const quiet = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits({ overrides: { "doc.lines.room": 0 } }) }) as never;
+    const store = new DocStore({ db });
+    const agentId = await agentIn(p, roomId);
+    const bot = { type: "agent" as const, id: agentId };
+    for (const actor of [me(o), bot]) {
+      const made = await inOrder("createDoc", () => createDoc(quiet(), store, actor, roomId, { kind: "markdown", title: unique("Locked doc") }, {}));
+      // The room FOR NO KEY UPDATE, then the insert; then the answer's read loads the new doc (its row FOR SHARE, alone).
+      expect(made.map((l) => l.rank), "createDoc").toEqual([0, 5]);
+      expect(made[0].sql).toContain("for no key update");
+      expect(made[1].full).toMatch(/from "docs" .* for share$/);
+    }
+    const doc = await createDoc(quiet(), store, me(o), roomId, { kind: "markdown", title: unique("Written") }, {});
+    await store.read(doc.id); // loaded: the write below is the write's own transaction only
+    for (const [name, call] of [
+      ["putDocText (person)", () => putDocText(quiet(), store, me(o), doc.id, { text: "one", baseVersion: 1 }, {})],
+      ["putDocText (agent)", () => putDocText(quiet(), store, bot, doc.id, { text: "two", baseVersion: 2 }, {})],
+      ["updateDoc", () => updateDoc(quiet(), store, me(o), doc.id, { title: unique("Renamed"), agentsWrite: false }, {})],
+    ] as const) {
+      const got = await inOrder(name, call);
+      expect(got.map((l) => l.rank), name).toEqual([0, 5, 5]); // room KEY SHARE, the docs row FOR UPDATE, its UPDATE
+      expect(got[0].sql, name).toContain("for key share");
+      expect(got[1].full, name).toMatch(/from "docs" .* for update$/);
+    }
+    // A delete (then the store's fold of the loaded copy: its docs row FOR UPDATE alone, as D1a's fold) and a restore
+    // (the room FOR NO KEY UPDATE: restores queue with creates and the caps hold).
+    const del = await inOrder("deleteDoc", () => deleteDoc(quiet(), store, me(o), doc.id, {}));
+    expect(del.map((l) => l.rank)).toEqual([0, 5, 5, 5, 5]);
+    const back = await inOrder("restoreDoc", () => restoreDoc(quiet(), store, me(o), doc.id, {}));
+    expect(back.map((l) => l.rank)).toEqual([0, 5, 5, 5]); // ... and the answer's read loads the doc again (FOR SHARE)
+    expect(back[0].sql).toContain("for no key update");
+    await store.shutdown();
   });
 
   it("public rooms: the switch locks the room FOR UPDATE first; a join takes it FOR KEY SHARE first (2026-12-02)", async () => {

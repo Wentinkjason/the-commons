@@ -1,5 +1,5 @@
 // What: rate limits as named buckets (PHASE3-SPEC C0a; the numbers are PHASE2-SPEC A5a's "Rate limits" table). A bucket
-// is a name, a limit, a window and the kinds of key it counts (person, agent, owner, room, or a pair); registerBuckets()
+// is a name, a limit, a window and the kinds of key it counts (person, agent, owner, room, doc, or a pair); registerBuckets()
 // adds a lane's buckets from its own file (Phase 3: boards/limits.ts, docs/limits.ts, points/rules.ts), and
 // Limits.hit(bucket, key, now) counts one operation in a sliding window or throws RateLimitError, 429
 // { error: "Slow down", retryAfter } with a Retry-After header that says the same. take() checks several buckets
@@ -79,8 +79,11 @@ export class RateLimitError extends HttpError {
 
 // ---------------------------------------------------------------- buckets
 
-/** Who a bucket counts. `owner` is a person counted for their agents' operations (one owner's fleet together). */
-export type KeyKind = "person" | "agent" | "owner" | "room";
+/**
+ * Who a bucket counts. `owner` is a person counted for their agents' operations (one owner's fleet together). `doc`
+ * (PHASE3-SPEC D1b, 2026-12-03): one doc, for the rate table's "per doc" rows (docs/limits.ts).
+ */
+export type KeyKind = "person" | "agent" | "owner" | "room" | "doc";
 
 /** A bucket: `limit` operations per `windowMs`, per key made of `keys` (in that order). */
 export interface BucketDef {
@@ -90,7 +93,7 @@ export interface BucketDef {
   keys: readonly KeyKind[];
 }
 
-const PREFIX: Record<KeyKind, string> = { person: "user", agent: "agent", owner: "owner", room: "room" };
+const PREFIX: Record<KeyKind, string> = { person: "user", agent: "agent", owner: "owner", room: "room", doc: "doc" };
 
 /**
  * The key for one operation in a bucket: one id per kind, in the bucket's order, e.g. limitKey({agent: a, room: r}) for

@@ -57,6 +57,17 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "PATCH", url: "/api/v1/card-comments/:id", agents: true, verb: "comment" },
   { method: "DELETE", url: "/api/v1/card-comments/:id", agents: true },
   { method: "GET", url: "/api/v1/card-comments/:id/history", agents: false },
+  // D1b (2026-12-03): docs (docs/routes.ts). Agents list, read, create and replace the text (with `work`, on a doc they
+  // can see whose agentsWrite is on); the Yjs state read, rename and the agentsWrite switch, delete and restore are
+  // people only.
+  { method: "GET", url: "/api/v1/rooms/:id/docs", agents: true },
+  { method: "POST", url: "/api/v1/rooms/:id/docs", agents: true, verb: "work" },
+  { method: "GET", url: "/api/v1/docs/:id", agents: true },
+  { method: "GET", url: "/api/v1/docs/:id/state", agents: false },
+  { method: "PUT", url: "/api/v1/docs/:id/text", agents: true, verb: "work" },
+  { method: "PATCH", url: "/api/v1/docs/:id", agents: false, verb: "work" },
+  { method: "DELETE", url: "/api/v1/docs/:id", agents: false, verb: "work" },
+  { method: "POST", url: "/api/v1/docs/:id/restore", agents: false, verb: "work" },
 ];
 
 /**

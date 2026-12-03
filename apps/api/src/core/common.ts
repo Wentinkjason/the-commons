@@ -53,6 +53,15 @@
 //      KEY SHARE waits only for FOR UPDATE, a delete or a key change, and on agent rows only deleteAgent takes one. It
 //      takes it after every room it touches is locked FOR UPDATE (step 1), so no transaction holding a state or member
 //      row in those rooms is running; in any other room it touches no row. On users rows, see "outside the chain".
+//   3c. PHASE3-SPEC D1a (2026-12-03, docs/store.ts): DOC rows. A doc write takes its room FOR KEY SHARE (step 1,
+//      shareRoom), then its docs row (the `UPDATE docs SET seq = seq + 1` that serialises writers of one doc), then
+//      inserts its doc_updates row; a doc create takes the room FOR NO KEY UPDATE (so creates queue and the 200-docs cap
+//      holds) and inserts. A fold or compact takes only its docs row FOR UPDATE, a load only FOR SHARE. None of them
+//      touches a member, agent or board row, so they sit beside 3b, not in its way. PHASE3-SPEC D1b (2026-12-03,
+//      docs/service.ts): a REST write reads the caller's member row again right after the room lock (a plain read, as
+//      3b's), then takes its docs row FOR UPDATE (a text write inside the store's transaction, before the seq UPDATE;
+//      a rename, the agentsWrite switch and a delete under the room's KEY SHARE; a restore under the room's NO KEY
+//      UPDATE, so restores queue with creates and the caps hold). Nothing of steps 1-3 after the docs row.
 //   4. Last, rows the transaction creates or that nothing else holds: messages, message_mentions, notifications,
 //      reactions, audit_log (implicit FOR KEY SHARE from those inserts' foreign keys lands on rows steps 1-2 already
 //      hold, or on users rows, see below).

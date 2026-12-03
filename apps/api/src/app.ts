@@ -24,6 +24,9 @@
 // sign-up mode handed to accounts (BuildAppOptions.signupMode, default open; siteInviteClock; reportLimiter).
 // Phase 3 C0a (2026-12-02): one clock (BuildAppOptions.clock, Ctx.now, core/clock.ts) under every timed default built
 // here, and BuildAppOptions.limits (rate-limit numbers by bucket name, core/limits.ts) for the default AgentLimits.
+// Phase 3 D1b (2026-12-03): docs over REST (docs/routes.ts), the app's one doc store (docs/store.ts; BuildAppOptions.
+// docStore for tests), a timer calling its sweep() every DOC_SWEEP_MS (docSweepMs), app close folding every loaded doc
+// (shutdown()), and the hub's "doc." visibility hook (docs/live.ts).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -57,6 +60,9 @@ import { profilesPlugin } from "./profiles/routes.js";
 import { boardsPlugin } from "./boards/routes.js";
 import { cardsPlugin } from "./boards/card-routes.js";
 import { registerBoardsLive } from "./boards/live.js";
+import { docsPlugin } from "./docs/routes.js";
+import { registerDocsLive } from "./docs/live.js";
+import { DOC_SWEEP_MS, DocStore } from "./docs/store.js";
 import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
 import { msClock, realClock, type Clock } from "./core/clock.js";
 import { recordRoutes } from "./core/route-table.js";
@@ -150,6 +156,13 @@ export interface BuildAppOptions {
   siteNumbers?: SiteNumbersCache;
   /** Test crew run 3, bug 2: avatar changes per person (default 20 an hour, accounts/routes.ts). */
   avatarLimiter?: LoginLimiter;
+  /**
+   * PHASE3-SPEC D1b: the app's one doc store (docs/store.ts). Default: one on this app's database and clock. Tests pass
+   * one to look at what it holds or to lower its numbers.
+   */
+  docStore?: DocStore;
+  /** PHASE3-SPEC D1b: how often the doc store's sweep() runs (default DOC_SWEEP_MS); 0 starts no timer (tests). */
+  docSweepMs?: number;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -315,8 +328,25 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(boardsPlugin, ctx);
     // PHASE3-SPEC B3a: cards (REST; agents with `work` write here). The hub's "card." hook is registerBoardsLive's too.
     app.register(cardsPlugin, ctx);
+    // PHASE3-SPEC D1b: docs (REST), on the app's one doc store. Its sweep runs on a timer (the store only folds and drops
+    // docs nobody used for a minute); app close folds every loaded doc before the database goes.
+    const docStore = opts.docStore ?? new DocStore({ db: opts.db, now });
+    app.register(docsPlugin, { ctx, store: docStore });
+    const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
+    let docSweep: ReturnType<typeof setInterval> | undefined;
+    app.addHook("onReady", async () => {
+      if (sweepMs > 0) {
+        docSweep = setInterval(() => void docStore.sweep().catch((err) => app.log.error({ err }, "doc sweep failed")), sweepMs);
+        docSweep.unref?.();
+      }
+    });
+    app.addHook("onClose", async () => {
+      clearInterval(docSweep);
+      await docStore.shutdown();
+    });
     app.register(livePlugin, {
-      ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits, onHub: [registerBoardsLive],
+      ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits,
+      onHub: [registerBoardsLive, registerDocsLive],
     });
     app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)

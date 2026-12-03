@@ -81,8 +81,8 @@ describe("assertCan is always awaited", () => {
     // The definition and every caller (REST through chat/service.ts, the hub's typing path; MCP goes through the services;
     // PHASE3-SPEC B1: chat/system-lines.ts hideMessage asks for moderate; B2a: boards/service.ts asks for work; B3a:
     // boards/cards.ts asks for work, for people and agents; B5: boards/assignees.ts asks for work too; B6:
-    // boards/comments.ts asks for comment).
-    expect(callers).toEqual(["boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "live/hub.ts"]);
+    // boards/comments.ts asks for comment; D1b: docs/service.ts asks for work, for people and agents).
+    expect(callers).toEqual(["boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "live/hub.ts"]);
     expect(floatingAssertCan(files)).toEqual([]);
   });
 });

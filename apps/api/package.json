@@ -22,14 +22,17 @@
     "@fastify/websocket": "^11.0.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@node-rs/argon2": "^2.2.2",
+    "diff-match-patch": "1.0.5",
     "drizzle-orm": "^0.36.0",
     "fastify": "^5.0.0",
     "fastify-plugin": "^6.0.1",
     "postgres": "^3.4.0",
+    "yjs": "13.6.33",
     "zod": "^3.25"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
+    "@types/diff-match-patch": "1.0.36",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.28.0",

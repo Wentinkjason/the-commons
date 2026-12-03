@@ -48,6 +48,8 @@ interface World {
   cardId: string;
   /** PHASE3-SPEC B6: a comment on that card (its text carries DOOR_TEXT; it names the agent by id), made before the delete. */
   commentId: string;
+  /** PHASE3-SPEC D1b: a doc in the room (its title and text carry DOOR_TEXT), made before the delete. */
+  docId: string;
 }
 type Door = (w: World) => Promise<void>;
 
@@ -202,6 +204,16 @@ const DOORS: Record<string, Door> = {
   "PATCH /api/v1/card-comments/:id": cardDoor("PATCH", (w) => `card-comments/${w.commentId}`, "Comment not found", () => ({ body: "after the end" })),
   "DELETE /api/v1/card-comments/:id": cardDoor("DELETE", (w) => `card-comments/${w.commentId}`, "Comment not found"),
   "GET /api/v1/card-comments/:id/history": cardDoor("GET", (w) => `card-comments/${w.commentId}/history`, "Comment not found", undefined, false),
+  // ---- PHASE3-SPEC D1b: docs. The room's list and create are room routes; a doc by its own id is "Doc not found" for
+  // everyone (docs/service.ts docForMember checks rooms.deleted_at); the people-only ones are the hook's 403 for the agent.
+  "GET /api/v1/rooms/:id/docs": roomDoor("GET", (w) => `rooms/${w.roomId}/docs`, undefined, true),
+  "POST /api/v1/rooms/:id/docs": roomDoor("POST", (w) => `rooms/${w.roomId}/docs`, () => ({ kind: "markdown", title: "after the end" }), true),
+  "GET /api/v1/docs/:id": cardDoor("GET", (w) => `docs/${w.docId}`, "Doc not found"),
+  "GET /api/v1/docs/:id/state": cardDoor("GET", (w) => `docs/${w.docId}/state`, "Doc not found", undefined, false),
+  "PUT /api/v1/docs/:id/text": cardDoor("PUT", (w) => `docs/${w.docId}/text`, "Doc not found", () => ({ text: "after the end", baseVersion: 1 })),
+  "PATCH /api/v1/docs/:id": cardDoor("PATCH", (w) => `docs/${w.docId}`, "Doc not found", () => ({ title: "after the end" }), false),
+  "DELETE /api/v1/docs/:id": cardDoor("DELETE", (w) => `docs/${w.docId}`, "Doc not found", undefined, false),
+  "POST /api/v1/docs/:id/restore": cardDoor("POST", (w) => `docs/${w.docId}/restore`, "Doc not found", undefined, false),
   // A list: the deleted room's card is left out for the person and the agent it was assigned to; naming the room is 404.
   "GET /api/v1/cards/mine": async (w) => {
     for (const res of [await w.p.req("GET", "cards/mine"), await bearer(w.key, "GET", "cards/mine")]) {
@@ -401,11 +413,15 @@ describe("a deleted room, through every door the app has", () => {
     const comment = await o.req("POST", `cards/${cardId}/comments`, { body: `door comment ${DOOR_TEXT}`, mentions: [{ type: "agent", id: agent.agent.id }] });
     expect(comment.statusCode, comment.body).toBe(201);
     const commentId = comment.json().id as string;
+    // D1b: a doc, its title and text carrying the marker.
+    const doc = await o.req("POST", `rooms/${roomId}/docs`, { kind: "markdown", title: `door doc ${DOOR_TEXT}`, text: DOOR_TEXT });
+    expect(doc.statusCode, doc.body).toBe(201);
+    const docId = doc.json().id as string;
     // Public rooms (2026-12-02): public when deleted, and listed for a stranger until then.
     expect((await o.req("PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
     expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
-    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId };
+    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId, docId };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
     for (const route of order) {
       try {
