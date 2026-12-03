@@ -28,6 +28,9 @@ export interface RoomListProps {
   browsing?: boolean;
 }
 
+/** The API's sentence for a blank name (rooms/service.ts ROOM_NAME_EMPTY): said before the request (run 3, UX 51). */
+export const EMPTY_ROOM_NAME = "Room name can't be empty.";
+
 function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -38,7 +41,7 @@ function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) { setError(EMPTY_ROOM_NAME); return; }
     setBusy(true);
     setError(undefined);
     try {
@@ -52,9 +55,9 @@ function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
     }
   }
   return (
-    <form className="newroom" onSubmit={submit}>
-      <input aria-label="Room name" placeholder="room name" value={name} maxLength={ROOM_NAME_MAX} autoFocus required
-        onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }} />
+    <form className="newroom" onSubmit={submit} noValidate>
+      <input aria-label="Room name" placeholder="room name" value={name} maxLength={ROOM_NAME_MAX} autoFocus
+        onChange={(e) => { setName(e.target.value); setError(undefined); }} onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }} />
       <div className="row">
         <button className="send pix" type="submit" disabled={busy}>{busy ? "…" : "CREATE"}</button>
         <button className="iconbtn" type="button" onClick={() => setOpen(false)} aria-label="Cancel">✕</button>

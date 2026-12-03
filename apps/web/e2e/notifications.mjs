@@ -153,8 +153,7 @@ async function realFlow(base) {
   await A.page.click('button[aria-label="Close"]');
 
   await gotoReady(B.page, link.replace(/^https?:\/\/[^/]+/, base));
-  await B.page.waitForFunction(() => location.pathname === "/signin");
-  await clickText(B.page, "a", "Make an account");
+  await clickText(B.page, "a", "MAKE AN ACCOUNT"); // run 3 (UX 31): the invite page itself offers it, signed out
   await signup(B.page, "Blake", `blake-${stamp}@example.test`);
   await B.page.waitForFunction(() => location.pathname.startsWith("/invite/"));
   await clickText(B.page, "button", "JOIN ROOM");

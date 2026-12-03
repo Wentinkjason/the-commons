@@ -11,8 +11,8 @@ import { AGENT_KEY_ANYWHERE, type AgentView } from "@commons/shared";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "../api/errors";
 import {
-  NO_KEY, actionErrorText, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, editPatch, endKey,
-  fieldErrors, insecureOrigin, ipFamily, keyBlocked, lastUsedLine, mcpAnswered, normalizeCidrs, parseCidrText,
+  NO_KEY, actionErrorText, addressNote, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, editPatch, endKey,
+  fieldErrors, forgetKey, insecureOrigin, ipFamily, ipInList, keyBlocked, lastUsedLine, mcpAnswered, normalizeCidrs, parseCidrText,
   publicOrigin, safeErrorText, shownKey,
 } from "./agents-state";
 
@@ -223,5 +223,65 @@ describe("caps, last use, confirmations", () => {
     expect(dangerText("delete", "Ren").ask).toContain("leaves every room");
     expect(dangerText("delete", "Ren").ask).toContain("held for 30 days");
     expect(dangerText("revoke", "Ren").ask).toContain("stops working at once");
+  });
+});
+
+// Test crew run 3 (2026-12-02): the key box after a revoke or delete, NEW KEY after a revoke, the allowed addresses.
+describe("test crew run 3", () => {
+  const k = (agentId: string) => shownKey({ agent: agent({ id: agentId }), key: KEY }, "created");
+
+  it("forgetKey closes the box of the agent whose key was revoked or which was deleted, and nobody else's", () => {
+    const slot = endKey(beginKey(NO_KEY)!, k("a1"));
+    expect(forgetKey(slot, "a1")).toEqual(NO_KEY);
+    expect(forgetKey(slot, "a2")).toBe(slot);
+    const pending = beginKey(NO_KEY)!;
+    expect(forgetKey(pending, "a1")).toBe(pending);
+  });
+
+  it("a rotate on an agent with no key asks to make one (NEW KEY), never about an old key; a pinned agent's list is repeated", () => {
+    const fresh = dangerText("rotate", "Ren", { hasKey: false });
+    expect(fresh.go).toBe("NEW KEY");
+    expect(fresh.ask).not.toMatch(/old key/i);
+    expect(dangerText("rotate", "Ren", { hasKey: true }).go).toBe("ROTATE KEY");
+    expect(dangerText("rotate", "Ren", { hasKey: true, cidrs: ["10.0.0.0/8"] }).ask).toContain("works only from 10.0.0.0/8");
+    expect(lastUsedLine({ hasKey: false }, () => "")).toBe("No key: it was revoked. NEW KEY makes one.");
+  });
+
+  it("a bad address is quoted with its whole line when the line holds more than it", () => {
+    expect(parseCidrText("10.0.0.1\noffice 10.0.0.2")).toEqual({ ok: false, error: 'Not an address or CIDR: office (in the line "office 10.0.0.2")' });
+    expect(parseCidrText("nope")).toEqual({ ok: false, error: "Not an address or CIDR: nope" });
+  });
+
+  it("ipInList agrees with node:net's BlockList (what the API's ipAllowed uses) over a corpus", async () => {
+    const { BlockList } = await import("node:net");
+    const lists = [["10.0.0.0/8"], ["192.168.1.20"], ["100.64.0.0/10", "::1"], ["2001:db8::/32"], ["fe80::/10", "127.0.0.1/32"], ["0.0.0.0/0"], ["::/0"]];
+    const ips = ["10.1.2.3", "11.0.0.1", "192.168.1.20", "192.168.1.21", "100.88.12.7", "100.128.0.1", "::1", "::2", "2001:db8::5", "2001:db9::1",
+      "fe80::1", "127.0.0.1", "127.0.0.2", "::ffff:10.9.9.9", "::ffff:192.168.1.20", "1:2:3:4:5:6:7:8", "2001:db8:0:0:0:0:0:1"];
+    for (const cidrs of lists) {
+      const bl = new BlockList();
+      for (const c of cidrs) {
+        const [a, b] = c.split("/");
+        const t = isIP(a) === 4 ? "ipv4" : "ipv6";
+        if (b === undefined) bl.addAddress(a, t); else bl.addSubnet(a, Number(b), t);
+      }
+      for (const ip of ips) {
+        const plain = ip.startsWith("::ffff:") && isIP(ip.slice(7)) === 4 ? ip.slice(7) : ip;
+        const fam = isIP(plain);
+        // Only same-family answers are compared: BlockList can also match across families, a case no list here needs.
+        if (cidrs.every((c) => isIP(c.split("/")[0]) !== fam)) { expect(ipInList(ip, cidrs), `${ip} in ${cidrs}`).toBe(false); continue; }
+        expect(ipInList(ip, cidrs), `${ip} in ${cidrs}`).toBe(bl.check(plain, fam === 4 ? "ipv4" : "ipv6"));
+      }
+    }
+    expect(ipInList("anything", [])).toBe(true);
+    expect(ipInList("not an ip", ["10.0.0.0/8"])).toBeNull();
+  });
+
+  it("addressNote says a call from elsewhere looks like a wrong key, and warns when the last address is outside", () => {
+    expect(addressNote(agent())).toBeNull();
+    const inside = addressNote(agent({ allowedCidrs: ["100.64.0.0/10"], keyLastUsedIp: "100.88.12.7" }))!;
+    expect(inside.note).toContain("same \"Invalid agent key\" answer as a wrong key");
+    expect(inside.warn).toBeNull();
+    const outside = addressNote(agent({ allowedCidrs: ["10.0.0.0/8"], keyLastUsedIp: "127.0.0.1" }))!;
+    expect(outside.warn).toBe("The key was last used from 127.0.0.1, which this list leaves out: calls from there now fail. Add it here if that is where the agent runs.");
   });
 });

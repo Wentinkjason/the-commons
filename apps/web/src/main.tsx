@@ -31,7 +31,8 @@ function App() {
       <Routes>
         <Route path="/signin" element={<AuthPage mode="signin" />} />
         <Route path="/signup" element={<AuthPage mode="signup" />} />
-        <Route path="/invite/:code" element={<RequireAuth><InvitePage /></RequireAuth>} />
+        {/* Test crew run 3 (UX 31): public; the page itself offers sign-up or sign-in when signed out. */}
+        <Route path="/invite/:code" element={<InvitePage />} />
         <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
         <Route path="/agents" element={<RequireAuth><AgentsPage /></RequireAuth>} />
         <Route path="/admin/invites" element={<RequireAuth><AdminInvitesPage /></RequireAuth>} />

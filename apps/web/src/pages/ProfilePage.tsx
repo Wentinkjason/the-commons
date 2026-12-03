@@ -132,6 +132,10 @@ export function ProfilePage() {
         <div className="field">
           <span className="pix">AVATAR</span>
           <p className="muted small">Photo upload and the pixel sprite editor land here.</p>
+          {me.avatar?.kind === "photo" && (
+            // Test crew run 3, bug 2: an old photo avatar is shown to nobody now; its owner can still clear it.
+            <p className="muted small">Your photo avatar is hidden: photo avatars are off until uploads arrive. <button type="button" className="btn btn-ghost pix" disabled={busy} onClick={() => void updateMe({ avatar: null }).then(() => setNote({ text: "Photo avatar removed." }), (err) => setNote({ text: err instanceof Error ? err.message : "Couldn't remove it.", error: true }))}>REMOVE</button></p>
+          )}
         </div>
         {note && <div ref={noteRef} id="pe-note" className={note.error ? "form-error" : "muted"} role={note.error ? "alert" : "status"}>{note.text}</div>}
         <div className="row">

@@ -378,8 +378,9 @@ describe("A6 MCP: the tools", () => {
       await until(() => waits.open(a.agent.id) === 2, 2000, "the second wait");
       const third = call(c, "wait_for_messages", { cursor: got.cursor, timeoutSec: 20 });
       const released = await restWait;
-      expect(released.statusCode).toBe(200);
-      expect(released.json()).toEqual({ messages: [], rooms: [], cursor: got.cursor });
+      // Test crew run 3 (UX 19): the replaced wait is a worded 429 now (it was a 200 like a timeout, and loops spun).
+      expect(released.statusCode).toBe(429);
+      expect(released.json()).toMatchObject({ error: expect.stringMatching(/^At most 2 open waits per agent/) });
       expect(waits.open(a.agent.id)).toBe(2);
       timers.fireAll();
       expect((await second).json).toEqual({ messages: [], rooms: [], cursor: got.cursor });

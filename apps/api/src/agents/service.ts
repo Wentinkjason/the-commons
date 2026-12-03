@@ -335,7 +335,9 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
   }
   const at = new Date().toISOString();
   for (const { roomId, view } of views ?? []) await publish(ctx, { event: "member.left", roomId, data: view, at });
-  await announceAgentAccess(ctx, id, "membership");
+  // Test crew run 3 (UX 33): announced as a key change, so its sockets close 4401 ("your key is dead"), not 4403 (which
+  // says reconnect and subscribe again, a try that could only be 401 and spends one of its address's bad-key tries).
+  await announceAgentAccess(ctx, id, "key");
 }
 
 // ---------------------------------------------------------------- the agent itself (A1b)

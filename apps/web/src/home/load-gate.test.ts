@@ -4,7 +4,7 @@
 // at most even if a request hangs").
 // How to tell it works: `npm test -w apps/web`. Stale when: the gate waits for more than the room list.
 import { describe, expect, it } from "vitest";
-import { FADE_MS, LOAD_CAP_MS, createLoadGate, isShellPath } from "./load-gate";
+import { FADE_MS, LOAD_CAP_MS, LOAD_MIN_MS, createLoadGate, isShellPath } from "./load-gate";
 
 /** A clock the test moves by hand. */
 function clock() {
@@ -45,7 +45,7 @@ describe("the load gate", () => {
     const g = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
     g.start(true);
     g.authSettled(true); // signed in, but the room list isn't in yet: stay
-    c.advance(1000);
+    c.advance(LOAD_MIN_MS); // past the one-loop hold (its own test is below)
     expect(g.state().phase).toBe("showing");
     g.dataReady();
     expect(g.state().phase).toBe("leaving");
@@ -85,7 +85,44 @@ describe("the load gate", () => {
     const h = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
     h.start(false); // a cold load of /profile
     h.authSettled(true);
+    expect(h.state().phase).toBe("showing"); // signed in: the one-loop hold applies
+    c.advance(LOAD_MIN_MS);
     expect(h.state().phase).toBe("leaving");
+  });
+
+  // Jason, 2026-12-02: "time it to the gif one loop?" The picture stays for one loop of the animation before a
+  // signed-in page, however fast the data came.
+  it("holds for one loop (LOAD_MIN_MS) before a signed-in page; data that arrives early leaves when the hold ends", () => {
+    const c = clock();
+    const g = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
+    g.start(true);
+    g.authSettled(true);
+    g.dataReady(); // in at once, on a fast connection
+    c.advance(LOAD_MIN_MS - 1);
+    expect(g.state().phase).toBe("showing");
+    c.advance(1);
+    expect(g.state().phase).toBe("leaving");
+    c.advance(FADE_MS);
+    expect(g.state()).toEqual({ phase: "gone", failed: false });
+  });
+  it("the hold never applies to a signed-out visitor, a failed load, or reduced motion, and never outlasts the cap", () => {
+    const c = clock();
+    const out = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
+    out.start(true);
+    out.authSettled(false);
+    expect(out.state().phase).toBe("leaving");
+    const bad = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
+    bad.start(true);
+    bad.failed();
+    expect(bad.state()).toEqual({ phase: "gone", failed: true });
+    const still = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => true });
+    still.start(true);
+    still.dataReady();
+    expect(still.state().phase).toBe("gone");
+    const long = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false, minMs: LOAD_CAP_MS * 2 });
+    long.start(true);
+    c.advance(LOAD_CAP_MS);
+    expect(long.state().phase).toBe("leaving");
   });
 
   it("prefers-reduced-motion: no fade, straight to gone", () => {
@@ -119,6 +156,7 @@ describe("the load gate", () => {
     g.subscribe(() => seen.push(g.state().phase));
     g.start(true);
     g.dataReady();
+    c.advance(LOAD_MIN_MS);
     c.advance(FADE_MS);
     expect(seen).toEqual(["showing", "leaving", "gone"]);
   });

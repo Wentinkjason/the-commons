@@ -35,6 +35,7 @@ import { canonId, isUuid, type Ctx } from "../core/common.js";
 import { getAgentSelf } from "../agents/service.js";
 import { leaveRoom, listMembers, listMyRooms } from "../rooms/service.js";
 import { deleteMessage, editMessage, listMessages, markRead, postMessage, setReaction } from "../chat/service.js";
+import { MAX_EMOJI_UNITS } from "../chat/reactions.js";
 import { listNotifications, markNotificationsRead, MAX_MARK_IDS, MAX_NOTIFICATIONS_PAGE } from "../notifications/service.js";
 import { waitForMessages, type MessageWaits } from "../chat/wait.js";
 import { recordAgentOutcome, type AuditSummaries } from "../audit/summaries.js";
@@ -244,7 +245,7 @@ function buildServer(d: Door): McpServer {
       return { ...(await roomOfMessage(ctx.db, canon)), messageId: canon, deleted: true };
     });
   reg("react", "Add a reaction (one emoji, +1 or -1) to a message you can see, or take yours back with `remove: true`.",
-    { messageId: id("A message you can see"), emoji: z.string().describe("One emoji, +1 or -1"), remove: z.boolean().optional() },
+    { messageId: id("A message you can see"), emoji: z.string().min(1).max(MAX_EMOJI_UNITS).describe("One emoji, +1 or -1"), remove: z.boolean().optional() },
     async ({ messageId, emoji, remove }) => {
       const reactions = await setReaction(ctx, actor, messageId, emoji, remove !== true, meta);
       const canon = canonId(messageId);

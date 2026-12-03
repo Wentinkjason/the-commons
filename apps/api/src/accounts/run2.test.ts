@@ -93,7 +93,7 @@ describe("bug 6: overlapping profile saves announce the state that was committed
     const roomId = await roomWith(a);
     const held = heldPatch(a.sid, JSON.stringify({ avatar: null }));
     await new Promise((r) => setTimeout(r, 50));
-    expect((await a.req("PATCH", "me", { avatar: { kind: "photo", url: "https://example.test/a.png" } })).statusCode).toBe(200);
+    expect((await a.req("PATCH", "me", { avatar: { kind: "sprite", rows: Array.from({ length: 16 }, () => "k".repeat(16)) } })).statusCode).toBe(200); // run 3: photos are refused
     held.release();
     expect((await held.pending).statusCode).toBe(200);
     const seen = updates(roomId, a.id);

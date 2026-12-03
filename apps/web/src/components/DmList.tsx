@@ -14,6 +14,15 @@ import { Avatar } from "./Avatar";
 import { NameCardButton } from "./NameCard";
 import "./Dm.css";
 
+/**
+ * Test crew run 3 (bug 3): a DM partner's photo, left out of every DIRECT row (rail and home). A photo is hot-linked
+ * from any https address, and these rows are drawn on every page, so the partner's server learned when this page was
+ * open, even with no room shared. Their sprite (drawn here, nothing fetched) or their initial instead.
+ */
+export function noPhoto(avatar: RoomMember["avatar"]): RoomMember["avatar"] {
+  return avatar?.kind === "photo" ? undefined : avatar;
+}
+
 export interface DmListProps {
   dms: RoomSummary[];
   activeId?: string;
@@ -38,7 +47,9 @@ export function DmList({ dms, activeId, onNavigate }: DmListProps) {
               aria-label={`Direct message with ${name}${r.unread ? `, ${r.unread} unread` : ""}`}
               onClick={onNavigate}
             >
-              <Avatar name={name} isAgent={who?.isAgent ?? false} avatar={who?.avatar} size={22} />
+              {/* Test crew run 3 (bug 3): the DIRECT row never loads a partner's photo (a hot-linked address learns when
+                  this page is open, on every page); their sprite or initial instead. The open DM still shows it. */}
+              <Avatar name={name} isAgent={who?.isAgent ?? false} avatar={noPhoto(who?.avatar)} size={22} />
               <span className="roomname">{name}</span>
               {who?.isAgent && <AgentBadge who={who} showOwner={false} focusable={false} />}
               {r.unread > 0 && <span className="badge pix" aria-hidden="true">{r.unread > 99 ? "99+" : r.unread}</span>}

@@ -74,8 +74,12 @@
 /* ------------------------------------------------------------------ the load screen */
 .loadscreen { position: fixed; inset: 0; z-index: 100; background: var(--navy); overflow: hidden; opacity: 1; transition: opacity 450ms ease-out; }
 .loadscreen.leaving { opacity: 0; pointer-events: none; }
-.loadscreen picture, .loadscreen-art { display: block; width: 100%; height: 100%; }
-.loadscreen-art { object-fit: cover; image-rendering: pixelated; }
+/* The picture is a 478x352 pixel-art loop: shown whole, as large as fits above the name card, never smoothed. The
+   picture element is a centring box that leaves the card's strip free at the bottom; the image keeps its own shape. */
+.loadscreen picture { position: absolute; inset: 0 0 max(120px, 22vh) 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.loadscreen-art { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; aspect-ratio: 478 / 352;
+  width: min(100%, calc((100vh - max(120px, 22vh) - 32px) * 478 / 352)); image-rendering: pixelated;
+  border: var(--bar) solid var(--line); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--line); background: #14183a; }
 .loadscreen-card { position: absolute; left: 50%; bottom: max(24px, 8vh); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 12px;
   width: max-content; max-width: calc(100vw - 32px); padding: 14px 18px; background: rgba(20, 24, 58, .82); border: var(--bar) solid var(--cream);
   box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--line); }
@@ -107,6 +111,17 @@
   .home-cover { width: 60px; height: 60px; aspect-ratio: 1 / 1; flex: none; border-bottom: 0; border-right: 2px solid var(--line); }
   .home-card-text { justify-content: center; padding: 6px 10px; gap: 2px; }
   .home-card-foot { margin-top: 2px; padding-top: 0; }
+}
+/* Test crew run 3 (UX 42, 2026-12-02): the thumb-sized targets above follow the finger, not only the width: a touch
+   tablet or an unfolded phone at 768 gets them too (layout stays the width's). BROWSE's JOIN / OPEN as well (UX 11). */
+@media (pointer: coarse) {
+  .home-public .btn, .browse-room .btn, .browse-more { min-height: 44px; padding: 12px 14px; }
+  .home-more { display: inline-flex; align-items: center; min-height: 44px; }
+  .empty-actions .btn, .error-actions .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
+  .rail-left .roomlink, .rail-left .browse-link, .rail-left .agents-link, .rail-left .me-link, .rail-left .dmlink { min-height: 44px; box-sizing: border-box; }
+  .rail-left .agents-link { padding-bottom: 8px; }
+  .member-menu-btn { min-height: 44px; display: inline-flex; align-items: center; }
+  .home-card, .home-dm { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .loadscreen { transition: none; }

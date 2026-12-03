@@ -428,6 +428,8 @@ export const mockApi: CommonsApi = {
   async updateMe(patch) {
     await wait(); requireSession();
     const profileFields = checkProfilePatch(patch); // Profiles: the shared validator's sentences, before anything changes
+    // Test crew run 3, bug 2: as the API (accounts/avatar.ts PHOTO_AVATARS_OFF).
+    if (patch.avatar?.kind === "photo") throw new ApiRequestError(400, "Photo avatars are off until uploads arrive: draw one or pick a sprite");
     me = {
       ...me,
       ...profileFields,
@@ -450,6 +452,7 @@ export const mockApi: CommonsApi = {
   async leaveRoom(id) {
     await wait(); requireSession();
     const r = findRoom(id);
+    if (r.dm) throw new ApiRequestError(409, "conflict", "You can't leave a direct message"); // as the API (run 3)
     if (r.myRole === "owner") throw new ApiRequestError(409, "owner_cannot_leave", "Hand the room to someone else first.");
     rooms.splice(rooms.indexOf(r), 1);
   },
@@ -580,7 +583,11 @@ export const mockApi: CommonsApi = {
     if (mentions.length > MAX_MENTIONS) throw new ApiRequestError(400, "bad_mentions", `mentions: at most ${MAX_MENTIONS}`);
     const stranger = mentions.find((x) => !r.members.some((m) => m.type === x.type && m.id === x.id));
     if (stranger) throw new ApiRequestError(400, "not_in_room", `Not in this room: ${stranger.id}`);
-    const v = msg(r, { ...P.jason, name: me.displayName }, body, new Date().toISOString(), req.replyTo ? { replyTo: req.replyTo } : {});
+    // Run 3: never older than the room's newest (the seeds sit at fixed hours of today, so before 19:12 a new post sorted
+    // under them and the feed left it out as older than what it holds).
+    const newest = r.messages.reduce((t, x) => Math.max(t, Date.parse(x.createdAt)), 0);
+    const when = new Date(Math.max(Date.now(), newest + 1000)).toISOString();
+    const v = msg(r, { ...P.jason, name: me.displayName }, body, when, req.replyTo ? { replyTo: req.replyTo } : {});
     // As the API: the agents mentioned by id ride on the message, so the highlight can show them (review of run 2).
     const agentIds = [...new Set(mentions.filter((x) => x.type === "agent").map((x) => x.id))].sort();
     if (agentIds.length) v.agentMentions = agentIds;
@@ -600,6 +607,10 @@ export const mockApi: CommonsApi = {
   async deleteMessage(mid) {
     await wait(); requireSession();
     const v = findMessage(mid);
+    // Run 3: the API's rule, the author or the room's owner or a mod (the page offers Delete on exactly these).
+    const role = findRoom(v.roomId).myRole;
+    if (v.author.id !== ME_ID && role !== "owner" && role !== "mod") throw new ApiRequestError(403, "forbidden", "Only the author or a mod can delete this");
+    if (v.deleted) return;
     roomAgents.keepDeleted(v, meAuthor()); // A7b: history keeps a deleted message's body
     v.deleted = true; v.body = "";
   },

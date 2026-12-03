@@ -41,6 +41,13 @@ export const SUMMARY_FLUSH_EVERY_MS = 60_000;
 
 export type SummaryAction = "agent.read" | "agent.denied" | "agent.auth.failed" | "agent.rate_limited";
 
+/**
+ * Test crew run 3 (UX 32): answers that are an instruction to try again, not a refusal, and so no summary row: the wait's
+ * 403 "your rooms or permissions changed; wait again" (it counted as a denial, so an owner's own unmute read as the agent
+ * being denied) and its 429 "a newer wait replaced this one". Marked by chat/wait.ts.
+ */
+export const notCounted = new WeakSet<object>();
+
 interface Counted {
   action: SummaryAction;
   agentId: string;
@@ -233,7 +240,7 @@ async function summaryPlugin(app: FastifyInstance, opts: { db: Db; summaries: Au
       else summaries.record("agent.denied", refused.agentId, { roomId: roomOf(req), status: code });
       return;
     }
-    if (req.actor?.type !== "agent") return;
+    if (req.actor?.type !== "agent" || notCounted.has(req)) return;
     recordAgentOutcome(summaries, req.actor.id, { read: req.method === "GET", status: code, roomId: roomOf(req), ip: req.ip });
   });
   const tick = () => summaries.flush(db, { log: app.log }).catch((err) => app.log.error({ err }, "audit summaries flush failed"));

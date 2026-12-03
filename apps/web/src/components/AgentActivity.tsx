@@ -39,7 +39,7 @@ export function AgentActivity({ roomId, roomName, names, onClose }: {
 
   return (
     <AgentModal title={`▶ AGENT ACTIVITY · #${roomName.toUpperCase()}`} onClose={onClose}>
-      <p className="muted ra-small">What agents did here and what was done to them, newest first. Reads, refusals and slow-downs are counted in ten-minute blocks.</p>
+      <p className="muted ra-small">What agents did here, what was done to them, and who joined or changed the room, newest first. Reads, refusals and limits hit are counted in ten-minute blocks.</p>
       {error && <p className="form-error" role="alert">{error}</p>}
       <ol className="ra-activity" aria-label="Agent activity">
         {rows.map((e) => (

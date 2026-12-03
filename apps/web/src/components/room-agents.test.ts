@@ -7,7 +7,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgentView, RoomAgentState, RoomMember } from "@commons/shared";
 import {
-  abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, loosenLock, permissionLine, rowActions, scopeWords,
+  ADD_EXPLAINER, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock, permissionLine,
+  rowActions, scopeMeaning, scopeWords, siblingNote,
 } from "./room-agents";
 
 const perms = { post: true, react: true, scope: "since_join" as const, muted: false };
@@ -133,7 +134,7 @@ describe("heldSentence: an agent the room holds but that isn't in it", () => {
   it("blocked, or out with its settings kept", () => {
     expect(heldSentence(held({ blocked: true }))).toBe("Blocked: its owner can't add it back until it is unblocked");
     expect(heldSentence(held({}))).toBe("Out of the room; if it comes back: reads since it joined · can post · can react");
-    expect(heldSentence(held({ muted: true }))).toBe("Out of the room; if it comes back: MUTED · reads since it joined · can't post or react");
+    expect(heldSentence(held({ muted: true }))).toBe("Out of the room; if it comes back: MUTED · reads since it joined · can't post or react. While it is muted, its owner can't bring another agent here.");
   });
 });
 
@@ -143,9 +144,33 @@ describe("A7b review: the held list and + ADD MY AGENT's refusal", () => {
     agent: { type: "agent", id, name: id, isAgent: true, ...(gone ? { gone: true } : {}) }, inRoom: false, blocked: false, ...perms,
     at: "2026-12-02T00:00:00.000Z", ...over,
   });
-  it("heldAgents: out of the room and not deleted; a deleted agent's kept row never shows (blocked or not)", () => {
-    const list = [st("in", { inRoom: true }), st("out"), st("blk", { blocked: true }), st("dead", {}, true), st("deadblk", { blocked: true }, true)];
-    expect(heldAgents(list).map((s) => s.agent.id)).toEqual(["out", "blk"]);
+  it("heldAgents: out of the room; a deleted agent's kept row shows only while it still restricts (test crew run 3)", () => {
+    const list = [
+      st("in", { inRoom: true }), st("out"), st("blk", { blocked: true }), st("dead", {}, true), st("deadblk", { blocked: true }, true),
+      st("deadmute", { muted: true }, true), st("deadpost", { post: false }, true), st("deadfull", { scope: "full" }, true),
+    ];
+    expect(heldAgents(list).map((s) => s.agent.id)).toEqual(["out", "blk", "deadblk", "deadmute", "deadpost"]);
+  });
+  // Test crew run 3, bug "A restriction left on a deleted agent's row keeps coming back onto its owner's other agents".
+  // Merge seam (int-1202c): the merged API lets a deleted agent's row bind nobody, so the row says that, not "still count".
+  it("a deleted agent's held row says its limits hold nobody now and offers one change that clears it", () => {
+    expect(heldSentence(st("x", { post: false }, true))).toBe("Deleted. Its limits here (can't post) hold nobody now: its owner's other agents are not bound by them. LIFT ITS LIMITS clears this row.");
+    expect(heldSentence(st("x", { muted: true, scope: "mentions" }, true))).toBe("Deleted. Its limits here (muted, reads only when mentioned) hold nobody now: its owner's other agents are not bound by them. LIFT ITS LIMITS clears this row.");
+    expect(heldSentence(st("x", { blocked: true }, true))).toBe("Deleted. Its limits here (blocked) hold nobody now: its owner's other agents are not bound by them. LIFT ITS LIMITS clears this row.");
+    expect(liftPatch(st("x", { blocked: true, muted: true, post: false, react: false, scope: "mentions" }))).toEqual({ blocked: false, muted: false, post: true, react: true, scope: "since_join" });
+    expect(liftPatch(st("x", { scope: "full" }))).toBeNull();
+    expect(heldSentence(st("x", { muted: true }))).toBe("Out of the room; if it comes back: MUTED · reads since it joined · can't post or react. While it is muted, its owner can't bring another agent here.");
+  });
+  // Test crew run 3: the words around read scope, siblings, and adding.
+  it("scopeMeaning says what the agent can see; siblingNote names the other agents rule F binds; the add explainer says leaving takes them along", () => {
+    expect(scopeMeaning("since_join")).toBe("It can read messages posted after it joined, but nothing from before.");
+    expect(scopeMeaning("full")).toContain("including ones from before it joined");
+    expect(scopeMeaning("mentions")).toContain("only messages that mention it");
+    expect(siblingNote({ id: "a1", ownerName: "Sam" }, [])).toBeNull();
+    expect(siblingNote({ id: "a1", ownerName: "Sam" }, ["Bolt", "Quill"])).toBe(
+      "Turning posts or reactions off, or \"only when mentioned\", also applies to Sam's other agents here (Bolt, Quill). Turning them back on is done one agent at a time.",
+    );
+    expect(ADD_EXPLAINER.join(" ")).toContain("If you leave this room, your agents leave with you.");
   });
   it("addPanelRefusal judges by the re-read room's role as well as its settings", () => {
     const mods = { policy: "mods" as const, max: 5, maxPerOwner: 2 };

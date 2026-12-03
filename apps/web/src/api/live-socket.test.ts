@@ -353,6 +353,40 @@ describe("watchSessionEnd (the app's answer to a 4001)", () => {
     expect(setMe).toHaveBeenLastCalledWith(undefined);
   });
 
+  // Merge seam (2026-12-02): run 3 keeps composer drafts in sessionStorage under "commons.draft."; the same two moments
+  // that forget the room maps forget those, each from its own store.
+  const fakeForget = (entries: [string, string][]) => {
+    const data = new Map(entries);
+    return { data, store: { get length() { return data.size; }, key: (i: number) => [...data.keys()][i] ?? null, removeItem: (k: string) => { data.delete(k); } } };
+  };
+
+  it("a sign-out the server answered forgets this tab's composer drafts; one that failed keeps them (merge seam 2026-12-02)", async () => {
+    const local = fakeForget([["commons.seenVisibility.u1", '{"r1":"private"}'], ["other", "x"]]);
+    const tab = fakeForget([["commons.draft.u1.r1", '{"text":"half a thought","picked":[]}'], ["commons.draft.u0.r9", '{"text":"left by someone else","picked":[]}'], ["other-tab-key", "y"]]);
+    const setMe = vi.fn();
+    await expect(signOut({ logout: async () => { throw new TypeError("Failed to fetch"); } }, () => undefined, setMe, local.store, tab.store)).rejects.toThrow();
+    expect(tab.data.size).toBe(3); // still signed in: the draft is still mine to come back to
+    await signOut({ logout: async () => undefined }, () => undefined, setMe, local.store, tab.store);
+    expect([...tab.data.keys()]).toEqual(["other-tab-key"]);
+    expect([...local.data.keys()]).toEqual(["other"]);
+    expect(setMe).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("a session the server ended (the re-check's 401) forgets the drafts too (merge seam 2026-12-02)", async () => {
+    const local = fakeForget([]);
+    const tab = fakeForget([["commons.draft.u1.r1", '{"text":"half a thought","picked":[]}'], ["other-tab-key", "y"]]);
+    const live = new LiveSocket();
+    const setMe = vi.fn();
+    const watch = watchSessionEnd({ onSessionEnded: (fn) => live.onSessionEnded(fn), me: vi.fn().mockRejectedValue(new ApiRequestError(401, "Not signed in")), resumeLive: () => live.resume() }, setMe, local.store, tab.store);
+    live.add(["r1"], () => undefined);
+    FakeWs.all[0].open();
+    FakeWs.all[0].drop(SESSION_ENDED_CLOSE);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setMe).toHaveBeenLastCalledWith(undefined);
+    expect([...tab.data.keys()]).toEqual(["other-tab-key"]);
+    watch.stop();
+  });
+
   it("a session the server ended (the re-check's 401) forgets them too (repair 2026-12-02)", async () => {
     const data = new Map([["commons.seenVisibility.u1", '{"r1":"public"}']]);
     const store = { get length() { return data.size; }, key: (i: number) => [...data.keys()][i] ?? null, removeItem: (k: string) => { data.delete(k); } };

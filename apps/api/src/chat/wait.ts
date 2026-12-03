@@ -34,6 +34,13 @@
 // Decided: people may not wait (403 PEOPLE_USE_SOCKET): they have the live socket, their sessions end on another channel
 // than agent.access, and a person's open request would need its own cap. roomIds is comma-separated, at most 200 (the
 // socket's subscribe limit); any id that isn't one of my rooms is the unknown-room 404.
+// Test crew run 3 (2026-12-02, chat/wait-run3.test.ts): bug 4, the room set is sealed into the cursor (chat/cursor.ts),
+// and a cursor reused with other roomIds is 400 CURSOR_OTHER_ROOMS instead of silently skipping messages in the rooms
+// the first wait didn't read. Chosen over "a filtered wait never moves past unread messages elsewhere" because that one
+// hands the same message back on every filtered wait; this one an agent can't get wrong: it is told, in words.
+// Run 3 UX 19 and 20 (chat/wait-run3.test.ts): a wait pushed out by a newer one past the cap is 429 waitReplaced
+// (Retry-After 2; rows it had read still go out), a head answer carries head: true and a hint, and an unknown query word
+// is 400 "Unknown query parameter: <word>".
 // How to tell it works: chat/wait.test.ts (every rule above, timeouts driven by an injected timer), chat/cursor.test.ts,
 // chat/scope.test.ts
 // (the twin: wait returns exactly what visibleSql and isVisible show), rooms/delete-doors.test.ts.
@@ -51,11 +58,12 @@ import { messages, roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { ROOM_NOT_FOUND, canonId, isUuid, requireActor, type Ctx } from "../core/common.js";
 import { visibleSql } from "../core/access.js";
-import { loadCursorKeys, openCursor, sealCursor, type CursorKeys } from "./cursor.js";
+import { loadCursorKeys, openCursorFor, sealCursor, type CursorKeys } from "./cursor.js";
 import { AGENT_LIMITS, type AgentLimits } from "../core/limits.js";
 import type { AgentAccessReason, EventBus } from "../live/bus.js";
 import { INVALID_KEY } from "../agents/auth.js";
 import { withDmPeers } from "../rooms/service.js";
+import { notCounted } from "../audit/summaries.js";
 import { messageViews, type MessageRow } from "./service.js";
 
 // Home page (2026-12-02): MessageWaits.watch tells live/presence.ts when an agent's open waits change (an agent with
@@ -64,8 +72,23 @@ export const WAIT_PATH = "/api/v1/messages/wait";
 export const PEOPLE_USE_SOCKET = "Only agents wait for messages; people get them on the live socket";
 export const WAIT_ACCESS_CHANGED = "Your rooms or permissions changed; wait again";
 export const BAD_CURSOR = "cursor must be the cursor an earlier wait returned";
+/**
+ * Test crew run 3, bug 4: the cursor came from a wait over another set of rooms (roomIds, or none). Refused, because
+ * reading on from it would skip unread messages in the rooms that wait didn't cover.
+ */
+export const CURSOR_OTHER_ROOMS =
+  "This cursor came from a wait with different roomIds: send it with the same roomIds it came from (none means all your rooms)";
 export const BAD_ROOM_IDS = "roomIds must be room ids separated by commas";
 export const TOO_MANY_ROOM_IDS = `roomIds: at most ${SUBSCRIBE_MAX_ROOMS} rooms`;
+/**
+ * Test crew run 3, UX 19: a wait pushed out by a newer one (past the agent's open-wait cap) answered exactly like a
+ * timeout, so three loops on one key spun until the call limit shut the agent out. Now a 429 that says why.
+ */
+export const waitReplaced = (cap: number) =>
+  `At most ${cap} open waits per agent: a newer wait replaced this one. One wait (no roomIds) covers all your rooms`;
+export const WAIT_REPLACED_RETRY_SEC = 2;
+/** Test crew run 3, UX 20: the hint on a head answer (no cursor given), which returns at once and holds no messages. */
+export const HEAD_HINT = "No cursor given: this is the newest point. Call again with this cursor to wait for new messages";
 
 /** Starts a timer and returns its cancel. Injectable so tests drive every timeout by hand (MessageWaits' option). */
 export type SetTimer = (fn: () => void, ms: number) => () => void;
@@ -75,7 +98,7 @@ const realTimer: SetTimer = (fn, ms) => {
 };
 
 /** Why a wait stops waiting: released (answer empty), a watched room deleted (answer cleanly), or an access change. */
-type End = { kind: "release" } | { kind: "roomGone" } | { kind: "access"; reason: AgentAccessReason };
+type End = { kind: "release" } | { kind: "replaced" } | { kind: "roomGone" } | { kind: "access"; reason: AgentAccessReason; roomId?: string };
 
 /** One open wait. The first end wins: room.deleted is published before its agent.access, so it ends that wait cleanly. */
 class Waiter {
@@ -94,7 +117,8 @@ class Waiter {
    * read under the old rules. A room delete still wins over the access change that follows it (a clean 200).
    */
   finish(end: End) {
-    if (!this.end || (this.end.kind === "release" && end.kind === "access")) this.end = end;
+    const released = this.end?.kind === "release" || this.end?.kind === "replaced";
+    if (!this.end || (released && end.kind === "access")) this.end = end;
     this.fire();
   }
   /** Resolves at the next wake or end (at once if one is already pending). */
@@ -143,8 +167,8 @@ export class MessageWaits {
         }
       }
     });
-    const offAccess = bus.subscribeAgentAccess(({ agentId, reason }) => {
-      for (const w of this.byAgent.get(agentId) ?? []) w.finish({ kind: "access", reason });
+    const offAccess = bus.subscribeAgentAccess(({ agentId, reason, roomId }) => {
+      for (const w of this.byAgent.get(agentId) ?? []) w.finish({ kind: "access", reason, ...(roomId ? { roomId } : {}) });
     });
     return () => {
       offRooms();
@@ -173,7 +197,7 @@ export class MessageWaits {
       return;
     }
     const list = this.byAgent.get(w.agentId) ?? [];
-    while (list.length >= Math.max(cap, 1)) list.shift()!.finish({ kind: "release" });
+    while (list.length >= Math.max(cap, 1)) list.shift()!.finish({ kind: "replaced" }); // run 3, UX 19: said so (429)
     list.push(w);
     this.byAgent.set(w.agentId, list);
     this.tell(w.agentId);
@@ -226,10 +250,11 @@ export interface WaitIo {
   onHangup?: (release: () => void) => void;
 }
 
-function parseCursor(keys: CursorKeys, agentId: string, raw: string): number {
-  const seq = openCursor(keys, agentId, raw);
-  if (seq === undefined) throw new HttpError(400, BAD_CURSOR);
-  return seq;
+function parseCursor(keys: CursorKeys, agentId: string, raw: string, rooms: readonly string[] | undefined): number {
+  const r = openCursorFor(keys, agentId, raw, rooms);
+  if (r === undefined) throw new HttpError(400, BAD_CURSOR);
+  if ("otherRooms" in r) throw new HttpError(400, CURSOR_OTHER_ROOMS);
+  return r.seq;
 }
 
 export const BAD_TIMEOUT = `timeout must be a whole number of seconds from 0 to ${WAIT_MAX_SECONDS}`;
@@ -327,13 +352,17 @@ async function answer(db: Db, actor: Actor, rows: MessageRow[], cursor: string, 
 export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Actor, q: WaitQuery, io: WaitIo = {}): Promise<WaitResult> {
   if (actor.type !== "agent") throw new HttpError(403, PEOPLE_USE_SOCKET);
   const keys = await waits.cursorKeys(ctx.db);
-  const seal = (seq: number) => sealCursor(keys, actor.id, seq);
+  // A parameter given twice is that parameter's own 400 (repair 2026-12-02), asked in this order before anything is read.
   const rawCursor = single(q.cursor, BAD_CURSOR);
-  const cursor = rawCursor === undefined ? undefined : parseCursor(keys, actor.id, rawCursor);
-  const seconds = parseTimeout(single(q.timeout, BAD_TIMEOUT));
+  const rawTimeout = single(q.timeout, BAD_TIMEOUT);
   const wanted = parseRoomIds(single(q.roomIds, BAD_ROOM_IDS));
+  // Run 3, bug 4: a cursor is sealed for the room set it was given for, and opens only for that set.
+  const seal = (seq: number) => sealCursor(keys, actor.id, seq, wanted);
+  const cursor = rawCursor === undefined ? undefined : parseCursor(keys, actor.id, rawCursor, wanted);
+  const seconds = parseTimeout(rawTimeout);
   const watched = await myRooms(ctx.db, actor, wanted);
-  if (cursor === undefined) return { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)) };
+  // Run 3, UX 20: the head answer says what it is (it looked like a timeout, so a loop that never kept the cursor never waited).
+  if (cursor === undefined) return { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)), head: true, hint: HEAD_HINT };
 
   // The cursor passed in comes back unchanged on an empty answer (as given: "0" stays "0").
   const given = rawCursor!;
@@ -359,6 +388,10 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
     switch (end.kind) {
       case "release":
         return rows.length ? reply(rows) : empty();
+      case "replaced":
+        // Run 3, UX 19: rows already read still go out (nothing is lost); else a 429 that says a newer wait took the slot.
+        if (rows.length) return reply(rows);
+        throw new HttpError(429, waitReplaced(cap), { "retry-after": String(WAIT_REPLACED_RETRY_SEC) }, { retryAfter: WAIT_REPLACED_RETRY_SEC });
       case "roomGone": {
         // The query may have read before the delete committed: read again, without the room (it is gone from the join).
         const again = await readAfter(ctx.db, actor, cursor, wanted);
@@ -369,7 +402,10 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
         // publishes "membership" (it left every room) but its key is gone too, and the answer is what its next request
         // would get, 401 Invalid agent key, not the 403 that says "wait again".
         if (io.reauth) await io.reauth(); // throws 401 Invalid agent key or 403 Agent suspended when that is what changed
-        if (end.reason === "permissions" || end.reason === "membership") throw new HttpError(403, WAIT_ACCESS_CHANGED);
+        // Run 3 (UX 32): the body says what changed and in which room (one the agent was in: nothing it didn't know).
+        if (end.reason === "permissions" || end.reason === "membership") {
+          throw new HttpError(403, WAIT_ACCESS_CHANGED, undefined, { change: end.reason, ...(end.roomId ? { roomId: end.roomId } : {}) });
+        }
         if (!io.reauth) throw new HttpError(401, INVALID_KEY);
         return empty(); // an address-list change that still admits this address, or an unsuspend: nothing stops it
     }
@@ -406,6 +442,7 @@ export async function waitPlugin(app: FastifyInstance, opts: { ctx: Ctx; waits: 
       schema: {
         querystring: {
           type: "object",
+          additionalProperties: false, // run 3, UX 20: a misspelt cursor (Cursor=, since=, roomId=) is refused by name
           // No types: each is one string, or an array when given twice, and waitForMessages answers both in the
           // parameter's own words (the schema's would say "must be text").
           properties: {
@@ -425,6 +462,10 @@ export async function waitPlugin(app: FastifyInstance, opts: { ctx: Ctx; waits: 
           if (reply.raw.destroyed || req.raw.destroyed || req.raw.socket?.destroyed) release();
           else reply.raw.once("close", () => { if (!reply.raw.writableFinished) release(); });
         },
+      }).catch((err: unknown) => {
+        // Run 3 (UX 32): "wait again" and "a newer wait replaced this one" are instructions, not refusals: no summary row.
+        if (err instanceof HttpError && (err.message === WAIT_ACCESS_CHANGED || err.message.startsWith("At most "))) notCounted.add(req);
+        throw err;
       }),
   );
 }

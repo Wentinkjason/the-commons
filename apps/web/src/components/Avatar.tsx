@@ -24,13 +24,8 @@ export function Avatar({ name, isAgent, avatar, size = 40, speaking }: AvatarPro
       </span>
     );
   }
-  if (avatar?.kind === "photo") {
-    return (
-      <span className={cls} style={style} title={name}>
-        <img src={avatar.url} alt="" width={size} height={size} />
-      </span>
-    );
-  }
+  // A photo is never loaded (test crew run 3, bug 2: a URL on any host told that host who was looking, and when);
+  // the API no longer sends one to anyone but its owner, and the owner sees the initial too.
   return (
     <span className={cls} style={style} title={name} aria-hidden="true">
       {(name.trim()[0] ?? "?").toUpperCase()}

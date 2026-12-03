@@ -27,7 +27,7 @@ import type { Db } from "../db/index.js";
 import { roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { keyOf, loadProfiles, requireActor, type Ctx } from "../core/common.js";
-import { parseAvatar } from "../accounts/avatar.js";
+import { sharedAvatar } from "../accounts/avatar.js";
 
 export const PRESENCE_PATH = "/api/v1/presence";
 const PEOPLE_ONLY = "Only people see who is online";
@@ -181,7 +181,7 @@ export async function presenceViews(db: Db, who: { type: MemberType; id: string 
   for (const w of who) {
     const p = profiles.get(keyOf(w));
     if (!p || p.author.gone) continue;
-    const avatar = parseAvatar(p.avatar);
+    const avatar = sharedAvatar(p.avatar); // never a photo URL (test crew run 3, bug 2)
     const a = p.author;
     out.push({
       type: a.type, id: a.id, name: a.name, isAgent: a.isAgent,

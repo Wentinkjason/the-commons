@@ -118,10 +118,10 @@ describe("A5b: a room's audit", () => {
       const actions = page.entries.map((e) => e.action);
       // Exactly the agent-related rows: by the agent, room.agent.*, room.settings, message.edit, message.delete.
       expect(actions).toEqual([
-        "room.agent.permissions", "message.delete", "message.edit", "reaction.add", "message.post", "room.agent.add", "room.settings",
+        "room.agent.mute", "message.delete", "message.edit", "reaction.add", "message.post", "room.agent.add", "room.settings",
       ]);
       expect(page.entries.find((e) => e.action === "message.post")!.actor).toMatchObject({ type: "agent", id: s.agent.agent.id });
-      expect(page.entries.find((e) => e.action === "room.agent.permissions")!.target).toBe(`agent:${s.agent.agent.id}`);
+      expect(page.entries.find((e) => e.action === "room.agent.mute")!.target).toBe(`agent:${s.agent.agent.id}`);
       // No IPs, no bodies: the rows in the database hold addresses, the answer holds none.
       for (const e of page.entries) expect(e).not.toHaveProperty("ip");
       // The addresses themselves, not "10." (repair: that also matched a timestamp's seconds, "…:10.512Z", a flake).
@@ -179,16 +179,16 @@ describe("A5b: an agent's audit", () => {
     const page = res.json() as AuditPage;
     newestFirst(page.entries);
     const by = (action: string) => page.entries.filter((e) => e.action === action);
-    // The mod's remove also blocks it (A2): a remove row and a permissions row, written in one transaction (one `at`,
+    // The mod's remove also blocks it (A2): a remove row and a block row (test crew run 3: one code per change), written in one transaction (one `at`,
     // so their order is the id tie-break's): compared as a set, the order is newestFirst's.
     expect(page.entries.map((e) => e.action).sort()).toEqual([
-      "room.agent.remove", "room.agent.permissions", "agent.update", "room.agent.permissions", "message.post", "agent.key.new_ip", "room.agent.add", "agent.create",
+      "room.agent.remove", "room.agent.block", "agent.update", "room.agent.react_off", "message.post", "agent.key.new_ip", "room.agent.add", "agent.create",
     ].sort());
     // The agent's own rows and its owner's rows carry their address; the mod's never do.
     expect(by("message.post")[0]).toMatchObject({ actor: { type: "agent", id: s.agent.agent.id }, ip: "127.0.0.1" });
     expect(by("agent.create")[0]).toMatchObject({ actor: { type: "user", id: s.agentOwner.id }, ip: OWNER_IP });
     expect(by("agent.update")[0].ip).toBe(OWNER_IP);
-    for (const e of [...by("room.agent.permissions"), ...by("room.agent.remove")]) {
+    for (const e of [...by("room.agent.block"), ...by("room.agent.react_off"), ...by("room.agent.remove")]) {
       expect(e.actor).toMatchObject({ type: "user", id: s.mod.id });
       expect(e).not.toHaveProperty("ip");
     }

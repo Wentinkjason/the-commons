@@ -38,7 +38,7 @@ import {
   AGENT_REACTION_RULE, CANT_POST, CANT_REACT, MUTED, agentEmojiOk, agentPerms, assertCan,
 } from "../core/access.js";
 import {
-  AGENT_BLOCKED, AGENT_HELD, AGENT_NOT_FOUND, AGENT_NOT_HERE, AGENT_SUSPENDED_HERE, CANT_REMOVE, DM_NO_AGENTS,
+  AGENT_BLOCKED, agentHeld, AGENT_NOT_FOUND, AGENT_NOT_HERE, AGENT_SUSPENDED_HERE, CANT_REMOVE, DM_NO_AGENTS,
   DM_NO_SETTINGS, GUESTS_NO_AGENTS, MODS_ONLY_AGENTS, MODS_ONLY_LIST, MODS_ONLY_PERMS, OWNER_ONLY_FULL, OWNER_ONLY_SETTINGS,
   OWN_AGENT_HELD, POLICY_OFF, mergeAgentSettings, removeRoomAgent,
 } from "./agents.js";
@@ -255,7 +255,7 @@ describe("A2 room agent policy", () => {
     expect((await setPolicy(o, roomId, { policy: "off" })).statusCode).toBe(200);
     for (const id of [oa.agent.id, ma.agent.id]) await c.next((ev) => ev.event === "member.left" && ev.data.id === id);
     expect(access.slice(before)).toEqual(expect.arrayContaining([
-      { agentId: oa.agent.id, reason: "membership" }, { agentId: ma.agent.id, reason: "membership" },
+      { agentId: oa.agent.id, reason: "membership", roomId }, { agentId: ma.agent.id, reason: "membership", roomId }, // run 3: + room
     ]));
     expect((await members(d, roomId)).some((x) => x.isAgent)).toBe(false);
     expect((await bearer(ma.key, "GET", `rooms/${roomId}`)).statusCode).toBe(404);
@@ -276,7 +276,7 @@ describe("A2 adding an agent", () => {
     expect(res.statusCode).toBe(201);
     const member = res.json() as RoomMember;
     expect(member).toEqual({
-      type: "agent", id: agent.id, name: agent.name, role: "member", isAgent: true, ownerName: o.name,
+      type: "agent", id: agent.id, name: agent.name, role: "member", isAgent: true, ownerName: o.name, ownerId: o.id, // run 3
       agent: { modelLabel: "Claude", post: true, react: true, scope: "since_join", muted: false },
     });
     const joined = await c.next((ev) => ev.event === "member.joined" && ev.data.id === agent.id);
@@ -311,7 +311,11 @@ describe("A2 adding an agent", () => {
     const elsewhere = await roomWith(await person(app), [], unique("elsewhere"));
     expect((await addAgent(o, elsewhere, mine.agent.id)).statusCode).toBe(404);
     expect((await o.req("POST", `rooms/${roomId}/agents`, {})).statusCode).toBe(400);
-    expect((await o.req("POST", `rooms/${roomId}/agents`, { agentId: mine.agent.id, role: "mod" })).statusCode).toBe(201);
+    // Test crew run 3, bug 3: a key the route doesn't take is refused by name, not dropped (it was 201 as a member).
+    const withRole = await o.req("POST", `rooms/${roomId}/agents`, { agentId: mine.agent.id, role: "mod" });
+    expect(withRole.statusCode).toBe(400);
+    expect(withRole.json()).toEqual({ error: "Unknown field: role" });
+    expect((await o.req("POST", `rooms/${roomId}/agents`, { agentId: mine.agent.id })).statusCode).toBe(201);
     expect((await members(o, roomId)).find((x) => x.id === mine.agent.id)!.role).toBe("member");
   });
 
@@ -392,7 +396,7 @@ describe("A2 an agent posting", () => {
     expect((await bearer(x.key, "POST", `rooms/${roomId}/messages`, { body: "now?" })).statusCode).toBe(403);
     const second = await addAgent(m, roomId, y.agent.id);
     expect(second.statusCode).toBe(403);
-    expect(second.json()).toEqual({ error: AGENT_HELD });
+    expect(second.json()).toEqual({ error: agentHeld(x.agent.name) }); // run 3, bug 6: the sentence names the agent
 
     expect((await o.req("PATCH", `rooms/${roomId}/agents/${x.agent.id}`, { muted: false })).statusCode).toBe(200);
     expect((await bearer(x.key, "POST", `rooms/${roomId}/messages`, { body: "thanks" })).statusCode).toBe(201);
@@ -413,7 +417,7 @@ describe("A2 an agent posting", () => {
     expect(again.json()).toEqual({ error: AGENT_BLOCKED });
     const other = await addAgent(m, roomId, y.agent.id);
     expect(other.statusCode).toBe(403);
-    expect(other.json()).toEqual({ error: AGENT_HELD });
+    expect(other.json()).toEqual({ error: agentHeld(x.agent.name) }); // run 3, bug 6: the sentence names the agent
     const listed = (await d.req("GET", `rooms/${roomId}/agents`)).json() as RoomAgentState[];
     expect(listed.find((s) => s.agent.id === x.agent.id)).toMatchObject({ inRoom: false, blocked: true, setBy: `user:${d.id}` });
 
@@ -576,7 +580,7 @@ describe("A2 permissions and listing", () => {
     expect((await o.req("DELETE", `rooms/${roomId}/agents/nope`)).statusCode).toBe(404);
     const audits = await db.query.auditLog.findMany({ where: (t, { and, eq }) => and(eq(t.roomId, roomId), eq(t.target, `agent:${x.agent.id}`)) });
     // remove and block share one transaction (one now()), so compare as a set.
-    expect(audits.map((a) => a.action).sort()).toEqual(["room.agent.add", "room.agent.permissions", "room.agent.remove"]);
+    expect(audits.map((a) => a.action).sort()).toEqual(["room.agent.add", "room.agent.block", "room.agent.remove"]);
   });
 });
 
@@ -664,7 +668,7 @@ describe("A2 an agent in its rooms", () => {
     expect((await addAgent(o, roomId, agent.id)).statusCode).toBe(201);
     await db.insert(notifications).values({ agentId: agent.id, kind: "mention", payload: { roomId } });
     expect((await o.req("DELETE", `agents/${agent.id}`)).statusCode).toBe(204);
-    expect(accessFor(agent.id)).toEqual(["membership", "membership"]);
+    expect(accessFor(agent.id)).toEqual(["membership", "key"]); // run 3, UX 33: a delete is a key change (4401)
     expect(await db.select().from(notifications).where(eq(notifications.agentId, agent.id))).toHaveLength(0);
   });
 });
@@ -723,11 +727,12 @@ describe("A2 repair 2", () => {
     expect(listed.find((s) => s.agent.id === y.agent.id)).toMatchObject({ post: false, setBy: `user:${d.id}` });
     expect(listed.find((s) => s.agent.id === z.agent.id)).toMatchObject({ post: false, react: false, scope: "mentions", setBy: `user:${d.id}` });
 
-    // Deleting the restricted agents doesn't free the next one: their rows still bind.
+    // Test crew run 3, bug 6 (Ren's decision, superseding repair 2's "deleting doesn't free the next"): a deleted
+    // agent's row binds nobody, since nothing in the room could ever lift it.
     for (const a of [x, y, z]) expect((await m.req("DELETE", `agents/${a.agent.id}`)).statusCode).toBe(204);
-    expect((await addAgent(m, roomId, w.agent.id)).json().agent).toMatchObject({ post: false, react: false, scope: "mentions" });
+    expect((await addAgent(m, roomId, w.agent.id)).json().agent).toMatchObject({ post: true, react: true, scope: "since_join" });
 
-    // Another owner's agent is untouched by it; and a `full` sibling doesn't widen anyone (since_join is stricter).
+    // Another owner's agent is untouched by it; and a `full` sibling doesn't widen anyone (the next starts at its default).
     const mine = await agentOf(o);
     expect((await addAgent(o, roomId, mine.agent.id)).json().agent).toMatchObject({ post: true, react: true, scope: "since_join" });
     expect((await o.req("PATCH", `rooms/${roomId}/agents/${mine.agent.id}`, { scope: "full" })).statusCode).toBe(200);
@@ -796,6 +801,70 @@ describe("A2 repair 2", () => {
       expect(res.json()).toEqual({ error: OWN_AGENT_HELD });
     }
     expect((await d.req("PATCH", `rooms/${roomId}/agents/${x.agent.id}`, { post: true, react: true })).statusCode).toBe(200); // x's row is d's own
+  });
+
+  // Test crew run 3, bug "Any change to one agent ... silently takes 'reads everything' away from its owner's other agent".
+  it("rule F and open question 9: a sibling at the default since_join takes nothing from `full` (a mute, an unmute, a no-op, a re-add)", async () => {
+    const { o, d, m, roomId } = await cast("members");
+    const [quill, bolt] = [await agentOf(m), await agentOf(m)];
+    for (const a of [quill, bolt]) expect((await addAgent(m, roomId, a.agent.id)).statusCode).toBe(201);
+    expect((await o.req("PATCH", `rooms/${roomId}/agents/${quill.agent.id}`, { scope: "full" })).statusCode).toBe(200);
+    const scopeOfQuill = async () => ((await o.req("GET", `rooms/${roomId}/agents`)).json() as RoomAgentState[]).find((s) => s.agent.id === quill.agent.id)!.scope;
+    for (const body of [{ muted: true }, { muted: false }, { react: true }]) {
+      expect((await o.req("PATCH", `rooms/${roomId}/agents/${bolt.agent.id}`, body)).statusCode).toBe(200);
+      expect(await scopeOfQuill(), JSON.stringify(body)).toBe("full");
+    }
+    // A mod's no-op on her own agent leaves her other agent's full scope alone too.
+    const [dx, dy] = [await agentOf(d), await agentOf(d)];
+    for (const a of [dx, dy]) expect((await addAgent(d, roomId, a.agent.id)).statusCode).toBe(201);
+    expect((await o.req("PATCH", `rooms/${roomId}/agents/${dx.agent.id}`, { scope: "full" })).statusCode).toBe(200);
+    expect((await d.req("PATCH", `rooms/${roomId}/agents/${dy.agent.id}`, { post: true })).statusCode).toBe(200);
+    expect(((await o.req("GET", `rooms/${roomId}/agents`)).json() as RoomAgentState[]).find((s) => s.agent.id === dx.agent.id)!.scope).toBe("full");
+    // Out and back in: a held full-scope agent keeps full beside a since_join sibling.
+    expect((await m.req("DELETE", `rooms/${roomId}/agents/${quill.agent.id}`)).statusCode).toBe(204);
+    expect((await addAgent(m, roomId, quill.agent.id)).json().agent).toMatchObject({ scope: "full" });
+    // `mentions` still binds, both ways it always did.
+    expect((await o.req("PATCH", `rooms/${roomId}/agents/${bolt.agent.id}`, { scope: "mentions" })).statusCode).toBe(200);
+    expect(await scopeOfQuill()).toBe("mentions");
+  });
+
+  // Test crew run 3, bug "A mod's own tightening of her agent lands on her other agent under the room owner's name".
+  it("rule F names the right setter: a mod's own tightening reaches her other agent as hers, so she can take it back", async () => {
+    const { o, d, roomId } = await cast("members");
+    const [a, b] = [await agentOf(d), await agentOf(d)];
+    for (const x of [a, b]) expect((await addAgent(d, roomId, x.agent.id)).statusCode).toBe(201);
+    expect((await o.req("PATCH", `rooms/${roomId}/agents/${a.agent.id}`, { muted: true })).statusCode).toBe(200);
+    const tightened = await d.req("PATCH", `rooms/${roomId}/agents/${a.agent.id}`, { react: false });
+    expect(tightened.json()).toMatchObject({ muted: true, react: false, setBy: `user:${o.id}` }); // a's row keeps the owner's name (open question 10)
+    const listed = (await d.req("GET", `rooms/${roomId}/agents`)).json() as RoomAgentState[];
+    expect(listed.find((s) => s.agent.id === b.agent.id)).toMatchObject({ react: false, muted: false, setBy: `user:${d.id}` });
+    expect((await d.req("PATCH", `rooms/${roomId}/agents/${b.agent.id}`, { react: true })).statusCode).toBe(200);
+    // What the room owner set before is still the room owner's on the sibling: o sets post: false on a; d's no-op
+    // tightening of a (react: false again) re-applies it to b under o's name, and d can't lift it.
+    expect((await o.req("PATCH", `rooms/${roomId}/agents/${a.agent.id}`, { post: false })).statusCode).toBe(200);
+    expect((await d.req("PATCH", `rooms/${roomId}/agents/${b.agent.id}`, { post: true })).statusCode).toBe(403);
+  });
+
+  // Test crew run 3, UX "AGENT ACTIVITY does not say what was changed": one audit code per field changed.
+  it("each change to an agent's standing is audited with its own code (mute, unmute, post_off, scope_*, block, unblock; siblings too)", async () => {
+    const { o, d, m, roomId } = await cast("members");
+    const [x, y] = [await agentOf(m), await agentOf(m)];
+    for (const a of [x, y]) expect((await addAgent(m, roomId, a.agent.id)).statusCode).toBe(201);
+    const actionsFor = async (agentId: string) =>
+      (await db.query.auditLog.findMany({ where: (t, { and, eq }) => and(eq(t.roomId, roomId), eq(t.target, `agent:${agentId}`)) }))
+        .map((r) => r.action).filter((a) => a !== "room.agent.add").sort();
+    expect((await d.req("PATCH", `rooms/${roomId}/agents/${x.agent.id}`, { muted: true })).statusCode).toBe(200);
+    expect((await d.req("PATCH", `rooms/${roomId}/agents/${x.agent.id}`, { muted: false, post: false, scope: "mentions" })).statusCode).toBe(200);
+    expect((await o.req("PATCH", `rooms/${roomId}/agents/${x.agent.id}`, { blocked: true })).statusCode).toBe(200);
+    expect((await o.req("PATCH", `rooms/${roomId}/agents/${x.agent.id}`, { blocked: false })).statusCode).toBe(200);
+    expect(await actionsFor(x.agent.id)).toEqual([
+      "room.agent.block", "room.agent.mute", "room.agent.post_off", "room.agent.remove", "room.agent.scope_mentions", "room.agent.unblock", "room.agent.unmute",
+    ]);
+    // The sibling's rows say what it took on.
+    expect(await actionsFor(y.agent.id)).toEqual(["room.agent.post_off", "room.agent.scope_mentions"]);
+    // A PATCH that changes nothing keeps the old generic row (and the web still reads it).
+    expect((await o.req("PATCH", `rooms/${roomId}/agents/${y.agent.id}`, { post: false })).statusCode).toBe(200);
+    expect(await actionsFor(y.agent.id)).toContain("room.agent.permissions");
   });
 
   it("open question 10 (decided): a mod can't loosen what someone else set on the mod's own agent; tightening is fine; the room owner and other mods can", async () => {

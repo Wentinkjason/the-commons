@@ -150,7 +150,7 @@ describe("S5 notifications (REST)", () => {
     expect(seen.slice(5).map((n) => n.excerpt)).toEqual(["@Paged Person n6", "@Paged Person n5", "@Paged Person n4", "@Paged Person n3", "@Paged Person n2", "@Paged Person n1", "@Paged Person n0"]);
     for (let i = 1; i < seen.length; i++) expect(seen[i - 1].createdAt >= seen[i].createdAt).toBe(true);
     // Rows pointing at a message that doesn't exist show the bare shape, without the stored text.
-    expect(Object.keys(seen[0]).sort()).toEqual(["createdAt", "id", "kind"]);
+    expect(Object.keys(seen[0]).sort()).toEqual(["closed", "createdAt", "id", "kind"]); // run 3, UX 35: closed: true
     // Nobody else's rows leak in.
     expect(seen.every((n) => !n.excerpt?.startsWith("@Other Person"))).toBe(true);
 
@@ -265,7 +265,7 @@ describe("S5 notifications (REST)", () => {
     expect((await a.req("DELETE", `messages/${m2.id}`)).statusCode).toBe(204);
     const afterDelete = await list(b);
     const bare = afterDelete.notifications.find((n) => n.id === secondId)!;
-    expect(Object.keys(bare).sort()).toEqual(["createdAt", "id", "kind"]);
+    expect(Object.keys(bare).sort()).toEqual(["closed", "createdAt", "id", "kind"]); // run 3, UX 35: closed: true
     expect(JSON.stringify(afterDelete)).not.toContain("second");
     expect(afterDelete.notifications.find((n) => n.excerpt === "@Leaver first")!.roomName).toBe("secret-room");
 

@@ -51,7 +51,7 @@ describe("mock API: agents in rooms (A7b)", () => {
     // A muted agent of mine here stops me adding another (403), as the API does.
     await api.updateRoomSettings("r_hand", { max: 10 });
     await api.updateRoomAgent("r_hand", "a_bench", { muted: true });
-    expect(await refuse(api.addRoomAgent("r_hand", third.agent.id))).toMatchObject({ status: 403, message: "One of your agents is muted or blocked in this room" });
+    expect(await refuse(api.addRoomAgent("r_hand", third.agent.id))).toMatchObject({ status: 403, message: expect.stringMatching(/^One of your agents is muted or blocked in this room: /) }); // run 3: names the agent
   });
 
   it("permissions: owner and mods; full is the owner's; a change sends member.updated with the new standing", async () => {
@@ -86,11 +86,30 @@ describe("mock API: agents in rooms (A7b)", () => {
     expect(await refuse(api.listRoomAgents("r_work"))).toMatchObject({ status: 403, message: "Only the room owner or a mod can list agent permissions" });
   });
 
+  // Test crew run 3: the API's three fixes, mirrored.
+  it("rule F: a since_join sibling takes nothing from full; each inherited field names who set it; a deleted agent's restricting row reads gone and can be lifted", async () => {
+    const api = await fresh();
+    await api.addRoomAgent("r_hand", "a_bench"); // my second agent beside Ren
+    expect((await api.listRoomAgents("r_hand")).find((x) => x.agent.id === "a_ren")).toMatchObject({ scope: "full" }); // seeded
+    for (const p of [{ muted: true }, { muted: false }]) await api.updateRoomAgent("r_hand", "a_bench", p);
+    expect((await api.listRoomAgents("r_hand")).find((x) => x.agent.id === "a_ren")).toMatchObject({ scope: "full" });
+    // A restriction set on Bench Bot reaches Ren; Bench Bot is then deleted: its row still binds, shows gone, and lifts.
+    await api.updateRoomAgent("r_hand", "a_bench", { post: false });
+    expect((await api.listRoomAgents("r_hand")).find((x) => x.agent.id === "a_ren")).toMatchObject({ post: false, setBy: "user:u_jason" });
+    await api.deleteAgent("a_bench");
+    const dead = (await api.listRoomAgents("r_hand")).find((x) => x.agent.id === "a_bench")!;
+    expect(dead).toMatchObject({ inRoom: false, post: false, agent: { gone: true } });
+    await api.updateRoomAgent("r_hand", "a_bench", { post: true });
+    expect((await api.listRoomAgents("r_hand")).find((x) => x.agent.id === "a_bench")).toMatchObject({ post: true });
+    const actions = (await api.roomAudit("r_hand", { limit: 50 })).entries.map((e) => e.action);
+    expect(actions).toEqual(expect.arrayContaining(["room.agent.mute", "room.agent.unmute", "room.agent.post_off", "room.agent.post_on"]));
+  });
+
   it("audit: owner and mods, newest first, paged by its cursor, no addresses", async () => {
     const api = await fresh();
     await api.updateRoomAgent("r_hand", "a_nora", { muted: true });
     const first = await api.roomAudit("r_hand", { limit: 2 });
-    expect(first.entries[0]).toMatchObject({ action: "room.agent.permissions", target: "agent:a_nora", actor: { id: "u_jason" } });
+    expect(first.entries[0]).toMatchObject({ action: "room.agent.mute", target: "agent:a_nora", actor: { id: "u_jason" } }); // test crew run 3: its own code
     expect(first.hasMore).toBe(true);
     const next = await api.roomAudit("r_hand", { before: first.entries[1].id, limit: 50 });
     expect(next.entries.some((e) => first.entries.some((f) => f.id === e.id))).toBe(false);

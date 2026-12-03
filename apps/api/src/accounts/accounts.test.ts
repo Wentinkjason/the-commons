@@ -167,10 +167,10 @@ describe("S1 accounts", () => {
     const { sid } = await signup(app);
     const res = await app.inject({
       method: "PATCH", url: "/api/v1/me", headers: H, cookies: { [SESSION_COOKIE]: sid! },
-      payload: { displayName: "  Renamed  ", avatar: { kind: "photo", url: "https://example.com/a.png" }, bio: "builder" },
+      payload: { displayName: "  Renamed  ", avatar: { kind: "sprite", rows: Array.from({ length: 16 }, () => "k".repeat(16)) }, bio: "builder" }, // run 3: no photos
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ displayName: "Renamed", avatar: { kind: "photo", url: "https://example.com/a.png" }, bio: "builder" });
+    expect(res.json()).toMatchObject({ displayName: "Renamed", avatar: { kind: "sprite", rows: Array.from({ length: 16 }, () => "k".repeat(16)) }, bio: "builder" });
     const cleared = await app.inject({
       method: "PATCH", url: "/api/v1/me", headers: H, cookies: { [SESSION_COOKIE]: sid! }, payload: { bio: null },
     });

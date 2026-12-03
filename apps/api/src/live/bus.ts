@@ -69,7 +69,8 @@ export type SessionEndedHandler = (sessionId: string) => void;
  * or role. `membership`: added, removed, blocked, left, its owner left, room policy `off`, or the agent deleted.
  */
 export type AgentAccessReason = "membership" | "permissions" | "key" | "status";
-export interface AgentAccessEvent { agentId: string; reason: AgentAccessReason }
+/** Test crew run 3 (UX 32): `roomId` names the room whose membership or permissions changed, when it was one room. */
+export interface AgentAccessEvent { agentId: string; reason: AgentAccessReason; roomId?: string }
 export type AgentAccessHandler = (ev: AgentAccessEvent) => void;
 
 /** One process: publish calls every subscriber synchronously. A throwing subscriber never blocks the others. */
@@ -170,7 +171,7 @@ export class InProcessBus implements EventBus {
 //     size/outbox rule; a NotificationView is small), and the listener calls every subscribeMembers handler with (key, ev).
 //   - session ends (logout): publishSessionEnded sends the session id on PG_SESSION_EVENTS_CHANNEL; the listener
 //     calls every subscribeSessionEnded handler, so a socket on another process closes too.
-//   - agent access (Phase 2 A2/A4a): publishAgentAccess sends {agentId, reason} on PG_AGENT_ACCESS_CHANNEL, same shape.
+//   - agent access (Phase 2 A2/A4a): publishAgentAccess sends {agentId, reason, roomId?} on PG_AGENT_ACCESS_CHANNEL, same shape.
 // ============================================================================================================
 export const PG_EVENTS_CHANNEL = "commons_events";
 export const PG_MEMBER_EVENTS_CHANNEL = "commons_member_events";

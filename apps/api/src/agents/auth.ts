@@ -16,6 +16,8 @@
 // count as calls (429 past the limit); the bad-key 429 body carries retryAfter.
 // A4a meets A5 (2026-12-02): the /ws upgrade counts one call here like any request; each frame an agent socket sends
 // counts one more in live/hub.ts, through the same AgentLimits (live/agents-limits.test.ts).
+// Outside review 2026-12-02, H7: the key-in-URL lookup is bounded (URL_KEYS_LOOKED_UP tokens, and the bad-key limiter
+// counts and then skips probes that match no live key; agents/url-key-probes.test.ts). The 400 itself is unchanged.
 // What makes it stale: a second API process (the bad-key limiter and the call counter are in memory per process).
 import { and, eq, gte, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -45,7 +47,9 @@ export const BOTH_CREDENTIALS = "Send an agent key or a session cookie, not both
 export const TWO_KEYS = "Send one agent key: Authorization and x-api-key hold different keys";
 export const NOT_FOR_AGENTS = "Agents can't use this route";
 export const KEY_IN_URL = "Agent keys never go in a URL; that key no longer works";
-export const TOO_MANY_BAD_KEYS = "Too many bad agent keys, try again later";
+/** Test crew run 3 (UX 28): says the count is per address and this key was not checked (healthy agents read it as a bad key). */
+export const TOO_MANY_BAD_KEYS =
+  "Too many bad agent keys from this address, try again later: this request's key was not checked. Never retry a refused key in a loop";
 
 /** 20 bad bearers per IP in 15 minutes; the 21st request with any bearer from that IP is 429. */
 export const BAD_KEY_MAX = 20;
@@ -82,13 +86,28 @@ export function keysInUrl(url: string): string[] {
 }
 
 /**
+ * Outside review 2026-12-02, H7: the most distinct key-shaped tokens one URL gets looked up. A URL can hold a couple of
+ * hundred of them, and before this every one went into the lookup's IN (...) list, on any route, unauthenticated.
+ * A real leak is one key, so eight is plenty; a live key placed behind eight others is refused (the 400 is the same)
+ * but not revoked by that request.
+ */
+export const URL_KEYS_LOOKED_UP = 8;
+
+/**
  * A key that travelled in a URL sits in proxy and browser logs now, so it is dead: each live one is revoked (key
  * columns nulled, only if it is still that agent's current key) and audited `agent.key.revoke` as the agent, target
  * `agent:<id>`. Neither the key nor the URL is written anywhere. One lookup query however many tokens the URL holds.
+ * H7 (outside review 2026-12-02): only the first URL_KEYS_LOOKED_UP distinct tokens are looked up, and with `badKeys`
+ * (the bearer path's limiter; both callers pass the app's one) a URL whose tokens matched no live key counts as one bad
+ * key for `ip`, and once that IP is over the limit nothing is looked up at all. The caller refuses the request either
+ * way; this only decides whether the database is asked.
  */
-export async function revokeLeakedKeys(db: Db, keys: string[], ip: string, bus?: EventBus): Promise<number> {
+export async function revokeLeakedKeys(db: Db, keys: string[], ip: string, bus?: EventBus, badKeys?: LoginLimiter): Promise<number> {
+  if (badKeys && !badKeys.peek(ip).allowed) return 0;
+  const found = await findAgentsByKeys(db, [...new Set(keys)].slice(0, URL_KEYS_LOOKED_UP));
+  if (!found.length) badKeys?.hit(ip);
   let revoked = 0;
-  for (const { row } of await findAgentsByKeys(db, keys)) {
+  for (const { row } of found) {
     if (!row.keyHash) continue;
     const done = await db.transaction(async (tx) => {
       const [hit] = await tx
@@ -222,8 +241,24 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
   // A5a: one call, counted before the route check so probing people's routes costs calls too. Over the limit this
   // throws RateLimitError, which the one error handler (core/edge.ts) answers 429 { error, retryAfter } + Retry-After.
   deps.limits?.call(row.id);
-  if (req.routeOptions.config?.agents !== true) return reply.code(403).send({ error: NOT_FOR_AGENTS });
+  if (req.routeOptions.config?.agents !== true) {
+    // Test crew run 3 (UX 24): a request that matched no route is either a wrong verb on a real path (405 + Allow, the
+    // methods an agent may use there) or an address that doesn't exist (still 403, worded for both cases). A real route
+    // for people only keeps its sentence.
+    if (req.routeOptions.url === undefined) {
+      const allow = req.server.routeTable?.methodsFor((req.url ?? "").split("?")[0], true) ?? [];
+      if (allow.length) return reply.code(405).header("allow", allow.join(", ")).send({ error: wrongMethod(req.method, allow) });
+      return reply.code(403).send({ error: NO_AGENT_ROUTE });
+    }
+    return reply.code(403).send({ error: NOT_FOR_AGENTS });
+  }
 }
+
+/** Run 3 (UX 24): a wrong verb on a path an agent may use with another. */
+export const wrongMethod = (method: string, allow: string[]) =>
+  `This path takes ${allow.join(", ")} from an agent, not ${method}`;
+/** Run 3 (UX 24): no route answers this method and path for an agent (it was NOT_FOR_AGENTS, which read as forbidden). */
+export const NO_AGENT_ROUTE = "Agents can't use this route, or it doesn't exist: check the method and the path";
 
 /**
  * Last used time (at most once a minute) and address (whenever it changes). The first use of this key from an

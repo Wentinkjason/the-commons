@@ -84,10 +84,82 @@ const BODY_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const buildValidator: AjvCompiler.ValidatorFactory = (externalSchemas, ajvOptions) => {
   const factory = AjvCompiler();
   const opts = { customOptions: {}, plugins: [], ...ajvOptions };
-  const loose = factory(externalSchemas, opts);
-  const strict = factory(externalSchemas, { ...opts, customOptions: { ...opts.customOptions, coerceTypes: false } } as typeof opts);
+  // Run 3 (UX 20, 21): a querystring that says additionalProperties: false refuses an unknown word by name (the wait and
+  // the message page do), instead of dropping it; every other querystring still ignores words it doesn't know.
+  const loose = factory(externalSchemas, { ...opts, customOptions: { ...opts.customOptions, removeAdditional: false } } as typeof opts);
+  // removeAdditional: false (test crew run 3, bug 3): Fastify's default (true) deleted a key that
+  // `additionalProperties: false` forbids and let the request through, so {maxuses: 1} made an unlimited invite.
+  const strict = factory(externalSchemas, {
+    ...opts, customOptions: { ...opts.customOptions, coerceTypes: false, removeAdditional: false },
+  } as typeof opts);
   return (route) => (route.httpPart === "querystring" || route.httpPart === "params" ? loose : strict)(route);
 };
+
+/**
+ * Test crew run 3, bug 3: every object a body schema describes with `properties` is closed (additionalProperties:
+ * false unless the schema says otherwise), so an unknown or misspelt key is 400 "Unknown field: <key>" on every write
+ * route, not dropped or ignored. A copy: the route's own schema object (often shared between routes) is not changed.
+ */
+export function closeBodySchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(closeBodySchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema)) {
+    if (k === "properties" && v && typeof v === "object") {
+      out[k] = Object.fromEntries(Object.entries(v).map(([name, sub]) => [name, closeBodySchema(sub)]));
+    } else if (k === "items" || k === "anyOf" || k === "oneOf" || k === "allOf") out[k] = closeBodySchema(v);
+    else out[k] = v;
+  }
+  if (out.properties && out.additionalProperties === undefined) out.additionalProperties = false;
+  return out;
+}
+
+/**
+ * The body schema of a write route that declares none (run 3, bug 3): no fields at all. No body, an empty body or
+ * `null` passes as before; any key is "Unknown field: <key>". Only under /api/v1: the MCP door (/mcp) reads JSON-RPC
+ * bodies itself.
+ */
+export const NO_BODY_FIELDS = { type: ["object", "null"], additionalProperties: false, properties: {} } as const;
+const API_PREFIX = "/api/v1/";
+
+/**
+ * Test crew run 3 (UX 24): every route's method and path pattern, so a request that matched no route can be told which
+ * methods the path it named does take (405 + Allow), instead of being treated like an unknown address. One per app.
+ */
+export class RouteTable {
+  private readonly routes: { method: string; re: RegExp; agents: boolean }[] = [];
+  add(method: string, url: string, agents: boolean) {
+    const pattern = url
+      .split("/")
+      .map((seg) => (seg.startsWith(":") ? "[^/]+" : seg === "*" ? ".*" : seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+      .join("/");
+    this.routes.push({ method, re: new RegExp(`^${pattern}$`), agents });
+  }
+  /** The methods routes take on this path (no query); `agentsOnly`: those an agent key may use. Sorted, no HEAD. */
+  methodsFor(path: string, agentsOnly = false): string[] {
+    const out = new Set<string>();
+    for (const r of this.routes) if (r.method !== "HEAD" && (!agentsOnly || r.agents) && r.re.test(path)) out.add(r.method);
+    return [...out].sort();
+  }
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Run 3 (UX 24): every route's method and pattern (core/edge.ts RouteTable). */
+    routeTable: RouteTable;
+  }
+}
+
+/** onRoute: close every write route's body schema (run 3, bug 3). Exported for the route walk in core/edge-run3.test.ts. */
+export function closeRouteBody(route: { method: string | string[]; url: string; schema?: { body?: unknown } }): void {
+  const methods = Array.isArray(route.method) ? route.method : [route.method];
+  if (!methods.some((m) => BODY_METHODS.has(m))) return;
+  if (route.schema?.body !== undefined) {
+    route.schema = { ...route.schema, body: closeBodySchema(route.schema.body) };
+  } else if (route.url.startsWith(API_PREFIX)) {
+    route.schema = { ...(route.schema ?? {}), body: NO_BODY_FIELDS };
+  }
+}
 
 /**
  * A raw HTTP answer in the app's shape, for the places that write to the socket themselves (Node's client errors here,
@@ -266,6 +338,7 @@ export function validationMessage(err: { validation?: unknown; validationContext
     case "minProperties":
       return "Nothing to update";
     case "additionalProperties":
+      if (where === "query") return `Unknown query parameter: ${String(p.additionalProperty)}`; // run 3, UX 20 and 21
       return `Unknown field: ${path ? `${path}.` : ""}${String(p.additionalProperty)}`;
     default:
       return path ? `${path} isn't valid` : "That request isn't valid";
@@ -284,6 +357,16 @@ const strictUtf8 = new TextDecoder("utf-8", { fatal: true }); // a BOM is consum
 export function installEdge(app: FastifyInstance) {
   app.decorateRequest("reauth", null);
   app.decorateRequest("actorRequired", false);
+
+  // Run 3, bug 3: every write route's body refuses unknown keys (registered here, first, so it sees every route).
+  app.addHook("onRoute", (route) => closeRouteBody(route as Parameters<typeof closeRouteBody>[0]));
+  // Run 3, UX 24: the route table a wrong verb on a real path is answered from (agents/auth.ts).
+  const table = new RouteTable();
+  app.decorate("routeTable", table);
+  app.addHook("onRoute", (route) => {
+    const agents = (route.config as { agents?: boolean } | undefined)?.agents === true;
+    for (const m of Array.isArray(route.method) ? route.method : [route.method]) table.add(m, route.url, agents);
+  });
 
   // JSON bodies (run 2, bugs 1 and 5). Fastify's own parser decoded with Buffer.toString("utf8"), which turns a byte
   // that isn't UTF-8 into U+FFFD (a Latin-1 "café" was stored as "caf�", a Latin-1 password hashed as U+FFFDs) and
@@ -310,8 +393,10 @@ export function installEdge(app: FastifyInstance) {
 
   // Any other media type (review of run 2, finding 10): Fastify refused it 415 before the handler even with zero bytes,
   // so `curl -X POST -d ''` (application/x-www-form-urlencoded, Content-Length: 0) couldn't log out. Zero bytes are
-  // no body, whatever the type; anything else is still 415, refused from the headers without reading it. text/plain
-  // keeps Fastify's own parser (a more specific match wins over "*").
+  // no body, whatever the type; anything else is still 415, refused from the headers without reading it. Test crew run 3
+  // (UX 25): text/plain no longer keeps Fastify's own parser. JSON sent as text/plain (what fetch does with a string body
+  // and no header) was read as a string and refused as "The request body must be an object"; it is the 415 now.
+  app.removeContentTypeParser("text/plain");
   app.addContentTypeParser("*", (req, _payload, done) => {
     const length = req.headers["content-length"];
     if (length !== undefined && Number(length) === 0) return done(null, undefined);

@@ -393,6 +393,13 @@ async function realFlow({ base }) {
   await page.setViewport({ width: 390, height: 844 });
   await sleep(300);
   await noSidewaysScroll(page, "/agents");
+  // Test crew run 3 (UX "Most room controls are 24-36 px tall on a phone"): every control on My agents is at least 32 px
+  // tall at 390, and the primary ones (not ghost) at least 44.
+  const small = await page.$$eval(".agents-page button, .agents-page a, .agents-page input, .agents-page select", (els) => els
+    .filter((e) => e.getClientRects().length)
+    .map((e) => ({ t: (e.textContent || e.getAttribute("aria-label") || e.tagName).trim().slice(0, 30), h: e.getBoundingClientRect().height, primary: e.matches(".btn:not(.btn-ghost)") }))
+    .filter((x) => x.h < (x.primary ? 44 : 32) - 0.5));
+  if (small.length) throw new Error(`controls too small at 390: ${JSON.stringify(small)}`);
   await clickText(page, "button", "+ NEW AGENT");
   await clickText(page, "button", "DRAW SPRITE");
   await page.waitForSelector(".ave-board");
@@ -465,6 +472,32 @@ async function realFlow({ base }) {
   if (!tip.includes("Agent · owned by Avery · Claude Haiku")) throw new Error(`focus tip: ${tip}`);
   await tipOnScreen(page, ".msg-head .agent-tag", "real feed 1280");
   await tipOnScreen(page, ".memberpanel .member .agent-tag", "real member panel 1280");
+  // Test crew run 3 (UX "The AGENT tag's keyboard tip covers the message it belongs to and is cut off on the newest
+  // message"): on the newest agent message the tip sits above its head row, inside the feed, off the message's body.
+  const vert = await page.evaluate(() => {
+    const tags = [...document.querySelectorAll("article.msg .msg-head .agent-tag")];
+    const el = tags[tags.length - 1];
+    el.focus();
+    const cs = getComputedStyle(el, "::after");
+    const head = el.closest(".msg-head");
+    const hr = head.getBoundingClientRect();
+    const h = parseFloat(cs.height) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+    const bottom = cs.bottom === "auto" ? null : hr.bottom - parseFloat(cs.bottom);
+    const top = bottom === null ? hr.top + parseFloat(cs.top) : bottom - (cs.boxSizing === "border-box" ? parseFloat(cs.height) : h);
+    const box = { top, bottom: bottom ?? top + h };
+    const body = el.closest("article.msg").querySelector(".body")?.getBoundingClientRect();
+    let clip = null;
+    for (let a = head.parentElement; a; a = a.parentElement) {
+      const o = getComputedStyle(a);
+      if (o.overflowY === "visible") continue;
+      const r = a.getBoundingClientRect();
+      if (box.top < r.top + a.clientTop - 0.5 || box.bottom > r.top + a.clientTop + a.clientHeight + 0.5) { clip = `${a.tagName.toLowerCase()}.${a.className}`; break; }
+    }
+    el.blur();
+    return { box, bodyTop: body?.top ?? null, clip, vh: innerHeight };
+  });
+  if (vert.clip) throw new Error(`newest agent message: the focus tip [${vert.box.top.toFixed(0)}, ${vert.box.bottom.toFixed(0)}] is cut off by ${vert.clip}`);
+  if (vert.bodyTop !== null && vert.box.bottom > vert.bodyTop + 0.5) throw new Error(`newest agent message: the focus tip covers its message (tip bottom ${vert.box.bottom.toFixed(0)}, body top ${vert.bodyTop.toFixed(0)})`);
   await reloadReady(page);
   await page.waitForFunction(() => document.querySelector(".feed")?.textContent?.includes("Motion at 21:04"), { timeout: T });
   await check("after reload");
@@ -510,8 +543,60 @@ async function mockFlow() {
   await M.page.type('form[aria-label="New agent"] input', "Shed Bot");
   await clickText(M.page, "button", "CREATE");
   const k = await readKeyBox(M.page);
+  // Test crew run 3: My agents with the key box open (its longest state) at the five widths: no sideways scroll, and
+  // every control at least 32 px tall (primary ones 44 at phone widths).
+  for (const w of [344, 390, 768, 1024, 1440]) {
+    await M.page.setViewport({ width: w, height: 900 });
+    await sleep(250);
+    await noSidewaysScroll(M.page, `/agents with the key box at ${w}`);
+    const tiny = await M.page.$$eval(".agents-page button, .agents-page a, .agents-page input, .agents-page select", (els, phone) => els
+      .filter((e) => e.getClientRects().length && !e.closest(".agent-editor"))
+      .map((e) => ({ t: (e.textContent || e.getAttribute("aria-label") || e.tagName).trim().slice(0, 30), h: e.getBoundingClientRect().height, primary: e.matches(".btn:not(.btn-ghost)") }))
+      .filter((x) => x.h < (phone && x.primary ? 44 : 32) - 0.5), w <= 760);
+    if (tiny.length) throw new Error(`controls too small on /agents at ${w}: ${JSON.stringify(tiny)}`);
+  }
+  await M.page.setViewport({ width: 1280, height: 900 });
+  log("My agents with the key box open: no sideways scroll and every control big enough at 344, 390, 768, 1024 and 1440");
   await M.page.screenshot({ path: join(outDir, "agents-mock.png"), fullPage: true });
   await closeKeyBox(M.page, k);
+
+  // Test crew run 3: the sprite editor on My agents opens every colour and no hat or frame placeholder; REMOVE SPRITE
+  // (was CLEAR) can be taken back with PUT IT BACK.
+  await clickText(M.page, "button", "+ NEW AGENT");
+  await clickText(M.page, "button", "DRAW SPRITE");
+  await M.page.waitForSelector(".ave-board");
+  const locks = await M.page.$$eval(".agent-editor .ave-swatch.locked, .agent-editor .ave-lockedopt", (els) => els.length);
+  if (locks) throw new Error(`the agent's sprite editor still shows ${locks} locked colours or extras`);
+  // The board opens below the fold of the 1280x900 window (the form above it grew with the SIGNATURE field), and
+  // page.mouse.click takes window coordinates: bring the board into view first, or the click lands on nothing.
+  const boardEl = await M.page.$(".ave-board");
+  await boardEl.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  const board = await boardEl.boundingBox();
+  await M.page.mouse.click(board.x + board.width / 2, board.y + board.height / 2);
+  await clickText(M.page, 'form[aria-label="New agent"] button', "REMOVE SPRITE");
+  await clickText(M.page, 'form[aria-label="New agent"] button', "PUT IT BACK");
+  await M.page.waitForFunction(() => [...document.querySelectorAll('form[aria-label="New agent"] button')].some((b) => b.textContent === "REMOVE SPRITE"), { timeout: T });
+  await clickText(M.page, 'form[aria-label="New agent"] button', "CANCEL");
+  log("sprite editor on My agents: no locked colours or extras; REMOVE SPRITE, then PUT IT BACK restores the drawing");
+
+  // Test crew run 3 (UX "A mistyped or outdated allowed address looks like a broken key"): Ren pinned to 10.0.0.0/8, last
+  // used from 100.88.12.7: the card warns that calls from there now fail, and says what a refused call looks like.
+  await clickText(M.page, "li.agent-card[aria-label='Ren'] .agent-actions button", "EDIT");
+  const cidrBox = "li.agent-card[aria-label='Ren'] textarea[aria-describedby$='-cidr-help']";
+  await M.page.waitForSelector(cidrBox);
+  await M.page.$eval(cidrBox, (el) => { el.focus(); el.select(); });
+  await M.page.keyboard.press("Backspace");
+  await M.page.type(cidrBox, "office 10.0.0.1");
+  await M.page.waitForFunction(() => document.body.textContent.includes('Not an address or CIDR: office (in the line "office 10.0.0.1")'), { timeout: T });
+  await M.page.$eval(cidrBox, (el) => { el.focus(); el.select(); });
+  await M.page.keyboard.press("Backspace");
+  await M.page.type(cidrBox, "10.0.0.0/8");
+  await clickText(M.page, "li.agent-card[aria-label='Ren'] .agent-edit button", "SAVE");
+  await M.page.waitForFunction(() => document.querySelector("li.agent-card[aria-label='Ren'] .agent-addr-warn")?.textContent?.includes("100.88.12.7, which this list leaves out"), { timeout: T })
+    .catch(() => { throw new Error("no warning on the card for a last address outside the list"); });
+  const addrNote = await M.page.$eval("li.agent-card[aria-label='Ren'] .agent-addr-note", (e) => e.textContent);
+  if (!addrNote.includes("Invalid agent key")) throw new Error(`address note: ${addrNote}`);
+  log("allowed addresses: a bad line is quoted whole; pinned outside the last address, the card warns and says a refused call reads like a wrong key");
   await gotoReady(M.page, `http://127.0.0.1:${port}/r/r_hand`);
   await M.page.waitForSelector("article.msg");
   const tips = await M.page.$$eval("article.msg .msg-head .agent-tag", (els) => [...new Set(els.map((e) => e.getAttribute("title")))]);
@@ -593,6 +678,10 @@ async function oneKeyAtATime(page, mbase) {
   await clickText(page, "li.agent-card[aria-label='Bench Bot'] .agent-actions button", "NEW KEY");
   await clickText(page, "li.agent-card[aria-label='Ren'] .confirm button", "ROTATE KEY");
   const renKey2 = await readKeyBox(page);
+  // Test crew run 3 (UX "NEW KEY after a revoke still talks about an old key"): Bench Bot has no key, so its confirm
+  // asks to make one, with a NEW KEY button, and says nothing about an old key.
+  const benchAsk = await page.$eval("li.agent-card[aria-label='Bench Bot'] .confirm", (c) => ({ ask: c.querySelector("p")?.textContent ?? "", go: c.querySelector(".btn-danger")?.textContent ?? "" }));
+  if (!benchAsk.ask.startsWith("Make a key for Bench Bot?") || /old key/i.test(benchAsk.ask) || benchAsk.go !== "NEW KEY") throw new Error(`Bench Bot's NEW KEY confirm: ${JSON.stringify(benchAsk)}`);
   const secondOff = await page.$eval("li.agent-card[aria-label='Bench Bot'] .confirm", (c) => c.querySelector(".btn-danger")?.disabled);
   if (!secondOff) throw new Error("the second rotate confirm is still enabled while a key is shown");
   await page.$eval("li.agent-card[aria-label='Bench Bot'] .confirm .btn-danger", (b) => b.click());
@@ -626,6 +715,38 @@ async function oneKeyAtATime(page, mbase) {
   if (!asked.includes("key box is still open")) throw new Error(`leave question: ${asked}`);
   if (await page.evaluate((k) => document.documentElement.outerHTML.includes(k), renKey2)) throw new Error("the key is still in the page after leaving");
   log("leaving with the box open asks first (\"The key box is still open...\"): cancel stays with the key, OK leaves and the key is gone");
+
+  // Test crew run 3 (bug "Browser Back with the agent key box open leaves the page without asking"): the browser's
+  // Back asks the same question; Cancel stays with the key, OK goes back to the page before and the key is gone.
+  await (await page.waitForSelector(".agents-link")).click();
+  await page.waitForFunction(() => location.pathname === "/agents" && document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
+  await clickText(page, "li.agent-card[aria-label='Ren'] .agent-actions button", "ROTATE KEY");
+  await clickText(page, "li.agent-card[aria-label='Ren'] .confirm button", "ROTATE KEY");
+  const renKey3 = await readKeyBox(page);
+  let backAsked = "";
+  page.once("dialog", (d) => { backAsked = d.message(); void d.dismiss(); });
+  await page.evaluate(() => history.back());
+  await sleep(600);
+  if (!backAsked.includes("key box is still open")) throw new Error(`Back with the box open didn't ask (asked: "${backAsked}")`);
+  if (new URL(page.url()).pathname !== "/agents" || (await keyNow()) !== renKey3) throw new Error("Back, then Cancel: left the page or lost the key");
+  page.once("dialog", (d) => void d.accept());
+  await page.evaluate(() => history.back());
+  await page.waitForFunction(() => location.pathname === "/", { timeout: T });
+  if (await page.evaluate((k) => document.documentElement.outerHTML.includes(k), renKey3)) throw new Error("the key is still in the page after Back + OK");
+  log("browser Back with the box open asks the same question: Cancel stays with the key, OK goes back to / and the key is gone");
+
+  // Test crew run 3 (bug "The key box keeps saying 'Copy it now' for a key that was just revoked"): REVOKE KEY on the
+  // agent whose box is open closes the box.
+  await (await page.waitForSelector(".agents-link")).click();
+  await page.waitForFunction(() => location.pathname === "/agents" && document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
+  await clickText(page, "li.agent-card[aria-label='Ren'] .agent-actions button", "ROTATE KEY");
+  await clickText(page, "li.agent-card[aria-label='Ren'] .confirm button", "ROTATE KEY");
+  await readKeyBox(page);
+  await clickText(page, "li.agent-card[aria-label='Ren'] .agent-actions button", "REVOKE KEY");
+  await clickText(page, "li.agent-card[aria-label='Ren'] .confirm button", "REVOKE KEY");
+  await page.waitForFunction(() => !document.querySelector(".keybox"), { timeout: T })
+    .catch(() => { throw new Error("the key box still offers a key that was just revoked"); });
+  log("REVOKE KEY on the agent whose box is open closes the box (no COPY KEY for a dead key)");
   void mbase;
 }
 

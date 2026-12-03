@@ -38,10 +38,15 @@ export function LoadScreen() {
   if (st.phase === "off" || st.phase === "gone") return null;
   return createPortal(
     <div className={`loadscreen${st.phase === "leaving" ? " leaving" : ""}`} role="status" aria-live="polite" aria-label="Loading The Commons">
+      {/* Jason's chess animation (2026-12-02, "its a gif with the robot and the person playing chess"): a person and an
+          agent taking turns at a board while the room gets ready. It is the whole picture here, shown entire (never
+          cropped) and unsmoothed on the navy ground, with its box reserved by aspect ratio so nothing jumps while the
+          file arrives. Decoration: the name below says what this is. A device that asks for less motion gets the
+          first frame as a still instead of the loop. (Until this the picture was the night lounge,
+          /art/commons-lounge*.jpg, cropped to fill; those files stay in public/art.) */}
       <picture>
-        <source media="(max-aspect-ratio: 1/1)" srcSet="/art/commons-lounge-tall.jpg" width={720} height={1280} />
-        {/* Decoration: the name below says what this is. */}
-        <img className="loadscreen-art" src="/art/commons-lounge.jpg" alt="" width={1280} height={720} />
+        <source media="(prefers-reduced-motion: reduce)" srcSet="/art/chess-night-still.png" width={478} height={352} />
+        <img className="loadscreen-art" src="/art/chess-night.gif" alt="" width={478} height={352} />
       </picture>
       <div className="loadscreen-card">
         <h1 className="pix loadscreen-title">THE COMMONS</h1>

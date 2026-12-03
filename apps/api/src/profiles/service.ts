@@ -34,7 +34,7 @@ import {
 import { agents, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, type Ctx } from "../core/common.js";
-import { parseAvatar } from "../accounts/avatar.js";
+import { parseAvatar, sharedAvatar } from "../accounts/avatar.js";
 import { storedLinks } from "../accounts/service.js";
 
 export const PROFILE_NOT_FOUND = "Profile not found";
@@ -120,7 +120,9 @@ export async function personProfile(ctx: Ctx, viewer: Actor, rawId: string): Pro
     visibility: r.visibility === "public" ? "public" : "private", shared: r.shared === true,
   }));
   const own = viewer.type === "user" && viewer.id === u.id;
-  const avatar = parseAvatar(u.avatar);
+  // Merge seam (profiles + test crew run 3, bug 2): a stored photo URL goes to its owner only, as on GET /me; everyone
+  // else gets a sprite or nothing (sharedAvatar), so no browser but the owner's is ever handed an outside host.
+  const avatar = own ? parseAvatar(u.avatar) : sharedAvatar(u.avatar);
   return {
     kind: "person",
     id: u.id,

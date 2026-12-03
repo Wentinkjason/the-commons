@@ -94,12 +94,16 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
   // Room delete (2026-12-02): a room.deleted event (any member's tab, any device) or my own DELETE ROOM's 204 drops the
   // room from the list; if it is the open room, the page leaves it with a notice. Read through refs so the socket
   // handler and RoomView's callback always see the current list and room (live/room-delete.ts holds the rules).
-  const [notice, setNotice] = useState<{ text: string; mine: boolean }>();
+  const [notice, setNotice] = useState<{ text: string; mine: boolean; roomId?: string }>();
   // Public rooms repair (2026-12-02, verifier): a room of mine changed visibility and no feed line showed it (it wasn't
   // the open room, or this tab's socket was down). Its own bar, so it never hides a room-delete notice.
   const [visNotice, setVisNotice] = useState<string>();
   // What this browser has seen of my rooms' visibility, saved whenever the list changes (live/seen-visibility.ts).
   useEffect(() => { if (rooms && me) writeSeen(browserStore(), me.id, rooms); }, [rooms, me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Test crew run 3 (UX 50): the room a notice is about came back (restored, or I joined again): the notice goes.
+  useEffect(() => {
+    if (notice?.roomId && rooms?.some((r) => r.id === notice.roomId)) setNotice(undefined);
+  }, [rooms, notice]);
   const latestMe = useRef(me?.id);
   latestMe.current = me?.id;
   const latest = useRef({ rooms, activeId, room });
@@ -112,16 +116,35 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
     const shown = name ?? out.name;
     // My own 204 may land after the event (the API publishes before it answers): its notice wins either way.
     if (mine) {
-      setNotice({ text: `You deleted #${shown ?? "that room"}. You can restore it from your profile for ${ROOM_RESTORE_DAYS} days.`, mine: true });
+      setNotice({ text: `You deleted #${shown ?? "that room"}. You can restore it from your profile for ${ROOM_RESTORE_DAYS} days.`, mine: true, roomId: id });
     } else if (out.leave && after) {
-      setNotice({ text: `#${shown ?? "This room"} is gone: it was deleted, or you're no longer in it.`, mine: false });
+      setNotice({ text: `#${shown ?? "This room"} is gone: it was deleted, or you're no longer in it.`, mine: false, roomId: id });
     } else if (out.leave) {
-      setNotice({ text: `#${shown ?? "This room"} was deleted.`, mine: false });
+      setNotice({ text: `#${shown ?? "This room"} was deleted.`, mine: false, roomId: id });
     }
     if (out.leave) {
       setRoom(undefined);
       setMembers([]);
       nav(nextRoomPath(after ?? out.rooms), { replace: true });
+    }
+  }, [nav]);
+
+  // Test crew run 3 (UX 2, bug 17): I left a room, by LEAVE ROOM here (its 204) or anywhere else (my own member.left on
+  // the socket, which the hub sends before it drops the room). The list loses it at once; the public lists read again
+  // (OPEN becomes JOIN); if it is the open room the page goes home with "You left #name.". `name`: my own click knows it.
+  const roomLeft = useCallback((id: string, name?: string) => {
+    const { rooms: list, activeId: open, room: shown } = latest.current;
+    const was = list?.find((r) => r.id === id);
+    const shownName = name ?? was?.name ?? (shown?.id === id ? shown.name : undefined);
+    if (!was && !name && open !== id) return; // already gone (my click's 204 and the event both land)
+    setRooms((prev) => prev?.filter((r) => r.id !== id));
+    setVisibilityTick((t) => t + 1);
+    setMemberTick((t) => t + 1);
+    if (open === id || name) setNotice({ text: `You left #${shownName ?? "that room"}.`, mine: false, roomId: id });
+    if (open === id) {
+      setRoom(undefined);
+      setMembers([]);
+      nav("/", { replace: true });
     }
   }, [nav]);
 
@@ -212,6 +235,8 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
       if (ev.event === "message.created") activity.message(ev.roomId); // any room, the open one and my own posts too
       if (ev.event === "room.deleted") {
         roomGone(ev.roomId, false); // a room the list doesn't have is already gone: nothing to reload
+      } else if (ev.event === "member.left" && (ev.data as RoomMember).type === "user" && (ev.data as RoomMember).id === latestMe.current) {
+        roomLeft(ev.roomId); // run 3: I left it, here or on another tab or device
       } else if (ev.event !== "notification.created" && !rooms.some((r) => r.id === ev.roomId)) {
         // S4: an event for a room this list doesn't have: I was just added to it (someone opened a DM with me, and
         // maybe already wrote). Reload, which re-subscribes and brings the room's unread count with it.
@@ -326,11 +351,22 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
             onRead={onRead}
             onDeleted={(id) => roomGone(id, true, room.name)}
             onVisibility={onVisibility}
+            onLeft={(id) => roomLeft(id, room.name)}
           />
         ) : (
           <div className="empty">
             <button type="button" className="iconbtn only-phone" onClick={() => setDrawer("rooms")} aria-label="Open rooms">☰</button>
             <p className="pix muted">{error ?? (rooms && rooms.length === 0 ? "NO ROOMS YET. MAKE ONE (+ NEW ROOM) OR OPEN AN INVITE LINK." : "LOADING…")}</p>
+            {/* Test crew run 3 (UX 58): a way on from "doesn't exist or you're not in it" (which never says which). */}
+            {error && activeId && (
+              <div className="empty-next">
+                <p className="muted small">If someone sent you this address, ask them for an invite link.</p>
+                <div className="row">
+                  <Link className="btn pix" to="/">GO HOME</Link>
+                  <Link className="btn btn-ghost pix" to="/browse">BROWSE ROOMS</Link>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>

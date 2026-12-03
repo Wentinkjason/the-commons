@@ -25,12 +25,36 @@ export interface Span { at: number; name: string }
 /** A member picked from the @ list: what goes out (type, id) and every place its "@Name" was inserted. */
 export interface Picked { type: MentionRef["type"]; id: string; spans: Span[] }
 
-/** The "@partial" right before the caret, if any (not glued to a word: "me@Ha" is an address). */
-export function mentionQuery(text: string, caret: number): { start: number; q: string } | null {
+/**
+ * The "@partial" right before the caret, if any (not glued to a word: "me@Ha" is an address). Test crew run 3 (UX 4):
+ * with `members`, a partial with spaces in it ("@Ivo M") still counts while some member's name starts with it, so the
+ * list stays open across the space of a two-word name instead of closing and letting Enter send half a message.
+ */
+export function mentionQuery(text: string, caret: number, members?: readonly Pick<RoomMember, "name">[]): { start: number; q: string } | null {
   const before = text.slice(0, caret);
   const m = /(^|\s)@([\p{L}\p{N}_.-]*)$/u.exec(before);
-  if (!m) return null;
-  return { start: caret - m[2].length - 1, q: m[2].toLowerCase() };
+  if (m) return { start: caret - m[2].length - 1, q: m[2].toLowerCase() };
+  if (!members?.length) return null;
+  const long = /(^|\s)@(\S[^@\n]*)$/u.exec(before);
+  if (!long || long[2].length > 80) return null;
+  const q = long[2].toLowerCase();
+  if (!members.some((x) => x.name.includes(" ") && x.name.toLowerCase().startsWith(q))) return null;
+  return { start: caret - long[2].length - 1, q };
+}
+
+/**
+ * Agents whose "@Name" is in the text as a whole name but wasn't picked from the list (test crew run 3, UX 4): the
+ * server never lets typed text reach an agent, so the composer says so under the box. Names, in the order given.
+ */
+export function typedAgents(text: string, picked: Picked[], members: Pick<RoomMember, "type" | "id" | "name" | "isAgent">[]): string[] {
+  const sent = new Set(mentionsToSend(text, picked, members).map((m) => `${m.type}:${m.id}`));
+  return members
+    .filter((m) => m.isAgent && !sent.has(`${m.type}:${m.id}`))
+    .filter((m) => {
+      for (let at = text.indexOf(`@${m.name}`); at >= 0; at = text.indexOf(`@${m.name}`, at + 1)) if (wholeAt(text, at, m.name)) return true;
+      return false;
+    })
+    .map((m) => m.name);
 }
 
 /** Autocomplete: names starting with the query first, then names containing it; at most six. Agents included. */

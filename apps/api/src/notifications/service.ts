@@ -143,7 +143,9 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
     // open the room any more, so later edits are not theirs to read. A4b: an agent's row that isn't open shows no text
     // at all (its read scope, not only its membership, decides what it may read, and that can narrow).
     const unchanged = body !== undefined && p.excerpt !== undefined && excerptOf(body) === p.excerpt;
-    if (!visible[i]) return { ...base, ...(unchanged && recipients[i]?.type === "user" ? { excerpt: p.excerpt } : {}) };
+    // Test crew run 3 (UX 35): a row that can't be opened says so with one reason-free flag (an agent's bare row read as
+    // a broken one).
+    if (!visible[i]) return { ...base, closed: true as const, ...(unchanged && recipients[i]?.type === "user" ? { excerpt: p.excerpt } : {}) };
     const room = open.get(openKey(i)!)!;
     const by: Author | undefined = p.by ? authors.get(keyOf(p.by)) : undefined;
     return {

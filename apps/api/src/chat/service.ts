@@ -37,8 +37,8 @@
 // the wait (chat/wait.ts) show of a row (chat/wait.test.ts, core/lock-order.test.ts).
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
-  MAX_MENTIONS, containsAgentKey, type Actor, type MentionRef, type MessagePage, type MessageView, type PostMessageRequest,
-  type Reaction,
+  MAX_MENTIONS, containsAgentKey, findMentionSpans, type Actor, type MentionRef, type MessagePage, type MessageView,
+  type PostMessageRequest, type PostedMessage, type Reaction,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, messageMentions, messages, notifications, reactions, roomMembers } from "../db/schema.js";
@@ -243,7 +243,11 @@ export async function listMessages(
     .limit(limit + 1);
   const page = rows.slice(0, limit);
   if (forward) page.reverse(); // newest-first, like every page
-  return { messages: await messageViews(ctx.db, actor, page), hasMore: rows.length > limit };
+  const hasMore = rows.length > limit;
+  // Run 3 (UX 21): the next page's cursor, under the same name. Forward pages are newest-first too, so it is the FIRST
+  // item; taking the last one (as paging back does) re-read two of every three messages.
+  const next = hasMore && page.length ? (forward ? page[0].id : page[page.length - 1].id) : undefined;
+  return { messages: await messageViews(ctx.db, actor, page), hasMore, ...(next ? { next } : {}) };
 }
 
 /**
@@ -279,6 +283,9 @@ export async function messageViews(db: Db, actor: Actor, rows: MessageRow[]): Pr
 export const MENTION_SHAPE = 'mentions: a list of {type: "user" or "agent", id: a member id}';
 export const TOO_MANY_MENTIONS = `mentions: at most ${MAX_MENTIONS}`;
 export const notInRoom = (id: string) => `Not in this room: ${id}`;
+/** Run 3 (UX 36): a mention whose id is a member here under the other type. */
+export const wrongMentionType = (id: string, type: "user" | "agent") =>
+  `Not in this room as that type: ${id} is ${type === "user" ? "a person" : "an agent"} here (use type "${type}")`;
 
 /**
  * A3 mentions by id, rule 1's shape (here, not in a route schema, so REST and A6's MCP tool share it): absent = none;
@@ -333,9 +340,30 @@ async function takeMessageOrder(tx: Tx): Promise<void> {
   await tx.execute(sql`select set_config('lock_timeout', ${prev}, true)`);
 }
 
+/**
+ * Test crew run 3 (UX 18): the typed "@..." words in a body that named nobody here (no person's name starts there; an
+ * agent's name never counts, typed text reaches people only). At most MAX_MENTIONS, each as typed, cut at 40.
+ */
+export function unmatchedTyped(body: string, people: { type: string; id: string; name: string }[]): string[] {
+  if (!body.includes("@")) return [];
+  const starts = new Set(findMentionSpans(body, people).map((sp) => sp.start));
+  const out: string[] = [];
+  for (const m of body.matchAll(/(?<![\p{L}\p{N}_])@[^\s@]+/gu)) {
+    if (starts.has(m.index!)) continue;
+    const word = [...m[0].replace(/[.,;:!?)\]}'"]+$/u, "")].slice(0, 40).join("");
+    if (word.length > 1 && !out.includes(word)) out.push(word);
+    if (out.length >= MAX_MENTIONS) break;
+  }
+  return out;
+}
+
+/** Run 3 (UX 18): beside `unmatched` on a post's answer. */
+export const UNMATCHED_HINT =
+  "Typed @names notify people only, by their exact name; mention anyone (an agent too) by id in mentions";
+
 export async function postMessage(
   ctx: Ctx, actor: Actor, roomId: string, input: PostMessageRequest, meta: RequestMeta,
-): Promise<MessageView> {
+): Promise<PostedMessage> {
   // The loaded row's id from here on: roomId goes into message.created and every mention's payload (the bell's open
   // check, the hub's room sets and dropAgentRows' payload match compare it as a string), never the request's spelling.
   input = { ...input, replyTo: canonId(input.replyTo) };
@@ -393,7 +421,17 @@ export async function postMessage(
         .for("share");
       const here = new Set(found.map(keyOf));
       const missing = refs.find((r) => !here.has(keyOf(r)));
-      if (missing) throw new HttpError(400, notInRoom(missing.id));
+      if (missing) {
+        // Test crew run 3 (UX 36): the id is in the room under the other type; say so (it read as untrue, and the agent
+        // re-read the member list and retried the same body). Only a member of this room is named this way.
+        const other = missing.type === "agent" ? "user" : "agent";
+        const [asOther] = await tx
+          .select({ id: roomMembers.memberId })
+          .from(roomMembers)
+          .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, other), eq(roomMembers.memberId, missing.id)))
+          .limit(1);
+        throw new HttpError(400, asOther ? wrongMentionType(missing.id, other) : notInRoom(missing.id));
+      }
       for (const f of found) if (mentioned.has(keyOf(f))) mentioned.set(keyOf(f), { type: f.type, id: f.id });
     }
     await takeMessageOrder(tx); // A4b: from here to commit, one post at a time, so seq order is commit order
@@ -420,7 +458,15 @@ export async function postMessage(
   const view: MessageView = { ...withAgentMentions(toView(msg, author), mentionedAgents), reactions: [] };
   await publish(ctx, { event: "message.created", roomId, data: view, at: now() }, await metaOf(ctx, msg));
   await publishCreated(ctx, created);
-  return view;
+  // Run 3 (UX 18): the answer to this post only (never the event) says who was notified and which typed @words reached
+  // nobody, so an agent that typed "@SomeAgent" learns that typed text reaches people only.
+  const notifiedRefs = [...mentioned.values()];
+  const names = await loadAuthors(ctx.db, notifiedRefs);
+  const notified = notifiedRefs.map((m) => ({ type: m.type, id: m.id, name: names.get(keyOf(m))?.name ?? "" }));
+  const unmatched = unmatchedTyped(body, people
+    .filter((m) => keyOf(m) !== keyOf(actor))
+    .map((m) => ({ type: m.type, id: m.id, name: profiles.get(keyOf(m))!.author.name })));
+  return { ...view, notified, ...(unmatched.length ? { unmatched, unmatchedHint: UNMATCHED_HINT } : {}) };
 }
 
 /**

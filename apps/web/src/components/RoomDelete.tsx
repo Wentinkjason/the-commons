@@ -15,6 +15,7 @@ import { MakePublicDialog, makePrivate } from "./RoomVisibility";
 import "./RoomDelete.css";
 import "./PublicRooms.css";
 import { AgentSettingsMenuItem } from "./RoomAgentSettings"; // A7b: the menu's AGENT SETTINGS line
+import { LeaveRoomDialog } from "./LeaveRoom";
 
 /** The ⚙ menu in the room header: shown to the room's owner only, never in a DM (the caller decides). */
 export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility }: {
@@ -27,6 +28,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
   const [publishing, setPublishing] = useState(false);
   const [switchNote, setSwitchNote] = useState<{ text: string; error: boolean }>();
   const [switching, setSwitching] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
 
   async function goPrivate() {
@@ -72,11 +74,16 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
           )}
           {switchNote && <p className={`roommenu-note${switchNote.error ? " is-error" : ""}`} role={switchNote.error ? "alert" : "status"}>{switchNote.text}</p>}
           <AgentSettingsMenuItem roomId={roomId} onChoose={() => setOpen(false)} />
+          {/* Test crew run 3 (UX 2): LEAVE ROOM… tells the owner what the API asks first (LeaveRoom.tsx). */}
+          <button type="button" role="menuitem" className="roommenu-item pix" onClick={() => { setOpen(false); setLeaving(true); }}>
+            LEAVE ROOM…
+          </button>
           <button type="button" role="menuitem" className="roommenu-danger pix" onClick={() => { setOpen(false); setConfirming(true); }}>
             DELETE ROOM…
           </button>
         </div>
       )}
+      {leaving && <LeaveRoomDialog room={{ id: roomId, name: roomName, visibility: visibility ?? "private" }} owner onClose={() => setLeaving(false)} />}
       {publishing && (
         <MakePublicDialog roomId={roomId} roomName={roomName} onCancel={() => setPublishing(false)}
           onDone={(room) => { setPublishing(false); onVisibility?.(room); }} />
@@ -127,17 +134,18 @@ export function DeleteRoomDialog({ roomId, roomName, onCancel, onDeleted }: {
     <div className="modal-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
       <form className="modal delete-room" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={textId}
         onSubmit={(e) => void submit(e)}>
-        <h2 className="pix modal-title" id={titleId}>▶ DELETE #{roomName.toUpperCase()}</h2>
+        {/* Test crew run 3 (UX 13): the name as it is spelled, not in capitals: what the title shows is what to type. */}
+        <h2 className="pix modal-title" id={titleId}>▶ DELETE #{roomName}</h2>
         <p id={textId}>{deleteWarning(roomName)}</p>
         <label className="field">
           <span className="pix">TYPE THE ROOM'S NAME TO CONFIRM</span>
           <input ref={input} value={typed} onChange={(e) => { setTyped(e.target.value); setError(undefined); }}
-            aria-label="Room name to confirm" autoComplete="off" spellCheck={false} placeholder={roomName} />
+            aria-label="Room name to confirm" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={roomName} />
         </label>
         {error && <p className="form-error" role="alert">{error}</p>}
         {/* Repair (2026-12-02): DELETE ROOM disabled with no word why left the owner guessing. */}
         {!error && typed.trim() && !ok && (
-          <p className="delete-room-hint muted" aria-live="polite">Doesn't match yet: type the name as it reads above, capitals included.</p>
+          <p className="delete-room-hint muted" aria-live="polite">Doesn't match yet. Type it exactly like this: <b className="delete-room-exact">{roomName}</b></p>
         )}
         <div className="row modal-actions">
           <button type="button" className="btn btn-ghost pix" onClick={onCancel} disabled={busy}>CANCEL</button>

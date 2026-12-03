@@ -5,6 +5,9 @@
 // what was edited away.
 // How to tell it works: audit/audit.test.ts.
 // What makes it stale: A7b's popover needing a filter (by action, by agent) these don't take.
+// Test crew run 3 (bug 13, audit/audit-run3.test.ts): the session check is onRequest, as on every other route, so a
+// signed-out caller is 401 before anything about the query or the path; `before` has no schema length (the service's
+// sentence answers any bad one).
 import type { FastifyInstance } from "fastify";
 import { requireActor, type Ctx } from "../core/common.js";
 import { DEFAULT_AUDIT_PAGE, MAX_AUDIT_PAGE, listAgentAudit, listRoomAudit, messageHistory } from "./service.js";
@@ -13,19 +16,19 @@ export async function auditPlugin(app: FastifyInstance, ctx: Ctx) {
   const querystring = {
     type: "object",
     properties: {
-      before: { type: "string", maxLength: 64 },
+      before: { type: "string" },
       limit: { type: "integer", minimum: 1, maximum: MAX_AUDIT_PAGE, default: DEFAULT_AUDIT_PAGE },
     },
   } as const;
   type Q = { Params: { id: string }; Querystring: { before?: string; limit?: number } };
 
-  app.get<Q>("/api/v1/rooms/:id/audit", { preHandler: requireActor, schema: { querystring } }, async (req) =>
+  app.get<Q>("/api/v1/rooms/:id/audit", { onRequest: requireActor, schema: { querystring } }, async (req) =>
     listRoomAudit(ctx, req.actor!, req.params.id, req.query),
   );
-  app.get<Q>("/api/v1/agents/:id/audit", { preHandler: requireActor, schema: { querystring } }, async (req) =>
+  app.get<Q>("/api/v1/agents/:id/audit", { onRequest: requireActor, schema: { querystring } }, async (req) =>
     listAgentAudit(ctx, req.actor!, req.params.id, req.query),
   );
-  app.get<{ Params: { id: string } }>("/api/v1/messages/:id/history", { preHandler: requireActor }, async (req) =>
+  app.get<{ Params: { id: string } }>("/api/v1/messages/:id/history", { onRequest: requireActor }, async (req) =>
     messageHistory(ctx, req.actor!, req.params.id),
   );
 }

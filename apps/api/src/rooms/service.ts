@@ -12,11 +12,14 @@
 // the room row FOR KEY SHARE before it adds a member, so no member row lands in a room being deleted.
 // Public rooms (2026-12-02, rooms/public.ts): the list, the join without a code and the owner's switch live there;
 // createRoom makes a room private unless the request says public (rooms/public.test.ts).
+// Outside review 2026-12-02, H5: leaveRoom and changeRole read the caller's and the target's rows again under the room
+// lock, check every rule again on them, and write audit rows and events only for rows an update or delete returned, so
+// no interleaving leaves a room with two owners or none (rooms/role-races.test.ts).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
-  ROOM_DESCRIPTION_MAX, ROOM_NAME_MAX,
-  type Actor, type Invite, type InvitePreview, type Room, type RoomMember, type RoomRole, type RoomSummary, type RoomVisibility,
+  NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_DESCRIPTION_MAX, ROOM_NAME_MAX, nameCharsProblem,
+  type Actor, type AgentScope, type MyAgentGrant, type Invite, type InvitePreview, type Room, type RoomMember, type RoomRole, type RoomSummary, type RoomVisibility,
 } from "@commons/shared";
 import { isBlankText } from "../core/text.js";
 import type { Db } from "../db/index.js";
@@ -24,15 +27,24 @@ import { invites, roomMembers, rooms, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import {
   announceAgentAccess, audit, canonId, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember,
-  shareRoom, toRoomMember,
+  shareRoom, toRoomMember, ROOM_NOT_FOUND,
   type Ctx, type MemberRow, type RequestMeta, type RoomRow,
 } from "../core/common.js";
 import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
-import { visibleSql } from "../core/access.js";
+import { agentPerms, visibleSql } from "../core/access.js";
 
 export const ROOM_NAME_EMPTY = "Room name can't be empty";
 export const ROOM_NAME_LONG = `Room names max out at ${ROOM_NAME_MAX} characters`;
 export const ROOM_DESCRIPTION_LONG = `Room descriptions max out at ${ROOM_DESCRIPTION_MAX} characters`;
+/**
+ * Test crew run 3 (bug 14): a room name gets the people and agent name rule's character checks (no line breaks,
+ * control or text-direction characters, nothing blank-looking): a direction mark before "ybboL" drew as #Lobby and could
+ * not be deleted by typing what the page showed. "@" and special spaces stay allowed in room names.
+ */
+export function roomNameProblem(name: string): string | null {
+  const p = nameCharsProblem(name);
+  return p === NAME_BAD_CHARS || p === NAME_BLANK_CHARS ? `Room ${p[0].toLowerCase()}${p.slice(1)}` : null;
+}
 export const INVITE_GONE = "That invite has expired or been used up";
 const INVITE_NOT_FOUND = "That invite doesn't exist";
 
@@ -57,7 +69,23 @@ const lastActivitySql = sql`(select max(m2.created_at) from messages m2 where m2
 // The DB enum also has "invite" (schema draft); the REST type only knows private|public. "invite" reads as private.
 export const toVisibility = (v: RoomRow["visibility"]): RoomVisibility => (v === "public" ? "public" : "private");
 
+/**
+ * Test crew run 3 (UX 17): an agent is told its own grant and, in words, what its scope lets it read (a room it had just
+ * joined read as empty with nothing saying why). How many messages are hidden is never said.
+ */
+export const READS: Record<AgentScope, string> = {
+  full: "Every message in this room, including those from before you joined",
+  since_join: "Messages posted since you joined (joinedAt); earlier ones are hidden from you, and their ids answer as unknown",
+  mentions: "Only messages that mention you by id; others are hidden from you, and their ids answer as unknown",
+};
+function grantOf(member: MemberRow): MyAgentGrant | undefined {
+  if (member.memberType !== "agent") return undefined;
+  const p = agentPerms(member);
+  return { ...p, joinedAt: member.joinedAt.toISOString(), reads: READS[p.scope] };
+}
+
 function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummary {
+  const grant = grantOf(member);
   return {
     id: room.id,
     name: room.name,
@@ -66,6 +94,7 @@ function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummar
     ...(isDm(room) ? { dm: true } : {}),
     unread,
     ...(member.lastReadMessageId ? { lastReadMessageId: member.lastReadMessageId } : {}),
+    ...(grant ? { myGrant: grant } : {}),
   };
 }
 
@@ -93,6 +122,8 @@ export async function createRoom(
   const name = input.name.trim();
   if (isBlankText(name)) throw new HttpError(400, ROOM_NAME_EMPTY);
   if (name.length > ROOM_NAME_MAX) throw new HttpError(400, ROOM_NAME_LONG);
+  const badChars = roomNameProblem(name);
+  if (badChars) throw new HttpError(400, badChars);
   const description = input.description?.trim() || null;
   if (description && description.length > ROOM_DESCRIPTION_MAX) throw new HttpError(400, ROOM_DESCRIPTION_LONG);
   const { room, member, view } = await ctx.db.transaction(async (tx) => {
@@ -259,29 +290,35 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   roomId = room.id; // the stored id: member.left goes out under it, and the hub's room sets hold stored ids
   if (isDm(room)) throw new HttpError(409, DM_CANT_LEAVE); // S4
-  if (member.role === "owner") throw new HttpError(409, "Hand the room to someone else before leaving");
-  const view = await memberView(ctx.db, member);
-  const agentsGone = await ctx.db.transaction(async (tx) => {
+  if (member.role === "owner") throw new HttpError(409, OWNER_CANT_LEAVE);
+  const { view, agentsGone } = await ctx.db.transaction(async (tx) => {
     // Repair: the room lock addAgentToRoom holds, so an add racing this leave either commits first (and its agent is
     // among `mine` below) or reads no membership for me and is 404; never an agent left behind in a room its owner left.
     await lockRoom(tx, roomId);
-    await tx
-      .delete(roomMembers)
-      .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)));
+    // Outside review 2026-12-02, H5: my row again, under the lock. A hand-off to me that committed since requireMember
+    // made me the owner (leaving then left the room with no owner), and a leave of mine that committed meanwhile left
+    // nothing to delete (this one still wrote member.leave and published member.left). Same answers as above.
+    const meNow = and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id));
+    const [myRow] = await tx.select().from(roomMembers).where(meNow).limit(1);
+    if (!myRow) throw new HttpError(404, ROOM_NOT_FOUND);
+    if (myRow.role === "owner") throw new HttpError(409, OWNER_CANT_LEAVE);
+    const view = await memberView(tx, myRow); // the role as it stood at the leave, not as requireMember read it
+    const gone = await tx.delete(roomMembers).where(meNow).returning({ id: roomMembers.memberId });
+    if (!gone.length) throw new HttpError(404, ROOM_NOT_FOUND); // H5: no audit row or member.left for a leave that wasn't
     await audit(tx, actor, "member.leave", meta, roomId, keyOf(actor));
     if (actor.type === "agent") {
       await dropAgentRows(tx, roomId, [actor.id]); // its notifications for the room
-      return [];
+      return { view, agentsGone: [] };
     }
     const mine = await ownedAgentRows(tx, roomId, actor.id);
     const views = await Promise.all(mine.map((m) => memberView(tx, m)));
     await dropAgentRows(tx, roomId, mine.map((m) => m.memberId));
     for (const m of mine) await audit(tx, actor, "room.agent.remove", meta, roomId, `agent:${m.memberId}`);
-    return views;
+    return { view, agentsGone: views };
   });
   // The websocket hub drops the leaver's subscription to this room when it sees this event.
   await publish(ctx, { event: "member.left", roomId, data: view, at: new Date().toISOString() });
-  if (actor.type === "agent") await announceAgentAccess(ctx, actor.id, "membership");
+  if (actor.type === "agent") await announceAgentAccess(ctx, actor.id, "membership", roomId);
   await announceRemoved(ctx, roomId, agentsGone);
 }
 
@@ -299,8 +336,8 @@ export async function changeRole(
   target = { type: target.type, id: canonId(target.id) };
   const { room, member: me } = await requireMember(ctx.db, roomId, actor);
   if (isDm(room)) throw new HttpError(403, DM_NO_ROLES); // S4
-  if (!isModerator(me.role)) throw new HttpError(403, "Only the owner or a mod can change roles");
-  if (target.type !== "user" && target.type !== "agent") throw new HttpError(404, "No such member");
+  if (!isModerator(me.role)) throw new HttpError(403, MODS_ONLY_ROLES);
+  if (target.type !== "user" && target.type !== "agent") throw new HttpError(404, NO_SUCH_MEMBER);
   const [them] = isUuid(target.id)
     ? await ctx.db
         .select()
@@ -308,7 +345,62 @@ export async function changeRole(
         .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, target.type), eq(roomMembers.memberId, target.id)))
         .limit(1)
     : [];
-  if (!them) throw new HttpError(404, "No such member");
+  if (!them) throw new HttpError(404, NO_SUCH_MEMBER);
+  assertRoleRules(actor, me, them, role);
+
+  if (them.role === role) return memberView(ctx.db, them);
+
+  // Repair (2026-12-02, verifier): a role change was never live, so a new mod's open tab gained its controls only on a
+  // reload. The changed rows' views are built inside the transaction and go out as member.updated after the commit (the
+  // old owner's row first on a hand-off, then the target's), to everyone in the room: roles are what the member list
+  // already shows them.
+  const changed = await ctx.db.transaction(async (tx) => {
+    // LOCK ORDER (core/common.ts): the room row before the two member rows, so a hand-off can't cross a post that
+    // holds both people's rows FOR SHARE (it mentioned them) while waiting on one of them.
+    await lockRoom(tx, roomId);
+    // Outside review 2026-12-02, H5: both rows again, under the lock, and every rule again on them. What requireMember
+    // and the read above saw may be stale by now: a second hand-off by the same owner (who is a mod since the first
+    // committed) made a second owner; a hand-off crossing its target's leave updated no target row and left no owner;
+    // a mod demoted to guest meanwhile still changed roles. A refusal here is the one the checks above give that state.
+    const meWhere = and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id));
+    const themWhere = and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, target.type), eq(roomMembers.memberId, target.id));
+    const [meNow] = await tx.select().from(roomMembers).where(meWhere).limit(1);
+    if (!meNow) throw new HttpError(404, ROOM_NOT_FOUND);
+    if (!isModerator(meNow.role)) throw new HttpError(403, MODS_ONLY_ROLES);
+    const [themNow] = await tx.select().from(roomMembers).where(themWhere).limit(1);
+    if (!themNow) throw new HttpError(404, NO_SUCH_MEMBER);
+    assertRoleRules(actor, meNow, themNow, role);
+    if (themNow.role === role) return { views: [await memberView(tx, themNow)], wrote: false }; // another change got there first
+
+    // H5: the row counts are checked before any audit row: no audit row and no event for a write that didn't happen.
+    // Under the lock both rows were just read, so a miss here means something changed member rows without the lock.
+    const views: RoomMember[] = [];
+    if (role === "owner") {
+      const [stepped] = await tx.update(roomMembers).set({ role: "mod" }).where(meWhere).returning();
+      if (!stepped) throw new HttpError(404, ROOM_NOT_FOUND);
+      await audit(tx, actor, "member.role", meta, roomId, `${keyOf(actor)}:mod`);
+      views.push(await memberView(tx, stepped));
+    }
+    const [updated] = await tx.update(roomMembers).set({ role }).where(themWhere).returning();
+    if (!updated) throw new HttpError(404, NO_SUCH_MEMBER);
+    await audit(tx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
+    views.push(await memberView(tx, updated));
+    return { views, wrote: true };
+  });
+  const last = changed.views[changed.views.length - 1];
+  if (!changed.wrote) return last; // H5: the same-role no-op, as above: no event
+  const at = new Date().toISOString();
+  for (const view of changed.views) await publish(ctx, { event: "member.updated", roomId, data: view, at });
+  if (them.memberType === "agent") await announceAgentAccess(ctx, them.memberId, "permissions", roomId); // A2: its standing changed
+  return last;
+}
+
+/**
+ * The S2 role rules for `me` setting `them` to `role`, past the moderator check; throws what changeRole has always
+ * answered. One function because changeRole applies them twice (outside review 2026-12-02, H5): on its first reads,
+ * and again on the rows it reads under the room lock.
+ */
+function assertRoleRules(actor: Actor, me: MemberRow, them: MemberRow, role: RoomRole): void {
   // Phase 2 A2: agents hold member or guest only (room_members_agent_role CHECK too).
   if (them.memberType === "agent" && (role === "owner" || role === "mod")) throw new HttpError(403, AGENT_ROLES);
   // Compared on the stored row (canonical ids), not on what the request typed.
@@ -322,37 +414,6 @@ export async function changeRole(
     // row is checked too, so no id spelling can ever reach an update that leaves the room without an owner.
     throw new HttpError(409, "Make someone else owner to step down");
   }
-
-  if (them.role === role) return memberView(ctx.db, them);
-
-  // Repair (2026-12-02, verifier): a role change was never live, so a new mod's open tab gained its controls only on a
-  // reload. The changed rows' views are built inside the transaction and go out as member.updated after the commit (the
-  // old owner's row first on a hand-off, then the target's), to everyone in the room: roles are what the member list
-  // already shows them.
-  const changed = await ctx.db.transaction(async (tx) => {
-    // LOCK ORDER (core/common.ts): the room row before the two member rows, so a hand-off can't cross a post that
-    // holds both people's rows FOR SHARE (it mentioned them) while waiting on one of them.
-    await lockRoom(tx, roomId);
-    if (role === "owner") {
-      await tx
-        .update(roomMembers)
-        .set({ role: "mod" })
-        .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)));
-      await audit(tx, actor, "member.role", meta, roomId, `${keyOf(actor)}:mod`);
-    }
-    await tx
-      .update(roomMembers)
-      .set({ role })
-      .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, target.type), eq(roomMembers.memberId, target.id)));
-    await audit(tx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
-    const views = role === "owner" ? [await memberView(tx, { ...me, role: "mod" })] : [];
-    views.push(await memberView(tx, { ...them, role }));
-    return views;
-  });
-  const at = new Date().toISOString();
-  for (const view of changed) await publish(ctx, { event: "member.updated", roomId, data: view, at });
-  if (them.memberType === "agent") await announceAgentAccess(ctx, them.memberId, "permissions"); // A2: its standing changed
-  return changed[changed.length - 1];
 }
 
 // ---------------------------------------------------------------- S4 direct messages
@@ -360,6 +421,11 @@ export async function changeRole(
 // is never stored: every read shows the other person's display name as it is right now, plus dmWith.
 
 const DM_CANT_LEAVE = "You can't leave a direct message";
+// Named once, since leaveRoom and changeRole give them twice: before the transaction and again under the room lock
+// (outside review 2026-12-02, H5).
+const OWNER_CANT_LEAVE = "Hand the room to someone else before leaving";
+const MODS_ONLY_ROLES = "Only the owner or a mod can change roles";
+const NO_SUCH_MEMBER = "No such member";
 export const AGENT_ROLES = "Agents can only be members or guests";
 const DM_NO_ROLES = "Roles don't change in a direct message";
 

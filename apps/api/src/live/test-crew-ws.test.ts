@@ -403,9 +403,9 @@ describe("bug 22: every malformed frame gets a clean answer, never Internal erro
     ['{"op":"unsubscribe","roomIds":"x"}', { op: "error", error: "roomIds must be an array" }],
     ['{"op":"subscribe","roomIds":[null,5,{},[]]}', { op: "subscribed", roomIds: [], refused: [] }],
     ['{"op":"subscribe","roomIds":["not-a-room","\\u0000"]}', { op: "subscribed", roomIds: [], refused: ["not-a-room", "\u0000"] }],
-    ['{"op":"typing"}', { op: "error", error: "Subscribe to a room before typing in it" }],
-    ['{"op":"typing","roomId":null}', { op: "error", error: "Subscribe to a room before typing in it" }],
-    ['{"op":"typing","roomId":{"toLowerCase":1}}', { op: "error", error: "Subscribe to a room before typing in it" }],
+    ['{"op":"typing"}', { op: "error", error: "typing needs roomId: one room id" }],
+    ['{"op":"typing","roomId":null}', { op: "error", error: "typing needs roomId: one room id" }],
+    ['{"op":"typing","roomId":{"toLowerCase":1}}', { op: "error", error: "typing needs roomId: one room id" }],
     ['{"op":"typing","roomId":"\\ud800"}', { op: "error", error: "Subscribe to a room before typing in it" }],
   ];
 

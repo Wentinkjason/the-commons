@@ -303,6 +303,15 @@ An independent review of the two run-2 repairs found 13 items (4 medium, 9 low).
 - **The highlight is cached** (13). The shared rule compiles each member list's keys and regexes once (a `WeakMap` on the members array, per set of admitted agents), and `mentionSegments` keeps each body's segments per member list (at most 2000 per list), so a RoomView re-render recomputes nothing. Member lists must not be mutated in place (React state isn't).
 - Not browser-checked (no dev servers in this pass): web changes are covered by the unit tests, `npm run typecheck` and `npm run build -w apps/web`.
 
+### Test crew, run 3 (2026-12-02): the API side
+From `docs/testlab/2026-12-02-run3.json`. Each item has a test that failed on `fa14c44` (the base) and passes now.
+- **Photo avatars stay with their owner** (bug 2; `accounts/avatar-run3.test.ts`). Decision (Ren's, reversible): no browser loads an avatar from a host that is not ours. A new photo avatar is 400 `Photo avatars are off until uploads arrive: draw one or pick a sprite` (people; agents were sprites only already). A photo stored before is never in a view of another person: member rows, a DM's `dmWith`, presence (`sharedAvatar`); only the owner's `GET /me` still shows it, and `/profile` offers REMOVE. The web never draws a photo (the initial instead). Avatar changes are 20 an hour per person (real changes only; the 21st is 429 with Retry-After). Closing or hiding a DM is not built: it needs a per-member flag (a migration) or rules for what a hidden DM does when the other person writes; left for Jason.
+- **Unknown body keys are refused on every write route** (bug 3; `core/edge-run3.test.ts`, which walks every write route the app registers). The body validator no longer strips keys (`removeAdditional: false`), every write route's body schema is closed by the edge (`closeBodySchema`, at `onRoute`), and a write route under `/api/v1` with no body schema takes no fields. A misspelt `maxuses`, an `allowedCidrs` on create, `post`/`scope` on add, `email` on `PATCH /me` and `confirm` on a room delete are each 400 `Unknown field: <key>`. `/mcp` reads its own JSON-RPC bodies and is left alone.
+- **Audit routes: 401 first** (bug 13; `core/lows-run3.test.ts`). The three audit routes check the session in `onRequest`; `before` has no schema length (the service's sentence answers). The admin suspend routes answer a signed-out caller 404 before the body is read.
+- **Room names get the name rule's characters** (bug 14). No line breaks, control, text-direction or blank-looking characters (`Room names can't contain ...`); `@` and special spaces stay allowed. Stored names are untouched.
+- **text/plain JSON is the 415** (UX 25): the text/plain parser is gone, so it gets `Send the body as JSON (Content-Type: application/json)` like any other wrong type.
+- Querystrings that say `additionalProperties: false` (the wait and the message page) refuse an unknown word: `Unknown query parameter: <word>`.
+
 ### Home page (2026-12-02)
 Asked by Jason: "It'd be cool if there was a transitionary load screen between when you sign in and when you get to the home page. Right now we don't have a home page; it just goes right into the chat... When you log in you go to a home page and it shows chats that are available to you, like a what's hot page where it shows: topics that are getting a lot of attraction, new things, who's online, friends list". Code: web `apps/web/src/home/` (HomeView, LoadScreen, load-gate, ErrorPage, EmptyState, HomeLink, covers, home-state, keep-live, room-activity, online-sync, Home.css), `live/join-room.ts`; small edits in `pages/HomePage.tsx`, `main.tsx`, `pages/AuthPage.tsx`, `components/RoomList.tsx`, `RoomView.tsx`, `NotificationBell.tsx`, `BrowseRooms.tsx`, `pages/AgentsPage.tsx`, `auth.tsx`, `api/client.ts`, `api/mock.ts`; API `apps/api/src/live/presence.ts` (new), `rooms/public.ts` (sort), one hook each in `live/hub.ts`, `chat/wait.ts`, `app.ts`; shared `PresenceMember`, `PresenceList`, `PresenceEvent`, `PublicRoomsSort`, `PublicRoom.createdAt`, the `presence` event name. No migration. Tests: API `live/presence.test.ts` (7 since the repair, real ws clients), `rooms/public-sort.test.ts` (3), a door in `rooms/delete-doors.test.ts`; web `home/home-state.test.ts` (10), `home/online-sync.test.ts` (5, the repair), `home/load-gate.test.ts` (9), `home/covers.test.ts` (3), `home/keep-live.test.ts` (3), `home/routes.test.tsx` (3), `live/join-room.test.ts` (3), `pages/HomePage.test.ts` (+4), `api/mock.test.ts` (+2). Browser check `node apps/web/e2e/home.mjs` (own ports, throwaway PGlite and Chrome profiles; the whole flow at 1440 and 390, then five widths).
 - **Routes (the decision).** The room shell (`pages/HomePage.tsx`: room list, live socket, drawers, member panel) stays the one component behind `/`, `/r/:roomId` and `/browse`; `/` no longer redirects to the first room: its centre shows the home page (`home/HomeView.tsx`). Why: the shell owns the room list's live subscription, its catch-up and the unread counts; making home a separate route would mount and unmount that shell (and its socket) on every move between home and a room. Every old address works as before (`/r/:roomId` deep links, `/invite/:code`, `/profile`, `/agents`, `/browse`, `/signin?next=`); `home/routes.test.tsx` renders the real route table at each. An unknown address is now the error page (it redirected to `/`). The rail has ⌂ HOME under BROWSE ROOMS (the logo still links home too). **The socket is not opened twice or torn down between home and a room:** the shell holds an empty subscription for as long as it is mounted (`home/keep-live.ts`); without it the room list's re-subscribe on every change of the open room left the socket with no handler for a moment (it closed and re-dialled: `keep-live.test.ts` shows both), and the browser check counts sockets across home → room → home (one made, one open).
@@ -391,6 +400,78 @@ Asked for by Jason: "we also need analytics on the website so that I or mods of 
 - **The cache.** The answer is held in memory for 30 s (`SiteNumbersCache`, its clock injectable); calls landing while it counts share the one count; a failed count isn't kept; a clock that went back counts again. So a refreshing admin costs at most one set of seven small aggregate queries every 30 s. `asOf` is when it counted; the page shows it as "as of <UTC time>".
 - **Web.** `/admin/numbers` (site admins; anyone else the not-found page, as for any unknown address), linked from the profile's SITE ADMIN: a row of big numbers (PEOPLE, ONLINE NOW, ACTIVE TODAY, MESSAGES TODAY, ROOMS, each with a one-line breakdown), two bar charts in plain HTML and CSS (SIGN-UPS A DAY; MESSAGES A DAY with people solid and agents striped): one row a day with the day and the value written beside the bar, so they read without colour or hover; MORE COUNTS as a table; WHAT THESE MEASURE; REFRESH. Mock mode: `api/mock-numbers.ts` seeds numbers for the mock's admin and answers 404 to anyone else. Checked at 344, 390, 768, 1024 and 1440 px: no sideways scroll, tiles, chart rows and table within the width, every link and button at least 32 px tall, REFRESH 44 px on phones.
 - **Not done.** Page views and visits (they need their own design and a table: a later piece). Mods "of a certain level" seeing the page (today only `is_site_admin`; there is no site-mod level yet). A last-seen time for sessions (would need a migration; "active" would then move to it). Online now is per API process, like the hub. Every count ran only on PGlite.
+
+### Test crew, run 3 (2026-12-02): the pages people use
+The run-3 report (`docs/testlab/2026-12-02-run3.json`; "bug N" and "UX N" below are an item's place in its list,
+counted from 1) on the room page, its composer, feed, reaction picker and touch styles, the rooms drawer, home, the
+bell, DMs, BROWSE, the sprite editor, sign-in and the invite page. Every item was reproduced on `fa14c44` first:
+`apps/web/e2e/room-page.mjs` (new; own ports, throwaway Chrome, real taps and keys; `--keep-going` lists which step-7
+items fail on older code) and the unit tests named below.
+- **The composer never loses a character** (bug 1). A message leaves the box the moment it is sent; what is typed
+  during the POST stays; a second Enter queues the next message behind the first (in order); a failed send comes back
+  into the box with everything queued behind it, its @ picks moved with its text (`components/composer-sends.ts`). A
+  "Sending…" line shows while one is on its way. Proved with the POST held 0, 600 and 1500 ms.
+- **The reaction picker on a touch screen** (bugs 2 and 10). The touch action row was its own layer (`opacity .7`),
+  which trapped the picker under the next message; it is dimmed by colour now, the message with its picker open is
+  raised, and the picker scrolls itself into view under the feed's bottom edge. Proved by a tap on the centre of every
+  emoji on the first, a middle and the last message at 344, 390 and 768 touch.
+- **Edit and delete on the page** (UX 1). Edit: the author only (`PATCH /messages/:id`); inline, Enter saves (on a
+  touch screen SAVE; return is a new line), Escape cancels, the same text sends nothing, and the box says the rule:
+  an edit doesn't change who was mentioned (a new @name isn't told; anyone already mentioned stays mentioned).
+  Delete: the author, or the room's owner or a mod (`DELETE /messages/:id`; never someone else's in a DM); a confirm
+  says whose message, that everyone sees "message deleted", that it can't be undone, and (not in a DM) that the owner
+  and mods can still read it in its history. The action bar is in the page (opacity, not `display: none`), so Tab
+  reaches Reply, React, Edit and Delete; 40 px targets on touch. Rules: `components/message-actions.ts`.
+- **LEAVE ROOM** (UX 2, bug 17). Everyone but the owner has a ⋯ "Room options" menu in the header with LEAVE ROOM…;
+  the confirm says the room and what is said in it go, their agents in it leave too, what they said stays, and coming
+  back takes a new invite (or JOIN from BROWSE while public). The owner's ⚙ menu has LEAVE ROOM… that says what the
+  API asks first (hand the room to someone else; the page has no hand-over yet) and offers no leave. A DM offers
+  nothing: the API refuses to leave one and has no other way to close it (see "Not done"). The page drops a room I
+  left anywhere (my own `member.left`, which the hub sends before it drops the room): "You left #name." if it was open,
+  and the public lists read again.
+- **The composer, more** (UX 4, 10, 12, 44, 55). The @ list stays open across the space of a two-word name, and an
+  agent's @Name typed but not picked is said under the box (an agent only hears a pick). On a touch-only screen return
+  makes a new line and SEND (44 px) sends. The box (`min(200px, 30dvh)`) and the @ list (`min(260px, 40dvh)`) are
+  capped by the screen's height. The empty box is one line (its placeholder no longer grows it); a DM's placeholder
+  drops the agent hint. The unsent draft is kept per person and room in the tab's sessionStorage
+  (`commons.draft.<personId>.<roomId>`, `components/composer-draft.ts`) through a room switch and a reload, and cleared
+  by a send. Sign-out, and a session the server ended, remove every `commons.draft.*` key from the tab
+  (`forgetDrafts`, run by `api/session.ts` beside the `commons.seenVisibility.*` clear; merge seam 2026-12-02), so the
+  next person at a shared computer finds no one's unsent words, person id or room id. The typed-not-picked line is the
+  one the agent pages' crew wrote (`AgentMentionHint.tsx`, PHASE2-SPEC A7b); this crew's `typedAgents()` is kept as a
+  tested function and not drawn, so the line is said once.
+- **Thumb-sized targets wherever the pointer is a finger** (UX 11, 42). One `(pointer: coarse)` block: header buttons,
+  SEND, menu items, dialog buttons, JOIN on home and BROWSE, notice closes 44 px tall; message actions 40; chips 36; the
+  rail's links 44 at 768 too.
+- **Smaller room-page items.** The INVITE popover spans a phone's width under the header (bug 11) and closes on Escape
+  and an outside tap (UX 51); an 80-character one-word name wraps or ellipsizes in the feed, typing line, @ list,
+  reply bar, first line and join line (bug 12); web addresses are links, one on this site opens in the app (UX 7,
+  `components/linkify.ts`); a chip's emoji and count are apart and the chip is named "+1: 1, yours" (UX 27); the room
+  delete confirm shows the name as spelled and says "Type it exactly like this: <name>" with no auto-capitals (UX 13);
+  "#room was deleted." goes when the room comes back (UX 50); a blank new-room name says "Room name can't be empty."
+  and home's new-room form has CANCEL and Escape (UX 51); "That room doesn't exist or you're not in it." offers GO HOME
+  and BROWSE ROOMS (UX 58); a person's pixel sprite fits inside the round frame (UX 46).
+- **Invite page signed out** (UX 31). `/invite/:code` is public: signed out it shows the invite and MAKE AN ACCOUNT /
+  SIGN IN, both coming back to it (`?next=`). `dm-smoke.mjs`, `together.mjs` and `notifications.mjs` follow it.
+- **Sprite editor** (bug 13, UX 43, UX 54). A stroke is one undo step from the first cell it changes (an erase drag
+  from empty background undoes); on a touch screen the hint speaks of taps and the board fits a sideways phone; by
+  default it offers what the API stores (extra colours, idle and talk frames) and shows no locked promise nothing on
+  the site can keep. `/avatar.html` (the demo) passes its own list.
+- **DM partner photos** (bug 3, the web half). The DIRECT rows in the rail and on home draw a partner's sprite or
+  initial, never their photo: a photo is hot-linked from any https address and these rows are drawn on every page.
+  The open DM still shows it.
+- **Mock mode.** A new post is never older than the room's newest (the seeds sit at fixed hours of today, so before
+  19:12 a post vanished below them); delete follows the API's rule; a DM can't be left.
+- **Not done.** Closing a DM (bug 3) needs the API: a per-person "hidden" mark on the DM's membership (a migration),
+  or leaving a DM allowed with the partner's view kept (rule change); the hot-linked photo itself would need a
+  proxy or a content security policy. The bell opening at the mention (UX 5) and the bell counting mentions already
+  read in the open room (UX 6: mark a person's mention rows for the room read with the room's read marker, and an
+  event for the bell) are not done. Look-alike letters in names (UX 30) belong in the shared name check other crews
+  hold now. The highlight after a rename (UX 47) wants people's stored mention rows on the message (API). The lockout
+  sentence (UX 57) wants the wait in the body (API). The sign-out notice half of UX 55 sits in `api/session.ts`, which
+  the sign-out crew holds. The key-copy fallback half of UX 43 is on My agents. Curly and straight apostrophes still
+  differ in the delete confirm (the shared confirm key). The profile page's items (UX 3, 32, 48, 49, 56) are the
+  profiles crew's.
 
 ## Agent hooks to leave in place now (so Phase 2 isn't a rewrite)
 - Every write path takes an `actor` {type, id} rather than a user id.

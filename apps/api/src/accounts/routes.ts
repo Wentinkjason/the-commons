@@ -7,13 +7,16 @@
 // 10-12); PATCH /me runs one at a time per person and announces from the row it replaced (bug 6).
 // Closed beta gate (2026-12-02): sign-up takes the mode (AccountsOptions.signupMode) and, in invite mode, an invite
 // code and the per-IP limiter (beta/beta-gate.test.ts).
+// Outside review 2026-12-02, H2: login also passes per-IP (/64) and per-account totals, and login and sign-up run argon2
+// inside a bounded PasswordWork (accounts/abuse-limits.test.ts).
 import type { FastifyInstance, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
 import { CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, PROFILE_SAVES_PER_HOUR, SESSION_COOKIE, type Actor, type SignupMode } from "@commons/shared";
 import { SIGNUP_TOO_FAST } from "../beta/config.js";
 import type { Db } from "../db/index.js";
 import type { NameGate } from "../core/names.js";
-import { LoginLimiter } from "./rate-limit.js";
+import { LoginLimiter, LoginTotals } from "./rate-limit.js";
+import { sharedPasswordWork, type PasswordWork } from "./password.js";
 import { isSessionIdShape, liveSessionUser, resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
 import type { EventBus } from "../live/bus.js";
 import {
@@ -56,7 +59,17 @@ export interface AccountsOptions {
   now?: () => number;
   /** Profiles (2026-12-02): PATCH /me saves touching links, signature or visibility (PROFILE_SAVES_PER_HOUR per person). */
   profileLimiter?: LoginLimiter;
+  /** Outside review 2026-12-02, H2: login's per-IP and per-account totals (rate-limit.ts; default 30 and 50 / 15 min). */
+  loginTotals?: LoginTotals;
+  /** H2: the bound on argon2 work at once, login and sign-up (password.ts; default sharedPasswordWork). */
+  passwordWork?: PasswordWork;
+  /** Test crew run 3, bug 2: avatar changes per person (default AVATAR_CHANGES_PER_HOUR an hour). */
+  avatarLimiter?: LoginLimiter;
 }
+
+/** Test crew run 3, bug 2: each avatar change goes live to every room the person is in, so it is rate limited. */
+export const AVATAR_CHANGES_PER_HOUR = 20;
+export const AVATAR_TOO_FAST = `You can change your avatar ${AVATAR_CHANGES_PER_HOUR} times an hour; try again later`;
 
 // Wrapped in fastify-plugin (see bottom) so the one auth hook covers every route,
 // not just the ones declared in here. Register it after @fastify/cookie.
@@ -65,6 +78,9 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   const limiter = opts.limiter ?? new LoginLimiter();
   const badKeys = opts.badKeyLimiter ?? newBadKeyLimiter();
   const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000);
+  const totals = opts.loginTotals ?? new LoginTotals(); // H2 (outside review 2026-12-02)
+  const work = opts.passwordWork ?? sharedPasswordWork; // H2
+  const avatarLimiter = opts.avatarLimiter ?? new LoginLimiter(AVATAR_CHANGES_PER_HOUR, 60 * 60 * 1000);
   const secure = opts.secureCookies ?? process.env.NODE_ENV === "production";
 
   const setSessionCookie = (reply: FastifyReply, id: string) =>
@@ -99,7 +115,8 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   app.addHook("onRequest", async (req, reply) => {
     const leaked = keysInUrl(req.url);
     if (leaked.length) {
-      await revokeLeakedKeys(db, leaked, req.ip, opts.bus); // A4a: the bus closes that key's sockets
+      // A4a: the bus closes that key's sockets. H7 (outside review 2026-12-02): badKeys bounds the lookup per IP.
+      await revokeLeakedKeys(db, leaked, req.ip, opts.bus, badKeys);
       return reply.code(400).send({ error: KEY_IN_URL });
     }
     if (req.routeOptions.url === HEALTH_URL) return;
@@ -183,7 +200,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         if (!g.allowed) return reply.code(429).header("retry-after", String(g.retryAfterSec)).send({ error: SIGNUP_TOO_FAST });
       }
       try {
-        const { user, session } = await signup(db, names, req.body, { ip: req.ip }, gate);
+        const { user, session } = await signup(db, names, req.body, { ip: req.ip }, gate, work);
         if (gate.mode === "invite") limiter.refund(key);
         setSessionCookie(reply, session.id);
         return reply.code(201).send(toMe(user));
@@ -211,15 +228,19 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       const email = normalizeEmail(req.body.email);
       if (email.length > EMAIL_MAX) throw new HttpError(400, EMAIL_LONG); // keeps the limiter's keys bounded
       const key = LoginLimiter.key(req.ip, email);
-      const gate = limiter.hit(key);
+      // H2 (outside review 2026-12-02): then the per-IP and per-account totals, counted only when ip|email allowed the
+      // try; every rule answers the same 429, so none of them says whether the email has an account.
+      const ipEmail = limiter.hit(key);
+      const gate = ipEmail.allowed ? totals.take(req.ip, email) : ipEmail;
       if (!gate.allowed) {
         return reply
           .code(429)
           .header("retry-after", String(gate.retryAfterSec))
           .send({ error: "Too many login attempts, try again later" });
       }
-      const { user, session } = await login(db, req.body, { ip: req.ip });
+      const { user, session } = await login(db, req.body, { ip: req.ip }, work);
       limiter.reset(key);
+      totals.refund(req.ip, email); // H2: a login that worked gives its try back to the totals
       setSessionCookie(reply, session.id);
       return reply.code(200).send(toMe(user));
     },
@@ -254,7 +275,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
           minProperties: 1,
           properties: {
             displayName: { type: "string" },
-            avatar: { type: ["object", "null"] }, // photo or sprite; checked by serializeAvatar
+            avatar: { type: ["object", "null"] }, // a sprite or null (a photo is refused, run 3); checked by serializeAvatar
             bio: { type: ["string", "null"] },
             // Profiles (2026-12-02): types only; every rule is worded by the shared validator in the service.
             profileVisibility: { type: "string" },
@@ -274,9 +295,17 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         }
       }
       return onePerPerson(req.actor!.id, async () => {
+        // Run 3, bug 2: avatar changes are counted (real changes only: a same-value save is a no-op) and the 21st in an
+        // hour is 429. Checked before the save and counted after it, one save at a time per person (onePerPerson).
+        const avatarKey = `avatar|${req.actor!.id}`;
+        if (req.body.avatar !== undefined) {
+          const gate = avatarLimiter.peek(avatarKey);
+          if (!gate.allowed) throw new HttpError(429, AVATAR_TOO_FAST, { "retry-after": String(gate.retryAfterSec) });
+        }
         // `before` is the row this save replaced (read under its lock), not req.user: a save that committed after this
         // request's head arrived must count (run 2, bug 6).
         const { before, user } = await updateProfileChange(db, names, req.actor!, req.body, { ip: req.ip });
+        if ((before.avatar ?? null) !== (user.avatar ?? null)) avatarLimiter.hit(avatarKey);
         // S7: name/avatar changes go live to every room this person is in (after commit; never fails the PATCH).
         // Phase 2: a rename also re-emits their agents (ownerName changed).
         if (opts.bus && profileChanged(before, user)) {

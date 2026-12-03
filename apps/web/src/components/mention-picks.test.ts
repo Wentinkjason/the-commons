@@ -11,7 +11,7 @@
 // What makes it stale: mention-picks.ts changes shape, or the composer stops using it.
 import { describe, expect, it } from "vitest";
 import type { RoomMember } from "@commons/shared";
-import { insertMention, matchMembers, mentionQuery, mentionsToSend, remember, track, type Picked } from "./mention-picks";
+import { insertMention, matchMembers, mentionQuery, mentionsToSend, remember, track, typedAgents, type Picked } from "./mention-picks";
 
 const member = (type: "user" | "agent", id: string, name: string): RoomMember =>
   ({ type, id, name, role: "member", isAgent: type === "agent" });
@@ -184,5 +184,31 @@ describe("A7b: picks for members no longer in the room", () => {
     expect(d.sends([hal, samLee, halvard])).toEqual([{ type: "agent", id: "a1" }]); // Sam left
     // Same id string but another member type is someone else: not sent.
     expect(d.sends([member("user", "a1", "Hal"), sam])).toEqual([{ type: "user", id: "u1" }]);
+  });
+});
+
+// Test crew run 3 (UX 4, 2026-12-02): the @ list closed at the space of a two-word name, so Enter sent half a message;
+// a hand-typed agent name reached nobody and nothing said so.
+describe("run 3: two-word names and agents typed by hand", () => {
+  it("keeps the query open across a space while a member's name starts with it", () => {
+    expect(mentionQuery("hi @Sam L", 9, room)).toEqual({ start: 3, q: "sam l" });
+    expect(matchMembers(room, "sam l").map((m) => m.name)).toEqual(["Sam Lee"]);
+    expect(mentionQuery("hi @Sam Lee", 11, room)).toEqual({ start: 3, q: "sam lee" });
+    // No member's name goes on like that: closed, as before.
+    expect(mentionQuery("hi @Sam X", 9, room)).toBeNull();
+    expect(mentionQuery("hi @Sam L", 9)).toBeNull(); // without members, the old one-word rule
+    // A picked "@Sam Lee " followed by more words is not a query any more.
+    expect(mentionQuery("@Sam Lee hello", 14, room)).toBeNull();
+    // Picking from the open list replaces the whole partial.
+    const q = mentionQuery("hi @Sam L", 9, room)!;
+    expect(insertMention("hi @Sam L", 9, q, samLee)).toEqual({ text: "hi @Sam Lee ", caret: 12 });
+  });
+
+  it("names an agent typed by hand, not one picked, and never a person", () => {
+    expect(typedAgents("hey @Hal look", [], room)).toEqual(["Hal"]);
+    const d = new Draft().type("hey ").pick(hal).type("look");
+    expect(typedAgents(d.text, d.picked, room)).toEqual([]);
+    expect(typedAgents("hey @Sam look", [], room)).toEqual([]); // a person: the server's typed rule reaches them
+    expect(typedAgents("hey @Halvard look", [], room)).toEqual([]); // a longer name, not Hal
   });
 });

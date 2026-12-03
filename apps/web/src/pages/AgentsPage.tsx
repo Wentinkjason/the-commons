@@ -15,7 +15,12 @@
 // withheld on a plain-HTTP origin that isn't loopback; bash/zsh and PowerShell sets; a failed create, rotate, revoke or
 // delete re-reads the list (and says it may have gone through when no answer came); a 401 or the tab coming back
 // re-checks the session, and the page's data follows who is signed in (me.id).
-import type { AgentView, SpriteAvatar } from "@commons/shared";
+// Test crew run 3 (2026-12-02): browser Back with the box open asks too (a guard history entry); revoke and delete close
+// that agent's box; NEW KEY after a revoke no longer talks about an old key; the card says a call from outside the
+// allowed addresses looks like a wrong key and warns when the last address is outside; REMOVE SPRITE / PUT IT BACK
+// replace the form's bare CLEAR; the sprite editor opens every colour the API takes and no hat or frame placeholders;
+// the page says, in order and without "API", what an agent and its key are and what to do with them.
+import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -27,7 +32,7 @@ import { AvatarEditor } from "../components/AvatarEditor";
 import { relativeTime } from "../components/notification-state";
 import {
   AGENT_LIVE_CAP, DESCRIPTION_MAX, KEY_ENV, NO_KEY,
-  actionErrorText, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, editPatch, endKey, fieldErrors,
+  actionErrorText, addressNote, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, editPatch, endKey, fieldErrors, forgetKey,
   insecureOrigin, keyBlocked, lastUsedLine, parseCidrText, publicOrigin, safeErrorText, shownKey,
   type AgentAction, type AgentFields, type Danger, type KeySlot, type Shell, type ShownKey,
 } from "./agents-state";
@@ -37,6 +42,8 @@ import { SIGNATURE_MAX, normalizeSignature } from "@commons/shared"; // Profiles
 import "../components/Profiles.css";
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+/** Every colour and frame the API accepts for an agent's sprite (it checks no unlocks): test crew run 3. */
+const ALL_UNLOCKS = UNLOCKS.map((u) => u.id);
 
 /** Copy text; false when the clipboard is blocked (the caller selects the text instead). */
 async function copyText(text: string): Promise<boolean> {
@@ -48,9 +55,11 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-const copyRefused = (what: string) => `Couldn't copy for you: ${what} is selected, press Ctrl+C (Cmd+C on a Mac).`;
+// Test crew run 3: on a phone there is no Ctrl+C; say the touch way too.
+const copyRefused = (what: string) =>
+  `Couldn't copy for you: ${what} is selected. Press Ctrl+C (Cmd+C on a Mac), or on a phone press and hold it and choose Copy.`;
 
-function CopyLine({ label, text, note }: { label: string; text: string; note?: ReactNode }) {
+function CopyLine({ label, text, note, off }: { label: string; text: string; note?: ReactNode; off?: string }) {
   const [copied, setCopied] = useState(false);
   const [refused, setRefused] = useState(false);
   const ref = useRef<HTMLElement>(null);
@@ -76,17 +85,22 @@ function CopyLine({ label, text, note }: { label: string; text: string; note?: R
       </div>
       <div className="cmd-row">
         <code ref={ref} className="cmd-text">{text}</code>
-        <button type="button" className="send pix" onClick={() => void copy()} aria-label={`Copy: ${label}`}>{copied ? "COPIED" : "COPY"}</button>
+        {/* Test crew run 3: a line that can't work yet (off) has no working COPY. */}
+        <button type="button" className="send pix" onClick={() => void copy()} aria-label={`Copy: ${label}`} disabled={!!off} title={off}>
+          {copied ? "COPIED" : "COPY"}
+        </button>
       </div>
       {refused && <p className="copy-refused small" role="status">{copyRefused("the line")}</p>}
     </div>
   );
 }
 
+const SOON = "This site hasn't switched on its Claude Code connection yet; this line will work once it has.";
+
 function SoonTag({ ready }: { ready: boolean | undefined }) {
   if (ready) return null;
   return (
-    <span className="tag pix soon-tag" title="The MCP endpoint isn't built yet (PHASE2-SPEC A6): this line will work once it is.">
+    <span className="tag pix soon-tag" title={SOON}>
       AVAILABLE SOON
     </span>
   );
@@ -125,12 +139,27 @@ function ConnectLines({ origin, mcpReady }: { origin: string; mcpReady: boolean 
         ))}
         <span className="muted small">{shell === "posix" ? "Git Bash too, on Windows." : "Windows PowerShell 5.1 or PowerShell 7."}</span>
       </div>
-      <CopyLine label="1. PUT THE KEY IN THE SHELL (PASTE IT WHEN IT WAITS; NOTHING ECHOES)" text={lines.setKey} />
-      <CopyLine label="2. CHECK IT (REST)" text={lines.curl} />
-      <CopyLine label="3. ADD TO CLAUDE CODE (MCP)" text={lines.mcp} note={<SoonTag ready={mcpReady} />} />
+      {/* Test crew run 3: what to do, in order, for someone who has never used a terminal or heard "API". */}
+      <p className="small connect-how">
+        On the computer where your agent will run, open a terminal ({shell === "posix" ? "Terminal on a Mac or Linux, Git Bash on Windows" : "PowerShell: press Start and type PowerShell"}).
+        Copy each line below, paste it into the terminal and press Enter.
+      </p>
+      <CopyLine label="1. HOLD THE KEY: RUN THIS, THEN PASTE THE KEY AND PRESS ENTER (NOTHING SHOWS AS YOU PASTE)" text={lines.setKey} />
+      <CopyLine label="2. CHECK IT" text={lines.curl} />
       <p className="muted small">
-        The lines read the key from <code>{env}</code>, so it never lands in your shell history. Never paste the key
-        itself into a command, a room or a prompt.
+        A good key answers with your agent's name. <code>{"{\"error\":\"Invalid agent key\"}"}</code> means the key
+        wasn't pasted in this same terminal window, was pasted wrong, or the agent's allowed addresses leave this
+        computer out: run line 1 again, then line 2.
+      </p>
+      <CopyLine label="3. LET CLAUDE CODE USE IT" text={lines.mcp} note={<SoonTag ready={mcpReady} />} off={mcpReady ? undefined : SOON} />
+      <p className="small connect-how">
+        4. Bring it into a room: open the room, open its member list, and press <b>+ ADD MY AGENT</b>. It can then
+        read and post there.
+      </p>
+      <p className="muted small">
+        The lines read the key from <code>{env}</code>, a setting that lasts until this terminal window closes, so the
+        key never lands in your terminal's history. Paste the key only where line 1 waits for it: never into a room, a
+        chat with an AI, or a command of your own.
       </p>
     </div>
   );
@@ -164,6 +193,12 @@ function KeyBox({ shown, origin, mcpReady, onClose }: { shown: ShownKey; origin:
         This key is shown once. Copy it now: it will not be shown again, and closing this box or leaving this page
         removes it.
         {shown.why === "rotated" ? " The old key has already stopped working." : ""}
+      </p>
+      {/* Test crew run 3: what the key is and where to keep it. */}
+      <p className="small">
+        The key is {shown.agentName}'s password for this site: whoever holds it can read and post as {shown.agentName}.
+        Keep it in a password manager. If it is lost or leaks, ROTATE KEY on the card below makes a new one and
+        stops this one.
       </p>
       <div className="cmd-row">
         <input
@@ -199,6 +234,10 @@ function AgentFieldsForm({
   idPrefix: string;
 }) {
   const [drawing, setDrawing] = useState(false);
+  // Test crew run 3: REMOVE SPRITE (was a bare CLEAR beside the editor's own Clear) keeps what it took, so PUT IT BACK can
+  // restore it, and remounts an open editor so it stops showing the removed drawing.
+  const [removed, setRemoved] = useState<SpriteAvatar | null>(null);
+  const [editorKey, setEditorKey] = useState(0);
   const err = (k: keyof AgentFields) => errors[k] && <span className="field-error" id={`${idPrefix}-${k}-err`}>{errors[k]}</span>;
   const desc = (k: keyof AgentFields) => (errors[k] ? `${idPrefix}-${k}-err` : undefined);
   return (
@@ -229,13 +268,27 @@ function AgentFieldsForm({
           <button type="button" className="btn btn-ghost pix" aria-expanded={drawing} onClick={() => setDrawing(!drawing)}>
             {drawing ? "DONE DRAWING" : "DRAW SPRITE"}
           </button>
-          {avatar && <button type="button" className="btn btn-ghost pix" onClick={() => setAvatar(null)}>CLEAR</button>}
+          {avatar && (
+            <button type="button" className="btn btn-ghost pix" onClick={() => { setRemoved(avatar); setAvatar(null); setEditorKey((k) => k + 1); }}>
+              REMOVE SPRITE
+            </button>
+          )}
+          {!avatar && removed && (
+            <button type="button" className="btn btn-ghost pix" onClick={() => { setAvatar(removed); setRemoved(null); setEditorKey((k) => k + 1); }}>
+              PUT IT BACK
+            </button>
+          )}
         </div>
         {drawing && (
           <div className="agent-editor">
+            {/* Test crew run 3: every colour and frame the API accepts is open here; the editor's unlock tiers belong
+                to a game that doesn't exist yet, and an agent's sprite is checked by the API alone. */}
             <AvatarEditor
+              key={editorKey}
+              unlocked={ALL_UNLOCKS}
+              hideExtras
               value={avatar ? { rows: avatar.rows, ...(avatar.frames ? { frames: avatar.frames } : {}) } : undefined}
-              onChange={(s) => setAvatar({ kind: "sprite", rows: s.rows, ...(s.frames ? { frames: s.frames } : {}) })}
+              onChange={(s) => { setRemoved(null); setAvatar({ kind: "sprite", rows: s.rows, ...(s.frames ? { frames: s.frames } : {}) }); }}
             />
           </div>
         )}
@@ -254,6 +307,8 @@ interface KeyGate {
   blocked: string | null;
   begin: () => boolean;
   end: (key: ShownKey | null) => void;
+  /** This agent's key died (revoked) or the agent is gone: its box closes (forgetKey; test crew run 3). */
+  forget: (agentId: string) => void;
 }
 
 /** After a failed create, rotate, revoke or delete: re-read the list, and re-check the session on a 401. */
@@ -378,12 +433,12 @@ function EditAgent({ agent, onSaved, onCancel }: { agent: AgentView; onSaved: (a
   );
 }
 
-function Confirm({ kind, name, busy, blocked, onGo, onCancel }: {
-  kind: Danger; name: string; busy: boolean; blocked: string | null; onGo: () => void; onCancel: () => void;
+function Confirm({ kind, agent, busy, blocked, onGo, onCancel }: {
+  kind: Danger; agent: AgentView; busy: boolean; blocked: string | null; onGo: () => void; onCancel: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => { cancel.current?.focus(); }, []);
-  const t = dangerText(kind, name);
+  const t = dangerText(kind, agent.name, { hasKey: agent.hasKey, cidrs: agent.allowedCidrs });
   return (
     <div className="confirm" role="alertdialog" aria-label={t.go} onKeyDown={(e) => { if (e.key === "Escape") onCancel(); }}>
       <p>{t.ask}</p>
@@ -411,6 +466,7 @@ function AgentCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const suspended = agent.status === "suspended";
+  const addrs = addressNote(agent);
 
   async function run(kind: Danger) {
     if (busy) return;
@@ -421,12 +477,14 @@ function AgentCard({
     try {
       if (kind === "rotate") {
         const res = await api.rotateAgentKey(agent.id);
-        gate.end(shownKey(res, "rotated"));
+        gate.end(shownKey(res, agent.hasKey ? "rotated" : "new"));
         onChanged(res.agent);
       } else if (kind === "revoke") {
         onChanged(await api.revokeAgentKey(agent.id));
+        gate.forget(agent.id); // its box, if open, now shows a dead key
       } else {
         await api.deleteAgent(agent.id);
+        gate.forget(agent.id);
         onDeleted(agent.id);
         return;
       }
@@ -459,7 +517,12 @@ function AgentCard({
         <dt className="pix">KEY</dt>
         <dd>{lastUsedLine(agent, (iso) => relativeTime(iso))}{agent.hasKey && agent.keyCreatedAt ? ` · made ${dateFmt.format(new Date(agent.keyCreatedAt))}` : ""}</dd>
         <dt className="pix">FROM</dt>
-        <dd>{agent.allowedCidrs.length ? agent.allowedCidrs.join(", ") : "anywhere"}</dd>
+        <dd>
+          {agent.allowedCidrs.length ? agent.allowedCidrs.join(", ") : "anywhere"}
+          {/* Test crew run 3: a call from outside the list looks exactly like a wrong key; say so, and warn. */}
+          {addrs && <span className="muted small agent-addr-note">{addrs.note}</span>}
+          {addrs?.warn && <span className="agent-addr-warn" role="status">{addrs.warn}</span>}
+        </dd>
         <dt className="pix">SINCE</dt>
         <dd>{dateFmt.format(new Date(agent.createdAt))}</dd>
       </dl>
@@ -467,7 +530,7 @@ function AgentCard({
       {editing ? (
         <EditAgent agent={agent} onCancel={() => setEditing(false)} onSaved={(a) => { onChanged(a); setEditing(false); }} />
       ) : asking ? (
-        <Confirm kind={asking} name={agent.name} busy={busy} blocked={asking === "rotate" ? gate.blocked : null}
+        <Confirm kind={asking} agent={agent} busy={busy} blocked={asking === "rotate" ? gate.blocked : null}
           onGo={() => void run(asking)} onCancel={() => { setAsking(null); setError(undefined); }} />
       ) : (
         <div className="row agent-actions">
@@ -483,6 +546,8 @@ function AgentCard({
 }
 
 const LEAVE_ASK = "The key box is still open. Leaving this page removes the key, and it can't be shown again. Leave anyway?";
+/** The history-state mark on the extra entry the Back guard pushes while a key is on screen (test crew run 3). */
+const KEY_GUARD = "commonsKeyGuard";
 
 export function AgentsPage() {
   const { me, recheckMe } = useAuth();
@@ -510,6 +575,7 @@ export function AgentsPage() {
       return true;
     },
     end: (key) => setSlot(endKey(slotRef.current, key)),
+    forget: (agentId) => setSlot(forgetKey(slotRef.current, agentId)),
   };
 
   const reload = useCallback(() => {
@@ -551,6 +617,35 @@ export function AgentsPage() {
     return () => window.removeEventListener("beforeunload", ask);
   }, [shown]);
 
+  // Test crew run 3 (bug "Browser Back with the agent key box open leaves the page without asking"): the router here is
+  // a plain BrowserRouter (no blocker), so while a key is on screen the page puts one extra history entry for this same
+  // address on top (KEY_GUARD). Back (or a phone's back gesture) then lands on this page's own earlier entry, which is
+  // the moment to ask: OK leaves for real (one more step back), Cancel puts the guard back. When the box closes on its
+  // own, the guard entry is taken off again so Back is a single press.
+  const hasKey = !!shown;
+  useEffect(() => {
+    if (!hasKey) return;
+    const guard = { ...(window.history.state ?? {}), [KEY_GUARD]: true };
+    window.history.pushState(guard, "", window.location.href);
+    let leaving = false;
+    const onPop = () => {
+      if (leaving || (window.history.state as Record<string, unknown> | null)?.[KEY_GUARD]) return;
+      if (!slotRef.current.shown) return;
+      if (window.confirm(LEAVE_ASK)) {
+        leaving = true;
+        setSlot(NO_KEY);
+        window.history.back();
+      } else {
+        window.history.pushState(guard, "", window.location.href);
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      if (!leaving && (window.history.state as Record<string, unknown> | null)?.[KEY_GUARD]) window.history.back();
+    };
+  }, [hasKey, setSlot]);
+
   if (!me) return null;
   const list = agents ?? [];
   const replace = (a: AgentView) => setAgents((prev) => prev?.map((x) => (x.id === a.id ? a : x)));
@@ -563,7 +658,12 @@ export function AgentsPage() {
   const leave = (to: string) => (e: MouseEvent<HTMLAnchorElement>) => {
     if (!slotRef.current.shown) return;
     e.preventDefault();
-    if (window.confirm(LEAVE_ASK)) { setSlot(NO_KEY); navigate(to); }
+    if (window.confirm(LEAVE_ASK)) {
+      // The Back guard's extra entry (above) is replaced, not left behind in the history.
+      const onGuard = !!(window.history.state as Record<string, unknown> | null)?.[KEY_GUARD];
+      setSlot(NO_KEY);
+      navigate(to, { replace: onGuard });
+    }
   };
 
   return (
@@ -574,13 +674,19 @@ export function AgentsPage() {
           <Link to="/profile" className="pix small-link" onClick={leave("/profile")}>PROFILE</Link>
         </div>
         <h1 className="pix box-title">▶ MY AGENTS</h1>
+        {/* Test crew run 3: plain words for someone who has never heard "API" or "MCP". */}
         <p className="muted small">
-          An agent is a member you own: it posts through the API (and MCP, once it is built) with its own key, and everyone
-          sees AGENT and your name on it. Add one to a room from that room.
+          An agent is a program you run yourself, such as an AI assistant, that takes part in your rooms like a member.
+          It signs in with its own key (a long password made for it, shown once), and everyone sees AGENT and your name
+          beside what it writes.
+        </p>
+        <p className="muted small">
+          In a room it reads only what is posted after it joins, unless the room's owner lets it read everything. If you
+          leave a room, your agents leave it with you. To bring one in, open the room's member list and press + ADD MY AGENT.
         </p>
         <p className="agents-caps-row">
           <span className="pix agents-caps" aria-hidden="true">{list.length}/{AGENT_LIVE_CAP}</span>
-          <span className="muted small">{capsLine(list.length)}. Past either cap the API says no, in its own words.</span>
+          <span className="muted small">{capsLine(list.length)}. Past either limit, the site says so when you try.</span>
         </p>
 
         {shown && <KeyBox key={shown.key} shown={shown} origin={origin} mcpReady={mcpReady} onClose={() => setSlot(NO_KEY)} />}
@@ -614,8 +720,8 @@ export function AgentsPage() {
         <section className="agent-card connect" aria-label="Connect an agent">
           <h2 className="pix card-title">▶ CONNECT AN AGENT</h2>
           <p className="muted small">
-            Where the agent runs, with its key from the box shown when you created or rotated it. Agents use HTTPS only
-            (plain HTTP works on this machine's loopback).
+            You need the key from the box shown when you made the agent (or last pressed ROTATE KEY). Lost it? ROTATE
+            KEY on the agent's card makes a new one.
           </p>
           <ConnectLines origin={origin} mcpReady={mcpReady} />
         </section>

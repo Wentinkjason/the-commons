@@ -16,6 +16,14 @@ export interface GateState { phase: GatePhase; failed: boolean }
 export const LOAD_CAP_MS = 4000;
 /** The cross-fade to the page underneath (none under prefers-reduced-motion). */
 export const FADE_MS = 450;
+/**
+ * The shortest the picture stays up before a signed-in page: one loop of the chess animation (public/art/chess-night.gif,
+ * 9 frames of 240 ms, measured 2026-12-02). Jason, 2026-12-02, in the room: "when I refresh the page a image hows but it
+ * onlt a like 2 sec ... time it to the gif one loop?". Not applied under prefers-reduced-motion (a still frame shows
+ * there), to a visitor who turns out to be signed out, or to a failed load. Stale when the animation file changes:
+ * measure it again.
+ */
+export const LOAD_MIN_MS = 2160;
 
 export type GateTimer = (fn: () => void, ms: number) => () => void;
 const realTimer: GateTimer = (fn, ms) => {
@@ -38,13 +46,16 @@ export interface LoadGate {
   failed(): void;
 }
 
-export function createLoadGate(opts: { setTimer?: GateTimer; capMs?: number; fadeMs?: number; reducedMotion?: () => boolean } = {}): LoadGate {
+export function createLoadGate(opts: { setTimer?: GateTimer; capMs?: number; minMs?: number; fadeMs?: number; reducedMotion?: () => boolean } = {}): LoadGate {
   const setTimer = opts.setTimer ?? realTimer;
   const capMs = opts.capMs ?? LOAD_CAP_MS;
   const fadeMs = opts.fadeMs ?? FADE_MS;
   const reduced = opts.reducedMotion ?? prefersReducedMotion;
   let st: GateState = { phase: "off", failed: false };
+  const minMs = opts.minMs ?? LOAD_MIN_MS;
   let expectData = false;
+  let held = false; // inside the first minMs of a showing
+  let waiting = false; // a leave arrived while held: go when the hold ends
   const listeners = new Set<() => void>();
   const timers: (() => void)[] = [];
   const clear = () => { while (timers.length) timers.pop()!(); };
@@ -52,8 +63,9 @@ export function createLoadGate(opts: { setTimer?: GateTimer; capMs?: number; fad
     st = next;
     listeners.forEach((fn) => fn());
   };
-  const leave = () => {
+  const leave = (now = false) => {
     if (st.phase !== "showing") return;
+    if (held && !now && !reduced()) { waiting = true; return; }
     clear();
     if (reduced()) { set({ ...st, phase: "gone" }); return; }
     set({ ...st, phase: "leaving" });
@@ -69,12 +81,16 @@ export function createLoadGate(opts: { setTimer?: GateTimer; capMs?: number; fad
       clear();
       expectData = want;
       set({ phase: "showing", failed: false });
-      timers.push(setTimer(leave, capMs));
+      held = minMs > 0;
+      waiting = false;
+      if (held) timers.push(setTimer(() => { held = false; if (waiting) leave(); }, minMs));
+      timers.push(setTimer(() => leave(true), capMs));
     },
     authSettled(signedIn) {
-      if (!signedIn || !expectData) leave();
+      if (!signedIn) leave(true); // nothing to wait for: the sign-in page shows at once
+      else if (!expectData) leave();
     },
-    dataReady: leave,
+    dataReady: () => leave(),
     failed() {
       if (st.phase !== "showing" && st.phase !== "leaving") return;
       clear();

@@ -38,7 +38,7 @@ import { InProcessBus } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
 import { isVisible, visibleSql, type VisibilityMeta } from "../core/access.js";
-import { BEFORE_AND_AFTER, KEY_IN_BODY, MENTION_SHAPE, READ_NOT_HERE, REPLY_NOT_HERE } from "./service.js";
+import { BEFORE_AND_AFTER, KEY_IN_BODY, MENTION_SHAPE, READ_NOT_HERE, REPLY_NOT_HERE, wrongMentionType } from "./service.js";
 import { findMentions } from "./mentions.js";
 import { NAME_TAKEN } from "../core/names.js";
 
@@ -543,7 +543,9 @@ describe("A3 mentions by id (rule 1)", () => {
     for (const ref of [userRef(outsider.id), agentRef(away.agent.id), userRef(agent.id), agentRef(q.id), userRef(unknown), agentRef(otherRoom)]) {
       const res = await postRes(q, roomId, "hi", [agentRef(agent.id), ref]);
       expect(res.statusCode, JSON.stringify(ref)).toBe(400);
-      expect(res.json()).toEqual({ error: `Not in this room: ${ref.id}` });
+      // Test crew run 3 (UX 36): an id that is a member here under the other type is told which type it is.
+      const asOther = ref.id === agent.id ? "agent" : ref.id === q.id ? "user" : undefined;
+      expect(res.json()).toEqual({ error: asOther ? wrongMentionType(ref.id, asOther) : `Not in this room: ${ref.id}` });
     }
     const shapes: [unknown, string][] = [
       [Array.from({ length: 21 }, () => agentRef(agent.id)), "mentions: at most 20"],

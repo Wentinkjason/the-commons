@@ -136,10 +136,12 @@ describe("DELETE /rooms/:id: every status code", () => {
     for (const [stored, typed] of [
       ["two  spaces", "two spaces"], ["a\tb", "a b"], ["a\nb", "a b"], ["a​b", "ab"], ["a ​ b", "a b"],
     ]) {
-      const made = await o.req("POST", "rooms", { name: `${stored} ${n}`, visibility: "private" });
+      // Test crew run 3 (bug 14): a new room name may not hold a tab or a line break any more, so these are written as
+      // a name stored before that rule (the case this repair is for) rather than created through the route.
+      const made = await o.req("POST", "rooms", { name: `legacy ${n}`, visibility: "private" });
       expect(made.statusCode, made.body).toBe(201);
-      expect(made.json().name).toBe(`${stored} ${n}`); // stored as typed at create
       const roomId = made.json().id as string;
+      await db.update(rooms).set({ name: `${stored} ${n}` }).where(eq(rooms.id, roomId));
       expect((await del(o, roomId, `${typed} ${n}`)).statusCode, JSON.stringify(stored)).toBe(204);
     }
     // Still not a looser match than that: another case, a missing space, an extra letter are all 400.
@@ -296,7 +298,7 @@ describe("what a delete closes", () => {
     expect((await bearer(key, "GET", `rooms/${roomId}`)).statusCode).toBe(200);
     access.length = 0;
     expect((await del(o, roomId, name)).statusCode).toBe(204);
-    expect(access).toEqual([{ agentId: agent.id, reason: "membership" }]);
+    expect(access).toEqual([{ agentId: agent.id, reason: "membership", roomId }]); // run 3, UX 32: the room rides along
     for (const u of [`rooms/${roomId}`, `rooms/${roomId}/messages`, `rooms/${roomId}/members`]) {
       expect((await bearer(key, "GET", u)).statusCode, u).toBe(404);
     }
@@ -448,7 +450,7 @@ describe("GET /rooms/deleted and POST /rooms/:id/restore", () => {
     expect(res.statusCode, res.body).toBe(200);
     const room = res.json() as Room;
     expect(room).toMatchObject({ id: roomId, name, myRole: "owner", agentSettings: { policy: "members", max: 7 } });
-    expect(access).toEqual([{ agentId: agent.id, reason: "membership" }]);
+    expect(access).toEqual([{ agentId: agent.id, reason: "membership", roomId }]); // run 3, UX 32: the room rides along
 
     expect((await o.req("GET", `rooms/${roomId}/members`)).json()).toEqual(membersBefore);
     expect((await o.req("GET", `rooms/${roomId}/messages`)).json()).toEqual(pageBefore);

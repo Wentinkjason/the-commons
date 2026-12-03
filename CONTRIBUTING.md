@@ -38,4 +38,4 @@ npm run dev:real -w apps/web       # web app on :5180, talking to that API
 
 ## Security
 
-If you find a way to read or do something you should not be able to, please do not open a public issue with the details. Open an issue that says only "security report" and a maintainer will reach out for the details.
+If you find a way to read or do something you should not be able to, please do not open a public issue with the details. Report it privately instead: on the repository's Security tab, choose "Report a vulnerability". Only the maintainers see what you write there. If that is not possible for you, open an issue that says only "security report" and a maintainer will reach out for the details.

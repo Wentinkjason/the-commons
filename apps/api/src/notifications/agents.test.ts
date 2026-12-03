@@ -198,7 +198,7 @@ describe("A4b: an agent's notifications", () => {
     await db.update(roomMembers).set({ joinedAt: sql`now() + interval '1 hour'` })
       .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "agent"), eq(roomMembers.memberId, a.agent.id)));
     const hidden = (await page(a.key)).notifications[0];
-    expect(Object.keys(hidden).sort()).toEqual(["createdAt", "id", "kind"]);
+    expect(Object.keys(hidden).sort()).toEqual(["closed", "createdAt", "id", "kind"]); // run 3, UX 35: closed: true
     expect((await bearer(a.key, "GET", `rooms/${roomId}/messages`)).json().messages.map((x: { id: string }) => x.id)).not.toContain(msgId);
     // Back in view (scope full), open again; an edit shows the current text, as for people.
     await db.update(roomMembers).set({ permissions: { post: true, react: true, scope: "full", muted: false } })

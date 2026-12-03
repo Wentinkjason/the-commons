@@ -20,6 +20,8 @@ import "./AvatarEditor.css";
 export interface AvatarEditorProps {
   value?: Sprite;
   unlocked?: string[];
+  /** Hide the hat and gold-frame preview options (My agents, test crew run 3: they are never saved). */
+  hideExtras?: boolean;
   onChange?(s: Sprite): void;
 }
 
@@ -100,7 +102,19 @@ function LockIcon() {
   );
 }
 
-export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorProps) {
+/**
+ * Test crew run 3 (UX 54): nothing on the site grants or checks an unlock yet, and the API stores the extra colours and
+ * the idle and talk frames for anyone, so by default the editor offers exactly that: what the API accepts. The crown
+ * and gold frame (preview-only cosmetics) are shown only when unlocked, never as a locked promise ("Win a game") that
+ * nothing can keep. The /avatar.html demo passes its own list.
+ */
+export const API_ACCEPTS = ["palette_plus", "idle_anim", "talk_frame"];
+
+/** Run 3 (UX 43): a finger has no right button and no Ctrl key. */
+const touchOnly = () => typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+
+export function AvatarEditor({ value, unlocked = API_ACCEPTS, hideExtras = false, onChange }: AvatarEditorProps) {
+  const touch = useMemo(touchOnly, []);
   const has = useCallback((id: string) => unlocked.includes(id), [unlocked]);
   const [grids, setGrids] = useState<Grids>(() => toGrids(value));
   const [frame, setFrame] = useState(0);
@@ -116,7 +130,7 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
 
   const undoStack = useRef<Grids[]>([]);
   const redoStack = useRef<Grids[]>([]);
-  const stroke = useRef<{ erase: boolean; last: string } | null>(null);
+  const stroke = useRef<{ erase: boolean; last: string; pushed: boolean } | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
   const gridsRef = useRef(grids);
   gridsRef.current = grids;
@@ -202,8 +216,15 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
     if (next === rows) return;
     const ng = g.slice();
     ng[frame] = next;
-    if (startOfStroke) commit(ng);
-    else setGrids(ng);
+    // Test crew run 3 (bug 13): a stroke is one undo step from the first cell it CHANGES. It used to push history only
+    // on the cell under the press, so a stroke starting on a cell it didn't change was folded into the stroke before
+    // it, and an erase drag starting on empty background could never be undone.
+    const s = stroke.current;
+    if (!s || !s.pushed) {
+      commit(ng);
+      if (s) s.pushed = true;
+    } else setGrids(ng);
+    gridsRef.current = ng; // the next cell of a fast drag builds on this one, not on the last render
   };
 
   const cellAt = (e: ReactPointerEvent): [number, number] | null => {
@@ -223,7 +244,7 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     const erase = e.button === 2;
-    stroke.current = { erase, last: `${c[0]},${c[1]}` };
+    stroke.current = { erase, last: `${c[0]},${c[1]}`, pushed: false };
     applyAt(c[0], c[1], erase, true);
   };
 
@@ -235,7 +256,7 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
     const key = `${c[0]},${c[1]}`;
     if (key === s.last) return;
     s.last = key;
-    // A stroke is one undo step: the first cell pushed history, the rest extend it.
+    // A stroke is one undo step: the first cell that changes pushes history, the rest extend it (applyAt).
     applyAt(c[0], c[1], s.erase, false);
   };
 
@@ -257,7 +278,8 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
     setText(t);
     try {
       await navigator.clipboard.writeText(t);
-      setStatus({ kind: "ok", lines: ["Copied. This is the exact body an agent would POST."] });
+      // Test crew run 3: the copied text is the sprite, not a request body; say how an agent sends it.
+      setStatus({ kind: "ok", lines: ["Copied. An agent sets this as its own picture by sending {\"avatar\": {\"kind\": \"sprite\", \"rows\": [...]}} with PATCH /api/v1/agents/me."] });
     } catch {
       setStatus({ kind: "ok", lines: ["Text is in the box below; clipboard access was blocked, so copy it from there."] });
     }
@@ -294,7 +316,7 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
 
   const rows = grids[frame] ?? grids[0];
   const tabs = FRAME_TABS.filter((t) => t.unlock === null || has(t.unlock));
-  const otherUnlocks = UNLOCKS.filter((u) => u.kind === "hat" || u.kind === "border");
+  const otherUnlocks = hideExtras ? [] : UNLOCKS.filter((u) => u.kind === "hat" || u.kind === "border");
 
   return (
     <div className="ave">
@@ -350,7 +372,7 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
             onPointerCancel={endStroke}
             onContextMenu={(e) => e.preventDefault()}
             role="grid"
-            aria-label="Pixel grid, 16 by 16. Click or drag to paint, right-click to erase."
+            aria-label={touch ? "Pixel grid, 16 by 16. Tap or drag to paint; the Eraser tool erases." : "Pixel grid, 16 by 16. Tap, click or drag to paint; the Eraser tool erases (so does a right-click)."}
           >
             {rows.map((row, y) =>
               row.split("").map((ch, x) => (
@@ -362,7 +384,11 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
               )),
             )}
           </div>
-          <p className="ave-hint">Click or drag to paint. Right-click erases. Ctrl+Z / Ctrl+Y undo and redo.</p>
+          {/* Test crew run 3: words for touch too (a long press doesn't erase; the Eraser does). A touch-only screen gets
+              the short touch words (UX 43); any other screen gets the words that cover a finger and a mouse both. */}
+          <p className="ave-hint">{touch
+            ? "Tap or drag to paint. Pick the Eraser to erase; Undo and Redo are the buttons above."
+            : "Tap, click or drag to paint. Pick the Eraser to erase (right-click works with a mouse). Undo and Redo are above (Ctrl+Z / Ctrl+Y on a keyboard)."}</p>
         </div>
 
         <div className="ave-right">
@@ -441,11 +467,7 @@ export function AvatarEditor({ value, unlocked = [], onChange }: AvatarEditorPro
                       />{" "}
                       {u.label}
                     </label>
-                  ) : (
-                    <span key={u.id} className="ave-lockedopt" title={`${u.how} to unlock`}>
-                      <LockIcon /> {u.label} <small>({u.how.toLowerCase()})</small>
-                    </span>
-                  ),
+                  ) : null, // run 3 (UX 54): no locked promise nothing on the site can keep
                 )}
             </div>
           </section>

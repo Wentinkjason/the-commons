@@ -21,6 +21,8 @@ import { Avatar } from "../components/Avatar";
 import { NameCardButton } from "../components/NameCard";
 import { NotificationBell } from "../components/NotificationBell";
 import { publicRoomMeta, visibilityTag } from "../live/public-rooms";
+import { EMPTY_ROOM_NAME } from "../components/RoomList";
+import { noPhoto } from "../components/DmList";
 import { joinPublicRoom } from "../live/join-room";
 import { RefusalText } from "../components/RefusalText";
 import { coverFor } from "./covers";
@@ -151,13 +153,14 @@ function Who({ m }: { m: PresenceMember }) {
   );
 }
 
-function NewRoomForm({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
+function NewRoomForm({ onCreate, onCancel }: { onCreate: (name: string) => Promise<void>; onCancel: () => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    // Test crew run 3 (UX 51): a blank name says why nothing happened; CANCEL and Escape close the form.
+    if (!name.trim()) { setError(EMPTY_ROOM_NAME); return; }
     setBusy(true);
     setError(undefined);
     try {
@@ -168,9 +171,11 @@ function NewRoomForm({ onCreate }: { onCreate: (name: string) => Promise<void> }
     }
   }
   return (
-    <form className="newroom home-newroom" onSubmit={submit}>
-      <input aria-label="New room name" placeholder="room name" value={name} maxLength={ROOM_NAME_MAX} autoFocus required onChange={(e) => setName(e.target.value)} />
+    <form className="newroom home-newroom" onSubmit={submit} noValidate>
+      <input aria-label="New room name" placeholder="room name" value={name} maxLength={ROOM_NAME_MAX} autoFocus
+        onChange={(e) => { setName(e.target.value); setError(undefined); }} onKeyDown={(e) => { if (e.key === "Escape" && !busy) onCancel(); }} />
       <button className="send pix" type="submit" disabled={busy}>{busy ? "…" : "CREATE"}</button>
+      <button className="btn btn-ghost pix home-newroom-cancel" type="button" onClick={onCancel} disabled={busy}>CANCEL</button>
       {error && <div className="compose-error" role="alert">{error}</div>}
     </form>
   );
@@ -265,7 +270,7 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
           {!rooms ? <p className="pix muted home-loading">LOADING…</p> : empty ? (
             <EmptyState art="empty-no-rooms" title="You're not in any rooms yet. Find a public one, or make your own.">
               <Link to="/browse" className="btn pix">BROWSE ROOMS</Link>
-              {making ? <NewRoomForm onCreate={onCreateRoom} /> : (
+              {making ? <NewRoomForm onCreate={onCreateRoom} onCancel={() => setMaking(false)} /> : (
                 <button type="button" className="btn btn-ghost pix" onClick={() => setMaking(true)}>+ NEW ROOM</button>
               )}
             </EmptyState>
@@ -282,7 +287,7 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
                       return (
                         <li key={r.id}>
                           <Link to={`/r/${r.id}`} className={`home-dm${r.unread ? " unread" : ""}`} aria-label={`Direct message with ${name}${r.unread ? `, ${r.unread} unread` : ""}`}>
-                            <Avatar name={name} isAgent={r.dmWith?.isAgent ?? false} avatar={r.dmWith?.avatar} size={26} />
+                            <Avatar name={name} isAgent={r.dmWith?.isAgent ?? false} avatar={noPhoto(r.dmWith?.avatar)} size={26} /* run 3, bug 3: no partner photo on home */ />
                             <span className="home-dm-name">{name}</span>
                             {unread && <span className="badge pix" aria-hidden="true">{unread}</span>}
                           </Link>

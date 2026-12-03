@@ -57,7 +57,7 @@ export type FeedChange = "first" | "restart" | "catchup" | "live" | "mine" | "ol
 export type RoomFeedApi = Pick<
   CommonsApi,
   "listMessages" | "postMessage" | "addReaction" | "removeReaction" | "subscribe" | "isLiveFor" | "onLiveChange"
->;
+> & Partial<Pick<CommonsApi, "editMessage" | "deleteMessage">>; // test crew run 3: edit and delete from the page
 
 /** Waits between failed newest-page reads; the last one repeats while the room is open. */
 export const CATCHUP_RETRY_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
@@ -72,6 +72,13 @@ export interface RoomFeed {
    */
   send(body: string, replyTo?: string, mentions?: MentionRef[]): Promise<void>;
   toggleReaction(m: MessageView, emoji: string): Promise<void>;
+  /**
+   * Test crew run 3 (UX 1): my edit of my own message. The answer is applied like a live message.edited (an older edit
+   * never wins, a delete sticks); rejects like api.editMessage (the edit box shows the error).
+   */
+  edit(m: MessageView, body: string): Promise<void>;
+  /** Test crew run 3 (UX 1): delete a message (mine, or anyone's as the room's owner or a mod; the API decides). */
+  remove(m: MessageView): Promise<void>;
   stop(): void;
 }
 
@@ -348,6 +355,21 @@ export function openRoomFeed(opts: {
       // As fresh as the moment I asked (not the moment the answer landed): a page asked for later is newer.
       stamp.set(m.id, sent);
       update(m.id, (x) => applyReactions(x, reactions), sent);
+    },
+
+    async edit(m, body) {
+      if (!api.editMessage) throw new Error("Editing isn't available here.");
+      const sent = ++tick;
+      const v = await api.editMessage(m.id, body);
+      if (stopped) return;
+      update(m.id, (x) => applyEdit(x, v, false), sent);
+    },
+
+    async remove(m) {
+      if (!api.deleteMessage) throw new Error("Deleting isn't available here.");
+      await api.deleteMessage(m.id);
+      if (stopped) return;
+      update(m.id, (x) => applyEdit(x, x, true), ++tick);
     },
 
     stop() {

@@ -46,6 +46,9 @@
   border: 3px solid var(--ave-cream); box-shadow: 0 0 0 3px var(--ave-navy), 0 0 0 6px var(--ave-line);
   background: var(--ave-panel); position: relative; margin: 6px;
   width: calc(100% - 12px);
+  /* Test crew run 3 (UX 43): on a sideways phone the square board was taller than the screen; cap it by the screen's
+     height. Two crews each capped it (100dvh - 60px and 70dvh - 12px); the smaller cap is kept, it satisfies both. */
+  max-width: calc(70dvh - 12px);
 }
 .ave-cell { box-shadow: inset 0 0 0 .5px rgba(59, 68, 137, .55); }
 .ave-cell.clear {

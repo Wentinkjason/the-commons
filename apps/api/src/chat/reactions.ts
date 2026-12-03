@@ -61,13 +61,16 @@ const WHOLE_RGI_EMOJI = new RegExp(String.raw`^\p{RGI_Emoji}+$`, "v");
  * shortcode like "+1"). The characters that glue an emoji sequence together are allowed only inside whole emoji.
  */
 export function validEmoji(e: string): boolean {
-  if (e.length < 1 || e.length > 64 || [...e].length > 16) return false;
+  if (e.length < 1 || e.length > MAX_EMOJI_UNITS || [...e].length > 16) return false;
   // Test crew run 2, bug 14: "." and ".." are dot segments to every URL parser (fetch, browsers), so a chip with that
   // name could never be toggled or removed by the web client.
   if (e === "." || e === "..") return false;
   if (EMOJI_GLUE.test(e)) return WHOLE_RGI_EMOJI.test(e);
   return !hasInvisible(e);
 }
+
+/** The longest reaction accepted, in UTF-16 code units. Also the MCP `react` schema's cap, and canonEmoji's. */
+export const MAX_EMOJI_UNITS = 64;
 
 const RGI_HERE = new RegExp(String.raw`\p{RGI_Emoji}`, "vy"); // sticky: an RGI emoji starting exactly at lastIndex
 
@@ -79,6 +82,9 @@ const RGI_HERE = new RegExp(String.raw`\p{RGI_Emoji}`, "vy"); // sticky: an RGI 
  * its VS16 form are one reaction, and rows stored under either spelling before this rule stay removable.
  */
 export function canonEmoji(e: string): string {
+  // Longer than validEmoji allows: never canonicalised (the loop below is quadratic in the input; outside review
+  // 2026-12-02, C1). An add is then refused by validEmoji's own length rule; a remove simply matches no row.
+  if (e.length > MAX_EMOJI_UNITS) return e;
   if (EMOJI_GLUE.test(e)) return e;
   let out = "";
   let rest = e;

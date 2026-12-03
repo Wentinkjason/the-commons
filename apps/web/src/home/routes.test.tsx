@@ -85,7 +85,10 @@ describe("routes (main.tsx)", () => {
     h.auth = { me: undefined, ready: true };
     expect(at("/")).toContain("NAVIGATE /signin?next=%2F");
     expect(at(`/r/${ROOM}`)).toContain(`NAVIGATE /signin?next=${encodeURIComponent(`/r/${ROOM}`)}`);
-    expect(at("/invite/abc123")).toContain(`NAVIGATE /signin?next=${encodeURIComponent("/invite/abc123")}`);
+    // Test crew run 3 (UX 31): an invite link opened signed out shows the invite (the API serves its preview without a
+    // session for this page), with the ways to make an account or sign in; it no longer bounces to a bare sign-in.
+    expect(at("/invite/abc123")).toContain("INVITE");
+    expect(at("/invite/abc123")).not.toContain("NAVIGATE");
     expect(at("/signin")).toContain("AUTH signin");
   });
 

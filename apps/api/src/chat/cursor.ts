@@ -10,6 +10,9 @@
 // What makes it stale: a cursor that must carry more than a seq (Phase 3's event log: widen the block, keep the tag), the
 // key being rotated (every open cursor turns 400 at once: agents start again from the head), or a second kind of server
 // secret (it gets its own row in server_secrets, never this key).
+// Test crew run 3 (2026-12-02, bug 4; chat/wait-run3.test.ts): the room set is sealed into the cursor too. A cursor from a
+// wait with roomIds, reused on a wait without them (or with others), skipped earlier unread messages in the other rooms for
+// good; now that is a worded 400 (wait.ts CURSOR_OTHER_ROOMS). Cursors given out before run 3 open as all-rooms cursors.
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/index.js";
@@ -33,30 +36,55 @@ export async function loadCursorKeys(db: Db): Promise<CursorKeys> {
   };
 }
 
-function agentTag(keys: CursorKeys, agentId: string): Buffer {
-  return createHmac("sha256", keys.tag).update(agentId).digest().subarray(0, 8);
+/**
+ * Bytes 8-16 of the block. Test crew run 3, bug 4: the room set a cursor was given for is part of it. Bytes 8-12 tag the
+ * agent; bytes 12-16 tag the room set. For "all my rooms" the 8 bytes are exactly the agent tag cursors carried before
+ * run 3 (HMAC of the agent id, first 8 bytes), so every cursor already given out still opens, as an all-rooms cursor.
+ */
+function tagFor(keys: CursorKeys, agentId: string, rooms: readonly string[] | undefined): Buffer {
+  const agent = createHmac("sha256", keys.tag).update(agentId).digest().subarray(0, 8);
+  if (!rooms) return agent;
+  const set = createHmac("sha256", keys.tag).update(`${agentId}|rooms:${[...rooms].sort().join(",")}`).digest();
+  return Buffer.concat([agent.subarray(0, 4), set.subarray(0, 4)]);
 }
 
-/** The cursor for `seq`, given to `agentId`. Deterministic: the same agent and seq always get the same string. */
-export function sealCursor(keys: CursorKeys, agentId: string, seq: number): string {
+/**
+ * The cursor for `seq`, given to `agentId` for a wait over `rooms` (undefined: all its rooms). Deterministic: the same
+ * agent, seq and room set always get the same string.
+ */
+export function sealCursor(keys: CursorKeys, agentId: string, seq: number, rooms?: readonly string[]): string {
   const block = Buffer.alloc(16);
   block.writeBigUInt64BE(BigInt(seq), 0);
-  agentTag(keys, agentId).copy(block, 8);
+  tagFor(keys, agentId, rooms).copy(block, 8);
   const c = createCipheriv("aes-256-ecb", keys.enc, null);
   c.setAutoPadding(false);
   return Buffer.concat([c.update(block), c.final()]).toString("base64url");
 }
 
-/** The seq a cursor stands for, or undefined when it isn't one this server gave this agent ("0" is the start). */
-export function openCursor(keys: CursorKeys, agentId: string, raw: string): number | undefined {
-  if (raw === START_CURSOR) return 0;
+/**
+ * What a cursor holds for a wait over `rooms` (undefined: all the agent's rooms): its seq; `otherRooms` when it is this
+ * agent's but was given for another room set (run 3, bug 4: reusing it would skip messages in rooms the other wait didn't
+ * read); undefined when this server didn't give it to this agent. "0" is the start for any room set.
+ */
+export function openCursorFor(
+  keys: CursorKeys, agentId: string, raw: string, rooms?: readonly string[],
+): { seq: number } | { otherRooms: true } | undefined {
+  if (raw === START_CURSOR) return { seq: 0 };
   if (!SEALED.test(raw)) return undefined;
   const bytes = Buffer.from(raw, "base64url");
   if (bytes.length !== 16 || bytes.toString("base64url") !== raw) return undefined; // one spelling per cursor
   const d = createDecipheriv("aes-256-ecb", keys.enc, null);
   d.setAutoPadding(false);
   const block = Buffer.concat([d.update(bytes), d.final()]);
-  if (!timingSafeEqual(block.subarray(8), agentTag(keys, agentId))) return undefined;
+  const want = tagFor(keys, agentId, rooms);
+  if (!timingSafeEqual(block.subarray(8, 12), want.subarray(0, 4))) return undefined; // not this agent's
+  if (!timingSafeEqual(block.subarray(12), want.subarray(4))) return { otherRooms: true };
   const seq = block.readBigUInt64BE(0);
-  return seq <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(seq) : undefined;
+  return seq <= BigInt(Number.MAX_SAFE_INTEGER) ? { seq: Number(seq) } : undefined;
+}
+
+/** The seq an all-rooms cursor stands for, or undefined when it isn't one this server gave this agent for all its rooms. */
+export function openCursor(keys: CursorKeys, agentId: string, raw: string): number | undefined {
+  const r = openCursorFor(keys, agentId, raw);
+  return r && "seq" in r ? r.seq : undefined;
 }

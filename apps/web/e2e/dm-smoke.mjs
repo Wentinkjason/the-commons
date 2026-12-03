@@ -166,8 +166,7 @@ async function main() {
     const link = await A.page.$eval(".invite-link", (el) => el.value);
     await A.page.click('button[aria-label="Close"]');
     await gotoReady(B.page, link.replace(/^https?:\/\/[^/]+/, base));
-    await B.page.waitForFunction(() => location.pathname === "/signin");
-    await clickText(B.page, "a", "Make an account");
+    await clickText(B.page, "a", "MAKE AN ACCOUNT"); // run 3 (UX 31): the invite page itself offers it, signed out
     await signup(B.page, "Blake", `blake-${stamp}@example.test`);
     await B.page.waitForFunction(() => location.pathname.startsWith("/invite/"));
     await clickText(B.page, "button", "JOIN ROOM");
@@ -219,7 +218,8 @@ async function main() {
 
     // B replies; A sees it live.
     await B.page.type(".compose textarea", "got it");
-    await B.page.keyboard.press("Enter");
+    // Test crew run 3 (UX 10): on a touch phone return makes a new line; SEND sends.
+    await B.page.tap(".compose .send");
     await textIn(A.page, ".feed", "got it");
     log("A saw B's reply live");
 

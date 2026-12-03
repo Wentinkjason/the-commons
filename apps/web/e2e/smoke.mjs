@@ -152,10 +152,9 @@ async function main() {
     log(`A made invite ${link}`);
     await A.page.click('button[aria-label="Close"]');
 
-    // B: open the invite link signed out -> sign-in page -> make an account (keeps ?next) -> join.
+    // B: open the invite link signed out -> the invite page itself -> make an account (keeps ?next) -> join.
     await gotoReady(B.page, link.replace(/^https?:\/\/[^/]+/, base));
-    await B.page.waitForFunction(() => location.pathname === "/signin");
-    await clickText(B.page, "a", "Make an account");
+    await clickText(B.page, "a", "MAKE AN ACCOUNT"); // run 3 (UX 31): the invite page itself offers it, signed out
     await signup(B.page, base, "Blake", `blake-${stamp}@example.test`);
     await B.page.waitForFunction(() => location.pathname.startsWith("/invite/"));
     await clickText(B.page, "button", "JOIN ROOM");

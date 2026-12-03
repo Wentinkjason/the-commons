@@ -8,7 +8,7 @@
 // routes here an agent reaches; a person there is 404). PATCH /agents/me is 6 an hour per agent (429).
 // What makes it stale: a new agent field (add it to the shared CreateAgentRequest/UpdateAgentRequest), or A5a's
 // agent limits taking over the self-edit limit.
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { CreateAgentRequest, UpdateAgentRequest, UpdateAgentSelfRequest } from "@commons/shared";
 import { PROFILE_SAVES_PER_HOUR } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
@@ -23,6 +23,14 @@ import { MAX_CIDRS } from "./cidr.js";
 export const SELF_EDITS_PER_HOUR = 6;
 export const ONLY_AVATAR = "An agent can change only its avatar and signature";
 export const newSelfEditLimiter =() => new LoginLimiter(SELF_EDITS_PER_HOUR, 60 * 60 * 1000);
+/** Test crew run 3 (UX 37): the agents' own routes with no credentials name the scheme, not the people's "Not signed in". */
+export const NO_AGENT_KEY = "No agent key: send it as Authorization: Bearer <key>";
+
+/** onRequest for the agents' own routes: requireActor, worded for agents (run 3, UX 37). */
+async function requireAgentCaller(req: FastifyRequest, reply: FastifyReply) {
+  if (!req.actor) return reply.code(401).send({ error: NO_AGENT_KEY });
+  return requireActor(req, reply);
+}
 
 export interface AgentsOptions extends Ctx {
   /** Override for tests; default SELF_EDITS_PER_HOUR per agent. */
@@ -53,17 +61,17 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
   const meta = (ip: string) => ({ ip });
 
   // ---- the agent itself (A1b). Static /agents/me wins over /agents/:id in the router, for every method.
-  app.get("/api/v1/agents/me", { onRequest: requireActor, config: { agents: true } }, async (req) => getAgentSelf(ctx, req.actor!));
+  app.get("/api/v1/agents/me", { onRequest: requireAgentCaller, config: { agents: true } }, async (req) => getAgentSelf(ctx, req.actor!));
 
   app.patch<{ Body: UpdateAgentSelfRequest }>(
     "/api/v1/agents/me",
     {
       config: { agents: true },
-      onRequest: requireActor, // run 2, bug 8: 401 before anything about the body
-      // Runs before the schema (which would strip unknown keys): no session 401, a person 404, and asking to change
-      // anything but the avatar is refused (400), not silently ignored.
+      onRequest: requireAgentCaller, // run 2, bug 8: 401 before anything about the body (run 3, UX 37: worded for agents)
+      // Runs before the schema: no key 401, a person 404, and asking to change anything but the avatar is refused (400)
+      // in this route's own words.
       preValidation: async (req, reply) => {
-        if (!req.actor) return reply.code(401).send({ error: "Not signed in" });
+        if (!req.actor) return reply.code(401).send({ error: NO_AGENT_KEY });
         if (req.actor.type !== "agent") return reply.code(404).send({ error: AGENT_NOT_FOUND });
         const body = req.body as unknown as Record<string, unknown> | null;
         const other = body && typeof body === "object" ? Object.keys(body).filter((k) => k !== "avatar" && k !== "signature") : [];

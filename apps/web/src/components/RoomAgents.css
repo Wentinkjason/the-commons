@@ -15,8 +15,8 @@
 .ra-agent.offline { opacity: .6; }
 .ra-agent-head { padding-bottom: 0; }
 .ra-name-btn { background: none; border: 0; padding: 6px 4px; margin: -4px 0 -4px -4px; min-height: 32px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-/* The name wraps instead of being cut ("Porch Bot 1…" twice told two agents apart from nothing). */
-.ra-agent-head .member-name { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+/* The name wraps instead of being cut ("Porch Bot 1…" twice told two agents apart from nothing); how it wraps is below. */
+.ra-agent-head .member-name { white-space: normal; overflow: visible; }
 .ra-pop-name { margin: 0; color: var(--cream); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ra-name-btn:hover, .ra-name-btn[aria-expanded="true"] { color: var(--accent); }
 .ra-abilities { margin: 2px 0 0 36px; font-size: 12px; line-height: 1.35; color: var(--dim); overflow-wrap: anywhere; }
@@ -53,10 +53,6 @@
 .ra-held h4 { margin-top: 12px; }
 .ra-add { margin-top: 6px; }
 .ra-add-btn { margin: 4px 0; min-height: 32px; }
-/* Repair (2026-12-02, verifier): a long agent name took the whole row and its owner shrank to nothing. The name now
-   wraps in what is left after the owner's share (at most 45%, at least 8 characters, ellipsis past that). */
-.ra-agent-head .member-name { flex: 1 1 0; }
-.ra-agent-head .owner { flex: 0 1 auto; min-width: min(8ch, 40%); max-width: 45%; }
 /* Fix (2026-12-02, Jason's photo of the lab's Lobby, TG 36623: "it makes their names go vertical"): with the name on
    one line with the AGENT tag and the owner, and allowed to break anywhere, a 250 px panel squeezed "Dov Relay" to one
    letter per line. The name now has the first line to itself and breaks only inside a word too long to fit; the tag
@@ -64,7 +60,10 @@
 .ra-agent-head { flex-wrap: wrap; row-gap: 0; }
 .ra-agent-head .member-name { flex: 1 1 calc(100% - 44px); overflow-wrap: break-word; }
 .ra-agent-head .tag { margin-left: 36px; }
-.ra-agent-head .owner { flex: 1 1 0; max-width: none; min-width: 0; }
+.ra-agent-head .owner { flex: 1 1 0; min-width: 0; }
+/* Test crew run 3 (2026-12-02): a HELD HERE row has no avatar, so its tag isn't indented past one. (The earlier
+   "owner's share, at most 45%" rules this block replaced are gone; the spec's A7b item 2 says how a name wraps.) */
+.ra-held-row .ra-agent-head .tag { margin-left: 0; }
 .ra-add-list li { display: flex; align-items: center; gap: 6px; padding: 3px 0; min-width: 0; font-size: 14px; }
 .ra-add-list .member-name { flex: 1 1 auto; min-width: 0; }
 .ra-add-list .ra-btn { flex: none; }
@@ -98,6 +97,9 @@
 .agent-line { align-self: center; max-width: 100%; margin: 4px 0; padding: 6px 10px; border: 2px dashed var(--line); color: var(--dim);
   font-size: 13px; text-align: center; overflow-wrap: anywhere; }
 .agent-line b { color: var(--cream); font-weight: 600; }
+
+/* Test crew run 3: the line under the message box when an agent is named by hand (AgentMentionHint.tsx). */
+.agent-mention-hint { margin: 0; padding: 4px 8px; font-size: 13px; line-height: 1.35; color: var(--accent); overflow-wrap: anywhere; }
 
 /* The ⚙ menu's AGENT SETTINGS line (RoomAgentSettings.tsx AgentSettingsMenuItem), beside DELETE ROOM. */
 .roommenu-item { background: none; border: 2px solid var(--line); color: var(--cream); font-size: 8px; padding: 8px; cursor: pointer; text-align: left; }

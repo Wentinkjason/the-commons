@@ -41,9 +41,17 @@ import { EditedMark } from "./MessageHistory";
 import { isAgentLine, mergeLines, useAgentLines } from "../live/agent-lines";
 // Profiles (2026-12-02): a message's author name and avatar open the name card (NameCard.tsx).
 import { NameCardButton } from "./NameCard";
+// Test crew run 3 (2026-12-02): Edit and Delete on a message for the people the API allows, the reaction picker on top
+// and in view on a touch screen (MessageActions.tsx), LEAVE ROOM for everyone but the owner (LeaveRoom.tsx), and the
+// composer's draft kept per person and room (composer-draft.ts).
+import { DeleteMessageDialog, MessageActionBar, MessageEditBox } from "./MessageActions";
+import { canDelete, canEdit, isMine } from "./message-actions";
+import { RoomOptions } from "./LeaveRoom";
+import { draftKeyOf } from "./composer-draft";
+import { linkPieces } from "./linkify";
+import { Link } from "react-router-dom";
 
 const PAGE = 50;
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
 const TYPING_TTL = 5000;
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -66,8 +74,18 @@ function dayLabel(iso: string): string {
  */
 function renderBody(body: string, members: RoomMember[], meId: string, agentIds?: string[]): ReactNode {
   const segs = mentionSegments(body, members, meId, agentIds);
-  if (segs.length === 1 && !segs[0].mention) return body;
-  return segs.map((s, i) => (s.mention ? <span key={i} className={`mention${s.mention.me ? " me" : ""}`}>{s.text}</span> : s.text));
+  return segs.map((s, i) => (s.mention ? <span key={i} className={`mention${s.mention.me ? " me" : ""}`}>{s.text}</span> : <Linked key={i} text={s.text} />));
+}
+
+/** Test crew run 3 (UX 7): web addresses in plain text are links; one on this site opens in the app (linkify.ts). */
+function Linked({ text }: { text: string }): ReactNode {
+  const pieces = linkPieces(text, location.origin);
+  if (pieces.length === 1 && !pieces[0].href) return text;
+  return pieces.map((p, i) => {
+    if (p.inApp) return <Link key={i} to={p.inApp} className="msg-link">{p.text}</Link>;
+    if (p.href) return <a key={i} href={p.href} className="msg-link" target="_blank" rel="noopener noreferrer nofollow ugc">{p.text}</a>;
+    return <Fragment key={i}>{p.text}</Fragment>;
+  });
 }
 
 /** Header button: make an invite link and show it with a copy button. One link per click (default: no expiry, no use cap). */
@@ -78,6 +96,17 @@ function InviteButton({ roomId }: { roomId: string }) {
   const [error, setError] = useState<string>();
   const [copied, setCopied] = useState(false);
   const link = invite ? `${location.origin}/invite/${invite.code}` : "";
+  const wrap = useRef<HTMLSpanElement>(null);
+  // Test crew run 3 (UX 51): Escape and a click or tap outside close it, as the bell and the ⚙ menu do.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("touchstart", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("touchstart", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
 
   async function make() {
     setOpen(true);
@@ -102,7 +131,7 @@ function InviteButton({ roomId }: { roomId: string }) {
   }
 
   return (
-    <span className="invite-wrap">
+    <span className="invite-wrap" ref={wrap}>
       {/* Repair (2026-12-02): on a narrow phone the word goes (the button reads "+", its name stays), so the room's name
           keeps at least 12 characters of the header (PublicRooms.css). */}
       <button type="button" className="voice invite-btn pix" onClick={() => (open ? setOpen(false) : void make())} aria-expanded={open} aria-label="Invite people" title="Invite people">
@@ -140,19 +169,26 @@ export interface RoomViewProps {
   onDeleted?: (roomId: string) => void;
   /** Public rooms (2026-12-02): the owner's switch answered with this Room (HomePage updates the tag at once). */
   onVisibility?: (room: Room) => void;
+  /** Test crew run 3: my LEAVE ROOM went through (204); the page drops the room. Everyone but the owner, never a DM. */
+  onLeft?: (roomId: string) => void;
 }
 
 const EMPTY: FeedState = { messages: [], hasMore: false, loading: true, loadingOlder: false };
 
-export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility }: RoomViewProps) {
+export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility, onLeft }: RoomViewProps) {
   const [view, setView] = useState<FeedState>(EMPTY);
   const { messages, hasMore, loading, loadingOlder } = view;
   const [replyTo, setReplyTo] = useState<MessageView>();
   const [typing, setTyping] = useState<Record<string, { actor: Author; until: number }>>({});
   const [pickerFor, setPickerFor] = useState<string>();
+  const [editing, setEditing] = useState<string>();
+  const [deleting, setDeleting] = useState<MessageView>();
   const feed = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ mode: "bottom" } | { mode: "keep"; height: number; top: number } | null>(null);
   const ctl = useRef<RoomFeed>();
+  // The feed my sends go through, kept after the room closes: a message queued in the composer still reaches this room
+  // (a stopped feed posts and ignores the answer) instead of going nowhere.
+  const sendFeed = useRef<RoomFeed>();
   const readRef = useRef(onRead);
   readRef.current = onRead;
 
@@ -195,6 +231,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
       },
     });
     ctl.current = feedCtl;
+    sendFeed.current = feedCtl;
     return () => { feedCtl.stop(); ctl.current = undefined; };
   }, [room.id, meId]);
 
@@ -240,8 +277,12 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   }
 
   async function send(body: string, reply?: string, mentions?: MentionRef[]) {
-    await ctl.current?.send(body, reply, mentions);
+    const f = sendFeed.current;
+    if (!f) throw new Error("This room isn't open.");
+    await f.send(body, reply, mentions);
   }
+
+  const onPick = (id: string) => (open: boolean) => setPickerFor(open ? id : undefined);
 
   async function toggleReaction(m: MessageView, emoji: string) {
     setPickerFor(undefined);
@@ -279,6 +320,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         {!room.dm && room.myRole === "owner" && onDeleted && (
           <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} visibility={room.visibility} onVisibility={onVisibility} />
         )}
+        {!room.dm && room.myRole !== "owner" && onLeft && <RoomOptions room={room} onLeft={onLeft} />}
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{members.length}</span> ☺
         </button>
@@ -322,7 +364,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
           return (
             <Fragment key={m.id}>
               {divider}
-              <article className={`msg${m.author.id === meId ? " mine" : ""}`}>
+              <article className={`msg${isMine(m, meId) ? " mine" : ""}${pickerFor === m.id ? " is-picking" : ""}`}>
                 <NameCardButton who={{ ...m.author, name: shown.name, avatar: shown.avatar }} className="avatar-btn" decorative>
                   <Avatar name={shown.name} isAgent={m.author.isAgent} avatar={shown.avatar} size={40} />
                 </NameCardButton>
@@ -339,7 +381,11 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                     <time className="time" dateTime={m.createdAt}>{timeFmt.format(new Date(m.createdAt))}</time>
                     <EditedMark m={m} canSee={modView} members={members} meId={meId} />
                   </div>
-                  <div className="body">{m.deleted ? <i className="muted">message deleted</i> : renderBody(m.body, members, meId, m.agentMentions)}</div>
+                  {editing === m.id && !m.deleted ? (
+                    <MessageEditBox m={m} onSave={(body) => ctl.current?.edit(m, body) ?? Promise.resolve()} onClose={() => setEditing(undefined)} />
+                  ) : (
+                    <div className="body">{m.deleted ? <i className="muted">message deleted</i> : renderBody(m.body, members, meId, m.agentMentions)}</div>
+                  )}
                   {!!m.reactions?.length && (
                     <div className="reactions">
                       {m.reactions.map((r) => (
@@ -349,26 +395,25 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                           className={`react${r.mine ? " mine" : ""}`}
                           aria-pressed={r.mine}
                           onClick={() => void toggleReaction(m, r.emoji)}
+                          aria-label={`${r.emoji}: ${r.count}${r.mine ? ", yours" : ""}`}
                         >
-                          {r.emoji} {r.count}
+                          {/* Test crew run 3 (UX 27): name and count apart, so "+1" with 1 never reads as "+11". */}
+                          <span className="react-emoji">{r.emoji}</span> <span className="react-count">{r.count}</span>
                         </button>
                       ))}
                     </div>
                   )}
                 </div>
-                {!m.deleted && (
-                  <div className="msg-actions">
-                    <button type="button" className="iconbtn" title="Reply" aria-label="Reply" onClick={() => setReplyTo(m)}>↩</button>
-                    <button type="button" className="iconbtn" title="React" aria-label="React" aria-expanded={pickerFor === m.id}
-                      onClick={() => setPickerFor(pickerFor === m.id ? undefined : m.id)}>☺</button>
-                    {pickerFor === m.id && (
-                      <div className="picker" role="menu">
-                        {QUICK_REACTIONS.map((e) => (
-                          <button type="button" role="menuitem" key={e} onClick={() => void toggleReaction(m, e)}>{e}</button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                {!m.deleted && editing !== m.id && (
+                  <MessageActionBar
+                    m={{ ...m, author: { ...m.author, name: shown.name } }}
+                    picking={pickerFor === m.id}
+                    onReply={() => setReplyTo(m)}
+                    onPick={onPick(m.id)}
+                    onReact={(e) => void toggleReaction(m, e)}
+                    onEdit={canEdit(m, meId) ? () => { setPickerFor(undefined); setEditing(m.id); } : undefined}
+                    onDelete={canDelete(m, meId, room.myRole, room.dm) ? () => { setPickerFor(undefined); setDeleting({ ...m, author: { ...m.author, name: shown.name } }); } : undefined}
+                  />
                 )}
               </article>
             </Fragment>
@@ -376,6 +421,10 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         })}
       </div>
 
+      {deleting && (
+        <DeleteMessageDialog m={deleting} mine={isMine(deleting, meId)} dm={room.dm}
+          onDelete={() => ctl.current?.remove(deleting) ?? Promise.resolve()} onClose={() => setDeleting(undefined)} />
+      )}
       <div className="typing" aria-live="polite">{typingLine}</div>
       <Composer
         roomName={room.name}
@@ -383,7 +432,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         members={members.filter((m) => m.id !== meId)}
         replyTo={replyShown}
         onCancelReply={() => setReplyTo(undefined)}
+        onReplyAgain={(id) => { const m = byId.get(id); if (m && !m.deleted) setReplyTo(m); }}
         onSend={send}
+        draftKey={draftKeyOf(meId, room.id)}
         onTyping={() => api.sendTyping(room.id)}
       />
     </section>

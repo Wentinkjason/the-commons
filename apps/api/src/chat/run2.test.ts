@@ -62,6 +62,20 @@ describe("bug 13: one reaction per emoji, whichever spelling arrives", () => {
     }
   });
 
+  // Outside review 2026-12-02 (OMNI_REVIEW C1): canonEmoji rebuilt the rest of the string once per character, before
+  // any length check, so one MCP `react` carrying ~30,000 copyright signs stalled the event loop. Past 64 code units
+  // (validEmoji's own cap) nothing is canonicalised: the input comes back as it is, at once, and an add is refused.
+  it("canonEmoji: an over-long input comes back unchanged without the per-character work, and is not a valid emoji", () => {
+    const c = String.fromCodePoint(0xa9);
+    const long = c.repeat(30_000);
+    const t0 = performance.now();
+    expect(canonEmoji(long)).toBe(long);
+    expect(performance.now() - t0).toBeLessThan(50);
+    expect(validEmoji(canonEmoji(long))).toBe(false);
+    expect(canonEmoji(c.repeat(65))).toBe(c.repeat(65));
+    expect(canonEmoji(c.repeat(8))).toBe(`${c}${String.fromCodePoint(0xfe0f)}`.repeat(8));
+  });
+
   it("one person: the bare heart after the VS16 heart is the same chip, and either spelling removes it", async () => {
     const { a, m, chips } = await scene();
     expect((await a.req("PUT", `messages/${m.id}/reactions/${seg(HEART)}`)).json()).toEqual([{ emoji: HEART, count: 1, mine: true }]);

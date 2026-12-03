@@ -2,6 +2,18 @@
 // it moves to Postgres (the planned rate_limits table) when we run more than one process.
 // Decision: every attempt counts; a successful login clears the key (so someone who finally types it right
 // isn't locked out by their own earlier typos). The 11th attempt inside the window gets 429.
+// Outside review 2026-12-02, H2: the ip|email key alone let one IP try a password against any number of emails and
+// let one account be tried from any number of addresses (a whole IPv6 /64 is 2^64 of them), and the Map had no bound.
+// So every LoginLimiter now holds at most `maxEntries` keys (oldest out first), and LoginTotals adds a per-IP total
+// (IPv6 by /64, ipBucket) and a per-account total beside the ip|email rule. Still in memory, per process.
+import { isIP } from "node:net";
+
+/**
+ * H2 (outside review 2026-12-02): the most keys one limiter holds. Past it the oldest entry goes first, so memory is
+ * bounded whatever an attacker sends; an evicted key simply starts again from zero.
+ */
+export const LIMITER_MAX_ENTRIES = 50_000;
+
 export class LoginLimiter {
   private hits = new Map<string, { count: number; resetAt: number }>();
   private lastPrune = 0;
@@ -10,10 +22,16 @@ export class LoginLimiter {
     private readonly max = 10,
     private readonly windowMs = 15 * 60 * 1000,
     private readonly now: () => number = Date.now,
+    private readonly maxEntries = LIMITER_MAX_ENTRIES,
   ) {}
 
   static key(ip: string, email: string): string {
     return `${ip}|${email}`;
+  }
+
+  /** Keys held now (H2: tests check the cap). */
+  get size(): number {
+    return this.hits.size;
   }
 
   /** Records an attempt. allowed=false when this attempt is over the limit. */
@@ -22,6 +40,9 @@ export class LoginLimiter {
     this.prune(t);
     let entry = this.hits.get(key);
     if (!entry || entry.resetAt <= t) {
+      // H2: re-inserted, so the Map's order stays oldest window first and eviction below takes the oldest.
+      this.hits.delete(key);
+      this.evictFor(t);
       entry = { count: 0, resetAt: t + this.windowMs };
       this.hits.set(key, entry);
     }
@@ -58,5 +79,75 @@ export class LoginLimiter {
     if (t - this.lastPrune < 60_000) return;
     this.lastPrune = t;
     for (const [k, v] of this.hits) if (v.resetAt <= t) this.hits.delete(k);
+  }
+
+  /** H2: make room for one new key: expired entries first, then the oldest live ones. */
+  private evictFor(t: number): void {
+    if (this.hits.size < this.maxEntries) return;
+    this.lastPrune = 0;
+    this.prune(t);
+    for (const k of this.hits.keys()) {
+      if (this.hits.size < this.maxEntries) break;
+      this.hits.delete(k);
+    }
+  }
+}
+
+/**
+ * H2 (outside review 2026-12-02): the address a per-IP limit counts by. IPv4 (and IPv4-mapped IPv6) as is; IPv6 cut to
+ * its /64, because one subscriber is routinely handed a whole /64 and could otherwise take a fresh address per try.
+ * Anything that isn't an address is returned unchanged (it is still a key).
+ */
+export function ipBucket(ip: string): string {
+  const bare = ip.split("%")[0]; // a zone id ("fe80::1%eth0") names an interface, not another machine
+  const lower = bare.toLowerCase();
+  if (lower.startsWith("::ffff:") && isIP(lower.slice(7)) === 4) return lower.slice(7);
+  if (isIP(bare) !== 6) return ip;
+  const [head, tail = ""] = lower.split("::");
+  const left = head ? head.split(":") : [];
+  const right = lower.includes("::") ? (tail ? tail.split(":") : []) : [];
+  // An embedded IPv4 tail ("::1.2.3.4") only touches the low 32 bits, never the /64.
+  const groups = lower.includes("::") ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right] : left;
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
+}
+
+/**
+ * H2 (outside review 2026-12-02): the two login totals beside the ip|email rule. Defaults: 30 tries per IP (its /64 for
+ * IPv6) across all emails, and 50 tries per account across all addresses, each per 15 minutes; tests shrink them.
+ * Only a try that all three rules allow is counted here (a refused try spends nothing), and a successful login gives
+ * its own try back (refund), so people signing in behind one NAT, or an owner signing in, don't use the totals up.
+ * The per-account total is keyed by the normalized email whether or not an account has it, and trips with the same 429
+ * as the other rules, so it says nothing about which emails exist.
+ * The accepted trade: anyone can spend an account's 50 tries from many addresses, and then its real owner, right
+ * password and all, gets 429 until that window ends. That is a lockout of at most 15 minutes, in exchange for no
+ * account being guessable at more than 50 tries per 15 minutes however many addresses the guesser has.
+ */
+export class LoginTotals {
+  private readonly ips: LoginLimiter;
+  private readonly accounts: LoginLimiter;
+
+  constructor(o: { perIp?: number; perAccount?: number; windowMs?: number; now?: () => number; maxEntries?: number } = {}) {
+    const windowMs = o.windowMs ?? 15 * 60 * 1000;
+    this.ips = new LoginLimiter(o.perIp ?? 30, windowMs, o.now ?? Date.now, o.maxEntries);
+    this.accounts = new LoginLimiter(o.perAccount ?? 50, windowMs, o.now ?? Date.now, o.maxEntries);
+  }
+
+  /** One try from `ip` at `email`: counted against both totals only when both allow it. */
+  take(ip: string, email: string): { allowed: boolean; retryAfterSec: number } {
+    const byIp = this.ips.peek(ipBucket(ip));
+    const byAccount = this.accounts.peek(email);
+    if (!byIp.allowed || !byAccount.allowed) {
+      const waits = [byIp, byAccount].filter((g) => !g.allowed).map((g) => g.retryAfterSec);
+      return { allowed: false, retryAfterSec: Math.max(...waits) };
+    }
+    this.ips.hit(ipBucket(ip));
+    this.accounts.hit(email);
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  /** A login that worked gives its try back to both totals. */
+  refund(ip: string, email: string): void {
+    this.ips.refund(ipBucket(ip));
+    this.accounts.refund(email);
   }
 }

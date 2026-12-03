@@ -104,6 +104,9 @@ export const HEARTBEAT_MS = 10_000;
 export const AGENT_KEY_CLOSE = 4401;
 /** Close code: the agent's permissions or membership changed. Reconnect and subscribe again under the new rules. */
 export const AGENT_ACCESS_CLOSE = 4403;
+/** Run 3 (UX 32): the 4403 reason, e.g. "Agent access changed (permissions, room <id>): reconnect and subscribe again". */
+export const agentAccessClose = (reason: string, roomId?: string) =>
+  `Agent access changed (${reason}${roomId ? `, room ${roomId}` : ""}): reconnect and subscribe again`;
 /** Close code: the key re-check after attach couldn't run (a database error). Nothing is known; reconnect. */
 export const RECHECK_FAILED_CLOSE = 1011;
 /** Close code: an agent socket sent more than AGENT_OPS_MAX frames in AGENT_OPS_WINDOW_MS (or one socket too many raced in). */
@@ -111,11 +114,47 @@ export const AGENT_FLOOD_CLOSE = 4429;
 /** Frames one agent socket may send in AGENT_OPS_WINDOW_MS; one more closes it 4429. */
 export const AGENT_OPS_MAX = 20;
 export const AGENT_OPS_WINDOW_MS = 10_000;
+/** Test crew run 3 (UX 39): the 4429 reason names the limit (it said only "Too many frames"). */
+export const FLOOD_REASON = `More than ${AGENT_OPS_MAX} frames in ${AGENT_OPS_WINDOW_MS / 1000} s; reconnect and send fewer`;
+/** Test crew run 3 (UX 40): a typing frame names one room as roomId. */
+export const TYPING_NEEDS_ROOM = "typing needs roomId: one room id";
 /** Bytes waiting to go out on one socket, any socket. Past this the reader has stopped reading: the socket is cut off. */
 export const MAX_BUFFERED_BYTES = 1024 * 1024;
 export const AGENT_ORIGIN_REFUSED = "Agents connect without an Origin header";
 /** The upgrade's 429 past the cap (PHASE2-SPEC rate limits: "Open waits / sockets per agent 2 / 3"). */
 export const tooManySockets = (max: number) => `At most ${max} open socket${max === 1 ? "" : "s"} per agent`;
+
+// ---------------------------------------------------------------- H3: people and the process
+// Outside review 2026-12-02, H3 (live/person-limits.test.ts): the socket cap and frame budget above were agents' only.
+// One person could open any number of sockets and stream subscribe frames (each a membership query of up to 200 rooms)
+// on all of them at once, enough to hold the database pool and starve the API. Each limit is a LiveLimits field so a
+// test can shrink it (LiveHub's `limits`, buildApp's liveLimits).
+
+/** Open sockets one person may hold on this process: tabs and devices, generously. The newest past it is closed. */
+export const SOCKETS_PER_PERSON = 12;
+/** Open sockets of anyone, people and agents, on this process. The newest past it is closed HUB_FULL_CLOSE. */
+export const MAX_SOCKETS = 2000;
+/**
+ * Frames one person may send in PERSON_FRAMES_WINDOW_MS, summed over all their sockets; the socket that sends one more
+ * is ended PERSON_LIMIT_CLOSE. Measured from apps/web/src/api/client.ts LiveSocket (2026-12-02): it sends subscribe /
+ * unsubscribe in chunks of SUBSCRIBE_MAX_ROOMS (on open, and on a room click the room list is unsubscribed and
+ * subscribed again, plus the room's own and its agent lines': 2 * ceil(rooms / 200) + 4 frames, 14 in 1000 rooms) and
+ * typing at most once per 3 s per tab (Composer); pings are the hub's, and pongs are control frames, never counted.
+ * 3 clicks a second for the whole window in 1000 rooms is 420; 12 tabs reconnecting at once there is 60 more.
+ */
+export const PERSON_FRAMES_MAX = 1200;
+export const PERSON_FRAMES_WINDOW_MS = 10_000;
+/** Close code: a person's socket past SOCKETS_PER_PERSON, or past their frame budget (agents' 4429 too: "too many"). */
+export const PERSON_LIMIT_CLOSE = 4429;
+/** Close code: the process holds MAX_SOCKETS (1013 is the standard "try again later"). */
+export const HUB_FULL_CLOSE = 1013;
+export const HUB_FULL = "Too many connections right now, try again later";
+export const PERSON_FLOOD = "Too many frames, slow down";
+export const tooManyPersonSockets = (max: number) => `At most ${max} open socket${max === 1 ? "" : "s"} per person`;
+export interface LiveLimits { socketsPerPerson: number; maxSockets: number; personFramesMax: number; personFramesWindowMs: number }
+export const LIVE_LIMITS: LiveLimits = {
+  socketsPerPerson: SOCKETS_PER_PERSON, maxSockets: MAX_SOCKETS, personFramesMax: PERSON_FRAMES_MAX, personFramesWindowMs: PERSON_FRAMES_WINDOW_MS,
+};
 
 /**
  * Room events an agent socket may get, by type (default deny: an event type not listed never reaches an agent, so a
@@ -199,8 +238,13 @@ export class LiveHub {
   private presenceChain: Promise<void> = Promise.resolve();
   /** WHO'S ONLINE repair: the heartbeat's timer (see beat()). */
   private heartbeat?: ReturnType<typeof setInterval>;
+  /** H3 (outside review 2026-12-02): the socket caps and people's frame budget (LIVE_LIMITS unless a test shrinks them). */
+  private limits: LiveLimits;
+  /** H3: each person's frames in the current PERSON_FRAMES_WINDOW_MS window (fixed windows, by member key). */
+  private personFrames = new Map<string, { start: number; n: number }>();
 
-  constructor(private ctx: Ctx, private nowMs: () => number = Date.now, private presence?: Presence, heartbeatMs = HEARTBEAT_MS) {
+  constructor(private ctx: Ctx, private nowMs: () => number = Date.now, private presence?: Presence, heartbeatMs = HEARTBEAT_MS, limits: Partial<LiveLimits> = {}) {
+    this.limits = { ...LIVE_LIMITS, ...limits };
     this.unsubscribeBus = ctx.bus.subscribe((ev, meta) => this.deliver(ev, meta));
     this.unsubscribeMembers = ctx.bus.subscribeMembers((key, ev) => this.deliverToMember(key, ev));
     this.unsubscribeSessions = ctx.bus.subscribeSessionEnded((sessionId) => this.dropSession(sessionId));
@@ -239,7 +283,8 @@ export class LiveHub {
 
   /** Home page: count a trusted socket in Presence (people at once, an agent after its key re-check). */
   private count(conn: Conn) {
-    if (conn.counted || conn.ended || !this.presence) return;
+    // Outside review 2026-12-02, H6: a socket already closing is never counted (its close event may be the next thing).
+    if (conn.counted || conn.ended || conn.socket.readyState !== conn.socket.OPEN || !this.presence) return;
     conn.counted = true;
     this.presence.socketOpened(conn.key);
   }
@@ -278,6 +323,14 @@ export class LiveHub {
   /** A4a: this agent's open sockets on this process (the upgrade refuses one past socketCap). */
   agentSockets(agentId: string): number {
     const key = keyOf({ type: "agent", id: agentId });
+    let n = 0;
+    for (const c of this.conns) if (c.key === key && !c.ended) n++;
+    return n;
+  }
+
+  /** H3 (outside review 2026-12-02): this person's open sockets on this process (attach refuses one past the cap). */
+  personSockets(userId: string): number {
+    const key = keyOf({ type: "user", id: userId });
     let n = 0;
     for (const c of this.conns) if (c.key === key && !c.ended) n++;
     return n;
@@ -322,6 +375,11 @@ export class LiveHub {
       try { socket.close(AGENT_FLOOD_CLOSE, tooManySockets(this.socketCap)); } catch { /* already closing */ }
       return;
     }
+    // H3 (outside review 2026-12-02): the newest socket past a cap is refused with a code and why; open ones stay.
+    if (this.conns.size >= this.limits.maxSockets) return this.refuseSocket(socket, HUB_FULL_CLOSE, HUB_FULL);
+    if (actor.type === "user" && this.personSockets(actor.id) >= this.limits.socketsPerPerson) {
+      return this.refuseSocket(socket, PERSON_LIMIT_CLOSE, tooManyPersonSockets(this.limits.socketsPerPerson));
+    }
     const conn: Conn = {
       socket, actor, key: keyOf(actor), rooms: new Map(), queue: Promise.resolve(), queued: 0, refusing: 0, ended: false,
       ...(session ? { sessionId: session.id, expiresAtMs: session.expiresAt.getTime() } : {}),
@@ -342,7 +400,12 @@ export class LiveHub {
     socket.on("message", (raw) => {
       if (!this.alive(conn)) return;
       if (conn.actor.type === "agent" && this.flooding(conn)) {
-        this.end(conn, AGENT_FLOOD_CLOSE, "Too many frames");
+        this.end(conn, AGENT_FLOOD_CLOSE, FLOOD_REASON); // run 3 (UX 39): the number and the window
+        return;
+      }
+      // H3 (outside review 2026-12-02): a person's frames over all their sockets; past the budget this socket ends.
+      if (conn.actor.type === "user" && this.overBudget(conn)) {
+        this.end(conn, PERSON_LIMIT_CLOSE, PERSON_FLOOD);
         return;
       }
       const text = raw.toString();
@@ -358,7 +421,9 @@ export class LiveHub {
       if (conn.queued >= MAX_QUEUED_FRAMES) {
         // Bug 15: refused at its turn, not now, so its answer can't overtake the answers of the frames before it.
         if (conn.refusing >= MAX_REFUSED_FRAMES) {
-          try { conn.socket.close(1008, TOO_MANY_FRAMES); } catch { /* already closing */ }
+          // Outside review 2026-12-02, H3: end(), not a raw close: the queued frames stop now and a client that ignores
+          // the close frame is cut after CLOSE_GRACE_MS (the ws library alone waits 30 s).
+          this.end(conn, 1008, TOO_MANY_FRAMES);
           return;
         }
         conn.refusing++;
@@ -382,8 +447,10 @@ export class LiveHub {
       });
     });
     socket.on("pong", () => { conn.awaitingPong = false; });
-    socket.on("close", () => { this.conns.delete(conn); this.uncount(conn); });
-    socket.on("error", () => { this.conns.delete(conn); this.uncount(conn); });
+    // Outside review 2026-12-02, H6: a socket that closes on its own is done exactly as end() and cut() leave one (ended,
+    // no rooms), or a key re-check still in flight would count it in Presence after this ran (online until restart).
+    socket.on("close", () => { conn.ended = true; conn.rooms.clear(); this.conns.delete(conn); this.uncount(conn); });
+    socket.on("error", () => { conn.ended = true; conn.rooms.clear(); this.conns.delete(conn); this.uncount(conn); });
   }
 
   close() {
@@ -407,16 +474,21 @@ export class LiveHub {
    * close: 4401 when its key or status changed, 4403 when its permissions or membership did. It reconnects and
    * subscribes again, meeting the new rules on the upgrade and in the membership read.
    */
-  dropAgent({ agentId, reason }: AgentAccessEvent) {
+  dropAgent({ agentId, reason, roomId }: AgentAccessEvent) {
     const key = keyOf({ type: "agent", id: agentId });
     const code = reason === "key" || reason === "status" ? AGENT_KEY_CLOSE : AGENT_ACCESS_CLOSE;
-    const why = code === AGENT_KEY_CLOSE ? "Agent key or status changed" : "Agent access changed";
+    // Test crew run 3 (UX 32): the reason names the room (when one room changed) and the next step. Under the 123 bytes
+    // a close reason may hold.
+    const why = code === AGENT_KEY_CLOSE ? "Agent key or status changed" : agentAccessClose(reason, roomId);
     for (const conn of this.conns) if (conn.key === key) this.end(conn, code, why);
   }
 
   /** False (and the socket closed) once the session ended or its expiry has passed. */
   private alive(conn: Conn): boolean {
     if (conn.ended) return false;
+    // Outside review 2026-12-02, H6: closing (its close event not run yet) is not alive either: queued frames must not
+    // run their database work for a socket nobody will read.
+    if (conn.socket.readyState !== conn.socket.OPEN) return false;
     if (conn.expiresAtMs === undefined || this.nowMs() < conn.expiresAtMs) return true;
     this.end(conn);
     return false;
@@ -429,6 +501,34 @@ export class LiveHub {
     ops.push(t);
     conn.ops = ops;
     return ops.length > AGENT_OPS_MAX;
+  }
+
+  /** H3 (outside review 2026-12-02): one more frame from this person; true when that is past their budget. */
+  private overBudget(conn: Conn): boolean {
+    const t = this.nowMs();
+    let w = this.personFrames.get(conn.key);
+    if (!w || t - w.start >= this.limits.personFramesWindowMs) {
+      w = { start: t, n: 0 };
+      this.personFrames.set(conn.key, w);
+      if (this.personFrames.size > 10_000) {
+        for (const [k, v] of this.personFrames) if (t - v.start >= this.limits.personFramesWindowMs) this.personFrames.delete(k);
+      }
+    }
+    return ++w.n > this.limits.personFramesMax;
+  }
+
+  /**
+   * H3 (outside review 2026-12-02): a socket refused at attach (never in the set, never counted), closed with why and
+   * cut after CLOSE_GRACE_MS like end(), so a client that ignores the close can't keep sockets the caps don't see.
+   */
+  private refuseSocket(socket: WebSocket, code: number, reason: string) {
+    try { socket.close(code, reason); } catch { /* already closing */ }
+    const cut = setTimeout(() => {
+      if (socket.readyState !== socket.CLOSED) {
+        try { socket.terminate(); } catch { /* already gone */ }
+      }
+    }, CLOSE_GRACE_MS);
+    cut.unref?.();
   }
 
   /**
@@ -577,7 +677,9 @@ export class LiveHub {
     }
     if (msg.op === "typing") {
       const roomId = canonId(msg.roomId);
-      if (typeof roomId !== "string" || !conn.rooms.has(roomId)) {
+      // Test crew run 3 (UX 40): a frame with no roomId (or roomIds instead) is told so, not to subscribe again.
+      if (typeof roomId !== "string") return this.send(conn, { op: "error", error: TYPING_NEEDS_ROOM });
+      if (!conn.rooms.has(roomId)) {
         return this.send(conn, { op: "error", error: "Subscribe to a room before typing in it" });
       }
       // A4a: an agent types only with post, unmuted (core/access.ts, the rule REST posts meet).
@@ -748,9 +850,9 @@ function sameOrigin(req: FastifyRequest): boolean {
  * plugin and onResponse never runs for it, so the wsHandler counts that one read here. Frames are not requests and are
  * never counted (live/agents-limits.test.ts).
  */
-export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries; presence?: Presence; heartbeatMs?: number }) {
-  const { summaries, presence, heartbeatMs, ...ctx } = opts;
-  const hub = new LiveHub(ctx, Date.now, presence, heartbeatMs);
+export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries; presence?: Presence; heartbeatMs?: number; liveLimits?: Partial<LiveLimits> }) {
+  const { summaries, presence, heartbeatMs, liveLimits, ...ctx } = opts;
+  const hub = new LiveHub(ctx, Date.now, presence, heartbeatMs, liveLimits); // H3: liveLimits, outside review 2026-12-02
   app.addHook("onClose", async () => hub.close());
 
   // A handshake the ws library refuses (bad Sec-WebSocket-Version or -Key, ...) was answered in plain text; with a

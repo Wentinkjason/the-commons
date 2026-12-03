@@ -68,6 +68,14 @@ export const API_BASE = `/api/${API_VERSION}`;
 
 /** Close code the API's hub uses for "your session ended" (logout or expiry); mirrors apps/api live/hub.ts. */
 export const SESSION_ENDED_CLOSE = 4001;
+/**
+ * The hub's "not now" closes (apps/api/src/live/hub.ts: PERSON_LIMIT_CLOSE 4429 = this person has too many sockets or
+ * sent too many frames; HUB_FULL_CLOSE 1013 = the whole process is at its socket cap). The session is fine; the client
+ * waits longer before dialling again. Kept in step with hub.ts by hand: the web does not import the API.
+ */
+export const LIVE_REFUSED_CLOSES: readonly number[] = [4429, 1013];
+export const REFUSED_RETRY_MS = 5_000;
+export const REFUSED_RETRY_MAX_MS = 60_000;
 
 export { ApiRequestError };
 
@@ -273,6 +281,8 @@ export class LiveSocket {
   /** The server ended this socket's session (close 4001): no retries, no new socket until resume() or a fresh start. */
   private ended = false;
   private retry = 0;
+  /** Closes in a row that were the hub refusing this socket over a cap (LIVE_REFUSED_CLOSES); not reset by an open. */
+  private refusals = 0;
   private closedByUs = false;
   /** The socket closed without us asking: the next open is a reconnect, with a gap in the event stream. */
   private dropped = false;
@@ -469,7 +479,15 @@ export class LiveSocket {
       // the browser reports as a plain 1006: every DIAL_CHECK_AFTER such dials, the app re-checks /me (a 401 there
       // signs out as a 4001 would); the socket keeps retrying meanwhile.
       if (!opened && ++this.failedDials % DIAL_CHECK_AFTER === 0) this.tellSessionEnded();
-      const delay = Math.min(30_000, 500 * 2 ** this.retry++);
+      // Outside review 2026-12-02, H3 follow-up: the hub refuses a socket over a cap by letting it OPEN and then closing
+      // it with one of LIVE_REFUSED_CLOSES. Open resets `retry`, so the usual backoff would redial every 500 ms for as
+      // long as the cap holds (a 13th tab, or anyone while the hub is full). Refusals keep their own count, which an
+      // open does not reset: REFUSED_RETRY_MS, doubling, up to REFUSED_RETRY_MAX_MS. Any other close clears it.
+      const refused = LIVE_REFUSED_CLOSES.includes(e?.code);
+      this.refusals = refused ? this.refusals + 1 : 0;
+      const delay = refused
+        ? Math.min(REFUSED_RETRY_MAX_MS, REFUSED_RETRY_MS * 2 ** (this.refusals - 1))
+        : Math.min(30_000, 500 * 2 ** this.retry++);
       setTimeout(() => this.connect(), delay);
     };
   }

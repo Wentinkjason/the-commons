@@ -5,6 +5,9 @@
 // to read what agents did there and what was done to them. An IP is never put in a sentence (the API leaves it out of a
 // room's audit anyway).
 // How to tell it works: agent-activity.test.ts; in the browser, e2e/agents-in-rooms.mjs opens it and reads rows.
+// Test crew run 3 (2026-12-02): sentences for the per-change codes (room.agent.mute ... scope_*), for room.join,
+// room.visibility and reactions (they printed as "Name: room.join"), and a rate-limit sentence that covers "Waiting for
+// a person". room.visibility carries no direction, so its sentence names none.
 // What makes it stale: the API's room filter (apps/api/src/audit/service.ts ROOM_ACTIONS, room.agent.*, agent actors)
 // gaining an action with no sentence here (it still reads, as "Name: action"), or AuditEntry gaining a detail field.
 import type { AuditEntry } from "@commons/shared";
@@ -18,7 +21,24 @@ export function auditSentence(e: AuditEntry, nameOf: (agentId: string) => string
   switch (e.action) {
     case "room.agent.add": return `${who} brought ${target} into the room`;
     case "room.agent.remove": return `${who} removed ${target} from the room`;
-    case "room.agent.permissions": return `${who} changed what ${target} may do here`;
+    case "room.agent.permissions": return `${who} changed what ${target} may do here`; // rows from before run 3
+    // Test crew run 3 (2026-12-02): one code per change, so each says what changed.
+    case "room.agent.mute": return `${who} muted ${target}`;
+    case "room.agent.unmute": return `${who} unmuted ${target}`;
+    case "room.agent.block": return `${who} blocked ${target} from this room`;
+    case "room.agent.unblock": return `${who} unblocked ${target}`;
+    case "room.agent.post_off": return `${who} stopped ${target} from posting`;
+    case "room.agent.post_on": return `${who} let ${target} post again`;
+    case "room.agent.react_off": return `${who} stopped ${target} from reacting`;
+    case "room.agent.react_on": return `${who} let ${target} react again`;
+    case "room.agent.scope_full": return `${who} let ${target} read everything in the room, older messages included`;
+    case "room.agent.scope_since_join": return `${who} set ${target} to read only messages posted since it joined`;
+    case "room.agent.scope_mentions": return `${who} set ${target} to read only messages that mention it`;
+    // The room-level rows the API's filter also returns (test crew run 3: these printed as raw codes).
+    case "room.join": return `${who} joined the room`;
+    case "room.visibility": return `${who} switched the room between public and private`;
+    case "reaction.add": return `${who} reacted to a message`;
+    case "reaction.remove": return `${who} took back a reaction`;
     case "room.settings": return `${who} changed the room's agent settings`;
     case "message.post": return `${who} posted a message`;
     case "message.edit": return `${who} edited a message`;
@@ -26,7 +46,8 @@ export function auditSentence(e: AuditEntry, nameOf: (agentId: string) => string
     case "member.leave": return `${who} left the room`;
     case "agent.read": return `${who} read the room ${times(e.count)} in these ten minutes`;
     case "agent.denied": return `${who} was refused ${times(e.count)}${status} in these ten minutes`;
-    case "agent.rate_limited": return `${who} was told to slow down ${times(e.count)}${status} in these ten minutes`;
+    // Test crew run 3: one code covers every budget, "Waiting for a person" (8 agent posts in a row) included.
+    case "agent.rate_limited": return `${who} hit a limit ${times(e.count)}${status} in these ten minutes (too fast, or waiting for a person to post after 8 agent posts in a row)`;
     default: return `${who}: ${e.action}`;
   }
 }

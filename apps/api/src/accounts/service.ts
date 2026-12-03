@@ -11,6 +11,8 @@
 // toMe says isSiteAdmin for a site admin.
 // Repair (2026-12-02, review): signup claims the name before it inserts the users row, so in invite mode a taken name
 // can't be used to ask whether an email has an account (beta/beta-gate.test.ts "a good code with a taken name").
+// Outside review 2026-12-02, H2: login's verify and sign-up's hash run inside a PasswordWork (password.ts), a bound on
+// argon2 work at once (accounts/abuse-limits.test.ts).
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
@@ -20,7 +22,7 @@ import {
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { auditLog, users } from "../db/schema.js";
-import { burnVerify, hashPassword, verifyPassword } from "./password.js";
+import { burnVerify, hashPassword, PasswordWork, sharedPasswordWork, verifyPassword } from "./password.js";
 import { createSession, deleteSession, type UserRow } from "./sessions.js";
 import { parseAvatar, serializeAvatar } from "./avatar.js";
 import { HttpError } from "../errors.js";
@@ -135,12 +137,14 @@ export async function signup(
   input: { email: string; password: string; displayName: string; inviteCode?: string },
   meta: RequestMeta,
   gate: SignupGate = { mode: "open", now: Date.now },
+  work: PasswordWork = sharedPasswordWork,
 ) {
   const email = signupEmail(input.email);
   checkPassword(input.password);
   const displayName = displayNameOf(input.displayName);
   // Hashed before the code is looked at, so a wrong code and a good one cost the same time up to the lookup.
-  const passwordHash = await hashPassword(input.password);
+  // Outside review 2026-12-02, H2: inside the bounded argon2 work (503 + Retry-After when it is full).
+  const passwordHash = await work.run(() => hashPassword(input.password));
   const invite = gate.mode === "invite";
   try {
     return await db.transaction(async (tx) => {
@@ -169,10 +173,12 @@ export async function signup(
 }
 
 /** Throws AccountError(401, BAD_LOGIN) for unknown email and wrong password alike. */
-export async function login(db: Db, input: { email: string; password: string }, meta: RequestMeta) {
+export async function login(db: Db, input: { email: string; password: string }, meta: RequestMeta, work: PasswordWork = sharedPasswordWork) {
   const email = normalizeEmail(input.email);
   const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
-  const ok = user ? await verifyPassword(user.passwordHash, input.password) : await burnVerify(input.password);
+  // Outside review 2026-12-02, H2: both branches take the same bounded argon2 work, so a full queue answers 503 alike
+  // for a known and an unknown email.
+  const ok = await work.run(() => (user ? verifyPassword(user.passwordHash, input.password) : burnVerify(input.password)));
   if (!user || !ok) throw new AccountError(401, BAD_LOGIN);
   return db.transaction(async (tx) => {
     const session = await createSession(tx, user.id);

@@ -113,15 +113,92 @@ export function normalizeCidrs(list: string[]): CidrResult {
   return { ok: true, list: out };
 }
 
-/** The page's text box: one address per line (commas and spaces also split); blank lines ignored. */
+/**
+ * The page's text box: one address per line (commas and spaces also split); blank lines ignored. Test crew run 3: a bad
+ * entry is quoted with the whole line it sits in when the line holds more than it ("office 10.0.0.1" used to read
+ * only "Not an address or CIDR: office").
+ */
 export function parseCidrText(text: string): CidrResult {
-  return normalizeCidrs(text.split(/[\s,]+/).filter(Boolean));
+  const lines = text.split(/\r?\n/);
+  const r = normalizeCidrs(text.split(/[\s,]+/).filter(Boolean));
+  if (r.ok) return r;
+  for (const line of lines) {
+    const bad = line.split(/[\s,]+/).filter(Boolean).find((t) => !normalizeCidrs([t]).ok);
+    if (bad === undefined) continue;
+    const whole = line.trim();
+    const said = `Not an address or CIDR: ${bad.slice(0, 60)}`;
+    return { ok: false, error: whole === bad ? said : `${said} (in the line "${whole.slice(0, 80)}")` };
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------- is an address inside the list (twin of cidr.ts ipAllowed)
+
+/** An IPv4 or IPv6 address as a number, or null. A zone ("%eth0") is dropped. */
+function ipValue(s: string): { family: 4 | 6; value: bigint } | null {
+  const fam = ipFamily(s);
+  if (fam === 4) return { family: 4, value: s.split(".").reduce((n, p) => (n << 8n) + BigInt(Number(p)), 0n) };
+  if (fam !== 6) return null;
+  let a = s.toLowerCase().split("%")[0];
+  // An IPv4 tail ("::ffff:1.2.3.4") becomes two hextets.
+  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+  if (v4) {
+    const n = Number(ipValue(v4[1])!.value);
+    a = `${a.slice(0, -v4[1].length)}${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}`;
+  }
+  const [head, tail] = a.includes("::") ? a.split("::") : [a, undefined];
+  const h = head ? head.split(":") : [];
+  const t = tail !== undefined && tail ? tail.split(":") : [];
+  const parts = tail === undefined ? h : [...h, ...Array<string>(8 - h.length - t.length).fill("0"), ...t];
+  if (parts.length !== 8) return null;
+  return { family: 6, value: parts.reduce((n, p) => (n << 16n) + BigInt(parseInt(p, 16)), 0n) };
+}
+
+/**
+ * Whether `ip` falls inside any entry of `cidrs` (an empty list: anywhere), as apps/api/src/agents/cidr.ts ipAllowed
+ * decides for the same family; an IPv4-mapped IPv6 address reads as IPv4. Null when the address can't be read.
+ * Test crew run 3: the card warns when the key's last address is outside the list.
+ */
+export function ipInList(ip: string, cidrs: string[]): boolean | null {
+  if (!cidrs.length) return true;
+  const plain = ip.toLowerCase().startsWith("::ffff:") && ipFamily(ip.slice(7)) === 4 ? ip.slice(7) : ip;
+  const me = ipValue(plain);
+  if (!me) return null;
+  for (const c of cidrs) {
+    const [addr, bitsText] = c.split("/");
+    const net = ipValue(addr);
+    if (!net || net.family !== me.family) continue;
+    const width = me.family === 4 ? 32 : 128;
+    const bits = bitsText === undefined ? width : Number(bitsText);
+    const shift = BigInt(width - bits);
+    if (me.value >> shift === net.value >> shift) return true;
+  }
+  return false;
+}
+
+/**
+ * What the card says under ALLOWED ADDRESSES (test crew run 3, UX "A mistyped or outdated allowed address looks like a
+ * broken key"): that a call from anywhere else gets the same answer as a wrong key, and a warning when the key was last
+ * used from an address the list now leaves out. Null when the list is empty (anywhere).
+ */
+export function addressNote(a: Pick<AgentView, "allowedCidrs" | "keyLastUsedIp" | "hasKey">): { note: string; warn: string | null } | null {
+  if (!a.allowedCidrs.length) return null;
+  const note = "A call from any other address is refused with the same \"Invalid agent key\" answer as a wrong key, so check this list before rotating.";
+  const out = a.hasKey && a.keyLastUsedIp ? ipInList(a.keyLastUsedIp, a.allowedCidrs) : true;
+  const warn = out === false
+    ? `The key was last used from ${a.keyLastUsedIp}, which this list leaves out: calls from there now fail. Add it here if that is where the agent runs.`
+    : null;
+  return { note, warn };
 }
 
 // ---------------------------------------------------------------- the key, shown once
 
-/** A key on screen: only in React state, only until its box is closed. Never stored anywhere else. */
-export interface ShownKey { agentId: string; agentName: string; key: string; why: "created" | "rotated" }
+/**
+ * A key on screen: only in React state, only until its box is closed. Never stored anywhere else. `why`: "created" (a
+ * new agent), "rotated" (it replaced a working key), "new" (the agent had no key: revoked; test crew run 3, the box no
+ * longer says an old key stopped working when there was none).
+ */
+export interface ShownKey { agentId: string; agentName: string; key: string; why: "created" | "rotated" | "new" }
 
 export function shownKey(res: CreatedAgentKey, why: ShownKey["why"]): ShownKey {
   return { agentId: res.agent.id, agentName: res.agent.name, key: res.key, why };
@@ -153,6 +230,15 @@ export function beginKey(s: KeySlot): KeySlot | null {
 export function endKey(s: KeySlot, key: ShownKey | null): KeySlot {
   if (s.shown) return s;
   return { shown: key, pending: false };
+}
+
+/**
+ * The slot after this agent's key was revoked or the agent deleted (test crew run 3: the box kept saying "Copy it now"
+ * for a key the server had just killed, and after a delete named an agent no longer listed): its box closes; another
+ * agent's box, or a request in flight, is left alone.
+ */
+export function forgetKey(s: KeySlot, agentId: string): KeySlot {
+  return s.shown?.agentId === agentId ? NO_KEY : s;
 }
 
 // ---------------------------------------------------------------- errors after a request that may have gone through
@@ -268,19 +354,27 @@ export function capsLine(live: number): string {
 }
 
 export function lastUsedLine(a: Pick<AgentView, "hasKey" | "keyLastUsedAt" | "keyLastUsedIp">, rel: (iso: string) => string): string {
-  if (!a.hasKey) return "No key: revoked, or never rotated since. Rotate to make one.";
+  if (!a.hasKey) return "No key: it was revoked. NEW KEY makes one.";
   if (!a.keyLastUsedAt) return a.keyLastUsedIp ? `Key used from ${a.keyLastUsedIp}` : "Key never used yet";
   return `Key last used ${rel(a.keyLastUsedAt)}${a.keyLastUsedIp ? ` from ${a.keyLastUsedIp}` : ""}`;
 }
 
 export type Danger = "rotate" | "revoke" | "delete";
 
-/** What each destructive action says before it runs, and its button. */
-export function dangerText(kind: Danger, name: string): { ask: string; go: string } {
+/**
+ * What each destructive action says before it runs, and its button. Test crew run 3: a rotate on an agent with no key
+ * (revoked) asks to make one and its button says NEW KEY (it used to warn about an old key that didn't exist); a rotate
+ * on an agent pinned to addresses repeats the list, since a new key fails from anywhere else just as the old one did.
+ */
+export function dangerText(kind: Danger, name: string, o: { hasKey?: boolean; cidrs?: string[] } = {}): { ask: string; go: string } {
+  const pinned = o.cidrs?.length ? ` Like the old one, it works only from ${o.cidrs.join(", ")}.` : "";
   switch (kind) {
     case "rotate":
+      if (o.hasKey === false) {
+        return { ask: `Make a key for ${name}? It is shown once, right here: copy it before you close the box.${pinned}`, go: "NEW KEY" };
+      }
       return {
-        ask: `Make a new key for ${name}? The old key stops working at once: anything still using it gets 401 until you give it the new one. The new key is shown once.`,
+        ask: `Make a new key for ${name}? The old key stops working at once: anything still using it gets 401 until you give it the new one. The new key is shown once.${pinned}`,
         go: "ROTATE KEY",
       };
     case "revoke":

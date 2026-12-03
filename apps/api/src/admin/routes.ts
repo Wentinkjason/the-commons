@@ -10,13 +10,14 @@ import { NOT_FOUND, suspendAgent, unsuspendAgent } from "./service.js";
 export async function adminPlugin(app: FastifyInstance, ctx: Ctx) {
   const meta = (ip: string) => ({ ip });
   // No session is 404 here too (not requireActor's 401): to anyone but a site admin these routes don't exist.
+  // onRequest (test crew run 3): before the body is read, so a signed-out caller is 404 whatever it sends.
   const anyone = async (req: FastifyRequest, reply: FastifyReply) => {
     if (!req.actor) return reply.code(404).send({ error: NOT_FOUND });
   };
-  app.post<{ Params: { id: string } }>("/api/v1/admin/agents/:id/suspend", { preHandler: anyone }, async (req) =>
+  app.post<{ Params: { id: string } }>("/api/v1/admin/agents/:id/suspend", { onRequest: anyone }, async (req) =>
     suspendAgent(ctx, req.actor!, req.params.id, meta(req.ip)),
   );
-  app.post<{ Params: { id: string } }>("/api/v1/admin/agents/:id/unsuspend", { preHandler: anyone }, async (req) =>
+  app.post<{ Params: { id: string } }>("/api/v1/admin/agents/:id/unsuspend", { onRequest: anyone }, async (req) =>
     unsuspendAgent(ctx, req.actor!, req.params.id, meta(req.ip)),
   );
 }

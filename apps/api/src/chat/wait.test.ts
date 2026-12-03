@@ -25,7 +25,7 @@ import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { AgentLimits } from "../core/limits.js";
 import { AuditSummaries } from "../audit/summaries.js";
-import { BAD_CURSOR, BAD_ROOM_IDS, BAD_TIMEOUT, MessageWaits, PEOPLE_USE_SOCKET, WAIT_ACCESS_CHANGED, waitForMessages } from "./wait.js";
+import { BAD_CURSOR, BAD_ROOM_IDS, BAD_TIMEOUT, MessageWaits, PEOPLE_USE_SOCKET, WAIT_ACCESS_CHANGED, waitForMessages, waitReplaced } from "./wait.js";
 import { POSTS_BUSY } from "./service.js";
 import { InProcessBus } from "../live/bus.js";
 import { HttpError } from "../errors.js";
@@ -297,7 +297,8 @@ describe("A4b wait: the basics", () => {
     expect((await o.req("POST", `rooms/${other}/agents`, { agentId: a.agent.id })).statusCode).toBe(201);
     await sleep(3);
     const c = await head(a.key);
-    const pending = wait(a.key, `cursor=${c}&roomIds=${roomId}`);
+    const cRoom = await head(a.key, `roomIds=${roomId}`); // run 3, bug 4: a cursor is for the room set it came from
+    const pending = wait(a.key, `cursor=${cRoom}&roomIds=${roomId}`);
     await until(() => waits.open(a.agent.id) === 1);
     const elsewhere = await post(o, other, "in the other room");
     await sleep(10);
@@ -368,7 +369,8 @@ describe("A4b wait: the basics", () => {
 });
 
 describe("A4b wait: the registry", () => {
-  it("a third wait frees the first, empty; the cap is the limits table's waitsPerAgent", async () => {
+  // Test crew run 3, UX 19: the freed wait is a 429 that says so (it was a 200 like a timeout, and loops spun).
+  it("a third wait frees the first (429, worded); the cap is the limits table's waitsPerAgent", async () => {
     const { a } = await scene();
     const c = await head(a.key);
     const w1 = wait(a.key, `cursor=${c}`);
@@ -376,7 +378,9 @@ describe("A4b wait: the registry", () => {
     const w2 = wait(a.key, `cursor=${c}`);
     await until(() => waits.open(a.agent.id) === 2);
     const w3 = wait(a.key, `cursor=${c}`);
-    expect(await result(w1)).toEqual({ messages: [], rooms: [], cursor: c });
+    const freed = await w1;
+    expect(freed.statusCode).toBe(429);
+    expect(freed.json()).toEqual({ error: waitReplaced(2), retryAfter: 2 });
     await until(() => waits.open(a.agent.id) === 2);
     timers.fireAll();
     expect((await result(w2)).messages).toEqual([]);
@@ -390,7 +394,7 @@ describe("A4b wait: the registry", () => {
     const s1 = waitOn(small, a.key, `cursor=${c}`);
     await until(() => w.open(a.agent.id) === 1);
     const s2 = waitOn(small, a.key, `cursor=${c}`);
-    expect((await result(s1)).messages).toEqual([]);
+    expect((await s1).json()).toEqual({ error: waitReplaced(1), retryAfter: 2 });
     await until(() => w.open(a.agent.id) === 1);
     t.fireAll();
     expect((await result(s2)).messages).toEqual([]);
@@ -568,7 +572,7 @@ describe("A4b wait: access changes end it", () => {
     expect((await o.req("PATCH", `rooms/${roomId}/agents/${a.agent.id}`, { scope: "mentions" })).statusCode).toBe(200);
     const res = await pending;
     expect(res.statusCode).toBe(403);
-    expect(res.json()).toEqual({ error: WAIT_ACCESS_CHANGED });
+    expect(res.json()).toEqual({ error: WAIT_ACCESS_CHANGED, change: "permissions", roomId }); // run 3, UX 32
     const plain = await post(m, roomId, "not for the agent");
     const named = await post(m, roomId, "for the agent", { mentions: [{ type: "agent", id: a.agent.id }] });
     const got = await result(wait(a.key, `cursor=${c}&timeout=0`));
@@ -606,7 +610,7 @@ describe("A4b wait: access changes end it", () => {
 
   it("removed from the room mid-wait is 403; its next wait naming the room is 404", async () => {
     const { o, roomId, a } = await scene();
-    const c = await head(a.key);
+    const c = await head(a.key, `roomIds=${roomId}`); // run 3, bug 4: a cursor is for the room set it came from
     const pending = wait(a.key, `cursor=${c}&roomIds=${roomId}`);
     await until(() => waits.open(a.agent.id) === 1);
     expect((await o.req("DELETE", `rooms/${roomId}/agents/${a.agent.id}`)).statusCode).toBe(204);
@@ -620,9 +624,12 @@ describe("A4b wait: access changes end it", () => {
     expect((await o.req("POST", `rooms/${keep}/agents`, { agentId: a.agent.id })).statusCode).toBe(201);
     await sleep(3);
     const c = await head(a.key);
+    // Run 3, bug 4: a cursor is for the room set it came from, so each filtered wait starts from its own head.
+    const cDoomed = await head(a.key, `roomIds=${roomId}`);
+    const cKeep = await head(a.key, `roomIds=${keep}`);
     const doomed = await post(m, roomId, "DOOMED-1 in the room that goes");
-    const pending = wait(a.key, `cursor=${(await result(wait(a.key, `cursor=${c}&timeout=0`))).cursor}&roomIds=${roomId}`);
-    const elsewhere = wait(a.key, `cursor=${c}&roomIds=${keep}`);
+    const pending = wait(a.key, `cursor=${(await result(wait(a.key, `cursor=${cDoomed}&timeout=0&roomIds=${roomId}`))).cursor}&roomIds=${roomId}`);
+    const elsewhere = wait(a.key, `cursor=${cKeep}&roomIds=${keep}`);
     await until(() => waits.open(a.agent.id) === 2);
     const name = (await o.req("GET", `rooms/${roomId}`)).json().name as string;
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
@@ -637,7 +644,7 @@ describe("A4b wait: access changes end it", () => {
     const after = await result(wait(a.key, `cursor=${c}&timeout=0`));
     expect(JSON.stringify(after)).not.toContain(doomed.id);
     expect(JSON.stringify(after)).not.toContain("DOOMED");
-    expect((await wait(a.key, `cursor=${c}&timeout=0&roomIds=${roomId}`)).json()).toEqual({ error: "Room not found" });
+    expect((await wait(a.key, `cursor=${cDoomed}&timeout=0&roomIds=${roomId}`)).json()).toEqual({ error: "Room not found" });
     const kept = await post(o, keep, "still here");
     expect((await result(wait(a.key, `cursor=${c}&timeout=0`))).messages.map((x) => x.id)).toEqual([kept.id]);
   });
@@ -789,7 +796,7 @@ describe("A4b wait: verifier leftovers (repair 2026-12-02)", () => {
     const res = await wait(a.key, `cursor=${c}&timeout=5`);
     expect(afterRead.hook).toBeUndefined();
     expect(res.statusCode, res.body).toBe(403);
-    expect(res.json()).toEqual({ error: WAIT_ACCESS_CHANGED });
+    expect(res.json()).toEqual({ error: WAIT_ACCESS_CHANGED, change: "permissions", roomId }); // run 3, UX 32
     expect(res.body).not.toContain(plain.id);
   });
 

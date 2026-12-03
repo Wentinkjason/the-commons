@@ -31,13 +31,13 @@ import type { Db } from "./db/index.js";
 import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeouts } from "./core/edge.js";
 import { accountsPlugin } from "./accounts/routes.js";
 import { InProcessBus, type EventBus } from "./live/bus.js";
-import { LIVE_PATH, livePlugin } from "./live/hub.js";
+import { LIVE_PATH, livePlugin, type LiveLimits } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
 import { chatPlugin } from "./chat/routes.js";
 import { dmsPlugin } from "./dms/routes.js";
 import { notificationsPlugin } from "./notifications/routes.js";
 import { agentsPlugin } from "./agents/routes.js";
-import { KEY_IN_URL, keysInUrl, revokeLeakedKeys, trustProxyFromEnv } from "./agents/auth.js";
+import { KEY_IN_URL, keysInUrl, newBadKeyLimiter, revokeLeakedKeys, trustProxyFromEnv } from "./agents/auth.js";
 import { startNameBackfill, type BackfillTimers, type NameGate } from "./core/names.js";
 import type { Ctx } from "./core/common.js";
 import { AgentLimits } from "./core/limits.js";
@@ -47,7 +47,8 @@ import { AuditSummaries, auditSummaryPlugin } from "./audit/summaries.js";
 import { RoomPurge, roomDeletePlugin } from "./rooms/delete.js";
 import { MessageWaits, waitPlugin } from "./chat/wait.js";
 import { publicRoomsPlugin } from "./rooms/public.js";
-import { LoginLimiter } from "./accounts/rate-limit.js";
+import { LoginLimiter, type LoginTotals } from "./accounts/rate-limit.js";
+import type { PasswordWork } from "./accounts/password.js";
 import { Presence, presencePlugin } from "./live/presence.js";
 import { mcpPlugin } from "./mcp/routes.js";
 import { profilesPlugin } from "./profiles/routes.js";
@@ -57,6 +58,9 @@ export interface BuildAppOptions {
   db?: Db;
   /** Override for tests; default is 10 tries / 15 min per IP+email. */
   loginLimiter?: LoginLimiter;
+  /** Outside review 2026-12-02, H2: login totals per IP (/64) and per account, and the bound on argon2 work at once. */
+  loginTotals?: LoginTotals;
+  passwordWork?: PasswordWork;
   /**
    * The reverse proxy's address(es) or CIDR(s) whose X-Forwarded-For / -Proto are believed. Default: env TRUST_PROXY
    * (comma-separated). Never `true`: that believes any client's X-Forwarded-For, and every IP rule rests on req.ip.
@@ -105,6 +109,8 @@ export interface BuildAppOptions {
    * answered the previous ping is cut. Default HEARTBEAT_MS; live/heartbeat.test.ts passes a short one.
    */
   heartbeatMs?: number;
+  /** Outside review 2026-12-02, H3 (live/hub.ts LIVE_LIMITS): socket caps and people's frame budget; tests shrink them. */
+  liveLimits?: Partial<LiveLimits>;
   /**
    * Closed beta gate (2026-12-02, beta/): "open" (the default HERE, so tests keep S1's sign-up) or "invite". buildApp
    * never reads SIGNUP_MODE itself: server.ts defaults it to invite, dev-server.ts to open (beta/config.ts).
@@ -120,6 +126,8 @@ export interface BuildAppOptions {
   profileReadLimiter?: LoginLimiter;
   /** Site numbers (2026-12-02, beta/numbers.ts): the 30 s answer cache and its clock; tests pass `new SiteNumbersCache({ now })`. */
   siteNumbers?: SiteNumbersCache;
+  /** Test crew run 3, bug 2: avatar changes per person (default 20 an hour, accounts/routes.ts). */
+  avatarLimiter?: LoginLimiter;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -161,13 +169,15 @@ type FrameworkErrors = NonNullable<FastifyServerOptions["frameworkErrors"]>;
  * holds here (400, a live key revoked), and nothing quotes the URL back. Every other answer is core/edge.ts's (badly
  * encoded 400, over-long segment 404, all { error }): integration with main (2026-12-02) keeps one mapping, edge's.
  */
-function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors, bus?: EventBus): FrameworkErrors {
+function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors, bus: EventBus, badKeys: LoginLimiter): FrameworkErrors {
   const guarded = async (err: FastifyError, req: FastifyRequest, reply: FastifyReply) => {
     closeAfterUpgradeAnswer(req.raw, reply.raw); // no hooks run on this path (review of run 2, finding 3)
     try {
       const leaked = keysInUrl(req.raw.url ?? "");
       if (leaked.length) {
-        if (db) await revokeLeakedKeys(db, leaked, req.ip, bus); // A4a: the bus closes that key's sockets
+        // A4a: the bus closes that key's sockets. H7 (outside review 2026-12-02): the auth hook's bad-key limiter bounds
+        // the lookup here too, so a malformed URL is no way around it.
+        if (db) await revokeLeakedKeys(db, leaked, req.ip, bus, badKeys);
         return reply.code(400).send({ error: KEY_IN_URL });
       }
     } catch (e) {
@@ -209,11 +219,13 @@ export function buildApp(opts: BuildAppOptions = {}) {
   const edge = edgeServerOptions(opts.timeouts);
   // Made before the server so the router's own error path can tell the hub about a leaked key (A4a).
   const bus = opts.bus ?? new InProcessBus();
+  // H7 (outside review 2026-12-02): one bad-key limiter per app, shared by the router's error path and the auth hook.
+  const badKeys = opts.badKeyLimiter ?? newBadKeyLimiter();
   const app = Fastify({
     logger: loggerOptions(opts.logger),
     trustProxy: opts.trustProxy ?? trustProxyFromEnv(process.env.TRUST_PROXY),
     ...edge,
-    frameworkErrors: frameworkErrorsFor(opts.db, edge.frameworkErrors!, bus),
+    frameworkErrors: frameworkErrorsFor(opts.db, edge.frameworkErrors!, bus, badKeys),
   });
   // First, so every route below (health included) gets the one error handler, the 404 and the text guard.
   installEdge(app);
@@ -235,10 +247,12 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // alike (repair 2026-12-02, review "privacy-and-links", finding 5).
     const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000);
     app.register(accountsPlugin, {
-      db: opts.db, names: ctx.names, limiter: opts.loginLimiter, bus: ctx.bus, badKeyLimiter: opts.badKeyLimiter,
+      db: opts.db, names: ctx.names, limiter: opts.loginLimiter, bus: ctx.bus, badKeyLimiter: badKeys,
       agentLimits: ctx.limits, // A5a: the hook counts every agent call
       profileLimiter: profileSaves, // Profiles (2026-12-02)
       signupMode, now: clock, // closed beta gate: invite-only sign-up when asked
+      loginTotals: opts.loginTotals, passwordWork: opts.passwordWork, // H2 (outside review 2026-12-02)
+      avatarLimiter: opts.avatarLimiter, // test crew run 3, bug 2
     });
     // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports.
     app.register(betaPlugin, {
@@ -266,7 +280,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(profilesPlugin, { ...ctx, readLimiter: opts.profileReadLimiter }); // Profiles (2026-12-02): a person's and an agent's page
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
     const summaries = opts.auditSummaries ?? new AuditSummaries();
-    app.register(livePlugin, { ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs });
+    app.register(livePlugin, { ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits });
     app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)

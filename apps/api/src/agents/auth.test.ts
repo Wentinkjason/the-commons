@@ -24,7 +24,7 @@ import { person, roomWith, type Person } from "../testing/people.js";
 import { InProcessBus } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import {
-  AGENT_SUSPENDED, BOTH_CREDENTIALS, INVALID_KEY, KEY_IN_URL, NOT_FOR_AGENTS, TOO_MANY_BAD_KEYS, USE_HTTPS,
+  AGENT_SUSPENDED, BOTH_CREDENTIALS, INVALID_KEY, KEY_IN_URL, NO_AGENT_ROUTE, NOT_FOR_AGENTS, TOO_MANY_BAD_KEYS, USE_HTTPS,
   keysInUrl, trustProxyFromEnv,
 } from "./auth.js";
 import { findAgentByKey } from "./keys.js";
@@ -257,7 +257,8 @@ describe("A1b refusals", () => {
     for (const [method, u, payload] of routes) {
       const res = await bearer(key, method, u, payload);
       expect(res.statusCode, `${method} ${u}`).toBe(403);
-      expect(res.json()).toEqual({ error: NOT_FOR_AGENTS });
+      // Test crew run 3 (UX 24): an address no route answers is worded for that case too.
+      expect(res.json()).toEqual({ error: u === "nowhere" ? NO_AGENT_ROUTE : NOT_FOR_AGENTS });
     }
     const [row] = await db.select().from(agents).where(eq(agents.id, agent.id));
     expect(row).toMatchObject({ status: "active", name: agent.name });
@@ -574,7 +575,9 @@ describe("A1b a key in a URL; logs", () => {
       const hex = (i: number) => i.toString(16).padStart(12, "0");
       const dead = Array.from({ length: 60 }, (_, i) => `cmn_${hex(i + 1)}_${"B".repeat(43)}`);
       selects = 0;
-      const res = await counting.inject({ method: "GET", url: `/api/v1/health?${dead.map((k, i) => `k${i}=${k}`).join("&")}&live=${key}` });
+      // Outside review 2026-12-02, H7: only the first URL_KEYS_LOOKED_UP tokens are looked up now, so the live key goes
+      // first (agents/url-key-probes.test.ts pins that one behind the bound is refused but not looked up).
+      const res = await counting.inject({ method: "GET", url: `/api/v1/health?live=${key}&${dead.map((k, i) => `k${i}=${k}`).join("&")}` });
       expect(res.statusCode).toBe(400);
       expect(selects).toBe(1);
     } finally {

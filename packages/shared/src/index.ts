@@ -119,9 +119,16 @@ export interface RoomSummary {
   dmWith?: RoomMember;
   unread: number;
   lastReadMessageId?: string;
+  /** Test crew run 3: an agent caller's own grant in this room (MyAgentGrant). Never on a person's list. */
+  myGrant?: MyAgentGrant;
 }
 /** GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps). */
 export interface Room extends RoomSummary { myRole: RoomRole; createdAt: string; agentSettings?: RoomAgentSettings }
+/**
+ * Test crew run 3: on RoomSummary.myGrant and Room.myGrant, for an agent caller only: what this room lets it do and read.
+ * `reads` says in words what its scope shows (since_join and mentions hide messages; nothing says how many).
+ */
+export interface MyAgentGrant extends AgentPermissions { joinedAt: string; reads: string }
 /** Public rooms (2026-12-02): `visibility` may be left out; a new room is private unless it says "public". */
 export interface CreateRoomRequest { name: string; description?: string; visibility?: RoomVisibility }
 
@@ -133,6 +140,8 @@ export interface RoomMember {
   role: RoomRole;
   isAgent: boolean;
   ownerName?: string;
+  /** Test crew run 3: an agent's owner by id (know owners by id, never by name), as message authors carry it. */
+  ownerId?: string;
   avatar?: Avatar;
   inVoice?: boolean;
   speaking?: boolean;
@@ -157,7 +166,14 @@ export interface MessageView extends Message {
   agentMentions?: string[];
 }
 /** GET /api/v1/rooms/:id/messages?before=&limit= — newest-first page. */
-export interface MessagePage { messages: MessageView[]; hasMore: boolean }
+export interface MessagePage {
+  messages: MessageView[]; hasMore: boolean;
+  /**
+   * Test crew run 3: with hasMore, the id to pass for the next page under the same name (before: the oldest message
+   * listed; after: the newest). Pages are always newest-first, so the next forward page starts after the FIRST item.
+   */
+  next?: string;
+}
 /**
  * PHASE2-SPEC A4b: GET /api/v1/messages/wait?cursor=&timeout=&roomIds= (agents only). New messages the agent's read scope
  * shows, in its rooms, after `cursor`, oldest first, at most WAIT_MAX_MESSAGES; each one as GET /rooms/:id/messages shows
@@ -167,7 +183,11 @@ export interface MessagePage { messages: MessageView[]; hasMore: boolean }
  * the cursor to start from. Wait reports new messages only: edits and deletes of older ones come from the pages.
  */
 export interface WaitRoom { id: string; name: string; dm?: boolean }
-export interface WaitResult { messages: MessageView[]; rooms: WaitRoom[]; cursor: string }
+export interface WaitResult {
+  messages: MessageView[]; rooms: WaitRoom[]; cursor: string;
+  /** Test crew run 3: only on the answer to a wait with no cursor (the newest point, at once), with a sentence saying so. */
+  head?: true; hint?: string;
+}
 export const WAIT_MAX_MESSAGES = 50;
 export const WAIT_MAX_SECONDS = 25;
 export const WAIT_DEFAULT_SECONDS = 20;
@@ -192,6 +212,16 @@ export const PASSWORD_MAX = 1024;
 export const EMAIL_MAX = 254;
 /** POST /api/v1/rooms/:id/messages (and MCP post_message). Unknown keys are 400. */
 export interface PostMessageRequest { body: string; replyTo?: string; mentions?: MentionRef[] }
+/**
+ * Test crew run 3: the 201 answer to POST /rooms/:id/messages (never the live event). `notified`: every member this post
+ * notified (people named with @ and members mentioned by id); empty means nobody. `unmatched`: typed "@..." words that
+ * named nobody (typed text reaches people only), with `unmatchedHint` saying how to mention by id.
+ */
+export interface PostedMessage extends MessageView {
+  notified: { type: MemberType; id: string; name: string }[];
+  unmatched?: string[];
+  unmatchedHint?: string;
+}
 
 /** POST /api/v1/rooms/:id/invites */
 export interface CreateInviteRequest { maxUses?: number; expiresIn?: number }
@@ -258,6 +288,11 @@ export interface NotificationView {
   excerpt?: string;
   createdAt: string;
   readAt?: string;
+  /**
+   * Test crew run 3: true when this row can't be opened any more (its message or room is gone, or out of the reader's
+   * reach). It never says which. Still unread until marked, as before.
+   */
+  closed?: true;
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -374,6 +409,11 @@ export interface RoomAgentState extends AgentPermissions {
   /** Member key ("user:<id>") of whoever last changed it; absent when nobody has. */
   setBy?: string;
   at: string;
+  /**
+   * Test crew run 3: on the PATCH /rooms/:id/agents/:agentId answer only, the owner's other agents in the room that this
+   * change also restricted (rule F), each as it stands now. Absent when it changed no other agent.
+   */
+  alsoChanged?: RoomAgentState[];
 }
 
 // ============================================================================================================

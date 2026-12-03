@@ -12,7 +12,7 @@
 // stops being one socket per app.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUBSCRIBE_MAX_ROOMS, type Me } from "@commons/shared";
-import { ApiRequestError, DIAL_CHECK_AFTER, LiveSocket, SESSION_ENDED_CLOSE, SUBSCRIBE_RETRY_DELAYS, type LiveEvent } from "./client";
+import { ApiRequestError, DIAL_CHECK_AFTER, LIVE_REFUSED_CLOSES, LiveSocket, REFUSED_RETRY_MAX_MS, REFUSED_RETRY_MS, SESSION_ENDED_CLOSE, SUBSCRIBE_RETRY_DELAYS, type LiveEvent } from "./client";
 import { watchSessionEnd } from "./session";
 
 class FakeWs {
@@ -291,5 +291,34 @@ describe("review of run 2, finding 7: a server-closed socket replaced before its
     live.add(["r2"], () => undefined);
     FakeWs.all[1].open();
     expect(reconnected).not.toHaveBeenCalled();
+  });
+});
+
+// Outside review 2026-12-02, H3 follow-up: the hub refuses a socket over a cap by letting it open and closing it
+// 4429 or 1013. An open resets the ordinary backoff, so before this the client redialled every 500 ms for as long as
+// the cap held.
+describe("a socket the hub refuses over a cap (4429 / 1013) is redialled slowly", () => {
+  it("each refusal waits longer (5 s, 10 s, ... up to 60 s) even though every dial opened; an ordinary drop clears it", () => {
+    const live = new LiveSocket();
+    live.add(["r1"], () => undefined);
+    const refuse = (code: number) => { const ws = FakeWs.all[FakeWs.all.length - 1]; ws.open(); ws.drop(code); };
+    refuse(LIVE_REFUSED_CLOSES[0]);
+    vi.advanceTimersByTime(REFUSED_RETRY_MS - 1);
+    expect(FakeWs.all).toHaveLength(1); // no redial at 500 ms, 1 s, 2 s, 4 s
+    vi.advanceTimersByTime(1);
+    expect(FakeWs.all).toHaveLength(2);
+    refuse(LIVE_REFUSED_CLOSES[1]);
+    vi.advanceTimersByTime(2 * REFUSED_RETRY_MS - 1);
+    expect(FakeWs.all).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(FakeWs.all).toHaveLength(3);
+    for (let i = 0; i < 6; i++) { refuse(4429); vi.advanceTimersByTime(REFUSED_RETRY_MAX_MS); } // never past the ceiling
+    expect(FakeWs.all).toHaveLength(9);
+    refuse(1006); // an ordinary drop: the usual quick redial, and the refusal count starts over
+    vi.advanceTimersByTime(500);
+    expect(FakeWs.all).toHaveLength(10);
+    refuse(4429);
+    vi.advanceTimersByTime(REFUSED_RETRY_MS);
+    expect(FakeWs.all).toHaveLength(11);
   });
 });

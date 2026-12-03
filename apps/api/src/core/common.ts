@@ -70,7 +70,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Actor, Author, RoomMember, RoomRole } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, auditLog, roomMembers, rooms, users } from "../db/schema.js";
-import { parseAvatar } from "../accounts/avatar.js";
+import { sharedAvatar } from "../accounts/avatar.js";
 import { HttpError } from "../errors.js";
 import type { AgentAccessReason, EventBus, EventMeta } from "../live/bus.js";
 import { agentPerms } from "./access.js";
@@ -234,7 +234,7 @@ export async function authorOf(db: Db, actor: Actor): Promise<Author> {
  * `agent: {modelLabel?, post, react, scope, muted}`, read from room_members.permissions by core/access.ts only.
  */
 export function toRoomMember(m: MemberRow, profile: Profile): RoomMember {
-  const avatar = parseAvatar(profile.avatar);
+  const avatar = sharedAvatar(profile.avatar); // never a photo URL (test crew run 3, bug 2)
   return {
     type: m.memberType,
     id: m.memberId,
@@ -242,6 +242,7 @@ export function toRoomMember(m: MemberRow, profile: Profile): RoomMember {
     role: m.role,
     isAgent: profile.author.isAgent,
     ...(profile.author.ownerName !== undefined ? { ownerName: profile.author.ownerName } : {}),
+    ...(profile.author.ownerId !== undefined ? { ownerId: profile.author.ownerId } : {}), // run 3, UX 38
     ...(avatar ? { avatar } : {}),
     ...(m.memberType === "agent"
       ? { agent: { ...(profile.author.modelLabel ? { modelLabel: profile.author.modelLabel } : {}), ...agentPerms(m) } }
@@ -270,9 +271,10 @@ export async function publish(ctx: Pick<Ctx, "bus">, event: Parameters<EventBus[
  * Phase 2 A2: tell the agent-access channel (live/bus.ts) that an agent's membership or room permissions changed, after
  * commit. A4a's hub closes that agent's sockets on it. Best-effort like every live event.
  */
-export async function announceAgentAccess(ctx: Ctx, agentId: string, reason: AgentAccessReason) {
+export async function announceAgentAccess(ctx: Ctx, agentId: string, reason: AgentAccessReason, roomId?: string) {
   try {
-    await ctx.bus.publishAgentAccess({ agentId, reason });
+    // Test crew run 3 (UX 32): the room rides along when one room's standing changed, so the agent can be told which.
+    await ctx.bus.publishAgentAccess({ agentId, reason, ...(roomId ? { roomId } : {}) });
   } catch {
     /* the agent's next request still meets the new rules: every service reads them from the database */
   }

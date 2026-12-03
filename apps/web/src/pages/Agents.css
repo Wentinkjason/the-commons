@@ -53,6 +53,19 @@
 .insecure-warn { color: var(--cream); border-left: 3px solid var(--pink); padding-left: 10px; margin: 0; overflow-wrap: anywhere; }
 .connect code { font-family: ui-monospace, Consolas, monospace; }
 
+/* Test crew run 3: the allowed-addresses note and warning on a card; the connect steps' plain words. */
+.agent-addr-note, .agent-addr-warn { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.agent-addr-warn { color: var(--cream); border-left: 3px solid var(--accent); padding-left: 8px; }
+.connect-how { color: var(--cream); overflow-wrap: anywhere; }
+/* Test crew run 3 (UX "Most room controls are 24-36 px tall on a phone"): every control here is at least 32 px tall,
+   and on a phone or any touch screen the primary ones (not ghost) at least 44. */
+.agents-page .btn, .agents-page .send, .agents-page .small-link { min-height: 32px; }
+.agents-page .small-link { display: inline-flex; align-items: center; }
+.agents-page .send:disabled { opacity: .5; cursor: default; }
+
+@media (max-width: 760px), (pointer: coarse) {
+  .agents-page .btn:not(.btn-ghost), .keybox .btn { min-height: 44px; }
+}
 @media (max-width: 760px) {
   .agents-page { padding: 16px 10px 40px; }
   .agent-card { padding: 12px 10px; }

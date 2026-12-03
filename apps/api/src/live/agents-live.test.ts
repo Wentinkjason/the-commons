@@ -460,7 +460,7 @@ describe("A4a: agent.access closes that agent's sockets", () => {
     pc.ws.close();
   });
 
-  it("its owner leaving, room policy off and the agent's delete each close its socket 4403", async () => {
+  it("its owner leaving and room policy off close its socket 4403, the agent's delete 4401 (run 3)", async () => {
     const o = await person(app, unique("Owner"));
     const q = await person(app, unique("Member"));
     const roomId = await roomWith(o, [q], unique("exits"));
@@ -479,7 +479,7 @@ describe("A4a: agent.access closes that agent's sockets", () => {
 
     s = await asAgent(oa.key);
     expect((await o.req("DELETE", `agents/${oa.agent.id}`)).statusCode).toBe(204);
-    expect(await s.closed).toBe(AGENT_ACCESS_CLOSE);
+    expect(await s.closed).toBe(AGENT_KEY_CLOSE); // test crew run 3, UX 33: a delete kills the key (4401), not "reconnect"
     expect((await dial({ authorization: `Bearer ${oa.key}` })).status).toBe(401);
   });
 

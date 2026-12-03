@@ -342,6 +342,25 @@ async function realFlow({ base }, width) {
   await A.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
   const rowSentence = await A.page.$eval(".room-agents .ra-agent .ra-abilities", (e) => e.textContent);
   if (rowSentence !== "Reads since it joined · can post · can react") throw new Error(`agent row says: ${rowSentence}`);
+  // Test crew run 3 (UX "Agent names in the member panel break in the middle of a word"): each word of the two-word
+  // name sits whole on one line, at every width this runs at (1440 is the 240 px desktop rail).
+  const broken = await A.page.evaluate((n) => {
+    const el = [...document.querySelectorAll(".room-agents .ra-agent .member-name")].find((e) => e.textContent === n);
+    const text = el?.firstChild;
+    if (!text) return ["no name"];
+    const out = [];
+    let at = 0;
+    for (const word of n.split(" ")) {
+      const r = document.createRange();
+      r.setStart(text, at);
+      r.setEnd(text, at + word.length);
+      const lines = new Set([...r.getClientRects()].map((x) => Math.round(x.top)));
+      if (lines.size !== 1) out.push(`${word} on ${lines.size} lines`);
+      at += word.length + 1;
+    }
+    return out;
+  }, agentName);
+  if (broken.length) throw new Error(`the agent's name breaks inside a word in the member panel: ${broken.join(", ")}`);
   await openMembers(B.page);
   await B.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
   if (await B.page.$(".room-agents .ra-name-btn")) throw new Error("Blake (a member, not its owner) has a popover on the agent's row");
@@ -366,11 +385,20 @@ async function realFlow({ base }, width) {
   // 4. Blake picks the agent from the @ list and posts.
   const box = `textarea[aria-label="Message #porch ${width}"]`;
   await B.page.waitForSelector(box);
+  // Test crew run 3 (UX "a hand-typed agent name reaches nobody and nothing says so"): typed by hand, the box says the
+  // agent won't hear it; picked from the list, the line goes.
+  await B.page.type(box, `@${agentName} `);
+  await B.page.keyboard.press("Escape"); // close the @ list a person would ignore
+  await B.page.waitForFunction((n) => document.querySelector(".agent-mention-hint")?.textContent?.startsWith(`${n} won't hear this`), { timeout: T }, agentName)
+    .catch(() => { throw new Error("no line under the box for an agent's name typed by hand"); });
+  await B.page.$eval(box, (el) => { el.focus(); el.select(); });
+  await B.page.keyboard.press("Backspace");
   await B.page.type(box, "@Por");
   await B.page.waitForFunction((n) => [...document.querySelectorAll("ul.mentions li[role=option]")].some((li) => li.textContent.includes(n)), { timeout: T }, agentName);
   await clickText(B.page, "ul.mentions li[role=option]", agentName);
   await sleep(150); // the composer puts the caret after "@Name " on the next frame; a person never types faster
   await B.page.type(box, "is the porch light on?");
+  if (await B.page.$(".agent-mention-hint")) throw new Error("the hand-typed line still shows after the agent was picked from the list");
   await B.page.keyboard.press("Enter");
   const asked = `@${agentName} is the porch light on?`;
   for (const P of [B, A]) {
@@ -452,6 +480,9 @@ async function realFlow({ base }, width) {
   await A.page.waitForFunction(() => document.querySelector(".room-agents .ra-agent .ra-abilities")?.textContent === "Reads only when mentioned · can post · can react", { timeout: T });
   const pname = await A.page.$eval(`${pop} .ra-pop-name`, (e) => e.textContent);
   if (pname !== agentName) throw new Error(`the popover's name line says "${pname}"`);
+  // Test crew run 3: the popover says what the chosen scope means for what the agent can see.
+  await A.page.waitForFunction((p) => document.querySelector(`${p} .ra-scope-means`)?.textContent?.includes("only messages that mention it"), { timeout: T }, pop)
+    .catch(async () => { throw new Error(`the popover's scope line: ${await A.page.$eval(`${pop} .ra-scope-means`, (e) => e.textContent).catch(() => "none")}`); });
   log(`${width}px: 40 messages deep; Avery chose "reads only when mentioned" in the popover; Avery and Blake both see "${line}" inside the feed's visible area; the row says so; the popover's first line is the full name`);
   if (width === 1440) { await closeMembers(A.page); await shot(B.page, "line"); }
 
@@ -485,9 +516,13 @@ async function realFlow({ base }, width) {
   await A.page.waitForSelector(".ra-modal .ra-activity-row");
   await A.page.waitForFunction(() => document.querySelectorAll(".ra-modal .ra-activity-row").length >= 4, { timeout: T });
   const rows = await textOf(A.page, ".ra-modal .ra-activity-row > span");
-  const want = [`Avery ${width} brought ${agentName} into the room`, `Blake ${width} changed what ${agentName} may do here`, `${agentName} posted a message`, `Blake ${width} edited a message`];
+  // Test crew run 3: each change says what it was (Blake's mute reads "muted", not "changed what ... may do here").
+  const want = [`Avery ${width} brought ${agentName} into the room`, `Blake ${width} muted ${agentName}`, `${agentName} posted a message`, `Blake ${width} edited a message`];
   for (const w of want) if (!rows.includes(w)) throw new Error(`AGENT ACTIVITY lacks "${w}": ${JSON.stringify(rows)}`);
   if (rows.some((r) => /\b\d+\.\d+\.\d+\.\d+\b/.test(r))) throw new Error("an address in AGENT ACTIVITY");
+  // Test crew run 3: no row is a raw action code ("Name: room.join", "Agent: reaction.add").
+  const raw = rows.filter((r) => /: [a-z_]+(\.[a-z_]+)+$/.test(r));
+  if (raw.length) throw new Error(`AGENT ACTIVITY prints raw codes: ${JSON.stringify(raw)}`);
   await noSidewaysScroll(A.page, `activity at ${width}`);
   await controlsReachable(A.page, ".ra-modal", `activity at ${width}`);
   if (width === 1440) await shot(A.page, "activity");
@@ -742,6 +777,35 @@ async function mockFlow() {
   await M.page.keyboard.press("Escape");
   await shot(M.page, "mock");
   log("mock mode: AGENT SETTINGS left open through Back stays closed on coming back; row sentences, popover MUTE draws \"Bolt is muted\", ACTIVITY rows, the seeded history, remove asks (focus CANCEL, Escape cancels) then blocks into HELD HERE, ⚙ AGENT SETTINGS");
+
+  // Test crew run 3: my second agent beside Ren. Ren's popover says limits reach both; Bench Bot's POSTS OFF reaches Ren;
+  // Bench Bot is deleted on My agents, and HELD HERE lists its row (it still binds) with LIFT ITS LIMITS, which clears it.
+  await M.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+  await clickText(M.page, ".room-agents button", "+ ADD MY AGENT");
+  await M.page.waitForSelector(".ra-add-list li");
+  const explain = await textOf(M.page, ".ra-add .ra-pop .muted.ra-small");
+  if (!explain.some((t) => t.includes("If you leave this room, your agents leave with you."))) throw new Error(`+ ADD MY AGENT explainer: ${JSON.stringify(explain)}`);
+  await clickText(M.page, ".ra-add-list li button", "ADD");
+  await M.page.waitForFunction(() => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === "Bench Bot"), { timeout: T });
+  await clickText(M.page, ".room-agents .ra-name-btn", "Bench Bot");
+  await M.page.waitForSelector('.ra-pop[aria-label="Options for Bench Bot"] .ra-sibling-note');
+  const note = await M.page.$eval('.ra-pop[aria-label="Options for Bench Bot"] .ra-sibling-note', (e) => e.textContent);
+  if (!note.includes("Jason's other agents here (Ren)")) throw new Error(`sibling note: ${note}`);
+  await clickText(M.page, '.ra-pop[aria-label="Options for Bench Bot"] .ra-toggle', "POSTS ON");
+  await M.page.waitForFunction(() => [...document.querySelectorAll(".agent-line")].some((l) => l.textContent === "Ren can no longer post"), { timeout: T });
+  await (await M.page.waitForSelector(".agents-link")).click();
+  await M.page.waitForFunction(() => location.pathname === "/agents");
+  await clickText(M.page, "li.agent-card[aria-label='Bench Bot'] .agent-actions button", "DELETE");
+  await clickText(M.page, ".confirm button", "DELETE AGENT");
+  await M.page.waitForFunction(() => !document.querySelector("li.agent-card[aria-label='Bench Bot']"), { timeout: T });
+  await clickText(M.page, "a", "◀ ROOMS");
+  await (await M.page.waitForSelector(handLink)).click();
+  await M.page.waitForSelector(".room-agents");
+  await M.page.waitForFunction(() => [...document.querySelectorAll(".ra-held .ra-held-row")].some((r) => r.textContent.includes("Bench Bot") && r.textContent.includes("Deleted. Its limits here (can't post) hold nobody now")), { timeout: T })
+    .catch(async () => { throw new Error(`HELD HERE after the delete: ${JSON.stringify(await textOf(M.page, ".ra-held .ra-held-row"))}`); });
+  await clickText(M.page, ".ra-held .ra-held-row button", "LIFT ITS LIMITS");
+  await M.page.waitForFunction(() => ![...document.querySelectorAll(".ra-held .ra-held-row")].some((r) => r.textContent.includes("Bench Bot")), { timeout: T });
+  log("mock mode: + ADD MY AGENT says leaving takes your agents along; Bench Bot's popover names Ren as bound too; POSTS OFF reaches Ren (\"Ren can no longer post\"); after deleting Bench Bot, HELD HERE shows its row as holding nobody now and LIFT ITS LIMITS clears it");
   if (M.errors.length) throw new Error(`mock browser errors:\n${M.errors.join("\n")}`);
 }
 

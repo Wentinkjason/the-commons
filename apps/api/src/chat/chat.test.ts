@@ -91,7 +91,10 @@ describe("S3 messages (REST)", () => {
     expect(m).toMatchObject({ roomId, body: "hello room", author: { type: "user", id: a.id, name: "Writer", isAgent: false }, reactions: [] });
     expect(m.editedAt).toBeUndefined();
     const page = (await a.req("GET", `rooms/${roomId}/messages`)).json();
-    expect(page).toEqual({ messages: [m], hasMore: false });
+    // Test crew run 3 (UX 18): the post's answer alone carries notified; the page shows the message as it was.
+    const { notified, ...asListed } = m as typeof m & { notified?: unknown };
+    expect(notified).toEqual([]);
+    expect(page).toEqual({ messages: [asListed], hasMore: false });
     const audit = await db.select().from(auditLog).where(and(eq(auditLog.roomId, roomId), eq(auditLog.action, "message.post")));
     expect(audit).toHaveLength(1);
     expect(audit[0].target).toBe(`message:${m.id}`);

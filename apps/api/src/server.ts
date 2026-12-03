@@ -16,7 +16,15 @@ if (!url) {
   console.error("DATABASE_URL is not set");
   process.exit(1);
 }
-const client = postgres(url);
+// Outside review 2026-12-02, H3: the pool is set here, not left to postgres-js defaults (10, idle connections kept for
+// good, 30 s to connect). DB_POOL_MAX raises it; a value that is not a whole number above 0 stops the server rather than
+// guess. Idle connections go after 20 s; a connect that takes 10 s fails rather than queueing every request behind it.
+const poolMax = Number(process.env.DB_POOL_MAX ?? 10);
+if (!Number.isInteger(poolMax) || poolMax < 1) {
+  console.error("DB_POOL_MAX must be a whole number above 0");
+  process.exit(1);
+}
+const client = postgres(url, { max: poolMax, idle_timeout: 20, connect_timeout: 10 });
 const db = drizzle(client, { schema });
 
 // Closed beta gate (2026-12-02): unset SIGNUP_MODE means invite-only here (production); a value that is neither "open"

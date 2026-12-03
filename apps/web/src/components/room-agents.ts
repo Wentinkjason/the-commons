@@ -10,7 +10,9 @@
 // What makes it stale: the API's add rule (apps/api/src/rooms/agents.ts policyRefusal and its sentences), a new
 // permission on RoomMemberAgent, roles above member for agents, or member.updated starting to carry who set a change
 // (then permissionLine can name them).
-import type { AgentPermissions, AgentScope, AgentView, Room, RoomAgentSettings, RoomAgentState, RoomMember, RoomRole } from "@commons/shared";
+import type {
+  AgentPermissions, AgentScope, AgentView, Room, RoomAgentSettings, RoomAgentState, RoomMember, RoomRole, UpdateRoomAgentRequest,
+} from "@commons/shared";
 
 /** The three scopes in words, lower case (a row capitalises the first). */
 export function scopeWords(scope: AgentScope): string {
@@ -20,6 +22,22 @@ export function scopeWords(scope: AgentScope): string {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * What a scope means for what the agent can see, in a sentence for someone who has never heard of read scopes (test
+ * crew run 3: "reads since it joined" alone didn't say that the room's earlier messages are hidden from it).
+ */
+export function scopeMeaning(scope: AgentScope): string {
+  if (scope === "full") return "It can read every message in this room, including ones from before it joined.";
+  if (scope === "since_join") return "It can read messages posted after it joined, but nothing from before.";
+  return "It can read only messages that mention it (picked from the @ list), not the rest of the conversation.";
+}
+
+/** The + ADD MY AGENT popover's few lines for an owner about to bring an agent in (test crew run 3). */
+export const ADD_EXPLAINER = [
+  "An agent you add starts by reading only messages posted after it joins; the room's owner can let it read everything.",
+  "If you leave this room, your agents leave with you.",
+] as const;
 
 /** "Reads since it joined · can post · can react"; muted: "MUTED · reads since it joined · can't post or react". */
 export function abilitySentence(a: AgentPermissions): string {
@@ -125,18 +143,65 @@ export function permissionLine(before: RoomMember | undefined, after: RoomMember
   return parts.length ? `${after.name} ${parts.join(", ")}` : null;
 }
 
-/**
- * The HELD HERE list: agents the room holds standing for that aren't in it. A deleted agent's row is kept by the API on
- * purpose (deleting a restricted agent must not free its owner's next one) and comes back with agent.gone; it can never
- * come back, so it is left out (A7b review, finding 10: tombstones piled up there, "if it comes back", with UNBLOCK).
- */
-export function heldAgents(states: RoomAgentState[]): RoomAgentState[] {
-  return states.filter((s) => !s.inRoom && !s.agent.gone);
+/** Does this standing hold an agent back at all (the API's restricts(), rooms/agents.ts)? */
+export function holdsBack(s: Pick<RoomAgentState, "post" | "react" | "muted" | "blocked" | "scope">): boolean {
+  return !s.post || !s.react || s.muted || s.blocked || s.scope === "mentions";
 }
 
-/** A held agent (GET /rooms/:id/agents row with inRoom false): blocked, or out with its standing kept. */
+/**
+ * The HELD HERE list: agents the room holds standing for that aren't in it. A deleted agent's row is kept by the API on
+ * purpose (deleting a restricted agent must not free its owner's next one) and comes back with agent.gone. A deleted
+ * agent whose row restricts nothing is left out (A7b review, finding 10: tombstones piled up there). Test crew run 3
+ * (2026-12-02): one whose row still restricts IS listed, because that row keeps binding its owner's other agents (and
+ * a muted or blocked one refuses every add by that owner); before, nothing in the page could lift it.
+ * Merge seam (2026-12-02, int-1202c): the API merged beside this no longer lets a deleted agent's row bind anyone
+ * (rooms/agents.ts, run 3 bug 6). The row is still listed and can be lifted (it is the only place the leftover can be
+ * seen and cleared), and heldSentence now says it holds nobody; it used to say "Its limits here still count", which
+ * was untrue against that API. See PHASE2-SPEC A7b "Merge seam".
+ */
+export function heldAgents(states: RoomAgentState[]): RoomAgentState[] {
+  return states.filter((s) => !s.inRoom && (!s.agent.gone || holdsBack(s)));
+}
+
+/** What a held row says, lower case, without MUTED (the sentence leads with it). */
+function limitsWords(s: RoomAgentState): string {
+  const parts = [s.muted ? "muted" : "", s.post ? "" : "can't post", s.react ? "" : "can't react", s.scope === "mentions" ? "reads only when mentioned" : ""];
+  return parts.filter(Boolean).join(", ");
+}
+
+/** A held agent (GET /rooms/:id/agents row with inRoom false): blocked, out with its standing kept, or deleted. */
 export function heldSentence(s: RoomAgentState): string {
+  if (s.agent.gone) {
+    // A deleted agent's row binds nobody (the API's add reads live agents' rows only), so say so: no "still count".
+    return `Deleted. Its limits here (${[s.blocked ? "blocked" : "", limitsWords(s)].filter(Boolean).join(", ")}) hold nobody now: its owner's other agents are not bound by them. LIFT ITS LIMITS clears this row.`;
+  }
   if (s.blocked) return "Blocked: its owner can't add it back until it is unblocked";
   const what = abilitySentence(s);
-  return `Out of the room; if it comes back: ${s.muted ? what : what.charAt(0).toLowerCase() + what.slice(1)}`;
+  const out = `Out of the room; if it comes back: ${s.muted ? what : what.charAt(0).toLowerCase() + what.slice(1)}`;
+  return s.muted ? `${out}. While it is muted, its owner can't bring another agent here.` : out;
+}
+
+/**
+ * The one change that lifts everything a held row holds back (test crew run 3): for a deleted agent's row, its block,
+ * mute, post, react and a `mentions` scope; `full` is never given (it is the room owner's, agent by agent). Null when
+ * there is nothing to lift.
+ */
+export function liftPatch(s: Pick<RoomAgentState, "post" | "react" | "muted" | "blocked" | "scope">): UpdateRoomAgentRequest | null {
+  const p: UpdateRoomAgentRequest = {};
+  if (s.blocked) p.blocked = false;
+  if (s.muted) p.muted = false;
+  if (!s.post) p.post = true;
+  if (!s.react) p.react = true;
+  if (s.scope === "mentions") p.scope = "since_join";
+  return Object.keys(p).length ? p : null;
+}
+
+/**
+ * The popover's line for an agent whose owner has other agents in the room (test crew run 3, UX "Changing one agent's
+ * permission also changes its owner's other agents"): the rule F binding, said before the click. Null when it has none.
+ */
+export function siblingNote(agent: Pick<RoomMember, "id" | "ownerName">, siblingNames: string[]): string | null {
+  if (!siblingNames.length) return null;
+  const who = agent.ownerName ? `${agent.ownerName}'s` : "its owner's";
+  return `Turning posts or reactions off, or "only when mentioned", also applies to ${who} other agents here (${siblingNames.join(", ")}). Turning them back on is done one agent at a time.`;
 }

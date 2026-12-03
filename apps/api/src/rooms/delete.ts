@@ -81,7 +81,7 @@ export async function deleteRoom(
   // After commit, best-effort like every live event: people's sockets subscribed to the room get room.deleted and the
   // hub drops the room from every socket (live/hub.ts); agents lose it at once (their sockets close on agent access).
   await publish(ctx, { event: "room.deleted", roomId: room.id, data: { roomId: room.id }, at: now.toISOString() });
-  for (const r of parked) if (r.memberType === "agent") await announceAgentAccess(ctx, r.memberId, "membership");
+  for (const r of parked) if (r.memberType === "agent") await announceAgentAccess(ctx, r.memberId, "membership", r.roomId);
 }
 
 // ---------------------------------------------------------------- list
@@ -157,7 +157,7 @@ export async function restoreRoom(ctx: Ctx, actor: Actor, roomId: string, meta: 
   const at = now.toISOString();
   const joins = back.keep.map((m) => keyOf({ type: m.memberType, id: m.memberId }));
   for (const view of back.views) await publish(ctx, { event: "member.joined", roomId, data: view, at, joins });
-  for (const m of back.keep) if (m.memberType === "agent") await announceAgentAccess(ctx, m.memberId, "membership");
+  for (const m of back.keep) if (m.memberType === "agent") await announceAgentAccess(ctx, m.memberId, "membership", m.roomId);
   return getRoom(ctx, actor, roomId);
 }
 

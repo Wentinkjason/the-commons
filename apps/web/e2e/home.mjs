@@ -800,7 +800,9 @@ async function mockFlow() {
   const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
   servers.push(server);
   const M = await browserAt("mock", { width: 1440, height: 900 });
-  await M.page.goto(`http://127.0.0.1:${port}/`);
+  // gotoReady, not a bare goto: since the one-loop hold (LOAD_MIN_MS, 2026-12-02) the load screen covers the page for
+  // about 2 s even when mock data is in at once, and a click made under it lands on nothing (the page is inert).
+  await gotoReady(M.page, `http://127.0.0.1:${port}/`);
   await atHome(M.page);
   await waitSection(M.page, "home-yours", "#hand-project");
   await waitSection(M.page, "home-hot", "#lobby");

@@ -28,6 +28,7 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
       schema: {
         querystring: {
           type: "object",
+          additionalProperties: false, // run 3, UX 21: since=, order=, cursor= are refused by name, not ignored
           properties: {
             before: { type: "string" },
             after: { type: "string" }, // A3: pages forward (newest-first like every page)

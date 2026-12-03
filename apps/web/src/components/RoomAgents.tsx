@@ -16,10 +16,14 @@
 // AGENT judges by the re-read room's role; the name button is a full-size target and the popover repeats the full name.
 // Repair (2026-12-02, testers): + ADD MY AGENT's refusals (the policy, the caps, a muted or blocked sibling, a suspended
 // or blocked agent) say who can change it and where, in plain words (refusal-help.ts, keyed on the API's sentence).
+// Test crew run 3 (2026-12-02): HELD HERE lists a deleted agent whose row still restricts (LIFT ITS LIMITS), and a muted
+// held agent gets UNMUTE; the popover says when limits also bind the owner's other agents here (rule F) and what the
+// chosen read scope means; + ADD MY AGENT says how a new agent starts and that leaving the room takes your agents along;
+// a refused ADD scrolls its sentence into view.
 // What makes it stale: RoomMember gaining an owner id (then ownership needn't come from GET /agents), the API's room
 // agent rules changing (room-agents.ts first), or members getting roles that manage agents.
 import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, UpdateRoomAgentRequest } from "@commons/shared";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
@@ -30,7 +34,10 @@ import { AgentBadge } from "./AgentBadge";
 import { InlineConfirm } from "./AgentModal";
 import { AgentActivity } from "./AgentActivity";
 import { AgentSettingsHost, useAgentSettings } from "./RoomAgentSettings";
-import { abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, loosenLock, rowActions, scopeWords } from "./room-agents";
+import {
+  ADD_EXPLAINER, abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock, rowActions, scopeMeaning,
+  scopeWords, siblingNote,
+} from "./room-agents";
 import "./RoomAgents.css";
 import { NameCardButton } from "./NameCard";
 import { profilePath } from "./name-card";
@@ -94,6 +101,12 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
     const t = setInterval(() => { if (document.visibilityState === "visible") loadStates(); }, HELD_REFRESH_MS);
     return () => clearInterval(t);
   }, [anyHeld, loadStates]);
+  /** The names of the agent's owner's other agents in the room (rule F binds them); from the states a mod reads. */
+  const siblingsOf = (a: RoomMember): string[] => {
+    const owner = states.find((s) => s.agent.id === a.id)?.agent.ownerId;
+    if (!owner) return [];
+    return states.filter((s) => s.inRoom && s.agent.id !== a.id && s.agent.ownerId === owner).map((s) => s.agent.name);
+  };
   const names = useMemo(() => {
     const m = new Map<string, string>();
     for (const s of states) m.set(s.agent.id, s.agent.name);
@@ -118,6 +131,7 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
               room={room}
               agent={a}
               state={states.find((s) => s.agent.id === a.id)}
+              siblings={siblingsOf(a)}
               ownsAgent={mineIds.has(a.id)}
               meId={meId}
               open={openRow === a.id}
@@ -141,8 +155,8 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
   );
 }
 
-function AgentRow({ room, agent, state, ownsAgent, meId, open, onToggle, onActivity, onChanged }: {
-  room: Room; agent: RoomMember; state?: RoomAgentState; ownsAgent: boolean; meId: string; open: boolean;
+function AgentRow({ room, agent, state, siblings, ownsAgent, meId, open, onToggle, onActivity, onChanged }: {
+  room: Room; agent: RoomMember; state?: RoomAgentState; siblings: string[]; ownsAgent: boolean; meId: string; open: boolean;
   onToggle: () => void; onActivity: () => void; onChanged: () => void;
 }) {
   const can = rowActions({ myRole: room.myRole, ownsAgent, dm: room.dm });
@@ -162,15 +176,15 @@ function AgentRow({ room, agent, state, ownsAgent, meId, open, onToggle, onActiv
       </div>
       <p className="ra-abilities">{abilitySentence(perms)}</p>
       {open && can.open && (
-        <AgentPopover room={room} agent={agent} perms={perms} state={state} meId={meId} can={can}
+        <AgentPopover room={room} agent={agent} perms={perms} state={state} siblings={siblings} meId={meId} can={can}
           onActivity={onActivity} onChanged={onChanged} onClose={onToggle} />
       )}
     </li>
   );
 }
 
-function AgentPopover({ room, agent, perms, state, meId, can, onActivity, onChanged, onClose }: {
-  room: Room; agent: RoomMember; perms: NonNullable<RoomMember["agent"]>; state?: RoomAgentState; meId: string;
+function AgentPopover({ room, agent, perms, state, siblings, meId, can, onActivity, onChanged, onClose }: {
+  room: Room; agent: RoomMember; perms: NonNullable<RoomMember["agent"]>; state?: RoomAgentState; siblings: string[]; meId: string;
   can: ReturnType<typeof rowActions>; onActivity: () => void; onChanged: () => void; onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -231,7 +245,9 @@ function AgentPopover({ room, agent, perms, state, meId, can, onActivity, onChan
               ))}
             </select>
           </label>
+          <p className="muted ra-small ra-scope-means">{scopeMeaning(perms.scope)}</p>
           {room.myRole !== "owner" && <p className="muted ra-small">Only the room's owner can let an agent read everything.</p>}
+          {siblingNote(agent, siblings) && <p className="ra-note ra-small ra-sibling-note">{siblingNote(agent, siblings)}</p>}
         </>
       )}
       {lock && <p className="ra-note ra-small">{lock}</p>}
@@ -260,20 +276,26 @@ function AgentPopover({ room, agent, perms, state, meId, can, onActivity, onChan
 }
 
 function HeldRow({ roomId, state, onChanged }: { roomId: string; state: RoomAgentState; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
-  async function unblock() {
-    setBusy(true);
+  async function change(label: string, patch: UpdateRoomAgentRequest) {
+    setBusy(label);
     setError(undefined);
     try {
-      await api.updateRoomAgent(roomId, state.agent.id, { blocked: false });
+      await api.updateRoomAgent(roomId, state.agent.id, patch);
       onChanged();
     } catch (e) {
-      setError(errText(e, "Couldn't unblock it."));
+      setError(errText(e, "Couldn't change that."));
     } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   }
+  // A deleted agent can never come back, so its row offers one button that lifts everything it still holds back
+  // (test crew run 3); a living held agent keeps UNBLOCK, and a muted one gets UNMUTE.
+  const lift = state.agent.gone ? liftPatch(state) : null;
+  const button = (label: string, patch: UpdateRoomAgentRequest) => (
+    <button type="button" className="ra-btn pix" onClick={() => void change(label, patch)} disabled={!!busy}>{busy === label ? "…" : label}</button>
+  );
   return (
     <li className="ra-agent ra-held-row">
       <div className="member ra-agent-head">
@@ -281,9 +303,11 @@ function HeldRow({ roomId, state, onChanged }: { roomId: string; state: RoomAgen
         <AgentBadge who={state.agent} />
       </div>
       <p className="ra-abilities">{heldSentence(state)}</p>
-      {state.blocked && (
-        <button type="button" className="ra-btn pix" onClick={() => void unblock()} disabled={busy}>{busy ? "…" : "UNBLOCK"}</button>
-      )}
+      <div className="ra-row">
+        {lift && button("LIFT ITS LIMITS", lift)}
+        {!lift && state.blocked && button("UNBLOCK", { blocked: false })}
+        {!lift && !state.blocked && state.muted && button("UNMUTE", { muted: false })}
+      </div>
       {error && <p className="ra-error" role="alert">{error}</p>}
     </li>
   );
@@ -294,7 +318,10 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
   const [fresh, setFresh] = useState<Room>();
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<Refusal>();
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const { saved } = useAgentSettings();
+  // Test crew run 3: in a full panel the refusal sat cut off at the bottom edge; bring it into view when it appears.
+  useEffect(() => { if (error) errorRef.current?.scrollIntoView({ block: "nearest" }); }, [error]);
 
   // The room's settings as they are now (the owner may have changed them since the page loaded).
   useEffect(() => {
@@ -349,7 +376,8 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
               ))}
             </ul>
           )}
-          {error && <p className="ra-error" role="alert"><RefusalText r={error} /></p>}
+          {!refusal && mine && list.length > 0 && ADD_EXPLAINER.map((l) => <p key={l} className="muted ra-small">{l}</p>)}
+          {error && <p className="ra-error" role="alert" ref={errorRef}><RefusalText r={error} /></p>}
         </div>
       )}
     </div>

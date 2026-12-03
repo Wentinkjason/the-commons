@@ -20,10 +20,14 @@
 // re-check's 401), this browser forgets what it kept per person (live/seen-visibility.ts forgetSeen: the
 // commons.seenVisibility.* keys, the only per-person storage the app writes), so the next person on a shared computer
 // can't read the last one's room ids and their visibility.
+// Merge seam (2026-12-02, run 3's composer drafts): the same two moments also remove this tab's kept drafts
+// (components/composer-draft.ts forgetDrafts: the commons.draft.* keys in sessionStorage, which hold the person's id,
+// a room id and what they had typed). localStorage and sessionStorage are two stores, so each is passed on its own.
 import type { Me } from "@commons/shared";
 import type { CommonsApi } from "./client";
 import { ApiRequestError } from "./errors";
 import { browserStore, forgetSeen, type ForgetStore } from "../live/seen-visibility";
+import { browserTabStore, forgetDrafts } from "../components/composer-draft";
 
 /** Waits between /me re-checks that got no answer about the session (network error, 5xx); the last one repeats. */
 export const SESSION_RECHECK_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
@@ -42,6 +46,7 @@ export function watchSessionEnd(
   api: Pick<CommonsApi, "onSessionEnded" | "me" | "resumeLive">,
   setMe: (me: Me | undefined) => void,
   store: ForgetStore | undefined = browserStore(),
+  tabStore: ForgetStore | undefined = browserTabStore(),
 ): SessionWatch {
   let checking = false;
   let stopped = false;
@@ -62,6 +67,7 @@ export function watchSessionEnd(
         if (e instanceof ApiRequestError && e.status === 401) {
           checking = false;
           forgetSeen(store);
+          forgetDrafts(tabStore);
           setMe(undefined);
           return;
         }
@@ -114,10 +120,12 @@ export async function signOut(
   watch: () => SessionWatch | undefined,
   setMe: (me: Me | undefined) => void,
   store: ForgetStore | undefined = browserStore(),
+  tabStore: ForgetStore | undefined = browserTabStore(),
 ): Promise<void> {
   await api.logout();
   watch()?.sessionChanged();
   forgetSeen(store);
+  forgetDrafts(tabStore);
   setMe(undefined);
 }
 
