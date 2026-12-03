@@ -4,7 +4,9 @@
 // people and agents apart, a guest only the card's assignees and creator) and which picks still may be sent
 // (stillMentionable), the one sentence a person must read before mentioning an agent whose scope is not `full`, who
 // may edit and remove a comment, the words under a card on the board ("3 comments"), how many characters are left,
-// when agents are waiting for a person, and where an unsent comment is kept (commentDraftKey).
+// when agents are waiting for a person, and where an unsent comment is kept (commentDraftKey). Since 2026-12-03 (B6
+// followers): who a comment reaches (REACH_WORDS), the line under a picked member saying they are told only when
+// COMMENT is pressed (toldWords), and what COMMENT says when it can't send (sendRefusal), so it is never silent.
 // Why: a mention by id from a person who is not a guest is the one thing in a comment that changes what an agent may
 // READ (the API opens the card and its comments to it), so the sentence must show exactly when that is true: for an
 // agent, when its scope here is anything but `full`, and never to a guest, whose mention opens nothing. Names and
@@ -54,6 +56,34 @@ export const sendable = (body: string): boolean => {
   const n = body.trim().length;
   return n > 0 && n <= COMMENT_BODY_MAX;
 };
+
+// ---------------------------------------------------------------- who a comment reaches (B6 followers, 2026-12-03)
+
+/**
+ * The one line under the comment box: who a comment tells (the API's followers, boards/comments.ts, and the members
+ * picked to mention). The API tells each only while they may still see the card; the line keeps to the plain rule.
+ * "Still here": a removed comment makes no follower, so the line does not say "everyone who commented" (review
+ * 2026-12-03).
+ */
+export const REACH_WORDS = "A comment reaches the card's maker, everyone with a comment still here, anyone assigned, and anyone you mention.";
+/** Under each member picked to mention: nothing is sent at ADD MENTION, only at COMMENT (the owner took it as sent). */
+export const toldWords = (name: string): string => `${name} will be told when you press COMMENT.`;
+/** COMMENT pressed with nothing written: said by the box, never a silent nothing. */
+export const WRITE_FIRST = "Write something first.";
+/** COMMENT pressed with nothing written but a member picked: a mention travels only inside a comment. */
+export const WRITE_FIRST_MENTION = "Write something first: a mention is sent with a comment.";
+/** COMMENT pressed with more than the limit (the text box stops typing there, so a kept draft is the only way in). */
+export const TOO_LONG = `This comment is over ${COMMENT_BODY_MAX.toLocaleString("en-US")} characters: shorten it first.`;
+
+/**
+ * Why COMMENT can't send this now, in words for the page, or undefined when it can. `mentions`: how many members are
+ * picked and still may be mentioned. Pressing COMMENT always answers: it sends, or it says this by the box.
+ */
+export function sendRefusal(body: string, mentions: number): string | undefined {
+  if (sendable(body)) return undefined;
+  if (body.trim().length > COMMENT_BODY_MAX) return TOO_LONG;
+  return mentions > 0 ? WRITE_FIRST_MENTION : WRITE_FIRST;
+}
 
 /** "1 comment", "3 comments"; nothing when there are none (the board shows no line then). */
 export function commentCountWords(card: Pick<CardSummary, "commentCount">): string | undefined {

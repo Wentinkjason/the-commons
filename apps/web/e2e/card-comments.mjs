@@ -15,6 +15,12 @@
 // its comment counts and the dialog with the thread and the composer never scroll sideways, and every button, the list
 // and the text box are at least 40 px tall (44 on the phone). Mock mode: post with a mention, the sentence, edit,
 // delete, the count, by the mock's rules.
+// B6 followers (2026-12-03, the owner's first use): a line under the box says who a comment reaches; COMMENT with the
+// box empty says "Write something first." and, with a member picked, "Write something first: a mention is sent with a
+// comment." and sends nothing; each picked name carries "<name> will be told when you press COMMENT."; and Avery, who
+// made card #2 and has no comment on it and no assignment, sees her bell light with "Blake commented on card #2" when
+// Blake comments there naming nobody (review 2026-12-03: on card #1 she is also an earlier commenter, which proved
+// nothing about the maker). The same words are checked at the five widths, on Blake's phone and in mock mode.
 // Why: B6's "done" is this check (the rules themselves are tested in apps/api/src/boards/comments.test.ts and
 // comments-live.test.ts, the page's words in live/comments.test.ts, the mock in api/mock-boards.test.ts).
 // How: as cards.mjs and assignees.mjs: NO fixed port (the API on a fresh temp PGLITE_DIR and `vite preview` on free
@@ -23,11 +29,13 @@
 // removes its temp folders. The agents are made and brought into the room through the API from Avery's signed-in page.
 // Run:   node apps/web/e2e/card-comments.mjs              (needs Chrome at CHROME_PATH; builds the web app itself)
 //        node apps/web/e2e/card-comments.mjs --mockups    (also copy card-comments-desktop.png and card-comments-phone.png to docs/mockups)
-// Output: card-comments-desktop.png, card-comments-phone.png and card-comments-<width>.png in a temp folder whose path
+// Output: card-comments-desktop.png, card-comments-phone.png, card-comments-refusal.png,
+// card-comments-phone-refusal.png and card-comments-<width>.png in a temp folder whose path
 // is printed (kept); with --mockups the first two are also written to docs/mockups. Prints "CARD COMMENTS PASS: ..." or
 // "CARD COMMENTS FAIL: ...".
 // Stale when: the labels change (selectors are aria-labels, button text and the page's classes) or the sentences change
-// (live/comments.ts MENTION_SCOPE_SENTENCE, COMMENT_LIMIT_WORDS, WAITING_WORDS, REMOVED_WORDS).
+// (live/comments.ts MENTION_SCOPE_SENTENCE, COMMENT_LIMIT_WORDS, WAITING_WORDS, REMOVED_WORDS, REACH_WORDS, toldWords,
+// WRITE_FIRST, WRITE_FIRST_MENTION), or who the API tells of a comment (boards/comments.ts, the followers).
 import { spawn, execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -52,6 +60,10 @@ const SENTENCE = "Mentioning lets this agent read this card and its comments.";
 const LIMIT = "A comment can be up to 4,000 characters.";
 const REMOVED = "This comment was removed.";
 const WAITING = "Waiting for a person";
+// B6 followers (2026-12-03): live/comments.ts REACH_WORDS, WRITE_FIRST, WRITE_FIRST_MENTION.
+const REACH = "A comment reaches the card's maker, everyone with a comment still here, anyone assigned, and anyone you mention.";
+const WRITE_FIRST = "Write something first.";
+const WRITE_FIRST_MENTION = "Write something first: a mention is sent with a comment.";
 
 const children = [];
 const servers = [];
@@ -203,6 +215,10 @@ async function startReal() {
 
 /** + CARD in the named column, type the title, ADD; resolves when the card shows in that column. */
 async function addCard(page, column, title) {
+  // Wait for the button before clicking it: on a busy machine the board can still be drawing its columns when
+  // this runs (2026-12-03 10:24, assignees.mjs failed here with "No element found" while a builder ran npm ci;
+  // the same first-run failure was seen once on 12/3 06:38 with its message lost).
+  await page.waitForSelector(`button[aria-label="Add a card to ${column}"]`, { timeout: T });
   await page.click(`button[aria-label="Add a card to ${column}"]`);
   await page.waitForSelector(".card-add input");
   await page.type(".card-add input", title);
@@ -239,6 +255,9 @@ async function pick(page, name) {
   return hit;
 }
 const noteShown = (page) => page.evaluate(() => document.querySelector(".modal .comment-note")?.textContent ?? null);
+/** COMMENT's refusal by the box, and the line under the first picked name (B6 followers, 2026-12-03). */
+const refusalShown = (page) => page.evaluate(() => document.querySelector(".modal .comment-refusal")?.textContent ?? null);
+const toldShown = (page) => page.evaluate(() => document.querySelector(".modal .comment-pick-told")?.textContent ?? null);
 /** The thread as the dialog shows it, oldest first: each comment's author, kind, text and marks. */
 const thread = (page) => page.$$eval(".modal .comment", (rows) => rows.map((r) => ({
   author: r.querySelector(".comment-author")?.textContent, kind: r.querySelector(".comment-kind")?.textContent,
@@ -356,19 +375,34 @@ async function realFlow({ base }) {
   const words = groups.map((g) => g.options.map((o) => o.text));
   if (JSON.stringify(words[0]) !== JSON.stringify(["Blake"])) throw new Error(`People (never myself): ${words[0]}`);
   if (JSON.stringify(words[1]) !== JSON.stringify([`${agents.Atlas.name} (agent of Avery)`, `${agents.Scout.name} (agent of Avery)`])) throw new Error(`Agents: ${words[1]}`);
-  if (await A.page.$eval(".modal .comment-send", (b) => !b.disabled)) throw new Error("COMMENT is pressable with nothing typed");
   if (await A.page.$eval(".modal .comment-mention-add", (b) => !b.disabled)) throw new Error("ADD MENTION is pressable with nobody picked");
-
-  // Post, mentioning a person: no sentence for a person; the id is what is sent.
+  // Who a comment reaches, in one line under the box (B6 followers, 2026-12-03).
+  await textIn(A.page, ".modal .comment-reach", REACH);
   const sent = [];
   A.page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith(`/cards/${cardId}/comments`)) sent.push(r.postData()); });
+  // COMMENT with nothing written is never a silent nothing: it says so by the box, and sends nothing.
+  await A.page.click(".modal .comment-send");
+  await A.page.waitForFunction((w) => document.querySelector(".modal .comment-refusal")?.textContent === w, { timeout: T }, WRITE_FIRST)
+    .catch(async () => { throw new Error(`COMMENT with nothing typed said: ${await refusalShown(A.page)}`); });
+
+  // Post, mentioning a person: no sentence for a person; the id is what is sent.
   const blakeChoice = await pick(A.page, "Blake");
   if (await noteShown(A.page)) throw new Error("the scope sentence showed for a person");
   await A.page.click(".modal .comment-mention-add");
   await A.page.waitForSelector(".modal .comment-pick");
   const chip = await A.page.$eval(".modal .comment-pick", (el) => `${el.querySelector(".comment-pick-name").textContent}: ${el.querySelector(".comment-pick-kind").textContent}`);
   if (chip !== "Blake: person") throw new Error(`the picked mention reads "${chip}"`);
+  // Picking is not sending: the line under the name says when Blake is told, and COMMENT with an empty box refuses in
+  // words (the owner took ADD MENTION for a sent mention, 2026-12-03).
+  if ((await toldShown(A.page)) !== "Blake will be told when you press COMMENT.") throw new Error(`under the picked name: ${await toldShown(A.page)}`);
+  await A.page.click(".modal .comment-send");
+  await A.page.waitForFunction((w) => document.querySelector(".modal .comment-refusal")?.textContent === w, { timeout: T }, WRITE_FIRST_MENTION)
+    .catch(async () => { throw new Error(`COMMENT with a mention and nothing typed said: ${await refusalShown(A.page)}`); });
+  await sleep(300);
+  if (sent.length) throw new Error(`COMMENT with nothing typed sent something: ${sent.join(" | ")}`);
+  await A.page.screenshot({ path: join(outDir, "card-comments-refusal.png") });
   await post(A.page, "Blake, can you take this?");
+  if (await refusalShown(A.page)) throw new Error("the refusal stayed after a comment was written and sent");
   await bodiesAre(A.page, ["Blake, can you take this?"]);
   const first = (await thread(A.page))[0];
   if (first.author !== "Avery" || first.kind !== "person" || first.mentions !== "Mentions Blake (person)" || first.edited || first.removed) throw new Error(`the first comment reads ${JSON.stringify(first)}`);
@@ -449,8 +483,29 @@ async function realFlow({ base }) {
   log(`EDIT changed Avery's text and marked it edited for both; DELETE asked first, then both read "${REMOVED}" and ${agents.Scout.name}'s key reads 404 again`);
 
   // Who may do what, in words: Blake has EDIT and DELETE on his own comment only; Avery (the owner) has DELETE on his.
+  // Avery made the card and nobody has told her of anything yet: her bell is dark.
+  if (await A.page.$(".nbell-badge")) throw new Error(`Avery's bell is lit before anyone commented to her: ${await A.page.$eval(".nbell-badge", (el) => el.textContent)}`);
+  // B6 followers (2026-12-03): the owner's own case, a comment on a card he made, has no comment on and is not
+  // assigned to. Card #2 ("Order the screws") is that card for Avery: Blake comments there naming nobody (setup through
+  // his signed-in page), and her bell lights with no reload, saying Blake commented on card #2 (never "assigned you").
+  // On card #1 Avery is also an earlier commenter, so it could not show that the maker alone is told (review 2026-12-03).
+  const screwsId = hrefs.find(([t]) => t === "Order the screws")[1].split("/card/")[1];
+  const onScrews = await call(B.page, "POST", `cards/${screwsId}/comments`, { body: "Screws are on order." });
+  if (onScrews.status !== 201) throw new Error(`Blake's comment on card #2: ${onScrews.status} ${JSON.stringify(onScrews.json)}`);
+  await A.page.waitForFunction(() => document.querySelector(".nbell-badge")?.textContent === "1", { timeout: T })
+    .catch(() => { throw new Error("the card's maker was not told of a comment with no mention (her bell stayed dark)"); });
+  await A.page.$eval(".nbell-btn", (b) => b.click()); // a DOM click: the card dialog stays open over the header
+  await A.page.waitForSelector(".nbell-item.unread");
+  const makerLine = (await A.page.$eval(".nbell-item.unread", (el) => el.textContent)).replace(/\s+/g, " ").trim();
+  if (!makerLine.startsWith("Blake commented on card #2 in") || !makerLine.includes("Screws are on order.") || /assigned/.test(makerLine)) throw new Error(`Avery's bell: ${makerLine}`);
+  await A.page.$eval(".nbell-btn", (b) => b.click());
+  await A.page.waitForFunction(() => !document.querySelector(".nbell-panel"), { timeout: T });
+  log(`Avery made card #2 and had no comment on it and no assignment; Blake's comment with no mention lit her bell: "${makerLine.slice(0, 80)}"`);
   await post(B.page, "On it.");
   for (const who of [A, B]) await bodiesAre(who.page, ["Blake, can you take this one?", "Second thought: before Friday.", REMOVED, "On it."]);
+  // On card #1 she is the maker and an earlier commenter: told again, a second unread row (one per card).
+  await A.page.waitForFunction(() => document.querySelector(".nbell-badge")?.textContent === "2", { timeout: T })
+    .catch(async () => { throw new Error(`Avery's bell after Blake's comment on card #1: ${await A.page.$eval(".nbell-badge", (el) => el.textContent).catch(() => "dark")}`); });
   const blakeSees = await thread(B.page);
   const averySees = await thread(A.page);
   const buttons = (rows) => JSON.stringify(rows.map((r) => r.buttons));
@@ -533,7 +588,7 @@ async function realFlow({ base }) {
     await gotoReady(A.page, `${base}/r/${roomId}/board/${boardId}`);
     await A.page.waitForFunction(() => document.querySelectorAll(".board-card").length === 2, { timeout: T });
     await boardCountIs(A.page, "Fix the hinge", "11 comments");
-    await boardCountIs(A.page, "Order the screws", null);
+    await boardCountIs(A.page, "Order the screws", "1 comment"); // Blake's, for the maker's bell
     await sleep(200);
     await noSidewaysScroll(A.page, `board ${w}`);
     for (const sel of [".board-col", ".board-card", ".card-chip-comments"]) await across(A.page, sel, `board ${w}`);
@@ -545,11 +600,14 @@ async function realFlow({ base }) {
     await pick(A.page, agents.Scout.name);
     await A.page.click(".modal .comment-mention-add");
     await A.page.waitForSelector(".modal .comment-note");
+    // COMMENT with the box empty and Scout picked: the refusal by the box (B6 followers, 2026-12-03).
+    await A.page.click(".modal .comment-send");
+    await A.page.waitForSelector(".modal .comment-refusal");
     await act(A.page, "Second thought: before Friday.", "EDIT");
     await A.page.waitForSelector(".modal .comment-edit textarea");
     await sleep(150);
     await noSidewaysScroll(A.page, `card dialog ${w}`);
-    for (const sel of ['.modal[role="dialog"]', ".modal .card-comments", ".modal .comment", ".modal .comment-body", ".modal .comment-limit", ".modal .comment-note", ".modal .comment-pick"]) {
+    for (const sel of ['.modal[role="dialog"]', ".modal .card-comments", ".modal .comment", ".modal .comment-body", ".modal .comment-limit", ".modal .comment-note", ".modal .comment-pick", ".modal .comment-pick-told", ".modal .comment-reach", ".modal .comment-refusal"]) {
       await across(A.page, sel, `card dialog ${w}`);
     }
     for (const sel of [".modal .comment-act", ".modal .comment-form textarea", ".modal .comment-edit textarea", ".modal .comment-mention select", ".modal .comment-mention-add", ".modal .comment-unpick", ".modal .comment-send", ".modal .comment-edit .btn"]) {
@@ -575,8 +633,15 @@ async function realFlow({ base }) {
   if ((await noteShown(B.page)) !== SENTENCE) throw new Error(`Blake's phone: the sentence reads ${await noteShown(B.page)}`);
   await B.page.tap(".modal .comment-mention-add");
   await B.page.waitForSelector(".modal .comment-pick");
+  // A tap on COMMENT with the box empty and Scout picked: the refusal by the box, then the screen measured with it.
+  await B.page.tap(".modal .comment-send");
+  await B.page.waitForFunction((w) => document.querySelector(".modal .comment-refusal")?.textContent === w, { timeout: T }, WRITE_FIRST_MENTION);
+  if ((await toldShown(B.page)) !== `${agents.Scout.name} will be told when you press COMMENT.`) throw new Error(`Blake's phone, under the picked name: ${await toldShown(B.page)}`);
   await noSidewaysScroll(B.page, "Blake's phone dialog");
-  for (const sel of ['.modal[role="dialog"]', ".modal .comment", ".modal .comment-body", ".modal .comment-limit", ".modal .comment-note", ".modal .comment-pick"]) await across(B.page, sel, "Blake's phone dialog");
+  for (const sel of ['.modal[role="dialog"]', ".modal .comment", ".modal .comment-body", ".modal .comment-limit", ".modal .comment-note", ".modal .comment-pick", ".modal .comment-pick-told", ".modal .comment-reach", ".modal .comment-refusal"]) await across(B.page, sel, "Blake's phone dialog");
+  await B.page.evaluate(() => document.querySelector(".modal .comment-form")?.scrollIntoView({ block: "start" }));
+  await sleep(150);
+  await B.page.screenshot({ path: join(outDir, "card-comments-phone-refusal.png") });
   for (const sel of [".modal .comment-act", ".modal .comment-form textarea", ".modal .comment-mention select", ".modal .comment-mention-add", ".modal .comment-unpick", ".modal .comment-send"]) await across(B.page, sel, "Blake's phone dialog", 44);
   await B.page.tap(".modal .comment-unpick");
   await B.page.waitForFunction(() => !document.querySelector(".modal .comment-pick"), { timeout: T });
@@ -632,6 +697,12 @@ async function mockFlow() {
   if ((await noteShown(M.page)) !== SENTENCE) throw new Error(`mock: the sentence reads ${await noteShown(M.page)}`);
   await M.page.click(".modal .comment-mention-add");
   await M.page.waitForSelector(".modal .comment-pick");
+  // The same words in mock mode: who a comment reaches, when Bolt is told, and COMMENT's refusal with nothing written.
+  await textIn(M.page, ".modal .comment-reach", REACH);
+  if ((await toldShown(M.page)) !== "Bolt will be told when you press COMMENT.") throw new Error(`mock, under the picked name: ${await toldShown(M.page)}`);
+  await M.page.click(".modal .comment-send");
+  await M.page.waitForFunction((w) => document.querySelector(".modal .comment-refusal")?.textContent === w, { timeout: T }, WRITE_FIRST_MENTION);
+  if ((await thread(M.page)).length) throw new Error("mock: COMMENT with nothing typed posted something");
   await post(M.page, "A mock comment for Bolt");
   await bodiesAre(M.page, ["A mock comment for Bolt"]);
   const made = (await thread(M.page))[0];
@@ -663,7 +734,7 @@ try {
     mkdirSync(mockups, { recursive: true });
     for (const f of ["card-comments-desktop.png", "card-comments-phone.png"]) copyFileSync(join(outDir, f), join(mockups, f));
   }
-  console.log(`CARD COMMENTS PASS: a comment that mentions a person (by id) showed on the second session's board, bell and open dialog with no reload; mentioning an agent with a narrow scope showed "${SENTENCE}" and the agent's own key read the card only while that comment stood; EDIT and DELETE in words for those allowed, a removed comment reads "${REMOVED}"; four agent comments in a row said "${WAITING}" until a person commented; keyboard alone posts; five widths and a phone with no sideways scroll; mock mode follows. Screenshots in ${outDir}`);
+  console.log(`CARD COMMENTS PASS: a comment that mentions a person (by id) showed on the second session's board, bell and open dialog with no reload; mentioning an agent with a narrow scope showed "${SENTENCE}" and the agent's own key read the card only while that comment stood; EDIT and DELETE in words for those allowed, a removed comment reads "${REMOVED}"; four agent comments in a row said "${WAITING}" until a person commented; the card's maker's bell lit for a comment that named nobody, on a card she had not commented on and was not assigned to; COMMENT with an empty box said "${WRITE_FIRST}" and, with a mention picked, "${WRITE_FIRST_MENTION}"; keyboard alone posts; five widths and a phone with no sideways scroll; mock mode follows. Screenshots in ${outDir}`);
 } catch (e) {
   failed = true;
   console.error("CARD COMMENTS FAIL:", e instanceof Error ? e.stack : e);

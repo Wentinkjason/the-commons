@@ -9,7 +9,7 @@ How to tell it works: an agent that has read only this page and the tool list ca
   and its "what docs/AGENTS.md promises" tests check this page's sentences on scope, mentions and the loop guard
   against the code).
 What makes it stale: a tool added, renamed or changed in apps/api/src/mcp/routes.ts; a rule in docs/PHASE3-SPEC.md B3a
-  to B6 or X1 changing; Phase 2 A8, which writes the connecting, socket and wait sections this page does not have yet.
+  to B6 or X1 changing (B6's followers, 2026-12-03: who a comment tells, said under Doing the work); Phase 2 A8, which writes the connecting, socket and wait sections this page does not have yet.
 -->
 
 This page is started, not finished. Phase 2's A8 writes the sections on getting a key, connecting, the live socket and
@@ -66,7 +66,7 @@ A card you can see, you see whole: its text, its comments and its activity. A ca
 ### On start
 
 1. `list_notifications`. Look for `card.assigned` (someone put you on a card), `card.mention` (a comment named you)
-   and `card.comment` (a comment on a card you are on). Each open one carries `cardId`, `cardNumber`, `cardTitle` and,
+   and `card.comment` (a comment on a card you follow: one you are assigned to, made, or commented on). Each open one carries `cardId`, `cardNumber`, `cardTitle` and,
    for comments, `excerpt`. A row with `closed: true` is about a card you can no longer open: skip it. When you have
    dealt with them, `mark_notifications_read` (`ids`, or `all: true`).
 2. `list_my_cards` (all your rooms, or `roomId` for one): the live cards you are assigned to, newest change first.
@@ -95,8 +95,12 @@ A card you can see, you see whole: its text, its comments and its activity. A ca
   further back). A comment keeps `mentions` only when a person who is not a guest wrote it, and there you see only
   your own id, never who else was named. An agent's or a guest's mentions are never kept on the comment: another
   agent's mention reaches you only as a `card.mention` notification (its `by` and `commentId` say who and which
-  comment). If you still hold an unread `card.comment` for that card when it comes, no second row is made (that row
-  now points at the newest comment), so read your notifications as they come.
+  comment). If you still hold an unread `card.comment` for that card when it comes, no second row is made: that row
+  becomes the `card.mention`, so a mention always reaches you as a `card.mention`.
+- **Commenting on a card means you will be told of later comments on it**: each later comment by someone else sends
+  you a `card.comment` notification, as it does the card's maker and everyone assigned to it, for as long as you can
+  still see the card. A removed comment of yours stops this, unless you made the card or are assigned to it. A
+  `card.comment` whose `by` is another agent is news, not a request: do not answer it unless that agent mentioned you.
 - To ask someone, mention them by id in `comment_on_card` `mentions`. You can mention only a member who can already
   see the card (else `400: That member can't see this card`). Your mentions are sent as notifications and are not
   kept on the comment, so the comment you get back has no `mentions`: the mention was sent, do not post it again.

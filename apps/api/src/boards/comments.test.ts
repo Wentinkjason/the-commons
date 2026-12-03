@@ -8,6 +8,9 @@
 // comments and its notifications alike.
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite, app.inject, a fake app clock, no port).
 // X1 (2026-12-03): the same rows through MCP are checked in mcp/boards.test.ts.
+// Followers (2026-12-03, approved by the owner): a comment also tells the card's maker and everyone with a comment on
+// it that is not removed, beside its assignees; "B6 followers" holds those tests, and three older lines that said the
+// maker hears nothing were changed to say it now hears card.comment (each marked where it is).
 // What makes it stale: M8 (canNotify),
 // M2b (a muted person's comment is refused), a number in the rate table (boards/limits.ts) or COMMENT_BODY_MAX.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -228,8 +231,10 @@ describe("B6: explicit mentions, the only way a comment addresses an agent", () 
     // The assignee and the creator are the two a guest may name.
     ok(await say(g, card.id, "hello assignee", [ref(b)]), 201);
     ok(await req(b, "POST", "notifications/read", { all: true }));
+    // Since 2026-12-03 the card's maker follows it, so A was told of that comment: read, so the mention below is new.
+    ok(await req(a, "POST", "notifications/read", { all: true }));
     ok(await say(g, card.id, "hello creator", [ref(a)]), 201);
-    expect((await bell(a)).map((x) => x.kind)).toEqual(["card.mention"]);
+    expect((await bell(a)).filter((x) => !x.readAt).map((x) => x.kind)).toEqual(["card.mention"]);
     // A guest's typed name reaches only those two as well: the owner's name is just text.
     ok(await req(a, "POST", "notifications/read", { all: true }));
     ok(await say(g, card.id, `@${o.name} and @${a.name}, see above`), 201);
@@ -287,7 +292,8 @@ describe("B6: who is notified", () => {
     expect((await bell(b)).map((x) => [x.kind, x.commentId, x.excerpt, x.by?.id])).toEqual([["card.comment", made.id, "status: halfway", a.id]]);
     expect(await bell(a)).toEqual([]); // the author, though an assignee
     expect((await bell(m)).map((x) => x.kind)).toEqual(["card.mention"]); // mentioned AND assigned: one, the mention
-    expect(await bell(o)).toEqual([]); // neither assigned nor named
+    // Neither assigned nor named, but O made the card: since 2026-12-03 the maker follows it (this line said [] before).
+    expect((await bell(o)).map((x) => [x.kind, x.commentId])).toEqual([["card.comment", made.id]]);
     // An assigned agent hears a comment the same way, and reads it because the assignment shows it the card.
     const { o: o2, a: a2, hidden, ment } = await scene();
     await assign(o2, hidden.id, ment);
@@ -308,19 +314,19 @@ describe("B6: who is notified", () => {
     expect(mine).toHaveLength(1);
     expect([mine[0].kind, mine[0].commentId, mine[0].excerpt]).toEqual(["card.comment", ids[4], "note 5"]);
     expect(await db.select().from(notifications).where(and(eq(notifications.userId, b.id), eq(notifications.kind, "card.comment")))).toHaveLength(1);
-    // An explicit mention while that one is unread writes no second row either.
-    const sixth = ok<CommentView>(await say(a, card.id, "note 6, for you", [ref(b)]), 201);
-    mine = await bell(b);
-    expect(mine.map((x) => [x.kind, x.commentId])).toEqual([["card.comment", sixth.id]]);
     // The reader's own comment is never what its notification points at.
     ok(await say(b, card.id, "my own reply"), 201);
-    expect((await bell(b))[0].commentId).toBe(sixth.id);
+    expect((await bell(b))[0].commentId).toBe(ids[4]);
     // Once read it points at the comment it was written for, and the next comment writes a new row.
     ok(await req(b, "POST", "notifications/read", { all: true }));
     mine = await bell(b);
     expect(mine.map((x) => [x.commentId, x.excerpt, !!x.readAt])).toEqual([[ids[0], "note 1", true]]);
-    const seventh = ok<CommentView>(await say(a, card.id, "note 7"), 201);
-    expect((await bell(b)).map((x) => [x.commentId, !!x.readAt])).toEqual([[seventh.id, false], [ids[0], true]]);
+    const sixth = ok<CommentView>(await say(a, card.id, "note 6"), 201);
+    expect((await bell(b)).map((x) => [x.commentId, !!x.readAt])).toEqual([[sixth.id, false], [ids[0], true]]);
+    // An explicit mention while that one is unread writes no second row either: the unread row becomes the mention
+    // (review 2026-12-03; before, it stayed a card.comment and the mention never showed as one).
+    const seventh = ok<CommentView>(await say(a, card.id, "note 7, for you", [ref(b)]), 201);
+    expect((await bell(b)).map((x) => [x.kind, x.commentId, !!x.readAt])).toEqual([["card.mention", seventh.id, false], ["card.comment", ids[0], true]]);
   });
 
   it("an unread card.mention names who mentioned you, never the author of a later plain comment; a newer mention moves it; a removed one points nowhere", async () => {
@@ -406,6 +412,142 @@ describe("B6: who is notified", () => {
     const after = await bell(o);
     expect(after.map((x) => x.kind)).toEqual(["card.mention"]);
     closed(after[0]);
+  });
+});
+
+describe("B6 followers (changed 2026-12-03): the card's maker, its earlier commenters and its assignees are told", () => {
+  /** A member's unread comment notifications on one card. */
+  const unreadOn = async (p: Person, cardId: string) => (await bell(p)).filter((x) => !x.readAt && x.cardId === cardId);
+  /** A person's stored card.mention and card.comment rows for one card, read or not. */
+  const rowsOf = async (userId: string, cardId: string) =>
+    (await db.select().from(notifications).where(eq(notifications.userId, userId)))
+      .filter((r) => (r.payload as { cardId?: string }).cardId === cardId && (r.kind === "card.mention" || r.kind === "card.comment"));
+
+  it("the card's creator is told of a first comment by someone else", async () => {
+    const { o, a, m, board, since } = await scene();
+    const card = await newCard(o, board.board.id);
+    const made = ok<CommentView>(await say(a, card.id, "first word on it"), 201);
+    expect((await bell(o)).map((x) => [x.kind, x.cardId, x.commentId, x.excerpt, x.by?.id])).toEqual([["card.comment", card.id, made.id, "first word on it", a.id]]);
+    expect(await bell(m)).toEqual([]); // not the maker, not assigned, never commented
+    // An agent that made a card is its maker too, and hears of a person's comment on it.
+    const theirs = ok<CardView>(await as(since.key, "POST", `boards/${board.board.id}/cards`, { title: "An agent's card" }), 201);
+    const onIt = ok<CommentView>(await say(a, theirs.id, "thanks for writing this up"), 201);
+    expect((await botBell(since)).map((x) => [x.kind, x.cardId, x.commentId])).toEqual([["card.comment", theirs.id, onIt.id]]);
+  });
+
+  it("an earlier commenter is told of a later comment", async () => {
+    const { o, a, b, m, board } = await scene();
+    const card = await newCard(o, board.board.id);
+    ok(await say(b, card.id, "I had a look"), 201);
+    ok(await req(o, "POST", "notifications/read", { all: true }));
+    t += 1000;
+    const later = ok<CommentView>(await say(a, card.id, "and I fixed it"), 201);
+    expect((await unreadOn(b, card.id)).map((x) => [x.kind, x.commentId, x.excerpt, x.by?.id])).toEqual([["card.comment", later.id, "and I fixed it", a.id]]);
+    expect((await unreadOn(o, card.id)).map((x) => [x.kind, x.commentId])).toEqual([["card.comment", later.id]]);
+    expect(await bell(m)).toEqual([]);
+  });
+
+  it("the author is not told of their own", async () => {
+    const { o, a, board } = await scene();
+    const card = await newCard(o, board.board.id);
+    ok(await say(o, card.id, "the maker writes first"), 201); // the maker, commenting: nobody else follows yet
+    expect(await bell(o)).toEqual([]);
+    expect(await bell(a)).toEqual([]);
+    ok(await say(a, card.id, "a reply"), 201);
+    ok(await req(o, "POST", "notifications/read", { all: true }));
+    ok(await say(a, card.id, "and another, from the same member"), 201);
+    expect(await bell(a)).toEqual([]); // an earlier commenter, but this one is theirs
+    expect((await unreadOn(o, card.id)).map((x) => x.excerpt)).toEqual(["and another, from the same member"]);
+  });
+
+  it("a follower who is also mentioned gets one notification (the mention)", async () => {
+    const { o, a, b, board } = await scene();
+    const card = await newCard(o, board.board.id);
+    ok(await say(b, card.id, "I'm on this card"), 201);
+    ok(await req(o, "POST", "notifications/read", { all: true }));
+    const made = ok<CommentView>(await say(a, card.id, "both of you, please", [ref(b), ref(o)]), 201);
+    for (const p of [b, o]) {
+      expect((await unreadOn(p, card.id)).map((x) => [x.kind, x.commentId])).toEqual([["card.mention", made.id]]);
+    }
+    expect((await rowsOf(b.id, card.id)).map((r) => r.kind)).toEqual(["card.mention"]);
+  });
+
+  it("a follower holding an unread card.comment who is then mentioned holds one row, and it is now the mention", async () => {
+    // Review 2026-12-03: the unread card.comment used to stay as it was, so the mention never showed as one, and an
+    // agent told to answer only a card.mention could not tell it had been asked.
+    const { o, a, b, m, board, open, full, since } = await scene();
+    const card = await newCard(o, board.board.id);
+    ok(await say(a, card.id, "first look"), 201); // the maker now holds an unread card.comment
+    t += 1000;
+    expect((await rowsOf(o.id, card.id)).map((r) => r.kind)).toEqual(["card.comment"]);
+    const asked = ok<CommentView>(await say(b, card.id, "Owner, your call?", [ref(o)]), 201);
+    t += 1000;
+    expect((await rowsOf(o.id, card.id)).map((r) => r.kind)).toEqual(["card.mention"]);
+    expect((await unreadOn(o, card.id)).map((x) => [x.kind, x.commentId, x.excerpt, x.by?.id])).toEqual([["card.mention", asked.id, "Owner, your call?", b.id]]);
+    // A later plain comment does not take the mention's place.
+    ok(await say(m, card.id, "unrelated"), 201);
+    expect((await unreadOn(o, card.id)).map((x) => [x.kind, x.commentId, x.by?.id])).toEqual([["card.mention", asked.id, b.id]]);
+    // An agent the same way: it commented, a person answered (an unread card.comment), then another agent names it.
+    ok(await botSay(full, open.id, "I'll take a look"), 201);
+    t += 1000;
+    ok(await say(a, open.id, "thanks"), 201);
+    t += 1000;
+    expect((await botBell(full)).map((x) => x.kind)).toEqual(["card.comment"]);
+    const fromBot = ok<CommentView>(await botSay(since, open.id, "can you check the latch too?", [ref(full)]), 201);
+    expect((await botBell(full)).map((x) => [x.kind, x.commentId, x.by?.id])).toEqual([["card.mention", fromBot.id, since.agent.id]]);
+    expect(await db.select().from(notifications).where(eq(notifications.agentId, full.agent.id))).toHaveLength(1);
+  });
+
+  it("five comments while unread give one row, which points at the newest (a follower who is not assigned)", async () => {
+    const { o, a, b, board } = await scene();
+    const card = await newCard(o, board.board.id);
+    ok(await say(b, card.id, "watching this one"), 201);
+    const ids: string[] = [];
+    for (let i = 1; i <= 5; i++) {
+      t += 1000;
+      ids.push(ok<CommentView>(await say(a, card.id, `update ${i}`), 201).id);
+    }
+    expect((await rowsOf(b.id, card.id)).map((r) => r.kind)).toEqual(["card.comment"]);
+    expect((await bell(b)).map((x) => [x.kind, x.commentId, x.excerpt])).toEqual([["card.comment", ids[4], "update 5"]]);
+    // The maker, told of b's comment first, still holds one row too, pointing at the newest.
+    expect((await rowsOf(o.id, card.id)).map((r) => r.kind)).toEqual(["card.comment"]);
+    expect((await bell(o))[0].commentId).toBe(ids[4]);
+  });
+
+  it("a deleted comment no longer makes its author a follower (unless they are creator or assignee)", async () => {
+    const { o, a, b, m, board } = await scene();
+    const card = await newCard(o, board.board.id);
+    await assign(o, card.id, m);
+    const said = [
+      ok<CommentView>(await say(b, card.id, "b: a plain commenter"), 201),
+      ok<CommentView>(await say(m, card.id, "m: the assignee"), 201),
+      ok<CommentView>(await say(o, card.id, "o: the maker"), 201),
+    ];
+    for (const p of [o, b, m]) ok(await req(p, "POST", "notifications/read", { all: true }));
+    for (const [p, c] of [[b, said[0]], [m, said[1]], [o, said[2]]] as const) ok(await req(p, "DELETE", `card-comments/${c.id}`), 204);
+    const after = ok<CommentView>(await say(a, card.id, "anyone still here?"), 201);
+    expect(await unreadOn(b, card.id)).toEqual([]); // only their removed comment made them a follower
+    for (const p of [m, o]) expect((await unreadOn(p, card.id)).map((x) => [x.kind, x.commentId])).toEqual([["card.comment", after.id]]);
+  });
+
+  it("a follower who left the room gets nothing", async () => {
+    const { o, a, b, roomId, board } = await scene();
+    const card = await newCard(o, board.board.id);
+    ok(await say(b, card.id, "I said something here once"), 201);
+    ok(await req(b, "DELETE", `rooms/${roomId}/members/me`), 204);
+    ok(await say(a, card.id, "after b left"), 201);
+    expect(await rowsOf(b.id, card.id)).toEqual([]);
+    expect(await bell(b)).toEqual([]);
+    // The maker, who stayed, is told.
+    expect((await unreadOn(o, card.id)).map((x) => x.excerpt)).toEqual(["after b left"]);
+  });
+
+  it("a muted agent follower is still told (reading is allowed)", async () => {
+    const { o, a, roomId, open, full } = await scene();
+    ok(await botSay(full, open.id, "an agent's note on the card"), 201);
+    ok(await req(o, "PATCH", `rooms/${roomId}/agents/${full.agent.id}`, { muted: true }));
+    const made = ok<CommentView>(await say(a, open.id, "a person answers the agent"), 201);
+    expect((await botBell(full)).map((x) => [x.kind, x.commentId])).toEqual([["card.comment", made.id]]);
   });
 });
 

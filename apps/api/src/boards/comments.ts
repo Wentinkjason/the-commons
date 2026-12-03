@@ -21,18 +21,25 @@
 //     guest or an agent, 400 CANT_SEE_CARD unless every mention can already see the card; then the loop guard's 429.
 //   - THE BOARD LOCK (boards/service.ts underBoardLock, asking `comment` instead of `work`): the room FOR KEY SHARE,
 //     my member row and the verb again, the agents the write may notify FOR KEY SHARE (LOCK ORDER step 2: the mentioned
-//     agents and the card's agent assignees), the board FOR UPDATE, the card re-read through the predicate. Comments
+//     agents and the card's agent followers, below), the board FOR UPDATE, the card re-read through the predicate. Comments
 //     of one board are written one at a time, so on one card seq order is commit order, the loop guard counts true
 //     rows, and "one open notification per target and card" can't be raced past.
 //   - MENTIONS: `mentions` ids (members of the room, never the author) and people the body names with "@name" (Phase
 //     2's function, chat/mentions.ts, people only; a guest's typed names count only for the assignees and the creator).
 //     From a person who is not a guest each id becomes a unit_mentions row (via 'comment', source = the comment) through
 //     notifications/write.ts addressMembers, the one writer; from a guest or an agent nothing is stored. Everyone so
-//     named is owed `card.mention`; every assignee other than the author and not named is owed `card.comment`. Someone
+//     named is owed `card.mention`; every FOLLOWER other than the author and not named is owed `card.comment`. Someone
 //     who already has an unread card.mention or card.comment for this card gets no second row: an unread card.comment's
-//     view points at the newest comment since instead, and an unread card.mention of someone named again is moved to
-//     the new mention (its payload rewritten), so its view names who mentioned them last. An edit adds no mention of
-//     either kind.
+//     view points at the newest comment since instead, and when someone holding either kind is named, that row is
+//     moved to the new mention (its payload rewritten, and a card.comment becomes a card.mention), so its view names
+//     who mentioned them last and a mention is never hidden behind a card.comment. An edit adds no mention of either
+//     kind.
+//   - FOLLOWERS (PHASE3-SPEC B6, changed 2026-12-03 with the owner's approval: before, only assignees were told): the
+//     card's assignees, the member who made the card, and every member with a comment on it that is not removed. Each
+//     is told only if, at the moment of the comment, it is still a member of the room AND the read-scope predicate shows
+//     it the card (seeingCard, the same check a guest's or an agent's mention goes through). A muted member is still
+//     told (reading is allowed). So commenting on a card means hearing of later comments on it, and a removed comment
+//     stops making its author a follower unless they made the card or are assigned to it.
 //   - A post and a delete spend one board rev, which the card takes (the comment count on the board is part of the
 //     CardSummary, and "the higher rev wins" is how an open board takes it); an edit spends none. The card's `version`
 //     and `updated_at` are left alone. Each write: one audit row (comment.create | edit | delete, target comment:<id>).
@@ -53,8 +60,9 @@
 //     and an excerpt of its current text; see commentNoticeViews for which comment and whose name) only while the
 //     reader is a member, the room is not deleted and the card is visible to the reader; otherwise {id, kind,
 //     createdAt, readAt} and `closed: true`.
-// How to tell it works: boards/comments.test.ts (every rule above and the spec's Tests line), boards/
-// comments-live.test.ts (sockets, the wait waking on a notification), core/lock-order.test.ts,
+// How to tell it works: boards/comments.test.ts (every rule above and the spec's Tests line; "B6 followers" for who is
+// told), boards/comments-live.test.ts (sockets, the wait waking on a notification, an agent follower whose view of the
+// card closed hearing nothing), core/lock-order.test.ts,
 // core/route-table.test.ts, rooms/delete-doors.test.ts, core/clock.test.ts.
 // X1 (2026-12-03): MCP's list_card_comments and comment_on_card call listComments and createComment (mcp/routes.ts).
 // What makes it stale: a change to the MCP tools that call these, M8 (canNotify reads blocks),
@@ -283,6 +291,24 @@ const sameMember = (who: readonly { type: string; id: string }[]) =>
   or(...who.map((w) => and(eq(roomMembers.memberType, w.type as Actor["type"]), eq(roomMembers.memberId, w.id))));
 
 /**
+ * Of `who`, the member keys that are members of the card's room right now AND may see the card by the read-scope
+ * predicate (core/access.ts unitVisibleSql on their own member row). The one place this file asks "can that member see
+ * this card": a guest's or an agent's mentions and the card's followers both go through it.
+ */
+async function seeingCard(tx: Tx, cardId: string, who: readonly Actor[]): Promise<Set<string>> {
+  if (!who.length) return new Set();
+  const rows = await tx
+    .select({ type: roomMembers.memberType, id: roomMembers.memberId })
+    .from(cards)
+    .innerJoin(roomMembers, eq(roomMembers.roomId, cards.roomId))
+    .where(and(eq(cards.id, cardId), sameMember(who), unitVisibleSql("card", "cards", "room_members")));
+  return new Set(rows.map(keyOf));
+}
+
+/** Each member once, in the order first met. */
+const uniqueMembers = (list: readonly Actor[]): Actor[] => [...new Map(list.map((m) => [keyOf(m), m])).values()];
+
+/**
  * Of `targets`, the member keys that already hold an unread card.mention or card.comment for this card, each with that
  * row's id and kind (there is at most one per target and card).
  */
@@ -334,13 +360,22 @@ export async function createComment(
   const slot = await reserveComment(ctx, actor, card.roomId);
   const out = await underBoardLock(ctx, actor, board, CARD_NOT_FOUND, {
     verb: "comment",
-    // Step 2: every agent this write may insert a notification for (the mentioned ones, the card's agent assignees).
+    // Step 2: every agent this write may insert a notification for: the mentioned ones and the card's agent followers
+    // (its agent assignees, its maker when an agent, the agents with a comment on it that is not removed).
     first: async (tx) => {
       const assigned = await tx
         .select({ id: cardAssignees.memberId })
         .from(cardAssignees)
         .where(and(eq(cardAssignees.cardId, card.id), eq(cardAssignees.memberType, "agent")));
-      await shareAgents(tx, [...refs.filter((r) => r.type === "agent").map((r) => r.id), ...assigned.map((a) => a.id)]);
+      const commented = await tx
+        .selectDistinct({ id: cardComments.authorId })
+        .from(cardComments)
+        .where(and(eq(cardComments.cardId, card.id), eq(cardComments.authorType, "agent"), isNull(cardComments.deletedAt)));
+      const maker = card.createdByType === "agent" ? [card.createdById] : [];
+      await shareAgents(tx, [
+        ...refs.filter((r) => r.type === "agent").map((r) => r.id), ...assigned.map((a) => a.id),
+        ...maker, ...commented.map((a) => a.id),
+      ]);
     },
   }, async ({ tx, me, board: b }) => {
     const { card: c } = await cardForMember(tx, actor, card.id); // again under the lock: gone or hidden since is 404
@@ -376,11 +411,7 @@ export async function createComment(
       if (guest && refs.some((r) => !guestMay.has(keyOf(r)))) throw new HttpError(400, GUESTS_MENTION);
       if (limited) {
         // Only a member who can ALREADY see the card: a guest's or an agent's mention never widens anyone's reach.
-        const sees = new Set((await tx
-          .select({ type: roomMembers.memberType, id: roomMembers.memberId })
-          .from(cards)
-          .innerJoin(roomMembers, eq(roomMembers.roomId, cards.roomId))
-          .where(and(eq(cards.id, c.id), sameMember(refs), unitVisibleSql("card", "cards", "room_members")))).map(keyOf));
+        const sees = await seeingCard(tx, c.id, refs);
         if (refs.some((r) => !sees.has(keyOf(r)))) throw new HttpError(400, CANT_SEE_CARD);
       }
     }
@@ -417,21 +448,37 @@ export async function createComment(
         unit: { unitType: "card", unitId: c.id, roomId: c.roomId, via: "comment", sourceId: made.id },
       }));
     }
-    // Who is owed a notification: everyone named (by id or typed) card.mention, every other assignee card.comment;
+    // Who is owed a notification: everyone named (by id or typed) card.mention, every other follower card.comment;
     // never the author, and nobody who still holds an unread one for this card.
     const mentioned = new Map<string, Actor>();
     for (const m of [...named, ...typedHere]) if (keyOf(m) !== keyOf(actor)) mentioned.set(keyOf(m), m);
-    const watching = assignees.filter((a) => keyOf(a) !== keyOf(actor) && !mentioned.has(keyOf(a)));
+    // THE FOLLOWERS (B6 as changed 2026-12-03): the card's assignees, the member who made it, and every member with a
+    // comment on it that is not removed (read before this comment was inserted, so it is the earlier ones). Each is
+    // told only while it is a member of the room AND the read-scope predicate shows it the card, at this moment:
+    // seeingCard. So someone who left is not told, and an agent whose view of the card has closed since (a mention
+    // removed, a narrower scope, an assignment taken off) learns nothing, not even that a comment was made.
+    const earlier: Actor[] = await tx
+      .selectDistinct({ type: cardComments.authorType, id: cardComments.authorId })
+      .from(cardComments)
+      .where(and(eq(cardComments.cardId, c.id), isNull(cardComments.deletedAt), lt(cardComments.seq, made.seq)));
+    const candidates = uniqueMembers([...assignees, { type: c.createdByType, id: c.createdById }, ...earlier])
+      .filter((f) => keyOf(f) !== keyOf(actor) && !mentioned.has(keyOf(f)));
+    const following = await seeingCard(tx, c.id, candidates);
+    const watching = candidates.filter((f) => following.has(keyOf(f)));
     const told = await alreadyTold(tx, c.id, [...mentioned.values(), ...watching]);
     const fresh = (list: readonly Actor[]) => list.filter((m) => !told.has(keyOf(m)));
-    // Someone named again while an unread card.mention for this card stands: that row now stands for THIS mention (its
-    // view shows the comment a row's payload names and who wrote it, so it must name the newest one that mentioned them,
-    // never a later comment that did not). An unread card.comment stays as it is: its view follows the newest comment.
+    // Someone named while an unread card.mention or card.comment for this card stands: that one row now stands for THIS
+    // mention, as a card.mention (its view shows the comment a row's payload names and who wrote it, so it names the
+    // newest comment that mentioned them, never a later one that did not). Still one unread row per person and card,
+    // but a mention is never hidden behind a card.comment: an agent told to answer only a card.mention, and a person
+    // reading "commented on", would otherwise miss that they were asked (review 2026-12-03, B6 decision 3).
     const moved = [...mentioned.keys()].flatMap((k) => {
       const row = told.get(k);
-      return row && row.kind === "card.mention" ? [row.id] : [];
+      return row ? [row.id] : [];
     });
-    if (moved.length) await tx.update(notifications).set({ payload }).where(inArray(notifications.id, moved));
+    if (moved.length) {
+      await tx.update(notifications).set({ kind: "card.mention", payload }).where(inArray(notifications.id, moved));
+    }
     const created: NotificationRow[] = [];
     if (fresh([...mentioned.values()]).length) {
       created.push(...(await addressMembers(tx, ctx, actor, fresh([...mentioned.values()]), { kind: "card.mention", payload })).created);

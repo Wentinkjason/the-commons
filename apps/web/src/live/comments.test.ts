@@ -6,6 +6,7 @@
 // (boards/comments.ts: an id from a person who is not a guest writes the row that addresses the card to the agent).
 // Showing it to a guest, for a `full` agent or for a person would be untrue; missing it for a narrower agent would
 // hide a real change in who can read the card. And a removed comment must never come back as text on the page.
+// B6 followers (2026-12-03): who a comment reaches, the line under a picked member, and COMMENT's refusal by the box.
 // How to tell it works: `npm test -w apps/web`. What makes it stale: a new scope, COMMENT_BODY_MAX,
 // MAX_COMMENT_MENTIONS, the API's LOOP_GUARD or its rules for who may mention, edit or delete.
 import { describe, expect, it } from "vitest";
@@ -15,7 +16,7 @@ import {
   LEFT_THE_ROOM,
   agentsWaiting, applyCommentEvent, commentCountWords, commentDraftKey, emptyThread, goneWords, leftWords, mayDelete, mayEdit,
   mentionChoices, mentionWords, mergeComments, newerCopy, pickedMention, refusalWords, sendable, stillMentionable, threadEvent,
-  threadPage,
+  threadPage, REACH_WORDS, TOO_LONG, WRITE_FIRST, WRITE_FIRST_MENTION, sendRefusal, toldWords,
 } from "./comments";
 import { DRAFT_PREFIX, forgetDrafts } from "../components/composer-draft";
 
@@ -262,5 +263,32 @@ describe("comments: review fixes (2026-12-03)", () => {
     };
     forgetDrafts(store);
     expect([...kept.keys()]).toEqual(["other"]);
+  });
+});
+
+describe("comments: who a comment reaches, and COMMENT never silent (B6 followers, 2026-12-03)", () => {
+  it("the line under the box names the card's maker, earlier commenters, assignees and mentions, in plain words", () => {
+    // Review 2026-12-03: "everyone who commented here before" was wrong for a removed comment, which makes no follower.
+    expect(REACH_WORDS).toBe("A comment reaches the card's maker, everyone with a comment still here, anyone assigned, and anyone you mention.");
+  });
+
+  it("a picked member is told only when COMMENT is pressed, and the line says so with their name", () => {
+    expect(toldWords("Ren")).toBe("Ren will be told when you press COMMENT.");
+    expect(toldWords("Blake")).toBe("Blake will be told when you press COMMENT.");
+  });
+
+  it("COMMENT with nothing written says why: with a mention picked, that a mention is sent with a comment", () => {
+    expect(sendRefusal("", 0)).toBe(WRITE_FIRST);
+    expect(sendRefusal("   ", 0)).toBe("Write something first.");
+    expect(sendRefusal("", 1)).toBe(WRITE_FIRST_MENTION);
+    expect(sendRefusal("  ", 2)).toBe("Write something first: a mention is sent with a comment.");
+    expect(sendRefusal("x".repeat(COMMENT_BODY_MAX + 1), 1)).toBe(TOO_LONG);
+    expect(TOO_LONG).toBe("This comment is over 4,000 characters: shorten it first.");
+    // Anything that may be sent is not refused.
+    for (const ok of ["hi", ` ${"x".repeat(COMMENT_BODY_MAX)} `]) {
+      expect(sendRefusal(ok, 0)).toBeUndefined();
+      expect(sendRefusal(ok, 3)).toBeUndefined();
+      expect(sendable(ok)).toBe(true);
+    }
   });
 });

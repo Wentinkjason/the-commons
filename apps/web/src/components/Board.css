@@ -125,7 +125,8 @@
    assigned line. In the card dialog (CardComments.tsx) the thread is a list, oldest first: a head row (name, the word
    person or agent, when, "edited"), the text as typed (line breaks kept, a long word wraps), who it mentions, and EDIT
    and DELETE in words. The composer is a textarea as wide as the dialog, the limit in words under it, the MENTION list
-   (a select and a button, styled as the assign control's) and COMMENT. Buttons, the select and the textarea are at least 40 px tall
+   (a select and a button, styled as the assign control's) and COMMENT; since 2026-12-03 also a line saying who a
+   comment reaches, one under each picked name saying when they are told, and COMMENT's refusal by the box. Buttons, the select and the textarea are at least 40 px tall
    (44 on a touch screen). e2e/card-comments.mjs measures these at 390 and 1440. */
 .card-chip-comments { order: 1; flex: 1 1 100%; margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
 .card-comments { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-top: 10px; padding-top: 10px; border-top: 2px solid var(--line); }
@@ -146,6 +147,11 @@
 .comment-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .comment-pick-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .comment-pick-kind { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* B6 followers (2026-12-03): under each picked name, its own line: "<name> will be told when you press COMMENT." */
+.comment-pick-told { flex: 1 1 100%; order: 3; min-width: 0; overflow-wrap: anywhere; color: var(--cream); line-height: 1.4; }
+/* What COMMENT says by the box when nothing is written (it is never a silent nothing), and who a comment reaches. */
+.comment-refusal { margin: 0; padding: 8px 10px; border-left: 3px solid var(--pink); background: rgba(239, 111, 140, .08); color: var(--cream); overflow-wrap: anywhere; line-height: 1.4; }
+.comment-reach { margin: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .comment-send { align-self: flex-start; min-height: 40px; }
 .comment-edit .btn { min-height: 40px; }
 /* The section's own classes throughout (none of B5's .card-assign ones: e2e/assignees.mjs finds its controls by them). */

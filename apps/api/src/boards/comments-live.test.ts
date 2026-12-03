@@ -7,6 +7,9 @@
 // on a card it may see, reads of its `mentions` only its own id, and no frame anywhere carries `meta`.
 // How to tell it works: `npm test -w apps/api` (real sockets on port 0, in-memory PGlite).
 // X1 (2026-12-03): comment_on_card's rows and events against REST's are in mcp/boards.test.ts.
+// Followers (2026-12-03): an agent that commented on a card hears later comments on it only while it may still see the
+// card; when its view has closed it gets no row, no frame and its wait does not wake (the wait's timer is fired by
+// hand here, as in chat/wait-notifications.test.ts, so nothing waits on the real clock).
 // What makes it stale: a new comment event, a new way a comment is announced.
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,19 +20,41 @@ import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
+import { MessageWaits } from "../chat/wait.js";
+import { notifications } from "../db/schema.js";
+import { eq } from "drizzle-orm";
+
+/** Timers a test fires by hand: the wait's timeout never runs on the real clock here (as chat/wait-notifications.test.ts). */
+class Timers {
+  private pending = new Map<number, () => void>();
+  private n = 0;
+  set = (fn: () => void) => {
+    const id = ++this.n;
+    this.pending.set(id, fn);
+    return () => { this.pending.delete(id); };
+  };
+  fireAll() {
+    const all = [...this.pending.values()];
+    this.pending.clear();
+    for (const fn of all) fn();
+  }
+}
 
 let db: Db;
 let close: () => Promise<void>;
 let app: ReturnType<typeof buildApp>;
 let port: number;
 let t = Date.parse("2026-12-03T17:00:00Z");
+const timers = new Timers();
+const waits = new MessageWaits({ setTimer: timers.set });
 beforeAll(async () => {
   ({ db, close } = await testDb());
-  app = buildApp({ db, clock: () => new Date(t), badKeyLimiter: new LoginLimiter(100_000) });
+  app = buildApp({ db, clock: () => new Date(t), badKeyLimiter: new LoginLimiter(100_000), waits });
   await app.listen({ port: 0, host: "127.0.0.1" }); // ephemeral port: never a protected one
   port = (app.server.address() as AddressInfo).port;
 }, 60_000);
 afterAll(async () => {
+  timers.fireAll();
   await app?.close();
   await close?.();
 });
@@ -146,9 +171,10 @@ describe("B6 live", () => {
       // Order on the wire: the comment, then the card.
       expect(s.received.indexOf(commentFrames(s)[0])).toBeLessThan(s.received.indexOf(cards[0]));
     }
-    // The mentioned person's own sockets get the notification; the owner's do not.
+    // The mentioned person's own sockets get the notification; the owner, who made the card, gets card.comment (since
+    // 2026-12-03 the card's maker follows it; this line expected nothing before).
     expect(notices(socks.second).map((f) => [f.data.kind, f.data.commentId, f.data.excerpt])).toEqual([["card.mention", made.id, "HIDE-ME: who can take this?"]]);
-    expect(notices(socks.owner)).toEqual([]);
+    expect(notices(socks.owner).map((f) => [f.data.kind, f.data.commentId])).toEqual([["card.comment", made.id]]);
     // The mentioned agent: the card is open to it now. The comment with ITS id only, the card, its notification.
     expect(commentFrames(socks.ment).map((f) => [f.event, f.data.id, f.data.body, f.data.mentions])).toEqual([
       ["comment.created", made.id, "HIDE-ME: who can take this?", [{ type: "agent", id: ment.agent.id }]],
@@ -236,6 +262,90 @@ describe("B6 live", () => {
     await marker(w);
     expect(socks.other.received.slice(base.other).filter((m) => m.event?.startsWith("comment.") || m.event?.startsWith("card.") || m.event === "notification.created")).toEqual([]);
     for (const f of socks.other.raw) expect(f).not.toContain("HIDE-ME");
+    noMeta(w);
+    shut(w);
+  });
+});
+
+/** An agent's GET /messages/wait, as the answer's JSON (status 200 checked). */
+const waitOf = async (k: CreatedAgentKey, q: string) => {
+  const res = await bearer(k.key, "GET", `messages/wait${q ? `?${q}` : ""}`);
+  done(res);
+  return res.json() as { cursor: string; unreadNotifications?: number };
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Polls in 2 ms steps until `cond` holds, at most `ms`. */
+async function until(cond: () => boolean, ms = 3000, what = "condition") {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(2)) if (cond()) return;
+  throw new Error(`timed out waiting for ${what}`);
+}
+const agentRows = (k: CreatedAgentKey) => db.select().from(notifications).where(eq(notifications.agentId, k.agent.id));
+const aboutCards = (frames: any[]) =>
+  frames.filter((m) => m.event?.startsWith("comment.") || m.event?.startsWith("card.") || m.event === "notification.created");
+
+describe("B6 followers live (changed 2026-12-03): an agent that commented hears later comments only while it may see the card", () => {
+  it("an agent follower whose view of the card closed gets no row, no socket frame and its wait does not wake", async () => {
+    const w = await world();
+    const { p, q, socks, hidden, ment } = w;
+    // A person mentions the `mentions` agent on the hidden card (that opens the card to it) and the agent answers there:
+    // now it has a comment on the card, so it follows it.
+    const opened = await p.req("POST", `cards/${hidden.id}/comments`, { body: "HIDE-ME: a look, please?", mentions: [{ type: "agent", id: ment.agent.id }] });
+    done(opened, 201);
+    tick();
+    done(await bearer(ment.key, "POST", `cards/${hidden.id}/comments`, { body: "HIDE-ME: looked, it is fine" }), 201);
+    // The mention is removed: the agent's view of the card closes, though its own comment stays on the card.
+    tick();
+    done(await p.req("DELETE", `card-comments/${(opened.json() as CommentView).id}`), 204);
+    done(await bearer(ment.key, "GET", `cards/${hidden.id}`), 404);
+    done(await bearer(ment.key, "POST", "notifications/read", { all: true }));
+    done(await w.o.req("POST", "notifications/read", { all: true }));
+    await marker(w);
+    const rows = (await agentRows(ment)).length;
+    const head = await waitOf(ment, "");
+    const pending = waitOf(ment, `cursor=${head.cursor}&timeout=20`);
+    await until(() => waits.open(ment.agent.id) === 1, 3000, "the agent's wait to open");
+    const base = socks.ment.received.length;
+    tick();
+    done(await q.req("POST", `cards/${hidden.id}/comments`, { body: "HIDE-ME: a later comment" }), 201);
+    // The wait did not wake (the answer above came after every notification of the comment had gone out).
+    await sleep(30);
+    expect(waits.open(ment.agent.id)).toBe(1);
+    await marker(w);
+    // No row, no frame about the card, no text.
+    expect(await agentRows(ment)).toHaveLength(rows);
+    expect(aboutCards(socks.ment.received.slice(base))).toEqual([]);
+    for (const f of socks.ment.raw) expect(f).not.toContain("a later comment");
+    // The card's maker (the owner), who may see it, was told on its own socket.
+    await socks.owner.next((f) => f.event === "notification.created" && f.data.kind === "card.comment" && f.data.excerpt === "HIDE-ME: a later comment");
+    timers.fireAll();
+    expect((await pending).unreadNotifications).toBeUndefined();
+    noMeta(w);
+    shut(w);
+  });
+
+  it("an agent follower that can still see the card gets card.comment and its wait wakes", async () => {
+    const w = await world();
+    const { o, p, socks, board, since } = w;
+    // A card made after the agents joined: `since_join` sees it. The agent comments on it, so it follows it.
+    const made = await o.req("POST", `boards/${board.board.id}/cards`, { title: "Open to since_join" });
+    done(made, 201);
+    const card = made.json() as CardView;
+    tick();
+    done(await bearer(since.key, "POST", `cards/${card.id}/comments`, { body: "noted, will check" }), 201);
+    done(await bearer(since.key, "POST", "notifications/read", { all: true }));
+    await marker(w);
+    const head = await waitOf(since, "");
+    const pending = waitOf(since, `cursor=${head.cursor}&timeout=20`);
+    await until(() => waits.open(since.agent.id) === 1, 3000, "the agent's wait to open");
+    tick();
+    const res = await p.req("POST", `cards/${card.id}/comments`, { body: "did you check?" });
+    done(res, 201);
+    const said = res.json() as CommentView;
+    // The wait wakes with the count; the socket gets the notification; one row.
+    expect((await pending).unreadNotifications).toBe(1);
+    const notice = await socks.since.next((m) => m.event === "notification.created" && m.data.commentId === said.id);
+    expect([notice.data.kind, notice.data.cardId, notice.data.excerpt]).toEqual(["card.comment", card.id, "did you check?"]);
+    expect((await agentRows(since)).filter((r) => r.kind === "card.comment" && !r.readAt)).toHaveLength(1);
     noMeta(w);
     shut(w);
   });

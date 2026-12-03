@@ -21,6 +21,7 @@
 // ends with boards/release.ts releaseSeat, whose board locks (one statement, ascending id) come after everything else.
 // B6 (2026-12-03): a card comment's post, edit and delete take the same board lock (boards/comments.ts); a post takes
 // the agents it may notify (those it names, and the card's agent assignees) FOR KEY SHARE before it, in id order.
+// Followers (2026-12-03): also the card's agent maker and the agents with a comment on it that is not removed.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -376,6 +377,11 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     const bot = { type: "agent" as const, id: named };
     const fromBot = await write("an agent posts", () => createComment(quiet(), bot, plainCard.id, { body: "noted" }, {}));
     expect(fromBot.got.map((l) => l.rank)).toEqual([0, 4, 4]);
+    // That agent now follows the card (it has a comment on it, B6 as changed 2026-12-03): a person's next comment may
+    // notify it, so its row is locked in step 2 as an assignee's is.
+    const toFollower = await write("post, an agent follows the card", () => createComment(quiet(), me(o), plainCard.id, { body: "thanks" }, {}));
+    expect(toFollower.got.map((l) => l.rank)).toEqual([0, 1, 4, 4]);
+    expect(toFollower.got[1].full).toMatch(/from "agents" .* order by "agents"\."id" asc for key share$/);
     // An edit spends no rev: the room and the board lock only. A delete spends one.
     const edited = await write("edit", () => editComment(quiet(), me(o), posted.out.id, { body: "over to you, please" }, {}));
     expect(edited.got.map((l) => l.rank)).toEqual([0, 4]);

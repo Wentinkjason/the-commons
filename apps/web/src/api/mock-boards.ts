@@ -31,6 +31,10 @@
 // room. Kept from a person's comment: its mentions; a guest's are not kept (they only notify, and the mock writes no
 // notification). Never arising here, because the mock's one viewer is a person who sees every card: the hidden-card
 // 404s, "That member can't see this card", the loop guard and an agent's windows. The mock has no rate limit anywhere.
+// B6 followers (2026-12-03: a comment also tells the card's maker and earlier commenters) change nothing here: every
+// comment in the mock is the viewer's own, the author is never told of their own, and the mock writes no notification.
+// The composer's new words (who a comment reaches, "<name> will be told when you press COMMENT.", the refusal for an
+// empty box) are the page's and show in mock mode the same (e2e/card-comments.mjs checks them there).
 // How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's, B3a's, B4a's, B5's or B6's rules or
 // sentences changing (change both).
 import {

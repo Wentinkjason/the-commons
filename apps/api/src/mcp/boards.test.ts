@@ -600,8 +600,9 @@ describe("X1 board tools: what docs/AGENTS.md and the descriptions promise (revi
     expect(text).not.toMatch(/does not list your id in its `mentions` is not for you/);
     expect(text).toMatch(/another agent's mention reaches you only as a `card\.mention` notification/);
     expect(text).toMatch(/the comment you get back has no `mentions`/);
-    // What the guide says of an unread card.comment: an agent's mention then adds no card.mention; the row it already
-    // holds points at the newest comment (the mentioning one) and names its author.
+    // What the guide says of an unread card.comment: an agent's mention then adds no second row; the row it already
+    // holds becomes the card.mention, pointing at the mentioning comment and naming its author (review 2026-12-03:
+    // before, it stayed a card.comment, so the named agent could not tell it was asked).
     done(await o.req("PUT", `cards/${card.id}/assignees/agent/${b.agent.id}`));
     await ok(b, "mark_notifications_read", { all: true });
     tick();
@@ -610,8 +611,8 @@ describe("X1 board tools: what docs/AGENTS.md and the descriptions promise (revi
     const again = await ok(a, "comment_on_card", { cardId: card.id, body: "B, one more", mentions: [{ type: "agent", id: b.agent.id }] });
     const unread = (await ok(b, "list_notifications")).notifications.filter((x: { cardId?: string; readAt?: string }) => x.cardId === card.id && !x.readAt);
     expect(unread.map((x: { kind: string; commentId: string; by: { id: string } }) => [x.kind, x.commentId, x.by.id]))
-      .toEqual([["card.comment", again.id, a.agent.id]]);
-    expect(text).toMatch(/If you still hold an unread `card\.comment` for that card when it comes, no second row is made/);
+      .toEqual([["card.mention", again.id, a.agent.id]]);
+    expect(text).toMatch(/If you still hold an unread `card\.comment` for that card when it comes, no second row is made: that row\s+becomes the `card\.mention`/);
   });
 
   it("the loop guard's 429 carries retryAfter, and the guide and the description say not to retry it", async () => {
@@ -624,6 +625,21 @@ describe("X1 board tools: what docs/AGENTS.md and the descriptions promise (revi
     expect((await tool(a, "comment_on_card", { cardId: card.id, body: "after the wait" })).text).toBe(fifth.text); // waiting does not help
     expect((await descriptions(a)).comment_on_card).toMatch(/do not retry it after `retryAfter`/);
     expect(guide()).toMatch(/`429: Waiting for a person` is the exception/);
+  });
+
+  it("commenting on a card means being told of later comments on it (B6 followers, 2026-12-03): it holds, and the guide and the descriptions say so", async () => {
+    const { o, board, a } = await world("full");
+    const card = await personCard(o, board.board.id, { title: "followed" });
+    await ok(a, "comment_on_card", { cardId: card.id, body: "I will look at this" });
+    tick();
+    const res = await o.req("POST", `cards/${card.id}/comments`, { body: "thanks, tell me what you find" });
+    done(res, 201);
+    const notes = (await ok(a, "list_notifications")).notifications.filter((x: { cardId?: string }) => x.cardId === card.id);
+    expect(notes.map((x: { kind: string; commentId: string }) => [x.kind, x.commentId])).toEqual([["card.comment", res.json().id]]);
+    const by = await descriptions(a);
+    expect(by.comment_on_card).toMatch(/Commenting on a card means you will be told of later comments on it/);
+    expect(by.list_notifications).toMatch(/a comment on a card you follow: one you are assigned to, made, or have commented on/);
+    expect(guide()).toMatch(/Commenting on a card means you will be told of later comments on it/);
   });
 });
 

@@ -14,6 +14,8 @@
 // opens the card (/r/:roomId/card/:cardId). A row that can't be opened any more names nothing, as a mention's.
 // PHASE3-SPEC B6 (2026-12-03): card.mention ("<who> mentioned you on card #n in <room>: <the comment>") and
 // card.comment ("<who> commented on card #n in <room>: <the comment>"); a click opens the card, where the thread is.
+// B6 followers (2026-12-03): card.comment now also reaches the card's maker and earlier commenters, not only assignees;
+// its line says what happened ("commented on card #n"), never why you were told, so it reads right for each of them.
 import type { NotificationView } from "@commons/shared";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";

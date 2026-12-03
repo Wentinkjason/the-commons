@@ -18,6 +18,10 @@
 // page even when a comment arrived before it. Picks that can no longer be mentioned (the member left, or for a guest is
 // no longer on the card) are not sent and are named in words; a refusal never shows a bare id. The unsent text is kept
 // in this tab per person and card (commentDraftKey), so a reload, Back or a closed tab doesn't lose it.
+// B6 followers (2026-12-03): a line under the box says who a comment reaches (REACH_WORDS: the card's maker, earlier
+// commenters, assignees, anyone mentioned); each member picked to mention carries "<name> will be told when you press
+// COMMENT." (nothing is sent at ADD MENTION); COMMENT is pressable with nothing written and then says so by the box
+// ("Write something first.", or with a pick "Write something first: a mention is sent with a comment.").
 // How to tell it works: live/comments.test.ts (the thread's rules and every word), e2e/card-comments.mjs (post, mention
 // a person, a second browser sees it live, edit, delete, 390 and 1440), api/mock-boards.test.ts (the mock's rules).
 // What makes it stale: the API's rules for who may mention, edit or delete (boards/comments.ts), a rendered Markdown
@@ -29,9 +33,9 @@ import { InlineConfirm } from "./AgentModal";
 import { loadDraft, saveDraft } from "./composer-draft";
 import { relativeTime } from "./notification-state";
 import {
-  MENTION_SCOPE_SENTENCE, REMOVED_WORDS, TOO_MANY_MENTIONS, WAITING_WORDS,
+  MENTION_SCOPE_SENTENCE, REACH_WORDS, REMOVED_WORDS, TOO_MANY_MENTIONS, WAITING_WORDS,
   agentsWaiting, authorKind, commentDraftKey, emptyThread, goneWords, leftWords, mayDelete, mayEdit, mentionChoices, mentionWords,
-  pickedMention, refusalWords, sendable, stillMentionable, threadEvent, threadPage, type MentionChoice, type Thread,
+  pickedMention, refusalWords, sendRefusal, sendable, stillMentionable, threadEvent, threadPage, toldWords, type MentionChoice, type Thread,
 } from "../live/comments";
 
 export interface CardCommentsProps {
@@ -63,7 +67,9 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
   // The unsent comment is kept in this tab per person and card, so a reload, Back or a closed tab doesn't lose it.
   const draftKey = commentDraftKey(meId, cardId);
   const [text, setTextState] = useState(() => loadDraft(draftKey).text);
-  const setText = useCallback((v: string) => { setTextState(v); saveDraft(draftKey, { text: v, picked: [] }); }, [draftKey]);
+  // What COMMENT said when it could not send (nothing written): shown by the box until the text or the picks change.
+  const [refusal, setRefusal] = useState<string>();
+  const setText = useCallback((v: string) => { setTextState(v); setRefusal(undefined); saveDraft(draftKey, { text: v, picked: [] }); }, [draftKey]);
   useEffect(() => { setTextState(loadDraft(draftKey).text); }, [draftKey]);
   const [picked, setPicked] = useState<MentionChoice[]>([]);
   const [pick, setPick] = useState("");
@@ -115,11 +121,16 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
     if (!chosen || choices.full) return;
     setPicked((prev) => [...prev, chosen]);
     setPick("");
+    setRefusal(undefined);
   }
 
   async function send(e: FormEvent) {
     e.preventDefault();
-    if (!sendable(text)) return;
+    // Never a silent nothing: with nothing written COMMENT says why by the box (a picked mention is sent only inside a
+    // comment, so it says that too).
+    const why = sendRefusal(text, kept.length);
+    setRefusal(why);
+    if (why) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -234,9 +245,11 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
         <form className="comment-form" onSubmit={(e) => void send(e)}>
           <label className="field">
             <span className="pix">ADD A COMMENT</span>
-            <textarea value={text} maxLength={COMMENT_BODY_MAX} rows={3} aria-label="Add a comment" onChange={(e) => setText(e.target.value)} />
+            <textarea value={text} maxLength={COMMENT_BODY_MAX} rows={3} aria-label="Add a comment" aria-describedby={refusal ? `comment-refusal-${cardId}` : undefined} onChange={(e) => setText(e.target.value)} />
           </label>
+          {refusal && <p className="comment-refusal" id={`comment-refusal-${cardId}`} role="alert">{refusal}</p>}
           <p className="comment-limit muted small">{leftWords(text)}</p>
+          <p className="comment-reach muted small">{REACH_WORDS}</p>
           {/* Picking a member adds its id to what is sent: typing a name here never mentions an agent. */}
           {choices.full ? (
             <p className="comment-none muted small">{TOO_MANY_MENTIONS}</p>
@@ -266,7 +279,9 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
               {kept.map((p) => (
                 <li key={p.key} className="comment-pick">
                   <span className="comment-pick-name">{p.name}</span> <span className="comment-pick-kind muted small">{p.kind}</span>
-                  <button type="button" className="btn btn-ghost pix comment-unpick" disabled={busy} onClick={() => setPicked((prev) => prev.filter((x) => x.key !== p.key))} aria-label={`Remove the mention of ${p.name}`}>REMOVE</button>
+                  <button type="button" className="btn btn-ghost pix comment-unpick" disabled={busy} onClick={() => { setPicked((prev) => prev.filter((x) => x.key !== p.key)); setRefusal(undefined); }} aria-label={`Remove the mention of ${p.name}`}>REMOVE</button>
+                  {/* Nothing is sent at ADD MENTION: the owner took a picked name for a sent mention (2026-12-03). */}
+                  <span className="comment-pick-told small">{toldWords(p.name)}</span>
                 </li>
               ))}
             </ul>
@@ -274,7 +289,8 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
           {/* Said while an agent with a narrow scope is picked or already in the list, before anything is sent. */}
           {gone.length > 0 && <p className="comment-note" role="note">{goneWords(gone, role)}</p>}
           {(chosen?.scopeNote || kept.some((p) => p.scopeNote)) && <p className="comment-note" role="note">{MENTION_SCOPE_SENTENCE}</p>}
-          <button type="submit" className="btn pix comment-send" disabled={busy || !sendable(text)}>COMMENT</button>
+          {/* Pressable whenever nothing is in flight: with nothing written it answers by the box (sendRefusal). */}
+          <button type="submit" className="btn pix comment-send" disabled={busy}>COMMENT</button>
         </form>
       ) : (
         <p className="comment-none muted small">This card is archived: comments can be removed, not added or edited.</p>

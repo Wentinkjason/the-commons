@@ -182,6 +182,10 @@ async function startReal() {
 
 /** + CARD in the named column, type the title, ADD; resolves when the card shows in that column. */
 async function addCard(page, column, title) {
+  // Wait for the button before clicking it: on a busy machine the board can still be drawing its columns when
+  // this runs (2026-12-03 10:24, assignees.mjs failed here with "No element found" while a builder ran npm ci;
+  // the same first-run failure was seen once on 12/3 06:38 with its message lost).
+  await page.waitForSelector(`button[aria-label="Add a card to ${column}"]`, { timeout: T });
   await page.click(`button[aria-label="Add a card to ${column}"]`);
   await page.waitForSelector(".card-add input");
   await page.type(".card-add input", title);
