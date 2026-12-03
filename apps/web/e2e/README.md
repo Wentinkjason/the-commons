@@ -1,7 +1,12 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `card-comments.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `art.mjs`
+(2026-12-03, art rotation and reactions: every scene each place may show, forced in turn with `?art=`, at 390 and 1440,
+loaded, unstretched and inside its box; the still under reduced motion; the thumbs-up robot plays once on my own move
+into Done and not for a card made in Done, a move inside a column, a move out of Done or another person's move; not with
+"Little celebrations" off; not under reduced motion. One Chrome launch, three browser contexts). `home.mjs` and
+`shot-signin.mjs` force their pictures with `?art=` since then. Before it `card-comments.mjs`
 (2026-12-03, PHASE3-SPEC B6: a comment that mentions a person by id shows on the second session's board, bell and open
 card dialog with no reload; mentioning an agent with a narrow scope shows "Mentioning lets this agent read this card
 and its comments." and the agent's own key reads the card only while that comment stands; EDIT, DELETE, who has which

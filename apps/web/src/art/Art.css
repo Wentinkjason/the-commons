@@ -1,0 +1,28 @@
+/* What: styles shared by every scene (src/art/Scene.tsx), the reaction layer (src/art/ReactionLayer.tsx) and its
+   "Little celebrations" switch on /profile. Each place keeps its own size rules beside its other styles (Home.css for
+   the load screen and the empty states, styles.css for the sign-in page); this file says what is true everywhere.
+   Why its own file: the art slice stays out of the other slices' style files.
+   Works when: e2e/art.mjs passes (pictures inside their boxes at 390 and 1440, the reaction plays once and leaves).
+   Stale when: a scene should be smoothed (then pixelated goes per place), or the reaction stops being a sprite sheet. */
+
+/* A scene keeps its own shape (height follows width through the width and height attributes) and square pixels. */
+.scene-art { image-rendering: pixelated; height: auto; max-width: 100%; }
+
+/* ------------------------------------------------------------------ the reaction layer */
+.reaction { position: fixed; z-index: 90; pointer-events: none; transition: transform 260ms ease-in, opacity 260ms ease-in; }
+.reaction.leaving { transform: translateY(35%); opacity: 0; }
+/* Each frame is drawn from a 280 px frame down to 96 to 128 px, so it is smoothed, not pixelated (pixelated drops
+   whole rows when it shrinks). */
+.reaction-sprite { width: 100%; height: 100%; background-repeat: no-repeat; background-position: 0 0; }
+@keyframes reaction-play { from { background-position: 0 0; } to { background-position: 100% 0; } }
+/* Only for screen readers: the polite line that says what happened. */
+.reaction-words { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* ------------------------------------------------------------------ "Little celebrations" on /profile */
+.profile-device { display: flex; flex-direction: column; gap: 8px; border-top: 2px solid var(--line); padding-top: 12px; }
+.pe-check { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.pe-check input { width: 18px; height: 18px; margin: 0; flex: none; }
+
+/* Belt and braces: reactions.ts never starts one under reduced motion; if a device switches mid-play it vanishes. */
+@media (prefers-reduced-motion: reduce) {
+  .reaction { display: none; }
+}

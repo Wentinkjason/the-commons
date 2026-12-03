@@ -7,6 +7,7 @@
 // Site numbers (2026-12-02): /admin/numbers, the same way.
 // PHASE3-SPEC B2b (2026-12-02): /r/:roomId/board and /r/:roomId/board/:boardId, the room's board in the same shell.
 // B3b (2026-12-03): /r/:roomId/card/:cardId, a card in a dialog over its board.
+// Reactions (2026-12-03): the reaction layer (art/ReactionLayer.tsx) sits beside the load screen, once for every page.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -23,6 +24,7 @@ import { AgentsPage } from "./pages/AgentsPage";
 import { AgentPage, PersonPage } from "./pages/ProfilePages"; // Profiles (2026-12-02): /u/:id and /agent/:id
 import { ErrorPage } from "./home/ErrorPage";
 import { LoadScreen } from "./home/LoadScreen";
+import { ReactionLayer } from "./art/ReactionLayer";
 import { AdminInvitesPage } from "./admin/AdminInvitesPage";
 import { AdminReportsPage } from "./admin/AdminReportsPage";
 import { AdminNumbersPage } from "./admin/AdminNumbersPage";
@@ -53,6 +55,8 @@ function App() {
         <Route path="*" element={<ErrorPage kind="notfound" />} />
       </Routes>
       <LoadScreen />
+      {/* Reactions (2026-12-03): one layer for the whole app; a page calls playReaction (src/art/reactions.ts). */}
+      <ReactionLayer />
     </AuthProvider>
   );
 }

@@ -13,6 +13,8 @@
 // empty and a pasted second "https://" collapses; Enter in a link field no longer submits the form; a refused "Link N:"
 // focuses that field (aria-invalid, the sentence under it) and any answer scrolls into view; leaving with unsaved
 // changes (VIEW MY PAGE, ROOMS) asks first.
+// Reactions (2026-12-03): ON THIS DEVICE holds "Little celebrations" (the thumbs-up robot on/off), saved at once in this
+// browser, not with SAVE (no API, no schema).
 import { BIO_MAX, DISPLAY_NAME_MAX, LINKS_MAX, LINK_KINDS, LINK_KIND_LABELS, LINK_LABEL_MAX, SIGNATURE_MAX, linkHost, type DeletedRoom, type LinkKind, type Me } from "@commons/shared";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -25,6 +27,7 @@ import {
   addLink, collapseScheme, draftOf, editLink, finalPatch, linkErrorTarget, linkListStatus, moveLink, patchOf, problemOf, removeLink,
   type Draft,
 } from "./profile-edit";
+import { celebrationsOn, prefersReducedMotion, prefStore, setCelebrations } from "../art/reaction-rules";
 import "../components/RoomDelete.css";
 import "../admin/Admin.css";
 import "../components/Profiles.css";
@@ -142,6 +145,7 @@ export function ProfilePage() {
           <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : "SAVE"}</button>
           <button className="btn btn-ghost pix" type="button" onClick={() => void logout().then(() => nav("/signin"))}>SIGN OUT</button>
         </div>
+        <Celebrations userId={me.id} />
         <DeletedRooms />
         {me.isSiteAdmin && (
           // Closed beta gate (2026-12-02): shown only to a site admin (the routes are 404 to everyone else anyway).
@@ -264,6 +268,32 @@ function LinksEditor({ draft, setDraft, invalid, clearInvalid }: {
       <div className="row">
         <button type="button" id="pe-add-link" className="pe-mini pix" disabled={n >= LINKS_MAX} onClick={add}>+ ADD LINK</button>
       </div>
+    </section>
+  );
+}
+
+/**
+ * Reactions (2026-12-03): "Little celebrations", the switch for the reaction layer (art/reactions.ts). It works at once
+ * (no SAVE), is kept in this browser only (art/reaction-rules.ts: localStorage, one key per person) and is on unless
+ * turned off. A device that asks for less motion gets no reactions whatever this says, and the line says so.
+ */
+function Celebrations({ userId }: { userId: string }) {
+  const [on, setOn] = useState(() => celebrationsOn(prefStore(), userId));
+  const reduced = prefersReducedMotion();
+  return (
+    <section className="profile-device" aria-labelledby="pe-device-h">
+      <h2 id="pe-device-h" className="pix box-title">▶ ON THIS DEVICE</h2>
+      <label className="pe-check">
+        <input type="checkbox" checked={on} aria-describedby="pe-celebrate-help" onChange={(e) => {
+          setCelebrations(prefStore(), userId, e.target.checked);
+          setOn(celebrationsOn(prefStore(), userId));
+        }} />
+        Little celebrations
+      </label>
+      <p id="pe-celebrate-help" className="muted small">
+        A small robot gives a thumbs-up in the corner when you move a card to Done. Kept in this browser only.
+        {reduced && " Your device asks for less motion, so they stay off here either way."}
+      </p>
     </section>
   );
 }

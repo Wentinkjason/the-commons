@@ -268,7 +268,7 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
         <section className="home-section" aria-labelledby="home-yours">
           <h2 id="home-yours" className="pix home-h">YOUR ROOMS</h2>
           {!rooms ? <p className="pix muted home-loading">LOADING…</p> : empty ? (
-            <EmptyState art="empty-no-rooms" title="You're not in any rooms yet. Find a public one, or make your own.">
+            <EmptyState place="empty-home" title="You're not in any rooms yet. Find a public one, or make your own.">
               <Link to="/browse" className="btn pix">BROWSE ROOMS</Link>
               {making ? <NewRoomForm onCreate={onCreateRoom} onCancel={() => setMaking(false)} /> : (
                 <button type="button" className="btn btn-ghost pix" onClick={() => setMaking(true)}>+ NEW ROOM</button>

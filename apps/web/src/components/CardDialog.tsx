@@ -7,10 +7,17 @@
 // editing one card must never overwrite each other silently. The title and body are member text (an agent's too): they
 // are rendered as text, never as HTML or Markdown, so nothing typed into a card can run, link or style itself here.
 // How it stays right: it reads the card when opened and again whenever a card.updated for it arrives with a higher rev
-// while no edit is open; my own write's answer goes to the board (onAnswer) as well as into the dialog.
+// while no edit is open, and once more when an edit is cancelled; my own write's answer goes to the board (onAnswer) as
+// well as into the dialog.
 // B4b (2026-12-03): MOVE TO (components/CardMoveMenu.tsx, always open here) for anyone who may work on a live card: the
 // board's other columns, and UP, DOWN, TOP, BOTTOM in its column, with a line saying where the card is now. It needs
 // the board behind the dialog (`view`) to know the columns and what is above and below the card.
+// Reactions (2026-12-03): my own MOVE TO into a done column plays the thumbs-up robot once (art/reaction-rules.ts),
+// with no words of its own, since the menu's line already says where the card is.
+// Review fix (2026-12-03): live news is skipped while an edit is open, so CANCEL reads the card again (else the dialog
+// went on saying "In Doing" for a card someone else had moved to Done, and offered Done); and the reaction's starting
+// column comes from the board's record when it has the card (art/reaction-rules.ts columnBefore), so another person's
+// move into Done is never celebrated as mine (e2e/art.mjs).
 // B5 (2026-12-03): ASSIGNED TO (components/CardAssignees.tsx): who the card is assigned to, REMOVE beside each, and the
 // ASSIGN control with the room's current members to pick from; an assignment's answer goes into the dialog and onto the
 // board like any other write of mine, and another person's arrives as card.updated (the dialog reads the card again).
@@ -32,6 +39,8 @@ import {
 import { api } from "../api/client";
 import { commentDraftKey } from "../live/comments";
 import { newerCard } from "../live/board-state";
+import { columnBefore, reactionForCardChange } from "../art/reaction-rules";
+import { playReaction } from "../art/reactions";
 import { AgentModal, InlineConfirm } from "./AgentModal";
 import { saveDraft } from "./composer-draft";
 import { CardAssignees } from "./CardAssignees";
@@ -132,8 +141,16 @@ export function CardDialog({ roomId, cardId, columns, view, members, work, meId,
 
   /** B4b: the menu's intent to the API. The answer goes into the dialog and onto the board; a refusal shows above. */
   async function move(req: MoveCardRequest): Promise<boolean> {
+    // Where it was before: the board's record first, which takes every live change even while an edit was open here.
+    const from = columnBefore(cardId, view?.cards, card?.columnId);
     const out = await write(() => api.moveCard(cardId, req));
-    if (out) onMoved?.();
+    if (out) {
+      // Reactions (2026-12-03): my own move into a done column plays the thumbs-up, quietly: the menu's status line
+      // here already says "In Done", so the layer adds no words of its own.
+      const name = reactionForCardChange({ kind: "move", via: "my-answer", actorId: meId, meId, fromColumnId: from, toColumnId: out.columnId, columns });
+      if (name) playReaction(name, { userId: meId, announce: false });
+      onMoved?.();
+    }
     return !!out;
   }
 
@@ -158,6 +175,15 @@ export function CardDialog({ roomId, cardId, columns, view, members, work, meId,
     } finally {
       setBusy(false);
     }
+  }
+
+  /** CANCEL: close the form and read the card again, since live news was skipped while the edit was open. */
+  function cancelEdit() {
+    setEditing(false);
+    setError(undefined);
+    setStale(false);
+    setDiscardAsk(false);
+    void load();
   }
 
   async function reload() {
@@ -213,7 +239,7 @@ export function CardDialog({ roomId, cardId, columns, view, members, work, meId,
             ) : (
               <button type="submit" className="btn pix" disabled={busy || !title.trim()}>SAVE</button>
             )}
-            <button type="button" className="btn btn-ghost pix" onClick={() => { setEditing(false); setError(undefined); setStale(false); setDiscardAsk(false); }}>CANCEL</button>
+            <button type="button" className="btn btn-ghost pix" onClick={cancelEdit}>CANCEL</button>
           </div>
         </form>
       ) : (

@@ -21,6 +21,10 @@
 // root is inert and Tab reaches nothing under it (Tab then Enter used to open a rail link). And 9b no longer depends on
 // the machine's speed: its probe is installed before the navigation and the room list is held until the check releases
 // it (underThePicture). `--probe=N` runs step 9b alone N times in a row.
+// Rotation (2026-12-03): the load screen and the no-rooms art now rotate (src/art/registry.ts); this check forces the
+// pick with ?art= (artFlag: at a phone's width the robot alone at the chess board, wider the chess game; the wave for
+// the empty home) and fails if the load screen shows anything else, so it proves what it proved before with a known
+// picture. e2e/art.mjs covers the rotation itself.
 // Why: the slice's "done" is this check; the rules are unit-tested (src/home/*.test.ts, api live/presence.test.ts).
 // How: like public-rooms.mjs it binds NO fixed port. The API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite
 // preview` take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway profiles in
@@ -57,6 +61,14 @@ const temps = [];
 const log = (...a) => console.log(`[home ${new Date().toISOString().slice(11, 19)}]`, ...a);
 const tmp = (label) => { const d = mkdtempSync(join(tmpdir(), `commons-home-${label}-`)); temps.push(d); return d; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Rotation (2026-12-03): the load screen and the empty home pick a picture per page load (src/art/picker.ts). This check
+ * forces a known one with ?art= (kept for the tab), the one each place would suit at that width, so it can say which
+ * picture it saw and the screenshots stay comparable from run to run. e2e/art.mjs checks the others.
+ */
+const LOAD_ART = (w) => (w <= 600 ? "robot-chess-alone" : "chess-night");
+const artFlag = (w) => `art=load:${LOAD_ART(w)},empty-home:robot-wave,empty-room:robot-chess-alone`;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -397,16 +409,19 @@ async function realFlow(base, [w, h]) {
 
   // 1. Sign-up: the load screen (its room list held until it is photographed), then home with the no-rooms art.
   const releaseA = await holdPicture(A);
-  await A.page.goto(`${base}/signup`);
+  await A.page.goto(`${base}/signup?${artFlag(w)}`);
   await A.page.waitForFunction(() => !document.querySelector(".loadscreen"), { timeout: T }); // a cold load of /signup leaves at once
   await signup(A.page, names.A, `avery-${w}-${stamp}@example.test`, { waitGone: false });
   await A.page.waitForSelector(".loadscreen");
+  // The sign-up moves the page inside the app (no new load), so the load screen's pick is the one made on /signup.
+  await A.page.waitForFunction(() => document.querySelector(".loadscreen img")?.currentSrc, { timeout: T });
   const shot = await A.page.$eval(".loadscreen img", (i) => ({ src: i.currentSrc, alt: i.getAttribute("alt") }));
+  if (!shot.src.endsWith(`/art/${LOAD_ART(w)}.webp`)) throw new Error(`the load screen at ${w} showed ${shot.src}, not the forced ${LOAD_ART(w)}`);
   await A.page.screenshot({ path: join(outDir, `home-flow-load-${w}.png`) });
   await releaseA();
   await atHome(A.page);
   await A.page.waitForFunction(() => !document.querySelector(".loadscreen"), { timeout: T });
-  await A.page.waitForSelector('.home .empty-state img[src="/art/empty-no-rooms.jpg"]');
+  await A.page.waitForSelector('.home .empty-state img[src="/art/robot-wave.webp"]'); // the wave, forced (artFlag)
   const emptyButtons = await A.page.$$eval(".home .empty-actions .btn", (els) => els.map((e) => e.textContent.trim()));
   if (!emptyButtons.includes("BROWSE ROOMS") || !emptyButtons.includes("+ NEW ROOM")) throw new Error(`no-rooms buttons: ${emptyButtons}`);
   log(`${w}: ${names.A} signed up: the load screen showed (${shot.src.split("/").pop()}, alt "${shot.alt}") until the room list came, then home with the no-rooms art and ${emptyButtons.join(" + ")}`);
@@ -649,7 +664,7 @@ async function screenSizes(base) {
   await R.browser.close().catch(() => undefined);
   // Repair (2026-12-02, verifier): someone with no rooms, for the home empty state's buttons on a phone.
   const E = await browserAt("sizes-empty", { width: 390, height: 844 });
-  await E.page.goto(`${base}/signup`);
+  await E.page.goto(`${base}/signup?${artFlag(390)}`);
   await signup(E.page, `Emmy${stamp.slice(-3)}`, `emmy-${stamp}@example.test`);
   await atHome(E.page);
   const report = [];
@@ -657,11 +672,13 @@ async function screenSizes(base) {
     await P.page.setViewport({ width: w, height: h });
     // The load screen (a cold load, the room list held so it can be photographed).
     const releaseP = await holdPicture(P);
-    await P.page.goto(`${base}/`);
+    await P.page.goto(`${base}/?${artFlag(w)}`);
     await P.page.waitForSelector(".loadscreen:not(.leaving)");
     await noSidewaysScroll(P.page, `load screen ${w}`);
     await onScreen(P.page, ".loadscreen-card", `load screen card ${w}`);
+    await P.page.waitForFunction(() => document.querySelector(".loadscreen img")?.currentSrc, { timeout: T });
     const art = await P.page.$eval(".loadscreen img", (i) => i.currentSrc.split("/").pop());
+    if (art !== `${LOAD_ART(w)}.webp`) throw new Error(`the load screen at ${w} showed ${art}, not the forced ${LOAD_ART(w)}`);
     await P.page.screenshot({ path: join(outDir, `home-load-${w}.png`) });
     await releaseP();
     await atHome(P.page);

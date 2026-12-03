@@ -52,7 +52,10 @@
 
 /* ------------------------------------------------------------------ empty states (Jason's art) */
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 8px 4px; }
-.empty-art { display: block; width: min(240px, 70%); height: auto; image-rendering: pixelated; border: var(--bar) solid var(--line); }
+/* Rotation (2026-12-03): a scene of any shape (--ar, its width over its height; 1 for the square drawings) is at most
+   240 px wide and at most 300 px or 42% of the screen tall, so a tall one never pushes the sentence and the buttons
+   off a phone's first screen. Height follows width, so it is never stretched. */
+.empty-art { display: block; width: min(240px, 70%, calc(min(300px, 42vh) * var(--ar, 1))); height: auto; image-rendering: pixelated; border: var(--bar) solid var(--line); }
 .empty-title { margin: 0; max-width: 42ch; font-size: 15px; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; align-items: center; }
 .empty-actions .btn { text-decoration: none; }
@@ -74,11 +77,21 @@
 /* ------------------------------------------------------------------ the load screen */
 .loadscreen { position: fixed; inset: 0; z-index: 100; background: var(--navy); overflow: hidden; opacity: 1; transition: opacity 450ms ease-out; }
 .loadscreen.leaving { opacity: 0; pointer-events: none; }
-/* The picture is a 478x352 pixel-art loop: shown whole, as large as fits above the name card, never smoothed. The
-   picture element is a centring box that leaves the card's strip free at the bottom; the image keeps its own shape. */
-.loadscreen picture { position: absolute; inset: 0 0 max(120px, 22vh) 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
-.loadscreen-art { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; aspect-ratio: 478 / 352;
-  width: min(100%, calc((100vh - max(120px, 22vh) - 32px) * 478 / 352)); image-rendering: pixelated;
+/* The picture is one of the owner's pixel-art scenes (src/art/registry.ts, any shape): shown whole, as large as fits
+   above the name card, never smoothed. The picture element is a centring box that leaves the card's strip free at the
+   bottom; the image keeps its own shape (its width and height attributes; --ar, its width over its height, is set by
+   src/art/Scene.tsx). The width is the most the box's height allows: the 3 px border twice comes off (6 px), the drawn
+   part keeps the picture's shape, and the border goes back on.
+   Review fix (2026-12-03): that height is the box's own (100cqh, the picture is a size container), not one worked out
+   from 100vh. On a phone with its browser bar showing, 100vh is the screen with the bar hidden while the fixed load
+   screen is only what shows, so the old sum came out too tall, max-height cut the height and kept the width, and the
+   tall robot was squashed by about 9%. The 100vh line stays first for a browser without container units, and
+   object-fit: contain keeps the drawn picture true even if a clamp ever wins again. Checked by e2e/art.mjs (the load
+   screen 56 px shorter than 100vh). */
+.loadscreen picture { position: absolute; inset: 0 0 max(120px, 22vh) 0; display: flex; align-items: center; justify-content: center; padding: 16px; container-type: size; }
+.loadscreen-art { display: block; height: auto; max-width: 100%; max-height: 100%; object-fit: contain;
+  width: min(100%, calc((100vh - max(120px, 22vh) - 38px) * var(--ar) + 6px));
+  width: min(100%, calc((100cqh - 6px) * var(--ar) + 6px)); image-rendering: pixelated;
   border: var(--bar) solid var(--line); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--line); background: #14183a; }
 .loadscreen-card { position: absolute; left: 50%; bottom: max(24px, 8vh); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 12px;
   width: max-content; max-width: calc(100vw - 32px); padding: 14px 18px; background: rgba(20, 24, 58, .82); border: var(--bar) solid var(--cream);

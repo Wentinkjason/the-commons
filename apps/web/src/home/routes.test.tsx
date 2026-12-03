@@ -23,6 +23,8 @@ vi.mock("react-router-dom", async (orig) => {
   return { ...real, Navigate: ({ to }: { to: string }) => <span>NAVIGATE {to}</span> };
 });
 vi.mock("./LoadScreen", () => ({ LoadScreen: () => null }));
+// The reaction layer (2026-12-03) is a portal into <body>, beside the routes like the load screen: no part of routing.
+vi.mock("../art/ReactionLayer", () => ({ ReactionLayer: () => null }));
 vi.mock("../pages/HomePage", async () => {
   const { useParams } = await import("react-router-dom");
   return {

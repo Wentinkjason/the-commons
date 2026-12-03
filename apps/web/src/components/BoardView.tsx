@@ -31,8 +31,10 @@
 // B6 (2026-12-03): a card on the board says how many comments it holds, in words ("3 comments": live/comments.ts;
 // the number is CardSummary.commentCount and follows card.updated like every other card change), and the card dialog
 // gets who I am, my role and whether the board is archived for its COMMENTS section (components/CardComments.tsx).
+// Reactions (2026-12-03): when I move a card into a done column with MOVE, the thumbs-up robot plays once in the
+// corner (art/reaction-rules.ts decides, art/ReactionLayer.tsx plays it); never for a live event or a create.
 // What makes it stale: the description's agent rule changing, DOCS joining the switch, drag (it must send the intents
-// the menu sends).
+// the menu sends, and ask art/reaction-rules.ts the same question).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -46,6 +48,8 @@ import {
 } from "../live/board-state";
 import { assignedLine } from "../live/assignees";
 import { commentCountWords } from "../live/comments";
+import { reactionForCardChange } from "../art/reaction-rules";
+import { playReaction } from "../art/reactions";
 import { CardDialog } from "./CardDialog";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { MyCards } from "./MyCards";
@@ -258,7 +262,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
             key={view.board.id} roomId={room.id} view={view} work={work && !archivedShown} mayChange={mayChange} busy={busy} act={act}
             onSummary={(b) => { put(applyBoardSummary(boardRef.current, b)); setBoards((prev) => applyBoardList(prev, { event: "board.updated", roomId: room.id, data: { board: b, columns: view.columns }, at: "" })); }}
             onArchived={() => nav(`/r/${room.id}/board`)}
-            onCard={onCard}
+            onCard={onCard} meId={meId}
           />
         )}
       </div>
@@ -283,9 +287,11 @@ interface BodyProps {
   onSummary: (b: BoardSummary) => void;
   onArchived: () => void;
   onCard: (c: CardSummary) => void;
+  /** Reactions (2026-12-03): who I am, so my own move into a done column can play the thumbs-up. */
+  meId: string;
 }
 
-function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArchived, onCard }: BodyProps) {
+function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArchived, onCard, meId }: BodyProps) {
   const { board, columns } = view;
   const [editing, setEditing] = useState(false);
   const [archiveAsk, setArchiveAsk] = useState(false);
@@ -368,7 +374,7 @@ function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArch
         {columns.map((c, i) => (
           <ColumnBox
             key={c.id} roomId={roomId} boardId={board.id} view={view} column={c} cards={cardsIn(view, c.id)} left={columns[i - 1]} right={columns[i + 1]}
-            last={columns.length === 1} work={work} busy={busy} act={act} onCard={onCard}
+            last={columns.length === 1} work={work} busy={busy} act={act} onCard={onCard} meId={meId}
           />
         ))}
         {work && (
@@ -402,9 +408,10 @@ interface ColumnProps {
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
   onCard: (c: CardSummary) => void;
+  meId: string;
 }
 
-function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last, work, busy, act, onCard }: ColumnProps) {
+function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last, work, busy, act, onCard, meId }: ColumnProps) {
   const [renaming, setRenaming] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -416,7 +423,15 @@ function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last,
     if (await act(async () => onCard(await api.createCard(boardId, { title, columnId: c.id })))) setAdding(false);
   }
   /** B4b: the menu's intent to the API; its answer goes on the board like an event (act reads the board again after). */
-  const moveCard = (cardId: string, req: MoveCardRequest) => act(async () => onCard(await api.moveCard(cardId, req)));
+  const moveCard = (cardId: string, req: MoveCardRequest) => act(async () => {
+    const out = await api.moveCard(cardId, req);
+    onCard(out);
+    // Reactions (2026-12-03): my own move into a done column plays the thumbs-up (art/reaction-rules.ts says when).
+    // The card was in this column when MOVE was pressed. Here nothing else says where it went, so the layer says it.
+    const to = view.columns.find((k) => k.id === out.columnId);
+    const name = reactionForCardChange({ kind: "move", via: "my-answer", actorId: meId, meId, fromColumnId: c.id, toColumnId: out.columnId, columns: view.columns });
+    if (name) playReaction(name, { userId: meId, words: `Card ${out.number} moved to ${to?.name ?? "Done"}` });
+  });
 
   return (
     <li className={`board-col${c.done ? " done" : ""}`} aria-label={`Column ${c.name}`}>

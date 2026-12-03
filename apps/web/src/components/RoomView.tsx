@@ -347,7 +347,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         </div>
         {/* Home page (2026-12-02). PHASE3-SPEC B1 (decided 2026-12-02, checker's question): a stored line is not "something
             said" (it is never unread either), so a room with only "X made a board" still shows the empty state. */}
-        {!loading && !hasMore && messages.every((m) => m.system) && <EmptyState art="empty-room" title="Nothing said here yet. Say hi!" />}
+        {!loading && !hasMore && messages.every((m) => m.system) && <EmptyState place="empty-room" title="Nothing said here yet. Say hi!" />}
 
         {items.map((m, i) => {
           const prev = items[i - 1];

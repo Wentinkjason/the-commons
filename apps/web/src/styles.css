@@ -179,6 +179,9 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .box .logo { margin: 0; }
 /* Sign-in art (2026-12-02): the scene sits above the form on narrow screens and beside it from 900px. */
 .auth-page { grid-template-columns: minmax(0, 420px); justify-content: center; align-content: center; gap: 18px; }
+/* Rotation (2026-12-03): the scene sits in a <picture> (src/art/Scene.tsx), the grid's item; it may be a strip or a
+   landscape scene, full width of its column either way, height following width. */
+.auth-page > .scene { display: block; min-width: 0; }
 .auth-scene, .auth-banner { display: block; width: 100%; height: auto; image-rendering: pixelated; }
 .auth-scene { border: var(--bar) solid var(--line); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--panel); }
 .auth-banner { margin: -6px 0 0; }

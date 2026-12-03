@@ -6,6 +6,8 @@
 // sends). A room invite link survives sign-up as before (?next=/invite/<code>); in invite mode it needs a site code too.
 // Repair (2026-12-02, review): the mode request is retried; the code field shows while the mode is unknown, or still
 // loading with a code from the link; any code present is sent; Sign in / Make an account carry code= (admin/beta-state.ts).
+// Rotation (2026-12-03): the scene beside the form comes from src/art/registry.ts ("signin"); e2e/shot-signin.mjs and
+// e2e/art.mjs force a known one with ?art=.
 import { DISPLAY_NAME_MAX, INVITE_ONLY_LINE, PASSWORD_MIN, SITE_INVITE_CODE_INPUT_MAX } from "@commons/shared";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
@@ -16,6 +18,8 @@ import { authSwitchHref, loadSignupMode, showInviteField, signupCode, type Signu
 import { ApiRequestError } from "../api/errors";
 import { signupCodeHelp, SIGNUP_INVITE_ONLY_NEXT, type Refusal } from "../components/refusal-help";
 import { RefusalText } from "../components/RefusalText";
+import { useScene } from "../art/picker";
+import { ScenePicture } from "../art/Scene";
 import "../admin/Admin.css";
 
 export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
@@ -30,6 +34,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Refusal>();
   const [signupMode, setSignupMode] = useState<SignupModeState>("loading");
+  const scene = useScene("signin"); // chosen at the first render, kept while the page is open
   const [inviteCode, setInviteCode] = useState(() => params.get("code") ?? "");
   useEffect(() => {
     if (mode !== "signup") return;
@@ -68,9 +73,10 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const otherHref = authSwitchHref(other, params.get("next") ? safeNext : null, inviteCode);
   return (
     <main className="center-page auth-page">
-      {/* Jason's art, 2026-12-02 (Telegram copies; swap for the originals when he sends them). The room scene is
-          decoration, so its alt is empty; the banner carries the site's name. */}
-      <img className="auth-scene" src="/art/commons-room.jpg" alt="" width={1280} height={720} />
+      {/* Rotation (2026-12-03): the scene above the form (beside it on a wide screen) is one of the owner's sign-in
+          scenes (src/art/registry.ts: the laughing friends as a strip, or the daylight room), chosen once per page
+          load, its still frame under reduced motion. Its alt says what is in it; the banner carries the site's name. */}
+      {scene && <ScenePicture scene={scene} className="auth-scene" />}
       <form className="box" onSubmit={submit}>
         <img className="auth-banner" src="/art/commons-banner.jpg" alt="The Commons" width={1280} height={320} />
         <h1 className="pix box-title">{mode === "signin" ? "▶ SIGN IN" : "▶ NEW PLAYER"}</h1>

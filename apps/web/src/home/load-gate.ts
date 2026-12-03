@@ -17,11 +17,13 @@ export const LOAD_CAP_MS = 4000;
 /** The cross-fade to the page underneath (none under prefers-reduced-motion). */
 export const FADE_MS = 450;
 /**
- * The shortest the picture stays up before a signed-in page: one loop of the chess animation (public/art/chess-night.gif,
+ * The shortest the picture stays up before a signed-in page: one loop of the chess animation (public/art/chess-night,
  * 9 frames of 240 ms, measured 2026-12-02). Jason, 2026-12-02, in the room: "when I refresh the page a image hows but it
- * onlt a like 2 sec ... time it to the gif one loop?". Not applied under prefers-reduced-motion (a still frame shows
- * there), to a visitor who turns out to be signed out, or to a failed load. Stale when the animation file changes:
- * measure it again.
+ * onlt a like 2 sec ... time it to the gif one loop?". Since the rotation (2026-12-03, src/art/registry.ts) the load
+ * screen may show another scene; the chess game's loop is the longest of them (the others are 9 frames of 220 ms, 1.98
+ * s), so every one plays at least once. Not applied under prefers-reduced-motion (a still frame shows there), to a
+ * visitor who turns out to be signed out, or to a failed load. Stale when a longer load-screen scene joins the
+ * registry: src/art/picker.test.ts reads every load scene's frames and fails then, saying to raise this.
  */
 export const LOAD_MIN_MS = 2160;
 
