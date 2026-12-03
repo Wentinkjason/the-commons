@@ -18,16 +18,16 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { SESSION_COOKIE, type CreatedAgentKey, type MessageView, type WaitResult } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { schema, type Db } from "../db/index.js";
-import { auditLog, messages, users } from "../db/schema.js";
+import { agents as agentsTable, auditLog, messages, users } from "../db/schema.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { AgentLimits } from "../core/limits.js";
 import { AuditSummaries } from "../audit/summaries.js";
 import { MessageWaits } from "../chat/wait.js";
 import { InProcessBus, type BusEvent } from "../live/bus.js";
-import { NOT_FOR_AGENTS } from "../agents/auth.js";
+import { API_KEY_HEADER_PATHS, BOTH_CREDENTIALS, INVALID_KEY, KEY_IN_URL, NOT_FOR_AGENTS, TWO_KEYS } from "../agents/auth.js";
 import {
-  BATCHES_NOT_SUPPORTED, MCP_INSTRUCTIONS, MCP_PATH, MCP_TOOLS, MENTIONS_SENTENCE, NEEDS_AGENT_KEY, mcpPlugin, openMcpRequests,
+  BATCHES_NOT_SUPPORTED, KEY_WITHHELD, MCP_INSTRUCTIONS, MCP_PATH, MCP_TOOLS, MENTIONS_SENTENCE, NEEDS_AGENT_KEY, mcpPlugin, openMcpRequests,
 } from "./routes.js";
 
 const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
@@ -670,5 +670,151 @@ describe("A6 MCP: repair after review (2026-12-02)", () => {
     expect(MCP_INSTRUCTIONS).toBe(m![1]);
     expect(MCP_INSTRUCTIONS).toContain("(`by` in a notification)");
     expect(MCP_INSTRUCTIONS).toContain("a typed name of one is just text");
+  });
+});
+
+describe("A6 MCP: leftovers (2026-12-02)", () => {
+  // Claude's apps offer a "Request headers" box, and their page names x-api-key: on /mcp only, the key may come there.
+  it("x-api-key works on /mcp with the bearer's checks: the SDK client, a wrong key 401, suspend 403, revoke 401, both headers equal fine and different 400", async () => {
+    expect([...API_KEY_HEADER_PATHS]).toEqual([MCP_PATH]); // the auth hook's list is this door, and only it
+    const { o, a } = await scene();
+    const c = new Client({ name: "commons-test", version: "1.0.0" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${base}${MCP_PATH}`), { requestInit: { headers: { "x-api-key": a.key } } }));
+    try {
+      expect(await ok(c, "whoami")).toMatchObject({ id: a.agent.id });
+    } finally {
+      await c.close();
+    }
+    const [row] = await db.select({ at: agentsTable.keyLastUsedAt }).from(agentsTable).where(eq(agentsTable.id, a.agent.id));
+    expect(row.at).not.toBeNull(); // the key's use recorded, as for a bearer
+    const wrongSecret = `${a.key.slice(0, 17)}${"A".repeat(a.key.length - 17)}`;
+    for (const k of [wrongSecret, "nonsense", ""]) {
+      const res = await raw("POST", { "x-api-key": k }, toolCall("whoami"));
+      const asBearer = await raw("POST", { authorization: `Bearer ${k}` }, toolCall("whoami"));
+      expect([res.status, res.json], JSON.stringify(k)).toEqual([401, { error: INVALID_KEY }]);
+      expect(asBearer.status).toBe(401);
+    }
+    const same = await raw("POST", { "x-api-key": a.key, authorization: `Bearer ${a.key}` }, toolCall("whoami"));
+    expect(same.status, same.text).toBe(200);
+    const other = (await o.req("POST", "agents", { name: unique("Other Bot") })).json() as CreatedAgentKey;
+    const two = await raw("POST", { "x-api-key": other.key, authorization: `Bearer ${a.key}` }, toolCall("whoami"));
+    expect([two.status, two.json]).toEqual([400, { error: TWO_KEYS }]);
+    // A cookie as well is the bearer's 400.
+    const p = await person(app, unique("Cookie Too"));
+    const both = await raw("POST", { "x-api-key": a.key, cookie: `${SESSION_COOKIE}=${p.sid}` }, toolCall("whoami"));
+    expect([both.status, both.json]).toEqual([400, { error: BOTH_CREDENTIALS }]);
+    // Suspended: 403 as REST; revoked: 401.
+    const admin = await person(app, unique("Admin"));
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, admin.id));
+    expect((await admin.req("POST", `admin/agents/${a.agent.id}/suspend`)).statusCode).toBe(200);
+    const sus = await raw("POST", { "x-api-key": a.key }, toolCall("whoami"));
+    expect([sus.status, sus.json]).toEqual([403, { error: "Agent suspended" }]);
+    expect((await admin.req("POST", `admin/agents/${a.agent.id}/unsuspend`)).statusCode).toBe(200);
+    expect((await o.req("DELETE", `agents/${a.agent.id}/key`)).statusCode).toBe(200);
+    const revoked = await raw("POST", { "x-api-key": a.key }, toolCall("whoami"));
+    expect([revoked.status, revoked.json]).toEqual([401, { error: INVALID_KEY }]);
+  });
+
+  it("x-api-key is no credential anywhere but /mcp; a key in the URL is still refused and revoked with x-api-key beside it", async () => {
+    const { o, a } = await scene();
+    const rest = await app.inject({ method: "GET", url: "/api/v1/agents/me", headers: { "x-api-key": a.key } });
+    expect(rest.statusCode).toBe(401); // the people path: not signed in
+    expect((await bearer(a.key, "GET", "agents/me")).statusCode).toBe(200);
+    const other = (await o.req("POST", "agents", { name: unique("Leaky Bot") })).json() as CreatedAgentKey;
+    const leaked = await raw("POST", { "x-api-key": a.key }, toolCall("whoami"), `${MCP_PATH}?key=${other.key}`);
+    expect([leaked.status, leaked.json]).toEqual([400, { error: KEY_IN_URL }]);
+    expect((await bearer(other.key, "GET", "agents/me")).statusCode).toBe(401); // revoked
+    expect((await raw("POST", { "x-api-key": a.key }, toolCall("whoami"))).status).toBe(200); // the header's key is untouched
+  });
+
+  it("an x-api-key value never reaches a log line", async () => {
+    const lines: string[] = [];
+    // Its own wait registry: closing this app closes the one it was given (the shared one would stay closed).
+    const logged = buildApp({ db, logger: { level: "trace", stream: { write: (s: string) => void lines.push(s) } } });
+    try {
+      const { a } = await scene();
+      const res = await logged.inject({
+        method: "POST", url: MCP_PATH, payload: toolCall("whoami"),
+        headers: { "x-api-key": a.key, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const text = lines.join(String.fromCharCode(10));
+      expect(text.length).toBeGreaterThan(0);
+      expect(text).not.toContain(a.key);
+      expect(text).not.toContain(a.key.slice(17));
+    } finally {
+      await logged.close();
+    }
+  });
+
+  // A key pasted into a tool call (by mistake, or by a prompt-injected agent) must not come back in the SDK's own
+  // validation words: they quote the bad value and the unknown argument's name.
+  it("a key as an argument value or an argument name is masked in isError and JSON-RPC error texts", async () => {
+    const { roomId, a } = await scene();
+    const c = await connect(a.key);
+    try {
+      const secret = a.key.slice(17);
+      const answers = [
+        await call(c, "post_message", { roomId, body: "hi", mentions: [{ type: a.key, id: "x" }] }),
+        await call(c, "post_message", { roomId, body: "hi", [a.key]: true }),
+        await call(c, "post_message", { roomId, body: "hi", mentions: [{ type: "user", id: a.key }] }),
+        await call(c, "read_messages", { roomId: a.key }),
+      ];
+      for (const r of answers) {
+        expect(r.isError, r.text).toBe(true);
+        expect(r.text).not.toContain(a.key);
+        expect(r.text).not.toContain(secret);
+        expect(r.text).not.toContain(a.key.slice(0, 16)); // not even the stored prefix
+      }
+      expect(answers[0].text).toContain(KEY_WITHHELD);
+      expect(answers[1].text).toContain(KEY_WITHHELD);
+    } finally {
+      await c.close();
+    }
+    // A JSON-RPC error (the tool's name is the key: no such tool; a method named with the key): the same.
+    for (const body of [toolCall(a.key), JSON.stringify({ jsonrpc: "2.0", id: 1, method: a.key, params: {} })]) {
+      const res = await raw("POST", { authorization: `Bearer ${a.key}` }, body);
+      expect(res.text).not.toContain(a.key);
+      expect(res.text).not.toContain(a.key.slice(17));
+      expect(res.json?.error ?? res.json?.result?.isError, res.text).toBeTruthy();
+    }
+  });
+
+  it("an open wait_for_messages answers 403 at once on suspend", async () => {
+    const { a } = await scene();
+    const admin = await person(app, unique("Admin"));
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, admin.id));
+    const c = await connect(a.key);
+    try {
+      const head = await ok(c, "wait_for_messages");
+      const pending = call(c, "wait_for_messages", { cursor: head.cursor, timeoutSec: 25 });
+      await until(() => waits.open(a.agent.id) === 1, 2000, "the wait to open");
+      const t0 = Date.now();
+      expect((await admin.req("POST", `admin/agents/${a.agent.id}/suspend`)).statusCode).toBe(200);
+      const got = await pending; // the wait's own timeout never fires here (hand-driven timers)
+      expect(Date.now() - t0).toBeLessThan(2000);
+      expect(got).toMatchObject({ isError: true, text: "403: Agent suspended" });
+      expect(waits.open(a.agent.id)).toBe(0);
+    } finally {
+      await c.close();
+    }
+  });
+
+  it("an open wait_for_messages answers 401 at once on key rotation", async () => {
+    const { o, a } = await scene();
+    const c = await connect(a.key);
+    try {
+      const head = await ok(c, "wait_for_messages");
+      const pending = call(c, "wait_for_messages", { cursor: head.cursor, timeoutSec: 25 });
+      await until(() => waits.open(a.agent.id) === 1, 2000, "the wait to open");
+      const t0 = Date.now();
+      expect((await o.req("POST", `agents/${a.agent.id}/key`)).statusCode).toBe(200); // rotate
+      const got = await pending;
+      expect(Date.now() - t0).toBeLessThan(2000);
+      expect(got).toMatchObject({ isError: true, text: `401: ${INVALID_KEY}` });
+      expect(waits.open(a.agent.id)).toBe(0);
+    } finally {
+      await c.close();
+    }
   });
 });

@@ -67,7 +67,7 @@ function freePort() {
   });
 }
 
-async function waitFor(url, ms = 60_000) {
+async function waitFor(url, ms = 180_000) { // 180 s: a loaded machine took over 60 s to start the API (2026-12-02)
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
@@ -346,8 +346,22 @@ async function realFlow({ base }, width) {
   await B.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
   if (await B.page.$(".room-agents .ra-name-btn")) throw new Error("Blake (a member, not its owner) has a popover on the agent's row");
   if (await B.page.$(".room-agents .ra-head .ra-link")) throw new Error("Blake (a member) sees ACTIVITY");
+  // Repair (2026-12-02, testers: "I guess I just didn't understand what was happening"): Blake, a member where the
+  // policy is "the owner and mods", presses + ADD MY AGENT; the refusal says who may and where the owner opens it.
+  await clickText(B.page, ".room-agents button", "+ ADD MY AGENT");
+  const addPop = '.ra-pop[aria-label="Add my agent"]';
+  await B.page.waitForSelector(`${addPop} .ra-note .refusal-next`);
+  const refused = await B.page.$eval(`${addPop} .ra-note`, (e) => {
+    const b = e.getBoundingClientRect();
+    return { all: e.textContent, next: e.querySelector(".refusal-next")?.textContent ?? "", l: b.left, r: b.right, w: innerWidth };
+  });
+  if (!refused.all.startsWith("Only this room's owner and mods can bring AI agents in.") || !refused.next.includes("AGENT SETTINGS") || !refused.next.includes("⚙")) {
+    throw new Error(`Blake's + ADD MY AGENT refusal reads "${refused.all}"`);
+  }
+  if (refused.l < -0.5 || refused.r > refused.w + 0.5) throw new Error(`the refusal at ${width} sits at [${refused.l},${refused.r}] outside 0..${refused.w}`);
+  await clickText(B.page, ".room-agents button", "+ ADD MY AGENT"); // closes it
   await closeMembers(B.page);
-  log(`${width}px: + ADD MY AGENT offered it and added it; its row says "${rowSentence}"; Blake's panel shows it live, with no popover and no ACTIVITY`);
+  log(`${width}px: + ADD MY AGENT offered it and added it; its row says "${rowSentence}"; Blake's panel shows it live, with no popover and no ACTIVITY; Blake's own + ADD MY AGENT says "${refused.all}"`);
 
   // 4. Blake picks the agent from the @ list and posts.
   const box = `textarea[aria-label="Message #porch ${width}"]`;

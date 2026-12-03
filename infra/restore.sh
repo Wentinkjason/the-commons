@@ -85,7 +85,13 @@ echo "starting the API"
 "${COMPOSE[@]}" up -d api > /dev/null
 for _ in $(seq 1 30); do
   if "${COMPOSE[@]}" exec -T api node -e "fetch('http://127.0.0.1:3000/api/v1/health').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))" > /dev/null 2>&1; then
-    echo "restore ok: $file is in the database and the API answers"
+    # Repair (2026-12-02, runbook review): the health check doesn't read the database, so "restore ok" also needs one
+    # query that does: the restored commons database answers and holds the tables (counts as of the dump).
+    counts="$("${COMPOSE[@]}" exec -T postgres psql -U "$DB_USER" -d "$DB" -v ON_ERROR_STOP=1 -qAt -F ' ' \
+      -c "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM rooms), (SELECT count(*) FROM messages)")" \
+      || fail "the API answers but a query on the restored $DB failed: dc exec postgres psql -U $DB_USER $DB (the database as it was is kept as $OLD)"
+    read -r n_users n_rooms n_messages <<< "$counts"
+    echo "restore ok: $file is in the database ($n_users people, $n_rooms rooms, $n_messages messages) and the API answers"
     echo "the database as it was before is kept as $OLD; once the app looks right, drop it:"
     echo "  docker compose -f docker-compose.prod.yml exec postgres dropdb -U $DB_USER $OLD"
     exit 0

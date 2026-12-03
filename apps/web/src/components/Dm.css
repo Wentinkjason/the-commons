@@ -15,10 +15,13 @@
 .member-menu-btn:hover, .member-menu-btn[aria-expanded="true"] { color: var(--accent); }
 .member-menu-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 15; display: flex; flex-direction: column; gap: 6px;
   min-width: 130px; background: var(--navy2); border: 2px solid var(--line); padding: 6px; box-shadow: 4px 4px 0 var(--navy); }
-.member-menu-pop .send { font-size: 7px; white-space: nowrap; }
+.member-menu-pop .send { font-size: 7px; white-space: nowrap; min-height: 32px; display: inline-flex; align-items: center; }
+/* Repair 2026-12-02 (profiles review): the name that opens this menu, and the menu's entries, are at least 32 px tall. */
+.member-menu-btn { min-height: 32px; }
 .member-menu-error { color: var(--pink); font-size: 12px; }
 
 @media (max-width: 760px) {
   .dm-title-name { font-size: 14px; }
   .member-menu-btn { padding: 4px 0; } /* bigger tap target in the drawer */
+  .member-menu-pop button.send { min-height: 44px; } /* MESSAGE is the menu's primary action: 44 px on a phone */
 }

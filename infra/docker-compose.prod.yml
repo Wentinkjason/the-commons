@@ -17,10 +17,20 @@
 # name starts an empty database beside the old one.
 name: commons-prod
 
+# Repair (2026-12-02, runbook review): a size cap on every container's log. Docker's default json-file log grows
+# without limit and a chatty API (or a loop of failures) can fill the 40 GB disk, taking Postgres down with it. Each
+# service keeps at most 5 files of 10 MB (50 MB); `dc logs` reads them as before.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: commons
       POSTGRES_DB: commons
@@ -39,6 +49,7 @@ services:
       context: ..
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
+    logging: *logging
     environment:
       NODE_ENV: production # Secure cookies; logs on
       PORT: "3000"
@@ -70,6 +81,7 @@ services:
         VITE_PUBLIC_ORIGIN: https://${COMMONS_DOMAIN}
         COMMONS_VERSION: ${COMMONS_VERSION:-unknown}
     restart: unless-stopped
+    logging: *logging
     environment:
       COMMONS_DOMAIN: ${COMMONS_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in infra/.env (certificate expiry notices go there)}
@@ -90,6 +102,10 @@ services:
 # A fixed subnet so Caddy's address is known (TRUST_PROXY). Other containers get addresses from ip_range, which leaves
 # .10 free for Caddy. (The dev compose at the repo root uses 172.31.88.0/24; this one differs, and with the different
 # project name above both can exist on one machine. On the box, still never run the root docker-compose.yml.)
+# AWS (2026-12-02 note): an EC2 box in a default VPC lives in 172.31.0.0/16, and 172.31.89.0/24 sits inside the default
+# subnet 172.31.80.0/20: if the box's own address or anything it talks to is in that range, traffic goes to this bridge
+# instead. Check `ip -4 route` on the box BEFORE the first start; if 172.31.x shows, pick a free range (for example
+# 10.231.89.0/24 with ip_range 10.231.89.128/25) and change caddy's ipv4_address and the api's TRUST_PROXY to match.
 networks:
   default:
     ipam:

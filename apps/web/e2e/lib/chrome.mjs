@@ -1,0 +1,49 @@
+// What: makes every Chrome the browser checks launch skip Chrome's "is the Windows password blank" test. Loading this
+// file wraps puppeteer-core's one shared `launch`, so each new throwaway profile gets a two-key `Local State` file
+// written into it before Chrome starts. load-screen.mjs loads it, so a check that imports load-screen.mjs needs no
+// line of its own; a check that does not must import puppeteer from here instead of from "puppeteer-core".
+// Why: on Windows, Chrome's password manager finds out whether the OS password is blank by trying a logon with an
+// empty password (LogonUser), once per profile that has no stored answer. Every check gives every browser a fresh
+// profile, so every launch was one failed logon for the Windows account (Security event 4625, chrome.exe). The local
+// policy locks the account after 50 failures in 10 minutes, and a locked account stops every scheduled task on the
+// box. Measured 2026-12-02: 350 failures and 7 lockouts in three hours from these checks.
+// How it works: Chrome keeps its answer in Local State as password_manager.os_password_blank and
+// password_manager.os_password_last_changed, and tries the logon again only when the Windows password was changed
+// AFTER the stored time (chrome/browser/password_manager/password_manager_util_win.cc, CheckBlankPasswordWithPrefs:
+// no recheck when stored > 0 and changed <= stored). Storing "not blank, as of now" is therefore taken as fresh.
+// How to tell it works: from an elevated shell, `node tools/chrome-4625-probe.mjs lib` prints "fromOurPids": 0
+// (and `node tools/chrome-4625-probe.mjs fresh`, the old way, prints 1). One Chrome launch per run; do not loop it.
+// What makes it stale: Chrome renames those two keys, moves them out of Local State, or changes the recheck rule (the
+// probe then prints 1 again); or the checks stop using Google Chrome on Windows.
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import puppeteer from "puppeteer-core";
+
+/** Microseconds between 1601-01-01 (Chrome's clock) and 1970-01-01 (JavaScript's). */
+const EPOCH_GAP_US = 11_644_473_600_000_000n;
+
+/**
+ * Write the stored answer into a profile folder that has no Local State yet. A profile Chrome has already used is left
+ * alone (it holds Chrome's own answer). The file holds nothing else: no cookies, no storage, nothing shared between
+ * profiles, so each browser is as separate as before.
+ */
+export function seedProfile(userDataDir) {
+  const file = join(userDataDir, "Local State");
+  if (existsSync(file)) return;
+  mkdirSync(userDataDir, { recursive: true });
+  const now = BigInt(Date.now()) * 1000n + EPOCH_GAP_US;
+  const state = { password_manager: { os_password_blank: false, os_password_last_changed: String(now) } };
+  try {
+    writeFileSync(file, JSON.stringify(state), { flag: "wx" }); // wx: never write over a file that appeared meanwhile
+  } catch (e) {
+    if (e?.code !== "EEXIST") throw e;
+  }
+}
+
+const launch = puppeteer.launch.bind(puppeteer);
+puppeteer.launch = (options = {}) => {
+  if (process.platform === "win32" && options.userDataDir) seedProfile(options.userDataDir);
+  return launch(options);
+};
+
+export default puppeteer;

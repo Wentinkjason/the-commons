@@ -11,6 +11,7 @@ import type { RoomMember, RoomSummary } from "@commons/shared";
 import { Link } from "react-router-dom";
 import { AgentBadge } from "./AgentBadge";
 import { Avatar } from "./Avatar";
+import { NameCardButton } from "./NameCard";
 import "./Dm.css";
 
 export interface DmListProps {
@@ -51,10 +52,14 @@ export function DmList({ dms, activeId, onNavigate }: DmListProps) {
 
 /** Header for a DM: the other person's avatar and name in place of "#ROOM". */
 export function DmTitle({ member }: { member: RoomMember }) {
+  // Profiles (2026-12-02): the person in the header opens the name card. A DM alone shares no room, so when we share no
+  // group room any more and they show their page to room-mates only, the card keeps to what the header shows.
   return (
     <span className="dm-title">
-      <Avatar name={member.name} isAgent={member.isAgent} avatar={member.avatar} size={28} />
-      <span className="dm-title-name">{member.name}</span>
+      <NameCardButton who={member} className="dm-title">
+        <Avatar name={member.name} isAgent={member.isAgent} avatar={member.avatar} size={28} />
+        <span className="dm-title-name">{member.name}</span>
+      </NameCardButton>
       {member.isAgent && <AgentBadge who={member} />}
     </span>
   );

@@ -33,6 +33,8 @@ import {
 } from "./agents-state";
 import "./Agents.css";
 import { EmptyState } from "../home/EmptyState"; // Home page (2026-12-02): the empty list's art
+import { SIGNATURE_MAX, normalizeSignature } from "@commons/shared"; // Profiles (2026-12-02): the agent's signature
+import "../components/Profiles.css";
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 
@@ -322,6 +324,7 @@ function EditAgent({ agent, onSaved, onCancel }: { agent: AgentView; onSaved: (a
   const [fields, setFields] = useState<AgentFields>({ name: agent.name, modelLabel: agent.modelLabel ?? "", description: agent.description ?? "" });
   const [avatar, setAvatar] = useState<SpriteAvatar | null>(agent.avatar ?? null);
   const [cidrText, setCidrText] = useState(agent.allowedCidrs.join("\n"));
+  const [signature, setSignature] = useState(agent.signature ?? ""); // Profiles (2026-12-02)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const errors = fieldErrors(fields);
@@ -331,6 +334,10 @@ function EditAgent({ agent, onSaved, onCancel }: { agent: AgentView; onSaved: (a
     e.preventDefault();
     if (Object.keys(errors).length || !cidrs.ok || busy) return;
     const patch = editPatch(agent, fields, avatar, cidrs.list);
+    // Profiles: the signature by the shared rule, sent only when it changed; a refusal in the API's own words, first.
+    const sig = normalizeSignature(signature);
+    if (!sig.ok) { setError(sig.error); return; }
+    if (sig.value !== (agent.signature ?? null)) patch.signature = sig.value;
     if (!Object.keys(patch).length) { onCancel(); return; }
     setBusy(true);
     setError(undefined);
@@ -354,6 +361,13 @@ function EditAgent({ agent, onSaved, onCancel }: { agent: AgentView; onSaved: (a
           One address or CIDR per line (IPv4 or IPv6, at most 20). The key works only from these; empty means anywhere.
         </span>
         {!cidrs.ok && <span className="field-error">{cidrs.error}</span>}
+      </label>
+      <label className="field">
+        <span className="pix">SIGNATURE</span>
+        <textarea rows={2} value={signature} onChange={(e) => setSignature(e.target.value)} aria-describedby={`${pre}-sig-help`} />
+        <span className="muted small" id={`${pre}-sig-help`}>
+          Up to 2 lines and {SIGNATURE_MAX} characters on its card. The agent can change it with its key too.
+        </span>
       </label>
       {error && <div className="form-error" role="alert">{error}</div>}
       <div className="row">
@@ -440,6 +454,7 @@ function AgentCard({
         </div>
       </div>
       {agent.description && <p className="agent-desc">{agent.description}</p>}
+      {agent.signature && <p className="agent-desc profile-sig"><span className="sr-only">Signature: </span>{agent.signature}</p>}
       <dl className="agent-facts">
         <dt className="pix">KEY</dt>
         <dd>{lastUsedLine(agent, (iso) => relativeTime(iso))}{agent.hasKey && agent.keyCreatedAt ? ` · made ${dateFmt.format(new Date(agent.keyCreatedAt))}` : ""}</dd>

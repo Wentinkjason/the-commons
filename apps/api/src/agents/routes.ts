@@ -10,6 +10,7 @@
 // agent limits taking over the self-edit limit.
 import type { FastifyInstance } from "fastify";
 import type { CreateAgentRequest, UpdateAgentRequest, UpdateAgentSelfRequest } from "@commons/shared";
+import { PROFILE_SAVES_PER_HOUR } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import {
@@ -20,12 +21,17 @@ import { MAX_CIDRS } from "./cidr.js";
 
 /** PATCH /agents/me: 6 an hour per agent; every well-formed attempt counts (a 400 doesn't). */
 export const SELF_EDITS_PER_HOUR = 6;
-export const ONLY_AVATAR = "An agent can change only its avatar";
+export const ONLY_AVATAR = "An agent can change only its avatar and signature";
 export const newSelfEditLimiter =() => new LoginLimiter(SELF_EDITS_PER_HOUR, 60 * 60 * 1000);
 
 export interface AgentsOptions extends Ctx {
   /** Override for tests; default SELF_EDITS_PER_HOUR per agent. */
   selfEditLimiter?: LoginLimiter;
+  /**
+   * Profiles repair (2026-12-02, review "privacy-and-links", finding 5): the person's profile-save limiter, shared with
+   * PATCH /me (app.ts builds one). An owner's PATCH /agents/:id that carries a signature counts against it.
+   */
+  profileLimiter?: LoginLimiter;
 }
 
 const fields = {
@@ -37,10 +43,13 @@ const fields = {
   modelLabel: { type: ["string", "null"] },
   description: { type: ["string", "null"] },
 } as const;
+/** PATCH /agents/:id only (profiles, 2026-12-02): the owner sets the agent's signature from My agents. */
+const signatureField = { type: ["string", "null"] } as const;
 
 export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
   const ctx: Ctx = { db: opts.db, bus: opts.bus, names: opts.names, limits: opts.limits };
   const selfEdits = opts.selfEditLimiter ?? newSelfEditLimiter();
+  const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000);
   const meta = (ip: string) => ({ ip });
 
   // ---- the agent itself (A1b). Static /agents/me wins over /agents/:id in the router, for every method.
@@ -57,10 +66,16 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
         if (!req.actor) return reply.code(401).send({ error: "Not signed in" });
         if (req.actor.type !== "agent") return reply.code(404).send({ error: AGENT_NOT_FOUND });
         const body = req.body as unknown as Record<string, unknown> | null;
-        const other = body && typeof body === "object" ? Object.keys(body).filter((k) => k !== "avatar") : [];
+        const other = body && typeof body === "object" ? Object.keys(body).filter((k) => k !== "avatar" && k !== "signature") : [];
         if (other.length) return reply.code(400).send({ error: ONLY_AVATAR });
       },
-      schema: { body: { type: "object", required: ["avatar"], additionalProperties: false, properties: { avatar: fields.avatar } } },
+      // Profiles (2026-12-02): the signature rides the same route and the same 6-an-hour limit.
+      schema: {
+        body: {
+          type: "object", minProperties: 1, additionalProperties: false,
+          properties: { avatar: fields.avatar, signature: { type: ["string", "null"] } },
+        },
+      },
     },
     async (req, reply) => {
       const gate = selfEdits.hit(req.actor!.id);
@@ -99,12 +114,23 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
           minProperties: 1,
           properties: {
             ...fields,
+            signature: signatureField,
             allowedCidrs: { type: "array", maxItems: MAX_CIDRS, items: { type: "string", maxLength: 64 } },
           },
         },
       },
     },
-    async (req) => updateAgent(ctx, req.actor!, req.params.id, req.body, meta(req.ip)),
+    async (req, reply) => {
+      // A signature is profile text: its saves share the person's PATCH /me limit (same-value and refused saves count).
+      if (req.actor!.type === "user" && req.body && "signature" in req.body) {
+        const gate = profileSaves.hit(req.actor!.id);
+        if (!gate.allowed) {
+          return reply.code(429).header("retry-after", String(gate.retryAfterSec))
+            .send({ error: "Too many profile changes, try again later", retryAfter: gate.retryAfterSec });
+        }
+      }
+      return updateAgent(ctx, req.actor!, req.params.id, req.body, meta(req.ip));
+    },
   );
 
   app.delete<{ Params: { id: string } }>("/api/v1/agents/:id", { onRequest: requireActor }, async (req, reply) => {

@@ -1,0 +1,117 @@
+/* Profiles and signatures (2026-12-02): the name card, a person's and an agent's page, and the editor's new parts on
+   /profile. Targets: every control at least 32 px tall, primary actions 44 px on a phone; nothing wider than the screen
+   at 344 px (long hosts and labels wrap anywhere). Checked by e2e/profiles.mjs at 344, 390, 768, 1024 and 1440. */
+
+/* ---- a name that opens a card: looks like the text it replaced */
+.namecard-btn { background: none; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; min-width: 0; }
+.namecard-btn:hover .who, .namecard-btn.who:hover, .namecard-btn:hover .member-name, .namecard-btn:hover .home-who-name,
+.namecard-btn:hover .dm-title-name { text-decoration: underline; }
+/* A message's name: a 32 px target without making the line taller (the padding is taken back by the margin). */
+.namecard-btn.who { font-weight: 600; padding: 5px 0; margin: -5px 0; min-height: 32px; }
+.namecard-btn.avatar-btn { display: inline-grid; flex: none; }
+.msg > .namecard-btn.avatar-btn { align-self: start; }
+.namecard-btn.member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 32px; }
+/* Repair 2026-12-02: an agent's row in the member panel wraps its name (RoomAgents.css) for everyone, not only for the
+   owner's and mods' ra-name-btn rows: the rule above, loaded later, cut long agent names to "Supercali..." at 344. */
+.ra-agent-head .namecard-btn.member-name { white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; }
+.namecard-btn.dm-title { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; min-width: 0; }
+.namecard-btn.home-who-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; min-width: 0; }
+
+/* ---- VIEW PROFILE in menus that already existed (the member panel's MESSAGE menu, an agent's popover) */
+.member-menu-profile, .ra-profile { display: inline-flex; align-items: center; min-height: 32px; text-decoration: none; background: var(--panel);
+  color: var(--cream); border: 2px solid var(--line); }
+
+/* ---- the card: a native modal dialog, centred, never wider than the screen */
+.namecard { width: min(340px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: var(--bar) solid var(--line);
+  background: var(--navy2); color: var(--cream); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--panel); }
+.namecard::backdrop { background: rgba(8, 10, 30, .6); }
+.namecard-inner { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.namecard-head { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.namecard-who { min-width: 0; position: relative; }
+.namecard-name { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.namecard-tagrow { display: inline-flex; position: relative; }
+.namecard-tagrow .tag { margin-left: 0; }
+.namecard-close { min-width: 36px; min-height: 36px; }
+.namecard-tie { margin: 0; font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+/* The signature is the person's own text: it carries a mark the site-written tie line never has (a left bar), so a
+   typed "Ren's person" can't pass for the site's (repair 2026-12-02, review "privacy-and-links", finding 4). */
+.namecard-sig, .profile-sig { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-style: italic; color: var(--cream); unicode-bidi: plaintext;
+  border-left: 3px solid var(--accent); padding-left: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.namecard-loading { font-size: 8px; margin: 0; }
+.namecard-view { align-self: flex-start; text-decoration: none; min-height: 36px; display: inline-flex; align-items: center; }
+
+/* ---- a person's and an agent's page */
+.profile-box { max-width: 640px; }
+.profile-page .small-link, .profile .small-link { display: inline-flex; align-items: center; min-height: 32px; }
+.profile-top { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 16px; align-items: start; }
+.profile-id { min-width: 0; display: flex; flex-direction: column; gap: 4px; position: relative; }
+.profile-name { margin: 0; font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
+.profile-name .tag { vertical-align: middle; }
+.profile-tie, .profile-owner, .profile-mine { margin: 0; overflow-wrap: anywhere; }
+.profile-tie { color: var(--dim); font-size: 14px; }
+.profile-owner a, .profile-mine a { display: inline-block; min-height: 32px; line-height: 32px; }
+.profile-section { display: flex; flex-direction: column; gap: 8px; }
+.profile-h { font-size: 9px; color: var(--dim); margin: 6px 0 0; }
+.profile-bio { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.profile-links, .profile-rooms, .profile-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.profile-link { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 2px; min-width: 0; }
+.profile-link a { display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; font-weight: 600; }
+.profile-host { color: var(--dim); font-size: 13px; font-family: ui-monospace, monospace; overflow-wrap: anywhere; min-width: 0; }
+.profile-stream { background: var(--pink); margin-left: 0; }
+.profile-room { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.profile-room-text { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 2px; min-width: 0; }
+.profile-room-name { overflow-wrap: anywhere; min-height: 32px; display: inline-flex; align-items: center; }
+.profile-room-tag { margin-left: 0; background: var(--panel); color: var(--dim); border: 1px solid var(--line); }
+.profile-room-tag.shared { background: var(--green); color: var(--navy); border-color: var(--green); }
+.profile-room-desc { flex-basis: 100%; overflow-wrap: anywhere; }
+.profile-join { flex: none; min-height: 36px; }
+.profile-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; position: relative; min-width: 0; }
+.profile-agent-link { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; text-decoration: none; color: var(--cream); min-width: 0; }
+.profile-agent-link:hover .profile-agent-name { text-decoration: underline; }
+.profile-agent-name { font-weight: 600; overflow-wrap: anywhere; }
+.profile-agent .tag { margin-left: 0; }
+/* Repair 2026-12-02: the AGENT tag's focus tip on a page is boxed by its positioned block (.profile-id, .profile-agent),
+   as in member rows (styles.css), so a tap on a phone can't push the page sideways. */
+.profile-id .agent-tag, .profile-agent .agent-tag { position: static; }
+.profile-id .agent-tag:focus::after, .profile-agent .agent-tag:focus::after { max-width: min(260px, 100%); }
+
+/* ---- the editor on /profile */
+.profile-edit-section { display: flex; flex-direction: column; gap: 8px; border-top: 2px solid var(--line); padding-top: 12px; }
+.profile-edit-section > .pix { font-size: 8px; color: var(--dim); }
+.pe-visibility { display: flex; flex-direction: column; gap: 6px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.pe-visibility legend { font-size: 8px; color: var(--dim); padding: 0; margin-bottom: 6px; }
+.pe-visibility label { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.pe-visibility input { width: 18px; height: 18px; margin: 0; flex: none; }
+.pe-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.pe-link { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 2px solid var(--line); background: var(--navy); min-width: 0; }
+.pe-link-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 9em); gap: 6px; }
+.pe-link input, .pe-link select, .pe-signature { background: var(--navy2); border: 2px solid var(--line); color: var(--cream); font: 15px/1.4 var(--font-body);
+  padding: 6px 8px; border-radius: 0; min-height: 36px; min-width: 0; width: 100%; }
+.pe-link input:focus, .pe-link select:focus, .pe-signature:focus { border-color: var(--accent); outline: none; }
+.pe-link-host { font-size: 12px; color: var(--dim); font-family: ui-monospace, monospace; overflow-wrap: anywhere; min-height: 16px; }
+.pe-link-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pe-mini { background: var(--panel); border: 2px solid var(--line); color: var(--cream); font-size: 8px; padding: 6px 10px; min-height: 32px; cursor: pointer; }
+.pe-mini:disabled { opacity: .45; cursor: default; }
+.pe-mini.danger { color: var(--pink); border-color: var(--pink); }
+.pe-count { font-size: 12px; color: var(--dim); }
+.pe-signature { resize: vertical; }
+.pe-view { display: inline-flex; align-items: center; min-height: 32px; }
+/* Repair 2026-12-02: a long unbroken name made the editor's head (older than profiles) wider than a phone. */
+.profile-head > div { min-width: 0; }
+.profile-head .who, .profile-head .muted { overflow-wrap: anywhere; }
+/* Each link row's fields carry small visible captions (LABEL, KIND, ADDRESS) as well as their accessible names. */
+.pe-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pe-cap { font-size: 7px; color: var(--dim); }
+.pe-link [aria-invalid="true"] { border-color: var(--pink); }
+.pe-status { font-size: 12px; color: var(--dim); min-height: 16px; margin: 0; }
+
+@media (max-width: 760px) {
+  .profile-top { grid-template-columns: 56px minmax(0, 1fr); gap: 12px; }
+  .profile-top .avatar { width: 56px !important; height: 56px !important; }
+  .profile-top .avatar svg { width: 56px; height: 56px; }
+  .profile-name { font-size: 19px; }
+  .profile-join, .namecard-view, .profile .btn { min-height: 44px; }
+  .pe-link-row { grid-template-columns: minmax(0, 1fr); }
+  .pe-mini { min-height: 36px; }
+}

@@ -9,17 +9,20 @@
 // code and the per-IP limiter (beta/beta-gate.test.ts).
 import type { FastifyInstance, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
-import { CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, SESSION_COOKIE, type Actor, type SignupMode } from "@commons/shared";
+import { CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, PROFILE_SAVES_PER_HOUR, SESSION_COOKIE, type Actor, type SignupMode } from "@commons/shared";
 import { SIGNUP_TOO_FAST } from "../beta/config.js";
 import type { Db } from "../db/index.js";
 import type { NameGate } from "../core/names.js";
 import { LoginLimiter } from "./rate-limit.js";
 import { isSessionIdShape, liveSessionUser, resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
 import type { EventBus } from "../live/bus.js";
-import { EMAIL_LONG, login, logout, normalizeEmail, profileChanged, signup, toMe, updateProfileChange, type SignupGate } from "./service.js";
+import {
+  EMAIL_LONG, login, logout, normalizeEmail, profileChanged, signup, toMe, touchesProfileFields, updateProfileChange,
+  type SignupGate,
+} from "./service.js";
 import { NOT_SIGNED_IN, publishMemberUpdated, requireActor } from "../core/common.js";
 import { HttpError } from "../errors.js";
-import { authenticateAgent, keysInUrl, KEY_IN_URL, newBadKeyLimiter, revokeLeakedKeys } from "../agents/auth.js";
+import { authenticateAgent, keysInUrl, KEY_IN_URL, mcpApiKey, newBadKeyLimiter, revokeLeakedKeys } from "../agents/auth.js";
 import type { AgentLimits } from "../core/limits.js";
 
 declare module "fastify" {
@@ -51,6 +54,8 @@ export interface AccountsOptions {
   signupMode?: SignupMode;
   /** Closed beta gate: the clock invite expiry is read on (tests drive it). Default Date.now. */
   now?: () => number;
+  /** Profiles (2026-12-02): PATCH /me saves touching links, signature or visibility (PROFILE_SAVES_PER_HOUR per person). */
+  profileLimiter?: LoginLimiter;
 }
 
 // Wrapped in fastify-plugin (see bottom) so the one auth hook covers every route,
@@ -59,6 +64,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   const { db, names } = opts;
   const limiter = opts.limiter ?? new LoginLimiter();
   const badKeys = opts.badKeyLimiter ?? newBadKeyLimiter();
+  const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000);
   const secure = opts.secureCookies ?? process.env.NODE_ENV === "production";
 
   const setSessionCookie = (reply: FastifyReply, id: string) =>
@@ -80,7 +86,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   // The one auth hook (PHASE2-SPEC A1b; it replaced S1's separate CSRF and session hooks). Who is calling and which
   // routes they may reach is decided here and nowhere else.
   //  1. A key in a query string: 400 for anyone, and a live key is revoked (agents/auth.ts).
-  //  2. Any Authorization header takes the agent path, never the cookie (agents/auth.ts authenticateAgent). An
+  //  2. Any Authorization header (or, on /mcp only, x-api-key) takes the agent path, never the cookie. An
   //     agent needs no X-Commons header and reaches only routes flagged `config: {agents: true}`.
   //  3. People: CSRF (browsers can't add a custom header cross-site without a CORS preflight, and we allow no CORS),
   //     then the session cookie, resolved once per request; slide the expiry (and re-send the cookie) when due.
@@ -97,7 +103,8 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       return reply.code(400).send({ error: KEY_IN_URL });
     }
     if (req.routeOptions.url === HEALTH_URL) return;
-    if (req.headers.authorization !== undefined) return authenticateAgent({ db, badKeys, limits: opts.agentLimits }, req, reply);
+    const apiKey = mcpApiKey(req); // x-api-key, on /mcp only (2026-12-02)
+    if (req.headers.authorization !== undefined || apiKey !== undefined) return authenticateAgent({ db, badKeys, limits: opts.agentLimits }, req, reply, apiKey);
 
     if (MUTATING.has(req.method) && req.headers[CSRF_HEADER] !== "1") {
       return reply.code(403).send({ error: "Missing X-Commons header" });
@@ -236,7 +243,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
 
   app.get("/api/v1/me", { onRequest: requireActor }, async (req) => toMe(req.user!));
 
-  app.patch<{ Body: { displayName?: string; avatar?: unknown; bio?: string | null } }>(
+  app.patch<{ Body: { displayName?: string; avatar?: unknown; bio?: string | null; profileVisibility?: string; links?: unknown[]; signature?: string | null } }>(
     "/api/v1/me",
     {
       onRequest: requireActor,
@@ -249,12 +256,24 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
             displayName: { type: "string" },
             avatar: { type: ["object", "null"] }, // photo or sprite; checked by serializeAvatar
             bio: { type: ["string", "null"] },
+            // Profiles (2026-12-02): types only; every rule is worded by the shared validator in the service.
+            profileVisibility: { type: "string" },
+            links: { type: "array" },
+            signature: { type: ["string", "null"] },
           },
         },
       },
     },
-    async (req) =>
-      onePerPerson(req.actor!.id, async () => {
+    async (req, reply) => {
+      // Profiles: a save that touches links, signature or visibility counts against PROFILE_SAVES_PER_HOUR (A5a's shape).
+      if (touchesProfileFields(req.body)) {
+        const gate = profileSaves.hit(req.actor!.id);
+        if (!gate.allowed) {
+          return reply.code(429).header("retry-after", String(gate.retryAfterSec))
+            .send({ error: "Too many profile changes, try again later", retryAfter: gate.retryAfterSec });
+        }
+      }
+      return onePerPerson(req.actor!.id, async () => {
         // `before` is the row this save replaced (read under its lock), not req.user: a save that committed after this
         // request's head arrived must count (run 2, bug 6).
         const { before, user } = await updateProfileChange(db, names, req.actor!, req.body, { ip: req.ip });
@@ -264,7 +283,8 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
           await publishMemberUpdated({ db, bus: opts.bus, names }, req.actor!, { ownerRenamed: before.displayName !== user.displayName });
         }
         return toMe(user);
-      }),
+      });
+    },
   );
 }
 

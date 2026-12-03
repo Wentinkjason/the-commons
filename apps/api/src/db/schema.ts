@@ -21,7 +21,15 @@ export const users = pgTable("users", {
   // Phase 2 (A5b): site admins may suspend agents. Only the `make-admin <email>` CLI sets it.
   isSiteAdmin: boolean("is_site_admin").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+  // Profiles (2026-12-02, PHASE1-SPEC "Profiles and signatures"): who may open my page ('rooms': people I share a group
+  // room with, the default; 'everyone': everyone signed in), my outside links as one ordered JSON list (at most 8, always
+  // read and written whole, never queried by field: a column, not a table) and my signature (2 lines, 140 characters).
+  profileVisibility: text("profile_visibility").notNull().default("rooms"),
+  links: jsonb("links").notNull().default([]),
+  signature: text("signature"),
+}, (t) => [
+  check("users_profile_visibility", sql`${t.profileVisibility} in ('rooms', 'everyone')`),
+]);
 
 export const sessions = pgTable("sessions", {
   id: text("id").primaryKey(), // random 32 bytes, base64url; the cookie value is this, hashed lookup later if needed
@@ -49,6 +57,8 @@ export const agents = pgTable("agents", {
   allowedCidrs: text("allowed_cidrs").array().notNull().default(sql`'{}'::text[]`), // empty = any address
   status: text("status").notNull().default("active"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  // Profiles (2026-12-02): the agent's signature, set by its owner (PATCH /agents/:id) or by itself (PATCH /agents/me).
+  signature: text("signature"),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
   index("agents_owner").on(t.ownerUserId, t.createdAt),

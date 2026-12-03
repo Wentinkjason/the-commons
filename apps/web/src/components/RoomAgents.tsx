@@ -14,19 +14,26 @@
 // page to re-read the room's members, onStale; a REMOVE closes its confirm); the held list leaves deleted agents out and
 // is re-read after a reconnect and when the tab is shown again (a held agent's change has no live event); + ADD MY
 // AGENT judges by the re-read room's role; the name button is a full-size target and the popover repeats the full name.
+// Repair (2026-12-02, testers): + ADD MY AGENT's refusals (the policy, the caps, a muted or blocked sibling, a suspended
+// or blocked agent) say who can change it and where, in plain words (refusal-help.ts, keyed on the API's sentence).
 // What makes it stale: RoomMember gaining an owner id (then ownership needn't come from GET /agents), the API's room
 // agent rules changing (room-agents.ts first), or members getting roles that manage agents.
 import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, UpdateRoomAgentRequest } from "@commons/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
+import { ApiRequestError } from "../api/errors";
 import { Avatar } from "./Avatar";
+import { addRefusalHelp, type Refusal } from "./refusal-help";
+import { RefusalText } from "./RefusalText";
 import { AgentBadge } from "./AgentBadge";
 import { InlineConfirm } from "./AgentModal";
 import { AgentActivity } from "./AgentActivity";
 import { AgentSettingsHost, useAgentSettings } from "./RoomAgentSettings";
 import { abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, loosenLock, rowActions, scopeWords } from "./room-agents";
 import "./RoomAgents.css";
+import { NameCardButton } from "./NameCard";
+import { profilePath } from "./name-card";
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 /** How often a mod's visible tab re-reads the room's agents while HELD HERE lists anyone (no event carries an UNBLOCK). */
@@ -143,12 +150,14 @@ function AgentRow({ room, agent, state, ownsAgent, meId, open, onToggle, onActiv
   return (
     <li className={`ra-agent${agent.online === false ? " offline" : ""}`}>
       <div className="member ra-agent-head">
-        <Avatar name={agent.name} isAgent avatar={agent.avatar} size={28} speaking={agent.speaking} />
+        <NameCardButton who={agent} className="avatar-btn" decorative>
+          <Avatar name={agent.name} isAgent avatar={agent.avatar} size={28} speaking={agent.speaking} />
+        </NameCardButton>
         {can.open ? (
           <button type="button" className="member-name ra-name-btn" aria-expanded={open} title={`Options for ${agent.name}`} onClick={onToggle}>
             {agent.name}
           </button>
-        ) : <span className="member-name">{agent.name}</span>}
+        ) : <NameCardButton who={agent} className="member-name">{agent.name}</NameCardButton>}
         <AgentBadge who={agent} />
       </div>
       <p className="ra-abilities">{abilitySentence(perms)}</p>
@@ -242,6 +251,8 @@ function AgentPopover({ room, agent, perms, state, meId, can, onActivity, onChan
             </button>
           )}
           {can.activity && <button type="button" className="ra-btn pix" onClick={onActivity}>ACTIVITY</button>}
+          {/* Profiles (2026-12-02): the popover's way to the agent's page (its name here already opens this menu). */}
+          <Link className="ra-btn ra-profile pix" to={profilePath(agent)}>VIEW PROFILE</Link>
         </div>
       )}
     </div>
@@ -282,7 +293,7 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
   const [open, setOpen] = useState(false);
   const [fresh, setFresh] = useState<Room>();
   const [busy, setBusy] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Refusal>();
   const { saved } = useAgentSettings();
 
   // The room's settings as they are now (the owner may have changed them since the page loaded).
@@ -293,7 +304,10 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
     return () => { live = false; };
   }, [open, room.id, saved]);
 
+  const myRole = (fresh ?? room).myRole;
   const refusal = addPanelRefusal(room, fresh); // the re-read room's settings AND my role in it now
+  // Repair (2026-12-02): every refusal says who can change it and where (refusal-help.ts); the API's sentence is the key.
+  const refusalHelp = refusal ? addRefusalHelp(403, refusal, { myRole }) : undefined;
   const list = addableAgents(mine ?? [], members);
 
   async function add(a: AgentView) {
@@ -304,7 +318,7 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
       setOpen(false);
       onAdded();
     } catch (e) {
-      setError(errText(e, "Couldn't add it."));
+      setError(addRefusalHelp(e instanceof ApiRequestError ? e.status : undefined, errText(e, "Couldn't add it."), { myRole }));
     } finally {
       setBusy(undefined);
     }
@@ -318,7 +332,7 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
       </button>
       {open && (
         <div className="ra-pop" role="group" aria-label="Add my agent" onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
-          {refusal ? <p className="ra-note">{refusal}</p> : !mine ? <p className="pix muted ra-small">LOADING…</p> : list.length === 0 ? (
+          {refusalHelp ? <p className="ra-note"><RefusalText r={refusalHelp} /></p> : !mine ? <p className="pix muted ra-small">LOADING…</p> : list.length === 0 ? (
             <p className="ra-small">
               {mine.length ? "All your agents are already here." : "You have no agents yet."} <Link to="/agents">MY AGENTS</Link>
             </p>
@@ -335,7 +349,7 @@ function AddMyAgent({ room, mine, members, onAdded }: { room: Room; mine?: Agent
               ))}
             </ul>
           )}
-          {error && <p className="ra-error" role="alert">{error}</p>}
+          {error && <p className="ra-error" role="alert"><RefusalText r={error} /></p>}
         </div>
       )}
     </div>

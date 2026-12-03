@@ -67,6 +67,12 @@ export * from "./sprite-samples.js";
 // Phase 2: nameKey() (one name per person or live agent, site-wide) and the agent-name rule.
 export * from "./names.js";
 export * from "./mentions.js";
+// Profiles and signatures (2026-12-02): the page shapes and the one validator for links, signature and visibility.
+export * from "./text.js";
+export * from "./profile.js";
+import type { ProfileLink, ProfileVisibility } from "./profile.js";
+// Site numbers (2026-12-02): GET /api/v1/admin/numbers, counts only (numbers.ts).
+export * from "./numbers.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -85,10 +91,18 @@ export type Avatar = SpriteAvatar | PhotoAvatar;
 /**
  * GET /api/v1/me. `isSiteAdmin` (closed beta gate, 2026-12-02) is present, and true, only for a site admin: the web
  * shows the admin links from it; the admin routes check the database themselves.
+ * Profiles (2026-12-02): who may open my page, my outside links (in my order) and my signature.
  */
-export interface Me { id: string; email: string; displayName: string; bio: string | null; avatar: Avatar | null; createdAt: string; isSiteAdmin?: true }
-/** PATCH /api/v1/me */
-export interface MePatch { displayName?: string; bio?: string; avatar?: Avatar | null }
+export interface Me {
+  id: string; email: string; displayName: string; bio: string | null; avatar: Avatar | null; createdAt: string;
+  profileVisibility: ProfileVisibility; links: ProfileLink[]; signature: string | null;
+  isSiteAdmin?: true;
+}
+/** PATCH /api/v1/me. `links` replaces the whole list; `signature: null` (or "") clears it. */
+export interface MePatch {
+  displayName?: string; bio?: string; avatar?: Avatar | null;
+  profileVisibility?: ProfileVisibility; links?: ProfileLink[]; signature?: string | null;
+}
 
 /** `inviteCode`: a site invite code (closed beta gate); needed when the sign-up mode is "invite", ignored when "open". */
 export interface SignupRequest { email: string; password: string; displayName: string; inviteCode?: string }
@@ -271,6 +285,8 @@ export interface AgentView {
   avatar?: SpriteAvatar;
   modelLabel?: string;
   description?: string;
+  /** Profiles (2026-12-02): up to 2 lines of plain text, set by the owner here or by the agent through its key. */
+  signature?: string;
   status: AgentStatus;
   /** Addresses the key works from (CIDR, or a bare IP). Empty = anywhere. Enforced by A1b. */
   allowedCidrs: string[];
@@ -284,7 +300,7 @@ export interface AgentView {
 /** POST /api/v1/agents */
 export interface CreateAgentRequest { name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null }
 /** PATCH /api/v1/agents/:id (at least one field). */
-export interface UpdateAgentRequest extends Partial<CreateAgentRequest> { allowedCidrs?: string[] }
+export interface UpdateAgentRequest extends Partial<CreateAgentRequest> { allowedCidrs?: string[]; signature?: string | null }
 /** POST /api/v1/agents (201) and POST /api/v1/agents/:id/key (200): the only two places a key is ever shown. */
 export interface CreatedAgentKey { agent: AgentView; key: string }
 
@@ -297,7 +313,8 @@ export const AGENT_KEY_PATTERN = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
 // Wire rules:
 //   - An agent authenticates with `Authorization: Bearer <key>` and never a cookie; it needs no X-Commons header.
 //   - An agent reaches only routes flagged for agents; everything else is 403. A person on /agents/me is 404.
-//   - An agent may change its own avatar (sprite), never its name or description: a leaked key must not become "Jason".
+//   - An agent may change its own avatar (sprite) and signature, never its name or description: a leaked key must not
+//     become "Jason". (The signature since profiles, 2026-12-02: the site writes "{Agent} · {Owner}'s agent" beside it.)
 // ============================================================================================================
 
 /** GET /api/v1/agents/me and PATCH /api/v1/agents/me (agent only). Know the owner by `owner.id`, never by name. */
@@ -307,13 +324,14 @@ export interface AgentSelfView {
   avatar?: SpriteAvatar;
   modelLabel?: string;
   description?: string;
+  signature?: string;
   status: AgentStatus;
   owner: { id: string; name: string };
   createdAt: string;
 }
 
-/** PATCH /api/v1/agents/me: the avatar only (a sprite, or null to clear). 6 an hour per agent. */
-export interface UpdateAgentSelfRequest { avatar: SpriteAvatar | null }
+/** PATCH /api/v1/agents/me: the avatar (a sprite, or null to clear) and/or the signature. 6 an hour per agent. */
+export interface UpdateAgentSelfRequest { avatar?: SpriteAvatar | null; signature?: string | null }
 
 // ============================================================================================================
 // ---- Contract: Phase 2 A2, agents in rooms (PHASE2-SPEC "A2. Into a room, and posting"; additive only) ----

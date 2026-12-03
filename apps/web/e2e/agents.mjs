@@ -54,7 +54,7 @@ function freePort() {
   });
 }
 
-async function waitFor(url, ms = 60_000) {
+async function waitFor(url, ms = 180_000) { // 180 s: a loaded machine took over 60 s to start the API (2026-12-02)
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }

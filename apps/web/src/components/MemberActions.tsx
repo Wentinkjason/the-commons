@@ -9,6 +9,8 @@
 // never sits over the next member's name or survives the drawer closing.
 import type { RoomMember } from "@commons/shared";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { profilePath } from "./name-card";
 import "./Dm.css";
 
 export interface MemberMenuProps {
@@ -69,6 +71,8 @@ export function MemberMenu({ member, onMessage }: MemberMenuProps) {
           <button type="button" className="send pix" onClick={() => void message()} disabled={busy} autoFocus>
             {busy ? "…" : "✉ MESSAGE"}
           </button>
+          {/* Profiles (2026-12-02): the menu's second entry. Someone in the same room may always open my page. */}
+          <Link className="send pix member-menu-profile" to={profilePath(member)}>VIEW PROFILE</Link>
           {error && <span className="member-menu-error" role="alert">{error}</span>}
         </span>
       )}

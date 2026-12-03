@@ -60,7 +60,7 @@ function freePort() {
   });
 }
 
-async function waitFor(url, ms = 60_000) {
+async function waitFor(url, ms = 180_000) { // 180 s: a loaded machine took over 60 s to start the API (2026-12-02)
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
@@ -452,9 +452,38 @@ async function realFlow({ base }) {
   const gone = `#${roomName} isn't open to join any more.`;
   await C.page.waitForFunction((n) => !document.querySelector(".browse-list")?.textContent?.includes(n), { timeout: T }, `#${roomName}`); // re-read
   await sleep(800);
-  const said = await C.page.$eval(".browse", (e) => e.querySelector(".form-error")?.textContent ?? "");
-  if (said !== gone) throw new Error(`after the refused JOIN and the re-read, BROWSE says "${said}" (want "${gone}")`);
-  log(`Casey's JOIN after it went private: 404, and "${gone}" stayed on screen after the list was read again`);
+  // Repair (2026-12-02, testers): the sentence is followed by what to do next (someone in the room can send an invite).
+  const said = await C.page.$eval(".browse", (e) => {
+    const box = e.querySelector(".form-error");
+    return { all: box?.textContent ?? "", next: box?.querySelector(".refusal-next")?.textContent ?? "" };
+  });
+  const goneNext = "Someone in the room can send you an invite link (+ INVITE in the room's header).";
+  if (said.all !== `${gone}${goneNext}` || said.next !== goneNext) throw new Error(`after the refused JOIN and the re-read, BROWSE says "${said.all}" (want "${gone}" then "${goneNext}")`);
+  log(`Casey's JOIN after it went private: 404, and "${gone}" with "${goneNext}" stayed on screen after the list was read again`);
+
+  // Repair (2026-12-02, privacy): SIGN OUT leaves nothing of Blake's in this browser's storage (the next person on a
+  // shared computer could read his room ids and each one's public/private state from commons.seenVisibility.<id>).
+  // Signing back in on the same browser is then like a new device: a room that went public while he was signed out
+  // gets no notice (PHASE1-SPEC S2, "Public rooms").
+  await B.page.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith("commons.seenVisibility.")), { timeout: T });
+  await gotoReady(B.page, `${base}/profile`);
+  await clickText(B.page, "button", "SIGN OUT");
+  await B.page.waitForFunction(() => location.pathname === "/signin", { timeout: T });
+  const kept = await B.page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }));
+  if (kept.local.length || kept.session.length) throw new Error(`after SIGN OUT this browser still holds ${JSON.stringify(kept)}`);
+  const pubOut = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true });
+  if (pubOut.status !== 200) throw new Error(`PATCH public while Blake is signed out: ${JSON.stringify(pubOut)}`);
+  await loadScreenGone(B.page);
+  await B.page.type('input[type="email"]', `blake-${stamp}@example.test`);
+  await B.page.type('input[type="password"]', "public-rooms-password-123");
+  await clickText(B.page, "button", "SIGN IN");
+  await signedIn(B.page);
+  await B.page.waitForFunction((n) => document.querySelector(".home, .roomlist")?.textContent?.includes(n), { timeout: T }, roomName);
+  await sleep(800);
+  if (await B.page.$(".vis-notice")) throw new Error("after signing out and back in, the went-public notice showed: sign-out should have cleared what this browser saw");
+  const privOut = await api(A.page, "PATCH", `rooms/${roomId}`, { visibility: "private" });
+  if (privOut.status !== 200) throw new Error(`PATCH private after the sign-in: ${JSON.stringify(privOut)}`);
+  log(`SIGN OUT left localStorage and sessionStorage empty (no commons.seenVisibility key); signed back in after the room went public, no notice (like a new device)`);
 
   // The five widths (Avery's owner view, Casey's BROWSE with Blake's own public room in it so a JOIN shows).
   for (const line of await screenSizes(base, A.page, C.page, roomId)) log(line);

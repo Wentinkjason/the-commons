@@ -16,7 +16,7 @@
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { SESSION_COOKIE } from "@commons/shared";
+import { PRESENCE_GRACE_MS, SESSION_COOKIE } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
@@ -87,7 +87,8 @@ async function listed(p: Person): Promise<string[]> {
 describe("a gone tab goes offline", () => {
   it("the heartbeat is short enough that a gone tab is offline within about 30 s at worst", () => {
     // Worst case: the far end goes just after answering a ping; the next beat pings, the one after cuts; then the grace.
-    expect(2 * HEARTBEAT_MS + 5000).toBeLessThanOrEqual(30_000);
+    // The grace is the real constant (it was a hard-coded 5000, which would not notice the grace growing).
+    expect(2 * HEARTBEAT_MS + PRESENCE_GRACE_MS).toBeLessThanOrEqual(30_000);
   });
 
   it("a connection dropped with no close frame (the TCP connection just ends) is offline after the grace", async () => {

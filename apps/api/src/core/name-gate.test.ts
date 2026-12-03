@@ -164,7 +164,9 @@ describe("the startup name gate: names wait for the backfill, nothing else does"
     } finally {
       await app.close();
     }
-  });
+    // Repair (2026-12-02, verifier): 20 s, not vitest's 5 s. Two sign-ups (argon2) and a legacy backfill on PGlite took
+    // 5067 ms on a loaded machine; the test waits on no clock of its own (manual timers), so a longer bound hides nothing.
+  }, 20_000);
 
   it("a database that is up at start: the first attempt opens the gate, no retry is scheduled", async () => {
     const t = manualTimers();

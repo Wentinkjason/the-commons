@@ -6,7 +6,8 @@
 // is the first migration after it and must apply on top without touching what is there.
 // How to tell it works: passes under `npm test -w apps/api` (a throwaway copy of the migrations folder in the OS temp
 // folder, in-memory PGlite).
-// What makes it stale: a migration after 0007 (filter it out like this one, or test it on its own).
+// What makes it stale: a migration after 0007 (filter it out like this one, or test it on its own). 0008_profiles
+// (merged 2026-12-02) is filtered out for the 0007 checks, then applied before the app starts.
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,13 +28,20 @@ describe("closed beta gate migration 0007", () => {
   it("applies on a database at 0006 with data, keeps every row, adds the three tables; the app works on it", async () => {
     const full = fileURLToPath(new URL("../../drizzle", import.meta.url));
     const old = mkdtempSync(join(tmpdir(), "commons-mig7-"));
+    const at7 = mkdtempSync(join(tmpdir(), "commons-mig7b-"));
     const client = new PGlite();
     try {
       cpSync(full, old, { recursive: true });
       const journal = JSON.parse(readFileSync(join(old, "meta", "_journal.json"), "utf8"));
       const all = journal.entries.map((e: { tag: string }) => e.tag);
-      expect(all).toHaveLength(8);
+      expect(all).toHaveLength(9);
       expect(all[7]).toMatch(/^0007_/);
+      expect(all[8]).toBe("0008_profiles");
+      // The store at 0007 only (0008_profiles, merged 2026-12-02, adds columns to `users`: filtered out, then applied below).
+      const entries7 = journal.entries.filter((e: { idx: number }) => e.idx < 8);
+      expect(entries7.at(-1).tag).toMatch(/^0007_/);
+      cpSync(full, at7, { recursive: true });
+      writeFileSync(join(at7, "meta", "_journal.json"), JSON.stringify({ ...journal, entries: entries7 }));
       journal.entries = journal.entries.filter((e: { idx: number }) => e.idx < 7);
       expect(journal.entries.at(-1).tag).toBe("0006_wait_cursor_secret");
       writeFileSync(join(old, "meta", "_journal.json"), JSON.stringify(journal));
@@ -55,7 +63,7 @@ describe("closed beta gate migration 0007", () => {
       };
       const before = await snapshot();
 
-      await migrate(drizzle(client, { schema }), { migrationsFolder: full });
+      await migrate(drizzle(client, { schema }), { migrationsFolder: at7 });
       expect(await snapshot()).toEqual(before);
       for (const tbl of ["site_invites", "site_invite_uses", "reports"]) {
         expect((await client.query(`select count(*)::int as c from ${tbl}`)).rows).toEqual([{ c: 0 }]);
@@ -64,6 +72,13 @@ describe("closed beta gate migration 0007", () => {
         "select conname from pg_constraint where contype = 'c' and conrelid = 'site_invites'::regclass order by conname")).rows.map((r) => r.conname);
       expect(checks).toEqual(["site_invites_max_uses", "site_invites_uses"]);
       await expect(client.exec("insert into site_invites (code_hash, max_uses, uses) values ('h', 1, 2)")).rejects.toThrow();
+
+      // 0008_profiles on top (the app below reads its columns): the rows are as they were, plus the three new columns
+      // at their defaults.
+      await migrate(drizzle(client, { schema }), { migrationsFolder: full });
+      const after = await snapshot();
+      expect(after.users).toEqual((before.users as Record<string, unknown>[]).map((u) => ({ ...u, profile_visibility: "rooms", links: [], signature: null })));
+      expect({ ...after, users: null }).toEqual({ ...before, users: null });
 
       // The app on the migrated store: a code minted there signs someone up (invite mode), who can then report.
       const db = drizzle(client, { schema }) as unknown as Db;
@@ -85,6 +100,7 @@ describe("closed beta gate migration 0007", () => {
     } finally {
       await client.close();
       rmSync(old, { recursive: true, force: true });
+      rmSync(at7, { recursive: true, force: true });
     }
   }, 60_000); // two full migration runs and an app start: 3 s alone, past 5 s with the whole suite on the machine
 });

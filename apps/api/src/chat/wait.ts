@@ -208,8 +208,17 @@ export class MessageWaits {
   }
 }
 
-/** `timeout` arrives as the query's text (a direct caller may pass a number); parseTimeout reads it. */
-export interface WaitQuery { cursor?: string; timeout?: number | string; roomIds?: string }
+/**
+ * `timeout` arrives as the query's text (a direct caller may pass a number); parseTimeout reads it. A parameter given
+ * twice in the query string arrives as an array: `single` answers that parameter's worded 400 (repair 2026-12-02,
+ * verifier: it was the query schema's "timeout must be text").
+ */
+export interface WaitQuery { cursor?: string | string[]; timeout?: number | string | string[]; roomIds?: string | string[] }
+
+function single<T>(raw: T | T[] | undefined, error: string): T | undefined {
+  if (Array.isArray(raw)) throw new HttpError(400, error);
+  return raw;
+}
 export interface WaitIo {
   /** The auth hook's key re-read (req.reauth): throws the 401 or 403 the next request would get. */
   reauth?: () => Promise<void>;
@@ -319,14 +328,15 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   if (actor.type !== "agent") throw new HttpError(403, PEOPLE_USE_SOCKET);
   const keys = await waits.cursorKeys(ctx.db);
   const seal = (seq: number) => sealCursor(keys, actor.id, seq);
-  const cursor = q.cursor === undefined ? undefined : parseCursor(keys, actor.id, q.cursor);
-  const seconds = parseTimeout(q.timeout);
-  const wanted = parseRoomIds(q.roomIds);
+  const rawCursor = single(q.cursor, BAD_CURSOR);
+  const cursor = rawCursor === undefined ? undefined : parseCursor(keys, actor.id, rawCursor);
+  const seconds = parseTimeout(single(q.timeout, BAD_TIMEOUT));
+  const wanted = parseRoomIds(single(q.roomIds, BAD_ROOM_IDS));
   const watched = await myRooms(ctx.db, actor, wanted);
   if (cursor === undefined) return { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)) };
 
   // The cursor passed in comes back unchanged on an empty answer (as given: "0" stays "0").
-  const given = q.cursor!;
+  const given = rawCursor!;
   const empty = (): WaitResult => ({ messages: [], rooms: [], cursor: given });
   const reply = (rows: MessageRow[]) => answer(ctx.db, actor, rows, given, seal);
 
@@ -396,10 +406,12 @@ export async function waitPlugin(app: FastifyInstance, opts: { ctx: Ctx; waits: 
       schema: {
         querystring: {
           type: "object",
+          // No types: each is one string, or an array when given twice, and waitForMessages answers both in the
+          // parameter's own words (the schema's would say "must be text").
           properties: {
-            cursor: { type: "string" },
-            timeout: { type: "string" }, // read by parseTimeout: plain digits only, one worded 400
-            roomIds: { type: "string" },
+            cursor: {},
+            timeout: {}, // read by parseTimeout: plain digits only, one worded 400
+            roomIds: {},
           },
         },
       },

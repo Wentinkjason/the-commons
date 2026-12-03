@@ -19,7 +19,7 @@
 // admin/service.ts; the HAS_SUSPENDED and SUSPENDED_NO_DELETE checks here are what keep the owner from escaping it.
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import {
-  agentNameProblem, type Actor, type AgentSelfView, type AgentView, type CreatedAgentKey, type RoomMember, type SpriteAvatar,
+  agentNameProblem, normalizeSignature, type Actor, type AgentSelfView, type AgentView, type CreatedAgentKey, type RoomMember, type SpriteAvatar,
 } from "@commons/shared";
 import { agents, notifications, roomMembers, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -50,6 +50,7 @@ export function toAgentView(a: AgentRow): AgentView {
     ...(avatar?.kind === "sprite" ? { avatar } : {}),
     ...(a.modelLabel ? { modelLabel: a.modelLabel } : {}),
     ...(a.description ? { description: a.description } : {}),
+    ...(a.signature ? { signature: a.signature } : {}),
     status: a.status === "suspended" ? "suspended" : "active",
     allowedCidrs: a.allowedCidrs,
     hasKey: a.keyHash != null,
@@ -93,6 +94,13 @@ function cleanAvatar(avatar: SpriteAvatar | null): string | null {
   const a = serializeAvatar(avatar);
   if (!a.ok) throw new HttpError(400, a.error);
   return a.value;
+}
+
+/** Profiles (2026-12-02): the shared signature rule (2 lines, 140 characters, the body's invisible and key rules). */
+function cleanSignature(v: unknown): string | null {
+  const s = normalizeSignature(v);
+  if (!s.ok) throw new HttpError(400, s.error);
+  return s.value;
 }
 
 function cleanText(v: string | null, max: number, field: string): string | null {
@@ -161,7 +169,10 @@ export async function updateAgent(
   ctx: Ctx,
   actor: Actor,
   id: string,
-  patch: { name?: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null; allowedCidrs?: string[] },
+  patch: {
+    name?: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null; allowedCidrs?: string[];
+    signature?: string | null;
+  },
   meta: RequestMeta,
 ): Promise<AgentView> {
   id = canonId(id);
@@ -172,12 +183,17 @@ export async function updateAgent(
   if (patch.modelLabel !== undefined) set.modelLabel = cleanText(patch.modelLabel, MODEL_LABEL_MAX, "Model labels");
   if (patch.description !== undefined) set.description = cleanText(patch.description, DESCRIPTION_MAX, "Descriptions");
   if (patch.allowedCidrs !== undefined) set.allowedCidrs = normalizeCidrs(patch.allowedCidrs);
+  if (patch.signature !== undefined) set.signature = cleanSignature(patch.signature);
   if (Object.keys(set).length === 0) {
-    throw new HttpError(400, "Nothing to update (name, avatar, modelLabel, description, allowedCidrs)");
+    throw new HttpError(400, "Nothing to update (name, avatar, modelLabel, description, allowedCidrs, signature)");
   }
   return onePerAgent(id, async () => {
     const { before, after } = await ctx.db.transaction(async (tx) => {
       const before = await lockAgentRow(tx, id);
+      // Profiles repair (2026-12-02, review "privacy-and-links", finding 5): a signature equal to the stored one is no
+      // write and no audit row (same-value writes are no-ops, as on PATCH /me); a save of nothing else stops here.
+      if (set.signature !== undefined && set.signature === before.signature) delete set.signature;
+      if (Object.keys(set).length === 0) return { before, after: before };
       const [row] = await tx
         .update(agents)
         .set(set)
@@ -344,6 +360,7 @@ function toSelfView(a: AgentRow, ownerName: string): AgentSelfView {
     ...(v.avatar ? { avatar: v.avatar } : {}),
     ...(v.modelLabel ? { modelLabel: v.modelLabel } : {}),
     ...(v.description ? { description: v.description } : {}),
+    ...(v.signature ? { signature: v.signature } : {}),
     status: v.status,
     owner: { id: a.ownerUserId, name: ownerName },
     createdAt: v.createdAt,
@@ -360,16 +377,24 @@ export async function getAgentSelf(ctx: Ctx, actor: Actor): Promise<AgentSelfVie
  * PATCH /agents/me: the avatar only (sprite or null). Never name or description: a leaked key must not be able to
  * turn the agent into "Jason". Audited as the agent; member.updated to its rooms when the avatar changed.
  */
-export async function updateAgentSelf(ctx: Ctx, actor: Actor, patch: { avatar: SpriteAvatar | null }, meta: RequestMeta): Promise<AgentSelfView> {
+export async function updateAgentSelf(
+  ctx: Ctx, actor: Actor, patch: { avatar?: SpriteAvatar | null; signature?: string | null }, meta: RequestMeta,
+): Promise<AgentSelfView> {
   const { ownerName } = await selfRow(ctx, actor);
-  const avatar = cleanAvatar(patch.avatar);
+  // Profiles (2026-12-02): the signature too, by the shared rule; the site writes "{Agent} · {Owner}'s agent" beside it.
+  const set: Partial<typeof agents.$inferInsert> = {};
+  if (patch.avatar !== undefined) set.avatar = cleanAvatar(patch.avatar);
+  if (patch.signature !== undefined) set.signature = cleanSignature(patch.signature);
+  if (Object.keys(set).length === 0) throw new HttpError(400, "Nothing to update (avatar, signature)");
   return onePerAgent(actor.id, async () => {
     // The row this save replaces, under its lock (finding 9), not the one selfRow read before the transaction.
     const { before, after } = await ctx.db.transaction(async (tx) => {
       const before = await lockAgentRow(tx, actor.id);
+      // Profiles repair (2026-12-02): the same signature again, and nothing else, is no write and no audit row.
+      if (set.avatar === undefined && set.signature === before.signature && before.status === "active") return { before, after: before };
       const [row] = await tx
         .update(agents)
-        .set({ avatar })
+        .set(set)
         .where(and(eq(agents.id, actor.id), eq(agents.status, "active")))
         .returning();
       if (!row) throw new HttpError(404, AGENT_NOT_FOUND);

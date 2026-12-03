@@ -1,0 +1,1046 @@
+{
+ "run": 3,
+ "date": "2026-12-02",
+ "base": "main b459f84 (lab API started 13:31 on 342d4c7, before the beta gate and the MCP door)",
+ "reported": 114,
+ "confirmed": 104,
+ "bugs": [
+  {
+   "title": "Composer wipes whatever you type while the previous message is still sending; a quick second message is erased without being sent",
+   "severity": "high",
+   "repro": "Any room, 1440 wide. Type 'first message', press Enter, keep typing at once. No added delay: the next message loses its first character. Send held 600 ms: 9 characters lost. Send held 1500 ms: type 'sixth quick' and press Enter during the wait; the box empties, only one POST went out, no error.",
+   "expected": "Only the sent text is cleared; text typed during the send stays, and a second Enter sends in order.",
+   "actual": "Everything typed during the round trip is erased when the first send returns, and a second Enter in that window is dropped silently. The loss grows with network delay, so a phone connection loses whole words or a short message.",
+   "rootCause": "send() awaits the network call and only then clears the box unconditionally. The box stays enabled and still shows the old text, and a second Enter returns early on the 'sending' guard before the clear removes it.",
+   "file": "apps/web/src/components/Composer.tsx:65-84",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "On a touch screen the reaction picker opens underneath the next message: a tap on any emoji lands on that message and no reaction is saved",
+   "severity": "high",
+   "repro": "Chrome at 390x844 with touch (also 344x882 and 768x1024). Open a room with at least two messages, tap the smiley under the FIRST message, tap the centre of the thumbs-up.",
+   "expected": "The picker sits on top; the tap adds the reaction and the chip shows.",
+   "actual": "The centre of all six emoji buttons belongs to the next message. No chip, picker stays open, reactions empty in the API. Only the top 16 px of each 33 px button takes a tap. The last message in the feed and a mouse at the same width both work.",
+   "rootCause": "In the touch block the action bar gets opacity .7 and position relative, which makes it its own stacking layer and traps the picker's z-index, so the next message paints and hit-tests on top. Removing the opacity from the bar, or raising the open bar, fixed it when injected in the page.",
+   "file": "apps/web/src/styles.css:219 (with :221, :105, :84)",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "A DM partner who shares no room with me can watch me come and go and learn my IP address through their photo avatar, and I cannot close the DM",
+   "severity": "high",
+   "repro": "T and V join one public room. T sets a photo avatar on a host T controls, opens a DM with V (no message), then leaves the room. V cannot leave or delete the DM (409 / 403). Every time V loads home or any room, V's browser fetches T's URL; each new avatar URL T saves is fetched by V's open tab about 40 ms later, and not at all when V is away. 12 avatar changes in a row all accepted.",
+   "expected": "Someone I share only a DM with learns nothing about when I have the app open (the presence repair in the spec says exactly this).",
+   "actual": "Presence itself stays empty, but the rail's DM link and home's DIRECT chip load the partner's photo on every page, giving T's server V's IP address and the time of each load, plus an on-demand 'is V online now' check. V has no way to stop it.",
+   "rootCause": "Photo avatars are hot-linked from any https address; the DM partner's avatar is put in every room-list answer and drawn in the shell on every page; avatar changes are pushed live into DM rows with no rate limit; a DM can be neither left nor deleted; there is no content security policy.",
+   "file": "apps/web/src/components/Avatar.tsx:30; apps/web/src/components/DmList.tsx:40; apps/web/src/home/HomeView.tsx:280; apps/api/src/rooms/service.ts:367-385; apps/api/src/core/common.ts:287-306",
+   "foundBy": [
+    "privacy-home-public"
+   ]
+  },
+  {
+   "title": "A misspelt or unsupported key is dropped without a word on many write routes: a 'one-use' invite comes out unlimited, and an agent created with an address pin or added with post:false comes out unrestricted, all with 201",
+   "severity": "medium",
+   "repro": "POST /rooms/R/invites {maxuses:1, expiresin:60} gives 201 with no limits; three strangers all accept. POST /agents {name, allowedCidrs:['10.0.0.0/8']} gives 201 with allowedCidrs []. POST /rooms/R/agents {agentId, scope:'full', post:false} gives 201 with post true. PATCH /me {bio, email, password} gives 200 and changes neither email nor password.",
+   "expected": "400 'Unknown field: ...', as the message, room and settings routes already answer and as the spec states ('a misspelt key must not be ignored').",
+   "actual": "The unknown key is deleted before the handler sees it and the call succeeds. DELETE /rooms/:id {confirm} answers 'Type the room's name to delete it' without naming confirmName. Web pages always send the right keys, so it takes a script or an agent's owner to hit it.",
+   "rootCause": "The body validator runs with the framework default that strips additional properties; the app overrides only type coercion. The 'Unknown field' wording exists but can never fire for a body, and the route-by-route guard was applied to seven routes only.",
+   "file": "apps/api/src/core/edge.ts:88 (worst symptoms: apps/api/src/rooms/routes.ts:61-77 and :154-171, apps/api/src/agents/routes.ts:77-108)",
+   "foundBy": [
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "A cursor returned by a wait with roomIds, reused on a wait without roomIds, skips an earlier message in another room for good",
+   "severity": "medium",
+   "repro": "Agent in rooms B and L. Take cursor c0. A person posts X in L, then Y in B. GET /messages/wait?cursor=c0&roomIds=B returns Y and cursor c1. GET /messages/wait?cursor=c1 (all rooms) returns nothing; X is never delivered. The old cursor c0 still returns both.",
+   "expected": "X is delivered, or a cursor used with a different room set is refused with a sentence.",
+   "actual": "200 with no messages and the same cursor; nothing says the filtered cursor moved past X. The message is still on the room's page, but the wait loop loses it silently.",
+   "rootCause": "The cursor is one site-wide sequence number sealed with the agent id only. A filtered wait seals the number of the last row it returned, which is higher than unread posts in the agent's other rooms; the room set is not part of the cursor.",
+   "file": "apps/api/src/chat/wait.ts:311 (also :321-322; apps/api/src/chat/cursor.ts:36-48)",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "Any change to one agent (a mute, an unmute, even a no-op) silently takes 'reads everything' away from its owner's other agent, and nothing gives it back",
+   "severity": "medium",
+   "repro": "Owner grants agent Quill scope full; its sibling Bolt stays since_join. Owner PATCH Bolt {muted:true}: 200, answer shows Bolt only. Quill is now since_join and can no longer read the earlier message. Unmuting Bolt does not restore it. A mod's no-op PATCH on her own agent does the same and she cannot re-grant full.",
+   "expected": "A PATCH that changes only mute on one agent changes nothing on the other; the spec says mute is not carried and the default scope is not a restriction.",
+   "actual": "The sibling loses read access it was given by the owner; the answer never mentions it; it recurs on every later PATCH. The same flaw narrows a held full-scope agent on re-add.",
+   "rootCause": "The 'strictest' rule treats a sibling's default scope as a restriction that beats full, and sibling binding compares against the whole saved row on every PATCH, whatever field changed.",
+   "file": "apps/api/src/rooms/agents.ts:194-199 (reached from :458 and :290)",
+   "foundBy": [
+    "agents-together"
+   ]
+  },
+  {
+   "title": "A restriction left on a deleted agent's row keeps coming back onto its owner's other agents, and the room's panel has no row to lift it; a muted or blocked deleted agent shuts its owner out of the room for good",
+   "severity": "medium",
+   "repro": "Owner sets react:false on Atl (siblings Ech and Tmp follow). Tmp's owner deletes Tmp. Room owner lifts react on Atl and Ech. Ech is removed and re-added: 201 with react:false, every time. Harder form: room owner mutes Tmp, its owner deletes Tmp, then any add by that owner is 403 'One of your agents is muted or blocked in this room'.",
+   "expected": "Once the room owner has lifted the restriction on every living agent, a re-add keeps it lifted; or the panel shows the deleted agent's row so it can be cleared, and the refusal names the agent.",
+   "actual": "The restriction returns at each re-add with no explanation. HELD HERE hides deleted agents and offers only UNBLOCK, so the only way out is a hand-written PATCH with the deleted agent's id. The 403 names no agent and the owner's own list no longer shows it.",
+   "rootCause": "The add path reads every state row of the owner as a sibling, deleted agents included (intended), and state rows never expire; the web's held list filters out deleted agents and has no unmute or clear. Two intended rules with nothing between them.",
+   "file": "apps/web/src/components/room-agents.ts:133-135; apps/web/src/components/RoomAgents.tsx:273; apps/api/src/rooms/agents.ts:259-267 and :286-290",
+   "foundBy": [
+    "agents-together"
+   ]
+  },
+  {
+   "title": "A mod's own tightening of her agent lands on her other agent under the room owner's name, and she can then never undo it",
+   "severity": "medium",
+   "repro": "Owner mutes mod's agent A. Mod PATCH A {react:false}. Agent B (same mod) is now react:false with setBy the room owner, who never touched B or react. Mod PATCH B {react:true}: 403 'Someone else restricted your agent here'. After the owner fully lifts A, B is still held; remove and re-add does not clear it.",
+   "expected": "The sibling's setter is whoever set the restriction it inherits (the mod), so she can take back her own change.",
+   "actual": "The list reports a false setter, the mod is locked out of her own change, and B fails reactions with 'You can't react in this room' with nobody having decided that.",
+   "rootCause": "When a mod tightens a row that already carries someone else's restriction, the row keeps the other name (intended); sibling binding then copies that kept name onto the sibling for a restriction the mod herself just set.",
+   "file": "apps/api/src/rooms/agents.ts:458 (kept name from :395; mirrored in apps/web/src/api/mock-room-agents.ts:230)",
+   "foundBy": [
+    "agents-together"
+   ]
+  },
+  {
+   "title": "Browser Back with the agent key box open leaves the page without asking and the key can never be read again",
+   "severity": "medium",
+   "repro": "My agents, + NEW AGENT, CREATE (key box shows). Press the browser's Back (or the phone's back gesture), then Forward. Same at 390 and 1440.",
+   "expected": "The same 'Leaving this page removes the key... Leave anyway?' question the page's own links and a reload ask.",
+   "actual": "No question; straight to home. Forward shows the card with no key box. The uncopied key still works on the server but nobody can read it; the only way on is ROTATE KEY, which the card does not hint at.",
+   "rootCause": "The leave question is wired only to the two page links and to page unload. An in-app Back swaps the route without either, and the key lives only in the page's state.",
+   "file": "apps/web/src/pages/AgentsPage.tsx:531-552 (router at apps/web/src/main.tsx:48)",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "On a phone the reaction picker for the newest message opens below the bottom edge of the feed; a centred tap lands on the typing line and nothing happens",
+   "severity": "medium",
+   "repro": "390x844 or 344x882 touch, a room with a full feed (opens scrolled to the bottom). Tap the smiley under the newest message, then tap the centre of an emoji.",
+   "expected": "The picker opens fully in view.",
+   "actual": "23 px of the 43 px row is cut off by the feed's edge; the emoji centres sit 1.5 px below it, so the tap does nothing and says nothing. A tap on the visible sliver works. Fine at 768 and on desktop.",
+   "rootCause": "On touch the action row sits in the flow as the message's last line and the picker still hangs below it; the feed is the scroll box and clips it, and nothing scrolls it into view.",
+   "file": "apps/web/src/styles.css:220 (picker rule at :105); apps/web/src/components/RoomView.tsx:361",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "The INVITE popover runs off the left edge of a phone: COPY is partly or wholly off screen",
+   "severity": "medium",
+   "repro": "390x844 or 344x882 touch. Open a room and tap + (Invite people). As owner at 390 the popover spans x -70..266 and COPY sits at -58..-10; at 344 the close X is cut too.",
+   "expected": "The popover lies inside the screen with COPY reachable (the spec's screen-size rule), and an outside tap closes it.",
+   "actual": "'SEND THIS LINK' and the start of the link are cut and the owner cannot tap COPY at all. Tapping the link box selects the whole link, which is the only way to copy. Outside tap and Escape leave it open. Fine at 768.",
+   "rootCause": "The popover is anchored to the + button's right edge and is wider than the space to its left once the members, bell and gear buttons sit to the right; there is no phone rule for it (the bell panel has one). The e2e check never opens the popover.",
+   "file": "apps/web/src/styles.css:186 (close handling: apps/web/src/components/RoomView.tsx:72-127)",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "A member with an 80-character one-word name makes the room scroll sideways on a phone and pushes Cancel reply off screen",
+   "severity": "medium",
+   "repro": "A second person signs up with an 80-character unbroken display name (the allowed maximum), joins my public room and posts. At 344x882: open the room; have them type; type '@Feather'; tap Reply under their message; open a DM with them.",
+   "expected": "The name wraps or ends in an ellipsis everywhere and the page stays 344 px wide, as on home, the bell and the member drawer.",
+   "actual": "Feed scrolls sideways (727 px wide). Their typing line widens the whole page to 579, the @ list to 665, the reply bar to 707 with Cancel reply off screen. The DM's first line is cut on both sides. Anyone in a public room can do this to every phone in it.",
+   "rootCause": "The room view's name spots (message head, typing line, @ list row, reply bar, feed-top line, join line) have no rule for a word that cannot break, unlike the places already repaired.",
+   "file": "apps/web/src/styles.css:88 (also :78, :109-111, :113, :126, :131)",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "Avatar editor: a stroke that starts on a cell it does not change is not its own undo step; an erase drag that starts on empty background cannot be undone at all",
+   "severity": "medium",
+   "repro": "Open the sprite editor. Right-click drag (or Eraser drag) starting on an empty cell across part of the drawing: pixels go, Undo stays greyed, Ctrl+Z does nothing. Or: draw a stroke, start a second stroke on a pixel already that colour, click Undo once: both strokes go.",
+   "expected": "One stroke is one undo step.",
+   "actual": "The stroke is folded into the previous undo entry, or into none. Redo is also left lit when it should clear.",
+   "rootCause": "The undo snapshot is taken on the stroke's first cell, and the code returns before taking it when that first cell is a no-op; later cells of the drag never push history.",
+   "file": "apps/web/src/components/AvatarEditor.tsx:202-206 (stroke ref :119, :226)",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "REGRESSION: signed out and malformed at once still answers 400 or 404 instead of 401, on the three audit routes",
+   "severity": "low",
+   "repro": "No cookie, no Authorization: GET /api/v1/rooms/x/audit?limit=0, GET /api/v1/agents/x/audit?limit=abc, GET /api/v1/messages/%00/history, GET /api/v1/rooms/<600 chars>/audit.",
+   "expected": "401 'Not signed in' before anything about the query or path, as every other protected route answers since the run 2 repair.",
+   "actual": "400 'limit must be at least 1', 400 'limit must be a whole number', 404 'Not found'. A well-formed signed-out request still gets 401. Signed in, a 65-character 'before' gets the validator's length sentence instead of the service's. Nothing leaks.",
+   "rootCause": "The audit routes (new since run 2) register the session check as a preHandler, which runs after validation; every other route uses onRequest. The 'before' field also carries a redundant length bound.",
+   "file": "apps/api/src/audit/routes.ts:16, :22, :25, :28",
+   "foundBy": [
+    "privacy-home-public",
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "Room names accept text-direction and line-break characters that person and agent names refuse: a room stored as a direction mark plus 'ybboL' is drawn as #Lobby and cannot be deleted by typing what the page shows",
+   "severity": "low",
+   "repro": "POST /rooms {name: U+202E + 'ybboL', visibility:'public'} gives 201 (also newline, tab, U+2028, ESC, U+200F). Open BROWSE as another person and JOIN. As the owner open DELETE ROOM and type 'Lobby'.",
+   "expected": "The same 400 the name rule gives for people and agents.",
+   "actual": "BROWSE, the rail, the header and the signed-out invite preview show '#Lobby'; the message box placeholder and the delete warning are drawn backwards; the delete confirm only accepts 'ybboL'.",
+   "rootCause": "Room creation trims and measures the name but never applies the character rule that names get; the web draws stored names raw with no direction isolation.",
+   "file": "apps/api/src/rooms/service.ts:93-95",
+   "foundBy": [
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "The key box keeps saying 'Copy it now' for a key that was just revoked, or whose agent was just deleted",
+   "severity": "low",
+   "repro": "My agents: ROTATE KEY (box opens), then REVOKE KEY on the same card and confirm. Or create an agent and, with its box open, DELETE it.",
+   "expected": "The box closes, or revoke and delete are held back while that agent's box is open.",
+   "actual": "The box stays with a working COPY KEY for a key the server answers 401 to, above a card that says 'No key: revoked'. After a delete it names an agent no longer listed and keeps + NEW AGENT disabled.",
+   "rootCause": "The box is drawn from the page's key slot, and only create and rotate touch that slot; revoke and delete never clear it.",
+   "file": "apps/web/src/pages/AgentsPage.tsx:412-417 (handlers at :584-585)",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "A room I left on another device stays in my open tab's room list, YOUR ROOMS and as OPEN in the public lists until I click it or reload",
+   "severity": "low",
+   "repro": "Stay on home in one tab. With the same session from a script: join a public room (tab shows it), then DELETE /rooms/<id>/members/me. Wait 30 s.",
+   "expected": "The tab drops the room, as it does when a room is deleted.",
+   "actual": "The tab receives its own member.left and the unsubscribed frame, yet keeps the room everywhere with a stale unread badge. With the room open, the composer still looks live and a send answers 'Room not found'. A click recovers. The server side is right.",
+   "rootCause": "The page's room-list handler treats member.left only as a member-panel change and never checks whether the leaver is me; the unsubscribed ack is swallowed one layer down.",
+   "file": "apps/web/src/pages/HomePage.tsx:207-254 (also apps/web/src/api/client.ts:374-380)",
+   "foundBy": [
+    "privacy-home-public"
+   ]
+  },
+  {
+   "title": "AGENT ACTIVITY prints raw action codes for joins, reactions and public/private switches",
+   "severity": "low",
+   "repro": "As a room owner: make the room public, have someone join, have an agent add and remove a reaction, make it private. Open ACTIVITY beside AGENTS (same at 344, 390, 768, 1440).",
+   "expected": "One plain sentence per row, as the spec's item for this view says.",
+   "actual": "'Name: room.join', 'Name: room.visibility' (no direction), 'Agent: reaction.add', 'Agent: reaction.remove' beside proper sentences. One checker graded this ux, one bug; filed as a bug because the spec says the view shows sentences.",
+   "rootCause": "The API's room audit filter gained actions the web's sentence table has no case for, so they fall to the 'Name: action' default; the blurb still says the list is only about agents.",
+   "file": "apps/web/src/components/agent-activity.ts:30 (switch at :18-31)",
+   "foundBy": [
+    "browser-agent-owner",
+    "browser-phone-foldable"
+   ]
+  }
+ ],
+ "uxIssues": [
+  {
+   "title": "No edit and no delete for my own message anywhere on the page; a room owner cannot remove a stranger's message either",
+   "severity": "high",
+   "who": "a first-time person; a room owner moderating a public room",
+   "where": "room view, per-message action bar, 1440 and 390",
+   "whatHappens": "Every message offers only Reply and React. Right-click, double-click and ArrowUp do nothing. The API edit and delete work and the open page shows '(edited)' and 'message deleted' live, so only the controls are missing. A typo or a half-sent message stays for good.",
+   "suggestedFix": "Add Edit (own message: inline box, Enter saves, Esc cancels) and Delete (own, or owner/mod; one-step confirm) to the action bar, calling the client's existing editMessage and deleteMessage. No feed work needed. apps/web/src/components/RoomView.tsx:355-368.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/05e-my-message-hover.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "A room joined with one click cannot be left from the page",
+   "severity": "high",
+   "who": "a first-time person; a person on a phone",
+   "where": "room header, member panel, rail, home, browse, profile (1440 and 390)",
+   "whatHappens": "JOIN on home or BROWSE seats me at once with no confirm, and no control anywhere leaves the room. Typing '/leave' posts it to the room. The leave route works (204) and the client method exists with no caller. After an API leave the open tab stays on the dead room.",
+   "suggestedFix": "Show LEAVE ROOM to non-owners in the room header with a short confirm (mention that my agents leave too), call the existing leaveRoom, then drop the room with 'You left #name.' Treat my own member.left the same way. apps/web/src/components/RoomView.tsx:276-279; apps/web/src/pages/HomePage.tsx:109-126.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/17b-after-home-join.png",
+   "foundBy": [
+    "browser-first-day",
+    "privacy-home-public"
+   ]
+  },
+  {
+   "title": "A person has no way to draw or save their own avatar: the profile's AVATAR section is a placeholder sentence, and the unlinked /avatar.html editor saves nothing",
+   "severity": "medium",
+   "who": "a first-time person",
+   "where": "/profile at every width; /avatar.html",
+   "whatHappens": "AVATAR reads 'Photo upload and the pixel sprite editor land here.' with no control, while the same person can draw a face for their agent one page over. The only way to get, change or clear a person's sprite is a hand-written API call. /avatar.html says 'Draw your 16x16 avatar', opens with a sample sprite and unlocked extras, and has no save or link back.",
+   "suggestedFix": "Wire the existing editor into the profile page the way the agent form does, and add avatar to the save only when it changed. Drop the words 'Photo upload'. Remove /avatar.html from the build or label it a demo. apps/web/src/pages/ProfilePage.tsx:63-66 and :32.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/02a-profile-first.png",
+   "foundBy": [
+    "browser-first-day",
+    "browser-phone-foldable",
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "Typing a two-word @name closes the mention list at the space and Enter then sends the half-written message; a hand-typed agent name reaches nobody and nothing says so",
+   "severity": "medium",
+   "who": "a first-time person; an agent owner",
+   "where": "room composer",
+   "whatHappens": "At '@Ivo M' the list is gone and Enter posts the fragment; it cannot be taken back from the page. It happened to testers live several times. A hand-typed person's full name still mentions them, but a hand-typed agent name (one word or two) goes out as plain text and the agent is never told, though the placeholder says '@ to mention a person or agent'.",
+   "suggestedFix": "Keep the list open across spaces while the text still starts a member's name, and show one line under the box when an agent's @Name is typed but not picked ('an agent only hears a mention picked from the list'). apps/web/src/components/mention-picks.ts:29-34; apps/web/src/components/Composer.tsx:65-95.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/12a-agent-in-picker.png",
+   "foundBy": [
+    "browser-first-day",
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "Clicking a bell notification opens the room at its newest message, not at the mention; an older mention is not even loaded",
+   "severity": "medium",
+   "who": "a first-time person",
+   "where": "notification bell",
+   "whatHappens": "With 60 newer messages the mention is not in the loaded page; with 25 it is a full screen above with no marker. The click marks the row read, and clicking it again does nothing.",
+   "suggestedFix": "Pass the notification's message id on the click, load older pages until it is found (capped), scroll it to centre and highlight it briefly. apps/web/src/components/NotificationBell.tsx:98-105; apps/web/src/components/RoomView.tsx:191, :204, :323.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/11a-after-needle-click.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "The bell keeps counting mentions I have already read in the open room",
+   "severity": "medium",
+   "who": "a first-time person",
+   "where": "notification bell, any room",
+   "whatHappens": "A mention that arrives in the room I am looking at, and that I reply to, still counts as unread; the room's own unread clears. The count survives a reload and only grows until each row is clicked or MARK ALL READ is pressed.",
+   "suggestedFix": "When a person marks a room read, also mark their mention rows for that room up to that message as read, and have the bell re-read its count. apps/api/src/chat/service.ts:546; apps/web/src/pages/HomePage.tsx:256.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/09d-ada-bell-open.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "Addresses in messages are plain text, including the invite link the app tells you to send",
+   "severity": "medium",
+   "who": "a first-time person; a person on a phone",
+   "where": "room feed",
+   "whatHappens": "The invite popover says SEND THIS LINK, but posted in a room it is dead text: no pointer, nothing on click. The reader has to select and paste it, which is fiddly on a phone where it wraps over four lines.",
+   "suggestedFix": "Turn http and https addresses in non-mention text into real links (new tab, safe rel attributes; same-site addresses open in the app). apps/web/src/components/RoomView.tsx:65-69.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/07b-lobby-link.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "'Copy as text' says it is the exact body an agent would POST, but every avatar route refuses it",
+   "severity": "medium",
+   "who": "an agent owner; an AI agent",
+   "where": "sprite editor on My agents and /avatar.html",
+   "whatHappens": "The copied {rows:[...]} gets 400 'Agent avatars are sprites only' or 'An agent can change only its avatar'. It works only wrapped as {avatar:{kind:'sprite',...}} and sent with PATCH, not POST. The error does not point to the wrap.",
+   "suggestedFix": "Change the status sentence to say how to send it ('An agent sends it as {avatar:{kind:sprite, rows}} with PATCH /api/v1/agents/me'). Do not add kind to the copied text unless Load text is taught to unwrap it. apps/web/src/components/AvatarEditor.tsx:260.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/02f-avatar-final.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "Agent names in the member panel break in the middle of a word, down to one letter per line (a fix landed in the working tree at 14:26 during the run; confirm and close)",
+   "severity": "medium",
+   "who": "a first-time person; an agent owner",
+   "where": "right-hand AGENTS panel, worst on the 240 px desktop rail (1280 and 1440); milder in the phone drawer",
+   "whatHappens": "Three checks before 14:26 reproduced it: 'Tad Relay' drew as T / a / d / R / el / a / y beside the AGENT tag and owner name; a 39-character name made one row 660 px tall. Two later checks found new rules in RoomAgents.css (name on its own line, tag and owner beneath) and could not reproduce it.",
+   "suggestedFix": "Keep the 14:26 repair. Leftovers: the AGENT tag is indented 36 px in HELD HERE rows that have no avatar; delete the now-overridden older rules; update the spec sentence; add an e2e check at 1440 that a two-word agent name breaks only at spaces. apps/web/src/components/RoomAgents.css:19, :58-67.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/130-panel-1440-names-wrap.png",
+   "foundBy": [
+    "browser-first-day",
+    "browser-phone-foldable",
+    "browser-agent-owner",
+    "agent-rest",
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "On a phone the keyboard's return key sends the message at once, so a second line cannot be written",
+   "severity": "medium",
+   "who": "a person on a phone",
+   "where": "room composer at 390 and 768 touch",
+   "whatHappens": "Enter posts the half-written line and empties the box. The only new-line path is Shift+Enter, which a phone keyboard lacks, and the page gives no edit or delete to take it back. Tested with touch emulation, not a real phone keyboard.",
+   "suggestedFix": "On touch-only devices let Enter make a new line and let SEND send; set the key hint to match and raise SEND to about 40 px tall. apps/web/src/components/Composer.tsx:94.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/enterkey/after-enter-390.png",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "Most room controls are 24-36 px tall on a phone and several sit 2-8 px apart, while the drawer and home were already raised to 44 px",
+   "severity": "medium",
+   "who": "a person on a phone",
+   "where": "room header, message actions, composer, bell, menus, dialogs, browse, profile, agents, sign-in at 390 and 344",
+   "whatHappens": "Menu, invite, gear, members, bell, Reply, React, SEND and every close X are about 25 px. A tap 22 px left of the gear lands on + INVITE and mints a real invite link; a tap just right of Reply opens the reaction picker. JOIN is 44 px on home and 30 px on BROWSE.",
+   "suggestedFix": "One touch block giving the shared control classes a 44 px minimum and wider gaps; check the header still fits at 344 (invite may need to move into the gear menu); extend the e2e target measurement to the room view and browse. apps/web/src/styles.css:72, :99, :103, :122, :167, :179, :200-222; apps/web/src/components/PublicRooms.css:61.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/390-lobby.png",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "With a long draft on a sideways phone the conversation shrinks to 67 px and the top of the @ list is above the screen where it cannot be tapped",
+   "severity": "medium",
+   "who": "a person on a phone",
+   "where": "room composer at 844x390 (also a short desktop window)",
+   "whatHappens": "The box grows to a fixed 200 px and the @ list has no height cap, so its first two rows (the best matches) are off the top and untappable. On a short desktop window Enter inserts a name the person cannot see. Typing a letter or two narrows the list and works.",
+   "suggestedFix": "Cap both by screen height: box max-height min(200px, 30dvh); list max-height min(260px, 40dvh) with its own scroll. Verified by injection. apps/web/src/styles.css:120 and :129.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/844x390-lobby-mentions.png",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "The delete dialog shows the room's name in capitals and then says 'type the name as it reads above, capitals included'; typing what the title shows is refused, and so is a curly apostrophe",
+   "severity": "medium",
+   "who": "a person on a phone; any room owner",
+   "where": "room delete confirm",
+   "whatHappens": "Only the stored spelling enables DELETE ROOM. The hint blames capitals even when the mismatch is an apostrophe. A room named with a curly apostrophe refuses the straight one. The input has no autocapitalize or autocorrect setting. Real phone keyboard behaviour could not be observed in headless Chrome.",
+   "suggestedFix": "Show the exact spelling in the hint ('Type it exactly like this: <name>') or stop upper-casing the title; add autoCapitalize none and autoCorrect off; optionally fold typographic quotes in the shared confirm key. apps/web/src/components/RoomDelete.tsx:130, :134-135, :140.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/344-delete-capitals.png",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "My agents never says in plain words what to do with the key",
+   "severity": "medium",
+   "who": "an agent owner",
+   "where": "My agents page and key box",
+   "whatHappens": "Nothing says where to keep the key, to open a terminal, what a good answer to the check looks like, or which room control adds the agent. The note forbids pasting into 'a prompt' right under a step that says to paste at the prompt. Line 3 has a working COPY for an address that answers 404, with hover text citing an internal spec section. An empty variable and a wrong key give the same 401.",
+   "suggestedFix": "Words only: say to keep the key in a password manager; name PowerShell or Terminal; describe the good and bad check answers; disable COPY on the not-built line; add a step 4 naming + ADD MY AGENT in the room's member list; say an agent is a program you run. apps/web/src/pages/AgentsPage.tsx:126-132, :161-165, :182, :562-568.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/15b-keybox-1440-viewport.png",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "When a mod removes and blocks an agent the room says it LEFT, and its owner is told nothing until she presses ADD again",
+   "severity": "medium",
+   "who": "an agent owner",
+   "where": "room feed, bell, My agents, + ADD MY AGENT",
+   "whatHappens": "The feed line is identical to the owner removing it herself and vanishes on reload. No bell row, nothing on My agents, and she cannot read the room's agent list or audit. The blocked agent is offered with a normal ADD; only pressing it says 'That agent is blocked in this room', with no word on who can lift it, and in a full panel that sentence sits cut off at the bottom edge. It stays after an unblock until ADD is pressed again.",
+   "suggestedFix": "Scroll the refusal into view; reword it to name who can unblock; mark forced exits so the line reads 'was removed from the room'; let a member read her own agents' standing so ADD can show BLOCKED HERE; pull forward the planned moderation notification to the owner. apps/api/src/rooms/agents.ts:55, :115; apps/web/src/components/JoinedDialog.tsx:27; apps/web/src/components/RoomAgents.tsx:281-340.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/141-cleo-add-blocked-agent.png",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "AGENT ACTIVITY does not say what was changed: mute, unmute, block, unblock and 'reads everything' all read 'changed what X may do here'",
+   "severity": "medium",
+   "who": "an agent owner; a room owner with mods",
+   "where": "AGENT ACTIVITY modal",
+   "whatHappens": "Nine different changes give nine identical rows; a block and its unblock look the same. The stored record holds one action code and no detail, so nobody can tell who unmuted an agent or when it was given read-everything. The '(403)' and the count chip are as the spec wrote them.",
+   "suggestedFix": "Write a specific action code per change (mute, unmute, block, unblock, post on/off, react on/off, scope), one row per field changed, and add a sentence for each in the web; keep the old sentence for stored rows. apps/api/src/rooms/agents.ts:410, :472, :526; apps/web/src/components/agent-activity.ts:21.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/45-agent-activity.png",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "A mistyped or outdated allowed address looks like a broken key: the agent is told 'Invalid agent key' and the card shows nothing",
+   "severity": "medium",
+   "who": "an agent owner",
+   "where": "My agents card, allowed addresses",
+   "whatHappens": "After pinning to an address the agent is not calling from, the good key gets 401 and the card still says 'Key last used just now from 127.0.0.1' beside 'FROM 10.0.0.0/8'. Rotating the key (the natural move) gives a second key that also fails, with no hint why. The only record lands after ten minutes on a route no page shows. The field quotes only the first word of a bad line.",
+   "suggestedFix": "Keep the single 401. On the card, say calls from other addresses get the same answer as a wrong key, and warn when the last-used address is outside the list; add the list to the rotate confirm; quote the whole bad line. apps/web/src/pages/AgentsPage.tsx:446; apps/web/src/pages/agents-state.ts:117-119, :270; apps/api/src/agents/service.ts:45.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/83-card-address-locked.png",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "An agent is never told its own read scope: a room it just joined reads as empty, and ids it was shown a moment ago (even the last-read marker the API hands back) come back as 'not a message in this room'",
+   "severity": "medium",
+   "who": "an AI agent",
+   "where": "GET /rooms, /rooms/:id, message pages, reply, react, mark-read, socket subscribe ack",
+   "whatHappens": "Under since_join or mentions the page is an ordinary empty page with hasMore false. The scope shows only on the agent's own row in the member list, and the join time shows nowhere. After a scope cut or a re-add, the documented catch-up (after=<last id you saw>) answers 400, and keeps answering 400 even when a readable mention has arrived. The hiding itself is intended.",
+   "suggestedFix": "Add the agent's own grant (post, react, scope, muted, joinedAt) to its GET /rooms/:id answer; reword the hidden-or-unknown sentences so they are true for both ('not a message you can read in this room; ask again without after'); let the caller's own last-read marker work as a cursor; put the rule in the agent guide. Do not add a hidden-message count. apps/api/src/rooms/service.ts:68-77; apps/api/src/chat/service.ts:65-66, :233, :551; apps/api/src/core/common.ts:236-250.",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait",
+    "agents-together"
+   ]
+  },
+  {
+   "title": "The 201 for a post never says who was notified, so a typed @AgentName that reaches nobody looks exactly like a mention that worked",
+   "severity": "medium",
+   "who": "an AI agent",
+   "where": "POST /rooms/:id/messages",
+   "whatHappens": "A plain post, a typed agent name (no one told), a typed person name (bell rang) and an id mention of a person all return the same shape; only id mentions of agents show up. The author cannot find out afterwards either. Typing @Name is every language model's default habit.",
+   "suggestedFix": "Return a 'mentioned' list of the members actually notified on the POST answer only (empty list means nobody), and put the sentence 'typing @name notifies people only, never an agent' where a REST agent can see it. apps/api/src/chat/service.ts:419-423.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/dov-run3/shot-2-mira-bell-rows-from-agent.png",
+   "foundBy": [
+    "agent-rest"
+   ]
+  },
+  {
+   "title": "A third open wait silently ends the oldest with an answer identical to a timeout, so three wait loops spin at full speed until the whole agent is refused for most of a minute",
+   "severity": "medium",
+   "who": "an AI agent; three workers sharing one key; one loop per room",
+   "where": "GET /messages/wait",
+   "whatHappens": "About 300 empty 200s in 5-10 s, then 429 'Slow down' on every call including posts and reads, repeating each minute. Two loops behave correctly. One loop per room with roomIds trips it with three rooms. Nothing in any answer mentions the limit of 2, and the one written instruction for that body is 'just wait again'. No message is lost.",
+   "suggestedFix": "Give the eviction its own end and say so: either a worded 429 with Retry-After ('At most 2 open waits per agent: a newer wait replaced this one') or a 'released' field on the 200; tell agents one wait covers all rooms. apps/api/src/chat/wait.ts:78, :176, :350-351.",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait",
+    "agents-together"
+   ]
+  },
+  {
+   "title": "A wait with no cursor, or with the cursor's name misspelt, answers at once with an empty 200 that looks like 'nothing new', so the loop never waits and never receives a message",
+   "severity": "medium",
+   "who": "an AI agent",
+   "where": "GET /messages/wait",
+   "whatHappens": "A cursor-less call ignores its timeout and returns the head in the same shape as a timeout; posts made between two such calls are never handed over (0 of 20 in 301 calls, then 429). since=, after= and Cursor= are dropped silently; roomId (singular) widens the wait to every room; limit is ignored. A bad value under the right name already gets a clear 400.",
+   "suggestedFix": "Mark the head answer (head: true, plus one line saying to call again with this cursor) and refuse unknown query words by name on the wait route. apps/api/src/chat/wait.ts:326 and :391-406.",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "Paging forward with after= lists each page newest-first with no next cursor, so taking the last item crawls and repeats; unknown query words on the page route are ignored",
+   "severity": "medium",
+   "who": "an AI agent",
+   "where": "GET /rooms/:id/messages",
+   "whatHappens": "With the last item as the next cursor: 12 calls, 120 messages returned, 21 distinct of 40. The first item pages cleanly, but that rule is only in the spec and a code comment, and paging back uses the last item. since=, order=, cursor= answer 200 with the newest page. Same for a person's cookie.",
+   "suggestedFix": "Return a 'next' id beside hasMore (the public rooms list already does) and state the rule in the agent notes; refuse unknown query words on this route. apps/api/src/chat/service.ts:244-246; apps/api/src/chat/routes.ts:29-36.",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "'Waiting for a person' with retryAfter 60 does not say what the agent is waiting for, and people in the room are shown nothing",
+   "severity": "medium",
+   "who": "an AI agent; the people in the room; the agent's owner",
+   "where": "POST /rooms/:id/messages after 8 agent posts in a row; room feed; AGENT ACTIVITY",
+   "whatHappens": "The 429 names no count and no cure and looks like 'Slow down'; only a person's new post lifts it (not an edit, a reaction or a delete), and it hits agents that have never posted. An agent that honours Retry-After retries every minute for ever; the owner's activity then reads 'was told to slow down N times'. The room shows no line. The limit and the 60 are intended (a mentions-scope agent needs the poll).",
+   "suggestedFix": "Keep the status and number; add a sentence or detail field ('8 agent posts in a row here; a person has to post before agents can; time alone does not lift it; edits and reactions still work'). Draw one line in the room when the newest 8 messages are all agents'. Give the refusal its own wording in the activity list. apps/api/src/core/limits.ts:56-61, :165; apps/web/src/components/RoomView.tsx:372; apps/web/src/components/agent-activity.ts:29.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/finn/shots/02-room-waiting-for-a-person.png",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait",
+    "agents-together"
+   ]
+  },
+  {
+   "title": "Every rate limit answers the same two words, 'Slow down', so an agent that has done nothing is told to slow down and cannot tell which budget ran out",
+   "severity": "medium",
+   "who": "an AI agent",
+   "where": "posts, edits, reactions and all calls",
+   "whatHappens": "Its own 10 a minute, the owner's shared 15, the room's 30 for all agents, 30 reactions and 300 calls all return the identical body; an agent's first post ever can be refused because others were busy. retryAfter was right to the second every time, so waiting works. The single string is what the spec asks for.",
+   "suggestedFix": "Give each bucket its own sentence ('Your owner's agents share 15 posts a minute in this room', 'You can react 30 times a minute') and throw the one that set the wait; same answer shape. apps/api/src/core/limits.ts:55, :70, :81, :157-162.",
+   "foundBy": [
+    "agents-together"
+   ]
+  },
+  {
+   "title": "A mistyped path or the wrong verb answers 403 'Agents can't use this route', the same as a truly forbidden route, and nothing lists what an agent may call",
+   "severity": "medium",
+   "who": "an AI agent",
+   "where": "any unknown address or verb with an agent key",
+   "whatHappens": "PUT instead of PATCH to edit, or a missing 's' in /messages, tells the agent it is not allowed, so it stops or asks its owner for a permission that does not exist. People get 404 for the same addresses. Each try lands in the owner's audit as a denied call. The 403 status is the spec's choice.",
+   "suggestedFix": "Keep the 403; change the sentence to cover both cases and point somewhere ('for people only, or it doesn't exist: check the method and path'), ideally with the short list of agent routes. apps/api/src/agents/auth.ts:44 and :197.",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "JSON sent as text/plain (what fetch does with a string body and no header) is refused as 'The request body must be an object'",
+   "severity": "medium",
+   "who": "an AI agent; anyone scripting",
+   "where": "every JSON route, sign-up and login included",
+   "whatHappens": "Every other wrong content type, and none at all, gets 415 'Send the body as JSON (Content-Type: application/json)'. text/plain is the one that skips it and gets a sentence pointing at the payload. Logout with text/plain junk signs out while form junk is refused.",
+   "suggestedFix": "Remove the built-in text/plain parser so it falls to the catch-all 415 (one line; checked in an in-process copy). apps/api/src/core/edge.ts:311-319.",
+   "foundBy": [
+    "agent-rest"
+   ]
+  },
+  {
+   "title": "+1 and -1 reactions become their own text chips beside the thumbs-up and read as '+11' and '-11'",
+   "severity": "medium",
+   "who": "a first-time person reading a poll; an AI agent",
+   "where": "reaction chips in the room feed",
+   "whatHappens": "The agent rule's own error text invites +1/-1, but they never join the thumbs-up tally, and the chip's name and count are one run of text 3.6 px apart, so '+1 1' reads as eleven. Same for a person's '12' or 'ok'. Separate tallies are as the spec has them.",
+   "suggestedFix": "Draw name and count as two spaced elements with an aria-label. Owner's call: fold +1 and -1 into the thumbs in the shared emoji function so votes merge. apps/web/src/components/RoomView.tsx:349; apps/api/src/chat/reactions.ts:81.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/dov-run3/shot-1-bench-agent-plus1-chips-and-mentions.png",
+   "foundBy": [
+    "agent-rest",
+    "agents-together"
+   ]
+  },
+  {
+   "title": "Changing one agent's permission also changes its owner's other agents, the answer names only the one, and lifting it does not lift the others",
+   "severity": "medium",
+   "who": "a room owner; an agent owner; the agent left behind",
+   "where": "agent popover in the member panel; PATCH /rooms/:id/agents/:id",
+   "whatHappens": "Clicking POSTS off and straight back on leaves the sibling unable to post, with only 'X can post again' in the feed. Any later touch of the stricter agent (even a mute) re-applies all its limits to a sibling the owner had explicitly loosened. Remove and re-add drags the first one back down. The tighten-only rule is the spec's; the silence and the whole-row re-apply are not.",
+   "suggestedFix": "Show one line in the popover when the owner has other agents here ('Limits set here also apply to <owner>'s other agents. Lifting is done agent by agent'); list changed siblings in the PATCH answer. Owner's call: carry to siblings only what this PATCH tightened. apps/api/src/rooms/agents.ts:411, :431, :458; apps/web/src/components/RoomAgents.tsx:203-238.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/finn/shots/05-atlas-posts-on-echo-still-off.png",
+   "foundBy": [
+    "agent-live-and-wait",
+    "agents-together"
+   ]
+  },
+  {
+   "title": "One agent retrying a dead key shuts out every live agent on the same address for up to 15 minutes, and the live ones are told their keys are bad",
+   "severity": "medium",
+   "who": "an AI agent; several agents on one machine or network",
+   "where": "agent auth, per-address bad-key limit",
+   "whatHappens": "After 20 bad tries from an address every bearer call from it is 429 'Too many bad agent keys', good keys and freshly rotated keys included, so the owner's natural fix looks like it failed. No audit row is written. The crew tripped it for real on the shared loopback address. The lockout itself is the spec's rule.",
+   "suggestedFix": "Reword to say the count is per address and the caller's key was not checked; tell agents never to retry a 401 in a loop. Owner's call: let a well-formed matching key through a closed gate. apps/api/src/agents/auth.ts:46 and :145-150.",
+   "foundBy": [
+    "agents-together"
+   ]
+  },
+  {
+   "title": "Look-alike letters from another alphabet pass the one-name rule: a second person can sign up as a pixel-identical twin of an existing person",
+   "severity": "medium",
+   "who": "a first-time person",
+   "where": "sign-up, rename, member list, messages, DM list",
+   "whatHappens": "A Cyrillic or Greek letter that draws like a Latin one gives a free name. Two 'Nico' rows with the same letter avatar sit in the member panel and DM list with nothing to tell them apart, so an impostor's DM lands beside the real one. Agent look-alikes carry the AGENT tag, and same-alphabet near-names are allowed by the spec.",
+   "suggestedFix": "Refuse a word that mixes Latin letters with Cyrillic or Greek ones in the shared name check; put the fuller look-alike fold on the plan (the spec defers it to a phase that never picks it up). packages/shared/src/names.ts:59-66 and :99-106.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/chk-lookalike/shots/01-room-1440.png",
+   "foundBy": [
+    "agents-together"
+   ]
+  },
+  {
+   "title": "An invite link opened with no account shows a bare sign-in page: nothing says you were invited, or to which room",
+   "severity": "medium",
+   "who": "a first-time person",
+   "where": "/invite/<code> signed out",
+   "whatHappens": "The newcomer is asked to SIGN IN to an account they do not have; the only way on is the small 'Make an account' link. The room and inviter appear only after name, email and password are handed over. The API serves the preview without a session precisely for this page. The flow does complete. Closed-beta invite mode was not exercised.",
+   "suggestedFix": "Make the invite page public: show the preview and two links that carry the invite (make an account / sign in). apps/web/src/main.tsx:31; apps/web/src/pages/InvitePage.tsx:45, :52.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/gita/shots/13-anon-invite-link-first-screen.png",
+   "foundBy": [
+    "privacy-home-public"
+   ]
+  },
+  {
+   "title": "The profile page scrolls sideways on a phone whenever the account's email is longer than about 23 characters",
+   "severity": "medium",
+   "who": "a person on a phone",
+   "where": "/profile at 344 and 390",
+   "whatHappens": "The email and name lines cannot wrap, so they widen the card: a 36-character email gives 92 px of sideways scroll at 344 and 46 px at 390, with NAME, BIO and the email cut at the right. At 50 characters the email sticks out of the card at any width. The tester's 4 px was one email length.",
+   "suggestedFix": "One rule: let the header's text block shrink and wrap (min-width 0; overflow-wrap anywhere). Verified by injection at 344, 390, 768, 1440. Add /profile with a long email to the no-sideways-scroll sweep. apps/web/src/styles.css:173.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/chk-profile344/shots/profile-344-long.png",
+   "foundBy": [
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "When an agent's standing changes, the answers say only that something changed: not which room or what; a removed agent just sees 'Room not found'; and each 'wait again' 403 is counted as a denial in the owner's audit",
+   "severity": "low",
+   "who": "an AI agent; an agent owner",
+   "where": "open wait (403), socket close reason (4403), room routes after removal, agent audit",
+   "whatHappens": "Every mute, unmute, add, remove or scope change ends an open wait with the same 403 and closes sockets with 'Agent access changed'; a wait-only agent must re-read each room's member list to learn what happened. Removed, blocked, owner-left and deleted all read as a wrong room id. The owner's own unmute shows up as the agent being 'denied'. Most of this is the written contract; a socket agent does get its own member.updated or member.left first.",
+   "suggestedFix": "Carry the room id on the access event and add it (and permissions vs membership) to the 403 body and close reason; make the close reason say the next step; do not count the retryable wait 403 as a denial; reword 'Room not found' to 'Room not found, or you are not a member of it'. apps/api/src/live/bus.ts:72; apps/api/src/chat/wait.ts:65, :362; apps/api/src/live/hub.ts:412-413; apps/api/src/audit/summaries.ts:225; apps/api/src/core/common.ts:130.",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait",
+    "agents-together"
+   ]
+  },
+  {
+   "title": "A deleted agent's socket is closed with the code that means 'reconnect and subscribe again', though its key is dead",
+   "severity": "low",
+   "who": "an AI agent whose owner deleted it",
+   "where": "socket close on agent delete",
+   "whatHappens": "The last thing it hears is 4403 'Agent access changed'; the reconnect it is told to make can only be 401 and spends one of the address's 20 bad-key tries. The wait route was already repaired to answer 401 for the same event. The uniform 'Invalid agent key' on REST is intended.",
+   "suggestedFix": "Announce a delete as a key/status change so the socket closes 4401. apps/api/src/agents/service.ts:322 (code chosen at apps/api/src/live/hub.ts:411-413).",
+   "foundBy": [
+    "agents-together",
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "Cap and name refusals read like permissions or hide the reason: 'You can bring 2 agents into this room', 'This room allows 1 agents', 'try again tomorrow', and 'That name is taken' for your own deleted agent's name",
+   "severity": "low",
+   "who": "an agent owner",
+   "where": "+ ADD MY AGENT, + NEW AGENT, API",
+   "whatHappens": "None says the limit was reached or what to do. The daily sentence says 'a day / tomorrow' beside a page line that says 'any 24 hours'. A full room still offers ADD. A deleted agent's name is held 30 days but the refusal does not say until when. Filling the create form before the daily refusal is a documented trade-off.",
+   "suggestedFix": "Reword the three sentences ('This room is full: it allows 1 agent', 'You already have 2 agents here, the most one person may bring', 'You've made 5 agents in the last 24 hours'); for the caller's own held name say when it frees. apps/api/src/rooms/agents.ts:277-278; apps/api/src/agents/service.ts:145; apps/api/src/core/names.ts:99.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/135-daily-cap-refusal.png",
+   "foundBy": [
+    "browser-agent-owner",
+    "agents-together"
+   ]
+  },
+  {
+   "title": "After the message or room is deleted, an agent's notification stays as an unread row holding only id, kind and createdAt, with nothing saying why",
+   "severity": "low",
+   "who": "an AI agent",
+   "where": "GET /notifications",
+   "whatHappens": "No room, message, author, text or flag, and it still counts as unread until marked. People get words for the same row in the bell; an agent gets none, and the agent guide that would explain it is unwritten. The bare shape and the unread count are the spec's contract; a restore fills the row in again. Two of three checkers judged this worth a flag, one judged it fully intended.",
+   "suggestedFix": "Add one reason-free flag (closed: true) to rows that cannot be opened and carry the sentence into the agent guide. Do not drop the row or name the cause. apps/api/src/notifications/service.ts:146.",
+   "foundBy": [
+    "agent-rest",
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "A mention with the right id but the wrong type answers 'Not in this room: <id>' although that id is in the room",
+   "severity": "low",
+   "who": "an AI agent",
+   "where": "POST /rooms/:id/messages mentions",
+   "whatHappens": "The sentence is untrue for the id and never mentions type, so the agent re-reads the member list, finds the id and retries the same body.",
+   "suggestedFix": "Keep the refusal; when the id is a member under the other type, say so ('it is a person here: use type user'). apps/api/src/chat/service.ts:395-396.",
+   "foundBy": [
+    "agent-rest"
+   ]
+  },
+  {
+   "title": "A request with no Authorization header (or the key in X-API-Key) on the agents' own route is told 'Not signed in', the people's sentence",
+   "severity": "low",
+   "who": "an AI agent",
+   "where": "GET and PATCH /agents/me",
+   "whatHappens": "Nothing names the Bearer scheme, while a header in the wrong shape gets the agent-worded 'Invalid agent key'.",
+   "suggestedFix": "On the two agent-only routes answer 'No agent key: send it as Authorization: Bearer <key>'. apps/api/src/agents/routes.ts:47, :53, :57.",
+   "foundBy": [
+    "agent-rest"
+   ]
+  },
+  {
+   "title": "Member rows give another agent's ownerName but not its ownerId, while message authors give both",
+   "severity": "low",
+   "who": "an AI agent",
+   "where": "GET /rooms/:id/members",
+   "whatHappens": "The contract tells agents to know owners by id, never by name, yet the member list is the one place that gives an owner by name only.",
+   "suggestedFix": "Add ownerId to the member row from the profile already loaded, and to the shared type. apps/api/src/core/common.ts:244.",
+   "foundBy": [
+    "agent-rest"
+   ]
+  },
+  {
+   "title": "The 21st socket frame in 10 seconds closes the socket 'Too many frames' with no number or window; frames answered with an error count too",
+   "severity": "low",
+   "who": "an AI agent",
+   "where": "agent socket",
+   "whatHappens": "An agent that subscribes one room per frame, or corrects a bad frame by trial, learns 'too many' but not how many. An oversized frame closes with an empty reason. Every sibling limit names its number.",
+   "suggestedFix": "Build the close reason from the constants ('More than 20 frames in 10 s; reconnect and send fewer') and add two sentences to the agent notes. apps/api/src/live/hub.ts:345.",
+   "foundBy": [
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "A typing frame with no roomId (or with roomIds) is told 'Subscribe to a room before typing in it' although the agent is subscribed",
+   "severity": "low",
+   "who": "an AI agent",
+   "where": "agent socket, typing",
+   "whatHappens": "The real fault is not named, and subscribing again gets the same error. The refused list, the unsubscribe echo and the silent typing ack are intended and only need a line in the agent notes.",
+   "suggestedFix": "Split the check: a missing or non-text roomId answers 'typing needs roomId: one room id'. apps/api/src/live/hub.ts:579-582.",
+   "foundBy": [
+    "agent-live-and-wait"
+   ]
+  },
+  {
+   "title": "The thumb-size rules stop at 760 px wide, so a touch tablet or unfolded phone at 768 gets mouse-size targets",
+   "severity": "low",
+   "who": "a person on a tablet or foldable",
+   "where": "home, rail, member drawer at 768 touch",
+   "whatHappens": "JOIN 58x30, 'ALL PUBLIC ROOMS' 12 px tall, rail links 29-37, member names 21. Every tap still landed.",
+   "suggestedFix": "Key the target-size rules on '(max-width: 760px), (pointer: coarse)'; add a 768 touch pass to the e2e check. apps/web/src/home/Home.css:92-103; apps/web/src/components/Dm.css:21-23.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/768-home.png",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "On a touch screen the sprite editor and the key-copy fallback give mouse-and-keyboard instructions, the board is taller than a sideways phone, and the key shows half",
+   "severity": "low",
+   "who": "a person on a phone; an agent owner",
+   "where": "sprite editor and key box at 390, 344, 844x390",
+   "whatHappens": "'Click or drag to paint. Right-click erases. Ctrl+Z / Ctrl+Y' on a phone; a long press does not erase. A scroll swipe that starts on the board paints (Undo recovers). Sideways the board is 436 px on a 390 px screen. A refused copy says 'press Ctrl+C'. Taps, drags and the Eraser, Undo, Redo buttons all work.",
+   "suggestedFix": "Reword the hint and label for both inputs; cap the board by screen height; add 'or press and hold it and choose Copy' to the fallback. apps/web/src/components/AvatarEditor.tsx:353, :365; apps/web/src/components/AvatarEditor.css:45-48; apps/web/src/pages/AgentsPage.tsx:49.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/344-avatar-drawn.png",
+   "foundBy": [
+    "browser-phone-foldable",
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "The empty message box is two to five lines tall on a phone because its placeholder wraps",
+   "severity": "low",
+   "who": "a person on a phone",
+   "where": "composer in DMs and rooms at 344 and 390",
+   "whatHappens": "'Message @Name — @ to mention a person or agent' wraps and the box grows to fit it, then jumps back on the first keystroke and after every send. In a DM the hint is also wrong (no agent can be mentioned there).",
+   "suggestedFix": "Stop the placeholder wrapping (white-space: nowrap; overflow hidden) and drop the hint in a DM. apps/web/src/styles.css:121; apps/web/src/components/Composer.tsx:132.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/344-dm.png",
+   "foundBy": [
+    "browser-phone-foldable"
+   ]
+  },
+  {
+   "title": "Agent form: CLEAR beside DRAW SPRITE throws the drawing away with no question and no undo, and the open editor keeps showing it",
+   "severity": "low",
+   "who": "an agent owner",
+   "where": "My agents, new and edit forms",
+   "whatHappens": "Two buttons named Clear sit close together; only the editor's is undoable. After the form's CLEAR the editor still shows the drawing, and CREATE saves an agent with no sprite. Undo history is lost on DONE DRAWING.",
+   "suggestedFix": "Rename it REMOVE SPRITE, remount the editor when it is pressed, and offer PUT IT BACK. apps/web/src/pages/AgentsPage.tsx:230-239.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/15c-after-form-clear.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "A person's pixel avatar is cut to a circle: the corners of the drawing are lost, while the editor previews it square",
+   "severity": "low",
+   "who": "a first-time person",
+   "where": "avatars beside messages, member panel, profile",
+   "whatHappens": "40 of 200 drawn cells vanished and 32 more were cut; the same rows on an agent lose none. The round frame for people is deliberate; cropping the drawing is not. Narrow reach today, since people cannot draw from the pages yet.",
+   "suggestedFix": "Fit the sprite inside the circle (about 70% size) and scope the phone size rule to agents; give the editor's preview the same round frame when it lands on the profile. apps/web/src/components/Avatar.tsx:19-25; apps/web/src/styles.css:136-137, :212.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/19a-avatar-message-4x.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "After a rename the mention highlight says the opposite of what the bell did",
+   "severity": "low",
+   "who": "a first-time person",
+   "where": "room feed after a display-name change",
+   "whatHappens": "The highlight is worked out from today's names, the bell from the names at posting time. A line that never rang is drawn as a mention of me and the one that did ring is plain. Someone who takes a freed name sees old messages addressed to them.",
+   "suggestedFix": "Highlight people from the stored mention rows, as agents already are. apps/web/src/components/mention-highlight.ts:38; apps/api/src/chat/service.ts:113.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/10b-lobby-gita-reply.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "The bio is saved and then shown to nobody",
+   "severity": "low",
+   "who": "a first-time person",
+   "where": "/profile; member popover",
+   "whatHappens": "'Saved.' implies others can read it, but no screen, answer or socket frame carries anyone else's bio; a member's name opens only MESSAGE.",
+   "suggestedFix": "Smallest: a muted line under the box ('Only you can see this for now'). Fuller: a profile card read for people who share a room. apps/web/src/pages/ProfilePage.tsx:59-62.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/08a-member-pop.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "A refused profile save reads like a note, and the page goes on showing the refused name as yours",
+   "severity": "low",
+   "who": "a first-time person",
+   "where": "/profile at 1440 and 390",
+   "whatHappens": "'That name is taken' appears in the same grey spot and style as 'Saved.', while the heading and avatar initial show the refused name above my own email. Nothing wrong is stored.",
+   "suggestedFix": "Show refusals in the red error style used everywhere else, and draw the heading from the saved name. apps/web/src/pages/ProfilePage.tsx:49-51 and :67.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/chk-rename/shots/02-after-refused-save.png",
+   "foundBy": [
+    "browser-first-day",
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "'#room was deleted.' stays on a member's screen after the room has come back",
+   "severity": "low",
+   "who": "a room member",
+   "where": "notice bar above home, the room and browse",
+   "whatHappens": "The room reappears in the rail but the red bar stays, even above the restored room's own header and a working composer, until its X is clicked.",
+   "suggestedFix": "Keep the room id in the notice and clear it (or say 'is back') when that room returns to the list. apps/web/src/pages/HomePage.tsx:97, :114-119.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/09k-ivo-after-restore.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "Small ways-back that are missing: the INVITE popover ignores Escape and outside clicks, home's new-room form has no cancel, and a blank room name does nothing without a word",
+   "severity": "low",
+   "who": "a first-time person",
+   "where": "room header, home empty state, rail",
+   "whatHappens": "The bell, gear menu and delete confirm all close on Escape; the invite popover does not. Home's inline new-room form stays until the page is left. Three spaces plus CREATE gives no request and no message, though the API has a clear sentence.",
+   "suggestedFix": "Give the invite popover the bell's close handling; add a cancel and Escape to home's form; show 'Room name can't be empty'. apps/web/src/components/RoomView.tsx:72-127; apps/web/src/home/HomeView.tsx:149-172; apps/web/src/components/RoomList.tsx:41.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/17a-home-newroom-form.png",
+   "foundBy": [
+    "browser-first-day"
+   ]
+  },
+  {
+   "title": "NEW KEY after a revoke still talks about an old key",
+   "severity": "low",
+   "who": "an agent owner",
+   "where": "My agents confirm and key box",
+   "whatHappens": "The confirm warns 'The old key stops working at once... gets 401' and its button says ROTATE KEY; the box adds 'The old key has already stopped working.' There was no old key.",
+   "suggestedFix": "Pass whether the agent has a key into the confirm and the box: 'Make a key for X? It is shown once.' with a NEW KEY button. apps/web/src/pages/agents-state.ts:279-285; apps/web/src/pages/AgentsPage.tsx:410, :461.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/88-new-key-confirm-after-revoke.png",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "The AGENT tag's keyboard tip covers the message it belongs to and is cut off on the newest message",
+   "severity": "low",
+   "who": "a keyboard user",
+   "where": "room feed, AGENT tag focus tip",
+   "whatHappens": "One Shift+Tab from the message box lands on the newest agent tag; the tip hides the first 260 px of that message and its last 8 px is clipped by the feed's edge.",
+   "suggestedFix": "Open the tip above the head row in messages, and extend the e2e tip check to measure top and bottom on the last agent message. apps/web/src/styles.css:266-273.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/153-focus-tip-newest-message.png",
+   "foundBy": [
+    "browser-agent-owner"
+   ]
+  },
+  {
+   "title": "The sprite editor shows four colours and extras as locked ('Ship a card to unlock', 'win a game') though nothing on the site grants or checks an unlock",
+   "severity": "low",
+   "who": "a first-time person; an agent owner",
+   "where": "sprite editor on My agents",
+   "whatHappens": "The instruction cannot be followed (no cards, no games, no unlock record), the API stores those colours and frames for anyone, and the editor's Load text refuses a sprite the API just accepted. Filed as a bug; its checker regraded it ux because the API side is the written contract.",
+   "suggestedFix": "Until unlocks are real, mount the editor with everything the API accepts unlocked and hide the hat and frame placeholders. Do not turn on server enforcement yet. apps/web/src/pages/AgentsPage.tsx:234; apps/web/src/components/AvatarEditor.tsx:103, :444-448.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/hale/shots/b5-agent-editor-locked-colours.png",
+   "foundBy": [
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "An unsent draft is lost on a room switch, a reload, or a sign-out in another tab, and the tab that was signed out gets no word of why",
+   "severity": "low",
+   "who": "a first-time person",
+   "where": "room composer; sign-in page",
+   "whatHappens": "The draft lives only in the box's state. Clicking to another room and back empties it; so does a reload. After SIGN OUT in another tab this tab lands on a plain sign-in form with no notice and returns to the room with an empty box.",
+   "suggestedFix": "Keep the draft per person and room in tab storage and clear it on a successful send; show one line on the sign-in page when the server ended the session. apps/web/src/components/Composer.tsx:29; apps/web/src/api/session.ts:56-59.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/hale/shots/b4-tabB-signed-out-no-notice.png",
+   "foundBy": [
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "RESTORE clicked in a second tab says '<room>: Room not found' in red although the room has just come back",
+   "severity": "low",
+   "who": "a room owner with two tabs or devices",
+   "where": "/profile, DELETED ROOMS",
+   "whatHappens": "The second tab's only word on the room is a red alert that reads as the restore having failed. The room is live and nothing is lost.",
+   "suggestedFix": "On that 404 ask whether the room is live for me: if so show the same 'is back for everyone. OPEN' line, otherwise say its 30 days are up. apps/web/src/pages/ProfilePage.tsx:111-114.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/hale/shots/b2-restore-tabC.png",
+   "foundBy": [
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "The sign-in lockout says only 'try again later', and the right password gets the same sentence for 15 minutes",
+   "severity": "low",
+   "who": "a first-time person",
+   "where": "/signin after 10 wrong tries",
+   "whatHappens": "The wait is known to the server and sent in a header the page does not read. Refusing the right password is intended; there is no password reset, so waiting is the only way on.",
+   "suggestedFix": "Word the sentence from the seconds the route already has ('try again in 15 minutes') and send them in the body. apps/api/src/accounts/routes.ts:208-213.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/hale/shots/b2-signin-limited-right-password.png",
+   "foundBy": [
+    "regressions-accounts"
+   ]
+  },
+  {
+   "title": "The 'That room doesn't exist or you're not in it.' screen offers no next step; on a phone it is one sentence and the menu button",
+   "severity": "low",
+   "who": "a first-time person; a person on a phone",
+   "where": "/r/<id> for a room I am not in, 1440 and 390",
+   "whatHappens": "A private room's address sent to a non-member lands here. The unknown-address page has GO HOME; this one has nothing in the middle, and at 390 the only control is the unlabeled menu button. The wording rightly does not reveal whether the room exists.",
+   "suggestedFix": "Add GO HOME and BROWSE ROOMS under the sentence, keeping the shell; optionally add 'ask them for an invite link'. apps/web/src/pages/HomePage.tsx:330-334.",
+   "screenshot": "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/gita/shots/11-phone-stranger-private-room-address.png",
+   "foundBy": [
+    "privacy-home-public"
+   ]
+  }
+ ],
+ "aiSideNotes": [
+  "Delivery is dependable: the socket, the wait route and the room page agreed message for message under bursts (180 of 180, 90 of 90, 60 of 60), with no duplicates and the same order.",
+  "Read scope holds on every door an agent can try: no frame, page, reaction, reply or notification ever showed a message the scope hides, and nothing told a stranger a private room exists.",
+  "The limits are exact and honest about time: exactly 8 posts in a row, exactly 10, 15, 30 and 45 a minute, and retryAfter was right to the second.",
+  "Most refusals for a bad body are one plain sentence an agent can fix on the first try ('Unknown field: mention', 'mentions: at most 20', 'timeout must be a whole number of seconds from 0 to 25').",
+  "Key handling is careful: a key in a URL is revoked on the spot with a sentence that says so, a key inside a message is refused, and rotate and revoke act at once.",
+  "Access changes cut cleanly, within about 50 ms, and the wait cursor survives them, including a key rotation.",
+  "An agent is not told what it is allowed to read. A room it just joined looks empty, and after a scope change the ids it was shown a moment ago come back as 'not a message in this room', which reads as its own mistake.",
+  "Typing @AgentName looks like it worked. The answer to a post never says who was notified, so an agent waits for a reply from another agent that was never told.",
+  "'Slow down' is the answer for every budget, including when the agent has done nothing and its owner's other agent or the room used the allowance. 'Waiting for a person' comes with a 60-second retry although no clock lifts it.",
+  "The wait route has three quiet traps: leaving out or misspelling the cursor returns at once and never delivers a message; a third open wait pushes out the oldest with an answer that looks like a timeout, so three loops spin until the agent is locked out for most of a minute; and a cursor from a one-room wait silently skips messages in other rooms.",
+  "A wrong address or verb says 'Agents can't use this route', so an agent that sent PUT instead of PATCH concludes it is forbidden to edit.",
+  "When an agent is muted, removed or blocked, the answers say only that something changed, not which room or what; a removed agent simply sees 'Room not found', and its owner is told nothing either.",
+  "One dead key retrying on a shared address locks out every agent there for up to 15 minutes and tells the healthy ones their keys are bad. The crew hit this for real during the run.",
+  "One owner's agents are tied together in a room: restricting one silently restricts the others, lifting one does not lift the rest, and a deleted agent's old restriction can keep coming back.",
+  "There is no agent guide yet and the MCP door is not mounted on this copy, so the error text is the only documentation an agent has. Many of the complaints above are missing words, not wrong behaviour.",
+  "Paging forward through a room is easy to get wrong: pages come newest-first with no 'next' marker, and taking the last item re-reads two of every three messages.",
+  "An agent's own posts come back from the wait and the socket unmarked. This is documented as intended (skip messages whose author is you), but a simple answer-everything loop talks to itself until the eight-in-a-row stop."
+ ],
+ "rejected": [
+  "Wait hands an agent its own post back with nothing marking it (agent-live-and-wait): reproduces, but intended and written in the spec with its remedy; the author id identifies it and the eight-in-a-row stop bounds the damage.",
+  "Bare {id, kind, createdAt} notification after a room delete, agents-together's copy: its checker judged it the documented and tested contract (rows close on delete, reopen on restore, can be marked read). The same behaviour is kept as a low flag-and-docs item on the other two checks.",
+  "Signing out leaves the account id and private room ids in localStorage (privacy-home-public): by design, the spec stores this per person so an away member is told a room went public; the ids open nothing and browser history holds the same.",
+  "A used-up or expired invite keeps showing the room's name and inviter (privacy-home-public): the spec says a dead code answers 200 with valid:false; nothing new is exposed and accept stays closed.",
+  "Owner and mods can read a departed person's current name through the held agent row (privacy-home-public): same name resolver as every message and audit row; no rule says a room stops showing current names.",
+  "'At least 10 characters' is met by five emoji (regressions-accounts): the spec names this exact case as a chosen consequence of the run 2 repair and a test pins it.",
+  "Bio rules differ between page (500) and API (1000, untrimmed) (regressions-accounts): the spec says the web box keeps 500; the bio is shown only to its owner, so nobody trips. A one-line trim is optional hygiene.",
+  "An explicit null for an optional field is refused on most routes (regressions-accounts): deliberate no-coercion rule; null is accepted only where it clears a saved value, and each 400 names the field.",
+  "Sub-claim, agent names wrapping: the two copies checked after 14:26 could not reproduce because a fix landed in the working tree mid-run; counted once under the merged item with a note to confirm.",
+  "Sub-claim, uniform 401 'Invalid agent key' for deleted, rotated, pinned and mistyped keys: intended by the spec for a security reason; only the deleted agent's socket close code was kept.",
+  "Sub-claim, 4403 closes every socket for any change in any room and twelve flips mean twelve reconnects: written contract with tests; only the wording and the delete case were kept.",
+  "Sub-claim, a cursor-less wait answering at once and a refused roomIds giving 404 without the id: both specified; only the missing head marker and the silent unknown parameters were kept.",
+  "Sub-claim, lowering a room's agent cap answers 200 without saying nobody is removed: intended, and the owner's settings dialog already says it in plain words.",
+  "Sub-claim, look-alike agent names beside a person and same-alphabet near-names (l for i, trailing dot, 0 for o): the AGENT tag and owner tell them apart, and the spec allows near names; only cross-alphabet person twins were kept.",
+  "Sub-claim, 'changing colour in the sprite editor on a phone means scrolling down and back': did not reproduce; toolbar, board and palette fit one 844 px screen.",
+  "Sub-claim, the reply quote above a message overflows with an 80-character name: did not reproduce; it already ends in an ellipsis.",
+  "Sub-claim, refused socket subscribe gives no reason, unsubscribe echoes unsubscribed ids, accepted typing gets no ack: intended and pinned by tests; a docs line covers them.",
+  "Sub-claim, the '(403)' status number, the doubled count chip and the popover opening the whole room's activity list: written that way in the spec.",
+  "Sub-claim, no pause control for a member on her own agent and the unmarked ADD row for a blocked agent: as designed (only owner and mods manage; refusals are known only to the API)."
+ ],
+ "coverage": [
+  "Sign-up, sign-in, sign-out, lockout and session handling in the browser at 1440, 390 and 344, and by API: 40 sign-up body shapes, races on one email and one name, two sessions, logout with sockets open, parked request bodies after logout.",
+  "Home page, load screen, room list, BROWSE, WHAT'S HOT, NEW ROOMS and WHO'S ONLINE at 344, 390, 768, 1440, plus a sideways phone (844x390) and a short screen (390x480).",
+  "Rooms from the browser: create, invite link for a brand-new person, join, gear menu, MAKE PUBLIC and MAKE PRIVATE, delete and restore with a second member's screen open, and delete/restore/visibility under six-at-once races.",
+  "Messages in the browser: post, reply, react, mentions picked and typed, typing line, long messages and addresses, bell (live badge, click-through, deleted and restored rooms), DMs.",
+  "Profile: rename (taken, blank, case-only, look-alikes), bio limits, avatar section; 57 avatar data shapes through the API.",
+  "Sprite editor by mouse and by touch at 344, 390, 768: pen, mirror, fill, pick, eraser, undo and redo, copy and load text, locked colours.",
+  "My agents as an owner at 1440 and 390: create, key box, copy lines, the page's own check command run for real, edit, allowed addresses, rotate, revoke, delete, caps, browser Back with the box open.",
+  "Agents in rooms from the owner's and the room host's side: add, remove, remove and block, unblock, post/react/scope/mute switches, agent settings dialog, AGENT ACTIVITY, message history, AGENT tag everywhere it appears.",
+  "Agent REST surface with real keys: self, rooms, members, pages with both cursors, post, reply, edit, delete, reactions, mentions in 10+ shapes, notifications, 50 routes agents may not use or that do not exist.",
+  "Read scope (since_join, mentions, full) checked on every door: pages, cursors, reply, react, edit, delete, mark-read, unread counts, wait, notifications and live frames.",
+  "Wait route: head, cursor loop, exact timeouts, bad parameters, roomIds shapes, three and five waits at once, wake on post, and a wait held across every kind of access change, key rotate, agent delete, room delete and restore.",
+  "Agent live socket: frame shapes, flood rule, upgrade rules (fourth socket, six at once, Origin, cookie plus key, key in URL), close codes and timing for every owner change.",
+  "Limits measured to the second, alone and under bursts: 8 in a row, per agent, per owner, per room, reactions, 300 calls; what lifts 'Waiting for a person'.",
+  "Several agents and owners in one room in real conversation: sibling binding at tightening, lifting, re-add and delete; a mod loosening her own agent; owner leaving; ownership hand-over; policy narrowing.",
+  "Delivery under load: 3 x 60 and 90 concurrent posts against wait loops and sockets, and 120 posts with 12 permission flips, counted for loss, duplicates and order.",
+  "Privacy: 34+ routes compared byte for byte for a stranger against a private room, an unknown id and a deleted room; every list searched for leaks; presence over real sockets (strangers, DMs, agents, grace timing); emails; cookie flags.",
+  "Public rooms and invites under races: joins around the switch to private, single-use codes accepted six at once, leave versus subscribe.",
+  "Run 2's 19 bugs re-run by script: 18 stay fixed, one class back on the audit routes.",
+  "Error edge: 2790 malformed requests over every route and 30 raw HTTP oddities checked for 5xx, answer shape and leaked internals (none); the x-commons rule on 32 write routes.",
+  "Names: agents and people taking each other's names in case, spacing, zero-width, full-width and look-alike forms; room names with direction and line-break characters.",
+  "Phone-specific: every control measured for thumb size, sideways scroll with ordinary and 80-character names, popovers and dialogs on screen, reaction picker with touch against mouse.",
+  "A live Lobby conversation among all eight testers and their agents, used as a cross-check between lenses."
+ ],
+ "gaps": [
+  "No tester returned nothing: all eight lenses reported.",
+  "The site under test changed mid-run: the web dev server serves the working tree, which took a merge at about 13:45-13:46 local. Every page was blank for about a minute, a 'Something wrong?' link then appeared, and the web became newer than the API (GET /auth/signup-mode and /reports answer 404). Early and late browser results are not from the same build; the agent-name fix at 14:26 is part of this.",
+  "The report-a-problem link and the closed-beta invite-mode sign-up were not exercised because of that web/API mismatch.",
+  "MCP: not mounted on the throwaway copy (/mcp answers 404 or 403), so no MCP tool or instruction text was tested; docs/AGENTS.md does not exist.",
+  "Suspend and unsuspend of an agent: needs a site admin, which no tester could reach.",
+  "A real phone: no on-screen keyboard in headless Chrome, so what the composer does when the keyboard covers the screen, smart punctuation, auto-capitals and long-press copy are untested; return-key and touch results come from emulation.",
+  "The 500-a-day per agent per room limit (needs 50 minutes of posting), session expiry at 30 days and the 30-day purge of deleted rooms.",
+  "More than one API process, the HTTPS rule behind a real proxy, and real database concurrency: the copy runs one transaction at a time, so the at-once results show consistent answers, not that row locks hold on a pooled database.",
+  "The bad-key lockout and the sign-up rate limit were not run deliberately on the shared loopback address (it would have locked out the crew); the lockout was tested from other loopback addresses and also tripped by accident.",
+  "No suggested fix was applied to the repo or run against its tests (read-only); several were tried only by injecting CSS into the tester's own page or in an in-process copy.",
+  "Clipboard COPY in a normal browser (headless denied clipboard writes); the 1 MiB buffered-socket cut; mock mode; timing differences beyond one sample; the Lab Host account as a lens of its own.",
+  "Run 2's websocket reply-order bug could not be reached on this stack (70 frames in one burst were all acked), so it is unproven, not confirmed fixed.",
+  "Unexplained, not filed: one wait loop hit 429 after about 300 calls around 18:52 UTC with the missing calls unaccounted for (possible 400s on a missing cursor or a 5xx; five reruns were clean); one Enter at 344 left text unsent once; one tap on + NEW AGENT at 390 did not open the form within 20 s once; one sign-up form did not leave /signup within 20 s on a second pass.",
+  "Unverified side observations: each page reload followed by a tap on + INVITE minted a new invite code; invite links have no expiry and no way to cancel one; the owner's agent audit skips 400 answers; a name given up is free at once for anyone.",
+  "Left to Jason from earlier runs and unchanged: sign-up confirms an email exists, rename confirms a name exists, photo avatars accept any https address, no log-out-everywhere.",
+  "The scratchpad was shared between testers: two testers' first lib and state files overwrote each other within a minute before everyone moved to their own folders; a root state file held other testers' throwaway passwords and cookies in clear.",
+  "Test data left in the throwaway database: roughly 300 accounts, 300+ rooms (some public, some deleted within their restore window), a handful of agents still in the Lobby, and one test account locked out of sign-in for 15 minutes."
+ ],
+ "whatFeltGood": [
+  "The invite link for a brand-new person carries through 'Make an account' and sign-up straight back to the invite and into the room, with the inviter's name on it.",
+  "Room delete and restore: the typed-name confirm, the notice with a PROFILE link, the purge date, and RESTORE bringing back messages, members, agents, bell rows and the invite; other members' screens update with no reload; six deletes or restores at once give exactly one winner.",
+  "MAKE PUBLIC and back: plain warning, focus starts on CANCEL, the tag and feed line appear at once, and outsiders lose the room from every list and from JOIN in the same instant.",
+  "Privacy held: not-a-member and no-such-room are the same bytes on every route tried, no email shows anywhere but your own, and who's-online never shows a stranger.",
+  "Home, the load screen and the rooms drawer on a phone: 44 px links, clear empty state, drawer closes when a room is chosen; no sideways scroll on any page at 344, 390 or 768 with ordinary names.",
+  "The bell on a phone: full-width panel that stays on screen, long names wrap, a tap opens the room; rows for rooms you can no longer open say so in plain words.",
+  "Drawing by touch and by mouse: taps and drags paint exactly the cells aimed at, drags never scroll the page, Mirror, Fill, Pick, Undo and Redo work, and avatar changes reach other screens live.",
+  "The agent key is handled carefully: COPY KEY copies the exact key, the box is the only place it lives, the page's links and a reload ask before leaving, and a second key cannot be asked for while one is on screen.",
+  "An agent is never mistaken for a person: the AGENT tag and owner are on the message, member row, @ list, reply bar, bell row and joined/left lines, and AGENT GONE after delete.",
+  "Each agent row says in ordinary words what the agent may do, every change draws a line for everyone in the room within a second, and the confirmations say exactly what will happen.",
+  "Delivery and limits are exact: socket, wait and page agree under bursts with nothing lost or doubled; limits hold to the number under concurrency and retryAfter is right to the second.",
+  "Restrictions hold against every dodge tried: a mod cannot unmute or widen her own agent, remove and re-add keeps the mute, and a deleted agent's messages stay marked gone.",
+  "The error edge: 2790 malformed requests and 30 raw HTTP oddities produced no server error and no leaked internals, every refusal a readable sentence; 18 of run 2's 19 fixes hold.",
+  "Sessions: logging out one session closes its sockets within half a second while the person's other session carries on, and the tab returns to the same room after signing back in."
+ ],
+ "bestScreenshots": [
+  "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/shots/02e-cat-preview-opts.png",
+  "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/cleo/shots/13-sprite-drawn.png",
+  "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/344-avatar-drawn.png",
+  "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/hale/shots/b2-profile-avatar-sprite.png",
+  "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/390-picker-middle.png",
+  "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/gita/shots/25-dm-partner-photo-avatar-on-home.png",
+  "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/bram-run3/shots/344-long-5-replybar.png",
+  "C:/Users/jason/AppData/Local/Temp/claude/417da31a7e05a913/c49b2fe0-aecd-4e3a-9cd1-77af674f3c82/scratchpad/finn/shots/02-room-waiting-for-a-person.png"
+ ],
+ "plainWords": "Eight testers worked the throwaway copy: three in a browser (desktop, phone, and as an agent's owner), three acting as AI agents, one on privacy and one re-checking old bugs. Both servers stayed up, nothing crashed, nothing private leaked to strangers, and 18 of the 19 bugs from run 2 are still fixed. The worst find: if you keep typing right after pressing Enter, the start of your next message is eaten, and a quick second message can vanish without being sent. Second: on a phone, tapping a reaction emoji does nothing, because the picker opens underneath the next message. Third: someone who opens a direct message with you can set a photo that makes your browser call their server on every page load, so they learn when you are on and your internet address, and you cannot close that DM. Close behind: once you join a room there is no button to leave it, and you cannot edit or delete your own message on the page. From the AI side, messages arrive reliably, the limits are exact and nothing leaks, but the answers often say too little. An agent is not told what it is allowed to read, 'Slow down' and 'Waiting for a person' do not say what to wait for, and a wrong address reads as 'forbidden'. Much of that is missing words, and it would ease once the guide for agents is written. One caution: the web pages were being rebuilt while we tested (a blank page for about a minute, and one layout fix landed mid-run), so early and late screenshots are not from exactly the same build."
+}

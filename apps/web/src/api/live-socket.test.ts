@@ -342,6 +342,32 @@ describe("watchSessionEnd (the app's answer to a 4001)", () => {
     watch.stop();
   });
 
+  it("a sign-out the server answered forgets this browser's room visibility maps; one that failed keeps them (repair 2026-12-02)", async () => {
+    const data = new Map([["commons.seenVisibility.u1", '{"r1":"private"}'], ["commons.seenVisibility.u0", "{}"], ["other", "x"]]);
+    const store = { get length() { return data.size; }, key: (i: number) => [...data.keys()][i] ?? null, removeItem: (k: string) => { data.delete(k); } };
+    const setMe = vi.fn();
+    await expect(signOut({ logout: async () => { throw new TypeError("Failed to fetch"); } }, () => undefined, setMe, store)).rejects.toThrow();
+    expect(data.size).toBe(3); // still signed in: nothing forgotten
+    await signOut({ logout: async () => undefined }, () => undefined, setMe, store);
+    expect([...data.keys()]).toEqual(["other"]);
+    expect(setMe).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("a session the server ended (the re-check's 401) forgets them too (repair 2026-12-02)", async () => {
+    const data = new Map([["commons.seenVisibility.u1", '{"r1":"public"}']]);
+    const store = { get length() { return data.size; }, key: (i: number) => [...data.keys()][i] ?? null, removeItem: (k: string) => { data.delete(k); } };
+    const live = new LiveSocket();
+    const setMe = vi.fn();
+    const watch = watchSessionEnd({ onSessionEnded: (fn) => live.onSessionEnded(fn), me: vi.fn().mockRejectedValue(new ApiRequestError(401, "Not signed in")), resumeLive: () => live.resume() }, setMe, store);
+    live.add(["r1"], () => undefined);
+    FakeWs.all[0].open();
+    FakeWs.all[0].drop(SESSION_ENDED_CLOSE);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setMe).toHaveBeenLastCalledWith(undefined);
+    expect(data.size).toBe(0);
+    watch.stop();
+  });
+
   it("after a sign-out that failed, the next sign-in in the tab is not signed out by the old re-check's late 401", async () => {
     const live = new LiveSocket();
     let failMe: (e: unknown) => void = () => undefined;
@@ -422,7 +448,7 @@ describe("LiveSocket: onRefused (room delete repair, 2026-12-02)", () => {
 
 describe("LiveSocket: a page that goes away closes its socket (WHO'S ONLINE repair, 2026-12-02)", () => {
   // Why: a person who sent their tab to another address stayed under WHO'S ONLINE. The hub now pings and cuts a socket
-  // that stops answering (apps/api live/heartbeat.test.ts); the page also says goodbye itself on pagehide (1001), so the
+  // that stops answering (apps/api live/heartbeat.test.ts); the page also says goodbye itself on pagehide (1000; a page may not send 1001), so the
   // hub hears it at once, and a page the back/forward cache brings back dials again and re-reads what it missed.
   it("pageHidden closes the socket (with a code a page may use) and dials nothing while hidden; pageShown dials again as a reconnect", () => {
     const live = new LiveSocket();

@@ -17,6 +17,10 @@
 // it lands on the picture and does nothing; from the moment it starts to leave (the fade) the same spot is the control's
 // (step 9b, at 1440 where the rail shows). WHO'S ONLINE when a tab is sent to another address without closing it: the
 // other person's list drops it within 30 s (step 6b2). The waits use the shared e2e/lib/load-screen.mjs.
+// Repair (2026-12-02, testers + verifiers): step 9b also presses real keys: while the picture covers the page the app's
+// root is inert and Tab reaches nothing under it (Tab then Enter used to open a rail link). And 9b no longer depends on
+// the machine's speed: its probe is installed before the navigation and the room list is held until the check releases
+// it (underThePicture). `--probe=N` runs step 9b alone N times in a row.
 // Why: the slice's "done" is this check; the rules are unit-tested (src/home/*.test.ts, api live/presence.test.ts).
 // How: like public-rooms.mjs it binds NO fixed port. The API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite
 // preview` take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway profiles in
@@ -34,7 +38,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { build, preview } from "vite";
-import { clickLandsOn, gotoReady } from "./lib/load-screen.mjs";
+import { clickLandsOn, gotoReady, signedIn } from "./lib/load-screen.mjs";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -65,7 +69,7 @@ function freePort() {
   });
 }
 
-async function waitFor(url, ms = 60_000) {
+async function waitFor(url, ms = 180_000) { // 180 s: a loaded machine took over 60 s to start the API (2026-12-02)
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
@@ -112,6 +116,8 @@ async function browserAt(label, viewport) {
     if (ctl.hold && req.method() === "GET" && u.pathname === "/api/v1/rooms") {
       const h = ctl.hold;
       if (h.fail) return void req.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Internal error" }) });
+      // {until: promise}: held until the check says so (step 9b), however slow the machine is.
+      if (h.until) return void h.until.then(() => req.continue().catch(() => undefined));
       return void setTimeout(() => req.continue().catch(() => undefined), h.ms);
     }
     // A refused JOIN (the limiter's 429) and a failed read of the public lists, on demand.
@@ -138,7 +144,7 @@ async function clickText(page, selector, text) {
   await h.asElement().click();
 }
 
-async function signup(page, name, email) {
+async function signup(page, name, email, { waitGone = true } = {}) {
   // Repair (2026-12-02, reviewer): a cold load of /signup shows the load screen (a full-screen layer that takes the
   // clicks) until the session check answers; a click on CREATE ACCOUNT under it never submitted the form.
   await page.waitForFunction(() => !document.querySelector(".loadscreen"), { timeout: T });
@@ -147,6 +153,9 @@ async function signup(page, name, email) {
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', "home-page-password-123");
   await clickText(page, "button", "CREATE ACCOUNT");
+  // Repair (2026-12-02, under load): then off /signup and the picture gone, so the caller's next click isn't under it
+  // (step 1 looks at the picture itself and passes waitGone: false).
+  if (waitGone) await signedIn(page);
 }
 
 async function noSidewaysScroll(page, what) {
@@ -258,6 +267,125 @@ async function startReal() {
   return { base };
 }
 
+/**
+ * Hold the load screen up until the check says so (repair 2026-12-02, under load: the photographs of the picture held
+ * the room list on a 1.2 / 1.5 s timer, and on a loaded machine the picture had started to leave, or was gone, before
+ * the check measured it: ".loadscreen-card has no size" at 1024). The room list is held until release(), and in pages
+ * loaded meanwhile the load gate's 4 s cap timer is stretched (its setTimeout(…, 4000): the cap is step 9's check), so
+ * the picture stays until release however slow the machine is. Call before the navigation the picture belongs to.
+ */
+async function holdPicture(who) {
+  let release;
+  who.ctl.hold = { until: new Promise((r) => { release = r; }) };
+  const script = await who.page.evaluateOnNewDocument(() => {
+    const realSetTimeout = window.setTimeout;
+    window.__stretchCap = true;
+    window.setTimeout = function (fn, ms, ...rest) { return realSetTimeout.call(window, fn, window.__stretchCap && ms === 4000 ? 600_000 : ms, ...rest); };
+  });
+  return async () => {
+    release();
+    who.ctl.hold = null;
+    // The page lives on (a sign-in is no reload): stop stretching in it too, or its socket's 4 s reconnect backoff
+    // would wait 10 minutes (step 6c timed out on exactly that before this line).
+    await who.page.evaluate(() => { window.__stretchCap = false; }).catch(() => undefined);
+    await who.page.removeScriptToEvaluateOnNewDocument(script.identifier).catch(() => undefined);
+  };
+}
+
+/**
+ * Step 9b: what the picture lets through, by mouse and by keyboard. With the room list held, the picture covers the page:
+ * the app's root is inert; Tab presses reach no control under it (it used to reach the rail's links, and Enter opened
+ * one: tester report 2026-12-02); a real click at the middle of the rail's AGENTS link lands on the picture and does
+ * nothing. The moment the picture starts to leave (its class "leaving") the root is no longer inert and that spot is the
+ * link's; a real click there opens /agents.
+ * Sturdy on a loaded machine (repair 2026-12-02: the old step's wait on window.__fadeHit timed out 3 of 3 runs under
+ * load): (1) the probe that records the first frame of the fade is installed with evaluateOnNewDocument BEFORE the
+ * navigation, so no class change can happen before it exists (the old one was installed by page.evaluate after the
+ * picture was up and could miss it); (2) the room list is held until this function releases it (the old 2.5 s timer
+ * ran while a slow machine was still on the covering checks, so the picture could start to leave before the probe was
+ * in); (3) in the probe's page the load gate's 4 s cap is stretched (only its 4000 ms timers), so the picture stays up
+ * until the release, not until the clock runs out. The cap itself is step 9's check. Returns one line for the log.
+ */
+async function underThePicture(A, base) {
+  const { page } = A;
+  let release;
+  A.ctl.hold = { until: new Promise((r) => { release = r; }) };
+  const probe = await page.evaluateOnNewDocument((sel) => {
+    const realSetTimeout = window.setTimeout;
+    window.__stretchCap = true;
+    window.setTimeout = function (fn, ms, ...rest) { return realSetTimeout.call(window, fn, window.__stretchCap && ms === 4000 ? 600_000 : ms, ...rest); };
+    const p = (window.__probe = { fadeHit: "not seen", inertAtFade: null, phases: [] });
+    const t0 = performance.now();
+    let last = "";
+    new MutationObserver(() => {
+      const ls = document.querySelector(".loadscreen");
+      const phase = !ls ? "none" : ls.classList.contains("leaving") ? "leaving" : "covering";
+      if (phase !== last && (last || phase !== "none")) { p.phases.push(`${phase}@${Math.round(performance.now() - t0)}ms`); last = phase; }
+      if (phase !== "leaving" || p.fadeHit !== "not seen") return;
+      const el = document.querySelector(sel);
+      if (!el) { p.fadeHit = `no ${sel}`; return; }
+      const b = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      p.fadeHit = hit?.closest(".loadscreen") ? "picture" : hit && el.contains(hit) ? "control" : `other: ${hit?.className}`;
+      p.inertAtFade = !!document.getElementById("root")?.inert;
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  }, ".agents-link");
+  try {
+    await page.goto(`${base}/`);
+    await page.waitForSelector(".loadscreen:not(.leaving)");
+    await page.waitForSelector(".agents-link");
+    // The keyboard: real Tab presses from the top of the page; any focus inside the app's root is a control under the
+    // picture. If one is the AGENTS link, Enter is pressed on it as a person would (that opened /agents before the fix).
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    const reached = [];
+    for (let i = 0; i < 25; i++) {
+      await page.keyboard.press("Tab");
+      const f = await page.evaluate(() => {
+        const a = document.activeElement;
+        if (!a || a === document.body || !document.getElementById("root")?.contains(a)) return null;
+        return { what: a.getAttribute("aria-label") || a.textContent?.trim().slice(0, 30) || a.tagName, agents: a.matches(".agents-link") };
+      });
+      if (!f) continue;
+      reached.push(f.what);
+      if (f.agents) { await page.keyboard.press("Enter"); break; }
+    }
+    if (!reached.length) await page.keyboard.press("Enter");
+    await sleep(300);
+    const afterKeys = await page.evaluate(() => ({ path: location.pathname, covering: !!document.querySelector(".loadscreen:not(.leaving)") }));
+    if (reached.length || afterKeys.path !== "/") {
+      throw new Error(`while the load screen covers the page, Tab reached ${reached.length} control(s) under it (${reached.join(" | ")}) and Enter left the page at ${afterKeys.path}`);
+    }
+    if (!afterKeys.covering) throw new Error(`the load screen left before the keyboard check ended (phases ${JSON.stringify(await page.evaluate(() => window.__probe?.phases))})`);
+    const inert = await page.evaluate(() => !!document.getElementById("root")?.inert);
+    if (!inert) throw new Error("while the load screen covers the page, the app's root is not inert");
+    // The mouse.
+    const covering = await clickLandsOn(page, ".agents-link");
+    if (covering !== "picture") throw new Error(`while the load screen covers the page, a click on AGENTS lands on: ${covering}`);
+    const spot = await page.$eval(".agents-link", (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+    await page.mouse.click(spot.x, spot.y);
+    await sleep(300);
+    const stillThere = await page.evaluate(() => ({ path: location.pathname, covering: !!document.querySelector(".loadscreen:not(.leaving)") }));
+    if (stillThere.path !== "/") throw new Error(`a click under the covering load screen reached the link (now at ${stillThere.path})`);
+    if (!stillThere.covering) throw new Error(`the load screen left before the blocked click could be checked (phases ${JSON.stringify(await page.evaluate(() => window.__probe?.phases))})`);
+    // Release the room list: the picture starts to leave; the probe saw that first frame.
+    release();
+    await page.waitForFunction(() => window.__probe.fadeHit !== "not seen" || window.__probe.phases.at(-1)?.startsWith("none"), { timeout: T })
+      .catch(async () => { throw new Error(`the fade never began after the release (phases ${JSON.stringify(await page.evaluate(() => window.__probe?.phases))})`); });
+    const p = await page.evaluate(() => window.__probe);
+    if (p.fadeHit !== "control") throw new Error(`once the load screen starts to leave, a click on AGENTS lands on: ${p.fadeHit} (phases ${JSON.stringify(p.phases)})`);
+    if (p.inertAtFade) throw new Error("the app's root was still inert at the first frame of the fade");
+    await page.mouse.click(spot.x, spot.y);
+    await page.waitForFunction(() => location.pathname === "/agents", { timeout: T });
+    return `the load screen, a click and the keyboard: covering, the root was inert, 25 Tab presses reached no control under it and Enter did nothing, a real click on AGENTS landed on the picture; at the first frame of the fade (phases ${p.phases.join(" ")}) the root was not inert and the spot was the link's, and the click opened /agents`;
+  } finally {
+    release();
+    A.ctl.hold = null;
+    await page.evaluate(() => { window.__stretchCap = false; }).catch(() => undefined);
+    await page.removeScriptToEvaluateOnNewDocument(probe.identifier).catch(() => undefined);
+    await gotoReady(page, `${base}/`).catch(() => undefined);
+  }
+}
+
 /** The whole flow at one width (1440: the rail shows; 390: the rail is a drawer). Fresh people each time. */
 async function realFlow(base, [w, h]) {
   const stamp = `${Date.now()}`.slice(-6);
@@ -267,15 +395,15 @@ async function realFlow(base, [w, h]) {
   const C = await browserAt(`c-${w}`, { width: w, height: h });
   const names = { A: `Avery${w}`, B: `Blake${w}`, C: `Casey${w}` };
 
-  // 1. Sign-up: the load screen (its room list held 1.2 s so it can be seen), then home with the no-rooms art.
+  // 1. Sign-up: the load screen (its room list held until it is photographed), then home with the no-rooms art.
+  const releaseA = await holdPicture(A);
   await A.page.goto(`${base}/signup`);
   await A.page.waitForFunction(() => !document.querySelector(".loadscreen"), { timeout: T }); // a cold load of /signup leaves at once
-  A.ctl.hold = { ms: 1200 };
-  await signup(A.page, names.A, `avery-${w}-${stamp}@example.test`);
+  await signup(A.page, names.A, `avery-${w}-${stamp}@example.test`, { waitGone: false });
   await A.page.waitForSelector(".loadscreen");
   const shot = await A.page.$eval(".loadscreen img", (i) => ({ src: i.currentSrc, alt: i.getAttribute("alt") }));
   await A.page.screenshot({ path: join(outDir, `home-flow-load-${w}.png`) });
-  A.ctl.hold = null;
+  await releaseA();
   await atHome(A.page);
   await A.page.waitForFunction(() => !document.querySelector(".loadscreen"), { timeout: T });
   await A.page.waitForSelector('.home .empty-state img[src="/art/empty-no-rooms.jpg"]');
@@ -474,46 +602,8 @@ async function realFlow(base, [w, h]) {
   await atHome(A.page);
   log(`${w}: a hung room list: the load screen left after ${capped.gone - capped.seen} ms; a failed one: the error page ("${failed.text.replace(/\s+/g, " ").trim().slice(0, 50)}…"), TRY AGAIN went home`);
 
-  // 9b. The picture and a click (repair 2026-12-02). With the room list held, the picture covers the page: a real click
-  // at the middle of the rail's AGENTS link lands on the picture and does nothing. The moment it starts to leave (the
-  // class "leaving" appears: recorded inside the page, so the fade's 450 ms can't be missed) that spot is the link's, and
-  // a real click there opens /agents. Only where the rail shows (at 390 it is a drawer behind ☰).
-  if (w >= 1024) {
-    A.ctl.hold = { ms: 2500 };
-    await A.page.evaluate(() => { window.__fadeHit = undefined; });
-    await A.page.goto(`${base}/`);
-    await A.page.waitForSelector(".loadscreen:not(.leaving)");
-    await A.page.waitForSelector(".agents-link");
-    await A.page.evaluate(() => {
-      window.__fadeHit = "not seen";
-      const mo = new MutationObserver(() => {
-        if (!document.querySelector(".loadscreen.leaving")) return;
-        const el = document.querySelector(".agents-link");
-        const b = el.getBoundingClientRect();
-        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-        window.__fadeHit = hit?.closest(".loadscreen") ? "picture" : hit && el.contains(hit) ? "control" : `other: ${hit?.className}`;
-        mo.disconnect();
-      });
-      mo.observe(document, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
-    });
-    const covering = await clickLandsOn(A.page, ".agents-link");
-    if (covering !== "picture") throw new Error(`while the load screen covers the page, a click on AGENTS lands on: ${covering}`);
-    const spot = await A.page.$eval(".agents-link", (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
-    await A.page.mouse.click(spot.x, spot.y);
-    await sleep(300);
-    const stillThere = await A.page.evaluate(() => ({ path: location.pathname, covering: !!document.querySelector(".loadscreen:not(.leaving)") }));
-    if (stillThere.path !== "/") throw new Error(`a click under the covering load screen reached the link (now at ${stillThere.path})`);
-    if (!stillThere.covering) throw new Error("the load screen left before the blocked click could be checked (hold longer)");
-    A.ctl.hold = null;
-    await A.page.waitForFunction(() => window.__fadeHit !== "not seen", { timeout: T });
-    const fadeHit = await A.page.evaluate(() => window.__fadeHit);
-    if (fadeHit !== "control") throw new Error(`once the load screen starts to leave, a click on AGENTS lands on: ${fadeHit}`);
-    await A.page.mouse.click(spot.x, spot.y);
-    await A.page.waitForFunction(() => location.pathname === "/agents", { timeout: T });
-    await gotoReady(A.page, `${base}/`);
-    await atHome(A.page);
-    log(`${w}: the load screen and a click: covering, a real click on AGENTS landed on the picture and did nothing; from the first frame of the fade the spot was the link's, and the click opened /agents`);
-  }
+  // 9b. The picture, a click and the keyboard (repairs 2026-12-02). Only where the rail shows (at 390 it is a drawer).
+  if (w >= 1024) log(`${w}: ${await underThePicture(A, base)}`);
 
   for (const who of [A, B, C]) {
     // Expected: the signed-out GET /me before sign-up (401) and the unknown address's... nothing else.
@@ -566,14 +656,14 @@ async function screenSizes(base) {
   for (const [w, h] of SIZES) {
     await P.page.setViewport({ width: w, height: h });
     // The load screen (a cold load, the room list held so it can be photographed).
-    P.ctl.hold = { ms: 1500 };
+    const releaseP = await holdPicture(P);
     await P.page.goto(`${base}/`);
-    await P.page.waitForSelector(".loadscreen");
+    await P.page.waitForSelector(".loadscreen:not(.leaving)");
     await noSidewaysScroll(P.page, `load screen ${w}`);
     await onScreen(P.page, ".loadscreen-card", `load screen card ${w}`);
     const art = await P.page.$eval(".loadscreen img", (i) => i.currentSrc.split("/").pop());
     await P.page.screenshot({ path: join(outDir, `home-load-${w}.png`) });
-    P.ctl.hold = null;
+    await releaseP();
     await atHome(P.page);
     await P.page.waitForFunction(() => !document.querySelector(".loadscreen"), { timeout: T });
     await waitSection(P.page, "home-online", `Quinn`);
@@ -674,7 +764,10 @@ async function screenSizes(base) {
   // Repair (2026-12-02, reviewer): a failed read of the public lists says so with RETRY (it left LOADING… for good).
   await P.page.setViewport({ width: 1440, height: 900 });
   P.ctl.failPublic = true;
-  await P.page.goto(`${base}/`);
+  // Repair (2026-12-02, under load): wait for the load screen to go before RETRY is pressed. The public lists fail at
+  // once (intercepted) while the room list may still be on its way, so on a loaded machine RETRY was pressed under the
+  // picture, did nothing, and the wait below timed out (home run 2 of 10 under load, 2026-12-02).
+  await gotoReady(P.page, `${base}/`);
   await atHome(P.page);
   await P.page.waitForFunction(() => document.querySelectorAll(".home .home-load-failed").length === 2, { timeout: T });
   if (await P.page.$(".home-pair .home-loading")) throw new Error("a failed public read still shows LOADING…");
@@ -727,10 +820,28 @@ try {
   mkdirSync(outDir, { recursive: true });
   log(`screenshots go to ${outDir}`);
   const { base } = await startReal();
-  for (const size of [[1440, 900], [390, 844]]) await realFlow(base, size);
-  for (const line of await screenSizes(base)) log(line);
-  await mockFlow();
-  console.log("HOME PASS: at 1440 and 390: sign-up showed the load screen then home with the no-rooms art; a room made from home showed \"Say hi\" and its card; made public, a second person found it under WHAT'S HOT and NEW ROOMS and joined from home; each saw the other under WHO'S ONLINE and a third person who shares no room saw neither and wasn't seen; the card's unread rose and cleared; home <-> room kept one socket; an unknown address showed the error page; a reload on a room stayed there; the load screen left at the 4 s cap and gave way to the error page on a failure. Five widths: home, load screen, error page fit. Mock mode.");
+  const probeArg = process.argv.find((a) => a.startsWith("--probe="));
+  if (probeArg) {
+    // node apps/web/e2e/home.mjs --probe=10: step 9b alone, N times in a row on one signed-up person, each result printed.
+    const n = Number(probeArg.slice("--probe=".length)) || 1;
+    const A = await browserAt("probe", { width: 1440, height: 900 });
+    await A.page.goto(`${base}/signup`);
+    await signup(A.page, `Probe${`${Date.now()}`.slice(-4)}`, `probe-${Date.now()}@example.test`);
+    await atHome(A.page);
+    let ok = 0;
+    for (let i = 1; i <= n; i++) {
+      const t = Date.now();
+      try { const line = await underThePicture(A, base); log(`probe ${i}/${n} PASS (${Date.now() - t} ms): ${line}`); ok++; }
+      catch (e) { log(`probe ${i}/${n} FAIL (${Date.now() - t} ms): ${e instanceof Error ? e.message : e}`); }
+    }
+    if (ok !== n) throw new Error(`step 9b passed ${ok} of ${n}`);
+    console.log(`HOME PROBE PASS: step 9b passed ${ok} of ${n} in a row`);
+  } else {
+    for (const size of [[1440, 900], [390, 844]]) await realFlow(base, size);
+    for (const line of await screenSizes(base)) log(line);
+    await mockFlow();
+    console.log("HOME PASS: at 1440 and 390: sign-up showed the load screen then home with the no-rooms art; a room made from home showed \"Say hi\" and its card; made public, a second person found it under WHAT'S HOT and NEW ROOMS and joined from home; each saw the other under WHO'S ONLINE and a third person who shares no room saw neither and wasn't seen; the card's unread rose and cleared; home <-> room kept one socket; an unknown address showed the error page; a reload on a room stayed there; the load screen left at the 4 s cap and gave way to the error page on a failure. Five widths: home, load screen, error page fit. Mock mode.");
+  }
 } catch (e) {
   failed = true;
   console.error("HOME FAIL:", e instanceof Error ? e.stack : e);

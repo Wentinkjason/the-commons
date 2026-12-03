@@ -55,6 +55,9 @@ import type {
   SentReport,
   SignupModeView,
   SiteInviteView,
+  PersonProfile,
+  AgentProfile,
+  SiteNumbers,
 } from "@commons/shared";
 import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -185,6 +188,11 @@ export interface CommonsApi {
   sendReport(req: SendReportRequest): Promise<SentReport>;
   listReports(state?: "open" | "closed" | "all"): Promise<ReportsPage>;
   closeReport(reportId: string): Promise<ReportView>;
+  /** Profiles (2026-12-02): a person's and an agent's page; 404 for an unknown id and a page I may not open alike. */
+  getPersonProfile(userId: string): Promise<PersonProfile>;
+  getAgentProfile(agentId: string): Promise<AgentProfile>;
+  /** Site numbers (2026-12-02): GET /admin/numbers, counts only; site admins (anyone else: 404). */
+  siteNumbers(): Promise<SiteNumbers>;
 }
 
 // ---------------------------------------------------------------- HTTP implementation
@@ -681,6 +689,9 @@ export const httpApi: CommonsApi = {
   sendReport: (req) => request("POST", "/reports", req),
   listReports: (state = "open") => request("GET", `/admin/reports?state=${enc(state)}`),
   closeReport: (id) => request("POST", `/admin/reports/${enc(id)}/close`),
+  getPersonProfile: (id) => request("GET", `/users/${enc(id)}/profile`),
+  getAgentProfile: (id) => request("GET", `/agents/${enc(id)}/profile`),
+  siteNumbers: () => request("GET", "/admin/numbers"),
 };
 
 export const USE_MOCK = import.meta.env.VITE_MOCK !== "0";

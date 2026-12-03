@@ -16,7 +16,10 @@ describe("joinPublicRoom", () => {
   });
   it("a 404 says the room isn't open to join any more, and marks it gone (the caller re-reads)", async () => {
     const out = await joinPublicRoom({ joinRoom: async () => { throw new ApiRequestError(404, "Room not found"); } }, room);
-    expect(out).toEqual({ ok: false, gone: true, message: "#lobby isn't open to join any more." });
+    expect(out).toEqual({
+      ok: false, gone: true, message: "#lobby isn't open to join any more.",
+      next: "Someone in the room can send you an invite link (+ INVITE in the room's header).", // repair 2026-12-02
+    });
   });
   it("the join limiter's 429 passes its own sentence through", async () => {
     const out = await joinPublicRoom({ joinRoom: async () => { throw new ApiRequestError(429, JOIN_TOO_FAST_TEXT); } }, room);

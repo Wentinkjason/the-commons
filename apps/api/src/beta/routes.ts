@@ -6,6 +6,7 @@
 //   POST /api/v1/admin/invites/:id/revoke      site admins
 //   GET  /api/v1/admin/reports?state=          site admins
 //   POST /api/v1/admin/reports/:id/close       site admins
+//   (GET /api/v1/admin/numbers, site admins: beta/numbers.ts, behind siteAdminGate below)
 // Sign-up itself stays in accounts/routes.ts (it reads the mode and the limiter there).
 // Why: the admin routes must look like they don't exist to anyone but a site admin, agents included, so they are
 // flagged for agents (the auth hook lets a key through) and every caller meets siteAdminOnly first, in onRequest: before
@@ -31,12 +32,12 @@ export interface BetaOptions {
   reportLimiter: LoginLimiter;
 }
 
-export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
-  const { ctx, now } = opts;
-  const meta = (ip: string) => ({ ip });
-
-  /** 404 unless the caller is a person with users.is_site_admin (read now, from the database). */
-  const siteAdminOnly = async (req: FastifyRequest, reply: FastifyReply) => {
+/**
+ * The admin routes' onRequest: 404 unless the caller is a person with users.is_site_admin (read now, from the database).
+ * Exported for beta/numbers.ts (GET /admin/numbers), so every admin route meets the one gate.
+ */
+export function siteAdminGate(ctx: Ctx) {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
     if (!req.actor) return reply.code(404).send({ error: NOT_FOUND });
     try {
       await requireSiteAdmin(ctx, req.actor);
@@ -46,6 +47,12 @@ export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
     }
     req.actorRequired = true; // a write's session is checked again once its body is in (core/edge.ts, run 2 bug 2)
   };
+}
+
+export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
+  const { ctx, now } = opts;
+  const meta = (ip: string) => ({ ip });
+  const siteAdminOnly = siteAdminGate(ctx);
   // A fresh options object per route: Fastify hooks (app.ts refuseUpgradesOffTheHub) rewrite a route's onRequest.
   const admin = () => ({ onRequest: siteAdminOnly, config: { agents: true } });
 

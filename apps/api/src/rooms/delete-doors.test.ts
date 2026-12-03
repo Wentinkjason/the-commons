@@ -11,7 +11,9 @@
 // (its line then fails as unknown).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RouteOptions } from "fastify";
-import type { CreatedAgentKey, DeletedRoom, NotificationsPage, RoomSummary } from "@commons/shared";
+import { eq } from "drizzle-orm";
+import type { CreatedAgentKey, DeletedRoom, NotificationsPage, RoomSummary, SiteNumbers } from "@commons/shared";
+import { users } from "../db/schema.js";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
@@ -236,6 +238,37 @@ const DOORS: Record<string, Door> = {
   "POST /api/v1/admin/invites/:id/revoke": noRoom((w) => w.p.req("POST", `admin/invites/${w.agentId}/revoke`), 404),
   "GET /api/v1/admin/reports": noRoom((w) => w.p.req("GET", "admin/reports"), 404),
   "POST /api/v1/admin/reports/:id/close": noRoom((w) => w.p.req("POST", `admin/reports/${w.agentId}/close`), 404),
+  // Profiles (2026-12-02): a deleted room is no shared room (the owner and the member share nothing else, so each other's
+  // pages are the 404 again) and it is on nobody's page, their own included; the agent's key still reads its owner.
+  "GET /api/v1/users/:id/profile": async (w) => {
+    const res = await w.o.req("GET", `users/${w.p.id}/profile`);
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "Profile not found" });
+    await noRoom((x) => x.p.req("GET", `users/${x.p.id}/profile`), 200)(w);
+    await noRoom((x) => x.o.req("GET", `users/${x.o.id}/profile`), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", `users/${x.p.id}/profile`), 200)(w);
+    expect((await bearer(w.key, "GET", `users/${w.o.id}/profile`)).statusCode).toBe(404);
+  },
+  "GET /api/v1/agents/:id/profile": async (w) => {
+    expect((await w.o.req("GET", `agents/${w.agentId}/profile`)).statusCode).toBe(404);
+    await noRoom((x) => x.p.req("GET", `agents/${x.agentId}/profile`), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", `agents/${x.agentId}/profile`), 200)(w);
+  },
+  // Site numbers (2026-12-02, beta/numbers.ts): counts only. 404 to a member and to the agent's key; a site admin's
+  // answer counts the room as deleted-and-restorable and never names it (beta/numbers.test.ts has the rest).
+  "GET /api/v1/admin/numbers": async (w) => {
+    await noRoom((x) => x.p.req("GET", "admin/numbers"), 404)(w);
+    expect((await bearer(w.key, "GET", "admin/numbers")).statusCode).toBe(404);
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, w.m.id));
+    try {
+      let body = "";
+      await noRoom(async (x) => { const r = await x.m.req("GET", "admin/numbers"); body = r.body; return r; }, 200)(w);
+      expect((JSON.parse(body) as SiteNumbers).rooms.deletedRestorable).toBeGreaterThanOrEqual(1);
+      expect(body).not.toContain(w.name);
+    } finally {
+      await db.update(users).set({ isSiteAdmin: false }).where(eq(users.id, w.m.id));
+    }
+  },
   // The socket: a subscribe to the deleted room is refused (no membership); room.deleted itself is in delete.test.ts.
   "GET /ws": async (w) => {
     const res = await w.p.req("GET", "/ws"); // a plain GET, no upgrade: the hub's own 404

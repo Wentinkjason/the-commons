@@ -4,8 +4,7 @@
 // other person's bell ("in a direct message"); a rename reaches the open DM's header, the message author, and the
 // DIRECT row live with no reload; and at phone width the header (person + bell + members) and the rooms drawer
 // (rooms + DIRECT) both fit on screen.
-// SAFE BY CONSTRUCTION (a live room runs on 3000/5180): its own ports (default API 3419, web 5419, refused if they
-// are on the protected list), a throwaway PGlite dir (never apps/api/.data), vite in-process with configFile: false
+// SAFE BY CONSTRUCTION (a live room runs on 3000/5180): its own ports (free ones it picks, never a protected one), a throwaway PGlite dir (never apps/api/.data), vite in-process with configFile: false
 // (vite.config.ts's proxy to :3000 is never loaded), and it stops only the processes it started (by pid).
 // Run:   node apps/web/e2e/together.mjs        (needs Chrome at CHROME_PATH, default the standard Windows path)
 // Output (a temp folder; with --mockups, docs/mockups): together-phone.png (B's DM at 390x844 after the rename), together-drawer.png (B's drawer).
@@ -13,6 +12,7 @@
 // PORT/PGLITE_DIR env names change.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,10 +21,22 @@ import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-scr
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 
-const PROTECTED = new Set([3000, 5180, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
-const API_PORT = Number(process.env.TOGETHER_API_PORT ?? 3419);
-const WEB_PORT = Number(process.env.TOGETHER_WEB_PORT ?? 5419);
-if (PROTECTED.has(API_PORT) || PROTECTED.has(WEB_PORT)) throw new Error("refusing a protected port");
+// Repair (2026-12-02, verifier): free ports picked at start, like the newer checks (it bound 3419/5419, which a second
+// run or another program may hold); TOGETHER_API_PORT / TOGETHER_WEB_PORT still pin them. 3111, 5181, 5182 added to the
+// protected list (other things on this machine own them).
+const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
+let API_PORT;
+let WEB_PORT;
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = createNetServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => (PROTECTED.has(port) ? freePort().then(resolve, reject) : resolve(port)));
+    });
+  });
+}
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -41,7 +53,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function portFree(port) {
   try { await fetch(`http://127.0.0.1:${port}/`); return false; } catch { return true; }
 }
-async function waitFor(url, ms = 60_000) {
+async function waitFor(url, ms = 180_000) { // 180 s: a loaded machine took over 60 s to start the API (2026-12-02)
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
@@ -108,6 +120,9 @@ const fitsAcross = (page, selector) =>
   }));
 
 async function main() {
+  API_PORT = process.env.TOGETHER_API_PORT ? Number(process.env.TOGETHER_API_PORT) : await freePort();
+  WEB_PORT = process.env.TOGETHER_WEB_PORT ? Number(process.env.TOGETHER_WEB_PORT) : await freePort();
+  if (PROTECTED.has(API_PORT) || PROTECTED.has(WEB_PORT)) throw new Error("refusing a protected port");
   if (!(await portFree(API_PORT)) || !(await portFree(WEB_PORT))) throw new Error(`port ${API_PORT} or ${WEB_PORT} is busy`);
   const pgdir = mkdtempSync(join(tmpdir(), "commons-together-pglite-"));
   temps.push(pgdir);

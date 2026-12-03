@@ -57,6 +57,13 @@
       "when": 1796232005880,
       "tag": "0007_closed_beta",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796254388384,
+      "tag": "0008_profiles",
+      "breakpoints": true
     }
   ]
 }

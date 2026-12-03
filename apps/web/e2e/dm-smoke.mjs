@@ -6,8 +6,7 @@
 // gets an unread badge live; B at PHONE width opens the rooms drawer, opens the DM, reads it; A's MESSAGE again
 // reopens the same DM.
 //
-// SAFE BY CONSTRUCTION (a live room runs on 3000/5180): its own ports (default API 3417, web 5417, refused if they
-// are on the protected list), its own throwaway PGlite dir (PGLITE_DIR, never apps/api/.data), vite started
+// SAFE BY CONSTRUCTION (a live room runs on 3000/5180): its own ports (free ones it picks, never a protected one), its own throwaway PGlite dir (PGLITE_DIR, never apps/api/.data), vite started
 // in-process with configFile: false so vite.config.ts's proxy to :3000 is never loaded, and it stops only the
 // processes it started (by pid). Throwaway Chrome profiles in temp folders.
 // Run:   node apps/web/e2e/dm-smoke.mjs        (needs Chrome at CHROME_PATH, default the standard Windows path)
@@ -16,6 +15,7 @@
 // dev server's PORT/PGLITE_DIR env names change.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,10 +24,22 @@ import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-scr
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 
-const PROTECTED = new Set([3000, 5180, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
-const API_PORT = Number(process.env.DM_SMOKE_API_PORT ?? 3417);
-const WEB_PORT = Number(process.env.DM_SMOKE_WEB_PORT ?? 5417);
-if (PROTECTED.has(API_PORT) || PROTECTED.has(WEB_PORT)) throw new Error("refusing a protected port");
+// Repair (2026-12-02, verifier): free ports picked at start, like the newer checks (it bound 3417/5417, which a second
+// run or another program may hold); DM_SMOKE_API_PORT / DM_SMOKE_WEB_PORT still pin them. 3111, 5181, 5182 added to the
+// protected list (other things on this machine own them).
+const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
+let API_PORT;
+let WEB_PORT;
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = createNetServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => (PROTECTED.has(port) ? freePort().then(resolve, reject) : resolve(port)));
+    });
+  });
+}
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -43,7 +55,7 @@ const log = (...a) => console.log(`[dm-smoke ${new Date().toISOString().slice(11
 async function portFree(port) {
   try { await fetch(`http://127.0.0.1:${port}/`); return false; } catch { return true; }
 }
-async function waitFor(url, ms = 60_000) {
+async function waitFor(url, ms = 180_000) { // 180 s: a loaded machine took over 60 s to start the API (2026-12-02)
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
@@ -103,6 +115,9 @@ const textIn = (page, selector, text) =>
   page.waitForFunction((s, t) => [...document.querySelectorAll(s)].some((el) => el.textContent?.includes(t)), { timeout: T }, selector, text);
 
 async function main() {
+  API_PORT = process.env.DM_SMOKE_API_PORT ? Number(process.env.DM_SMOKE_API_PORT) : await freePort();
+  WEB_PORT = process.env.DM_SMOKE_WEB_PORT ? Number(process.env.DM_SMOKE_WEB_PORT) : await freePort();
+  if (PROTECTED.has(API_PORT) || PROTECTED.has(WEB_PORT)) throw new Error("refusing a protected port");
   if (!(await portFree(API_PORT)) || !(await portFree(WEB_PORT))) throw new Error(`port ${API_PORT} or ${WEB_PORT} is busy`);
   const pgdir = mkdtempSync(join(tmpdir(), "commons-dmsmoke-pglite-"));
   temps.push(pgdir);

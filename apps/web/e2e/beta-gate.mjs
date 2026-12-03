@@ -25,7 +25,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import puppeteer from "puppeteer-core";
+import puppeteer from "./lib/chrome.mjs"; // puppeteer-core, launching without a failed Windows logon
 import { build, preview } from "vite";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -63,7 +63,7 @@ function freePort() {
   });
 }
 
-async function waitFor(url, ms = 60_000) {
+async function waitFor(url, ms = 180_000) { // 180 s: a loaded machine took over 60 s to start the API (2026-12-02)
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
@@ -133,6 +133,7 @@ async function signupPage(page, url) {
   await page.goto(url);
   await noLoadScreen(page);
   await page.waitForFunction((t) => document.querySelector(".invite-only")?.textContent?.trim() === t, { timeout: T }, INVITE_ONLY);
+  await page.waitForFunction((t) => document.querySelector(".invite-only-next")?.textContent?.trim() === t, { timeout: T }, INVITE_ONLY_NEXT);
   await page.waitForSelector('input[name="inviteCode"]');
 }
 
@@ -155,7 +156,19 @@ async function inShell(page) {
   await page.waitForSelector(".roomlist");
 }
 
-const errorIs = (page, text) => page.waitForFunction((t) => document.querySelector(".form-error")?.textContent?.trim() === t, { timeout: T }, text);
+/**
+ * The error box's sentence is `text` (its next-step line, components/RefusalText.tsx, aside). Repair (2026-12-02,
+ * testers): the code sentence must also say where codes come from (INVALID_NEXT).
+ */
+const errorIs = (page, text) => page.waitForFunction((t, invalid, invalidNext) => {
+  const box = document.querySelector(".form-error");
+  if (!box) return false;
+  const next = box.querySelector(".refusal-next")?.textContent ?? "";
+  const main = box.textContent.slice(0, box.textContent.length - next.length).trim();
+  return main === t && (t !== invalid || next === invalidNext);
+}, { timeout: T }, text, INVALID, INVALID_NEXT);
+const INVALID_NEXT = "Codes come from the site's admins; each works a set number of times and some expire. Ask the person who invited you for a fresh link.";
+const INVITE_ONLY_NEXT = "You need an invite code from someone already here: the link they send fills it in.";
 
 async function noSidewaysScroll(page, what) {
   const fit = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth, w: innerWidth }));

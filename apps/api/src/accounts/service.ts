@@ -14,8 +14,9 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
-  BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, INVITE_CODE_INVALID, PASSWORD_MAX, PASSWORD_MIN, nameCharsProblem, nameKey, type Actor,
-  type Me, type SignupMode,
+  BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, INVITE_CODE_INVALID, PASSWORD_MAX, PASSWORD_MIN, PROFILE_VISIBILITIES, VISIBILITY_BAD,
+  nameCharsProblem, nameKey, normalizeSignature, validateLinks, type Actor, type Me, type ProfileLink, type ProfileVisibility,
+  type SignupMode,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { auditLog, users } from "../db/schema.js";
@@ -86,8 +87,27 @@ export function toMe(u: UserRow): Me {
     avatar: parseAvatar(u.avatar),
     bio: u.bio,
     createdAt: u.createdAt.toISOString(),
+    profileVisibility: u.profileVisibility === "everyone" ? "everyone" : "rooms",
+    links: storedLinks(u.links),
+    signature: u.signature,
     ...(u.isSiteAdmin ? { isSiteAdmin: true as const } : {}), // closed beta gate: the web's admin links
   };
+}
+
+/**
+ * The stored links column as the wire list (written only through validateLinks; anything else reads as none), each
+ * rebuilt as { label, url, kind }: jsonb keeps an object's keys in its own order, so the same list compares equal.
+ * Repair 2026-12-02 (review "privacy-and-links", finding 6): a second lock. Each stored entry is checked again by the
+ * same validator and one that fails (a row written by hand, an older rule) is dropped, never served.
+ */
+export function storedLinks(v: unknown): ProfileLink[] {
+  if (!Array.isArray(v)) return [];
+  const out: ProfileLink[] = [];
+  for (const l of v as Partial<ProfileLink>[]) {
+    const one = validateLinks([{ label: l?.label, url: l?.url, kind: l?.kind }]);
+    if (one.ok) out.push(one.value[0]);
+  }
+  return out;
 }
 
 function isUniqueViolation(err: unknown): boolean {
@@ -168,7 +188,14 @@ export async function logout(db: Db, actor: Actor, sessionId: string, meta: Requ
   });
 }
 
-type ProfilePatch = { displayName?: string; avatar?: unknown; bio?: string | null };
+type ProfilePatch = {
+  displayName?: string; avatar?: unknown; bio?: string | null;
+  profileVisibility?: string; links?: unknown; signature?: unknown;
+};
+
+/** Profiles (2026-12-02): the PATCH /me fields that are rate-limited (PROFILE_SAVES_PER_HOUR) and no-ops when unchanged. */
+export const PROFILE_FIELDS = ["profileVisibility", "links", "signature"] as const;
+export const touchesProfileFields = (patch: object) => PROFILE_FIELDS.some((k) => k in patch);
 
 /** PATCH /me's write; the new row. */
 export async function updateProfile(db: Db, names: Readonly<NameGate>, actor: Actor, patch: ProfilePatch, meta: RequestMeta): Promise<UserRow> {
@@ -196,8 +223,26 @@ export async function updateProfileChange(
     set.avatar = a.value;
   }
   if (patch.bio !== undefined) set.bio = patch.bio;
+  // Profiles (2026-12-02): worded by the shared validator (packages/shared/src/profile.ts), the web's own check.
+  const profile: { profileVisibility?: ProfileVisibility; links?: ProfileLink[]; signature?: string | null } = {};
+  if (patch.profileVisibility !== undefined) {
+    if (!(PROFILE_VISIBILITIES as readonly string[]).includes(patch.profileVisibility)) throw new AccountError(400, VISIBILITY_BAD);
+    profile.profileVisibility = patch.profileVisibility as ProfileVisibility;
+  }
+  if (patch.links !== undefined) {
+    const v = validateLinks(patch.links);
+    if (!v.ok) throw new AccountError(400, v.error);
+    profile.links = v.value;
+  }
+  if (patch.signature !== undefined) {
+    const v = normalizeSignature(patch.signature);
+    if (!v.ok) throw new AccountError(400, v.error);
+    profile.signature = v.value;
+  }
   // Fastify's ajv strips unknown keys (removeAdditional) after minProperties passed, so {email} arrives as {}.
-  if (Object.keys(set).length === 0) throw new AccountError(400, "Nothing to update (displayName, avatar, bio)");
+  if (Object.keys(set).length === 0 && Object.keys(profile).length === 0) {
+    throw new AccountError(400, "Nothing to update (displayName, avatar, bio, profileVisibility, links, signature)");
+  }
   return db.transaction(async (tx) => {
     // The whole row, under the lock: PATCH /me compares it with the result to decide whether to announce (run 2, bug 6;
     // the row the auth hook read when the request's head arrived can be older than a save that committed since).
@@ -213,6 +258,12 @@ export async function updateProfileChange(
     }
     // The same for a bio stored when 1000 code points were allowed: re-sending it unchanged is not a new bio.
     if (set.bio != null && set.bio !== before.bio && set.bio.length > BIO_MAX) throw new AccountError(400, BIO_LONG);
+    // Profiles: a new field equal to what is stored is no write and no audit field (same-value writes are no-ops). The
+    // older fields keep their behaviour: every save of them is audited (accounts/profile-live.test.ts expects it).
+    if (profile.profileVisibility !== undefined && profile.profileVisibility !== before.profileVisibility) set.profileVisibility = profile.profileVisibility;
+    if (profile.links !== undefined && JSON.stringify(profile.links) !== JSON.stringify(storedLinks(before.links))) set.links = profile.links;
+    if (profile.signature !== undefined && profile.signature !== before.signature) set.signature = profile.signature;
+    if (Object.keys(set).length === 0) return { before, user: before };
     const [user] = await tx.update(users).set(set).where(eq(users.id, actor.id)).returning();
     if (!user) throw new AccountError(404, "No such user");
     // Phase 2: 409 when taken. Claimed only when the name's key changes (repair): the web profile page sends the name

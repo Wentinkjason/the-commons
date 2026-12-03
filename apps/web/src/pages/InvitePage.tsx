@@ -1,20 +1,31 @@
 // /invite/:code — preview the room, then accept (POST /invites/:code/accept) and land in it.
 // Not signed in? RequireAuth sends you to /signin?next=/invite/<code> and back here after.
+// Repair (2026-12-02, testers): an invite that is used up, expired or unknown says what to do next: who can make a new
+// link and where (components/refusal-help.ts; the API's sentences are unchanged).
 import type { InvitePreview } from "@commons/shared";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
+import { inviteGoneHelp, inviteMissingHelp, type Refusal } from "../components/refusal-help";
+import { RefusalText } from "../components/RefusalText";
+
+/** A refused preview or accept, in words that say what to do next; anything else as the API words it. */
+function inviteRefusal(e: unknown, fallback: string): Refusal {
+  if (e instanceof ApiRequestError && e.status === 410) return inviteGoneHelp();
+  if (e instanceof ApiRequestError && e.status === 404) return inviteMissingHelp(e.message);
+  return { text: e instanceof Error && e.message ? e.message : fallback };
+}
 
 export function InvitePage() {
   const { code = "" } = useParams();
   const nav = useNavigate();
   const [invite, setInvite] = useState<InvitePreview>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Refusal>();
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api.previewInvite(code).then(setInvite).catch((e) => setError(e instanceof Error ? e.message : "Couldn't load that invite."));
+    api.previewInvite(code).then(setInvite).catch((e) => setError(inviteRefusal(e, "Couldn't load that invite.")));
   }, [code]);
 
   async function accept() {
@@ -24,7 +35,7 @@ export function InvitePage() {
       const room = await api.acceptInvite(code);
       nav(`/r/${room.id}`, { replace: true });
     } catch (e) {
-      setError(e instanceof ApiRequestError && e.status === 410 ? "That invite has expired or been used up." : e instanceof Error ? e.message : "Couldn't join.");
+      setError(inviteRefusal(e, "Couldn't join."));
       setBusy(false);
     }
   }
@@ -44,11 +55,11 @@ export function InvitePage() {
             {invite.valid ? (
               <button className="btn pix" type="button" onClick={() => void accept()} disabled={busy}>{busy ? "…" : "▶ JOIN ROOM"}</button>
             ) : (
-              <p className="form-error">This invite has expired or been used up. Ask for a new one.</p>
+              !error && <p className="form-error"><RefusalText r={inviteGoneHelp()} /></p>
             )}
           </>
         )}
-        {error && <p className="form-error" role="alert">{error}</p>}
+        {error && <p className="form-error" role="alert"><RefusalText r={error} /></p>}
         <p className="small"><Link to="/">Back to my rooms</Link></p>
       </div>
     </main>

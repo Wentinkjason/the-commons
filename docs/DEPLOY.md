@@ -24,6 +24,11 @@ Every command below runs on the box, in a terminal over SSH, unless it says "on 
   1 GB; password hashing is the only CPU spike).
 - **System:** Ubuntu Server 24.04 LTS (the commands below assume it).
 - **Access:** add your SSH public key when you create it (no root password).
+- **On AWS (EC2):** a default VPC is `172.31.0.0/16`, and the compose file's own network is `172.31.89.0/24`, inside
+  the default subnet `172.31.80.0/20`. Before step 7, run `ip -4 route` on the box: if any line shows `172.31.`, change
+  the network in `infra/docker-compose.prod.yml` to a free range (its comment says how: the subnet, Caddy's
+  `ipv4_address` and the api's `TRUST_PROXY` together) before the first start. Other providers rarely use `172.31.`, but
+  the same check costs nothing.
 - **Name:** in your domain's DNS, add an `A` record (and `AAAA` if the box has an IPv6 address) pointing the name
   people will type (for example `commons.example.org`) at the box's address. Do this first: the certificate in step 8
   can't be issued until the name points at the box, and DNS can take a while.
@@ -161,6 +166,10 @@ dc up -d postgres
 dc ps                        # postgres: "healthy" after a few seconds
 ```
 
+> **Never run `dc down -v`** (or `docker compose down -v`, or `docker volume rm`/`prune` on this box). `-v` deletes the
+> volumes: `commons-prod_pgdata` is the whole database and `caddy_data` the certificates. There is no undo; only last
+> night's backup is left. To stop everything, `dc down` (no `-v`) keeps both.
+
 ## 8. Run the migrations, then start everything
 
 The API does not change the database schema by itself; this step does, and every update repeats it.
@@ -234,15 +243,85 @@ crontab -e
 17 3 * * * /home/commons/commons/infra/backup.sh >> /home/commons/backup.log 2>&1
 ```
 
-`backup.sh` dumps the database (`pg_dump -Fc`, compressed), checks the file isn't empty and that
-`pg_restore --list` can read it, keeps the newest 14, and exits non-zero saying why when anything fails. Check
-`~/backup.log` now and then (`tail ~/backup.log`): every night should say `backup ok`.
+`backup.sh` dumps the database (`pg_dump -Fc`, compressed) with `umask 077` (the dumps hold every message and account,
+so only the `commons` user can read them), checks the file isn't empty, that `pg_restore --list` can read its table of
+contents and that the whole archive reads back (`pg_restore --file=/dev/null`), keeps the newest 14, and exits non-zero
+saying why when anything fails. **These checks are not proof that a dump restores**: `--list` reads only the table of
+contents, and nothing short of a restore shows the data goes back in. The proof is the practice restore in step 15; do
+it before the beta and again after any change to `backup.sh`.
 
-**Copy dumps off the box** (a dead disk takes the backups with it). From your own computer, weekly:
+**A failed night must reach someone.** `backup.sh` leaves two markers in `/var/backups/commons`: `LAST-OK` (the time
+and the "backup ok" line of the last good run) and, after a failure, `BACKUP-FAILED` (when and why; removed by the next
+good run; written to `~/commons-BACKUP-FAILED` when the backup folder itself is the problem). Two ways to hear about it:
 
-```sh
-scp commons@<box address>:/var/backups/commons/$(ssh commons@<box address> 'ls -1 /var/backups/commons | tail -1') .
-```
+- **Mail from cron**, if the box can send mail (Ubuntu has no mail program by default: `sudo apt-get install -y
+  postfix` and pick "Internet Site", or a relay such as `msmtp-mta` set up for an account you own). Then put a
+  `MAILTO` line at the top of the crontab and let cron mail only failures (the log line keeps the good nights):
+
+  ```sh
+  MAILTO=you@example.org
+  17 3 * * * /home/commons/commons/infra/backup.sh >> /home/commons/backup.log 2>&1 || cat /var/backups/commons/BACKUP-FAILED ~/commons-BACKUP-FAILED 2>/dev/null
+  ```
+
+- **One line that says whether last night worked**, for a login message, a check from your own computer, or later the
+  admin page (not built: the API would need read access to the backup folder's two marker files):
+
+  ```sh
+  test ! -e /var/backups/commons/BACKUP-FAILED && test ! -e ~/commons-BACKUP-FAILED && find /var/backups/commons -name LAST-OK -mmin -1560 | grep -q . && echo "backup ok: $(cat /var/backups/commons/LAST-OK)" || echo "BACKUP PROBLEM: $(cat /var/backups/commons/BACKUP-FAILED ~/commons-BACKUP-FAILED 2>/dev/null || echo 'no good backup in the last 26 hours')"
+  ```
+
+  To see it at every login, append that line to `~/.bashrc` on the box.
+
+**Copy dumps off the box** (a dead disk takes the backups with it). Two ways, both from a machine that is not the box:
+
+1. By hand from your own computer, weekly (the newest dump):
+
+   ```sh
+   scp commons@<box address>:/var/backups/commons/$(ssh commons@<box address> 'ls -1 /var/backups/commons | grep -E "^commons-.*\.dump$" | tail -1') .
+   ```
+
+2. **A scheduled pull from a second machine** (a home server, a NAS, an always-on PC) every night after 03:17, keeping
+   its own newest 14. Give that machine its own SSH key and let the box accept it **only for reading the backup
+   folder** (rrsync comes with Ubuntu's rsync package; check `ls /usr/bin/rrsync` on the box):
+
+   ```sh
+   # on the second machine (Linux; `head -n -14` is GNU)
+   ssh-keygen -t ed25519 -f ~/.ssh/commons_backup_pull -N ""
+   cat ~/.ssh/commons_backup_pull.pub          # copy this line
+   # on the box, as commons: one line in ~/.ssh/authorized_keys (the copied key after the options)
+   command="/usr/bin/rrsync -ro /var/backups/commons",restrict ssh-ed25519 AAAA... commons-backup-pull
+   # back on the second machine: try it once
+   mkdir -p ~/commons-backups
+   rsync -a -e "ssh -i ~/.ssh/commons_backup_pull" --include='commons-*.dump' --exclude='*' commons@<box address>: ~/commons-backups/
+   ls -1 ~/commons-backups
+   # then schedule it: crontab -e, and add (04:30 every night; prunes to the newest 14 copies here)
+   30 4 * * * rsync -a -e "ssh -i $HOME/.ssh/commons_backup_pull" --include='commons-*.dump' --exclude='*' commons@<box address>: $HOME/commons-backups/ && ls -1 $HOME/commons-backups/commons-*.dump | sort | head -n -14 | xargs -r rm -f --
+   ```
+
+   On a **Windows** second machine, the simplest is WSL (`wsl --install`, then the Linux lines above inside it, with
+   the WSL machine left running). Without WSL: Windows has OpenSSH's `ssh` and `scp` built in but no rsync, so the
+   key can't be held to rrsync; its `authorized_keys` line on the box is `restrict ssh-ed25519 AAAA...` (no
+   `command=`), which lets that key run commands as `commons`: weaker, so keep that machine and its key safe. Then in
+   PowerShell (press Enter twice at the passphrase prompt: a scheduled task can't type one):
+
+   ```powershell
+   ssh-keygen -t ed25519 -f $HOME\.ssh\commons_backup_pull
+   New-Item -ItemType Directory -Force $HOME\commons-backups | Out-Null
+   @'
+   $k = "$HOME\.ssh\commons_backup_pull"; $d = "$HOME\commons-backups"
+   $f = ssh -i $k commons@<box address> "ls -1 /var/backups/commons | grep -E '^commons-.*[.]dump$' | tail -1"
+   scp -i $k "commons@<box address>:/var/backups/commons/$f" "$d\"
+   Get-ChildItem "$d\commons-*.dump" | Sort-Object Name -Descending | Select-Object -Skip 14 | Remove-Item
+   '@ | Set-Content -Encoding utf8 $HOME\commons-backup-pull.ps1
+   schtasks /Create /TN "Commons backup pull" /SC DAILY /ST 04:30 /TR "powershell -NoProfile -ExecutionPolicy Bypass -File $HOME\commons-backup-pull.ps1"
+   schtasks /Run /TN "Commons backup pull"     # once now; then: Get-ChildItem $HOME\commons-backups
+   ```
+
+   (A task made this way runs while you are logged in; add `/RU <you> /RP` to `schtasks /Create` to run it when you
+   are not.)
+
+   Look at the copies now and then (sizes grow with use; a 0-byte file is a failed copy), and practise one restore
+   from an off-box copy (copy it back to the box with `scp`, then step 15).
 
 ## 13. Update to a new version
 
@@ -289,13 +368,17 @@ ls -1 /var/backups/commons/                      # pick one
 `restore.sh` checks the file, restores it into a **new, empty** database (`commons_restore`) while the site keeps
 running (if that fails, the live database was never touched), then stops the API, swaps the two by renaming them
 (`commons` becomes `commons_before_restore_<date>_<time>`, `commons_restore` becomes `commons`), starts the API and
-waits for its health check. A new database is what makes step 14's rollback work: restoring over the live one can't drop
+waits for its health check, then runs one query on the restored database and prints its counts ("restore ok: ... (N
+people, N rooms, N messages) and the API answers"; the health check alone never reads the database). A new database is what makes step 14's rollback work: restoring over the live one can't drop
 tables an update added that point at the old ones. The database as it was is **kept**; once the app looks right, drop
 it with the `dropdb` line the script prints (`dc exec postgres psql -U commons -d postgres -l` lists the databases).
 If the dump is older than the code's newest migration and you are **not** rolling the code back, run
 `dc run --rm api npm run db:migrate -w apps/api` afterwards.
 
 **Practise once** before the beta starts: take a backup, make a test room, restore the backup, and see the room gone.
+**This practice restore is the only proof that the backups work** (`backup.sh`'s own checks read the file, they don't
+put it back into a database). Repeat it after any change to `backup.sh`, `restore.sh` or the Postgres version, and
+once from an off-box copy (step 12).
 **And practise the rollback once**: with a dump taken before a migration (the first update that adds one, or by
 checking out an older commit on a scratch copy), follow step 14 to the end and see the old version answer.
 
@@ -304,6 +387,8 @@ checking out an older commit on a scratch copy), follow step 14 to the end and s
 | What | Command (in `~/commons/infra`, with the `dc` alias) |
 |---|---|
 | Is everything up? | `dc ps` |
+| Did last night's backup work? | `cat /var/backups/commons/LAST-OK; ls /var/backups/commons/BACKUP-FAILED 2>/dev/null` (step 12 has the one-line check) |
+| Stop everything | `dc down` (**never `dc down -v`**: it deletes the database volume) |
 | API logs | `dc logs --tail 200 api` |
 | Restart the API | `dc restart api` |
 | A new invite from the shell | `dc run --rm api npm run invite -w apps/api -- --uses 1 --note "for ..."` |

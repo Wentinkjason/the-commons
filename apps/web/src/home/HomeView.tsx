@@ -18,9 +18,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { AgentBadge } from "../components/AgentBadge";
 import { Avatar } from "../components/Avatar";
+import { NameCardButton } from "../components/NameCard";
 import { NotificationBell } from "../components/NotificationBell";
 import { publicRoomMeta, visibilityTag } from "../live/public-rooms";
 import { joinPublicRoom } from "../live/join-room";
+import { RefusalText } from "../components/RefusalText";
 import { coverFor } from "./covers";
 import { EmptyState } from "./EmptyState";
 import {
@@ -93,18 +95,18 @@ type PublicList = "hot" | "new";
 const NO_STAMPS: ReadonlyMap<string, number> = new Map();
 
 /** A refused JOIN's sentence, brought into view when it appears (the row pressed may be low on a phone's screen). */
-function JoinError({ message, item = false }: { message: string; item?: boolean }) {
+function JoinError({ message, next, item = false }: { message: string; next?: string; item?: boolean }) {
   const ref = useRef<HTMLParagraphElement & HTMLLIElement>(null);
   useEffect(() => { ref.current?.scrollIntoView?.({ block: "nearest" }); }, [message]);
   return item
-    ? <li ref={ref} className="form-error home-join-error" role="alert">{message}</li>
-    : <p ref={ref} className="form-error home-join-error" role="alert">{message}</p>;
+    ? <li ref={ref} className="form-error home-join-error" role="alert"><RefusalText r={{ text: message, next }} /></li>
+    : <p ref={ref} className="form-error home-join-error" role="alert"><RefusalText r={{ text: message, next }} /></p>;
 }
 
 /** WHAT'S HOT or NEW ROOMS: the rows with JOIN / OPEN, a refused JOIN's sentence under its row, a failed read's RETRY. */
 function PublicSection({ list, title, rooms, empty, loadError, onRetry, joinError, myIds, joining, onJoin, onOpen }: {
   list: PublicList; title: string; rooms?: PublicRoom[]; empty: string; loadError?: string; onRetry: () => void;
-  joinError?: { list: PublicList; roomId: string; message: string }; myIds: ReadonlySet<string>; joining?: string;
+  joinError?: { list: PublicList; roomId: string; message: string; next?: string }; myIds: ReadonlySet<string>; joining?: string;
   onJoin: (r: PublicRoom, list: PublicList) => void; onOpen: (id: string) => void;
 }) {
   const id = `home-${list}`;
@@ -125,12 +127,12 @@ function PublicSection({ list, title, rooms, empty, loadError, onRetry, joinErro
         <ul className="browse-list">
           {rooms.map((r) => [
             <PublicRow key={r.id} r={r} list={list} action={roomAction(r, myIds)} busy={joining === r.id} onJoin={() => onJoin(r, list)} onOpen={() => onOpen(r.id)} />,
-            rowShown && mineErr!.roomId === r.id ? <JoinError key={`${r.id}-error`} item message={mineErr!.message} /> : null,
+            rowShown && mineErr!.roomId === r.id ? <JoinError key={`${r.id}-error`} item message={mineErr!.message} next={mineErr!.next} /> : null,
           ])}
         </ul>
       )}
       {/* The row went (the room isn't open to join any more, and the list was read again): the sentence stays here. */}
-      {mineErr && !rowShown && <JoinError message={mineErr.message} />}
+      {mineErr && !rowShown && <JoinError message={mineErr.message} next={mineErr.next} />}
     </section>
   );
 }
@@ -139,8 +141,11 @@ function Who({ m }: { m: PresenceMember }) {
   return (
     <li className="home-who">
       <span className="home-online-dot" aria-hidden="true" />
-      <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={28} />
-      <span className="home-who-name">{m.name}</span>
+      {/* Profiles (2026-12-02): everyone listed here shares a room with me, so the card can always open their page. */}
+      <NameCardButton who={m} className="home-who-btn">
+        <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={28} />
+        <span className="home-who-name">{m.name}</span>
+      </NameCardButton>
       {m.isAgent && <AgentBadge who={m} showOwner={false} />}
     </li>
   );
@@ -185,7 +190,7 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
   const [loadError, setLoadError] = useState<string>();
   // Repair (2026-12-02): a refused JOIN's sentence sits under the row that was pressed, in the list it was pressed in
   // (one line above both lists was off screen on a phone, where the lists stack).
-  const [joinError, setJoinError] = useState<{ list: PublicList; roomId: string; message: string }>();
+  const [joinError, setJoinError] = useState<{ list: PublicList; roomId: string; message: string; next?: string }>();
   const [joining, setJoining] = useState<string>();
   const loadPublic = useRef(async () => {
     setLoadError(undefined);
@@ -215,7 +220,7 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
     setJoinError(undefined);
     const out = await joinPublicRoom(api, r);
     if (out.ok) { onJoined(out.room); return; }
-    setJoinError({ list, roomId: r.id, message: out.message });
+    setJoinError({ list, roomId: r.id, message: out.message, next: out.next });
     if (out.gone) void loadPublic();
     setJoining(undefined);
   }

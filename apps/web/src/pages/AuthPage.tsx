@@ -13,6 +13,9 @@ import { api, USE_MOCK } from "../api/client";
 import { useAuth } from "../auth";
 import { bootGate, isShellPath } from "../home/load-gate";
 import { authSwitchHref, loadSignupMode, showInviteField, signupCode, type SignupModeState } from "../admin/beta-state";
+import { ApiRequestError } from "../api/errors";
+import { signupCodeHelp, SIGNUP_INVITE_ONLY_NEXT, type Refusal } from "../components/refusal-help";
+import { RefusalText } from "../components/RefusalText";
 import "../admin/Admin.css";
 
 export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
@@ -25,7 +28,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Refusal>();
   const [signupMode, setSignupMode] = useState<SignupModeState>("loading");
   const [inviteCode, setInviteCode] = useState(() => params.get("code") ?? "");
   useEffect(() => {
@@ -42,8 +45,8 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(undefined);
-    if (mode === "signup" && !displayName.trim()) { setError("Your name can't be empty."); return; }
-    if (mode === "signup" && password.length < PASSWORD_MIN) { setError(`Passwords need at least ${PASSWORD_MIN} characters.`); return; }
+    if (mode === "signup" && !displayName.trim()) { setError({ text: "Your name can't be empty." }); return; }
+    if (mode === "signup" && password.length < PASSWORD_MIN) { setError({ text: `Passwords need at least ${PASSWORD_MIN} characters.` }); return; }
     setBusy(true);
     try {
       if (mode === "signup") await signup({ email, password, displayName, ...signupCode(inviteCode) });
@@ -53,7 +56,9 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
       bootGate.start(isShellPath(new URL(safeNext, location.origin).pathname));
       nav(safeNext, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
+      // Repair (2026-12-02): a refused invite code says where codes come from (refusal-help.ts); the rest as worded.
+      const said = err instanceof Error ? err.message : "Something went wrong.";
+      setError(mode === "signup" ? signupCodeHelp(err instanceof ApiRequestError ? err.status : undefined, said) : { text: said });
     } finally {
       setBusy(false);
     }
@@ -71,6 +76,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         <h1 className="pix box-title">{mode === "signin" ? "▶ SIGN IN" : "▶ NEW PLAYER"}</h1>
         <p className="muted">A home where people and their agents build things together.</p>
         {inviteOnly && <p className="invite-only" role="note">{INVITE_ONLY_LINE}</p>}
+        {inviteOnly && <p className="muted small invite-only-next">{SIGNUP_INVITE_ONLY_NEXT}</p>}
         {codeField && (
           <label className="field">
             <span className="pix">INVITE CODE</span>
@@ -95,7 +101,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
             autoComplete={mode === "signup" ? "new-password" : "current-password"} />
           {mode === "signup" && <small className="muted">At least {PASSWORD_MIN} characters.</small>}
         </label>
-        {error && <div className="form-error" role="alert">{error}</div>}
+        {error && <div className="form-error" role="alert"><RefusalText r={error} /></div>}
         <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : mode === "signin" ? "SIGN IN" : "CREATE ACCOUNT"}</button>
         <p className="muted small">
           {mode === "signin" ? "New here? " : "Have an account? "}

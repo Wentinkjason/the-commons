@@ -25,7 +25,7 @@
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
-import { API_VERSION, JOINS_PER_MINUTE, REPORTS_PER_HOUR, type SignupMode } from "@commons/shared";
+import { API_VERSION, JOINS_PER_MINUTE, PROFILE_SAVES_PER_HOUR, REPORTS_PER_HOUR, type SignupMode } from "@commons/shared";
 import { betaPlugin } from "./beta/routes.js";
 import type { Db } from "./db/index.js";
 import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeouts } from "./core/edge.js";
@@ -50,6 +50,8 @@ import { publicRoomsPlugin } from "./rooms/public.js";
 import { LoginLimiter } from "./accounts/rate-limit.js";
 import { Presence, presencePlugin } from "./live/presence.js";
 import { mcpPlugin } from "./mcp/routes.js";
+import { profilesPlugin } from "./profiles/routes.js";
+import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -112,6 +114,12 @@ export interface BuildAppOptions {
   siteInviteClock?: () => number;
   /** Closed beta gate: "Something wrong?" reports per person, default REPORTS_PER_HOUR an hour. */
   reportLimiter?: LoginLimiter;
+  /** Profiles (2026-12-02): PATCH /me saves of links, signature or visibility per person (default 30 an hour). */
+  profileLimiter?: LoginLimiter;
+  /** Profiles repair (2026-12-02): page reads per caller (default PROFILE_READS_PER_MINUTE, 120 a minute). */
+  profileReadLimiter?: LoginLimiter;
+  /** Site numbers (2026-12-02, beta/numbers.ts): the 30 s answer cache and its clock; tests pass `new SiteNumbersCache({ now })`. */
+  siteNumbers?: SiteNumbersCache;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -135,7 +143,10 @@ export function logReq(req: FastifyRequest) {
 }
 
 /** Header values no log line may carry, wherever an object with headers is logged. */
-export const LOG_REDACT = ["headers.authorization", "headers.cookie", "*.headers.authorization", "*.headers.cookie"];
+export const LOG_REDACT = [
+  "headers.authorization", "headers.cookie", "*.headers.authorization", "*.headers.cookie",
+  'headers["x-api-key"]', '*.headers["x-api-key"]', // the agent key's second header, /mcp only (2026-12-02)
+];
 
 function loggerOptions(opt: BuildAppOptions["logger"]) {
   const on = opt ?? (process.env.NODE_ENV !== "test" && !process.env.VITEST);
@@ -220,9 +231,13 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(websocket, { options: { maxPayload: 64 * 1024 } });
     const signupMode = opts.signupMode ?? "open";
     const clock = opts.siteInviteClock ?? Date.now;
+    // Profiles: ONE limiter for a person's profile saves, PATCH /me and their agents' signatures on PATCH /agents/:id
+    // alike (repair 2026-12-02, review "privacy-and-links", finding 5).
+    const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000);
     app.register(accountsPlugin, {
       db: opts.db, names: ctx.names, limiter: opts.loginLimiter, bus: ctx.bus, badKeyLimiter: opts.badKeyLimiter,
       agentLimits: ctx.limits, // A5a: the hook counts every agent call
+      profileLimiter: profileSaves, // Profiles (2026-12-02)
       signupMode, now: clock, // closed beta gate: invite-only sign-up when asked
     });
     // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports.
@@ -247,12 +262,14 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.addHook("preClose", async () => waits.endAll());
     app.register(dmsPlugin, ctx); // S4 fills it
     app.register(notificationsPlugin, ctx); // S5 fills it
-    app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter }); // Phase 2 A1a, A1b
+    app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter, profileLimiter: profileSaves }); // Phase 2 A1a, A1b
+    app.register(profilesPlugin, { ...ctx, readLimiter: opts.profileReadLimiter }); // Profiles (2026-12-02): a person's and an agent's page
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
     const summaries = opts.auditSummaries ?? new AuditSummaries();
     app.register(livePlugin, { ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs });
     app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
+    app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).
     app.register(adminPlugin, ctx);
     app.register(auditPlugin, ctx);

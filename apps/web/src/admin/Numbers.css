@@ -1,0 +1,53 @@
+/* What: /admin/numbers (site numbers, 2026-12-02): the big-number tiles, the two day-by-day bar charts (plain HTML and
+   CSS in the site's pixel style: square bars, hard shadows, no chart library) and the table of smaller counts.
+   Why: its own file so the closed beta's Admin.css stays as it was; on the site's tokens (styles.css).
+   How to tell it works: e2e/admin-numbers.mjs at 344, 390, 768, 1024 and 1440 px (no sideways scroll, every control
+   within the width and at least 32 px tall, REFRESH 44 px on phones).
+   Stale when styles.css renames its tokens or .box / .btn / .adm-section. */
+.box.num-box { max-width: 880px; }
+.num-nav { gap: 6px 14px; }
+.num-nav a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 4px; }
+.num-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.num-refresh { min-height: 36px; }
+.num-asof { overflow-wrap: anywhere; }
+
+.num-big { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.num-tile { display: flex; flex-direction: column; gap: 6px; border: var(--bar) solid var(--line); background: var(--navy); padding: 10px; min-width: 0; box-shadow: 3px 3px 0 var(--navy); }
+.num-label { font-size: 7px; color: var(--dim); }
+.num-value { font-size: 22px; color: var(--accent); overflow-wrap: anywhere; line-height: 1.2; }
+.num-sub { overflow-wrap: anywhere; }
+
+.num-chart { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.num-row { display: grid; grid-template-columns: 4.5em minmax(0, 1fr) minmax(0, 13em); gap: 8px; align-items: center; min-width: 0; font-size: 13px; }
+.num-day { color: var(--dim); white-space: nowrap; }
+.num-track { display: flex; height: 14px; background: var(--navy); border: 2px solid var(--line); min-width: 0; overflow: hidden; }
+.num-fill { display: block; height: 100%; background: var(--accent); }
+.num-fill.people { background: var(--accent); }
+.num-fill.agents { background: var(--cyan); background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(20, 24, 58, .45) 3px 5px); }
+.num-val { color: var(--cream); overflow-wrap: anywhere; }
+.num-key { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
+.num-key > span { display: inline-flex; align-items: center; gap: 6px; }
+.num-swatch { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); background: var(--accent); }
+.num-swatch.agents { background: var(--cyan); background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(20, 24, 58, .45) 3px 5px); }
+
+.num-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.num-table th { text-align: left; font-weight: normal; color: var(--dim); padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.num-table td { text-align: right; color: var(--cream); padding: 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.num-measures { margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.num-measures dt { color: var(--cream); font-weight: 600; }
+.num-measures dd { margin: 0; color: var(--dim); overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .num-big { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .num-big { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .num-refresh { min-height: 44px; }
+  /* Phones: the day and its value on one line, the bar full width under them. */
+  .num-row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "day val" "track track"; gap: 2px 10px; }
+  .num-row .num-day { grid-area: day; }
+  .num-row .num-val { grid-area: val; text-align: right; }
+  .num-row .num-track { grid-area: track; }
+  .num-chart { gap: 8px; }
+  .num-value { font-size: 18px; }
+}

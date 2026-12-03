@@ -1,0 +1,33 @@
+# Browser checks (`apps/web/e2e`)
+
+Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`.
+
+## `lib/chrome.mjs`: launching Chrome without a failed Windows logon (2026-12-02)
+
+**What it is.** Loading `lib/chrome.mjs` wraps puppeteer-core's `launch`. Before Chrome starts in a new throwaway
+profile, the wrapper writes a `Local State` file into that profile with two keys: `password_manager.os_password_blank`
+(false) and `password_manager.os_password_last_changed` (now). Nothing else is in the file, so each browser still has
+its own empty profile. `lib/load-screen.mjs` loads `chrome.mjs`, so a check that imports `load-screen.mjs` is covered
+without a line of its own. A check that does not import it must take puppeteer from `./lib/chrome.mjs`, not from
+`"puppeteer-core"` (`beta-gate.mjs` and `shot-signin.mjs` do).
+
+**Why.** On Windows, Chrome's password manager finds out whether the OS password is blank by trying a logon with an
+empty password, once for each profile that has no stored answer. Every check gives every browser a fresh profile, so
+every launch was one failed logon for the Windows account (Security event 4625, process `chrome.exe`). The local
+policy locks the account for 10 minutes after 50 failures in 10 minutes, and a locked account stops every scheduled
+task on the box. On 2026-12-02 the checks caused 350 failures and 7 lockouts in three hours. Chrome tries the logon
+again only when the Windows password changed after the stored time, so a stored "not blank, as of now" stops it.
+
+**How to tell it works.** From an elevated shell (the Security log needs it), at the repo root:
+
+    node tools/chrome-4625-probe.mjs lib      # through lib/chrome.mjs: expect "fromOurPids": 0
+    node tools/chrome-4625-probe.mjs fresh    # the old way: expect "fromOurPids": 1
+
+Each run is one Chrome launch, and it counts the 4625 events whose process id is one of that Chrome's own. Do not loop
+it: a failing configuration adds to the lockout counter.
+
+**What makes it stale.** Chrome renames the two keys, moves them out of `Local State`, or changes the rule for trying
+again (`chrome/browser/password_manager/password_manager_util_win.cc`, `CheckBlankPasswordWithPrefs`): the `lib` probe
+then prints 1. Also stale if the checks stop using Google Chrome on Windows, or a new check launches Chrome without
+loading `lib/chrome.mjs`.

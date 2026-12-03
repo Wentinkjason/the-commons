@@ -41,6 +41,8 @@ export const INVALID_KEY = "Invalid agent key";
 export const USE_HTTPS = "Use HTTPS";
 export const AGENT_SUSPENDED = "Agent suspended";
 export const BOTH_CREDENTIALS = "Send an agent key or a session cookie, not both";
+/** /mcp only (2026-12-02): Authorization: Bearer and x-api-key both present with different keys. */
+export const TWO_KEYS = "Send one agent key: Authorization and x-api-key hold different keys";
 export const NOT_FOR_AGENTS = "Agents can't use this route";
 export const KEY_IN_URL = "Agent keys never go in a URL; that key no longer works";
 export const TOO_MANY_BAD_KEYS = "Too many bad agent keys, try again later";
@@ -124,6 +126,22 @@ export function isSecureRequest(req: FastifyRequest): boolean {
   return req.headers["x-forwarded-for"] === undefined && ipAllowed(peer, LOOPBACK);
 }
 
+/** The paths where x-api-key is a credential: /mcp only (mcp/routes.ts MCP_PATH; mcp.test.ts pins the two together). */
+export const API_KEY_HEADER_PATHS: ReadonlySet<string> = new Set(["/mcp"]);
+
+/**
+ * x-api-key (2026-12-02): Claude's apps offer a "Request headers" box for a remote MCP server, and their page names
+ * x-api-key, so on /mcp the key may come there instead of in Authorization: Bearer. The same checks, limits, audit and
+ * never-logged rule (app.ts LOG_REDACT) as the bearer: authenticateAgent takes it. Anywhere else the header is nothing
+ * (ignored, not a credential). A header sent twice arrives joined by ", " and is no key shape: the one 401.
+ */
+export function mcpApiKey(req: FastifyRequest): string | undefined {
+  if (!API_KEY_HEADER_PATHS.has(req.routeOptions.url ?? "")) return undefined;
+  const v = req.headers["x-api-key"];
+  if (v === undefined) return undefined;
+  return (Array.isArray(v) ? v.join(", ") : v).trim();
+}
+
 export interface AgentAuthDeps {
   db: Db;
   badKeys: LoginLimiter;
@@ -138,9 +156,11 @@ export interface AgentAuthDeps {
  * allowed_cidrs -> the same 401; suspended -> 403. Then the actor is the agent (X-Commons is waived only now: a
  * cross-site page can't set Authorization without a preflight we never grant), the key's use is recorded, and a route
  * not flagged `agents: true` is 403. Returns the reply when it answered, undefined to let the request through.
+ * `apiKey` (mcpApiKey, /mcp only): the key from x-api-key, taken exactly like a bearer's; with an Authorization header
+ * too, the two must hold the same key (else 400 TWO_KEYS, before any lookup).
  */
-export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply) {
-  const header = req.headers.authorization ?? "";
+export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply, apiKey?: string) {
+  const header = req.headers.authorization;
   if (req.cookies[SESSION_COOKIE] !== undefined) return reply.code(400).send({ error: BOTH_CREDENTIALS });
   const ip = req.ip;
   const gate = deps.badKeys.peek(ip);
@@ -153,10 +173,19 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
     return reply.code(401).send({ error: INVALID_KEY });
   };
 
-  const m = /^bearer +(\S+) *$/i.exec(header);
-  if (!m || !looksLikeKey(m[1])) return bad();
+  // The key: the bearer's, or (on /mcp only, mcpApiKey) x-api-key's. Both with different keys is 400, before any lookup.
+  let key: string;
+  if (header !== undefined) {
+    const m = /^bearer +(\S+) *$/i.exec(header);
+    if (apiKey !== undefined && apiKey !== m?.[1]) return reply.code(400).send({ error: TWO_KEYS });
+    if (!m || !looksLikeKey(m[1])) return bad();
+    key = m[1];
+  } else {
+    if (apiKey === undefined || !looksLikeKey(apiKey)) return bad();
+    key = apiKey;
+  }
   if (!isSecureRequest(req)) return reply.code(400).send({ error: USE_HTTPS });
-  const { row, prefixOf } = await lookupKey(deps.db, m[1]);
+  const { row, prefixOf } = await lookupKey(deps.db, key);
   // A5b: a wrong secret on a real (live) prefix is marked for the ten-minute agent.auth.failed row (audit/summaries.ts);
   // the answer stays the one 401 every failure gets.
   if (!row && prefixOf) authRefusals.set(req, { agentId: prefixOf, why: "wrong_secret" });
@@ -182,7 +211,6 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
   // Test crew run 2, bug 2: core/edge.ts runs this once a write's body is in. A key rotated, revoked or deleted, an
   // address dropped from allowed_cidrs, or a suspension while the body was on its way answers what this hook would
   // answer now. Not counted as a bad bearer: the key was good when the request began.
-  const key = m[1];
   req.reauth = async () => {
     const again = await findAgentByKey(deps.db, key);
     if (!again || again.id !== row.id || again.status === "deleted" || !ipAllowed(ip, again.allowedCidrs)) {

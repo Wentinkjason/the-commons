@@ -10,6 +10,8 @@ import type { PublicRoom, Room } from "@commons/shared";
 import { api } from "../api/client";
 import { mergePublicPages, publicRoomMeta } from "../live/public-rooms";
 import { joinPublicRoom } from "../live/join-room";
+import type { Refusal } from "./refusal-help";
+import { RefusalText } from "./RefusalText";
 import "./PublicRooms.css";
 
 const PAGE = 30;
@@ -23,7 +25,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
 }) {
   const [rooms, setRooms] = useState<PublicRoom[]>();
   const [next, setNext] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Refusal>();
   const [busy, setBusy] = useState<string>(); // the room id a JOIN is in flight for, or "more"
 
   // `keepError`: the re-read after a refused JOIN keeps its sentence on screen (repair 2026-12-02, verifier: the re-read
@@ -35,7 +37,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
       setRooms((prev) => (before && prev ? mergePublicPages(prev, page.rooms) : page.rooms));
       setNext(page.hasMore ? page.next : undefined);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't load public rooms.");
+      setError({ text: err instanceof Error ? err.message : "Couldn't load public rooms." });
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -48,7 +50,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
     const out = await joinPublicRoom(api, r);
     if (out.ok) { onJoined(out.room); return; }
     // A 404 here: the room went private or was deleted since the list was read. Say so and re-read the list.
-    setError(out.message);
+    setError({ text: out.message, next: out.next }); // a 404 says what to do next (refusal-help.ts)
     if (out.gone) void load(undefined, true);
     setBusy(undefined);
   }
@@ -68,7 +70,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
         <span className="desc">Public rooms: anyone signed in can join and read everything said in them.</span>
       </header>
       <div className="browse-body">
-        {error && <p className="form-error" role="alert">{error}</p>}
+        {error && <p className="form-error" role="alert"><RefusalText r={error} /></p>}
         {!rooms ? <p className="pix muted">LOADING…</p> : rooms.length === 0 ? (
           <p className="browse-empty muted">No public rooms yet. An owner can make a room public from its ⚙ menu.</p>
         ) : (

@@ -10,12 +10,16 @@ import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { MemberMenu } from "./MemberActions";
 import { RoomAgents } from "./RoomAgents";
+import { NameCardButton } from "./NameCard";
 
 function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => Promise<void> }) {
   return (
     <li className={`member${m.online === false ? " offline" : ""}`}>
-      <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={28} speaking={m.speaking} />
-      {onMessage ? <MemberMenu member={m} onMessage={onMessage} /> : <span className="member-name">{m.name}</span>}
+      {/* Profiles (2026-12-02): the avatar opens the name card; so does a name with no menu (my own row, an agent here). */}
+      <NameCardButton who={m} className="avatar-btn" decorative>
+        <Avatar name={m.name} isAgent={m.isAgent} avatar={m.avatar} size={28} speaking={m.speaking} />
+      </NameCardButton>
+      {onMessage ? <MemberMenu member={m} onMessage={onMessage} /> : <NameCardButton who={m} className="member-name">{m.name}</NameCardButton>}
       {m.isAgent && <AgentBadge who={m} />}
       {(m.role === "owner" || m.role === "mod") && <span className="role pix" title={m.role}>{m.role === "owner" ? "OWN" : "MOD"}</span>}
     </li>

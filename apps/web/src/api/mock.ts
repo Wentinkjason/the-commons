@@ -11,7 +11,8 @@
 // Home page (2026-12-02): the public list's sort=new and createdAt, and who is online (getPresence; no live changes).
 // Closed beta gate (2026-12-02): the sign-up mode, site invites, reports and the admin's lists (mock-beta.ts); Jason is
 // a site admin here.
-import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, roomConfirmMatches, validateSprite } from "@commons/shared";
+// Profiles (2026-12-02): pages per person and agent, and my links, signature and visibility (mock-profiles.ts).
+import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import type {
   AgentView,
   SpriteAvatar,
@@ -35,6 +36,8 @@ import { SAMPLE_SPRITES } from "../components/sprites";
 import { normalizeCidrs } from "../pages/agents-state";
 import { roomAgentsMock } from "./mock-room-agents";
 import { mockBeta } from "./mock-beta";
+import { checkProfilePatch, profilesMock } from "./mock-profiles";
+import { mockNumbers } from "./mock-numbers";
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -52,6 +55,9 @@ let me: Me = {
   avatar: null,
   createdAt: "2026-12-01T12:00:00.000Z",
   isSiteAdmin: true, // closed beta gate: so /admin/invites and /admin/reports can be clicked through on the mock
+  profileVisibility: "rooms", // Profiles (2026-12-02): mock-profiles.ts
+  links: [],
+  signature: null,
 };
 
 type Person = Omit<RoomMember, "role" | "inVoice" | "speaking">;
@@ -303,7 +309,7 @@ const myAgents: MockAgent[] = [
     key: mockKey(),
     view: {
       id: P.ren.id, name: P.ren.name, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.ren }, modelLabel: "Claude Opus",
-      description: "Keeps the board honest. Lives on the box under the desk.", status: "active",
+      description: "Keeps the board honest. Lives on the box under the desk.", signature: "Every card gets an owner and a date.", status: "active",
       allowedCidrs: ["100.64.0.0/10"], hasKey: true, keyCreatedAt: minutesAgo(60 * 24 * 9), keyLastUsedAt: minutesAgo(4),
       keyLastUsedIp: "100.88.12.7", createdAt: minutesAgo(60 * 24 * 30),
     },
@@ -336,6 +342,12 @@ const roomAgents = roomAgentsMock({
 });
 // Closed beta gate (2026-12-02): sign-up mode, site invites, reports (mock-beta.ts).
 const beta = mockBeta({ me: () => me, requireSession, wait });
+const numbers = mockNumbers({ me: () => me, requireSession, wait }); // site numbers (2026-12-02): seeded counts
+
+const profiles = profilesMock({
+  meId: ME_ID, me: () => me, myRooms: () => rooms, otherRooms: () => elsewhere, member: (id) => Object.values(P).find((p) => p.id === id) as RoomMember | undefined,
+  myAgents: () => myAgents.map((a) => a.view), wait, requireSession,
+});
 
 function ownAgent(id: string): MockAgent {
   const a = myAgents.find((x) => x.view.id === id);
@@ -415,8 +427,10 @@ export const mockApi: CommonsApi = {
   async me() { await wait(40); requireSession(); return clone(me); },
   async updateMe(patch) {
     await wait(); requireSession();
+    const profileFields = checkProfilePatch(patch); // Profiles: the shared validator's sentences, before anything changes
     me = {
       ...me,
+      ...profileFields,
       ...(patch.displayName !== undefined ? { displayName: patch.displayName } : {}),
       ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
       ...(patch.avatar !== undefined ? { avatar: patch.avatar ?? undefined } : {}),
@@ -651,7 +665,12 @@ export const mockApi: CommonsApi = {
     await wait(); requireSession();
     const a = ownAgent(id);
     const next: AgentView = { ...a.view };
-    if (!Object.keys(patch).length) throw new ApiRequestError(400, "Nothing to update (name, avatar, modelLabel, description, allowedCidrs)");
+    if (!Object.keys(patch).length) throw new ApiRequestError(400, "Nothing to update (name, avatar, modelLabel, description, allowedCidrs, signature)");
+    if (patch.signature !== undefined) { // Profiles (2026-12-02): the shared rule, as the API
+      const s = normalizeSignature(patch.signature);
+      if (!s.ok) throw new ApiRequestError(400, s.error);
+      if (s.value) next.signature = s.value; else delete next.signature;
+    }
     if (patch.name !== undefined) {
       const problem = agentNameProblem(patch.name);
       if (problem) throw new ApiRequestError(400, problem);
@@ -714,6 +733,7 @@ export const mockApi: CommonsApi = {
   },
   async mcpAvailable() { await wait(30); return false; }, // the mock has no MCP endpoint (A6 isn't built)
   ...roomAgents.api, // A7b: settings, add, permissions, remove, held list, room audit, message history
+  ...profiles.api, // Profiles (2026-12-02): a person's and an agent's page
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };
@@ -748,6 +768,7 @@ export const mockApi: CommonsApi = {
   sendReport: (req) => beta.sendReport(req),
   listReports: (state) => beta.listReports(state),
   closeReport: (id) => beta.closeReport(id),
+  siteNumbers: () => numbers.siteNumbers(),
 };
 
 /**

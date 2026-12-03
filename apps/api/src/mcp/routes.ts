@@ -26,7 +26,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { isInitializeRequest, JSONRPCMessageSchema, SUPPORTED_PROTOCOL_VERSIONS, type CallToolResult, type ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { isInitializeRequest, JSONRPCMessageSchema, SUPPORTED_PROTOCOL_VERSIONS, type CallToolResult, type JSONRPCMessage, type ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { API_VERSION, MAX_MENTIONS, WAIT_MAX_SECONDS, type Actor, type MentionRef } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { messages, rooms } from "../db/schema.js";
@@ -42,11 +42,36 @@ import { recordAgentOutcome, type AuditSummaries } from "../audit/summaries.js";
 export const MCP_PATH = "/mcp";
 /** Request body limit for POST /mcp: one message, a post's 4000 characters with room to spare. */
 export const MCP_BODY_LIMIT = 64 * 1024;
-export const NEEDS_AGENT_KEY = "MCP takes an agent key (Authorization: Bearer <key>)";
+export const NEEDS_AGENT_KEY = "MCP takes an agent key (Authorization: Bearer <key>, or x-api-key: <key>)";
 export const BATCHES_NOT_SUPPORTED = "Batches are not supported";
 export const ONE_MESSAGE = "Send one JSON-RPC message as a JSON object";
 export const POST_ONLY = "MCP here is POST only: one JSON-RPC message per request, answered as JSON";
 export const INTERNAL = "Internal error";
+/** What stands in for key-shaped text in an error the door sends back (maskKeys). */
+export const KEY_WITHHELD = "[agent key withheld]";
+
+/**
+ * Key-shaped text (2026-12-02): an agent key or its stored prefix ("cmn_" and what follows), or any unbroken run of 40+
+ * base64url characters (a key's secret half alone; ids are 36, cursors 22, so neither is touched).
+ */
+const KEY_SHAPED = /cmn_[A-Za-z0-9_-]*|[A-Za-z0-9_-]{40,}/gi;
+export const maskKeys = (text: string): string => text.replace(KEY_SHAPED, KEY_WITHHELD);
+
+/**
+ * Every error this door sends back, with key-shaped text masked: an isError result's text (the SDK's own validation
+ * words quote a bad value and an unknown argument's name, so a key pasted into an argument came straight back, into the
+ * host's transcript and logs) and a JSON-RPC error's message and data. Results that aren't errors are left exactly as
+ * they are (a message body is the room's data). Applied to what the transport sends, outside the tool() wrapper.
+ */
+function maskOutgoing(msg: JSONRPCMessage): JSONRPCMessage {
+  const deep = (v: unknown): unknown =>
+    typeof v === "string" ? maskKeys(v)
+      : Array.isArray(v) ? v.map(deep)
+        : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [maskKeys(k), deep(x)])) : v;
+  if ("error" in msg && msg.error) return { ...msg, error: deep(msg.error) as typeof msg.error };
+  if ("result" in msg && (msg.result as { isError?: unknown })?.isError === true) return { ...msg, result: deep(msg.result) as typeof msg.result };
+  return msg;
+}
 /** The transport's three protocol refusals, answered by the route before hijack so they are { error } like the rest. */
 export const NOT_ACCEPTABLE = "Accept must list both application/json and text/event-stream";
 export const BAD_PROTOCOL_VERSION = `Unsupported MCP-Protocol-Version; this server speaks ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")}`;
@@ -310,6 +335,8 @@ export async function mcpPlugin(app: FastifyInstance, opts: McpOptions) {
     }
     const server = buildServer({ ctx: opts.ctx, waits: opts.waits, summaries: opts.summaries, req, reply, actor: req.actor! });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    const send = transport.send.bind(transport);
+    transport.send = (msg, options) => send(maskOutgoing(msg), options); // errors leave with key-shaped text masked
     open++;
     let closed = false;
     const close = () => {

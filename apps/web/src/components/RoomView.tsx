@@ -39,6 +39,8 @@ import { useCompactTag } from "./compact-tag";
 // and mods open a message's history from its "(edited)" marker (MessageHistory.tsx).
 import { EditedMark } from "./MessageHistory";
 import { isAgentLine, mergeLines, useAgentLines } from "../live/agent-lines";
+// Profiles (2026-12-02): a message's author name and avatar open the name card (NameCard.tsx).
+import { NameCardButton } from "./NameCard";
 
 const PAGE = 50;
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
@@ -321,7 +323,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
             <Fragment key={m.id}>
               {divider}
               <article className={`msg${m.author.id === meId ? " mine" : ""}`}>
-                <Avatar name={shown.name} isAgent={m.author.isAgent} avatar={shown.avatar} size={40} />
+                <NameCardButton who={{ ...m.author, name: shown.name, avatar: shown.avatar }} className="avatar-btn" decorative>
+                  <Avatar name={shown.name} isAgent={m.author.isAgent} avatar={shown.avatar} size={40} />
+                </NameCardButton>
                 <div className="msg-main">
                   {m.replyTo && (
                     <div className="quote">
@@ -330,7 +334,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                     </div>
                   )}
                   <div className="msg-head">
-                    <span className="who">{shown.name}</span>
+                    <NameCardButton who={{ ...m.author, name: shown.name, avatar: shown.avatar }} className="who">{shown.name}</NameCardButton>
                     {m.author.isAgent && <AgentBadge who={m.author} />}
                     <time className="time" dateTime={m.createdAt}>{timeFmt.format(new Date(m.createdAt))}</time>
                     <EditedMark m={m} canSee={modView} members={members} meId={meId} />

@@ -25,7 +25,7 @@ import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { AgentLimits } from "../core/limits.js";
 import { AuditSummaries } from "../audit/summaries.js";
-import { BAD_CURSOR, MessageWaits, PEOPLE_USE_SOCKET, WAIT_ACCESS_CHANGED, waitForMessages } from "./wait.js";
+import { BAD_CURSOR, BAD_ROOM_IDS, BAD_TIMEOUT, MessageWaits, PEOPLE_USE_SOCKET, WAIT_ACCESS_CHANGED, waitForMessages } from "./wait.js";
 import { POSTS_BUSY } from "./service.js";
 import { InProcessBus } from "../live/bus.js";
 import { HttpError } from "../errors.js";
@@ -257,6 +257,17 @@ describe("A4b wait: the basics", () => {
       const res = await wait(a.key, `cursor=0&timeout=${bad}`);
       expect(res.statusCode, bad).toBe(400);
       expect(Object.keys(res.json())).toEqual(["error"]);
+    }
+    // Repair (2026-12-02, verifier): a parameter given twice is that parameter's worded 400 (it was "timeout must be
+    // text", the query schema's words for the array a repeated key becomes).
+    for (const [q, error] of [
+      ["cursor=0&timeout=0&timeout=1", BAD_TIMEOUT],
+      [`cursor=0&cursor=${good}&timeout=0`, BAD_CURSOR],
+      [`cursor=0&timeout=0&roomIds=${roomId}&roomIds=${roomId}`, BAD_ROOM_IDS],
+    ] as const) {
+      const res = await wait(a.key, q);
+      expect(res.statusCode, q).toBe(400);
+      expect(res.json(), q).toEqual({ error });
     }
     const stranger = await roomWith(o, [], unique("not the agent's"));
     for (const ids of [stranger, "not-a-uuid", "00000000-0000-4000-8000-000000000000", `${roomId},${stranger}`]) {

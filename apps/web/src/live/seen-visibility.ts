@@ -50,8 +50,30 @@ export function missedPublic<T extends Pick<RoomSummary, "id" | "visibility">>(s
   return list.filter((r) => r.visibility === "public" && seen[r.id] === "private");
 }
 
+/** What forgetting needs from a Storage. */
+export type ForgetStore = Pick<Storage, "key" | "length" | "removeItem">;
+
+/**
+ * Forget every person's map in this browser (repair 2026-12-02, privacy): run at sign-out (api/session.ts signOut), so
+ * the next person on a shared computer can't read which rooms the last one had and each one's public or private state.
+ * Every commons.seenVisibility.* key goes, not only the signer-out's: a key left by someone who closed the browser without
+ * signing out is the same leak. Honest consequence: signing back in on the same browser is like a new device; a room that
+ * went public while I was signed out gets no notice. A refused storage throws nothing.
+ */
+export function forgetSeen(store: ForgetStore | undefined): void {
+  if (!store) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k?.startsWith(seenKey(""))) keys.push(k);
+    }
+    for (const k of keys) store.removeItem(k);
+  } catch { /* storage refused: nothing was readable either */ }
+}
+
 /** The browser's localStorage, or undefined where there is none (tests in node, a refused storage). */
-export function browserStore(): SeenStore | undefined {
+export function browserStore(): Storage | undefined {
   try {
     return typeof localStorage === "undefined" ? undefined : localStorage;
   } catch {

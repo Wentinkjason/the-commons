@@ -16,9 +16,14 @@
 // and the first one lands on the sign-in page instead of hammering /ws.
 // Stale when: the API stops closing sockets with 4001 (live/hub.ts SESSION_ENDED_CLOSE), /me stops answering 401 for
 // a dead session, or sessions get a refresh flow (then "re-check" should become "refresh, then re-check").
+// Repair (2026-12-02, privacy): whenever this tab learns the person is signed out (a sign-out the server answered, or the
+// re-check's 401), this browser forgets what it kept per person (live/seen-visibility.ts forgetSeen: the
+// commons.seenVisibility.* keys, the only per-person storage the app writes), so the next person on a shared computer
+// can't read the last one's room ids and their visibility.
 import type { Me } from "@commons/shared";
 import type { CommonsApi } from "./client";
 import { ApiRequestError } from "./errors";
+import { browserStore, forgetSeen, type ForgetStore } from "../live/seen-visibility";
 
 /** Waits between /me re-checks that got no answer about the session (network error, 5xx); the last one repeats. */
 export const SESSION_RECHECK_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
@@ -36,6 +41,7 @@ export interface SessionWatch {
 export function watchSessionEnd(
   api: Pick<CommonsApi, "onSessionEnded" | "me" | "resumeLive">,
   setMe: (me: Me | undefined) => void,
+  store: ForgetStore | undefined = browserStore(),
 ): SessionWatch {
   let checking = false;
   let stopped = false;
@@ -55,6 +61,7 @@ export function watchSessionEnd(
         if (stopped || gen !== generation) return;
         if (e instanceof ApiRequestError && e.status === 401) {
           checking = false;
+          forgetSeen(store);
           setMe(undefined);
           return;
         }
@@ -106,9 +113,11 @@ export async function signOut(
   api: Pick<CommonsApi, "logout">,
   watch: () => SessionWatch | undefined,
   setMe: (me: Me | undefined) => void,
+  store: ForgetStore | undefined = browserStore(),
 ): Promise<void> {
   await api.logout();
   watch()?.sessionChanged();
+  forgetSeen(store);
   setMe(undefined);
 }
 

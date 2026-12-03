@@ -4,10 +4,11 @@
 // Works when: it prints one "saved" line per width and "sideways scroll: none" for each.
 // Stale when: the sign-in page moves or the width list in the crew rules changes.
 // Usage: node apps/web/e2e/shot-signin.mjs <origin> <outDir>   (reads only; throwaway Chrome profile)
-import puppeteer from "puppeteer-core";
+import puppeteer from "./lib/chrome.mjs"; // puppeteer-core, launching without a failed Windows logon
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gotoReady } from "./lib/load-screen.mjs";
 
 const origin = process.argv[2] || "http://localhost:5180";
 const out = process.argv[3] || join(tmpdir(), "commons-signin-shots");
@@ -19,7 +20,9 @@ try {
   for (const [w, h] of [[344, 882], [390, 844], [768, 900], [1024, 768], [1440, 900]]) {
     const page = await browser.newPage();
     await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
-    await page.goto(origin + "/signin", { waitUntil: "networkidle0" });
+    // The shared wait (repair 2026-12-02): a cold load of /signin shows the load screen until the session check
+    // answers; a shot taken before it left photographed the picture, not the page.
+    await gotoReady(page, origin + "/signin", { waitUntil: "networkidle0" });
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     const file = join(out, `signin-${w}.png`);
     await page.screenshot({ path: file, fullPage: true });

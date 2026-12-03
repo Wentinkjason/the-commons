@@ -4,35 +4,85 @@
 // (worded since run 2, bug 10) show in the note under the form.
 // Room delete (2026-12-02): a "Deleted rooms" section with RESTORE and each room's purge date (live/room-delete.ts).
 // Closed beta gate (2026-12-02): a site admin also gets SITE ADMIN links to /admin/invites and /admin/reports.
-import { DISPLAY_NAME_MAX, type DeletedRoom } from "@commons/shared";
-import { useEffect, useState, type FormEvent } from "react";
+// Profiles (2026-12-02): who may open my page (one switch), my outside links (add, remove, move with buttons, each
+// showing the host it really goes to) and my signature; a save sends only what changed, checked first with the API's own
+// sentences (profile-edit.ts, the shared validator). VIEW MY PAGE opens /u/:id.
+// Repair 2026-12-02 (review "person-on-a-phone"): moving, removing or adding a link keeps focus on that row (or the
+// next one, or + ADD LINK) and says what happened in one polite status line; each row has visible captions (LABEL,
+// KIND, ADDRESS), the host hint is described by the address field instead of being a live region, a new address starts
+// empty and a pasted second "https://" collapses; Enter in a link field no longer submits the form; a refused "Link N:"
+// focuses that field (aria-invalid, the sentence under it) and any answer scrolls into view; leaving with unsaved
+// changes (VIEW MY PAGE, ROOMS) asks first.
+import { BIO_MAX, DISPLAY_NAME_MAX, LINKS_MAX, LINK_KINDS, LINK_KIND_LABELS, LINK_LABEL_MAX, SIGNATURE_MAX, linkHost, type DeletedRoom, type LinkKind, type Me } from "@commons/shared";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { useAuth } from "../auth";
 import { Avatar } from "../components/Avatar";
 import { memberCountLabel, purgeLabel, withoutDeleted } from "../live/room-delete";
+import {
+  addLink, collapseScheme, draftOf, editLink, finalPatch, linkErrorTarget, linkListStatus, moveLink, patchOf, problemOf, removeLink,
+  type Draft,
+} from "./profile-edit";
 import "../components/RoomDelete.css";
 import "../admin/Admin.css";
+import "../components/Profiles.css";
+
+/** A link field a refusal points at: that row's key and field (aria-invalid, the sentence under it). */
+type Invalid = { key: string; field: "label" | "kind" | "url"; text: string };
 
 export function ProfilePage() {
   const { me, updateMe, logout } = useAuth();
   const nav = useNavigate();
-  const [displayName, setDisplayName] = useState(me?.displayName ?? "");
-  const [bio, setBio] = useState(me?.bio ?? "");
+  const [draft, setDraft] = useState<Draft | undefined>(() => (me ? draftOf(me) : undefined));
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string>();
-  if (!me) return null;
+  const [note, setNote] = useState<{ text: string; error?: boolean }>();
+  const [invalid, setInvalid] = useState<Invalid>();
+  const noteRef = useRef<HTMLDivElement>(null);
+  // After a save, the form starts again from what the API stored (normalized links, the trimmed signature).
+  useSyncDraft(me, busy, setDraft);
+  // Any answer (saved, nothing changed, a refusal) is brought on screen: it sits by SAVE, below a long form.
+  useEffect(() => {
+    if (note) noteRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [note]);
+  if (!me || !draft) return null;
+  const set = (change: Partial<Draft>) => setDraft({ ...draft, ...change });
+  const dirty = Object.keys(patchOf(me, draft)).length > 0;
+  /** Leaving with unsaved changes asks first (the draft lives only in this page). */
+  const guardLeave = (e: MouseEvent) => {
+    if (dirty && !window.confirm("Leave without saving your changes?")) e.preventDefault();
+  };
+
+  /** A refusal: "Link N: ..." focuses that field and marks it; anything else is the note alone. */
+  function refuse(text: string, d: Draft) {
+    setNote({ text, error: true });
+    const t = linkErrorTarget(text);
+    const row = t ? d.links[t.index] : undefined;
+    if (t && row) {
+      setInvalid({ key: row.key, field: t.field, text });
+      document.getElementById(`pe-${row.key}-${t.field}`)?.focus();
+    } else {
+      setInvalid(undefined);
+    }
+  }
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
+    if (!me || !draft) return;
     setNote(undefined);
+    setInvalid(undefined);
+    const patch = patchOf(me, draft);
+    const problem = problemOf(patch); // the API's own sentence, before any request
+    if (problem) { refuse(problem, draft); return; }
+    const send = finalPatch(me, patch);
+    if (!Object.keys(send).length) { setNote({ text: "Nothing changed." }); return; }
+    setBusy(true);
     try {
-      await updateMe({ displayName: displayName.trim(), bio: bio.trim() });
-      setNote("Saved.");
+      await updateMe(send);
+      setNote({ text: "Saved." });
     } catch (err) {
-      setNote(err instanceof Error ? err.message : "Couldn't save.");
+      refuse(err instanceof Error ? err.message : "Couldn't save.", draft);
     } finally {
       setBusy(false);
     }
@@ -42,29 +92,48 @@ export function ProfilePage() {
     <main className="center-page">
       <form className="box profile" onSubmit={save}>
         <div className="row">
-          <Link to="/" className="pix small-link">◀ ROOMS</Link>
+          <Link to="/" className="pix small-link" onClick={guardLeave}>◀ ROOMS</Link>
         </div>
         <h1 className="pix box-title">▶ PROFILE</h1>
         <div className="profile-head">
-          <Avatar name={displayName || me.displayName} isAgent={false} avatar={me.avatar ?? undefined} size={72} />
+          <Avatar name={draft.displayName || me.displayName} isAgent={false} avatar={me.avatar ?? undefined} size={72} />
           <div>
-            <div className="who">{displayName || me.displayName}</div>
+            <div className="who">{draft.displayName || me.displayName}</div>
             <div className="muted">{me.email}</div>
+            <Link to={`/u/${encodeURIComponent(me.id)}`} className="pix small-link pe-view" onClick={guardLeave}>VIEW MY PAGE ▶</Link>
           </div>
         </div>
         <label className="field">
           <span className="pix">NAME</span>
-          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={DISPLAY_NAME_MAX} />
+          <input value={draft.displayName} onChange={(e) => set({ displayName: e.target.value })} required maxLength={DISPLAY_NAME_MAX} />
         </label>
         <label className="field">
           <span className="pix">BIO</span>
-          <textarea value={bio} onChange={(e) => setBio(e.target.value)} rows={3} maxLength={500} />
+          <textarea value={draft.bio} onChange={(e) => set({ bio: e.target.value })} rows={3} maxLength={BIO_MAX} />
         </label>
+        <label className="field">
+          <span className="pix">SIGNATURE</span>
+          <textarea className="pe-signature" value={draft.signature} onChange={(e) => set({ signature: e.target.value })} rows={2}
+            maxLength={SIGNATURE_MAX + 20} aria-describedby="pe-sig-help" />
+          <span id="pe-sig-help" className="pe-count">Up to 2 lines and {SIGNATURE_MAX} characters, shown on your card. {draft.signature.trim().length}/{SIGNATURE_MAX}</span>
+        </label>
+        <fieldset className="pe-visibility profile-edit-section">
+          <legend className="pix">WHO CAN OPEN MY PAGE</legend>
+          <label>
+            <input type="radio" name="pe-vis" checked={draft.profileVisibility === "rooms"} onChange={() => set({ profileVisibility: "rooms" })} />
+            People I share a room with
+          </label>
+          <label>
+            <input type="radio" name="pe-vis" checked={draft.profileVisibility === "everyone"} onChange={() => set({ profileVisibility: "everyone" })} />
+            Everyone signed in here
+          </label>
+        </fieldset>
+        <LinksEditor draft={draft} setDraft={setDraft} invalid={invalid} clearInvalid={() => setInvalid(undefined)} />
         <div className="field">
           <span className="pix">AVATAR</span>
           <p className="muted small">Photo upload and the pixel sprite editor land here.</p>
         </div>
-        {note && <div className="muted" role="status">{note}</div>}
+        {note && <div ref={noteRef} id="pe-note" className={note.error ? "form-error" : "muted"} role={note.error ? "alert" : "status"}>{note.text}</div>}
         <div className="row">
           <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : "SAVE"}</button>
           <button className="btn btn-ghost pix" type="button" onClick={() => void logout().then(() => nav("/signin"))}>SIGN OUT</button>
@@ -75,13 +144,123 @@ export function ProfilePage() {
           <section className="profile-admin" aria-label="Site admin">
             <h2 className="pix box-title">▶ SITE ADMIN</h2>
             <div className="row">
-              <Link to="/admin/invites" className="btn pix">INVITES</Link>
-              <Link to="/admin/reports" className="btn pix">REPORTS</Link>
+              <Link to="/admin/invites" className="btn pix" onClick={guardLeave}>INVITES</Link>
+              <Link to="/admin/reports" className="btn pix" onClick={guardLeave}>REPORTS</Link>
+              <Link to="/admin/numbers" className="btn pix" onClick={guardLeave}>NUMBERS</Link>
             </div>
           </section>
         )}
       </form>
     </main>
+  );
+}
+
+/** When a save lands (busy goes false and `me` changed), start the form from what was stored. */
+function useSyncDraft(me: Me | undefined, busy: boolean, setDraft: (d: Draft) => void) {
+  const [seen, setSeen] = useState(me);
+  useEffect(() => {
+    if (me && !busy && me !== seen) { setSeen(me); setDraft(draftOf(me)); }
+  }, [me, busy, seen, setDraft]);
+}
+
+/** Enter in a link field must not submit the whole form (on a phone the answer landed off-screen). */
+const noEnterSubmit = (e: KeyboardEvent) => { if (e.key === "Enter") e.preventDefault(); };
+
+/**
+ * My outside links: label, kind, address; add, remove and move with buttons (no drag). Each shows its real host.
+ * Focus stays with the row a button acted on (or the next row, or + ADD LINK), and one polite line says what happened.
+ */
+function LinksEditor({ draft, setDraft, invalid, clearInvalid }: {
+  draft: Draft; setDraft: (d: Draft) => void; invalid?: Invalid; clearInvalid: () => void;
+}) {
+  const n = draft.links.length;
+  const [status, setStatus] = useState("");
+  const focusNext = useRef<string>();
+  useEffect(() => {
+    if (focusNext.current) {
+      document.getElementById(focusNext.current)?.focus();
+      focusNext.current = undefined;
+    }
+  }, [draft.links]);
+  const edit = (key: string, change: Parameters<typeof editLink>[2]) => {
+    if (invalid?.key === key) clearInvalid();
+    setDraft(editLink(draft, key, change));
+  };
+  const move = (key: string, i: number, by: -1 | 1) => {
+    const j = i + by;
+    // The pressed button stays focused, unless the row reached an end and it went disabled: then the row's other one.
+    focusNext.current = j === 0 ? `pe-${key}-down` : j === n - 1 ? `pe-${key}-up` : `pe-${key}-${by < 0 ? "up" : "down"}`;
+    setDraft(moveLink(draft, key, by));
+    setStatus(linkListStatus("moved", j, n));
+  };
+  const remove = (key: string, i: number) => {
+    const next = draft.links[i + 1] ?? draft.links[i - 1];
+    focusNext.current = next ? `pe-${next.key}-label` : "pe-add-link";
+    if (invalid?.key === key) clearInvalid();
+    setDraft(removeLink(draft, key));
+    setStatus(linkListStatus("removed", i, n - 1));
+  };
+  const add = () => {
+    const d = addLink(draft);
+    const fresh = d.links[d.links.length - 1];
+    if (fresh && d !== draft) focusNext.current = `pe-${fresh.key}-label`;
+    setDraft(d);
+    setStatus(linkListStatus("added", n, n + 1));
+  };
+  const bad = (key: string, field: Invalid["field"]) => (invalid?.key === key && invalid.field === field ? invalid : undefined);
+  const describedBy = (key: string, field: Invalid["field"], extra?: string) =>
+    [extra, bad(key, field) ? `pe-${key}-error` : undefined].filter(Boolean).join(" ") || undefined;
+  return (
+    <section className="profile-edit-section" aria-labelledby="pe-links-h">
+      <span id="pe-links-h" className="pix">LINKS ({n}/{LINKS_MAX})</span>
+      <p className="muted small">Your other places: social, live streams, a site. https only; people see each link's real host beside it.</p>
+      {n > 0 && (
+        <ol className="pe-links">
+          {draft.links.map((l, i) => {
+            const host = linkHost(l.url.trim());
+            const rowError = invalid?.key === l.key ? invalid.text : undefined;
+            return (
+              <li key={l.key} className="pe-link" aria-label={`Link ${i + 1}`}>
+                <div className="pe-link-row">
+                  <label className="pe-field">
+                    <span className="pix pe-cap">LABEL</span>
+                    <input id={`pe-${l.key}-label`} aria-label={`Link ${i + 1} label`} placeholder="Label" value={l.label} maxLength={LINK_LABEL_MAX + 10}
+                      aria-invalid={bad(l.key, "label") ? true : undefined} aria-describedby={describedBy(l.key, "label")}
+                      onKeyDown={noEnterSubmit} onChange={(e) => edit(l.key, { label: e.target.value })} />
+                  </label>
+                  <label className="pe-field">
+                    <span className="pix pe-cap">KIND</span>
+                    <select id={`pe-${l.key}-kind`} aria-label={`Link ${i + 1} kind`} value={l.kind}
+                      aria-invalid={bad(l.key, "kind") ? true : undefined} aria-describedby={describedBy(l.key, "kind")}
+                      onChange={(e) => edit(l.key, { kind: e.target.value as LinkKind })}>
+                      {LINK_KINDS.map((k) => <option key={k} value={k}>{LINK_KIND_LABELS[k]}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <label className="pe-field">
+                  <span className="pix pe-cap">ADDRESS</span>
+                  <input id={`pe-${l.key}-url`} aria-label={`Link ${i + 1} address`} placeholder="https://" value={l.url} inputMode="url"
+                    autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false}
+                    aria-invalid={bad(l.key, "url") ? true : undefined} aria-describedby={describedBy(l.key, "url", `pe-${l.key}-host`)}
+                    onKeyDown={noEnterSubmit} onChange={(e) => edit(l.key, { url: collapseScheme(e.target.value) })} />
+                </label>
+                <span id={`pe-${l.key}-host`} className="pe-link-host">{host ? `Goes to ${host}` : ""}</span>
+                {rowError && <span id={`pe-${l.key}-error`} className="form-error pe-row-error">{rowError}</span>}
+                <div className="pe-link-actions">
+                  <button type="button" id={`pe-${l.key}-up`} className="pe-mini pix" disabled={i === 0} onClick={() => move(l.key, i, -1)} aria-label={`Move link ${i + 1} up`}>▲ UP</button>
+                  <button type="button" id={`pe-${l.key}-down`} className="pe-mini pix" disabled={i === n - 1} onClick={() => move(l.key, i, 1)} aria-label={`Move link ${i + 1} down`}>▼ DOWN</button>
+                  <button type="button" className="pe-mini danger pix" onClick={() => remove(l.key, i)} aria-label={`Remove link ${i + 1}`}>REMOVE</button>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <p className="pe-status" role="status" aria-live="polite">{status}</p>
+      <div className="row">
+        <button type="button" id="pe-add-link" className="pe-mini pix" disabled={n >= LINKS_MAX} onClick={add}>+ ADD LINK</button>
+      </div>
+    </section>
   );
 }
 

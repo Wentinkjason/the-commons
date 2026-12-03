@@ -6,12 +6,15 @@
 // What makes it stale: the key's name or the map's shape changing (an old map then reads as nothing, which is safe).
 import { describe, expect, it } from "vitest";
 import type { RoomSummary } from "@commons/shared";
-import { missedPublic, readSeen, seenKey, writeSeen, type SeenStore } from "./seen-visibility";
+import { forgetSeen, missedPublic, readSeen, seenKey, writeSeen, type ForgetStore, type SeenStore } from "./seen-visibility";
 
-class FakeStore implements SeenStore {
+class FakeStore implements SeenStore, ForgetStore {
   data = new Map<string, string>();
   getItem(k: string) { return this.data.get(k) ?? null; }
   setItem(k: string, v: string) { this.data.set(k, v); }
+  removeItem(k: string) { this.data.delete(k); }
+  key(i: number) { return [...this.data.keys()][i] ?? null; }
+  get length() { return this.data.size; }
 }
 const room = (id: string, visibility: "public" | "private", dm = false): RoomSummary =>
   ({ id, name: `room ${id}`, visibility, unread: 0, ...(dm ? { dm: true } : {}) });
@@ -59,5 +62,20 @@ describe("seen visibility (what this browser last saw)", () => {
     expect(readSeen(refusing, "u1")).toBeUndefined();
     expect(() => writeSeen(refusing, "u1", [room("a", "public")])).not.toThrow();
     expect(readSeen(undefined, "u1")).toBeUndefined();
+  });
+
+  // Repair (2026-12-02, privacy): sign-out forgets every person's map in this browser, nothing else.
+  it("forgetSeen removes every commons.seenVisibility.* key and leaves other keys alone", () => {
+    const store = new FakeStore();
+    writeSeen(store, "u1", [room("a", "private")]);
+    writeSeen(store, "u2", [room("b", "public")]);
+    store.setItem("commons.mock.signedOut", "1");
+    store.setItem("someone-else", "x");
+    forgetSeen(store);
+    expect([...store.data.keys()].sort()).toEqual(["commons.mock.signedOut", "someone-else"]);
+    expect(readSeen(store, "u1")).toBeUndefined();
+    expect(() => forgetSeen(undefined)).not.toThrow();
+    const refusing: ForgetStore = { length: 1, key: () => { throw new Error("denied"); }, removeItem: () => undefined };
+    expect(() => forgetSeen(refusing)).not.toThrow();
   });
 });

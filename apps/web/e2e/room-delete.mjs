@@ -52,7 +52,7 @@ function freePort() {
   });
 }
 
-async function waitFor(url, ms = 60_000) {
+async function waitFor(url, ms = 180_000) { // 180 s: a loaded machine took over 60 s to start the API (2026-12-02)
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
@@ -335,6 +335,15 @@ async function realFlow({ base }) {
   if ((await B.page.evaluate(() => window.__noReload)) !== "still the same page") throw new Error("Blake's tab reloaded");
   log(`Blake's socket was down through the delete: after it came back the tab left the room (no reload), "${await B.page.$eval(".room-notice span", (e) => e.textContent)}"`);
 
+  // Repair (2026-12-02, testers): the deleted room's invite link (410) says what to do next, not only that it expired.
+  // (Blake's tab is done with its no-reload checks, so it may go to the link now.)
+  await gotoReady(B.page, `${base}/invite/${code}`);
+  await B.page.waitForSelector(".form-error .refusal-next");
+  const inviteSays = await B.page.$eval(".form-error", (e) => ({ all: e.textContent, next: e.querySelector(".refusal-next")?.textContent ?? "" }));
+  const inviteNext = "Ask the person who sent it for a new link: anyone in the room but a guest can make one with + INVITE in the room's header.";
+  if (inviteSays.all !== `That invite has expired or been used up.${inviteNext}` || inviteSays.next !== inviteNext) throw new Error(`the deleted room's invite page says "${inviteSays.all}"`);
+  log(`the deleted room's invite link: "That invite has expired or been used up." then "${inviteNext}"`);
+
   // Repair (2026-12-02): a name with two spaces in a row is deleted by typing it as the page shows it (one space).
   const spaced = `two  spaces ${String(stamp).slice(-4)}`;
   const shown = spaced.replace(/\s+/g, " ");
@@ -363,8 +372,8 @@ async function realFlow({ base }) {
   for (const who of [A, B]) {
     // Expected console lines: the signed-out GET /me before sign-up (401), the deliberate wrong-name DELETE (400), and
     // reads of the deleted room still in flight when it went (404), and the dials to the blocked port while Blake's
-    // socket was taken down on purpose. Anything else fails the check.
-    const errs = who.errors.filter((e) => !/401 \(Unauthorized\)|404 \(Not Found\)|400 \(Bad Request\)|127\.0\.0\.1:9\/blocked/.test(e));
+    // socket was taken down on purpose, and the deleted room's invite link (410). Anything else fails the check.
+    const errs = who.errors.filter((e) => !/401 \(Unauthorized\)|404 \(Not Found\)|400 \(Bad Request\)|410 \(Gone\)|127\.0\.0\.1:9\/blocked/.test(e));
     if (errs.length) throw new Error(`${who.label} browser errors:\n${errs.join("\n")}`);
   }
 }

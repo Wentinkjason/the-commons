@@ -168,6 +168,8 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .btn:disabled { opacity: .6; cursor: default; }
 .btn-ghost { background: transparent; color: var(--dim); border: 2px solid var(--line); box-shadow: none; }
 .form-error { color: var(--pink); font-size: 14px; }
+/* A refusal's next step (components/RefusalText.tsx, 2026-12-02): its own line, plain text colour, inside the error box. */
+.refusal-next { display: block; margin-top: 4px; color: var(--cream); overflow-wrap: anywhere; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .small-link { font-size: 8px; color: var(--dim); text-decoration: none; }
 .profile-head { display: flex; gap: 14px; align-items: center; }

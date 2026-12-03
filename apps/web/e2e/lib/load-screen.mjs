@@ -9,6 +9,9 @@
 // What makes it stale: the load screen's class (.loadscreen / .leaving) or the app's root element (#root) changes, or
 // sign-in stops being /signin and /signup.
 
+// Loaded for what it does, not for a name: it makes every Chrome launch skip a failed Windows logon (see chrome.mjs).
+import "./chrome.mjs";
+
 /** Default wait: the gate's own cap is 4 s (LOAD_CAP_MS) plus a 450 ms fade; 15 s covers a slow first build. */
 const WAIT_MS = 15_000;
 
