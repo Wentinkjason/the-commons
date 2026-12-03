@@ -1,8 +1,9 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `boards.mjs`
-(2026-12-02, PHASE3-SPEC B2b: two people on one room's board, five widths, mock mode).
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `cards.mjs`
+(2026-12-03, PHASE3-SPEC B3b: a card made by one person shows for the other live, the card dialog by its address, a
+stale edit's reload message, keyboard, five widths, a phone, mock mode); before it `boards.mjs` (2026-12-02, B2b).
 
 ## `lib/chrome.mjs`: launching Chrome without a failed Windows logon (2026-12-02)
 

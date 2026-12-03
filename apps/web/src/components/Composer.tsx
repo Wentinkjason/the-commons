@@ -142,6 +142,8 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
   }
 
   const label = `Message ${dm ? "@" : "#"}${roomName}`;
+  // Read at render: a phone turned sideways or a window resized gets the right one at its next render.
+  const narrowScreen = () => typeof matchMedia === "function" && matchMedia("(max-width: 640px)").matches;
   return (
     <div className="composer-wrap">
       {matches.length > 0 && (
@@ -177,7 +179,9 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
             ref={ref}
             rows={1}
             value={text}
-            placeholder={dm ? label : `${label} — @ to mention a person or agent`}
+            // Jason, 2026-12-02, on his phone: "the words in the background get cut off by the send button". A textarea's
+            // placeholder can't be ellipsised reliably, so a narrow screen gets the short one (the room's name alone).
+            placeholder={dm || narrowScreen() ? label : `${label} — @ to mention a person or agent`}
             aria-label={label}
             maxLength={MAX + 200}
             enterKeyHint={touch ? "enter" : "send"}

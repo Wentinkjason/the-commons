@@ -23,7 +23,8 @@
 // before. The shell holds an empty subscription (home/keep-live.ts) so the socket survives home <-> room; the first
 // GET /rooms ends the load screen (home/load-gate.ts), and its failure shows the error page.
 // PHASE3-SPEC B2b (2026-12-02): /r/:roomId/board[/:boardId] (`board`) shows the room's board (components/BoardView.tsx)
-// in the centre instead of its chat, with the same room list, members and socket around it.
+// in the centre instead of its chat, with the same room list, members and socket around it. B3b (2026-12-03):
+// /r/:roomId/card/:cardId is the same board view with that card open in a dialog (`cardId`).
 import { ROOM_RESTORE_DAYS, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
@@ -54,6 +55,7 @@ export function HomePage({ browse = false, board = false }: { browse?: boolean; 
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
   const boardId = canonId(params.boardId); // PHASE3-SPEC B2b: /r/:roomId/board/:boardId
+  const cardId = canonId(params.cardId); // PHASE3-SPEC B3b: /r/:roomId/card/:cardId (the board view with the card open)
   const loc = useLocation();
   const nav = useNavigate();
   const [rooms, setRooms] = useState<RoomSummary[]>();
@@ -351,6 +353,7 @@ export function HomePage({ browse = false, board = false }: { browse?: boolean; 
             key={room.id}
             room={room}
             boardId={boardId}
+            cardId={cardId}
             members={members}
             meId={me.id}
             onOpenRooms={() => setDrawer("rooms")}

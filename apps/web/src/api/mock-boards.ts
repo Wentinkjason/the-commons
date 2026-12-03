@@ -4,12 +4,19 @@
 // Why: "mock mode follows the rules": the board page is built and clicked through against the mock as against the API,
 // so a rule the mock skipped would show a page that works here and fails there. The spec hides the CHAT | BOARD switch
 // in mock mode (api/phase3.ts projectTabsShown); /r/:roomId/board still opens the page here when typed.
-// How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's rules or sentences changing (change both),
-// cards (B3a: the mock's BoardView keeps `cards: []` until then).
+// B3b (2026-12-03): B3a's cards too (apps/api/src/boards/cards.ts): numbers per board from the board's next number and
+// never reused, the board's rev on each card, the version check and its sentence, same values spending nothing, archive
+// and restore (at the end of the column), the caps, the column delete that carries cards (board.reset), the activity
+// and the history (owner and mods), and card.created / card.updated (no body) to the room. The mock's one viewer is a
+// person, who sees every card.
+// How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's or B3a's rules or sentences changing (change
+// both), B4a's move and B5's assignees (their methods stay stubs here until then).
 import {
-  BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, COLUMN_NAME_MAX, MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS,
-  NAME_BLANK_CHARS, containsAgentKey, isBlankText, keyBetween, keysAfter, nameCharsProblem,
-  type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type RoomRole, type ServerEvent,
+  BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_BODY_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX, MAX_AGENT_CARDS_PER_BOARD,
+  MAX_BOARDS_PER_ROOM, MAX_CARDS_PER_BOARD, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS, containsAgentKey,
+  isBlankText, keyBetween, keysAfter, nameCharsProblem,
+  type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type CardEventKind, type CardEventView,
+  type CardSummary, type CardView, type RevisionView, type RoomRole, type ServerEvent,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 import type { Phase3Api } from "./phase3";
@@ -34,9 +41,23 @@ const SAY_WHERE = "Say where the column goes: before or after another column";
 const LAST_COLUMN = "A board keeps at least one column";
 const BAD_MOVE_TO = "moveTo must name another column on this board";
 const NOTHING = "Nothing to update";
+const COLUMN_HAS_CARDS = "This column holds cards: say where they go (moveTo)";
+// B3a's words (boards/cards.ts).
+const CARD_NOT_FOUND = "Card not found";
+const CARD_CHANGED = "This card changed, reload it";
+const CARD_ARCHIVED = "This card is archived";
+const TOO_MANY_CARDS = `A board holds at most ${MAX_CARDS_PER_BOARD} live cards: archive some first`;
+const AGENTS_SHARE_FULL = "Agents have filled their share of this board";
+const CARD_TITLE_EMPTY = "Card title can't be empty";
+const CARD_TITLE_LONG = `Card titles max out at ${CARD_TITLE_MAX} characters`;
+const CARD_BODY_LONG = `Card text maxes out at ${CARD_BODY_MAX.toLocaleString("en-US")} characters`;
+const NOT_THIS_BOARD = "columnId must name a column on this board";
+const CARD_NOTHING = "Nothing to update (title, body)";
+const HISTORY_MODS_ONLY = "Only the room owner or a mod can read a card's history";
 
 export type MockBoardsApi = Pick<Phase3Api,
-  "listBoards" | "createBoard" | "getBoard" | "updateBoard" | "addColumn" | "updateColumn" | "moveColumn" | "deleteColumn">;
+  "listBoards" | "createBoard" | "getBoard" | "updateBoard" | "addColumn" | "updateColumn" | "moveColumn" | "deleteColumn"
+  | "createCard" | "getCard" | "updateCard" | "archiveCard" | "restoreCard" | "listArchivedCards" | "cardActivity" | "cardHistory">;
 
 export interface MockBoardsDeps {
   wait: (ms?: number) => Promise<void>;
@@ -48,7 +69,9 @@ export interface MockBoardsDeps {
   now?: () => number;
 }
 
-interface Board { summary: BoardSummary; description: string | null; columns: BoardColumn[] }
+/** A card as the mock keeps it: its summary (archived marked), body, the texts edits replaced and its activity. */
+interface Card { summary: CardSummary; body: string; revisions: RevisionView[]; events: CardEventView[] }
+interface Board { summary: BoardSummary; description: string | null; columns: BoardColumn[]; cards: Card[]; nextNumber: number }
 
 const refuse = (status: number, sentence: string): never => { throw new ApiRequestError(status, sentence); };
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -63,6 +86,26 @@ function nameOf(raw: unknown, what: "Board" | "Column", empty: string, long: str
   const p = nameCharsProblem(name);
   if (p === NAME_BAD_CHARS || p === NAME_BLANK_CHARS) refuse(400, `${what} ${p[0].toLowerCase()}${p.slice(1)}`);
   return name;
+}
+
+function cardTitle(raw: unknown): string {
+  if (typeof raw !== "string") return refuse(400, CARD_TITLE_EMPTY);
+  const title = raw.trim();
+  if (title.includes("\u0000")) refuse(400, "Text can't contain the NUL character (U+0000)");
+  if (containsAgentKey(title)) refuse(400, "Text can't carry an agent key");
+  if (isBlankText(title)) refuse(400, CARD_TITLE_EMPTY);
+  if (title.length > CARD_TITLE_MAX) refuse(400, CARD_TITLE_LONG);
+  const p = nameCharsProblem(title);
+  if (p === NAME_BAD_CHARS || p === NAME_BLANK_CHARS) refuse(400, p.replace(/^Names/, "Card titles"));
+  return title;
+}
+
+function cardBody(raw: unknown): string {
+  if (typeof raw !== "string") return refuse(400, CARD_BODY_LONG);
+  if (raw.includes("\u0000")) refuse(400, "Text can't contain the NUL character (U+0000)");
+  if (containsAgentKey(raw)) refuse(400, "Text can't carry an agent key");
+  if (raw.length > CARD_BODY_MAX) refuse(400, CARD_BODY_LONG);
+  return raw;
 }
 
 function descriptionOf(raw: unknown): string | null {
@@ -121,6 +164,38 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
   }
   const keyFor = (s: { lo: BoardColumn | null; hi: BoardColumn | null }) => keyBetween(s.lo?.position ?? null, s.hi?.position ?? null);
 
+  // ---- B3b: cards
+  const liveCards = (b: Board) => b.cards.filter((k) => !k.summary.archived);
+  const byPlace = (a: Card, z: Card) => (a.summary.position < z.summary.position ? -1 : a.summary.position > z.summary.position ? 1 : a.summary.id < z.summary.id ? -1 : 1);
+  const summaryOfCard = (k: Card): CardSummary => clone(k.summary);
+  const viewOfCard = (k: Card): CardView => ({ ...summaryOfCard(k), body: k.body });
+  const boardView = (b: Board): BoardView => ({ ...eventOf(b), cards: liveCards(b).sort(byPlace).map(summaryOfCard) });
+  /** A key after every card the column holds, archived ones too (the API's endOf). */
+  const endOf = (b: Board, columnId: string) => {
+    const keys = b.cards.filter((k) => k.summary.columnId === columnId).map((k) => k.summary.position).sort();
+    return keyBetween(keys.at(-1) ?? null, null);
+  };
+  function cardFor(cardId: string): { b: Board; k: Card; role: RoomRole } {
+    const b = boards.find((x) => x.cards.some((k) => k.summary.id === cardId));
+    if (!b) return refuse(404, CARD_NOT_FOUND);
+    let role: RoomRole;
+    try { role = deps.room(b.summary.roomId).myRole; } catch { return refuse(404, CARD_NOT_FOUND); }
+    return { b, k: b.cards.find((k) => k.summary.id === cardId)!, role };
+  }
+  /** One card write: the board's rev rises and the card takes it, with one activity row (ids and enum words only). */
+  function cardWrite(b: Board, k: Card, kind: CardEventKind, data: CardEventView["data"], change: Partial<CardSummary> = {}) {
+    bump(b);
+    const at = iso();
+    k.summary = { ...k.summary, ...change, rev: b.summary.rev, updatedAt: at };
+    k.events.push({ id: ++seq, boardId: b.summary.id, cardId: k.summary.id, actor: deps.me(), kind, data, at });
+  }
+  /** The API's caps: 500 live cards a board, and agent-made ones may not pass 125 live (a restore counts as a create). */
+  function roomForOneMore(b: Board, byAgent: boolean) {
+    if (liveCards(b).length >= MAX_CARDS_PER_BOARD) refuse(409, TOO_MANY_CARDS);
+    if (byAgent && liveCards(b).filter((k) => k.summary.createdBy.isAgent).length >= MAX_AGENT_CARDS_PER_BOARD) refuse(409, AGENTS_SHARE_FULL);
+  }
+  const page = <T>(rows: T[], limit = 50) => ({ rows: rows.slice(0, limit), hasMore: rows.length > limit });
+
   return {
     async listBoards(roomId, opts = {}) {
       await deps.wait(40); deps.requireSession();
@@ -145,6 +220,8 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
         columns: [["To do", false], ["Doing", false], ["Done", true]].map(([n, done], i) => ({
           id: nextId("c"), boardId: id, name: n as string, position: keys[i], done: done as boolean,
         })),
+        cards: [],
+        nextNumber: 1,
       };
       boards.push(b);
       deps.emit("board.created", roomId, eventOf(b));
@@ -154,7 +231,7 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
     async getBoard(boardId) {
       await deps.wait(40); deps.requireSession();
       const { b } = boardFor(boardId);
-      return { ...eventOf(b), cards: [] };
+      return boardView(b);
     },
 
     async updateBoard(boardId, patch) {
@@ -237,10 +314,125 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       if (moveTo !== undefined && (moveTo === columnId || !b.columns.some((x) => x.id === moveTo))) refuse(400, BAD_MOVE_TO);
       writable(b);
       if (b.columns.length === 1) refuse(409, LAST_COLUMN);
-      // No cards in the mock until B3a, so a column never holds any: the API's 409 for one that does can't arise here.
-      b.columns = b.columns.filter((x) => x.id !== columnId);
+      // B3b: every card in the column, archived ones too; without moveTo that is the API's 409, with it they go to the
+      // end of that column in their order, each with the board's new rev (version untouched), then board.reset.
+      const held = b.cards.filter((k) => k.summary.columnId === columnId).sort(byPlace);
+      if (held.length && moveTo === undefined) refuse(409, COLUMN_HAS_CARDS);
       bump(b);
+      if (held.length) {
+        const keys = keysAfter(b.cards.filter((k) => k.summary.columnId === moveTo).map((k) => k.summary.position).sort().at(-1) ?? null, held.length);
+        held.forEach((k, i) => {
+          k.summary = { ...k.summary, columnId: moveTo!, position: keys[i], rev: b.summary.rev, updatedAt: iso() };
+          k.events.push({ id: ++seq, boardId: b.summary.id, cardId: k.summary.id, actor: deps.me(), kind: "card.moved", data: { fromColumnId: columnId, toColumnId: moveTo! }, at: iso() });
+        });
+      }
+      b.columns = b.columns.filter((x) => x.id !== columnId);
       deps.emit("board.updated", b.summary.roomId, eventOf(b));
+      if (held.length) deps.emit("board.reset", b.summary.roomId, { boardId: b.summary.id, rev: b.summary.rev });
+    },
+
+    // ---- B3b: cards, as B3a answers them
+    async createCard(boardId, req) {
+      await deps.wait(); deps.requireSession();
+      const { b, role } = boardFor(boardId);
+      mayWork(role);
+      const title = cardTitle(req.title);
+      const body = req.body === undefined ? "" : cardBody(req.body);
+      writable(b);
+      const column = req.columnId === undefined ? sorted(b.columns)[0] : b.columns.find((c) => c.id === req.columnId);
+      if (!column) return refuse(400, NOT_THIS_BOARD);
+      const me = deps.me();
+      roomForOneMore(b, me.isAgent);
+      bump(b);
+      const at = iso();
+      const id = nextId("k");
+      const k: Card = {
+        summary: {
+          id, boardId, roomId: b.summary.roomId, columnId: column.id, number: b.nextNumber++, title, position: endOf(b, column.id),
+          version: 1, rev: b.summary.rev, assignees: [], createdBy: me, createdAt: at, updatedAt: at,
+        },
+        body, revisions: [], events: [],
+      };
+      k.events.push({ id: ++seq, boardId, cardId: id, actor: me, kind: "card.created", data: { columnId: column.id }, at });
+      b.cards.push(k);
+      deps.emit("card.created", b.summary.roomId, summaryOfCard(k));
+      return viewOfCard(k);
+    },
+
+    async getCard(cardId) {
+      await deps.wait(40); deps.requireSession();
+      return viewOfCard(cardFor(cardId).k);
+    },
+
+    async updateCard(cardId, req) {
+      await deps.wait(); deps.requireSession();
+      const { b, k, role } = cardFor(cardId);
+      mayWork(role);
+      const title = req.title === undefined ? undefined : cardTitle(req.title);
+      const body = req.body === undefined ? undefined : cardBody(req.body);
+      if (title === undefined && body === undefined) refuse(400, CARD_NOTHING);
+      writable(b);
+      if (k.summary.archived) refuse(409, CARD_ARCHIVED);
+      if (req.version !== k.summary.version) refuse(409, CARD_CHANGED);
+      const retitled = title !== undefined && title !== k.summary.title;
+      const rewritten = body !== undefined && body !== k.body;
+      if (!retitled && !rewritten) return viewOfCard(k);
+      const at = iso();
+      if (retitled) k.revisions.push({ id: ++seq, field: "title", oldText: k.summary.title, cause: "edit", by: deps.me(), at });
+      if (rewritten) k.revisions.push({ id: ++seq, field: "body", oldText: k.body, cause: "edit", by: deps.me(), at });
+      if (rewritten) k.body = body!;
+      cardWrite(b, k, "card.edited", { title: retitled, body: rewritten }, { ...(retitled ? { title: title! } : {}), version: k.summary.version + 1 });
+      deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      return viewOfCard(k);
+    },
+
+    async archiveCard(cardId) {
+      await deps.wait(); deps.requireSession();
+      const { b, k, role } = cardFor(cardId);
+      mayWork(role);
+      writable(b);
+      if (k.summary.archived) return viewOfCard(k);
+      cardWrite(b, k, "card.archived", {}, { archived: true });
+      deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      return viewOfCard(k);
+    },
+
+    async restoreCard(cardId) {
+      await deps.wait(); deps.requireSession();
+      const { b, k, role } = cardFor(cardId);
+      mayWork(role);
+      writable(b);
+      if (!k.summary.archived) return viewOfCard(k);
+      roomForOneMore(b, k.summary.createdBy.isAgent);
+      const position = endOf(b, k.summary.columnId);
+      cardWrite(b, k, "card.restored", {}, { position });
+      delete k.summary.archived;
+      deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      return viewOfCard(k);
+    },
+
+    async listArchivedCards(boardId, opts = {}) {
+      await deps.wait(40); deps.requireSession();
+      const { b } = boardFor(boardId);
+      const before = opts.before === undefined ? Infinity : Number(opts.before);
+      const rows = b.cards.filter((k) => k.summary.archived && k.summary.number < before).sort((x, y) => y.summary.number - x.summary.number);
+      const p = page(rows, opts.limit);
+      return { cards: p.rows.map(summaryOfCard), hasMore: p.hasMore };
+    },
+
+    async cardActivity(cardId, opts = {}) {
+      await deps.wait(40); deps.requireSession();
+      const { k } = cardFor(cardId);
+      const before = opts.before === undefined ? Infinity : Number(opts.before);
+      const p = page([...k.events].filter((e) => e.id < before).reverse(), opts.limit);
+      return { events: clone(p.rows), hasMore: p.hasMore };
+    },
+
+    async cardHistory(cardId) {
+      await deps.wait(40); deps.requireSession();
+      const { k, role } = cardFor(cardId);
+      if (role !== "owner" && role !== "mod") refuse(403, HISTORY_MODS_ONLY);
+      return { targetType: "card", targetId: k.summary.id, revisions: clone(k.revisions) };
     },
   };
 }

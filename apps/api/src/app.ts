@@ -55,6 +55,7 @@ import { Presence, presencePlugin } from "./live/presence.js";
 import { mcpPlugin } from "./mcp/routes.js";
 import { profilesPlugin } from "./profiles/routes.js";
 import { boardsPlugin } from "./boards/routes.js";
+import { cardsPlugin } from "./boards/card-routes.js";
 import { registerBoardsLive } from "./boards/live.js";
 import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
 import { msClock, realClock, type Clock } from "./core/clock.js";
@@ -312,6 +313,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
     const summaries = opts.auditSummaries ?? new AuditSummaries({ now: ms });
     // PHASE3-SPEC B2a: boards and columns (REST), and what an agent's socket hears of them (the hub's "board." hook).
     app.register(boardsPlugin, ctx);
+    // PHASE3-SPEC B3a: cards (REST; agents with `work` write here). The hub's "card." hook is registerBoardsLive's too.
+    app.register(cardsPlugin, ctx);
     app.register(livePlugin, {
       ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits, onHub: [registerBoardsLive],
     });

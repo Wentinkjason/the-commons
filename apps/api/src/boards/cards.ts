@@ -1,0 +1,402 @@
+// What: PHASE3-SPEC B3a, cards. Reads: one card with its body (GET /cards/:id), a board's cards a page at a time
+// (GET /boards/:id/cards, live or `archived=1`), a card's activity (GET /cards/:id/activity, its card_events rows) and,
+// for the room owner and mods only, its history (GET /cards/:id/history: the texts edits replaced). Writes (people who
+// may `work`, and agents with the `work` permission): create, edit (title and body, with the version the editor read),
+// archive and restore.
+// Why: cards are where agents start writing in Phase 3, so every read and every write joins the read-scope predicate
+// (core/access.ts unitVisibleSql): a card an agent may not see is 404 on every route, a re-added agent starts clean
+// (the predicate counts only what it made in this stay), and the hub shows an agent's socket a card event only when the
+// twin (isUnitVisible, boards/live.ts) says so. Title and body are text: stored as typed (trimmed title), never parsed,
+// never rendered here, never addressing or notifying anyone (explicit mentions are B6's, by id).
+// How it works:
+//   - THE BOARD LOCK (boards/service.ts underBoardLock, LOCK ORDER step 3b in core/common.ts): the room FOR KEY SHARE,
+//     the caller's member row re-read and assertCan(work) on it, the board row FOR UPDATE; then the card re-read with
+//     the predicate on the member row read under the lock (a scope narrowed meanwhile hides it: 404), and every rule
+//     checked on what was read there (board archived, card archived, version, the caps). Only a write that changes
+//     something spends a rev: `UPDATE boards SET rev = rev + 1 [, next_number = next_number + 1]`, and the card takes
+//     that rev (cards.rev = the board rev of its last change). A create's number comes from the same UPDATE, so numbers
+//     are per board, in commit order, and never reused.
+//   - Every change writes one card_events row (ids and enum words only: card.created {columnId}, card.edited {title,
+//     body} as booleans, card.archived, card.restored), one audit row (card.create|edit|archive|restore, target
+//     card:<id>) after `.returning()` gave the row back, and for an edit one unit_revisions row per field it replaced
+//     (cause 'edit'), so text an agent acted on can't be edited away. After commit: card.created or card.updated
+//     (CardSummary, no body; an archive is `archived: true`) with meta {createdAt, creatorKey, addressed}, then the line
+//     (card.created, card.archived) through boards/lines.ts (the skip rule and the room's window).
+//   - `version` rises on a title or body change only; a PATCH naming an older version is 409 "This card changed, reload
+//     it". A same-value edit, a repeat archive or a repeat restore writes nothing and answers the card as it is.
+//   - Caps (PHASE3-SPEC "Rate limits and caps"): 500 live cards a board; cards made by agents may not pass 125 live on a
+//     board (an agent's create, and a restore of an agent-made card, 409 "Agents have filled their share of this
+//     board"). A restore counts as a create for both.
+//   - Rate: boards/service.ts counted(): a person in board.write.person, an agent in board.write.agent, .owner and
+//     .room (boards/limits.ts), counted before the transaction and refunded when refused.
+// How to tell it works: boards/cards.test.ts, boards/cards-live.test.ts (the hidden-card doors), boards/card-races.test.ts,
+// core/lock-order.test.ts, core/clock.test.ts, rooms/delete-doors.test.ts, core/route-table.test.ts.
+// What makes it stale: B4a's move (a write here: version untouched, the card.moved line), B5's assignees (`addressed`,
+// card_assignees on reads), B6's comments and mentions (unit_mentions rows; history of comments), X1's MCP tools.
+import { and, asc, count, desc, eq, isNotNull, isNull, lt, max } from "drizzle-orm";
+import {
+  CARD_BODY_MAX, CARD_TITLE_MAX, MAX_AGENT_CARDS_PER_BOARD, MAX_CARDS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS,
+  nameCharsProblem,
+  type Actor, type CardActivityPage, type CardEventKind, type CardEventView, type CardView, type CardsPage,
+  type CreateCardRequest, type UnitHistory, type UpdateCardRequest,
+} from "@commons/shared";
+import type { Db } from "../db/index.js";
+import { boards, cardAssignees, cardEvents, cards, roomMembers, rooms, unitMentions, unitRevisions } from "../db/schema.js";
+import { HttpError } from "../errors.js";
+import {
+  audit, canonId, isModerator, isUuid, keyOf, loadAuthors, publish, type Ctx, type MemberRow, type RequestMeta, type Tx,
+} from "../core/common.js";
+import { assertCan, unitVisibleSql, type UnitVisibilityMeta } from "../core/access.js";
+import { isBlankText, refuseText } from "../core/text.js";
+import { nowOf, stamp } from "../core/clock.js";
+import { keyBetween } from "../core/position.js";
+import { eventAt } from "../chat/service.js";
+import type { LineLog } from "../chat/system-lines.js";
+import {
+  BOARD_ARCHIVED, BOARD_NOT_FOUND, boardEvent, boardForMember, bumpRev, cardSummaries, counted, memberOn, optionalId,
+  underBoardLock, type BoardRow, type CardRow,
+} from "./service.js";
+import { postBoardLine } from "./lines.js";
+
+export const CARD_NOT_FOUND = "Card not found";
+export const CARD_CHANGED = "This card changed, reload it";
+export const CARD_ARCHIVED = "This card is archived";
+export const TOO_MANY_CARDS = `A board holds at most ${MAX_CARDS_PER_BOARD} live cards: archive some first`;
+export const AGENTS_SHARE_FULL = "Agents have filled their share of this board";
+export const CARD_TITLE_EMPTY = "Card title can't be empty";
+export const CARD_TITLE_LONG = `Card titles max out at ${CARD_TITLE_MAX} characters`;
+export const CARD_BODY_LONG = `Card text maxes out at ${CARD_BODY_MAX.toLocaleString("en-US")} characters`;
+export const NOT_THIS_BOARD = "columnId must name a column on this board";
+export const NOTHING_TO_UPDATE = "Nothing to update (title, body)";
+export const HISTORY_MODS_ONLY = "Only the room owner or a mod can read a card's history";
+/** A page of cards or activity: 1..100, 50 by default (PHASE3-SPEC B3a). */
+export const PAGE_DEFAULT = 50;
+export const PAGE_MAX = 100;
+
+// ---------------------------------------------------------------- finding a card for a member
+
+/**
+ * The card, its board and the caller's membership of its room, when the caller may see the card (unitVisibleSql on the
+ * caller's member row), else 404 CARD_NOT_FOUND: an unknown id, a card of a room I'm not in or of a deleted room, and a
+ * card my scope hides all answer the same, so an agent can't tell a hidden card exists. A card is reached by its own
+ * id, so rooms.deleted_at is checked here (PHASE3-SPEC M2a "What is true now").
+ */
+async function cardForMember(db: Db | Tx, actor: Actor, cardId: string): Promise<{ card: CardRow; board: BoardRow; member: MemberRow }> {
+  const id = canonId(cardId);
+  if (!isUuid(id)) throw new HttpError(404, CARD_NOT_FOUND);
+  const [row] = await db
+    .select({ card: cards, board: boards, member: roomMembers })
+    .from(cards)
+    .innerJoin(boards, eq(boards.id, cards.boardId))
+    .innerJoin(rooms, and(eq(rooms.id, cards.roomId), isNull(rooms.deletedAt)))
+    .innerJoin(roomMembers, memberOn(cards.roomId, actor))
+    .where(and(eq(cards.id, id), unitVisibleSql("card", "cards", "room_members")))
+    .limit(1);
+  if (!row) throw new HttpError(404, CARD_NOT_FOUND);
+  return row;
+}
+
+// ---------------------------------------------------------------- views and events
+
+async function cardView(db: Db | Tx, card: CardRow): Promise<CardView> {
+  const [summary] = await cardSummaries(db, [card]);
+  return { ...summary, body: card.body };
+}
+
+/**
+ * What the hub needs to decide which agent sockets may hear of this card (core/access.ts isUnitVisible): when it was
+ * made, by whom, and every member key it is addressed to (card_assignees, unit_mentions). Never sent to a client.
+ */
+async function unitMeta(db: Db, card: CardRow): Promise<UnitVisibilityMeta> {
+  const assigned = await db
+    .select({ type: cardAssignees.memberType, id: cardAssignees.memberId })
+    .from(cardAssignees)
+    .where(eq(cardAssignees.cardId, card.id));
+  const mentioned = await db
+    .select({ type: unitMentions.memberType, id: unitMentions.memberId })
+    .from(unitMentions)
+    .where(and(eq(unitMentions.unitType, "card"), eq(unitMentions.unitId, card.id)));
+  return {
+    createdAt: card.createdAt,
+    creatorKey: keyOf({ type: card.createdByType, id: card.createdById }),
+    addressed: [...new Set([...assigned, ...mentioned].map(keyOf))],
+  };
+}
+
+/** card.created / card.updated (CardSummary, no body) with the card's meta, after commit, best-effort. */
+async function announce(ctx: Ctx, event: "card.created" | "card.updated", card: CardRow): Promise<CardView> {
+  const view = await cardView(ctx.db, card);
+  const { body: _body, ...summary } = view;
+  await publish(ctx, { event, roomId: card.roomId, data: summary, at: eventAt(ctx) }, await unitMeta(ctx.db, card));
+  return view;
+}
+
+// ---------------------------------------------------------------- input rules
+
+/** A title: trimmed, storable and not key-shaped (refuseText), visible, at most CARD_TITLE_MAX, one line of plain text. */
+function cardTitle(raw: unknown): string {
+  if (typeof raw !== "string") throw new HttpError(400, CARD_TITLE_EMPTY);
+  const title = raw.trim();
+  refuseText(title);
+  if (isBlankText(title)) throw new HttpError(400, CARD_TITLE_EMPTY);
+  if (title.length > CARD_TITLE_MAX) throw new HttpError(400, CARD_TITLE_LONG);
+  // As board and column names: no line breaks, control, direction or blank-looking characters (a title is one line on
+  // the board, and a direction override could make it read as something else). "@" stays allowed: it addresses no one.
+  const p = nameCharsProblem(title);
+  if (p === NAME_BAD_CHARS || p === NAME_BLANK_CHARS) throw new HttpError(400, p.replace(/^Names/, "Card titles"));
+  return title;
+}
+
+/** A body: stored as typed (Markdown source, a checklist is a task list in it), storable, at most CARD_BODY_MAX. */
+function cardBody(raw: unknown): string {
+  if (typeof raw !== "string") throw new HttpError(400, CARD_BODY_LONG);
+  refuseText(raw);
+  if (raw.length > CARD_BODY_MAX) throw new HttpError(400, CARD_BODY_LONG);
+  return raw;
+}
+
+const pageLimit = (v: unknown) => (v === undefined ? PAGE_DEFAULT : Number(v));
+
+// ---------------------------------------------------------------- the caps
+
+/** 409 unless one more live card fits the board, and (when `byAgent`) one more agent-made one (PHASE3-SPEC B3a). */
+async function roomForOneMore(tx: Tx, boardId: string, byAgent: boolean): Promise<void> {
+  const live = and(eq(cards.boardId, boardId), isNull(cards.archivedAt));
+  const [{ n }] = await tx.select({ n: count() }).from(cards).where(live);
+  if (Number(n) >= MAX_CARDS_PER_BOARD) throw new HttpError(409, TOO_MANY_CARDS);
+  if (!byAgent) return;
+  const [{ agentMade }] = await tx.select({ agentMade: count() }).from(cards).where(and(live, eq(cards.createdByType, "agent")));
+  if (Number(agentMade) >= MAX_AGENT_CARDS_PER_BOARD) throw new HttpError(409, AGENTS_SHARE_FULL);
+}
+
+/** A key after every card the column holds, archived ones too (they keep their place; a restore lands after them). */
+async function endOf(tx: Tx, columnId: string): Promise<string> {
+  const [{ last }] = await tx.select({ last: max(cards.position) }).from(cards).where(eq(cards.columnId, columnId));
+  return keyBetween(last ?? null, null);
+}
+
+// ---------------------------------------------------------------- reads
+
+/** GET /cards/:id → CardView (404 unknown, not a member, outside scope). */
+export async function getCard(ctx: Ctx, actor: Actor, cardId: string): Promise<CardView> {
+  const { card } = await cardForMember(ctx.db, actor, cardId);
+  return cardView(ctx.db, card);
+}
+
+/**
+ * GET /boards/:id/cards?archived=1&before=&limit= → CardsPage: the board's live cards (or, with archived=1, its archived
+ * ones) the caller may see, newest number first; `before` is a card number (cards numbered below it), `limit` 1..100.
+ */
+export async function listCards(
+  ctx: Ctx, actor: Actor, boardId: string, opts: { archived?: boolean; before?: number; limit?: number } = {},
+): Promise<CardsPage> {
+  const { board } = await boardForMember(ctx.db, actor, boardId);
+  const limit = pageLimit(opts.limit);
+  const rows = await ctx.db
+    .select({ card: cards })
+    .from(cards)
+    .innerJoin(roomMembers, memberOn(cards.roomId, actor))
+    .where(and(
+      eq(cards.boardId, board.id),
+      opts.archived ? isNotNull(cards.archivedAt) : isNull(cards.archivedAt),
+      opts.before === undefined ? undefined : lt(cards.number, opts.before),
+      unitVisibleSql("card", "cards", "room_members"),
+    ))
+    .orderBy(desc(cards.number))
+    .limit(limit + 1);
+  const page = rows.slice(0, limit).map((r) => r.card);
+  return { cards: await cardSummaries(ctx.db, page), hasMore: rows.length > limit };
+}
+
+/** GET /cards/:id/activity?before=&limit= → the card's card_events rows, newest first; `before` is an event id. */
+export async function cardActivity(
+  ctx: Ctx, actor: Actor, cardId: string, opts: { before?: number; limit?: number } = {},
+): Promise<CardActivityPage> {
+  const { card } = await cardForMember(ctx.db, actor, cardId);
+  const limit = pageLimit(opts.limit);
+  const rows = await ctx.db
+    .select()
+    .from(cardEvents)
+    .where(and(eq(cardEvents.cardId, card.id), opts.before === undefined ? undefined : lt(cardEvents.id, opts.before)))
+    .orderBy(desc(cardEvents.id))
+    .limit(limit + 1);
+  const page = rows.slice(0, limit);
+  const authors = await loadAuthors(ctx.db, page.map((e) => ({ type: e.actorType, id: e.actorId })));
+  const events: CardEventView[] = page.map((e) => ({
+    id: e.id,
+    boardId: e.boardId,
+    cardId: card.id,
+    actor: authors.get(keyOf({ type: e.actorType, id: e.actorId }))!,
+    kind: e.kind as CardEventKind,
+    data: e.data as CardEventView["data"],
+    at: e.at.toISOString(),
+  }));
+  return { events, hasMore: rows.length > limit };
+}
+
+/**
+ * GET /cards/:id/history → UnitHistory: every title or body an edit replaced, oldest first, with who replaced it and
+ * when. The room's owner and mods only (a member 403; agents never reach the route: people only, the auth hook's 403).
+ */
+export async function cardHistory(ctx: Ctx, actor: Actor, cardId: string): Promise<UnitHistory> {
+  const { card, member } = await cardForMember(ctx.db, actor, cardId);
+  if (actor.type !== "user" || !isModerator(member.role)) throw new HttpError(403, HISTORY_MODS_ONLY);
+  const revs = await ctx.db
+    .select()
+    .from(unitRevisions)
+    .where(and(eq(unitRevisions.targetType, "card"), eq(unitRevisions.targetId, card.id)))
+    .orderBy(asc(unitRevisions.id));
+  const authors = await loadAuthors(ctx.db, revs.map((r) => ({ type: r.byType, id: r.byId })));
+  return {
+    targetType: "card",
+    targetId: card.id,
+    revisions: revs.map((r) => ({
+      id: r.id,
+      field: r.field as "title" | "body",
+      oldText: r.oldText,
+      cause: r.cause as "edit" | "delete",
+      by: authors.get(keyOf({ type: r.byType, id: r.byId }))!,
+      at: r.at.toISOString(),
+    })),
+  };
+}
+
+// ---------------------------------------------------------------- writes
+
+/** POST /boards/:id/cards {title, body?, columnId?} → 201 CardView at the end of the column (the first by default). */
+export async function createCard(
+  ctx: Ctx, actor: Actor, boardId: string, input: CreateCardRequest, meta: RequestMeta, log?: LineLog,
+): Promise<CardView> {
+  const { board, member } = await boardForMember(ctx.db, actor, boardId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  const title = cardTitle(input.title);
+  const body = input.body === undefined ? "" : cardBody(input.body);
+  const columnId = optionalId(input.columnId);
+  const card = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, BOARD_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
+    if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
+    const column = columnId === undefined ? columns[0] : columns.find((c) => c.id === columnId);
+    if (!column) throw new HttpError(400, NOT_THIS_BOARD);
+    await roomForOneMore(tx, b.id, actor.type === "agent");
+    const position = await endOf(tx, column.id);
+    const updated = await bumpRev(tx, b.id, {}, true);
+    const at = stamp(ctx);
+    const [made] = await tx
+      .insert(cards)
+      .values({
+        boardId: b.id, roomId: b.roomId, columnId: column.id, number: updated.nextNumber - 1, title, body, position,
+        version: 1, rev: updated.rev, createdByType: actor.type, createdById: actor.id, createdAt: at, updatedAt: at,
+      })
+      .returning();
+    if (!made) throw new HttpError(500, "Internal error");
+    await boardEvent(ctx, tx, actor, b, "card.created", { columnId: column.id }, made.id);
+    await audit(tx, ctx, actor, "card.create", meta, b.roomId, `card:${made.id}`);
+    return made;
+  }));
+  const view = await announce(ctx, "card.created", card);
+  await postBoardLine(ctx, {
+    roomId: card.roomId, actor, system: { kind: "card.created", boardId: card.boardId, cardId: card.id, cardNumber: card.number },
+  }, log);
+  return view;
+}
+
+/**
+ * One card write under the board lock: the card re-read with the predicate on the member row read under the lock (404
+ * when it is gone or now hidden), the board's archive checked first (409), then `fn` decides on the card as it is now.
+ */
+async function underCardLock<T>(
+  ctx: Ctx, actor: Actor, cardId: string, fn: (l: { tx: Tx; board: BoardRow; card: CardRow }) => Promise<T>,
+): Promise<{ card: CardRow; out: T }> {
+  const { card, board, member } = await cardForMember(ctx.db, actor, cardId);
+  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  return { card, out: await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, CARD_NOT_FOUND, {}, async ({ tx, board: b }) => {
+    const { card: now } = await cardForMember(tx, actor, card.id);
+    if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
+    return fn({ tx, board: b, card: now });
+  })) };
+}
+
+/**
+ * PATCH /cards/:id {version, title?, body?} → 200 CardView. 409 CARD_CHANGED when `version` isn't the card's; 409 when
+ * the card is archived. The same values write nothing (no version, no rev, no rows, no event).
+ */
+export async function updateCard(
+  ctx: Ctx, actor: Actor, cardId: string, input: UpdateCardRequest, meta: RequestMeta,
+): Promise<CardView> {
+  const title = input.title === undefined ? undefined : cardTitle(input.title);
+  const body = input.body === undefined ? undefined : cardBody(input.body);
+  if (title === undefined && body === undefined) {
+    await cardForMember(ctx.db, actor, cardId); // a card I can't see is 404 before anything about the request
+    throw new HttpError(400, NOTHING_TO_UPDATE);
+  }
+  const { out } = await underCardLock(ctx, actor, cardId, async ({ tx, board: b, card: c }) => {
+    if (c.archivedAt) throw new HttpError(409, CARD_ARCHIVED);
+    if (input.version !== c.version) throw new HttpError(409, CARD_CHANGED);
+    const retitled = title !== undefined && title !== c.title;
+    const rewritten = body !== undefined && body !== c.body;
+    if (!retitled && !rewritten) return { card: c, wrote: false };
+    const updated = await bumpRev(tx, b.id);
+    const at = stamp(ctx);
+    const [edited] = await tx
+      .update(cards)
+      .set({ ...(retitled ? { title } : {}), ...(rewritten ? { body } : {}), version: c.version + 1, rev: updated.rev, updatedAt: at })
+      .where(and(eq(cards.id, c.id), eq(cards.version, c.version)))
+      .returning();
+    if (!edited) throw new HttpError(409, CARD_CHANGED);
+    const replaced = [...(retitled ? [["title", c.title]] : []), ...(rewritten ? [["body", c.body]] : [])] as ["title" | "body", string][];
+    await tx.insert(unitRevisions).values(replaced.map(([field, oldText]) => ({
+      targetType: "card", targetId: c.id, roomId: c.roomId, field, oldText, cause: "edit", byType: actor.type, byId: actor.id, at,
+    })));
+    await boardEvent(ctx, tx, actor, b, "card.edited", { title: retitled, body: rewritten }, c.id);
+    await audit(tx, ctx, actor, "card.edit", meta, c.roomId, `card:${c.id}`);
+    return { card: edited, wrote: true };
+  });
+  return out.wrote ? announce(ctx, "card.updated", out.card) : cardView(ctx.db, out.card);
+}
+
+/** POST /cards/:id/archive → 200 CardView; a repeat writes nothing. Off the board and out of every live count. */
+export async function archiveCard(ctx: Ctx, actor: Actor, cardId: string, meta: RequestMeta, log?: LineLog): Promise<CardView> {
+  const { out } = await underCardLock(ctx, actor, cardId, async ({ tx, board: b, card: c }) => {
+    if (c.archivedAt) return { card: c, wrote: false };
+    const updated = await bumpRev(tx, b.id);
+    const at = stamp(ctx);
+    const [archived] = await tx
+      .update(cards)
+      .set({ archivedAt: at, rev: updated.rev, updatedAt: at })
+      .where(and(eq(cards.id, c.id), isNull(cards.archivedAt)))
+      .returning();
+    if (!archived) throw new HttpError(404, CARD_NOT_FOUND);
+    await boardEvent(ctx, tx, actor, b, "card.archived", {}, c.id);
+    await audit(tx, ctx, actor, "card.archive", meta, c.roomId, `card:${c.id}`);
+    return { card: archived, wrote: true };
+  });
+  if (!out.wrote) return cardView(ctx.db, out.card);
+  const view = await announce(ctx, "card.updated", out.card);
+  await postBoardLine(ctx, {
+    roomId: out.card.roomId, actor,
+    system: { kind: "card.archived", boardId: out.card.boardId, cardId: out.card.id, cardNumber: out.card.number },
+  }, log);
+  return view;
+}
+
+/**
+ * POST /cards/:id/restore → 200 CardView at the end of its column; a repeat writes nothing. It counts as a create for
+ * the caps (500 live; an agent-made card back past 125 is 409, whoever restores it). No line (PHASE3-SPEC B1's kinds).
+ */
+export async function restoreCard(ctx: Ctx, actor: Actor, cardId: string, meta: RequestMeta): Promise<CardView> {
+  const { out } = await underCardLock(ctx, actor, cardId, async ({ tx, board: b, card: c }) => {
+    if (!c.archivedAt) return { card: c, wrote: false };
+    await roomForOneMore(tx, b.id, c.createdByType === "agent");
+    const position = await endOf(tx, c.columnId);
+    const updated = await bumpRev(tx, b.id);
+    const [restored] = await tx
+      .update(cards)
+      .set({ archivedAt: null, position, rev: updated.rev, updatedAt: stamp(ctx) })
+      .where(and(eq(cards.id, c.id), isNotNull(cards.archivedAt)))
+      .returning();
+    if (!restored) throw new HttpError(404, CARD_NOT_FOUND);
+    await boardEvent(ctx, tx, actor, b, "card.restored", {}, c.id);
+    await audit(tx, ctx, actor, "card.restore", meta, c.roomId, `card:${c.id}`);
+    return { card: restored, wrote: true };
+  });
+  return out.wrote ? announce(ctx, "card.updated", out.card) : cardView(ctx.db, out.card);
+}

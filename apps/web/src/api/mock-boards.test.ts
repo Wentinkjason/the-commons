@@ -101,3 +101,96 @@ describe("mock boards follow the API's B2a rules", () => {
     expect((await api.updateBoard(v.board.id, { name: "Mod's call" })).name).toBe("Mod's call");
   });
 });
+
+// PHASE3-SPEC B3b: the mock's cards follow B3a (apps/api/src/boards/cards.ts): numbers per board never reused, a rev per
+// change, the version check, archive and restore, the column delete that carries cards, the history for owner and mods.
+describe("mock cards follow the API's B3a rules", () => {
+  it("create: the first column by default, numbers 1, 2, 3, the board's rev on the card, card.created to the room", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Cards" });
+    const [todo, doing] = v.columns;
+    const c1 = await api.createCard(v.board.id, { title: "  First ", body: "- [ ] a task" });
+    expect(c1).toMatchObject({ number: 1, title: "First", body: "- [ ] a task", columnId: todo.id, version: 1, rev: 2, assignees: [] });
+    const c2 = await api.createCard(v.board.id, { title: "Second", columnId: doing.id });
+    expect([c2.number, c2.columnId, c2.rev]).toEqual([2, doing.id, 3]);
+    const c3 = await api.createCard(v.board.id, { title: "Third" });
+    expect(c3.position > c1.position).toBe(true);
+    expect(events.filter((e) => e.event === "card.created").map((e) => e.data.number)).toEqual([1, 2, 3]);
+    expect(events.find((e) => e.event === "card.created")!.data).not.toHaveProperty("body");
+    expect((await api.getBoard(v.board.id)).cards.map((c) => c.number).sort()).toEqual([1, 2, 3]);
+    expect((await api.getBoard(v.board.id)).board.rev).toBe(4);
+    expect(await api.getCard(c1.id)).toEqual(c1);
+    await api.archiveCard(c3.id);
+    expect((await api.createCard(v.board.id, { title: "Fourth" })).number).toBe(4); // never reused
+    for (const req of [{ title: "" }, { title: "   " }, { title: "x".repeat(201) }, { title: "a\nb" }, { title: "ok", body: "b".repeat(10_001) }, { title: "ok", columnId: "elsewhere" }]) {
+      expect(await status(api.createCard(v.board.id, req)), JSON.stringify(req).slice(0, 40)).toBe(400);
+    }
+    expect(await status(api.getCard("nope"))).toBe(404);
+  });
+
+  it("edit: the version check (409 This card changed, reload it), same values spend nothing, card.updated with the new rev", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Cards" });
+    const c = await api.createCard(v.board.id, { title: "Old" });
+    const e = await api.updateCard(c.id, { version: 1, title: "New" });
+    expect([e.title, e.version, e.rev]).toEqual(["New", 2, 3]);
+    await expect(api.updateCard(c.id, { version: 1, body: "late" })).rejects.toMatchObject({ status: 409, message: "This card changed, reload it" });
+    const same = await api.updateCard(c.id, { version: 2, title: " New " });
+    expect([same.version, same.rev]).toEqual([2, 3]);
+    expect(events.filter((x) => x.event === "card.updated").map((x) => x.data.rev)).toEqual([3]);
+    expect(await status(api.updateCard(c.id, { version: 2 }))).toBe(400);
+    // History: the replaced title, to the owner and mods only.
+    expect(await status(api.cardHistory(c.id))).toBe(403); // a member
+  });
+
+  it("archive and restore: idempotent, off the board, restore at the end; archived list newest first; an archived card's edit 409", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Cards" });
+    const [a, b] = [await api.createCard(v.board.id, { title: "A" }), await api.createCard(v.board.id, { title: "B" })];
+    const arch = await api.archiveCard(a.id);
+    expect(arch.archived).toBe(true);
+    await api.archiveCard(a.id);
+    expect(events.filter((x) => x.event === "card.updated")).toHaveLength(1);
+    expect((await api.getBoard(v.board.id)).cards.map((c) => c.id)).toEqual([b.id]);
+    expect((await api.listArchivedCards(v.board.id)).cards.map((c) => c.id)).toEqual([a.id]);
+    expect(await status(api.updateCard(a.id, { version: 1, title: "x" }))).toBe(409);
+    const back = await api.restoreCard(a.id);
+    expect([back.archived, back.position > b.position]).toEqual([undefined, true]);
+    const act = await api.cardActivity(a.id);
+    expect(act.events.map((x) => x.kind)).toEqual(["card.restored", "card.archived", "card.created"]);
+  });
+
+  it("a column holding a card: 409 without moveTo; with it the card goes to the end of the other column, board.reset", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Cards" });
+    const [todo, doing] = v.columns;
+    const c = await api.createCard(v.board.id, { title: "Moving" });
+    await api.archiveCard((await api.createCard(v.board.id, { title: "Archived, still in the column" })).id);
+    expect(await status(api.deleteColumn(todo.id))).toBe(409);
+    await api.deleteColumn(todo.id, doing.id);
+    const moved = await api.getCard(c.id);
+    expect([moved.columnId, moved.version]).toEqual([doing.id, 1]); // a move leaves version alone
+    expect(events.at(-1)!.event).toBe("board.reset");
+  });
+
+  it("who may: a guest reads but can't make, edit or archive; the owner and a mod read the history", async () => {
+    const roles: Record<string, RoomRole> = { u_jason: "owner" };
+    let who = jason;
+    const api = mockBoards({
+      wait: async () => undefined, requireSession: () => undefined, emit: () => undefined,
+      me: () => who, room: (id) => ({ id, myRole: roles[who.id] }),
+    });
+    const v = await api.createBoard("r1", { name: "Owner's" });
+    const c = await api.createCard(v.board.id, { title: "Before" });
+    await api.updateCard(c.id, { version: 1, title: "After", body: "new body" });
+    const h = await api.cardHistory(c.id);
+    expect(h.revisions.map((r) => [r.field, r.oldText])).toEqual([["title", "Before"], ["body", ""]]);
+    who = { ...jason, id: "u_guest", name: "Guest" };
+    roles.u_guest = "guest";
+    expect((await api.getCard(c.id)).title).toBe("After");
+    expect(await status(api.createCard(v.board.id, { title: "no" }))).toBe(403);
+    expect(await status(api.updateCard(c.id, { version: 2, title: "no" }))).toBe(403);
+    expect(await status(api.archiveCard(c.id))).toBe(403);
+    expect(await status(api.cardHistory(c.id))).toBe(403);
+  });
+});

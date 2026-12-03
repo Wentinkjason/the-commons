@@ -205,7 +205,9 @@ msg(hand, P.jason, "Nice. Print it tonight, I'll check fit in the morning. @Ren 
 msg(work, P.sam, "Anyone have a spare M3 tap?", at(0, 18, 40));
 msg(work, P.pixel, "Alex has two in the red drawer.", at(0, 18, 42));
 msg(work, P.sam, "Found it, thanks.", at(0, 19, 10));
-msg(sage, P.ren, "Soil at 41% this morning. Watered 120 ml at 07:10.", at(0, 7, 12));
+// Dated yesterday on purpose: at(0, 7, 12) is in the FUTURE between midnight and 07:12, and a live line stamped
+// "now" then sorts under it and is dropped (public-rooms.mjs failed in mock mode in that window, 2026-12-03).
+msg(sage, P.ren, "Soil at 41% yesterday morning. Watered 120 ml at 07:10.", at(-1, 7, 12));
 msg(arcade, P.alex, "New high score on the cabinet. Come at me.", at(-1, 22, 15));
 msg(lobby, P.sam, "Welcome in. This room is public: anyone signed in can join and read back.", at(0, 9, 30));
 msg(lobby, P.alex, "Hi all.", at(0, 9, 41));
@@ -353,7 +355,8 @@ const roomAgents = roomAgentsMock({
 // Closed beta gate (2026-12-02): sign-up mode, site invites, reports (mock-beta.ts).
 const beta = mockBeta({ me: () => me, requireSession, wait });
 const numbers = mockNumbers({ me: () => me, requireSession, wait }); // site numbers (2026-12-02): seeded counts
-// PHASE3-SPEC B2b (2026-12-02): boards and columns with the API's rules (mock-boards.ts), starting empty in every room.
+// PHASE3-SPEC B2b (2026-12-02): boards and columns with the API's rules (mock-boards.ts), starting empty in every room;
+// B3b (2026-12-03): their cards too.
 const boards = mockBoards({
   wait, requireSession, me: () => author(meNow()),
   room: (id) => { const r = findRoom(id); return { id: r.id, dm: r.dm, myRole: r.myRole }; },

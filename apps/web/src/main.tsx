@@ -6,6 +6,7 @@
 // Closed beta gate (2026-12-02): /admin/invites and /admin/reports (site admins; anyone else sees the not-found page).
 // Site numbers (2026-12-02): /admin/numbers, the same way.
 // PHASE3-SPEC B2b (2026-12-02): /r/:roomId/board and /r/:roomId/board/:boardId, the room's board in the same shell.
+// B3b (2026-12-03): /r/:roomId/card/:cardId, a card in a dialog over its board.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -45,6 +46,8 @@ function App() {
         {/* PHASE3-SPEC B2b: a room's board (the oldest live one, or the offer to make one, without an id). */}
         <Route path="/r/:roomId/board" element={<RequireAuth><HomePage board /></RequireAuth>} />
         <Route path="/r/:roomId/board/:boardId" element={<RequireAuth><HomePage board /></RequireAuth>} />
+        {/* PHASE3-SPEC B3b: one card, in a dialog over its board (the address people paste). */}
+        <Route path="/r/:roomId/card/:cardId" element={<RequireAuth><HomePage board /></RequireAuth>} />
         <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="*" element={<ErrorPage kind="notfound" />} />

@@ -8,15 +8,28 @@
 // events, not op frames: see the spec's B2b correction), re-reads the board on every reconnect, when the room's
 // subscription is acknowledged (events before that could be missed), on board.reset, and after each of my own writes,
 // and keeps whichever is newer by the board's rev (live/board-state.ts). Every name is rendered as text, never HTML.
+// B3b (2026-12-03): the cards. Each column lists its live cards in order (`#n title`, a link to the card's address) and,
+// for anyone who may work, + CARD (a title, added at the end of that column). /r/:roomId/card/:cardId opens the card in
+// a dialog over its board (components/CardDialog.tsx; the board is found from the card when the address names only the
+// card). card.created and card.updated come with the room's subscription like the board's events and follow the same
+// rule per card: the higher rev wins (live/board-state.ts), so a slow read never takes back a newer card.
 // How to tell it works: live/board-state.test.ts (the rules), e2e/boards.mjs (two people in one room: one makes a board
-// and adds and renames a column, the other sees both without a reload; phone width; nothing scrolls sideways).
-// What makes it stale: cards (B3b draws them in the columns and takes card.* events), the description's agent rule
+// and adds and renames a column, the other sees both without a reload; phone width; nothing scrolls sideways),
+// e2e/cards.mjs (a card made by one person shows for the other without a reload; the dialog by its address; the stale
+// edit's reload message; phone width).
+// What makes it stale: B4a's "Move to" (cards change columns), B5's assignees on the cards, the description's agent rule
 // changing, DOCS joining the switch.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
-import { BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, COLUMN_NAME_MAX, type BoardColumn, type BoardSummary, type BoardView as Board, type Room, type RoomMember } from "@commons/shared";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX,
+  type BoardColumn, type BoardSummary, type BoardView as Board, type CardSummary, type Room, type RoomMember,
+} from "@commons/shared";
 import { api } from "../api/client";
-import { applyBoardEvent, applyBoardList, applyBoardRead, applyBoardSummary, canChangeBoard, canWork, pickBoard } from "../live/board-state";
+import {
+  applyBoardEvent, applyBoardList, applyBoardRead, applyBoardSummary, applyCardAnswer, canChangeBoard, canWork, cardsIn, pickBoard,
+} from "../live/board-state";
+import { CardDialog } from "./CardDialog";
 import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
@@ -25,6 +38,8 @@ export interface BoardViewProps {
   room: Room;
   /** The board in the address; absent on /r/:roomId/board. */
   boardId?: string;
+  /** B3b: the card in the address (/r/:roomId/card/:cardId), opened in a dialog over its board. */
+  cardId?: string;
   members: RoomMember[];
   meId: string;
   onOpenRooms: () => void;
@@ -34,7 +49,7 @@ export interface BoardViewProps {
 /** The API's sentence (both implementations put it in the error's message), or a plain fallback. */
 const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "That didn't work. Try again.");
 
-export function BoardView({ room, boardId, members, meId, onOpenRooms, onOpenMembers }: BoardViewProps) {
+export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, onOpenMembers }: BoardViewProps) {
   const nav = useNavigate();
   const [boards, setBoards] = useState<BoardSummary[]>();
   const [board, setBoard] = useState<Board>();
@@ -43,7 +58,21 @@ export function BoardView({ room, boardId, members, meId, onOpenRooms, onOpenMem
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const work = canWork(room);
-  const shownId = pickBoard(boards, boardId);
+  // B3b: a card's address names no board; the card says which (until it has answered, no board is picked for it).
+  const [cardBoard, setCardBoard] = useState<{ cardId: string; boardId?: string }>();
+  useEffect(() => {
+    if (!cardId || boardId) return;
+    let live = true;
+    api.getCard(cardId).then(
+      (c) => { if (live) setCardBoard({ cardId, boardId: c.boardId }); },
+      () => { if (live) setCardBoard({ cardId }); },
+    );
+    return () => { live = false; };
+  }, [cardId, boardId]);
+  // A card on the board already shown (a click on it) needs no lookup, so the board stays put under the dialog.
+  const onShown = cardId && board?.cards.some((c) => c.id === cardId) ? board.board.id : undefined;
+  const cardPending = !!cardId && !boardId && !onShown && cardBoard?.cardId !== cardId;
+  const shownId = cardPending ? undefined : pickBoard(boards, boardId ?? onShown ?? (cardBoard?.cardId === cardId ? cardBoard?.boardId : undefined));
 
   // The board shown, also in a ref: events, reads and write answers each decide against the newest one (board-state).
   const boardRef = useRef<Board>();
@@ -87,12 +116,12 @@ export function BoardView({ room, boardId, members, meId, onOpenRooms, onOpenMem
 
   // /r/:roomId/board names no board: once the list is in, the address names the board shown (a reload keeps it).
   useEffect(() => {
-    if (!boardId && boards?.length) nav(`/r/${room.id}/board/${boards[0].id}`, { replace: true });
-  }, [boardId, boards, room.id, nav]);
+    if (!boardId && !cardId && boards?.length) nav(`/r/${room.id}/board/${boards[0].id}`, { replace: true });
+  }, [boardId, cardId, boards, room.id, nav]);
 
-  // The room's board events (they come with the room's subscription, like its messages).
+  // The room's board and card events (they come with the room's subscription, like its messages).
   useEffect(() => api.subscribe([room.id], (ev) => {
-    if (ev.roomId !== room.id || !ev.event.startsWith("board.")) return;
+    if (ev.roomId !== room.id || !(ev.event.startsWith("board.") || ev.event.startsWith("card."))) return;
     setBoards((prev) => applyBoardList(prev, ev));
     const step = applyBoardEvent(boardRef.current, ev);
     if (step.view !== boardRef.current) put(step.view);
@@ -137,10 +166,14 @@ export function BoardView({ room, boardId, members, meId, onOpenRooms, onOpenMem
     }
   }
 
+  /** B3b: a card write's answer (mine) on the board, by the same rule as an event: the higher rev wins. */
+  const onCard = useCallback((c: CardSummary) => { const next = applyCardAnswer(boardRef.current, c); if (next !== boardRef.current) put(next); }, [put]);
+
   const memberCount = members.length;
   const view = board && board.board.id === shownId ? board : undefined;
   const archivedShown = view?.board.archived === true;
   const mayChange = !!view && work && canChangeBoard(room.myRole, meId, view.board);
+  const closeCard = () => nav(shownId ? `/r/${room.id}/board/${shownId}` : `/r/${room.id}/board`);
 
   return (
     <section className="roomview boardview" aria-label={`#${room.name} board`}>
@@ -184,7 +217,7 @@ export function BoardView({ room, boardId, members, meId, onOpenRooms, onOpenMem
 
         {loadError && !view ? (
           <p className="board-empty muted">{loadError}</p>
-        ) : !boards ? (
+        ) : !boards || cardPending ? (
           <p className="board-empty pix muted">LOADING…</p>
         ) : !shownId ? (
           <div className="board-empty">
@@ -197,17 +230,25 @@ export function BoardView({ room, boardId, members, meId, onOpenRooms, onOpenMem
           <p className="board-empty pix muted">LOADING…</p>
         ) : (
           <BoardBody
-            key={view.board.id} view={view} work={work && !archivedShown} mayChange={mayChange} busy={busy} act={act}
+            key={view.board.id} roomId={room.id} view={view} work={work && !archivedShown} mayChange={mayChange} busy={busy} act={act}
             onSummary={(b) => { put(applyBoardSummary(boardRef.current, b)); setBoards((prev) => applyBoardList(prev, { event: "board.updated", roomId: room.id, data: { board: b, columns: view.columns }, at: "" })); }}
             onArchived={() => nav(`/r/${room.id}/board`)}
+            onCard={onCard}
           />
         )}
       </div>
+      {cardId && !cardPending && (
+        <CardDialog
+          key={cardId} roomId={room.id} cardId={cardId} columns={view?.columns ?? []} work={work && !archivedShown}
+          onClose={closeCard} onAnswer={onCard}
+        />
+      )}
     </section>
   );
 }
 
 interface BodyProps {
+  roomId: string;
   view: Board;
   work: boolean;
   mayChange: boolean;
@@ -215,9 +256,10 @@ interface BodyProps {
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
   onSummary: (b: BoardSummary) => void;
   onArchived: () => void;
+  onCard: (c: CardSummary) => void;
 }
 
-function BoardBody({ view, work, mayChange, busy, act, onSummary, onArchived }: BodyProps) {
+function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArchived, onCard }: BodyProps) {
   const { board, columns } = view;
   const [editing, setEditing] = useState(false);
   const [archiveAsk, setArchiveAsk] = useState(false);
@@ -287,10 +329,20 @@ function BoardBody({ view, work, mayChange, busy, act, onSummary, onArchived }: 
         board.description && <p className="board-desc">{board.description}</p>
       )}
       {board.archived && <p className="muted small">This board is archived: it can be read, not changed.</p>}
+      {/* Ticket d-20261202-234241: an empty board says what it is for (Jason on the first live board: "seems to work I
+          dont know how to use it but the buttons button"). It goes away with the first card. */}
+      {!board.archived && !view.cards.length && (
+        <p className="board-how muted">
+          A board tracks jobs. Each column is a stage of the work and each card is one job{work ? ": add one with + CARD under a column." : "."}
+        </p>
+      )}
 
       <ol className="board-cols" aria-label="Columns">
         {columns.map((c, i) => (
-          <ColumnBox key={c.id} column={c} left={columns[i - 1]} right={columns[i + 1]} last={columns.length === 1} work={work} busy={busy} act={act} />
+          <ColumnBox
+            key={c.id} roomId={roomId} boardId={board.id} column={c} cards={cardsIn(view, c.id)} left={columns[i - 1]} right={columns[i + 1]}
+            last={columns.length === 1} work={work} busy={busy} act={act} onCard={onCard}
+          />
         ))}
         {work && (
           <li className="board-col board-add">
@@ -309,21 +361,30 @@ function BoardBody({ view, work, mayChange, busy, act, onSummary, onArchived }: 
 }
 
 interface ColumnProps {
+  roomId: string;
+  boardId: string;
   column: BoardColumn;
+  /** B3b: the column's live cards, in order. */
+  cards: CardSummary[];
   left?: BoardColumn;
   right?: BoardColumn;
   last: boolean;
   work: boolean;
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
+  onCard: (c: CardSummary) => void;
 }
 
-function ColumnBox({ column: c, left, right, last, work, busy, act }: ColumnProps) {
+function ColumnBox({ roomId, boardId, column: c, cards, left, right, last, work, busy, act, onCard }: ColumnProps) {
   const [renaming, setRenaming] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   async function rename(name: string) {
     if (await act(() => api.updateColumn(c.id, { name }))) setRenaming(false);
+  }
+  async function addCard(title: string) {
+    if (await act(async () => onCard(await api.createCard(boardId, { title, columnId: c.id })))) setAdding(false);
   }
 
   return (
@@ -338,21 +399,39 @@ function ColumnBox({ column: c, left, right, last, work, busy, act }: ColumnProp
       </div>
       {work && !renaming && (
         <div className="col-actions">
-          <button type="button" className="iconbtn" disabled={busy} onClick={() => setRenaming(true)} aria-label={`Rename column ${c.name}`} title="Rename">✎</button>
+          <button type="button" className="iconbtn wordbtn" disabled={busy} onClick={() => setRenaming(true)} aria-label={`Rename column ${c.name}`} title="Rename this column">Rename</button>
           <button type="button" className="iconbtn" disabled={busy || !left} onClick={() => void act(() => api.moveColumn(c.id, { before: left!.id }))} aria-label={`Move column ${c.name} left`} title="Move left">◀</button>
           <button type="button" className="iconbtn" disabled={busy || !right} onClick={() => void act(() => api.moveColumn(c.id, { after: right!.id }))} aria-label={`Move column ${c.name} right`} title="Move right">▶</button>
-          <button type="button" className="iconbtn" disabled={busy} aria-pressed={c.done} onClick={() => void act(() => api.updateColumn(c.id, { done: !c.done }))} aria-label={`Column ${c.name} counts as done`} title="Done column">✓</button>
+          <button type="button" className="iconbtn wordbtn" disabled={busy} aria-pressed={c.done} onClick={() => void act(() => api.updateColumn(c.id, { done: !c.done }))} aria-label={`Column ${c.name} counts as done`} title={c.done ? "Cards here count as done. Click to turn that off." : "Make this the column where cards count as done"}>{c.done ? "Done ✓" : "Done"}</button>
           {deleteAsk ? (
             <>
               <button type="button" className="btn pix col-confirm" disabled={busy} onClick={() => void act(() => api.deleteColumn(c.id)).then(() => setDeleteAsk(false))}>DELETE</button>
               <button type="button" className="btn btn-ghost pix col-confirm" onClick={() => setDeleteAsk(false)}>KEEP</button>
             </>
           ) : (
-            <button type="button" className="iconbtn" disabled={busy || last} onClick={() => setDeleteAsk(true)} aria-label={`Delete column ${c.name}`} title={last ? "A board keeps at least one column" : "Delete"}>✕</button>
+            <button type="button" className="iconbtn wordbtn" disabled={busy || last} onClick={() => setDeleteAsk(true)} aria-label={`Delete column ${c.name}`} title={last ? "A board keeps at least one column" : "Delete this column"}>Delete</button>
           )}
         </div>
       )}
-      <p className="col-empty muted small">No cards yet.</p>
+      {cards.length ? (
+        <ol className="col-cards" aria-label={`Cards in ${c.name}`}>
+          {cards.map((k) => (
+            <li key={k.id}>
+              {/* Title as text inside a link: nothing in it is parsed or rendered as HTML. */}
+              <Link className="board-card" to={`/r/${roomId}/card/${k.id}`} aria-label={`Card ${k.number}: ${k.title}`}>
+                <span className="card-num pix">#{k.number}</span> <span className="card-chip-title">{k.title}</span>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="col-empty muted small">No cards yet.</p>
+      )}
+      {work && (adding ? (
+        <NameForm label="Card title" max={CARD_TITLE_MAX} submit="ADD" busy={busy} onSubmit={addCard} onCancel={() => setAdding(false)} className="card-add" />
+      ) : (
+        <button type="button" className="btn btn-ghost pix card-add-btn" disabled={busy} onClick={() => setAdding(true)} aria-label={`Add a card to ${c.name}`}>+ CARD</button>
+      ))}
     </li>
   );
 }

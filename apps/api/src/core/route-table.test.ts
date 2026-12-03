@@ -54,7 +54,7 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
   });
 
   it("B2a's rows: the two board reads reach agents; every board and column write is people only and needs work", () => {
-    const b2a = ROUTE_TABLE.filter((r) => /\/(boards|columns)\b/.test(r.url));
+    const b2a = ROUTE_TABLE.filter((r) => /\/(boards|columns)\b/.test(r.url) && !/\/cards\b/.test(r.url)); // B3a's below
     expect(b2a.map((r) => `${r.method} ${r.url}`).sort()).toEqual([
       "DELETE /api/v1/columns/:id", "GET /api/v1/boards/:id", "GET /api/v1/rooms/:id/boards", "PATCH /api/v1/boards/:id",
       "PATCH /api/v1/columns/:id", "POST /api/v1/boards/:id/columns", "POST /api/v1/columns/:id/move", "POST /api/v1/rooms/:id/boards",
@@ -62,6 +62,19 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     for (const r of b2a) {
       if (r.method === "GET") expect(r, r.url).toEqual({ method: "GET", url: r.url, agents: true });
       else expect(r, `${r.method} ${r.url}`).toMatchObject({ agents: false, verb: "work" });
+    }
+  });
+
+  it("B3a's rows: every card route reaches agents but the history; every card write needs work", () => {
+    const b3a = ROUTE_TABLE.filter((r) => /\/cards\b/.test(r.url));
+    expect(b3a.map((r) => `${r.method} ${r.url}`).sort()).toEqual([
+      "GET /api/v1/boards/:id/cards", "GET /api/v1/cards/:id", "GET /api/v1/cards/:id/activity", "GET /api/v1/cards/:id/history",
+      "PATCH /api/v1/cards/:id", "POST /api/v1/boards/:id/cards", "POST /api/v1/cards/:id/archive", "POST /api/v1/cards/:id/restore",
+    ]);
+    for (const r of b3a) {
+      if (r.url.endsWith("/history")) expect(r).toEqual({ method: "GET", url: r.url, agents: false });
+      else if (r.method === "GET") expect(r, r.url).toEqual({ method: "GET", url: r.url, agents: true });
+      else expect(r, `${r.method} ${r.url}`).toEqual({ method: r.method, url: r.url, agents: true, verb: "work" });
     }
   });
 

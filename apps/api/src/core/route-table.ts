@@ -35,6 +35,16 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "PATCH", url: "/api/v1/columns/:id", agents: false, verb: "work" },
   { method: "POST", url: "/api/v1/columns/:id/move", agents: false, verb: "work" },
   { method: "DELETE", url: "/api/v1/columns/:id", agents: false, verb: "work" },
+  // B3a (2026-12-03): cards (boards/card-routes.ts). Agents read under their scope and write with `work`; the history
+  // (what edits replaced) is people only: the room owner and mods.
+  { method: "POST", url: "/api/v1/boards/:id/cards", agents: true, verb: "work" },
+  { method: "GET", url: "/api/v1/boards/:id/cards", agents: true },
+  { method: "GET", url: "/api/v1/cards/:id", agents: true },
+  { method: "PATCH", url: "/api/v1/cards/:id", agents: true, verb: "work" },
+  { method: "POST", url: "/api/v1/cards/:id/archive", agents: true, verb: "work" },
+  { method: "POST", url: "/api/v1/cards/:id/restore", agents: true, verb: "work" },
+  { method: "GET", url: "/api/v1/cards/:id/activity", agents: true },
+  { method: "GET", url: "/api/v1/cards/:id/history", agents: false },
 ];
 
 /**

@@ -2,8 +2,9 @@
    Why these rules: columns wrap onto new rows (a grid of at most four across, one on a phone) instead of scrolling
    sideways, so at 344, 390, 768, 1024 and 1440 px nothing scrolls sideways (e2e/boards.mjs measures it); every name
    wraps anywhere, so an 80-character name with no spaces can't widen the page; below 1280 px the switch takes its own
-   row under the room's name, so the header never squeezes the name. Stale when styles.css renames its tokens, .btn, .field or
-   .roomhead, or cards (B3b) fill the columns. */
+   row under the room's name, so the header never squeezes the name. B3b (2026-12-03): cards and the card dialog below
+   (e2e/cards.mjs measures them; `.cardview-title`, not `.card-title`, which pages/Agents.css already styles). Stale when
+   styles.css renames its tokens, .btn, .field or .roomhead, or B4a/B5 add controls to the cards. */
 
 .room-tabs { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .room-tab { font-size: 9px; color: var(--dim); text-decoration: none; padding: 8px 6px; border-bottom: 2px solid transparent; }
@@ -43,12 +44,34 @@
 .col-actions { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 .col-actions .iconbtn { min-width: 32px; min-height: 32px; }
 .col-actions .iconbtn[aria-pressed="true"] { color: var(--green); }
+/* Words, not bare icons, on the three buttons whose icon said nothing (ticket d-20261202-234241); the arrows stay arrows. */
+.col-actions .wordbtn { font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.board-how { margin: 0; font-size: 14px; }
 .col-actions .iconbtn:disabled { opacity: .35; cursor: default; }
 .col-confirm { padding: 8px 10px; }
 .col-empty { margin: 0; }
 .board-add form { display: flex; flex-direction: column; gap: 8px; }
 .board-add .field input { width: 100%; min-width: 0; }
 .board-add .btn { align-self: flex-start; }
+
+/* B3b (2026-12-03): cards in a column, + CARD, and the card dialog (CardDialog.tsx, inside the shared .modal). A title
+   or body of 200 or 10,000 characters with no spaces wraps anywhere, so no card can widen a column or the dialog. */
+.col-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.board-card { display: block; padding: 8px 10px; background: var(--navy); border: 2px solid var(--line); color: var(--cream); text-decoration: none;
+  overflow-wrap: anywhere; line-height: 1.35; font-size: 14px; }
+.board-card:hover, .board-card:focus-visible { border-color: var(--accent); }
+.card-num { font-size: 8px; color: var(--dim); }
+.card-add-btn { align-self: flex-start; }
+.card-add { display: flex; flex-direction: column; gap: 8px; }
+.card-add .field input { width: 100%; min-width: 0; }
+.card-show { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.cardview-title { margin: 0; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+.card-meta { margin: 0; overflow-wrap: anywhere; }
+.card-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.card-missing { margin: 0; overflow-wrap: anywhere; }
+.card-edit { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.card-edit .field input, .card-edit .field textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.card-edit .field textarea { resize: vertical; font: 14px var(--font-body); }
 
 @media (min-width: 1200px) {
   .board-cols { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
@@ -69,4 +92,5 @@
 @media (pointer: coarse) {
   .room-tab { min-height: 44px; display: inline-flex; align-items: center; }
   .col-actions .iconbtn { min-width: 44px; min-height: 44px; }
+  .board-card, .card-add-btn { min-height: 44px; }
 }

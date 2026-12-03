@@ -114,12 +114,16 @@ export const PHASE3_METHODS = Object.keys(PHASE3_NAMES) as (keyof Phase3Api)[];
 export const BOARD_METHODS: readonly (keyof Phase3Api)[] = [
   "listBoards", "createBoard", "getBoard", "updateBoard", "addColumn", "updateColumn", "moveColumn", "deleteColumn",
 ];
-export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS]; // B1, B2a (2026-12-02)
+/** The card methods (B3a's routes; the page is B3b's). Moving (B4a), assignees and /cards/mine (B5) keep their stubs. */
+export const CARD_METHODS: readonly (keyof Phase3Api)[] = [
+  "createCard", "getCard", "updateCard", "archiveCard", "restoreCard", "listArchivedCards", "cardActivity", "cardHistory",
+];
+export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS]; // B1, B2a, B3a
 /**
  * The methods the mock implements with the API's rules (B2b, 2026-12-02: the build brief asked for a working board in
- * mock mode, api/mock-boards.ts); every other one keeps its stub there.
+ * mock mode, api/mock-boards.ts; B3b, 2026-12-03: the cards too); every other one keeps its stub there.
  */
-export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS];
+export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS];
 
 /** What a Phase 3 stub rejects with: the method has no route behind it yet. */
 export class NotBuiltError extends Error {

@@ -693,6 +693,27 @@ export const httpApi: CommonsApi = {
   updateColumn: (cid, patch) => request("PATCH", `/columns/${enc(cid)}`, patch),
   moveColumn: (cid, req) => request("POST", `/columns/${enc(cid)}/move`, req),
   deleteColumn: (cid, moveTo) => request("DELETE", `/columns/${enc(cid)}${moveTo ? `?moveTo=${enc(moveTo)}` : ""}`),
+  // PHASE3-SPEC B3a's routes, for B3b's cards (phase3.ts PHASE3_BUILT). `before` is a card number (the archived list)
+  // or an event id (activity), passed through as the API reads it.
+  createCard: (bid, req) => request("POST", `/boards/${enc(bid)}/cards`, req),
+  getCard: (kid) => request("GET", `/cards/${enc(kid)}`),
+  updateCard: (kid, req) => request("PATCH", `/cards/${enc(kid)}`, req),
+  archiveCard: (kid) => request("POST", `/cards/${enc(kid)}/archive`),
+  restoreCard: (kid) => request("POST", `/cards/${enc(kid)}/restore`),
+  listArchivedCards: (bid, opts = {}) => {
+    const q = new URLSearchParams({ archived: "1" });
+    if (opts.before) q.set("before", opts.before);
+    if (opts.limit) q.set("limit", String(opts.limit));
+    return request("GET", `/boards/${enc(bid)}/cards?${q}`);
+  },
+  cardActivity: (kid, opts = {}) => {
+    const q = new URLSearchParams();
+    if (opts.before) q.set("before", opts.before);
+    if (opts.limit) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return request("GET", `/cards/${enc(kid)}/activity${qs ? `?${qs}` : ""}`);
+  },
+  cardHistory: (kid) => request("GET", `/cards/${enc(kid)}/history`),
   markRead: (id, messageId) => request("POST", `/rooms/${enc(id)}/read`, { messageId }),
 
   openDm: (userId) => request("POST", "/dms", { userId }),

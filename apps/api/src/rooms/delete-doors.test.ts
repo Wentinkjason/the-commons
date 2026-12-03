@@ -44,6 +44,8 @@ interface World {
   agentId: string; key: string; spareAgents: string[];
   /** PHASE3-SPEC B2a: a board in the room, and its columns, made before the delete. */
   boardId: string; columnIds: string[];
+  /** PHASE3-SPEC B3a: a card on that board (its title and body carry DOOR_TEXT), made before the delete. */
+  cardId: string;
 }
 type Door = (w: World) => Promise<void>;
 
@@ -98,6 +100,20 @@ const unitDoor = (method: Method, path: (w: World) => string, error: string, bod
   }
   const res = await bearer(w.key, method, path(w), body?.(w));
   expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(method === "GET" ? 404 : 403);
+};
+/**
+ * PHASE3-SPEC B3a: a card route (or a board's card list and create, `error` "Board not found"). Agent-flagged, so the
+ * agent that was in the room reads its own 404 too; the people-only history is the auth hook's 403 for it.
+ */
+const cardDoor = (method: Method, path: (w: World) => string, error: string, body?: (w: World) => unknown, agent = true): Door => async (w) => {
+  for (const who of [w.o, w.p]) {
+    const res = await who.req(method, path(w), body?.(w));
+    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error });
+  }
+  const res = await bearer(w.key, method, path(w), body?.(w));
+  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(agent ? 404 : 403);
+  expect(res.body).not.toContain(DOOR_TEXT);
 };
 /** A route with no room in it: it works as before and its answer never names the deleted room. */
 const noRoom = (call: (w: World) => Promise<{ statusCode: number; body: string }>, status: number | number[]): Door => async (w) => {
@@ -165,6 +181,15 @@ const DOORS: Record<string, Door> = {
   "PATCH /api/v1/columns/:id": unitDoor("PATCH", (w) => `columns/${w.columnIds[0]}`, "Column not found", () => ({ name: "late" })),
   "POST /api/v1/columns/:id/move": unitDoor("POST", (w) => `columns/${w.columnIds[0]}/move`, "Column not found", (w) => ({ after: w.columnIds[2] })),
   "DELETE /api/v1/columns/:id": unitDoor("DELETE", (w) => `columns/${w.columnIds[0]}`, "Column not found"),
+  // ---- PHASE3-SPEC B3a: cards (agent-flagged: the agent gets the same 404; history is people only)
+  "POST /api/v1/boards/:id/cards": cardDoor("POST", (w) => `boards/${w.boardId}/cards`, "Board not found", () => ({ title: "after the end" })),
+  "GET /api/v1/boards/:id/cards": cardDoor("GET", (w) => `boards/${w.boardId}/cards?archived=1`, "Board not found"),
+  "GET /api/v1/cards/:id": cardDoor("GET", (w) => `cards/${w.cardId}`, "Card not found"),
+  "PATCH /api/v1/cards/:id": cardDoor("PATCH", (w) => `cards/${w.cardId}`, "Card not found", () => ({ version: 1, title: "after the end" })),
+  "POST /api/v1/cards/:id/archive": cardDoor("POST", (w) => `cards/${w.cardId}/archive`, "Card not found"),
+  "POST /api/v1/cards/:id/restore": cardDoor("POST", (w) => `cards/${w.cardId}/restore`, "Card not found"),
+  "GET /api/v1/cards/:id/activity": cardDoor("GET", (w) => `cards/${w.cardId}/activity`, "Card not found"),
+  "GET /api/v1/cards/:id/history": cardDoor("GET", (w) => `cards/${w.cardId}/history`, "Card not found", undefined, false),
   // ---- invite codes: the expired wording, and no room name
   "GET /api/v1/invites/:code": async (w) => {
     const res = await app.inject({ method: "GET", url: `/api/v1/invites/${w.code}` });
@@ -340,11 +365,14 @@ describe("a deleted room, through every door the app has", () => {
     expect(board.statusCode, board.body).toBe(201);
     const boardId = board.json().board.id as string;
     const columnIds = (board.json().columns as { id: string }[]).map((c) => c.id);
+    const card = await o.req("POST", `boards/${boardId}/cards`, { title: `door card ${DOOR_TEXT}`, body: DOOR_TEXT });
+    expect(card.statusCode, card.body).toBe(201);
+    const cardId = card.json().id as string;
     // Public rooms (2026-12-02): public when deleted, and listed for a stranger until then.
     expect((await o.req("PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
     expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
-    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds };
+    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
     for (const route of order) {
       try {

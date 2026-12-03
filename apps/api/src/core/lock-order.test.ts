@@ -14,7 +14,7 @@
 // names): one SELECT ... ORDER BY key FOR UPDATE of old and new key before any delete or insert; with the lock
 // removed, the claimName tests here fail.
 // PHASE3-SPEC B2a (2026-12-02): board writes rank their board row as step 3b (rank 4): after the room, and nothing of
-// steps 1-3 after it.
+// steps 1-3 after it. B3a (2026-12-03): card writes take the same board lock, a person's and an agent's alike.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -40,6 +40,7 @@ import { hideMessage, postSystemLine } from "../chat/system-lines.js";
 import {
   createBoard, createColumn, deleteColumn, getBoard, listBoards, moveColumn, updateBoard, updateColumn,
 } from "../boards/service.js";
+import { archiveCard, createCard, listCards, restoreCard, updateCard } from "../boards/cards.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -256,6 +257,33 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     await updateBoard(full(), me(o), view.board.id, { archived: true }, {});
     const restore = await inOrder("restore", () => updateBoard(full(), me(o), view.board.id, { archived: false }, {}));
     expect(restore[0].sql).toContain("for no key update");
+  });
+
+  it("card writes (PHASE3-SPEC B3a): the room first, then the board row FOR UPDATE, then nothing ranked but its rev", async () => {
+    const { o, p, roomId } = await fixture();
+    // The lines (card.created, card.archived) post in their own transaction after the write commits, as B2a's
+    // board.created does (postSystemLine's order has its own test above); the room's line window at 0 drops them here,
+    // so each call below shows its write's one transaction.
+    const quiet = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits({ overrides: { "board.lines.room": 0 } }) }) as never;
+    const board = await createBoard(quiet(), me(o), roomId, { name: unique("Card Lock Board") }, {});
+    const agentId = await agentIn(p, roomId);
+    const bot = { type: "agent" as const, id: agentId };
+    for (const actor of [me(o), bot]) {
+      const made = await inOrder("createCard", () => createCard(quiet(), actor, board.board.id, { title: unique("Locked") }, {}));
+      expect(made.map((l) => l.rank), "createCard").toEqual([0, 4, 4]); // room KEY SHARE, the board FOR UPDATE, rev and number
+      expect(made[0].sql).toContain("for key share");
+      expect(made[1].full).toMatch(/from "boards" .* for update$/);
+      const card = (await listCards(quiet(), actor, board.board.id)).cards[0];
+      for (const [name, call] of [
+        ["updateCard", () => updateCard(quiet(), actor, card.id, { version: card.version, body: unique("words") }, {})],
+        ["archiveCard", () => archiveCard(quiet(), actor, card.id, {})],
+        ["restoreCard", () => restoreCard(quiet(), actor, card.id, {})],
+      ] as const) {
+        const got = await inOrder(name, call);
+        expect(got.map((l) => l.rank), name).toEqual([0, 4, 4]);
+        expect(got[1].full, name).toMatch(/from "boards" .* for update$/);
+      }
+    }
   });
 
   it("public rooms: the switch locks the room FOR UPDATE first; a join takes it FOR KEY SHARE first (2026-12-02)", async () => {

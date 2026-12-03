@@ -16,7 +16,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { SESSION_COOKIE, type BoardView, type CreatedAgentKey, type MessageView, type SiteNumbers } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
-import { agents, cards, users } from "../db/schema.js";
+import { agents, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
@@ -238,16 +238,19 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     expect(numbers.people.signupsPerDay.at(-1)!.day).toBe(new Date(t).toISOString().slice(0, 10));
     expect(numbers.people.signedUpLast7Days).toBe(4); // owner, friend, walker, the invitee: all on the app clock's day
     // PHASE3-SPEC B2a: a board (its columns, its history rows and its stored line), a column added and one deleted with
-    // its card carried over (cards are B3a's: the card is written straight in, on the app clock), the board archived.
+    // its card carried over, the board archived. B3a (2026-12-03): the card is made through its route now (it was
+    // written straight into the table before cards had routes), then edited (the replaced text in unit_revisions) and
+    // archived.
     tick();
     const board = ok(await owner.req("POST", `rooms/${roomId}/boards`, { name: "Clock Board" }), 201).json() as BoardView;
     ok(await owner.req("POST", `boards/${board.board.id}/columns`, { name: "Later" }), 201);
-    await db.insert(cards).values({
-      boardId: board.board.id, roomId, columnId: board.columns[0].id, number: 1, title: "on the clock", position: "V", rev: 1,
-      createdByType: "user", createdById: owner.id, createdAt: new Date(t), updatedAt: new Date(t),
-    });
+    const card = ok(await friend.req("POST", `boards/${board.board.id}/cards`, { title: "Clock card", body: "first" }), 201).json();
     tick();
     ok(await owner.req("DELETE", `columns/${board.columns[0].id}?moveTo=${board.columns[1].id}`), 204);
+    tick();
+    ok(await owner.req("PATCH", `cards/${card.id}`, { version: 1, title: "Clock card, edited", body: "second" }));
+    tick();
+    ok(await friend.req("POST", `cards/${card.id}/archive`));
     ok(await owner.req("PATCH", `boards/${board.board.id}`, { archived: true }));
     // A room deleted (parked members), an agent deleted (its name held 30 days), a login and a logout.
     tick();
@@ -288,7 +291,8 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     expect(filled.sort()).toEqual([
       "agents.created_at", "agents.key_created_at", "agents.key_last_used_at",
       "audit_log.at",
-      "board_columns.created_at", "boards.archived_at", "boards.created_at", "card_events.at", "cards.created_at", "cards.updated_at",
+      "board_columns.created_at", "boards.archived_at", "boards.created_at", "card_events.at", "cards.archived_at", "cards.created_at",
+      "cards.updated_at",
       "invites.expires_at",
       "message_revisions.replaced_at",
       "messages.created_at", "messages.deleted_at", "messages.edited_at",
@@ -304,6 +308,7 @@ describe("every timestamp column a write fills comes from the app clock", () => 
       "sessions.created_at", "sessions.expires_at",
       "site_invite_uses.used_at",
       "site_invites.created_at", "site_invites.expires_at", "site_invites.revoked_at",
+      "unit_revisions.at",
       "users.created_at",
     ]);
     // main's profile columns were written by the flow above (no timestamp of their own; their audit rows are swept above).

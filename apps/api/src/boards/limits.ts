@@ -1,17 +1,38 @@
-// What: the boards lane's rate-limit buckets (PHASE3-SPEC "Rate limits and caps", "Board writes"), registered from the
-// lane's own file as C0a planned (core/limits.ts registerBuckets). B2a registers the person row: 120 board writes a
-// minute per person per room (create, edit, move, archive, and every column write).
-// Why: a person's script or a stuck client could otherwise rewrite a board hundreds of times a minute and push a
-// board.updated to every open board in the room each time. Agents don't write boards or columns at all (people-only
-// routes); their card-write rows (20/30/60 a minute) join here with B3a, the first route an agent may write through.
-// How to tell it works: boards/boards.test.ts "the person bucket" (the 121st write in a minute is 429, the window
-// slides on the app clock, another room counts alone). X1 compares the spec's table with registeredBuckets().
-// What makes it stale: B3a's agent rows, a number changing in the spec's table.
+// What: the boards lane's rate-limit buckets (PHASE3-SPEC "Rate limits and caps", "Board writes" and "Board system
+// lines"), registered from the lane's own file as C0a planned (core/limits.ts registerBuckets). B2a registered the person
+// row: 120 board writes a minute per person per room (create, edit, move, archive, and every column write; B3a's card
+// writes count there too). B3a adds the agent rows, the first board writes an agent may make (cards): 20 a minute per
+// agent per room, 30 for one owner's agents together in a room, 60 for all agents in a room; and the room's board-line
+// window: at most 10 board system lines a minute per room (a line past it is dropped, never the write).
+// Why: a person's script or a stuck client could otherwise rewrite a board hundreds of times a minute and push an event
+// to every open board in the room each time; an agent is a program, and one owner's fleet must not get around the
+// per-agent number by spreading the load (Phase 2 A5a's shape: per agent, per owner, per room). The line window keeps a
+// burst of card writes from flooding the room's chat with "card #n created".
+// How to tell it works: boards/boards.test.ts "the person bucket"; boards/cards.test.ts "agent buckets mirror A5a"
+// (one owner's two agents share; the room counts across owners; a refused write is refunded) and "the skip rule"
+// (the 11th line in a minute is dropped, card_events stays complete). X1 compares the spec's table with
+// registeredBuckets().
+// What makes it stale: a number changing in the spec's table; B4a's move and B5's take (they count here too).
 import { registerBuckets } from "../core/limits.js";
 
 export const BOARD_WRITE_PERSON = "board.write.person";
 export const BOARD_WRITES_PER_PERSON_ROOM_MIN = 120;
+/** B3a: card writes (create, edit, archive, restore; B4a's move and B5's take join them) by agents. */
+export const BOARD_WRITE_AGENT = "board.write.agent";
+export const BOARD_WRITES_PER_AGENT_ROOM_MIN = 20;
+/** One owner's agents together, per room (decided 2026-12-03, B3a: the spec's row names no "all rooms" number). */
+export const BOARD_WRITE_OWNER = "board.write.owner";
+export const BOARD_WRITES_PER_OWNER_ROOM_MIN = 30;
+export const BOARD_WRITE_ROOM = "board.write.room";
+export const BOARD_WRITES_PER_ROOM_MIN = 60;
+/** B3a: board system lines (board.created, card.created, card.archived; B4a's card.moved) per room. */
+export const BOARD_LINES_ROOM = "board.lines.room";
+export const BOARD_LINES_PER_ROOM_MIN = 10;
 
 registerBuckets([
   { name: BOARD_WRITE_PERSON, limit: BOARD_WRITES_PER_PERSON_ROOM_MIN, windowMs: 60_000, keys: ["person", "room"] },
+  { name: BOARD_WRITE_AGENT, limit: BOARD_WRITES_PER_AGENT_ROOM_MIN, windowMs: 60_000, keys: ["agent", "room"] },
+  { name: BOARD_WRITE_OWNER, limit: BOARD_WRITES_PER_OWNER_ROOM_MIN, windowMs: 60_000, keys: ["owner", "room"] },
+  { name: BOARD_WRITE_ROOM, limit: BOARD_WRITES_PER_ROOM_MIN, windowMs: 60_000, keys: ["room"] },
+  { name: BOARD_LINES_ROOM, limit: BOARD_LINES_PER_ROOM_MIN, windowMs: 60_000, keys: ["room"] },
 ]);
