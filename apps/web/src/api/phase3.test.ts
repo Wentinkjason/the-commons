@@ -80,12 +80,12 @@ describe("Phase 3 stubs (C0b)", () => {
     expect(JSON.parse(calls[5].body!)).toEqual({ name: "Later", after: "c1" });
   });
 
-  it("B3a/B3b: the card methods call their routes (ids encoded, X-Commons on writes, paging as queries); move and assign stay stubs", async () => {
+  it("B3a/B3b and B4a/B4b: the card methods call their routes (ids encoded, X-Commons on writes, paging as queries); assign stays a stub", async () => {
     expect([...CARD_METHODS].sort()).toEqual(
-      ["archiveCard", "cardActivity", "cardHistory", "createCard", "getCard", "listArchivedCards", "restoreCard", "updateCard"],
+      ["archiveCard", "cardActivity", "cardHistory", "createCard", "getCard", "listArchivedCards", "moveCard", "restoreCard", "updateCard"],
     );
     expect(PHASE3_MOCKED).toEqual([...BOARD_METHODS, ...CARD_METHODS]);
-    for (const later of ["moveCard", "assignCard", "unassignCard", "myCards"] as const) expect(PHASE3_BUILT).not.toContain(later);
+    for (const later of ["assignCard", "unassignCard", "myCards"] as const) expect(PHASE3_BUILT).not.toContain(later);
     const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
       calls.push({ url, method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: init.body as string | undefined });
@@ -101,6 +101,7 @@ describe("Phase 3 stubs (C0b)", () => {
       await httpApi.listArchivedCards("b/1", { before: "12", limit: 20 });
       await httpApi.cardActivity("k/1", { before: "40" });
       await httpApi.cardHistory("k/1");
+      await httpApi.moveCard("k/1", { columnId: "c2", before: "k2" });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -108,11 +109,12 @@ describe("Phase 3 stubs (C0b)", () => {
       "POST /api/v1/boards/b%2F1/cards", "GET /api/v1/cards/k%2F1", "PATCH /api/v1/cards/k%2F1", "POST /api/v1/cards/k%2F1/archive",
       "POST /api/v1/cards/k%2F1/restore", "GET /api/v1/boards/b%2F1/cards?archived=1",
       "GET /api/v1/boards/b%2F1/cards?archived=1&before=12&limit=20", "GET /api/v1/cards/k%2F1/activity?before=40",
-      "GET /api/v1/cards/k%2F1/history",
+      "GET /api/v1/cards/k%2F1/history", "POST /api/v1/cards/k%2F1/move",
     ]);
     expect(calls.filter((c) => c.method !== "GET").every((c) => c.headers["X-Commons"] === "1")).toBe(true);
     expect(JSON.parse(calls[0].body!)).toEqual({ title: "T", columnId: "c1" });
     expect(JSON.parse(calls[2].body!)).toEqual({ version: 2, body: "words" });
+    expect(JSON.parse(calls[9].body!)).toEqual({ columnId: "c2", before: "k2" }); // intent only: never a position key
   });
 
   it("the BOARD and DOCS tabs are hidden in mock mode", () => {

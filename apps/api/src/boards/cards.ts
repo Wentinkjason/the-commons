@@ -29,16 +29,28 @@
 //     board"). A restore counts as a create for both.
 //   - Rate: boards/service.ts counted(): a person in board.write.person, an agent in board.write.agent, .owner and
 //     .room (boards/limits.ts), counted before the transaction and refunded when refused.
+//   - B4a (2026-12-03), the move: POST /cards/:id/move {columnId, before?, after?}. The client says where (a column,
+//     and a card to land before or after); the server makes the key, under the same lock. It reads the target column
+//     without the mover, in (position, id) order, archived cards too (they keep their keys); the place is before
+//     `before` if that card is there, else after `after` if that one is, else the end. "There" means a live card of
+//     that column the mover may see: a hint naming a card that left, was archived, or is hidden from an agent is not an
+//     error and tells it nothing (the same place as an unknown id). A move that leaves the live order as it is writes
+//     nothing. Otherwise one row changes (column_id, position, rev, updated_at; `version` is left alone), unless the
+//     new key would be longer than POSITION_KEY_MAX (or the neighbours' keys could not take one between them): then
+//     every card of that column gets a fresh short key and the board's new rev in the same transaction, and
+//     board.reset follows card.updated. card_events gets card.moved {fromColumnId, toColumnId} (the same id twice for
+//     a reorder), audit card.move; the room's card.moved line is posted only when the column changed.
 // How to tell it works: boards/cards.test.ts, boards/cards-live.test.ts (the hidden-card doors), boards/card-races.test.ts,
-// core/lock-order.test.ts, core/clock.test.ts, rooms/delete-doors.test.ts, core/route-table.test.ts.
-// What makes it stale: B4a's move (a write here: version untouched, the card.moved line), B5's assignees (`addressed`,
-// card_assignees on reads), B6's comments and mentions (unit_mentions rows; history of comments), X1's MCP tools.
-import { and, asc, count, desc, eq, isNotNull, isNull, lt, max } from "drizzle-orm";
+// boards/card-moves.test.ts (B4a), core/lock-order.test.ts, core/clock.test.ts, rooms/delete-doors.test.ts,
+// core/route-table.test.ts.
+// What makes it stale: B5's assignees (`addressed`, card_assignees on reads), B6's comments and mentions
+// (unit_mentions rows; history of comments), X1's MCP tools.
+import { and, asc, count, desc, eq, isNotNull, isNull, lt, max, ne, sql } from "drizzle-orm";
 import {
   CARD_BODY_MAX, CARD_TITLE_MAX, MAX_AGENT_CARDS_PER_BOARD, MAX_CARDS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS,
   nameCharsProblem,
   type Actor, type CardActivityPage, type CardEventKind, type CardEventView, type CardView, type CardsPage,
-  type CreateCardRequest, type UnitHistory, type UpdateCardRequest,
+  type CreateCardRequest, type MoveCardRequest, type UnitHistory, type UpdateCardRequest,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { boards, cardAssignees, cardEvents, cards, roomMembers, rooms, unitMentions, unitRevisions } from "../db/schema.js";
@@ -49,12 +61,12 @@ import {
 import { assertCan, unitVisibleSql, type UnitVisibilityMeta } from "../core/access.js";
 import { isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
-import { keyBetween } from "../core/position.js";
+import { keyBetween, keysSpread, POSITION_KEY_MAX } from "../core/position.js";
 import { eventAt } from "../chat/service.js";
 import type { LineLog } from "../chat/system-lines.js";
 import {
   BOARD_ARCHIVED, BOARD_NOT_FOUND, boardEvent, boardForMember, bumpRev, cardSummaries, counted, memberOn, optionalId,
-  underBoardLock, type BoardRow, type CardRow,
+  underBoardLock, type BoardRow, type CardRow, type ColumnRow,
 } from "./service.js";
 import { postBoardLine } from "./lines.js";
 
@@ -67,6 +79,7 @@ export const CARD_TITLE_EMPTY = "Card title can't be empty";
 export const CARD_TITLE_LONG = `Card titles max out at ${CARD_TITLE_MAX} characters`;
 export const CARD_BODY_LONG = `Card text maxes out at ${CARD_BODY_MAX.toLocaleString("en-US")} characters`;
 export const NOT_THIS_BOARD = "columnId must name a column on this board";
+export const BAD_HINT = "before and after must be card ids";
 export const NOTHING_TO_UPDATE = "Nothing to update (title, body)";
 export const HISTORY_MODS_ONLY = "Only the room owner or a mod can read a card's history";
 /** A page of cards or activity: 1..100, 50 by default (PHASE3-SPEC B3a). */
@@ -304,14 +317,14 @@ export async function createCard(
  * when it is gone or now hidden), the board's archive checked first (409), then `fn` decides on the card as it is now.
  */
 async function underCardLock<T>(
-  ctx: Ctx, actor: Actor, cardId: string, fn: (l: { tx: Tx; board: BoardRow; card: CardRow }) => Promise<T>,
+  ctx: Ctx, actor: Actor, cardId: string, fn: (l: { tx: Tx; board: BoardRow; card: CardRow; columns: ColumnRow[] }) => Promise<T>,
 ): Promise<{ card: CardRow; out: T }> {
   const { card, board, member } = await cardForMember(ctx.db, actor, cardId);
   await assertCan(ctx.db, member, "work", nowOf(ctx));
-  return { card, out: await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, CARD_NOT_FOUND, {}, async ({ tx, board: b }) => {
+  return { card, out: await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, CARD_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
     const { card: now } = await cardForMember(tx, actor, card.id);
     if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
-    return fn({ tx, board: b, card: now });
+    return fn({ tx, board: b, card: now, columns });
   })) };
 }
 
@@ -399,4 +412,111 @@ export async function restoreCard(ctx: Ctx, actor: Actor, cardId: string, meta: 
     return { card: restored, wrote: true };
   });
   return out.wrote ? announce(ctx, "card.updated", out.card) : cardView(ctx.db, out.card);
+}
+
+// ---------------------------------------------------------------- B4a: the move
+
+/** An id a move names (columnId, before, after): a string that is a uuid, canonical; anything else is `refusal`. */
+function namedId(raw: unknown, refusal: string): string {
+  const id = typeof raw === "string" ? canonId(raw) : "";
+  if (!isUuid(id)) throw new HttpError(400, refusal);
+  return id;
+}
+
+/** Every card of a column gets its new key and the board's rev, in one statement per 400 cards (a rewrite, B4a). */
+async function rewriteKeys(tx: Tx, rows: { id: string; position: string }[], rev: number): Promise<void> {
+  for (let i = 0; i < rows.length; i += 400) {
+    const chunk = rows.slice(i, i + 400);
+    const values = sql.join(chunk.map((r) => sql`(${r.id}::uuid, ${r.position}::text)`), sql`, `);
+    await tx.execute(sql`
+      update cards set position = v.position, rev = ${rev}
+      from (values ${values}) as v(id, position)
+      where cards.id = v.id`);
+  }
+}
+
+/**
+ * POST /cards/:id/move {columnId, before?, after?}: 200 CardView (see the header, B4a). 400 for a columnId that is no
+ * column of this card's board, or a hint that is not an id; 404 for a card I can't see; 403 without `work`; 409 for an
+ * archived board or card. A move that lands where the card is writes nothing and answers the card as it is.
+ */
+export async function moveCard(
+  ctx: Ctx, actor: Actor, cardId: string, input: MoveCardRequest, meta: RequestMeta, log?: LineLog,
+): Promise<CardView> {
+  const columnId = namedId(input.columnId, NOT_THIS_BOARD);
+  const before = input.before === undefined ? undefined : namedId(input.before, BAD_HINT);
+  const after = input.after === undefined ? undefined : namedId(input.after, BAD_HINT);
+  const { out } = await underCardLock(ctx, actor, cardId, async ({ tx, board: b, card: c, columns }) => {
+    if (c.archivedAt) throw new HttpError(409, CARD_ARCHIVED);
+    if (!columns.some((col) => col.id === columnId)) throw new HttpError(400, NOT_THIS_BOARD);
+    // The target column without the mover, archived cards too: they keep their keys, so a new key must miss them.
+    const others = await tx
+      .select({ id: cards.id, position: cards.position, archivedAt: cards.archivedAt })
+      .from(cards)
+      .where(and(eq(cards.columnId, columnId), ne(cards.id, c.id)))
+      .orderBy(asc(cards.position), asc(cards.id));
+    // A hint counts only when it names a live card of that column the mover may see (the predicate, on the member
+    // row as it is under the lock). Anything else reads as a card that left: no error, and nothing learned.
+    // The live cards of the target column the mover may SEE (for a person: all of them). Both the hints and the
+    // "lands where it is" rule are judged on these alone (review 2026-12-03: judged on every live card, an agent's
+    // reorder that changed nothing it could see still wrote when a hidden card sat in the gap, and the new rev told
+    // it so).
+    const seen = new Set((await tx
+      .select({ id: cards.id })
+      .from(cards)
+      .innerJoin(roomMembers, memberOn(cards.roomId, actor))
+      .where(and(
+        eq(cards.columnId, columnId), ne(cards.id, c.id), isNull(cards.archivedAt),
+        unitVisibleSql("card", "cards", "room_members"),
+      ))).map((r) => r.id));
+    const indexOf = (id: string | undefined) => (id !== undefined && id !== c.id && seen.has(id) ? others.findIndex((o) => o.id === id) : -1);
+    const bi = indexOf(before);
+    const ai = indexOf(after);
+    const slot = bi >= 0 ? bi : ai >= 0 ? ai + 1 : others.length; // the mover goes in front of others[slot]
+    // Where it lands among the cards the mover sees against where it is among them: the same place writes nothing.
+    if (columnId === c.columnId) {
+      const seenAhead = others.slice(0, slot).filter((o) => seen.has(o.id)).length;
+      const seenAheadNow = others.filter((o) => seen.has(o.id) && (o.position < c.position || (o.position === c.position && o.id < c.id))).length;
+      if (seenAhead === seenAheadNow) return { card: c, wrote: false as const };
+    }
+    let position: string | undefined;
+    try {
+      position = keyBetween(others[slot - 1]?.position ?? null, others[slot]?.position ?? null);
+    } catch {
+      position = undefined; // two equal keys, or one this module never made: the rewrite below gives the column good ones
+    }
+    const updated = await bumpRev(tx, b.id);
+    const rebalanced = position === undefined || position.length > POSITION_KEY_MAX;
+    if (rebalanced) {
+      const order = [...others.slice(0, slot).map((o) => o.id), c.id, ...others.slice(slot).map((o) => o.id)];
+      const keys = keysSpread(order.length);
+      position = keys[slot];
+      await rewriteKeys(tx, order.map((id, i) => ({ id, position: keys[i] })).filter((r) => r.id !== c.id), updated.rev);
+    }
+    const [moved] = await tx
+      .update(cards)
+      .set({ columnId, position: position!, rev: updated.rev, updatedAt: stamp(ctx) })
+      .where(and(eq(cards.id, c.id), isNull(cards.archivedAt)))
+      .returning();
+    if (!moved) throw new HttpError(404, CARD_NOT_FOUND);
+    await boardEvent(ctx, tx, actor, b, "card.moved", { fromColumnId: c.columnId, toColumnId: columnId }, c.id);
+    await audit(tx, ctx, actor, "card.move", meta, c.roomId, `card:${c.id}`);
+    return { card: moved, wrote: true as const, from: c.columnId, rebalanced, rev: updated.rev };
+  });
+  if (!out.wrote) return cardView(ctx.db, out.card);
+  const view = await announce(ctx, "card.updated", out.card);
+  if (out.rebalanced) {
+    // The other cards' keys changed and no card event says so: every open board reads the board again.
+    await publish(ctx, { event: "board.reset", roomId: out.card.roomId, data: { boardId: out.card.boardId, rev: out.rev }, at: eventAt(ctx) });
+  }
+  if (out.from !== out.card.columnId) {
+    await postBoardLine(ctx, {
+      roomId: out.card.roomId, actor,
+      system: {
+        kind: "card.moved", boardId: out.card.boardId, cardId: out.card.id, cardNumber: out.card.number,
+        fromColumnId: out.from, toColumnId: out.card.columnId,
+      },
+    }, log);
+  }
+  return view;
 }

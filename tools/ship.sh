@@ -25,6 +25,11 @@ gate() { # gate <name> <command...>
   if "$@" >"$log.rerun" 2>&1; then echo "$name passed on rerun (first run's log: $log)"; return 0; fi
   echo "$name RED twice: not shipping (logs: $log, $log.rerun)"; exit 1
 }
+# The shared package is used through its built output (packages/shared/dist), which git does not carry. After a merge
+# that adds an export there, every gate reads the OLD build and goes red for a reason that is not in the code
+# (2026-12-03 03:08, the card-moves merge: "has no exported member 'keysSpread'", 5 API tests and typecheck red, all
+# green after one build). So build it first, every time.
+gate "shared build" npm run build -w packages/shared
 gate "typecheck" npm run typecheck
 # The API suite runs with at most 3 worker processes: with crews or a test lab loading the machine, the default
 # pool loses workers or times out with no failed test (2026-12-02 14:05: plain `npm test` red here, the same commit

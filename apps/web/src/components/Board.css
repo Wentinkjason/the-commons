@@ -4,7 +4,7 @@
    wraps anywhere, so an 80-character name with no spaces can't widen the page; below 1280 px the switch takes its own
    row under the room's name, so the header never squeezes the name. B3b (2026-12-03): cards and the card dialog below
    (e2e/cards.mjs measures them; `.cardview-title`, not `.card-title`, which pages/Agents.css already styles). Stale when
-   styles.css renames its tokens, .btn, .field or .roomhead, or B4a/B5 add controls to the cards. */
+   styles.css renames its tokens, .btn, .field or .roomhead, or B5 adds controls to the cards. B4b's MOVE menu is below. */
 
 .room-tabs { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .room-tab { font-size: 9px; color: var(--dim); text-decoration: none; padding: 8px 6px; border-bottom: 2px solid transparent; }
@@ -73,6 +73,25 @@
 .card-edit .field input, .card-edit .field textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 .card-edit .field textarea { resize: vertical; font: 14px var(--font-body); }
 
+/* B4b (2026-12-03): MOVE beside each card and the MOVE TO menu (CardMoveMenu.tsx). The card and its MOVE button share a
+   row; the open menu takes the next row at the column's full width, so nothing grows sideways. Every button is at least
+   40 px tall (44 on a touch screen); a 40-character column name wraps inside its button. A choice that would change
+   nothing is dimmed (aria-disabled), not removed, so the buttons don't jump about. e2e/card-moves.mjs measures these. */
+.col-card { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; min-width: 0; }
+.col-card .board-card { flex: 1 1 0; min-width: 0; }
+.card-move { display: contents; }
+.card-move.inline { display: block; min-width: 0; }
+.card-move-toggle { flex: none; min-height: 40px; padding: 8px 10px; font-size: 8px; }
+.card-move-toggle[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.card-move-menu { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 2px solid var(--line); background: var(--navy); }
+.card-move-where { margin: 0; overflow-wrap: anywhere; }
+.card-move-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.card-move-label { flex-basis: 100%; font-size: 8px; color: var(--dim); }
+.card-move-menu .btn { min-height: 40px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.card-move-col { font: 14px var(--font-body); padding: 8px 12px; }
+.card-move-step { padding: 8px 10px; }
+.card-move-step[aria-disabled="true"] { opacity: .4; cursor: default; }
+
 @media (min-width: 1200px) {
   .board-cols { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 }
@@ -93,4 +112,5 @@
   .room-tab { min-height: 44px; display: inline-flex; align-items: center; }
   .col-actions .iconbtn { min-width: 44px; min-height: 44px; }
   .board-card, .card-add-btn { min-height: 44px; }
+  .card-move-toggle, .card-move-menu .btn { min-height: 44px; }
 }

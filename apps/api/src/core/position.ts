@@ -2,4 +2,5 @@
 // two others, in the order `COLLATE "C"` and JavaScript `<` agree on. The code lives in packages/shared/src/position.ts
 // (moved there by B2b, 2026-12-02) so the web's mock orders columns exactly as the API does.
 // How to tell it works: core/position.test.ts. What makes it stale: a second key scheme on either side.
-export { POSITION_DIGITS as DIGITS, isPositionKey, keyBetween, keysAfter } from "@commons/shared";
+// B4a (2026-12-03): POSITION_KEY_MAX and keysSpread, for the card move's rewrite of a column whose keys grew long.
+export { POSITION_DIGITS as DIGITS, POSITION_KEY_MAX, isPositionKey, keyBetween, keysAfter, keysSpread } from "@commons/shared";

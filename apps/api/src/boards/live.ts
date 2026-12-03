@@ -11,7 +11,9 @@
 // How to tell it works: boards/boards-live.test.ts (three agents, one per scope; the description only under full; no
 // frame with `meta`); boards/cards-live.test.ts (card events per scope, an assignment opening one, a re-added agent).
 // What makes it stale: a new board.* or card.* event (a board one must be named here, or no agent gets it; a card one
-// passes the same isUnitVisible test), B4a's card.moved data, B5's assignees (addressed in meta), B6's comment.* hook.
+// passes the same isUnitVisible test), B5's assignees (addressed in meta), B6's comment.* hook.
+// B4a (2026-12-03): a move sends card.updated (through the same test) and, when a column's keys were rewritten,
+// board.reset (ids only, every scope). There is no card.moved live event: card.moved is a history row and a line.
 import type { BoardEvent, ServerEvent } from "@commons/shared";
 import { isUnitVisible, type UnitVisibilityMeta } from "../core/access.js";
 import type { BusMeta } from "../live/bus.js";

@@ -8,29 +8,38 @@
 // are rendered as text, never as HTML or Markdown, so nothing typed into a card can run, link or style itself here.
 // How it stays right: it reads the card when opened and again whenever a card.updated for it arrives with a higher rev
 // while no edit is open; my own write's answer goes to the board (onAnswer) as well as into the dialog.
-// How to tell it works: e2e/cards.mjs (the dialog by its address, an edit with a stale version shows the reload
+// B4b (2026-12-03): MOVE TO (components/CardMoveMenu.tsx, always open here) for anyone who may work on a live card: the
+// board's other columns, and UP, DOWN, TOP, BOTTOM in its column, with a line saying where the card is now. It needs
+// the board behind the dialog (`view`) to know the columns and what is above and below the card.
+// How to tell it works: e2e/card-moves.mjs (a move from the dialog), e2e/cards.mjs (the dialog by its address, an edit with a stale version shows the reload
 // message, phone width); live/board-state.test.ts (the board's rules for the answers).
-// What makes it stale: B4a's "Move to" menu (it joins the actions here), B5's assignees and B6's comments (they join
-// the dialog), Markdown rendering of the body if ever wanted (a decision, then a sanitiser, not innerHTML).
+// What makes it stale: B5's assignees and B6's comments (they join the dialog), Markdown rendering of the body if ever wanted (a decision, then a sanitiser, not innerHTML).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { CARD_BODY_MAX, CARD_TITLE_MAX, type BoardColumn, type CardSummary, type CardView } from "@commons/shared";
+import {
+  CARD_BODY_MAX, CARD_TITLE_MAX, type BoardColumn, type BoardView, type CardSummary, type CardView, type MoveCardRequest,
+} from "@commons/shared";
 import { api } from "../api/client";
 import { AgentModal, InlineConfirm } from "./AgentModal";
+import { CardMoveMenu } from "./CardMoveMenu";
 
 export interface CardDialogProps {
   roomId: string;
   cardId: string;
   columns: BoardColumn[];
+  /** B4b: the board behind the dialog, once read: the MOVE TO menu needs its columns and cards. */
+  view?: BoardView;
   /** May I write (not a guest, the board not archived)? */
   work: boolean;
   onClose: () => void;
   /** My own write's answer, for the board behind the dialog. */
   onAnswer: (card: CardSummary) => void;
+  /** B4b: my move landed: the board behind reads itself again (a rewrite of a column's keys moves other cards' keys). */
+  onMoved?: () => void;
 }
 
 const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "That didn't work. Try again.");
 
-export function CardDialog({ roomId, cardId, columns, work, onClose, onAnswer }: CardDialogProps) {
+export function CardDialog({ roomId, cardId, columns, view, work, onClose, onAnswer, onMoved }: CardDialogProps) {
   const [card, setCard] = useState<CardView>();
   const [missing, setMissing] = useState<string>();
   const [editing, setEditing] = useState(false);
@@ -93,6 +102,13 @@ export function CardDialog({ roomId, cardId, columns, work, onClose, onAnswer }:
     } finally {
       setBusy(false);
     }
+  }
+
+  /** B4b: the menu's intent to the API. The answer goes into the dialog and onto the board; a refusal shows above. */
+  async function move(req: MoveCardRequest): Promise<boolean> {
+    const out = await write(() => api.moveCard(cardId, req));
+    if (out) onMoved?.();
+    return !!out;
   }
 
   async function save(e: FormEvent) {
@@ -167,6 +183,9 @@ export function CardDialog({ roomId, cardId, columns, work, onClose, onAnswer }:
           </p>
           {card.body ? <p className="card-body">{card.body}</p> : <p className="card-body muted">No text yet.</p>}
           {error && <p className="board-error" role="alert">{error}</p>}
+          {work && !card.archived && view && view.board.id === card.boardId && (
+            <CardMoveMenu card={card} view={view} busy={busy} onMove={move} inline />
+          )}
           {work && (
             <div className="board-form-buttons">
               {!card.archived && <button type="button" className="btn pix" disabled={busy} onClick={startEdit}>EDIT</button>}

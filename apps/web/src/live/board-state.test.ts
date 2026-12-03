@@ -1,11 +1,17 @@
 // What: live/board-state.ts, the board page's rules: higher rev wins for events, reads and write answers; board.reset
 // asks for a re-read only when newer; the picker list follows board.created / board.updated; which board opens.
 // Why: these decide whether another person's new column shows up without a reload, and whether a slow read can undo it.
-// How to tell it works: `npm test -w apps/web`. What makes it stale: card events (B3b).
+// B4b (2026-12-03): moves (the last describe): which request each MOVE TO choice sends, a moved card landing in the
+// right column and order from my own answer, another person's event, a late or reordered event and a re-read after
+// board.reset, and a seeded walk against the mock (the API's rules) with late, reordered and lost events and stale
+// reads, which ends equal to the server after a re-read.
+// How to tell it works: `npm test -w apps/web`. What makes it stale: card events (B3b), B5's assignees.
 import { describe, expect, it } from "vitest";
 import type { Author, BoardColumn, BoardSummary, BoardView, CardSummary, ServerEvent } from "@commons/shared";
+import { mockBoards } from "../api/mock-boards";
 import {
-  applyBoardEvent, applyBoardList, applyBoardRead, applyBoardSummary, applyCardAnswer, canChangeBoard, canWork, cardsIn, pickBoard,
+  applyBoardEvent, applyBoardList, applyBoardRead, applyBoardSummary, applyCardAnswer, canChangeBoard, canWork, cardsIn, moveChoices,
+  pickBoard,
 } from "./board-state";
 
 const jason: Author = { type: "user", id: "u1", name: "Jason", isAgent: false };
@@ -130,9 +136,16 @@ describe("board-state: cards, higher rev wins", () => {
     expect(step.view!.board.rev).toBe(6); // the board itself takes the read: it is newer than any board event shown
   });
 
-  it("a newer read wins over what it covers: a card it doesn't list (archived or moved off meanwhile) goes", () => {
+  it("a newer read wins over what it covers: a card it doesn't list is off the board, and nothing older brings it back", () => {
     const shown = withCards(3, [card("k1", 2), card("k2", 3, { archived: true })]);
-    expect(applyBoardRead(shown, { ...withCards(10, []), board: board(10) }).view!.cards).toEqual([]);
+    const gone = applyBoardRead(shown, { ...withCards(10, []), board: board(10) }).view!;
+    expect(cardsIn(gone, "c1")).toEqual([]);
+    // B4b: kept, marked archived at the read's rev, so a slower read or a late event from before it changes nothing.
+    expect(gone.cards.map((c) => [c.id, c.archived, c.rev])).toEqual([["k1", true, 10], ["k2", true, 10]]);
+    expect(cardsIn(applyBoardEvent(gone, ev("card.updated", card("k1", 8, { title: "late edit" }))).view!, "c1")).toEqual([]);
+    const slow = applyBoardRead(gone, { ...withCards(6, [card("k1", 2)]), board: board(6) });
+    expect([cardsIn(slow.view!, "c1"), slow.reread]).toEqual([[], true]);
+    expect(cardsIn(applyBoardEvent(gone, ev("card.updated", card("k1", 11, { title: "restored" }))).view!, "c1").map((c) => c.title)).toEqual(["restored"]);
     const back = applyBoardRead(shown, { ...withCards(10, [card("k2", 10, { title: "restored" })]), board: board(10) });
     expect(cardsIn(back.view!, "c1").map((c) => c.title)).toEqual(["restored"]);
   });
@@ -152,5 +165,189 @@ describe("board-state: cards, higher rev wins", () => {
     ]);
     expect(cardsIn(shown, "c1").map((c) => c.id)).toEqual(["k2", "k5", "k1"]);
     expect(cardsIn(shown, "c2").map((c) => c.id)).toEqual(["k3"]);
+  });
+});
+
+// PHASE3-SPEC B4b: moving cards. A move changes a card's column and position and gives it a higher rev; nothing else
+// about the rules changes, which is what these pin.
+describe("board-state: moving cards (B4b)", () => {
+  const card = (id: string, rev: number, columnId: string, position: string, extra: Partial<CardSummary> = {}): CardSummary => ({
+    id, boardId: "b1", roomId: "r1", columnId, number: 1, title: id, position, version: 1, rev, assignees: [], createdBy: jason,
+    createdAt: "2026-12-03T10:00:00.000Z", updatedAt: "2026-12-03T10:00:00.000Z", ...extra,
+  });
+  const cols = [col("c1", "To do", "V"), col("c2", "Doing", "k"), col("c3", "Done", "z")];
+  const shownWith = (rev: number, cards: CardSummary[]): BoardView => ({ board: board(rev), columns: cols, cards });
+  const orderOf = (v: BoardView) => cols.map((c) => cardsIn(v, c.id).map((k) => k.id));
+
+  it("moveChoices: another column is its end; up, down, top and bottom name the card to land before or after", () => {
+    const shown = shownWith(5, [card("k1", 1, "c1", "C"), card("k2", 1, "c1", "O"), card("k3", 1, "c1", "b"), card("k4", 1, "c2", "V")]);
+    const mid = moveChoices(shown, shown.cards[1]);
+    expect([mid.column?.id, mid.place, mid.of]).toEqual(["c1", 2, 3]);
+    expect(mid.columns.map((c) => [c.column.name, c.request])).toEqual([["Doing", { columnId: "c2" }], ["Done", { columnId: "c3" }]]);
+    expect([mid.up, mid.top, mid.down, mid.bottom]).toEqual([
+      { columnId: "c1", before: "k1" }, { columnId: "c1", before: "k1" }, { columnId: "c1", after: "k3" }, { columnId: "c1" },
+    ]);
+    const first = moveChoices(shown, shown.cards[0]);
+    expect([first.up, first.top, first.down, first.bottom]).toEqual([undefined, undefined, { columnId: "c1", after: "k2" }, { columnId: "c1" }]);
+    const last = moveChoices(shown, shown.cards[2]);
+    expect([last.up, last.top, last.down, last.bottom]).toEqual([{ columnId: "c1", before: "k2" }, { columnId: "c1", before: "k1" }, undefined, undefined]);
+    const alone = moveChoices(shown, shown.cards[3]);
+    expect([alone.place, alone.of, alone.up, alone.down, alone.top, alone.bottom]).toEqual([1, 1, undefined, undefined, undefined, undefined]);
+    expect(alone.columns.map((c) => c.column.id)).toEqual(["c1", "c3"]);
+    // A card the board doesn't show live: the other columns only.
+    const archived = moveChoices({ ...shown, cards: [card("k9", 2, "c1", "C", { archived: true })] }, { id: "k9", columnId: "c1" });
+    expect([archived.place, archived.up, archived.bottom, archived.columns.length]).toEqual([undefined, undefined, undefined, 2]);
+    // No request ever carries a position key: the server makes it.
+    expect(JSON.stringify([mid, first, last, alone])).not.toContain("position\":\"X");
+  });
+
+  it("my own move's answer and another person's event put the card in its new column, in order", () => {
+    let shown = shownWith(5, [card("k1", 1, "c1", "C"), card("k2", 2, "c1", "O"), card("k3", 3, "c2", "V")]);
+    // Mine: k1 to Doing, after k3 (the answer is a CardView: the body never reaches the board).
+    shown = applyCardAnswer(shown, { ...card("k1", 6, "c2", "l"), body: "text" } as CardSummary)!;
+    expect(orderOf(shown)).toEqual([["k2"], ["k3", "k1"], []]);
+    expect(shown.cards.find((c) => c.id === "k1")).not.toHaveProperty("body");
+    // Another person's: k2 to Doing, between the two.
+    shown = applyBoardEvent(shown, ev("card.updated", card("k2", 7, "c2", "b"))).view!;
+    expect(orderOf(shown)).toEqual([[], ["k3", "k2", "k1"], []]);
+    // A reorder inside the column.
+    shown = applyBoardEvent(shown, ev("card.updated", card("k1", 8, "c2", "K"))).view!;
+    expect(orderOf(shown)).toEqual([[], ["k1", "k3", "k2"], []]);
+    expect(shown.board.rev).toBe(5); // card events never move the board's rev
+  });
+
+  it("a late or reordered event never undoes a newer move, and the echo of my own move changes nothing", () => {
+    let shown = shownWith(5, [card("k1", 1, "c1", "C"), card("k2", 2, "c1", "O")]);
+    // Two moves of k1 by other people (rev 6: to Doing; rev 9: to Done) arrive in the wrong order.
+    shown = applyBoardEvent(shown, ev("card.updated", card("k1", 9, "c3", "V"))).view!;
+    const late = applyBoardEvent(shown, ev("card.updated", card("k1", 6, "c2", "V")));
+    expect(late.view).toBe(shown);
+    expect(orderOf(shown)).toEqual([["k2"], [], ["k1"]]);
+    // My move's answer (rev 10), then its own event at the same rev: the same view back.
+    shown = applyCardAnswer(shown, card("k2", 10, "c3", "C"))!;
+    expect(applyBoardEvent(shown, ev("card.updated", card("k2", 10, "c3", "C"))).view).toBe(shown);
+    // My answer arriving after someone's newer move of the same card: theirs stays.
+    shown = applyBoardEvent(shown, ev("card.updated", card("k2", 12, "c1", "V"))).view!;
+    expect(applyCardAnswer(shown, card("k2", 11, "c2", "V"))).toBe(shown);
+    expect(orderOf(shown)).toEqual([["k2"], [], ["k1"]]);
+  });
+
+  it("a read older than a move never takes it back; the re-read after board.reset brings the rewritten keys", () => {
+    let shown = shownWith(5, [card("k1", 1, "c1", "C"), card("k2", 2, "c1", "O"), card("k3", 3, "c1", "b")]);
+    shown = applyBoardEvent(shown, ev("card.updated", card("k3", 8, "c2", "V"))).view!;
+    // A GET that left the server at rev 6 still lists k3 in To do.
+    const stale = applyBoardRead(shown, shownWith(6, [card("k1", 1, "c1", "C"), card("k2", 2, "c1", "O"), card("k3", 3, "c1", "b")]));
+    expect(orderOf(stale.view!)).toEqual([["k1", "k2"], ["k3"], []]);
+    shown = stale.view!;
+    // A move at rev 9 made the API rewrite To do's keys: card.updated for the mover, then board.reset at that rev.
+    shown = applyBoardEvent(shown, ev("card.updated", card("k3", 9, "c1", "O"))).view!;
+    expect(orderOf(shown)).toEqual([["k1", "k2", "k3"], [], []]); // the neighbours' old keys: k2 ("O") ties with k3 and wins by id
+    const reset = applyBoardEvent(shown, ev("board.reset", { boardId: "b1", rev: 9 }));
+    expect(reset.reread).toBe(true);
+    const fresh = applyBoardRead(shown, shownWith(9, [card("k1", 9, "c1", "F"), card("k3", 9, "c1", "V"), card("k2", 9, "c1", "k")]));
+    expect(fresh.reread).toBe(false);
+    expect(orderOf(fresh.view!)).toEqual([["k1", "k3", "k2"], [], []]);
+    // A reset older than the board shown asks for nothing.
+    expect(applyBoardEvent(fresh.view!, ev("board.reset", { boardId: "b1", rev: 8 })).reread).toBe(false);
+  });
+
+  /** A small seeded generator (mulberry32): the walk is the same walk on every run. */
+  function seeded(seed: number) {
+    let x = seed >>> 0;
+    return () => {
+      x = (x + 0x6d2b79f5) >>> 0;
+      let r = Math.imul(x ^ (x >>> 15), 1 | x);
+      r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  it("a seeded walk against the mock: late, reordered and lost events and stale reads; equal to the server after a re-read", async () => {
+    for (const seed of [0xb4b, 7, 20261203]) {
+      const wire: ServerEvent[] = []; // events the server sent that the page has not been given yet
+      const api = mockBoards({
+        wait: async () => undefined, requireSession: () => undefined, me: () => jason,
+        room: (id) => ({ id, myRole: "owner" }),
+        emit: (event, roomId, data) => wire.push({ event, roomId, data, at: "" }),
+      });
+      const made = await api.createBoard("r1", { name: "Walk" });
+      const boardId = made.board.id;
+      const columns = made.columns.map((c) => c.id);
+      const ids: string[] = [];
+      for (let i = 0; i < 12; i++) ids.push((await api.createCard(boardId, { title: `card ${i}`, columnId: columns[i % 3] })).id);
+      wire.length = 0;
+      let page: BoardView = await api.getBoard(boardId);
+      const rand = seeded(seed);
+      const pick = <T>(xs: T[]): T => xs[Math.floor(rand() * xs.length)];
+      const reads: BoardView[] = []; // GET answers on their way, each as the server was when it left
+      // What the server held for a card at a rev: the page may only ever show one of these.
+      const history = new Map<string, string>();
+      const record = async () => {
+        for (const c of (await api.getBoard(boardId)).cards) history.set(`${c.id}@${c.rev}`, `${c.columnId} ${c.position}`);
+      };
+      await record();
+      const held = new Map<string, number>(); // the highest rev the page has shown for each card
+      // After every single thing the page is given: no card goes back to an older rev (or leaves the state), and a
+      // card on the board is where the server had it at that rev.
+      const check = (when: string) => {
+        const now = new Map(page.cards.map((c) => [c.id, c]));
+        for (const [id, was] of held) expect(now.get(id)?.rev ?? -1, `${when}: card ${id} went back from rev ${was}`).toBeGreaterThanOrEqual(was);
+        for (const c of page.cards) {
+          held.set(c.id, c.rev);
+          if (!c.archived) expect(`${c.columnId} ${c.position}`, `${when}: a place the server never gave ${c.title} at rev ${c.rev}`).toBe(history.get(`${c.id}@${c.rev}`));
+        }
+      };
+      let when = "";
+      const give = (step: { view: BoardView | undefined; reread: boolean }) => { page = step.view!; check(when); return step.reread; };
+      let moves = 0;
+      let lost = 0;
+      let late = 0;
+      for (let round = 0; round < 500; round++) {
+        when = `seed ${seed} round ${round}`;
+        // One write on the server: mostly moves, some edits, archives and restores, a new card, a column rename.
+        const r = rand();
+        const id = pick(ids);
+        let answer: CardSummary | undefined;
+        try {
+          if (r < 0.8) {
+            const h = rand();
+            const hint = h < 0.35 ? { before: pick(ids) } : h < 0.7 ? { after: pick(ids) } : h < 0.8 ? { before: pick(ids), after: pick(ids) } : {};
+            answer = await api.moveCard(id, { columnId: pick(columns), ...hint });
+            moves++;
+          } else if (r < 0.87) answer = await api.updateCard(id, { version: (await api.getCard(id)).version, title: `card ${round}` });
+          else if (r < 0.89) answer = await api.archiveCard(id);
+          else if (r < 0.96) answer = await api.restoreCard(id);
+          else if (r < 0.98 && ids.length < 20) ids.push((answer = await api.createCard(boardId, { title: `new ${round}`, columnId: pick(columns) })).id);
+          else await api.updateColumn(pick(columns), { name: `Column ${round}` });
+        } catch (e) {
+          expect((e as { status?: number }).status, String(e)).toBe(409); // a move or edit of an archived card: refused, nothing sent
+        }
+        await record();
+        // Sometimes the write was mine: its answer goes on the board before any event.
+        if (answer && rand() < 0.3) give({ view: applyCardAnswer(page, answer), reread: false });
+        // Events arrive: usually the oldest first, sometimes one from further back in the queue first, sometimes never.
+        while (wire.length && rand() < 0.65) {
+          const reordered = rand() < 0.2;
+          const [ev1] = wire.splice(reordered ? Math.floor(rand() * wire.length) : 0, 1);
+          if (reordered) late++;
+          if (rand() < 0.1) { lost++; continue; }
+          if (give(applyBoardEvent(page, ev1))) reads.push(await api.getBoard(boardId)); // board.reset: read again
+        }
+        if (rand() < 0.1) reads.push(await api.getBoard(boardId)); // a reconnect's re-read leaves now
+        while (reads.length && rand() < 0.4) {
+          const [read] = reads.splice(Math.floor(rand() * reads.length), 1); // not always the newest: a slow GET lands late
+          if (give(applyBoardRead(page, read))) reads.push(await api.getBoard(boardId));
+        }
+      }
+      expect(moves).toBeGreaterThan(250);
+      expect(lost).toBeGreaterThan(10);
+      expect(late).toBeGreaterThan(10);
+      // Everything still on its way is lost; one re-read (as on a reconnect) and the page is the server's board.
+      for (let i = 0; i < 3 && give(applyBoardRead(page, await api.getBoard(boardId))); i++) { /* read again */ }
+      const server = await api.getBoard(boardId);
+      expect(page.board).toEqual(server.board);
+      expect(page.columns).toEqual(server.columns);
+      for (const c of server.columns) expect(cardsIn(page, c.id), `seed ${seed}: ${c.name}`).toEqual(cardsIn(server, c.id));
+    }
   });
 });

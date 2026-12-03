@@ -3,9 +3,11 @@
 // column moves answering the whole order, the last column kept, and board events to the room's listeners.
 // Why: the board page is clicked through against the mock as against the API; a rule only one of them keeps would show
 // a page that works in one and fails in the other.
+// B4b (2026-12-03): the mock's move follows B4a (the last describe): the same place for the same intent, nothing
+// written for a move that lands where the card is, the refusals, the rewrite of a column's keys with board.reset.
 // How to tell it works: `npm test -w apps/web`. What makes it stale: B2a's rules changing (change mock-boards.ts too).
 import { describe, expect, it } from "vitest";
-import { MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, type Author, type RoomRole } from "@commons/shared";
+import { MAX_BOARDS_PER_ROOM, MAX_COLUMNS_PER_BOARD, POSITION_KEY_MAX, keysSpread, type Author, type RoomRole } from "@commons/shared";
 import { mockBoards } from "./mock-boards";
 
 const jason: Author = { type: "user", id: "u_jason", name: "Jason", isAgent: false };
@@ -192,5 +194,124 @@ describe("mock cards follow the API's B3a rules", () => {
     expect(await status(api.updateCard(c.id, { version: 2, title: "no" }))).toBe(403);
     expect(await status(api.archiveCard(c.id))).toBe(403);
     expect(await status(api.cardHistory(c.id))).toBe(403);
+  });
+});
+
+describe("mock cards follow the API's B4a rules: the move", () => {
+  const order = async (api: ReturnType<typeof setup>["api"], boardId: string, columnId: string) =>
+    (await api.getBoard(boardId)).cards.filter((c) => c.columnId === columnId).map((c) => c.title);
+
+  it("to another column (the end), before a card, after a card; one rev each, card.updated, version untouched, the activity row", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Moves" });
+    const [todo, doing] = v.columns;
+    const a = await api.createCard(v.board.id, { title: "A" });
+    const b = await api.createCard(v.board.id, { title: "B" });
+    const c = await api.createCard(v.board.id, { title: "C" });
+    const moved = await api.moveCard(a.id, { columnId: doing.id });
+    expect([moved.columnId, moved.version, moved.rev]).toEqual([doing.id, 1, 5]);
+    await api.moveCard(b.id, { columnId: doing.id, before: a.id });
+    await api.moveCard(c.id, { columnId: doing.id, after: b.id });
+    expect(await order(api, v.board.id, doing.id)).toEqual(["B", "C", "A"]);
+    await api.moveCard(a.id, { columnId: doing.id, before: b.id, after: c.id }); // before wins when it is there
+    expect(await order(api, v.board.id, doing.id)).toEqual(["A", "B", "C"]);
+    expect(await order(api, v.board.id, todo.id)).toEqual([]);
+    expect((await api.getBoard(v.board.id)).board.rev).toBe(8);
+    const updates = events.filter((e) => e.event === "card.updated");
+    expect(updates.map((e) => [e.data.title, e.data.columnId, e.data.rev])).toEqual([["A", doing.id, 5], ["B", doing.id, 6], ["C", doing.id, 7], ["A", doing.id, 8]]);
+    expect(updates.every((e) => !("body" in e.data))).toBe(true);
+    expect((await api.cardActivity(a.id)).events.map((e) => [e.kind, e.data])).toEqual([
+      ["card.moved", { fromColumnId: doing.id, toColumnId: doing.id }],
+      ["card.moved", { fromColumnId: todo.id, toColumnId: doing.id }],
+      ["card.created", { columnId: todo.id }],
+    ]);
+  });
+
+  it("a stale hint lands at the end; a move that lands where the card is spends nothing and sends nothing", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Moves" });
+    const [todo, doing] = v.columns;
+    const a = await api.createCard(v.board.id, { title: "A" });
+    const b = await api.createCard(v.board.id, { title: "B" });
+    const c = await api.createCard(v.board.id, { title: "C" });
+    const d = await api.createCard(v.board.id, { title: "D", columnId: doing.id });
+    await api.moveCard(a.id, { columnId: todo.id, before: d.id }); // D is in another column
+    expect(await order(api, v.board.id, todo.id)).toEqual(["B", "C", "A"]);
+    await api.moveCard(b.id, { columnId: todo.id, after: "gone" });
+    expect(await order(api, v.board.id, todo.id)).toEqual(["C", "A", "B"]);
+    const rev = (await api.getBoard(v.board.id)).board.rev;
+    const sent = events.length;
+    for (const req of [
+      { columnId: todo.id }, { columnId: todo.id, after: a.id }, { columnId: todo.id, before: "gone" }, { columnId: todo.id, before: "gone", after: a.id },
+    ]) {
+      const same = await api.moveCard(b.id, req);
+      expect([same.rev, same.position]).toEqual([(await api.getCard(b.id)).rev, (await api.getCard(b.id)).position]);
+    }
+    await api.moveCard(c.id, { columnId: todo.id, before: a.id });
+    // An archived card between two live ones is not a place.
+    await api.archiveCard(a.id);
+    const mid = (await api.getBoard(v.board.id)).board.rev;
+    const midSent = events.length;
+    await api.moveCard(b.id, { columnId: todo.id, after: c.id });
+    await api.moveCard(c.id, { columnId: todo.id, before: b.id });
+    await api.moveCard(b.id, { columnId: todo.id, before: a.id }); // the archived card as a hint: a card that left
+    expect((await api.getBoard(v.board.id)).board.rev).toBe(mid);
+    expect(events.length).toBe(midSent);
+    expect(mid).toBe(rev + 1); // only the archive wrote
+    expect(sent).toBe(midSent - 1);
+  });
+
+  it("refusals in the API's order and words: 400 column or hint, 404, 403 guest, 409 archived board or card", async () => {
+    const rooms: Record<string, { myRole: RoomRole }> = { r1: { myRole: "member" } };
+    const { api } = setup(rooms);
+    const v = await api.createBoard("r1", { name: "Moves" });
+    const other = await api.createBoard("r1", { name: "Other" });
+    const [, doing] = v.columns;
+    const a = await api.createCard(v.board.id, { title: "A" });
+    const gone = await api.createCard(v.board.id, { title: "Gone" });
+    await expect(api.moveCard(a.id, { columnId: other.columns[0].id })).rejects.toMatchObject({ status: 400, message: "columnId must name a column on this board" });
+    await expect(api.moveCard(a.id, { columnId: "" })).rejects.toMatchObject({ status: 400, message: "columnId must name a column on this board" });
+    await expect(api.moveCard(a.id, { columnId: doing.id, before: "" })).rejects.toMatchObject({ status: 400, message: "before and after must be card ids" });
+    await expect(api.moveCard(a.id, { columnId: doing.id, after: 7 as never })).rejects.toMatchObject({ status: 400 });
+    await expect(api.moveCard("nope", { columnId: doing.id })).rejects.toMatchObject({ status: 404, message: "Card not found" });
+    await api.archiveCard(gone.id);
+    await expect(api.moveCard(gone.id, { columnId: doing.id })).rejects.toMatchObject({ status: 409, message: "This card is archived" });
+    rooms.r1.myRole = "guest";
+    await expect(api.moveCard(a.id, { columnId: other.columns[0].id })).rejects.toMatchObject({ status: 403, message: "You can't change boards or docs in this room" });
+    rooms.r1.myRole = "owner";
+    await api.updateBoard(v.board.id, { archived: true });
+    await expect(api.moveCard(a.id, { columnId: doing.id })).rejects.toMatchObject({ status: 409, message: "This board is archived" });
+    await expect(api.moveCard(gone.id, { columnId: doing.id })).rejects.toMatchObject({ status: 409, message: "This board is archived" });
+  });
+
+  it("many inserts into one gap: keys stay within the limit; a rewrite gives the column fresh keys, one rev, and board.reset", async () => {
+    const { api, events } = setup();
+    const v = await api.createBoard("r1", { name: "Gap" });
+    const [todo, doing] = v.columns;
+    const first = await api.createCard(v.board.id, { title: "first", columnId: doing.id });
+    const last = await api.createCard(v.board.id, { title: "last", columnId: doing.id });
+    const want = [first.title, last.title];
+    let resets = 0;
+    for (let i = 0; i < 300; i++) {
+      const c = await api.createCard(v.board.id, { title: `gap ${i}`, columnId: todo.id });
+      const sent = events.length;
+      const moved = await api.moveCard(c.id, { columnId: doing.id, before: last.id });
+      want.splice(want.length - 1, 0, c.title);
+      const now = (await api.getBoard(v.board.id)).cards.filter((x) => x.columnId === doing.id);
+      expect(now.map((x) => x.title), `insert ${i}`).toEqual(want);
+      expect(now.every((x) => x.position.length <= POSITION_KEY_MAX), `insert ${i}`).toBe(true);
+      expect(new Set(now.map((x) => x.position)).size).toBe(now.length);
+      const fresh = events.slice(sent).map((e) => e.event);
+      if (fresh.includes("board.reset")) {
+        resets++;
+        expect(fresh).toEqual(["card.updated", "board.reset"]);
+        expect(events.at(-1)!.data).toEqual({ boardId: v.board.id, rev: moved.rev });
+        expect(now.map((x) => x.position)).toEqual(keysSpread(now.length));
+        expect(now.every((x) => x.rev === moved.rev)).toBe(true);
+      } else {
+        expect(fresh).toEqual(["card.updated"]);
+      }
+    }
+    expect(resets).toBeGreaterThanOrEqual(1);
   });
 });

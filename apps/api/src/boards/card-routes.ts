@@ -6,11 +6,13 @@
 // field", core/edge-run3.test.ts); emptiness, lengths and ids are the service's own words, so a bad value is answered the
 // same however it arrives. Paging numbers are integers in range here, so the service never sees a junk cursor.
 // How to tell it works: boards/cards.test.ts, core/route-table.test.ts, core/edge-run3.test.ts, rooms/delete-doors.test.ts.
-// What makes it stale: B4a's POST /cards/:id/move, B5's assignee routes and /cards/mine, B6's comment routes.
+// B4a (2026-12-03): POST /cards/:id/move {columnId, before?, after?}, agent-flagged like the other card writes; its
+// body is closed too (boards/card-moves.test.ts).
+// What makes it stale: B5's assignee routes and /cards/mine, B6's comment routes.
 import type { FastifyInstance } from "fastify";
-import type { CreateCardRequest, UpdateCardRequest } from "@commons/shared";
+import type { CreateCardRequest, MoveCardRequest, UpdateCardRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
-import { archiveCard, cardActivity, cardHistory, createCard, getCard, listCards, PAGE_MAX, restoreCard, updateCard } from "./cards.js";
+import { archiveCard, cardActivity, cardHistory, createCard, getCard, listCards, moveCard, PAGE_MAX, restoreCard, updateCard } from "./cards.js";
 
 export async function cardsPlugin(app: FastifyInstance, ctx: Ctx) {
   const meta = (ip: string) => ({ ip });
@@ -66,6 +68,17 @@ export async function cardsPlugin(app: FastifyInstance, ctx: Ctx) {
       },
     },
     async (req) => updateCard(ctx, req.actor!, req.params.id, req.body, meta(req.ip)),
+  );
+
+  // B4a: where the card goes, as intent; the server makes the key. A hint that is not a string is the schema's 400.
+  app.post<{ Params: { id: string }; Body: MoveCardRequest }>(
+    "/api/v1/cards/:id/move",
+    {
+      onRequest: requireActor,
+      config: agents(),
+      schema: { body: { type: "object", required: ["columnId"], additionalProperties: false, properties: { columnId: str, before: str, after: str } } },
+    },
+    async (req) => moveCard(ctx, req.actor!, req.params.id, req.body, meta(req.ip), req.log),
   );
 
   app.post<{ Params: { id: string } }>(

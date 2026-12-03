@@ -3,7 +3,7 @@
 // sorts differently from JavaScript, would put a column in the wrong place on one side only.
 // How to tell it works: `npm test -w apps/api`. What makes it stale: a new key scheme (keep these cases).
 import { describe, expect, it } from "vitest";
-import { DIGITS, isPositionKey, keyBetween, keysAfter } from "./position.js";
+import { DIGITS, POSITION_KEY_MAX, isPositionKey, keyBetween, keysAfter, keysSpread } from "./position.js";
 
 describe("position keys (core/position.ts)", () => {
   it("the digits are in JavaScript `<` order (the order COLLATE \"C\" uses)", () => {
@@ -40,6 +40,23 @@ describe("position keys (core/position.ts)", () => {
     const ks = keysAfter("V", 5);
     expect(ks).toHaveLength(5);
     expect(["V", ...ks].every((k, i, a) => i === 0 || a[i - 1] < k)).toBe(true);
+  });
+
+  it("keysSpread (B4a): n valid keys in order, short, with a free key between every two neighbours and at both ends", () => {
+    expect(keysSpread(0)).toEqual([]);
+    for (const n of [1, 2, 3, 12, 30, 31, 61, 62, 500, 1921, 1922, 5000]) {
+      const ks = keysSpread(n);
+      expect(ks, `n=${n}`).toHaveLength(n);
+      expect(ks.every(isPositionKey), `n=${n}`).toBe(true);
+      expect(Math.max(...ks.map((k) => k.length)), `n=${n}`).toBeLessThanOrEqual(n <= 30 ? 1 : n <= 1921 ? 2 : 3);
+      for (let i = 1; i < n; i++) {
+        expect(ks[i - 1] < ks[i], `n=${n}: ${ks[i - 1]} < ${ks[i]}`).toBe(true);
+        const mid = keyBetween(ks[i - 1], ks[i]);
+        expect(ks[i - 1] < mid && mid < ks[i], `n=${n}`).toBe(true);
+      }
+      expect(keyBetween(null, ks[0]) < ks[0] && ks[n - 1] < keyBetween(ks[n - 1], null), `n=${n}`).toBe(true);
+    }
+    expect(POSITION_KEY_MAX).toBe(40);
   });
 
   it("refuses keys it could not have made, and a range that is not in order", () => {

@@ -1,9 +1,15 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `cards.mjs`
-(2026-12-03, PHASE3-SPEC B3b: a card made by one person shows for the other live, the card dialog by its address, a
-stale edit's reload message, keyboard, five widths, a phone, mock mode); before it `boards.mjs` (2026-12-02, B2b).
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `card-moves.mjs`
+(2026-12-03, PHASE3-SPEC B4b: the MOVE TO menu moves a card to another column and up or down for both people live, two
+people move different cards at the same moment and both pages and the API agree, keyboard alone, the card dialog, a
+refused move shows the API's sentence, five widths with 40 px buttons, a phone, mock mode); before it `cards.mjs`
+(2026-12-03, B3b: a card made by one person shows for the other live, the card dialog by its address, a stale edit's
+reload message, keyboard, five widths, a phone, mock mode) and `boards.mjs` (2026-12-02, B2b).
+
+Run one check at a time, never two together and never while the API test suite runs: each starts its own API, its own
+web server and its own Chrome profiles.
 
 ## `lib/chrome.mjs`: launching Chrome without a failed Windows logon (2026-12-02)
 

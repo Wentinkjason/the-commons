@@ -15,6 +15,7 @@
 // removed, the claimName tests here fail.
 // PHASE3-SPEC B2a (2026-12-02): board writes rank their board row as step 3b (rank 4): after the room, and nothing of
 // steps 1-3 after it. B3a (2026-12-03): card writes take the same board lock, a person's and an agent's alike.
+// B4a (2026-12-03): so does a card move (boards/cards.ts moveCard).
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -40,7 +41,7 @@ import { hideMessage, postSystemLine } from "../chat/system-lines.js";
 import {
   createBoard, createColumn, deleteColumn, getBoard, listBoards, moveColumn, updateBoard, updateColumn,
 } from "../boards/service.js";
-import { archiveCard, createCard, listCards, restoreCard, updateCard } from "../boards/cards.js";
+import { archiveCard, createCard, listCards, moveCard, restoreCard, updateCard } from "../boards/cards.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -276,6 +277,9 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
       const card = (await listCards(quiet(), actor, board.board.id)).cards[0];
       for (const [name, call] of [
         ["updateCard", () => updateCard(quiet(), actor, card.id, { version: card.version, body: unique("words") }, {})],
+        // B4a: a move to another column and back.
+        ["moveCard", () => moveCard(quiet(), actor, card.id, { columnId: board.columns[1].id }, {})],
+        ["moveCard back", () => moveCard(quiet(), actor, card.id, { columnId: board.columns[0].id }, {})],
         ["archiveCard", () => archiveCard(quiet(), actor, card.id, {})],
         ["restoreCard", () => restoreCard(quiet(), actor, card.id, {})],
       ] as const) {

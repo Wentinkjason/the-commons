@@ -9,12 +9,16 @@
 // and restore (at the end of the column), the caps, the column delete that carries cards (board.reset), the activity
 // and the history (owner and mods), and card.created / card.updated (no body) to the room. The mock's one viewer is a
 // person, who sees every card.
-// How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's or B3a's rules or sentences changing (change
-// both), B4a's move and B5's assignees (their methods stay stubs here until then).
+// B4b (2026-12-03): B4a's move too (apps/api/src/boards/cards.ts moveCard): the same place for the same intent (before
+// `before` if it is a live card of that column, else after `after`, else the end), nothing written when the live order
+// stays as it is, the same refusals in the same order, and the column's keys rewritten (keysSpread) with board.reset
+// when a new key would pass POSITION_KEY_MAX or the neighbours' keys can't take one between them.
+// How to tell it works: api/mock-boards.test.ts. What makes it stale: B2a's, B3a's or B4a's rules or sentences changing
+// (change both), B5's assignees (their methods stay stubs here until then).
 import {
   BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_BODY_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX, MAX_AGENT_CARDS_PER_BOARD,
-  MAX_BOARDS_PER_ROOM, MAX_CARDS_PER_BOARD, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS, containsAgentKey,
-  isBlankText, keyBetween, keysAfter, nameCharsProblem,
+  MAX_BOARDS_PER_ROOM, MAX_CARDS_PER_BOARD, MAX_COLUMNS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS, POSITION_KEY_MAX,
+  containsAgentKey, isBlankText, keyBetween, keysAfter, keysSpread, nameCharsProblem,
   type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type CardEventKind, type CardEventView,
   type CardSummary, type CardView, type RevisionView, type RoomRole, type ServerEvent,
 } from "@commons/shared";
@@ -54,10 +58,13 @@ const CARD_BODY_LONG = `Card text maxes out at ${CARD_BODY_MAX.toLocaleString("e
 const NOT_THIS_BOARD = "columnId must name a column on this board";
 const CARD_NOTHING = "Nothing to update (title, body)";
 const HISTORY_MODS_ONLY = "Only the room owner or a mod can read a card's history";
+// B4a's words (boards/cards.ts).
+const BAD_HINT = "before and after must be card ids";
 
 export type MockBoardsApi = Pick<Phase3Api,
   "listBoards" | "createBoard" | "getBoard" | "updateBoard" | "addColumn" | "updateColumn" | "moveColumn" | "deleteColumn"
-  | "createCard" | "getCard" | "updateCard" | "archiveCard" | "restoreCard" | "listArchivedCards" | "cardActivity" | "cardHistory">;
+  | "createCard" | "getCard" | "updateCard" | "moveCard" | "archiveCard" | "restoreCard" | "listArchivedCards" | "cardActivity"
+  | "cardHistory">;
 
 export interface MockBoardsDeps {
   wait: (ms?: number) => Promise<void>;
@@ -383,6 +390,49 @@ export function mockBoards(deps: MockBoardsDeps): MockBoardsApi {
       if (rewritten) k.body = body!;
       cardWrite(b, k, "card.edited", { title: retitled, body: rewritten }, { ...(retitled ? { title: title! } : {}), version: k.summary.version + 1 });
       deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      return viewOfCard(k);
+    },
+
+    // ---- B4b: the move, as B4a answers it
+    async moveCard(cardId, req) {
+      await deps.wait(); deps.requireSession();
+      // The mock's ids are not uuids: a name here is any non-empty string.
+      const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
+      if (!named(req.columnId)) refuse(400, NOT_THIS_BOARD);
+      for (const hint of [req.before, req.after]) if (hint !== undefined && !named(hint)) refuse(400, BAD_HINT);
+      const { b, k, role } = cardFor(cardId);
+      mayWork(role);
+      writable(b);
+      if (k.summary.archived) refuse(409, CARD_ARCHIVED);
+      if (!b.columns.some((c) => c.id === req.columnId)) refuse(400, NOT_THIS_BOARD);
+      // The target column without the mover, archived cards too (they keep their keys); a hint counts only when it
+      // names a live card there.
+      const others = b.cards.filter((x) => x !== k && x.summary.columnId === req.columnId).sort(byPlace);
+      const at = (id?: string) => (id === undefined ? -1 : others.findIndex((x) => x.summary.id === id && !x.summary.archived));
+      const bi = at(req.before);
+      const ai = at(req.after);
+      const slot = bi >= 0 ? bi : ai >= 0 ? ai + 1 : others.length;
+      if (req.columnId === k.summary.columnId) {
+        const liveAhead = others.slice(0, slot).filter((x) => !x.summary.archived).length;
+        const liveAheadNow = others.filter((x) => !x.summary.archived && byPlace(x, k) < 0).length;
+        if (liveAhead === liveAheadNow) return viewOfCard(k);
+      }
+      let position: string | undefined;
+      try {
+        position = keyBetween(others[slot - 1]?.summary.position ?? null, others[slot]?.summary.position ?? null);
+      } catch {
+        position = undefined; // two equal keys, or one this code never made: the rewrite below repairs the column
+      }
+      const rebalanced = position === undefined || position.length > POSITION_KEY_MAX;
+      const from = k.summary.columnId;
+      cardWrite(b, k, "card.moved", { fromColumnId: from, toColumnId: req.columnId }, { columnId: req.columnId, position: position ?? "" });
+      if (rebalanced) {
+        const order = [...others.slice(0, slot), k, ...others.slice(slot)];
+        const keys = keysSpread(order.length);
+        order.forEach((x, i) => { x.summary = { ...x.summary, position: keys[i], rev: b.summary.rev }; });
+      }
+      deps.emit("card.updated", b.summary.roomId, summaryOfCard(k));
+      if (rebalanced) deps.emit("board.reset", b.summary.roomId, { boardId: b.summary.id, rev: b.summary.rev });
       return viewOfCard(k);
     },
 

@@ -698,6 +698,8 @@ export const httpApi: CommonsApi = {
   createCard: (bid, req) => request("POST", `/boards/${enc(bid)}/cards`, req),
   getCard: (kid) => request("GET", `/cards/${enc(kid)}`),
   updateCard: (kid, req) => request("PATCH", `/cards/${enc(kid)}`, req),
+  // PHASE3-SPEC B4a's route, for B4b's MOVE TO menu: where the card should go; the server makes the key.
+  moveCard: (kid, req) => request("POST", `/cards/${enc(kid)}/move`, req),
   archiveCard: (kid) => request("POST", `/cards/${enc(kid)}/archive`),
   restoreCard: (kid) => request("POST", `/cards/${enc(kid)}/restore`),
   listArchivedCards: (bid, opts = {}) => {

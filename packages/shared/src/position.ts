@@ -10,6 +10,10 @@
 // core/position.ts re-exports it.
 // How to tell it works: apps/api/src/core/position.test.ts (strictly between, both open ends, a long run of inserts at
 // one spot, keys stay valid, `<` agrees with the database's C collation in db/phase3-migration.test.ts).
+// B4a (2026-12-03): POSITION_KEY_MAX and keysSpread. A card move whose new key would be longer than POSITION_KEY_MAX
+// rewrites that column's keys with keysSpread(n): n short keys, evenly apart (apps/api boards/cards.ts moveCard, and
+// the web's mock the same). Appends grow a key by one character every five or so, inserts into one gap by one every
+// six, so without the rewrite a busy column's keys would grow without end.
 // What makes it stale: B3a needing keys that grow slower on appends (fractional-indexing's integer part), or a column
 // collation other than "C".
 
@@ -25,6 +29,29 @@ export function keyBetween(a: string | null, b: string | null): string {
   if (b !== null && !isPositionKey(b)) throw new Error(`keyBetween: bad key ${b}`);
   if (a !== null && b !== null && a >= b) throw new Error(`keyBetween: ${a} is not before ${b}`);
   return midpoint(a ?? "", b);
+}
+
+/** A card's key may be this long; a move that would make a longer one rewrites its column's keys (PHASE3-SPEC B4a). */
+export const POSITION_KEY_MAX = 40;
+
+/**
+ * `n` keys in order, evenly apart over the whole range, as short as leaves a free key between every two neighbours:
+ * what a column's cards are given when its keys are rewritten. Each is a base-62 number of one fixed length with its
+ * trailing zeros dropped (the same fraction, and a valid key), so the order of the numbers is the order of the keys.
+ */
+export function keysSpread(n: number): string[] {
+  const base = POSITION_DIGITS.length;
+  let len = 1;
+  let space = base;
+  while (space < (n + 1) * 2) { len++; space *= base; }
+  const out: string[] = [];
+  for (let i = 1; i <= n; i++) {
+    let v = Math.floor((i * space) / (n + 1));
+    let key = "";
+    for (let d = 0; d < len; d++) { key = POSITION_DIGITS[v % base] + key; v = Math.floor(v / base); }
+    out.push(key.replace(/0+$/, ""));
+  }
+  return out;
 }
 
 /** `n` keys in a row after `a` (null: from the start), each after the last: appends at a column's end. */

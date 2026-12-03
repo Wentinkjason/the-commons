@@ -27,7 +27,8 @@
 // B3a (2026-12-03, boards/cards.ts): the board lock, the rev bump (now also taking a card number), the card_events
 // writer, the read of cards as summaries and counted() (now with the agents' three buckets) are shared with the card
 // writes from here; a new board's line goes through boards/lines.ts (the room's window of 10 board lines a minute).
-// What makes it stale: B4a's card moves (the cards' keys), B5's assignees, M1's releaseSeat (it adds a board rev and a
+// B4a (2026-12-03): card moves are in boards/cards.ts moveCard, under the same lock.
+// What makes it stale: B5's assignees, M1's releaseSeat (it adds a board rev and a
 // live event), a new board field.
 import { and, asc, count, eq, inArray, isNull, max, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";

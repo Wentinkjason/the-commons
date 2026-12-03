@@ -6,7 +6,8 @@
 // event and an agent socket. A title is member text: it must never travel to an agent that can't open the card,
 // through any route, and naming an agent in a card's text must not address or notify it (explicit mentions are B6).
 // How to tell it works: `npm test -w apps/api` (real sockets on port 0, in-memory PGlite).
-// What makes it stale: B4a's card.moved, B5's assignment events and notifications, B6's comments and card.mention
+// B4a (2026-12-03): a move's card.updated stays inside the same doors, and board.reset after a rewrite carries ids only.
+// What makes it stale: B5's assignment events and notifications, B6's comments and card.mention
 // notifications (each must stay inside these doors: add them here), MCP's card tools (X1: get_card, list_my_cards).
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,7 +17,8 @@ import {
 } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
-import { cardAssignees } from "../db/schema.js";
+import { inArray } from "drizzle-orm";
+import { cardAssignees, cards } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { mcpCall } from "../testing/mcp.js";
@@ -165,6 +167,54 @@ describe("B3a hidden-card doors", () => {
     expect(cardEvents(w.socks.ment, w.hidden.id)).toEqual(["card.updated"]);
     expect(cardEvents(w.socks.since, w.hidden.id)).toEqual([]);
     for (const s of Object.values(w.socks)) s.ws.close();
+  });
+
+  it("socket (B4a): a hidden card's move reaches only those who may see it; a rewrite's board.reset reaches all, ids only", async () => {
+    const w = await world();
+    const { o, socks } = w;
+    const [todo, doing] = w.board.columns;
+    tick(61_000); // past the hidden card's created line, so the move posts its own line
+    expect((await o.req("POST", `cards/${w.hidden.id}/move`, { columnId: doing.id })).statusCode).toBe(200);
+    await marker(o, w);
+    for (const s of [socks.person, socks.full]) {
+      expect(cardEvents(s, w.hidden.id)).toEqual(["card.updated"]);
+      const got = s.received.find((m) => m.event === "card.updated" && m.data.id === w.hidden.id);
+      expect(got.data.columnId).toBe(doing.id);
+      expect(got.data).not.toHaveProperty("body");
+    }
+    expect(cardEvents(socks.since, w.hidden.id)).toEqual([]);
+    expect(cardEvents(socks.ment, w.hidden.id)).toEqual([]);
+    // The room's line is a fixed sentence with ids: the since_join agent reads it (posted after it joined), the
+    // mentions agent doesn't (it names nobody); neither learns a title.
+    const line = await socks.since.next((m) => m.event === "message.created" && m.data.system?.kind === "card.moved");
+    expect(line.data.body).toMatch(/^card #\d+ moved$/);
+    expect(line.data.system).toEqual({
+      kind: "card.moved", boardId: w.board.board.id, cardId: w.hidden.id, cardNumber: w.hidden.number, fromColumnId: todo.id, toColumnId: doing.id,
+    });
+    expect(socks.ment.received.filter((m) => m.event === "message.created")).toEqual([]);
+    // A rewrite of the column's keys (here: two cards found on one key) tells every open board to read again, with
+    // the board's id and rev and nothing else; the hidden card, whose key changed, is in no agent's frames.
+    const twin = await created(o, w.board.board.id, { title: "HIDE-ME twin", columnId: doing.id });
+    const mover = await created(o, w.board.board.id, { title: "HIDE-ME mover" });
+    await db.update(cards).set({ position: "V" }).where(inArray(cards.id, [w.hidden.id, twin.id]));
+    const second = [w.hidden.id, twin.id].sort()[1];
+    const moved = await o.req("POST", `cards/${mover.id}/move`, { columnId: doing.id, before: second });
+    expect(moved.statusCode, moved.body).toBe(200);
+    for (const s of Object.values(socks)) {
+      const reset = await s.next((m) => m.event === "board.reset");
+      expect(reset.data).toEqual({ boardId: w.board.board.id, rev: (moved.json() as CardView).rev });
+    }
+    await marker(o, w);
+    expect(cardEvents(socks.ment, w.hidden.id)).toEqual([]);
+    expect(cardEvents(socks.since, w.hidden.id)).toEqual([]);
+    expect(cardEvents(socks.ment, mover.id)).toEqual([]);
+    expect(cardEvents(socks.since, mover.id)).toEqual(["card.created", "card.updated"]); // made after it joined
+    for (const f of socks.ment.raw) expect(f).not.toContain("HIDE-ME");
+    for (const f of socks.since.raw) expect(f).not.toContain("HIDE-ME title");
+    for (const s of Object.values(socks)) {
+      for (const f of s.raw) expect(f).not.toMatch(/"meta"/);
+      s.ws.close();
+    }
   });
 
   it("socket: a re-added agent's new socket hears nothing of its first stay's card", async () => {

@@ -10,9 +10,21 @@
 // apart: a card event or my own write's answer replaces a card only when newer; an archived card is kept in the state
 // (marked archived, drawn nowhere) so a slower read can't bring it back; a read merges card by card (the higher rev
 // wins, and a card the read doesn't list goes only if the read is newer than it).
-// How to tell it works: live/board-state.test.ts. What makes it stale: B4a's moves (a card.updated with a new column
-// and position: the same rule), B5's assignees, a board or card event the API adds.
-import type { BoardEvent, BoardResetEvent, BoardSummary, BoardView, CardSummary, ServerEvent } from "@commons/shared";
+// B4b (2026-12-03): moves. A moved card arrives as card.updated (or as my own move's answer) with a new column and
+// position at a higher rev, so the rules above already put it in the right column and order, and an older event can't
+// take a newer move back. When a move made the API rewrite a column's keys, the other cards' new keys come with no
+// card event: board.reset follows and the board is read again. moveChoices says where the MOVE TO menu can send a card
+// from where the board shows it: each is the intent POST /cards/:id/move takes (a column, and a card to land before or
+// after), never a key.
+// B4b also closed a hole the walk found in B3b's read rule: a card a read no longer lists used to be dropped from the
+// state, so a slower read or a late event from before that read could put it back on the board as it had been. It is
+// now kept the way an archived card from an event is kept: marked archived, at the read's rev, drawn nowhere. Only
+// something newer than that read (a restore) brings it back.
+// How to tell it works: live/board-state.test.ts (the rules, and a seeded walk with late, reordered and lost events
+// that ends equal to the server after a re-read). What makes it stale: B5's assignees, a board or card event the API adds.
+import type {
+  BoardColumn, BoardEvent, BoardResetEvent, BoardSummary, BoardView, CardSummary, MoveCardRequest, ServerEvent,
+} from "@commons/shared";
 
 /** What an event did to the open board: the board to show now, and whether it must be read again. */
 export interface BoardStep { view: BoardView | undefined; reread: boolean }
@@ -57,8 +69,9 @@ export function applyBoardEvent(view: BoardView | undefined, ev: ServerEvent): B
 /**
  * A GET /boards/:id answer. The board and its columns: the read's, unless what is shown is the same board at a higher
  * rev (a board event got there first): then those are kept and the board read again. The cards (B3b), one by one: the
- * higher rev wins; a card only the view has stays when its rev is above the read's (made, changed or archived after
- * the read left), else it goes (the newer read no longer lists it).
+ * higher rev wins; a card only the view has stays as it is when its rev is above the read's (made, changed or archived
+ * after the read left); else the read is the newer word and no longer lists it, so it is kept marked archived at the
+ * read's rev (drawn nowhere), which stops an older read or a late event from putting it back (B4b).
  */
 export function applyBoardRead(current: BoardView | undefined, read: BoardView): BoardStep {
   if (!current || current.board.id !== read.board.id) return { view: read, reread: false };
@@ -68,7 +81,9 @@ export function applyBoardRead(current: BoardView | undefined, read: BoardView):
     return mine && mine.rev > c.rev ? mine : c;
   });
   const listed = new Set(read.cards.map((c) => c.id));
-  for (const c of current.cards) if (!listed.has(c.id) && c.rev > read.board.rev) cards.push(c);
+  for (const c of current.cards) {
+    if (!listed.has(c.id)) cards.push(c.rev > read.board.rev ? c : { ...c, archived: true, rev: read.board.rev });
+  }
   if (read.board.rev >= current.board.rev) return { view: { ...read, cards }, reread: false };
   return { view: { ...current, cards }, reread: true };
 }
@@ -78,6 +93,39 @@ export function cardsIn(view: BoardView, columnId: string): CardSummary[] {
   return view.cards
     .filter((c) => c.columnId === columnId && !c.archived)
     .sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** Where the MOVE TO menu can send a card (B4b): each choice is the request to send, absent when it would change nothing. */
+export interface MoveChoices {
+  /** The column the card is in, and its place there (1 is the top), when the board shows the card. */
+  column?: BoardColumn;
+  place?: number;
+  of?: number;
+  /** Every other column of the board, in board order: the card goes to the end of the one picked. */
+  columns: { column: BoardColumn; request: MoveCardRequest }[];
+  up?: MoveCardRequest;
+  down?: MoveCardRequest;
+  top?: MoveCardRequest;
+  bottom?: MoveCardRequest;
+}
+
+/**
+ * The moves open to a card from where the board shows it. Another column: to its end ({columnId}). Inside its column:
+ * up (before the card above), down (after the card below), top (before the first), bottom (the end). A card the board
+ * doesn't show live (archived, or not read yet) gets the other columns, and no up, down, top or bottom.
+ */
+export function moveChoices(view: BoardView, card: Pick<CardSummary, "id" | "columnId">): MoveChoices {
+  const columns = view.columns.filter((c) => c.id !== card.columnId).map((column) => ({ column, request: { columnId: column.id } }));
+  const column = view.columns.find((c) => c.id === card.columnId);
+  const list = column ? cardsIn(view, column.id) : [];
+  const i = list.findIndex((c) => c.id === card.id);
+  if (!column || i < 0) return { column, columns };
+  const columnId = column.id;
+  return {
+    column, place: i + 1, of: list.length, columns,
+    ...(i > 0 ? { up: { columnId, before: list[i - 1].id }, top: { columnId, before: list[0].id } } : {}),
+    ...(i < list.length - 1 ? { down: { columnId, after: list[i + 1].id }, bottom: { columnId } } : {}),
+  };
 }
 
 /** A write's answer about the board itself (PATCH /boards/:id): applied when newer, like an event. */

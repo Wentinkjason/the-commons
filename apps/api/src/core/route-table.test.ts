@@ -65,11 +65,12 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     }
   });
 
-  it("B3a's rows: every card route reaches agents but the history; every card write needs work", () => {
+  it("B3a's rows and B4a's move: every card route reaches agents but the history; every card write needs work", () => {
     const b3a = ROUTE_TABLE.filter((r) => /\/cards\b/.test(r.url));
     expect(b3a.map((r) => `${r.method} ${r.url}`).sort()).toEqual([
       "GET /api/v1/boards/:id/cards", "GET /api/v1/cards/:id", "GET /api/v1/cards/:id/activity", "GET /api/v1/cards/:id/history",
-      "PATCH /api/v1/cards/:id", "POST /api/v1/boards/:id/cards", "POST /api/v1/cards/:id/archive", "POST /api/v1/cards/:id/restore",
+      "PATCH /api/v1/cards/:id", "POST /api/v1/boards/:id/cards", "POST /api/v1/cards/:id/archive", "POST /api/v1/cards/:id/move",
+      "POST /api/v1/cards/:id/restore",
     ]);
     for (const r of b3a) {
       if (r.url.endsWith("/history")) expect(r).toEqual({ method: "GET", url: r.url, agents: false });

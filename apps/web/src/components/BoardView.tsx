@@ -13,23 +13,28 @@
 // a dialog over its board (components/CardDialog.tsx; the board is found from the card when the address names only the
 // card). card.created and card.updated come with the room's subscription like the board's events and follow the same
 // rule per card: the higher rev wins (live/board-state.ts), so a slow read never takes back a newer card.
-// How to tell it works: live/board-state.test.ts (the rules), e2e/boards.mjs (two people in one room: one makes a board
+// B4b (2026-12-03): MOVE on every card for anyone who may work (components/CardMoveMenu.tsx): the board's other columns,
+// and UP, DOWN, TOP, BOTTOM inside the card's column. My move's answer goes on the board like an event and the board is
+// read again after it; another person's move arrives as card.updated (and board.reset when the API rewrote a column's
+// keys). A refusal shows the API's sentence above the board. No drag.
+// How to tell it works: live/board-state.test.ts (the rules), e2e/card-moves.mjs (moves), e2e/boards.mjs (two people in one room: one makes a board
 // and adds and renames a column, the other sees both without a reload; phone width; nothing scrolls sideways),
 // e2e/cards.mjs (a card made by one person shows for the other without a reload; the dialog by its address; the stale
 // edit's reload message; phone width).
-// What makes it stale: B4a's "Move to" (cards change columns), B5's assignees on the cards, the description's agent rule
-// changing, DOCS joining the switch.
+// What makes it stale: B5's assignees on the cards, the description's agent rule changing, DOCS joining the switch, drag
+// (it must send the intents the menu sends).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX,
-  type BoardColumn, type BoardSummary, type BoardView as Board, type CardSummary, type Room, type RoomMember,
+  type BoardColumn, type BoardSummary, type BoardView as Board, type CardSummary, type MoveCardRequest, type Room, type RoomMember,
 } from "@commons/shared";
 import { api } from "../api/client";
 import {
   applyBoardEvent, applyBoardList, applyBoardRead, applyBoardSummary, applyCardAnswer, canChangeBoard, canWork, cardsIn, pickBoard,
 } from "../live/board-state";
 import { CardDialog } from "./CardDialog";
+import { CardMoveMenu } from "./CardMoveMenu";
 import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
@@ -239,8 +244,8 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
       </div>
       {cardId && !cardPending && (
         <CardDialog
-          key={cardId} roomId={room.id} cardId={cardId} columns={view?.columns ?? []} work={work && !archivedShown}
-          onClose={closeCard} onAnswer={onCard}
+          key={cardId} roomId={room.id} cardId={cardId} columns={view?.columns ?? []} view={view} work={work && !archivedShown}
+          onClose={closeCard} onAnswer={onCard} onMoved={() => void reread()}
         />
       )}
     </section>
@@ -330,8 +335,9 @@ function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArch
       )}
       {board.archived && <p className="muted small">This board is archived: it can be read, not changed.</p>}
       {/* Ticket d-20261202-234241: an empty board says what it is for (Jason on the first live board: "seems to work I
-          dont know how to use it but the buttons button"). It goes away with the first card. */}
-      {!board.archived && !view.cards.length && (
+          dont know how to use it but the buttons button"). It goes away with the first card. B4b: "empty" counts the
+          cards on the board, not the archived ones the state keeps so that nothing older can put them back. */}
+      {!board.archived && !view.cards.some((k) => !k.archived) && (
         <p className="board-how muted">
           A board tracks jobs. Each column is a stage of the work and each card is one job{work ? ": add one with + CARD under a column." : "."}
         </p>
@@ -340,7 +346,7 @@ function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArch
       <ol className="board-cols" aria-label="Columns">
         {columns.map((c, i) => (
           <ColumnBox
-            key={c.id} roomId={roomId} boardId={board.id} column={c} cards={cardsIn(view, c.id)} left={columns[i - 1]} right={columns[i + 1]}
+            key={c.id} roomId={roomId} boardId={board.id} view={view} column={c} cards={cardsIn(view, c.id)} left={columns[i - 1]} right={columns[i + 1]}
             last={columns.length === 1} work={work} busy={busy} act={act} onCard={onCard}
           />
         ))}
@@ -363,6 +369,8 @@ function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArch
 interface ColumnProps {
   roomId: string;
   boardId: string;
+  /** B4b: the whole board, for each card's MOVE TO menu (the other columns, and what is above and below the card). */
+  view: Board;
   column: BoardColumn;
   /** B3b: the column's live cards, in order. */
   cards: CardSummary[];
@@ -375,7 +383,7 @@ interface ColumnProps {
   onCard: (c: CardSummary) => void;
 }
 
-function ColumnBox({ roomId, boardId, column: c, cards, left, right, last, work, busy, act, onCard }: ColumnProps) {
+function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last, work, busy, act, onCard }: ColumnProps) {
   const [renaming, setRenaming] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -386,6 +394,8 @@ function ColumnBox({ roomId, boardId, column: c, cards, left, right, last, work,
   async function addCard(title: string) {
     if (await act(async () => onCard(await api.createCard(boardId, { title, columnId: c.id })))) setAdding(false);
   }
+  /** B4b: the menu's intent to the API; its answer goes on the board like an event (act reads the board again after). */
+  const moveCard = (cardId: string, req: MoveCardRequest) => act(async () => onCard(await api.moveCard(cardId, req)));
 
   return (
     <li className={`board-col${c.done ? " done" : ""}`} aria-label={`Column ${c.name}`}>
@@ -416,11 +426,12 @@ function ColumnBox({ roomId, boardId, column: c, cards, left, right, last, work,
       {cards.length ? (
         <ol className="col-cards" aria-label={`Cards in ${c.name}`}>
           {cards.map((k) => (
-            <li key={k.id}>
+            <li key={k.id} className="col-card">
               {/* Title as text inside a link: nothing in it is parsed or rendered as HTML. */}
               <Link className="board-card" to={`/r/${roomId}/card/${k.id}`} aria-label={`Card ${k.number}: ${k.title}`}>
                 <span className="card-num pix">#{k.number}</span> <span className="card-chip-title">{k.title}</span>
               </Link>
+              {work && <CardMoveMenu card={k} view={view} busy={busy} onMove={(req) => moveCard(k.id, req)} />}
             </li>
           ))}
         </ol>

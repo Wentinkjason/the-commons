@@ -186,6 +186,7 @@ const DOORS: Record<string, Door> = {
   "GET /api/v1/boards/:id/cards": cardDoor("GET", (w) => `boards/${w.boardId}/cards?archived=1`, "Board not found"),
   "GET /api/v1/cards/:id": cardDoor("GET", (w) => `cards/${w.cardId}`, "Card not found"),
   "PATCH /api/v1/cards/:id": cardDoor("PATCH", (w) => `cards/${w.cardId}`, "Card not found", () => ({ version: 1, title: "after the end" })),
+  "POST /api/v1/cards/:id/move": cardDoor("POST", (w) => `cards/${w.cardId}/move`, "Card not found", (w) => ({ columnId: w.columnIds[1] })), // B4a
   "POST /api/v1/cards/:id/archive": cardDoor("POST", (w) => `cards/${w.cardId}/archive`, "Card not found"),
   "POST /api/v1/cards/:id/restore": cardDoor("POST", (w) => `cards/${w.cardId}/restore`, "Card not found"),
   "GET /api/v1/cards/:id/activity": cardDoor("GET", (w) => `cards/${w.cardId}/activity`, "Card not found"),

@@ -250,6 +250,9 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     tick();
     ok(await owner.req("PATCH", `cards/${card.id}`, { version: 1, title: "Clock card, edited", body: "second" }));
     tick();
+    // B4a (2026-12-03): a move to another column (cards.updated_at, its card_events row and its line, all on the clock).
+    ok(await friend.req("POST", `cards/${card.id}/move`, { columnId: board.columns[2].id }));
+    tick();
     ok(await friend.req("POST", `cards/${card.id}/archive`));
     ok(await owner.req("PATCH", `boards/${board.board.id}`, { archived: true }));
     // A room deleted (parked members), an agent deleted (its name held 30 days), a login and a logout.

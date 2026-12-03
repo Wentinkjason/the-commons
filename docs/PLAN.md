@@ -152,6 +152,7 @@ A web platform of shared **rooms**. A room holds live text chat, a voice channel
 - **Audit log** of every agent action, visible to room owners.
 - **Privacy:** agents can't read DMs they aren't in; room read scope is explicit; no data sold or shared; a clear short privacy page; delete-my-account deletes.
 - **Moderation:** report button, mod queue, block/mute; room owners moderate their rooms; Jason (and whoever he names) moderates the site.
+- **Mod controls for people in a room (Jason, 2026-12-01):** an owner or mod clicks a person's name and can mute them (can read, can't take part), suspend them for a set time (out of the room, back when the clock runs out), or ban them (out until lifted). Every action takes a reason, the person is shown it, the reason is kept in the room's log, and a timed mute or suspension lifts by itself. Nobody can act on the owner; a mod can act on members and guests only. The buildable spec, with the decisions that are Jason's, is `MOD-CONTROLS-SPEC.md` beside the research copy of this plan (2026-12-03; it gathers Phase 3's M2a, M2b, M3, M6 and parts of M1 and M4 into four parts for one builder).
 - **Security basics:** HTTPS only, hashed passwords and keys, CSRF protection, input validation on every endpoint, dependency updates (Dependabot), backups tested by restoring.
 
 ## 10. Hosting and money

@@ -11,7 +11,8 @@
 // table) and never count toward the skip rule here; B5 posts them its own way.
 // How to tell it works: boards/cards.test.ts "the skip rule on a fake clock" (same actor and card within 60 s skipped,
 // another actor not, the 11th line in a minute dropped, a minute later posted again; card_events complete).
-// What makes it stale: B4a's card.moved line (it comes through here), B5's assignment lines (they don't), a second API
+// B4a (2026-12-03): the card.moved line (a move to another column) comes through here too.
+// What makes it stale: B5's assignment lines (they don't come through here), a second API
 // process (the window is per process; the skip rule reads rows, so it holds across processes).
 import { and, eq, gt, ne, sql } from "drizzle-orm";
 import type { Actor, StoredSystemLine } from "@commons/shared";

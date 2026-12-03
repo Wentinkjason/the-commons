@@ -12,7 +12,9 @@
 // (one owner's two agents share; the room counts across owners; a refused write is refunded) and "the skip rule"
 // (the 11th line in a minute is dropped, card_events stays complete). X1 compares the spec's table with
 // registeredBuckets().
-// What makes it stale: a number changing in the spec's table; B4a's move and B5's take (they count here too).
+// B4a (2026-12-03): a card move counts in the same buckets (boards/card-moves.test.ts), and its card.moved line in the
+// room's line window.
+// What makes it stale: a number changing in the spec's table; B5's take (it counts here too).
 import { registerBuckets } from "../core/limits.js";
 
 export const BOARD_WRITE_PERSON = "board.write.person";
