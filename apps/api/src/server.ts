@@ -3,6 +3,8 @@
 // open audit-summary window is written (PHASE2-SPEC A5b); before, a container stop dropped it.
 // Works when: the compose stack's /api/v1/health answers, and a stop logs "shutting down".
 // Stale when: the store moves off postgres-js, or another entry point appears (it needs closeOnSignals too).
+// Files (UPLOADS-SPEC F1a): FILES_ENABLED (default off; 1 or true turns it on) with FILES_DIR (the folder, required when
+// on) and FILES_SITE_MAX_BYTES (optional); a value that can't be read stops the server (files/runtime.ts filesFromEnv).
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { buildApp } from "./app.js";
@@ -10,6 +12,7 @@ import { schema } from "./db/index.js";
 import { closeOnSignals } from "./shutdown.js";
 import { signupModeFromEnv } from "./beta/config.js";
 import type { SignupMode } from "@commons/shared";
+import { filesFromEnv, type FilesOptions } from "./files/runtime.js";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -36,8 +39,15 @@ try {
   console.error((err as Error).message);
   process.exit(1);
 }
+let files: FilesOptions | undefined;
+try {
+  files = filesFromEnv(process.env);
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
 const port = Number(process.env.PORT ?? 3000);
-const app = buildApp({ db, signupMode });
+const app = buildApp({ db, signupMode, files });
 closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {
   app.log.error(err);

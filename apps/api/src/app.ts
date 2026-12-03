@@ -27,6 +27,9 @@
 // Phase 3 D1b (2026-12-03): docs over REST (docs/routes.ts), the app's one doc store (docs/store.ts; BuildAppOptions.
 // docStore for tests), a timer calling its sweep() every DOC_SWEEP_MS (docSweepMs), app close folding every loaded doc
 // (shutdown()), and the hub's "doc." visibility hook (docs/live.ts).
+// Files (UPLOADS-SPEC F1a, 2026-12-03): BuildAppOptions.files (absent = files off; buildApp never reads FILES_ENABLED,
+// server.ts and dev-server.ts do), the routes (files/routes.ts, registered either way) and the runtime's sentinel and
+// disk check at start and every 30 s (files/runtime.ts).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -66,6 +69,8 @@ import { DOC_SWEEP_MS, DocStore } from "./docs/store.js";
 import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
 import { msClock, realClock, type Clock } from "./core/clock.js";
 import { recordRoutes } from "./core/route-table.js";
+import { FilesRuntime, type FilesOptions } from "./files/runtime.js";
+import { filesPlugin } from "./files/routes.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -163,6 +168,11 @@ export interface BuildAppOptions {
   docStore?: DocStore;
   /** PHASE3-SPEC D1b: how often the doc store's sweep() runs (default DOC_SWEEP_MS); 0 starts no timer (tests). */
   docSweepMs?: number;
+  /**
+   * UPLOADS-SPEC F1a: files. Absent = off: every file route is the edge's 404 and GET /files/config {enabled: false}.
+   * `{store, now?, limits?, disk?}` (files/runtime.ts FilesOptions); tests pass testing/files.ts testFiles().files.
+   */
+  files?: FilesOptions;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -348,6 +358,14 @@ export function buildApp(opts: BuildAppOptions = {}) {
       ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits,
       onHub: [registerBoardsLive, registerDocsLive],
     });
+    // UPLOADS-SPEC F1a: the file routes, always registered; with files on, the sentinel and the disk are read at start
+    // (never failing startup) and every 30 s.
+    const filesRuntime = opts.files ? new FilesRuntime(opts.files, now) : undefined;
+    app.register(filesPlugin, { ctx, runtime: filesRuntime });
+    if (filesRuntime) {
+      app.addHook("onReady", async () => filesRuntime.start(opts.db!, app.log));
+      app.addHook("onClose", async () => filesRuntime.stop());
+    }
     app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)

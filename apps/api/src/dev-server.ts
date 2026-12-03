@@ -9,6 +9,8 @@
 // operator CLI on the same directory is refused), and stops through shutdown.ts like server.ts.
 // Phase 3 C0a (2026-12-02): CLOCK_OFFSET_MS (milliseconds, may be negative) runs this server's clock ahead or behind
 // (points.mjs); refused with NODE_ENV=production or a value that isn't a whole number (core/clock.ts clockFromEnv).
+// Files (UPLOADS-SPEC F1a): on by default here, in apps/api/.data/files (FILES_DIR overrides; FILES_ENABLED=0 turns it
+// off), with an injected disk probe that reports a half-used disk, so the dev box's own disk never trips a level.
 // Stale when: production moves off postgres-js, or PGlite can't open a data dir written by an older version
 // (then wipe .data/pglite).
 import { mkdirSync } from "node:fs";
@@ -23,6 +25,8 @@ import { closeOnSignals } from "./shutdown.js";
 import { signupModeFromEnv } from "./beta/config.js";
 import type { SignupMode } from "@commons/shared";
 import { clockFromEnv, type Clock } from "./core/clock.js";
+import { HALF_USED_DISK, type FilesOptions } from "./files/runtime.js";
+import { LocalDiskStore } from "./files/local-store.js";
 
 const apiRoot = fileURLToPath(new URL("..", import.meta.url));
 const dataDir = process.env.PGLITE_DIR ?? fileURLToPath(new URL("../.data/pglite", import.meta.url));
@@ -64,7 +68,13 @@ try {
   releaseLock();
   process.exit(1);
 }
-const app = buildApp({ db: pg as unknown as Db, signupMode, clock });
+// Files: on unless FILES_ENABLED is 0 or false; the folder is apps/api/.data/files (gitignored) or FILES_DIR.
+const filesOff = ["0", "false"].includes(process.env.FILES_ENABLED?.trim().toLowerCase() ?? "");
+const filesDir = process.env.FILES_DIR?.trim() || fileURLToPath(new URL("../.data/files", import.meta.url));
+const files: FilesOptions | undefined = filesOff
+  ? undefined
+  : { store: new LocalDiskStore(filesDir), disk: { probe: async () => HALF_USED_DISK } };
+const app = buildApp({ db: pg as unknown as Db, signupMode, clock, files });
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";
 

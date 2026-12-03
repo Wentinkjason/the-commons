@@ -16,6 +16,7 @@ import { testDb } from "../testing/db.js";
 import { person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
+import { FILE_ROUTES } from "../files/routes.js";
 import { PRE_PHASE3_ROUTES, ROUTE_TABLE, appRoutes, checkRouteTable, routeKey, type RouteRecord, type RouteRow } from "./route-table.js";
 
 let db: Db;
@@ -114,6 +115,16 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
       { method: "POST", url: "/api/v1/docs/:id/restore", agents: false, verb: "work" },
     ]);
     for (const r of d1b) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
+  });
+
+  it("UPLOADS-SPEC F1a's rows: every file route (files/routes.ts FILE_ROUTES), people only but the admin's", () => {
+    const f1 = ROUTE_TABLE.filter((r) => /\/(files|uploads)\b/.test(r.url));
+    expect(f1.map(routeKey)).toEqual(FILE_ROUTES.map(routeKey));
+    for (const r of f1) {
+      expect(r.verb, routeKey(r)).toBeUndefined();
+      expect(r.agents, routeKey(r)).toBe(r.url.startsWith("/api/v1/admin/"));
+      expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
+    }
   });
 
   it("PRE_PHASE3_ROUTES is the app as C0b found it: no entry names a route that is gone", () => {

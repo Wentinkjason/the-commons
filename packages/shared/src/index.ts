@@ -35,6 +35,11 @@ export const EVENTS = [
   "doc.deleted",
   "upvote.changed", // data = UpvoteChangedEvent (`mine` only on the voter's own sockets)
   "moderation.changed", // data = ModerationChangedEvent (ids only); member channel
+  // Files (UPLOADS-SPEC F1a; data shapes in files.ts). Room events to people's sockets only (not on the hub's agent list
+  // until F3). A hold reads to the room as file.removed by the admin, a release as file.restored.
+  "file.removed", // data = FileRemovedEvent
+  "file.restored", // data = FileRestoredEvent
+  "file.updated", // data = FileUpdatedEvent (a description changed)
   // later phases (card.updated is Phase 3's too: data = CardSummary, an archive is `archived: true`)
   "card.updated",
   "game.state",
@@ -98,6 +103,9 @@ export * from "./position.js";
 // Uploads spec F0 (2026-12-03): there is no upload path yet. A picture pasted or dropped on a message box gets this
 // sentence under the box (web Composer.tsx, composer-pictures.ts); F1 replaces it with real uploads.
 export const PICTURES_SOON = "Pictures are coming soon; paste a link for now.";
+// Files (UPLOADS-SPEC F1a, 2026-12-03): views, upload shapes, FILE_LIMITS and every sentence (files.ts).
+export * from "./files.js";
+import type { FileView, FileRemovedBy } from "./files.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -207,6 +215,12 @@ export interface MessageView extends Message {
   refs?: Ref[];
   /** PHASE3-SPEC B1 (contract from C0b): a system line a mod hid (system `{kind: "hidden"}`, body "(hidden by a mod)"). */
   hidden?: true;
+  /**
+   * Files (UPLOADS-SPEC F1a contract; the API fills it from F1d): the message's files in position order, removed ones as
+   * stubs. Absent when there are none and on a deleted message. An agent's copy holds AgentFileView ({id, kind, size})
+   * per ready file instead, and nothing else.
+   */
+  attachments?: FileView[];
 }
 /** Phase 1-2's system lines: drawn by the web from member and room events, never stored. */
 export type DrawnSystemLineKind = "member.joined" | "member.left" | "room.public" | "room.private";
@@ -329,7 +343,11 @@ export const EMAIL_MAX = 254;
  * POST /api/v1/rooms/:id/messages (and MCP post_message). Unknown keys are 400. `refs` (PHASE3-SPEC D5a, at most
  * MAX_REFS; contract from C0b): the API refuses it as an unknown key until D5a lands.
  */
-export interface PostMessageRequest { body: string; replyTo?: string; mentions?: MentionRef[]; refs?: RefRequest[] }
+export interface PostMessageRequest {
+  body: string; replyTo?: string; mentions?: MentionRef[]; refs?: RefRequest[];
+  /** Files (UPLOADS-SPEC F1a contract): ids of my finished, unattached files in this room, up to 10; refused as an unknown key until F1d. */
+  attachments?: string[];
+}
 /**
  * Test crew run 3: the 201 answer to POST /rooms/:id/messages (never the live event). `notified`: every member this post
  * notified (people named with @ and members mentioned by id); empty means nobody. `unmatched`: typed "@..." words that
@@ -398,7 +416,7 @@ export interface OpenDmRequest { userId: string }
  * view builder (notifications/service.ts registerNotificationView); a kind with no builder shows {id, kind, createdAt,
  * readAt} only.
  */
-export const NOTIFICATION_KINDS = ["mention", "card.assigned", "card.mention", "card.comment", "moderation"] as const;
+export const NOTIFICATION_KINDS = ["mention", "card.assigned", "card.mention", "card.comment", "moderation", "file.removed"] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /**
@@ -442,6 +460,14 @@ export interface NotificationView {
   endedHow?: SanctionEnd;
   /** D5a: the refs of the message a mention came in. */
   refs?: Ref[];
+  // ---- Files (UPLOADS-SPEC F1a contract; F1d and F1e fill them). `reason` above carries a mod's or the admin's
+  // removal reason on kind `file.removed` (the room's name only while the uploader can still open the room).
+  /** file.removed: the file a mod or the site's admin removed. */
+  fileId?: string;
+  /** file.removed: who removed it ("mod" or "admin"). */
+  byRole?: FileRemovedBy;
+  /** A mention of a message with pictures: how many, only while the row is open to the reader. */
+  pictures?: number;
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -537,10 +563,19 @@ export type AgentScope = "since_join" | "mentions" | "full";
 
 /** A room's agent settings, defaults filled in. `max` 0..20 (default 5), `maxPerOwner` 0..20 (default 2). */
 export interface RoomAgentSettings { policy: AgentPolicy; max: number; maxPerOwner: number }
-/** PATCH /api/v1/rooms/:id/settings (room owner; not a DM). Merges into the room's agent settings only. */
-export interface UpdateRoomSettingsRequest { agents: Partial<RoomAgentSettings> }
-/** PATCH /api/v1/rooms/:id/settings response. */
-export interface RoomSettingsView { agents: RoomAgentSettings }
+/**
+ * Files (UPLOADS-SPEC F1a contract; F1e stores and reads it in rooms.settings): who may add files to a room. Default
+ * `members`; a room made public is set to `mods` in that same change; a DM is always `members`.
+ */
+export type RoomFilesWho = "members" | "mods" | "off";
+export interface RoomFileSettings { who: RoomFilesWho }
+/**
+ * PATCH /api/v1/rooms/:id/settings (room owner; not a DM). Merges into the room's agent settings only. `files` (UPLOADS-SPEC
+ * F1a contract): refused as an unknown key until F1e, which also makes the body need at least one of `agents` and `files`.
+ */
+export interface UpdateRoomSettingsRequest { agents: Partial<RoomAgentSettings>; files?: RoomFileSettings }
+/** PATCH /api/v1/rooms/:id/settings response. `files` from F1e. */
+export interface RoomSettingsView { agents: RoomAgentSettings; files?: RoomFileSettings }
 
 /**
  * What a room lets one agent do. Muted = no post, edit, react or typing; reading goes on. PHASE3-SPEC C0b: `work` =
@@ -817,7 +852,11 @@ export const REPORT_PAGE_MAX = 500;
 export const REPORT_VERSION_MAX = 100;
 export const REPORTS_PER_HOUR = 5;
 /** POST /api/v1/reports (people only). `page` is the address shown (the path only: a query or #part is cut off). */
-export interface SendReportRequest { body: string; page?: string; appVersion?: string }
+export interface SendReportRequest {
+  body: string; page?: string; appVersion?: string;
+  /** Files (UPLOADS-SPEC F1a contract; F1e takes it): the file the report is about (one the reporter can see). */
+  fileId?: string;
+}
 export interface SentReport { id: string; createdAt: string }
 export interface ReportView {
   id: string;
@@ -828,6 +867,9 @@ export interface ReportView {
   by: SitePerson;
   closedAt?: string;
   closedBy?: SitePerson;
+  /** Files (UPLOADS-SPEC F1a contract; F1e fills them): the file a report names and its room (ids only). */
+  fileId?: string;
+  roomId?: string;
 }
 /** GET /api/v1/admin/reports?state=open|closed|all: newest first, at most REPORTS_PAGE_MAX; `more` when there are older ones. */
 export interface ReportsPage { reports: ReportView[]; more: boolean }

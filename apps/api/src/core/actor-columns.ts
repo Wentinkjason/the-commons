@@ -52,4 +52,7 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   keep("card_events", "actor"),
   keep("unit_revisions", "by"),
   keep("points_ledger", "recipient"),
+  // Files (UPLOADS-SPEC "Data model": "files.uploader and files.removed_by join them as flip"; migration 0010).
+  flip("files", "uploader"),
+  flip("files", "removed_by"),
 ];

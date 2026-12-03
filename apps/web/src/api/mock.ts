@@ -40,6 +40,7 @@ import { mockBeta } from "./mock-beta";
 import { checkProfilePatch, profilesMock } from "./mock-profiles";
 import { mockNumbers } from "./mock-numbers";
 import { phase3NotBuilt } from "./phase3";
+import { filesNotBuilt } from "./files";
 import { mockBoards } from "./mock-boards";
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
@@ -427,6 +428,7 @@ function announceMyProfile() {
 export const mockApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError; only M6 and P4 give the mock behaviour.
   ...phase3NotBuilt(),
+  ...filesNotBuilt(), // UPLOADS-SPEC F1a: stubs until F1f (Blobs in memory, the shared limits and sentences)
   ...boards, // PHASE3-SPEC B2b: the board methods follow the API's rules (the rest of Phase 3 stays stubbed)
   isMock: true,
 

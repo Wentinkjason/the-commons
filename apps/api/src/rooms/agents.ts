@@ -708,7 +708,7 @@ export async function listRoomAgents(ctx: Ctx, actor: Actor, roomId: string): Pr
       rows.push({
         state: {
           roomId, agentId: m.memberId, ownerUserId: ownerOf.get(m.memberId) ?? "", ...agentPerms(m), blocked: false,
-          setBy: null, at: m.joinedAt, roleCap: null,
+          setBy: null, at: m.joinedAt, roleCap: null, upload: false, // upload: the column's default (UPLOADS-SPEC F1a; F3 reads it)
         },
         inRoom: true,
       });

@@ -10,6 +10,8 @@
 // hand-written SQL and decides whether an agent a mod held to no-post wakes up able to write.
 // How to tell it works: `npm test -w apps/api` (a throwaway copy of the migrations folder, in-memory PGlite). The
 // PostgreSQL block is SKIPPED without PG_TEST_URL: skipped is not passed.
+// Files (UPLOADS-SPEC F1a, 2026-12-03): 0010_files now follows Phase 3's, so the migration is applied from a copy of the
+// folder cut after Phase 3's own entry (the CHECK list below is Phase 3's alone; db/files-migration.test.ts has the files').
 // What makes it stale: a migration after Phase 3's (find the one before by tag, as here); the migration being
 // regenerated at merge under another number (the tag stays `_phase3`: PHASE3-SPEC C0b "Regenerating at merge").
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -55,10 +57,10 @@ const UNTOUCHED = ["users", "rooms", "messages", "message_mentions", "invites", 
   "site_invite_uses", "reports", "agents", "server_secrets", "name_keys"];
 
 describe("Phase 3's migration", () => {
-  it("exists once, last, as one generate tagged _phase3", () => {
+  it("exists once, as one generate tagged _phase3 (0010_files follows it)", () => {
     const entries = journalOf(FOLDER).entries;
     expect(entries.filter((e) => /_phase3$/.test(e.tag))).toHaveLength(1);
-    expect(phase3Index()).toBe(entries.length - 1);
+    expect(entries[phase3Index() + 1]?.tag).toBe("0010_files");
     // After every migration main had (0007_closed_beta on b459f84; a regenerate at merge may put another between).
     expect(entries.findIndex((e) => e.tag === "0007_closed_beta")).toBeGreaterThanOrEqual(0);
     expect(entries.findIndex((e) => e.tag === "0007_closed_beta")).toBeLessThan(phase3Index());
@@ -82,9 +84,15 @@ describe("Phase 3's migration", () => {
 
   it("applies on a database at the migration before it, keeps every row, backfills work from post, nothing else", async () => {
     const old = mkdtempSync(join(tmpdir(), "commons-mig-p3-"));
+    const upTo = mkdtempSync(join(tmpdir(), "commons-mig-p3-to-"));
     const client = new PGlite();
     try {
       cpSync(FOLDER, old, { recursive: true });
+      // The folder as it stood with Phase 3's migration last (later ones, 0010_files on, are cut).
+      cpSync(FOLDER, upTo, { recursive: true });
+      const toJournal = journalOf(upTo);
+      toJournal.entries = toJournal.entries.slice(0, phase3Index() + 1);
+      writeFileSync(join(upTo, "meta", "_journal.json"), JSON.stringify(toJournal));
       const journal = journalOf(old);
       const p3 = phase3Index();
       journal.entries = journal.entries.slice(0, p3);
@@ -137,7 +145,7 @@ describe("Phase 3's migration", () => {
       const parkedBefore = await dump("parked_room_members", "1, 2, 3");
       const stateBefore = await dump("room_agent_state", "1, 2");
 
-      await migrate(drizzle(client, { schema }), { migrationsFolder: FOLDER });
+      await migrate(drizzle(client, { schema }), { migrationsFolder: upTo });
 
       // Every old column of every old table reads as it did (new columns are dropped from the comparison).
       const pick = (rows: unknown[], cols: string[]) => (rows as Record<string, unknown>[]).map((r) => Object.fromEntries(cols.map((c) => [c, r[c]])));
@@ -224,6 +232,7 @@ describe("Phase 3's migration", () => {
     } finally {
       await client.close();
       rmSync(old, { recursive: true, force: true });
+      rmSync(upTo, { recursive: true, force: true });
     }
   }, 120_000); // two full migration runs: a few seconds alone, far more with the whole suite on the machine
 });

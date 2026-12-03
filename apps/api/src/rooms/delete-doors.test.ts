@@ -128,6 +128,24 @@ const noRoom = (call: (w: World) => Promise<{ statusCode: number; body: string }
   expect(res.body).not.toContain(DOOR_TEXT);
 };
 
+/**
+ * UPLOADS-SPEC F1a: a file route while files are off (this app is built without `files`): the owner and the member get
+ * the edge's 404 `Not found` whatever the path names, the deleted room included; the agent gets the hook's 403 on the
+ * people-only ones and the admin gate's 404 on the admin's. F1c-F1e replace these lines with real doors (fileDoor,
+ * uploadDoor) when they build each route and this app gains `files: testFiles()`.
+ */
+const filesOffDoor = (method: Method, path: (w: World) => string, admin = false): Door => async (w) => {
+  for (const who of [w.o, w.p]) {
+    const res = await who.req(method, path(w), method === "GET" || method === "DELETE" ? undefined : {});
+    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error: "Not found" });
+  }
+  const res = await bearer(w.key, method, path(w));
+  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(admin ? 404 : 403);
+  expect(res.body).not.toContain(w.roomId);
+};
+const NO_FILE = "00000000-0000-4000-8000-0000000000f1";
+
 const DOORS: Record<string, Door> = {
   // ---- rooms (requireMember: no member row, no room)
   "GET /api/v1/rooms/:id": roomDoor("GET", (w) => `rooms/${w.roomId}`, undefined, true),
@@ -214,6 +232,31 @@ const DOORS: Record<string, Door> = {
   "PATCH /api/v1/docs/:id": cardDoor("PATCH", (w) => `docs/${w.docId}`, "Doc not found", () => ({ title: "after the end" }), false),
   "DELETE /api/v1/docs/:id": cardDoor("DELETE", (w) => `docs/${w.docId}`, "Doc not found", undefined, false),
   "POST /api/v1/docs/:id/restore": cardDoor("POST", (w) => `docs/${w.docId}/restore`, "Doc not found", undefined, false),
+  // ---- UPLOADS-SPEC F1a: the file routes, files off here (filesOffDoor). GET /files/config answers {enabled: false}.
+  "GET /api/v1/files/config": async (w) => {
+    for (const who of [w.o, w.p]) expect((await who.req("GET", "files/config")).json()).toEqual({ enabled: false });
+  },
+  "POST /api/v1/rooms/:id/uploads": filesOffDoor("POST", (w) => `rooms/${w.roomId}/uploads`),
+  "PUT /api/v1/uploads/:id/bytes": filesOffDoor("PUT", () => `uploads/${NO_FILE}/bytes?offset=0`),
+  "PUT /api/v1/uploads/:id/thumb": filesOffDoor("PUT", () => `uploads/${NO_FILE}/thumb`),
+  "POST /api/v1/uploads/:id/complete": filesOffDoor("POST", () => `uploads/${NO_FILE}/complete`),
+  "GET /api/v1/uploads/:id": filesOffDoor("GET", () => `uploads/${NO_FILE}`),
+  "DELETE /api/v1/uploads/:id": filesOffDoor("DELETE", () => `uploads/${NO_FILE}`),
+  "GET /api/v1/rooms/:id/uploads/mine": filesOffDoor("GET", (w) => `rooms/${w.roomId}/uploads/mine`),
+  "GET /api/v1/rooms/:id/files/usage": filesOffDoor("GET", (w) => `rooms/${w.roomId}/files/usage`),
+  "GET /api/v1/files/:id": filesOffDoor("GET", () => `files/${NO_FILE}`),
+  "GET /api/v1/files/:id/content": filesOffDoor("GET", () => `files/${NO_FILE}/content`),
+  "GET /api/v1/files/:id/thumb": filesOffDoor("GET", () => `files/${NO_FILE}/thumb`),
+  "PATCH /api/v1/files/:id": filesOffDoor("PATCH", () => `files/${NO_FILE}`),
+  "DELETE /api/v1/files/:id": filesOffDoor("DELETE", () => `files/${NO_FILE}`),
+  "POST /api/v1/files/:id/restore": filesOffDoor("POST", () => `files/${NO_FILE}/restore`),
+  "GET /api/v1/admin/files/usage": filesOffDoor("GET", () => "admin/files/usage", true),
+  "GET /api/v1/admin/files/:id": filesOffDoor("GET", () => `admin/files/${NO_FILE}`, true),
+  "GET /api/v1/admin/files/:id/content": filesOffDoor("GET", () => `admin/files/${NO_FILE}/content`, true),
+  "GET /api/v1/admin/files/:id/thumb": filesOffDoor("GET", () => `admin/files/${NO_FILE}/thumb`, true),
+  "POST /api/v1/admin/files/:id/remove": filesOffDoor("POST", () => `admin/files/${NO_FILE}/remove`, true),
+  "POST /api/v1/admin/files/:id/hold": filesOffDoor("POST", () => `admin/files/${NO_FILE}/hold`, true),
+  "POST /api/v1/admin/files/:id/release": filesOffDoor("POST", () => `admin/files/${NO_FILE}/release`, true),
   // A list: the deleted room's card is left out for the person and the agent it was assigned to; naming the room is 404.
   "GET /api/v1/cards/mine": async (w) => {
     for (const res of [await w.p.req("GET", "cards/mine"), await bearer(w.key, "GET", "cards/mine")]) {

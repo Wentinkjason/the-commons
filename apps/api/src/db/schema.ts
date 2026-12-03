@@ -11,7 +11,7 @@
 // database orders fractional keys as JavaScript `<` does); bytea is `bytea` (read through asBytes, below).
 import { sql } from "drizzle-orm";
 import {
-  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex, boolean, bigint, check, customType,
+  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex, boolean, bigint, check, customType, smallint,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
@@ -176,6 +176,9 @@ export const roomAgentState = pgTable("room_agent_state", {
   work: boolean("work").notNull().default(false),
   // Phase 3 (C0b; M1 writes it): NULL, or 'guest' when a demotion to guest must stick across removal and re-adding.
   roleCap: text("role_cap"),
+  // Files (UPLOADS-SPEC F1a, migration 0010; read from F3 on): may the agent add files here. Default off for every
+  // agent, new and existing.
+  upload: boolean("upload").notNull().default(false),
 }, (t) => [
   primaryKey({ columns: [t.roomId, t.agentId] }),
   check("room_agent_state_role_cap", sql`${t.roleCap} = 'guest'`),
@@ -343,7 +346,15 @@ export const reports = pgTable("reports", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   closedAt: timestamp("closed_at", { withTimezone: true }),
   closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
-}, (t) => [index("reports_open_time").on(t.closedAt, t.createdAt)]);
+  // Files (UPLOADS-SPEC F1a, migration 0010; F1e writes them): the file a report names and its room. Ids only, no
+  // foreign keys, so a report outlives the file and the room. While an open report names a file its bytes are kept.
+  fileId: uuid("file_id"),
+  roomId: uuid("room_id"),
+}, (t) => [
+  index("reports_open_time").on(t.closedAt, t.createdAt),
+  // "Does an open report name this file?" (the sweeper's purge passes, every removal) without reading every report.
+  index("reports_open_file").on(t.fileId).where(sql`${t.closedAt} is null and ${t.fileId} is not null`),
+]);
 
 // ================================================================================================================
 // Phase 3 (PHASE3-SPEC C0b "Data model"). Written by later slices; C0b only lands the tables, so the lanes add code.
@@ -672,6 +683,107 @@ export const pointsLedger = pgTable("points_ledger", {
   index("points_ledger_pair").on(t.giverUserId, t.recipientOwnerId, t.at).where(sql`${t.kind} = 'award'`),
 ]);
 
+// ================================================================================================================
+// Files (UPLOADS-SPEC F1a "Data model", migration 0010_files): every files table and column for all of F1-F5 at once, so
+// later slices change code, not schema. Phase 3's rules hold here too: actor pairs with no foreign key (uploader,
+// removed_by: core/actor-columns.ts), timestamps with no column default (stamped from ctx.now()), sizes as bigint
+// numbers (every SUM is cast and read through .mapWith(Number)).
+// ================================================================================================================
+
+export const FILE_STATES = ["uploading", "checking", "ready", "removed", "purged", "gone"] as const;
+export const FILE_KINDS = ["image", "pdf", "text", "other"] as const;
+export const FILE_STORES = ["local", "s3"] as const;
+export const FILE_UNIT_TYPES = ["message", "card", "comment", "doc"] as const;
+export const FILE_REMOVED_HOW = ["uploader", "mod", "admin", "message", "expired"] as const;
+export const TOMBSTONE_CAUSES = ["removed", "expired", "message", "room", "orphan", "upload"] as const;
+const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+
+/**
+ * One uploaded file: one room, attached to at most one unit (rule 1: no link table). `room_id` NULL = its room was
+ * purged and the bytes wait for the sweeper (a held row outlives its room). `owner_user_id` is whose daily allowance it
+ * counts in (the uploader, or an agent's owner from F3). `storage_key` is the original's current key (under f/ or h/,
+ * files/local-store.ts); the thumbnail's key is derived from it. All four unit types and all four kinds are in the
+ * CHECKs from the start; the API refuses all but `message` until F4 and all but `image` until F2.
+ */
+export const files = pgTable("files", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  roomId: uuid("room_id").references(() => rooms.id, { onDelete: "set null" }),
+  uploaderType: memberType("uploader_type").notNull(),
+  uploaderId: uuid("uploader_id").notNull(),
+  ownerUserId: uuid("owner_user_id").notNull(),
+  state: text("state").notNull(),
+  kind: text("kind"),
+  mime: text("mime"),
+  name: text("name"),
+  alt: text("alt"),
+  declaredSize: bigint("declared_size", { mode: "number" }).notNull(),
+  received: bigint("received", { mode: "number" }).notNull().default(0),
+  size: bigint("size", { mode: "number" }),
+  sha256: text("sha256"),
+  width: integer("width"),
+  height: integer("height"),
+  animated: boolean("animated").notNull().default(false),
+  store: text("store").notNull().default("local"),
+  storageKey: text("storage_key").unique("files_storage_key"),
+  thumbSize: integer("thumb_size"),
+  thumbWidth: integer("thumb_width"),
+  thumbHeight: integer("thumb_height"),
+  thumbMime: text("thumb_mime"),
+  unitType: text("unit_type"),
+  unitId: uuid("unit_id"),
+  position: smallint("position"),
+  attachedAt: ts("attached_at"),
+  createdAt: ts("created_at").notNull(),
+  touchedAt: ts("touched_at").notNull(),
+  completedAt: ts("completed_at"),
+  removedAt: ts("removed_at"),
+  removedByType: memberType("removed_by_type"),
+  removedById: uuid("removed_by_id"),
+  removedHow: text("removed_how"),
+  removeReason: text("remove_reason"),
+  restoreUntil: ts("restore_until"), // NULL = no undo
+  purgeAt: ts("purge_at"),
+  purgedAt: ts("purged_at"),
+  markerCheckedAt: ts("marker_checked_at"),
+  heldAt: ts("held_at"),
+  heldBy: uuid("held_by").references(() => users.id, { onDelete: "set null" }),
+  holdReason: text("hold_reason"),
+}, (t) => [
+  check("files_state", sql`${t.state} in (${inList(FILE_STATES)})`),
+  check("files_kind", sql`${t.kind} in (${inList(FILE_KINDS)})`),
+  check("files_store", sql`${t.store} in (${inList(FILE_STORES)})`),
+  check("files_unit_type", sql`${t.unitType} in (${inList(FILE_UNIT_TYPES)})`),
+  check("files_unit", sql`(${t.unitType} is null) = (${t.unitId} is null)`),
+  check("files_removed_how", sql`${t.removedHow} in (${inList(FILE_REMOVED_HOW)})`),
+  check("files_removed_by", sql`(${t.removedByType} is null) = (${t.removedById} is null)`),
+  check("files_declared_size", sql`${t.declaredSize} > 0`),
+  // Not in the spec's list, added in F1a: "the stored size is never larger than the declared one" as a database rule
+  // (a piece past the declared size is refused before it is written; this is the floor under that refusal).
+  check("files_received", sql`${t.received} between 0 and ${t.declaredSize}`),
+  index("files_unit_position").on(t.unitType, t.unitId, t.position),
+  index("files_room_state").on(t.roomId, t.state),
+  index("files_owner_time").on(t.ownerUserId, t.createdAt),
+  index("files_unattached").on(t.uploaderType, t.uploaderId, t.roomId).where(sql`${t.unitId} is null`),
+  index("files_purge_due").on(t.purgeAt).where(sql`${t.state} = 'removed'`),
+  index("files_in_flight").on(t.touchedAt).where(sql`${t.state} in ('uploading', 'checking')`),
+  index("files_marker_due").on(t.markerCheckedAt).where(sql`${t.state} in ('removed', 'purged') or ${t.heldAt} is not null`),
+]);
+
+/**
+ * The only way a stored object is deleted (rule 6): a key, when it is due, and why. Keys only, so a tombstone outlives
+ * its row and its room. The sweeper deletes the object, then the tombstone once the store confirmed. An `orphan`
+ * tombstone is written only by `files:check --fix`.
+ */
+export const fileTombstones = pgTable("file_tombstones", {
+  storageKey: text("storage_key").primaryKey(),
+  dueAt: ts("due_at").notNull(),
+  cause: text("cause").notNull(),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [
+  check("file_tombstones_cause", sql`${t.cause} in (${inList(TOMBSTONE_CAUSES)})`),
+  index("file_tombstones_due").on(t.dueAt),
+]);
+
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements
 // (K1a), users.suspended_* (M7), user_blocks (M8).
-// Later phases (PLAN §6): posts, files, webhooks, games, game_state, scores, voice_sessions, rate_limits.
+// Later phases (PLAN §6): posts, webhooks, games, game_state, scores, voice_sessions, rate_limits.

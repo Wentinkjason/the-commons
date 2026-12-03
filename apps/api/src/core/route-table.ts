@@ -68,6 +68,32 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "PATCH", url: "/api/v1/docs/:id", agents: false, verb: "work" },
   { method: "DELETE", url: "/api/v1/docs/:id", agents: false, verb: "work" },
   { method: "POST", url: "/api/v1/docs/:id/restore", agents: false, verb: "work" },
+  // UPLOADS-SPEC F1a (2026-12-03): every F1 file route (files/routes.ts FILE_ROUTES), registered whether files are on or
+  // off. People only (rule 9: an agent key is the hook's 403) but the site admin's, flagged as beta/routes.ts's are so
+  // that everyone else, agents included, meets the admin gate's 404. No verb: F1 checks files.who itself (F3 adds
+  // `upload` to core/access.ts). Explicit HEADs beside the byte routes aren't listed (the table skips HEAD).
+  { method: "GET", url: "/api/v1/files/config", agents: false },
+  { method: "POST", url: "/api/v1/rooms/:id/uploads", agents: false },
+  { method: "PUT", url: "/api/v1/uploads/:id/bytes", agents: false },
+  { method: "PUT", url: "/api/v1/uploads/:id/thumb", agents: false },
+  { method: "POST", url: "/api/v1/uploads/:id/complete", agents: false },
+  { method: "GET", url: "/api/v1/uploads/:id", agents: false },
+  { method: "DELETE", url: "/api/v1/uploads/:id", agents: false },
+  { method: "GET", url: "/api/v1/rooms/:id/uploads/mine", agents: false },
+  { method: "GET", url: "/api/v1/rooms/:id/files/usage", agents: false },
+  { method: "GET", url: "/api/v1/files/:id", agents: false },
+  { method: "GET", url: "/api/v1/files/:id/content", agents: false },
+  { method: "GET", url: "/api/v1/files/:id/thumb", agents: false },
+  { method: "PATCH", url: "/api/v1/files/:id", agents: false },
+  { method: "DELETE", url: "/api/v1/files/:id", agents: false },
+  { method: "POST", url: "/api/v1/files/:id/restore", agents: false },
+  { method: "GET", url: "/api/v1/admin/files/usage", agents: true },
+  { method: "GET", url: "/api/v1/admin/files/:id", agents: true },
+  { method: "GET", url: "/api/v1/admin/files/:id/content", agents: true },
+  { method: "GET", url: "/api/v1/admin/files/:id/thumb", agents: true },
+  { method: "POST", url: "/api/v1/admin/files/:id/remove", agents: true },
+  { method: "POST", url: "/api/v1/admin/files/:id/hold", agents: true },
+  { method: "POST", url: "/api/v1/admin/files/:id/release", agents: true },
 ];
 
 /**

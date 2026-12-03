@@ -15,6 +15,8 @@
 // Phase 3 C0b (2026-12-02): CommonsApi extends api/phase3.ts Phase3Api, every Phase 3 method a stub that rejects with
 // NotBuiltError until its slice lands (api/phase3.test.ts); LiveSocket.onOp(prefix, fn) hands op frames other than
 // the subscribe acks (D2's doc.*, K1a's canvas.*, {op:"error"}) to listeners by prefix (api/live-socket.ops.test.ts).
+// Files (UPLOADS-SPEC F1a, 2026-12-03): CommonsApi extends api/files.ts FilesApi, every file method a stub that rejects
+// with FilesNotBuiltError (fileUrl and adminFileUrl throw it) until F1f builds them (api/files.test.ts).
 import type {
   AgentView,
   AuditPage,
@@ -67,6 +69,7 @@ import { ApiRequestError } from "./errors";
 import { mockApi } from "./mock";
 import { mcpAnswered } from "../pages/agents-state";
 import { phase3NotBuilt, type Phase3Api } from "./phase3";
+import { filesNotBuilt, type FilesApi } from "./files";
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -90,7 +93,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api {
+export interface CommonsApi extends Phase3Api, FilesApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -641,6 +644,8 @@ if (typeof addEventListener === "function") {
 export const httpApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError until its slice replaces it below.
   ...phase3NotBuilt(),
+  // UPLOADS-SPEC F1a: every file method rejects with FilesNotBuiltError until F1f replaces it.
+  ...filesNotBuilt(),
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
