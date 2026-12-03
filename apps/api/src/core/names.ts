@@ -31,6 +31,7 @@ import { nameCharsProblem, nameKey, type Actor } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, nameKeys, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
+import { nowOf, stamp, type Clocked } from "./clock.js";
 
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -66,7 +67,7 @@ export const NAMES_READY: Readonly<NameGate> = Object.freeze({ ready: true });
  * before; a concurrent change to them is impossible (every caller has locked the member's users or agents row first,
  * or the member is new in this transaction).
  */
-export async function claimName(tx: Tx | Db, gate: Readonly<NameGate>, member: Actor, name: string): Promise<void> {
+export async function claimName(tx: Tx | Db, gate: Readonly<NameGate>, member: Actor, name: string, clock: Clocked): Promise<void> {
   const bad = nameCharsProblem(name);
   if (bad) throw new HttpError(400, bad);
   const key = nameKey(name);
@@ -92,7 +93,7 @@ export async function claimName(tx: Tx | Db, gate: Readonly<NameGate>, member: A
     .onConflictDoUpdate({
       target: nameKeys.key,
       set: { kind: member.type, id: member.id, freeAt: null },
-      setWhere: sql`("name_keys"."free_at" is not null and "name_keys"."free_at" <= now())
+      setWhere: sql`("name_keys"."free_at" is not null and "name_keys"."free_at" <= ${nowOf(clock).toISOString()}::timestamptz)
         or ("name_keys"."kind" = excluded."kind" and "name_keys"."id" = excluded."id")`,
     })
     .returning({ key: nameKeys.key });
@@ -100,10 +101,10 @@ export async function claimName(tx: Tx | Db, gate: Readonly<NameGate>, member: A
 }
 
 /** A deleted agent's name stays taken for NAME_HOLD_DAYS (same transaction as the delete). */
-export async function holdName(tx: Tx | Db, agentId: string): Promise<void> {
+export async function holdName(tx: Tx | Db, agentId: string, clock: Clocked): Promise<void> {
   await tx
     .update(nameKeys)
-    .set({ freeAt: sql`now() + make_interval(days => ${NAME_HOLD_DAYS})` })
+    .set({ freeAt: sql`${stamp(clock)} + make_interval(days => ${NAME_HOLD_DAYS})` })
     .where(and(eq(nameKeys.kind, "agent"), eq(nameKeys.id, agentId)));
 }
 

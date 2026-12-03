@@ -45,7 +45,7 @@ async function setStatus(ctx: Ctx, actor: Actor, id: string, to: "active" | "sus
       if (!now || now.status === "deleted") throw new HttpError(404, AGENT_NOT_FOUND);
       return false; // already `to`
     }
-    await audit(tx, actor, to === "suspended" ? "agent.suspend" : "agent.unsuspend", meta, undefined, `agent:${id}`);
+    await audit(tx, ctx, actor, to === "suspended" ? "agent.suspend" : "agent.unsuspend", meta, undefined, `agent:${id}`);
     return true;
   });
   if (changed) await announceAgentAccess(ctx, id, "status");

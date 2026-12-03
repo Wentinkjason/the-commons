@@ -242,6 +242,13 @@ describe("A3 visibleSql and isVisible", () => {
     const memberRows = await db.select().from(roomMembers).where(eq(roomMembers.roomId, roomId));
     const jsPairs = new Set(memberRows.flatMap((r) => all.filter((m) => isVisible(r, meta(m))).map((m) => `${r.memberType}:${r.memberId}|${m.id}`)));
     expect([...sqlPairs].sort()).toEqual([...jsPairs].sort());
+    // C0b repair (checker finding 2): selected as a value, the predicate is exactly true or false for every pair (junk
+    // permissions used to give NULL), so `NOT visibleSql(...)` or a selected column reads as the WHERE above does.
+    const vals: any = await db.execute(sql`select rm.member_type as t, rm.member_id as id, m.id as mid, ${visibleSql("m", "rm")} as v
+      from messages m join room_members rm on rm.room_id = m.room_id where m.room_id = ${roomId}`);
+    const valRows = (vals.rows ?? vals) as { t: string; id: string; mid: string; v: unknown }[];
+    expect(valRows.length).toBe(all.length * memberRows.length);
+    expect(valRows.filter((r) => r.v !== jsPairs.has(`${r.t}:${r.id}|${r.mid}`)).map((r) => `${r.t}:${r.id}|${r.mid}=${String(r.v)}`)).toEqual([]);
     // And the fixture means something: the scopes differ, a person sees all, junk is as narrow as `mentions`.
     const seen = (key: string) => all.filter((m) => sqlPairs.has(`${key}|${m.id}`)).length;
     expect(seen(`user:${q.id}`)).toBe(all.length);

@@ -9,6 +9,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { requireActor, type Ctx } from "../core/common.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
+import { msClock } from "../core/clock.js";
 import { agentProfile, personProfile } from "./service.js";
 
 export const PROFILE_READS_PER_MINUTE = 120;
@@ -20,8 +21,8 @@ export interface ProfilesOptions extends Ctx {
 }
 
 export async function profilesPlugin(app: FastifyInstance, opts: ProfilesOptions) {
-  const ctx: Ctx = { db: opts.db, bus: opts.bus, names: opts.names, limits: opts.limits };
-  const reads = opts.readLimiter ?? new LoginLimiter(PROFILE_READS_PER_MINUTE, 60_000);
+  const ctx: Ctx = { db: opts.db, bus: opts.bus, names: opts.names, limits: opts.limits, now: opts.now };
+  const reads = opts.readLimiter ?? new LoginLimiter(PROFILE_READS_PER_MINUTE, 60_000, msClock(ctx.now)); // app clock (Phase 3 merge)
   /** The one 429, before anything about the id is read. */
   const gate = async (req: FastifyRequest, reply: FastifyReply) => {
     const g = reads.hit(`${req.actor!.type}:${req.actor!.id}`);

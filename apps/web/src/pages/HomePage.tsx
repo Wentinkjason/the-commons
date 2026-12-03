@@ -22,7 +22,7 @@
 // page (home/HomeView.tsx) with this shell's room list, socket and drawers around it; /r/:roomId and /browse are as
 // before. The shell holds an empty subscription (home/keep-live.ts) so the socket survives home <-> room; the first
 // GET /rooms ends the load screen (home/load-gate.ts), and its failure shows the error page.
-import { ROOM_RESTORE_DAYS, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
+import { ROOM_RESTORE_DAYS, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -36,7 +36,7 @@ import { MemberPanel } from "../components/MemberPanel";
 import { RoomList } from "../components/RoomList";
 import { RoomView } from "../components/RoomView";
 import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, applyMyRole, useMyProfileSync } from "../live/members";
-import { roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
+import { bumpUnread, roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
 import { applyRoomUpdated, applyRoomUpdatedToRoom, visibilityNotice, wentPublic } from "../live/public-rooms";
 import { browserStore, missedPublic, readSeen, writeSeen } from "../live/seen-visibility";
 import { BrowseRooms } from "../components/BrowseRooms";
@@ -257,7 +257,8 @@ export function HomePage({ browse = false }: { browse?: boolean } = {}) {
         setRoom((prev) => applyRoomUpdatedToRoom(prev, d));
         setVisibilityTick((t) => t + 1);
       } else if (ev.event === "message.created" && ev.roomId !== activeId) {
-        setRooms((prev) => prev?.map((r) => (r.id === ev.roomId ? { ...r, unread: r.unread + 1 } : r)));
+        // PHASE3-SPEC B1: chat only (a stored system line is never unread); live/room-list-live.ts bumpUnread.
+        setRooms((prev) => bumpUnread(prev, ev.roomId, ev.data as MessageView | undefined, activeId));
       } else if ((ev.event === "member.joined" || ev.event === "member.left") && ev.roomId === activeId) {
         const m = ev.data as RoomMember;
         setMembers((prev) => {

@@ -12,7 +12,9 @@
 // and goes red when LiveSocket's per-room `pending` count is removed (docs/PHASE1-SPEC.md, round 4).
 // Stale when: HomePage stops subscribing the room list from one effect, or that effect's dependencies change (change
 // them HERE, the page and the model both follow).
+import type { MessageView } from "@commons/shared";
 import type { CommonsApi, LiveHandler } from "../api/client";
+import { countsAsUnread } from "./system-lines";
 
 /** The dependency list of HomePage's room-list subscription effect: any change re-subscribes (cleanup, then setup). */
 export function roomListLiveDeps(rooms: readonly { id: string }[] | undefined, activeId: string | undefined): unknown[] {
@@ -32,4 +34,16 @@ export function subscribeRoomList(
 ): (() => void) | undefined {
   if (!rooms) return undefined;
   return api.subscribe(rooms.map((r) => r.id), onEvent);
+}
+
+/**
+ * HomePage's live unread: a message.created in a room I'm not looking at adds one to its count, chat only (PHASE3-SPEC
+ * B1: a stored system line is never unread, as the API's count agrees). The same list back when nothing changes.
+ */
+export function bumpUnread<R extends { id: string; unread: number }>(
+  rooms: R[] | undefined, roomId: string, message: Partial<MessageView> | undefined, activeId: string | undefined,
+): R[] | undefined {
+  if (!rooms || roomId === activeId || (message && !countsAsUnread(message as MessageView))) return rooms;
+  if (!rooms.some((r) => r.id === roomId)) return rooms;
+  return rooms.map((r) => (r.id === roomId ? { ...r, unread: r.unread + 1 } : r));
 }

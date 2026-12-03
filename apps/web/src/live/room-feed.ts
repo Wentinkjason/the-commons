@@ -35,14 +35,18 @@
 // Stale when: the feed stops being oldest-first with newest-first pages (spec S3), the hub stops acknowledging a
 // subscribe with {op:"subscribed"} before it sends that room's events, messages gain a hard delete, or LiveSocket starts
 // replaying missed events itself (then the catch-up is redundant).
+// PHASE3-SPEC B1 (2026-12-02): "client-only" means a line this feed DREW (join, leave, public/private:
+// live/system-lines.ts isClientLine). A STORED system line, hidden or not, is a server message like any chat message: it
+// anchors, may be the read marker and the "scroll up" cursor (live/room-feed.stored.test.ts).
 import type { MentionRef, MessagePage, MessageView, Reaction, RoomMember, RoomUpdatedEvent } from "@commons/shared";
 import { visibilityLine } from "./public-rooms";
 import type { CommonsApi, LiveEvent } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { applyEdit, applyReactions, before, foldPage, insertSorted } from "./messages";
+import { isClientLine } from "./system-lines";
 
 export interface FeedState {
-  /** Oldest-first; join/leave lines (client-only, `system`) included. */
+  /** Oldest-first; join/leave lines (client-only, drawn: isClientLine) and B1's stored lines included. */
   messages: MessageView[];
   /** Older messages exist above the feed ("scroll up for older"). */
   hasMore: boolean;
@@ -134,7 +138,7 @@ export function openRoomFeed(opts: {
     let newest: MessageView | undefined;
     for (let i = state.messages.length - 1; i >= 0; i--) {
       const m = state.messages[i];
-      if (!m.system && anchored.has(m.id)) { newest = m; break; }
+      if (!isClientLine(m) && anchored.has(m.id)) { newest = m; break; }
     }
     if (!newest || (lastRead && !before(lastRead, newest))) return;
     if (!first && !opts.visible()) return;
@@ -222,7 +226,7 @@ export function openRoomFeed(opts: {
    * a live event delivered after a page that was read late, or my own post answered after a restart.
    */
   const belowRange = (m: MessageView) => {
-    const oldest = state.messages.find((x) => !x.system && anchored.has(x.id));
+    const oldest = state.messages.find((x) => !isClientLine(x) && anchored.has(x.id));
     return !!oldest && before(m, oldest);
   };
 
@@ -281,7 +285,8 @@ export function openRoomFeed(opts: {
       if (!belowRange(line)) setMessages(insertSorted(state.messages, line), "live");
     } else if (ev.event === "room.updated") {
       // Public rooms (2026-12-02): "This room is now public / private", drawn from the event like join lines (the API
-      // stores no system lines; Phase 3 B1 will). live/public-rooms.test.ts.
+      // stores none of these: B1's stored kinds are boards, cards and docs only, and join, leave and visibility lines
+      // stay drawn). live/public-rooms.test.ts.
       const line = visibilityLine(roomId, ev.data as RoomUpdatedEvent, ev.at);
       if (!belowRange(line)) setMessages(insertSorted(state.messages, line), "live");
     }
@@ -295,7 +300,7 @@ export function openRoomFeed(opts: {
 
     async loadOlder() {
       if (stopped || state.loadingOlder || !state.hasMore) return;
-      const cursor = state.messages.find((m) => !m.system);
+      const cursor = state.messages.find((m) => !isClientLine(m));
       if (!cursor) return;
       const seq = ++tick;
       inFlight.add(seq);
@@ -310,7 +315,7 @@ export function openRoomFeed(opts: {
         return;
       }
       if (stopped) return;
-      const still = state.hasMore && state.messages.find((m) => !m.system)?.id === cursor.id;
+      const still = state.hasMore && state.messages.find((m) => !isClientLine(m))?.id === cursor.id;
       if (!still) {
         // The feed restarted while this was in flight: the page no longer touches it.
         done(seq);

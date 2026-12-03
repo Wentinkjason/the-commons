@@ -341,7 +341,7 @@ async function realFlow({ base }, width) {
   await clickText(A.page, ".ra-add-list li button", "ADD");
   await A.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
   const rowSentence = await A.page.$eval(".room-agents .ra-agent .ra-abilities", (e) => e.textContent);
-  if (rowSentence !== "Reads since it joined · can post · can react") throw new Error(`agent row says: ${rowSentence}`);
+  if (rowSentence !== "Reads since it joined · can post · can react · can work on boards and docs") throw new Error(`agent row says: ${rowSentence}`);
   // Test crew run 3 (UX "Agent names in the member panel break in the middle of a word"): each word of the two-word
   // name sits whole on one line, at every width this runs at (1440 is the 240 px desktop rail).
   const broken = await A.page.evaluate((n) => {
@@ -477,13 +477,25 @@ async function realFlow({ base }, width) {
     await P.page.waitForFunction((t) => [...document.querySelectorAll(".agent-line")].some((l) => l.textContent === t), { timeout: T }, line);
     await lineInView(P, line, `${P.label} at ${width}`);
   }
-  await A.page.waitForFunction(() => document.querySelector(".room-agents .ra-agent .ra-abilities")?.textContent === "Reads only when mentioned · can post · can react", { timeout: T });
+  await A.page.waitForFunction(() => document.querySelector(".room-agents .ra-agent .ra-abilities")?.textContent === "Reads only when mentioned · can post · can react · can work on boards and docs", { timeout: T });
   const pname = await A.page.$eval(`${pop} .ra-pop-name`, (e) => e.textContent);
   if (pname !== agentName) throw new Error(`the popover's name line says "${pname}"`);
   // Test crew run 3: the popover says what the chosen scope means for what the agent can see.
   await A.page.waitForFunction((p) => document.querySelector(`${p} .ra-scope-means`)?.textContent?.includes("only messages that mention it"), { timeout: T }, pop)
     .catch(async () => { throw new Error(`the popover's scope line: ${await A.page.$eval(`${pop} .ra-scope-means`, (e) => e.textContent).catch(() => "none")}`); });
   log(`${width}px: 40 messages deep; Avery chose "reads only when mentioned" in the popover; Avery and Blake both see "${line}" inside the feed's visible area; the row says so; the popover's first line is the full name`);
+  // 8b. C0b repair (checker finding 1): the WORK switch. Off, both people see the line and the row says so; on again.
+  const rowNow = () => A.page.$eval(".room-agents .ra-agent .ra-abilities", (e) => e.textContent);
+  for (const [press, said, ends] of [
+    ["WORK ON", `${agentName} can no longer work on boards and docs`, "can't work on boards and docs"],
+    ["WORK OFF", `${agentName} can work on boards and docs again`, "· can work on boards and docs"],
+  ]) {
+    await clickText(A.page, `${pop} .ra-toggle`, press);
+    for (const P of [A, B]) await P.page.waitForFunction((t) => [...document.querySelectorAll(".agent-line")].some((l) => l.textContent === t), { timeout: T }, said);
+    await A.page.waitForFunction((e) => document.querySelector(".room-agents .ra-agent .ra-abilities")?.textContent?.endsWith(e), { timeout: T }, ends)
+      .catch(async () => { throw new Error(`after ${press} the row says "${await rowNow()}"`); });
+  }
+  log(`${width}px: the popover's WORK switch: off draws "${agentName} can no longer work on boards and docs" for both people and the row says so; on again draws "... again"`);
   if (width === 1440) { await closeMembers(A.page); await shot(B.page, "line"); }
 
   // 9. Blake is made a mod (no role control in the web yet; through the API), mutes it; its next post is 403.
@@ -592,7 +604,7 @@ async function socketDropCases({ A, B, roomId, agentId, agentName, width }) {
   const during = await row();
   await B.page.evaluate(() => window.__wsUp());
   await B.page.waitForFunction((t) => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === t), { timeout: T }, gap);
-  const want = "Reads only when mentioned · can't post · can react";
+  const want = "Reads only when mentioned · can't post · can react · can work on boards and docs";
   await B.page.waitForFunction((n, w, fn) => new Function(`return (${fn})`)()(n) === w, { timeout: 8000 }, agentName, want, src).catch(async () => {
     throw new Error(`Blake's row after his socket came back says "${await row()}" (during the drop "${during}"), the API says "${want}"`);
   });
@@ -747,7 +759,7 @@ async function mockFlow() {
   if (await M.page.$(".ra-modal")) throw new Error("AGENT SETTINGS opened by itself on coming back to the room");
   const sentences = await textOf(M.page, ".room-agents .ra-agent .ra-abilities");
   // Ren (in voice, full scope) is listed here too: its row is where its words and popover are.
-  if (sentences.length !== 3 || !sentences.includes("Reads everything · can post · can react")) throw new Error(`mock rows: ${JSON.stringify(sentences)}`);
+  if (sentences.length !== 3 || !sentences.includes("Reads everything · can post · can react · can work on boards and docs")) throw new Error(`mock rows: ${JSON.stringify(sentences)}`);
   await clickText(M.page, ".room-agents .ra-name-btn", "Bolt");
   await M.page.waitForSelector('.ra-pop[aria-label="Options for Bolt"]');
   await clickText(M.page, '.ra-pop[aria-label="Options for Bolt"] .ra-toggle', "MUTE");
@@ -822,7 +834,7 @@ try {
   }
   await mockFlow();
   if (mockOnly) console.log("AGENTS IN ROOMS MOCK ONLY PASS (not the whole check)");
-  else console.log("AGENTS IN ROOMS PASS: create + copy key, add from the member panel, @-pick by id, the agent sees its id, posts as AGENT with its owner on hover, history for the owner only, scope cut line for both people inside the feed's visible area 40 messages deep, a mod's mute makes its post 403, AGENT ACTIVITY, AGENT SETTINGS; at 390 a dropped socket catches up the agent row, and a mod's MUTE and REMOVE AND BLOCK take with his socket down; full runs at 1440 and 390, panel (popover closed)/popover/settings at 344, 768, 1024; small targets at least 24 px at 344 and 390; mock mode (settings don't reopen after Back)");
+  else console.log("AGENTS IN ROOMS PASS: create + copy key, add from the member panel, @-pick by id, the agent sees its id, posts as AGENT with its owner on hover, history for the owner only, scope cut line for both people inside the feed's visible area 40 messages deep, the WORK switch off and on (line and row), a mod's mute makes its post 403, AGENT ACTIVITY, AGENT SETTINGS; at 390 a dropped socket catches up the agent row, and a mod's MUTE and REMOVE AND BLOCK take with his socket down; full runs at 1440 and 390, panel (popover closed)/popover/settings at 344, 768, 1024; small targets at least 24 px at 344 and 390; mock mode (settings don't reopen after Back)");
 } catch (e) {
   failed = true;
   console.error("AGENTS IN ROOMS FAIL:", e instanceof Error ? e.stack : e);

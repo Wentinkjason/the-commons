@@ -17,6 +17,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEq
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import { serverSecrets } from "../db/schema.js";
+import { stamp, type Clocked } from "../core/clock.js";
 
 export const START_CURSOR = "0";
 const SECRET_NAME = "wait_cursor";
@@ -26,8 +27,8 @@ const SEALED = /^[A-Za-z0-9_-]{22}$/;
 export interface CursorKeys { enc: Buffer; tag: Buffer }
 
 /** Reads the stored secret, creating it first if no process has yet (on conflict do nothing: two racing makers agree). */
-export async function loadCursorKeys(db: Db): Promise<CursorKeys> {
-  await db.insert(serverSecrets).values({ name: SECRET_NAME, value: randomBytes(32).toString("base64url") }).onConflictDoNothing();
+export async function loadCursorKeys(db: Db, clock: Clocked = {}): Promise<CursorKeys> {
+  await db.insert(serverSecrets).values({ name: SECRET_NAME, value: randomBytes(32).toString("base64url"), createdAt: stamp(clock) }).onConflictDoNothing();
   const [row] = await db.select({ value: serverSecrets.value }).from(serverSecrets).where(eq(serverSecrets.name, SECRET_NAME));
   const master = Buffer.from(row.value, "base64url");
   return {

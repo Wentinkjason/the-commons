@@ -657,6 +657,11 @@ describe("A6 MCP: repair after review (2026-12-02)", () => {
       expect(wait).toMatch(/300 a minute/);
       expect((by.wait_for_messages.inputSchema as any).properties.cursor.description).toMatch(/replays everything/);
       expect(by.read_messages.description).toMatch(/first id of the page/);
+      // PHASE3-SPEC B1 repair (2026-12-02, checker): both read tools say what `system` and `hidden` mean.
+      for (const n of ["read_messages", "wait_for_messages"]) {
+        expect(by[n].description, n).toMatch(/`system`/);
+        expect(by[n].description, n).toMatch(/`hidden: true`/);
+      }
       expect(by.mark_read.description).toMatch(/never moves back/);
       expect(by.list_rooms.description).toMatch(/`dm: true` only on a direct message/);
     } finally {

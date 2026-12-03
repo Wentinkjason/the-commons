@@ -1,9 +1,12 @@
 // Sessions: the cookie value is a random 32-byte id (base64url) that is the sessions.id primary key.
 // 30 days, sliding: an authenticated request pushes expiry out again, at most once a day to spare writes.
+// PHASE3-SPEC C0a: every function takes `now` (the app clock's time; the auth hook and sign-up pass it), so a fake
+// clock moves session expiry with no real wait (core/clock.test.ts). The default, the real time, is for tests only.
 import { randomBytes } from "node:crypto";
 import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import { sessions, users } from "../db/schema.js";
+import { stampAt } from "../core/clock.js";
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SLIDE_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -16,7 +19,7 @@ export const isSessionIdShape = (id: string) => /^[A-Za-z0-9_-]{43}$/.test(id);
 export async function createSession(db: Db, userId: string, now = new Date()) {
   const id = randomBytes(32).toString("base64url");
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
-  await db.insert(sessions).values({ id, userId, expiresAt });
+  await db.insert(sessions).values({ id, userId, expiresAt, createdAt: stampAt(now.getTime()) });
   return { id, expiresAt };
 }
 

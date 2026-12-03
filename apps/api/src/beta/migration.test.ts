@@ -7,7 +7,8 @@
 // How to tell it works: passes under `npm test -w apps/api` (a throwaway copy of the migrations folder in the OS temp
 // folder, in-memory PGlite).
 // What makes it stale: a migration after 0007 (filter it out like this one, or test it on its own). 0008_profiles
-// (merged 2026-12-02) is filtered out for the 0007 checks, then applied before the app starts.
+// (merged 2026-12-02) is filtered out for the 0007 checks, then applied before the app starts, with 0009_phase3
+// (Phase 3 foundation, joined onto main 2026-12-02).
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +35,8 @@ describe("closed beta gate migration 0007", () => {
       cpSync(full, old, { recursive: true });
       const journal = JSON.parse(readFileSync(join(old, "meta", "_journal.json"), "utf8"));
       const all = journal.entries.map((e: { tag: string }) => e.tag);
-      expect(all).toHaveLength(9);
+      // Phase 3's migration came after (0009_phase3, PHASE3-SPEC C0b): the last step below applies everything, which includes it.
+      expect(all.length).toBeGreaterThanOrEqual(9);
       expect(all[7]).toMatch(/^0007_/);
       expect(all[8]).toBe("0008_profiles");
       // The store at 0007 only (0008_profiles, merged 2026-12-02, adds columns to `users`: filtered out, then applied below).
@@ -73,12 +75,18 @@ describe("closed beta gate migration 0007", () => {
       expect(checks).toEqual(["site_invites_max_uses", "site_invites_uses"]);
       await expect(client.exec("insert into site_invites (code_hash, max_uses, uses) values ('h', 1, 2)")).rejects.toThrow();
 
-      // 0008_profiles on top (the app below reads its columns): the rows are as they were, plus the three new columns
-      // at their defaults.
+      // 0008_profiles and 0009_phase3 on top (the app below reads their columns): the users rows are as they were, plus
+      // the three profile columns at their defaults. In every other table each column the rows had before reads the same;
+      // columns 0009 added (PHASE3-SPEC C0b: messages' kind, system and hidden_*) are left out of the comparison
+      // (db/phase3-migration.test.ts checks them).
       await migrate(drizzle(client, { schema }), { migrationsFolder: full });
-      const after = await snapshot();
+      const after = (await snapshot()) as Record<string, Record<string, unknown>[]>;
       expect(after.users).toEqual((before.users as Record<string, unknown>[]).map((u) => ({ ...u, profile_visibility: "rooms", links: [], signature: null })));
-      expect({ ...after, users: null }).toEqual({ ...before, users: null });
+      for (const [tbl, rows] of Object.entries(before as Record<string, Record<string, unknown>[]>)) {
+        if (tbl === "users") continue;
+        const cols = rows.length ? Object.keys(rows[0]) : [];
+        expect(after[tbl].map((r) => Object.fromEntries(cols.map((c) => [c, r[c]]))), tbl).toEqual(rows);
+      }
 
       // The app on the migrated store: a code minted there signs someone up (invite mode), who can then report.
       const db = drizzle(client, { schema }) as unknown as Db;

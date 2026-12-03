@@ -27,6 +27,7 @@ import { NOT_SIGNED_IN, publishMemberUpdated, requireActor } from "../core/commo
 import { HttpError } from "../errors.js";
 import { authenticateAgent, keysInUrl, KEY_IN_URL, mcpApiKey, newBadKeyLimiter, revokeLeakedKeys } from "../agents/auth.js";
 import type { AgentLimits } from "../core/limits.js";
+import { msClock, realClock, type Clock } from "../core/clock.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -55,7 +56,9 @@ export interface AccountsOptions {
   agentLimits?: AgentLimits;
   /** Closed beta gate: "open" (default here and in buildApp) or "invite" (beta/config.ts says where each default lives). */
   signupMode?: SignupMode;
-  /** Closed beta gate: the clock invite expiry is read on (tests drive it). Default Date.now. */
+  /** PHASE3-SPEC C0a: the app clock (sessions, the limiters made here, agent keys' last use, row times). Default real. */
+  clock?: Clock;
+  /** Closed beta gate: the clock invite expiry is read on (tests drive it). Default: the app clock. */
   now?: () => number;
   /** Profiles (2026-12-02): PATCH /me saves touching links, signature or visibility (PROFILE_SAVES_PER_HOUR per person). */
   profileLimiter?: LoginLimiter;
@@ -75,12 +78,15 @@ export const AVATAR_TOO_FAST = `You can change your avatar ${AVATAR_CHANGES_PER_
 // not just the ones declared in here. Register it after @fastify/cookie.
 async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   const { db, names } = opts;
-  const limiter = opts.limiter ?? new LoginLimiter();
-  const badKeys = opts.badKeyLimiter ?? newBadKeyLimiter();
-  const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000);
-  const totals = opts.loginTotals ?? new LoginTotals(); // H2 (outside review 2026-12-02)
+  const clock = opts.clock ?? realClock;
+  const clocked = { now: clock };
+  // Every limiter made here reads the app clock (PHASE3-SPEC C0a); main's numbers are unchanged (merge 2026-12-02).
+  const limiter = opts.limiter ?? new LoginLimiter(undefined, undefined, msClock(clock));
+  const badKeys = opts.badKeyLimiter ?? newBadKeyLimiter(msClock(clock));
+  const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000, msClock(clock));
+  const totals = opts.loginTotals ?? new LoginTotals({ now: msClock(clock) }); // H2 (outside review 2026-12-02)
   const work = opts.passwordWork ?? sharedPasswordWork; // H2
-  const avatarLimiter = opts.avatarLimiter ?? new LoginLimiter(AVATAR_CHANGES_PER_HOUR, 60 * 60 * 1000);
+  const avatarLimiter = opts.avatarLimiter ?? new LoginLimiter(AVATAR_CHANGES_PER_HOUR, 60 * 60 * 1000, msClock(clock));
   const secure = opts.secureCookies ?? process.env.NODE_ENV === "production";
 
   const setSessionCookie = (reply: FastifyReply, id: string) =>
@@ -116,12 +122,14 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     const leaked = keysInUrl(req.url);
     if (leaked.length) {
       // A4a: the bus closes that key's sockets. H7 (outside review 2026-12-02): badKeys bounds the lookup per IP.
-      await revokeLeakedKeys(db, leaked, req.ip, opts.bus, badKeys);
+      await revokeLeakedKeys(db, leaked, req.ip, opts.bus, badKeys, clocked);
       return reply.code(400).send({ error: KEY_IN_URL });
     }
     if (req.routeOptions.url === HEALTH_URL) return;
     const apiKey = mcpApiKey(req); // x-api-key, on /mcp only (2026-12-02)
-    if (req.headers.authorization !== undefined || apiKey !== undefined) return authenticateAgent({ db, badKeys, limits: opts.agentLimits }, req, reply, apiKey);
+    if (req.headers.authorization !== undefined || apiKey !== undefined) {
+      return authenticateAgent({ db, badKeys, limits: opts.agentLimits, now: clock }, req, reply, apiKey);
+    }
 
     if (MUTATING.has(req.method) && req.headers[CSRF_HEADER] !== "1") {
       return reply.code(403).send({ error: "Missing X-Commons header" });
@@ -132,7 +140,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       clearSessionCookie(reply);
       return;
     }
-    const s = await resolveSession(db, id);
+    const s = await resolveSession(db, id, clock());
     if (!s) {
       clearSessionCookie(reply);
       return;
@@ -145,7 +153,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     // Run by core/edge.ts after a write's body is read, on routes that need a caller: the session may have ended (a
     // logout, an expiry) while the body was on its way. The user row is re-read too, so the handler sees it as of now.
     req.reauth = async () => {
-      const user = await liveSessionUser(db, s.sessionId);
+      const user = await liveSessionUser(db, s.sessionId, clock());
       if (!user) {
         clearSessionCookie(reply);
         throw new HttpError(401, NOT_SIGNED_IN);
@@ -178,7 +186,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   // (one hit, so a burst of parallel guesses can't slip past a check made before any of them counted), and refunded
   // when it wasn't a refusal of the code (a sign-up that worked, a form error, a taken name). Ten refusals in 15
   // minutes from one address, then 429 for every sign-up from it, a good code included. Open mode counts nothing (S1).
-  const gate: SignupGate = { mode: opts.signupMode ?? "open", now: opts.now ?? Date.now };
+  const gate: SignupGate = { mode: opts.signupMode ?? "open", now: opts.now ?? msClock(clock) };
   app.post<{ Body: { email: string; password: string; displayName: string; inviteCode?: string } }>(
     "/api/v1/auth/signup",
     {
@@ -200,7 +208,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         if (!g.allowed) return reply.code(429).header("retry-after", String(g.retryAfterSec)).send({ error: SIGNUP_TOO_FAST });
       }
       try {
-        const { user, session } = await signup(db, names, req.body, { ip: req.ip }, gate, work);
+        const { user, session } = await signup(db, names, req.body, { ip: req.ip }, gate, work, clocked);
         if (gate.mode === "invite") limiter.refund(key);
         setSessionCookie(reply, session.id);
         return reply.code(201).send(toMe(user));
@@ -238,7 +246,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
           .header("retry-after", String(gate.retryAfterSec))
           .send({ error: "Too many login attempts, try again later" });
       }
-      const { user, session } = await login(db, req.body, { ip: req.ip }, work);
+      const { user, session } = await login(db, req.body, { ip: req.ip }, work, clocked);
       limiter.reset(key);
       totals.refund(req.ip, email); // H2: a login that worked gives its try back to the totals
       setSessionCookie(reply, session.id);
@@ -249,7 +257,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   // Idempotent: 204 with or without a live session; the audit row is written only when a session died.
   app.post("/api/v1/auth/logout", async (req, reply) => {
     if (req.actor && req.sessionId) {
-      await logout(db, req.actor, req.sessionId, { ip: req.ip });
+      await logout(db, req.actor, req.sessionId, { ip: req.ip }, clocked);
       // Close the websockets this session opened (live/hub.ts), on every process. Best-effort: the session row is
       // already gone, so a bus failure must not turn the logout into an error.
       try {
@@ -304,12 +312,12 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         }
         // `before` is the row this save replaced (read under its lock), not req.user: a save that committed after this
         // request's head arrived must count (run 2, bug 6).
-        const { before, user } = await updateProfileChange(db, names, req.actor!, req.body, { ip: req.ip });
+        const { before, user } = await updateProfileChange(db, names, req.actor!, req.body, { ip: req.ip }, clocked);
         if ((before.avatar ?? null) !== (user.avatar ?? null)) avatarLimiter.hit(avatarKey);
         // S7: name/avatar changes go live to every room this person is in (after commit; never fails the PATCH).
         // Phase 2: a rename also re-emits their agents (ownerName changed).
         if (opts.bus && profileChanged(before, user)) {
-          await publishMemberUpdated({ db, bus: opts.bus, names }, req.actor!, { ownerRenamed: before.displayName !== user.displayName });
+          await publishMemberUpdated({ db, bus: opts.bus, names, now: clock }, req.actor!, { ownerRenamed: before.displayName !== user.displayName });
         }
         return toMe(user);
       });

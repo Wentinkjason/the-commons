@@ -15,58 +15,137 @@
 // How to tell it works: rooms/agents.test.ts (mute, post:false, the junk cases, agent reacting with a word 400);
 // chat/scope.test.ts (visibleSql equals isVisible over one fixture with `{}` and junk scopes, for list and unread; the
 // three scopes across list, cursor, react, reply, edit and unread).
-// A4a (2026-12-02): the hub (live/hub.ts) gates an agent's typing on assertCan(member, "typing") and shows an agent
+// A4a (2026-12-02): the hub (live/hub.ts) gates an agent's typing on assertCan's "typing" verb and shows an agent
 // socket a message or reaction event only when isVisible says so (live/agents-live.test.ts); agentMentionsFor decides
 // what an agent reads of MessageView.agentMentions, on its socket and its REST pages.
 // A4b (2026-12-02): chat/wait.ts's reads and notifications/service.ts toViews (an agent's row is open only while it may
 // see the message) join visibleSql too (chat/wait.test.ts, notifications/agents.test.ts).
-// What makes it stale: a new verb (upload, speak: Phase 3) needs a line in assertCan; a new scope
-// ("last N messages", Phase 3) must land in visibleSql AND isVisible together, or the twin test fails.
+// Phase 3 C0b (2026-12-02, PHASE3-SPEC "C0b"): six more verbs (work, comment, upvote, invite, bring_agent, moderate),
+// the room permission `work` (agentPerms; new agents get it, the migration copied `post` into it), and the read scope for
+// cards and docs: unitVisibleSql(unitType, u, rm) and its JavaScript twin isUnitVisible(member, meta)
+// (core/verbs.test.ts, core/unit-scope.test.ts). Each later slice asks for its own verbs; the first is B1 (2026-12-02):
+// chat/system-lines.ts hideMessage asks for `moderate`.
+// What makes it stale: a new verb (upload, speak) needs a line in assertCan and in core/verbs.test.ts; a new scope
+// ("last N messages") must land in visibleSql AND isVisible (and unitVisibleSql AND isUnitVisible) together, or the twin
+// tests fail; M2b fills assertCan's mute check for people.
 import { sql, type SQL } from "drizzle-orm";
-import type { AgentPermissions, AgentScope } from "@commons/shared";
-import type { MemberRow } from "./common.js";
+import type { AgentPermissions, AgentScope, RoomRole } from "@commons/shared";
+import type { MemberRow, Tx } from "./common.js";
+import type { Db } from "../db/index.js";
 import { HttpError } from "../errors.js";
 
 export const SCOPES: readonly AgentScope[] = ["since_join", "mentions", "full"];
 
-/** A new agent's permissions in a room with no room_agent_state row for it (open question 1: since_join). */
-export const DEFAULT_AGENT_PERMISSIONS: AgentPermissions = { post: true, react: true, scope: "since_join", muted: false };
+/**
+ * A new agent's permissions in a room with no room_agent_state row for it (open question 1: since_join). Phase 3 C0b:
+ * `work` true beside post and react (PHASE3-SPEC "C0b": "New agents get work: true").
+ */
+export const DEFAULT_AGENT_PERMISSIONS: AgentPermissions = { post: true, react: true, work: true, scope: "since_join", muted: false };
 
 /**
  * What room_members.permissions lets this agent do. Field by field: anything that isn't exactly what it should be
- * reads as the narrower answer (post/react false, scope "mentions", muted only when exactly true: a muted flag
+ * reads as the narrower answer (post/react/work false, scope "mentions", muted only when exactly true: a muted flag
  * matters only for verbs post/react already gate). Any scope but "full" or "since_join" reads as "mentions" (A3).
+ * A row written before Phase 3's migration has no `work` key: it reads false (the migration filled it from `post`).
  */
 export function agentPerms(member: Pick<MemberRow, "permissions">): AgentPermissions {
   const p = (member.permissions && typeof member.permissions === "object" && !Array.isArray(member.permissions)
     ? member.permissions
     : {}) as Record<string, unknown>;
-  return { post: p.post === true, react: p.react === true, scope: scopeOf(p.scope), muted: p.muted === true };
+  return { post: p.post === true, react: p.react === true, work: p.work === true, scope: scopeOf(p.scope), muted: p.muted === true };
 }
 
 /** Any stored scope but "full" or "since_join" reads as "mentions" (also for room_agent_state.scope, a text column). */
 export const scopeOf = (v: unknown): AgentScope => (v === "full" || v === "since_join" ? v : "mentions");
 
-/** The stored shape: exactly these four keys, so agentPerms(row) reads back what was written. */
+/** The stored shape: exactly these five keys, so agentPerms(row) reads back what was written. */
 export const toPermissionsJson = (p: AgentPermissions): AgentPermissions =>
-  ({ post: p.post, react: p.react, scope: p.scope, muted: p.muted });
+  ({ post: p.post, react: p.react, work: p.work, scope: p.scope, muted: p.muted });
 
-export type AgentVerb = "post" | "edit" | "react" | "typing";
+/**
+ * Phase 2's verbs (post, edit, react, typing) and Phase 3's (PHASE3-SPEC C0b): `work` (board, card, doc and canvas
+ * writes), `comment` (card comments), `upvote`, `invite` (create codes), `bring_agent` (add an own agent to the room),
+ * `moderate` (sanctions, lifts, deleting or hiding another's message, patching agents).
+ */
+export const ALL_VERBS = ["post", "edit", "react", "typing", "work", "comment", "upvote", "invite", "bring_agent", "moderate"] as const;
+export type Verb = (typeof ALL_VERBS)[number];
+/** Phase 2's name for the verbs it had; kept so its callers read as before. */
+export type AgentVerb = Verb;
+
+/**
+ * What assertCan is told about the member: which room, who (type and id), the room's permissions for it, and its role
+ * (Phase 3: people's rules are by role). A member handed in without a role reads as a guest, the narrowest: the hub's
+ * typing gate has none and needs none (typing isn't decided by role).
+ */
+export type AssertCanMember = Pick<MemberRow, "roomId" | "memberType" | "memberId" | "permissions"> & { role?: RoomRole };
 
 export const MUTED = "You are muted in this room";
 export const CANT_POST = "You can't post in this room";
 export const CANT_REACT = "You can't react in this room";
+/** Phase 3 C0b's refusals. A slice that calls a verb may say it more exactly; these are the defaults. */
+export const CANT_WORK = "You can't change boards or docs in this room";
+export const CANT_COMMENT = "You can't comment in this room";
+export const CANT_UPVOTE = "You can't upvote in this room";
+export const CANT_INVITE = "Guests can't invite people";
+export const CANT_BRING_AGENT = "Guests can't bring agents";
+export const CANT_MODERATE = "Only the room owner or a mod can do that";
+export const AGENTS_DONT = "Agents can't do that";
 
-/** 403 unless this member may do `verb` here. People pass (their limits are roles, checked where they were). */
-export function assertCan(member: Pick<MemberRow, "memberType" | "permissions">, verb: AgentVerb): void {
-  if (member.memberType !== "agent") return;
+const isMod = (role: RoomRole | undefined) => role === "owner" || role === "mod";
+const notGuest = (role: RoomRole | undefined) => role === "owner" || role === "mod" || role === "member";
+
+/** People's rules (PHASE3-SPEC C0b), by role. Phase 2's verbs pass for every role, as they always did. */
+function personRefusal(role: RoomRole | undefined, verb: Verb): string | null {
+  switch (verb) {
+    case "post": case "edit": case "react": case "typing": case "comment":
+      return null;
+    case "work": return notGuest(role) ? null : CANT_WORK;
+    case "upvote": return notGuest(role) ? null : CANT_UPVOTE;
+    case "invite": return notGuest(role) ? null : CANT_INVITE;
+    case "bring_agent": return notGuest(role) ? null : CANT_BRING_AGENT; // the room's policy still narrows it (rooms/agents.ts)
+    case "moderate": return isMod(role) ? null : CANT_MODERATE;
+  }
+}
+
+/**
+ * Agents' rules (PHASE3-SPEC C0b), after the mute: `work` needs a role other than guest and permissions.work; `comment`
+ * needs work and post; `upvote` needs react; invite, bring_agent and moderate never. Phase 2's post, edit and typing
+ * need post and react needs react, with no role rule (as in Phase 2).
+ */
+function agentRefusal(role: RoomRole | undefined, p: AgentPermissions, verb: Verb): string | null {
+  switch (verb) {
+    case "post": case "edit": case "typing": return p.post ? null : CANT_POST;
+    case "react": return p.react ? null : CANT_REACT;
+    case "work": return p.work && notGuest(role) ? null : CANT_WORK;
+    case "comment": return p.work && notGuest(role) && p.post ? null : CANT_COMMENT;
+    case "upvote": return p.react ? null : CANT_UPVOTE;
+    case "invite": case "bring_agent": case "moderate": return AGENTS_DONT;
+  }
+}
+
+/**
+ * 403 unless this member may do `verb` here. People pass (their limits are roles, checked where they were).
+ * Async from PHASE3-SPEC C0a: `await assertCan(db | tx, member, verb, now)`, every caller converted (REST through
+ * chat/service.ts, the hub's typing path; MCP reaches it through the same services), so M2b's mute check can read the
+ * sanction tables through `db` at `now` without touching a caller. Today neither is read. A test
+ * (core/assert-can-scan.test.ts) fails on any call not preceded by `await` or `return`: a forgotten await would turn
+ * every refusal into an unhandled rejection and let the write through.
+ * C0a repair: `member` carries the room and the member's id as well (AssertCanMember), and the hub calls this for
+ * people's typing too (live/typing-assert-can.test.ts), so M2b's openMute(db, roomId, userId, now) needs nothing more
+ * from any caller.
+ */
+export async function assertCan(
+  _db: Db | Tx, member: AssertCanMember, verb: Verb, _now: Date,
+): Promise<void> {
+  if (member.memberType !== "agent") {
+    const refusal = personRefusal(member.role, verb);
+    if (refusal) throw new HttpError(403, refusal);
+    return; // M2b: a muted person fails every verb (openMute, read through _db at _now)
+  }
   const p = agentPerms(member);
   if (p.muted) throw new HttpError(403, MUTED);
-  if (verb === "react") {
-    if (!p.react) throw new HttpError(403, CANT_REACT);
-    return;
-  }
-  if (!p.post) throw new HttpError(403, CANT_POST); // post, edit and typing all need post
+  const refusal = agentRefusal(member.role, p, verb);
+  if (refusal) throw new HttpError(403, refusal);
 }
 
 // One emoji: an RGI emoji sequence (flags, skin tones and ZWJ families included), so a reaction can't carry text.
@@ -88,12 +167,15 @@ const ALIAS = /^[a-z_][a-z0-9_]*$/;
  * "since_join", reads as `mentions` (`->>` on a non-object is NULL). Times compare at millisecond precision because
  * that is all a JavaScript Date (isVisible's input) holds; Postgres keeps microseconds.
  * Aliases are code constants, never input: anything but a plain lowercase identifier throws.
+ * Always true or false, never NULL (C0b repair, checker finding 2): `->>` on junk permissions is NULL, and an OR of
+ * NULLs and falses is NULL, which a WHERE drops but `NOT (...)`, `= false` or a selected column would misread; the
+ * whole is wrapped in coalesce(..., false). chat/scope.test.ts compares the selected value with isVisible.
  */
 export function visibleSql(m: string, rm: string): SQL {
   if (!ALIAS.test(m) || !ALIAS.test(rm)) throw new Error(`visibleSql: bad alias ${m} / ${rm}`);
   const M = sql.raw(`"${m}"`);
   const R = sql.raw(`"${rm}"`);
-  return sql`(${R}.member_type = 'user'
+  return sql`coalesce((${R}.member_type = 'user'
     or (${M}.author_type = ${R}.member_type and ${M}.author_id = ${R}.member_id)
     or ${R}.permissions->>'scope' = 'full'
     or (date_trunc('milliseconds', ${M}.created_at) >= date_trunc('milliseconds', ${R}.joined_at)
@@ -103,7 +185,7 @@ export function visibleSql(m: string, rm: string): SQL {
                           and vis_mm.member_id = ${R}.member_id)
              or exists (select 1 from messages vis_rt
                         where vis_rt.id = ${M}.reply_to and vis_rt.author_type = ${R}.member_type
-                          and vis_rt.author_id = ${R}.member_id))))`;
+                          and vis_rt.author_id = ${R}.member_id)))), false)`;
 }
 
 /**
@@ -146,4 +228,65 @@ export function isVisible(
   if (ms(meta.createdAt) < ms(member.joinedAt)) return false;
   if (scope === "since_join") return true;
   return meta.mentions.includes(self) || meta.replyToAuthorKey === self;
+}
+
+// ---------------------------------------------------------------- Phase 3 C0b: read scope for cards and docs
+
+/** The units Phase 3 scopes: a card (boards lane) or a doc (docs lane; a canvas is a doc). */
+export type UnitType = "card" | "doc";
+const UNIT_TYPES: readonly UnitType[] = ["card", "doc"];
+
+/**
+ * PHASE3-SPEC C0b: true where unit alias `u` (a `cards` or `docs` row: id, created_at, created_by_type, created_by_id)
+ * is visible to room_members alias `rm` (same room is the caller's join; this decides scope only). People: always.
+ * `full`: always. `since_join`: made at or after its joined_at, or addressed. Any other scope (`{}`, junk, `mentions`,
+ * as agentPerms reads them): addressed. ADDRESSED = a card_assignees row for it (cards only), a unit_mentions row for
+ * the unit, or made by it at or after its joined_at (this stay only, so a re-added agent starts clean). A visible unit
+ * is visible whole. Times compare at millisecond precision, as visibleSql does (a JavaScript Date holds no more).
+ * Aliases are code constants, never input: anything but a plain lowercase identifier throws, as does an unknown type.
+ * Always true or false, never NULL, as visibleSql (coalesce(..., false); core/unit-scope.test.ts selects the value).
+ */
+export function unitVisibleSql(unitType: UnitType, u: string, rm: string): SQL {
+  if (!ALIAS.test(u) || !ALIAS.test(rm)) throw new Error(`unitVisibleSql: bad alias ${u} / ${rm}`);
+  if (!UNIT_TYPES.includes(unitType)) throw new Error(`unitVisibleSql: unknown unit type ${String(unitType)}`);
+  const U = sql.raw(`"${u}"`);
+  const R = sql.raw(`"${rm}"`);
+  const joined = sql`date_trunc('milliseconds', ${U}.created_at) >= date_trunc('milliseconds', ${R}.joined_at)`;
+  const assigned = unitType === "card"
+    ? sql`or exists (select 1 from card_assignees vis_ca
+                     where vis_ca.card_id = ${U}.id and vis_ca.member_type = ${R}.member_type and vis_ca.member_id = ${R}.member_id)`
+    : sql``;
+  return sql`coalesce((${R}.member_type = 'user'
+    or ${R}.permissions->>'scope' = 'full'
+    or (${R}.permissions->>'scope' = 'since_join' and ${joined})
+    or (${U}.created_by_type = ${R}.member_type and ${U}.created_by_id = ${R}.member_id and ${joined})
+    or exists (select 1 from unit_mentions vis_um
+               where vis_um.unit_type = ${sql.raw(`'${unitType}'`)} and vis_um.unit_id = ${U}.id
+                 and vis_um.member_type = ${R}.member_type and vis_um.member_id = ${R}.member_id)
+    ${assigned}), false)`;
+}
+
+/**
+ * What isUnitVisible needs about a card or doc, and what Phase 3's card.* and doc.* events carry as `meta` beside the
+ * event (never serialised to a client): when it was made, who made it (member key), and every member key it is
+ * addressed to (its card_assignees rows, cards only, and its unit_mentions rows).
+ */
+export interface UnitVisibilityMeta {
+  createdAt: Date | string;
+  creatorKey: string;
+  addressed: readonly string[];
+}
+
+/** unitVisibleSql in JavaScript: the same answer for the same member row and unit (core/unit-scope.test.ts). */
+export function isUnitVisible(
+  member: Pick<MemberRow, "memberType" | "memberId" | "permissions" | "joinedAt">, meta: UnitVisibilityMeta,
+): boolean {
+  if (member.memberType === "user") return true;
+  const self = `${member.memberType}:${member.memberId}`;
+  const { scope } = agentPerms(member);
+  if (scope === "full") return true;
+  if (meta.addressed.includes(self)) return true;
+  const joined = ms(meta.createdAt) >= ms(member.joinedAt);
+  if (scope === "since_join" && joined) return true;
+  return meta.creatorKey === self && joined;
 }

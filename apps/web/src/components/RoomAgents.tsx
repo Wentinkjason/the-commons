@@ -1,6 +1,6 @@
 // What: the AGENTS part of the member panel (PHASE2-SPEC A7b item 2). Each agent row says in plain words what it can
-// do (reads everything / since it joined / only when mentioned; can or can't post and react; MUTED). The room's owner
-// and mods get a popover on any agent row: post on/off, react on/off, read scope (full the owner's to give), mute or
+// do (reads everything / since it joined / only when mentioned; can or can't post, react and work; MUTED). The room's
+// owner and mods get a popover on any agent row: post, react and work on/off, read scope (full the owner's to give), mute or
 // unmute, remove (someone else's agent is also blocked), AGENT ACTIVITY; an agent's own owner gets REMOVE on theirs.
 // Destructive actions ask inline (role="alertdialog", focus on CANCEL, Escape cancels). Below the rows: the agents the
 // room holds but that aren't in it (owner and mods: blocked, or out with their standing kept; UNBLOCK), and
@@ -36,7 +36,7 @@ import { AgentActivity } from "./AgentActivity";
 import { AgentSettingsHost, useAgentSettings } from "./RoomAgentSettings";
 import {
   ADD_EXPLAINER, abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock, rowActions, scopeMeaning,
-  scopeWords, siblingNote,
+  scopeWords, siblingNote, toggles,
 } from "./room-agents";
 import "./RoomAgents.css";
 import { NameCardButton } from "./NameCard";
@@ -160,7 +160,7 @@ function AgentRow({ room, agent, state, siblings, ownsAgent, meId, open, onToggl
   onToggle: () => void; onActivity: () => void; onChanged: () => void;
 }) {
   const can = rowActions({ myRole: room.myRole, ownsAgent, dm: room.dm });
-  const perms = agent.agent ?? { post: false, react: false, scope: "mentions" as AgentScope, muted: false };
+  const perms = agent.agent ?? { post: false, react: false, work: false, scope: "mentions" as AgentScope, muted: false };
   return (
     <li className={`ra-agent${agent.online === false ? " offline" : ""}`}>
       <div className="member ra-agent-head">
@@ -230,10 +230,10 @@ function AgentPopover({ room, agent, perms, state, siblings, meId, can, onActivi
       {can.manage && (
         <>
           <div className="ra-toggles">
-            <button type="button" className={`ra-toggle pix${perms.post ? " on" : ""}`} aria-pressed={perms.post} disabled={busy}
-              onClick={() => void change({ post: !perms.post })}>POSTS {perms.post ? "ON" : "OFF"}</button>
-            <button type="button" className={`ra-toggle pix${perms.react ? " on" : ""}`} aria-pressed={perms.react} disabled={busy}
-              onClick={() => void change({ react: !perms.react })}>REACTS {perms.react ? "ON" : "OFF"}</button>
+            {toggles(perms).map((t) => (
+              <button key={t.label.split(" ")[0]} type="button" className={`ra-toggle pix${t.on ? " on" : ""}`} aria-pressed={t.on}
+                disabled={busy} title={t.title} onClick={() => void change(t.patch)}>{t.label}</button>
+            ))}
             <button type="button" className={`ra-toggle pix${perms.muted ? " on warn" : ""}`} aria-pressed={perms.muted} disabled={busy}
               onClick={() => void change({ muted: !perms.muted })}>{perms.muted ? "UNMUTE" : "MUTE"}</button>
           </div>

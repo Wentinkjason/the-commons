@@ -32,6 +32,7 @@ import {
 } from "../core/common.js";
 import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
 import { agentPerms, visibleSql } from "../core/access.js";
+import { nowOf, stamp } from "../core/clock.js";
 
 export const ROOM_NAME_EMPTY = "Room name can't be empty";
 export const ROOM_NAME_LONG = `Room names max out at ${ROOM_NAME_MAX} characters`;
@@ -54,15 +55,24 @@ const INVITE_NOT_FOUND = "That invite doesn't exist";
 // single-table select, and inside this subquery an unqualified "room_id" would bind to m.room_id (always true).
 // Phase 2 A3: only messages the member's read scope shows (core/access.ts visibleSql), so an agent's unread count
 // can't reveal hidden posts; for people visibleSql is true.
-const unreadSql = sql<number>`(
+// Phase 3 C0b (2026-12-02, PHASE3-SPEC "C0b" seams): unreadSql takes the message kinds it counts, chat by default, so a
+// stored system line (B1: messages.kind 'system') is never unread chat; until B1 every row is 'chat' (core/seams.test.ts).
+export type MessageKind = "chat" | "system";
+const MESSAGE_KINDS: readonly MessageKind[] = ["chat", "system"];
+export function unreadSql(kinds: readonly MessageKind[] = ["chat"]) {
+  if (!kinds.length || kinds.some((k) => !MESSAGE_KINDS.includes(k))) throw new Error(`unreadSql: bad kinds ${kinds.join(",")}`);
+  const list = sql.raw(kinds.map((k) => `'${k}'`).join(", ")); // code constants, checked above
+  return sql<number>`(
   select count(*)::int from messages m
   where m.room_id = "room_members"."room_id"
+    and m.kind in (${list})
     and m.deleted_at is null
     and not (m.author_type = "room_members"."member_type" and m.author_id = "room_members"."member_id")
     and ("room_members"."last_read_message_id" is null
          or (m.created_at, m.id) > (select lr.created_at, lr.id from messages lr where lr.id = "room_members"."last_read_message_id"))
     and ${visibleSql("m", "room_members")}
 )`.mapWith(Number);
+}
 
 const lastActivitySql = sql`(select max(m2.created_at) from messages m2 where m2.room_id = "rooms"."id")`;
 
@@ -107,7 +117,7 @@ function toRoom(room: RoomRow, member: MemberRow, unread: number): Room {
 
 async function unreadFor(db: Db, roomId: string, actor: Actor): Promise<number> {
   const [row] = await db
-    .select({ unread: unreadSql })
+    .select({ unread: unreadSql() })
     .from(roomMembers)
     .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)));
   return row?.unread ?? 0;
@@ -129,13 +139,13 @@ export async function createRoom(
   const { room, member, view } = await ctx.db.transaction(async (tx) => {
     const [room] = await tx
       .insert(rooms)
-      .values({ name, description, visibility: input.visibility ?? "private", createdBy: actor.id }) // private unless asked
+      .values({ name, description, visibility: input.visibility ?? "private", createdBy: actor.id, createdAt: stamp(ctx) }) // private unless asked
       .returning();
     const [member] = await tx
       .insert(roomMembers)
-      .values({ roomId: room.id, memberType: actor.type, memberId: actor.id, role: "owner" })
+      .values({ roomId: room.id, memberType: actor.type, memberId: actor.id, role: "owner", joinedAt: stamp(ctx) })
       .returning();
-    await audit(tx, actor, "room.create", meta, room.id, `room:${room.id}`);
+    await audit(tx, ctx, actor, "room.create", meta, room.id, `room:${room.id}`);
     // The event's member view is read here, inside the transaction: a read after commit could fail and turn a room
     // that exists into a 500, and a second CREATE into a second room (review of run 2, finding 6).
     return { room, member, view: await memberView(tx, member) };
@@ -143,7 +153,7 @@ export async function createRoom(
   // Test crew run 2, bug 7: the creator's member.joined, after commit, so the hub subscribes every open socket of
   // theirs (another device, another tab) and the web there adds the room without a reload, as an invite accept does.
   // Nothing after the commit touches the database; publish() is best-effort.
-  await publish(ctx, { event: "member.joined", roomId: room.id, data: view, at: new Date().toISOString() });
+  await publish(ctx, { event: "member.joined", roomId: room.id, data: view, at: nowOf(ctx).toISOString() });
   return toRoom(room, member, 0);
 }
 
@@ -156,7 +166,7 @@ export async function listMyRooms(ctx: Ctx, actor: Actor): Promise<RoomSummary[]
     ? [asc(rooms.name), asc(rooms.id)]
     : [desc(sql`coalesce(${lastActivitySql}, ${rooms.createdAt})`), asc(rooms.name)];
   const rows = await ctx.db
-    .select({ room: rooms, member: roomMembers, unread: unreadSql })
+    .select({ room: rooms, member: roomMembers, unread: unreadSql() })
     .from(roomMembers)
     .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt))) // a deleted room has no members anyway
     .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
@@ -193,7 +203,7 @@ const toInvite = (i: typeof invites.$inferSelect): Invite => ({
   ...(i.expiresAt ? { expiresAt: i.expiresAt.toISOString() } : {}),
 });
 
-const inviteValid = (i: typeof invites.$inferSelect, now = new Date()) =>
+const inviteValid = (i: typeof invites.$inferSelect, now: Date) =>
   (i.expiresAt == null || i.expiresAt.getTime() > now.getTime()) && (i.maxUses == null || i.uses < i.maxUses);
 
 export async function createInvite(
@@ -205,7 +215,7 @@ export async function createInvite(
   if (isDm(room)) throw new HttpError(403, "A direct message can't have more people");
   if (actor.type !== "user") throw new HttpError(403, "Only people can create invites for now"); // invites.created_by -> users
   const code = randomBytes(9).toString("base64url"); // 12 chars, 72 bits
-  const expiresAt = input.expiresIn ? new Date(Date.now() + input.expiresIn * 1000) : null;
+  const expiresAt = input.expiresIn ? new Date(nowOf(ctx).getTime() + input.expiresIn * 1000) : null;
   const inv = await ctx.db.transaction(async (tx) => {
     // Room delete repair (2026-12-02, verifier): the room FOR KEY SHARE first (LOCK ORDER step 1; the invite's foreign
     // key takes the same lock anyway), and a delete that committed since requireMember is the unknown-room 404 here
@@ -215,7 +225,7 @@ export async function createInvite(
       .insert(invites)
       .values({ code, roomId, createdBy: actor.id, maxUses: input.maxUses ?? null, expiresAt })
       .returning();
-    await audit(tx, actor, "invite.create", meta, roomId, `invite:${code}`);
+    await audit(tx, ctx, actor, "invite.create", meta, roomId, `invite:${code}`);
     return inv;
   });
   return toInvite(inv);
@@ -237,7 +247,7 @@ export async function previewInvite(ctx: Ctx, code: string): Promise<InvitePrevi
     code,
     room: { id: row.room.id, name: row.room.name, ...(row.room.description ? { description: row.room.description } : {}) },
     ...(row.invitedBy ? { invitedBy: row.invitedBy } : {}),
-    valid: inviteValid(row.invite),
+    valid: inviteValid(row.invite, nowOf(ctx)),
   };
 }
 
@@ -258,7 +268,7 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
       .where(and(eq(roomMembers.roomId, inv.roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
       .limit(1);
     if (already.length) return { roomId: inv.roomId, joined: null }; // re-accepting doesn't burn a use
-    if (!inviteValid(inv)) throw new HttpError(410, INVITE_GONE);
+    if (!inviteValid(inv, nowOf(ctx))) throw new HttpError(410, INVITE_GONE);
     // Conditional increment: two people racing for the last use can't both get in.
     const bumped = await tx
       .update(invites)
@@ -268,14 +278,14 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
     if (!bumped.length) throw new HttpError(410, INVITE_GONE);
     const [joined] = await tx
       .insert(roomMembers)
-      .values({ roomId: inv.roomId, memberType: actor.type, memberId: actor.id, role: "member" })
+      .values({ roomId: inv.roomId, memberType: actor.type, memberId: actor.id, role: "member", joinedAt: stamp(ctx) })
       .returning();
-    await audit(tx, actor, "invite.accept", meta, inv.roomId, `invite:${code}`);
+    await audit(tx, ctx, actor, "invite.accept", meta, inv.roomId, `invite:${code}`);
     return { roomId: inv.roomId, joined };
   });
   if (result.joined) {
     const member = await memberView(ctx.db, result.joined);
-    await publish(ctx, { event: "member.joined", roomId: result.roomId, data: member, at: new Date().toISOString() });
+    await publish(ctx, { event: "member.joined", roomId: result.roomId, data: member, at: nowOf(ctx).toISOString() });
   }
   return getRoom(ctx, actor, result.roomId);
 }
@@ -305,7 +315,7 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
     const view = await memberView(tx, myRow); // the role as it stood at the leave, not as requireMember read it
     const gone = await tx.delete(roomMembers).where(meNow).returning({ id: roomMembers.memberId });
     if (!gone.length) throw new HttpError(404, ROOM_NOT_FOUND); // H5: no audit row or member.left for a leave that wasn't
-    await audit(tx, actor, "member.leave", meta, roomId, keyOf(actor));
+    await audit(tx, ctx, actor, "member.leave", meta, roomId, keyOf(actor));
     if (actor.type === "agent") {
       await dropAgentRows(tx, roomId, [actor.id]); // its notifications for the room
       return { view, agentsGone: [] };
@@ -313,11 +323,11 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
     const mine = await ownedAgentRows(tx, roomId, actor.id);
     const views = await Promise.all(mine.map((m) => memberView(tx, m)));
     await dropAgentRows(tx, roomId, mine.map((m) => m.memberId));
-    for (const m of mine) await audit(tx, actor, "room.agent.remove", meta, roomId, `agent:${m.memberId}`);
+    for (const m of mine) await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${m.memberId}`);
     return { view, agentsGone: views };
   });
   // The websocket hub drops the leaver's subscription to this room when it sees this event.
-  await publish(ctx, { event: "member.left", roomId, data: view, at: new Date().toISOString() });
+  await publish(ctx, { event: "member.left", roomId, data: view, at: nowOf(ctx).toISOString() });
   if (actor.type === "agent") await announceAgentAccess(ctx, actor.id, "membership", roomId);
   await announceRemoved(ctx, roomId, agentsGone);
 }
@@ -378,18 +388,18 @@ export async function changeRole(
     if (role === "owner") {
       const [stepped] = await tx.update(roomMembers).set({ role: "mod" }).where(meWhere).returning();
       if (!stepped) throw new HttpError(404, ROOM_NOT_FOUND);
-      await audit(tx, actor, "member.role", meta, roomId, `${keyOf(actor)}:mod`);
+      await audit(tx, ctx, actor, "member.role", meta, roomId, `${keyOf(actor)}:mod`);
       views.push(await memberView(tx, stepped));
     }
     const [updated] = await tx.update(roomMembers).set({ role }).where(themWhere).returning();
     if (!updated) throw new HttpError(404, NO_SUCH_MEMBER);
-    await audit(tx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
+    await audit(tx, ctx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
     views.push(await memberView(tx, updated));
     return { views, wrote: true };
   });
   const last = changed.views[changed.views.length - 1];
   if (!changed.wrote) return last; // H5: the same-role no-op, as above: no event
-  const at = new Date().toISOString();
+  const at = nowOf(ctx).toISOString();
   for (const view of changed.views) await publish(ctx, { event: "member.updated", roomId, data: view, at });
   if (them.memberType === "agent") await announceAgentAccess(ctx, them.memberId, "permissions", roomId); // A2: its standing changed
   return last;

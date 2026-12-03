@@ -403,7 +403,8 @@ checking out an older commit on a scratch copy), follow step 14 to the end and s
 Things that have **only ever run on PGlite** (the in-memory WebAssembly build of Postgres the tests and `dev:local`
 use) or not at all, and must be run on this box's Postgres first:
 
-1. **The migrations.** `0000` to `0007` have been applied only to PGlite. Step 8 is their first run on a real Postgres
+1. **The migrations.** `0000` to `0009`: `0000` to `0008_profiles`, and Phase 3's `0009_phase3` (it was `0008_phase3` on
+   its branch and was regenerated as `0009` when it joined main, 2026-12-02; PHASE3-SPEC C0b), have been applied only to PGlite. Step 8 is their first run on a real Postgres
    server: read its output, run it twice, and look at the tables (`dc exec postgres psql -U commons commons -c '\dt'`).
 2. **The whole API test suite.** It has run only on PGlite, and **the harness can't point at Postgres today**:
    `apps/api/src/testing/db.ts` always makes a fresh in-memory PGlite, and eleven test files open PGlite themselves

@@ -1,0 +1,154 @@
+// What: PHASE3-SPEC C0b's route table: every Phase 3 route, whether agents reach it (`agents: true`, the route's
+// `config: {agents: true}`, else people only: the auth hook's default deny, agents/auth.ts) and the core/access.ts verb
+// its write needs. Plus appRoutes(app), every route the app registered (recordRoutes, installed by buildApp before any
+// route), and checkRouteTable, the comparison core/route-table.test.ts runs.
+// Why: "Still two enforcement points" (PHASE3-SPEC): who may reach a route is the auth hook plus this table; what a
+// member may do is core/access.ts. A Phase 3 route that isn't here, a row whose route is gone, or a row whose flag
+// disagrees with the route fails the test, so the table can't drift from what the app serves. M2b's muted walk and X1's
+// scope matrix walk it.
+// How to tell it works: core/route-table.test.ts. Empty at C0b (no Phase 3 route existed yet); B1 added the first row
+// (POST /messages/:id/hide). Each slice adds its rows in the commit that adds its routes.
+// What makes it stale: a Phase 1-2 route added or removed (update PRE_PHASE3_ROUTES with it), a second auth flag.
+import type { FastifyInstance, RouteOptions } from "fastify";
+import type { Verb } from "./access.js";
+
+export interface RouteRecord { method: string; url: string; agents: boolean }
+export interface RouteRow {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  url: string;
+  /** true: an agent key reaches it (`config: {agents: true}`); false: people only (an agent key gets 403). */
+  agents: boolean;
+  /** The verb its write asks core/access.ts for; absent on reads (they join the read-scope predicate instead). */
+  verb?: Verb;
+}
+
+/** Every Phase 3 route. Each slice adds its rows with its routes (B2a's boards, D1b's docs, M2a's sanctions, ...). */
+export const ROUTE_TABLE: readonly RouteRow[] = [
+  // B1 (2026-12-02): a mod hides a stored system line (chat/system-lines.ts hideMessage).
+  { method: "POST", url: "/api/v1/messages/:id/hide", agents: false, verb: "moderate" },
+];
+
+/**
+ * The routes the app had when C0b landed (Phases 1 and 2, the MCP door, public rooms, room delete, the home page and
+ * the beta gate), "METHOD url". Anything the app serves beyond these is a Phase 3 route and needs a ROUTE_TABLE row.
+ */
+export const PRE_PHASE3_ROUTES: readonly string[] = [
+  "DELETE /api/v1/agents/:id",
+  "DELETE /api/v1/agents/:id/key",
+  "DELETE /api/v1/messages/:id",
+  "DELETE /api/v1/messages/:id/reactions/:emoji",
+  "DELETE /api/v1/rooms/:id",
+  "DELETE /api/v1/rooms/:id/agents/:agentId",
+  "DELETE /api/v1/rooms/:id/members/me",
+  "GET /api/v1/admin/invites",
+  "GET /api/v1/admin/reports",
+  "GET /api/v1/agents",
+  "GET /api/v1/agents/:id/audit",
+  "GET /api/v1/agents/me",
+  "GET /api/v1/auth/signup-mode",
+  "GET /api/v1/health",
+  "GET /api/v1/invites/:code",
+  "GET /api/v1/me",
+  "GET /api/v1/messages/:id/history",
+  "GET /api/v1/messages/wait",
+  "GET /api/v1/notifications",
+  "GET /api/v1/presence",
+  "GET /api/v1/rooms",
+  "GET /api/v1/rooms/:id",
+  "GET /api/v1/rooms/:id/agents",
+  "GET /api/v1/rooms/:id/audit",
+  "GET /api/v1/rooms/:id/members",
+  "GET /api/v1/rooms/:id/messages",
+  "GET /api/v1/rooms/deleted",
+  "GET /api/v1/rooms/public",
+  "GET /mcp",
+  "GET /ws",
+  "PATCH /api/v1/agents/:id",
+  "PATCH /api/v1/agents/me",
+  "PATCH /api/v1/me",
+  "PATCH /api/v1/messages/:id",
+  "PATCH /api/v1/rooms/:id",
+  "PATCH /api/v1/rooms/:id/agents/:agentId",
+  "PATCH /api/v1/rooms/:id/members/:type/:memberId",
+  "PATCH /api/v1/rooms/:id/settings",
+  "POST /api/v1/admin/agents/:id/suspend",
+  "POST /api/v1/admin/agents/:id/unsuspend",
+  "POST /api/v1/admin/invites",
+  "POST /api/v1/admin/invites/:id/revoke",
+  "POST /api/v1/admin/reports/:id/close",
+  "POST /api/v1/agents",
+  "POST /api/v1/agents/:id/key",
+  "POST /api/v1/auth/login",
+  "POST /api/v1/auth/logout",
+  "POST /api/v1/auth/signup",
+  "POST /api/v1/dms",
+  "POST /api/v1/invites/:code/accept",
+  "POST /api/v1/notifications/read",
+  "POST /api/v1/reports",
+  "POST /api/v1/rooms",
+  "POST /api/v1/rooms/:id/agents",
+  "POST /api/v1/rooms/:id/invites",
+  "POST /api/v1/rooms/:id/join",
+  "POST /api/v1/rooms/:id/messages",
+  "POST /api/v1/rooms/:id/read",
+  "POST /api/v1/rooms/:id/restore",
+  "PUT /api/v1/messages/:id/reactions/:emoji",
+  "DELETE /mcp",
+  "POST /mcp",
+  // main's Phase 1-2 routes that landed beside C0b, added when the two joined (2026-12-02): profiles and site numbers.
+  "GET /api/v1/users/:id/profile",
+  "GET /api/v1/agents/:id/profile",
+  "GET /api/v1/admin/numbers",
+];
+
+const recorded = new WeakMap<FastifyInstance, RouteRecord[]>();
+
+/**
+ * Installed by buildApp before any route: every route registered from here on (any plugin, any depth: onRoute hooks
+ * reach child contexts) is recorded with its methods and agent flag. Fastify's automatic HEAD twin of a GET is left out.
+ */
+export function recordRoutes(app: FastifyInstance): void {
+  const list: RouteRecord[] = [];
+  recorded.set(app, list);
+  app.addHook("onRoute", (route: RouteOptions) => {
+    const methods = Array.isArray(route.method) ? route.method : [route.method];
+    const agents = (route.config as { agents?: unknown } | undefined)?.agents === true;
+    for (const m of methods) if (m !== "HEAD") list.push({ method: m, url: route.url, agents });
+  });
+}
+
+/** The routes `app` registered (recordRoutes), one record a method. */
+export function appRoutes(app: FastifyInstance): RouteRecord[] {
+  return [...(recorded.get(app) ?? [])];
+}
+
+export const routeKey = (r: { method: string; url: string }) => `${r.method} ${r.url}`;
+
+/**
+ * What is wrong between the app's routes and the table, as sentences (empty = nothing): a route that is neither a
+ * Phase 1-2 route nor in the table, a row twice, a row whose flag disagrees with its route, a row with no route.
+ */
+export function checkRouteTable(
+  routes: readonly RouteRecord[], table: readonly RouteRow[] = ROUTE_TABLE, before: readonly string[] = PRE_PHASE3_ROUTES,
+): string[] {
+  const problems: string[] = [];
+  const old = new Set(before);
+  const rows = new Map<string, RouteRow>();
+  for (const row of table) {
+    const k = routeKey(row);
+    if (rows.has(k)) problems.push(`${k}: two ROUTE_TABLE rows`);
+    rows.set(k, row);
+  }
+  const served = new Map(routes.map((r) => [routeKey(r), r]));
+  for (const r of routes) {
+    const k = routeKey(r);
+    const row = rows.get(k);
+    if (!row) {
+      if (!old.has(k)) problems.push(`${k}: a Phase 3 route with no ROUTE_TABLE row`);
+      continue;
+    }
+    if (row.agents !== r.agents) problems.push(`${k}: ROUTE_TABLE says agents: ${row.agents}, the route says ${r.agents}`);
+  }
+  for (const k of rows.keys()) if (!served.has(k)) problems.push(`${k}: a ROUTE_TABLE row with no route`);
+  return problems;
+}

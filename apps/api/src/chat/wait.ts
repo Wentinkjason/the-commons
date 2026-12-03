@@ -59,6 +59,7 @@ import { HttpError } from "../errors.js";
 import { ROOM_NOT_FOUND, canonId, isUuid, requireActor, type Ctx } from "../core/common.js";
 import { visibleSql } from "../core/access.js";
 import { loadCursorKeys, openCursorFor, sealCursor, type CursorKeys } from "./cursor.js";
+import type { Clocked } from "../core/clock.js";
 import { AGENT_LIMITS, type AgentLimits } from "../core/limits.js";
 import type { AgentAccessReason, EventBus } from "../live/bus.js";
 import { INVALID_KEY } from "../agents/auth.js";
@@ -177,10 +178,10 @@ export class MessageWaits {
   }
 
   /** The cursor keys (chat/cursor.ts), read from the database once per registry; a failed read is tried again next time. */
-  cursorKeys(db: Db): Promise<CursorKeys> {
+  cursorKeys(db: Db, clock: Clocked = {}): Promise<CursorKeys> {
     let p = this.keys.get(db);
     if (!p) {
-      p = loadCursorKeys(db);
+      p = loadCursorKeys(db, clock);
       this.keys.set(db, p);
       p.catch(() => this.keys.delete(db));
     }
@@ -351,7 +352,7 @@ async function answer(db: Db, actor: Actor, rows: MessageRow[], cursor: string, 
  */
 export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Actor, q: WaitQuery, io: WaitIo = {}): Promise<WaitResult> {
   if (actor.type !== "agent") throw new HttpError(403, PEOPLE_USE_SOCKET);
-  const keys = await waits.cursorKeys(ctx.db);
+  const keys = await waits.cursorKeys(ctx.db, ctx);
   // A parameter given twice is that parameter's own 400 (repair 2026-12-02), asked in this order before anything is read.
   const rawCursor = single(q.cursor, BAD_CURSOR);
   const rawTimeout = single(q.timeout, BAD_TIMEOUT);

@@ -14,6 +14,7 @@ import type { Db } from "../db/index.js";
 import { agents, roomMembers, rooms, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, isUuid, keyOf, memberView, publish, type Ctx, type RequestMeta } from "../core/common.js";
+import { nowOf, stamp } from "../core/clock.js";
 import { getRoom } from "../rooms/service.js";
 
 /** Same answer for "no such user" and "you share no room with them": a stranger can't probe which ids exist. */
@@ -73,18 +74,19 @@ export async function openDm(ctx: Ctx, actor: Actor, target: Actor, meta: Reques
   const created = await ctx.db.transaction(async (tx) => {
     const [room] = await tx
       .insert(rooms)
-      .values({ name: DM_STORED_NAME, visibility: "private", createdBy: actor.id, settings: { dm: true }, dmKey })
+      .values({ name: DM_STORED_NAME, visibility: "private", createdBy: actor.id, settings: { dm: true }, dmKey, createdAt: stamp(ctx) })
       .onConflictDoNothing({ target: rooms.dmKey })
       .returning({ id: rooms.id });
     if (!room) return null; // someone else opened this pair's DM a moment ago
+    const joined = stamp(ctx); // one time for both, as the column default gave them
     const members = await tx
       .insert(roomMembers)
       .values([
-        { roomId: room.id, memberType: target.type, memberId: target.id, role: DM_ROLE },
-        { roomId: room.id, memberType: actor.type, memberId: actor.id, role: DM_ROLE },
+        { roomId: room.id, memberType: target.type, memberId: target.id, role: DM_ROLE, joinedAt: joined },
+        { roomId: room.id, memberType: actor.type, memberId: actor.id, role: DM_ROLE, joinedAt: joined },
       ])
       .returning();
-    await audit(tx, actor, "dm.open", meta, room.id, keyOf(target));
+    await audit(tx, ctx, actor, "dm.open", meta, room.id, keyOf(target));
     return { roomId: room.id, members };
   });
 
@@ -98,7 +100,7 @@ export async function openDm(ctx: Ctx, actor: Actor, target: Actor, meta: Reques
   // `joins` (live/bus.ts) puts BOTH members' open sockets in the room before the first event goes out, so each
   // person hears both joins once (test crew run 1, bug 21: the opener used to miss the other person's), and the
   // other person's screen learns about the DM and streams it without a reload.
-  const at = new Date().toISOString();
+  const at = nowOf(ctx).toISOString();
   const joins = created.members.map((m) => keyOf({ type: m.memberType, id: m.memberId }));
   for (const m of created.members) {
     await publish(ctx, { event: "member.joined", roomId: created.roomId, data: await memberView(ctx.db, m), at, joins });

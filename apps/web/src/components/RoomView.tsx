@@ -2,7 +2,8 @@
 // top), reactions, reply quotes, the "X is typing…" line and the composer.
 // Pages come newest-first from the API (spec S3); the feed keeps them oldest-first for display.
 // member.joined/left over the socket become a JoinedDialog line (client-side only: the API doesn't store
-// system messages, so they show for whoever was watching, not after a reload). The INVITE button makes a
+// join and leave lines, so they show for whoever was watching, not after a reload; B1's stored lines for boards, cards
+// and docs come in pages and draw as SystemLine). The INVITE button makes a
 // link (POST /rooms/:id/invites) for anyone but guests; without it the real API had no way to invite.
 // S7: names/avatars on messages, quotes, the typing line and the reply bar come from the CURRENT member list
 // (kept live by member.updated), falling back to the name stored on the message (live/members.ts).
@@ -18,7 +19,7 @@
 // Test crew run 2 (bug 16): the @mention highlight uses the shared rule the API notifies with (mention-highlight.ts).
 // Room delete (2026-12-02): the owner's ⚙ menu in the header holds DELETE ROOM (components/RoomDelete.tsx).
 // Public rooms (2026-12-02): a PUBLIC / PRIVATE tag after the room's name, and MAKE PUBLIC… / MAKE PRIVATE in that menu.
-import type { Author, Invite, MentionRef, MessageView, Room, RoomMember, TypingEvent } from "@commons/shared";
+import { isDrawnSystemLine, type Author, type Invite, type MentionRef, type MessageView, type Room, type RoomMember, type TypingEvent } from "@commons/shared";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import { Avatar } from "./Avatar";
@@ -38,6 +39,9 @@ import { useCompactTag } from "./compact-tag";
 // A7b (2026-12-02): an agent's permission change draws a line in the feed (live/agent-lines.ts), and the room's owner
 // and mods open a message's history from its "(edited)" marker (MessageHistory.tsx).
 import { EditedMark } from "./MessageHistory";
+// PHASE3-SPEC B1 (2026-12-02): stored system lines ("Jason moved card #12") drawn from their kind and ids.
+import { SystemLine } from "./SystemLine";
+import { ReplyQuote } from "./ReplyQuote";
 import { isAgentLine, mergeLines, useAgentLines } from "../live/agent-lines";
 // Profiles (2026-12-02): a message's author name and avatar open the name card (NameCard.tsx).
 import { NameCardButton } from "./NameCard";
@@ -338,14 +342,20 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
               <span className="pix muted">★ THE BEGINNING OF {room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
             )}
         </div>
-        {!loading && !hasMore && messages.every((m) => m.system) && <EmptyState art="empty-room" title="Nothing said here yet. Say hi!" />}{/* Home page (2026-12-02) */}
+        {/* Home page (2026-12-02). PHASE3-SPEC B1 (decided 2026-12-02, checker's question): a stored line is not "something
+            said" (it is never unread either), so a room with only "X made a board" still shows the empty state. */}
+        {!loading && !hasMore && messages.every((m) => m.system) && <EmptyState art="empty-room" title="Nothing said here yet. Say hi!" />}
 
         {items.map((m, i) => {
           const prev = items[i - 1];
           const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
           const divider = newDay && <div className="daydiv pix"><span>{dayLabel(m.createdAt)}</span></div>;
           if (isAgentLine(m)) return <Fragment key={m.id}>{divider}<div className="agent-line" role="status">{m.line}</div></Fragment>;
-          if (m.system) {
+          // PHASE3-SPEC B1: a stored line (or a hidden one) from its kind and ids (SystemLine); never a chat bubble.
+          if (m.system && !isDrawnSystemLine(m.system)) {
+            return <Fragment key={m.id}>{divider}<SystemLine m={m} members={members} /></Fragment>;
+          }
+          if (m.system && isDrawnSystemLine(m.system)) {
             return (
               <Fragment key={m.id}>
                 {divider}
@@ -369,12 +379,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                   <Avatar name={shown.name} isAgent={m.author.isAgent} avatar={shown.avatar} size={40} />
                 </NameCardButton>
                 <div className="msg-main">
-                  {m.replyTo && (
-                    <div className="quote">
-                      <span className="quote-arrow">↪</span>
-                      {quoted ? <><b>{authorShown(quoted.author, authors).name}</b>{quoted.author.isAgent && <AgentBadge who={quoted.author} showOwner={false} focusable={false} />} {quoted.deleted ? "(deleted)" : quoted.body}</> : <i>an earlier message</i>}
-                    </div>
-                  )}
+                  {m.replyTo && <ReplyQuote quoted={quoted} authors={authors} />}
                   <div className="msg-head">
                     <NameCardButton who={{ ...m.author, name: shown.name, avatar: shown.avatar }} className="who">{shown.name}</NameCardButton>
                     {m.author.isAgent && <AgentBadge who={m.author} />}

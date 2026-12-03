@@ -1,0 +1,29 @@
+// What: PHASE3-SPEC C0b's additive shared contract, the parts that are values rather than types: the Phase 3 event names
+// in EVENTS (card.updated still reserved as it was), the notification kinds, the system-line kinds and the caps the
+// lanes share. The types themselves are checked by `npm run typecheck` (API and web compile against them, the web's
+// stubs included).
+// Why: three lanes build against these names side by side; one list means nobody spells an event twice.
+// How to tell it works: `npm test -w packages/shared`.
+// What makes it stale: a slice that needs an event or kind this lacks (add it here first, then use it).
+import { describe, expect, it } from "vitest";
+import { EVENTS, NOTIFICATION_KINDS, PHASE3_EVENTS, SYSTEM_LINE_KINDS } from "../src/index.js";
+
+describe("Phase 3 contract (C0b)", () => {
+  it("EVENTS gains Phase 3's events once each; card.updated stays where it was", () => {
+    const want = [
+      "board.created", "board.updated", "board.reset", "card.created", "card.updated", "comment.created", "comment.edited",
+      "comment.deleted", "doc.created", "doc.updated", "doc.deleted", "upvote.changed", "moderation.changed",
+    ];
+    expect([...PHASE3_EVENTS].sort()).toEqual([...want].sort());
+    for (const e of want) expect(EVENTS.filter((x) => x === e), e).toHaveLength(1);
+    expect(new Set(EVENTS).size).toBe(EVENTS.length);
+  });
+
+  it("notification kinds and stored system-line kinds", () => {
+    expect([...NOTIFICATION_KINDS].sort()).toEqual(["card.assigned", "card.comment", "card.mention", "mention", "moderation"]);
+    expect([...SYSTEM_LINE_KINDS].sort()).toEqual([
+      "board.created", "card.archived", "card.assigned", "card.created", "card.moved", "doc.created", "doc.deleted", "doc.edited",
+      "doc.restored",
+    ]);
+  });
+});

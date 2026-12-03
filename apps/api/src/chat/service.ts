@@ -35,13 +35,20 @@
 // Phase 2 A4b: postMessage takes the message-order lock right before its insert (takeMessageOrder: seq order is commit
 // order, so the wait's seq cursor never skips a message; 2 s on it is 503), and messageViews builds what the pages and
 // the wait (chat/wait.ts) show of a row (chat/wait.test.ts, core/lock-order.test.ts).
+// Phase 3 C0b (2026-12-02, PHASE3-SPEC "C0b" seams): postMessage writes its mention and notification rows through
+// notifications/write.ts addressMembers (which asks canNotify for each target) and runs chat/hooks.ts's post hooks
+// (validate, in-transaction, after-commit); deleteMessage runs the delete hooks in its transaction (core/seams.test.ts,
+// notifications/can-notify.test.ts).
+// Phase 3 B1 (2026-12-02, PHASE3-SPEC "B1"): a stored system line (messages.kind 'system', written only by
+// chat/system-lines.ts postSystemLine) pages and waits like any message (toView draws it from its `system`, or as hidden);
+// edit, delete and react on one are 409 SYSTEM_LINE_FIXED for everyone (chat/system-lines.test.ts).
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
-  MAX_MENTIONS, containsAgentKey, findMentionSpans, type Actor, type MentionRef, type MessagePage, type MessageView,
-  type PostMessageRequest, type PostedMessage, type Reaction,
+  HIDDEN_LINE_BODY, MAX_MENTIONS, containsAgentKey, findMentionSpans, type Actor, type MentionRef, type MessagePage,
+  type MessageView, type PostMessageRequest, type PostedMessage, type Reaction, type StoredSystemLine,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { agents, messageMentions, messages, notifications, reactions, roomMembers } from "../db/schema.js";
+import { agents, messageMentions, messages, reactions, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { isBlankText } from "../core/text.js";
 import {
@@ -56,6 +63,9 @@ import { canonEmoji, loadTallies, personalize, validEmoji, type ReactionBusData 
 import { excerptOf, publishCreated, type NotificationRow } from "../notifications/service.js";
 import { reserveReaction, reserveWrite } from "../core/limits.js";
 import { saveRevision } from "../audit/service.js";
+import { nowOf, stamp } from "../core/clock.js";
+import { addressMembers } from "../notifications/write.js";
+import { postHookRun, runDeleteHooks } from "./hooks.js";
 
 export const MAX_BODY = 4000;
 export const DEFAULT_PAGE = 50;
@@ -66,6 +76,11 @@ export const REPLY_NOT_HERE = "replyTo is not a message in this room";
 export const READ_NOT_HERE = "messageId is not a message in this room";
 export const KEY_IN_BODY = "Messages can't carry an agent key";
 export const TOO_LONG = `Messages max out at ${MAX_BODY} characters`;
+/** PHASE3-SPEC B1: edit, delete and react (and P1's upvote) on a stored system line, for everyone. */
+export const SYSTEM_LINE_FIXED = "System lines can't be changed";
+const refuseSystemLine = (m: Pick<MessageRow, "kind">) => {
+  if (m.kind === "system") throw new HttpError(409, SYSTEM_LINE_FIXED);
+};
 
 /**
  * The one message-body rule (PHASE1-SPEC S3, PHASE2-SPEC security notes), for post and edit, people and agents alike:
@@ -86,7 +101,25 @@ function messageBody(raw: string, emptyMessage: string): string {
 export type MessageRow = typeof messages.$inferSelect;
 type AuthorLike = MessageView["author"];
 
-function toView(m: MessageRow, author: AuthorLike): MessageView {
+/**
+ * PHASE3-SPEC B1: a stored system line pages as its `system` ({kind, ...ids}, as stored) and its fixed body; a hidden
+ * one as `hidden: true`, `system: {kind: "hidden"}` and HIDDEN_LINE_BODY, for everyone (its seq and place are kept).
+ */
+export const isSystemRow = (m: Pick<MessageRow, "kind">) => m.kind === "system";
+
+export function toView(m: MessageRow, author: AuthorLike): MessageView {
+  if (isSystemRow(m)) {
+    const hidden = m.hiddenAt != null;
+    return {
+      id: m.id,
+      roomId: m.roomId,
+      author,
+      body: hidden ? HIDDEN_LINE_BODY : m.body,
+      createdAt: m.createdAt.toISOString(),
+      system: hidden ? { kind: "hidden" } : (m.system as StoredSystemLine),
+      ...(hidden ? { hidden: true as const } : {}),
+    };
+  }
   const deleted = m.deletedAt != null;
   return {
     id: m.id,
@@ -120,8 +153,8 @@ async function loadAgentMentions(db: Db, messageIds: string[]): Promise<Map<stri
   return out;
 }
 
-const withAgentMentions = <V extends MessageView>(v: V, ids: string[] | undefined): V =>
-  ids?.length && !v.deleted ? { ...v, agentMentions: ids } : v;
+export const withAgentMentions = <V extends MessageView>(v: V, ids: string[] | undefined): V =>
+  ids?.length && !v.deleted && !v.hidden ? { ...v, agentMentions: ids } : v;
 
 /**
  * A3: true where the "messages" row (the outer table, by that name) is visible to `actor` in its own room. For a person
@@ -167,7 +200,7 @@ function withoutReplyTo<V extends MessageView>(v: V): V {
  * The message plus the caller's membership in its room; 404 if either is missing (no existence leak), and (A3) 404 when
  * the caller's read scope hides it: an agent can't learn that a hidden message exists by editing or reacting to it.
  */
-async function messageForMember(db: Db, actor: Actor, messageId: string): Promise<{ msg: MessageRow; member: MemberRow }> {
+export async function messageForMember(db: Db, actor: Actor, messageId: string): Promise<{ msg: MessageRow; member: MemberRow }> {
   // Callers use msg.id (stored, canonical) from here on, never the request's spelling.
   if (!isUuid(messageId)) throw new HttpError(404, MESSAGE_NOT_FOUND);
   const [row] = await db
@@ -190,7 +223,7 @@ async function messageForMember(db: Db, actor: Actor, messageId: string): Promis
  * deleted room with a 2xx. Under this lock a delete either finished first (deleted_at set: the unknown-message 404,
  * the answer every message route gives for a deleted room) or waits for this write (its FOR UPDATE conflicts).
  */
-async function shareMessageRoom(tx: Tx, roomId: string): Promise<void> {
+export async function shareMessageRoom(tx: Tx, roomId: string): Promise<void> {
   try {
     await shareRoom(tx, roomId);
   } catch (err) {
@@ -199,13 +232,14 @@ async function shareMessageRoom(tx: Tx, roomId: string): Promise<void> {
   }
 }
 
-const now = () => new Date().toISOString();
+/** An event's `at`: the app clock's time (PHASE3-SPEC C0a). */
+export const eventAt = (ctx: Ctx) => nowOf(ctx).toISOString();
 
 /**
  * A4a: the meta a message or reaction event carries beside it (live/meta.ts), read after commit. A failed read gives
  * none, which only keeps the event from agent sockets (the hub's default); people's sockets get it either way.
  */
-const metaOf = (ctx: Ctx, m: MessageRow): Promise<EventMeta | undefined> => eventMeta(ctx.db, m).catch(() => undefined);
+export const metaOf = (ctx: Ctx, m: MessageRow): Promise<EventMeta | undefined> => eventMeta(ctx.db, m).catch(() => undefined);
 
 // ---------------------------------------------------------------- reads
 
@@ -327,7 +361,7 @@ export const POSTS_BUSY = "Too many messages at once, try again in a moment";
 
 const pgCode = (e: unknown): unknown => (e as { code?: unknown })?.code ?? (e as { cause?: { code?: unknown } })?.cause?.code;
 
-async function takeMessageOrder(tx: Tx): Promise<void> {
+export async function takeMessageOrder(tx: Tx): Promise<void> {
   const res = (await tx.execute(sql`select current_setting('lock_timeout') as prev`)) as unknown as { rows?: { prev: string }[] } & { prev: string }[];
   const prev = (res.rows ?? res)[0]?.prev ?? "0";
   await tx.execute(sql`select set_config('lock_timeout', ${MESSAGE_ORDER_WAIT}, true)`);
@@ -369,7 +403,7 @@ export async function postMessage(
   input = { ...input, replyTo: canonId(input.replyTo) };
   const { room, member: me } = await requireMember(ctx.db, roomId, actor);
   roomId = room.id;
-  assertCan(me, "post"); // Phase 2 A2: a muted agent, or one without post, is 403
+  await assertCan(ctx.db, me, "post", nowOf(ctx)); // Phase 2 A2: a muted agent, or one without post, is 403
   const body = messageBody(input.body, "Message is empty");
   // A3: a reply target the poster's read scope hides is the same 400 as one that isn't here.
   if (input.replyTo !== undefined && !(await visibleInRoom(ctx.db, actor, roomId, input.replyTo))) {
@@ -394,10 +428,14 @@ export async function postMessage(
   for (const m of [...refs, ...typed.map((t): MentionRef => ({ type: "user", id: t.id }))]) {
     if (keyOf(m) !== keyOf(actor)) mentioned.set(keyOf(m), m);
   }
+  // PHASE3-SPEC C0b: the registered post hooks (chat/hooks.ts) check the request now, before a write slot is taken.
+  const hooks = postHookRun({ actor, roomId, member: me, input });
+  await hooks.validate(ctx);
 
   // A5a: an agent's post is counted (and may be 429) here, after every cheap check; refunded if the transaction throws.
   const slot = await reserveWrite(ctx, actor, author.ownerId, roomId, "post");
   let created: NotificationRow[] = []; // S5/A4b: pushed live to each mentioned member (person or agent) after commit
+  let addressed: MentionRef[] = []; // C0b: the members canNotify let this post address (notifications/write.ts)
   const msg = await ctx.db.transaction(async (tx) => {
     // LOCK ORDER (core/common.ts): the room row first (FOR KEY SHARE: posts don't block each other, a writer of the
     // room's members excludes us), then the agents mentioned, then their member rows. Before 2026-12-02 the member
@@ -437,30 +475,29 @@ export async function postMessage(
     await takeMessageOrder(tx); // A4b: from here to commit, one post at a time, so seq order is commit order
     const [msg] = await tx
       .insert(messages)
-      .values({ roomId, authorType: actor.type, authorId: actor.id, body, replyTo: input.replyTo ?? null })
+      .values({ roomId, authorType: actor.type, authorId: actor.id, body, replyTo: input.replyTo ?? null, createdAt: stamp(ctx) })
       .returning();
     const targets = [...mentioned.values()];
     if (targets.length) {
-      await tx
-        .insert(messageMentions)
-        .values(targets.map((m) => ({ messageId: msg.id, memberType: m.type, memberId: m.id })))
-        .onConflictDoNothing();
+      // PHASE3-SPEC C0b: the one writer of mention and notification rows, which asks canNotify for each target.
       const payload = { roomId, messageId: msg.id, by: author, excerpt: excerptOf(body) };
-      created = await tx.insert(notifications).values(
-        targets.map((m) => ({ ...(m.type === "agent" ? { agentId: m.id } : { userId: m.id }), kind: "mention", payload })),
-      ).returning();
+      ({ written: addressed, created } = await addressMembers(tx, ctx, actor, targets, { kind: "mention", payload, messageId: msg.id }));
     }
-    await audit(tx, actor, "message.post", meta, roomId, `message:${msg.id}`);
+    await hooks.inTransaction(tx, ctx, msg); // C0b: rows that commit or roll back with the message (D5a's refs)
+    await audit(tx, ctx, actor, "message.post", meta, roomId, `message:${msg.id}`);
     return msg;
   }).catch(slot.failed);
   slot.done(); // A5a: a person's post lets the room's agents post again
-  const mentionedAgents = [...mentioned.values()].filter((m) => m.type === "agent").map((m) => m.id).sort();
+  const mentionedAgents = addressed.filter((m) => m.type === "agent").map((m) => m.id).sort();
   const view: MessageView = { ...withAgentMentions(toView(msg, author), mentionedAgents), reactions: [] };
-  await publish(ctx, { event: "message.created", roomId, data: view, at: now() }, await metaOf(ctx, msg));
+  await publish(ctx, { event: "message.created", roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, msg));
   await publishCreated(ctx, created);
+  await hooks.afterCommit(ctx, msg, view); // C0b: best-effort, never fails the committed post
   // Run 3 (UX 18): the answer to this post only (never the event) says who was notified and which typed @words reached
   // nobody, so an agent that typed "@SomeAgent" learns that typed text reaches people only.
-  const notifiedRefs = [...mentioned.values()];
+  // Phase 3 merge (2026-12-02): "notified" is the members the post actually addressed (addressMembers, after canNotify),
+  // which before Phase 3 was every member mentioned.
+  const notifiedRefs = addressed;
   const names = await loadAuthors(ctx.db, notifiedRefs);
   const notified = notifiedRefs.map((m) => ({ type: m.type, id: m.id, name: names.get(keyOf(m))?.name ?? "" }));
   const unmatched = unmatchedTyped(body, people
@@ -483,8 +520,9 @@ class SameBody extends Error {
 
 export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, input: { body: string }, meta: RequestMeta): Promise<MessageView> {
   const { msg, member } = await messageForMember(ctx.db, actor, messageId);
+  refuseSystemLine(msg); // B1: before the author check, so the line's actor and everyone else read the same 409
   if (keyOf({ type: msg.authorType, id: msg.authorId }) !== keyOf(actor)) throw new HttpError(403, "You can only edit your own messages");
-  assertCan(member, "edit");
+  await assertCan(ctx.db, member, "edit", nowOf(ctx));
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
   const body = messageBody(input.body, "Message is empty (delete it instead)");
   // Nothing changed (same text, maybe re-padded): no editedAt, no audit row, no event -- like a repeat reaction or
@@ -505,9 +543,9 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
     // A5b: the body this edit replaces goes to message_revisions, read under the row lock so two edits in flight each
     // save the body they actually replaced (GET /messages/:id/history; audit/service.ts).
-    if (!(await saveRevision(tx, msg.id, actor, body))) throw new SameBody(); // repair: see SameBody
-    const [u] = await tx.update(messages).set({ body, editedAt: new Date() }).where(eq(messages.id, msg.id)).returning();
-    await audit(tx, actor, "message.edit", meta, msg.roomId, `message:${msg.id}`);
+    if (!(await saveRevision(tx, msg.id, actor, body, ctx))) throw new SameBody(); // repair: see SameBody
+    const [u] = await tx.update(messages).set({ body, editedAt: stamp(ctx) }).where(eq(messages.id, msg.id)).returning();
+    await audit(tx, ctx, actor, "message.edit", meta, msg.roomId, `message:${msg.id}`);
     return { updated: u, agentMentions: await loadAgentMentions(tx, [msg.id]) };
   }).catch(slot.failed).catch(SameBody.toNull);
   if (!result) return editMessage(ctx, actor, messageId, input, meta); // the same text now: the no-op path answers
@@ -515,7 +553,7 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   const author = await authorOf(ctx.db, actor);
   const view = withAgentMentions(toView(updated, author), agentMentions.get(msg.id));
   // Event omits `reactions` so clients merging it keep their own (viewer-specific) reaction state.
-  await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: view, at: now() }, await metaOf(ctx, updated));
+  await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, updated));
   const tallies = await loadTallies(ctx.db, [msg.id]);
   const hidden = await hiddenParents(ctx.db, actor, msg.roomId, updated.replyTo ? [updated.replyTo] : []);
   return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
@@ -524,18 +562,20 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
 /** Soft delete by the author or an owner/mod. Idempotent: deleting a deleted message is 204 with no new event. */
 export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, meta: RequestMeta): Promise<void> {
   const { msg, member } = await messageForMember(ctx.db, actor, messageId);
+  refuseSystemLine(msg); // B1: the author and a mod alike (a mod hides one instead: chat/system-lines.ts)
   const mine = keyOf({ type: msg.authorType, id: msg.authorId }) === keyOf(actor);
   if (!mine && !isModerator(member.role)) throw new HttpError(403, "Only the author or a mod can delete this");
   if (msg.deletedAt) return;
   const updated = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
-    const [u] = await tx.update(messages).set({ deletedAt: new Date() }).where(eq(messages.id, msg.id)).returning();
-    await audit(tx, actor, "message.delete", meta, msg.roomId, `message:${msg.id}`);
+    const [u] = await tx.update(messages).set({ deletedAt: stamp(ctx) }).where(eq(messages.id, msg.id)).returning();
+    await runDeleteHooks(tx, ctx, { actor, message: u }); // PHASE3-SPEC C0b: D5a deletes the message's grants here
+    await audit(tx, ctx, actor, "message.delete", meta, msg.roomId, `message:${msg.id}`);
     return u;
   });
   const authors = await loadAuthors(ctx.db, [{ type: msg.authorType, id: msg.authorId }]);
   const view = { ...toView(updated, authors.get(keyOf({ type: msg.authorType, id: msg.authorId }))!), reactions: [] };
-  await publish(ctx, { event: "message.deleted", roomId: msg.roomId, data: view, at: now() }, await metaOf(ctx, updated));
+  await publish(ctx, { event: "message.deleted", roomId: msg.roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, updated));
 }
 
 export async function setReaction(
@@ -552,7 +592,8 @@ export async function setReaction(
   if (on && actor.type === "agent" && !agentEmojiOk(emoji)) throw new HttpError(400, AGENT_REACTION_RULE);
   const { msg, member } = await messageForMember(ctx.db, actor, messageId);
   messageId = msg.id; // the stored id: tallies are keyed by it, and the event's messageId is matched by clients
-  assertCan(member, "react");
+  refuseSystemLine(msg); // B1: adding and removing alike (a line never has one)
+  await assertCan(ctx.db, member, "react", nowOf(ctx));
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
   const mineHere = and(eq(reactions.messageId, messageId), eq(reactions.memberType, actor.type), eq(reactions.memberId, actor.id));
   const slot = reserveReaction(ctx, actor); // A5a: an agent's add or remove is counted; refunded if the write throws
@@ -567,19 +608,19 @@ export async function setReaction(
     const rows = on
       ? await tx
           .insert(reactions)
-          .values({ messageId, memberType: actor.type, memberId: actor.id, emoji })
+          .values({ messageId, memberType: actor.type, memberId: actor.id, emoji, createdAt: stamp(ctx) })
           .onConflictDoNothing()
           .returning({ emoji: reactions.emoji })
       : spellings.length
         ? await tx.delete(reactions).where(and(mineHere, inArray(reactions.emoji, spellings))).returning({ emoji: reactions.emoji })
         : [];
-    if (rows.length) await audit(tx, actor, on ? "reaction.add" : "reaction.remove", meta, msg.roomId, `message:${messageId}:${emoji}`);
+    if (rows.length) await audit(tx, ctx, actor, on ? "reaction.add" : "reaction.remove", meta, msg.roomId, `message:${messageId}:${emoji}`);
     return rows.length > 0;
   }).catch(slot.failed);
   const tallies = (await loadTallies(ctx.db, [messageId])).get(messageId) ?? [];
   if (changed) {
     const data: ReactionBusData = { messageId, emoji, actor: await authorOf(ctx.db, actor), tallies };
-    await publish(ctx, { event: on ? "reaction.added" : "reaction.removed", roomId: msg.roomId, data, at: now() }, await metaOf(ctx, msg));
+    await publish(ctx, { event: on ? "reaction.added" : "reaction.removed", roomId: msg.roomId, data, at: eventAt(ctx) }, await metaOf(ctx, msg));
   }
   return personalize(tallies, keyOf(actor));
 }

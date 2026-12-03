@@ -127,8 +127,12 @@ async function addAgent(p: Person, roomId: string, agentId: string) {
   expect(res.statusCode, res.body).toBe(201);
 }
 
-/** The auth hook's first write after the key lookup (agents/auth.ts touchKey: a key's first use from an address). */
-const KEY_USE = (sql: string) => /^update "agents" set "key_last_used_at" = now\(\), "key_last_used_ip" = \$1 where/i.test(sql);
+/**
+ * The auth hook's first write after the key lookup (agents/auth.ts touchKey: a key's first use from an address). Since
+ * PHASE3-SPEC C0a the time is the app clock's stamp (a `$n::timestamptz` parameter) instead of SQL now(): the same
+ * statement, so either spelling is matched.
+ */
+const KEY_USE = (sql: string) => /^update "agents" set "key_last_used_at" = (now\(\)|\$\d+::timestamptz), "key_last_used_ip" = \$\d+ where/i.test(sql);
 
 /** Resolves the close code, or -1 if the socket is still open after `ms`. */
 const closedWithin = (c: Client, ms: number) => Promise.race([c.closed, sleep(ms).then(() => -1)]);

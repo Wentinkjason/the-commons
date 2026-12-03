@@ -29,6 +29,7 @@ import {
 } from "../core/common.js";
 import { isDm } from "./agents.js";
 import { getRoom } from "./service.js";
+import { stampAt } from "../core/clock.js";
 
 export const DAY_MS = 86_400_000;
 export const RESTORE_MS = ROOM_RESTORE_DAYS * DAY_MS;
@@ -74,7 +75,7 @@ export async function deleteRoom(
     const rows = await tx.delete(roomMembers).where(eq(roomMembers.roomId, room.id)).returning();
     if (rows.length) await tx.insert(parkedRoomMembers).values(rows);
     await tx.update(rooms).set({ deletedAt: now, deletedBy: actor.id }).where(eq(rooms.id, room.id));
-    await audit(tx, actor, "room.delete", meta, room.id, `room:${room.id}`);
+    await audit(tx, { now: () => now }, actor, "room.delete", meta, room.id, `room:${room.id}`);
     return rows;
   });
 
@@ -144,7 +145,7 @@ export async function restoreRoom(ctx: Ctx, actor: Actor, roomId: string, meta: 
     if (keep.length) await tx.insert(roomMembers).values(keep);
     await tx.delete(parkedRoomMembers).where(eq(parkedRoomMembers.roomId, roomId));
     await tx.update(rooms).set({ deletedAt: null, deletedBy: null }).where(eq(rooms.id, roomId));
-    await audit(tx, actor, "room.restore", meta, roomId, `room:${roomId}`);
+    await audit(tx, { now: () => now }, actor, "room.restore", meta, roomId, `room:${roomId}`);
     // Member views are read inside the transaction (createRoom's rule: no read after commit can turn a done restore
     // into a 500).
     const views: RoomMember[] = await Promise.all(keep.map((m: MemberRow) => memberView(tx, m)));
@@ -190,7 +191,7 @@ export async function purgeDeletedRooms(db: Db, now: Date): Promise<number> {
       await tx.delete(notifications).where(sql`lower(${notifications.payload}->>'roomId') = ${id}`);
       // Actor: the owner who deleted it (audit_log.actor_type is user|agent; the purge is the end of their delete).
       if (locked.deletedBy) {
-        await tx.insert(auditLog).values({ actorType: "user", actorId: locked.deletedBy, action: "room.purge", roomId: id, target: `room:${id}` });
+        await tx.insert(auditLog).values({ actorType: "user", actorId: locked.deletedBy, action: "room.purge", roomId: id, target: `room:${id}`, at: stampAt(now.getTime()) });
       }
       return true;
     });

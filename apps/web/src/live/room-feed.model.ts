@@ -33,6 +33,7 @@ import { LiveSocket } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { openRoomFeed, type FeedState, type RoomFeed } from "./room-feed";
 import { roomListLiveDeps, subscribeRoomList } from "./room-list-live";
+import { isClientLine } from "./system-lines";
 
 /** The room list (HomePage's rooms, in list order). ROOM is the one open at the start. */
 export const ROOMS = ["r1", "r2", "r3"];
@@ -485,7 +486,7 @@ export class Sim {
 
   /** The server's list for the room on screen (the selected one while none is mounted). */
   serverIds(room = this.viewRoom ?? this.activeId) { return this.msgsIn(room).map((m) => m.id); }
-  shownIds() { return this.view.messages.filter((m) => !m.system).map((m) => m.id); }
+  shownIds() { return this.view.messages.filter((m) => !isClientLine(m)).map((m) => m.id); }
 
   private checkShape() {
     const ids = this.view.messages.map((m) => m.id);
@@ -498,7 +499,7 @@ export class Sim {
         break;
       }
     }
-    const foreign = this.view.messages.find((m) => !m.system && m.roomId !== this.viewRoom);
+    const foreign = this.view.messages.find((m) => !isClientLine(m) && m.roomId !== this.viewRoom);
     if (foreign) this.problems.push(`message ${foreign.id} of room ${foreign.roomId} shown in ${this.viewRoom}`);
   }
 

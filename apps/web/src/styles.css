@@ -349,3 +349,9 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .agents-link { display: flex; align-items: center; gap: 8px; padding: 8px 6px 0; color: var(--dim); text-decoration: none; font-size: 14px; }
 .agents-link:hover, .agents-link.on { color: var(--cream); }
 .agents-link .pix { font-size: 7px; margin-left: auto; }
+/* PHASE3-SPEC B1: a stored system line (components/SystemLine.tsx), quiet like the agent lines; a hidden one dimmer. */
+.system-line { align-self: center; max-width: 100%; margin: 4px 0; padding: 6px 10px; border: 2px dashed var(--line); color: var(--dim);
+  font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+.system-line b { color: var(--cream); font-weight: 600; margin-right: 4px; }
+.system-line .agent-tag { margin-right: 4px; }
+.system-line.hidden { border-style: dotted; opacity: 0.8; }

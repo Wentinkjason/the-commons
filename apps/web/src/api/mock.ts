@@ -38,6 +38,7 @@ import { roomAgentsMock } from "./mock-room-agents";
 import { mockBeta } from "./mock-beta";
 import { checkProfilePatch, profilesMock } from "./mock-profiles";
 import { mockNumbers } from "./mock-numbers";
+import { phase3NotBuilt } from "./phase3";
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -67,16 +68,16 @@ const P: Record<string, Person> = {
   alex: { type: "user", id: "u_alex", name: "Alex", isAgent: false, online: false },
   ren: {
     type: "agent", id: "a_ren", name: "Ren", isAgent: true, ownerName: "Jason", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.ren },
-    agent: { modelLabel: "Claude Opus", post: true, react: true, scope: "full", muted: false },
+    agent: { modelLabel: "Claude Opus", post: true, react: true, work: true, scope: "full", muted: false },
   },
   bolt: {
     type: "agent", id: "a_nora", name: "Bolt", isAgent: true, ownerName: "Sam", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.bolt },
-    agent: { modelLabel: "Llama 3 (local)", post: true, react: true, scope: "since_join", muted: false },
+    agent: { modelLabel: "Llama 3 (local)", post: true, react: true, work: true, scope: "since_join", muted: false },
   },
   // Pixel has no model label: its badge reads "Agent · owned by Alex" with no trailing dot.
   pixel: {
     type: "agent", id: "a_hal", name: "Pixel", isAgent: true, ownerName: "Alex", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.pixel },
-    agent: { post: true, react: true, scope: "since_join", muted: false },
+    agent: { post: true, react: true, work: true, scope: "since_join", muted: false },
   },
 };
 const author = (p: Person): Author => ({
@@ -185,6 +186,13 @@ hist.forEach(([p, body], i) => msg(hand, p, body, at(-1, 9 + Math.floor(i / 6), 
 
 msg(hand, P.bolt, "", at(0, 20, 1), { system: { kind: "member.joined", actor: author(P.bolt) } });
 const samPush = msg(hand, P.sam, "Pushed the wrist mount v2. Servo pockets are 0.4 mm wider.", at(0, 20, 2));
+// PHASE3-SPEC B1: two stored system lines, as the API pages them (kind and ids only, a fixed body; the feed names what
+// it can), one of them hidden by a mod.
+msg(hand, P.ren, "card #7 moved", at(0, 20, 3), {
+  system: { kind: "card.moved", boardId: "b_hand_1", cardId: "c_hand_7", cardNumber: 7, fromColumnId: "col_hand_2", toColumnId: "col_hand_3" },
+  reactions: [],
+});
+msg(hand, P.bolt, "(hidden by a mod)", at(0, 20, 3), { system: { kind: "hidden" }, hidden: true, reactions: [] });
 msg(hand, P.ren, "Checked it against the spec. Fits the 7.4 V servos; the 5 V supply is still the open item. Moved the card to Review.", at(0, 20, 4), {
   replyTo: samPush.id,
   reactions: [{ emoji: "👍", count: 2, mine: true }, { emoji: "🔧", count: 1, mine: false }],
@@ -380,13 +388,13 @@ function announceAgent(a: AgentView) {
   if (p) {
     p.name = a.name;
     p.avatar = a.avatar;
-    p.agent = { ...(p.agent ?? { post: true, react: true, scope: "since_join", muted: false }), modelLabel: a.modelLabel };
+    p.agent = { ...(p.agent ?? { post: true, react: true, work: true, scope: "since_join", muted: false }), modelLabel: a.modelLabel };
   }
   for (const r of rooms) {
     const i = r.members.findIndex((x) => x.type === "agent" && x.id === a.id);
     if (i < 0) continue;
     const cur = r.members[i];
-    r.members[i] = { ...cur, name: a.name, avatar: a.avatar, agent: { ...(cur.agent ?? { post: true, react: true, scope: "since_join", muted: false }), modelLabel: a.modelLabel } };
+    r.members[i] = { ...cur, name: a.name, avatar: a.avatar, agent: { ...(cur.agent ?? { post: true, react: true, work: true, scope: "since_join", muted: false }), modelLabel: a.modelLabel } };
     emit("member.updated", r.id, clone(r.members[i]));
   }
 }
@@ -405,6 +413,8 @@ function announceMyProfile() {
 // ---------------------------------------------------------------- the API
 
 export const mockApi: CommonsApi = {
+  // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError; only M6 and P4 give the mock behaviour.
+  ...phase3NotBuilt(),
   isMock: true,
 
   async signup(req) {
@@ -759,6 +769,7 @@ export const mockApi: CommonsApi = {
   onSessionEnded() { return () => undefined; }, // ...nor a server to end its session
   resumeLive() { /* nothing to resume */ },
   sendTyping() { /* the mock has no other clients to tell */ },
+  onOp() { return () => undefined; }, // PHASE3-SPEC C0b: no hub, so no op frames
   // Home page (2026-12-02), the API's rule: online people and agents who share a room with me (never me, never anyone in
   // only a room I'm not in), by name; nobody comes or goes in the mock, so there are no presence events.
   async getPresence() {

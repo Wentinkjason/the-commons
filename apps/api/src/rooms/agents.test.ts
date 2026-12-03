@@ -277,15 +277,15 @@ describe("A2 adding an agent", () => {
     const member = res.json() as RoomMember;
     expect(member).toEqual({
       type: "agent", id: agent.id, name: agent.name, role: "member", isAgent: true, ownerName: o.name, ownerId: o.id, // run 3
-      agent: { modelLabel: "Claude", post: true, react: true, scope: "since_join", muted: false },
+      agent: { modelLabel: "Claude", post: true, react: true, work: true, scope: "since_join", muted: false }, // C0b: work
     });
     const joined = await c.next((ev) => ev.event === "member.joined" && ev.data.id === agent.id);
     expect(joined.data).toEqual(member);
     expect(accessFor(agent.id)).toEqual(["membership"]);
     const [state] = await db.select().from(roomAgentState).where(and(eq(roomAgentState.roomId, roomId), eq(roomAgentState.agentId, agent.id)));
-    expect(state).toMatchObject({ ownerUserId: o.id, post: true, react: true, scope: "since_join", muted: false, blocked: false });
+    expect(state).toMatchObject({ ownerUserId: o.id, post: true, react: true, work: true, scope: "since_join", muted: false, blocked: false });
     const [row] = await db.select().from(roomMembers).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, agent.id)));
-    expect(row.permissions).toEqual({ post: true, react: true, scope: "since_join", muted: false });
+    expect(row.permissions).toEqual({ post: true, react: true, work: true, scope: "since_join", muted: false });
     const audits = await db.query.auditLog.findMany({ where: (t, { and, eq }) => and(eq(t.roomId, roomId), eq(t.action, "room.agent.add")) });
     expect(audits.map((a) => [a.actorId, a.target])).toEqual([[o.id, `agent:${agent.id}`]]);
 
@@ -461,7 +461,7 @@ describe("A2 an agent posting", () => {
     const res = await bearer(key, "POST", `rooms/${roomId}/messages`, { body: "hi" });
     expect(res.statusCode).toBe(403);
     expect(res.json()).toEqual({ error: CANT_POST });
-    expect((await members(o, roomId)).find((x) => x.id === agent.id)!.agent).toEqual({ post: false, react: false, scope: "mentions", muted: false });
+    expect((await members(o, roomId)).find((x) => x.id === agent.id)!.agent).toEqual({ post: false, react: false, work: false, scope: "mentions", muted: false });
     await db.update(roomMembers).set({ permissions: { post: "yes", react: 1, scope: "everything", muted: "no" } })
       .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, agent.id)));
     expect((await bearer(key, "POST", `rooms/${roomId}/messages`, { body: "hi" })).statusCode).toBe(403);
@@ -913,22 +913,25 @@ describe("A2 repair 2", () => {
 // ---------------------------------------------------------------- core/access.ts
 
 describe("A2 core/access.ts", () => {
-  it("agentPerms reads junk as no post, no react, `mentions`; assertCan passes people and gates agents", () => {
+  it("agentPerms reads junk as no post, no react, `mentions`; assertCan passes people and gates agents", async () => {
     for (const permissions of [{}, null, [], "x", 3, { post: "yes", react: 1, scope: "everything", muted: "no" }]) {
-      expect(agentPerms({ permissions })).toEqual({ post: false, react: false, scope: "mentions", muted: false });
+      expect(agentPerms({ permissions })).toEqual({ post: false, react: false, work: false, scope: "mentions", muted: false });
     }
     expect(agentPerms({ permissions: { post: true, react: true, scope: "full", muted: true } }))
-      .toEqual({ post: true, react: true, scope: "full", muted: true });
+      .toEqual({ post: true, react: true, work: false, scope: "full", muted: true }); // C0b: no work key reads false
     expect(agentPerms({ permissions: { scope: "since_join" } }).scope).toBe("since_join");
 
-    expect(() => assertCan({ memberType: "user", permissions: {} }, "post")).not.toThrow();
+    // PHASE3-SPEC C0a: assertCan is async (db, member, verb, now); the same cases, awaited.
+    const can = (member: { memberType: "user" | "agent"; permissions: unknown }, verb: "post" | "edit" | "react" | "typing") =>
+      assertCan(db, member, verb, new Date());
+    await expect(can({ memberType: "user", permissions: {} }, "post")).resolves.toBeUndefined();
     const agent = (permissions: unknown) => ({ memberType: "agent" as const, permissions });
-    expect(() => assertCan(agent({ post: true, react: true }), "post")).not.toThrow();
-    expect(() => assertCan(agent({ post: true, react: true, muted: true }), "react")).toThrow(MUTED);
-    expect(() => assertCan(agent({ post: true, react: true, muted: true }), "typing")).toThrow(MUTED);
-    expect(() => assertCan(agent({ react: true }), "edit")).toThrow(CANT_POST);
-    expect(() => assertCan(agent({ react: true }), "typing")).toThrow(CANT_POST);
-    expect(() => assertCan(agent({ post: true }), "react")).toThrow(CANT_REACT);
+    await expect(can(agent({ post: true, react: true }), "post")).resolves.toBeUndefined();
+    await expect(can(agent({ post: true, react: true, muted: true }), "react")).rejects.toThrow(MUTED);
+    await expect(can(agent({ post: true, react: true, muted: true }), "typing")).rejects.toThrow(MUTED);
+    await expect(can(agent({ react: true }), "edit")).rejects.toThrow(CANT_POST);
+    await expect(can(agent({ react: true }), "typing")).rejects.toThrow(CANT_POST);
+    await expect(can(agent({ post: true }), "react")).rejects.toThrow(CANT_REACT);
   });
 
   it("agentEmojiOk: one RGI emoji, +1 or -1", () => {

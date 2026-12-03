@@ -18,11 +18,12 @@ import {
   AGENT_NOT_FOUND,
 } from "./service.js";
 import { MAX_CIDRS } from "./cidr.js";
+import { msClock } from "../core/clock.js";
 
 /** PATCH /agents/me: 6 an hour per agent; every well-formed attempt counts (a 400 doesn't). */
 export const SELF_EDITS_PER_HOUR = 6;
 export const ONLY_AVATAR = "An agent can change only its avatar and signature";
-export const newSelfEditLimiter =() => new LoginLimiter(SELF_EDITS_PER_HOUR, 60 * 60 * 1000);
+export const newSelfEditLimiter = (now?: () => number) => new LoginLimiter(SELF_EDITS_PER_HOUR, 60 * 60 * 1000, now);
 /** Test crew run 3 (UX 37): the agents' own routes with no credentials name the scheme, not the people's "Not signed in". */
 export const NO_AGENT_KEY = "No agent key: send it as Authorization: Bearer <key>";
 
@@ -55,9 +56,9 @@ const fields = {
 const signatureField = { type: ["string", "null"] } as const;
 
 export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
-  const ctx: Ctx = { db: opts.db, bus: opts.bus, names: opts.names, limits: opts.limits };
-  const selfEdits = opts.selfEditLimiter ?? newSelfEditLimiter();
-  const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000);
+  const ctx: Ctx = { db: opts.db, bus: opts.bus, names: opts.names, limits: opts.limits, now: opts.now };
+  const selfEdits = opts.selfEditLimiter ?? newSelfEditLimiter(msClock(ctx.now));
+  const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000, msClock(ctx.now));
   const meta = (ip: string) => ({ ip });
 
   // ---- the agent itself (A1b). Static /agents/me wins over /agents/:id in the router, for every method.

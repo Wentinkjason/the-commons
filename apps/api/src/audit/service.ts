@@ -9,6 +9,8 @@
 // How to tell it works: audit/audit.test.ts.
 // A7b (2026-12-02): messageHistory also carries agentMentions (the agents the message named by id), so the history
 // view highlights what the room showed; tested in chat/mention-views.test.ts.
+// PHASE3-SPEC B1 repair (2026-12-02, checker): a stored system line's history answers what its pages answer (`system`;
+// once hidden, the hidden view and no agentMentions, for the owner and mods too); tested in chat/system-lines.test.ts.
 // What makes it stale: a new agent action outside the room filter's three clauses (it won't show in a room's audit),
 // the web's AGENT ACTIVITY view (components/agent-activity.ts) needing a field (add it to the shared AuditEntry first),
 // a person-facing audit view (Phase 3).
@@ -16,7 +18,10 @@ import { and, asc, desc, eq, inArray, like, or, sql, type SQL } from "drizzle-or
 import type { Actor, AuditEntry, AuditPage, MessageHistory } from "@commons/shared";
 import { agents, auditLog, messageMentions, messageRevisions, messages, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
-import { canonId, isModerator, isUuid, keyOf, loadAuthors, requireMember, type Ctx, type Tx } from "../core/common.js";
+import { stamp, type Clocked } from "../core/clock.js";
+import { authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, requireMember, type Ctx, type Tx } from "../core/common.js";
+// A cycle with chat/service.ts (it imports saveRevision): functions only, none called while either module loads.
+import { isSystemRow, toView } from "../chat/service.js";
 
 export const DEFAULT_AUDIT_PAGE = 50;
 export const MAX_AUDIT_PAGE = 100;
@@ -31,7 +36,8 @@ const PEOPLE_ONLY = "Only people read the audit log";
  * The room filter, as the spec writes it (the room id is the caller's). Repair (2026-12-02, verifier): public rooms'
  * room.visibility (target room:<id>:<was>-><now>) and room.join (target room:<id>) rows were written but never shown.
  */
-const ROOM_ACTIONS = ["room.settings", "message.edit", "message.delete", "room.visibility", "room.join"];
+// PHASE3-SPEC B1 (2026-12-02): message.hide, a mod hiding a system line (M2a's filter names it; it lands with the action).
+const ROOM_ACTIONS = ["room.settings", "message.edit", "message.delete", "room.visibility", "room.join", "message.hide"];
 const roomFilter = (roomId: string) => and(
   eq(auditLog.roomId, roomId),
   or(eq(auditLog.actorType, "agent"), like(auditLog.action, "room.agent.%"), inArray(auditLog.action, ROOM_ACTIONS)),
@@ -115,7 +121,7 @@ export async function listAgentAudit(ctx: Ctx, actor: Actor, agentId: string, op
  * Repair (2026-12-02): returns false, saving nothing, when the locked body already equals `newBody` (an identical edit
  * committed after the caller's no-op check): the caller then treats the edit as the no-op it is.
  */
-export async function saveRevision(tx: Tx, messageId: string, by: Actor, newBody: string): Promise<boolean> {
+export async function saveRevision(tx: Tx, messageId: string, by: Actor, newBody: string, clock: Clocked): Promise<boolean> {
   const [cur] = await tx
     .select({ body: messages.body, deletedAt: messages.deletedAt })
     .from(messages)
@@ -123,7 +129,7 @@ export async function saveRevision(tx: Tx, messageId: string, by: Actor, newBody
     .for("no key update"); // the lock the UPDATE after it takes anyway: reactions' FK key shares aren't blocked
   if (!cur || cur.deletedAt) throw new HttpError(409, "That message was deleted");
   if (cur.body === newBody) return false;
-  await tx.insert(messageRevisions).values({ messageId, body: cur.body, byType: by.type, byId: by.id });
+  await tx.insert(messageRevisions).values({ messageId, body: cur.body, byType: by.type, byId: by.id, replacedAt: stamp(clock) });
   return true;
 }
 
@@ -146,6 +152,24 @@ export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string):
   if (!row) throw new HttpError(404, MESSAGE_NOT_FOUND);
   if (actor.type !== "user" || !isModerator(row.role)) throw new HttpError(403, HISTORY_MODS_ONLY);
   const { msg } = row;
+  if (isSystemRow(msg)) {
+    // PHASE3-SPEC B1 repair (2026-12-02, checker): a stored line answers what its pages answer (chat/service.ts toView):
+    // its `system`, and once hidden the hidden view only, with no agentMentions. A line has no revisions to show.
+    const author = await authorOf(ctx.db, { type: msg.authorType, id: msg.authorId });
+    const view = toView(msg, author);
+    const named = view.hidden ? [] : await namedAgents(ctx, msg.id);
+    return {
+      messageId: msg.id,
+      roomId: msg.roomId,
+      author,
+      body: view.body,
+      createdAt: view.createdAt,
+      revisions: [],
+      ...(named.length ? { agentMentions: named } : {}),
+      ...(view.system ? { system: view.system } : {}),
+      ...(view.hidden ? { hidden: true as const } : {}),
+    };
+  }
   const revs = await ctx.db
     .select()
     .from(messageRevisions)
@@ -155,11 +179,7 @@ export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string):
   const authors = await loadAuthors(ctx.db, who);
   // A7b: the agents it named by id, as pages and events carry them (MessageView.agentMentions), kept for a deleted
   // message as its body is. Only people reach this route, so every id is shown (A4a's agentMentionsFor is for agents).
-  const named = await ctx.db
-    .select({ id: messageMentions.memberId })
-    .from(messageMentions)
-    .where(and(eq(messageMentions.messageId, msg.id), eq(messageMentions.memberType, "agent")))
-    .orderBy(asc(messageMentions.memberId));
+  const named = await namedAgents(ctx, msg.id);
   return {
     messageId: msg.id,
     roomId: msg.roomId,
@@ -173,6 +193,16 @@ export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string):
       replacedAt: r.replacedAt.toISOString(),
       by: authors.get(keyOf({ type: r.byType, id: r.byId }))!,
     })),
-    ...(named.length ? { agentMentions: named.map((n) => n.id) } : {}),
+    ...(named.length ? { agentMentions: named } : {}),
   };
+}
+
+/** The agents a message named by id (its message_mentions rows), ascending. */
+async function namedAgents(ctx: Ctx, messageId: string): Promise<string[]> {
+  const rows = await ctx.db
+    .select({ id: messageMentions.memberId })
+    .from(messageMentions)
+    .where(and(eq(messageMentions.messageId, messageId), eq(messageMentions.memberType, "agent")))
+    .orderBy(asc(messageMentions.memberId));
+  return rows.map((r) => r.id);
 }

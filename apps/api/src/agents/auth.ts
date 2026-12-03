@@ -31,6 +31,7 @@ import { findAgentByKey, findAgentsByKeys, looksLikeKey, lookupKey, type AgentRo
 import type { EventBus } from "../live/bus.js";
 import { ipAllowed, normalizeCidrs } from "./cidr.js";
 import type { AgentLimits } from "../core/limits.js";
+import { msOf, stamp, type Clock, type Clocked } from "../core/clock.js";
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -54,7 +55,7 @@ export const TOO_MANY_BAD_KEYS =
 /** 20 bad bearers per IP in 15 minutes; the 21st request with any bearer from that IP is 429. */
 export const BAD_KEY_MAX = 20;
 export const BAD_KEY_WINDOW_MS = 15 * 60 * 1000;
-export const newBadKeyLimiter = () => new LoginLimiter(BAD_KEY_MAX, BAD_KEY_WINDOW_MS);
+export const newBadKeyLimiter = (now?: () => number) => new LoginLimiter(BAD_KEY_MAX, BAD_KEY_WINDOW_MS, now);
 
 /** A key's last-used time is written at most once a minute (the address whenever it changes). */
 export const LAST_USED_EVERY_MS = 60_000;
@@ -102,7 +103,9 @@ export const URL_KEYS_LOOKED_UP = 8;
  * key for `ip`, and once that IP is over the limit nothing is looked up at all. The caller refuses the request either
  * way; this only decides whether the database is asked.
  */
-export async function revokeLeakedKeys(db: Db, keys: string[], ip: string, bus?: EventBus, badKeys?: LoginLimiter): Promise<number> {
+export async function revokeLeakedKeys(
+  db: Db, keys: string[], ip: string, bus?: EventBus, badKeys?: LoginLimiter, clock: Clocked = {},
+): Promise<number> {
   if (badKeys && !badKeys.peek(ip).allowed) return 0;
   const found = await findAgentsByKeys(db, [...new Set(keys)].slice(0, URL_KEYS_LOOKED_UP));
   if (!found.length) badKeys?.hit(ip);
@@ -116,7 +119,7 @@ export async function revokeLeakedKeys(db: Db, keys: string[], ip: string, bus?:
         .where(and(eq(agents.id, row.id), eq(agents.keyHash, row.keyHash!)))
         .returning({ id: agents.id });
       if (!hit) return false; // rotated or revoked meanwhile: the leaked key was already dead
-      await audit(tx, { type: "agent", id: row.id }, "agent.key.revoke", { ip }, undefined, `agent:${row.id}`);
+      await audit(tx, clock, { type: "agent", id: row.id }, "agent.key.revoke", { ip }, undefined, `agent:${row.id}`);
       return true;
     });
     if (!done) continue;
@@ -164,6 +167,8 @@ export function mcpApiKey(req: FastifyRequest): string | undefined {
 export interface AgentAuthDeps {
   db: Db;
   badKeys: LoginLimiter;
+  /** PHASE3-SPEC C0a: the app clock (key last-used times, the new-address audit row); absent = the real time. */
+  now?: Clock;
   /** A5a: every authenticated agent request is one call (callsPerAgentPerMin); absent = not counted (tests only). */
   limits?: AgentLimits;
 }
@@ -237,7 +242,7 @@ export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest
     }
     if (again.status !== "active") throw new HttpError(403, AGENT_SUSPENDED);
   };
-  await touchKey(deps.db, row, ip);
+  await touchKey(deps.db, row, ip, deps);
   // A5a: one call, counted before the route check so probing people's routes costs calls too. Over the limit this
   // throws RateLimitError, which the one error handler (core/edge.ts) answers 429 { error, retryAfter } + Retry-After.
   deps.limits?.call(row.id);
@@ -266,13 +271,13 @@ export const NO_AGENT_ROUTE = "Agents can't use this route, or it doesn't exist:
  * rows since the key was made, so a rotated key starts fresh and an agent moving between two known machines writes
  * nothing. Guarded on the key hash, so a rotate landing meanwhile isn't stamped with the old key's use.
  */
-async function touchKey(db: Db, row: AgentRow, ip: string): Promise<void> {
+async function touchKey(db: Db, row: AgentRow, ip: string, clock: Clocked): Promise<void> {
   const actor: Actor = { type: "agent", id: row.id };
   const sameKey = and(eq(agents.id, row.id), eq(agents.keyHash, row.keyHash!));
   if (row.keyLastUsedIp !== ip) {
     const [moved] = await db
       .update(agents)
-      .set({ keyLastUsedIp: ip, keyLastUsedAt: sql`now()` })
+      .set({ keyLastUsedIp: ip, keyLastUsedAt: stamp(clock) })
       .where(and(sameKey, sql`${agents.keyLastUsedIp} is distinct from ${ip}`))
       .returning({ id: agents.id });
     if (!moved) return; // a concurrent request from this address already recorded it
@@ -285,11 +290,11 @@ async function touchKey(db: Db, row: AgentRow, ip: string): Promise<void> {
         eq(auditLog.ip, ip), gte(auditLog.at, since),
       ))
       .limit(1);
-    if (!seen) await audit(db, actor, "agent.key.new_ip", { ip }, undefined, `agent:${row.id}`);
+    if (!seen) await audit(db, clock, actor, "agent.key.new_ip", { ip }, undefined, `agent:${row.id}`);
     return;
   }
-  if (!row.keyLastUsedAt || Date.now() - row.keyLastUsedAt.getTime() >= LAST_USED_EVERY_MS) {
-    await db.update(agents).set({ keyLastUsedAt: sql`now()` }).where(sameKey);
+  if (!row.keyLastUsedAt || msOf(clock) - row.keyLastUsedAt.getTime() >= LAST_USED_EVERY_MS) {
+    await db.update(agents).set({ keyLastUsedAt: stamp(clock) }).where(sameKey);
   }
 }
 

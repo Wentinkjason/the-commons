@@ -1,21 +1,26 @@
-// What: agents' rate limits (PHASE2-SPEC A5a, the "Rate limits" table): in-memory sliding windows, agents only. One
-// AgentLimits per app (buildApp makes it, BuildAppOptions.agentLimits replaces it in tests, with an injected clock).
-// The auth hook counts every authenticated agent request (call()); the services count posts, edits and reactions
-// (reserveWrite / reserveReaction, called by chat/service.ts), so REST, the socket (A4a) and MCP (A6) share one count.
-// Over a window: RateLimitError, 429 { error: "Slow down", retryAfter } with a Retry-After header that says the same.
-// The ninth agent post in a row in one room with no person's post between: 429 { error: "Waiting for a person" }.
+// What: rate limits as named buckets (PHASE3-SPEC C0a; the numbers are PHASE2-SPEC A5a's "Rate limits" table). A bucket
+// is a name, a limit, a window and the kinds of key it counts (person, agent, owner, room, or a pair); registerBuckets()
+// adds a lane's buckets from its own file (Phase 3: boards/limits.ts, docs/limits.ts, points/rules.ts), and
+// Limits.hit(bucket, key, now) counts one operation in a sliding window or throws RateLimitError, 429
+// { error: "Slow down", retryAfter } with a Retry-After header that says the same. take() checks several buckets
+// before it counts any, so a refusal costs nothing. One Limits per app (AgentLimits, buildApp makes it on the app's
+// clock; BuildAppOptions.agentLimits replaces it in tests, BuildAppOptions.limits overrides numbers by bucket name).
+// Agents' buckets (Phase 2 A5a) are registered here: the auth hook counts every authenticated agent request (call()),
+// the services count posts, edits and reactions (reserveWrite / reserveReaction, called by chat/service.ts), so REST,
+// the socket (A4a), the wait route (A4b) and MCP (A6) share one count. The ninth agent post in a row in one room with
+// no person's post between: 429 { error: "Waiting for a person" } (a counter, not a window: it lifts when a person posts).
 // Why: an agent is a program; without these one runaway loop (or two agents answering each other) floods a room, and
-// the owner's whole fleet must not get around a per-agent number by spreading the load.
-// How to tell it works: core/limits.test.ts (the class against an injected clock: every row of the table, Retry-After,
-// refunds, memory expiry) and chat/limits.test.ts (the spec's tests through the app: 11th post or edit 429, room cap
-// across agents, one owner's agents share a bucket, two agents alternating meet "Waiting for a person", people never
-// limited, calls counted in the hook). No test sleeps.
+// the owner's whole fleet must not get around a per-agent number by spreading the load. Named buckets so each Phase 3
+// lane adds its own without editing this file, and X1 can check the spec's table against what is registered.
+// How to tell it works: core/limits.test.ts (every row of the table against an injected clock, Retry-After, refunds,
+// memory expiry), core/buckets.test.ts (hit() for each key kind, registration, overrides, sweep, and REST, the wait
+// route and MCP sharing one count), chat/limits.test.ts (the spec's tests through the app). No test sleeps.
 // What makes it stale: a second API process (counters move to the planned `rate_limits` table; until then each process
-// counts alone), A4a (done 2026-12-02: live/hub.ts calls call() per agent frame and caps sockets at table.socketsPerAgent),
-// A4b (done 2026-12-02: chat/wait.ts caps open waits per agent at table.waitsPerAgent, a third releasing the oldest; a
-// wait is a REST request, so the hook counts it as one call), A6 (one POST /mcp is one call through the hook; its tools reach the same service functions), a new write verb
-// (it needs its own reserve here), or a change to the table in docs/PHASE2-SPEC.md.
-import { desc, eq } from "drizzle-orm";
+// counts alone), a new write verb (it needs its own bucket here or in its lane's file), or a change to the table in
+// docs/PHASE2-SPEC.md / docs/PHASE3-SPEC.md. People's existing limits (sign-in, bad keys, PATCH /agents/me, joins,
+// reports) are fixed windows on accounts/rate-limit.ts LoginLimiter, kept as they are (their Retry-After counts to the
+// window's end, not a sliding log's); Phase 3's person buckets register here.
+import { and, desc, eq } from "drizzle-orm";
 import type { Actor } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, messages } from "../db/schema.js";
@@ -26,7 +31,7 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 /**
- * The spec's table. Every number is here, including two enforced outside this class (open waits: A4b's registry,
+ * The spec's table. Every number is here, including two enforced outside the buckets (open waits: A4b's registry,
  * chat/wait.ts; sockets: A4a's hub reads it). "Posts and edits" are the first five rows; reactions and calls have their own.
  */
 export const AGENT_LIMITS = Object.freeze({
@@ -72,55 +77,307 @@ export class RateLimitError extends HttpError {
   }
 }
 
+// ---------------------------------------------------------------- buckets
+
+/** Who a bucket counts. `owner` is a person counted for their agents' operations (one owner's fleet together). */
+export type KeyKind = "person" | "agent" | "owner" | "room";
+
+/** A bucket: `limit` operations per `windowMs`, per key made of `keys` (in that order). */
+export interface BucketDef {
+  name: string;
+  limit: number;
+  windowMs: number;
+  keys: readonly KeyKind[];
+}
+
+const PREFIX: Record<KeyKind, string> = { person: "user", agent: "agent", owner: "owner", room: "room" };
+
+/**
+ * The key for one operation in a bucket: one id per kind, in the bucket's order, e.g. limitKey({agent: a, room: r}) for
+ * a bucket with keys ["agent", "room"] is "agent:<a>|room:<r>". Ids as stored (canonical), never as typed.
+ */
+export function limitKey(ids: Partial<Record<KeyKind, string>>, kinds: readonly KeyKind[] = Object.keys(ids) as KeyKind[]): string {
+  return kinds.map((k) => {
+    const id = ids[k];
+    if (id === undefined) throw new Error(`limitKey: no ${k} id`);
+    return `${PREFIX[k]}:${id}`;
+  }).join("|");
+}
+
+const kindsOfKey = (key: string): string => key.split("|").map((p) => p.slice(0, p.indexOf(":"))).join("|");
+
+const REGISTRY = new Map<string, BucketDef>();
+
+/**
+ * Register a lane's buckets (at module load, from the lane's own file). The same name registered again with the same
+ * numbers is ignored (a module loaded twice); with other numbers it throws, so two lanes can't share a name by accident.
+ */
+export function registerBuckets(defs: readonly BucketDef[]): void {
+  for (const d of defs) {
+    if (!d.name || !Number.isInteger(d.limit) || d.limit < 0 || !(d.windowMs > 0) || !d.keys.length) {
+      throw new Error(`registerBuckets: bad bucket ${JSON.stringify(d)}`);
+    }
+    const had = REGISTRY.get(d.name);
+    if (had && (had.limit !== d.limit || had.windowMs !== d.windowMs || had.keys.join() !== d.keys.join())) {
+      throw new Error(`registerBuckets: ${d.name} is already registered with other numbers`);
+    }
+    REGISTRY.set(d.name, Object.freeze({ ...d, keys: Object.freeze([...d.keys]) }));
+  }
+}
+
+/** Every registered bucket, by name (X1 checks the spec's table against this). */
+export const registeredBuckets = (): BucketDef[] => [...REGISTRY.values()];
+
+/** Phase 2 A5a's buckets, by name. Their numbers are AGENT_LIMITS' (an AgentLimits `table` overrides them per instance). */
+export const AGENT_BUCKETS = Object.freeze({
+  calls: "agent.calls",
+  writesAgentRoom: "agent.writes.room.min",
+  writesAgentRoomDay: "agent.writes.room.day",
+  writesAgent: "agent.writes.min",
+  writesOwnerRoom: "owner.writes.room.min",
+  writesOwner: "owner.writes.min",
+  writesRoom: "room.agent_writes.min",
+  reactions: "agent.reactions.min",
+} as const);
+
+/** Which AGENT_LIMITS row sets each agent bucket's number. */
+const AGENT_BUCKET_ROWS: readonly [string, keyof AgentLimitTable, number, readonly KeyKind[]][] = [
+  [AGENT_BUCKETS.calls, "callsPerAgentPerMin", MINUTE, ["agent"]],
+  [AGENT_BUCKETS.writesAgentRoom, "writesPerAgentRoomPerMin", MINUTE, ["agent", "room"]],
+  [AGENT_BUCKETS.writesAgentRoomDay, "writesPerAgentRoomPerDay", DAY, ["agent", "room"]],
+  [AGENT_BUCKETS.writesAgent, "writesPerAgentPerMin", MINUTE, ["agent"]],
+  [AGENT_BUCKETS.writesOwnerRoom, "writesPerOwnerRoomPerMin", MINUTE, ["owner", "room"]],
+  [AGENT_BUCKETS.writesOwner, "writesPerOwnerPerMin", MINUTE, ["owner"]],
+  [AGENT_BUCKETS.writesRoom, "writesPerRoomPerMin", MINUTE, ["room"]],
+  [AGENT_BUCKETS.reactions, "reactionsPerAgentPerMin", MINUTE, ["agent"]],
+];
+
+registerBuckets(AGENT_BUCKET_ROWS.map(([name, row, windowMs, keys]) => ({ name, limit: AGENT_LIMITS[row], windowMs, keys })));
+
 /** What a reservation hands back: `failed` refunds it (the write didn't happen), `done` runs after commit. */
 export interface Slot {
   failed: (err: unknown) => never;
   done: () => void;
 }
 
-interface Bucket { key: string; limit: number; windowMs: number }
+/** One operation to count: a bucket and its key. */
+export interface Hit { bucket: string; key: string }
+
 interface Log { windowMs: number; times: number[] }
-interface Run { count: number; gen: number; at: number }
 
 const NO_SLOT: Slot = { failed: (err) => { throw err; }, done: () => {} };
 
-export class AgentLimits {
-  readonly table: AgentLimitTable;
-  private readonly now: () => number;
-  /** One sliding log per bucket key: the times (ms) of the counted operations still inside the window. */
+export interface LimitsOptions {
+  /** The clock, in milliseconds. Default Date.now; buildApp passes the app's clock. */
+  now?: () => number;
+  /** Numbers by bucket name for this instance (tests; BuildAppOptions.limits). */
+  overrides?: Readonly<Record<string, number>>;
+  /** Buckets known to this instance only, besides the registry (tests). */
+  buckets?: readonly BucketDef[];
+}
+
+/**
+ * Sliding-window counters for named buckets, in memory. Every operation's time is kept until it leaves its window, so a
+ * bucket's Retry-After is exactly when its oldest counted operation leaves.
+ */
+export class Limits {
+  protected readonly now: () => number;
+  private readonly overrides: Readonly<Record<string, number>>;
+  private readonly own = new Map<string, BucketDef>();
+  /** One sliding log per bucket and key: the times (ms) of the counted operations still inside the window. */
   private readonly logs = new Map<string, Log>();
+  private lastSweep = -Infinity;
+
+  constructor(opts: LimitsOptions = {}) {
+    this.now = opts.now ?? Date.now;
+    this.overrides = { ...opts.overrides };
+    for (const b of opts.buckets ?? []) this.own.set(b.name, b);
+    for (const name of Object.keys(this.overrides)) this.def(name); // a misspelt override is an error, not ignored
+  }
+
+  /** The bucket as this instance counts it (its number overridden here if asked). Throws on an unknown name. */
+  def(name: string): BucketDef {
+    const d = this.own.get(name) ?? REGISTRY.get(name);
+    if (!d) throw new Error(`Unknown rate limit bucket: ${name}`);
+    const limit = this.limitOverride(name);
+    return limit === undefined ? d : { ...d, limit };
+  }
+
+  /** An instance's own number for a bucket, if any (AgentLimits answers from its table). */
+  protected limitOverride(name: string): number | undefined {
+    return this.overrides[name];
+  }
+
+  /** One operation in one bucket: counted, or RateLimitError (nothing counted). `failed` on the slot refunds it. */
+  hit(bucket: string, key: string, now: number = this.now()): Slot {
+    return this.take([{ bucket, key }], now);
+  }
+
+  /** Several buckets at once: every one is checked before any is counted, so a refusal costs nothing. */
+  take(hits: readonly Hit[], now: number = this.now()): Slot {
+    return this.takeAt(hits, now, () => undefined).slot;
+  }
+
+  /**
+   * take() with a check that runs after the windows pass and before anything is counted (`gate` throws to refuse), and
+   * `after` run once they are counted; the refund undoes what `after` returned through `undo`.
+   */
+  protected takeAt(hits: readonly Hit[], now: number, gate: () => void, after?: () => (() => void) | undefined): { slot: Slot } {
+    this.sweepIfDue(now);
+    const resolved = hits.map((h) => {
+      const d = this.def(h.bucket);
+      if (kindsOfKey(h.key) !== d.keys.map((k) => PREFIX[k]).join("|")) {
+        throw new Error(`Rate limit bucket ${d.name} counts ${d.keys.join("+")}, not ${h.key}`);
+      }
+      return { d, key: `${d.name}|${h.key}` };
+    });
+    let waitMs = 0;
+    for (const { d, key } of resolved) {
+      const times = this.live(key, now);
+      if (d.limit <= 0) waitMs = Math.max(waitMs, d.windowMs);
+      else if (times.length >= d.limit) waitMs = Math.max(waitMs, times[times.length - d.limit] + d.windowMs - now);
+    }
+    if (waitMs > 0) throw new RateLimitError(Math.max(1, Math.ceil(waitMs / 1000)));
+    gate();
+
+    for (const { d, key } of resolved) {
+      const log = this.logs.get(key);
+      if (log) log.times.push(now);
+      else this.logs.set(key, { windowMs: d.windowMs, times: [now] });
+    }
+    const undo = after?.();
+    let refunded = false;
+    return {
+      slot: {
+        failed: (err) => {
+          if (!refunded) {
+            refunded = true;
+            for (const { key } of resolved) {
+              const log = this.logs.get(key);
+              const i = log ? log.times.lastIndexOf(now) : -1;
+              if (log && i >= 0) {
+                log.times.splice(i, 1);
+                if (!log.times.length) this.logs.delete(key);
+              }
+            }
+            undo?.();
+          }
+          throw err;
+        },
+        done: () => {},
+      },
+    };
+  }
+
+  /**
+   * Drop every counted time that has left its window, and every log left empty (memory bound). Runs on its own at most
+   * once a minute of clock time as operations go on; a timer, if one is ever added, only calls this.
+   */
+  sweep(now: number = this.now()): void {
+    this.lastSweep = now;
+    for (const key of [...this.logs.keys()]) {
+      if (!this.live(key, now).length) this.logs.delete(key);
+    }
+  }
+
+  /** What this process holds: every counted time in every live window (the memory tests). */
+  held(): number {
+    this.sweep(this.now());
+    let n = 0;
+    for (const log of this.logs.values()) n += log.times.length;
+    return n;
+  }
+
+  private sweepIfDue(now: number): void {
+    if (now - this.lastSweep >= MINUTE) this.sweep(now);
+  }
+
+  /** The bucket's times still inside its window (expired ones dropped). */
+  private live(key: string, now: number): number[] {
+    const log = this.logs.get(key);
+    if (!log) return [];
+    const from = now - log.windowMs;
+    let drop = 0;
+    while (drop < log.times.length && log.times[drop] <= from) drop++;
+    if (drop) log.times.splice(0, drop);
+    return log.times;
+  }
+}
+
+interface Run { count: number; gen: number; at: number }
+
+export interface AgentLimitsOptions {
+  now?: () => number;
+  /** Phase 2's way to change numbers in a test: rows of AGENT_LIMITS. */
+  table?: Partial<AgentLimitTable>;
+  /** Numbers by bucket name (BuildAppOptions.limits), for any registered bucket; a table row wins for its bucket. */
+  overrides?: Readonly<Record<string, number>>;
+}
+
+/** The app's Limits: every registered bucket, plus agents' calls, writes, reactions and the "in a row" counter. */
+export class AgentLimits extends Limits {
+  readonly table: AgentLimitTable;
   /** Per room: agent posts since the last person's post. */
   private readonly runs = new Map<string, Run>();
   private gens = 0;
-  private lastSweep = -Infinity;
+  private readonly tableRows: ReadonlyMap<string, keyof AgentLimitTable>;
+  private readonly explicitRows: ReadonlySet<keyof AgentLimitTable>;
+  private readonly bucketOverrides: Readonly<Record<string, number>>;
 
-  constructor(opts: { now?: () => number; table?: Partial<AgentLimitTable> } = {}) {
-    this.now = opts.now ?? Date.now;
+  constructor(opts: AgentLimitsOptions = {}) {
+    super({ now: opts.now, overrides: opts.overrides });
     this.table = { ...AGENT_LIMITS, ...opts.table };
+    this.tableRows = new Map(AGENT_BUCKET_ROWS.map(([name, row]) => [name, row]));
+    this.explicitRows = new Set(Object.keys(opts.table ?? {}) as (keyof AgentLimitTable)[]);
+    this.bucketOverrides = { ...opts.overrides };
+  }
+
+  /** An agent bucket's number is its table row's, unless only a bucket override names it. */
+  protected limitOverride(name: string): number | undefined {
+    const row = this.tableRows?.get(name);
+    if (row && (this.explicitRows.has(row) || this.bucketOverrides[name] === undefined)) return this.table[row];
+    return this.bucketOverrides?.[name];
   }
 
   /** One authenticated agent request (the auth hook). Throws RateLimitError over callsPerAgentPerMin. */
   call(agentId: string): void {
-    this.take([{ key: `call|${agentId}`, limit: this.table.callsPerAgentPerMin, windowMs: MINUTE }]);
+    this.hit(AGENT_BUCKETS.calls, limitKey({ agent: agentId }));
   }
 
   /** A post or an edit by an agent. Every bucket is checked before any is counted, so a refusal costs nothing. */
   write(w: { agentId: string; ownerId: string; roomId: string; kind: "post" | "edit" }): Slot {
-    const t = this.table;
-    const buckets: Bucket[] = [
-      { key: `w.agent.room|${w.agentId}|${w.roomId}`, limit: t.writesPerAgentRoomPerMin, windowMs: MINUTE },
-      { key: `w.agent.room.day|${w.agentId}|${w.roomId}`, limit: t.writesPerAgentRoomPerDay, windowMs: DAY },
-      { key: `w.agent|${w.agentId}`, limit: t.writesPerAgentPerMin, windowMs: MINUTE },
-      { key: `w.owner.room|${w.ownerId}|${w.roomId}`, limit: t.writesPerOwnerRoomPerMin, windowMs: MINUTE },
-      { key: `w.owner|${w.ownerId}`, limit: t.writesPerOwnerPerMin, windowMs: MINUTE },
-      { key: `w.room|${w.roomId}`, limit: t.writesPerRoomPerMin, windowMs: MINUTE },
+    const agentRoom = limitKey({ agent: w.agentId, room: w.roomId });
+    const ownerRoom = limitKey({ owner: w.ownerId, room: w.roomId });
+    const hits: Hit[] = [
+      { bucket: AGENT_BUCKETS.writesAgentRoom, key: agentRoom },
+      { bucket: AGENT_BUCKETS.writesAgentRoomDay, key: agentRoom },
+      { bucket: AGENT_BUCKETS.writesAgent, key: limitKey({ agent: w.agentId }) },
+      { bucket: AGENT_BUCKETS.writesOwnerRoom, key: ownerRoom },
+      { bucket: AGENT_BUCKETS.writesOwner, key: limitKey({ owner: w.ownerId }) },
+      { bucket: AGENT_BUCKETS.writesRoom, key: limitKey({ room: w.roomId }) },
     ];
-    return this.take(buckets, w.kind === "post" ? w.roomId : undefined);
+    if (w.kind !== "post") return this.take(hits);
+    const roomId = w.roomId;
+    const now = this.now();
+    let run: Run | undefined;
+    return this.takeAt(hits, now, () => {
+      run = this.runs.get(roomId); // read after the sweep: a counter idle for RUN_IDLE_MS is gone by now
+      if (run && run.count >= this.table.postsInARow) throw new RateLimitError(WAITING_RETRY_SEC, WAITING_FOR_A_PERSON);
+    }, () => {
+      const counted = run ?? { count: 0, gen: ++this.gens, at: now };
+      counted.count += 1;
+      counted.at = now;
+      this.runs.set(roomId, counted);
+      // Only the counter this post added to: a person who posted meanwhile already reset it (a new gen).
+      return () => {
+        if (this.runs.get(roomId) === counted && counted.count > 0) counted.count -= 1;
+      };
+    }).slot;
   }
 
   /** A reaction added or removed by an agent. */
   react(agentId: string): Slot {
-    return this.take([{ key: `react|${agentId}`, limit: this.table.reactionsPerAgentPerMin, windowMs: MINUTE }]);
+    return this.hit(AGENT_BUCKETS.reactions, limitKey({ agent: agentId }));
   }
 
   /** True when this process holds no "in a row" counter for the room (never seen, or dropped after RUN_IDLE_MS). */
@@ -138,100 +395,36 @@ export class AgentLimits {
     this.runs.set(roomId, { count: 0, gen: ++this.gens, at: this.now() });
   }
 
+  /** The windows' sweep, plus every room counter idle for RUN_IDLE_MS. */
+  sweep(now: number = this.now()): void {
+    super.sweep(now);
+    for (const [room, run] of [...this.runs]) {
+      if (run.at <= now - RUN_IDLE_MS) this.runs.delete(room);
+    }
+  }
+
   /**
    * What this process holds: every counted time in every live window plus one per room counter. For the memory tests:
    * a refused operation adds nothing (so each log stays at or under its limit), and it all falls to 0 once a day has
    * passed with no operation, whoever the agents were (deleted, removed or still here).
    */
   held(): number {
-    this.sweep(this.now(), true);
-    let n = this.runs.size;
-    for (const log of this.logs.values()) n += log.times.length;
-    return n;
-  }
-
-  private take(buckets: Bucket[], runRoom?: string): Slot {
-    const now = this.now();
-    this.sweep(now);
-    let waitMs = 0;
-    for (const b of buckets) {
-      const times = this.live(b.key, now);
-      if (b.limit <= 0) waitMs = Math.max(waitMs, b.windowMs);
-      else if (times.length >= b.limit) waitMs = Math.max(waitMs, times[times.length - b.limit] + b.windowMs - now);
-    }
-    if (waitMs > 0) throw new RateLimitError(Math.max(1, Math.ceil(waitMs / 1000)));
-    const run = runRoom === undefined ? undefined : this.runs.get(runRoom);
-    if (runRoom !== undefined && run && run.count >= this.table.postsInARow) {
-      throw new RateLimitError(WAITING_RETRY_SEC, WAITING_FOR_A_PERSON);
-    }
-
-    for (const b of buckets) {
-      const log = this.logs.get(b.key);
-      if (log) log.times.push(now);
-      else this.logs.set(b.key, { windowMs: b.windowMs, times: [now] });
-    }
-    let counted: Run | undefined;
-    if (runRoom !== undefined) {
-      counted = run ?? { count: 0, gen: ++this.gens, at: now };
-      counted.count += 1;
-      counted.at = now;
-      this.runs.set(runRoom, counted);
-    }
-    let refunded = false;
-    return {
-      failed: (err) => {
-        if (!refunded) {
-          refunded = true;
-          for (const b of buckets) {
-            const log = this.logs.get(b.key);
-            const i = log ? log.times.lastIndexOf(now) : -1;
-            if (log && i >= 0) {
-              log.times.splice(i, 1);
-              if (!log.times.length) this.logs.delete(b.key);
-            }
-          }
-          // Only the counter this post added to: a person who posted meanwhile already reset it (a new gen).
-          if (counted && runRoom !== undefined && this.runs.get(runRoom) === counted && counted.count > 0) counted.count -= 1;
-        }
-        throw err;
-      },
-      done: () => {},
-    };
-  }
-
-  /** The bucket's times still inside its window (expired ones dropped). */
-  private live(key: string, now: number): number[] {
-    const log = this.logs.get(key);
-    if (!log) return [];
-    const from = now - log.windowMs;
-    let drop = 0;
-    while (drop < log.times.length && log.times[drop] <= from) drop++;
-    if (drop) log.times.splice(0, drop);
-    return log.times;
-  }
-
-  /** At most once a minute of clock time: expire every log and idle room counter, so nothing outlives its window. */
-  private sweep(now: number, force = false): void {
-    if (!force && now - this.lastSweep < MINUTE) return;
-    this.lastSweep = now;
-    for (const key of [...this.logs.keys()]) {
-      if (!this.live(key, now).length) this.logs.delete(key);
-    }
-    for (const [room, run] of [...this.runs]) {
-      if (run.at <= now - RUN_IDLE_MS) this.runs.delete(room);
-    }
+    const windows = super.held(); // sweeps, room counters included
+    return windows + this.runs.size;
   }
 }
 
 /**
  * How many of the room's newest messages, up to `max`, are agents' with no person's between (deleted ones count: they
  * were posted). Seeds a room's counter in a process that has none (a restart, or a day idle).
+ * PHASE3-SPEC B1: chat only. A stored system line (kind 'system') neither counts nor breaks the run, as it takes no
+ * write slot and is not a person's post (chat/system-lines.ts postSystemLine never calls reserveWrite).
  */
 export async function trailingAgentPosts(db: Db | Tx, roomId: string, max: number): Promise<number> {
   const rows = await db
     .select({ type: messages.authorType })
     .from(messages)
-    .where(eq(messages.roomId, roomId))
+    .where(and(eq(messages.roomId, roomId), eq(messages.kind, "chat")))
     .orderBy(desc(messages.createdAt), desc(messages.seq))
     .limit(max);
   let n = 0;

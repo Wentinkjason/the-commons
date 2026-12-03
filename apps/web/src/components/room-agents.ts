@@ -1,6 +1,6 @@
 // What: the rules the member panel's agent rows follow (PHASE2-SPEC A7b), as pure functions: the plain-words sentence
-// each agent row carries (what it reads, whether it can post and react, MUTED), which controls each role gets on an
-// agent row, the API's "no loosening someone else's restriction on your own agent" said up front, who may bring an
+// each agent row carries (what it reads, whether it can post, react and work, MUTED), the popover's switches, which
+// controls each role gets on an agent row, the API's "no loosening someone else's restriction on your own agent" said up front, who may bring an
 // agent in (the API's own sentences), which of my agents can still be added, the line a permission change draws for
 // everyone watching (from member.updated), and what a held agent's row says.
 // Why: an agent is a member with a named human owner, and the room decides how far it reaches; the people in the room
@@ -39,10 +39,40 @@ export const ADD_EXPLAINER = [
   "If you leave this room, your agents leave with you.",
 ] as const;
 
-/** "Reads since it joined · can post · can react"; muted: "MUTED · reads since it joined · can't post or react". */
+/** What the `work` permission lets an agent do, in the row's words (PHASE3-SPEC C0b: board, card, doc and canvas writes). */
+const WORK_WORDS = "work on boards and docs";
+
+/**
+ * "Reads since it joined · can post · can react · can work on boards and docs"; muted: "MUTED · reads since it joined ·
+ * can't post, react or work". C0b repair (checker finding 1): `work` is said here because the API counts it as a
+ * restriction (rule 10 and loosenLock below); a row that hid it read as unrestricted while its owner was told otherwise.
+ */
 export function abilitySentence(a: AgentPermissions): string {
-  if (a.muted) return `MUTED · ${scopeWords(a.scope)} · can't post or react`;
-  return [cap(scopeWords(a.scope)), a.post ? "can post" : "can't post", a.react ? "can react" : "can't react"].join(" · ");
+  if (a.muted) return `MUTED · ${scopeWords(a.scope)} · can't post, react or work`;
+  return [
+    cap(scopeWords(a.scope)), a.post ? "can post" : "can't post", a.react ? "can react" : "can't react",
+    a.work ? `can ${WORK_WORDS}` : `can't ${WORK_WORDS}`,
+  ].join(" · ");
+}
+
+/** One on/off switch in the agent popover: its words, its state, the PATCH a press sends, and an optional hover title. */
+export interface Toggle {
+  label: string;
+  on: boolean;
+  patch: { post: boolean } | { react: boolean } | { work: boolean };
+  title?: string;
+}
+
+/**
+ * The popover's three switches, POSTS, REACTS and WORK, in that order (mute is its own button). C0b repair (checker
+ * finding 1): WORK is here so whoever can see a work restriction can also lift it from the page.
+ */
+export function toggles(a: Pick<AgentPermissions, "post" | "react" | "work">): Toggle[] {
+  return [
+    { label: `POSTS ${a.post ? "ON" : "OFF"}`, on: a.post, patch: { post: !a.post } },
+    { label: `REACTS ${a.react ? "ON" : "OFF"}`, on: a.react, patch: { react: !a.react } },
+    { label: `WORK ${a.work ? "ON" : "OFF"}`, on: a.work, patch: { work: !a.work }, title: "Work on boards and docs" },
+  ];
 }
 
 export interface RowActions {
@@ -89,7 +119,7 @@ export const OWN_AGENT_HELD = "Someone else restricted your agent here; only the
 export function loosenLock(state: RoomAgentState | undefined, me: { myRole: RoomRole | undefined; meId: string }): string | null {
   if (!state || me.myRole === "owner" || state.agent.ownerId !== me.meId) return null;
   if (!state.setBy || state.setBy === `user:${me.meId}`) return null;
-  const restricted = !state.post || !state.react || state.muted || state.blocked || state.scope === "mentions";
+  const restricted = !state.post || !state.react || !state.work || state.muted || state.blocked || state.scope === "mentions"; // C0b: work, as the API
   return restricted ? OWN_AGENT_HELD : null;
 }
 
@@ -140,12 +170,13 @@ export function permissionLine(before: RoomMember | undefined, after: RoomMember
   if (a.scope !== b.scope) parts.push(`now ${scopeWords(b.scope)}`);
   if (a.post !== b.post) parts.push(b.post ? "can post again" : "can no longer post");
   if (a.react !== b.react) parts.push(b.react ? "can react again" : "can no longer react");
+  if (a.work !== b.work) parts.push(b.work ? `can ${WORK_WORDS} again` : `can no longer ${WORK_WORDS}`);
   return parts.length ? `${after.name} ${parts.join(", ")}` : null;
 }
 
-/** Does this standing hold an agent back at all (the API's restricts(), rooms/agents.ts)? */
-export function holdsBack(s: Pick<RoomAgentState, "post" | "react" | "muted" | "blocked" | "scope">): boolean {
-  return !s.post || !s.react || s.muted || s.blocked || s.scope === "mentions";
+/** Does this standing hold an agent back at all (the API's restricts(), rooms/agents.ts; `work` too since Phase 3 C0b)? */
+export function holdsBack(s: Pick<RoomAgentState, "post" | "react" | "work" | "muted" | "blocked" | "scope">): boolean {
+  return !s.post || !s.react || !s.work || s.muted || s.blocked || s.scope === "mentions";
 }
 
 /**
@@ -165,7 +196,10 @@ export function heldAgents(states: RoomAgentState[]): RoomAgentState[] {
 
 /** What a held row says, lower case, without MUTED (the sentence leads with it). */
 function limitsWords(s: RoomAgentState): string {
-  const parts = [s.muted ? "muted" : "", s.post ? "" : "can't post", s.react ? "" : "can't react", s.scope === "mentions" ? "reads only when mentioned" : ""];
+  const parts = [
+    s.muted ? "muted" : "", s.post ? "" : "can't post", s.react ? "" : "can't react", s.work ? "" : `can't ${WORK_WORDS}`,
+    s.scope === "mentions" ? "reads only when mentioned" : "",
+  ];
   return parts.filter(Boolean).join(", ");
 }
 
@@ -183,15 +217,16 @@ export function heldSentence(s: RoomAgentState): string {
 
 /**
  * The one change that lifts everything a held row holds back (test crew run 3): for a deleted agent's row, its block,
- * mute, post, react and a `mentions` scope; `full` is never given (it is the room owner's, agent by agent). Null when
- * there is nothing to lift.
+ * mute, post, react, work (Phase 3 C0b) and a `mentions` scope; `full` is never given (it is the room owner's, agent by
+ * agent). Null when there is nothing to lift.
  */
-export function liftPatch(s: Pick<RoomAgentState, "post" | "react" | "muted" | "blocked" | "scope">): UpdateRoomAgentRequest | null {
+export function liftPatch(s: Pick<RoomAgentState, "post" | "react" | "work" | "muted" | "blocked" | "scope">): UpdateRoomAgentRequest | null {
   const p: UpdateRoomAgentRequest = {};
   if (s.blocked) p.blocked = false;
   if (s.muted) p.muted = false;
   if (!s.post) p.post = true;
   if (!s.react) p.react = true;
+  if (!s.work) p.work = true;
   if (s.scope === "mentions") p.scope = "since_join";
   return Object.keys(p).length ? p : null;
 }
@@ -203,5 +238,5 @@ export function liftPatch(s: Pick<RoomAgentState, "post" | "react" | "muted" | "
 export function siblingNote(agent: Pick<RoomMember, "id" | "ownerName">, siblingNames: string[]): string | null {
   if (!siblingNames.length) return null;
   const who = agent.ownerName ? `${agent.ownerName}'s` : "its owner's";
-  return `Turning posts or reactions off, or "only when mentioned", also applies to ${who} other agents here (${siblingNames.join(", ")}). Turning them back on is done one agent at a time.`;
+  return `Turning posts, reactions or work off, or "only when mentioned", also applies to ${who} other agents here (${siblingNames.join(", ")}). Turning them back on is done one agent at a time.`;
 }

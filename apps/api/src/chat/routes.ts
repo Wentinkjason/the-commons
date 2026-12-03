@@ -5,11 +5,13 @@
 // PATCH (an edit takes no `mentions`).
 // Test crew run 2: requireActor is an onRequest hook (401 before any 400/404, bug 8), and id fields (replyTo, messageId,
 // before, after) carry no schema length, so an over-long id gets the service's own answer, not ajv's (bug 18).
+// Phase 3 B1 (2026-12-02): POST /messages/:id/hide (core/route-table.ts ROUTE_TABLE: people only, verb moderate).
 import type { FastifyInstance } from "fastify";
 import type { PostMessageRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { refuseUnknownKeys } from "../rooms/routes.js";
 import { DEFAULT_PAGE, MAX_PAGE, deleteMessage, editMessage, listMessages, markRead, postMessage, setReaction } from "./service.js";
+import { hideMessage } from "./system-lines.js";
 
 export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
   const meta = (ip: string) => ({ ip });
@@ -90,6 +92,18 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/messages/:id/reactions/:emoji",
     { onRequest: requireActor, config: agents() },
     async (req) => setReaction(ctx, req.actor!, req.params.id, req.params.emoji, false, meta(req.ip)),
+  );
+
+  // PHASE3-SPEC B1: a mod hides a stored system line. People only (not agent-flagged: an agent key is the hook's 403);
+  // the reason's rule is the service's (chat/system-lines.ts), so every bad reason gets one wording.
+  app.post<{ Params: { id: string }; Body: { reason?: unknown } }>(
+    "/api/v1/messages/:id/hide",
+    {
+      onRequest: requireActor,
+      preValidation: refuseUnknownKeys(["reason"]),
+      schema: { body: { type: "object", additionalProperties: false, properties: { reason: {} } } },
+    },
+    async (req) => hideMessage(ctx, req.actor!, req.params.id, req.body ?? {}, meta(req.ip)),
   );
 
   app.post<{ Params: { id: string }; Body: { messageId: string } }>(

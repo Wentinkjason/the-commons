@@ -2,10 +2,44 @@
 // so the shape is visible without migrating things we don't use yet.
 // Phase 2 (agents as members): every Phase 2 table and column is in migration 0003 at once (PHASE2-SPEC A1a), so
 // later slices change code, not schema. A second `npm run db:generate -w apps/api` must find nothing.
+// Phase 3 (PHASE3-SPEC C0b, "Data model"): every Phase 3 table and column but the canvas (K1a) and M7/M8's is in ONE
+// migration (`<next free number>_phase3`), generated from this file plus one hand-written block (the agent `work`
+// backfill), so the three lanes change code, not schema. Rules for the Phase 3 tables below: every actor is a
+// `<role>_type member_type, <role>_id uuid` pair with no foreign key (core/actor-columns.ts lists every one; a nullable
+// pair carries a both-or-neither CHECK); timestamps have no column default (every write stamps them from ctx.now(),
+// C0a); `seq`, `rev` and identity columns are bigint numbers; positions are `textC` (text COLLATE "C", so the
+// database orders fractional keys as JavaScript `<` does); bytea is `bytea` (read through asBytes, below).
 import { sql } from "drizzle-orm";
 import {
-  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex, boolean, bigint, check,
+  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex, boolean, bigint, check, customType,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+
+/**
+ * Phase 3: a position column (board columns, cards; the canvas's index_key in K1a). `COLLATE "C"` compares bytes, the
+ * order JavaScript's `<` gives fractional-indexing keys; the default collation (and localeCompare) orders them
+ * differently (verified for the spec). Every position is compared with `<` in JS, never localeCompare.
+ */
+export const textC = customType<{ data: string }>({ dataType: () => 'text COLLATE "C"' });
+
+/**
+ * bytea as Uint8Array whatever the driver returns (PHASE3-SPEC C0a's rule; core/bytes.ts re-exports it as the one
+ * implementation). PGlite hands back a Uint8Array, postgres-js a Buffer (a Uint8Array subclass with habits of its own);
+ * this gives the plain Uint8Array view of the same bytes, no copy. It lives here, not in core/bytes.ts, because
+ * drizzle-kit loads this file on its own and can't follow a relative ".js" import to a ".ts" file.
+ */
+export function asBytes(value: unknown): Uint8Array {
+  if (value instanceof Uint8Array) {
+    return value.constructor === Uint8Array ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  throw new Error("asBytes: not bytea (expected a Uint8Array or a Buffer)");
+}
+
+/** Phase 3: bytea as Uint8Array whatever the driver hands back (asBytes above). */
+export const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (v) => asBytes(v),
+});
 
 export const memberType = pgEnum("member_type", ["user", "agent"]);
 export const roomRole = pgEnum("room_role", ["owner", "mod", "member", "guest"]);
@@ -136,7 +170,16 @@ export const roomAgentState = pgTable("room_agent_state", {
   blocked: boolean("blocked").notNull().default(false),
   setBy: text("set_by"), // member key ("user:<id>") of whoever last changed it
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.roomId, t.agentId] })]);
+  // Phase 3 (C0b): may the agent work on boards, cards, docs and canvases (core/access.ts verb `work`). The migration
+  // copies each row's `post` into it (and into room_members.permissions.work), so an agent held to no-post wakes up
+  // unable to write; new agents get true (DEFAULT_AGENT_PERMISSIONS). PATCH /rooms/:id/agents/:agentId takes `work`.
+  work: boolean("work").notNull().default(false),
+  // Phase 3 (C0b; M1 writes it): NULL, or 'guest' when a demotion to guest must stick across removal and re-adding.
+  roleCap: text("role_cap"),
+}, (t) => [
+  primaryKey({ columns: [t.roomId, t.agentId] }),
+  check("room_agent_state_role_cap", sql`${t.roleCap} = 'guest'`),
+]);
 
 export const invites = pgTable("invites", {
   code: text("code").primaryKey(),
@@ -145,6 +188,9 @@ export const invites = pgTable("invites", {
   maxUses: integer("max_uses"),
   uses: integer("uses").notNull().default(0),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
+  // Phase 3 (C0b; M1 writes them): a revoked code is kept, never deleted (accept 410, preview valid: false).
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
 });
 
 export const messages = pgTable("messages", {
@@ -159,9 +205,20 @@ export const messages = pgTable("messages", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   // Phase 2 (A4b): commit order for the wait cursor. (created_at, id) can't be one: PGlite gave equal timestamps.
   seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+  // Phase 3 (C0b; B1 writes them): a stored system line is a message row with kind 'system' and `system` = {kind,
+  // ...ids} (ids, numbers and enum words only); every other row is 'chat'. A mod hides a line (hidden_at, hidden_by).
+  kind: text("kind").notNull().default("chat"),
+  system: jsonb("system"),
+  hiddenAt: timestamp("hidden_at", { withTimezone: true }),
+  hiddenByType: memberType("hidden_by_type"),
+  hiddenById: uuid("hidden_by_id"),
 }, (t) => [
   index("messages_room_time").on(t.roomId, t.createdAt),
   uniqueIndex("messages_seq").on(t.seq),
+  check("messages_kind", sql`${t.kind} in ('chat', 'system')`),
+  // C0b repair (checker finding 4): a JSON null or a non-object `system` is refused too (`IS NOT NULL` is true for one).
+  check("messages_system", sql`(${t.kind} = 'system') = (${t.system} is not null) and (${t.system} is null or jsonb_typeof(${t.system}) = 'object')`),
+  check("messages_hidden_by", sql`(${t.hiddenByType} is null) = (${t.hiddenById} is null) and (${t.hiddenAt} is null) = (${t.hiddenById} is null)`),
 ]);
 
 // Phase 2 (A3): who a message @mentions, written once by postMessage (edits add none), read by the mentions scope.
@@ -288,5 +345,328 @@ export const reports = pgTable("reports", {
   closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
 }, (t) => [index("reports_open_time").on(t.closedAt, t.createdAt)]);
 
-// Later phases (PLAN §6): posts, comments, boards, columns, cards, files, webhooks,
-// games, game_state, scores, voice_sessions, rate_limits.
+// ================================================================================================================
+// Phase 3 (PHASE3-SPEC C0b "Data model"). Written by later slices; C0b only lands the tables, so the lanes add code.
+// ================================================================================================================
+
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+/**
+ * Every character JavaScript's String.prototype.trim strips (WhiteSpace and LineTerminator), as a btrim character set,
+ * so a CHECK on a trimmed length agrees with the API's `.trim()` (C0b repair, checker finding 4: a bare btrim strips
+ * spaces only, so a reason of newlines or tabs passed). Built from code points: no escapes in the generated SQL.
+ */
+const JS_WHITESPACE = sql.raw([
+  0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008,
+  0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+].map((c) => `chr(${c})`).join(" || "));
+
+// ---- Seats and sanctions (M1, M2a, M3, M4)
+
+/**
+ * M1: a person's seat in a room, kept when they leave (removeMember saves it): a sticky guest demotion (role_cap), the
+ * read marker (so unread does not reset on rejoin) and when they left. Agents keep theirs in room_agent_state.
+ */
+export const roomMemberState = pgTable("room_member_state", {
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  roleCap: text("role_cap"),
+  lastReadMessageId: uuid("last_read_message_id"),
+  leftAt: ts("left_at"),
+  updatedAt: ts("updated_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.roomId, t.userId] }),
+  check("room_member_state_role_cap", sql`${t.roleCap} = 'guest'`),
+]);
+
+/**
+ * M2a/M3/M5: mute, suspend and ban. Never edited; ending writes ended_at (+ ended_by, ended_how, end_reason). Open =
+ * ended_at IS NULL AND (expires_at IS NULL OR expires_at > now). room_id is SET NULL at the purge (a sanction, its
+ * reason and the person's view outlive a deleted room); room_name and by_role are stored at issue.
+ */
+export const roomSanctions = pgTable("room_sanctions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  roomId: uuid("room_id").references(() => rooms.id, { onDelete: "set null" }),
+  roomName: text("room_name").notNull(),
+  targetType: memberType("target_type").notNull(),
+  targetId: uuid("target_id").notNull(),
+  kind: text("kind").notNull(),
+  reason: text("reason").notNull(),
+  byUserId: uuid("by_user_id").references(() => users.id, { onDelete: "set null" }),
+  byRole: text("by_role").notNull(),
+  createdAt: ts("created_at").notNull(),
+  expiresAt: ts("expires_at"),
+  endedAt: ts("ended_at"),
+  endedBy: uuid("ended_by").references(() => users.id, { onDelete: "set null" }),
+  endedHow: text("ended_how"),
+  endReason: text("end_reason"),
+  appealText: text("appeal_text"),
+  appealAt: ts("appeal_at"),
+}, (t) => [
+  check("room_sanctions_kind", sql`${t.kind} in ('mute', 'suspend', 'ban')`),
+  check("room_sanctions_reason", sql`char_length(btrim(${t.reason}, ${JS_WHITESPACE})) between 3 and 500`),
+  check("room_sanctions_by_role", sql`${t.byRole} in ('owner', 'mod')`),
+  check("room_sanctions_ended_how", sql`${t.endedHow} in ('lifted', 'expired', 'superseded')`),
+  check("room_sanctions_expiry", sql`(${t.kind} <> 'suspend' or ${t.expiresAt} is not null) and (${t.kind} <> 'ban' or ${t.expiresAt} is null)`),
+  check("room_sanctions_ended", sql`(${t.endedAt} is null) = (${t.endedHow} is null)`),
+  uniqueIndex("room_sanctions_open").on(t.roomId, t.targetType, t.targetId, t.kind).where(sql`${t.endedAt} is null`),
+  index("room_sanctions_room_time").on(t.roomId, t.createdAt),
+  index("room_sanctions_target").on(t.targetType, t.targetId),
+  index("room_sanctions_by_time").on(t.byUserId, t.createdAt),
+]);
+
+// ---- Boards (B2a-B6)
+
+export const boards = pgTable("boards", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description"),
+  createdByType: memberType("created_by_type").notNull(),
+  createdById: uuid("created_by_id").notNull(),
+  // The board lock (B2a): every write takes this row FOR UPDATE and bumps rev only when something changed.
+  rev: bigint("rev", { mode: "number" }).notNull().default(0),
+  nextNumber: integer("next_number").notNull().default(1),
+  archivedAt: ts("archived_at"),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [index("boards_room").on(t.roomId)]);
+
+export const boardColumns = pgTable("board_columns", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  boardId: uuid("board_id").notNull().references(() => boards.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  position: textC("position").notNull(),
+  done: boolean("done").notNull().default(false),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [index("board_columns_board").on(t.boardId, t.position)]);
+
+/** No unique (column_id, position): reads order by (position, id) and B4a's walk asserts no duplicates. */
+export const cards = pgTable("cards", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  boardId: uuid("board_id").notNull().references(() => boards.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }), // for scope joins and hub routing
+  columnId: uuid("column_id").notNull().references(() => boardColumns.id, { onDelete: "restrict" }),
+  number: integer("number").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  position: textC("position").notNull(),
+  version: integer("version").notNull().default(1), // rises on title or body edits only
+  rev: bigint("rev", { mode: "number" }).notNull(), // the board rev of the card's last change
+  createdByType: memberType("created_by_type").notNull(),
+  createdById: uuid("created_by_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+  archivedAt: ts("archived_at"),
+}, (t) => [
+  uniqueIndex("cards_board_number").on(t.boardId, t.number),
+  index("cards_board_live").on(t.boardId).where(sql`${t.archivedAt} is null`),
+  index("cards_column").on(t.columnId),
+]);
+
+export const cardAssignees = pgTable("card_assignees", {
+  cardId: uuid("card_id").notNull().references(() => cards.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull(),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+  byType: memberType("by_type").notNull(),
+  byId: uuid("by_id").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.cardId, t.memberType, t.memberId] }),
+  index("card_assignees_member").on(t.roomId, t.memberType, t.memberId),
+]);
+
+export const cardComments = pgTable("card_comments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+  cardId: uuid("card_id").notNull().references(() => cards.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull(),
+  authorType: memberType("author_type").notNull(),
+  authorId: uuid("author_id").notNull(),
+  body: text("body").notNull(),
+  editedAt: ts("edited_at"),
+  deletedAt: ts("deleted_at"),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [
+  uniqueIndex("card_comments_seq").on(t.seq),
+  index("card_comments_card").on(t.cardId, t.seq),
+]);
+
+/** Ids and enum words only in `data`. Kinds: board.*, column.*, card.* (PHASE3-SPEC "Data model"). History: keep. */
+export const cardEvents = pgTable("card_events", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  roomId: uuid("room_id").notNull(),
+  boardId: uuid("board_id").notNull().references(() => boards.id, { onDelete: "cascade" }),
+  cardId: uuid("card_id").references(() => cards.id, { onDelete: "cascade" }),
+  actorType: memberType("actor_type").notNull(),
+  actorId: uuid("actor_id").notNull(),
+  kind: text("kind").notNull(),
+  data: jsonb("data").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  index("card_events_card").on(t.cardId, t.id),
+  index("card_events_board").on(t.boardId, t.id),
+]);
+
+/** The text an edit or delete replaced (cards' title and body, comments' body), so it can't be edited away. */
+export const unitRevisions = pgTable("unit_revisions", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  targetType: text("target_type").notNull(),
+  targetId: uuid("target_id").notNull(),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  field: text("field").notNull(),
+  oldText: text("old_text").notNull(),
+  cause: text("cause").notNull(),
+  byType: memberType("by_type").notNull(),
+  byId: uuid("by_id").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  check("unit_revisions_target_type", sql`${t.targetType} in ('card', 'comment')`),
+  check("unit_revisions_field", sql`${t.field} in ('title', 'body')`),
+  check("unit_revisions_cause", sql`${t.cause} in ('edit', 'delete')`),
+  index("unit_revisions_target").on(t.targetType, t.targetId, t.id),
+]);
+
+// ---- Addressing, shared by cards and docs (B6, D5a, D5b)
+
+/**
+ * What addresses a unit to a member besides an assignment: a comment's `mentions` (everyone so mentioned), a person's
+ * message with the member's id in `mentions` and the unit in `refs`, or a share (agents only for those two). Written
+ * only from a non-guest person's ids; deleted with its source. Read by core/access.ts unitVisibleSql.
+ */
+export const unitMentions = pgTable("unit_mentions", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  unitType: text("unit_type").notNull(),
+  unitId: uuid("unit_id").notNull(),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+  via: text("via").notNull(),
+  sourceId: uuid("source_id").notNull(), // the comment, the message, or the unit itself for a share
+  byType: memberType("by_type").notNull(),
+  byId: uuid("by_id").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  check("unit_mentions_unit_type", sql`${t.unitType} in ('card', 'doc')`),
+  check("unit_mentions_via", sql`${t.via} in ('comment', 'message', 'share')`),
+  uniqueIndex("unit_mentions_once").on(t.unitType, t.unitId, t.memberType, t.memberId, t.via, t.sourceId),
+  index("unit_mentions_unit_member").on(t.unitType, t.unitId, t.memberType, t.memberId),
+  index("unit_mentions_room_member").on(t.roomId, t.memberType, t.memberId),
+  index("unit_mentions_source").on(t.via, t.sourceId),
+]);
+
+/** D5a: the docs and cards a message points at (at most 5 a message). */
+export const messageRefs = pgTable("message_refs", {
+  messageId: uuid("message_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+  refType: text("ref_type").notNull(),
+  refId: uuid("ref_id").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.messageId, t.refType, t.refId] }),
+  check("message_refs_ref_type", sql`${t.refType} in ('doc', 'card')`),
+  index("message_refs_ref").on(t.refType, t.refId),
+]);
+
+// ---- Docs (D1a-D7; `canvas` is in the CHECK from the start, refused by the API until K1a)
+
+export const docs = pgTable("docs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  title: text("title").notNull(),
+  createdByType: memberType("created_by_type").notNull(),
+  createdById: uuid("created_by_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+  updatedByType: memberType("updated_by_type").notNull(),
+  updatedById: uuid("updated_by_id").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+  seq: bigint("seq", { mode: "number" }).notNull().default(0), // the doc's version
+  text: text("text").notNull().default(""),
+  state: bytea("state"),
+  stateSeq: bigint("state_seq", { mode: "number" }).notNull().default(0),
+  epoch: integer("epoch").notNull().default(1),
+  agentsWrite: boolean("agents_write").notNull().default(true),
+  deletedAt: ts("deleted_at"),
+  deletedByType: memberType("deleted_by_type"),
+  deletedById: uuid("deleted_by_id"),
+}, (t) => [
+  check("docs_kind", sql`${t.kind} in ('markdown', 'mermaid', 'chart', 'canvas')`),
+  // C0b repair (checker finding 4): deleted_at goes with the deleter pair, as messages_hidden_by ties hidden_at.
+  check("docs_deleted_by", sql`(${t.deletedByType} is null) = (${t.deletedById} is null) and (${t.deletedAt} is null) = (${t.deletedById} is null)`),
+  index("docs_room_updated").on(t.roomId, t.updatedAt.desc()).where(sql`${t.deletedAt} is null`),
+]);
+
+export const docUpdates = pgTable("doc_updates", {
+  docId: uuid("doc_id").notNull().references(() => docs.id, { onDelete: "cascade" }),
+  seq: bigint("seq", { mode: "number" }).notNull(),
+  update: bytea("update").notNull(),
+  actorType: memberType("actor_type").notNull(),
+  actorId: uuid("actor_id").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [primaryKey({ columns: [t.docId, t.seq] })]);
+
+/** Pools (D4a): agent; auto and restore; manual. 50 each, pruned oldest first within a pool. */
+export const docVersions = pgTable("doc_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  docId: uuid("doc_id").notNull().references(() => docs.id, { onDelete: "cascade" }),
+  seq: bigint("seq", { mode: "number" }).notNull(),
+  text: text("text").notNull(),
+  reason: text("reason").notNull(),
+  label: text("label"),
+  byType: memberType("by_type").notNull(),
+  byId: uuid("by_id").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  check("doc_versions_reason", sql`${t.reason} in ('auto', 'agent', 'manual', 'restore')`),
+  index("doc_versions_pool").on(t.docId, t.reason, t.at.desc()),
+]);
+
+// ---- Upvotes and points (P1-P3)
+
+export const upvotes = pgTable("upvotes", {
+  targetType: text("target_type").notNull(),
+  targetId: uuid("target_id").notNull(),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  voterType: memberType("voter_type").notNull(),
+  voterId: uuid("voter_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.targetType, t.targetId, t.voterType, t.voterId] }),
+  check("upvotes_target_type", sql`${t.targetType} in ('message')`),
+  index("upvotes_voter").on(t.voterType, t.voterId, t.createdAt),
+]);
+
+/**
+ * P2: append-only (no UPDATE or DELETE anywhere); totals are SUMs on read, in hundredths of a point. An award is the
+ * first upvote by a giver on an item; every other kind `reverses` an award. `recipient_owner_id` is the recipient's
+ * principal: the person themselves, or an agent's owner when it was written (pair counts and caps use it).
+ */
+export const pointsLedger = pgTable("points_ledger", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+  recipientType: memberType("recipient_type").notNull(),
+  recipientId: uuid("recipient_id").notNull(),
+  recipientOwnerId: uuid("recipient_owner_id").notNull(),
+  giverUserId: uuid("giver_user_id").references(() => users.id, { onDelete: "set null" }),
+  kind: text("kind").notNull(),
+  reason: text("reason").notNull(), // 'upvote' in Phase 3
+  rule: text("rule").notNull(),
+  amount: integer("amount").notNull(),
+  targetType: text("target_type").notNull(),
+  targetId: uuid("target_id").notNull(),
+  roomId: uuid("room_id"),
+  reverses: uuid("reverses").references((): AnyPgColumn => pointsLedger.id),
+  note: text("note"),
+  at: ts("at").notNull(),
+}, (t) => [
+  uniqueIndex("points_ledger_seq").on(t.seq),
+  check("points_ledger_kind", sql`${t.kind} in ('award', 'undo', 'restore', 'removed', 'admin_reverse')`),
+  check("points_ledger_reverses", sql`(${t.kind} = 'award') = (${t.reverses} is null)`),
+  check("points_ledger_award_amount", sql`${t.kind} <> 'award' or ${t.amount} >= 0`),
+  uniqueIndex("points_ledger_one_award").on(t.giverUserId, t.targetType, t.targetId).where(sql`${t.kind} = 'award' and ${t.reason} = 'upvote'`),
+  uniqueIndex("points_ledger_one_death").on(t.reverses).where(sql`${t.kind} in ('removed', 'admin_reverse')`),
+  index("points_ledger_recipient").on(t.recipientType, t.recipientId, t.at),
+  index("points_ledger_pair").on(t.giverUserId, t.recipientOwnerId, t.at).where(sql`${t.kind} = 'award'`),
+]);
+
+// Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements
+// (K1a), users.suspended_* (M7), user_blocks (M8).
+// Later phases (PLAN §6): posts, files, webhooks, games, game_state, scores, voice_sessions, rate_limits.

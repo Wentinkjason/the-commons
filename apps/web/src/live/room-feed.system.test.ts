@@ -7,7 +7,7 @@
 // How to tell it works: `npm test -w apps/web` passes. Stale when: RoomMember stops carrying `agent`, or system lines
 // stop being built in the feed.
 import { describe, expect, it } from "vitest";
-import type { MessageView, RoomMember } from "@commons/shared";
+import type { DrawnSystemLine, MessageView, RoomMember } from "@commons/shared";
 import type { LiveEvent } from "../api/client";
 import { openRoomFeed, type RoomFeedApi } from "./room-feed";
 
@@ -33,7 +33,7 @@ function harness() {
 
 const agent: RoomMember = {
   type: "agent", id: "22222222-2222-4222-8222-222222222222", name: "Helper", role: "member", isAgent: true,
-  ownerName: "Jason", agent: { modelLabel: "Claude Opus", post: true, react: true, scope: "since_join", muted: false },
+  ownerName: "Jason", agent: { modelLabel: "Claude Opus", post: true, react: true, work: true, scope: "since_join", muted: false },
 };
 
 describe("room feed: join and leave lines", () => {
@@ -44,7 +44,7 @@ describe("room feed: join and leave lines", () => {
     send({ event: "member.left", roomId: ROOM, data: agent, at: "2026-12-02T10:05:00.000Z" });
     const [joined, left] = lines();
     for (const line of [joined, left]) {
-      expect(line.system!.actor).toMatchObject({ type: "agent", id: agent.id, isAgent: true, ownerName: "Jason", modelLabel: "Claude Opus" });
+      expect((line.system as DrawnSystemLine).actor).toMatchObject({ type: "agent", id: agent.id, isAgent: true, ownerName: "Jason", modelLabel: "Claude Opus" });
     }
     expect(left.system!.kind).toBe("member.left");
     feed.stop();
@@ -54,7 +54,7 @@ describe("room feed: join and leave lines", () => {
     const { feed, send, lines } = harness();
     await new Promise((r) => setTimeout(r, 0));
     send({ event: "member.left", roomId: ROOM, data: { type: "user", id: "u1", name: "Sam", role: "member", isAgent: false }, at: "2026-12-02T10:00:00.000Z" });
-    expect(lines()[0].system!.actor).toEqual({ type: "user", id: "u1", name: "Sam", isAgent: false });
+    expect((lines()[0].system as DrawnSystemLine).actor).toEqual({ type: "user", id: "u1", name: "Sam", isAgent: false });
     feed.stop();
   });
 });

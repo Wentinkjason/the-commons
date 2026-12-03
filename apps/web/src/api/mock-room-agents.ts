@@ -11,6 +11,7 @@ import type {
   AgentPermissions, AgentScope, AgentView, AuditEntry, AuditPage, Author, MessageHistory, MessageRevisionView, MessageView,
   RoomAgentSettings, RoomAgentState, RoomMember, RoomRole, RoomSettingsView, ServerEvent, UpdateRoomAgentRequest,
 } from "@commons/shared";
+import { isDrawnSystemLine } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 
 export interface MockRoomLike { id: string; dm?: boolean; myRole: RoomRole; members: RoomMember[]; messages: MessageView[] }
@@ -29,7 +30,7 @@ export interface RoomAgentsDeps {
 }
 
 const DEFAULTS: RoomAgentSettings = { policy: "mods", max: 5, maxPerOwner: 2 };
-const DEFAULT_PERMS: AgentPermissions = { post: true, react: true, scope: "since_join", muted: false };
+const DEFAULT_PERMS: AgentPermissions = { post: true, react: true, work: true, scope: "since_join", muted: false }; // C0b: work
 const RANK: Record<AgentScope, number> = { mentions: 0, since_join: 1, full: 2 };
 const isMod = (r: RoomRole) => r === "owner" || r === "mod";
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -76,11 +77,12 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
   // A row of one of my agents that I have since deleted reads gone, as the API's tombstone (test crew run 3: HELD HERE
   // lists a deleted agent whose row still restricts).
   const toView = (room: MockRoomLike, s: StateRow): RoomAgentState => ({
-    agent: { ...clone(s.agent), ...(s.ownerId === d.meId && !myAgent(s.agent.id) ? { gone: true } : {}) }, inRoom: memberRow(room, s.agent.id) >= 0, post: s.post, react: s.react, scope: s.scope, muted: s.muted,
+    agent: { ...clone(s.agent), ...(s.ownerId === d.meId && !myAgent(s.agent.id) ? { gone: true } : {}) }, inRoom: memberRow(room, s.agent.id) >= 0,
+    post: s.post, react: s.react, work: s.work, scope: s.scope, muted: s.muted,
     blocked: s.blocked, ...(s.setBy ? { setBy: s.setBy } : {}), at: s.at,
   });
-  const restricts = (s: StateRow) => !s.post || !s.react || s.muted || s.blocked || s.scope === "mentions";
-  /** The API's changeActions (rooms/agents.ts): one audit code per field that changed. */
+  const restricts = (s: StateRow) => !s.post || !s.react || !s.work || s.muted || s.blocked || s.scope === "mentions";
+  /** The API's changeActions (rooms/agents.ts): one audit code per field that changed; `work` the generic row (merge). */
   const changeActions = (a: AgentPermissions & { blocked?: boolean }, b: AgentPermissions & { blocked?: boolean }): string[] => {
     const out: string[] = [];
     if (a.muted !== b.muted) out.push(b.muted ? "room.agent.mute" : "room.agent.unmute");
@@ -88,15 +90,16 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
     if (a.post !== b.post) out.push(b.post ? "room.agent.post_on" : "room.agent.post_off");
     if (a.react !== b.react) out.push(b.react ? "room.agent.react_on" : "room.agent.react_off");
     if (a.scope !== b.scope) out.push(`room.agent.scope_${b.scope}`);
+    if (a.work !== b.work) out.push("room.agent.permissions");
     return out;
   };
   const loosens = (a: StateRow, b: StateRow) =>
-    (!a.post && b.post) || (!a.react && b.react) || (a.muted && !b.muted) || (a.blocked && !b.blocked) || RANK[b.scope] > RANK[a.scope];
+    (!a.post && b.post) || (!a.react && b.react) || (!a.work && b.work) || (a.muted && !b.muted) || (a.blocked && !b.blocked) || RANK[b.scope] > RANK[a.scope];
   const writeMember = (room: MockRoomLike, agentId: string, p: AgentPermissions): { before: RoomMember; after: RoomMember } | null => {
     const i = memberRow(room, agentId);
     if (i < 0) return null;
     const before = room.members[i];
-    const after = { ...before, agent: { ...(before.agent?.modelLabel ? { modelLabel: before.agent.modelLabel } : {}), post: p.post, react: p.react, scope: p.scope, muted: p.muted } };
+    const after = { ...before, agent: { ...(before.agent?.modelLabel ? { modelLabel: before.agent.modelLabel } : {}), post: p.post, react: p.react, work: p.work, scope: p.scope, muted: p.muted } };
     room.members[i] = after;
     return { before, after };
   };
@@ -192,10 +195,11 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
     if (agentsIn.length >= s.max) throw no(409, `This room allows ${s.max} agents`);
     if (agentsIn.filter((x) => ownerOfMember(x) === d.meId).length >= s.maxPerOwner) throw no(409, `You can bring ${s.maxPerOwner} agents into this room`);
     // Open question 9 (the API's strictest()): the strictest of its own standing and my other agents' rows here.
-    const p: AgentPermissions = own ? { post: own.post, react: own.react, scope: own.scope, muted: own.muted } : { ...DEFAULT_PERMS };
+    const p: AgentPermissions = own ? { post: own.post, react: own.react, work: own.work, scope: own.scope, muted: own.muted } : { ...DEFAULT_PERMS };
     for (const r of siblings) {
       p.post &&= r.post;
       p.react &&= r.react;
+      p.work &&= r.work;
       if (r.scope === "mentions" && RANK[r.scope] < RANK[p.scope]) p.scope = r.scope; // run 3, bug 5: since_join binds nobody
     }
     const member: RoomMember = {
@@ -215,11 +219,11 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
     const role = meMember(room)!.role;
     if (!isMod(role)) throw no(403, "Only the room owner or a mod can change an agent's permissions");
     if (patch.scope === "full" && role !== "owner") throw no(403, "Only the room owner can give an agent full scope");
-    if (!Object.keys(patch).length) throw no(400, "Nothing to change (post, react, scope, muted, blocked)");
+    if (!Object.keys(patch).length) throw no(400, "Nothing to change (post, react, work, scope, muted, blocked)");
     const base = standing(room, agentId);
     if (!base) throw no(404, "That agent isn't in this room");
     const next: StateRow = {
-      ...base, post: patch.post ?? base.post, react: patch.react ?? base.react, scope: patch.scope ?? base.scope,
+      ...base, post: patch.post ?? base.post, react: patch.react ?? base.react, work: patch.work ?? base.work, scope: patch.scope ?? base.scope,
       muted: patch.muted ?? base.muted, blocked: patch.blocked ?? base.blocked,
     };
     const myKey = `user:${d.meId}`;
@@ -242,12 +246,16 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
     const carryPost = base.post && !next.post;
     const carryReact = base.react && !next.react;
     const carryMentions = next.scope === "mentions" && base.scope !== "mentions";
+    const carryWork = base.work && !next.work; // Phase 3 C0b: work off is carried like post and react off
     const alsoChanged: RoomAgentState[] = [];
     for (const sib of room.members.filter((x) => x.type === "agent" && x.id !== agentId && ownerOfMember(x) === base.ownerId)) {
-      if (!carryPost && !carryReact && !carryMentions) break;
+      if (!carryPost && !carryReact && !carryWork && !carryMentions) break;
       const s = standing(room, sib.id)!;
-      const t = { ...s, post: s.post && !carryPost, react: s.react && !carryReact, scope: carryMentions ? "mentions" as const : s.scope };
-      if (t.post === s.post && t.react === s.react && t.scope === s.scope) continue;
+      const t = {
+        ...s, post: s.post && !carryPost, react: s.react && !carryReact, work: s.work && !carryWork,
+        scope: carryMentions ? "mentions" as const : s.scope,
+      };
+      if (t.post === s.post && t.react === s.react && t.work === s.work && t.scope === s.scope) continue;
       const keeps = ownsIt && !!s.setBy && s.setBy !== myKey && restricts(s);
       const saved = { ...t, setBy: keeps ? s.setBy : myKey, at: next.at };
       stateMap(room.id).set(sib.id, saved);
@@ -303,6 +311,14 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
     const msg = room?.messages.find((m) => m.id === messageId);
     if (!room || !msg || !meMember(room)) throw no(404, "Message not found");
     if (!isMod(meMember(room)!.role) || room.dm) throw no(403, "Only the room owner and mods read message history");
+    if (msg.system && !isDrawnSystemLine(msg.system)) {
+      // PHASE3-SPEC B1 repair, as the API: a stored line answers what its page shows (a hidden one, the hidden view only).
+      return {
+        messageId: msg.id, roomId: room.id, author: clone(msg.author), body: msg.body, createdAt: msg.createdAt, revisions: [],
+        ...(msg.agentMentions?.length && !msg.hidden ? { agentMentions: [...msg.agentMentions] } : {}),
+        system: clone(msg.system), ...(msg.hidden ? { hidden: true as const } : {}),
+      };
+    }
     return {
       messageId: msg.id, roomId: room.id, author: clone(msg.author), body: msg.deleted ? kept.get(msg.id) ?? "" : msg.body,
       createdAt: msg.createdAt, ...(msg.editedAt ? { editedAt: msg.editedAt } : {}),

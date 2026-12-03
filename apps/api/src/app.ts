@@ -22,6 +22,8 @@
 // /presence; BuildAppOptions.presence).
 // Closed beta gate (2026-12-02): beta/routes.ts (signup mode, reports, the site admin's invites and reports), and the
 // sign-up mode handed to accounts (BuildAppOptions.signupMode, default open; siteInviteClock; reportLimiter).
+// Phase 3 C0a (2026-12-02): one clock (BuildAppOptions.clock, Ctx.now, core/clock.ts) under every timed default built
+// here, and BuildAppOptions.limits (rate-limit numbers by bucket name, core/limits.ts) for the default AgentLimits.
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -53,6 +55,8 @@ import { Presence, presencePlugin } from "./live/presence.js";
 import { mcpPlugin } from "./mcp/routes.js";
 import { profilesPlugin } from "./profiles/routes.js";
 import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
+import { msClock, realClock, type Clock } from "./core/clock.js";
+import { recordRoutes } from "./core/route-table.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -116,8 +120,23 @@ export interface BuildAppOptions {
    * never reads SIGNUP_MODE itself: server.ts defaults it to invite, dev-server.ts to open (beta/config.ts).
    */
   signupMode?: SignupMode;
-  /** Closed beta gate: the clock site invites are minted, expired and revoked on, and reports closed on. Default Date.now. */
+  /**
+   * Closed beta gate: the clock site invites are minted, expired and revoked on, and reports closed on. Default: the app
+   * clock (`clock`). Kept as a narrower override so beta/beta-gate.test.ts moves invite time alone, as it always has.
+   */
   siteInviteClock?: () => number;
+  /**
+   * PHASE3-SPEC C0a: the app's one clock (core/clock.ts), Ctx.now. Default the real time. Every timed part built here
+   * reads it unless a test hands that part its own clock: sessions, room and site invites, the hub's session expiry and
+   * throttles, the rate limits (agentLimits and every LoginLimiter made here), the audit summaries, the room purge, agent
+   * keys' last use, name holds, and every row timestamp a write stores. dev-server.ts passes CLOCK_OFFSET_MS's clock.
+   */
+  clock?: Clock;
+  /**
+   * PHASE3-SPEC C0a: rate-limit numbers by bucket name (core/limits.ts registeredBuckets) for the app's default
+   * AgentLimits; an unknown name throws. Ignored when `agentLimits` is passed (it has its own).
+   */
+  limits?: Readonly<Record<string, number>>;
   /** Closed beta gate: "Something wrong?" reports per person, default REPORTS_PER_HOUR an hour. */
   reportLimiter?: LoginLimiter;
   /** Profiles (2026-12-02): PATCH /me saves of links, signature or visibility per person (default 30 an hour). */
@@ -169,7 +188,7 @@ type FrameworkErrors = NonNullable<FastifyServerOptions["frameworkErrors"]>;
  * holds here (400, a live key revoked), and nothing quotes the URL back. Every other answer is core/edge.ts's (badly
  * encoded 400, over-long segment 404, all { error }): integration with main (2026-12-02) keeps one mapping, edge's.
  */
-function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors, bus: EventBus, badKeys: LoginLimiter): FrameworkErrors {
+function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors, bus: EventBus, badKeys: LoginLimiter, now: Clock): FrameworkErrors {
   const guarded = async (err: FastifyError, req: FastifyRequest, reply: FastifyReply) => {
     closeAfterUpgradeAnswer(req.raw, reply.raw); // no hooks run on this path (review of run 2, finding 3)
     try {
@@ -177,7 +196,7 @@ function frameworkErrorsFor(db: Db | undefined, edge: FrameworkErrors, bus: Even
       if (leaked.length) {
         // A4a: the bus closes that key's sockets. H7 (outside review 2026-12-02): the auth hook's bad-key limiter bounds
         // the lookup here too, so a malformed URL is no way around it.
-        if (db) await revokeLeakedKeys(db, leaked, req.ip, bus, badKeys);
+        if (db) await revokeLeakedKeys(db, leaked, req.ip, bus, badKeys, { now });
         return reply.code(400).send({ error: KEY_IN_URL });
       }
     } catch (e) {
@@ -219,14 +238,20 @@ export function buildApp(opts: BuildAppOptions = {}) {
   const edge = edgeServerOptions(opts.timeouts);
   // Made before the server so the router's own error path can tell the hub about a leaked key (A4a).
   const bus = opts.bus ?? new InProcessBus();
-  // H7 (outside review 2026-12-02): one bad-key limiter per app, shared by the router's error path and the auth hook.
-  const badKeys = opts.badKeyLimiter ?? newBadKeyLimiter();
+  // C0a: one clock for the app; every default below is built on it (a part a test hands in keeps its own).
+  const now = opts.clock ?? realClock;
+  // H7 (outside review 2026-12-02): one bad-key limiter per app, shared by the router's error path and the auth hook
+  // (on the app clock since the Phase 3 merge).
+  const badKeys = opts.badKeyLimiter ?? newBadKeyLimiter(msClock(now));
   const app = Fastify({
     logger: loggerOptions(opts.logger),
     trustProxy: opts.trustProxy ?? trustProxyFromEnv(process.env.TRUST_PROXY),
     ...edge,
-    frameworkErrors: frameworkErrorsFor(opts.db, edge.frameworkErrors!, bus, badKeys),
+    frameworkErrors: frameworkErrorsFor(opts.db, edge.frameworkErrors!, bus, badKeys, now),
   });
+  // PHASE3-SPEC C0b: every route registered from here on is recorded (core/route-table.ts appRoutes), so the route
+  // table's test can compare what the app serves with ROUTE_TABLE.
+  recordRoutes(app);
   // First, so every route below (health included) gets the one error handler, the 404 and the text guard.
   installEdge(app);
   refuseUpgradesOffTheHub(app);
@@ -238,31 +263,34 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // `names` is closed until the name-key backfill below succeeds once (core/names.ts NameGate, read by claimName).
     const names: NameGate = { ready: false };
     // A4a: the one bus (also the framework-error path's, for a key leaked in a URL); A5a: the one limiter.
-    const ctx: Ctx = { db: opts.db, bus, names, limits: opts.agentLimits ?? new AgentLimits() };
+    const ms = msClock(now);
+    const limits = opts.agentLimits ?? new AgentLimits({ now: ms, overrides: opts.limits });
+    const ctx: Ctx = { db: opts.db, bus, names, limits, now };
     app.register(cookie);
     app.register(websocket, { options: { maxPayload: 64 * 1024 } });
     const signupMode = opts.signupMode ?? "open";
-    const clock = opts.siteInviteClock ?? Date.now;
+    const inviteClock = opts.siteInviteClock ?? ms;
     // Profiles: ONE limiter for a person's profile saves, PATCH /me and their agents' signatures on PATCH /agents/:id
-    // alike (repair 2026-12-02, review "privacy-and-links", finding 5).
-    const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000);
+    // alike (repair 2026-12-02, review "privacy-and-links", finding 5). On the app clock (Phase 3 merge).
+    const profileSaves = opts.profileLimiter ?? new LoginLimiter(PROFILE_SAVES_PER_HOUR, 60 * 60 * 1000, ms);
     app.register(accountsPlugin, {
       db: opts.db, names: ctx.names, limiter: opts.loginLimiter, bus: ctx.bus, badKeyLimiter: badKeys,
       agentLimits: ctx.limits, // A5a: the hook counts every agent call
       profileLimiter: profileSaves, // Profiles (2026-12-02)
-      signupMode, now: clock, // closed beta gate: invite-only sign-up when asked
+      signupMode, now: inviteClock, // closed beta gate: invite-only sign-up when asked
       loginTotals: opts.loginTotals, passwordWork: opts.passwordWork, // H2 (outside review 2026-12-02)
       avatarLimiter: opts.avatarLimiter, // test crew run 3, bug 2
+      clock: now, // C0a: sessions, the limiters made there, row times
     });
     // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports.
     app.register(betaPlugin, {
-      ctx, signupMode, now: clock, reportLimiter: opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000),
+      ctx, signupMode, now: inviteClock, reportLimiter: opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000, ms),
     });
     app.register(roomsPlugin, ctx);
-    const roomPurge = opts.roomPurge ?? new RoomPurge();
+    const roomPurge = opts.roomPurge ?? new RoomPurge({ now });
     app.register(roomDeletePlugin, { ctx, purge: roomPurge }); // room delete, restore and the deleted list
     // Public rooms: the list, join without a code, the owner's switch (one in-memory join limiter per app).
-    app.register(publicRoomsPlugin, { ctx, joinLimiter: opts.joinLimiter ?? new LoginLimiter(JOINS_PER_MINUTE, 60_000) });
+    app.register(publicRoomsPlugin, { ctx, joinLimiter: opts.joinLimiter ?? new LoginLimiter(JOINS_PER_MINUTE, 60_000, ms) });
     app.register(chatPlugin, ctx);
     // Phase 2 A4b: GET /messages/wait and its one registry; app close answers every open wait first (preClose, before
     // the server waits for in-flight requests), so a stop isn't held up 25 s.
@@ -279,7 +307,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter, profileLimiter: profileSaves }); // Phase 2 A1a, A1b
     app.register(profilesPlugin, { ...ctx, readLimiter: opts.profileReadLimiter }); // Profiles (2026-12-02): a person's and an agent's page
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
-    const summaries = opts.auditSummaries ?? new AuditSummaries();
+    const summaries = opts.auditSummaries ?? new AuditSummaries({ now: ms });
     app.register(livePlugin, { ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits });
     app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)

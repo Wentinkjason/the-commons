@@ -341,7 +341,8 @@ describe("seam 2: suspend reaches the socket", () => {
   it("a suspend committed while the upgrade was in flight closes the socket 4401 (the attach re-check)", async () => {
     const { p, roomId, a } = await scene();
     const boss = await admin();
-    const KEY_USE = (sql: string) => /^update "agents" set "key_last_used_at" = now\(\), "key_last_used_ip" = \$1 where/i.test(sql);
+    // C0a: the time is the app clock's stamp ($n::timestamptz) where it was SQL now(); the same statement either way.
+    const KEY_USE = (sql: string) => /^update "agents" set "key_last_used_at" = (now\(\)|\$\d+::timestamptz), "key_last_used_ip" = \$\d+ where/i.test(sql);
     const held = gated.hold(KEY_USE); // the upgrade stops right after its key lookup
     const dialing = asAgent(a.key);
     await held.reached;

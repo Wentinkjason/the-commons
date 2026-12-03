@@ -24,6 +24,7 @@ import type { Db } from "../db/index.js";
 import { auditLog, siteInviteUses, siteInvites, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, type RequestMeta, type Tx } from "../core/common.js";
+import { stamp, stampAt, type Clocked } from "../core/clock.js";
 
 export const INVITE_NOT_FOUND = "Invite not found";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -126,7 +127,7 @@ export async function mintSiteInvite(db: Db, actor: Actor | null, req: CreateSit
           })
           .returning();
         if (actor) {
-          await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "site_invite.create", target: `site_invite:${r.id}`, ip: meta.ip });
+          await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "site_invite.create", target: `site_invite:${r.id}`, ip: meta.ip, at: stampAt(now) });
         }
         return r;
       });
@@ -160,7 +161,7 @@ export async function revokeSiteInvite(db: Db, actor: Actor, rawId: string, now:
       .where(and(eq(siteInvites.id, id), isNull(siteInvites.revokedAt)))
       .returning();
     if (changed) {
-      await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "site_invite.revoke", target: `site_invite:${id}`, ip: meta.ip });
+      await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "site_invite.revoke", target: `site_invite:${id}`, ip: meta.ip, at: stampAt(now) });
       return changed;
     }
     const [already] = await tx.select().from(siteInvites).where(eq(siteInvites.id, id)).limit(1);
@@ -193,7 +194,8 @@ export async function takeSiteInvite(tx: Tx, rawCode: unknown, now: number): Pro
 }
 
 /** In the same transaction, after the user row exists: who used it (the admin list), and the audit row (ids only). */
-export async function recordSiteInviteUse(tx: Tx, inviteId: string, userId: string, meta: RequestMeta): Promise<void> {
-  await tx.insert(siteInviteUses).values({ inviteId, userId });
-  await tx.insert(auditLog).values({ actorType: "user", actorId: userId, action: "site_invite.use", target: `site_invite:${inviteId}`, ip: meta.ip });
+export async function recordSiteInviteUse(tx: Tx, inviteId: string, userId: string, meta: RequestMeta, clock: Clocked): Promise<void> {
+  const at = stamp(clock); // the sign-up's time on the app clock (the code itself was checked on the invite clock)
+  await tx.insert(siteInviteUses).values({ inviteId, userId, usedAt: at });
+  await tx.insert(auditLog).values({ actorType: "user", actorId: userId, action: "site_invite.use", target: `site_invite:${inviteId}`, ip: meta.ip, at });
 }

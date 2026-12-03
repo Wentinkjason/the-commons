@@ -12,6 +12,9 @@
 // Public rooms (2026-12-02): listPublicRooms, joinRoom, setRoomVisibility; room.updated reaches handlers like any room event.
 // Home page (2026-12-02): listPublicRooms' sort, getPresence, and onPresence (the socket's user-scoped "presence" events).
 // Closed beta gate (2026-12-02): signupMode, the site admin's invites and reports, sendReport (client.beta.test.ts).
+// Phase 3 C0b (2026-12-02): CommonsApi extends api/phase3.ts Phase3Api, every Phase 3 method a stub that rejects with
+// NotBuiltError until its slice lands (api/phase3.test.ts); LiveSocket.onOp(prefix, fn) hands op frames other than
+// the subscribe acks (D2's doc.*, K1a's canvas.*, {op:"error"}) to listeners by prefix (api/live-socket.ops.test.ts).
 import type {
   AgentView,
   AuditPage,
@@ -63,6 +66,7 @@ import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 import { mockApi } from "./mock";
 import { mcpAnswered } from "../pages/agents-state";
+import { phase3NotBuilt, type Phase3Api } from "./phase3";
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -83,7 +87,10 @@ export { ApiRequestError };
 export type LiveEvent = ServerEvent<unknown> | { event: "notification.created"; roomId: string; data: unknown; at: string };
 export type LiveHandler = (ev: LiveEvent) => void;
 
-export interface CommonsApi {
+/** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
+export type OpFrame = { op: string } & Record<string, unknown>;
+
+export interface CommonsApi extends Phase3Api {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -181,6 +188,11 @@ export interface CommonsApi {
   /** After a session-ended close, when GET /me says I'm still signed in: reconnect (and re-sync, like a drop). */
   resumeLive(): void;
   sendTyping(roomId: string): void;
+  /**
+   * PHASE3-SPEC C0b: op frames from the hub whose `op` starts with `prefix` ("doc.", "canvas.", "error"), in arrival
+   * order, from the current socket only. The subscribe acks keep their own path. Returns the unsubscribe function.
+   */
+  onOp(prefix: string, fn: (frame: OpFrame) => void): () => void;
   /** Home page (PHASE1-SPEC "Home page"): who is online among the people and agents who share a room with me. */
   getPresence(): Promise<PresenceList>;
   /** Home page: the socket's "presence" events (a member who shares a room with me came online or went offline). */
@@ -386,6 +398,11 @@ export class LiveSocket {
       // Home page: presence is user-scoped (roomId ""), for its own listeners only; no room handler hears it.
       if (ev.event === "presence") { this.presenceListeners.forEach((fn) => { try { fn(ev.data as PresenceEvent); } catch { /* one listener must not stop the others */ } }); return; }
       const op = (ev as { op?: unknown }).op;
+      if (typeof op === "string" && op !== "subscribed" && op !== "unsubscribed") {
+        // PHASE3-SPEC C0b: every other op frame goes to the onOp listeners for a prefix it starts with.
+        this.tellOp(ev as unknown as OpFrame);
+        return;
+      }
       if (op !== undefined) {
         // Hub acks. "subscribed" = from here on this socket carries every event of those rooms, in order.
         const ids = (ev as { roomIds?: unknown }).roomIds;
@@ -590,6 +607,21 @@ export class LiveSocket {
     this.connect();
   }
 
+  /** PHASE3-SPEC C0b: op listeners by prefix (onOp). */
+  private opListeners = new Set<{ prefix: string; fn: (frame: OpFrame) => void }>();
+  onOp(prefix: string, fn: (frame: OpFrame) => void): () => void {
+    const entry = { prefix, fn };
+    this.opListeners.add(entry);
+    return () => { this.opListeners.delete(entry); };
+  }
+
+  private tellOp(frame: OpFrame) {
+    this.opListeners.forEach((l) => {
+      if (!frame.op.startsWith(l.prefix)) return;
+      try { l.fn(frame); } catch { /* one listener must not stop the others */ }
+    });
+  }
+
   /** Home page: hear "presence" events (they ride the socket some subscription keeps open). */
   private presenceListeners = new Set<(ev: PresenceEvent) => void>();
   onPresence(fn: (ev: PresenceEvent) => void): () => void {
@@ -607,6 +639,8 @@ if (typeof addEventListener === "function") {
 }
 
 export const httpApi: CommonsApi = {
+  // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError until its slice replaces it below.
+  ...phase3NotBuilt(),
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
@@ -648,6 +682,8 @@ export const httpApi: CommonsApi = {
   deleteMessage: (mid) => request("DELETE", `/messages/${enc(mid)}`),
   addReaction: (mid, emoji) => request("PUT", `/messages/${enc(mid)}/reactions/${enc(emoji)}`),
   removeReaction: (mid, emoji) => request("DELETE", `/messages/${enc(mid)}/reactions/${enc(emoji)}`),
+  // PHASE3-SPEC B1: a mod hides a stored system line (phase3.ts PHASE3_BUILT).
+  hideMessage: (mid, reason) => request("POST", `/messages/${enc(mid)}/hide`, { reason }),
   markRead: (id, messageId) => request("POST", `/rooms/${enc(id)}/read`, { messageId }),
 
   openDm: (userId) => request("POST", "/dms", { userId }),
@@ -698,6 +734,7 @@ export const httpApi: CommonsApi = {
   onSessionEnded: (fn) => live.onSessionEnded(fn),
   resumeLive: () => live.resume(),
   sendTyping: (roomId) => live.send({ op: "typing", roomId }),
+  onOp: (prefix, fn) => live.onOp(prefix, fn),
   getPresence: () => request("GET", "/presence"),
   onPresence: (fn) => live.onPresence(fn),
   signupMode: () => request("GET", "/auth/signup-mode"),

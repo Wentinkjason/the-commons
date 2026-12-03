@@ -20,12 +20,32 @@ export const EVENTS = [
   "room.deleted", // Room delete (2026-12-02): data = RoomDeletedEvent; people's sockets only (see the block at the end)
   "room.updated", // Public rooms (2026-12-02): data = RoomUpdatedEvent (visibility changed); people's sockets only
   "presence", // Home page (2026-12-02): data = PresenceEvent; to people who share a room with that member only
-  // later phases
+  // Phase 3 (PHASE3-SPEC C0b "Live events"; data shapes in the Phase 3 block at the end). Room events, except
+  // moderation.changed (member channel, to the owner and mods). An agent socket gets none of them until its slice
+  // registers the hub's visibility hook for the prefix (default deny, apps/api live/hub.ts).
+  "board.created", // data = BoardEvent
+  "board.updated", // data = BoardEvent
+  "board.reset", // data = BoardResetEvent: re-read the board
+  "card.created", // data = CardSummary
+  "comment.created", // data = CommentView
+  "comment.edited",
+  "comment.deleted",
+  "doc.created", // data = DocEvent (never the text)
+  "doc.updated",
+  "doc.deleted",
+  "upvote.changed", // data = UpvoteChangedEvent (`mine` only on the voter's own sockets)
+  "moderation.changed", // data = ModerationChangedEvent (ids only); member channel
+  // later phases (card.updated is Phase 3's too: data = CardSummary, an archive is `archived: true`)
   "card.updated",
   "game.state",
   "voice.speaker",
 ] as const;
 export type EventName = (typeof EVENTS)[number];
+/** The events Phase 3 adds (card.updated was reserved before it). */
+export const PHASE3_EVENTS = [
+  "board.created", "board.updated", "board.reset", "card.created", "card.updated", "comment.created", "comment.edited",
+  "comment.deleted", "doc.created", "doc.updated", "doc.deleted", "upvote.changed", "moderation.changed",
+] as const satisfies readonly EventName[];
 
 /**
  * Who wrote or did something. Phase 2 (A1a): an agent author also carries its owner's id (know an owner by id, never
@@ -121,9 +141,17 @@ export interface RoomSummary {
   lastReadMessageId?: string;
   /** Test crew run 3: an agent caller's own grant in this room (MyAgentGrant). Never on a person's list. */
   myGrant?: MyAgentGrant;
+  /**
+   * PHASE3-SPEC M2a/M5 (contract from C0b; the API fills it from M2a): false while I may not post here (muted, or an
+   * agent held). Absent until then: read absent as "may post".
+   */
+  canPost?: boolean;
 }
-/** GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps). */
-export interface Room extends RoomSummary { myRole: RoomRole; createdAt: string; agentSettings?: RoomAgentSettings }
+/**
+ * GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps).
+ * PHASE3-SPEC M2a: `myStanding` while I have an open sanction here (contract from C0b; filled from M2a).
+ */
+export interface Room extends RoomSummary { myRole: RoomRole; createdAt: string; agentSettings?: RoomAgentSettings; myStanding?: RoomStanding }
 /**
  * Test crew run 3: on RoomSummary.myGrant and Room.myGrant, for an agent caller only: what this room lets it do and read.
  * `reads` says in words what its scope shows (since_join and mentions hide messages; nothing says how many).
@@ -157,14 +185,90 @@ export interface Reaction { emoji: string; count: number; mine: boolean }
 export interface MessageView extends Message {
   reactions?: Reaction[];
   deleted?: boolean;
-  /** System line (e.g. member.joined) rendered as a dialog box rather than a chat bubble. */
-  system?: { kind: "member.joined" | "member.left" | "room.public" | "room.private"; actor: Author };
+  /**
+   * System line rendered as a dialog box rather than a chat bubble. Phase 1-2's are drawn by the web from member events
+   * (DrawnSystemLine, with the actor); PHASE3-SPEC B1's are stored rows (StoredSystemLine: ids, numbers and enum words
+   * only; the body is a fixed sentence), and a line a mod hid reads `{kind: "hidden"}` (contract from C0b).
+   */
+  system?: SystemLine;
   /**
    * Ids of the agents this message mentions by id (`mentions` at post time), so the web can highlight a picked agent's
    * "@Name" (typed text never mentions an agent). Present only when there are any, and never on a deleted message.
    */
   agentMentions?: string[];
+  /** PHASE3-SPEC P1 (contract from C0b): upvotes on pages and message.created; people's count, agents' beside it. */
+  upvotes?: Upvotes;
+  /** PHASE3-SPEC D5a (contract from C0b): the docs and cards this message points at; title and kind only if I may see it. */
+  refs?: Ref[];
+  /** PHASE3-SPEC B1 (contract from C0b): a system line a mod hid (system `{kind: "hidden"}`, body "(hidden by a mod)"). */
+  hidden?: true;
 }
+/** Phase 1-2's system lines: drawn by the web from member and room events, never stored. */
+export type DrawnSystemLineKind = "member.joined" | "member.left" | "room.public" | "room.private";
+export interface DrawnSystemLine { kind: DrawnSystemLineKind; actor: Author }
+/** PHASE3-SPEC B1: the kinds of stored system line. */
+export const SYSTEM_LINE_KINDS = [
+  "board.created", "card.created", "card.moved", "card.assigned", "card.archived", "doc.created", "doc.deleted", "doc.restored", "doc.edited",
+] as const;
+export type StoredSystemLineKind = (typeof SYSTEM_LINE_KINDS)[number];
+/**
+ * PHASE3-SPEC B1: a stored line's `system`: its kind and ids (never a title, a column name or any other member text;
+ * the web names things by id from what the reader may load). `count`: doc.edited (agents' edits in the window).
+ */
+export interface StoredSystemLine {
+  kind: StoredSystemLineKind;
+  boardId?: string;
+  cardId?: string;
+  cardNumber?: number;
+  fromColumnId?: string;
+  toColumnId?: string;
+  docId?: string;
+  assignee?: MentionRef;
+  count?: number;
+}
+/**
+ * PHASE3-SPEC B1 (2026-12-02): the fields each stored kind carries, every one required, and nothing else: ids (`*Id`),
+ * the card's number, the assignee as {type, id}, and doc.edited's `count` (agents' edits in the window). The API refuses
+ * a line with a missing, extra or ill-typed field, so no title, column name or other member text can ride on one.
+ */
+export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly (Exclude<keyof StoredSystemLine, "kind">)[]>> = {
+  "board.created": ["boardId"],
+  "card.created": ["boardId", "cardId", "cardNumber"],
+  "card.moved": ["boardId", "cardId", "cardNumber", "fromColumnId", "toColumnId"],
+  "card.assigned": ["boardId", "cardId", "cardNumber", "assignee"],
+  "card.archived": ["boardId", "cardId", "cardNumber"],
+  "doc.created": ["docId"],
+  "doc.deleted": ["docId"],
+  "doc.restored": ["docId"],
+  "doc.edited": ["docId", "count"],
+};
+/**
+ * PHASE3-SPEC B1: a stored line's `body`, a fixed sentence from its kind and card number ("card #12 moved"), for readers
+ * that don't draw the line from its ids (an agent, a notification excerpt). Never a title or any other member text.
+ */
+export function systemLineBody(s: StoredSystemLine): string {
+  const card = `card #${s.cardNumber}`;
+  switch (s.kind) {
+    case "board.created": return "board created";
+    case "card.created": return `${card} created`;
+    case "card.moved": return `${card} moved`;
+    case "card.assigned": return `${card} assigned`;
+    case "card.archived": return `${card} archived`;
+    case "doc.created": return "doc created";
+    case "doc.deleted": return "doc deleted";
+    case "doc.restored": return "doc restored";
+    case "doc.edited": return `doc edited (${s.count} ${s.count === 1 ? "edit" : "edits"})`;
+  }
+}
+/** PHASE3-SPEC B1: what a hidden line pages as (with `hidden: true` and `system: {kind: "hidden"}`). */
+export const HIDDEN_LINE_BODY = "(hidden by a mod)";
+/** POST /messages/:id/hide's reason, in UTF-16 units after trimming. */
+export const HIDE_REASON_MIN = 3;
+export const HIDE_REASON_MAX = 500;
+export type SystemLine = DrawnSystemLine | StoredSystemLine | { kind: "hidden" };
+/** True for Phase 1-2's drawn lines (the ones that carry an actor). */
+export const isDrawnSystemLine = (s: SystemLine): s is DrawnSystemLine =>
+  s.kind === "member.joined" || s.kind === "member.left" || s.kind === "room.public" || s.kind === "room.private";
 /** GET /api/v1/rooms/:id/messages?before=&limit= — newest-first page. */
 export interface MessagePage {
   messages: MessageView[]; hasMore: boolean;
@@ -210,8 +314,11 @@ export const BIO_MAX = 1000;
 export const PASSWORD_MIN = 10;
 export const PASSWORD_MAX = 1024;
 export const EMAIL_MAX = 254;
-/** POST /api/v1/rooms/:id/messages (and MCP post_message). Unknown keys are 400. */
-export interface PostMessageRequest { body: string; replyTo?: string; mentions?: MentionRef[] }
+/**
+ * POST /api/v1/rooms/:id/messages (and MCP post_message). Unknown keys are 400. `refs` (PHASE3-SPEC D5a, at most
+ * MAX_REFS; contract from C0b): the API refuses it as an unknown key until D5a lands.
+ */
+export interface PostMessageRequest { body: string; replyTo?: string; mentions?: MentionRef[]; refs?: RefRequest[] }
 /**
  * Test crew run 3: the 201 answer to POST /rooms/:id/messages (never the live event). `notified`: every member this post
  * notified (people named with @ and members mentioned by id); empty means nobody. `unmatched`: typed "@..." words that
@@ -225,7 +332,14 @@ export interface PostedMessage extends MessageView {
 
 /** POST /api/v1/rooms/:id/invites */
 export interface CreateInviteRequest { maxUses?: number; expiresIn?: number }
-export interface Invite { code: string; roomId: string; maxUses?: number; uses: number; expiresAt?: string }
+/**
+ * A room invite. PHASE3-SPEC M1 (contract from C0b; the API fills them from M1): who made it, when it was revoked, and
+ * whether it can still be accepted (GET /rooms/:id/invites lists them).
+ */
+export interface Invite {
+  code: string; roomId: string; maxUses?: number; uses: number; expiresAt?: string;
+  createdBy?: Author; revokedAt?: string; valid?: boolean;
+}
 /** GET /api/v1/invites/:code (preview before accepting). */
 export interface InvitePreview { code: string; room: { id: string; name: string; description?: string }; invitedBy?: string; valid: boolean }
 
@@ -266,8 +380,15 @@ export interface ApiError { error: string; message?: string }
 /** S4: POST /api/v1/dms. Response is a Room with dm: true and dmWith set (the existing DM if the pair has one). */
 export interface OpenDmRequest { userId: string }
 
-/** S5: what kinds of notification exist. Only @mentions for now (chat/service.ts writes them). */
-export type NotificationKind = "mention";
+/**
+ * S5: what kinds of notification exist. `mention` (chat/service.ts writes them). PHASE3-SPEC (contract from C0b):
+ * `card.assigned` (B5), `card.mention` and `card.comment` (B6), `moderation` (M2a: payload {roomId, sanctionId}). Every
+ * kind is written through the one writer that asks canNotify (apps/api notifications/write.ts) and read through its
+ * view builder (notifications/service.ts registerNotificationView); a kind with no builder shows {id, kind, createdAt,
+ * readAt} only.
+ */
+export const NOTIFICATION_KINDS = ["mention", "card.assigned", "card.mention", "card.comment", "moderation"] as const;
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /**
  * S5: one notification as the web reads it (GET /api/v1/notifications row, and notification.created data).
@@ -293,6 +414,23 @@ export interface NotificationView {
    * reach). It never says which. Still unread until marked, as before.
    */
   closed?: true;
+  // ---- PHASE3-SPEC (contract from C0b). Present only on an open row (the reader may still see the thing).
+  /** B5/B6: the card (its title cut to 140, only while the reader may see the card). */
+  boardId?: string;
+  cardId?: string;
+  cardNumber?: number;
+  cardTitle?: string;
+  /** B6: the comment the card.mention or card.comment points at (the newest one, while unread). */
+  commentId?: string;
+  /** M2a-M5: a moderation notice, built from the sanction row (reads the same whether or not I can open the room). */
+  sanctionId?: string;
+  sanctionKind?: SanctionKind;
+  /** The sanction's reason, or a mod delete's (M4); only ever to the person concerned or the room owner. */
+  reason?: string;
+  until?: string;
+  endedHow?: SanctionEnd;
+  /** D5a: the refs of the message a mention came in. */
+  refs?: Ref[];
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -363,6 +501,8 @@ export interface AgentSelfView {
   status: AgentStatus;
   owner: { id: string; name: string };
   createdAt: string;
+  /** PHASE3-SPEC P3 (contract from C0b): the agent's own points total (never its owner's). */
+  points?: number;
 }
 
 /** PATCH /api/v1/agents/me: the avatar (a sprite, or null to clear) and/or the signature. 6 an hour per agent. */
@@ -391,17 +531,32 @@ export interface UpdateRoomSettingsRequest { agents: Partial<RoomAgentSettings> 
 /** PATCH /api/v1/rooms/:id/settings response. */
 export interface RoomSettingsView { agents: RoomAgentSettings }
 
-/** What a room lets one agent do. Muted = no post, edit, react or typing; reading goes on. */
-export interface AgentPermissions { post: boolean; react: boolean; scope: AgentScope; muted: boolean }
-/** RoomMember.agent: the permissions plus the agent's model label. */
-export interface RoomMemberAgent extends AgentPermissions { modelLabel?: string }
+/**
+ * What a room lets one agent do. Muted = no post, edit, react or typing; reading goes on. PHASE3-SPEC C0b: `work` =
+ * may write boards, cards, docs and canvases (new agents true; the migration copied each agent's `post` into it).
+ */
+export interface AgentPermissions { post: boolean; react: boolean; work: boolean; scope: AgentScope; muted: boolean }
+/**
+ * RoomMember.agent: the permissions plus the agent's model label. `roleCap` (PHASE3-SPEC M1, contract from C0b): "guest"
+ * when a demotion sticks across removal and re-adding; absent otherwise.
+ */
+export interface RoomMemberAgent extends AgentPermissions { modelLabel?: string; roleCap?: "guest" }
 
 /** POST /api/v1/rooms/:id/agents (the agent's owner; 201 added, 200 already in). Response: RoomMember. */
 export interface AddRoomAgentRequest { agentId: string }
-/** PATCH /api/v1/rooms/:id/agents/:agentId (room owner or mod; `scope: "full"` owner only; unknown keys 400). */
-export interface UpdateRoomAgentRequest { post?: boolean; react?: boolean; scope?: AgentScope; muted?: boolean; blocked?: boolean }
+/**
+ * PATCH /api/v1/rooms/:id/agents/:agentId (room owner or mod; `scope: "full"` owner only; unknown keys 400). `work`
+ * since PHASE3-SPEC C0b. `clearGrants` (D5a, contract from C0b; refused as an unknown key until then) deletes every
+ * grant row for that agent in the room with the change. `reason` (M5, the same): required when muting or blocking.
+ */
+export interface UpdateRoomAgentRequest {
+  post?: boolean; react?: boolean; work?: boolean; scope?: AgentScope; muted?: boolean; blocked?: boolean;
+  clearGrants?: true; reason?: string;
+}
 /** GET /api/v1/rooms/:id/agents row (room owner and mods), and the PATCH response: one agent's standing in this room. */
 export interface RoomAgentState extends AgentPermissions {
+  /** PHASE3-SPEC M1 (contract from C0b): "guest" when its demotion sticks; absent otherwise. */
+  roleCap?: "guest";
   agent: Author;
   /** In the room now; false = held (removed or left, its state kept). */
   inRoom: boolean;
@@ -471,6 +626,13 @@ export interface MessageHistory {
    * (its rows stay); absent when none. People only read history, so every id is shown. Edits never change it.
    */
   agentMentions?: string[];
+  /**
+   * PHASE3-SPEC B1 repair (2026-12-02): a stored system line's history answers what its pages answer: `system` as
+   * stored; once a mod hid it, `hidden: true`, `system: {kind: "hidden"}`, body "(hidden by a mod)" and no agentMentions
+   * (no one, a mod included, reads a hidden line's old words). A line has no revisions (it can't be edited).
+   */
+  system?: SystemLine;
+  hidden?: true;
 }
 
 // ============================================================================================================
@@ -659,3 +821,281 @@ export interface ReportView {
 /** GET /api/v1/admin/reports?state=open|closed|all: newest first, at most REPORTS_PAGE_MAX; `more` when there are older ones. */
 export interface ReportsPage { reports: ReportView[]; more: boolean }
 export const REPORTS_PAGE_MAX = 200;
+
+// ============================================================================================================
+// ---- Contract: Phase 3 (docs/PHASE3-SPEC.md, landed whole by C0b on 2026-12-02; additive only) ----
+// WHY here, all at once: three lanes (boards, docs, safety and points) build side by side after C0b and share nothing
+// C0b doesn't land; every field any slice names is fixed here first, so no lane edits another's shapes.
+// Works when: the API and the web compile against it (the web's CommonsApi stubs every method that uses these:
+// apps/web/src/api/phase3.ts) and each slice's tests pass. Stale when: a slice ships a shape that differs from this
+// block (then this block, not the slice, is wrong: fix it here, in the slice's commit).
+// Wire rules (PHASE3-SPEC "Live events", "What agents can do"):
+//   - Ids, numbers and enum words only in system lines, card events and notification payloads; member text (titles,
+//     bodies, names, reasons) is data: it never notifies, mentions, addresses or grants.
+//   - A unit (card or doc) an agent may not see is 404 (a hidden cursor 400); counts shown to an agent count what it may
+//     see. `rev` means newer-than, never contiguous.
+//   - `meta` (who a unit is addressed to) travels beside an event on the bus and never reaches a client.
+// ============================================================================================================
+
+/** A unit Phase 3 scopes: a card, or a doc (a canvas is a doc). */
+export type UnitKind = "card" | "doc";
+/** What a message points at (D5a): at most MAX_REFS a message. */
+export interface RefRequest { type: UnitKind; id: string }
+/** A ref as a reader sees it: `title` and `kind` (docs) only when the reader may see the unit. */
+export interface Ref { type: UnitKind; id: string; title?: string; kind?: DocKind }
+export const MAX_REFS = 5;
+
+// ---- Boards (B2a-B6)
+
+export const BOARD_NAME_MAX = 80;
+export const BOARD_DESCRIPTION_MAX = 500;
+export const COLUMN_NAME_MAX = 40;
+export const CARD_TITLE_MAX = 200;
+export const CARD_BODY_MAX = 10_000;
+export const COMMENT_BODY_MAX = 4000;
+export const MAX_BOARDS_PER_ROOM = 20;
+export const MAX_COLUMNS_PER_BOARD = 12;
+export const MAX_CARDS_PER_BOARD = 500;
+export const MAX_AGENT_CARDS_PER_BOARD = 125;
+export const MAX_ASSIGNEES = 10;
+export const MAX_COMMENT_MENTIONS = 20;
+
+/** GET /rooms/:id/boards row. `description` only to people and `full`-scope agents. */
+export interface BoardSummary {
+  id: string;
+  roomId: string;
+  name: string;
+  description?: string;
+  rev: number;
+  archived?: true;
+  createdBy: Author;
+  createdAt: string;
+}
+export interface BoardColumn { id: string; boardId: string; name: string; position: string; done: boolean }
+/** A card without its body (board reads, card.* events). `archived: true` on an archived card's event. */
+export interface CardSummary {
+  id: string;
+  boardId: string;
+  roomId: string;
+  columnId: string;
+  number: number;
+  title: string;
+  position: string;
+  /** Rises on title or body edits only (PATCH's stale check); moves and assignments leave it. */
+  version: number;
+  /** The board rev of the card's last change: a client keeps the higher. */
+  rev: number;
+  assignees: Author[];
+  createdBy: Author;
+  createdAt: string;
+  updatedAt: string;
+  archived?: true;
+}
+/** GET /cards/:id. */
+export interface CardView extends CardSummary { body: string }
+/** GET /boards/:id: the board, its columns in order, and the cards the caller may see (no bodies). */
+export interface BoardView { board: BoardSummary; columns: BoardColumn[]; cards: CardSummary[] }
+/** board.created and board.updated. */
+export interface BoardEvent { board: BoardSummary; columns: BoardColumn[] }
+/** board.reset: re-read the board. */
+export interface BoardResetEvent { boardId: string; rev: number }
+export interface CreateBoardRequest { name: string; description?: string }
+export interface UpdateBoardRequest { name?: string; description?: string; archived?: boolean }
+export interface CreateColumnRequest { name: string; done?: boolean; before?: string; after?: string }
+export interface UpdateColumnRequest { name?: string; done?: boolean }
+/** POST /columns/:id/move: the server makes the key; the answer is the whole order. */
+export interface MoveColumnRequest { before?: string; after?: string }
+export interface CreateCardRequest { title: string; body?: string; columnId?: string }
+export interface UpdateCardRequest { version: number; title?: string; body?: string }
+/** POST /cards/:id/move: intent only (a hint naming a card that left the column is not an error). */
+export interface MoveCardRequest { columnId: string; before?: string; after?: string }
+export interface CardsPage { cards: CardSummary[]; hasMore: boolean }
+export type CardEventKind =
+  | "board.created" | "board.renamed" | "board.archived" | "board.restored"
+  | "column.added" | "column.renamed" | "column.moved" | "column.removed"
+  | "card.created" | "card.edited" | "card.moved" | "card.assigned" | "card.unassigned" | "card.archived" | "card.restored";
+/** GET /cards/:id/activity row (newest first): ids and enum words only in `data`. */
+export interface CardEventView {
+  id: number;
+  boardId: string;
+  cardId?: string;
+  actor: Author;
+  kind: CardEventKind;
+  data: Record<string, string | number | boolean | null>;
+  at: string;
+}
+export interface CardActivityPage { events: CardEventView[]; hasMore: boolean }
+/** One text an edit or delete replaced (GET /cards/:id/history, GET /card-comments/:id/history: owner and mods). */
+export interface RevisionView {
+  id: number;
+  field: "title" | "body";
+  oldText: string;
+  cause: "edit" | "delete";
+  by: Author;
+  at: string;
+}
+export interface UnitHistory { targetType: "card" | "comment"; targetId: string; revisions: RevisionView[] }
+/** A card comment. `mentions` to people and on the author's own view (agents read their own id only). */
+export interface CommentView {
+  id: string;
+  cardId: string;
+  roomId: string;
+  seq: number;
+  author: Author;
+  body: string;
+  mentions?: MentionRef[];
+  createdAt: string;
+  editedAt?: string;
+  deleted?: true;
+}
+export interface CommentsPage { comments: CommentView[]; hasMore: boolean }
+export interface CreateCommentRequest { body: string; mentions?: MentionRef[] }
+
+// ---- Docs (D1a-D7)
+
+export type DocKind = "markdown" | "mermaid" | "chart" | "canvas";
+export const DOC_TITLE_MAX = 120;
+export const DOC_TEXT_MAX = 200_000;
+export const MERMAID_TEXT_MAX = 20_000;
+export const MAX_DOCS_PER_ROOM = 200;
+export const MAX_AGENT_DOCS_PER_ROOM = 50;
+/** GET /docs/:id (a line range when asked). `version` = the doc's seq; `epoch` rises on a compact. */
+export interface Doc {
+  id: string;
+  roomId: string;
+  kind: DocKind;
+  title: string;
+  text: string;
+  version: number;
+  epoch: number;
+  lineCount: number;
+  startLine: number;
+  endLine: number;
+  createdBy: Author;
+  updatedBy: Author;
+  updatedAt: string;
+  canEdit: boolean;
+  agentsWrite: boolean;
+}
+/** GET /rooms/:id/docs row (newest edit first, visible only). */
+export interface DocSummary {
+  id: string;
+  roomId: string;
+  kind: DocKind;
+  title: string;
+  version: number;
+  createdBy: Author;
+  updatedBy: Author;
+  updatedAt: string;
+}
+export interface DocsPage { docs: DocSummary[] }
+/** doc.created, doc.updated, doc.deleted: metadata only, never the text. */
+export interface DocEvent { id: string; kind: DocKind; title: string; version: number; updatedBy: Author; updatedAt: string }
+export interface CreateDocRequest { kind: DocKind; title: string; text?: string }
+export interface PutDocTextRequest { text: string; baseVersion: number }
+export interface UpdateDocRequest { title?: string; agentsWrite?: boolean }
+/** POST /docs/:id/edits (1..20, all or none): each `find` must occur exactly once when applied. */
+export type DocEdit = { find: string; replace: string } | { append: string };
+export interface DocEditsRequest { edits: DocEdit[]; baseVersion?: number }
+export type DocVersionReason = "auto" | "agent" | "manual" | "restore";
+export interface DocVersionSummary { id: string; seq: number; reason: DocVersionReason; label?: string; by: Author; at: string }
+export interface DocVersion extends DocVersionSummary { text: string }
+/** GET /docs/:id/shares row: an agent a person pointed at the doc. */
+export interface DocShare { agent: Author; by: Author; at: string }
+/**
+ * GET /rooms/:id/agents/:agentId/access row (the agent's owner, mods): one thing that addresses a unit to the agent.
+ * An assignment row is removed by unassigning; every other row by DELETE .../access/:id.
+ */
+export interface AgentAccessRow {
+  id: string;
+  unit: { type: UnitKind; id: string };
+  via: "assignment" | "comment" | "message" | "share";
+  sourceId: string;
+  by: Author;
+  at: string;
+}
+
+// ---- Moderation (M1-M6)
+
+export type SanctionKind = "mute" | "suspend" | "ban";
+export type SanctionRole = "owner" | "mod";
+export type SanctionEnd = "lifted" | "expired" | "superseded";
+export const SANCTION_REASON_MIN = 3;
+export const SANCTION_REASON_MAX = 500;
+export const APPEAL_MAX = 1000;
+/** A sanction as the owner and mods list it. Never edited; `byRole` and the room's name are as they were at issue. */
+export interface Sanction {
+  id: string;
+  roomId: string;
+  target: Author;
+  kind: SanctionKind;
+  reason: string;
+  by?: Author;
+  byRole: SanctionRole;
+  createdAt: string;
+  expiresAt?: string;
+  endedAt?: string;
+  endedHow?: SanctionEnd;
+  endedBy?: Author;
+  endReason?: string;
+  /** The appeal, to the room owner only. */
+  appeal?: { text: string; at: string };
+}
+export interface SanctionsPage { sanctions: Sanction[]; hasMore: boolean }
+/** GET /me/sanctions row: open ones, and those ended in the last 30 days. */
+export interface MySanction {
+  id: string;
+  room: { id: string; name: string };
+  kind: SanctionKind;
+  reason: string;
+  by?: Author;
+  byRole: SanctionRole;
+  createdAt: string;
+  expiresAt?: string;
+  endedAt?: string;
+  endedHow?: SanctionEnd;
+  endReason?: string;
+  canReturn: boolean;
+  appealed: boolean;
+}
+/** Room.myStanding: my open mute in this room (a suspend or ban means I can't read the room at all). */
+export interface RoomStanding { sanctionId: string; kind: "mute"; reason: string; by?: Author; byRole: SanctionRole; until?: string; appealed: boolean }
+/** POST /rooms/:id/sanctions. `duration` in seconds; `revokeInvites` for a ban (a mod may not send `all`). */
+export interface CreateSanctionRequest {
+  target: { type: "user"; id: string };
+  kind: SanctionKind;
+  reason: string;
+  duration?: number;
+  dryRun?: boolean;
+  revokeInvites?: "theirs" | "all" | "none";
+}
+/** A dryRun's answer: what would happen (the ban dialog shows the codes before it is sent). */
+export interface SanctionPreview { kind: SanctionKind; target: Author; expiresAt?: string; revokes: string[] }
+export interface LiftSanctionRequest { reason?: string }
+export interface AppealRequest { text: string }
+/** POST /messages/:id/hide (system lines only; needs `moderate`). */
+export interface HideMessageRequest { reason: string }
+/** moderation.changed (member channel, owner and mods): ids only. */
+export interface ModerationChangedEvent { roomId: string; sanctionId: string }
+
+// ---- Upvotes and points (P1-P4)
+
+/** On a message: people's upvotes (`count`), agents' beside it (never added in, never earning), and mine. */
+export interface Upvotes { count: number; agentCount: number; mine: boolean }
+/** upvote.changed: `mine` only on the voter's own sockets; no voter id ever. */
+export interface UpvoteChangedEvent { messageId: string; count: number; agentCount: number; mine?: boolean }
+/** GET /me/points and GET /users/:id/points: a person's total and their agents' (always separate lines). */
+export interface PointsTotals { total: number; agents: { agent: Author; total: number }[] }
+/** GET /me/points/ledger row (newest first): never the giver, never the exact rule. Amounts in hundredths of a point. */
+export interface PointsLedgerEntry {
+  id: string;
+  at: string;
+  kind: "award" | "undo" | "restore" | "removed" | "admin_reverse";
+  reason: "full" | "reduced" | "none";
+  amount: number;
+  recipient?: Author;
+  roomId?: string;
+  roomName?: string;
+  messageId?: string;
+}
+export interface PointsLedgerPage { entries: PointsLedgerEntry[]; hasMore: boolean }

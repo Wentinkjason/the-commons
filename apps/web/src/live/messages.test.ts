@@ -87,6 +87,20 @@ describe("live updates", () => {
     expect(applyReactions(gone, [{ emoji: "👍", count: 1, mine: true }])).toBe(gone);
   });
 
+  it("PHASE3-SPEC B1: a hide (message.edited with `hidden`) takes the hidden view; a page from before never un-hides it", () => {
+    const line = msg("s1", {
+      body: "card #2 created", agentMentions: ["a-1"],
+      system: { kind: "card.created", boardId: "b", cardId: "c", cardNumber: 2 },
+    });
+    const hiddenView: MessageView = { ...line, body: "(hidden by a mod)", system: { kind: "hidden" }, hidden: true };
+    delete hiddenView.agentMentions;
+    const hidden = applyEdit(line, hiddenView, false);
+    expect(hidden).toEqual(hiddenView);
+    expect(applyEdit(hidden, line, false)).toBe(hidden); // nothing un-hides it live
+    expect(reconcile(line, hidden, false)).toEqual(hiddenView); // an older page still showing it
+    expect(reconcile(hiddenView, line, false)).toEqual(hiddenView); // a page that says hidden wins
+  });
+
   it("insertSorted puts a message at its (createdAt, id) place, once", () => {
     const [a, b, c] = [msg("a"), msg("b"), msg("c")];
     expect(ids(insertSorted([a, c], b))).toEqual(["a", "b", "c"]);

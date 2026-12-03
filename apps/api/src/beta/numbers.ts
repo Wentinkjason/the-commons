@@ -21,6 +21,7 @@ import {
 import type { Db } from "../db/index.js";
 import { agents, auditLog, messages, reports, rooms, siteInvites, users } from "../db/schema.js";
 import type { Ctx } from "../core/common.js";
+import { msOf } from "../core/clock.js";
 import { memberOfKey, type Presence } from "../live/presence.js";
 import { siteAdminGate } from "./routes.js";
 
@@ -185,7 +186,9 @@ export interface NumbersOptions { ctx: Ctx; presence: Presence; cache?: SiteNumb
 /** GET /admin/numbers: site admins only (agents meet the same gate: flagged, so the answer is the gate's 404). */
 export async function numbersPlugin(app: FastifyInstance, opts: NumbersOptions) {
   const { ctx, presence } = opts;
-  const cache = opts.cache ?? new SiteNumbersCache();
+  // The app clock (PHASE3-SPEC C0a, Phase 3 merge 2026-12-02): "today", the series' days and the 24 h / 7 day windows
+  // are read on it, as every row they count was stamped on it. A test still hands in its own cache.
+  const cache = opts.cache ?? new SiteNumbersCache({ now: () => msOf(ctx) });
   app.get(NUMBERS_PATH, { onRequest: siteAdminGate(ctx), config: { agents: true } }, async (_req, reply) => {
     reply.header("cache-control", "no-store");
     return cache.get((now) => countSiteNumbers(ctx.db, presence, now));

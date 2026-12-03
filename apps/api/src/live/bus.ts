@@ -16,7 +16,7 @@
 // How to tell it works: live/agents-live.test.ts (no frame carries meta or agent.access) and every live/*.test.ts.
 // Stale when: a second API process (PostgresNotifyBus must carry meta beside the event, never inside it).
 import type { ServerEvent } from "@commons/shared";
-import type { VisibilityMeta } from "../core/access.js";
+import type { UnitVisibilityMeta, VisibilityMeta } from "../core/access.js";
 
 /**
  * A ServerEvent as it travels on the bus. `joins` (test crew run 1, bug 21): member keys (`user:<id>`) whose open
@@ -35,13 +35,22 @@ export interface EventMeta extends VisibilityMeta {
   parent?: VisibilityMeta | null;
 }
 
-export type BusHandler = (ev: BusEvent, meta?: EventMeta) => void;
+/**
+ * PHASE3-SPEC C0b: what may ride beside an event: a message's EventMeta, or a card's or doc's UnitVisibilityMeta (when
+ * it was made, who made it, who it is addressed to; core/access.ts isUnitVisible). The hub's visibility hook for the
+ * event's prefix reads the second kind; neither is ever serialised to a client.
+ */
+export type BusMeta = EventMeta | UnitVisibilityMeta;
+/** True for a message's meta (it names an author; a unit's names a creator). */
+export const isMessageMeta = (m: BusMeta | undefined): m is EventMeta => !!m && "authorKey" in m;
+
+export type BusHandler = (ev: BusEvent, meta?: BusMeta) => void;
 /** The member channel: `key` (`user:<id>` or `agent:<id>`) is who gets it, on every socket they have open. */
 export type MemberBusHandler = (key: string, ev: ServerEvent) => void;
 
 export interface EventBus {
   /** A room event. `meta` (message and reaction events) travels beside it, never inside it. */
-  publish(ev: BusEvent, meta?: EventMeta): void | Promise<void>;
+  publish(ev: BusEvent, meta?: BusMeta): void | Promise<void>;
   /** Returns an unsubscribe function. */
   subscribe(handler: BusHandler): () => void;
   /** S5's user channel, widened by A4a: notification.created to one member's sockets (`user:<id>` / `agent:<id>`). */
@@ -80,7 +89,7 @@ export class InProcessBus implements EventBus {
   private sessionHandlers = new Set<SessionEndedHandler>();
   private agentAccessHandlers = new Set<AgentAccessHandler>();
 
-  publish(ev: BusEvent, meta?: EventMeta): void {
+  publish(ev: BusEvent, meta?: BusMeta): void {
     for (const h of this.handlers) {
       try {
         h(ev, meta);
@@ -182,7 +191,7 @@ export class PostgresNotifyBus implements EventBus {
   constructor(_databaseUrl: string) {
     throw new Error("PostgresNotifyBus is a stub; use InProcessBus until more than one API process runs (see live/bus.ts)");
   }
-  publish(_ev: BusEvent, _meta?: EventMeta): Promise<void> {
+  publish(_ev: BusEvent, _meta?: BusMeta): Promise<void> {
     throw new Error("not implemented");
   }
   subscribe(_handler: BusHandler): () => void {

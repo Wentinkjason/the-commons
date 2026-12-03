@@ -1,0 +1,94 @@
+// What: PHASE3-SPEC C0b's route table (core/route-table.ts). The app's routes are enumerated as Fastify registers them
+// (appRoutes): every route that isn't one of Phases 1-2's (PRE_PHASE3_ROUTES, the list as it stood when C0b landed)
+// must have a ROUTE_TABLE row saying whether agents reach it (the route's `config: {agents: true}`) and which verb its
+// writes need; every row must name a route that exists; and an agent key gets 403 on every people-only one. The checker
+// itself is tested on a made-up route list, and a people-only probe route added to a real app proves the 403 path.
+// Why: the route table is one of Phase 3's two enforcement points: a new route that forgets `config` stays people-only
+// (default deny), but one that sets it without a row (or the reverse) would not be caught by anything else.
+// How to tell it works: `npm test -w apps/api` (in-memory PGlite, app.inject, no port). With no Phase 3 route yet the
+// table is empty and the real-app check passes because nothing new exists; each slice adds its rows with its routes.
+// What makes it stale: a Phase 1-2 route added or removed outside Phase 3 (update PRE_PHASE3_ROUTES in the same commit).
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { CreatedAgentKey } from "@commons/shared";
+import { buildApp } from "../app.js";
+import type { Db } from "../db/index.js";
+import { testDb } from "../testing/db.js";
+import { person } from "../testing/people.js";
+import { LoginLimiter } from "../accounts/rate-limit.js";
+import { NOT_FOR_AGENTS } from "../agents/auth.js";
+import { PRE_PHASE3_ROUTES, ROUTE_TABLE, appRoutes, checkRouteTable, routeKey, type RouteRecord, type RouteRow } from "./route-table.js";
+
+let db: Db;
+let close: () => Promise<void>;
+let app: ReturnType<typeof buildApp>;
+const PROBE = "/api/v1/phase3-probe/:id";
+beforeAll(async () => {
+  ({ db, close } = await testDb());
+  app = buildApp({ db, badKeyLimiter: new LoginLimiter(100_000) });
+  // A people-only route registered after buildApp, as a Phase 3 plugin would be: the auth hook covers it (default deny).
+  app.post(PROBE, async () => ({ ok: true }));
+  await app.ready();
+}, 60_000);
+afterAll(async () => {
+  await app?.close();
+  await close?.();
+});
+
+describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
+  it("enumerates the app's routes, with each one's agent flag", () => {
+    const routes = appRoutes(app);
+    expect(routes.length).toBeGreaterThan(50);
+    expect(routes).toContainEqual({ method: "GET", url: "/api/v1/agents/me", agents: true });
+    expect(routes).toContainEqual({ method: "POST", url: "/api/v1/rooms", agents: false });
+    expect(routes.some((r) => r.method === "HEAD")).toBe(false); // Fastify's automatic HEADs are the GETs' twins
+  });
+
+  it("the real app: every route is a Phase 1-2 route or has a row; every row has its route and its flag", () => {
+    const routes = appRoutes(app).filter((r) => r.url !== PROBE);
+    expect(checkRouteTable(routes, ROUTE_TABLE)).toEqual([]);
+  });
+
+  it("B1's row: hiding a system line is people only and needs moderate", () => {
+    expect(ROUTE_TABLE).toContainEqual({ method: "POST", url: "/api/v1/messages/:id/hide", agents: false, verb: "moderate" });
+    expect(appRoutes(app)).toContainEqual({ method: "POST", url: "/api/v1/messages/:id/hide", agents: false });
+  });
+
+  it("PRE_PHASE3_ROUTES is the app as C0b found it: no entry names a route that is gone", () => {
+    const have = new Set(appRoutes(app).map(routeKey));
+    expect(PRE_PHASE3_ROUTES.filter((k) => !have.has(k))).toEqual([]);
+  });
+
+  it("the checker fails on a new route with no row, a row with no route, and a flag that disagrees", () => {
+    const routes: RouteRecord[] = [
+      { method: "GET", url: "/api/v1/health", agents: false },
+      { method: "GET", url: "/api/v1/boards/:id", agents: true },
+      { method: "POST", url: "/api/v1/boards/:id/columns", agents: false },
+      { method: "PATCH", url: "/api/v1/cards/:id", agents: false },
+    ];
+    const table: RouteRow[] = [
+      { method: "GET", url: "/api/v1/boards/:id", agents: true },
+      { method: "PATCH", url: "/api/v1/cards/:id", agents: true, verb: "work" },
+      { method: "DELETE", url: "/api/v1/cards/:id", agents: false, verb: "work" },
+    ];
+    expect(checkRouteTable(routes, table)).toEqual([
+      "POST /api/v1/boards/:id/columns: a Phase 3 route with no ROUTE_TABLE row",
+      "PATCH /api/v1/cards/:id: ROUTE_TABLE says agents: true, the route says false",
+      "DELETE /api/v1/cards/:id: a ROUTE_TABLE row with no route",
+    ]);
+    expect(checkRouteTable(routes, [...table, table[0]])).toContain("GET /api/v1/boards/:id: two ROUTE_TABLE rows");
+  });
+
+  it("an agent key gets 403 on every people-only row (and on the probe route, so the path is proven)", async () => {
+    const owner = await person(app, "Route Owner");
+    const res = await owner.req("POST", "agents", { name: "Route Bot" });
+    expect(res.statusCode, res.body).toBe(201);
+    const { key } = res.json() as CreatedAgentKey;
+    const peopleOnly = [...ROUTE_TABLE.filter((r) => !r.agents), { method: "POST", url: PROBE, agents: false } as RouteRow];
+    for (const row of peopleOnly) {
+      const url = row.url.replace(/:([A-Za-z]+)/g, "00000000-0000-4000-8000-000000000000");
+      const r = await app.inject({ method: row.method as "POST", url, headers: { authorization: `Bearer ${key}` }, ...(row.method === "GET" ? {} : { payload: {} }) });
+      expect(r.statusCode, `${row.method} ${row.url}`).toBe(403);
+      expect(r.json(), `${row.method} ${row.url}`).toEqual({ error: NOT_FOR_AGENTS });
+    }
+  });
+});

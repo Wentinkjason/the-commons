@@ -132,6 +132,11 @@ const DOORS: Record<string, Door> = {
   "PUT /api/v1/messages/:id/reactions/:emoji": messageDoor("PUT", (w) => `messages/${w.msgId}/reactions/%F0%9F%91%8D`, undefined, true),
   "DELETE /api/v1/messages/:id/reactions/:emoji": messageDoor("DELETE", (w) => `messages/${w.msgId}/reactions/%F0%9F%91%8D`, undefined, true),
   "GET /api/v1/messages/:id/history": messageDoor("GET", (w) => `messages/${w.msgId}/history`),
+  // PHASE3-SPEC B1: hiding a system line (people only: the agent's key is the hook's 403 before anything is looked up).
+  "POST /api/v1/messages/:id/hide": async (w) => {
+    await messageDoor("POST", (x) => `messages/${x.msgId}/hide`, () => ({ reason: "after the end" }))(w);
+    expect((await bearer(w.key, "POST", `messages/${w.msgId}/hide`, { reason: "after the end" })).statusCode).toBe(403);
+  },
   // ---- invite codes: the expired wording, and no room name
   "GET /api/v1/invites/:code": async (w) => {
     const res = await app.inject({ method: "GET", url: `/api/v1/invites/${w.code}` });

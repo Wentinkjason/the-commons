@@ -24,6 +24,7 @@ import {
   ROOM_NOT_FOUND, audit, canonId, isUuid, keyOf, loadAuthors, lockRoom, memberView, publish, requireActor, requireMember,
   type Ctx, type RequestMeta, type Tx,
 } from "../core/common.js";
+import { nowOf, stamp } from "../core/clock.js";
 import type { LoginLimiter } from "../accounts/rate-limit.js";
 import { DM_NO_SETTINGS, isDm } from "./agents.js";
 import { refuseUnknownKeys } from "./routes.js";
@@ -164,16 +165,16 @@ export async function joinPublicRoom(ctx: Ctx, actor: Actor, roomId: string, lim
     // ON CONFLICT: two joins of mine racing both find no row; the second inserts nothing and is "already a member".
     const [joined] = await tx
       .insert(roomMembers)
-      .values({ roomId: room.id, memberType: "user", memberId: actor.id, role: "member" })
+      .values({ roomId: room.id, memberType: "user", memberId: actor.id, role: "member", joinedAt: stamp(ctx) })
       .onConflictDoNothing()
       .returning();
     if (!joined) return null; // already a member: no event, no audit row
-    await audit(tx, actor, "room.join", meta, room.id, `room:${room.id}`);
+    await audit(tx, ctx, actor, "room.join", meta, room.id, `room:${room.id}`);
     return memberView(tx, joined); // read inside the transaction: nothing after commit can turn the join into a 500
   });
   // After commit: member.joined, so the room's members see the join and the hub subscribes every open socket of mine
   // (test crew run 2 bug 7's path: another tab or device gets the room without a reload).
-  if (view) await publish(ctx, { event: "member.joined", roomId, data: view, at: new Date().toISOString() });
+  if (view) await publish(ctx, { event: "member.joined", roomId, data: view, at: nowOf(ctx).toISOString() });
   return getRoom(ctx, actor, roomId);
 }
 
@@ -211,12 +212,12 @@ export async function setRoomVisibility(
     const was = toVisibility(locked.visibility);
     if (was === want) return null; // another switch got there first: the same-value no-op
     await tx.update(rooms).set({ visibility: want }).where(eq(rooms.id, room.id));
-    await audit(tx, actor, "room.visibility", meta, room.id, `room:${room.id}:${was}->${want}`);
+    await audit(tx, ctx, actor, "room.visibility", meta, room.id, `room:${room.id}:${was}->${want}`);
     return (await loadAuthors(tx, [actor])).get(keyOf(actor))!; // read before commit, as createRoom does
   });
   if (changed) {
     await publish(ctx, {
-      event: "room.updated", roomId: room.id, data: { roomId: room.id, visibility: want, by: changed }, at: new Date().toISOString(),
+      event: "room.updated", roomId: room.id, data: { roomId: room.id, visibility: want, by: changed }, at: nowOf(ctx).toISOString(),
     });
   }
   return getRoom(ctx, actor, room.id);

@@ -7,6 +7,8 @@
 // Works when: `npm run dev:local -w apps/api` then GET http://127.0.0.1:3000/api/v1/health -> {"ok":true}.
 // Repair (2026-12-02): holds `<data dir>/commons.lock` while running (db/pglite-lock.ts; a second dev-server or an
 // operator CLI on the same directory is refused), and stops through shutdown.ts like server.ts.
+// Phase 3 C0a (2026-12-02): CLOCK_OFFSET_MS (milliseconds, may be negative) runs this server's clock ahead or behind
+// (points.mjs); refused with NODE_ENV=production or a value that isn't a whole number (core/clock.ts clockFromEnv).
 // Stale when: production moves off postgres-js, or PGlite can't open a data dir written by an older version
 // (then wipe .data/pglite).
 import { mkdirSync } from "node:fs";
@@ -20,6 +22,7 @@ import { lockPgliteDir } from "./db/pglite-lock.js";
 import { closeOnSignals } from "./shutdown.js";
 import { signupModeFromEnv } from "./beta/config.js";
 import type { SignupMode } from "@commons/shared";
+import { clockFromEnv, type Clock } from "./core/clock.js";
 
 const apiRoot = fileURLToPath(new URL("..", import.meta.url));
 const dataDir = process.env.PGLITE_DIR ?? fileURLToPath(new URL("../.data/pglite", import.meta.url));
@@ -50,7 +53,18 @@ try {
   releaseLock();
   process.exit(1);
 }
-const app = buildApp({ db: pg as unknown as Db, signupMode });
+// PHASE3-SPEC C0a: CLOCK_OFFSET_MS moves this server's clock (Phase 3's points.mjs runs the site days ahead); unset is the
+// real time. Refused under NODE_ENV=production, and a value that isn't a whole number stops the server (core/clock.ts).
+let clock: Clock;
+try {
+  clock = clockFromEnv(process.env);
+} catch (err) {
+  console.error((err as Error).message);
+  await client.close().catch(() => undefined);
+  releaseLock();
+  process.exit(1);
+}
+const app = buildApp({ db: pg as unknown as Db, signupMode, clock });
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";
 

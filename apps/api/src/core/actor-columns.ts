@@ -1,0 +1,55 @@
+// What: PHASE3-SPEC C0b's actor registry: every `<role>_type member_type, <role>_id uuid` pair in the schema, and what
+// A8's convertUserToAgent (turning a person into an agent) does with it: 'flip' (the pair now names the agent) or 'keep'
+// (history that was true when written: it keeps naming the person it named). People-only columns (`*_user_id`, foreign
+// keys to users) are not actor pairs and are not here.
+// Why: A8 must rewrite every pair that names the person and none that is history; a pair it doesn't know about keeps a
+// user id that now belongs to nobody, and a history row it flips rewrites the past. One list, checked against the schema.
+// How to tell it works: core/actor-columns.test.ts (every member_type column in db/schema.ts is listed, nothing else is).
+// The other half ("every flip is in convertUserToAgent's list") waits for A8, which isn't built.
+// What makes it stale: a new member_type column (add its row; the test fails until you do), A8 deciding a Phase 1-2
+// row differently (the Phase 1-2 rows below are C0b's proposal, not A8's decision).
+export interface ActorColumn {
+  table: string;
+  /** The member_type column ("author_type"; name_keys' is "kind"). */
+  type: string;
+  /** The uuid column beside it ("author_id"; name_keys' is "id"). */
+  id: string;
+  onConvert: "flip" | "keep";
+}
+
+// Not here, and A8 must still handle it (C0b repair, checker finding 5): room_agent_state.set_by holds a member KEY as
+// text ("user:<id>", who last set an agent's standing; rule 10 compares it to the acting person's key), not a
+// member_type pair, so neither this list nor its test sees it (audit_log.target, "agent:<id>", is key-form text too).
+const flip = (table: string, role: string): ActorColumn => ({ table, type: `${role}_type`, id: `${role}_id`, onConvert: "flip" });
+const keep = (table: string, role: string): ActorColumn => ({ table, type: `${role}_type`, id: `${role}_id`, onConvert: "keep" });
+
+export const ACTOR_COLUMNS: readonly ActorColumn[] = [
+  // Phases 1-2 (C0b's proposal for A8: who someone IS flips; what was recorded about what they did is kept).
+  { table: "name_keys", type: "kind", id: "id", onConvert: "flip" },
+  flip("room_members", "member"),
+  flip("parked_room_members", "member"),
+  flip("messages", "author"),
+  flip("message_mentions", "member"),
+  flip("reactions", "member"),
+  keep("message_revisions", "by"), // the body an edit replaced, and who replaced it: history (as unit_revisions)
+  keep("audit_log", "actor"),
+  // Phase 3 (PHASE3-SPEC "Data model": `ACTOR_COLUMNS` added).
+  flip("messages", "hidden_by"),
+  flip("boards", "created_by"),
+  flip("cards", "created_by"),
+  flip("docs", "created_by"),
+  flip("docs", "updated_by"),
+  flip("docs", "deleted_by"),
+  flip("card_assignees", "member"),
+  flip("card_assignees", "by"),
+  flip("card_comments", "author"),
+  flip("unit_mentions", "member"),
+  flip("unit_mentions", "by"),
+  flip("doc_updates", "actor"),
+  flip("doc_versions", "by"),
+  flip("upvotes", "voter"),
+  flip("room_sanctions", "target"),
+  keep("card_events", "actor"),
+  keep("unit_revisions", "by"),
+  keep("points_ledger", "recipient"),
+];

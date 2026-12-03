@@ -22,6 +22,7 @@ import type { LoginLimiter } from "../accounts/rate-limit.js";
 import { listSiteInvites, mintSiteInvite, revokeSiteInvite } from "./site-invites.js";
 import { closeReport, listReports, sendReport } from "./reports.js";
 import { refuseUnknownKeys } from "../rooms/routes.js";
+import { msOf } from "../core/clock.js";
 
 export interface BetaOptions {
   ctx: Ctx;
@@ -72,7 +73,7 @@ export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
         },
       },
     },
-    async (req, reply) => reply.code(201).send(await sendReport(ctx.db, req.actor!, req.body, opts.reportLimiter, meta(req.ip))),
+    async (req, reply) => reply.code(201).send(await sendReport(ctx.db, req.actor!, req.body, opts.reportLimiter, meta(req.ip), msOf(ctx))),
   );
 
   app.get("/api/v1/admin/invites", admin(), async () => listSiteInvites(ctx.db, now()));

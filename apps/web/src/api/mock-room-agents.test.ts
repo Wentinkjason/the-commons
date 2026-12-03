@@ -2,7 +2,7 @@
 // sentences (apps/api/src/rooms/agents.ts, audit/service.ts): settings owner-only with `off` emptying the room, add by
 // the agent's owner under the policy and caps, owner and mods change permissions (`full` the owner only; no loosening
 // what someone else set on your own agent), remove vs remove-and-block, the held list, the room's audit, and a message's
-// history (owner and mods; a deleted message's kept body).
+// history (owner and mods; a deleted message's kept body; a stored system line as its page shows it, B1 repair).
 // Why: PHASE2-SPEC A7b item 6: mock mode must work for all of the slice, so the web can be clicked through without an
 // API and the screens show the API's own words.
 // How to tell it works: `npm test -w apps/web`. Stale when: the API's rules or sentences change (change both).
@@ -131,5 +131,16 @@ describe("mock API: agents in rooms (A7b)", () => {
     // The seeded edited message in r_hand has a history to show.
     const edited = (await api.listMessages("r_hand")).messages.find((m) => m.editedAt)!;
     expect((await api.messageHistory(edited.id)).revisions.length).toBeGreaterThan(0);
+  });
+
+  it("a stored system line's history answers as its page does (PHASE3-SPEC B1 repair): its system; a hidden one, the hidden view only", async () => {
+    const api = await fresh();
+    const lines = (await api.listMessages("r_hand", { limit: 100 })).messages.filter((m) => m.system && m.system.kind !== "member.joined");
+    const moved = lines.find((m) => !m.hidden)!;
+    const hidden = lines.find((m) => m.hidden)!;
+    expect(await api.messageHistory(moved.id)).toMatchObject({ messageId: moved.id, body: "card #7 moved", system: moved.system, revisions: [] });
+    const h = await api.messageHistory(hidden.id);
+    expect(h).toMatchObject({ messageId: hidden.id, body: "(hidden by a mod)", system: { kind: "hidden" }, hidden: true, revisions: [] });
+    expect("agentMentions" in h).toBe(false);
   });
 });

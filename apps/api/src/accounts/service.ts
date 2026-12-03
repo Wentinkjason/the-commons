@@ -28,6 +28,7 @@ import { parseAvatar, serializeAvatar } from "./avatar.js";
 import { HttpError } from "../errors.js";
 import { claimName, type NameGate } from "../core/names.js";
 import { recordSiteInviteUse, takeSiteInvite } from "../beta/site-invites.js";
+import { nowOf, stamp, type Clocked } from "../core/clock.js";
 
 export interface RequestMeta { ip?: string }
 
@@ -119,8 +120,8 @@ function isUniqueViolation(err: unknown): boolean {
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-async function audit(tx: Tx | Db, actor: Actor, action: string, meta: RequestMeta, target?: string) {
-  await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action, target, ip: meta.ip });
+async function audit(tx: Tx | Db, clock: Clocked, actor: Actor, action: string, meta: RequestMeta, target?: string) {
+  await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action, target, ip: meta.ip, at: stamp(clock) });
 }
 
 /**
@@ -138,6 +139,7 @@ export async function signup(
   meta: RequestMeta,
   gate: SignupGate = { mode: "open", now: Date.now },
   work: PasswordWork = sharedPasswordWork,
+  clock: Clocked = {},
 ) {
   const email = signupEmail(input.email);
   checkPassword(input.password);
@@ -154,14 +156,14 @@ export async function signup(
       // answers 409 whatever the email is. With the insert first, a good code plus a known name told a taken email
       // (400) from a free one (409, refunded by the limiter) for free. name_keys has no foreign key to users.
       const actor: Actor = { type: "user", id: randomUUID() };
-      await claimName(tx, names, actor, displayName); // Phase 2: one name per person or live agent (409 when taken)
+      await claimName(tx, names, actor, displayName, clock); // Phase 2: one name per person or live agent (409 when taken)
       const [user] = await tx
         .insert(users)
-        .values({ id: actor.id, email, passwordHash, displayName })
+        .values({ id: actor.id, email, passwordHash, displayName, createdAt: stamp(clock) })
         .returning();
-      const session = await createSession(tx, user.id);
-      await audit(tx, actor, "auth.signup", meta, `user:${user.id}`);
-      if (inviteId) await recordSiteInviteUse(tx, inviteId, user.id, meta);
+      const session = await createSession(tx, user.id, nowOf(clock));
+      await audit(tx, clock, actor, "auth.signup", meta, `user:${user.id}`);
+      if (inviteId) await recordSiteInviteUse(tx, inviteId, user.id, meta, clock);
       return { user, session };
     });
   } catch (err) {
@@ -173,7 +175,9 @@ export async function signup(
 }
 
 /** Throws AccountError(401, BAD_LOGIN) for unknown email and wrong password alike. */
-export async function login(db: Db, input: { email: string; password: string }, meta: RequestMeta, work: PasswordWork = sharedPasswordWork) {
+export async function login(
+  db: Db, input: { email: string; password: string }, meta: RequestMeta, work: PasswordWork = sharedPasswordWork, clock: Clocked = {},
+) {
   const email = normalizeEmail(input.email);
   const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
   // Outside review 2026-12-02, H2: both branches take the same bounded argon2 work, so a full queue answers 503 alike
@@ -181,16 +185,16 @@ export async function login(db: Db, input: { email: string; password: string }, 
   const ok = await work.run(() => (user ? verifyPassword(user.passwordHash, input.password) : burnVerify(input.password)));
   if (!user || !ok) throw new AccountError(401, BAD_LOGIN);
   return db.transaction(async (tx) => {
-    const session = await createSession(tx, user.id);
-    await audit(tx, { type: "user", id: user.id }, "auth.login", meta, `user:${user.id}`);
+    const session = await createSession(tx, user.id, nowOf(clock));
+    await audit(tx, clock, { type: "user", id: user.id }, "auth.login", meta, `user:${user.id}`);
     return { user, session };
   });
 }
 
-export async function logout(db: Db, actor: Actor, sessionId: string, meta: RequestMeta) {
+export async function logout(db: Db, actor: Actor, sessionId: string, meta: RequestMeta, clock: Clocked = {}) {
   await db.transaction(async (tx) => {
     const removed = await deleteSession(tx, sessionId);
-    if (removed) await audit(tx, actor, "auth.logout", meta, `user:${actor.id}`);
+    if (removed) await audit(tx, clock, actor, "auth.logout", meta, `user:${actor.id}`);
   });
 }
 
@@ -204,8 +208,8 @@ export const PROFILE_FIELDS = ["profileVisibility", "links", "signature"] as con
 export const touchesProfileFields = (patch: object) => PROFILE_FIELDS.some((k) => k in patch);
 
 /** PATCH /me's write; the new row. */
-export async function updateProfile(db: Db, names: Readonly<NameGate>, actor: Actor, patch: ProfilePatch, meta: RequestMeta): Promise<UserRow> {
-  return (await updateProfileChange(db, names, actor, patch, meta)).user;
+export async function updateProfile(db: Db, names: Readonly<NameGate>, actor: Actor, patch: ProfilePatch, meta: RequestMeta, clock: Clocked = {}): Promise<UserRow> {
+  return (await updateProfileChange(db, names, actor, patch, meta, clock)).user;
 }
 
 /** The same write, also returning the row it replaced (read FOR UPDATE inside the transaction). */
@@ -215,6 +219,7 @@ export async function updateProfileChange(
   actor: Actor,
   patch: ProfilePatch,
   meta: RequestMeta,
+  clock: Clocked = {},
 ): Promise<{ before: UserRow; user: UserRow }> {
   if (actor.type !== "user") throw new AccountError(403, "Only people have a profile here"); // agents: Phase 2
   const set: Partial<typeof users.$inferInsert> = {};
@@ -275,9 +280,9 @@ export async function updateProfileChange(
     // Phase 2: 409 when taken. Claimed only when the name's key changes (repair): the web profile page sends the name
     // with every save, and someone ensureNameKeys couldn't key must keep saving their bio under their old name.
     if (set.displayName !== undefined && nameKey(set.displayName) !== nameKey(before.displayName)) {
-      await claimName(tx, names, actor, set.displayName); // 503 while the startup gate is closed
+      await claimName(tx, names, actor, set.displayName, clock); // 503 while the startup gate is closed
     }
-    await audit(tx, actor, "me.update", meta, `fields:${Object.keys(set).join(",")}`);
+    await audit(tx, clock, actor, "me.update", meta, `fields:${Object.keys(set).join(",")}`);
     return { before, user };
   });
 }

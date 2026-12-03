@@ -28,6 +28,7 @@ import {
   type Tx,
 } from "../core/common.js";
 import { claimName, holdName } from "../core/names.js";
+import { nowOf, stamp } from "../core/clock.js";
 import { parseAvatar, serializeAvatar } from "../accounts/avatar.js";
 import { newKey, type AgentRow } from "./keys.js";
 import { normalizeCidrs } from "./cidr.js";
@@ -140,10 +141,12 @@ export async function createAgent(
   const row = await ctx.db.transaction(async (tx) => {
     // Serialize this owner's creates: the caps below read, then insert, and two racing creates must not both pass.
     await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id)).for("update");
+    const created = stamp(ctx); // the agent and its first key, one time (the app clock's, PHASE3-SPEC C0a)
+    const dayAgo = new Date(nowOf(ctx).getTime() - 24 * 60 * 60 * 1000).toISOString();
     const [c] = await tx
       .select({
         live: sql<number>`count(*) filter (where ${agents.status} <> 'deleted')::int`.mapWith(Number),
-        today: sql<number>`count(*) filter (where ${agents.createdAt} > now() - interval '1 day')::int`.mapWith(Number),
+        today: sql<number>`count(*) filter (where ${agents.createdAt} > ${dayAgo}::timestamptz)::int`.mapWith(Number),
         suspended: sql<number>`count(*) filter (where ${agents.status} = 'suspended')::int`.mapWith(Number),
       })
       .from(agents)
@@ -155,11 +158,11 @@ export async function createAgent(
       .insert(agents)
       .values({
         ownerUserId: actor.id, name, avatar, modelLabel, description,
-        keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: sql`now()`,
+        keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: created, createdAt: created,
       })
       .returning();
-    await claimName(tx, ctx.names, { type: "agent", id: row.id }, name);
-    await audit(tx, actor, "agent.create", meta, undefined, `agent:${row.id}`);
+    await claimName(tx, ctx.names, { type: "agent", id: row.id }, name, ctx);
+    await audit(tx, ctx, actor, "agent.create", meta, undefined, `agent:${row.id}`);
     return row;
   });
   return { agent: toAgentView(row), key: k.key };
@@ -200,8 +203,8 @@ export async function updateAgent(
         .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
         .returning();
       if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
-      if (set.name !== undefined) await claimName(tx, ctx.names, { type: "agent", id }, set.name);
-      await audit(tx, actor, "agent.update", meta, undefined, `agent:${id}`);
+      if (set.name !== undefined) await claimName(tx, ctx.names, { type: "agent", id }, set.name, ctx);
+      await audit(tx, ctx, actor, "agent.update", meta, undefined, `agent:${id}`);
       return { before, after: row };
     });
     // A4a: its addresses changed, so its open sockets reconnect and meet the new list on upgrade (4401). First, before
@@ -250,11 +253,11 @@ export async function rotateKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
   const row = await ctx.db.transaction(async (tx) => {
     const [row] = await tx
       .update(agents)
-      .set({ keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: sql`now()`, keyLastUsedAt: null, keyLastUsedIp: null })
+      .set({ keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: stamp(ctx), keyLastUsedAt: null, keyLastUsedIp: null })
       .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
       .returning();
     if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
-    await audit(tx, actor, "agent.key.rotate", meta, undefined, `agent:${id}`);
+    await audit(tx, ctx, actor, "agent.key.rotate", meta, undefined, `agent:${id}`);
     return row;
   });
   await announceAgentAccess(ctx, id, "key"); // A4a: sockets opened with the old key close (4401)
@@ -273,7 +276,7 @@ export async function revokeKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
       .where(and(eq(agents.id, id), ne(agents.status, "deleted")))
       .returning();
     if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
-    await audit(tx, actor, "agent.key.revoke", meta, undefined, `agent:${id}`);
+    await audit(tx, ctx, actor, "agent.key.revoke", meta, undefined, `agent:${id}`);
     return row;
   });
   await announceAgentAccess(ctx, id, "key"); // A4a: its open sockets close (4401)
@@ -328,12 +331,12 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       for (const g of gone) if (!views.some((v) => v.roomId === g.roomId)) views.push({ roomId: g.roomId, view: await memberView(tx, g) });
       // A2: a removal deletes the agent's notifications for the room; a tombstone leaves every room.
       await tx.delete(notifications).where(eq(notifications.agentId, id));
-      await holdName(tx, id);
-      await audit(tx, actor, "agent.delete", meta, undefined, `agent:${id}`);
+      await holdName(tx, id, ctx);
+      await audit(tx, ctx, actor, "agent.delete", meta, undefined, `agent:${id}`);
       return views;
     });
   }
-  const at = new Date().toISOString();
+  const at = nowOf(ctx).toISOString();
   for (const { roomId, view } of views ?? []) await publish(ctx, { event: "member.left", roomId, data: view, at });
   // Test crew run 3 (UX 33): announced as a key change, so its sockets close 4401 ("your key is dead"), not 4403 (which
   // says reconnect and subscribe again, a try that could only be 401 and spends one of its address's bad-key tries).
@@ -400,7 +403,7 @@ export async function updateAgentSelf(
         .where(and(eq(agents.id, actor.id), eq(agents.status, "active")))
         .returning();
       if (!row) throw new HttpError(404, AGENT_NOT_FOUND);
-      await audit(tx, actor, "agent.update", meta, undefined, `agent:${actor.id}`);
+      await audit(tx, ctx, actor, "agent.update", meta, undefined, `agent:${actor.id}`);
       return { before, after: row };
     });
     if ((before.avatar ?? null) !== (after.avatar ?? null)) await publishMemberUpdated(ctx, actor);

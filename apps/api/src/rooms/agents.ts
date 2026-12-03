@@ -47,6 +47,7 @@ import {
   type Ctx, type MemberRow, type RequestMeta, type RoomRow,
 } from "../core/common.js";
 import { DEFAULT_AGENT_PERMISSIONS, agentPerms, scopeOf, toPermissionsJson } from "../core/access.js";
+import { nowOf, stamp, type Clocked } from "../core/clock.js";
 import type { Tx } from "../core/names.js";
 
 export const AGENT_MAX_LIMIT = 20;
@@ -140,7 +141,7 @@ export async function dropAgentRows(tx: Tx | Db, roomId: string, agentIds: strin
 
 /** After commit: member.left (the RoomMember as members last saw it) and agent.access, per removed agent. */
 export async function announceRemoved(ctx: Ctx, roomId: string, views: RoomMember[]): Promise<void> {
-  const at = new Date().toISOString();
+  const at = nowOf(ctx).toISOString();
   for (const view of views) {
     await publish(ctx, { event: "member.left", roomId, data: view, at });
     await announceAgentAccess(ctx, view.id, "membership", roomId);
@@ -196,9 +197,9 @@ export async function updateRoomSettings(
       const rows = await tx.select().from(roomMembers).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "agent")));
       removed = await Promise.all(rows.map((r) => memberView(tx, r)));
       await dropAgentRows(tx, roomId, rows.map((r) => r.memberId));
-      for (const r of rows) await audit(tx, actor, "room.agent.remove", meta, roomId, `agent:${r.memberId}`);
+      for (const r of rows) await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${r.memberId}`);
     }
-    await audit(tx, actor, "room.settings", meta, roomId, `room:${roomId}`);
+    await audit(tx, ctx, actor, "room.settings", meta, roomId, `room:${roomId}`);
     return { settings, removed };
   });
   await announceRemoved(ctx, roomId, removed);
@@ -223,7 +224,7 @@ const restrictedScope = (raw: string): AgentScope | null => {
  * adding owner (`me`), so rule 10 (no loosening what someone else set) holds for the inherited restriction too.
  */
 export function strictest(
-  own: AgentPermissions, siblings: Pick<StateRow, "post" | "react" | "scope" | "setBy">[], me: string,
+  own: AgentPermissions, siblings: Pick<StateRow, "post" | "react" | "work" | "scope" | "setBy">[], me: string,
 ): { perms: AgentPermissions; setBy: string | null } {
   const perms = { ...own };
   let setBy: string | null = null;
@@ -231,10 +232,12 @@ export function strictest(
     // Test crew run 3, bug 5: only an actual restriction binds. A sibling's scope counts only when it is narrower than
     // the default (`mentions`); its default `since_join` is not a restriction and never takes `full` away from this one.
     const scope = restrictedScope(s.scope);
-    // Tighter than the agent's own state in some field (then it changes the result, alone or with others).
-    if (!((own.post && !s.post) || (own.react && !s.react) || (scope && SCOPE_RANK[scope] < SCOPE_RANK[own.scope]))) continue;
+    // Tighter than the agent's own state in some field (then it changes the result, alone or with others). Phase 3 C0b:
+    // `work` false wins like post and react (a restriction, so rule F carries it).
+    if (!((own.post && !s.post) || (own.react && !s.react) || (own.work && !s.work) || (scope && SCOPE_RANK[scope] < SCOPE_RANK[own.scope]))) continue;
     perms.post &&= s.post;
     perms.react &&= s.react;
+    perms.work &&= s.work;
     if (scope && SCOPE_RANK[scope] < SCOPE_RANK[perms.scope]) perms.scope = scope;
     const by = s.setBy ?? me;
     if (!setBy || (setBy === me && by !== me)) setBy = by;
@@ -321,7 +324,7 @@ export async function addAgentToRoom(
     if (count.mine >= settings.maxPerOwner) throw new HttpError(409, `You can bring ${settings.maxPerOwner} agents into this room`);
 
     const own: AgentPermissions = state
-      ? { post: state.post, react: state.react, scope: scopeOf(state.scope), muted: state.muted }
+      ? { post: state.post, react: state.react, work: state.work, scope: scopeOf(state.scope), muted: state.muted }
       : DEFAULT_AGENT_PERMISSIONS;
     // Repair 2 (decided, open question 9): a restriction on one of my agents here binds my others. The agent starts
     // with the strictest of its own state and every other state row of mine in this room (held agents' included).
@@ -335,24 +338,24 @@ export async function addAgentToRoom(
       .map((r) => r.s);
     const { perms, setBy } = strictest(own, siblings, keyOf(actor));
     if (!state) {
-      await tx.insert(roomAgentState).values({ roomId, agentId, ownerUserId: actor.id, ...perms, setBy }).onConflictDoNothing();
+      await tx.insert(roomAgentState).values({ roomId, agentId, ownerUserId: actor.id, ...perms, setBy, at: stamp(ctx) }).onConflictDoNothing();
     } else if (setBy) {
       await tx
         .update(roomAgentState)
-        .set({ post: perms.post, react: perms.react, scope: perms.scope, setBy, at: sql`now()` })
+        .set({ post: perms.post, react: perms.react, work: perms.work, scope: perms.scope, setBy, at: stamp(ctx) })
         .where(and(eq(roomAgentState.roomId, roomId), eq(roomAgentState.agentId, agentId)));
     }
     const [row] = await tx
       .insert(roomMembers)
-      .values({ roomId, memberType: "agent", memberId: agentId, role: "member", permissions: toPermissionsJson(perms) })
+      .values({ roomId, memberType: "agent", memberId: agentId, role: "member", permissions: toPermissionsJson(perms), joinedAt: stamp(ctx) })
       .returning();
-    await audit(tx, actor, "room.agent.add", meta, roomId, `agent:${agentId}`);
+    await audit(tx, ctx, actor, "room.agent.add", meta, roomId, `agent:${agentId}`);
     return { row, created: true };
   });
 
   const view = await memberView(ctx.db, result.row);
   if (result.created) {
-    await publish(ctx, { event: "member.joined", roomId, data: view, at: new Date().toISOString() });
+    await publish(ctx, { event: "member.joined", roomId, data: view, at: nowOf(ctx).toISOString() });
     await announceAgentAccess(ctx, agentId, "membership", roomId);
   }
   return { member: view, created: result.created };
@@ -361,15 +364,15 @@ export async function addAgentToRoom(
 // ---------------------------------------------------------------- permissions
 
 type StateRow = typeof roomAgentState.$inferSelect;
-type Standing = Pick<AgentPermissions, "post" | "react" | "muted"> & { scope: string; blocked: boolean };
+type Standing = Pick<AgentPermissions, "post" | "react" | "work" | "muted"> & { scope: string; blocked: boolean };
 
-/** Does this standing hold the agent back at all (narrower than the defaults in any way)? */
+/** Does this standing hold the agent back at all (narrower than the defaults in any way)? Phase 3: no work counts. */
 const restricts = (s: Standing) =>
-  !s.post || !s.react || s.muted || s.blocked || SCOPE_RANK[scopeOf(s.scope)] < SCOPE_RANK[DEFAULT_AGENT_PERMISSIONS.scope];
+  !s.post || !s.react || !s.work || s.muted || s.blocked || SCOPE_RANK[scopeOf(s.scope)] < SCOPE_RANK[DEFAULT_AGENT_PERMISSIONS.scope];
 
-/** Does going from `a` to `b` widen anything: post or react back on, unmuted, unblocked, a wider scope? */
+/** Does going from `a` to `b` widen anything: post, react or work back on, unmuted, unblocked, a wider scope? */
 const loosens = (a: Standing, b: Standing) =>
-  (!a.post && b.post) || (!a.react && b.react) || (a.muted && !b.muted) || (a.blocked && !b.blocked)
+  (!a.post && b.post) || (!a.react && b.react) || (!a.work && b.work) || (a.muted && !b.muted) || (a.blocked && !b.blocked)
   || SCOPE_RANK[scopeOf(b.scope)] > SCOPE_RANK[scopeOf(a.scope)];
 
 /**
@@ -385,6 +388,9 @@ export function changeActions(a: Standing, b: Standing): string[] {
   if (a.post !== b.post) out.push(b.post ? "room.agent.post_on" : "room.agent.post_off");
   if (a.react !== b.react) out.push(b.react ? "room.agent.react_on" : "room.agent.react_off");
   if (scopeOf(a.scope) !== scopeOf(b.scope)) out.push(`room.agent.scope_${scopeOf(b.scope)}`);
+  // Phase 3 merge (2026-12-02): `work` has no code of its own yet; a change to it is the generic row ("changed what
+  // <agent> may do here"), so it is never silent beside the field codes above.
+  if (a.work !== b.work) out.push("room.agent.permissions");
   return out;
 }
 
@@ -395,9 +401,11 @@ async function toStateViews(db: Db, rows: { state: StateRow; inRoom: boolean }[]
     inRoom,
     post: state.post,
     react: state.react,
+    work: state.work,
     scope: scopeOf(state.scope),
     muted: state.muted,
     blocked: state.blocked,
+    ...(state.roleCap === "guest" ? { roleCap: "guest" as const } : {}),
     ...(state.setBy ? { setBy: state.setBy } : {}),
     at: state.at.toISOString(),
   }));
@@ -417,7 +425,7 @@ export async function updateRoomAgent(
   if (!isModerator(me.role)) throw new HttpError(403, MODS_ONLY_PERMS);
   if (patch.scope === "full" && me.role !== "owner") throw new HttpError(403, OWNER_ONLY_FULL);
   if (!isUuid(agentId)) throw new HttpError(404, AGENT_NOT_HERE);
-  if (!Object.keys(patch).length) throw new HttpError(400, "Nothing to change (post, react, scope, muted, blocked)");
+  if (!Object.keys(patch).length) throw new HttpError(400, "Nothing to change (post, react, work, scope, muted, blocked)");
 
   const out = await ctx.db.transaction(async (tx) => {
     // Repair: every writer of an agent's standing in a room serializes on the room row, as addAgentToRoom does; else a
@@ -448,6 +456,7 @@ export async function updateRoomAgent(
     const next = {
       post: patch.post ?? base.post,
       react: patch.react ?? base.react,
+      work: patch.work ?? base.work,
       scope: patch.scope ?? scopeOf(base.scope),
       muted: patch.muted ?? base.muted,
       blocked: patch.blocked ?? base.blocked,
@@ -461,7 +470,15 @@ export async function updateRoomAgent(
     const othersRestriction = !!state?.setBy && state.setBy !== myKey && restricts(base);
     if (ownsIt && myRole !== "owner" && othersRestriction && loosens(base, next)) throw new HttpError(403, OWN_AGENT_HELD);
     const setBy = ownsIt && myRole !== "owner" && othersRestriction ? state!.setBy! : myKey;
-    const values = { ...next, setBy, at: sql`now()` };
+    // C0b repair (checker finding 3): the house rule, a same-value write is a no-op (no upsert, no new stamp, no audit
+    // row, no event). Only when there is a state row, every field is unchanged, the setter would stay the same (the
+    // same values from someone else move who holds the restriction, a real change), and the member row, if any, already
+    // says the same (else the write below is what brings it in line). Siblings were bound when this standing was set.
+    if (state && setBy === state.setBy && sameStanding(state, next)
+      && (!membership || (!next.blocked && sameStanding({ ...agentPerms(membership), blocked: false }, next)))) {
+      return { saved: state, before, after: null, inRoom: !!membership, siblings: [], noop: true };
+    }
+    const values = { ...next, setBy, at: stamp(ctx) };
     const [saved] = await tx
       .insert(roomAgentState)
       .values({ roomId, agentId, ownerUserId: base.ownerUserId, ...values })
@@ -471,35 +488,37 @@ export async function updateRoomAgent(
     let after: MemberRow | null = null;
     if (membership && next.blocked) {
       await dropAgentRows(tx, roomId, [agentId]);
-      await audit(tx, actor, "room.agent.remove", meta, roomId, `agent:${agentId}`);
+      await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${agentId}`);
     } else if (membership) {
       [after] = await tx.update(roomMembers).set({ permissions: toPermissionsJson(next) }).where(agentMember(roomId, agentId)).returning();
       // H5 (outside review 2026-12-02): the row count before any audit row; a miss would publish member.left below.
       if (!after) throw new HttpError(404, AGENT_NOT_HERE);
     }
-    // One row per field changed (test crew run 3); a PATCH that changed nothing still leaves the old generic row.
+    // One row per field changed (test crew run 3); a PATCH that changed no field (only who holds the restriction: a
+    // fully same-value one returned above, C0b) still leaves the old generic row.
     const actions = changeActions(base, next);
-    for (const action of actions.length ? actions : ["room.agent.permissions"]) await audit(tx, actor, action, meta, roomId, `agent:${agentId}`);
+    for (const action of actions.length ? actions : ["room.agent.permissions"]) await audit(tx, ctx, actor, action, meta, roomId, `agent:${agentId}`);
     // Test crew run 3, bugs 5 and 7: only what THIS patch tightened is carried to siblings (a mute, an unmute or a
     // same-value write carries nothing), and it carries the name of whoever made it.
-    const siblings = await bindSiblings(tx, actor, roomId, agentId, base.ownerUserId, tightened(base, next), meta);
+    const siblings = await bindSiblings(tx, ctx, actor, roomId, agentId, base.ownerUserId, tightened(base, next), meta);
     // Repair (A4a review): the views are built here, inside the transaction, so nothing is read between the commit and
     // the events below. Until an agent's member.updated reaches the hub its sockets still hold the old grant, and an
     // event another request publishes in that gap would be judged by it (a database round trip per agent, before).
     const afterView = after ? await memberView(tx, after) : null;
-    return { saved, before, after: afterView, inRoom: !!after, siblings };
+    return { saved, before, after: afterView, inRoom: !!after, siblings, noop: false };
   });
 
+  if (out.noop) return (await toStateViews(ctx.db, [{ state: out.saved, inRoom: out.inRoom }]))[0];
   // No await on the database from here until every changed agent has its member.updated and agent.access.
   if (out.before && !out.after) {
     await announceRemoved(ctx, roomId, [out.before]);
   } else if (out.after && JSON.stringify(out.after) !== JSON.stringify(out.before)) {
-    await publish(ctx, { event: "member.updated", roomId, data: out.after, at: new Date().toISOString() });
+    await publish(ctx, { event: "member.updated", roomId, data: out.after, at: nowOf(ctx).toISOString() });
     await announceAgentAccess(ctx, agentId, "permissions", roomId);
   }
   for (const s of out.siblings) {
     if (JSON.stringify(s.after) === JSON.stringify(s.before)) continue;
-    await publish(ctx, { event: "member.updated", roomId, data: s.after, at: new Date().toISOString() });
+    await publish(ctx, { event: "member.updated", roomId, data: s.after, at: nowOf(ctx).toISOString() });
     await announceAgentAccess(ctx, s.after.id, "permissions", roomId);
   }
   const [view, ...also] = await toStateViews(ctx.db, [
@@ -509,16 +528,26 @@ export async function updateRoomAgent(
   return also.length ? { ...view, alsoChanged: also } : view;
 }
 
-/** What going from `a` to `b` restricts that `a` didn't: post or react turned off, scope narrowed to `mentions`. */
-type Carried = { post?: false; react?: false; scope?: AgentScope };
+/**
+ * What going from `a` to `b` restricts that `a` didn't: post, react or work (Phase 3 C0b: a restriction like post and
+ * react, so rule F carries it) turned off, scope narrowed to `mentions`.
+ */
+type Carried = { post?: false; react?: false; work?: false; scope?: AgentScope };
 function tightened(a: Standing, b: Standing): Carried {
   const out: Carried = {};
   if (a.post && !b.post) out.post = false;
   if (a.react && !b.react) out.react = false;
+  if (a.work && !b.work) out.work = false;
   const scope = restrictedScope(b.scope);
   if (scope && SCOPE_RANK[scope] < SCOPE_RANK[scopeOf(a.scope)]) out.scope = scope;
   return out;
 }
+
+/** Same post, react, work, scope, muted and blocked (C0b repair: a same-value PATCH writes nothing). */
+const sameStanding = (
+  a: Pick<StateRow, "post" | "react" | "work" | "scope" | "muted" | "blocked">,
+  b: Pick<StateRow, "post" | "react" | "work" | "scope" | "muted" | "blocked">,
+) => a.post === b.post && a.react === b.react && a.work === b.work && a.scope === b.scope && a.muted === b.muted && a.blocked === b.blocked;
 
 /**
  * Repair 3, rule F (open question 9 extended, PHASE2-SPEC "A1a-A3 repair 3"): a restriction set on one of an owner's
@@ -532,7 +561,7 @@ function tightened(a: Standing, b: Standing): Carried {
  * a sibling. Agents of that owner not in the room are left alone: addAgentToRoom binds them when they come in.
  */
 async function bindSiblings(
-  tx: Tx, actor: Actor, roomId: string, agentId: string, ownerUserId: string, carried: Carried, meta: RequestMeta,
+  tx: Tx, clock: Clocked, actor: Actor, roomId: string, agentId: string, ownerUserId: string, carried: Carried, meta: RequestMeta,
 ): Promise<{ before: RoomMember; after: RoomMember; state: StateRow }[]> {
   const out: { before: RoomMember; after: RoomMember; state: StateRow }[] = [];
   if (!Object.keys(carried).length) return out; // run 3, bug 5: this patch restricted nothing; siblings are untouched
@@ -545,20 +574,23 @@ async function bindSiblings(
       .where(and(eq(roomAgentState.roomId, roomId), eq(roomAgentState.agentId, row.memberId)))
       .for("update");
     const own: AgentPermissions = state
-      ? { post: state.post, react: state.react, scope: scopeOf(state.scope), muted: state.muted }
+      ? { post: state.post, react: state.react, work: state.work, scope: scopeOf(state.scope), muted: state.muted }
       : agentPerms(row);
     const perms: AgentPermissions = {
       ...own,
       post: own.post && carried.post !== false,
       react: own.react && carried.react !== false,
+      work: own.work && carried.work !== false, // Phase 3 C0b: work false is carried like post and react
       scope: carried.scope && SCOPE_RANK[carried.scope] < SCOPE_RANK[own.scope] ? carried.scope : own.scope,
     };
-    if (perms.post === own.post && perms.react === own.react && perms.scope === own.scope) continue; // already as strict
+    if (perms.post === own.post && perms.react === own.react && perms.work === own.work && perms.scope === own.scope) continue; // already as strict
     // Run 3, bug 7: the sibling's setter is whoever made this change (it was the row's kept setter, the room owner's
     // name on a mod's own tightening, which she could then never undo). Open question 10 still holds: when the agents'
     // owner made it and someone else's restriction already stands on the sibling, that setter stays.
     const keepsOthers = actorKey === ownerKey && !!state?.setBy && state.setBy !== ownerKey && restricts(state);
-    const values = { post: perms.post, react: perms.react, scope: perms.scope, setBy: keepsOthers ? state!.setBy! : actorKey, at: sql`now()` };
+    const values = {
+      post: perms.post, react: perms.react, work: perms.work, scope: perms.scope, setBy: keepsOthers ? state!.setBy! : actorKey, at: stamp(clock),
+    };
     const [saved] = await tx
       .insert(roomAgentState)
       .values({ roomId, agentId: row.memberId, ownerUserId, ...own, blocked: false, ...values })
@@ -571,7 +603,7 @@ async function bindSiblings(
       .where(agentMember(roomId, row.memberId))
       .returning();
     const actions = changeActions({ ...own, blocked: false }, { ...perms, blocked: false });
-    for (const action of actions) await audit(tx, actor, action, meta, roomId, `agent:${row.memberId}`);
+    for (const action of actions) await audit(tx, clock, actor, action, meta, roomId, `agent:${row.memberId}`);
     out.push({ before, after: await memberView(tx, after), state: saved }); // built here: no read after the commit
   }
   return out;
@@ -617,15 +649,15 @@ export async function removeRoomAgent(ctx: Ctx, actor: Actor, roomId: string, ag
     if (membership) {
       view = await memberView(tx, membership);
       await dropAgentRows(tx, roomId, [agentId]); // the member row and its notifications for this room
-      await audit(tx, actor, "room.agent.remove", meta, roomId, `agent:${agentId}`);
+      await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${agentId}`);
     }
     if (!ownsIt) {
-      const block = { blocked: true, setBy: keyOf(actor), at: sql`now()` };
+      const block = { blocked: true, setBy: keyOf(actor), at: stamp(ctx) };
       await tx
         .insert(roomAgentState)
         .values({ roomId, agentId, ownerUserId: ownerId, ...(membership ? agentPerms(membership) : DEFAULT_AGENT_PERMISSIONS), ...block })
         .onConflictDoUpdate({ target: [roomAgentState.roomId, roomAgentState.agentId], set: block });
-      await audit(tx, actor, "room.agent.block", meta, roomId, `agent:${agentId}`); // test crew run 3: its own code
+      await audit(tx, ctx, actor, "room.agent.block", meta, roomId, `agent:${agentId}`); // test crew run 3: its own code
     }
     return view;
   });
@@ -658,7 +690,7 @@ export async function listRoomAgents(ctx: Ctx, actor: Actor, roomId: string): Pr
       rows.push({
         state: {
           roomId, agentId: m.memberId, ownerUserId: ownerOf.get(m.memberId) ?? "", ...agentPerms(m), blocked: false,
-          setBy: null, at: m.joinedAt,
+          setBy: null, at: m.joinedAt, roleCap: null,
         },
         inRoom: true,
       });

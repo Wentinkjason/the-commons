@@ -16,6 +16,7 @@ import { auditLog, reports, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, type RequestMeta } from "../core/common.js";
 import type { LoginLimiter } from "../accounts/rate-limit.js";
+import { stampAt } from "../core/clock.js";
 
 export const REPORT_NOT_FOUND = "Report not found";
 export const REPORT_EMPTY = "Say what happened";
@@ -40,7 +41,7 @@ export function reportPage(raw: string | undefined): string | null {
  * units. Only a well-formed report counts toward REPORTS_PER_HOUR per person (a refused one stores nothing); past it,
  * 429 with retryAfter. Audited `report.create`, target `report:<id>` (ids only, never the text).
  */
-export async function sendReport(db: Db, actor: Actor, req: SendReportRequest, limiter: LoginLimiter, meta: RequestMeta): Promise<SentReport> {
+export async function sendReport(db: Db, actor: Actor, req: SendReportRequest, limiter: LoginLimiter, meta: RequestMeta, now: number): Promise<SentReport> {
   const body = req.body.trim();
   if (!body) throw new HttpError(400, REPORT_EMPTY);
   if (body.length > REPORT_BODY_MAX) throw new HttpError(400, REPORT_LONG);
@@ -53,8 +54,9 @@ export async function sendReport(db: Db, actor: Actor, req: SendReportRequest, l
     throw new HttpError(429, REPORTS_TOO_MANY, { "retry-after": String(s) }, { retryAfter: s });
   }
   return db.transaction(async (tx) => {
-    const [row] = await tx.insert(reports).values({ userId: actor.id, body, page, appVersion: version }).returning();
-    await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "report.create", target: `report:${row.id}`, ip: meta.ip });
+    const at = stampAt(now);
+    const [row] = await tx.insert(reports).values({ userId: actor.id, body, page, appVersion: version, createdAt: at }).returning();
+    await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "report.create", target: `report:${row.id}`, ip: meta.ip, at });
     return { id: row.id, createdAt: row.createdAt.toISOString() };
   });
 }
@@ -95,7 +97,7 @@ export async function closeReport(db: Db, actor: Actor, rawId: string, now: numb
       .where(and(eq(reports.id, id), isNull(reports.closedAt)))
       .returning();
     if (changed) {
-      await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "report.close", target: `report:${id}`, ip: meta.ip });
+      await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "report.close", target: `report:${id}`, ip: meta.ip, at: stampAt(now) });
       return changed;
     }
     const [already] = await tx.select().from(reports).where(eq(reports.id, id)).limit(1);

@@ -6,6 +6,9 @@
 // Works when: core/edge.test.ts and chat/text-rules.test.ts pass. Stale when: a new place truncates user text
 // without cutText, or Phase 2 adds name normalisation (then names likely want isBlankText too).
 
+import { containsAgentKey } from "@commons/shared";
+import { HttpError } from "../errors.js";
+
 // In a /u regex a paired surrogate is one astral code point, so \p{Cs} matches only an unpaired half
 // (String.prototype.isWellFormed is ES2024; the build targets ES2022).
 const LONE_SURROGATE = /\p{Cs}/u;
@@ -36,4 +39,19 @@ export function cutText(s: string, max: number): string {
     end = index + segment.length;
   }
   return `${s.slice(0, end)}…`;
+}
+
+/** refuseText's answer for text shaped like an agent key (Phase 2's key-shape check, worded for any field). */
+export const KEY_IN_TEXT = "Text can't carry an agent key";
+
+/**
+ * PHASE3-SPEC's one text rule for every Phase 3 text field (board and column names, card titles and bodies, comments,
+ * doc and canvas text, reasons, appeals): text Postgres can't store (unstorable: a NUL, a lone surrogate) and text
+ * shaped like an agent key are 400, each in its own words. One call, so no field forgets half of it. First used by
+ * B1's hide reason (chat/system-lines.ts); B3a's fields call it too. Lengths stay with each field's own rule.
+ */
+export function refuseText(s: string): void {
+  const why = unstorable(s);
+  if (why) throw new HttpError(400, why);
+  if (containsAgentKey(s)) throw new HttpError(400, KEY_IN_TEXT);
 }

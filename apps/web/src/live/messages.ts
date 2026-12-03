@@ -8,6 +8,7 @@
 // Merge rules: a message in the page replaces our copy (the server's edits, deletes and per-viewer reactions win),
 // except that a delete is never undone, the later editedAt keeps its text, and reactions the caller says are newer
 // than the page (a live event or my own toggle answered after the page was asked for) are kept.
+// PHASE3-SPEC B1 (2026-12-02): a hidden system line sticks like a delete (reconcile, applyEdit).
 // How to tell it works: messages.test.ts and room-feed.walk.test.ts pass.
 // Stale when: the feed stops being oldest-first with newest-first pages (spec S3), or messages gain a hard delete.
 import type { MessageView, Reaction } from "@commons/shared";
@@ -29,6 +30,9 @@ export function insertSorted(feed: readonly MessageView[], m: MessageView): Mess
 /** The page's copy of a message, reconciled with ours (see the header for why each rule). */
 export function reconcile(server: MessageView, ours: MessageView | undefined, keepOurReactions: boolean): MessageView {
   if (!ours) return server;
+  // PHASE3-SPEC B1: a hidden line stays hidden, like a delete (a page read before the hide never brings it back).
+  if (server.hidden) return server;
+  if (ours.hidden) return ours;
   const { editedAt: _e, ...rest } = server;
   if (server.deleted || ours.deleted) return { ...rest, body: "", deleted: true, reactions: [] };
   const text = (ours.editedAt ?? "") > (server.editedAt ?? "") ? ours : server;
@@ -42,7 +46,10 @@ export function reconcile(server: MessageView, ours: MessageView | undefined, ke
 
 /** A live message.edited / message.deleted applied to our copy: a delete sticks, an older edit never wins. */
 export function applyEdit(ours: MessageView, ev: MessageView, deleted: boolean): MessageView {
-  if (ours.deleted) return ours;
+  if (ours.deleted || ours.hidden) return ours;
+  // PHASE3-SPEC B1: a mod's hide arrives as message.edited carrying the hidden view: take it whole (body, system,
+  // `hidden`, no agentMentions, no reactions).
+  if (ev.hidden) return { ...ev, reactions: [] };
   if (deleted) {
     const { editedAt: _e, ...rest } = ours;
     return { ...rest, body: "", deleted: true, reactions: [] };

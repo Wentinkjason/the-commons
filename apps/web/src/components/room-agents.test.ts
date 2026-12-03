@@ -7,29 +7,44 @@
 import { describe, expect, it } from "vitest";
 import type { AgentView, RoomAgentState, RoomMember } from "@commons/shared";
 import {
-  ADD_EXPLAINER, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock, permissionLine,
-  rowActions, scopeMeaning, scopeWords, siblingNote,
+  ADD_EXPLAINER, OWN_AGENT_HELD, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
+  permissionLine, rowActions, scopeMeaning, scopeWords, siblingNote, toggles,
 } from "./room-agents";
 
-const perms = { post: true, react: true, scope: "since_join" as const, muted: false };
+const perms = { post: true, react: true, work: true, scope: "since_join" as const, muted: false };
 const agentRow = (over: Partial<RoomMember["agent"]> = {}, name = "Ren"): RoomMember => ({
   type: "agent", id: "a1", name, role: "member", isAgent: true, ownerName: "Jason", agent: { ...perms, ...over },
 });
 
 describe("abilitySentence: what an agent row says", () => {
-  it("each scope in plain words, and post and react", () => {
-    expect(abilitySentence({ ...perms, scope: "full" })).toBe("Reads everything · can post · can react");
-    expect(abilitySentence(perms)).toBe("Reads since it joined · can post · can react");
-    expect(abilitySentence({ ...perms, scope: "mentions", post: false })).toBe("Reads only when mentioned · can't post · can react");
-    expect(abilitySentence({ ...perms, react: false })).toBe("Reads since it joined · can post · can't react");
+  it("each scope in plain words, and post, react and work", () => {
+    expect(abilitySentence({ ...perms, scope: "full" })).toBe("Reads everything · can post · can react · can work on boards and docs");
+    expect(abilitySentence(perms)).toBe("Reads since it joined · can post · can react · can work on boards and docs");
+    expect(abilitySentence({ ...perms, scope: "mentions", post: false })).toBe("Reads only when mentioned · can't post · can react · can work on boards and docs");
+    expect(abilitySentence({ ...perms, react: false })).toBe("Reads since it joined · can post · can't react · can work on boards and docs");
   });
-  it("muted says MUTED first and that it can't post or react, whatever post and react say", () => {
-    expect(abilitySentence({ ...perms, muted: true })).toBe("MUTED · reads since it joined · can't post or react");
+  // C0b repair (checker finding 1): work is a restriction the API counts (rule 10, loosenLock); the row must show it, or
+  // an agent held to work:false reads as unrestricted while its owner (a mod) is told someone else restricted it.
+  it("work off is said on the row", () => {
+    expect(abilitySentence({ ...perms, work: false })).toBe("Reads since it joined · can post · can react · can't work on boards and docs");
+  });
+  it("muted says MUTED first and that it can't post, react or work, whatever the switches say", () => {
+    expect(abilitySentence({ ...perms, muted: true })).toBe("MUTED · reads since it joined · can't post, react or work");
   });
   it("scopeWords for the three scopes", () => {
     expect(scopeWords("full")).toBe("reads everything");
     expect(scopeWords("since_join")).toBe("reads since it joined");
     expect(scopeWords("mentions")).toBe("reads only when mentioned");
+  });
+});
+
+describe("toggles: the popover's on/off switches (C0b repair, checker finding 1)", () => {
+  it("POSTS, REACTS and WORK, each with its state and the patch it sends", () => {
+    expect(toggles({ ...perms, react: false, work: false })).toEqual([
+      { label: "POSTS ON", on: true, patch: { post: false } },
+      { label: "REACTS OFF", on: false, patch: { react: true } },
+      { label: "WORK OFF", on: false, patch: { work: true }, title: "Work on boards and docs" },
+    ]);
   });
 });
 
@@ -67,6 +82,8 @@ describe("loosenLock: the API's no-self-loosening rule, said before anyone press
     expect(loosenLock(state({ muted: true, setBy: "user:u_other" }), { myRole: "mod", meId: "u_me" }))
       .toBe("Someone else restricted your agent here; only the room owner or another mod can lift it");
     expect(loosenLock(state({ scope: "mentions", setBy: "user:u_other" }), { myRole: "mod", meId: "u_me" })).not.toBeNull();
+    // work off alone holds it too (the API's rule 10 counts it), and the row and popover now show work (finding 1).
+    expect(loosenLock(state({ work: false, setBy: "user:u_other" }), { myRole: "mod", meId: "u_me" })).toBe(OWN_AGENT_HELD);
   });
   it("no lock: set by me, nothing restricted, the room owner, or not my agent", () => {
     expect(loosenLock(state({ muted: true, setBy: "user:u_me" }), { myRole: "mod", meId: "u_me" })).toBeNull();
@@ -115,6 +132,11 @@ describe("permissionLine: the line a permission change draws (from member.update
     expect(permissionLine(agentRow(), agentRow({ post: false, react: false }))).toBe("Ren can no longer post, can no longer react");
     expect(permissionLine(agentRow({ post: false }), agentRow({ post: true, scope: "full" }))).toBe("Ren now reads everything, can post again");
   });
+  it("work off and on (C0b repair, checker finding 1)", () => {
+    expect(permissionLine(agentRow(), agentRow({ work: false }))).toBe("Ren can no longer work on boards and docs");
+    expect(permissionLine(agentRow({ work: false }), agentRow())).toBe("Ren can work on boards and docs again");
+    expect(permissionLine(agentRow(), agentRow({ post: false, work: false }))).toBe("Ren can no longer post, can no longer work on boards and docs");
+  });
   it("no line for a rename, an avatar, a person, or an agent the panel didn't have", () => {
     expect(permissionLine(agentRow(), agentRow({}, "Ren Two"))).toBeNull();
     expect(permissionLine(undefined, agentRow({ muted: true }))).toBeNull();
@@ -133,8 +155,8 @@ describe("heldSentence: an agent the room holds but that isn't in it", () => {
   });
   it("blocked, or out with its settings kept", () => {
     expect(heldSentence(held({ blocked: true }))).toBe("Blocked: its owner can't add it back until it is unblocked");
-    expect(heldSentence(held({}))).toBe("Out of the room; if it comes back: reads since it joined · can post · can react");
-    expect(heldSentence(held({ muted: true }))).toBe("Out of the room; if it comes back: MUTED · reads since it joined · can't post or react. While it is muted, its owner can't bring another agent here.");
+    expect(heldSentence(held({}))).toBe("Out of the room; if it comes back: reads since it joined · can post · can react · can work on boards and docs");
+    expect(heldSentence(held({ muted: true }))).toBe("Out of the room; if it comes back: MUTED · reads since it joined · can't post, react or work. While it is muted, its owner can't bring another agent here.");
   });
 });
 
@@ -159,7 +181,14 @@ describe("A7b review: the held list and + ADD MY AGENT's refusal", () => {
     expect(heldSentence(st("x", { blocked: true }, true))).toBe("Deleted. Its limits here (blocked) hold nobody now: its owner's other agents are not bound by them. LIFT ITS LIMITS clears this row.");
     expect(liftPatch(st("x", { blocked: true, muted: true, post: false, react: false, scope: "mentions" }))).toEqual({ blocked: false, muted: false, post: true, react: true, scope: "since_join" });
     expect(liftPatch(st("x", { scope: "full" }))).toBeNull();
-    expect(heldSentence(st("x", { muted: true }))).toBe("Out of the room; if it comes back: MUTED · reads since it joined · can't post or react. While it is muted, its owner can't bring another agent here.");
+    expect(heldSentence(st("x", { muted: true }))).toBe("Out of the room; if it comes back: MUTED · reads since it joined · can't post, react or work. While it is muted, its owner can't bring another agent here.");
+  });
+  // Phase 3 merge seam (2026-12-02): `work` off is a restriction (the API's restricts()), so a deleted agent's row that
+  // holds only that is listed, says so, and LIFT ITS LIMITS gives work back.
+  it("a deleted agent's row holding only work off is listed, says so, and the lift gives work back", () => {
+    expect(heldAgents([st("deadwork", { work: false }, true)]).map((s) => s.agent.id)).toEqual(["deadwork"]);
+    expect(heldSentence(st("x", { work: false }, true))).toBe("Deleted. Its limits here (can't work on boards and docs) hold nobody now: its owner's other agents are not bound by them. LIFT ITS LIMITS clears this row.");
+    expect(liftPatch(st("x", { work: false }))).toEqual({ work: true });
   });
   // Test crew run 3: the words around read scope, siblings, and adding.
   it("scopeMeaning says what the agent can see; siblingNote names the other agents rule F binds; the add explainer says leaving takes them along", () => {
@@ -168,7 +197,7 @@ describe("A7b review: the held list and + ADD MY AGENT's refusal", () => {
     expect(scopeMeaning("mentions")).toContain("only messages that mention it");
     expect(siblingNote({ id: "a1", ownerName: "Sam" }, [])).toBeNull();
     expect(siblingNote({ id: "a1", ownerName: "Sam" }, ["Bolt", "Quill"])).toBe(
-      "Turning posts or reactions off, or \"only when mentioned\", also applies to Sam's other agents here (Bolt, Quill). Turning them back on is done one agent at a time.",
+      "Turning posts, reactions or work off, or \"only when mentioned\", also applies to Sam's other agents here (Bolt, Quill). Turning them back on is done one agent at a time.",
     );
     expect(ADD_EXPLAINER.join(" ")).toContain("If you leave this room, your agents leave with you.");
   });

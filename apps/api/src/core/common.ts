@@ -7,6 +7,8 @@
 // generalized to agents) lives here (agents/agents.test.ts, accounts/profile-live.test.ts).
 // Phase 2 A2: toRoomMember/memberView take the full member row (an agent's RoomMember carries its room permissions),
 // and announceAgentAccess publishes on the bus's agent-access channel (rooms/agents.test.ts).
+// Phase 3 C0a (2026-12-02): Ctx.now is the app's clock (core/clock.ts); audit() takes it (audit(tx, ctx, ...)) and stamps
+// the row's `at` from it, as every write now stamps its own timestamps (core/clock.test.ts).
 //
 // LOCK ORDER (2026-12-02, verifier finding: postMessage's FOR SHARE on member rows ran before anything locked the room,
 // the reverse of removeRoomAgent / updateRoomAgent / leaveRoom / deleteAgent, a deadlock on real Postgres). Every
@@ -21,11 +23,15 @@
 //      answer 404 for a room deleted since the caller's membership check. Room delete repair (2026-12-02, verifier):
 //      editMessage, deleteMessage, setReaction and createInvite take shareRoom (FOR KEY SHARE) first too, and nothing
 //      else ranked, so a delete committing after their membership check stops them instead of being written past.
+//      PHASE3-SPEC B1 (2026-12-02, chat/system-lines.ts): hideMessage takes shareRoom (FOR KEY SHARE) first and nothing
+//      else ranked, as editMessage; postSystemLine takes shareRoom first, as postMessage, then steps 2-3 below.
 //      Public rooms (2026-12-02, rooms/public.ts): setRoomVisibility locks the room FOR UPDATE (lockRoom), and
 //      joinPublicRoom reads it FOR KEY SHARE before inserting its member row, so a join never lands after the switch to
 //      private or a delete committed.
 //   2. AGENT rows next: deleteAgent FOR UPDATE, addAgentToRoom FOR SHARE, postMessage FOR KEY SHARE on the agents it
-//      mentions (notifications.agent_id's foreign key takes that lock anyway; taken here it comes before step 3).
+//      mentions (notifications.agent_id's foreign key takes that lock anyway; taken here it comes before step 3);
+//      postSystemLine FOR KEY SHARE on its actor (when an agent) and the agents it names, then (step 3) their member
+//      rows FOR SHARE, the actor's included.
 //   3. Then room_agent_state and room_members rows, in any order: every transaction that contends for them holds
 //      step 1's lock on their room, so they are never fought over by two transactions at once.
 //      One exception to step 2 coming first (corrected 2026-12-02, verifier): inserting or upserting a room_agent_state
@@ -39,7 +45,8 @@
 //      hold, or on users rows, see below).
 //      A4b (2026-12-02): postMessage takes the message-order lock (chat/service.ts takeMessageOrder: one transaction-
 //      scoped advisory lock, MESSAGE_ORDER_LOCK) after steps 1-3 and right before its message insert, and holds it to
-//      commit, so messages.seq order is commit order (the wait's cursor). Nothing takes it while waiting on a step 1-3
+//      commit, so messages.seq order is commit order (the wait's cursor). postSystemLine (PHASE3-SPEC B1) takes it the
+//      same way, after its steps 1-3 and right before its insert. Nothing takes it while waiting on a step 1-3
 //      lock: after it postMessage only inserts step-4 rows, whose foreign keys land on the room and agent rows it already
 //      holds or on users rows (outside the chain, below, and never waiting on this lock). It waits at most 2 s (503).
 // name_keys rows are NOT step-4 rows (corrected 2026-12-02): claimName (signup, updateProfile, createAgent,
@@ -72,17 +79,20 @@ import type { Db } from "../db/index.js";
 import { agents, auditLog, roomMembers, rooms, users } from "../db/schema.js";
 import { sharedAvatar } from "../accounts/avatar.js";
 import { HttpError } from "../errors.js";
-import type { AgentAccessReason, EventBus, EventMeta } from "../live/bus.js";
+import type { AgentAccessReason, BusMeta, EventBus } from "../live/bus.js";
 import { agentPerms } from "./access.js";
 import type { NameGate } from "./names.js";
 import type { AgentLimits } from "./limits.js";
+import { nowOf, stamp, type Clock, type Clocked } from "./clock.js";
 
 /**
  * `names`: the startup name gate (core/names.ts NameGate), closed until the name-key backfill has succeeded once.
- * `limits`: agents' rate limits (core/limits.ts, PHASE2-SPEC A5a), one per app; required so a plugin that rebuilds its
- * own Ctx can't drop it without a type error.
+ * `limits`: the app's rate limits (core/limits.ts: named buckets, PHASE2-SPEC A5a's agent rows among them), one per app;
+ * required so a plugin that rebuilds its own Ctx can't drop it without a type error.
+ * `now`: the app's one clock (PHASE3-SPEC C0a, core/clock.ts; BuildAppOptions.clock, default the real time). Every
+ * time the app reads, and every timestamp a write stores (stamp(ctx)), comes from it.
  */
-export interface Ctx { db: Db; bus: EventBus; names: Readonly<NameGate>; limits: AgentLimits }
+export interface Ctx { db: Db; bus: EventBus; names: Readonly<NameGate>; limits: AgentLimits; now: Clock }
 export interface RequestMeta { ip?: string }
 /** A transaction handle (what db.transaction passes its callback). */
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -142,8 +152,9 @@ export async function requireActor(req: FastifyRequest, reply: FastifyReply) {
   req.actorRequired = true;
 }
 
-export async function audit(db: Db, actor: Actor, action: string, meta: RequestMeta, roomId?: string, target?: string) {
-  await db.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action, roomId, target, ip: meta.ip });
+/** One audit_log row, stamped by the app's clock (`clock`: the Ctx, or anything else carrying its `now`). */
+export async function audit(db: Db | Tx, clock: Clocked, actor: Actor, action: string, meta: RequestMeta, roomId?: string, target?: string) {
+  await db.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action, roomId, target, ip: meta.ip, at: stamp(clock) });
 }
 
 export async function findMembership(db: Db, roomId: string, member: Actor): Promise<MemberRow | null> {
@@ -231,7 +242,8 @@ export async function authorOf(db: Db, actor: Actor): Promise<Author> {
 
 /**
  * A member row as RoomMember. Takes the full row (PHASE2-SPEC A2): an agent's RoomMember also carries
- * `agent: {modelLabel?, post, react, scope, muted}`, read from room_members.permissions by core/access.ts only.
+ * `agent: {modelLabel?, post, react, work, scope, muted}` (work: PHASE3-SPEC C0b), read from room_members.permissions by
+ * core/access.ts only.
  */
 export function toRoomMember(m: MemberRow, profile: Profile): RoomMember {
   const avatar = sharedAvatar(profile.avatar); // never a photo URL (test crew run 3, bug 2)
@@ -259,7 +271,7 @@ export async function memberView(db: Db, m: MemberRow): Promise<RoomMember> {
  * Publish after commit; a failing bus must never turn a committed write into a 500. `meta` (A4a, live/bus.ts EventMeta)
  * rides beside a message or reaction event, never inside it; without it no agent socket gets that event.
  */
-export async function publish(ctx: Pick<Ctx, "bus">, event: Parameters<EventBus["publish"]>[0], meta?: EventMeta) {
+export async function publish(ctx: Pick<Ctx, "bus">, event: Parameters<EventBus["publish"]>[0], meta?: BusMeta) {
   try {
     await ctx.bus.publish(event, meta);
   } catch {
@@ -286,7 +298,7 @@ export async function announceAgentAccess(ctx: Ctx, agentId: string, reason: Age
  * `ownerRenamed`: a person's new name is also their agents' ownerName, so their (live) agents re-emit too.
  * Replaces S7's people-only announceProfileChange (PHASE2-SPEC A1a). Best-effort: never throws; returns events sent.
  */
-export async function publishMemberUpdated(ctx: Omit<Ctx, "limits">, actor: Actor, opts: { ownerRenamed?: boolean } = {}): Promise<number> {
+export async function publishMemberUpdated(ctx: Omit<Ctx, "limits" | "now"> & Clocked, actor: Actor, opts: { ownerRenamed?: boolean } = {}): Promise<number> {
   try {
     const who: Actor[] = [actor];
     if (actor.type === "user" && opts.ownerRenamed) {
@@ -302,7 +314,7 @@ export async function publishMemberUpdated(ctx: Omit<Ctx, "limits">, actor: Acto
       .where(or(...who.map((w) => and(eq(roomMembers.memberType, w.type), eq(roomMembers.memberId, w.id)))));
     if (!rows.length) return 0;
     const profiles = await loadProfiles(ctx.db, who);
-    const at = new Date().toISOString();
+    const at = nowOf(ctx).toISOString();
     for (const r of rows) {
       const data = toRoomMember(r, profiles.get(keyOf({ type: r.memberType, id: r.memberId }))!);
       await publish(ctx, { event: "member.updated", roomId: r.roomId, data, at });

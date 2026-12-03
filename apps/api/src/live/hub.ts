@@ -56,6 +56,13 @@
 // answered the previous ping is cut, so a connection whose far end vanished without a close frame (a phone asleep, a
 // changed network) stops counting within 2 * HEARTBEAT_MS, then Presence's grace. A tab sent to another address is the
 // web's half: it closes its socket on pagehide (a page in Chrome's back/forward cache still answers pings).
+// Phase 3 C0a (2026-12-02, core/clock.test.ts): the hub reads the app clock (ctx.now; the constructor's nowMs is a test
+// override) for session expiry, the typing throttle and event times; its timer only calls sweep() (the heartbeat, then
+// typing entries past the throttle); the typing gate awaits assertCan.
+// Phase 3 C0b (2026-12-02, PHASE3-SPEC "C0b" seams, core/seams.test.ts): registerOps(prefix, handler) routes a later
+// slice's socket ops (doc., canvas.) on people's sockets, and registerVisibility(prefix, hook) decides what an agent
+// socket gets of a Phase 3 room event (card., doc., comment., upvote.) from the meta beside it; without a hook an agent
+// gets none of them (default deny, as before).
 // Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: a new event type is added (an
 // agent never sees it until it is listed here), a new socket op (it is one call like the rest), or several API
 // processes run (then the throttle map, socket counts and call counters are per-process).
@@ -69,13 +76,14 @@ import {
 } from "@commons/shared";
 import { roomMembers } from "../db/schema.js";
 import { authorOf, canonId, isUuid, keyOf, requireActor, type Ctx, type MemberRow } from "../core/common.js";
-import { agentMentionsFor, agentPerms, assertCan, isVisible, scopeOf } from "../core/access.js";
+import { agentMentionsFor, agentPerms, assertCan, isVisible, scopeOf, type AssertCanMember } from "../core/access.js";
 import { writeRawError } from "../core/edge.js";
 import { HttpError } from "../errors.js";
 import { AGENT_LIMITS, RateLimitError, type AgentLimits } from "../core/limits.js";
+import { msOf } from "../core/clock.js";
 import type { AuditSummaries } from "../audit/summaries.js";
 import { personalize, type ReactionBusData, type ReactionEventData } from "../chat/reactions.js";
-import type { AgentAccessEvent, BusEvent, EventMeta } from "./bus.js";
+import { isMessageMeta, type AgentAccessEvent, type BusEvent, type BusMeta } from "./bus.js";
 import { memberOfKey, peopleSharingWith, presenceViews, type Presence } from "./presence.js";
 
 /** The hub's path: the only route that may upgrade to a websocket (app.ts refuses an upgrade anywhere else, bug 9). */
@@ -167,6 +175,27 @@ export const AGENT_ROOM_EVENTS: ReadonlySet<EventName> = new Set<EventName>([
 /** Member-channel events an agent socket may get (addressed to it). */
 export const AGENT_MEMBER_EVENTS: ReadonlySet<EventName> = new Set<EventName>(["notification.created"]);
 
+// ---------------------------------------------------------------- PHASE3-SPEC C0b: the seams later slices register into
+
+/** A frame a registered op handler gets: a JSON object with a string `op`. */
+export type OpFrame = Record<string, unknown> & { op: string };
+/** What an op handler may do with the socket that sent the frame (a person's). */
+export interface OpSocket {
+  actor: Actor;
+  /** "user:<id>". */
+  key: string;
+  /** Does this socket hold the room (subscribed, and still a member as far as the hub knows)? */
+  subscribed(roomId: string): boolean;
+  send(msg: unknown): void;
+}
+export type OpHandler = (socket: OpSocket, frame: OpFrame) => void | Promise<void>;
+/** Who an agent socket is in a room, for a visibility hook (the shape core/access.ts isUnitVisible takes). */
+export interface AgentViewer { memberType: "agent"; memberId: string; permissions: { scope: AgentScope }; joinedAt: Date }
+export type VisibilityHook = (ev: ServerEvent, meta: BusMeta | undefined, viewer: AgentViewer) => ServerEvent | null;
+const OP_PREFIX = /^[a-z][a-z0-9_]*\.$/;
+/** Phase 1-2's events: their agent rules live in agentView, and no hook may take them over. */
+const PHASE12_EVENTS: readonly string[] = [...AGENT_ROOM_EVENTS, ...AGENT_MEMBER_EVENTS, "room.deleted", "room.updated", "presence"];
+
 /** What a socket holds for one room: read once at subscribe time, updated by its own member.updated. */
 export interface RoomGrant { scope: AgentScope; joinedAt: Date; post: boolean; muted: boolean }
 /** People see everything in their rooms; their grant is never read for visibility (isVisible is true for people). */
@@ -236,14 +265,67 @@ export class LiveHub {
   private unsubscribePresence: () => void;
   /** Home page: presence events go out one at a time, in the order the edges happened. */
   private presenceChain: Promise<void> = Promise.resolve();
-  /** WHO'S ONLINE repair: the heartbeat's timer (see beat()). */
+  /** WHO'S ONLINE repair: the heartbeat's timer; it only calls sweep() (PHASE3-SPEC C0a: timers only call sweep). */
   private heartbeat?: ReturnType<typeof setInterval>;
   /** H3 (outside review 2026-12-02): the socket caps and people's frame budget (LIVE_LIMITS unless a test shrinks them). */
   private limits: LiveLimits;
-  /** H3: each person's frames in the current PERSON_FRAMES_WINDOW_MS window (fixed windows, by member key). */
+  /**
+   * H3: each person's frames in the current PERSON_FRAMES_WINDOW_MS window (fixed windows, by member key). The window
+   * reads nowMs, the same clock as the agent ops window (the app clock since the Phase 3 merge).
+   */
   private personFrames = new Map<string, { start: number; n: number }>();
+  /** PHASE3-SPEC C0b: socket ops a later slice registered, by prefix ("doc.", "canvas."). People's sockets only. */
+  private ops = new Map<string, { handler: OpHandler; agentError: string }>();
+  /** PHASE3-SPEC C0b: per-event-prefix visibility hooks for agent sockets ("card.", "doc.", "comment.", ...). */
+  private visibility = new Map<string, VisibilityHook>();
 
-  constructor(private ctx: Ctx, private nowMs: () => number = Date.now, private presence?: Presence, heartbeatMs = HEARTBEAT_MS, limits: Partial<LiveLimits> = {}) {
+  /**
+   * PHASE3-SPEC C0b: frames whose `op` starts with `prefix` (a lowercase word and a dot) go to `handler`, at their turn
+   * in the socket's frame order, on people's sockets; an agent socket's such frame is answered
+   * {op:"error", error: agentError} (default "Unknown op"). One handler a prefix; the built-in ops (subscribe,
+   * unsubscribe, typing) have no dot, so no prefix can take them. Returns the unregister function. A handler that
+   * throws is answered "Internal error", like any frame.
+   */
+  registerOps(prefix: string, handler: OpHandler, opts: { agentError?: string } = {}): () => void {
+    if (!OP_PREFIX.test(prefix)) throw new Error(`registerOps: a prefix is a lowercase word and a dot, not ${prefix}`);
+    if (this.ops.has(prefix)) throw new Error(`registerOps: ${prefix} is registered already`);
+    const entry = { handler, agentError: opts.agentError ?? "Unknown op" };
+    this.ops.set(prefix, entry);
+    return () => {
+      if (this.ops.get(prefix) === entry) this.ops.delete(prefix);
+    };
+  }
+
+  /**
+   * PHASE3-SPEC C0b: an agent socket gets a room event whose name starts with `prefix` only as `hook` says: the event
+   * to send (it may trim it), or null. The hook gets the meta published beside the event (a unit's
+   * UnitVisibilityMeta: core/access.ts isUnitVisible) and the agent's grant in the room. Phase 1-2's events keep their
+   * own rules (a prefix any of them starts with is refused). Without a hook an agent never gets the event (default
+   * deny); people's sockets get every room event as before. Returns the unregister function.
+   */
+  registerVisibility(prefix: string, hook: VisibilityHook): () => void {
+    if (!OP_PREFIX.test(prefix)) throw new Error(`registerVisibility: a prefix is a lowercase word and a dot, not ${prefix}`);
+    if (PHASE12_EVENTS.some((e) => e.startsWith(prefix))) throw new Error(`registerVisibility: ${prefix} names Phase 1-2 events`);
+    if (this.visibility.has(prefix)) throw new Error(`registerVisibility: ${prefix} is registered already`);
+    this.visibility.set(prefix, hook);
+    return () => {
+      if (this.visibility.get(prefix) === hook) this.visibility.delete(prefix);
+    };
+  }
+
+  private visibilityHookFor(event: string): VisibilityHook | undefined {
+    for (const [prefix, hook] of this.visibility) if (event.startsWith(prefix)) return hook;
+    return undefined;
+  }
+
+  constructor(
+    private ctx: Ctx,
+    /** PHASE3-SPEC C0a: the app clock (ctx.now) unless a test hands one in; read for session expiry and the throttles. */
+    private nowMs: () => number = () => msOf(ctx),
+    private presence?: Presence,
+    heartbeatMs = HEARTBEAT_MS,
+    limits: Partial<LiveLimits> = {},
+  ) {
     this.limits = { ...LIVE_LIMITS, ...limits };
     this.unsubscribeBus = ctx.bus.subscribe((ev, meta) => this.deliver(ev, meta));
     this.unsubscribeMembers = ctx.bus.subscribeMembers((key, ev) => this.deliverToMember(key, ev));
@@ -253,7 +335,7 @@ export class LiveHub {
       this.presenceChain = this.presenceChain.then(() => this.announcePresence(key, online)).catch(() => undefined);
     }) ?? (() => undefined);
     if (heartbeatMs > 0) {
-      this.heartbeat = setInterval(() => this.beat(), heartbeatMs);
+      this.heartbeat = setInterval(() => this.sweep(), heartbeatMs);
       this.heartbeat.unref?.();
     }
   }
@@ -265,6 +347,16 @@ export class LiveHub {
    * HEARTBEAT_MS each socket is pinged (browsers and the ws library answer by themselves); one still owing the previous
    * ping's pong is cut, which uncounts it, and Presence's grace follows: offline within 2 * HEARTBEAT_MS + the grace.
    */
+  /**
+   * PHASE3-SPEC C0a: the hub's timed upkeep, the one thing its timer calls (tests call it by hand instead of waiting):
+   * the heartbeat below, then typing-throttle entries past TYPING_THROTTLE_MS on the app clock (they no longer throttle
+   * anything) are dropped, so the map holds only live ones.
+   */
+  sweep() {
+    this.beat();
+    this.pruneTyping(this.nowMs());
+  }
+
   private beat() {
     for (const conn of this.conns) {
       if (conn.ended) continue;
@@ -683,7 +775,7 @@ export class LiveHub {
         return this.send(conn, { op: "error", error: "Subscribe to a room before typing in it" });
       }
       // A4a: an agent types only with post, unmuted (core/access.ts, the rule REST posts meet).
-      const refusal = this.typingRefusal(conn, roomId);
+      const refusal = await this.typingRefusal(conn, roomId);
       if (refusal) return this.send(conn, { op: "error", error: refusal });
       const k = `${conn.key}:${roomId}`;
       const t = this.nowMs();
@@ -695,20 +787,39 @@ export class LiveHub {
       // member.updated reaches anyone then). One primary-key read per relayed typing, at most 1 per 3 s per room.
       const actor = await authorOf(this.ctx.db, conn.actor);
       if (!this.alive(conn) || !conn.rooms.has(roomId)) return; // ended or left while the name loaded
-      if (this.typingRefusal(conn, roomId)) return; // muted while the name loaded
+      if (await this.typingRefusal(conn, roomId)) return; // muted while the name loaded
       const data: TypingEvent = { roomId, actor };
       await this.ctx.bus.publish({ event: "typing", roomId, data, at: new Date(t).toISOString() });
       return;
     }
+    if (typeof msg.op === "string") {
+      // PHASE3-SPEC C0b: a registered prefix's op (people's sockets only).
+      for (const [prefix, entry] of this.ops) {
+        if (!msg.op.startsWith(prefix)) continue;
+        if (conn.actor.type !== "user") return this.send(conn, { op: "error", error: entry.agentError });
+        const sock: OpSocket = {
+          actor: conn.actor, key: conn.key, subscribed: (roomId) => conn.rooms.has(roomId), send: (m) => this.send(conn, m),
+        };
+        return entry.handler(sock, parsed as OpFrame);
+      }
+    }
     return this.send(conn, { op: "error", error: "Unknown op" });
   }
 
-  /** Why this socket may not send typing in this room (an agent without post, or muted), or null. People: null. */
-  private typingRefusal(conn: Conn, roomId: string): string | null {
+  /**
+   * Why this socket may not send typing in this room (an agent without post, or muted), or null. People pass today.
+   * C0a repair: people ask assertCan too, and every member it is handed carries the room and the member's id, so M2b's
+   * mute check (a muted person can't type either) changes assertCan's body only (live/typing-assert-can.test.ts).
+   */
+  private async typingRefusal(conn: Conn, roomId: string): Promise<string | null> {
     const g = conn.rooms.get(roomId);
-    if (conn.actor.type !== "agent" || !g) return null;
+    if (!g) return null;
     try {
-      assertCan({ memberType: "agent", permissions: { post: g.post, react: false, scope: g.scope, muted: g.muted } }, "typing");
+      const member: AssertCanMember = {
+        roomId, memberType: conn.actor.type, memberId: conn.actor.id,
+        permissions: conn.actor.type === "agent" ? { post: g.post, react: false, scope: g.scope, muted: g.muted } : {},
+      };
+      await assertCan(this.ctx.db, member, "typing", new Date(this.nowMs()));
       return null;
     } catch (e) {
       return e instanceof HttpError ? e.message : "You can't type in this room";
@@ -730,7 +841,7 @@ export class LiveHub {
     for (const [k, at] of this.lastTyping) if (t - at >= TYPING_THROTTLE_MS) this.lastTyping.delete(k);
   }
 
-  private deliver(busEv: BusEvent, meta?: EventMeta) {
+  private deliver(busEv: BusEvent, meta?: BusMeta) {
     const { joins: hinted, ...ev } = busEv; // the routing hint never goes out to a client
     const typingFrom = ev.event === "typing" ? keyOf((ev.data as TypingEvent).actor) : null;
     const left = ev.event === "member.left" ? keyOf(ev.data as { type: string; id: string }) : null;
@@ -785,9 +896,20 @@ export class LiveHub {
    * reaction events only when isVisible (the same twin of visibleSql that REST uses) says this agent's grant shows the
    * message the meta describes, so an event published without meta never reaches an agent.
    */
-  private agentView(ev: ServerEvent, meta: EventMeta | undefined, conn: Conn, grant: RoomGrant): ServerEvent | null {
-    if (!AGENT_ROOM_EVENTS.has(ev.event)) return null;
+  private agentView(ev: ServerEvent, busMeta: BusMeta | undefined, conn: Conn, grant: RoomGrant): ServerEvent | null {
     const me = { memberType: "agent" as const, memberId: conn.actor.id, permissions: { scope: grant.scope }, joinedAt: grant.joinedAt };
+    // PHASE3-SPEC C0b: an event whose prefix has a registered visibility hook (card., doc., comment., ...) reaches this
+    // agent socket only as the hook says (with the unit's meta beside it); a hook that throws shows nothing.
+    const hook = this.visibilityHookFor(ev.event);
+    if (hook) {
+      try {
+        return hook(ev, busMeta, me);
+      } catch {
+        return null;
+      }
+    }
+    if (!AGENT_ROOM_EVENTS.has(ev.event)) return null;
+    const meta = isMessageMeta(busMeta) ? busMeta : undefined; // a message's meta; a unit's never shows a message
     switch (ev.event) {
       case "member.joined":
       case "member.left":
@@ -852,7 +974,8 @@ function sameOrigin(req: FastifyRequest): boolean {
  */
 export async function livePlugin(app: FastifyInstance, opts: Ctx & { summaries?: AuditSummaries; presence?: Presence; heartbeatMs?: number; liveLimits?: Partial<LiveLimits> }) {
   const { summaries, presence, heartbeatMs, liveLimits, ...ctx } = opts;
-  const hub = new LiveHub(ctx, Date.now, presence, heartbeatMs, liveLimits); // H3: liveLimits, outside review 2026-12-02
+  // C0a: nowMs undefined = the app clock (ctx.now), for session expiry, the throttles and H3's person frame window alike.
+  const hub = new LiveHub(ctx, undefined, presence, heartbeatMs, liveLimits); // H3: liveLimits, outside review 2026-12-02
   app.addHook("onClose", async () => hub.close());
 
   // A handshake the ws library refuses (bad Sec-WebSocket-Version or -Key, ...) was answered in plain text; with a

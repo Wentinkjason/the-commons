@@ -34,6 +34,7 @@ import { AgentLimits } from "./limits.js";
 import { deleteRoom, restoreRoom } from "../rooms/delete.js";
 import { joinPublicRoom, setRoomVisibility } from "../rooms/public.js";
 import { mintSiteInvite } from "../beta/site-invites.js";
+import { hideMessage, postSystemLine } from "../chat/system-lines.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -127,6 +128,38 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     expect(q[order - 1]).toContain("set_config('lock_timeout'");
     expect(q[order + 1]).toContain("set_config('lock_timeout'");
     expect(insert).toBe(order + 2);
+  });
+
+  it("postSystemLine naming a person and an agent: postMessage's order, then the message-order lock (PHASE3-SPEC B1)", async () => {
+    const { o, p, roomId } = await fixture();
+    const agentId = await agentIn(p, roomId);
+    const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits() } as never;
+    const fail = { error: (o: object) => { throw new Error(`postSystemLine failed: ${JSON.stringify(o)}`); } };
+    const got = await inOrder("postSystemLine", () => postSystemLine(full, {
+      roomId, actor: me(o), system: { kind: "doc.created", docId: roomId },
+      mentions: [{ type: "agent", id: agentId }, { type: "user", id: p.id }],
+    }, fail));
+    expect(got.map((l) => l.rank)).toEqual([0, 1, 3]);
+    expect(got[0].sql).toContain("for key share");
+    const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+    const order = q.findIndex((s) => s.includes("pg_advisory_xact_lock"));
+    expect(order).toBeGreaterThan(q.findIndex((s) => s === got[got.length - 1].full));
+    expect(q.findIndex((s) => s.startsWith(`insert into "messages"`))).toBe(order + 2);
+    // Repair (2026-12-02): the actor's own member row is read too (it must be in the room); an agent actor naming no
+    // one still takes room, agent, member rows in that order.
+    const byAgent = await inOrder("postSystemLine (agent actor)", () => postSystemLine(full, {
+      roomId, actor: { type: "agent", id: agentId }, system: { kind: "doc.edited", docId: roomId, count: 2 },
+    }, fail));
+    expect(byAgent.map((l) => l.rank)).toEqual([0, 1, 3]);
+  });
+
+  it("hideMessage takes only the room FOR KEY SHARE, first (PHASE3-SPEC B1)", async () => {
+    const { o, roomId } = await fixture();
+    const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits() } as never;
+    const line = await postSystemLine(full, { roomId, actor: me(o), system: { kind: "board.created", boardId: roomId } });
+    const got = await inOrder("hideMessage", () => hideMessage(full, me(o), line!.id, { reason: "not needed" }, {}));
+    expect(got.map((l) => l.rank)).toEqual([0]);
+    expect(got[0].sql).toContain("for key share");
   });
 
   it("deleteAgent (two rooms, ascending room id), removeRoomAgent, updateRoomAgent", async () => {

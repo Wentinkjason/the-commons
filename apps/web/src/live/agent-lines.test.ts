@@ -9,7 +9,7 @@ import { lineFromEvent, mergeLines, type AgentLineItem } from "./agent-lines";
 
 const ren = (over: Partial<NonNullable<RoomMember["agent"]>> = {}, name = "Ren"): RoomMember => ({
   type: "agent", id: "a1", name, role: "member", isAgent: true, ownerName: "Jason",
-  agent: { post: true, react: true, scope: "since_join", muted: false, ...over },
+  agent: { post: true, react: true, work: true, scope: "since_join", muted: false, ...over },
 });
 const ev = (data: RoomMember, at = "2026-12-02T15:00:00.000Z") => ({ event: "member.updated", roomId: "r1", data, at });
 

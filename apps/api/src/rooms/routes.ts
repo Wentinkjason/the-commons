@@ -175,7 +175,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
     {
       onRequest: requireActor,
       // Fastify's ajv strips unknown keys rather than refusing them; the spec says unknown keys are 400.
-      preValidation: refuseUnknownKeys(["post", "react", "scope", "muted", "blocked"]),
+      preValidation: refuseUnknownKeys(["post", "react", "work", "scope", "muted", "blocked"]),
       schema: {
         body: {
           type: "object",
@@ -184,6 +184,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
           properties: {
             post: { type: "boolean" },
             react: { type: "boolean" },
+            work: { type: "boolean" }, // Phase 3 C0b
             scope: { type: "string", enum: ["since_join", "mentions", "full"] },
             muted: { type: "boolean" },
             blocked: { type: "boolean" },

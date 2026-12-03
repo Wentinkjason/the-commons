@@ -9,6 +9,6 @@
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22.12" },
   "overrides": { "@modelcontextprotocol/sdk": { "zod": "^3.25" } }
 }

@@ -15,9 +15,11 @@
 // and an agent's row is open only while core/access.ts visibleSql (the rule REST and the hub use) shows it the message;
 // an agent's row that isn't open carries no text at all. publishCreated pushes each row to its recipient's member
 // channel (`user:<id>` or `agent:<id>`), never to an agent's owner. Tests: notifications/agents.test.ts.
-// Works when: notifications.test.ts and notifications/agents.test.ts pass. Stale when: a second notification kind
-// arrives (invite, reply), a new read scope (visibleSql changes with it), or the payload shape written in chat/service.ts
-// changes without this reader changing with it.
+// Phase 3 C0b (2026-12-02): toViews dispatches each kind's rows to the builder registered for it
+// (registerNotificationView); `mention` is this file's; a kind with no builder shows {id, kind, createdAt, readAt} only.
+// Every row is written by notifications/write.ts addressMembers (canNotify). Tests: core/seams.test.ts.
+// Works when: notifications.test.ts and notifications/agents.test.ts pass. Stale when: a new read scope (visibleSql
+// changes with it), or the payload shape written in chat/service.ts changes without this reader changing with it.
 import { and, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Actor, Author, NotificationKind, NotificationView, NotificationsPage, ServerEvent } from "@commons/shared";
 import type { Db } from "../db/index.js";
@@ -25,6 +27,7 @@ import { messages, notifications, roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, keyOf, loadAuthors, type Ctx } from "../core/common.js";
 import { visibleSql } from "../core/access.js";
+import { nowOf, stamp } from "../core/clock.js";
 import { cutText } from "../core/text.js";
 
 export const DEFAULT_NOTIFICATIONS_PAGE = 30;
@@ -70,12 +73,57 @@ export function recipientWhere(actor: Actor): SQL {
 }
 
 /**
- * Rows (any recipients) -> views. Batched reads: where each recipient may open the row's message (its room exists, the
+ * PHASE3-SPEC C0b: one view builder per notification kind. toViews hands each kind's rows (batched, any recipients) to
+ * its builder and puts the answers back in row order; a kind with no builder shows only {id, kind, createdAt, readAt}
+ * (nothing a stored payload says reaches anyone until a builder decides what may). `mention` is registered below; B5,
+ * B6 and M2a register card.assigned, card.mention and card.comment, and moderation from their own files.
+ * A builder returns one view per row, in the order given.
+ */
+export type NotificationViewBuilder = (db: Db, rows: NotificationRow[]) => Promise<NotificationView[]>;
+const viewBuilders = new Map<string, NotificationViewBuilder>();
+
+/** Register the view builder for `kind`; returns its unregister function. One builder a kind. */
+export function registerNotificationView(kind: NotificationKind, build: NotificationViewBuilder): () => void {
+  if (viewBuilders.has(kind)) throw new Error(`a notification view for "${kind}" is registered already`);
+  viewBuilders.set(kind, build);
+  return () => {
+    if (viewBuilders.get(kind) === build) viewBuilders.delete(kind);
+  };
+}
+
+/** What every notification row shows, whatever its kind. */
+export const baseView = (r: NotificationRow): NotificationView => ({
+  id: r.id,
+  kind: r.kind as NotificationKind,
+  createdAt: r.createdAt.toISOString(),
+  ...(r.readAt ? { readAt: r.readAt.toISOString() } : {}),
+});
+
+/** Rows (any recipients, any kinds) -> views, in row order, each kind through its builder (above). */
+export async function toViews(db: Db, rows: NotificationRow[]): Promise<NotificationView[]> {
+  if (!rows.length) return [];
+  const out: NotificationView[] = rows.map(baseView);
+  const byKind = new Map<string, number[]>();
+  rows.forEach((r, i) => {
+    if (!viewBuilders.has(r.kind)) return;
+    const list = byKind.get(r.kind);
+    if (list) list.push(i);
+    else byKind.set(r.kind, [i]);
+  });
+  for (const [kind, idx] of byKind) {
+    const views = await viewBuilders.get(kind)!(db, idx.map((i) => rows[i]));
+    idx.forEach((rowIndex, j) => { out[rowIndex] = views[j]; });
+  }
+  return out;
+}
+
+/**
+ * `mention` rows -> views. Batched reads: where each recipient may open the row's message (its room exists, the
  * recipient is a member, and visibleSql shows it the message: always true for a person, the read scope for an agent),
  * the messages themselves, and the mentioners' CURRENT names (so a rename shows up; a deleted account reads "(gone)"
  * like message authors do).
  */
-export async function toViews(db: Db, rows: NotificationRow[]): Promise<NotificationView[]> {
+async function mentionViews(db: Db, rows: NotificationRow[]): Promise<NotificationView[]> {
   if (!rows.length) return [];
   const parsed = rows.map((r) => parsePayload(r.payload));
   const recipients = rows.map(recipientOf);
@@ -130,12 +178,7 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
 
   return rows.map((r, i) => {
     const p = parsed[i];
-    const base = {
-      id: r.id,
-      kind: r.kind as NotificationKind,
-      createdAt: r.createdAt.toISOString(),
-      ...(r.readAt ? { readAt: r.readAt.toISOString() } : {}),
-    };
+    const base = baseView(r);
     const body = p.roomId && p.messageId ? live.get(`${p.roomId}:${p.messageId}`) : undefined;
     // Not open: the stored excerpt only while the message is still there undeleted AND still reads that way; a deleted
     // one shows no text, and neither does one whose text has been edited since (test crew run 2, bug 3: an author's
@@ -161,6 +204,8 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
     };
   });
 }
+
+registerNotificationView("mention", mentionViews);
 
 async function unreadCount(db: Db, actor: Actor): Promise<number> {
   const [row] = await db
@@ -223,10 +268,10 @@ export async function markNotificationsRead(
   if (hasAll && req.all !== true) throw new HttpError(400, "all must be true");
   const mineUnread = and(recipientWhere(actor), isNull(notifications.readAt));
   if (hasAll) {
-    await ctx.db.update(notifications).set({ readAt: new Date() }).where(mineUnread);
+    await ctx.db.update(notifications).set({ readAt: stamp(ctx) }).where(mineUnread);
   } else {
     const ids = [...new Set((req.ids ?? []).filter(isUuid).map(canonId))].slice(0, MAX_MARK_IDS);
-    if (ids.length) await ctx.db.update(notifications).set({ readAt: new Date() }).where(and(mineUnread, inArray(notifications.id, ids)));
+    if (ids.length) await ctx.db.update(notifications).set({ readAt: stamp(ctx) }).where(and(mineUnread, inArray(notifications.id, ids)));
   }
   return { unread: await unreadCount(ctx.db, actor) };
 }
@@ -241,7 +286,7 @@ export async function publishCreated(ctx: Ctx, rows: NotificationRow[]): Promise
   if (!rows.length) return;
   try {
     const views = await toViews(ctx.db, rows);
-    const at = new Date().toISOString();
+    const at = nowOf(ctx).toISOString();
     for (let i = 0; i < rows.length; i++) {
       const to = recipientOf(rows[i]);
       if (!to) continue;
