@@ -56,7 +56,8 @@
 // How to tell it works: boards/comments.test.ts (every rule above and the spec's Tests line), boards/
 // comments-live.test.ts (sockets, the wait waking on a notification), core/lock-order.test.ts,
 // core/route-table.test.ts, rooms/delete-doors.test.ts, core/clock.test.ts.
-// What makes it stale: X1's MCP tools (list_card_comments, comment_on_card call these), M8 (canNotify reads blocks),
+// X1 (2026-12-03): MCP's list_card_comments and comment_on_card call listComments and createComment (mcp/routes.ts).
+// What makes it stale: a change to the MCP tools that call these, M8 (canNotify reads blocks),
 // M2b (a muted person's `comment` is refused in assertCan), D5a (message and share rows in unit_mentions).
 import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import {

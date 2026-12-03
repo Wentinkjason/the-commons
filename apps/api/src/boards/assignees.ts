@@ -53,7 +53,9 @@
 // core/route-table.test.ts, rooms/delete-doors.test.ts, core/clock.test.ts.
 // B6 (2026-12-03): cardsOpenTo (which cards a notification's reader may open now) is shared with boards/comments.ts,
 // whose card.mention and card.comment views close on the same rule.
-// What makes it stale: M8 (canNotify reads blocks), X1's MCP tools (take_card, list_my_cards call these), M1's
+// X1 (2026-12-03): MCP's take_card calls assignCard and unassignCard with the calling agent's own (type, id), and
+// list_my_cards calls myCards (mcp/routes.ts; mcp/boards.test.ts).
+// What makes it stale: M8 (canNotify reads blocks), a change to the MCP tools that call these, M1's
 // removeMember (boards/release.ts).
 import { and, desc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { MAX_ASSIGNEES, type Actor, type Author, type CardSummary, type CardView, type NotificationView } from "@commons/shared";

@@ -6,7 +6,8 @@
 // event, the card event, the notification), and the hidden-card rule must hold on each: an agent hears a comment only
 // on a card it may see, reads of its `mentions` only its own id, and no frame anywhere carries `meta`.
 // How to tell it works: `npm test -w apps/api` (real sockets on port 0, in-memory PGlite).
-// What makes it stale: X1's MCP card tools, a new comment event, a new way a comment is announced.
+// X1 (2026-12-03): comment_on_card's rows and events against REST's are in mcp/boards.test.ts.
+// What makes it stale: a new comment event, a new way a comment is announced.
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";

@@ -53,7 +53,9 @@
 // an unassign just removed still hears that one card.updated).
 // B6 (2026-12-03, boards/comments.ts): comments use cardForMember, announce and unitMeta from here (a comment's
 // events carry the card's meta; a comment posted or removed sends card.updated with the new commentCount).
-// What makes it stale: X1's MCP tools.
+// X1 (2026-12-03): MCP's get_card, create_card, update_card, move_card and archive_card call these same functions
+// (mcp/routes.ts; mcp/boards.test.ts).
+// What makes it stale: a new card write or read, a change to the MCP tools that call these.
 import { and, asc, count, desc, eq, isNotNull, isNull, lt, ne } from "drizzle-orm";
 import {
   CARD_BODY_MAX, CARD_TITLE_MAX, MAX_AGENT_CARDS_PER_BOARD, MAX_CARDS_PER_BOARD, NAME_BAD_CHARS, NAME_BLANK_CHARS,

@@ -1,13 +1,16 @@
 // Test helper (excluded from the tsc build with the rest of src/testing): the MCP lines of rooms/delete-doors.test.ts,
 // so that walk covers POST, GET and DELETE /mcp with one line there. Every tool that names the deleted room answers as
 // its REST twin does for an unknown room or message (isError "404: ..."); the rest never name the room.
+// X1 (2026-12-03): a line for each board tool (the world's board, card and columns), list_my_cards with no room, and
+// archive_card's restore.
 // Stale when: a tool is added to mcp/routes.ts MCP_TOOLS (give it a line below), or the doors' world changes shape.
 import { expect } from "vitest";
 import type { buildApp } from "../app.js";
 import { MCP_PATH, MCP_TOOLS } from "../mcp/routes.js";
 
 type App = ReturnType<typeof buildApp>;
-interface DoorWorld { key: string; roomId: string; msgId: string; name: string }
+/** X1 (2026-12-03): the board, its columns and the card the doors' world made before the delete, for the board tools. */
+interface DoorWorld { key: string; roomId: string; msgId: string; name: string; boardId: string; cardId: string; columnIds: string[] }
 
 /** One tools/call over app.inject; the tool's text and whether it is an error. */
 export async function mcpCall(app: App, key: string, name: string, args: object = {}): Promise<{ status: number; isError: boolean; text: string }> {
@@ -36,12 +39,31 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         delete_message: [msg, "404: Message not found"],
         react: [{ ...msg, emoji: "👍" }, "404: Message not found"],
         wait_for_messages: [{ cursor: "0", timeoutSec: 0, roomIds: [w.roomId] }, "404: Room not found"],
+        // X1: the board tools answer as their REST twins (the room's line, or the board's, or the card's 404).
+        list_boards: [room, "404: Room not found"],
+        list_my_cards: [room, "404: Room not found"],
+        get_board: [{ boardId: w.boardId }, "404: Board not found"],
+        create_card: [{ boardId: w.boardId, title: "after the end" }, "404: Board not found"],
+        get_card: [{ cardId: w.cardId }, "404: Card not found"],
+        update_card: [{ cardId: w.cardId, version: 1, title: "after the end" }, "404: Card not found"],
+        move_card: [{ cardId: w.cardId, columnId: w.columnIds[1] }, "404: Card not found"],
+        archive_card: [{ cardId: w.cardId }, "404: Card not found"],
+        take_card: [{ cardId: w.cardId, release: true }, "404: Card not found"],
+        list_card_comments: [{ cardId: w.cardId }, "404: Card not found"],
+        comment_on_card: [{ cardId: w.cardId, body: "after the end" }, "404: Card not found"],
         // No room in them: they answer and never name the room.
         whoami: [{}, null],
         list_rooms: [{}, null],
         list_notifications: [{}, null],
         mark_notifications_read: [{ all: true }, null],
       };
+      // X1: with no room named, list_my_cards answers and leaves the deleted room's card out (the agent was on it).
+      const mine = await mcpCall(app(), w.key, "list_my_cards", {});
+      expect(mine.isError, mine.text).toBe(false);
+      expect(JSON.parse(mine.text)).toEqual({ cards: [] });
+      for (const s of [w.roomId, w.cardId, w.boardId, secret]) expect(mine.text).not.toContain(s);
+      // archive_card's restore half, as REST's restore door.
+      expect(await mcpCall(app(), w.key, "archive_card", { cardId: w.cardId, restore: true })).toMatchObject({ isError: true, text: "404: Card not found" });
       for (const [name, [args, want]] of Object.entries(lines)) {
         const r = await mcpCall(app(), w.key, name, args);
         expect(r.status, `${name}: ${r.text}`).toBe(200);

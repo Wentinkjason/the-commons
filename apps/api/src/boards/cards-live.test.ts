@@ -9,7 +9,8 @@
 // B4a (2026-12-03): a move's card.updated stays inside the same doors, and board.reset after a rewrite carries ids only.
 // B5 (2026-12-03): assignment events, notifications and lines walk the same doors in boards/assignees-live.test.ts.
 // B6 (2026-12-03): comments, card.mention and card.comment walk the same doors in boards/comments-live.test.ts.
-// What makes it stale: MCP's card tools (X1: get_card, list_my_cards), a new card event.
+// X1 (2026-12-03): MCP's card tools walk the same doors in mcp/boards.test.ts (the hidden-card 404 on every card tool).
+// What makes it stale: a new card event.
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";

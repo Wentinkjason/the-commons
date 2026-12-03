@@ -8,7 +8,7 @@
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite, app.inject, the wait's timeout on an injected timer
 // that only a test fires, so nothing here waits on the real clock).
 // What makes it stale: a second API process (the "between waits" flags are per process), a notification kind that
-// should not wake a wait, X1's MCP card tools.
+// should not wake a wait. (X1, 2026-12-03: MCP's wait after an assignment and a card mention is in mcp/boards.test.ts.)
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { BoardView, CardView, CreatedAgentKey, NotificationsPage, WaitResult } from "@commons/shared";
 import { buildApp } from "../app.js";

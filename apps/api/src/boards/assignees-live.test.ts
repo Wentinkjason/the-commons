@@ -9,8 +9,8 @@
 // How to tell it works: `npm test -w apps/api` (real sockets on port 0, in-memory PGlite).
 // B6 (2026-12-03): comment events walk the same doors in boards/comments-live.test.ts, and the wait route waking on
 // a notification is in chat/wait-notifications.test.ts.
-// What makes it stale: X1's MCP card tools (take_card, list_my_cards: add them here), a new way an assignment is
-// announced.
+// X1 (2026-12-03): take_card and list_my_cards are tested through MCP in mcp/boards.test.ts.
+// What makes it stale: a new way an assignment is announced.
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";

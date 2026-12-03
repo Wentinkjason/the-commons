@@ -10,8 +10,9 @@
 // burst of card writes from flooding the room's chat with "card #n created".
 // How to tell it works: boards/boards.test.ts "the person bucket"; boards/cards.test.ts "agent buckets mirror A5a"
 // (one owner's two agents share; the room counts across owners; a refused write is refunded) and "the skip rule"
-// (the 11th line in a minute is dropped, card_events stays complete). X1 compares the spec's table with
-// registeredBuckets().
+// (the 11th line in a minute is dropped, card_events stays complete). X1 (2026-12-03): mcp/boards.test.ts "the boards
+// lane's registered buckets equal the spec's rate table" compares the spec's rows with registeredBuckets(), and "the
+// agents' board bucket is one for REST and MCP" spends it from both doors.
 // B4a (2026-12-03): a card move counts in the same buckets (boards/card-moves.test.ts), and its card.moved line in the
 // room's line window.
 // B5 (2026-12-03): assignments. A person's assign or unassign counts in board.assign.person, 30 a minute per person per

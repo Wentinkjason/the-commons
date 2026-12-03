@@ -7,7 +7,8 @@
 // agent's mention, a typed name and an edit never do; and removing the comment closes it again, on the card, its
 // comments and its notifications alike.
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite, app.inject, a fake app clock, no port).
-// What makes it stale: X1's MCP tools (list_card_comments, comment_on_card: the same rows through MCP), M8 (canNotify),
+// X1 (2026-12-03): the same rows through MCP are checked in mcp/boards.test.ts.
+// What makes it stale: M8 (canNotify),
 // M2b (a muted person's comment is refused), a number in the rate table (boards/limits.ts) or COMMENT_BODY_MAX.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, asc, eq } from "drizzle-orm";
