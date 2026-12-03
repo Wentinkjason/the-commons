@@ -25,6 +25,7 @@
 // Review of run 2 (core/edge-repair-run2.test.ts): an answered upgrade request closes its socket
 // (closeAfterUpgradeAnswer, finding 3), an empty body of any media type is no body (finding 10), and an unknown
 // Expect gets a { error } 417 (finding 11).
+// Uploads spec F0 (core/edge-binary.test.ts): findUnstorable skips a Buffer or typed array whole, never key by key.
 // Stale when: a route needs to accept non-JSON bodies (then the text walk needs a case for them), a querystring
 // grows an array/boolean field (the loose compiler still coerces those), Fastify renames frameworkErrors codes, or
 // Fastify 6 changes the routerOptions / clientErrorHandler / http options, or a schema keyword appears that
@@ -263,7 +264,11 @@ export function edgeServerOptions(t: EdgeTimeouts = {}): Pick<
   };
 }
 
-/** First reason any string (or object key) inside `value` can't be stored, or null. Iterative: no stack overflow on deep JSON. */
+/**
+ * First reason any string (or object key) inside `value` can't be stored, or null. Iterative: no stack overflow on deep
+ * JSON. A Buffer, typed array or DataView (`ArrayBuffer.isView`) is bytes, not text, and is skipped whole (uploads spec
+ * F0: Object.entries on a 512 KiB Buffer took 511 ms and 75 MB of heap; core/edge-binary.test.ts).
+ */
 export function findUnstorable(value: unknown): string | null {
   const stack: unknown[] = [value];
   while (stack.length) {
@@ -271,6 +276,8 @@ export function findUnstorable(value: unknown): string | null {
     if (typeof v === "string") {
       const why = unstorable(v);
       if (why) return why;
+    } else if (ArrayBuffer.isView(v)) {
+      continue; // bytes are never walked key by key
     } else if (Array.isArray(v)) {
       for (const x of v) stack.push(x); // not push(...v): spreading ~130,000+ elements throws RangeError
     } else if (v && typeof v === "object") {

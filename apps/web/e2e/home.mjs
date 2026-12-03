@@ -102,6 +102,10 @@ async function browserAt(label, viewport) {
   browsers.push(browser);
   const page = await browser.newPage();
   page.setDefaultTimeout(T);
+  // Motion on unless a step asks otherwise (2026-12-03): Chrome takes prefers-reduced-motion from Windows, and a remote
+  // desktop session into RenBox turns Windows animations off, so the forced load animation read as its still frame and
+  // this check failed twice with nothing wrong in the site. The reduced-motion step below still sets "reduce" itself.
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
   await page.evaluateOnNewDocument(() => {
     const Real = window.WebSocket;
     window.__sockets = [];

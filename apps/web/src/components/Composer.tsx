@@ -17,7 +17,9 @@
 //    hint, and the box and the @ list are capped by the screen's height (styles.css).
 //  - UX 55: the unsent draft is kept per person and room in this tab's sessionStorage (composer-draft.ts) and comes
 //    back after a room switch or a reload.
-import type { MentionRef, MessageView, RoomMember } from "@commons/shared";
+// Uploads spec F0 (2026-12-03): a pasted or dropped picture is not inserted; PICTURES_SOON shows under the box until the
+// next edit or send. Pasted text is untouched. Logic and tests: composer-pictures.ts.
+import { PICTURES_SOON, type MentionRef, type MessageView, type RoomMember } from "@commons/shared";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
@@ -25,6 +27,12 @@ import { AgentMentionHint } from "./AgentMentionHint"; // test crew run 3: an ag
 import { insertMention as insertAt, matchMembers, mentionQuery, mentionsToSend, remember, track, type Picked } from "./mention-picks";
 import { putBack, sendQueue, type Outgoing } from "./composer-sends";
 import { loadDraft, saveDraft } from "./composer-draft";
+import { pictureHandlers } from "./composer-pictures";
+
+/** F0: the line under the box after a pasted or dropped picture (exported for composer-pictures.test.ts). */
+export function PicturesSoon() {
+  return <div className="compose-note compose-pictures" role="status">{PICTURES_SOON}</div>;
+}
 
 export interface ComposerProps {
   roomName: string;
@@ -57,6 +65,8 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string>();
   const [picked, setPicked] = useState<Picked[]>(initial.picked);
+  const [pictureNote, setPictureNote] = useState(false); // F0
+  const pictures = useMemo(() => pictureHandlers(() => setPictureNote(true)), []);
   const ref = useRef<HTMLTextAreaElement>(null);
   const lastTyping = useRef(0);
   const touch = useMemo(touchOnly, []);
@@ -118,6 +128,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
     if (!body) return;
     if (body.length > MAX) { setError(`Messages max out at ${MAX} characters.`); return; }
     setError(undefined);
+    setPictureNote(false);
     const mentions = mentionsToSend(text, picked, members); // the untrimmed text: the picks' offsets are into it
     queue.push({ text, picked, body, replyTo: replyTo?.id, ...(mentions.length ? { mentions } : {}) });
     // Out of the box now: whatever is typed from here on is the next message.
@@ -164,7 +175,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
           ))}
         </ul>
       )}
-      <div className="compose">
+      <div className="compose" onPaste={pictures.onPaste} onDrop={pictures.onDrop}>
         {replyTo && (
           <div className="replybar">
             <span className="pix replybar-label">REPLY ▸</span>
@@ -192,6 +203,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
               setText(next);
               setCaret(e.target.selectionStart);
               setDismissed(false);
+              setPictureNote(false);
               const now = Date.now();
               if (e.target.value && now - lastTyping.current > 3000) { lastTyping.current = now; onTyping(); }
             }}
@@ -206,6 +218,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
             agent pages' crew; e2e/agents-in-rooms.mjs reads it). The pages crew's typedAgents() stays in
             mention-picks.ts with its tests, not drawn here, so the line is never said twice. */}
         <AgentMentionHint text={text} picked={picked} members={members} />
+        {pictureNote && <PicturesSoon />}
         {pending > 0 && <div className="compose-sending muted" role="status">Sending{pending > 1 ? ` ${pending} messages` : ""}…</div>}
         {error && <div className="compose-error" role="alert">{error}</div>}
       </div>

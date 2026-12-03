@@ -1,7 +1,10 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `art.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `f0-pictures.mjs`
+(2026-12-03, uploads spec F0: a picture pasted or dropped on the message box shows "Pictures are coming soon; paste
+a link for now." and nothing goes in, a text paste is untouched, a real file dropped on the page (a trusted CDP drag, with a
+control on a plain page) never opens it, five widths, mock mode); before it `art.mjs`
 (2026-12-03, art rotation and reactions: every scene each place may show, forced in turn with `?art=`, at 390 and 1440,
 loaded, unstretched and inside its box; the still under reduced motion; the thumbs-up robot plays once on my own move
 into Done and not for a card made in Done, a move inside a column, a move out of Done or another person's move; not with

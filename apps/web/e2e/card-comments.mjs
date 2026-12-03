@@ -625,7 +625,10 @@ async function realFlow({ base }) {
   await boardCountIs(B.page, "Fix the hinge", "11 comments");
   await noSidewaysScroll(B.page, "Blake's phone board");
   await across(B.page, ".card-chip-comments", "Blake's phone board");
-  await B.page.tap(`a.board-card[href="${cardHref}"]`);
+  // Owner's report (2026-12-03, TG 36823): on his Fold only the title box opened a card. Blake taps the "11 comments"
+  // line instead, which must open the card too (BoardView openFromTap).
+  const countLine = await B.page.evaluateHandle((h) => document.querySelector(`a.board-card[href="${h}"]`).closest("li").querySelector(".card-chip-comments"), cardHref);
+  await countLine.asElement().tap();
   await B.page.waitForSelector('.modal[role="dialog"] .comment');
   await B.page.waitForFunction(() => document.querySelectorAll(".modal .comment").length === 12, { timeout: T });
   await pick(B.page, agents.Scout.name);

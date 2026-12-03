@@ -95,6 +95,9 @@ import type { ProfileLink, ProfileVisibility } from "./profile.js";
 export * from "./numbers.js";
 // PHASE3-SPEC B2b (2026-12-02): position keys, shared so the API and the web's mock order a board's columns alike.
 export * from "./position.js";
+// Uploads spec F0 (2026-12-03): there is no upload path yet. A picture pasted or dropped on a message box gets this
+// sentence under the box (web Composer.tsx, composer-pictures.ts); F1 replaces it with real uploads.
+export const PICTURES_SOON = "Pictures are coming soon; paste a link for now.";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -1109,3 +1112,4 @@ export interface PointsLedgerEntry {
   messageId?: string;
 }
 export interface PointsLedgerPage { entries: PointsLedgerEntry[]; hasMore: boolean }
+export * from "./model/walk.js"; // MODEL-DOCS-SPEC CAD1b: the binary STL walker, run by the API and the browser

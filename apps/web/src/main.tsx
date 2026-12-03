@@ -28,6 +28,7 @@ import { ReactionLayer } from "./art/ReactionLayer";
 import { AdminInvitesPage } from "./admin/AdminInvitesPage";
 import { AdminReportsPage } from "./admin/AdminReportsPage";
 import { AdminNumbersPage } from "./admin/AdminNumbersPage";
+import { installDropGuard } from "./components/composer-pictures";
 
 function App() {
   return (
@@ -60,6 +61,10 @@ function App() {
     </AuthProvider>
   );
 }
+
+// Uploads spec F0 (2026-12-03): a file dropped anywhere on the app is never opened in the tab (components/composer-pictures.ts).
+// (home/routes.test.tsx imports this file in Node, where there is no window.)
+if (typeof window !== "undefined") installDropGuard(window);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

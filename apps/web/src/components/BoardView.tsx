@@ -35,7 +35,7 @@
 // corner (art/reaction-rules.ts decides, art/ReactionLayer.tsx plays it); never for a live event or a create.
 // What makes it stale: the description's agent rule changing, DOCS joining the switch, drag (it must send the intents
 // the menu sends, and ask art/reaction-rules.ts the same question).
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX,
@@ -415,6 +415,18 @@ function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last,
   const [renaming, setRenaming] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
   const [adding, setAdding] = useState(false);
+  const nav = useNavigate();
+
+  // Owner's report (2026-12-03, TG 36823/36825, his Fold): only the title box opened a card, so a tap on "Assigned to
+  // Ren", "4 comments" or the space around them did nothing. A tap anywhere on the card now opens it, unless it lands
+  // on a control of its own (MOVE, a menu item, a link). The title box stays the keyboard and screen-reader target.
+  function openFromTap(e: ReactMouseEvent<HTMLLIElement>, cardId: string) {
+    if (e.defaultPrevented || e.button !== 0) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest("a, button, input, select, textarea, label, [role='menu'], [role='menuitem']")) return;
+    if (window.getSelection()?.toString()) return; // someone selecting text is not opening the card
+    nav(`/r/${roomId}/card/${cardId}`);
+  }
 
   async function rename(name: string) {
     if (await act(() => api.updateColumn(c.id, { name }))) setRenaming(false);
@@ -462,7 +474,7 @@ function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last,
       {cards.length ? (
         <ol className="col-cards" aria-label={`Cards in ${c.name}`}>
           {cards.map((k) => (
-            <li key={k.id} className="col-card">
+            <li key={k.id} className="col-card" onClick={(e) => openFromTap(e, k.id)}>
               {/* Title as text inside a link: nothing in it is parsed or rendered as HTML. */}
               <Link className="board-card" to={`/r/${roomId}/card/${k.id}`} aria-label={`Card ${k.number}: ${k.title}`}>
                 <span className="card-num pix">#{k.number}</span> <span className="card-chip-title">{k.title}</span>

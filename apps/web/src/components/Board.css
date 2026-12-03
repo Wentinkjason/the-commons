@@ -77,7 +77,8 @@
    row; the open menu takes the next row at the column's full width, so nothing grows sideways. Every button is at least
    40 px tall (44 on a touch screen); a 40-character column name wraps inside its button. A choice that would change
    nothing is dimmed (aria-disabled), not removed, so the buttons don't jump about. e2e/card-moves.mjs measures these. */
-.col-card { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; min-width: 0; }
+.col-card { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; min-width: 0; cursor: pointer; }
+.col-card p { cursor: pointer; } /* the assignee and comment lines open the card too (BoardView openFromTap) */
 .col-card .board-card { flex: 1 1 0; min-width: 0; }
 .card-move { display: contents; }
 .card-move.inline { display: block; min-width: 0; }
