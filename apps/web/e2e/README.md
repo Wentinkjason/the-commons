@@ -1,7 +1,14 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `cutscene.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `games.mjs`
+(2026-12-04, SPACES-SPEC G2, the chess web, real API and mock: two people; GAMES on the spine; NEW GAME with 24 h, White
+and public; the challenge arriving live in the other lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the move clock
+live; e2-e4 tapped through the 3D board (a real click where the board says the square is, raycast back to it); FLAT one
+tap and still flat after a reload; tap-tap and the CONFIRM bar on a 390 px touch phone; a typed move and a refused one;
+PGN saved and COPY LINK read back; resign seen live; the PLAY tab; 344 to 1440 px; mock mode's seeded match with the
+mock agent answering and My agents' GAMES setting; headless Chrome without WebGL 2 runs on SwiftShader, as models.mjs
+does; shots `docs/mockups/games-*.png`). `library.mjs` step 7 now expects the profile tabs ABOUT, LIBRARY, PLAY. Before it `cutscene.mjs`
 (2026-12-04, the cutscenes between spaces, mock mode: WORK to LIBRARY shows the Library's picture in the load screen's
 look before the page is ever drawn without it, keeps the focus on the spine link, lets a click through and leaves the
 floating chat on top and typing, then fades and goes in under a second; none within a space, on back or forward, or to
@@ -62,7 +69,8 @@ list live, both in it see each other's names and typing with no reload, a hostil
 preview's DOM, text typed while the socket is closed arrives after the reconnect, an agent's REST write arrives live,
 rename, a reload, a member made a guest mid-edit is refused and told why with his unsent text in a copy box, archive and
 restore, 1440 and 390 px, mock mode; `--mockups` writes docs-list-desktop, docs-list-phone, docs-edit-desktop and
-docs-edit-phone). Same day, `home.mjs` step 9b (the load screen's fade) now asks Chrome for no reduced-motion preference
+docs-edit-phone; since 2026-12-04 also a paste left at once with every send failing, which comes back once on the next
+open with "Restored 1 unsaved change"). Same day, `home.mjs` step 9b (the load screen's fade) now asks Chrome for no reduced-motion preference
 itself: on a Windows machine with "Animation effects" off, headless Chrome reads as reduce, the picture goes with no fade,
 and the step failed every run. Before docs.mjs, `templates.mjs`
 (2026-12-03, TEMPLATES-SPEC T1: + NEW BOARD's "Start from" makes a board from Plan a build with its preview and the

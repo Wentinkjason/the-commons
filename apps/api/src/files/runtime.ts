@@ -13,6 +13,9 @@
 // alarm every 10 minutes).
 // F1d (2026-12-03): `streams`, the content and thumb streams in flight (6 a person, 32 site-wide; models/runtime.ts's
 // Slots class), taken by files/routes.ts after the file is found and freed when the answer ends or its socket closes.
+// Upload integrity (2026-12-04): `uploadLocks` (KeyedLock), one writer at a time per upload, so a piece is written only
+// by the request that still finds `received` at its offset; and the disk reading's time (diskFresh): with no good
+// reading for diskStaleMs (5 minutes), new starts are refused instead of reserving space nobody measured.
 // What makes it stale: the admin page (F1e: shows the level and the sweeper's counts), a second process (each keeps its own
 // reading and its own counters, as every limiter today; the rows decide everything that matters), the S3 store (no
 // statfs: inject a probe; temp bytes then need a local folder of their own, see tmpRoot).
@@ -55,6 +58,31 @@ export class TurnQueue {
       if (next) next(); // the turn passes straight on; `active` is unchanged
       else this.active -= 1;
     };
+  }
+}
+
+/**
+ * One holder at a time per key, in arrival order (an upload's id: files/uploads.ts writePiece, putThumb, the completion's
+ * claim and cancel's temp cleanup). run() waits for the key's earlier holders, runs `fn`, and frees the key however
+ * `fn` ends; a key with no holder keeps no entry.
+ */
+export class KeyedLock {
+  private readonly tails = new Map<string, Promise<void>>();
+  /** Keys held or waited for now (tests). */
+  get size(): number { return this.tails.size; }
+  async run<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const before = this.tails.get(key) ?? Promise.resolve();
+    let free!: () => void;
+    const mine = new Promise<void>((resolve) => { free = resolve; });
+    const tail = before.then(() => mine);
+    this.tails.set(key, tail);
+    await before;
+    try {
+      return await fn();
+    } finally {
+      free();
+      if (this.tails.get(key) === tail) this.tails.delete(key);
+    }
   }
 }
 
@@ -117,6 +145,8 @@ export class FilesRuntime {
   private state: FilesState = "unavailable"; // until the first check says otherwise
   private lastResult?: SentinelResult;
   private lastDisk?: DiskReading;
+  /** When lastDisk was read (the files clock); -Infinity before the first good reading. */
+  private lastDiskAtMs = -Infinity;
   private lastAlarmMs = -Infinity;
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
@@ -129,6 +159,12 @@ export class FilesRuntime {
   readonly starts: LoginLimiter;
   /** F1d: content and thumb streams in flight, 6 a person and 32 site-wide (a HEAD takes none). */
   readonly streams: Slots;
+  /**
+   * One writer at a time per upload (its id): a piece's write, a thumbnail's, the completion's claim and a cancel's temp
+   * cleanup, each checking the row again once it holds the lock. In memory, so it serializes one process: a second API
+   * process would need the row held FOR UPDATE across the write instead.
+   */
+  readonly uploadLocks = new KeyedLock();
 
   constructor(opts: FilesOptions, appClock: Clock = realClock) {
     this.store = opts.store;
@@ -181,15 +217,31 @@ export class FilesRuntime {
     return { original, walked: `${original}.w`, thumbIn: `${at(t.thumb)}.in`, thumb: at(t.thumb), thumbWalked: `${original}.tw` };
   }
 
-  /** Read the disk now (a start reads it before its transaction, UPLOADS-SPEC F1c "Disk"); a failed read keeps the last. */
-  async readDisk(log?: FastifyBaseLogger): Promise<DiskReading | undefined> {
-    if (!this.probe) return this.lastDisk;
+  /** One probe; a good reading is kept with its time, a failed one is logged and leaves the last. */
+  private async probeDisk(log?: FastifyBaseLogger): Promise<void> {
+    if (!this.probe) return;
     try {
       this.lastDisk = await this.probe();
+      this.lastDiskAtMs = this.now().getTime();
     } catch (err) {
       log?.error({ err }, "files disk check failed");
     }
+  }
+
+  /** Read the disk now (a start reads it before its transaction, UPLOADS-SPEC F1c "Disk"); a failed read keeps the last. */
+  async readDisk(log?: FastifyBaseLogger): Promise<DiskReading | undefined> {
+    await this.probeDisk(log);
     return this.lastDisk;
+  }
+
+  /**
+   * Whether the disk reading is recent enough to reserve space on: a good reading no older than diskStaleMs. A probe that
+   * fails from the start, or keeps failing past that grace, leaves none, and a start then refuses (files/uploads.ts
+   * startUpload). True when there is no probe at all (a store with no disk to read: nothing to go stale).
+   */
+  diskFresh(): boolean {
+    if (!this.probe) return true;
+    return this.lastDisk !== undefined && this.now().getTime() - this.lastDiskAtMs <= this.limits.diskStaleMs;
   }
 
   /** True when the sentinel matched (or was created or adopted) at the last check. */
@@ -240,13 +292,7 @@ export class FilesRuntime {
         } else {
           this.lastAlarmMs = -Infinity;
         }
-        if (this.probe) {
-          try {
-            this.lastDisk = await this.probe();
-          } catch (err) {
-            log?.error({ err }, "files disk check failed");
-          }
-        }
+        await this.probeDisk(log);
         const level = this.diskLevel();
         for (const w of this.diskWatchers) {
           try {

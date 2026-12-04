@@ -40,6 +40,7 @@ import "./Agents.css";
 import { EmptyState } from "../home/EmptyState"; // Home page (2026-12-02): the empty list's art
 import { SIGNATURE_MAX, normalizeSignature } from "@commons/shared"; // Profiles (2026-12-02): the agent's signature
 import "../components/Profiles.css";
+import { AgentGamesSetting } from "../games/AgentGames"; // SPACES-SPEC G2 (4b.6): the agent's games setting
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 /** Every colour and frame the API accepts for an agent's sprite (it checks no unlocks): test crew run 3. */
@@ -525,6 +526,9 @@ function AgentCard({
         </dd>
         <dt className="pix">SINCE</dt>
         <dd>{dateFmt.format(new Date(agent.createdAt))}</dd>
+        {/* SPACES-SPEC G2 (4b.6): the agent's games setting (G1's GET|PUT /agents/:id/games). */}
+        <dt className="pix">GAMES</dt>
+        <dd><AgentGamesSetting agentId={agent.id} agentName={agent.name} /></dd>
       </dl>
       {error && <div className="form-error" role="alert">{error}</div>}
       {editing ? (

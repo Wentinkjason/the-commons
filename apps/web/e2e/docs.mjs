@@ -6,7 +6,9 @@
 // attribute and no link that isn't http, https or mailto (read in the preview's real DOM). Blake's socket is closed
 // under him while he types: his text reaches Avery after the reconnect. With his line kept down he types and clicks
 // ← DOCUMENTS: the page asks first; STAY stays, LEAVE ANYWAY leaves, and his unsent words are in the copy box when he
-// opens the document again (and were not sent). An agent of Avery's writes the document over
+// opens the document again (and were not sent). Blake pastes and leaves at once while his doc.update frame is lost and
+// every POST /updates fails: on his next open the paste is sent, the page says "Restored 1 unsaved change", the server
+// holds it exactly once and the draft on his device is gone. An agent of Avery's writes the document over
 // REST and both pages show the change live, with "(agent) changed the text just now". RENAME shows for both; a reload
 // keeps the text. Avery makes Blake a guest mid-edit: his next keystroke is refused, the page tells him why, shows his
 // unsent text in a copy box and makes the text read-only; after a reload it says he is a guest. ARCHIVE asks first in
@@ -97,6 +99,22 @@ async function browserAt(label, viewport) {
         window.__sockets.push(this);
         this.addEventListener("message", (m) => { try { window.__ws.push(JSON.parse(m.data)); } catch { /* not JSON */ } });
       }
+      // window.__dropDocUpdates: this page's doc.update frames are lost on the way (the server never gets them).
+      send(data) {
+        if (window.__dropDocUpdates && typeof data === "string" && data.includes('"op":"doc.update"')) return;
+        super.send(data);
+      }
+    };
+    // window.__failDocUpdates: POST /docs/:id/updates fails as a dropped network would (counted in __failedDocUpdates).
+    const realFetch = window.fetch.bind(window);
+    window.__failedDocUpdates = 0;
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input?.url ?? "";
+      if (window.__failDocUpdates && (init?.method ?? "GET") === "POST" && /\/docs\/[^/]+\/updates$/.test(url)) {
+        window.__failedDocUpdates++;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return realFetch(input, init);
     };
   });
   const errors = [];
@@ -345,6 +363,39 @@ async function realFlow({ base }) {
   if (!(await B.page.evaluate(() => window.__noReload === true))) throw new Error("Blake's page reloaded");
   log("with the line down, ← DOCUMENTS asked first; STAY stayed; LEAVE ANYWAY left, and the unsent words were in the copy box on the way back, not sent");
 
+  // Blake pastes and leaves at once (the line is up, so the page does not ask), while every way his paste could reach
+  // the server fails: its doc.update frame is lost on the way and each POST /updates fails. The paste is not lost: when
+  // he opens the document again it is sent, the page says "Restored 1 unsaved change", and it is stored exactly once.
+  const pasted = "Pasted, then left at once.";
+  await B.page.evaluate((t) => {
+    window.__dropDocUpdates = true;
+    window.__failDocUpdates = true;
+    const el = document.querySelector("textarea.doc-text");
+    el.focus();
+    el.value = `${el.value}${t}`;
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector("a.doc-back").click();
+  }, pasted);
+  await B.page.waitForFunction(() => location.pathname.endsWith("/docs"), { timeout: T });
+  // The page is gone; its hand-over keeps trying the POST in the background (3 tries over about 10 s).
+  await B.page.waitForFunction(() => window.__failedDocUpdates >= 3, { timeout: 30_000 });
+  const whileFailing = await call(A.page, "GET", `docs/${docId}`);
+  if (whileFailing.json.text.includes(pasted)) throw new Error("the paste reached the server although every send failed");
+  if (!(await B.page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("commons.docDraft."))))) throw new Error("no draft was kept on the device");
+  await B.page.evaluate(() => { window.__dropDocUpdates = false; window.__failDocUpdates = false; });
+  await clickSel(B.page, `a.docs-link[href$="${docId}"]`);
+  await textIn(B.page, ".doc-restored", "Restored 1 unsaved change");
+  await textHas(B.page, pasted);
+  await saved(B.page);
+  await textHas(A.page, pasted);
+  const restored = await call(A.page, "GET", `docs/${docId}`);
+  if (restored.json.text.split(pasted).length - 1 !== 1) throw new Error(`the paste is stored ${restored.json.text.split(pasted).length - 1} times`);
+  await B.page.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith("commons.docDraft.")), { timeout: T });
+  if (await B.page.$(".doc-notice")) throw new Error("the restored paste was also put in a copy box");
+  if (!(await B.page.evaluate(() => window.__noReload === true))) throw new Error("Blake's page reloaded");
+  log("a paste left at once with every send failing came back on the next open (\"Restored 1 unsaved change\"), stored once, the draft gone");
+
   // An agent of Avery's writes the document over REST: both pages show it live, and say an agent changed it.
   const made = await call(A.page, "POST", "agents", { name: `Scribe ${String(stamp).slice(-5)}` });
   if (made.status !== 201) throw new Error(`make agent: ${made.status} ${JSON.stringify(made.json)}`);
@@ -517,7 +568,7 @@ try {
     mkdirSync(mockups, { recursive: true });
     for (const f of SHOTS) copyFileSync(join(outDir, f), join(mockups, f));
   }
-  console.log(`DOCS PASS: DOCS reached by its word; the empty state says what a document is for; a new document showed in the other person's list live; both in it saw each other's names and each other's typing with no reload; a hostile Markdown line stayed inert in the preview's DOM; text typed while the socket was down arrived after the reconnect; leaving with the line down asked first and kept the unsent words for the copy box; an agent's REST write arrived live on both pages; rename showed for both and a reload kept the text; a member made a guest mid-edit was refused, told why and shown his unsent text, and read only after a reload; archive asked in words, left the other list live and restore brought it back; 1440 and 390 px fit with WRITE and PREVIEW as tabs on the phone; mock mode follows the same rules. Screenshots in ${outDir}`);
+  console.log(`DOCS PASS: DOCS reached by its word; the empty state says what a document is for; a new document showed in the other person's list live; both in it saw each other's names and each other's typing with no reload; a hostile Markdown line stayed inert in the preview's DOM; text typed while the socket was down arrived after the reconnect; leaving with the line down asked first and kept the unsent words for the copy box; a paste left at once with every send failing came back once on the next open; an agent's REST write arrived live on both pages; rename showed for both and a reload kept the text; a member made a guest mid-edit was refused, told why and shown his unsent text, and read only after a reload; archive asked in words, left the other list live and restore brought it back; 1440 and 390 px fit with WRITE and PREVIEW as tabs on the phone; mock mode follows the same rules. Screenshots in ${outDir}`);
 } catch (e) {
   failed = true;
   console.error("DOCS FAIL:", e instanceof Error ? e.stack : e);

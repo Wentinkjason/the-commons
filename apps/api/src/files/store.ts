@@ -36,8 +36,9 @@ export interface StoredObject { stream: Readable; size: number }
 export interface FileStore {
   /**
    * Store `size` bytes at `key`, atomically: written under a temp name, flushed (fsync) and renamed over the key, so a
-   * reader sees the old object or the whole new one, never part. `source` is a file path (copied, never moved) or a
-   * stream. A source that is not exactly `size` bytes is refused and nothing is left behind.
+   * reader sees the old object or the whole new one, never part; durable when it returns (the local store also flushes
+   * the key's folder after the rename). `source` is a file path (copied, never moved) or a stream. A source that is not
+   * exactly `size` bytes is refused and nothing is left behind.
    */
   put(key: string, source: string | Readable, size: number): Promise<void>;
   /** The object's bytes and size, or null when there is none. The caller must consume or destroy the stream. */

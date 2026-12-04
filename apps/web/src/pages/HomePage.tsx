@@ -46,10 +46,14 @@
 // leaves room at the bottom for the chat's bar (.app.chat-open, FloatingChat.css).
 // Cutscenes (2026-12-04, PLAN.md "Added 2026-12-04 (Jason, TG 37039)"): the shell says while its page is loading
 // (usePageLoading), so a space's cutscene (home/Cutscene.tsx) holds until then and no longer.
+// SPACES-SPEC G2 (2026-12-04): /games, /games/new and /games/m/:mid (`games`) show the GAMES space: its list in the rail
+// (games/GamesList.tsx) and its pages in the centre (games/GamesCenter.tsx, loaded by import(): chess.js and the board
+// cost the first load nothing), with no right rail (.app.no-right). The spine's word marks (GAMES MOVE, TABLES TURN)
+// come from my unread notifications' kinds (components/unread-kinds.ts) beside WORK's room counts.
 import { ROOM_RESTORE_DAYS, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { applyRoomDeleted, nextRoomPath } from "../live/room-delete";
 import "../components/RoomDelete.css";
@@ -81,8 +85,12 @@ import { TablesList } from "../components/TablesList";
 import { TabletopView } from "../components/TabletopView";
 import { loadRoomLists, rememberable, tableRedirect, tableRoomOf } from "../components/tabletop-rules";
 import { FloatChatContext, FloatingChat, useFloatChatState } from "../components/FloatingChat";
+import { GamesList } from "../games/GamesList"; // SPACES-SPEC G2
+import { useUnreadKinds } from "../components/unread-kinds";
 
-export function HomePage({ browse = false, board = false, docs = false, workspace = false, tabletop = false, library = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean } = {}) {
+const GamesCenter = lazy(() => import("../games/GamesCenter"));
+
+export function HomePage({ browse = false, board = false, docs = false, workspace = false, tabletop = false, library = false, games = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
@@ -114,6 +122,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   // Home page: one subscription with no rooms for as long as the shell is mounted, so going between home and a room
   // never leaves the live socket without a handler (it would close and dial again). Before the room list's effect.
   useEffect(() => keepLive(api), []);
+  // SPACES-SPEC G2: my unread notifications' kinds, for the spine's word marks (GAMES MOVE, TABLES TURN).
+  const unreadKinds = useUnreadKinds(api, me?.id);
 
   useEffect(() => {
     loadRoomLists(api)
@@ -135,8 +145,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   const [tableLookup, setTableLookup] = useState<{ tid: string; roomId?: string; missing?: boolean }>();
   const tableRoom = tid ? tableRoomOf(rooms, tid) : undefined;
   const tableRoomId = tid ? tableRoom?.id ?? (tableLookup?.tid === tid ? tableLookup.roomId : undefined) : undefined;
-  const home = !browse && !workspace && !tabletop && !library && !roomId;
-  const activeId = browse || home || workspace || library ? undefined : tabletop ? tableRoomId : roomId;
+  const home = !browse && !workspace && !tabletop && !library && !games && !roomId;
+  const activeId = browse || home || workspace || library || games ? undefined : tabletop ? tableRoomId : roomId;
   const workRooms = useMemo(() => (rooms ? roomsOfKind(rooms, "workspace") : undefined), [rooms]);
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
   // Floating chat: its state, and the room it shows right now (read by the socket handler below through a ref).
@@ -322,7 +332,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   // The spine's marks, from the room list's own unread counts. (Notification kinds of other spaces join here when such a
   // space is live; every kind today is WORK's, whose number is its rooms', so S1 passes none.)
   // TT1: WORK's number counts workspace rooms and DMs only (a table's unread is on its own row in TABLES' list).
-  const marks = useMemo(() => spaceMarks({ roomUnread: (workRooms ?? []).map((r) => r.unread) }), [workRooms]);
+  // G2: and the word marks from my unread notifications' kinds (GAMES MOVE; TABLES TURN once T2a's table.turn arrives).
+  const marks = useMemo(() => spaceMarks({ roomUnread: (workRooms ?? []).map((r) => r.unread), unreadKinds }), [workRooms, unreadKinds]);
   const spine = useMemo(() => ({ menuDot: otherSpacesUnread(marks, listSpace) }), [marks, listSpace]);
   // The spine's WORK goes back to the last room this tab had open (its exact view), once that room has loaded.
   useEffect(() => {
@@ -439,7 +450,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   return (
     <SpineContext.Provider value={spine}>
     <FloatChatContext.Provider value={float}>
-    <div className={`app${library ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
+    <div className={`app${library || games ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
       <aside className="rail-left">
         <Spine
           me={me ?? undefined}
@@ -459,6 +470,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
             <TablesList rooms={rooms ?? []} activeId={activeId} me={me ?? undefined} onNavigate={() => setDrawer(null)} onStart={onStartTable} />
           )}
           {listSpace === "library" && <LibraryList onNavigate={() => setDrawer(null)} />}
+          {listSpace === "games" && <GamesList me={me ?? undefined} onNavigate={() => setDrawer(null)} />}
         </div>
       </aside>
       <main className="center">
@@ -478,6 +490,11 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
         {library ? (
           // SPACES-SPEC L1b: the Library's pages (library/LibraryView.tsx), with no member panel beside them.
           <LibraryView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
+        ) : games ? (
+          // SPACES-SPEC G2: the lobby, NEW GAME and a match's page (games/GamesCenter.tsx, its own chunk).
+          <Suspense fallback={<div className="empty"><p className="pix muted">LOADING…</p></div>}>
+            <GamesCenter me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
+          </Suspense>
         ) : redirectTo ? (
           <div className="empty"><p className="pix muted">LOADING…</p></div>
         ) : tabletop && !tid ? (
@@ -556,7 +573,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
           </div>
         )}
       </main>
-      {!library && (
+      {!library && !games && (
         <aside className="rail-right">
           <MemberPanel members={members} meId={me?.id} onMessage={room?.dm ? undefined : onMessage} room={room} onStale={refreshOpenRoom} />
         </aside>

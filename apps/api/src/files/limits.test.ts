@@ -66,6 +66,7 @@ describe("files/limits.ts: the spec's table", () => {
     expect([l.firstByteMs, l.idleMs, l.checkingStuckMs, l.unattachedMs, l.undoMs, l.altWindowMs, l.sweepEveryMs, l.markerRecheckMs])
       .toEqual([10 * MIN, HOUR, 10 * MIN, 24 * HOUR, HOUR, 15 * MIN, 5 * MIN, 24 * HOUR]);
     expect([l.keepGoneMs, l.tmpMaxAgeMs, l.checkEveryMs, l.alarmEveryMs, l.lockWaitMs]).toEqual([24 * HOUR, 48 * HOUR, 30_000, 10 * MIN, 2000]);
+    expect(l.diskStaleMs).toBe(5 * MIN); // a start needs a disk reading this fresh
   });
 
   it("the disk: 85% and under 8 GiB, 90% and under 5 GiB, 95% and under 3 GiB", () => {

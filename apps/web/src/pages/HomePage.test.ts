@@ -87,6 +87,8 @@ const fake = vi.hoisted(() => ({
   subscribe: vi.fn(),
   onReconnect: vi.fn((_fn: () => void) => () => undefined),
   onRefused: vi.fn((_fn: (roomIds: string[]) => void) => () => undefined),
+  // SPACES-SPEC G2: the shell reads my unread notifications' kinds for the spine's word marks (components/unread-kinds.ts).
+  listNotifications: vi.fn(async () => ({ notifications: [], unread: 0, hasMore: false })),
   markRead: vi.fn(async () => undefined),
   unsubscribed: vi.fn(),
   nav: vi.fn(),
@@ -440,10 +442,12 @@ describe("HomePage's room list is live (R6)", () => {
     fake.params = {};
     await render();
     expect(listSubs()).toBeGreaterThan(before);
-    expect(fake.subscribe.mock.calls.filter((c) => (c[0] as string[]).length === 0)).toHaveLength(1);
+    // SPACES-SPEC G2: the second empty subscription is the spine's word marks hearing notification.created
+    // (components/unread-kinds.ts); like the keeper, it is made once and held from mount to unmount.
+    expect(fake.subscribe.mock.calls.filter((c) => (c[0] as string[]).length === 0)).toHaveLength(2);
     expect(keeperOff).not.toHaveBeenCalled();
     h.unmount(); // sign-out: the shell goes, and the keeper with it
-    expect(keeperOff).toHaveBeenCalledTimes(1);
+    expect(keeperOff).toHaveBeenCalledTimes(2);
   });
 
   // Repair (2026-12-02, reviewers): HomeView kept the activity order itself and is gone while a room is open, so coming

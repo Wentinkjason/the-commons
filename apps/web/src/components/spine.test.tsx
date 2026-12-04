@@ -64,8 +64,8 @@ const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(s
 const meBtn = () => q<HTMLButtonElement>(".spine-me")!;
 
 describe("the spine", () => {
-  // SPACES-SPEC TT1 (2026-12-04): TABLES is live; FORUMS and GAMES are not built, so they never show.
-  it("shows the mark, WORK and the built spaces (LIBRARY since L1b, TABLES since TT1; no unbuilt space), WORK current on a room", () => {
+  // SPACES-SPEC TT1 (2026-12-04): TABLES is live; G2 (2026-12-04): GAMES too; FORUMS is not built, so it never shows.
+  it("shows the mark, WORK and the built spaces (LIBRARY since L1b, TABLES since TT1, GAMES since G2; no unbuilt space), WORK current on a room", () => {
     mount("/r/abc");
     const nav = q('nav[aria-label="Spaces"]')!;
     const links = [...nav.querySelectorAll("a")].filter((a) => !a.closest(".me-menu"));
@@ -81,8 +81,18 @@ describe("the spine", () => {
     const library = links.find((a) => a.getAttribute("aria-label") === "Library")!;
     expect(library.getAttribute("href")).toBe("/library");
     expect(library.getAttribute("aria-current")).toBeNull();
-    for (const word of ["FORUMS", "GAMES"]) expect(nav.textContent).not.toContain(word);
+    const games = links.find((a) => a.getAttribute("aria-label") === "Games")!;
+    expect(games.getAttribute("href")).toBe("/games");
+    expect(games.getAttribute("aria-current")).toBeNull();
+    expect(nav.textContent).not.toContain("FORUMS");
     expect(errors).toEqual([]);
+  });
+
+  it("G2: GAMES is current on /games, NEW GAME and a match's page", () => {
+    for (const path of ["/games", "/games/new", "/games/m/R3NM4TCH"]) {
+      mount(path);
+      expect(q('nav[aria-label="Spaces"] a[data-space="games"]')!.getAttribute("aria-current"), path).toBe("page");
+    }
   });
 
   it("TT1: TABLES is current on /tabletop and on a table's page", () => {

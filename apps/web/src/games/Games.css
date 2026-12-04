@@ -1,0 +1,145 @@
+/* What: SPACES-SPEC G2 styles: GAMES' rail list (GamesList.tsx), the lobby (GamesLobby.tsx, reusing the WORK landing's
+   .ws-* rows), NEW GAME (NewGame.tsx), the match page (MatchPage.tsx) and the board (ChessBoard.tsx: the flat pixel board
+   with its wood squares on a navy frame, the 3D board's box, the CONFIRM bar).
+   Why its own file: the slice leaves styles.css and Spaces.css as they are.
+   How to tell it works: e2e/games.mjs at 344, 390, 768, 1024 and 1440 (nothing scrolls sideways; the board 328 px at
+   344 and 374 at 390 (41 and 46 px squares), 480 at 1440; every button and field 44 px on a phone).
+   What makes it stale: G3's hangman board, G4's running clock, the site palette (the squares are --photo-b/--photo-a). */
+
+.game-icon { flex: none; width: 16px; height: 16px; display: inline-flex; }
+.gl-none { display: block; padding: 4px 2px 8px; }
+.games-list .gl-new { text-decoration: none; display: flex; align-items: center; }
+.games-list .roomlink .agent-tag { font-size: 6px; padding: 2px 3px; }
+.games-list .roomlink .badge { font-size: 6px; }
+
+.game-row { gap: 10px; flex-wrap: wrap; }
+.game-row .ws-room-name { flex: 1 1 8em; }
+.game-row-state { flex: none; font-size: 8px; color: var(--dim); }
+.game-row.unread .game-row-state { color: var(--accent); }
+.game-row-clock { flex: none; }
+.game-row-said { flex: 1 1 100%; }
+.games-new-row { margin: 0 0 6px; }
+.games-new, .games .btn { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
+
+/* ---------------------------------------------------------------- the match page */
+.match-page .games-name { text-decoration: none; }
+.match-body {
+  flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 20px 28px; padding: 16px 24px 32px;
+  grid-template-columns: minmax(0, 480px) minmax(200px, 300px); align-content: start; justify-content: start;
+}
+.match-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.match-side { min-width: 0; }
+.player-line { display: flex; align-items: center; gap: 6px; min-height: 32px; flex-wrap: wrap; min-width: 0; }
+.player-name { color: var(--cream); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.player-name:hover { text-decoration: underline; }
+.to-move-tag { font-size: 7px; background: var(--accent); color: var(--navy); padding: 4px 6px; }
+.match-status { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 2px 0; min-height: 28px; }
+.match-state { font-size: 9px; line-height: 1.6; color: var(--dim); }
+.match-state.said { font-size: 15px; color: var(--cream); font-weight: 600; }
+.match-status.yours .match-state { color: var(--accent); }
+.check-word { font-size: 9px; color: var(--pink); border: 2px solid var(--pink); padding: 3px 6px; }
+.match-clock { font-size: 14px; }
+.match-status.urgent .match-clock { color: var(--pink); font-weight: 600; }
+.typed-move { display: flex; gap: 8px; width: 100%; }
+.typed-move input {
+  flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; background: var(--navy2); color: var(--cream);
+  border: 2px solid var(--line); font: inherit;
+}
+.typed-move input:disabled { opacity: .7; }
+.typed-move .send { min-height: 44px; min-width: 72px; }
+.challenge-box { border: 2px solid var(--accent); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.challenge-box p { margin: 0; }
+.challenge-terms { margin: 0; padding-left: 18px; color: var(--dim); }
+.draw-box { border: 2px solid var(--line); padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.draw-box > span { flex: 1 1 14em; }
+.match-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.match-actions .btn { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
+.move-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 440px; overflow-y: auto; }
+.move-row { display: grid; grid-template-columns: 40px 1fr 1fr; gap: 6px; font-variant-numeric: tabular-nums; }
+.move-n { color: var(--dim); }
+.move-san { color: var(--cream); text-decoration: none; padding: 0 4px; }
+.move-san:hover { text-decoration: underline; }
+.move-san:target { background: var(--accent); color: var(--navy); }
+.match-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 16px 0 0; color: var(--dim); }
+.match-facts dd { margin: 0; color: var(--cream); }
+
+/* ---------------------------------------------------------------- the board */
+.chess-board { position: relative; width: 100%; max-width: 480px; display: flex; flex-direction: column; gap: 8px; }
+.board-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.board-tools .seg { display: inline-flex; border: 2px solid var(--line); }
+.board-tools button { background: transparent; border: 0; color: var(--dim); font-size: 8px; padding: 0 12px; min-height: 36px; cursor: pointer; }
+.board-tools .seg button[aria-pressed="true"] { background: var(--accent); color: var(--navy); }
+.board-tools button:disabled { opacity: .5; cursor: default; }
+.board-tools .tool { border: 2px solid var(--line); }
+.board-tools .tool[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.board-note { margin: 0; }
+
+/* The navy frame is a shadow, outside the squares' width: 41 px squares at 344 and 46 at 390, as 4b.5 measures them. */
+.flat-board {
+  display: grid; grid-template-rows: repeat(8, minmax(0, 1fr)); width: 100%; aspect-ratio: 1 / 1;
+  box-shadow: 0 0 0 5px var(--navy), 0 0 0 7px var(--line); background: var(--navy); margin: 7px 0;
+}
+.fb-row { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); min-height: 0; }
+.fb-cell { display: block; min-width: 0; min-height: 0; }
+.fb-sq {
+  position: relative; width: 100%; height: 100%; border: 0; padding: 0; margin: 0; display: grid; place-items: center;
+  cursor: pointer; color: var(--navy);
+}
+.fb-sq.light { background: #c9a27e; }
+.fb-sq.dark { background: #8a6d55; }
+.fb-sq.last::after { content: ""; position: absolute; inset: 2px; border: 3px solid var(--accent); pointer-events: none; }
+.fb-sq.sel { box-shadow: inset 0 0 0 999px rgba(242, 165, 65, .5); }
+.fb-sq.target::before {
+  content: ""; position: absolute; left: 37%; top: 37%; width: 26%; height: 26%; border-radius: 50%;
+  background: rgba(20, 24, 58, .55); pointer-events: none; z-index: 2;
+}
+.fb-sq.target.take::before { left: 3px; top: 3px; width: auto; height: auto; right: 3px; bottom: 3px; border-radius: 0; background: none; border: 3px dashed #6cc7e0; }
+.fb-sq.check { box-shadow: inset 0 0 0 4px var(--pink); }
+.fb-sq.check.sel { box-shadow: inset 0 0 0 4px var(--pink), inset 0 0 0 999px rgba(242, 165, 65, .5); }
+.fb-sq:focus-visible { outline: 3px solid var(--cream); outline-offset: -3px; z-index: 3; }
+.fb-rank, .fb-file { position: absolute; font-size: 7px; line-height: 1; color: rgba(20, 24, 58, .7); pointer-events: none; }
+.fb-rank { left: 2px; top: 2px; }
+.fb-file { right: 2px; bottom: 2px; }
+.piece-sprite { display: block; position: relative; z-index: 1; }
+
+.board3d { position: relative; width: 100%; aspect-ratio: 1 / 1; border: 2px solid var(--line); background: #10142f; overflow: hidden; }
+.board3d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.board3d-wait { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; font-size: 9px; color: var(--dim); pointer-events: none; }
+.board3d-lost { position: absolute; inset: 0; width: 100%; border: 0; background: rgba(16, 20, 47, .85); color: var(--cream); font-size: 9px; cursor: pointer; }
+/* The 3D board's text twin: the same 64 buttons, for a screen reader and the keyboard (focus shows on the 3D board). */
+.board-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.confirm-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; border: 2px solid var(--accent); background: var(--panel); }
+.confirm-q { flex: 1 1 100%; font-weight: 600; }
+.confirm-bar .btn { min-height: 44px; }
+
+/* ---------------------------------------------------------------- My agents' GAMES line (AgentGames.tsx) */
+.agent-games { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }
+.agent-games select { max-width: 100%; min-height: 36px; background: var(--navy2); color: var(--cream); border: 2px solid var(--line); font: inherit; padding: 0 6px; }
+@media (pointer: coarse) { .agent-games select { min-height: 44px; } }
+
+/* ---------------------------------------------------------------- NEW GAME */
+.ng-form { display: flex; flex-direction: column; gap: 10px; max-width: 560px; }
+.ng-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ng-form legend { padding: 0; }
+.ng-fixed { margin: 0; }
+.ng-select { width: 100%; min-height: 44px; background: var(--navy2); color: var(--cream); border: 2px solid var(--line); font: inherit; padding: 0 8px; }
+.ng-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.ng-choice { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 2px solid var(--line); cursor: pointer; }
+.ng-choice.on { border-color: var(--accent); }
+.ng-choice input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+
+@media (max-width: 1100px) {
+  .match-body { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 24px; }
+  .match-main, .match-side { max-width: 560px; }
+  .move-list { flex-direction: row; flex-wrap: wrap; gap: 4px 14px; max-height: none; }
+  .move-row { display: inline-flex; gap: 4px; }
+}
+@media (max-width: 760px) {
+  .match-body { padding: 8px 8px 24px; gap: 14px; }
+  .games-list .roomlink, .games-list .browse-link, .games-list .gl-new, .games-list .rail-head { min-height: 44px; }
+  .board-tools button { min-height: 44px; }
+}
+@media (pointer: coarse) {
+  .board-tools button { min-height: 44px; }
+}

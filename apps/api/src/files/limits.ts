@@ -87,6 +87,8 @@ export const FILES_LIMITS = {
   tmpMaxAgeMs: 48 * HOUR,
   /** The sentinel and the disk are read this often. */
   checkEveryMs: 30_000,
+  /** A start needs a good disk reading no older than this (a probe failing longer than this stops new reservations). */
+  diskStaleMs: 5 * MINUTE,
   /** While files are unavailable, or the disk is past level 2, an error line this often. */
   alarmEveryMs: 10 * MINUTE,
   // The disk

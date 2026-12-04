@@ -245,9 +245,14 @@ async function mockFlow() {
   await M.page.waitForSelector(".mock-tag");
   await waitBadge(M.page, "1");
   await M.page.click(".nbell-btn");
-  await M.page.waitForFunction(() => document.querySelector(".nbell-item")?.textContent?.includes("Sam mentioned you in #workroom"), { timeout: T });
+  // The seeded mention by its words, not as the first item (2026-12-04, ship 24): G2 seeded the mock with match
+  // notifications (read, so the badge stays 1) that list above it, and this check read only the first item.
+  const sam = (await M.page.waitForFunction(
+    () => [...document.querySelectorAll(".nbell-item")].find((el) => el.textContent?.includes("Sam mentioned you in #workroom")),
+    { timeout: T },
+  )).asElement();
   await M.page.screenshot({ path: join(outDir, "bell-mock.png") });
-  await M.page.click(".nbell-item");
+  await sam.click();
   await M.page.waitForFunction(() => location.pathname === "/r/r_work" && !document.querySelector(".nbell-badge"), { timeout: T });
   if (M.errors.length) throw new Error(`mock browser errors:\n${M.errors.join("\n")}`);
   log("mock mode: seeded mention shows, click opens #workroom and clears the badge; bell-mock.png");

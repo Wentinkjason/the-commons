@@ -1,4 +1,5 @@
-// What: SPACES-SPEC S1's registry and the spine's pure rules (src/spaces.ts): the owner's order, WORK and LIBRARY live (L1b),
+// What: SPACES-SPEC S1's registry and the spine's pure rules (src/spaces.ts): the owner's order, WORK, LIBRARY (L1b), TABLES
+// (TT1) and GAMES (G2) live,
 // every address mapped to its space, every notification kind shipped today mapped to WORK and the later spaces' kinds
 // to theirs, the marks (a count for WORK capped "99+", a word or a dot for the others, live spaces only), the phone ☰'s
 // dot, and what a tap on a spine entry does in the drawer.
@@ -19,11 +20,10 @@ describe("SPACES registry", () => {
     expect(new Set(SPACES.map((s) => s.id)).size).toBe(5);
   });
 
-  it("no space appears before it is built: WORK (S1), LIBRARY (L1b) and TABLES (TT1) are live; FORUMS and GAMES are not yet", () => {
+  it("no space appears before it is built: WORK (S1), LIBRARY (L1b), TABLES (TT1) and GAMES (G2) are live; FORUMS is not yet", () => {
     const live = liveSpaces().map((s) => s.id);
-    expect(live).toEqual(expect.arrayContaining(["work", "library", "tables"]));
+    expect(live).toEqual(["work", "library", "tables", "games"]);
     expect(live).not.toContain("forums");
-    expect(live).not.toContain("games");
   });
 
   it("every icon is 12 rows of 12 pixels of '#' and '.'", () => {
@@ -95,10 +95,12 @@ describe("spaceMarks", () => {
     expect(spaceMarks({ roomUnread: [1], unreadKinds: ["mention", "card.assigned"] }).work?.count).toBe(1);
     expect(spaceMarks({ roomUnread: [0], unreadKinds: ["mention"] })).toEqual({});
   });
-  it("a space that isn't live gets no mark, even with unread of its own; TABLES (live since TT1) reads TURN", () => {
+  it("a space that isn't live gets no mark, even with unread of its own; TABLES (live since TT1) reads TURN, GAMES (G2) MOVE", () => {
     const m = spaceMarks({ roomUnread: [], unreadKinds: ["forum.reply", "table.turn", "match.turn", "library.review_request"] });
     for (const s of SPACES.filter((x) => !x.live)) expect(m[s.id], s.id).toBeUndefined();
     expect(m.tables).toEqual({ space: "tables", word: "TURN", label: "Tables, your turn" });
+    expect(m.games).toEqual({ space: "games", word: "MOVE", label: "Games, your move" }); // G2
+    expect(spaceMarks({ roomUnread: [], unreadKinds: ["match.challenge"] }).games?.label).toBe("Games, your move");
     expect(m.library).toEqual({ space: "library", word: undefined, label: "Library, unread" }); // L1b
   });
   it("once built, the others read a word or a dot, never colour alone", () => {

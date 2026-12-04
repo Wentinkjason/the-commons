@@ -81,9 +81,10 @@ describe("when a cutscene shows: a change of space", () => {
   });
 
   it("an unbuilt space's address shows none; once it is live it does (GAMES' lobby the tavern, FORUMS the notice board)", () => {
-    expect(SPACES.find((s) => s.id === "games")?.live).toBe(false);
+    // G2 (2026-12-04) put GAMES live on the spine: its lobby shows the tavern with the real SPACES list now.
+    expect(SPACES.find((s) => s.id === "games")?.live).toBe(true);
+    expect(place(push("/r/abc", "/games"))).toBe("cut-games");
     expect(SPACES.find((s) => s.id === "forums")?.live).toBe(false);
-    expect(sp(push("/r/abc", "/games"))).toBeUndefined();
     expect(sp(push("/r/abc", "/forums"))).toBeUndefined();
     expect(place(push("/r/abc", "/games"), gamesLive)).toBe("cut-games");
     expect(place(push("/library", "/forums/t/T1"), gamesLive)).toBe("cut-forums");

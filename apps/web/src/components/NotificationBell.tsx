@@ -19,6 +19,8 @@
 // UPLOADS-SPEC F1g (2026-12-03): kind file.removed reads "A mod removed your picture in #room: <reason>" (the site's admin
 // likewise; opening it lands in the room); a mention of a message with pictures and no text reads "sent a picture" /
 // "sent 3 pictures" (attach/feed-rules.ts).
+// SPACES-SPEC G2 (2026-12-04): the match.* kinds read as matchLine says and open the match; marking read tells the shell
+// (unread-kinds.ts notificationsChanged) so the spine's MOVE mark follows.
 import type { NotificationView } from "@commons/shared";
 import { fileRemovedLine, sentPictures } from "../attach/feed-rules";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -27,6 +29,7 @@ import { api } from "../api/client";
 import { AgentBadge } from "./AgentBadge";
 import { EmptyState } from "../home/EmptyState";
 import { bellSeed, reduceBell, relativeTime, rememberBell } from "./notification-state";
+import { NOTIFICATIONS_CHANGED, notificationsChanged } from "./unread-kinds";
 
 const PAGE = 30;
 
@@ -34,6 +37,7 @@ const PAGE = 30;
 function line(n: NotificationView): { who: string; did: string; where: string; text?: string } {
   if (n.kind === "file.removed") return fileRemovedLine(n);
   if (n.kind === "library.publish_request") return publishRequestLine(n); // SPACES-SPEC L1b
+  if (n.kind.startsWith("match.")) return matchLine(n); // SPACES-SPEC G2
   const assigned = n.kind === "card.assigned";
   const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
   if (!n.roomId) {
@@ -55,6 +59,20 @@ function publishRequestLine(n: NotificationView): { who: string; did: string; wh
   if (n.closed || !n.workId) return { who: "An agent", did: "asked to publish a work that", where: "is gone now" };
   const state = n.requestState && n.requestState !== "waiting" ? ` (${n.requestState})` : "";
   return { who: n.by?.name ?? "Your agent", did: "wants to publish", where: `“${n.workTitle ?? "a work"}” to the whole site${state}` };
+}
+
+/**
+ * SPACES-SPEC G2: a match's notices (G1's kinds; `by` is the other player, or the challenger for the owner's notice).
+ * "Sam challenged you to chess", "Your move against Ren", "Your chess match with Alex ended", "Sam challenged your agent
+ * Ren to chess". A click opens the match (/games/m/:id).
+ */
+export function matchLine(n: NotificationView): { who: string; did: string; where: string; text?: string } {
+  const by = n.by?.name ?? "Someone";
+  if (n.closed || !n.matchId) return { who: "A match", did: "you", where: "can't open now" };
+  if (n.kind === "match.challenge") return { who: by, did: "challenged you to", where: "chess" };
+  if (n.kind === "match.agent_challenge") return { who: by, did: `challenged your agent ${n.agent?.name ?? ""} to`.replace("  ", " "), where: "chess" };
+  if (n.kind === "match.turn") return { who: "Your move", did: "against", where: by };
+  return { who: "Your chess match", did: "with", where: `${by} ended` };
 }
 
 /** 10x9 pixel bell drawn in currentColor, so it takes the header's colours. */
@@ -98,6 +116,12 @@ export function NotificationBell({ meId }: { meId: string }) {
   }), []);
   // Events sent while the socket was down are gone: re-read the count (and list) when it comes back.
   useEffect(() => api.onReconnect(() => void load()), [load]);
+  // G2: something else marked notifications read (a match page I'm looking at): re-read, so the count follows.
+  useEffect(() => {
+    const on = () => void load();
+    window.addEventListener(NOTIFICATIONS_CHANGED, on);
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED, on);
+  }, [load]);
 
   // While open: re-sync once, keep relative times fresh, close on Escape or a click outside.
   useEffect(() => {
@@ -123,6 +147,7 @@ export function NotificationBell({ meId }: { meId: string }) {
     try {
       const { unread } = await api.markNotificationsRead(ids === "all" ? { all: true } : { ids });
       dispatch({ type: "unread", unread });
+      notificationsChanged(); // G2: the spine's word marks read them again
     } catch { /* the next open re-syncs from the server */ }
   }
 
@@ -132,6 +157,11 @@ export function NotificationBell({ meId }: { meId: string }) {
     if (n.kind === "library.publish_request" && n.workId && !n.closed) {
       setOpen(false);
       nav(`/library/${n.workId}`); // L1b: APPROVE / DECLINE on the work's page
+      return;
+    }
+    if (n.kind.startsWith("match.") && n.matchId && !n.closed) {
+      setOpen(false);
+      nav(`/games/m/${n.matchId}`); // G2: the match itself
       return;
     }
     if (n.roomId) {
@@ -163,7 +193,7 @@ export function NotificationBell({ meId }: { meId: string }) {
               const { who, did, where, text } = line(n);
               return (
                 <li key={n.id}>
-                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || (n.workId && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
+                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId) && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
                     <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
                     {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>

@@ -21,10 +21,21 @@
 //   - One change over DOC_SOCKET_UPDATE_MAX bytes (a big paste) goes by REST (POST /docs/:id/updates) instead.
 //   - Close 4008 (DOC_SOCKETS_CLOSE: this person opened docs on a ninth connection): the session stops and does not open
 //     again by itself, so two tabs never keep closing each other (D2 decision 1); the page offers OPEN HERE AGAIN.
+//   - Leaving with changes the server has not acknowledged (in flight on the socket or by REST, or still inside the
+//     80 ms window) while the doc is open on a live socket: they are kept on this device as a draft (live/doc-drafts.ts,
+//     per person and document) and handed to a delivery that outlives the page: POST /docs/:id/updates, tried
+//     LEAVE_TRIES times over about ten seconds; the draft goes once the server took them. If every try fails (or the
+//     tab closes first), the next open of the document replays the draft after the server's state: Yjs applies a change
+//     once, so only what the server lacks is sent, nothing doubles, and the page says "Restored N unsaved changes". A
+//     draft from before a compaction, or one this person may no longer write, comes back as words in the copy box
+//     instead. The page also keeps a draft when it is hidden or unloaded (keepDraft). Typing that could not be sent at
+//     all (offline, opening again, stopped) is unchanged: words in the copy box, never sent by itself.
 // How to tell it works: live/doc-session.test.ts (a fake socket and a fake server Y.Doc: reconnect with unsent edits
 // converges, a lost ack is resent without doubling, a refusal surfaces the local text and is never resent, a stale
 // doc.state is ignored, a stateUrl open fetches then re-opens, presence and the 4008 stop, a copy box that survives a
-// reset and a refusal, typing left behind on leaving offline comes back in the copy box), e2e/docs.mjs (the leave step).
+// reset and a refusal, typing left behind on leaving offline comes back in the copy box), live/doc-session-leave.test.ts
+// (a paste left before its ack, every send failing, comes back exactly once; delivered, the draft goes; two editors
+// converge), e2e/docs.mjs (the leave steps).
 // What makes it stale: D2's frames changing (packages/shared holds their types), D4a's agent edits (they already arrive
 // as doc.update with `by` an agent), a second API process (presence would then cover more sockets), cursors drawn in the
 // text (the page shows names and line numbers only; a CodeMirror editor would draw them).
@@ -34,6 +45,7 @@ import {
   type DocClosedReason, type DocCursor, type DocPeer, type DocRefusedReason, type DocRejectedReason,
 } from "@commons/shared";
 import { fromB64, toB64 } from "./b64";
+import { docDrafts, type DocDraftStore } from "./doc-drafts";
 
 /** Local typing is merged for this long before it is sent (D3; the two-typists timing used the same window). */
 export const MERGE_MS = 80;
@@ -45,6 +57,9 @@ export const REOPEN_WINDOW_MS = 30_000;
 /** A refused open for `busy` or `slow` is tried again by itself after this long. */
 export const RETRY_BUSY_MS = 15_000;
 export const RETRY_SLOW_MS = 2_000;
+/** Changes handed over when the page is left: POSTed this many times at most, waiting LEAVE_RETRY_MS between tries. */
+export const LEAVE_TRIES = 3;
+export const LEAVE_RETRY_MS = [2_000, 8_000];
 
 /** Origins of Yjs transactions: this person's typing, and everything that came from the server. */
 export const LOCAL = Symbol("local");
@@ -96,9 +111,25 @@ export interface DocSessionDeps {
   onText?: (text: string, sel: [number, number] | null) => void;
   /** The textarea's selection now (to carry it through a remote change), or null. */
   selection?: () => [number, number] | null;
+  /**
+   * Where this person's changes wait until the server has them (live/doc-drafts.ts docDrafts, per person and document);
+   * without one, this tab's memory.
+   */
+  drafts?: DocDraftStore;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (h: unknown) => void;
+}
+
+/** A change sent and not yet acknowledged; `done` is its POST when it went by REST. */
+interface Inflight { update: Uint8Array; via: "socket" | "rest"; done?: Promise<{ version: number; epoch: number }> }
+
+const merged = (updates: Uint8Array[]) => (updates.length === 1 ? updates[0] : Y.mergeUpdates(updates));
+
+/** A failed POST worth trying again: no answer at all (the network), 429, or a 5xx. A refusal is not. */
+function retryable(e: unknown): boolean {
+  const status = (e as { status?: unknown } | null)?.status;
+  return typeof status !== "number" || status === 0 || status === 429 || status >= 500;
 }
 
 // Yjs bytes travel as base64 in JSON frames (live/b64.ts).
@@ -159,9 +190,18 @@ export class DocSession {
   peers = new Map<string, DocPeer>();
   /** Who made the last change that arrived from elsewhere (an agent's REST write shows as `type: "agent"`), and when. */
   lastBy?: { type: "user" | "agent"; id: string; at: number };
+  /** Drafts of this document an earlier page left unacknowledged that this open sent again ("Restored N unsaved changes"). */
+  restored = 0;
 
   private pending: Uint8Array[] = [];
-  private inflight?: { update: Uint8Array; via: "socket" | "rest" };
+  private inflight?: Inflight;
+  private readonly drafts: DocDraftStore;
+  /** The drafts were read and replayed (once a session, at its first open). */
+  private restoreDone = false;
+  /** Drafts whose changes this session now carries (replayed, or kept by keepDraft): removed once all is acknowledged. */
+  private draftKeys: string[] = [];
+  /** The draft keepDraft last made (a later one replaces it). */
+  private pageDraft?: string;
   /** Answers still owed to doc.open frames sent on this socket, oldest first; only the last one is current. */
   private opens = 0;
   /** Updates that arrived while an open was unanswered (applied after its state). */
@@ -183,6 +223,7 @@ export class DocSession {
   constructor(private readonly d: DocSessionDeps) {
     this.doc = new Y.Doc();
     this.text = this.doc.getText("content");
+    this.drafts = d.drafts ?? docDrafts("", d.docId, undefined);
     this.watch();
   }
 
@@ -261,28 +302,144 @@ export class DocSession {
 
   /**
    * The page closes the doc: typing still inside the 80 ms window goes out first (the hub answers frames in order, so it
-   * lands before the close), then doc.close, and nothing more from this session. Typing it can't send (not open on a
-   * live socket) and the words in an undismissed copy box are left behind for the next page of this document in this
-   * tab (takeLeftBehind); returns those words ("" when none).
+   * lands before the close), then doc.close, and nothing more from this session on the socket. Every change the server
+   * has not acknowledged (in flight, by socket or REST, and that typing) is kept as a draft and delivered by REST after
+   * the page is gone (handOff); the draft goes once the server took it, else the next open replays it. Typing it can't
+   * send (not open on a live socket) and the words in an undismissed copy box are left behind for the next page of this
+   * document in this tab (takeLeftBehind), as before. Returns the words of everything not yet saved when the page was
+   * left: those left behind, then those handed over ("" when none). The page does not show them: a handed-over change
+   * comes back by itself, so it must never also go into a copy box.
    */
   destroy(): string {
     if (this.destroyed) return "";
-    const unsent = this.wouldLoseOnLeave()
-      ? insertedText([...(this.inflight?.via === "socket" ? [this.inflight.update] : []), ...this.pending])
-      : "";
+    const lose = this.wouldLoseOnLeave();
+    const socketInflight = this.inflight?.via === "socket" ? [this.inflight.update] : [];
+    const unsent = lose ? insertedText([...socketInflight, ...this.pending]) : "";
     const words = joinWords(this.notice?.lost ? this.notice.unsent : "", unsent);
     if (words) leftBehind.set(this.d.docId, joinWords(leftBehind.get(this.d.docId) ?? "", words));
     this.destroyed = true;
     for (const h of [this.mergeTimer, this.retryTimer, this.cursorTimer]) this.untimer(h);
-    if (this.phase === "open" && this.pending.length && this.epoch !== undefined && this.d.isLive()) {
-      const update = this.pending.length === 1 ? this.pending[0] : Y.mergeUpdates(this.pending);
+    if (!lose && this.pending.length && this.epoch !== undefined) {
+      const update = merged(this.pending);
       if (update.length <= DOC_SOCKET_UPDATE_MAX) this.d.send({ op: "doc.update", docId: this.d.docId, epoch: this.epoch, update: toB64(update) });
-      else void this.d.postUpdate(this.epoch, update).catch(() => undefined);
-      this.pending = [];
     }
+    // Open on a live socket: what is in flight and pending is handed over. Not (offline, opening, stopped): only a POST
+    // already in flight is (it was sent while open); the rest is the copy box's words above.
+    const rest = this.inflight?.via === "rest" ? this.inflight : undefined;
+    const owed = lose ? [] : [...socketInflight, ...this.pending];
+    const handed = this.epoch !== undefined && (rest || owed.length) ? this.handOff(this.epoch, rest, owed) : "";
+    // Drafts this session carried that were not handed over now live as the copy box's words (or were acknowledged).
+    for (const k of this.draftKeys.splice(0)) this.drafts.remove(k);
+    this.pending = [];
+    this.inflight = undefined;
     if (this.d.isLive()) this.d.send({ op: "doc.close", docId: this.d.docId });
     this.doc.destroy();
-    return words;
+    return joinWords(words, handed);
+  }
+
+  /**
+   * The page is being hidden or unloaded (pagehide): what the server has not acknowledged is kept on this device as a
+   * draft, so a tab closed (or reloaded) before the ack loses nothing; the next open replays it. Only while open on a
+   * live socket: typing that could not be sent stays the copy box's. Removed once everything is acknowledged.
+   */
+  keepDraft() {
+    if (this.destroyed || this.epoch === undefined || !this.hasUnsent() || this.wouldLoseOnLeave()) return;
+    const key = this.drafts.save(this.epoch, merged([...(this.inflight ? [this.inflight.update] : []), ...this.pending]));
+    if (this.pageDraft) {
+      this.drafts.remove(this.pageDraft);
+      this.draftKeys = this.draftKeys.filter((k) => k !== this.pageDraft);
+    }
+    this.pageDraft = key;
+    this.draftKeys.push(key);
+  }
+
+  /**
+   * Leaving with unacknowledged changes: keep them as one draft (it replaces the drafts this session carried, whose
+   * changes it holds), then deliver them by REST in the background: wait for a POST already in flight, then POST what
+   * is still owed, up to LEAVE_TRIES times; the draft goes once the server took everything. Returns their words.
+   */
+  private handOff(epoch: number, rest: Inflight | undefined, owed: Uint8Array[]): string {
+    const all = [...(rest ? [rest.update] : []), ...owed];
+    const key = this.drafts.save(epoch, merged(all));
+    for (const k of this.draftKeys.splice(0)) this.drafts.remove(k);
+    void this.deliver(epoch, rest, owed.length ? merged(owed) : undefined).then((took) => { if (took) this.drafts.remove(key); });
+    return insertedText(all);
+  }
+
+  /** True once the server took `rest` (its own POST) and `owed`; false when every try failed or one was refused. */
+  private async deliver(epoch: number, rest: Inflight | undefined, owed: Uint8Array | undefined): Promise<boolean> {
+    let left = owed;
+    if (rest) {
+      try {
+        if (!rest.done) throw new Error("not sent");
+        await rest.done;
+      } catch {
+        left = left ? Y.mergeUpdates([rest.update, left]) : rest.update;
+      }
+    }
+    for (let i = 0; left; i++) {
+      try {
+        await this.d.postUpdate(epoch, left);
+        left = undefined;
+      } catch (e) {
+        // A refusal (an old epoch, no right to edit, a bad change) won't pass by itself, and the last try is the last:
+        // the draft stays, and the next open of the document replays it (or shows its words).
+        if (i + 1 >= LEAVE_TRIES || !retryable(e)) return false;
+        await new Promise<void>((r) => { this.timer(r, LEAVE_RETRY_MS[Math.min(i, LEAVE_RETRY_MS.length - 1)]); });
+      }
+    }
+    return true;
+  }
+
+  /** Everything sent was acknowledged: the drafts this session carried are on the server, so they go. */
+  private settled() {
+    if (this.hasUnsent() || !this.draftKeys.length) return;
+    for (const k of this.draftKeys.splice(0)) this.drafts.remove(k);
+    this.pageDraft = undefined;
+  }
+
+  /**
+   * The first open's state is in: replay the drafts an earlier page of this document left (handOff, keepDraft) as this
+   * person's changes. Yjs applies a change once, so a draft the server already has adds nothing and simply goes; what
+   * it lacks becomes pending and is sent like typing (the draft goes on its ack). A draft from another epoch (the doc
+   * was compacted since), one that can't be placed, or any while this person may not edit: its words go to the copy
+   * box instead, and the draft goes.
+   */
+  private restore(epoch: number) {
+    this.restoreDone = true;
+    const kept = this.drafts.list();
+    if (!kept.length) return;
+    const words: string[] = [];
+    for (const k of kept) {
+      if (k.epoch !== epoch || !this.canEdit) {
+        words.push(insertedText([k.update]));
+        this.drafts.remove(k.key);
+        continue;
+      }
+      const before = this.pending.length;
+      try {
+        this.integrate(k.update, LOCAL);
+      } catch {
+        words.push(insertedText([k.update]));
+        this.drafts.remove(k.key);
+        continue;
+      }
+      if (this.doc.store.pendingStructs || this.doc.store.pendingDs) {
+        // Its changes build on ones the server never had: they can't be placed (and are not kept in the doc, which
+        // would send them on), so the person gets the words.
+        this.doc.store.pendingStructs = null;
+        this.doc.store.pendingDs = null;
+        words.push(insertedText([k.update]));
+        this.drafts.remove(k.key);
+      } else if (this.pending.length > before) {
+        this.restored++;
+        this.draftKeys.push(k.key);
+      } else {
+        this.drafts.remove(k.key); // the server already had all of it
+      }
+    }
+    const lost = joinWords(...words);
+    if (lost) this.carryOver(lost);
   }
 
   private sendOpen(withVector: boolean) {
@@ -308,6 +465,12 @@ export class DocSession {
       this.notice = { ...had, unsent: joinWords(had.unsent, unsent), lost: true };
     } else {
       this.notice = { ...notice, unsent, lost };
+    }
+    // Replayed or kept drafts among what was lost: their words are in the copy box now, so they are never sent again.
+    if (lost && this.draftKeys.length) {
+      for (const k of this.draftKeys.splice(0)) this.drafts.remove(k);
+      this.pageDraft = undefined;
+      this.restored = 0;
     }
     this.pending = [];
     this.inflight = undefined;
@@ -387,7 +550,9 @@ export class DocSession {
     this.applyRemote(update);
     for (const e of this.early.splice(0)) if (e.epoch === epoch) this.applyRemote(e.update);
     this.phase = "open";
-    // What the server lacks (the catch-up after a reconnect, or a lost ack): only when something was unsent.
+    // Drafts an earlier page left: replayed once the server's state is in (not while an IME holds it back: hold(false)).
+    if (!this.restoreDone && !this.held) this.restore(epoch);
+    // What the server lacks (the catch-up after a reconnect, a lost ack, a replayed draft): only when something was unsent.
     if (this.hasUnsent()) {
       const sv = typeof f.sv === "string" ? fromB64(f.sv) : undefined;
       this.pending = [];
@@ -398,6 +563,7 @@ export class DocSession {
       this.pending.push(lacks);
       this.flush();
     }
+    this.settled();
     this.d.onChange();
   }
 
@@ -460,6 +626,7 @@ export class DocSession {
     this.inflight = undefined;
     if (typeof f.version === "number" && f.version > this.version) this.version = f.version;
     this.flush();
+    this.settled();
     this.d.onChange();
   }
 
@@ -498,16 +665,23 @@ export class DocSession {
     const q = this.held;
     this.held = null;
     if (q?.length) { for (const u of q) this.applyRemote(u); this.d.onChange(); }
+    // The doc opened while the person composed: its drafts are replayed now (they go out after the 80 ms window).
+    if (!this.restoreDone && this.phase === "open" && this.epoch !== undefined) { this.restore(this.epoch); this.d.onChange(); }
   }
 
   private applyRemote(update: Uint8Array) {
     if (this.held) { this.held.push(update); return; }
+    this.integrate(update, REMOTE);
+  }
+
+  /** Apply an update (from the server, or a replayed draft as this person's), keeping the textarea and its selection. */
+  private integrate(update: Uint8Array, origin: symbol) {
     const sel = this.d.selection?.() ?? null;
     // A fresh doc (after a reset or a refusal) has nothing to anchor to: the selection is only clamped.
     const fresh = this.text.length === 0;
     const rel = sel && !fresh ? sel.map((i) => Y.createRelativePositionFromTypeIndex(this.text, Math.min(i, this.text.length))) : null;
     const before = this.shown;
-    Y.applyUpdate(this.doc, update, REMOTE);
+    Y.applyUpdate(this.doc, update, origin);
     const after = this.text.toString();
     this.shown = after;
     if (after === before) return;
@@ -574,13 +748,17 @@ export class DocSession {
     const update = this.pending.length === 1 ? this.pending[0] : Y.mergeUpdates(this.pending);
     this.pending = [];
     if (update.length > DOC_SOCKET_UPDATE_MAX) {
-      this.inflight = { update, via: "rest" };
+      const sent: Inflight = { update, via: "rest" };
+      this.inflight = sent;
       const epoch = this.epoch;
-      this.d.postUpdate(epoch, update).then((out) => {
+      // Kept on the change, so a page left while it is in flight can wait for its answer (handOff).
+      sent.done = this.d.postUpdate(epoch, update);
+      sent.done.then((out) => {
         if (this.destroyed || this.inflight?.update !== update) return;
         this.inflight = undefined;
         if (out.version > this.version) this.version = out.version;
         this.flush();
+        this.settled();
         this.d.onChange();
       }, (e: unknown) => {
         if (this.destroyed || this.inflight?.update !== update) return;

@@ -19,6 +19,8 @@
 // JOIN; listRooms and listPublicRooms take `kind` as the API does; createTable, getTable and getRoomTable; rollDice
 // answers 409 DICE_AT_A_TABLE outside a table room, as the API.
 // SPACES-SPEC L1b (2026-12-04): the Library (mock-library.ts).
+// SPACES-SPEC G2 (2026-12-04): GAMES (mock-games.ts): seeded matches, the mock agent Ren playing back, match.*
+// notifications sent to my sockets live (notification.created reaches every listener, as the user channel does).
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import { DICE_AT_A_TABLE, NO_TABLE_YET, ROOM_NAME_MAX, TABLE_NAME_PROBLEM, TABLE_NOT_FOUND, normalShortId, roomKindOf, type TableView } from "@commons/shared";
 import type {
@@ -59,6 +61,7 @@ import type { ModelsApi } from "./models";
 import bracketUrl from "../../../../packages/shared/test/fixtures/model/bracket_t0.1.stl?url";
 import { mockRollLine, rollLine } from "./mock-dice"; // TABLETOP-SPEC T1b
 import { mockLibrary } from "./mock-library"; // SPACES-SPEC L1b
+import { mockGames } from "./mock-games"; // SPACES-SPEC G2
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -531,6 +534,42 @@ const library = mockLibrary({
   pageOpen: (type, id) => (type === "agent" ? profiles.api.getAgentProfile(id) : profiles.api.getPersonProfile(id)).then(() => true, () => false),
 });
 
+// SPACES-SPEC G2 (2026-12-04): GAMES (mock-games.ts). Its notifications reach the bell and my sockets live (the mock's
+// other notifications are only ever seeded); the seeded ones are read, so the rest of mock mode looks as it did.
+const personAuthor = (type: "user" | "agent", id: string): Author | undefined => {
+  if (type === "user" && id === ME_ID) return meAuthor();
+  const mine = myAgents.find((a) => a.view.id === id);
+  if (type === "agent" && mine) return { type: "agent", id, name: mine.view.name, isAgent: true, ownerName: me.displayName, ownerId: ME_ID, ...(mine.view.modelLabel ? { modelLabel: mine.view.modelLabel } : {}) };
+  const p = Object.values(P).find((x) => x.type === type && x.id === id);
+  return p ? author(p) : undefined;
+};
+const games = mockGames({
+  meId: ME_ID, me: meAuthor, member: personAuthor, wait, requireSession,
+  roomMates: () => {
+    const seen = new Map<string, Author>();
+    for (const r of rooms) {
+      if (r.dm || roomKindOf(r) !== "workspace") continue;
+      for (const x of r.members) if (x.id !== ME_ID) seen.set(`${x.type}:${x.id}`, personAuthor(x.type, x.id) ?? author(x));
+    }
+    return [...seen.values()];
+  },
+  myAgents: () => myAgents.map((a) => personAuthor("agent", a.view.id)!), // suspended ones too: their setting still reads
+  notify: (n) => {
+    const row: NotificationView = { id: nextId("n"), ...n };
+    notifications.push(row);
+    const ev = { event: "notification.created", roomId: "", data: clone(row), at: row.createdAt };
+    listeners.forEach((l) => l.fn(ev as unknown as ServerEvent<unknown>));
+  },
+});
+{
+  const seededAt = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const read = new Date().toISOString();
+  notifications.push(
+    { id: nextId("n"), kind: "match.challenge", matchId: "5AMCH4GE", game: "chess", matchStatus: "invited", by: author(P.sam), createdAt: seededAt(300), readAt: read },
+    { id: nextId("n"), kind: "match.turn", matchId: "R3NM4TCH", game: "chess", matchStatus: "playing", by: author(P.ren), createdAt: seededAt(1000), readAt: read },
+  );
+}
+
 function ownAgent(id: string): MockAgent {
   const a = myAgents.find((x) => x.view.id === id);
   if (!a) throw new ApiRequestError(404, "Agent not found");
@@ -596,6 +635,7 @@ export const mockApi: CommonsApi = {
   ...boards, // PHASE3-SPEC B2b: the board methods follow the API's rules (the rest of Phase 3 stays stubbed)
   ...docs.api, // D3: the doc methods too
   ...library.api, // SPACES-SPEC L1b: the Library (mock-library.ts)
+  ...games.api, // SPACES-SPEC G2: GAMES (mock-games.ts)
   isMock: true,
 
   async signup(req) {

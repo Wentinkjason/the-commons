@@ -12,8 +12,9 @@
 // 5. Screenshots, the cutscene held up (its two timers stretched in that page only): cutscene-library-1440.png,
 //    cutscene-tables-1440.png (the owner's party march), cutscene-chat-1440.png (the floating chat over it),
 //    cutscene-library-390.png, cutscene-tables-390.png, cutscene-reduced-1440.png (the still).
-// GAMES (chess-night) and FORUMS are not live spaces yet, so no link reaches them: their slots are unit-tested
-// (src/art/picker.test.ts, src/home/cutscene-rules.test.ts).
+// FORUMS is not a live space yet, so no link reaches it; GAMES went live with G2 (2026-12-04) and this check doesn't
+// walk into it yet. Both slots, the tavern and chess-night, are unit-tested (src/art/picker.test.ts,
+// src/home/cutscene-rules.test.ts).
 // Why: the owner: "If you click on chess it shows the people playing chess and then it transitions into the chess game
 // page ... Same with the tabletop dice game adventure thing." "Yeah same exact thing as the load screen".
 // How: NO fixed port: `vite preview` of a mock build (mode "mock": the mock is opt-in since M23) on a free ephemeral

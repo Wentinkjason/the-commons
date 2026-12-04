@@ -147,7 +147,7 @@ export async function filesPlugin(app: FastifyInstance, opts: FilesPluginOptions
     [`PUT ${V}/uploads/:id/thumb`]: async (req, reply, rt) => {
       const bytes = req.fileBytes;
       if (!bytes || bytes.length === 0) throw new HttpError(400, FILES_SENTENCES.thumbBad);
-      await putThumb(rt, req.filePiece!.id, bytes);
+      await putThumb(ctx, rt, req.actor!, req.filePiece!.id, bytes);
       return reply.code(204).send();
     },
     [`POST ${V}/uploads/:id/complete`]: async (req, _reply, rt) => completeUpload(ctx, rt, req.actor!, req.params.id, req.body, meta(req), req.log),

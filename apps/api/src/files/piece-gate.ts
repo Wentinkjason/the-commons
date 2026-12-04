@@ -7,7 +7,8 @@
 // when the response closes (a socket that closes mid-body).
 // Why: `parseAs: "buffer"` collects the whole piece before any preValidation hook or handler runs, so anything that
 // can refuse a piece must run here; a stray or over-limit piece then costs no memory, and "8 pieces in flight" really
-// is at most 8 x 512 KiB held at once.
+// is at most 8 x 512 KiB held at once. The gate's read of the row is from before the body: two heads can both pass it,
+// so files/uploads.ts writePiece and putThumb read the row again under the upload's lock before writing a byte.
 // How to tell it works: files/gates.test.ts (withheld bodies hold at most 8 slots, the 3rd from one person is 429, a
 // socket closed mid-body frees its slot), files/upload.test.ts (every sentence here, nothing written on a refusal),
 // files/limits.test.ts (F1c part 2: level 3 refuses a piece with 507 and keeps the upload; level 1 lets pieces in).

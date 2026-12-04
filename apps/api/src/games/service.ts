@@ -39,12 +39,13 @@
 // match.resign, match.draw, match.timeout), target `match:<uuid>`, no room, ids and enum words only (never a move's
 // text, never a name).
 // How to tell it works: games/matches.test.ts, games/privacy.test.ts, games/doors.test.ts, games/replay.test.ts,
-// games/clock.test.ts, games/mcp.test.ts, core/route-table.test.ts, rooms/delete-doors.test.ts.
+// games/clock.test.ts, games/mcp.test.ts, games/list-filters.test.ts (the list's status filters and cursor on the
+// raw-Date guard, testing/driver-guard.ts), core/route-table.test.ts, rooms/delete-doors.test.ts.
 // What makes it stale: G2 (the web), G3 (hangman: more seats, `view` per viewer), G4 (live speed, the hub's match.state),
 // M8 (blocks), FRIENDS-SPEC, PLAN §9's account deletion (a deleted person's seats), deleteAgent (it leaves its matches as
 // they are: the owner resigns them first, or its clock runs out and the other player wins on time).
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, inArray, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import {
   AGENT_GAMES_SETTINGS, CHESS_COLORS, DEFAULT_MOVE_HOURS, GAME_KINDS, GAMES_DATA_SENTENCE, GAMES_LIMITS, MATCH_SENTENCES as S,
   MATCH_STATUSES, MATCH_VISIBILITIES, MOVE_HOURS, shortIdFromBytes, normalShortId, type MoveHours,
@@ -241,17 +242,21 @@ export async function listMatches(ctx: Ctx, viewer: Actor, q: ListQuery): Promis
     .where(and(...where, eq(matches.status, "playing"), lte(matches.moveDeadline, now))).limit(GAMES_LIMITS.pageMax);
   if (due.length) await settleDue(ctx, due.map((d) => d.id));
   // Status as it reads (a lapsed challenge is declined); WATCH lists playing matches unless asked otherwise.
+  // Times go to the database through the column (gt/lte map a Date to its ISO text) or as ISO text with a cast, never
+  // as a raw Date in sql``: postgres-js refuses that (a 500 on the box, 2026-12-04; testing/driver-guard.ts).
   const status = q.status ?? (q.public ? "playing" : undefined);
-  if (status === "invited") where.push(sql`${matches.status} = 'invited' and ${matches.createdAt} > ${lapseCut}`);
-  else if (status === "declined") where.push(sql`(${matches.status} = 'declined' or (${matches.status} = 'invited' and ${matches.createdAt} <= ${lapseCut}))`);
-  else if (status) where.push(eq(matches.status, status));
+  if (status === "invited") where.push(and(eq(matches.status, "invited"), gt(matches.createdAt, lapseCut))!);
+  else if (status === "declined") {
+    where.push(or(eq(matches.status, "declined"), and(eq(matches.status, "invited"), lte(matches.createdAt, lapseCut)))!);
+  } else if (status) where.push(eq(matches.status, status));
   if (q.game) where.push(eq(matches.game, q.game));
   const activity = sql`coalesce(${matches.lastMoveAt}, ${matches.acceptedAt}, ${matches.createdAt})`;
   if (q.cursor !== undefined) {
     const m = /^(\d{1,16})_([0-9a-f-]{36})$/.exec(q.cursor);
-    if (!m || !isUuid(m[2])) throw new HttpError(400, S.cursorRule);
-    const at = new Date(Number(m[1]));
-    where.push(sql`(${activity}, ${matches.id}) < (${at}, ${m[2]}::uuid)`);
+    const at = m ? new Date(Number(m[1])) : undefined;
+    // A time past what a Date holds (16 digits allow it) is the cursor's 400, not toISOString's RangeError (a 500).
+    if (!m || !isUuid(m[2]) || !at || Number.isNaN(at.getTime())) throw new HttpError(400, S.cursorRule);
+    where.push(sql`(${activity}, ${matches.id}) < (${at.toISOString()}::timestamptz, ${m[2]}::uuid)`);
   }
   const rows = await ctx.db.select({ m: matches, at: sql<Date>`${activity}`.mapWith((v: unknown) => new Date(v as string)) })
     .from(matches).where(and(...where)).orderBy(desc(activity), desc(matches.id)).limit(limit + 1);
@@ -350,7 +355,7 @@ async function resolveOpponent(ctx: Ctx, challenger: Actor, opp: SeatMember): Pr
 async function inPlay(tx: Tx, where: SQL, now: Date): Promise<number> {
   const cut = new Date(now.getTime() - GAMES_LIMITS.challengeLapseDays * DAY_MS);
   const [row] = await tx.select({ n: sql<number>`count(*)::int`.mapWith(Number) }).from(matches)
-    .where(and(where, or(eq(matches.status, "playing"), and(eq(matches.status, "invited"), sql`${matches.createdAt} > ${cut}`))));
+    .where(and(where, or(eq(matches.status, "playing"), and(eq(matches.status, "invited"), gt(matches.createdAt, cut)))));
   return row?.n ?? 0;
 }
 
@@ -395,8 +400,9 @@ export async function createChallenge(ctx: Ctx, actor: Actor, input: ChallengeIn
     view = await ctx.db.transaction(async (tx) => {
       const now = nowOf(ctx);
       await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id)).for("update"); // the challenger's caps, alone
+      // gt on the column, not a Date in sql``: postgres-js refuses a raw Date, so this check failed every challenge there.
       const mineWaiting = and(eq(matches.createdByType, "user"), eq(matches.createdById, actor.id), eq(matches.status, "invited"),
-        sql`${matches.createdAt} > ${new Date(now.getTime() - GAMES_LIMITS.challengeLapseDays * DAY_MS)}`)!;
+        gt(matches.createdAt, new Date(now.getTime() - GAMES_LIMITS.challengeLapseDays * DAY_MS)))!;
       const [dup] = await tx.select({ id: matches.id }).from(matches).where(and(mineWaiting, sql`exists (
         select 1 from match_seats s where s.match_id = ${matches.id} and s.member_type = ${opponent.type} and s.member_id = ${opponent.id})`)).limit(1);
       if (dup) throw new HttpError(409, S.duplicateChallenge);

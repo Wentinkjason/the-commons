@@ -8,7 +8,9 @@
 // 200,000 character limit said before it is reached. Text the server refused or a reset threw away is shown in a box
 // with COPY, never sent again. A link inside the app clicked while typing can't be sent (offline or stopped) asks
 // first (STAY or LEAVE ANYWAY); typing left behind that way, and an undismissed copy box, come back in the copy box the
-// next time this document is opened in the tab.
+// next time this document is opened in the tab. Changes still on their way to the server when the page is left (or
+// hidden, or closed) are kept on this device for this person (live/doc-drafts.ts) and delivered after the page is gone;
+// if that fails, the next open sends them and says "Restored N unsaved changes".
 // Why: the owner's question of 2026-12-03, "where do you actually do the work?" This is where the work is written. The
 // spec names CodeMirror 6 with y-codemirror.next for this editor; this slice may add only yjs, so the editor is a
 // plain textarea bound to the same Yjs text (the packages are listed as a decision for the owner in D3's Status).
@@ -24,6 +26,7 @@ import {
 } from "@commons/shared";
 import { api, type OpFrame } from "../api/client";
 import { DocSession, takeLeftBehind, toB64 } from "../live/doc-session";
+import { browserDraftStorage, docDrafts } from "../live/doc-drafts";
 import { kindWords, peersShown } from "../live/doc-peers";
 import { MarkdownView } from "./MarkdownView";
 
@@ -87,6 +90,8 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
         schedulePreview(text);
       },
       selection: () => { const el = ta.current; return el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] : null; },
+      // This person's changes not yet acknowledged, kept on this device until the server has them.
+      drafts: docDrafts(meId, docId, browserDraftStorage()),
     });
     sess.current = s;
     // Typing an earlier page of this document could not send before it was left: back in the copy box.
@@ -110,13 +115,20 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
     s.start();
     const unload = (e: BeforeUnloadEvent) => { if (s.hasUnsent()) { e.preventDefault(); e.returnValue = ""; } };
     addEventListener("beforeunload", unload);
+    // The tab may be closed or reloaded (or killed in the background on a phone) before an ack: keep a draft.
+    const hide = () => s.keepDraft();
+    const hidden = () => { if (document.visibilityState === "hidden") s.keepDraft(); };
+    addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", hidden);
     return () => {
       removeEventListener("beforeunload", unload);
+      removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", hidden);
       offOp(); offClose(); offLive(); offRoom();
       s.destroy();
       sess.current = undefined;
     };
-  }, [docId, room.id, readMeta, schedulePreview]);
+  }, [docId, room.id, meId, readMeta, schedulePreview]);
 
   // A link inside the app clicked while typing can't be sent (offline, or editing stopped): ask first, in words. This
   // app's router can't block a route change, so the click is caught before it reaches the link; the back button and
@@ -270,6 +282,7 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
       {leaveBox}
       <p className="doc-meta muted small">
         {meta ? kindWords(meta.kind) : ""} · <span className="doc-status" role="status">{statusWords}</span>
+        {s?.restored ? <span className="doc-restored"> · Restored {n(s.restored)} unsaved change{s.restored === 1 ? "" : "s"}</span> : null}
         {s?.version ? ` · version ${n(s.version)}` : ""}
       </p>
       <div className="doc-people" aria-label="Who is in this document">

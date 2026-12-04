@@ -14,6 +14,8 @@
 // SPACES-SPEC L1b (2026-12-04): /library and its pages (HomePage library), the profile hub's /u/:id/library and
 // /agent/:id/library, and ChipPageView (one set of chip answers per page view).
 // Cutscenes (2026-12-04): home/Cutscene.tsx sits beside the load screen, once for every page.
+// SPACES-SPEC G2 (2026-12-04): /games (the lobby), /games/new (a challenge), /games/m/:mid (a match), in the same shell;
+// the profile hub's /u/:id/play and /agent/:id/play (games/PlayTab.tsx).
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -29,6 +31,7 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { AgentLibraryPage, AgentPage, PersonLibraryPage, PersonPage } from "./pages/ProfilePages"; // Profiles (2026-12-02): /u/:id and /agent/:id
 import { ChipPageView } from "./library/WorkChip"; // SPACES-SPEC L1b: chips are resolved once per page view
+import { AgentPlayPage, PersonPlayPage } from "./games/PlayTab"; // SPACES-SPEC G2: the profile hub's PLAY tab
 import { ErrorPage } from "./home/ErrorPage";
 import { LoadScreen } from "./home/LoadScreen";
 import { Cutscene } from "./home/Cutscene"; // PLAN.md "Added 2026-12-04 (Jason, TG 37039): a cutscene between spaces"
@@ -81,6 +84,13 @@ function App() {
         <Route path="/library/:wid" element={<RequireAuth><HomePage library /></RequireAuth>} />
         <Route path="/library/:wid/edit" element={<RequireAuth><HomePage library /></RequireAuth>} />
         <Route path="/library/:wid/:ver" element={<RequireAuth><HomePage library /></RequireAuth>} />
+        {/* SPACES-SPEC G2 (1.3): the GAMES space: the lobby, a challenge, and a match by its short id. */}
+        <Route path="/games" element={<RequireAuth><HomePage games /></RequireAuth>} />
+        <Route path="/games/new" element={<RequireAuth><HomePage games /></RequireAuth>} />
+        <Route path="/games/m/:mid" element={<RequireAuth><HomePage games /></RequireAuth>} />
+        {/* SPACES-SPEC G2 (5.4): the profile hub's PLAY tab. */}
+        <Route path="/u/:id/play" element={<RequireAuth><PersonPlayPage /></RequireAuth>} />
+        <Route path="/agent/:id/play" element={<RequireAuth><AgentPlayPage /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="*" element={<ErrorPage kind="notfound" />} />
       </Routes>

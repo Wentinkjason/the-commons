@@ -345,7 +345,7 @@ async function realFlow(base) {
   await gotoReady(B.page, `${base}/u/${avery.id}/library`);
   await B.page.waitForSelector(`.profile-work[data-work="${wid}"]`);
   const tabs = await B.page.$$eval(".profile-tabs a", (as) => as.map((a) => `${a.textContent}${a.getAttribute("aria-current") ? "*" : ""}`));
-  if (tabs.join(",") !== "ABOUT,LIBRARY*") throw new Error(`the tabs: ${tabs}`);
+  if (tabs.join(",") !== "ABOUT,LIBRARY*,PLAY") throw new Error(`the tabs: ${tabs}`); // G2 (2026-12-04): PLAY joined the bar
   await shoot(B.page, "profile", 1440);
   await gotoReady(B.page, `${base}/r/${roomId}`);
   await B.page.waitForSelector(".namecard-btn");

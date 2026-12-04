@@ -207,6 +207,10 @@ async function main() {
     if (await A.page.$(".mock-tag")) throw new Error("web app is on the MOCK api");
     const porch = await call(A.page, "POST", "rooms", { name: "porch" });
     if (porch.status !== 201) throw new Error(`#porch: ${JSON.stringify(porch)}`);
+    // Wait for #porch in the room list first (2026-12-04, ship 24): it arrives live and adds a row ABOVE + NEW ROOM,
+    // so a click aimed before it lands hit the old spot, the form never opened, and typing the room name found no
+    // input (1 run in 3 alone on a quiet box).
+    await textIn(A.page, 'nav.roomlist[aria-label="Rooms"]', "porch");
     await clickText(A.page, "button", "+ NEW ROOM");
     await A.page.type('input[aria-label="Room name"]', "workshop");
     await clickText(A.page, "button", "CREATE");

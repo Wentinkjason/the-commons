@@ -16,7 +16,8 @@
 //      `ready` row whose original is missing is counted (`missing`); a `ready` row with a g/ marker is counted (`marked`)
 //      and logged as an error. The counts stay on the sweeper (`health`) for the admin page (F1e).
 //   11. daily: an entry in tmp/ older than 48 hours whose id has no `uploading` or `checking` row is deleted (the piece
-//      file and its .w, .t, .t.in and .tw names; a store put's `put-<hex>` left by a crash too).
+//      file and its .w, .t, .t.in and .tw names; a store put's `put-<hex>` left by a crash too); one that can't be
+//      removed is logged and waits for the next day, the rest still go.
 // Level 2 of the disk (files/runtime.ts onDiskChecked): the sweeper runs now, and an error line every 10 minutes.
 // It borrows rooms/delete.ts RoomPurge's shape: an unref'd timer, runOnce for tests, the files clock, failures logged
 // and never failing startup; one run at a time. Unavailable files (the sentinel) skip the whole run.
@@ -161,7 +162,8 @@ export async function sweepAbandoned(db: Db, rt: FilesRuntime, nowMs: number, ba
     await tombstone(tx, keysOf({ id: row.id, storageKey: null }), "upload", nowMs);
     return true;
   });
-  for (const row of done) await removeTemps(rt, row.id, "all");
+  // Under the upload's lock, like a cancel's: a piece being written finishes first (and then finds the row `gone`).
+  for (const row of done) await rt.uploadLocks.run(row.id, () => removeTemps(rt, row.id, "all"));
   return done.length;
 }
 
@@ -392,7 +394,9 @@ const PUT_NAME = /^put-[0-9a-f]+$/;
 
 /**
  * Pass 11: tmp/ entries older than tmpMaxAgeMs (by their modified time, on the files clock) whose id has no `uploading`
- * or `checking` row are deleted; a crashed put's put-<hex> too. Anything else in tmp/ is left alone and logged.
+ * or `checking` row are deleted; a crashed put's put-<hex> too. Anything else in tmp/ is left alone and logged. An entry
+ * that can't be removed is logged and tried again at the next daily run; the others still go. (A completion whose temp
+ * cleanup fails after its commit leaves its names for this pass.)
  */
 export async function sweepTemp(db: Db, rt: FilesRuntime, nowMs: number, log?: FastifyBaseLogger): Promise<number> {
   let root: string;
@@ -427,8 +431,12 @@ export async function sweepTemp(db: Db, rt: FilesRuntime, nowMs: number, log?: F
   let n = 0;
   for (const o of old) {
     if (o.id && live.has(o.id)) continue;
-    await rm(join(root, o.name), { force: true, maxRetries: 3, retryDelay: 20 });
-    n += 1;
+    try {
+      await rm(join(root, o.name), { force: true, maxRetries: 3, retryDelay: 20 });
+      n += 1;
+    } catch (err) {
+      log?.warn({ err, entry: o.name }, "files sweep: a tmp/ entry couldn't be removed; the next daily run tries again");
+    }
   }
   return n;
 }

@@ -73,7 +73,9 @@ export interface CutRoom {
 
 export const CUT_ROOMS: readonly CutRoom[] = [
   // The owner (TG 37039): "If you click on chess it shows the people playing chess and then it transitions into the
-  // chess game page." SPACES-SPEC 1.3's GAMES addresses: /games/chess (chess's lobby) and /games/m/:mid (a match). Only
+  // chess game page." SPACES-SPEC 1.3's GAMES addresses: /games/chess (chess's lobby) and /games/m/:mid (a match). G2
+  // (2026-12-04) built /games (the lobby), /games/new and /games/m/:mid: "/games/m/" is the live part of this room today,
+  // so opening a match from the lobby or anywhere else shows chess-night; "/games/chess" waits for a per-game lobby. Only
   // chess has matches so far: when a second game comes, a match's address doesn't say its game, so this needs the
   // match's kind (or the match page names its own room).
   { space: "games", place: "cut-games-chess", paths: ["/games/chess", "/games/m/"], label: "CHESS", name: "Chess" },

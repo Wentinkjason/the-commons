@@ -7,7 +7,18 @@
 // How to tell it works: `npm run typecheck -w apps/web`; the browser check draws a part (e2e/models.mjs).
 // What makes it stale: viewer.ts using a member not declared here (declare it, checked against
 // node_modules/three/src), a three upgrade that renames one, CAD11 adding GLTFLoader.
+// SPACES-SPEC G2 (2026-12-04): the chess board (games/board3d.ts) adds what it touches, each checked against
+// node_modules/three/src 0.187: Vector2, Vector3.project, Color.multiplyScalar, Object3D's shadows, scale and
+// userData, Group, Fog, the light's shadow camera, BoxGeometry, CylinderGeometry, MeshLambertMaterial,
+// MeshBasicMaterial, Matrix4, Quaternion, InstancedMesh, Raycaster, the renderer's shadowMap and PCFShadowMap
+// (PCFSoftShadowMap is removed in 0.187: three warns and uses PCF), and OrbitControls' auto-turn and polar limits.
 declare module "three" {
+  export const PCFShadowMap: number;
+  export class Vector2 {
+    constructor(x?: number, y?: number);
+    x: number; y: number;
+    set(x: number, y: number): this;
+  }
   export class Vector3 {
     constructor(x?: number, y?: number, z?: number);
     x: number; y: number; z: number;
@@ -20,8 +31,16 @@ declare module "three" {
     length(): number;
     lerpVectors(a: Vector3, b: Vector3, t: number): this;
     setFromSpherical(s: Spherical): this;
+    project(camera: Camera): this;
     toArray(): [number, number, number];
   }
+  export class Quaternion { constructor(x?: number, y?: number, z?: number, w?: number); }
+  export class Matrix4 {
+    constructor();
+    makeTranslation(x: number, y: number, z: number): this;
+    compose(position: Vector3, quaternion: Quaternion, scale: Vector3): this;
+  }
+  export class Fog { constructor(color: number, near?: number, far?: number); }
   export class Spherical {
     constructor(radius?: number, phi?: number, theta?: number);
     radius: number; phi: number; theta: number;
@@ -36,16 +55,25 @@ declare module "three" {
     getCenter(target: Vector3): Vector3;
     isEmpty(): boolean;
   }
-  export class Color { constructor(c?: number | string); }
+  export class Color {
+    constructor(c?: number | string);
+    multiplyScalar(s: number): this;
+  }
   export class Object3D {
     position: Vector3;
     rotation: { x: number; y: number; z: number };
+    scale: Vector3;
     visible: boolean;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    userData: Record<string, unknown>;
+    children: Object3D[];
     add(...o: Object3D[]): this;
     remove(...o: Object3D[]): this;
     updateMatrixWorld(force?: boolean): void;
   }
-  export class Scene extends Object3D { background: Color | null; }
+  export class Group extends Object3D { constructor(); }
+  export class Scene extends Object3D { background: Color | null; fog: Fog | null; }
   export class Camera extends Object3D {
     up: Vector3;
     lookAt(x: number | Vector3, y?: number, z?: number): void;
@@ -56,12 +84,21 @@ declare module "three" {
     updateProjectionMatrix(): void;
   }
   export class HemisphereLight extends Object3D { constructor(sky?: number, ground?: number, intensity?: number); }
-  export class DirectionalLight extends Object3D { constructor(color?: number, intensity?: number); }
+  export class DirectionalLight extends Object3D {
+    constructor(color?: number, intensity?: number);
+    shadow: {
+      mapSize: { set(w: number, h: number): void };
+      camera: { left: number; right: number; top: number; bottom: number; near: number; far: number; updateProjectionMatrix(): void };
+      bias: number;
+    };
+  }
   export class BufferGeometry {
     computeBoundingBox(): void;
     computeVertexNormals(): void;
     dispose(): void;
   }
+  export class BoxGeometry extends BufferGeometry { constructor(w?: number, h?: number, d?: number); }
+  export class CylinderGeometry extends BufferGeometry { constructor(radiusTop?: number, radiusBottom?: number, height?: number, radialSegments?: number); }
   export class Material {
     transparent: boolean;
     opacity: number;
@@ -71,10 +108,29 @@ declare module "three" {
   export class MeshStandardMaterial extends Material {
     constructor(p?: { color?: number; roughness?: number; metalness?: number; flatShading?: boolean });
   }
+  export class MeshLambertMaterial extends Material { constructor(p?: { color?: number }); }
+  export class MeshBasicMaterial extends Material {
+    constructor(p?: { color?: number; transparent?: boolean; opacity?: number; depthWrite?: boolean });
+  }
   export class Mesh extends Object3D {
     constructor(g?: BufferGeometry, m?: Material);
     geometry: BufferGeometry;
     material: Material;
+  }
+  export class InstancedMesh extends Mesh {
+    constructor(g: BufferGeometry, m: Material, count: number);
+    count: number;
+    instanceMatrix: { needsUpdate: boolean };
+    instanceColor: { needsUpdate: boolean } | null;
+    setMatrixAt(i: number, m: Matrix4): void;
+    setColorAt(i: number, c: Color): void;
+    computeBoundingSphere(): void;
+    dispose(): this;
+  }
+  export class Raycaster {
+    constructor();
+    ray: { origin: Vector3; direction: Vector3 };
+    setFromCamera(coords: Vector2, camera: Camera): void;
   }
   export class GridHelper extends Object3D {
     constructor(size?: number, divisions?: number, color1?: number, color2?: number);
@@ -85,6 +141,7 @@ declare module "three" {
   export class WebGLRenderer {
     constructor(p?: { canvas?: HTMLCanvasElement; antialias?: boolean; powerPreference?: string; alpha?: boolean; failIfMajorPerformanceCaveat?: boolean });
     domElement: HTMLCanvasElement;
+    shadowMap: { enabled: boolean; type: number };
     setPixelRatio(r: number): void;
     setSize(w: number, h: number, updateStyle?: boolean): void;
     setClearColor(c: number, alpha?: number): void;
@@ -113,6 +170,10 @@ declare module "three/examples/jsm/controls/OrbitControls.js" {
     screenSpacePanning: boolean;
     minDistance: number;
     maxDistance: number;
+    minPolarAngle: number;
+    maxPolarAngle: number;
+    autoRotate: boolean;
+    autoRotateSpeed: number;
     update(): boolean;
     addEventListener(type: "change" | "start" | "end", fn: () => void): void;
     removeEventListener(type: "change" | "start" | "end", fn: () => void): void;

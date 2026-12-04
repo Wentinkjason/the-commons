@@ -156,6 +156,7 @@ export class ByteWriter {
     let done = 0;
     while (done < this.n) {
       const { bytesWritten } = await this.fh.write(this.buf, done, this.n - done);
+      if (!(bytesWritten > 0)) throw new Error("files: a write wrote no bytes"); // never loop forever on a stuck write
       done += bytesWritten;
     }
     this.written += this.n;

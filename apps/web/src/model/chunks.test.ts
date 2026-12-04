@@ -8,6 +8,8 @@
 // How to tell it works: `npm test -w apps/web` (about 10 s for the build). Markers are three's own property names
 // (isWebGLRenderer, isMeshStandardMaterial, isBufferGeometry), which survive minifying.
 // What makes it stale: three renaming those flags; CAD11 adding GLTFLoader (still lazy, still checked here).
+// SPACES-SPEC G2 (2026-12-04): also no chess.js in the main chunk (its DEFAULT_POSITION string is the marker), the GAMES
+// pages in a chunk of their own with no three, and the 3D chess board (games/board3d.ts) in a chunk of its own.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,7 +65,22 @@ describe("the model viewer's chunks (MODEL-DOCS-SPEC CAD1d scan test)", () => {
     expect(threeChunks.length).toBeGreaterThan(0);
     for (const f of threeChunks) for (const bad of FORBIDDEN) expect(read(f).includes(bad), `${f} holds ${bad}`).toBe(false);
 
+    // SPACES-SPEC G2: the GAMES pages are their own chunk (chess.js with them, never in the shell's first load), and the
+    // 3D board is another, reached by import() from the board: three is in neither the main chunk nor the games page's.
+    const CHESS_MARK = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"; // chess.js's DEFAULT_POSITION
+    for (const key of seen) expect(read(manifest[key].file).includes(CHESS_MARK), `${key} (${manifest[key].file}) holds chess.js`).toBe(false);
+    // (Rollup may key it by its chunk name: the 3D board's chunk imports the pieces from it.)
+    const games = Object.entries(manifest).find(([k, v]) => k.endsWith("src/games/GamesCenter.tsx") || /(^|\/)GamesCenter-[\w-]+\.js$/.test(v.file));
+    expect(games, "the games pages are their own chunk").toBeTruthy();
+    expect(hasThree(games![1].file)).toBe(false);
+    const gamesStatic = new Set<string>();
+    const walkGames = (key: string) => { for (const k of manifest[key]?.imports ?? []) if (!gamesStatic.has(k)) { gamesStatic.add(k); walkGames(k); } };
+    walkGames(games![0]);
+    for (const key of gamesStatic) expect(hasThree(manifest[key].file), `the games pages import ${key} statically, which holds three`).toBe(false);
+    const board = Object.entries(manifest).find(([k]) => k.endsWith("src/games/board3d.ts"));
+    expect(board, "the 3D board is its own chunk").toBeTruthy();
+
     const size = (f: string) => { const b = readFileSync(join(out, f)); return `${b.length} bytes, ${gzipSync(b, { level: 9 }).length} gzip -9`; };
-    console.log(`chunks: main ${entry.file} ${size(entry.file)}; model page ${page![1].file} ${size(page![1].file)}; three ${threeChunks.map((f) => `${f} ${size(f)}`).join("; ")}`);
+    console.log(`chunks: main ${entry.file} ${size(entry.file)}; model page ${page![1].file} ${size(page![1].file)}; games ${games![1].file} ${size(games![1].file)}; board3d ${board![1].file} ${size(board![1].file)}; three ${threeChunks.map((f) => `${f} ${size(f)}`).join("; ")}`);
   }, 180_000);
 });

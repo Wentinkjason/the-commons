@@ -64,10 +64,11 @@ export async function adminUsage(ctx: Ctx, rt: FilesRuntime, sweeper: FileSweepe
   const level = rt.diskLevel();
   const bytes = site?.bytes ?? 0;
   // unavailable: the folder isn't this database's (every file route 503s); low: the disk's second level or past (sweep
-  // now, alarm; at the third pieces stop too); stopped: new uploads stop (the disk's first level, or the site ceiling).
+  // now, alarm; at the third pieces stop too); stopped: new uploads stop (the disk's first level, the site ceiling, or no
+  // disk reading for diskStaleMs: files/runtime.ts diskFresh).
   const state: AdminFilesUsage["state"] = !rt.available() ? "unavailable"
     : level >= 2 ? "low"
-      : level === 1 || bytes >= rt.limits.siteBytes ? "stopped" : "ok";
+      : level === 1 || !rt.diskFresh() || bytes >= rt.limits.siteBytes ? "stopped" : "ok";
   const health = sweeper?.health;
   return {
     bytes, maxBytes: rt.limits.siteBytes, files: site?.n ?? 0,

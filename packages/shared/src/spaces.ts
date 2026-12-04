@@ -109,7 +109,8 @@ export const SPACES: readonly Space[] = [
     ],
   },
   {
-    id: "games", label: "GAMES", name: "Games", root: "/games", paths: ["/games"], order: 5, live: false,
+    // SPACES-SPEC G2 (2026-12-04): live (the lobby, NEW GAME and the match page, apps/web/src/games/).
+    id: "games", label: "GAMES", name: "Games", root: "/games", paths: ["/games"], order: 5, live: true,
     mark: { kind: "word", word: "MOVE" },
     icon: [
       "............",

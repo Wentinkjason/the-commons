@@ -23,6 +23,8 @@
 // Merge seam (2026-12-02, run 3's composer drafts): the same two moments also remove this tab's kept drafts
 // (components/composer-draft.ts forgetDrafts: the commons.draft.* keys in sessionStorage, which hold the person's id,
 // a room id and what they had typed). localStorage and sessionStorage are two stores, so each is passed on its own.
+// 2026-12-04: the same two moments forget the document drafts (live/doc-drafts.ts forgetDocDrafts: the
+// commons.docDraft.* keys in localStorage, changes to a document not yet acknowledged by the server, with the person's id).
 import type { Me } from "@commons/shared";
 import type { CommonsApi } from "./client";
 import { ApiRequestError } from "./errors";
@@ -30,6 +32,7 @@ import { browserStore, forgetSeen, type ForgetStore } from "../live/seen-visibil
 import { browserTabStore, forgetDrafts } from "../components/composer-draft";
 import { forgetLastRoom } from "../components/spine-state";
 import { forgetFloatChat } from "../components/float-chat-state";
+import { forgetDocDrafts } from "../live/doc-drafts";
 
 /** Waits between /me re-checks that got no answer about the session (network error, 5xx); the last one repeats. */
 export const SESSION_RECHECK_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
@@ -69,6 +72,7 @@ export function watchSessionEnd(
         if (e instanceof ApiRequestError && e.status === 401) {
           checking = false;
           forgetSeen(store);
+          forgetDocDrafts(store);
           forgetDrafts(tabStore);
           forgetLastRoom(tabStore);
           forgetFloatChat(store);
@@ -129,6 +133,7 @@ export async function signOut(
   await api.logout();
   watch()?.sessionChanged();
   forgetSeen(store);
+  forgetDocDrafts(store);
   forgetDrafts(tabStore);
   forgetLastRoom(tabStore);
   forgetFloatChat(store);

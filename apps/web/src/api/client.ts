@@ -23,6 +23,7 @@
 // D3 (2026-12-03): the doc calls (D1b's routes and D2's large-change and state routes), sendOp for doc frames, and
 // onSocketClose so the doc page can tell close 4008 (docs opened on a ninth connection) from a plain drop.
 // SPACES-SPEC L1b (2026-12-04): CommonsApi extends api/library.ts LibraryApi (the L1a routes; mock: api/mock-library.ts).
+// SPACES-SPEC G2 (2026-12-04): CommonsApi extends api/games.ts GamesApi (G1's routes; mock: api/mock-games.ts).
 import type {
   AgentView,
   AuditPage,
@@ -83,6 +84,7 @@ import { filesNotBuilt, type FilesApi } from "./files";
 import { httpFiles } from "./files-http";
 import { httpModels } from "./models-http";
 import { httpLibrary, type LibraryApi } from "./library"; // SPACES-SPEC L1b
+import { httpGames, type GamesApi } from "./games"; // SPACES-SPEC G2
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -106,7 +108,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -713,6 +715,7 @@ export const httpApi: CommonsApi = {
   ...httpFiles,
   filesConfig: () => (HTTP_FILES_READY ? httpFiles.filesConfig() : Promise.resolve({ enabled: false })),
   ...httpLibrary(API_BASE), // SPACES-SPEC L1b: the L1a routes (api/library.ts)
+  ...httpGames(API_BASE, request), // SPACES-SPEC G2: G1's routes (api/games.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
