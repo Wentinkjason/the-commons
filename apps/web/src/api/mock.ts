@@ -41,7 +41,9 @@ import { mockBeta } from "./mock-beta";
 import { checkProfilePatch, profilesMock } from "./mock-profiles";
 import { mockNumbers } from "./mock-numbers";
 import { phase3NotBuilt } from "./phase3";
+import { modelsNotBuilt } from "./models";
 import { filesNotBuilt } from "./files";
+import { mockFiles, mockFilesOn } from "./mock-files";
 import { mockBoards } from "./mock-boards";
 import { mockDocs } from "./mock-docs";
 
@@ -374,6 +376,13 @@ const docs = mockDocs({
   emit: (event, roomId, data) => emit(event, roomId, data),
 });
 
+// UPLOADS-SPEC F1f part 1 (2026-12-03): the upload calls with Blobs in memory (mock-files.ts), off unless
+// localStorage commons.mock.files = "1" (as the API with FILES_ENABLED off: 404 Not found, {enabled: false}).
+const files = mockFiles({
+  enabled: mockFilesOn, meId: ME_ID,
+  room: (id) => { const r = findRoom(id); return { dm: r.dm, myRole: r.myRole, people: r.members.filter((x) => !x.isAgent).length }; },
+});
+
 const profiles = profilesMock({
   meId: ME_ID, me: () => me, myRooms: () => rooms, otherRooms: () => elsewhere, member: (id) => Object.values(P).find((p) => p.id === id) as RoomMember | undefined,
   myAgents: () => myAgents.map((a) => a.view), wait, requireSession,
@@ -437,7 +446,9 @@ function announceMyProfile() {
 export const mockApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError; only M6 and P4 give the mock behaviour.
   ...phase3NotBuilt(),
-  ...filesNotBuilt(), // UPLOADS-SPEC F1a: stubs until F1f (Blobs in memory, the shared limits and sentences)
+  ...modelsNotBuilt(), // MODEL-DOCS-SPEC CAD1a: stubs until CAD1d (a seeded model with three builds, two steps and a final)
+  ...filesNotBuilt(), // UPLOADS-SPEC F1a: stubs; F1f part 1 builds the upload calls below (removal and the admin's stay stubs)
+  ...files.api,
   ...boards, // PHASE3-SPEC B2b: the board methods follow the API's rules (the rest of Phase 3 stays stubbed)
   ...docs.api, // D3: the doc methods too
   isMock: true,
@@ -611,7 +622,9 @@ export const mockApi: CommonsApi = {
     await wait(60); requireSession();
     const r = findRoom(id);
     const body = req.body.trim();
-    if (!body) throw new ApiRequestError(400, "empty", "Message is empty.");
+    // F1f part 1: attachments (checked before anything is written); a message with a picture may have no text.
+    const attaching = req.attachments !== undefined ? files.checkAttach(id, req.attachments) : undefined;
+    if (!body && !attaching) throw new ApiRequestError(400, "empty", "Message is empty.");
     if (body.length > 4000) throw new ApiRequestError(400, "too_long", "Messages max out at 4000 characters.");
     // A3 mentions by id, as the real API: at most MAX_MENTIONS, each a current member of the room.
     const mentions = req.mentions ?? [];
@@ -626,6 +639,7 @@ export const mockApi: CommonsApi = {
     // As the API: the agents mentioned by id ride on the message, so the highlight can show them (review of run 2).
     const agentIds = [...new Set(mentions.filter((x) => x.type === "agent").map((x) => x.id))].sort();
     if (agentIds.length) v.agentMentions = agentIds;
+    if (attaching) v.attachments = attaching.stamp(v.id);
     r.lastReadMessageId = v.id;
     maybeAgentReply(r, mentions, v.id);
     return clone(v);

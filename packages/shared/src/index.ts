@@ -40,6 +40,13 @@ export const EVENTS = [
   "file.removed", // data = FileRemovedEvent
   "file.restored", // data = FileRestoredEvent
   "file.updated", // data = FileUpdatedEvent (a description changed)
+  // Models (MODEL-DOCS-SPEC CAD1a; data shapes in models.ts). Room events; an agent socket gets them only once CAD1c
+  // registers the hub's "model." visibility hook (models/live.ts modelVisibility).
+  "model.build", // data = ModelBuildEvent (a build ready or failed)
+  "model.build.updated", // data = ModelBuildEvent (kept, label, removed)
+  "model.step", // data = ModelStepEvent
+  "model.step.removed", // data = ModelStepRemovedEvent
+  "model.claim", // data = ModelClaimEvent (CAD2)
   // later phases (card.updated is Phase 3's too: data = CardSummary, an archive is `archived: true`)
   "card.updated",
   "game.state",
@@ -106,6 +113,15 @@ export const PICTURES_SOON = "Pictures are coming soon; paste a link for now.";
 // Files (UPLOADS-SPEC F1a, 2026-12-03): views, upload shapes, FILE_LIMITS and every sentence (files.ts).
 export * from "./files.js";
 import type { FileView, FileRemovedBy } from "./files.js";
+// ---- Models (MODEL-DOCS-SPEC CAD1a, 2026-12-03): the model, build, step and timeline views, the route shapes, the
+// events' data, MODEL_LIMITS and every sentence (models.ts). The inline additions elsewhere in this file, each marked
+// "MODEL-DOCS-SPEC CAD1a": EVENTS' model.* names, DocKind's "model", CreateDocRequest.lang, DocSummary.model.
+export * from "./models.js";
+import type { ModelDocSummary, ModelLang } from "./models.js";
+// ---- end of the models block
+// Tabletop T1a (2026-12-03): dice notation, the stored form and the refusal sentences (dice.ts).
+export * from "./dice.js";
+import { diceBody } from "./dice.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -228,6 +244,7 @@ export interface DrawnSystemLine { kind: DrawnSystemLineKind; actor: Author }
 /** PHASE3-SPEC B1: the kinds of stored system line. */
 export const SYSTEM_LINE_KINDS = [
   "board.created", "card.created", "card.moved", "card.assigned", "card.archived", "doc.created", "doc.deleted", "doc.restored", "doc.edited",
+  "dice.rolled", // TABLETOP-SPEC T1a: a roll the server made (tabletop/dice.ts rollDice is its only writer)
 ] as const;
 export type StoredSystemLineKind = (typeof SYSTEM_LINE_KINDS)[number];
 /**
@@ -244,13 +261,21 @@ export interface StoredSystemLine {
   docId?: string;
   assignee?: MentionRef;
   count?: number;
+  /** TABLETOP-SPEC T1a, dice.rolled: the roll in its normal form (normalDice), e.g. "1d20+3 adv". */
+  dice?: string;
+  /** dice.rolled: one array of faces per dice term, in order (advantage's one term holds both d20s). */
+  rolls?: number[][];
+  /** dice.rolled: the total by the expression's rule; any whole number (1d4-5 can be 0 or below). */
+  total?: number;
 }
 /**
  * PHASE3-SPEC B1 (2026-12-02): the fields each stored kind carries, every one required, and nothing else: ids (`*Id`),
  * the card's number, the assignee as {type, id}, and doc.edited's `count` (agents' edits in the window). The API refuses
  * a line with a missing, extra or ill-typed field, so no title, column name or other member text can ride on one.
+ * TABLETOP-SPEC T1a: dice.rolled carries the roll's normal form, its faces and its total (numbers only).
  */
-export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly (Exclude<keyof StoredSystemLine, "kind">)[]>> = {
+export type SystemLineField = Exclude<keyof StoredSystemLine, "kind">;
+export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly SystemLineField[]>> = {
   "board.created": ["boardId"],
   "card.created": ["boardId", "cardId", "cardNumber"],
   "card.moved": ["boardId", "cardId", "cardNumber", "fromColumnId", "toColumnId"],
@@ -260,7 +285,27 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   "doc.deleted": ["docId"],
   "doc.restored": ["docId"],
   "doc.edited": ["docId", "count"],
+  "dice.rolled": ["dice", "rolls", "total"],
 };
+/**
+ * TABLETOP-SPEC T1a (2026-12-03): the field model, widened. Each field has one type, checked by the API's systemLineOf:
+ * `id` a uuid (stored lowercase), `actor` exactly {type, id}, `count` a whole number from 1, `dice` a roll in its normal
+ * form (normalDice of its own parse), `faces` a list of lists of whole numbers (number[][]), `int` any safe whole number,
+ * `word` one word from the field's fixed list (SYSTEM_LINE_WORDS; T3's `check`). B1's kinds keep exactly their fields
+ * and types, every one required.
+ */
+export type SystemLineFieldType = "id" | "actor" | "count" | "dice" | "faces" | "int" | "word";
+export const SYSTEM_LINE_FIELD_TYPES: Readonly<Record<SystemLineField, SystemLineFieldType>> = {
+  boardId: "id", cardId: "id", cardNumber: "count", fromColumnId: "id", toColumnId: "id", docId: "id", assignee: "actor",
+  count: "count", dice: "dice", rolls: "faces", total: "int",
+};
+/** The fixed lists of `word` fields (none yet: T3's `check` is the first). */
+export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = {};
+/**
+ * Fields a kind may carry or leave out (typed as in SYSTEM_LINE_FIELD_TYPES when present). None yet: T2 adds `tableId`
+ * and T3 `check` to dice.rolled here. Every field in SYSTEM_LINE_FIELDS is required.
+ */
+export const SYSTEM_LINE_OPTIONAL_FIELDS: Readonly<Partial<Record<StoredSystemLineKind, readonly SystemLineField[]>>> = {};
 /**
  * PHASE3-SPEC B1: a stored line's `body`, a fixed sentence from its kind and card number ("card #12 moved"), for readers
  * that don't draw the line from its ids (an agent, a notification excerpt). Never a title or any other member text.
@@ -277,6 +322,7 @@ export function systemLineBody(s: StoredSystemLine): string {
     case "doc.deleted": return "doc deleted";
     case "doc.restored": return "doc restored";
     case "doc.edited": return `doc edited (${s.count} ${s.count === 1 ? "edit" : "edits"})`;
+    case "dice.rolled": return `rolled ${diceBody(s.dice ?? "", s.rolls ?? [], s.total ?? 0)}`;
   }
 }
 /** PHASE3-SPEC B1: what a hidden line pages as (with `hidden: true` and `system: {kind: "hidden"}`). */
@@ -1009,7 +1055,8 @@ export interface CreateCommentRequest { body: string; mentions?: MentionRef[] }
 
 // ---- Docs (D1a-D7)
 
-export type DocKind = "markdown" | "mermaid" | "chart" | "canvas";
+/** MODEL-DOCS-SPEC CAD1a: "model" (refused by the API while models are off; CAD1c creates them). */
+export type DocKind = "markdown" | "mermaid" | "chart" | "canvas" | "model";
 export const DOC_TITLE_MAX = 120;
 export const DOC_TEXT_MAX = 200_000;
 export const MERMAID_TEXT_MAX = 20_000;
@@ -1043,11 +1090,14 @@ export interface DocSummary {
   createdBy: Author;
   updatedBy: Author;
   updatedAt: string;
+  /** MODEL-DOCS-SPEC CAD1a contract (CAD1c fills it from rows): a model's lang and latest build, for the DOCS list. */
+  model?: ModelDocSummary;
 }
 export interface DocsPage { docs: DocSummary[] }
 /** doc.created, doc.updated, doc.deleted: metadata only, never the text. */
 export interface DocEvent { id: string; kind: DocKind; title: string; version: number; updatedBy: Author; updatedAt: string }
-export interface CreateDocRequest { kind: DocKind; title: string; text?: string }
+/** `lang`: MODEL-DOCS-SPEC CAD1a contract, kind `model` only; refused as an unknown field until CAD1c takes it. */
+export interface CreateDocRequest { kind: DocKind; title: string; text?: string; lang?: ModelLang }
 export interface PutDocTextRequest { text: string; baseVersion: number }
 export interface UpdateDocRequest { title?: string; agentsWrite?: boolean }
 /** POST /docs/:id/edits (1..20, all or none): each `find` must occur exactly once when applied. */

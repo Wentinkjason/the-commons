@@ -32,6 +32,9 @@
 // disk check at start and every 30 s (files/runtime.ts).
 // Phase 3 D2 (2026-12-03): live co-editing (docs/socket.ts DocLive): the hub's "doc." ops, POST /docs/:id/updates, the
 // bus's doc channel, and a timer calling its sweep() every DOC_LIVE_SWEEP_MS (typing's coalesced doc.updated).
+// Models (MODEL-DOCS-SPEC CAD1a, 2026-12-03): BuildAppOptions.models (absent = off; buildApp never reads MODELS_ENABLED,
+// server.ts and dev-server.ts do), the model routes (models/routes.ts, registered either way: the edge's 404 while off),
+// and the switch handed to the docs plugin (a model doc can't be created while off).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -74,6 +77,8 @@ import { msClock, realClock, type Clock } from "./core/clock.js";
 import { recordRoutes } from "./core/route-table.js";
 import { FilesRuntime, type FilesOptions } from "./files/runtime.js";
 import { filesPlugin } from "./files/routes.js";
+import { modelsPlugin, type ModelsOptions } from "./models/routes.js";
+import { tabletopPlugin } from "./tabletop/routes.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -179,6 +184,11 @@ export interface BuildAppOptions {
    * `{store, now?, limits?, disk?}` (files/runtime.ts FilesOptions); tests pass testing/files.ts testFiles().files.
    */
   files?: FilesOptions;
+  /**
+   * MODEL-DOCS-SPEC CAD1a: models. Absent or `{enabled: false}` = off: every model route is the edge's 404 and D1b's
+   * create refuses kind `model`; a model doc already stored still reads as text.
+   */
+  models?: ModelsOptions;
   /** PHASE3-SPEC D2: live co-editing's limits (docs/socket.ts DOC_LIVE_LIMITS); tests lower some. */
   docLive?: DocLiveOptions;
 }
@@ -352,7 +362,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // D2: live co-editing on the same store; its ops join the hub below (onHub), its REST update route the docs plugin.
     const docLive = new DocLive(ctx, docStore, opts.docLive);
     app.decorate("docLive", docLive); // tests reach its sweep() and counters (docs/socket.test.ts)
-    app.register(docsPlugin, { ctx, store: docStore, live: docLive });
+    app.register(docsPlugin, { ctx, store: docStore, live: docLive, models: opts.models?.enabled === true });
+    // MODEL-DOCS-SPEC CAD1a: the model routes, always registered (the edge's 404 while models are off).
+    app.register(modelsPlugin, { ctx, models: opts.models });
+    // TABLETOP-SPEC T1a: dice the server rolls, POST /rooms/:id/rolls (tabletop/routes.ts; MCP roll_dice calls the same).
+    app.register(tabletopPlugin, ctx);
     const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
     let docSweep: ReturnType<typeof setInterval> | undefined;
     let liveSweep: ReturnType<typeof setInterval> | undefined;
@@ -377,6 +391,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // UPLOADS-SPEC F1a: the file routes, always registered; with files on, the sentinel and the disk are read at start
     // (never failing startup) and every 30 s.
     const filesRuntime = opts.files ? new FilesRuntime(opts.files, now) : undefined;
+    app.decorate("filesRuntime", filesRuntime ?? null); // F1c: tests read its in-flight counters (files/gates.test.ts)
     app.register(filesPlugin, { ctx, runtime: filesRuntime });
     if (filesRuntime) {
       app.addHook("onReady", async () => filesRuntime.start(opts.db!, app.log));

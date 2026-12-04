@@ -5,6 +5,8 @@
 // Stale when: the store moves off postgres-js, or another entry point appears (it needs closeOnSignals too).
 // Files (UPLOADS-SPEC F1a): FILES_ENABLED (default off; 1 or true turns it on) with FILES_DIR (the folder, required when
 // on) and FILES_SITE_MAX_BYTES (optional); a value that can't be read stops the server (files/runtime.ts filesFromEnv).
+// Models (MODEL-DOCS-SPEC CAD1a): MODELS_ENABLED, default off here (1 or true turns it on); a value that can't be read
+// stops the server (models/routes.ts modelsFromEnv). Off: every model route is the plain 404.
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { buildApp } from "./app.js";
@@ -13,6 +15,7 @@ import { closeOnSignals } from "./shutdown.js";
 import { signupModeFromEnv } from "./beta/config.js";
 import type { SignupMode } from "@commons/shared";
 import { filesFromEnv, type FilesOptions } from "./files/runtime.js";
+import { modelsFromEnv, type ModelsOptions } from "./models/routes.js";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -46,8 +49,15 @@ try {
   console.error((err as Error).message);
   process.exit(1);
 }
+let models: ModelsOptions;
+try {
+  models = modelsFromEnv(process.env, false);
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
 const port = Number(process.env.PORT ?? 3000);
-const app = buildApp({ db, signupMode, files });
+const app = buildApp({ db, signupMode, files, models });
 closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {
   app.log.error(err);

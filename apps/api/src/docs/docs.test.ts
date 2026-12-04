@@ -27,6 +27,7 @@ import { LoginLimiter } from "../accounts/rate-limit.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
 import { registeredBuckets } from "../core/limits.js";
 import { ROUTE_TABLE } from "../core/route-table.js";
+import { isModelRoute } from "../models/routes.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { InProcessBus } from "../live/bus.js";
@@ -683,7 +684,8 @@ describe("D1b: what docs/AGENTS.md says about docs today", () => {
     const section = guide.slice(guide.indexOf("## Docs over REST"));
     expect(section.length).toBeGreaterThan(200);
     // The four agent doors are the table's agent-flagged doc rows, and nothing else of docs is.
-    const agentDocRows = ROUTE_TABLE.filter((r) => /\/docs\b/.test(r.url) && r.agents).map((r) => `${r.method} ${r.url}`).sort();
+    // MODEL-DOCS-SPEC CAD1a: the model routes under /docs/:id aren't built yet (CAD1e writes "Working on a model").
+    const agentDocRows = ROUTE_TABLE.filter((r) => /\/docs\b/.test(r.url) && r.agents && !isModelRoute(r.method, r.url)).map((r) => `${r.method} ${r.url}`).sort();
     expect(agentDocRows).toEqual(["GET /api/v1/docs/:id", "GET /api/v1/rooms/:id/docs", "POST /api/v1/rooms/:id/docs", "PUT /api/v1/docs/:id/text"]);
     for (const row of agentDocRows) expect(section).toContain(`\`${row}\``);
     expect(section).toContain(`404 ${DOC_NOT_FOUND}`);

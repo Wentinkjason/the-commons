@@ -15,6 +15,7 @@ import { testDb } from "../testing/db.js";
 import { person, roomWith } from "../testing/people.js";
 import { closeBodySchema } from "./edge.js";
 import { FILE_ROUTES } from "../files/routes.js";
+import { isModelRoute } from "../models/routes.js";
 
 const WRITE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const ID = "00000000-0000-4000-8000-000000000000";
@@ -62,7 +63,9 @@ describe("test crew run 3, bug 3: unknown body keys are refused on every write r
       // UPLOADS-SPEC F1a: this app has files off, so every file route is the edge's 404 before its body is read. F1c-F1e
       // give each its body schema (and this walk an app with files on) as they build them.
       const filesOff = FILE_ROUTES.some((f) => f.method === r.method && f.url === r.url) && res.statusCode === 404 && res.json().error === "Not found";
-      if (!ok && !agentOnly && !filesOff) missed.push(`${r.method} ${r.url}: ${res.statusCode} ${res.body}`);
+      // MODEL-DOCS-SPEC CAD1a: the same for the model routes (models off here); CAD1c gives each its body schema.
+      const modelsOff = isModelRoute(r.method, r.url) && res.statusCode === 404 && res.json().error === "Not found";
+      if (!ok && !agentOnly && !filesOff && !modelsOff) missed.push(`${r.method} ${r.url}: ${res.statusCode} ${res.body}`);
     }
     expect(missed).toEqual([]);
   });

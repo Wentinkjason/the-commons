@@ -29,6 +29,7 @@ const DM_NO_DOCS = "A direct message has no docs";
 const CANT_WORK = "You can't change boards or docs in this room";
 const DOC_KIND_RULE = "kind must be markdown, mermaid or chart";
 const NO_CANVAS_YET = "Canvas docs are not built yet";
+const NO_MODEL_YET = "Model docs are not built yet";
 const DOC_TITLE_EMPTY = "Doc title can't be empty";
 const DOC_TITLE_LONG = `Doc titles max out at ${DOC_TITLE_MAX} characters`;
 const AGENTS_WRITE_MODS_ONLY = "Only the room owner or a mod can turn agents' writes on or off";
@@ -116,8 +117,10 @@ function titleOf(raw: unknown): string {
   return t;
 }
 
-function kindOf(raw: unknown): Exclude<DocKind, "canvas"> {
+function kindOf(raw: unknown): Exclude<DocKind, "canvas" | "model"> {
   if (raw === "canvas") refuse(400, NO_CANVAS_YET);
+  // MODEL-DOCS-SPEC CAD1a: the API's answer with models on, until CAD1c (CAD1d gives the mock its seeded model).
+  if (raw === "model") refuse(400, NO_MODEL_YET);
   if (raw === "markdown" || raw === "mermaid" || raw === "chart") return raw;
   return refuse(400, DOC_KIND_RULE);
 }

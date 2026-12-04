@@ -51,6 +51,8 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         take_card: [{ cardId: w.cardId, release: true }, "404: Card not found"],
         list_card_comments: [{ cardId: w.cardId }, "404: Card not found"],
         comment_on_card: [{ cardId: w.cardId, body: "after the end" }, "404: Card not found"],
+        // TABLETOP-SPEC T1a: a roll in the deleted room, as REST's.
+        roll_dice: [{ ...room, dice: "1d20" }, "404: Room not found"],
         // No room in them: they answer and never name the room.
         whoami: [{}, null],
         list_rooms: [{}, null],

@@ -24,6 +24,10 @@
 // Followers (2026-12-03): also the card's agent maker and the agents with a comment on it that is not removed.
 // D1b (2026-12-03): doc writes rank their docs row as step 3c (rank 5): the room first (KEY SHARE; a create and a
 // restore NO KEY UPDATE), the docs row FOR UPDATE (or the store's seq UPDATE) after it, and nothing of steps 1-3 after.
+// UPLOADS-SPEC F1c (2026-12-03): an upload's start takes the room FOR KEY SHARE, then the files quota lock (an advisory
+// lock, FILES_QUOTA_LOCK), then its sums, then its insert; with the lock call deleted, its case fails.
+// TABLETOP-SPEC T1a (2026-12-03): a roll is postSystemLine's order inside its own transaction (lockLineParties, then
+// insertSystemLine), with its audit row after the insert.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -46,6 +50,7 @@ import { deleteRoom, restoreRoom } from "../rooms/delete.js";
 import { joinPublicRoom, setRoomVisibility } from "../rooms/public.js";
 import { mintSiteInvite } from "../beta/site-invites.js";
 import { hideMessage, postSystemLine } from "../chat/system-lines.js";
+import { rollDice } from "../tabletop/dice.js";
 import {
   createBoard, createColumn, deleteColumn, getBoard, listBoards, moveColumn, updateBoard, updateColumn,
 } from "../boards/service.js";
@@ -54,6 +59,13 @@ import { assignCard, unassignCard } from "../boards/assignees.js";
 import { createComment, deleteComment, editComment } from "../boards/comments.js";
 import { DocStore } from "../docs/store.js";
 import { createDoc, deleteDoc, putDocText, restoreDoc, updateDoc } from "../docs/service.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FILES_QUOTA_LOCK } from "../chat/service.js";
+import { FilesRuntime, HALF_USED_DISK } from "../files/runtime.js";
+import { LocalDiskStore } from "../files/local-store.js";
+import { startUpload } from "../files/uploads.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -186,6 +198,26 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
       roomId, actor: { type: "agent", id: agentId }, system: { kind: "doc.edited", docId: roomId, count: 2 },
     }, fail));
     expect(byAgent.map((l) => l.rank)).toEqual([0, 1, 3]);
+  });
+
+  it("rollDice (TABLETOP-SPEC T1a): room KEY SHARE, the agent, the member rows, then the message-order lock and the insert, one transaction", async () => {
+    const { o, p, roomId } = await fixture();
+    const agentId = await agentIn(p, roomId);
+    const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits() } as never;
+    for (const actor of [me(o), { type: "agent" as const, id: agentId }]) {
+      const got = await inOrder(`rollDice (${actor.type})`, () => rollDice(full, actor, roomId, { dice: "2d6+1" }, {}));
+      expect(got.map((l) => l.rank), actor.type).toEqual(actor.type === "agent" ? [0, 1, 3] : [0, 3]);
+      expect(got[0].sql).toContain("for key share");
+      const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+      // (drizzle's logger doesn't log BEGIN/COMMIT; that the line and its audit row land together or not at all is
+      // tabletop/dice.test.ts "a failing insert".)
+      const order = q.findIndex((s) => s.includes("pg_advisory_xact_lock"));
+      const insert = q.findIndex((s) => s.startsWith(`insert into "messages"`));
+      const auditRow = q.findIndex((s) => s.startsWith(`insert into "audit_log"`));
+      expect(order).toBeGreaterThan(q.findIndex((s) => s === got[got.length - 1].full));
+      expect(insert).toBe(order + 2);
+      expect(auditRow, "the audit row after the insert").toBeGreaterThan(insert);
+    }
   });
 
   it("hideMessage takes only the room FOR KEY SHARE, first (PHASE3-SPEC B1)", async () => {
@@ -488,6 +520,33 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     const join = await inOrder("joinPublicRoom", () => joinPublicRoom(full(), me(q), roomId, new LoginLimiter(), {}));
     expect(join.map((l) => l.rank)).toEqual([0]);
     expect(join[0].sql).toContain("for key share");
+  });
+
+  it("an upload's start (UPLOADS-SPEC F1c): the room FOR KEY SHARE, then the quota lock, then the sums, then the insert", async () => {
+    const { o, roomId } = await fixture();
+    const root = mkdtempSync(join(tmpdir(), "commons-lock-files-"));
+    try {
+      const rt = new FilesRuntime({ store: new LocalDiskStore(root), disk: { probe: async () => HALF_USED_DISK }, limits: { checkEveryMs: 0 } });
+      const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits(), now: () => new Date() } as never;
+      const got = await inOrder("startUpload", () => startUpload(full, rt, me(o), roomId, { size: 1000 }, {}));
+      expect(got.map((l) => l.rank)).toEqual([0]);
+      expect(got[0].sql).toContain("for key share");
+      const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+      const share = q.findIndex((s) => s === got[0].full);
+      const lock = q.findIndex((s) => s.includes(`pg_advisory_xact_lock(${FILES_QUOTA_LOCK})`));
+      const sums = q.map((s, i) => (/ from "files"/.test(s) && /\bsum\(/.test(s) ? i : -1)).filter((i) => i >= 0);
+      const insert = q.findIndex((s) => s.startsWith(`insert into "files"`));
+      expect(lock, "the quota lock").toBeGreaterThan(share);
+      expect(q[lock - 1]).toContain("set_config('lock_timeout'");
+      expect(q[lock + 1]).toContain("set_config('lock_timeout'");
+      expect(sums.length, "the sums").toBeGreaterThanOrEqual(2);
+      expect(Math.min(...sums), "every sum after the lock").toBeGreaterThan(lock);
+      expect(insert, "the insert after every sum").toBeGreaterThan(Math.max(...sums));
+      // Nothing that holds the quota lock waits on a file row (core/common.ts): no files row is locked in this call.
+      expect(q.some((s) => / from "files"/.test(s) && / for (update|no key update|share|key share)\b/.test(s))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

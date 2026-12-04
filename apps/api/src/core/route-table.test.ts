@@ -17,6 +17,7 @@ import { person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
 import { FILE_ROUTES } from "../files/routes.js";
+import { MODEL_ROUTES, isModelRoute } from "../models/routes.js";
 import { PRE_PHASE3_ROUTES, ROUTE_TABLE, appRoutes, checkRouteTable, routeKey, type RouteRecord, type RouteRow } from "./route-table.js";
 
 let db: Db;
@@ -103,7 +104,8 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
   });
 
   it("D1b's and D2's rows: agents list, read, create and replace the text (with work); state, updates, PATCH, DELETE and restore are people only", () => {
-    const d1b = ROUTE_TABLE.filter((r) => /\/docs\b/.test(r.url));
+    // MODEL-DOCS-SPEC CAD1a: the model routes under /docs/:id are the models test's below, not D1b's.
+    const d1b = ROUTE_TABLE.filter((r) => /\/docs\b/.test(r.url) && !isModelRoute(r.method, r.url));
     expect(d1b).toEqual([
       { method: "GET", url: "/api/v1/rooms/:id/docs", agents: true },
       { method: "POST", url: "/api/v1/rooms/:id/docs", agents: true, verb: "work" },
@@ -119,13 +121,28 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
   });
 
   it("UPLOADS-SPEC F1a's rows: every file route (files/routes.ts FILE_ROUTES), people only but the admin's", () => {
-    const f1 = ROUTE_TABLE.filter((r) => /\/(files|uploads)\b/.test(r.url));
+    // MODEL-DOCS-SPEC CAD1a: a build's /files/:format routes are the models test's below.
+    const f1 = ROUTE_TABLE.filter((r) => /\/(files|uploads)\b/.test(r.url) && !isModelRoute(r.method, r.url));
     expect(f1.map(routeKey)).toEqual(FILE_ROUTES.map(routeKey));
     for (const r of f1) {
       expect(r.verb, routeKey(r)).toBeUndefined();
       expect(r.agents, routeKey(r)).toBe(r.url.startsWith("/api/v1/admin/"));
       expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
     }
+  });
+
+  it("MODEL-DOCS-SPEC CAD1a's rows: every model route (models/routes.ts MODEL_ROUTES), flagged for agents, no verb yet", () => {
+    const cad = ROUTE_TABLE.filter((r) => isModelRoute(r.method, r.url));
+    expect(cad.map(routeKey)).toEqual(MODEL_ROUTES.map(routeKey));
+    expect(cad).toHaveLength(11);
+    for (const r of cad) {
+      expect(r.verb, routeKey(r)).toBeUndefined();
+      expect(r.agents, routeKey(r)).toBe(true);
+      expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: true });
+    }
+    // Nothing else the app serves under /model-builds or /model-steps.
+    const modelish = appRoutes(app).filter((r) => /\/model-(builds|steps)\b/.test(r.url)).map(routeKey).sort();
+    expect(modelish).toEqual(MODEL_ROUTES.filter((r) => /\/model-/.test(r.url)).map(routeKey).sort());
   });
 
   it("PRE_PHASE3_ROUTES is the app as C0b found it: no entry names a route that is gone", () => {

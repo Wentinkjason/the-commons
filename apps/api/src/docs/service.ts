@@ -33,12 +33,14 @@
 // store with liveWriteHooks (the read predicate and the write verb asked again under the room lock, no audit row), and
 // announces typing's doc.updated through announceDocUpdated (coalesced there); a delete's doc.deleted event is what
 // closes the doc on open sockets (doc.closed).
-// What makes it stale: D4a's edits and versions (they write through the same rights and buckets), D5a's grants (a
+// MODEL-DOCS-SPEC CAD1a (2026-12-03): kind `model` is refused at create (docKind: "Models aren't turned on here" with
+// models off, NO_MODEL_YET with them on); listDocs' ?kind= takes `model`; a model doc already stored reads as text.
+// What makes it stale: CAD1c (model creation with lang, DocSummary.model filled by listDocs), D4a's edits and versions (they write through the same rights and buckets), D5a's grants (a
 // unit_mentions row with via 'message' or 'share' widens the predicate and joins the unit meta here on its own), D7's
 // checkChart (create and PUT call it for a chart), a new doc field or route.
 import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import {
-  DOC_TITLE_MAX, NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_RESTORE_DAYS, nameCharsProblem,
+  DOC_TITLE_MAX, MODEL_SENTENCES, NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_RESTORE_DAYS, nameCharsProblem,
   type Actor, type Author, type CreateDocRequest, type Doc, type DocEvent, type DocKind, type DocSummary, type DocsPage,
   type PutDocTextRequest, type StoredSystemLine, type UpdateDocRequest,
 } from "@commons/shared";
@@ -57,7 +59,7 @@ import { isDm } from "../rooms/agents.js";
 import { eventAt } from "../chat/service.js";
 import { postSystemLine, type LineLog } from "../chat/system-lines.js";
 import { memberOn } from "../boards/service.js";
-import { DOC_NOT_FOUND, NO_CANVAS_YET, roomForOneMoreDoc, textCapOf, tooLong, type DocStore, type WriteHooks } from "./store.js";
+import { DOC_NOT_FOUND, NO_CANVAS_YET, NO_MODEL_YET, roomForOneMoreDoc, textCapOf, tooLong, type DocStore, type WriteHooks } from "./store.js";
 import {
   DOC_CREATE_AGENT, DOC_CREATE_OWNER, DOC_CREATE_PERSON, DOC_CREATE_ROOM, DOC_LINES_ROOM, DOC_WRITE_AGENT,
   DOC_WRITE_AGENT_DOC, DOC_WRITE_DOC, DOC_WRITE_OWNER, DOC_WRITE_PERSON, DOC_WRITE_ROOM,
@@ -78,7 +80,7 @@ export const BAD_STATE_VECTOR = "sv must be a base64 state vector";
 export const DOC_RESTORE_MS = ROOM_RESTORE_DAYS * 86_400_000;
 
 /** What a doc of each kind holds when it is created with no text (PHASE3-SPEC D1b). */
-export const DOC_STARTERS: Readonly<Record<Exclude<DocKind, "canvas">, string>> = Object.freeze({
+export const DOC_STARTERS: Readonly<Record<Exclude<DocKind, "canvas" | "model">, string>> = Object.freeze({
   markdown: "",
   mermaid: "flowchart TD\n  A[Start] --> B[Done]\n",
   // One bar, its data inline (D7: no url, no generated data, no image mark). No $schema line: nothing to fetch.
@@ -192,8 +194,14 @@ async function underDocLock(
 
 // ---------------------------------------------------------------- input rules
 
-function docKind(raw: unknown): Exclude<DocKind, "canvas"> {
+/**
+ * MODEL-DOCS-SPEC CAD1a: kind `model` is refused here, with "Models aren't turned on here" while MODELS_ENABLED is off
+ * (BuildAppOptions.models), and with NO_MODEL_YET while it is on until CAD1c builds model creation (lang, the model row
+ * and the first text hash, in the doc's own transaction).
+ */
+function docKind(raw: unknown, models: boolean): Exclude<DocKind, "canvas" | "model"> {
   if (raw === "canvas") throw new HttpError(400, NO_CANVAS_YET);
+  if (raw === "model") throw new HttpError(400, models ? NO_MODEL_YET : MODEL_SENTENCES.modelsOff);
   if (raw === "markdown" || raw === "mermaid" || raw === "chart") return raw;
   throw new HttpError(400, DOC_KIND_RULE);
 }
@@ -390,7 +398,7 @@ async function reserve(ctx: Ctx, actor: Actor, at: { roomId: string; docId?: str
 export async function listDocs(ctx: Ctx, actor: Actor, roomId: string, opts: { kind?: string } = {}): Promise<DocsPage> {
   const id = canonId(roomId);
   await requireMember(ctx.db, id, actor);
-  const kind = opts.kind === undefined ? undefined : (["markdown", "mermaid", "chart", "canvas"].includes(opts.kind) ? opts.kind : null);
+  const kind = opts.kind === undefined ? undefined : (["markdown", "mermaid", "chart", "canvas", "model"].includes(opts.kind) ? opts.kind : null);
   if (kind === null) throw new HttpError(400, DOC_KIND_RULE);
   const rows = await ctx.db
     .select({ doc: DOC_COLUMNS })
@@ -444,12 +452,13 @@ export async function docState(
  */
 export async function createDoc(
   ctx: Ctx, store: DocStore, actor: Actor, roomId: string, input: CreateDocRequest, meta: RequestMeta, log?: LineLog,
+  opts: { models?: boolean } = {},
 ): Promise<Doc> {
   const id = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, id, actor);
   if (isDm(room)) throw new HttpError(403, DM_NO_DOCS);
   await assertCan(ctx.db, member, "work", nowOf(ctx));
-  const kind = docKind(input.kind);
+  const kind = docKind(input.kind, opts.models === true);
   const title = docTitle(input.title);
   const text = input.text === undefined ? DOC_STARTERS[kind] : docText(kind, input.text);
   const hooks: WriteHooks = {

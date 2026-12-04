@@ -70,6 +70,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "PATCH", url: "/api/v1/docs/:id", agents: false, verb: "work" },
   { method: "DELETE", url: "/api/v1/docs/:id", agents: false, verb: "work" },
   { method: "POST", url: "/api/v1/docs/:id/restore", agents: false, verb: "work" },
+  // TABLETOP-SPEC T1a (2026-12-03): the server rolls dice in a room (tabletop/routes.ts); people and agents who may post.
+  { method: "POST", url: "/api/v1/rooms/:id/rolls", agents: true, verb: "post" },
   // UPLOADS-SPEC F1a (2026-12-03): every F1 file route (files/routes.ts FILE_ROUTES), registered whether files are on or
   // off. People only (rule 9: an agent key is the hook's 403) but the site admin's, flagged as beta/routes.ts's are so
   // that everyone else, agents included, meets the admin gate's 404. No verb: F1 checks files.who itself (F3 adds
@@ -96,6 +98,21 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/admin/files/:id/remove", agents: true },
   { method: "POST", url: "/api/v1/admin/files/:id/hold", agents: true },
   { method: "POST", url: "/api/v1/admin/files/:id/release", agents: true },
+  // MODEL-DOCS-SPEC CAD1a (2026-12-03): every CAD1 model route (models/routes.ts MODEL_ROUTES), registered whether models
+  // are on or off. Flagged for agents (the spec's REST table: "Agents are flagged on every route below"), so while
+  // models are off an agent meets the same 404 as a person. No verb yet: each answers 404 or 501 until CAD1c builds it
+  // and gives its write its verb (work). The explicit HEAD beside the file download isn't listed (the table skips HEAD).
+  { method: "GET", url: "/api/v1/docs/:id/model", agents: true },
+  { method: "POST", url: "/api/v1/docs/:id/builds", agents: true },
+  { method: "PUT", url: "/api/v1/model-builds/:id/files/:format", agents: true },
+  { method: "GET", url: "/api/v1/docs/:id/timeline", agents: true },
+  { method: "GET", url: "/api/v1/model-builds/:id", agents: true },
+  { method: "GET", url: "/api/v1/model-builds/:id/source", agents: true },
+  { method: "GET", url: "/api/v1/model-builds/:id/files/:format", agents: true },
+  { method: "PATCH", url: "/api/v1/model-builds/:id", agents: true },
+  { method: "DELETE", url: "/api/v1/model-builds/:id", agents: true },
+  { method: "POST", url: "/api/v1/docs/:id/steps", agents: true },
+  { method: "DELETE", url: "/api/v1/model-steps/:id", agents: true },
 ];
 
 /**

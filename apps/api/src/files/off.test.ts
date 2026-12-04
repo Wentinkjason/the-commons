@@ -7,7 +7,8 @@
 // How to tell it works: `npm test -w apps/api -- files/off` (PGlite, app.inject). The routes walked are read from the
 // app itself (core/route-table.ts appRoutes) and compared with files/routes.ts FILE_ROUTES, so a route added to one but
 // not the other fails here.
-// What makes it stale: F1c-F1e building their handlers (the "on" block's 501 list shrinks), F3 flagging routes.
+// What makes it stale: F1d-F1e building their handlers (the "on" block's 501 list shrinks; F1c's left it on 2026-12-03),
+// F3 flagging routes.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { FILE_LIMITS, SESSION_COOKIE, type CreatedAgentKey } from "@commons/shared";
@@ -73,7 +74,7 @@ describe("files off (no BuildAppOptions.files)", () => {
   });
 
   it("the app registers exactly FILE_ROUTES (and no file route beyond them)", () => {
-    const fileish = appRoutes(app).filter((r) => /\/(files|uploads)\b/.test(r.url)).map(routeKey).sort();
+    const fileish = appRoutes(app).filter((r) => /\/(files|uploads)\b/.test(r.url) && !r.url.includes("/model-builds/")).map(routeKey).sort();
     expect(fileish).toEqual(FILE_ROUTES.map(routeKey).sort());
   });
 
@@ -146,7 +147,9 @@ describe("files on (testFiles())", () => {
       },
     });
     expect(res.json().limits.maxPiece).toBe(FILE_LIMITS.maxPiece);
-    for (const r of walk().filter((x) => !x.admin && !x.url.endsWith("/files/config"))) {
+    // F1c part 1 (2026-12-03) built its routes (files/upload.test.ts has them); F1d's and F1e's are still 501.
+    const later = new Set(FILE_ROUTES.filter((r) => r.slice === "F1d" || r.slice === "F1e").map((r) => r.url));
+    for (const r of walk().filter((x) => !x.admin && later.has(x.url))) {
       const path = pathFor(r.url, roomId);
       const got = await call(app, o, r.method, path);
       expect(got.statusCode, `${r.method} ${path}`).toBe(501);

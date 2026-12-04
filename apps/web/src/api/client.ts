@@ -17,6 +17,8 @@
 // the subscribe acks (D2's doc.*, K1a's canvas.*, {op:"error"}) to listeners by prefix (api/live-socket.ops.test.ts).
 // Files (UPLOADS-SPEC F1a, 2026-12-03): CommonsApi extends api/files.ts FilesApi, every file method a stub that rejects
 // with FilesNotBuiltError (fileUrl and adminFileUrl throw it) until F1f builds them (api/files.test.ts).
+// Models (MODEL-DOCS-SPEC CAD1a, 2026-12-03): CommonsApi extends api/models.ts ModelsApi, every model method a stub that
+// rejects with ModelsNotBuiltError (modelFileUrl throws it) until CAD1d builds them (api/models-stubs.test.ts).
 // D3 (2026-12-03): the doc calls (D1b's routes and D2's large-change and state routes), sendOp for doc frames, and
 // onSocketClose so the doc page can tell close 4008 (docs opened on a ninth connection) from a plain drop.
 import type {
@@ -71,7 +73,9 @@ import { ApiRequestError } from "./errors";
 import { mockApi } from "./mock";
 import { mcpAnswered } from "../pages/agents-state";
 import { phase3NotBuilt, type Phase3Api } from "./phase3";
+import { modelsNotBuilt, type ModelsApi } from "./models";
 import { filesNotBuilt, type FilesApi } from "./files";
+import { httpFiles } from "./files-http";
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -95,7 +99,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -674,8 +678,12 @@ if (typeof addEventListener === "function") {
 export const httpApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError until its slice replaces it below.
   ...phase3NotBuilt(),
-  // UPLOADS-SPEC F1a: every file method rejects with FilesNotBuiltError until F1f replaces it.
+  // MODEL-DOCS-SPEC CAD1a: every model method rejects with ModelsNotBuiltError until CAD1d replaces it.
+  ...modelsNotBuilt(),
+  // UPLOADS-SPEC F1a: every file method rejects with FilesNotBuiltError until F1f replaces it. F1f part 1: F1c's upload
+  // calls (api/files-http.ts); reading, describing, removing and the admin's stay stubs until F1d and F1e.
   ...filesNotBuilt(),
+  ...httpFiles,
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),

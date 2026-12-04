@@ -27,6 +27,7 @@ describe("stored system lines (B1)", () => {
       "doc.deleted": ["docId"],
       "doc.restored": ["docId"],
       "doc.edited": ["docId", "count"],
+      "dice.rolled": ["dice", "rolls", "total"], // TABLETOP-SPEC T1a (its own tests: dice-parse.test.ts)
     });
   });
 

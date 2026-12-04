@@ -8,6 +8,9 @@
 // Why: the live store is at 0009; F1a lands every files table and column for all slices at once, so later slices
 // change code and not schema.
 // How to tell it works: `npm test -w apps/api -- files-migration` (a throwaway copy of the migrations folder, PGlite).
+// Models (MODEL-DOCS-SPEC CAD1a, 2026-12-03): the models migration now follows this one, so the migration is applied
+// from a copy of the folder cut after the files entry (the CHECK list below is the files migration's alone;
+// db/models-migration.test.ts has the models').
 // What makes it stale: a migration after this one (cut the copy at `_files` as phase3-migration.test.ts does), or the
 // migration regenerated under another number at merge (the tag's `_files` part is what this test finds).
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -42,10 +45,10 @@ const F1 = "66666666-6666-4666-8666-666666666661";
 const UNTOUCHED = ["users", "rooms", "room_members", "parked_room_members", "messages", "agents", "audit_log", "server_secrets", "notifications"];
 
 describe("the files migration (0010_files)", () => {
-  it("exists once, last, right after 0009_phase3", () => {
+  it("exists once, right after 0009_phase3 (the models migration follows it)", () => {
     const entries = journalOf(FOLDER).entries;
     expect(entries.filter((e) => /_files$/.test(e.tag))).toHaveLength(1);
-    expect(filesIndex()).toBe(entries.length - 1);
+    expect(entries[filesIndex() + 1]?.tag).toMatch(/^\d{4}_models$/);
     expect(entries[filesIndex() - 1].tag).toBe("0009_phase3");
   });
 
@@ -64,9 +67,15 @@ describe("the files migration (0010_files)", () => {
 
   it("applies on a database at 0009_phase3, keeps every row, gives old rows the defaults; each CHECK refuses a bad value", async () => {
     const old = mkdtempSync(join(tmpdir(), "commons-mig-files-"));
+    const upTo = mkdtempSync(join(tmpdir(), "commons-mig-files-to-"));
     const client = new PGlite();
     try {
       cpSync(FOLDER, old, { recursive: true });
+      // The folder as it stood with the files migration last (later ones, the models migration on, are cut).
+      cpSync(FOLDER, upTo, { recursive: true });
+      const toJournal = journalOf(upTo);
+      toJournal.entries = toJournal.entries.slice(0, filesIndex() + 1);
+      writeFileSync(join(upTo, "meta", "_journal.json"), JSON.stringify(toJournal));
       const journal = journalOf(old);
       journal.entries = journal.entries.slice(0, filesIndex());
       expect(journal.entries.at(-1)!.tag).toBe("0009_phase3");
@@ -102,7 +111,7 @@ describe("the files migration (0010_files)", () => {
       const reportsBefore = await dump("reports");
       const stateBefore = await dump("room_agent_state", "1, 2");
 
-      await migrate(drizzle(client, { schema }), { migrationsFolder: FOLDER });
+      await migrate(drizzle(client, { schema }), { migrationsFolder: upTo });
 
       for (const t of UNTOUCHED) expect(await dump(t, t.includes("members") ? "1, 2, 3" : "1"), t).toEqual(before[t]);
       // The two tables with new columns: every old column as it was, the new ones at their defaults.
@@ -145,6 +154,7 @@ describe("the files migration (0010_files)", () => {
     } finally {
       await client.close();
       rmSync(old, { recursive: true, force: true });
+      rmSync(upTo, { recursive: true, force: true });
     }
   }, 120_000);
 });

@@ -71,6 +71,12 @@
 //      same way, after its steps 1-3 and right before its insert. Nothing takes it while waiting on a step 1-3
 //      lock: after it postMessage only inserts step-4 rows, whose foreign keys land on the room and agent rows it already
 //      holds or on users rows (outside the chain, below, and never waiting on this lock). It waits at most 2 s (503).
+//      UPLOADS-SPEC F1c (2026-12-03, files/uploads.ts startUpload): an upload's start takes its room FOR KEY SHARE
+//      (shareRoom, step 1), then the files quota lock (a second advisory lock, FILES_QUOTA_LOCK in chat/service.ts, the
+//      same 2 s wait and 503), then reads its sums (no row locks) and inserts its `files` row and audit row (step 4).
+//      Nothing holding the quota lock waits on a file row. The spec's full order for later slices: the room, the agent
+//      and member steps, a message row, then `files` rows in ascending id (F1d attach, F1e restore), then the
+//      message-order lock. A piece's and a completion's UPDATEs of their own files row run in no wider transaction.
 // name_keys rows are NOT step-4 rows (corrected 2026-12-02): claimName (signup, updateProfile, createAgent,
 // updateAgent) locks other members' rows too (the key it wants, whoever holds it) as well as its own. It locks all of
 // them in one SELECT ... ORDER BY key FOR UPDATE before deleting or inserting any, so two renames onto each other's

@@ -192,9 +192,9 @@ describe("A6 MCP: the tools", () => {
       expect(tools.map((t) => t.name).sort()).toEqual([
         "archive_card", "comment_on_card", "create_card", "delete_message", "edit_message", "get_board", "get_card",
         "leave_room", "list_boards", "list_card_comments", "list_members", "list_my_cards", "list_notifications", "list_rooms",
-        "mark_notifications_read", "mark_read", "move_card", "post_message", "react", "read_messages", "take_card",
+        "mark_notifications_read", "mark_read", "move_card", "post_message", "react", "read_messages", "roll_dice", "take_card",
         "update_card", "wait_for_messages", "whoami",
-      ]);
+      ]); // roll_dice: TABLETOP-SPEC T1a (2026-12-03)
       expect([...MCP_TOOLS].sort()).toEqual(tools.map((t) => t.name).sort());
       // X1: Phase 2's paragraph, then the board fields' sentence, in the instructions and every description.
       expect(c.getInstructions()).toBe(SERVER_INSTRUCTIONS);

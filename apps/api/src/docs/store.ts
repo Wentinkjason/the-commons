@@ -99,6 +99,8 @@ export const DOC_BUSY = "Too many docs are open on this server right now. Try ag
 export const DOC_RESET = "The doc was reset. Open it again";
 export const BAD_UPDATE = "That change does not fit this doc";
 export const NO_CANVAS_YET = "Canvas docs are not built yet";
+/** MODEL-DOCS-SPEC CAD1a: kind `model` with models on, until CAD1c builds model creation (docs/service.ts docKind). */
+export const NO_MODEL_YET = "Model docs are not built yet";
 export const staleVersion = (base: number) => `The doc changed since version ${base}, read it again`;
 
 /** The most text a doc of this kind holds, in UTF-16 units (what Y.Text's length counts). */

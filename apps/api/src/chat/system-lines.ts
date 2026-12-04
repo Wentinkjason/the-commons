@@ -32,16 +32,26 @@
 // How to tell it works: chat/system-lines.test.ts, chat/system-lines-live.test.ts (sockets, wait and MCP for
 // `mentions`-scoped agents), core/lock-order.test.ts, notifications/can-notify.test.ts,
 // rooms/delete-doors.test.ts, core/route-table.test.ts.
+// TABLETOP-SPEC T1a (2026-12-03): the field model is typed (packages/shared SYSTEM_LINE_FIELD_TYPES: id, actor, count,
+// dice, faces, int, word, and optional fields per kind), and dice.rolled is checked whole: its `dice` parses and is its
+// own normal form, its `rolls` fit the expression, its `total` is theirs (a malformed line is a caller's bug, never
+// stored; a consistent line of all 20s would pass: the honesty is the one writer, tabletop/dice.ts rollDice). The
+// transaction body is split into lockLineParties (steps 1-3 and the actor-is-a-member check) and insertSystemLine (the
+// message-order lock, the insert, addressMembers), which postSystemLine calls in order as before; rollDice calls both
+// inside its own transaction, with its audit row, so a roll lands whole or answers an error. hideMessage refuses a
+// dice.rolled line: 403 "Rolls can't be hidden." (a roll carries no member text, and a hidden bad roll is the fake).
 // What makes it stale: the first callers (B2a board.created, B3a card lines, B4a card.moved, B5 card.assigned, D1b/D3
-// doc lines), a new kind (SYSTEM_LINE_FIELDS first), P1's upvote (409 on a line), M2a's reason storage decision.
+// doc lines), a new kind (SYSTEM_LINE_FIELDS first), P1's upvote (409 on a line), M2a's reason storage decision, T2's
+// table writes (their table lock goes between lockLineParties and insertSystemLine).
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import {
-  HIDE_REASON_MAX, HIDE_REASON_MIN, SYSTEM_LINE_FIELDS, SYSTEM_LINE_KINDS, systemLineBody, type Actor, type MessageView,
-  type StoredSystemLine, type StoredSystemLineKind,
+  HIDE_REASON_MAX, HIDE_REASON_MIN, SYSTEM_LINE_FIELDS, SYSTEM_LINE_FIELD_TYPES, SYSTEM_LINE_KINDS, SYSTEM_LINE_OPTIONAL_FIELDS,
+  SYSTEM_LINE_WORDS, diceTotal, normalDice, parseDice, systemLineBody, type Actor, type MessageView, type StoredSystemLine,
+  type StoredSystemLineKind, type SystemLineField,
 } from "@commons/shared";
 import { agents, messages, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
-import { audit, authorOf, canonId, isUuid, keyOf, publish, shareRoom, type Ctx, type RequestMeta } from "../core/common.js";
+import { audit, authorOf, canonId, isUuid, keyOf, publish, shareRoom, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
 import { assertCan } from "../core/access.js";
 import { isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
@@ -54,6 +64,8 @@ import {
 export { SYSTEM_LINE_FIXED };
 export const ONLY_SYSTEM_LINES_HIDE = "Only system lines can be hidden";
 export const HIDE_REASON_RULE = `Give a reason of ${HIDE_REASON_MIN} to ${HIDE_REASON_MAX} characters`;
+/** TABLETOP-SPEC T1a: a mod's hide on a dice.rolled line. */
+export const ROLLS_CANT_BE_HIDDEN = "Rolls can't be hidden.";
 
 export interface SystemLineInput {
   roomId: string;
@@ -69,11 +81,12 @@ export interface LineLog { error(obj: object, msg?: string): void }
 const CONSOLE: LineLog = { error: (obj, msg) => console.error(msg ?? "system line not posted", obj) };
 
 /** A programming error in a caller (never a person's input): the line is refused and logged, never stored. */
-class BadLine extends Error {}
+export class BadLine extends Error {}
 
 const ACTOR_TYPES = new Set(["user", "agent"]);
 const isKind = (k: unknown): k is StoredSystemLineKind => typeof k === "string" && (SYSTEM_LINE_KINDS as readonly string[]).includes(k);
 const isCount = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 1;
+const isInt = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n);
 
 function actorOf(v: unknown, what: string): Actor {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new BadLine(`${what}: not {type, id}`);
@@ -83,31 +96,125 @@ function actorOf(v: unknown, what: string): Actor {
   return { type: type as Actor["type"], id: id.toLowerCase() };
 }
 
+/** One field's value as stored, by its type (SYSTEM_LINE_FIELD_TYPES), or BadLine. */
+function fieldOf(f: SystemLineField, v: unknown): unknown {
+  switch (SYSTEM_LINE_FIELD_TYPES[f]) {
+    case "actor": return actorOf(v, `system.${f}`);
+    case "count":
+      if (!isCount(v)) throw new BadLine(`system.${f}: not a whole number from 1`);
+      return v;
+    case "int":
+      if (!isInt(v)) throw new BadLine(`system.${f}: not a whole number`);
+      return v;
+    case "dice": {
+      const p = typeof v === "string" ? parseDice(v) : null;
+      if (!p?.ok || normalDice(p.dice) !== v) throw new BadLine(`system.${f}: not a roll in its normal form`);
+      return v;
+    }
+    case "faces":
+      if (!Array.isArray(v) || !v.every((t) => Array.isArray(t) && t.every(isInt))) throw new BadLine(`system.${f}: not lists of whole numbers`);
+      return v.map((t: number[]) => [...t]);
+    case "word":
+      if (typeof v !== "string" || !(SYSTEM_LINE_WORDS[f] ?? []).includes(v)) throw new BadLine(`system.${f}: not one of its words`);
+      return v;
+    case "id":
+      if (!isUuid(v)) throw new BadLine(`system.${f}: not an id`);
+      return v.toLowerCase();
+  }
+}
+
 /**
- * The line as stored: its kind, then exactly that kind's fields (SYSTEM_LINE_FIELDS), ids lowercased. Anything else (an
- * unknown kind, a missing or extra field, a field of the wrong shape) is BadLine: so a title, a name or any free text
- * can't be stored in a line however a caller builds it.
+ * The line as stored: its kind, then exactly that kind's fields (SYSTEM_LINE_FIELDS, every one required; and
+ * SYSTEM_LINE_OPTIONAL_FIELDS when present), each of its type, ids lowercased. Anything else (an unknown kind, a missing
+ * or extra field, a field of the wrong shape) is BadLine: so a title, a name or any free text can't be stored in a line
+ * however a caller builds it. T1a: a dice.rolled line's rolls must fit its expression and its total be theirs.
  */
 export function systemLineOf(input: unknown): StoredSystemLine {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new BadLine("system: not an object");
   const raw = input as Record<string, unknown>;
   if (!isKind(raw.kind)) throw new BadLine("system: unknown kind");
-  const fields = SYSTEM_LINE_FIELDS[raw.kind];
-  const extra = Object.keys(raw).filter((k) => k !== "kind" && !(fields as readonly string[]).includes(k));
+  const fields: readonly SystemLineField[] = SYSTEM_LINE_FIELDS[raw.kind];
+  const optional: readonly SystemLineField[] = SYSTEM_LINE_OPTIONAL_FIELDS[raw.kind] ?? [];
+  const carried = new Set<string>([...fields, ...optional]);
+  const extra = Object.keys(raw).filter((k) => k !== "kind" && !carried.has(k));
   if (extra.length) throw new BadLine(`system: fields ${raw.kind} doesn't carry`);
   const out: Record<string, unknown> = { kind: raw.kind };
-  for (const f of fields) {
-    const v = raw[f];
-    if (f === "assignee") out[f] = actorOf(v, "system.assignee");
-    else if (f === "cardNumber" || f === "count") {
-      if (!isCount(v)) throw new BadLine(`system.${f}: not a whole number from 1`);
-      out[f] = v;
-    } else {
-      if (!isUuid(v)) throw new BadLine(`system.${f}: not an id`);
-      out[f] = v.toLowerCase();
-    }
+  for (const f of fields) out[f] = fieldOf(f, raw[f]);
+  for (const f of optional) if (raw[f] !== undefined) out[f] = fieldOf(f, raw[f]);
+  if (raw.kind === "dice.rolled") {
+    const p = parseDice(out.dice as string);
+    if (!p.ok || diceTotal(p.dice, out.rolls) !== out.total) throw new BadLine("system: the rolls or the total don't fit the dice");
   }
   return out as unknown as StoredSystemLine;
+}
+
+/** A line ready to insert: the room, its author, its checked `system` (systemLineOf). */
+export interface CheckedLine { roomId: string; actor: Actor; system: StoredSystemLine }
+
+/**
+ * LOCK ORDER steps 1-3 for a line (core/common.ts), as postMessage: the room FOR KEY SHARE (lines and posts don't block
+ * each other; a room deleted meanwhile is the unknown-room 404), then the agents among the actor and `named` FOR KEY
+ * SHARE in id order, then their member rows FOR SHARE. Answers the current members found (a member named who left since
+ * is simply not there). The actor must be one of them; when not, `notMember()` is thrown (BadLine by default: a caller's
+ * bug; rollDice answers the unknown-room 404, as for a member who left meanwhile).
+ */
+export async function lockLineParties(
+  tx: Tx, roomId: string, actor: Actor, named: readonly Actor[],
+  notMember: () => Error = () => new BadLine("actor: not a member of the room"),
+): Promise<Actor[]> {
+  await shareRoom(tx, roomId);
+  const all = [actor, ...named];
+  const agentIds = all.filter((r) => r.type === "agent").map((r) => r.id).sort();
+  if (agentIds.length) {
+    await tx.select({ id: agents.id }).from(agents).where(inArray(agents.id, agentIds)).orderBy(asc(agents.id)).for("key share");
+  }
+  // Current members only (a member who left since the caller's write is simply not named), as loaded.
+  const found = await tx
+    .select({ type: roomMembers.memberType, id: roomMembers.memberId })
+    .from(roomMembers)
+    .where(and(
+      eq(roomMembers.roomId, roomId),
+      or(...all.map((r) => and(eq(roomMembers.memberType, r.type), eq(roomMembers.memberId, r.id)))),
+    ))
+    .for("share");
+  // Repair (2026-12-02, checker): the actor must be a member of the room now, so a caller's bug can never put a
+  // stranger's (or nobody's) id on a room's line.
+  if (!found.some((f) => f.type === actor.type && f.id === actor.id)) throw notMember();
+  return found.map((f) => ({ type: f.type, id: f.id }));
+}
+
+/**
+ * The line's insert, after lockLineParties in the same transaction: Phase 2's message-order lock (takeMessageOrder)
+ * right before the insert, the row with its fixed body (systemLineBody), then message_mentions rows for the members
+ * found other than the actor (addressMembers, no notification). Answers the row and whom the mentions were written for.
+ */
+export async function insertSystemLine(
+  tx: Tx, ctx: Ctx, line: CheckedLine, found: readonly Actor[],
+): Promise<{ row: MessageRow; written: Actor[] }> {
+  const { roomId, actor, system } = line;
+  const targets: Actor[] = found
+    .filter((f) => !(f.type === actor.type && f.id === actor.id))
+    .map((f) => ({ type: f.type, id: f.id }))
+    .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
+  await takeMessageOrder(tx); // A4b: seq order is commit order, so the wait's cursor never passes this line
+  const [row] = await tx
+    .insert(messages)
+    .values({ roomId, authorType: actor.type, authorId: actor.id, body: systemLineBody(system), kind: "system", system, createdAt: stamp(ctx) })
+    .returning();
+  let written: Actor[] = [];
+  if (targets.length) {
+    ({ written } = await addressMembers(tx, ctx, actor, targets, { notify: false, kind: "mention", payload: {}, messageId: row.id }));
+  }
+  return { row, written };
+}
+
+/** After commit: message.created with the line's view and its meta (live/meta.ts), so the hub shows it as visibleSql would. */
+export async function publishSystemLine(ctx: Ctx, actor: Actor, row: MessageRow, written: readonly Actor[]): Promise<MessageView> {
+  const author = await authorOf(ctx.db, actor);
+  const agentIds = written.filter((w) => w.type === "agent").map((w) => w.id).sort();
+  const view: MessageView = { ...withAgentMentions(toView(row, author), agentIds), reactions: [] };
+  await publish(ctx, { event: "message.created", roomId: row.roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, row));
+  return view;
 }
 
 /**
@@ -117,6 +224,8 @@ export function systemLineOf(input: unknown): StoredSystemLine {
 export async function postSystemLine(ctx: Ctx, line: SystemLineInput, log: LineLog = CONSOLE): Promise<MessageView | null> {
   try {
     const system = systemLineOf(line.system);
+    // T1a: a roll is never a best-effort line after someone else's write; rollDice (tabletop/dice.ts) is its one writer.
+    if (system.kind === "dice.rolled") throw new BadLine("dice.rolled: only rollDice writes a roll");
     const roomId = canonId(line.roomId);
     if (!isUuid(roomId)) throw new BadLine("roomId: not an id");
     const actor = actorOf(line.actor, "actor");
@@ -127,49 +236,14 @@ export async function postSystemLine(ctx: Ctx, line: SystemLineInput, log: LineL
     for (const ref of [...explicit, ...(system.assignee ? [system.assignee] : [])]) {
       if (keyOf(ref) !== keyOf(actor)) named.set(keyOf(ref), ref);
     }
-    const body = systemLineBody(system);
-    let written: Actor[] = [];
-    const msg = await ctx.db.transaction(async (tx) => {
-      // LOCK ORDER (core/common.ts), as postMessage: the room first (KEY SHARE: lines and posts don't block each other),
-      // then the agents (the actor and those named), then their member rows.
-      await shareRoom(tx, roomId);
-      const refs = [...named.values()];
-      const all = [actor, ...refs];
-      const agentIds = all.filter((r) => r.type === "agent").map((r) => r.id).sort();
-      if (agentIds.length) {
-        await tx.select({ id: agents.id }).from(agents).where(inArray(agents.id, agentIds)).orderBy(asc(agents.id)).for("key share");
-      }
-      // Current members only (a member who left since the caller's write is simply not named), as loaded.
-      const found = await tx
-        .select({ type: roomMembers.memberType, id: roomMembers.memberId })
-        .from(roomMembers)
-        .where(and(
-          eq(roomMembers.roomId, roomId),
-          or(...all.map((r) => and(eq(roomMembers.memberType, r.type), eq(roomMembers.memberId, r.id)))),
-        ))
-        .for("share");
-      // Repair (2026-12-02, checker): the actor must be a member of the room now, so a caller's bug can never put a
-      // stranger's (or nobody's) id on a room's line.
-      if (!found.some((f) => f.type === actor.type && f.id === actor.id)) throw new BadLine("actor: not a member of the room");
-      const targets: Actor[] = found
-        .filter((f) => !(f.type === actor.type && f.id === actor.id))
-        .map((f) => ({ type: f.type, id: f.id }))
-        .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
-      await takeMessageOrder(tx); // A4b: seq order is commit order, so the wait's cursor never passes this line
-      const [row] = await tx
-        .insert(messages)
-        .values({ roomId, authorType: actor.type, authorId: actor.id, body, kind: "system", system, createdAt: stamp(ctx) })
-        .returning();
-      if (targets.length) {
-        ({ written } = await addressMembers(tx, ctx, actor, targets, { notify: false, kind: "mention", payload: {}, messageId: row.id }));
-      }
-      return row;
+    // LOCK ORDER (core/common.ts), as postMessage: the room first (KEY SHARE: lines and posts don't block each other),
+    // then the agents (the actor and those named), then their member rows (lockLineParties); then the message-order
+    // lock and the insert (insertSystemLine).
+    const { row, written } = await ctx.db.transaction(async (tx) => {
+      const found = await lockLineParties(tx, roomId, actor, [...named.values()]);
+      return insertSystemLine(tx, ctx, { roomId, actor, system }, found);
     });
-    const author = await authorOf(ctx.db, actor);
-    const agentIds = written.filter((w) => w.type === "agent").map((w) => w.id).sort();
-    const view: MessageView = { ...withAgentMentions(toView(msg, author), agentIds), reactions: [] };
-    await publish(ctx, { event: "message.created", roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, msg));
-    return view;
+    return await publishSystemLine(ctx, actor, row, written);
   } catch (err) {
     try {
       log.error({ err, roomId: line?.roomId }, "system line not posted");
@@ -194,6 +268,8 @@ export async function hideMessage(
 ): Promise<MessageView> {
   const { msg, member } = await messageForMember(ctx.db, actor, canonId(messageId)); // 404: unknown, not mine, hidden
   await assertCan(ctx.db, member, "moderate", nowOf(ctx)); // owner or mod; never an agent
+  // TABLETOP-SPEC T1a: a roll is never hidden (it carries no member text; a hidden bad roll is exactly the fake).
+  if ((msg.system as { kind?: unknown } | null)?.kind === "dice.rolled") throw new HttpError(403, ROLLS_CANT_BE_HIDDEN);
   hideReason(input.reason);
   if (!isSystemRow(msg)) throw new HttpError(409, ONLY_SYSTEM_LINES_HIDE);
   const viewOf = async (row: MessageRow) => (await messageViews(ctx.db, actor, [row]))[0];

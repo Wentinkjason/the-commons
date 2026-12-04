@@ -11,7 +11,7 @@
 // database orders fractional keys as JavaScript `<` does); bytea is `bytea` (read through asBytes, below).
 import { sql } from "drizzle-orm";
 import {
-  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex, boolean, bigint, check, customType, smallint,
+  pgTable, uuid, text, timestamp, jsonb, pgEnum, primaryKey, index, integer, uniqueIndex, boolean, bigint, check, customType, smallint, foreignKey,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
@@ -604,7 +604,8 @@ export const docs = pgTable("docs", {
   deletedByType: memberType("deleted_by_type"),
   deletedById: uuid("deleted_by_id"),
 }, (t) => [
-  check("docs_kind", sql`${t.kind} in ('markdown', 'mermaid', 'chart', 'canvas')`),
+  // MODEL-DOCS-SPEC CAD1a widens it with 'model' (the API refuses it while models are off).
+  check("docs_kind", sql`${t.kind} in ('markdown', 'mermaid', 'chart', 'canvas', 'model')`),
   // C0b repair (checker finding 4): deleted_at goes with the deleter pair, as messages_hidden_by ties hidden_at.
   check("docs_deleted_by", sql`(${t.deletedByType} is null) = (${t.deletedById} is null) and (${t.deletedAt} is null) = (${t.deletedById} is null)`),
   index("docs_room_updated").on(t.roomId, t.updatedAt.desc()).where(sql`${t.deletedAt} is null`),
@@ -782,6 +783,168 @@ export const fileTombstones = pgTable("file_tombstones", {
 }, (t) => [
   check("file_tombstones_cause", sql`${t.cause} in (${inList(TOMBSTONE_CAUSES)})`),
   index("file_tombstones_due").on(t.dueAt),
+]);
+
+// ================================================================================================================
+// Models (MODEL-DOCS-SPEC CAD1a "Data model", migration `<n>_models`): every model table and column for CAD1 and CAD2 at
+// once (the claim columns are CAD2's), so later slices change code, not schema. A model is a doc of kind `model`
+// (docs_kind above); these tables hang off it. The same rules as Phase 3 and files: actor pairs with no foreign key
+// (by, kept_by, removed_by, claim: core/actor-columns.ts), timestamps with no column default (ctx.now()), seq and sizes
+// bigint numbers. model_blobs.bytes is the only place model bytes live; the migration's one hand-written statement sets
+// its storage EXTERNAL (drizzle-kit can't say storage), so substring() reads a slice without detoasting the whole value.
+// ================================================================================================================
+
+export const MODEL_LANGS = ["cadquery", "build123d", "openscad", "jscad", "other", "assembly"] as const;
+export const MODEL_BUILD_STATES = ["uploading", "ready", "failed", "removed"] as const;
+export const MODEL_SOURCE_STATES = ["current", "based_on", "none"] as const;
+export const MODEL_REMOVED_HOW = ["maker", "mod", "doc_purge"] as const;
+export const MODEL_FORMATS = ["glb", "stl", "3mf", "step"] as const;
+export const MODEL_FILE_STATES = ["waiting", "ready", "pruned", "removed"] as const;
+export const MODEL_ENCODINGS = ["gzip", "identity"] as const;
+export const MODEL_STORES = ["db"] as const;
+
+/**
+ * One row per model doc. `room_id` is the doc's, copied for the room budget. `seq` is the one counter builds and steps
+ * take numbers from (UPDATE ... RETURNING serialises one model's writers). `latest_build_id` has no foreign key (the
+ * build table points here first). `assembly` is in the CHECK from the start and refused by the API until CAD4.
+ */
+export const modelDocs = pgTable("model_docs", {
+  docId: uuid("doc_id").primaryKey().references(() => docs.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  lang: text("lang").notNull(),
+  seq: bigint("seq", { mode: "number" }).notNull().default(0),
+  latestBuildId: uuid("latest_build_id"),
+  claimType: memberType("claim_type"),
+  claimId: uuid("claim_id"),
+  claimUntil: ts("claim_until"),
+  claimNote: text("claim_note"),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [
+  check("model_docs_lang", sql`${t.lang} in (${inList(MODEL_LANGS)})`),
+  check("model_docs_claim", sql`(${t.claimType} is null) = (${t.claimId} is null) and (${t.claimUntil} is null) = (${t.claimId} is null)`),
+]);
+
+/** A build's exact source text, stored once per (model, SHA-256 of its UTF-8). */
+export const modelSources = pgTable("model_sources", {
+  docId: uuid("doc_id").notNull().references(() => docs.id, { onDelete: "cascade" }),
+  sha256: text("sha256").notNull(),
+  text: text("text").notNull(),
+  chars: integer("chars").notNull(),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.docId, t.sha256] })]);
+
+/** Which texts a model has had (rule 4): one row per stored change, written in the store's transaction; hashes only. */
+export const modelTextHashes = pgTable("model_text_hashes", {
+  docId: uuid("doc_id").notNull().references(() => docs.id, { onDelete: "cascade" }),
+  seq: bigint("seq", { mode: "number" }).notNull(), // the doc's version
+  sha256: text("sha256").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.docId, t.seq] }),
+  index("model_text_hashes_sha").on(t.docId, t.sha256),
+]);
+
+/** One rebuild of a model by one member. Immutable once ready, except kept, label and removal. */
+export const modelBuilds = pgTable("model_builds", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  docId: uuid("doc_id").notNull().references(() => docs.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  seq: bigint("seq", { mode: "number" }).notNull(),
+  number: integer("number").notNull(),
+  byType: memberType("by_type").notNull(),
+  byId: uuid("by_id").notNull(),
+  state: text("state").notNull(),
+  sourceSha256: text("source_sha256"),
+  sourceVersion: bigint("source_version", { mode: "number" }),
+  sourceState: text("source_state").notNull(),
+  sourceInDoc: boolean("source_in_doc"),
+  note: text("note"),
+  error: text("error"),
+  params: jsonb("params"),
+  parts: jsonb("parts").notNull().default(sql`'[]'::jsonb`),
+  triangles: integer("triangles"),
+  sizeMm: jsonb("size_mm"),
+  keptAt: ts("kept_at"),
+  keptByType: memberType("kept_by_type"),
+  keptById: uuid("kept_by_id"),
+  label: text("label"),
+  unkeptAt: ts("unkept_at"),
+  createdAt: ts("created_at").notNull(),
+  readyAt: ts("ready_at"),
+  removedAt: ts("removed_at"),
+  removedByType: memberType("removed_by_type"),
+  removedById: uuid("removed_by_id"),
+  removedHow: text("removed_how"),
+}, (t) => [
+  check("model_builds_state", sql`${t.state} in (${inList(MODEL_BUILD_STATES)})`),
+  check("model_builds_source_state", sql`${t.sourceState} in (${inList(MODEL_SOURCE_STATES)})`),
+  check("model_builds_source", sql`(${t.sourceState} = 'none') = (${t.sourceSha256} is null)`),
+  check("model_builds_source_in_doc", sql`(${t.sourceInDoc} is null) = (${t.sourceState} = 'none')`),
+  check("model_builds_kept_by", sql`(${t.keptByType} is null) = (${t.keptById} is null) and (${t.keptAt} is null) = (${t.keptById} is null)`),
+  check("model_builds_label", sql`${t.label} is null or ${t.keptAt} is not null`),
+  check("model_builds_removed_how", sql`${t.removedHow} in (${inList(MODEL_REMOVED_HOW)})`),
+  // Not in the spec's list, added in CAD1a: a removal names how (a doc purge has no remover), and only a removed build has one.
+  check("model_builds_removed_by", sql`(${t.removedByType} is null) = (${t.removedById} is null)`),
+  check("model_builds_removed", sql`(${t.removedAt} is null) = (${t.removedHow} is null) and (${t.state} = 'removed') = (${t.removedAt} is not null)`),
+  uniqueIndex("model_builds_number").on(t.docId, t.number),
+  uniqueIndex("model_builds_seq").on(t.docId, t.seq),
+  index("model_builds_timeline").on(t.docId, t.seq.desc()),
+  index("model_builds_room_state").on(t.roomId, t.state),
+  index("model_builds_by_time").on(t.byType, t.byId, t.createdAt),
+]);
+
+/** A build's files: one per format, exactly one the view. `size`, `stored_size` and `sha256` are the stored copy's. */
+export const modelFiles = pgTable("model_files", {
+  buildId: uuid("build_id").notNull().references(() => modelBuilds.id, { onDelete: "cascade" }),
+  format: text("format").notNull(),
+  isView: boolean("is_view").notNull(),
+  declaredSize: bigint("declared_size", { mode: "number" }).notNull(),
+  declaredSha256: text("declared_sha256").notNull(),
+  size: bigint("size", { mode: "number" }),
+  storedSize: bigint("stored_size", { mode: "number" }),
+  sha256: text("sha256"),
+  encoding: text("encoding"),
+  state: text("state").notNull(),
+  receivedAt: ts("received_at"),
+  prunedAt: ts("pruned_at"),
+  store: text("store").notNull().default("db"),
+}, (t) => [
+  primaryKey({ columns: [t.buildId, t.format] }),
+  check("model_files_format", sql`${t.format} in (${inList(MODEL_FORMATS)})`),
+  check("model_files_declared_size", sql`${t.declaredSize} > 0`),
+  check("model_files_encoding", sql`${t.encoding} in (${inList(MODEL_ENCODINGS)})`),
+  check("model_files_state", sql`${t.state} in (${inList(MODEL_FILE_STATES)})`),
+  check("model_files_store", sql`${t.store} in (${inList(MODEL_STORES)})`),
+  uniqueIndex("model_files_one_view").on(t.buildId).where(sql`${t.isView}`),
+]);
+
+/** The only place model bytes live (rule 7: deleting the row is removal). Storage EXTERNAL (the migration's last line). */
+export const modelBlobs = pgTable("model_blobs", {
+  buildId: uuid("build_id").notNull(),
+  format: text("format").notNull(),
+  bytes: bytea("bytes").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.buildId, t.format] }),
+  foreignKey({ name: "model_blobs_file_fk", columns: [t.buildId, t.format], foreignColumns: [modelFiles.buildId, modelFiles.format] }).onDelete("cascade"),
+]);
+
+/** Step notes between builds; they take their seq from model_docs.seq, as builds do. */
+export const modelSteps = pgTable("model_steps", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  docId: uuid("doc_id").notNull().references(() => docs.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  seq: bigint("seq", { mode: "number" }).notNull(),
+  byType: memberType("by_type").notNull(),
+  byId: uuid("by_id").notNull(),
+  text: text("text").notNull(),
+  sourceVersion: bigint("source_version", { mode: "number" }),
+  createdAt: ts("created_at").notNull(),
+  removedAt: ts("removed_at"),
+  removedByType: memberType("removed_by_type"),
+  removedById: uuid("removed_by_id"),
+}, (t) => [
+  check("model_steps_removed_by", sql`(${t.removedByType} is null) = (${t.removedById} is null) and (${t.removedAt} is null) = (${t.removedById} is null)`),
+  uniqueIndex("model_steps_seq").on(t.docId, t.seq),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

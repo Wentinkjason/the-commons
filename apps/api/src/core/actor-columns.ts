@@ -55,4 +55,11 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   // Files (UPLOADS-SPEC "Data model": "files.uploader and files.removed_by join them as flip"; migration 0010).
   flip("files", "uploader"),
   flip("files", "removed_by"),
+  // Models (MODEL-DOCS-SPEC CAD1a: "all flip, as doc_versions.by is"; migration <n>_models).
+  flip("model_builds", "by"),
+  flip("model_builds", "kept_by"),
+  flip("model_builds", "removed_by"),
+  flip("model_steps", "by"),
+  flip("model_steps", "removed_by"),
+  flip("model_docs", "claim"),
 ];

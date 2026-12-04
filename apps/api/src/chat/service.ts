@@ -355,23 +355,37 @@ export function mentionRefs(input: unknown): MentionRef[] {
  * stored, and an agent's write slot refunded (the transaction's .catch(slot.failed)). On PGlite (one transaction at a
  * time) the lock is never contended; chat/wait.test.ts fakes the timeout's SQLSTATE (55P03) to pin the 503.
  */
-export const MESSAGE_ORDER_LOCK = 0x636d6e01; // a code constant: the one advisory lock key this app uses
+export const MESSAGE_ORDER_LOCK = 0x636d6e01; // a code constant: one of the app's two advisory lock keys
+/**
+ * UPLOADS-SPEC F1c: the files quota lock, the second advisory lock key, beside MESSAGE_ORDER_LOCK. An upload's start
+ * (files/uploads.ts startUpload) takes it after shareRoom and holds it to commit, around its sums and its insert, so
+ * two starts can never both take the last megabyte, on one process or several. Same 2 s wait, same 503 shape.
+ */
+export const FILES_QUOTA_LOCK = 0x636d6e02;
 export const MESSAGE_ORDER_WAIT = "2s";
 export const POSTS_BUSY = "Too many messages at once, try again in a moment";
 
 const pgCode = (e: unknown): unknown => (e as { code?: unknown })?.code ?? (e as { cause?: { code?: unknown } })?.cause?.code;
 
-export async function takeMessageOrder(tx: Tx): Promise<void> {
+/**
+ * One transaction-scoped advisory lock `key`, waiting at most MESSAGE_ORDER_WAIT (lock_timeout for this statement
+ * only; the transaction's own setting is put back at once); past it 503 `busy` with Retry-After: 1.
+ */
+export async function takeXactLock(tx: Tx, key: number, busy: string): Promise<void> {
   const res = (await tx.execute(sql`select current_setting('lock_timeout') as prev`)) as unknown as { rows?: { prev: string }[] } & { prev: string }[];
   const prev = (res.rows ?? res)[0]?.prev ?? "0";
   await tx.execute(sql`select set_config('lock_timeout', ${MESSAGE_ORDER_WAIT}, true)`);
   try {
-    await tx.execute(sql`select pg_advisory_xact_lock(${sql.raw(String(MESSAGE_ORDER_LOCK))})`);
+    await tx.execute(sql`select pg_advisory_xact_lock(${sql.raw(String(key))})`);
   } catch (err) {
-    if (pgCode(err) === "55P03") throw new HttpError(503, POSTS_BUSY, { "retry-after": "1" });
+    if (pgCode(err) === "55P03") throw new HttpError(503, busy, { "retry-after": "1" });
     throw err;
   }
   await tx.execute(sql`select set_config('lock_timeout', ${prev}, true)`);
+}
+
+export async function takeMessageOrder(tx: Tx): Promise<void> {
+  await takeXactLock(tx, MESSAGE_ORDER_LOCK, POSTS_BUSY);
 }
 
 /**

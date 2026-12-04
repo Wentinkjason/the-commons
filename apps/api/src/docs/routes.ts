@@ -8,6 +8,8 @@
 // field", core/edge-run3.test.ts); kinds, titles and texts are the service's own words, so a bad value is answered the
 // same however it arrives. Range and version numbers are integers in range here, so the service never sees junk.
 // How to tell it works: docs/docs.test.ts, core/route-table.test.ts, core/edge-run3.test.ts, rooms/delete-doors.test.ts.
+// MODEL-DOCS-SPEC CAD1a: the plugin takes `models` (app.ts, from BuildAppOptions.models) and hands it to createDoc, which
+// refuses kind `model` while it is off (models/off.test.ts). The model routes themselves are models/routes.ts's.
 // What makes it stale: a new doc route (D4a's edits, versions and compact, D5b's shares
 // and discussion), D4b's MCP tools (they call the same service functions).
 import type { FastifyInstance } from "fastify";
@@ -20,7 +22,7 @@ import { createDoc, deleteDoc, docState, getDoc, listDocs, putDocText, restoreDo
 /** Line numbers: whole numbers from 1 (a doc holds at most 200,000 characters, so at most that many lines). */
 const LINE = { type: "integer", minimum: 1, maximum: 1_000_000 } as const;
 
-export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: DocStore; live: DocLive }) {
+export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: DocStore; live: DocLive; models?: boolean }) {
   const { ctx, store, live } = opts;
   const meta = (ip: string) => ({ ip });
   // A1b default deny: only flagged routes take an agent key. A fresh object per route (Fastify keeps route config).
@@ -44,7 +46,7 @@ export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: 
       config: agents(),
       schema: { body: { type: "object", required: ["kind", "title"], additionalProperties: false, properties: { kind: str, title: str, text: str } } },
     },
-    async (req, reply) => reply.code(201).send(await createDoc(ctx, store, req.actor!, req.params.id, req.body, meta(req.ip), req.log)),
+    async (req, reply) => reply.code(201).send(await createDoc(ctx, store, req.actor!, req.params.id, req.body, meta(req.ip), req.log, { models: opts.models })),
   );
 
   app.get<{ Params: { id: string }; Querystring: { startLine?: number; endLine?: number } }>(

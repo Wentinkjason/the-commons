@@ -5,16 +5,74 @@
 // a caller passes `files`, and a folder that isn't this database's must stop every file route without stopping chat.
 // How to tell it works: files/sentinel.test.ts (the cases through the runtime: available, unavailable, the log line,
 // the 503), files/off.test.ts (absent = off), files/limits.test.ts (the disk levels).
-// What makes it stale: F1c (the sweeper and the disk levels' refusals read `disk` and `available()`), a second process
-// (each keeps its own reading; the rows decide everything that matters), the S3 store (no statfs: inject a probe).
+// F1c part 1 (2026-12-03): the in-memory parts of the upload protocol live here too, one set per app: the pieces in
+// flight (per person and site-wide, taken by files/piece-gate.ts before a body is read), the completion queue (one
+// walking, at most 8 waiting), the 30-starts-a-minute window, readDisk() (the start's fresh reading) and the temp
+// folder's paths (tempPaths).
+// What makes it stale: F1c part 2 (the sweeper reads `disk` and `available()`), a second process (each keeps its own
+// reading and its own counters, as every limiter today; the rows decide everything that matters), the S3 store (no
+// statfs: inject a probe; temp bytes then need a local folder of their own, see tmpRoot).
 import { statfs } from "node:fs/promises";
+import { join } from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db } from "../db/index.js";
-import { realClock, type Clock } from "../core/clock.js";
+import { msClock, realClock, type Clock } from "../core/clock.js";
+import { LoginLimiter } from "../accounts/rate-limit.js";
 import { checkSentinel, type SentinelResult } from "./sentinel.js";
 import { LocalDiskStore } from "./local-store.js";
 import { diskLevel, filesLimits, siteBytesFromEnv, type DiskLevels, type DiskReading, type FilesLimits } from "./limits.js";
-import type { FileStore } from "./store.js";
+import { tempNames, type FileStore } from "./store.js";
+
+/**
+ * At most `running` at once and `maxWaiting` in line (UPLOADS-SPEC F1c: one completion walking, 8 waiting). enter()
+ * is null when the line is full; otherwise it resolves, in arrival order, to a leave function (safe to call twice).
+ */
+export class TurnQueue {
+  private active = 0;
+  private readonly line: (() => void)[] = [];
+  constructor(private readonly running: number, private readonly maxWaiting: number) {}
+  get busy(): number { return this.active; }
+  get waiting(): number { return this.line.length; }
+  enter(): Promise<() => void> | null {
+    if (this.active < this.running) {
+      this.active += 1;
+      return Promise.resolve(this.leaver());
+    }
+    if (this.line.length >= this.maxWaiting) return null;
+    return new Promise((resolve) => this.line.push(() => resolve(this.leaver())));
+  }
+  private leaver(): () => void {
+    let left = false;
+    return () => {
+      if (left) return;
+      left = true;
+      const next = this.line.shift();
+      if (next) next(); // the turn passes straight on; `active` is unchanged
+      else this.active -= 1;
+    };
+  }
+}
+
+/** Temp paths of one upload (not store keys: UPLOADS-SPEC F1a, under root/tmp). */
+export interface TempPaths {
+  /** The pieces, written at their offsets: tmp/<32 hex>. */
+  original: string;
+  /** The walked copy of the original, put into the store: tmp/<32 hex>.w. */
+  walked: string;
+  /** The thumbnail as sent, while it is walked: tmp/<32 hex>.t.in. */
+  thumbIn: string;
+  /** The thumbnail after a walk at PUT time (walked again at complete): tmp/<32 hex>.t. */
+  thumb: string;
+  /** A thumbnail's walked copy (PUT's, then complete's): tmp/<32 hex>.tw. */
+  thumbWalked: string;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** The app's files runtime, or null with files off (app.ts; tests read its counters). */
+    filesRuntime: FilesRuntime | null;
+  }
+}
 
 /** One reading of the disk under the files folder. */
 export type DiskProbe = () => Promise<DiskReading>;
@@ -55,6 +113,13 @@ export class FilesRuntime {
   private lastAlarmMs = -Infinity;
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
+  /** Pieces in flight (PUT bytes and thumb), by person, and in all. Taken before the body is read. */
+  private readonly piecesByPerson = new Map<string, number>();
+  private piecesAll = 0;
+  /** One completion walks at a time, at most completionsWaiting in line. */
+  readonly completions: TurnQueue;
+  /** 30 starts a minute per person (in memory, like every limiter today). */
+  readonly starts: LoginLimiter;
 
   constructor(opts: FilesOptions, appClock: Clock = realClock) {
     this.store = opts.store;
@@ -62,6 +127,59 @@ export class FilesRuntime {
     const disk = { ...(opts.limits?.disk ?? {}), ...(opts.disk?.levels ?? {}) };
     this.limits = filesLimits({ ...opts.limits, ...(Object.keys(disk).length ? { disk: disk as DiskLevels } : {}) });
     this.probe = opts.disk?.probe ?? (opts.store instanceof LocalDiskStore ? statfsProbe(opts.store.root) : undefined);
+    this.completions = new TurnQueue(this.limits.completionsAtOnce, this.limits.completionsWaiting);
+    this.starts = new LoginLimiter(this.limits.startsPerMinute, 60_000, msClock(this.now));
+  }
+
+  /** Pieces in flight now (tests: files/gates.test.ts). */
+  get piecesInFlight(): { all: number; byPerson: ReadonlyMap<string, number> } {
+    return { all: this.piecesAll, byPerson: this.piecesByPerson };
+  }
+
+  /**
+   * Take a piece slot for `who`: "person" past piecesInFlightPerPerson for them, "site" past piecesInFlight in all
+   * (checked in that order, UPLOADS-SPEC F1c), else a release function that frees the slot once however often called.
+   */
+  takePiece(who: string): "person" | "site" | (() => void) {
+    const mine = this.piecesByPerson.get(who) ?? 0;
+    if (mine >= this.limits.piecesInFlightPerPerson) return "person";
+    if (this.piecesAll >= this.limits.piecesInFlight) return "site";
+    this.piecesByPerson.set(who, mine + 1);
+    this.piecesAll += 1;
+    let freed = false;
+    return () => {
+      if (freed) return;
+      freed = true;
+      this.piecesAll -= 1;
+      const n = (this.piecesByPerson.get(who) ?? 1) - 1;
+      if (n > 0) this.piecesByPerson.set(who, n);
+      else this.piecesByPerson.delete(who);
+    };
+  }
+
+  /** The folder temp bytes live in: the local store's root (F1 has no other store; S3 will need a folder of its own). */
+  get tmpRoot(): string {
+    if (!(this.store instanceof LocalDiskStore)) throw new Error("files: temp bytes need a LocalDiskStore (F1)");
+    return this.store.root;
+  }
+
+  /** An upload's temp paths (TempPaths). */
+  tempPaths(fileId: string): TempPaths {
+    const t = tempNames(fileId);
+    const at = (name: string) => join(this.tmpRoot, ...name.split("/"));
+    const original = at(t.original);
+    return { original, walked: `${original}.w`, thumbIn: `${at(t.thumb)}.in`, thumb: at(t.thumb), thumbWalked: `${original}.tw` };
+  }
+
+  /** Read the disk now (a start reads it before its transaction, UPLOADS-SPEC F1c "Disk"); a failed read keeps the last. */
+  async readDisk(log?: FastifyBaseLogger): Promise<DiskReading | undefined> {
+    if (!this.probe) return this.lastDisk;
+    try {
+      this.lastDisk = await this.probe();
+    } catch (err) {
+      log?.error({ err }, "files disk check failed");
+    }
+    return this.lastDisk;
   }
 
   /** True when the sentinel matched (or was created or adopted) at the last check. */

@@ -396,6 +396,16 @@ export class AgentLimits extends Limits {
   /** A person's post committed in this room: agents may post again. */
   personPosted(roomId: string): void {
     this.runs.set(roomId, { count: 0, gen: ++this.gens, at: this.now() });
+    for (const hear of this.postHearers) hear(roomId);
+  }
+
+  private readonly postHearers: ((roomId: string) => void)[] = [];
+  /**
+   * TABLETOP-SPEC T1a: another in-memory run that a person's committed chat post resets (tabletop/limits.ts, the dice
+   * run). Called once per run kept on this instance; the chat counter above is unchanged by it.
+   */
+  onPersonPosted(hear: (roomId: string) => void): void {
+    this.postHearers.push(hear);
   }
 
   /** The windows' sweep, plus every room counter idle for RUN_IDLE_MS. */
