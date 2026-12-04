@@ -10,7 +10,10 @@
 //    DICE button; from 768 DICE sits left of SEND; the dice sheet is wholly on screen with every button at least 44 px,
 //    its seven dice in two rows below 768 and one row from 768, and Escape closes it; tapping a roll line opens the
 //    provenance dialog ("Rolled by the server at ... Nobody can change this result."), wholly on screen.
-// 7 (mock, VITE_MOCK on): #arcade's two seeded rolls draw as roll lines; steps 1 and 2 by the mock's rules; the sheet at 390.
+// 7 (mock, VITE_MOCK on): the mock table's two seeded rolls draw as roll lines; steps 1 and 2 by the mock's rules; the sheet at 390.
+// SPACES-SPEC TT1 (2026-12-04): dice live at a table, so every roll here is in a table room: Avery starts one from
+// /tabletop's START A TABLE, Blake joins by its invite link (the invite opens /r/<id>, which goes to /tabletop/<tid>), and
+// mock mode rolls at "The Sunken Library" (/tabletop/7KQ2M9AB), which holds the seeded rolls that were in #arcade.
 // Why: T1b's "done" is used in a browser (the rules themselves are unit-tested: dice-command, dice-builder, dice-line,
 // mock-dice, room-feed.roll).
 // How: like boards.mjs it binds NO fixed port. The API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite preview` take
@@ -310,16 +313,18 @@ async function startReal() {
 
 async function realFlow(base) {
   const stamp = Date.now();
-  const roomName = `dice ${String(stamp).slice(-4)}`;
+  const roomName = `dice ${String(stamp).slice(-4)}`; // a table's name (TT1)
   const A = await browserAt("avery", { width: 1440, height: 900 });
   const B = await browserAt("blake", { width: 1440, height: 900 });
   await gotoReady(A.page, `${base}/signup`);
   await signup(A.page, "Avery", `avery-${stamp}@example.test`);
-  await clickText(A.page, "button", "+ NEW ROOM");
-  await A.page.type('input[aria-label="Room name"]', roomName);
-  await clickText(A.page, "button", "CREATE");
-  await A.page.waitForFunction(() => /\/r\/[0-9a-f-]{36}$/.test(location.pathname));
-  const roomId = A.page.url().split("/r/")[1];
+  await gotoReady(A.page, `${base}/tabletop`);
+  await A.page.waitForSelector('.tabletop input[aria-label="Table name"]');
+  await A.page.type('.tabletop input[aria-label="Table name"]', roomName);
+  await clickText(A.page, ".tabletop button", "START");
+  await A.page.waitForFunction(() => /^\/tabletop\/[0-9A-HJKMNP-TV-Z]{8}$/.test(location.pathname));
+  const tablePath = new URL(A.page.url()).pathname;
+  const roomId = (await A.page.evaluate(async (tid) => (await (await fetch(`/api/v1/tables/${tid}`)).json()).roomId, tablePath.split("/")[2]));
   if (await A.page.$(".mock-tag")) throw new Error("web app is on the MOCK api");
   await clickText(A.page, "button", "+ INVITE");
   await A.page.waitForSelector(".invite-link");
@@ -330,12 +335,12 @@ async function realFlow(base) {
   await signup(B.page, "Blake", `blake-${stamp}@example.test`);
   await B.page.waitForFunction(() => location.pathname.startsWith("/invite/"));
   await clickText(B.page, "button", "JOIN ROOM");
-  await B.page.waitForFunction((id) => location.pathname === `/r/${id}`, {}, roomId);
+  await B.page.waitForFunction((p) => location.pathname === p, {}, tablePath); // /r/<table room> goes to its table page
   await subscribed(B.page, roomId);
   await subscribed(A.page, roomId);
   await B.page.evaluate(() => { window.__noReload = true; });
   await A.page.waitForSelector(BOX);
-  log(`Avery and Blake share #${roomName}`);
+  log(`Avery and Blake share the table ${roomName} (${tablePath})`);
 
   // The hint line from the first "/".
   await A.page.click(BOX);
@@ -359,12 +364,14 @@ async function mockFlow() {
   const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
   servers.push(server);
   const M = await browserAt("mock", { width: 390, height: 844 });
-  await gotoReady(M.page, `http://127.0.0.1:${port}/r/r_arcade`);
+  await gotoReady(M.page, `http://127.0.0.1:${port}/tabletop/7KQ2M9AB`); // TT1: the mock table
   await M.page.waitForSelector(".mock-tag");
   await M.page.waitForSelector(BOX);
+  // TT1: the table's room opens once the shell's lists have found it by its short id; its feed follows.
+  await M.page.waitForFunction(() => document.querySelectorAll(".dice-roll").length >= 2, { timeout: T }).catch(() => undefined);
   const seeded = await M.page.$$eval(".dice-roll", (els) => els.map((e) => e.dataset.dice));
-  if (seeded.join(",") !== "1d20+5 adv,2d6+3") throw new Error(`mock: #arcade's seeded rolls ${JSON.stringify(seeded)}`);
-  log("mock: #arcade's two seeded rolls draw as roll lines");
+  if (seeded.join(",") !== "1d20+5 adv,2d6+3") throw new Error(`mock: the table's seeded rolls ${JSON.stringify(seeded)}`);
+  log("mock: the mock table's two seeded rolls draw as roll lines");
   await steps12(M, M, "Jason");
   for (const w of [344, 390, 1440]) await measure(M.page, w, null);
   await M.page.setViewport({ width: 390, height: 844 });

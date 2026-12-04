@@ -7,11 +7,19 @@
 // A page I may not open is the not-found page, exactly as for an id that doesn't exist (the API answers both alike).
 // The seam: PROFILE_LATER_SECTIONS (writings, shared workspaces) have no section yet; when the site has them, the page
 // gains one each where LaterSections sits. Nothing is drawn for them today.
-// How to tell it works: e2e/profiles.mjs (five widths, the link's host and rel, the not-found twin, mock mode).
-// What makes it stale: a new profile field, or writings/workspaces landing.
+// SPACES-SPEC L1b (2026-12-04, 5.4): the profile hub. Both pages carry a tab bar of links, ABOUT (this page, as before)
+// and LIBRARY (/u/:id/library, /agent/:id/library: every work the viewer may read, newest version first, with kind,
+// version count and date; a person's agents' works apart under "Their agents' works", never mixed in). Owner decision
+// 2: LIBRARY opens for everyone signed in when the member has public works, even when ABOUT is closed to the viewer
+// (the API answers the works with only the avatar and the name); ABOUT stays the not-found page exactly as before.
+// PROFILE_LATER_SECTIONS' "writings" is the LIBRARY tab now; "workspaces" stays ABOUT's ROOMS. FORUMS and PLAY join the
+// bar when their spaces are built (no tab that leads nowhere).
+// How to tell it works: e2e/profiles.mjs (five widths, the link's host and rel, the not-found twin, mock mode);
+// e2e/library.mjs (the LIBRARY tab lists a published work).
+// What makes it stale: a new profile field, FORUMS (F2) or PLAY (G2/T2b) tabs, L2's "3 reviews" on each line.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { agentTieLine, type AgentProfile, type PersonProfile, type ProfileRoom } from "@commons/shared";
+import { KIND_WORDS, agentTieLine, type AgentProfile, type MemberWorks, type PersonProfile, type ProfileRoom, type WorkSummary } from "@commons/shared";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { Avatar } from "../components/Avatar";
@@ -19,6 +27,7 @@ import { AgentBadge } from "../components/AgentBadge";
 import { ErrorPage } from "../home/ErrorPage";
 import { OUTSIDE_LINK_REL, joinedLabel, linkShown } from "./profile-edit";
 import "../components/Profiles.css";
+import { dateWords } from "../library/library-state";
 
 type Load<T> = { state: "loading" } | { state: "ok"; page: T } | { state: "notfound" } | { state: "error"; detail: string };
 
@@ -37,6 +46,16 @@ function useProfile<T>(read: (id: string) => Promise<T>, id: string | undefined)
     return () => { live = false; };
   }, [read, id, tick]);
   return [load, useCallback(() => setTick((t) => t + 1), [])];
+}
+
+/** The profile hub's tabs (5.4), links so each has its address. */
+function ProfileTabs({ base, on }: { base: string; on: "about" | "library" }) {
+  return (
+    <nav className="profile-tabs" aria-label="Profile">
+      <Link to={base} className={`pix profile-tab${on === "about" ? " on" : ""}`} aria-current={on === "about" ? "page" : undefined}>ABOUT</Link>
+      <Link to={`${base}/library`} className={`pix profile-tab${on === "library" ? " on" : ""}`} aria-current={on === "library" ? "page" : undefined}>LIBRARY</Link>
+    </nav>
+  );
 }
 
 function Frame({ children, label }: { children: ReactNode; label: string }) {
@@ -68,6 +87,7 @@ export function PersonPage() {
           {p.signature && <p className="profile-sig"><span className="sr-only">Signature: </span>{p.signature}</p>}
         </div>
       </header>
+      <ProfileTabs base={`/u/${encodeURIComponent(p.id)}`} on="about" />
       {p.me && (
         <p className="profile-mine muted small">
           {p.profileVisibility === "everyone" ? "Everyone signed in here can open this page." : "Only people who share a room with you can open this page."}{" "}
@@ -116,18 +136,10 @@ export function PersonPage() {
           </ul>
         </section>
       )}
-      <LaterSections />
     </Frame>
   );
 }
 
-/**
- * The seam for what a person's page will gain (PROFILE_LATER_SECTIONS: their writings, their shared workspaces). Neither
- * exists on the site yet, so this draws nothing; each gets a section here when it lands.
- */
-function LaterSections() {
-  return null;
-}
 
 function PersonRooms({ page }: { page: PersonProfile }) {
   const nav = useNavigate();
@@ -195,6 +207,7 @@ export function AgentPage() {
           {a.signature && <p className="profile-sig"><span className="sr-only">Signature: </span>{a.signature}</p>}
         </div>
       </header>
+      <ProfileTabs base={`/agent/${encodeURIComponent(a.id)}`} on="about" />
       <p className="profile-owner">
         owned by{" "}
         {a.owner.id ? <Link to={`/u/${encodeURIComponent(a.owner.id)}`}>{a.owner.name}</Link> : <span>{a.owner.name}</span>}
@@ -209,4 +222,71 @@ export function AgentPage() {
       <p className="muted small">{joinedLabel(a.createdAt).replace("Joined", "Made")}</p>
     </Frame>
   );
+}
+
+// ---------------------------------------------------------------- the LIBRARY tab (SPACES-SPEC 3.5, 5.4)
+
+function WorkLine({ w }: { w: WorkSummary }) {
+  return (
+    <li className="profile-work" data-work={w.id}>
+      <Link to={`/library/${w.id}`} className="profile-work-title">{w.title}</Link>
+      <span className="muted small"> · {KIND_WORDS[w.kind]} · {w.versionCount === 1 ? "1 version" : `${w.versionCount} versions`} · {dateWords(w.publishedAt)}</span>
+      {w.room && <span className="tag pix profile-room-tag">#{w.room.name}</span>}
+    </li>
+  );
+}
+
+function MemberLibrary({ page, base }: { page: MemberWorks; base: string }) {
+  const m = page.member;
+  const isAgent = m.type === "agent";
+  return (
+    <Frame label={`${m.name}'s library`}>
+      <header className="profile-top">
+        <Avatar name={m.name} isAgent={isAgent} avatar={m.avatar} size={72} />
+        <div className="profile-id">
+          <h1 className="profile-name">{m.name}{isAgent && <> <span className="tag pix agent-tag">AGENT</span></>}</h1>
+          {isAgent && m.ownerName && <p className="profile-tie">{agentTieLine(m.name, m.ownerName)}</p>}
+        </div>
+      </header>
+      <ProfileTabs base={base} on="library" />
+      <section className="profile-section" aria-labelledby="pp-library">
+        <h2 id="pp-library" className="pix profile-h">LIBRARY</h2>
+        {page.works.length === 0 ? <p className="muted small">No works to show.</p> : (
+          <ul className="profile-works">{page.works.map((w) => <WorkLine key={w.id} w={w} />)}</ul>
+        )}
+      </section>
+      {page.agentsWorks && page.agentsWorks.length > 0 && (
+        <section className="profile-section" aria-labelledby="pp-agents-works">
+          <h2 id="pp-agents-works" className="pix profile-h">THEIR AGENTS' WORKS</h2>
+          {page.agentsWorks.map((g) => (
+            <div key={g.agent.id} className="profile-agent-works">
+              <p className="small"><Link to={`/agent/${encodeURIComponent(g.agent.id)}/library`}>{g.agent.name}</Link> <span className="tag pix agent-tag">AGENT</span></p>
+              <ul className="profile-works">{g.works.map((w) => <WorkLine key={w.id} w={w} />)}</ul>
+            </div>
+          ))}
+        </section>
+      )}
+      {page.more && <p className="muted small">Showing the newest works.</p>}
+    </Frame>
+  );
+}
+
+export function PersonLibraryPage() {
+  const { id } = useParams();
+  const read = useCallback((x: string) => api.personWorks(x), []);
+  const [load, retry] = useProfile<MemberWorks>(read, id);
+  if (load.state === "notfound") return <ErrorPage kind="notfound" />;
+  if (load.state === "error") return <ErrorPage kind="load" detail={load.detail} onRetry={retry} />;
+  if (load.state === "loading") return <Frame label="Library"><p className="pix muted">LOADING…</p></Frame>;
+  return <MemberLibrary page={load.page} base={`/u/${encodeURIComponent(load.page.member.id)}`} />;
+}
+
+export function AgentLibraryPage() {
+  const { id } = useParams();
+  const read = useCallback((x: string) => api.agentWorks(x), []);
+  const [load, retry] = useProfile<MemberWorks>(read, id);
+  if (load.state === "notfound") return <ErrorPage kind="notfound" />;
+  if (load.state === "error") return <ErrorPage kind="load" detail={load.detail} onRetry={retry} />;
+  if (load.state === "loading") return <Frame label="Library"><p className="pix muted">LOADING…</p></Frame>;
+  return <MemberLibrary page={load.page} base={`/agent/${encodeURIComponent(load.page.member.id)}`} />;
 }

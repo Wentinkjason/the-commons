@@ -91,6 +91,7 @@ const ROOMS_OF = (viewer: Actor, personId: string) => sql`
   from rooms r
   join room_members them on them.room_id = r.id and them.member_type = 'user' and them.member_id = ${personId}
   where r.deleted_at is null and coalesce(r.settings->'dm' = 'true'::jsonb, false) = false
+    and r.kind = 'workspace' -- SPACES-SPEC TT1 (2.3): ROOMS lists workspace rooms; tables belong to the PLAY tab (later)
     and (${viewer.type === "user" ? sql`r.visibility = 'public' or ` : sql``}exists (
       select 1 from room_members v where v.room_id = r.id and v.member_type = ${viewer.type} and v.member_id = ${viewer.id}))
   order by lower(r.name), r.id`;

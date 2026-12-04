@@ -92,6 +92,13 @@
       "when": 1796357613380,
       "tag": "0012_library",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796387250872,
+      "tag": "0013_tables",
+      "breakpoints": true
     }
   ]
 }

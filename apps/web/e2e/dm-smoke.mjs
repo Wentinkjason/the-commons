@@ -205,8 +205,16 @@ async function main() {
     // B at phone width: rooms drawer -> the DM -> reads it; header shows Avery.
     await B.page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     await loadScreenGone(B.page); // isMobile reloads the page: a cold load, so the load screen shows first
-    await B.page.click('button[aria-label="Open rooms"]');
-    await B.page.waitForFunction(() => document.querySelector(".app")?.classList.contains("drawer-rooms"));
+    // Find and click in one page-side step: right after the cold load the shell re-renders the
+    // header, and a puppeteer handle found a moment earlier can be detached by click time (ship run 21).
+    await B.page.waitForSelector('button[aria-label="Open rooms"]');
+    await B.page.waitForFunction(() => {
+      if (document.querySelector(".app")?.classList.contains("drawer-rooms")) return true;
+      const b = document.querySelector('button[aria-label="Open rooms"]');
+      // The button toggles: click at most once a second so a re-click can't close a drawer still opening.
+      if (b && Date.now() - (window.__roomsClickAt || 0) > 1000) { window.__roomsClickAt = Date.now(); b.click(); }
+      return false;
+    }, { timeout: T, polling: 100 });
     await new Promise((r) => setTimeout(r, 400)); // the drawer slides in (.18s transform) before its links are clickable
     await clickText(B.page, ".dmlink", "Avery");
     await B.page.waitForFunction((id) => location.pathname === `/r/${id}`, {}, dmId);

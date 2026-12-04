@@ -15,6 +15,8 @@
 // Outside review 2026-12-02, H5: leaveRoom and changeRole read the caller's and the target's rows again under the room
 // lock, check every rule again on them, and write audit rows and events only for rows an update or delete returned, so
 // no interleaving leaves a room with two owners or none (rooms/role-races.test.ts).
+// SPACES-SPEC TT1 (2026-12-04): every summary carries the room's `kind` (and a table room its `tableId`); GET /rooms takes
+// `?kind=` (tabletop/kinds.test.ts). POST /rooms makes workspace rooms only; a table room comes from POST /tables.
 // PHASE3-SPEC B5 (2026-12-03): leaveRoom ends its transaction with boards/release.ts releaseSeat for the leaver and the
 // agents that leave with them: their card assignments go, each board that held one spends a rev, and open boards see
 // the assignee go (card.updated after commit). boards/assignees.test.ts "an assignee leaves".
@@ -22,11 +24,11 @@ import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_DESCRIPTION_MAX, ROOM_NAME_MAX, nameCharsProblem,
-  type Actor, type AgentScope, type MyAgentGrant, type Invite, type InvitePreview, type Room, type RoomMember, type RoomRole, type RoomSummary, type RoomVisibility,
+  type Actor, type AgentScope, type MyAgentGrant, type Invite, type InvitePreview, type Room, type RoomKind, type RoomMember, type RoomRole, type RoomSummary, type RoomVisibility,
 } from "@commons/shared";
 import { isBlankText } from "../core/text.js";
 import type { Db } from "../db/index.js";
-import { invites, roomMembers, rooms, users } from "../db/schema.js";
+import { invites, roomMembers, rooms, tables, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import {
   announceAgentAccess, audit, canonId, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember,
@@ -99,7 +101,19 @@ function grantOf(member: MemberRow): MyAgentGrant | undefined {
   return { ...p, joinedAt: member.joinedAt.toISOString(), reads: READS[p.scope] };
 }
 
-function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummary {
+/** SPACES-SPEC TT1: a room's kind as the contract spells it (the column's CHECK holds the two words). */
+export const kindOf = (room: Pick<RoomRow, "kind">): RoomKind => (room.kind === "table" ? "table" : "workspace");
+/** TT1: a table room's table short id, read beside the room (one subquery; null on a workspace room). */
+export const tableIdSql = sql<string | null>`(select t.short_id from tables t where t.room_id = "rooms"."id")`;
+
+/** TT1: the short id of the table whose room this is, or undefined (every workspace room). */
+export async function tableIdOf(db: Db, room: Pick<RoomRow, "id" | "kind">): Promise<string | undefined> {
+  if (kindOf(room) !== "table") return undefined;
+  const [row] = await db.select({ shortId: tables.shortId }).from(tables).where(eq(tables.roomId, room.id)).limit(1);
+  return row?.shortId;
+}
+
+function toSummary(room: RoomRow, member: MemberRow, unread: number, tableId?: string | null): RoomSummary {
   const grant = grantOf(member);
   return {
     id: room.id,
@@ -107,6 +121,8 @@ function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummar
     ...(room.description ? { description: room.description } : {}),
     visibility: toVisibility(room.visibility),
     ...(isDm(room) ? { dm: true } : {}),
+    kind: kindOf(room),
+    ...(tableId ? { tableId } : {}),
     unread,
     ...(member.lastReadMessageId ? { lastReadMessageId: member.lastReadMessageId } : {}),
     ...(grant ? { myGrant: grant } : {}),
@@ -114,9 +130,9 @@ function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummar
 }
 
 /** `filesOn` (UPLOADS-SPEC F1e): the room's file switch rides along, on every room but a DM, only while files are on. */
-function toRoom(room: RoomRow, member: MemberRow, unread: number, filesOn: boolean): Room {
+export function toRoom(room: RoomRow, member: MemberRow, unread: number, filesOn: boolean, tableId?: string): Room {
   return {
-    ...toSummary(room, member, unread), myRole: member.role, createdAt: room.createdAt.toISOString(),
+    ...toSummary(room, member, unread, tableId), myRole: member.role, createdAt: room.createdAt.toISOString(),
     ...(isDm(room) ? {} : { agentSettings: agentSettingsOf(room.settings) }),
     ...(filesOn && !isDm(room) ? { fileSettings: { who: filesWho(room) } } : {}),
   };
@@ -167,24 +183,27 @@ export async function createRoom(
 /**
  * Rooms I belong to, most recent activity first (rooms with no messages by creation time). An agent's are by name:
  * activity order would tell it a room had posts its read scope hides (PHASE2-SPEC A2).
+ * SPACES-SPEC TT1 (2.3): `kind` lists one kind (the web's WORK list asks `workspace`, TABLETOP's `table`); without it
+ * both kinds, each row saying which (agents and MCP list_rooms). A DM is always `workspace`.
  */
-export async function listMyRooms(ctx: Ctx, actor: Actor): Promise<RoomSummary[]> {
+export async function listMyRooms(ctx: Ctx, actor: Actor, kind?: RoomKind): Promise<RoomSummary[]> {
   const order = actor.type === "agent"
     ? [asc(rooms.name), asc(rooms.id)]
     : [desc(sql`coalesce(${lastActivitySql}, ${rooms.createdAt})`), asc(rooms.name)];
   const rows = await ctx.db
-    .select({ room: rooms, member: roomMembers, unread: unreadSql() })
+    .select({ room: rooms, member: roomMembers, unread: unreadSql(), tableId: tableIdSql })
     .from(roomMembers)
     .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt))) // a deleted room has no members anyway
-    .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
+    .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id), kind ? eq(rooms.kind, kind) : undefined))
     .orderBy(...order);
-  return withDmPeers(ctx.db, actor, rows.map((r) => toSummary(r.room, r.member, r.unread)));
+  return withDmPeers(ctx.db, actor, rows.map((r) => toSummary(r.room, r.member, r.unread, r.tableId)));
 }
 
 export async function getRoom(ctx: Ctx, actor: Actor, roomId: string): Promise<Room> {
   roomId = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
-  const [view] = await withDmPeers(ctx.db, actor, [toRoom(room, member, await unreadFor(ctx.db, roomId, actor), !!ctx.files)]);
+  const tableId = await tableIdOf(ctx.db, room);
+  const [view] = await withDmPeers(ctx.db, actor, [toRoom(room, member, await unreadFor(ctx.db, roomId, actor), !!ctx.files, tableId)]);
   return view;
 }
 

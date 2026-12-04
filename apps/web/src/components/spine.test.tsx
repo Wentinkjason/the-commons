@@ -6,7 +6,7 @@
 // the ☰'s name when another space has unread. console.error is spied: no "Cannot update a component while rendering a
 // different component" (tonight's bug class) and no other React warning.
 // Why: the spine is the site's top-level menu; these are the parts a browser check sees only at one moment each.
-// How to tell it works: `npm test -w apps/web`. What makes it stale: a second space going live, or a personal page
+// How to tell it works: `npm test -w apps/web`. What makes it stale: a third space going live (L1b made LIBRARY the second), or a personal page
 // (IDEA INBOX, PIXEL PAD) joining the me menu.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -64,16 +64,34 @@ const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(s
 const meBtn = () => q<HTMLButtonElement>(".spine-me")!;
 
 describe("the spine", () => {
-  it("shows the mark and WORK alone (no unbuilt space), WORK current on a room", () => {
+  // SPACES-SPEC TT1 (2026-12-04): TABLES is live; FORUMS and GAMES are not built, so they never show.
+  it("shows the mark, WORK and the built spaces (LIBRARY since L1b, TABLES since TT1; no unbuilt space), WORK current on a room", () => {
     mount("/r/abc");
     const nav = q('nav[aria-label="Spaces"]')!;
     const links = [...nav.querySelectorAll("a")].filter((a) => !a.closest(".me-menu"));
-    expect(links.map((a) => a.getAttribute("aria-label"))).toEqual(["Home", "Work"]);
+    const labels = links.map((a) => a.getAttribute("aria-label"));
+    expect(labels.slice(0, 2)).toEqual(["Home", "Work"]);
+    expect(labels).toContain("Tables");
     expect(links[1].textContent).toContain("WORK");
     expect(links[1].getAttribute("aria-current")).toBe("page");
     expect(links[0].getAttribute("aria-current")).toBeNull();
-    for (const word of ["LIBRARY", "FORUMS", "TABLES", "GAMES"]) expect(nav.textContent).not.toContain(word);
+    const tables = links.find((a) => a.getAttribute("aria-label") === "Tables")!;
+    expect(tables.getAttribute("href")).toBe("/tabletop");
+    expect(tables.getAttribute("aria-current")).toBeNull();
+    const library = links.find((a) => a.getAttribute("aria-label") === "Library")!;
+    expect(library.getAttribute("href")).toBe("/library");
+    expect(library.getAttribute("aria-current")).toBeNull();
+    for (const word of ["FORUMS", "GAMES"]) expect(nav.textContent).not.toContain(word);
     expect(errors).toEqual([]);
+  });
+
+  it("TT1: TABLES is current on /tabletop and on a table's page", () => {
+    for (const path of ["/tabletop", "/tabletop/7KQ2M9AB"]) {
+      mount(path);
+      const tables = q('nav[aria-label="Spaces"] a[data-space="tables"]')!;
+      expect(tables.getAttribute("aria-current"), path).toBe("page");
+      expect(q('nav[aria-label="Spaces"] a[data-space="work"]')!.getAttribute("aria-current"), path).toBeNull();
+    }
   });
 
   it("marks Home current on /, and no space", () => {

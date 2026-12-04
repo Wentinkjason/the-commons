@@ -1,0 +1,24 @@
+/* What: SPACES-SPEC TT1 styles: TABLES' rail list (TablesList.tsx), the TABLETOP landing (TabletopView.tsx, which reuses
+   the WORK landing's .ws-* and BROWSE's .browse-* rows), and the STORY word a table's header carries in place of the
+   workspace's CHAT | BOARD | DOCS switch (RoomView.tsx).
+   Why its own file: the slice keeps styles.css and Spaces.css as they are (another builder works the Library beside it).
+   How to tell it works: e2e/tabletop.mjs at 390 and 1440 (nothing scrolls sideways, every control at least 44 px).
+   What makes it stale: T2b's table panel and turn strip (they bring their own rules). */
+
+.tt-die { flex: none; width: 10px; color: var(--pink); font-size: 10px; line-height: 1; }
+.tt-none { display: block; padding: 4px 2px 8px; }
+.start-table { max-width: 420px; }
+.start-table input:not([type="checkbox"]), .start-table .send, .start-table .iconbtn { min-height: 44px; }
+.tabletop .start-table { margin: 0 0 6px; }
+.tt-public { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--dim); min-height: 44px; padding: 4px 0; cursor: pointer; }
+.tt-public input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+.tabletop .browse-list { margin: 0; }
+.tabletop .browse-room .btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.table-tag { flex: none; font-size: 7px; line-height: 1; padding: 4px 6px; border: 2px solid var(--pink); color: var(--pink); white-space: nowrap; }
+
+@media (max-width: 760px) {
+  /* The phone's header keeps the name and the bell on one row (S1's rule); TABLES current on the spine says where. */
+  .roomhead .table-tag { display: none; }
+  .start-table .send { min-height: 44px; }
+  .tabletop .browse-room .btn { min-height: 44px; }
+}

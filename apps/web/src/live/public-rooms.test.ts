@@ -22,8 +22,8 @@ const ev = (roomId: string, visibility: "public" | "private"): RoomUpdatedEvent 
 
 describe("public-rooms rules", () => {
   const list: RoomSummary[] = [
-    { id: "a", name: "alpha", visibility: "private", unread: 0 },
-    { id: "b", name: "beta", visibility: "private", unread: 2 },
+    { id: "a", name: "alpha", visibility: "private", unread: 0, kind: "workspace" },
+    { id: "b", name: "beta", visibility: "private", unread: 2, kind: "workspace" },
   ];
   it("room.updated changes only that room, in the list and the open room; the same value changes nothing", () => {
     const next = applyRoomUpdated(list, ev("b", "public"))!;
@@ -36,7 +36,7 @@ describe("public-rooms rules", () => {
     expect(applyRoomUpdatedToRoom(list[0], ev("b", "public"))).toBe(list[0]);
   });
   it("repair: wentPublic finds rooms a re-read list has public that were private before; the notice names them", () => {
-    const after = [{ ...list[0], visibility: "public" as const }, list[1], { id: "c", name: "new", visibility: "public" as const, unread: 0 }];
+    const after = [{ ...list[0], visibility: "public" as const }, list[1], { id: "c", name: "new", visibility: "public" as const, unread: 0, kind: "workspace" as const }];
     expect(wentPublic(list, after).map((r) => r.id)).toEqual(["a"]); // "c" wasn't listed before: not a change I missed
     expect(wentPublic(undefined, after)).toEqual([]);
     expect(wentPublic(after, list)).toEqual([]); // going private isn't "went public"

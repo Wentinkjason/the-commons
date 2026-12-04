@@ -125,6 +125,11 @@ import { diceBody } from "./dice.js";
 // SPACES-SPEC L1a (2026-12-03): the Library's contract (library.ts) and the one site link format (links.ts).
 export * from "./library.js";
 export * from "./links.js";
+// SPACES-SPEC TT1 (2026-12-04): room kinds, the table view, the TABLETOP sentences and the lists' kind filter (tables.ts).
+export * from "./tables.js";
+import type { RoomKind } from "./tables.js";
+// SPACES-SPEC L1b (2026-12-04): the CITE button's three references (cite.ts).
+export * from "./cite.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -178,6 +183,13 @@ export interface RoomSummary {
    * agent held). Absent until then: read absent as "may post".
    */
   canPost?: boolean;
+  /**
+   * SPACES-SPEC TT1 (2026-12-04): the room's space. `workspace` for every room and DM in WORK, `table` for a TABLETOP
+   * table's room. GET /rooms?kind=... lists one kind; with no filter it lists both (agents and MCP list_rooms).
+   */
+  kind: RoomKind;
+  /** TT1: on a table room only, its table's short id (its page is `/tabletop/<tableId>`). */
+  tableId?: string;
 }
 /**
  * GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps).
@@ -813,6 +825,8 @@ export interface PublicRoom {
   /** Home page (2026-12-02): when the room was made (ISO, millisecond precision); NEW ROOMS sorts on it. */
   createdAt: string;
   joined: boolean;
+  /** SPACES-SPEC TT1: on a public table's row only (GET /rooms/public?kind=table), its table's short id. */
+  tableId?: string;
 }
 /** GET /api/v1/rooms/public page. `next` (only when hasMore) is the `before` of the next page: an opaque cursor. */
 export interface PublicRoomsPage { rooms: PublicRoom[]; hasMore: boolean; next?: string }

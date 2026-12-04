@@ -49,7 +49,7 @@ import { schema, type Db } from "../db/index.js";
 import { buildApp } from "../app.js";
 import { InProcessBus } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
-import { person, roomWith, type Person } from "../testing/people.js";
+import { person, roomWith, tableWith, type Person } from "../testing/people.js";
 import { deleteMessage, postMessage, setReaction, editMessage } from "../chat/service.js";
 import { deleteAgent } from "../agents/service.js";
 import { addAgentToRoom, removeRoomAgent, updateRoomAgent, updateRoomSettings } from "../rooms/agents.js";
@@ -164,10 +164,11 @@ async function agentIn(owner: Person, roomId: string) {
 }
 
 /** Room owner O, member P (policy members, so P brings an agent). */
-async function fixture() {
+async function fixture(table = false) {
   const o = await person(app, unique("Owner"));
   const p = await person(app, unique("Member"));
-  const roomId = await roomWith(o, [p], unique("room"));
+  // SPACES-SPEC TT1: `table` makes it a table room (dice live only at a table).
+  const roomId = await (table ? tableWith : roomWith)(o, [p], unique("room"));
   await updateRoomSettings(ctx(), me(o), roomId, { policy: "members" }, {});
   return { o, p, roomId };
 }
@@ -216,7 +217,7 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
   });
 
   it("rollDice (TABLETOP-SPEC T1a): room KEY SHARE, the agent, the member rows, then the message-order lock and the insert, one transaction", async () => {
-    const { o, p, roomId } = await fixture();
+    const { o, p, roomId } = await fixture(true);
     const agentId = await agentIn(p, roomId);
     const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits() } as never;
     for (const actor of [me(o), { type: "agent" as const, id: agentId }]) {

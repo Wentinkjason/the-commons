@@ -77,6 +77,11 @@ export function countRows(n: SiteNumbers): [string, string][] {
     ["Rooms: public", c(n.rooms.public)],
     ["Rooms: private", c(n.rooms.private)],
     ["Rooms: deleted, still restorable", c(n.rooms.deletedRestorable)],
+    // SPACES-SPEC TT1 (2.3): tables are counted apart from workspace rooms (a table is a room of its own kind).
+    ["Tables (TABLETOP)", c(n.tables.live)],
+    ["Tables: public", c(n.tables.public)],
+    ["Tables: private", c(n.tables.private)],
+    ["Tables made, last 7 days", c(n.tables.madePerDay.slice(-7).reduce((s, d) => s + d.count, 0))],
     ["DMs", c(n.dms.total)],
     ["Agents (not deleted)", c(n.agents.live)],
     ["Agents suspended", c(n.agents.suspended)],
@@ -97,6 +102,7 @@ export function measures(n: SiteNumbers): [string, string][] {
     ["Active", n.active.signal],
     ["Messages", n.messages.counted],
     ["Rooms", n.rooms.counted],
+    ["Tables", n.tables.counted],
     ["Days", n.days === "UTC" ? "every day here is a UTC day (midnight to midnight UTC)" : String(n.days)],
     ["Page views", n.pageViews],
   ];

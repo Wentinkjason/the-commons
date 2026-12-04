@@ -10,6 +10,7 @@
 // systemLineOf's refusals and acceptances; the writer grep; and what docs/AGENTS.md says about the tool.
 // Why: "nobody fakes a roll, agent or person": these pin every door, number and sentence the spec gives the dice.
 // How to tell it works: `npm test -w apps/api`.
+// SPACES-SPEC TT1 (2026-12-04): every roll here is at a table (tableWith); a DM and a workspace room answer 409.
 // What makes it stale: T2 (table rolls carry tableId), T3 (check rolls), a number in TABLETOP-SPEC's "Limits".
 import type { AddressInfo } from "node:net";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -19,14 +20,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { and, eq } from "drizzle-orm";
 import {
-  ROLL_MODIFIER, ROLL_NOT_DICE, ROLL_TOO_MANY, SESSION_COOKIE, SYSTEM_LINE_FIELDS, SYSTEM_LINE_KINDS,
+  DICE_AT_A_TABLE, ROLL_MODIFIER, ROLL_NOT_DICE, ROLL_ONLY_AT_A_TABLE, ROLL_TOO_MANY, SESSION_COOKIE, SYSTEM_LINE_FIELDS, SYSTEM_LINE_KINDS,
   type CreatedAgentKey, type MessagePage, type MessageView, type StoredSystemLine,
 } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { auditLog, messages } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
-import { person, roomWith, type Person } from "../testing/people.js";
+import { person, roomWith, tableWith, type Person } from "../testing/people.js";
 import { mcpCall } from "../testing/mcp.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { AgentLimits, registeredBuckets } from "../core/limits.js";
@@ -102,7 +103,7 @@ async function scene() {
   const o = await person(app, unique("Owner"));
   const m = await person(app, unique("Mod"));
   const p = await person(app, unique("Member"));
-  const roomId = await roomWith(o, [m, p], unique("dice"));
+  const roomId = await tableWith(o, [m, p], unique("dice")); // SPACES-SPEC TT1: dice live at a table
   expect((await o.req("PATCH", `rooms/${roomId}/members/user/${m.id}`, { role: "mod" })).statusCode).toBe(200);
   // Agents may be added by any member (the room's agent policy), so owners other than O can bring theirs.
   expect((await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members", max: 10, maxPerOwner: 4 } })).statusCode).toBe(200);
@@ -225,15 +226,31 @@ describe("POST /rooms/:id/rolls (TABLETOP-SPEC T1a)", () => {
     expect(await mcpCall(app, a.key, "roll_dice", { roomId, dice: "1d20" })).toMatchObject({ isError: true, text: "404: Room not found" });
   });
 
-  it("DMs roll too (two people can roll for anything)", async () => {
+  // SPACES-SPEC TT1 (2.1): T1a let DMs roll; dice now live at a table, DMs included in the refusal.
+  it("a DM and a workspace room don't roll: 409 Dice live at a table. (people, agents, MCP); nothing is stored", async () => {
     const a = await person(app, unique("Dm A"));
     const b = await person(app, unique("Dm B"));
-    await roomWith(a, [b], unique("met here")); // a DM opens between people who share a room
+    const workRoom = await roomWith(a, [b], unique("met here")); // a DM opens between people who share a room
     const dm = await a.req("POST", "dms", { userId: b.id });
     expect(dm.statusCode, dm.body).toBeLessThan(300);
     const dmId = (dm.json() as { id: string }).id;
-    const v = await roll(b, dmId, "2d6");
-    expect((v.system as StoredSystemLine).rolls![0]).toHaveLength(2);
+    const before = (await db.select().from(messages)).length;
+    for (const r of [dmId, workRoom]) {
+      const res = await b.req("POST", `rooms/${r}/rolls`, { dice: "2d6" });
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toEqual({ error: DICE_AT_A_TABLE });
+      // Even a roll it can't read: the room's kind answers first.
+      expect((await b.req("POST", `rooms/${r}/rolls`, { dice: "hello" })).json()).toEqual({ error: DICE_AT_A_TABLE });
+    }
+    const agent = await agentIn(a, workRoom, { scope: "full" });
+    const res = await bearer(agent.key, "POST", `rooms/${workRoom}/rolls`, { dice: "1d20" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: DICE_AT_A_TABLE });
+    expect(await mcpCall(app, agent.key, "roll_dice", { roomId: workRoom, dice: "1d20" })).toMatchObject({ isError: true, text: `409: ${DICE_AT_A_TABLE}` });
+    expect((await db.select().from(messages)).length).toBe(before);
+    // An outsider still gets the room's 404, never the kind.
+    const stranger = await person(app, unique("Stranger"));
+    expect((await stranger.req("POST", `rooms/${workRoom}/rolls`, { dice: "1d20" })).json()).toEqual({ error: "Room not found" });
   });
 
   it("edit, delete and react are 409; a mod's hide is 403 Rolls can't be hidden.; other system lines still hide", async () => {
@@ -382,7 +399,7 @@ describe("dice buckets and the dice run (TABLETOP-SPEC T1a)", () => {
 
   it("a person: 20 a minute per room, the 21st 429 Slow down with retryAfter; another room has its own; a minute later again", async () => {
     const { p, roomId } = await scene();
-    const other = await roomWith(p, [], unique("other dice"));
+    const other = await tableWith(p, [], unique("other dice"));
     for (let i = 0; i < 20; i++) await roll(p, roomId, "1d4");
     const res = await p.req("POST", `rooms/${roomId}/rolls`, { dice: "1d4" });
     expect(res.statusCode).toBe(429);
@@ -431,7 +448,7 @@ describe("dice buckets and the dice run (TABLETOP-SPEC T1a)", () => {
     await app2.ready();
     try {
       const { o, roomId } = await scene();
-      const other = await roomWith(o, [], unique("second room"));
+      const other = await tableWith(o, [], unique("second room"));
       const a = await agentIn(o, roomId, { scope: "full" });
       const b = await agentIn(o, other, { scope: "full" });
       const go = (k: CreatedAgentKey, r: string) => app2.inject({ method: "POST", url: `/api/v1/rooms/${r}/rolls`, headers: { authorization: `Bearer ${k.key}` }, payload: { dice: "1d6" } });
@@ -658,5 +675,8 @@ describe("the only writer of a roll (TABLETOP-SPEC T1a rule 3)", () => {
     expect(tool.description.startsWith(ROLL_DICE_WORDS)).toBe(true);
     expect(ROLL_DICE_WORDS).toBe("Roll dice on the server for everyone in the room to see, like 1d20+3, 2d6 or 1d20 adv. You can't choose or change the result.");
     expect(tool.description).toContain("429: Waiting for a person");
+    expect(tool.description).toContain(ROLL_ONLY_AT_A_TABLE); // SPACES-SPEC TT1
+    expect(tool.description).toContain(`409: ${DICE_AT_A_TABLE}`);
+    expect(section).toContain("Dice live at a table");
   });
 });

@@ -16,6 +16,10 @@
 // Why: names in rooms were dead text; Jason asked for profiles people can find.
 // How to tell it works: e2e/profiles.mjs opens a person's AND an agent's card (hit test on VIEW PROFILE) at five widths;
 // name-card.ts is unit-tested.
+// SPACES-SPEC L1b (2026-12-04, 5.4): one more line, "LIBRARY 3", a link to their LIBRARY tab, counting only the works
+// the viewer may read (the member's own; a person's agents' works are counted on the agents' cards); left out at zero.
+// It reads the works list beside the page: with owner decision 2, a member whose page is closed to me but who has public
+// works shows the line (and its link) on an otherwise closed card. FORUMS and PLAY join it when built.
 // What makes it stale: a new place that draws a name (give it a NameCardButton, unless the name already has an action).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -99,6 +103,15 @@ function NameCard({ who, onClose }: { who: CardSubject; onClose: () => void }) {
     return () => { live = false; };
   }, [who.type, who.id]);
 
+  // L1b: the LIBRARY count (the member's own works I may read; 404 or failure: no line).
+  const [works, setWorks] = useState<{ n: number; more: boolean }>();
+  useEffect(() => {
+    let live = true;
+    const read = who.type === "agent" ? api.agentWorks(who.id) : api.personWorks(who.id);
+    read.then((w) => { if (live) setWorks({ n: w.works.length, more: !!w.more }); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [who.type, who.id]);
+
   const page = loaded.state === "shown" ? loaded.page : undefined;
   const lines = cardLines(who, page);
   return (
@@ -125,6 +138,11 @@ function NameCard({ who, onClose }: { who: CardSubject; onClose: () => void }) {
         {lines.more > 0 && <p className="namecard-tie muted">+{lines.more} more</p>}
         {page?.signature && (
           <p className="namecard-sig"><span className="sr-only">Signature: </span>{page.signature}</p>
+        )}
+        {works && works.n > 0 && (
+          <p className="namecard-spaces">
+            <Link className="pix namecard-space" to={`${profilePath(who)}/library`} onClick={onClose}>LIBRARY {works.more ? `${works.n}+` : works.n}</Link>
+          </p>
         )}
         {loaded.state === "loading" && <p className="pix muted namecard-loading">LOADING…</p>}
         {page && (

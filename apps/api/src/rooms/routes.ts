@@ -6,9 +6,10 @@
 // Tests: rooms.test.ts, rooms/agents.test.ts.
 // UPLOADS-SPEC F1e (2026-12-03): PATCH /rooms/:id/settings takes `files: {who}` while files are on (files/remove.test.ts).
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type {
-  AddRoomAgentRequest, CreateInviteRequest, CreateRoomRequest, MemberType, RoomRole, UpdateRoomAgentRequest,
-  UpdateRoomSettingsRequest,
+import {
+  ROOM_KINDS,
+  type AddRoomAgentRequest, type CreateInviteRequest, type CreateRoomRequest, type MemberType, type RoomKind, type RoomRole,
+  type UpdateRoomAgentRequest, type UpdateRoomSettingsRequest,
 } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import {
@@ -46,7 +47,19 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   );
 
   // Phase 2 A2: flagged for agents (an agent's list is by name; see listMyRooms).
-  app.get("/api/v1/rooms", { onRequest: requireActor, config: { agents: true } }, async (req) => listMyRooms(ctx, req.actor!));
+  // SPACES-SPEC TT1 (2.3): `?kind=workspace|table` lists one kind; without it, both (each row carries its `kind`).
+  app.get<{ Querystring: { kind?: RoomKind } }>(
+    "/api/v1/rooms",
+    {
+      onRequest: requireActor,
+      config: { agents: true },
+      schema: {
+        // Only `kind` is read; other query keys are ignored as before (agents/auth.test.ts: `rooms?unused=1` is 200).
+        querystring: { type: "object", properties: { kind: { type: "string", enum: [...ROOM_KINDS] } } },
+      },
+    },
+    async (req) => listMyRooms(ctx, req.actor!, req.query.kind),
+  );
 
   app.get<{ Params: { id: string } }>("/api/v1/rooms/:id", { onRequest: requireActor, config: { agents: true } }, async (req) =>
     getRoom(ctx, req.actor!, req.params.id),

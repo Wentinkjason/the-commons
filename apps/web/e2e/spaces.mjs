@@ -1,7 +1,7 @@
 // What: browser check for SPACES-SPEC S1, the spine (research folder `people-and-agents-platform/SPACES-SPEC.md` 1.2,
 // 1.3), against the REAL API and in mock mode. Not part of `npm test`.
-// 1. Avery signs up: the spine (nav "Spaces") holds the mark (Home, current on "/") and WORK alone: no LIBRARY, FORUMS,
-//    TABLES or GAMES (a space shows only when built). WORK opens /workspace (no room yet), which says so; + NEW ROOM
+// 1. Avery signs up: the spine (nav "Spaces") holds the mark (Home, current on "/"), WORK and (since L1b, 2026-12-04)
+//    LIBRARY: no FORUMS, TABLES or GAMES (a space shows only when built). WORK opens /workspace (no room yet), which says so; + NEW ROOM
 //    there makes a room and opens it; WORK is then the current page (aria-current, the bar).
 // 2. Blake joins by invite and posts three messages while Avery is on Home: Avery's WORK reads "Work, 3 unread" with a
 //    3 badge, without a reload. WORK takes her back to the room she last had open (not /workspace), and the mark goes.
@@ -24,7 +24,10 @@
 // Output: spaces-room-<width>.png (the me menu open; on a phone inside the open drawer), spaces-workspace-390.png,
 // spaces-workspace-1440.png and spaces-mock-390.png in a temp folder whose path is printed (kept). Prints
 // "SPACES PASS: ..." or "SPACES FAIL: ...".
-// What makes it stale: a second space going live (step 1's "WORK alone" changes to the live list), the spine's classes
+// L1b (2026-12-04) made LIBRARY live too; both are read from liveSpaces().
+// SPACES-SPEC TT1 (2026-12-04): TABLES went live, so "WORK alone" is now "the live spaces, in the registry's order"
+// (packages/shared liveSpaces(): WORK and TABLES today), and the unbuilt words are the registry's not-live ones.
+// What makes it stale: the spine's classes
 // (.spine, .spine-link, .spine-me, .me-menu [data-item], .menu-btn, .rail-list), or the drawer's 760 px breakpoint.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -36,6 +39,7 @@ import puppeteer from "puppeteer-core";
 import { gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
 import { meMenuItem, openMeMenu } from "./lib/me-menu.mjs";
 import { build, preview } from "vite";
+import { SPACES, liveSpaces } from "@commons/shared"; // TT1: the spine shows exactly the registry's live spaces
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -47,7 +51,8 @@ const T = 15_000;
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
 const WIDTHS = [344, 390, 768, 1024, 1440];
 const BOX = 'textarea[aria-label^="Message #"]';
-const UNBUILT = ["LIBRARY", "FORUMS", "TABLES", "GAMES"];
+const LIVE = liveSpaces().map((s) => s.id);
+const UNBUILT = SPACES.filter((s) => !s.live).map((s) => s.label);
 
 const children = [];
 const servers = [];
@@ -125,7 +130,7 @@ const spineLinks = (page) => page.$$eval('nav[aria-label="Spaces"] a', (as) => a
 async function spineIsWorkAlone(page, what) {
   const links = await spineLinks(page);
   const names = links.map((l) => l.space ?? "mark");
-  if (names.join(",") !== "mark,work") throw new Error(`${what}: the spine holds ${JSON.stringify(links)}`);
+  if (names.join(",") !== ["mark", ...LIVE].join(",")) throw new Error(`${what}: the spine holds ${JSON.stringify(links)} (want mark,${LIVE.join(",")})`);
   const words = await page.$eval('nav[aria-label="Spaces"]', (n) => n.textContent);
   for (const w of UNBUILT) if (words.includes(w)) throw new Error(`${what}: the spine shows ${w}, which isn't built`);
   return links;
@@ -282,7 +287,7 @@ async function realFlow(base) {
   const roomId = A.page.url().split("/r/")[1];
   links = await spineLinks(A.page);
   if (links[1].current !== "page" || links[0].current) throw new Error(`in a room, WORK isn't the current one: ${JSON.stringify(links)}`);
-  log(`1: the spine holds the mark and WORK alone (no ${UNBUILT.join(", ")}); the mark is current on "/"; WORK opened /workspace ("You're not in any rooms yet"), + NEW ROOM there made #${roomName}; WORK is current in the room`);
+  log(`1: the spine holds the mark and the live spaces ${LIVE.join(", ")} (no ${UNBUILT.join(", ")}); the mark is current on "/"; WORK opened /workspace ("You're not in any rooms yet"), + NEW ROOM there made #${roomName}; WORK is current in the room`);
 
   // 2. Blake joins and posts three while Avery is on Home: WORK reads "Work, 3 unread"; WORK goes back to the room.
   await clickText(A.page, "button", "+ INVITE");
@@ -380,7 +385,7 @@ async function mockFlow() {
   await gotoReady(M.page, `${mbase}/`);
   await openMeMenu(M.page);
   await M.page.screenshot({ path: join(outDir, "spaces-mock-390.png") });
-  log(`6 (mock): WORK alone on the spine (${work.name}); the me menu's MY AGENTS opened /agents; /workspace lists ${listed.length} rooms; room and /workspace fit at ${WIDTHS.join(", ")} px`);
+  log(`6 (mock): the spine holds the live spaces ${LIVE.join(", ")} (${work.name}); the me menu's MY AGENTS opened /agents; /workspace lists ${listed.length} rooms; room and /workspace fit at ${WIDTHS.join(", ")} px`);
   if (M.errors.length) throw new Error(`mock browser errors:\n${M.errors.join("\n")}`);
 }
 
@@ -388,7 +393,7 @@ let failed = false;
 try {
   await realFlow(await startReal());
   await mockFlow();
-  console.log(`SPACES PASS: the spine shows the mark and WORK alone; /workspace and + NEW ROOM; WORK's unread count live and its way back to the last room; the me menu's three items, Escape and focus; the drawer's 56 + 224 at 344 and 390, 64 + 220 from 768, 180 px textarea and no sideways scroll at ${WIDTHS.join(", ")} px; SIGN OUT; mock mode (shots in ${outDir})`);
+  console.log(`SPACES PASS: the spine shows the mark and the live spaces (${LIVE.join(", ")}); /workspace and + NEW ROOM; WORK's unread count live and its way back to the last room; the me menu's three items, Escape and focus; the drawer's 56 + 224 at 344 and 390, 64 + 220 from 768, 180 px textarea and no sideways scroll at ${WIDTHS.join(", ")} px; SIGN OUT; mock mode (shots in ${outDir})`);
 } catch (e) {
   failed = true;
   console.error("SPACES FAIL:", e instanceof Error ? e.stack : e, `(shots in ${outDir})`);

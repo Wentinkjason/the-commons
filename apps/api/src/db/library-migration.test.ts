@@ -44,10 +44,9 @@ const UNTOUCHED = ["users", "rooms", "room_members", "agents", "docs", "messages
 const NEW_TABLES = ["works", "work_versions", "work_publish_requests"];
 
 describe("the library migration (SPACES-SPEC L1a)", () => {
-  it("exists once, last, right after the models migration", () => {
+  it("exists once, right after the models migration", () => {
     const entries = journalOf(FOLDER).entries;
     expect(entries.filter((e) => /_library$/.test(e.tag))).toHaveLength(1);
-    expect(libraryIndex()).toBe(entries.length - 1);
     expect(entries[libraryIndex() - 1].tag).toMatch(/^\d{4}_models$/);
   });
 
@@ -72,9 +71,15 @@ describe("the library migration (SPACES-SPEC L1a)", () => {
 
   it("applies on a database at the models migration, keeps every row; each CHECK refuses a bad row; the trigger holds", async () => {
     const old = mkdtempSync(join(tmpdir(), "commons-mig-library-"));
+    const upTo = mkdtempSync(join(tmpdir(), "commons-mig-library-to-"));
     const client = new PGlite();
     try {
       cpSync(FOLDER, old, { recursive: true });
+      // The folder as it stood with the library migration last (later ones, TT1's tables migration on, are cut).
+      cpSync(FOLDER, upTo, { recursive: true });
+      const toJournal = journalOf(upTo);
+      toJournal.entries = toJournal.entries.slice(0, libraryIndex() + 1);
+      writeFileSync(join(upTo, "meta", "_journal.json"), JSON.stringify(toJournal));
       const journal = journalOf(old);
       journal.entries = journal.entries.slice(0, libraryIndex());
       expect(journal.entries.at(-1)!.tag).toMatch(/_models$/);
@@ -99,7 +104,7 @@ describe("the library migration (SPACES-SPEC L1a)", () => {
       for (const t of UNTOUCHED) before[t] = await dump(t);
       const reportsBefore = await dump("reports");
 
-      await migrate(db, { migrationsFolder: FOLDER });
+      await migrate(db, { migrationsFolder: upTo });
 
       for (const t of UNTOUCHED) expect(await dump(t), t).toEqual(before[t]);
       expect(await dump("reports")).toEqual((reportsBefore as Record<string, unknown>[]).map((r) => ({
@@ -159,6 +164,7 @@ describe("the library migration (SPACES-SPEC L1a)", () => {
     } finally {
       await client.close();
       rmSync(old, { recursive: true, force: true });
+      rmSync(upTo, { recursive: true, force: true });
     }
   }, 120_000);
 });

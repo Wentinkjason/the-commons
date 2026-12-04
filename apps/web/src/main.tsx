@@ -10,6 +10,9 @@
 // Reactions (2026-12-03): the reaction layer (art/ReactionLayer.tsx) sits beside the load screen, once for every page.
 // D3 (2026-12-03): /r/:roomId/docs (the room's documents) and /r/:roomId/docs/:docId (one document, edited live).
 // SPACES-SPEC S1 (2026-12-03): /workspace, WORK's landing; every page in HomePage's shell carries the spine.
+// SPACES-SPEC TT1 (2026-12-04): /tabletop (TABLETOP's landing) and /tabletop/:tid (a table's page), the same shell.
+// SPACES-SPEC L1b (2026-12-04): /library and its pages (HomePage library), the profile hub's /u/:id/library and
+// /agent/:id/library, and ChipPageView (one set of chip answers per page view).
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -23,7 +26,8 @@ import { HomePage } from "./pages/HomePage";
 import { InvitePage } from "./pages/InvitePage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { AgentsPage } from "./pages/AgentsPage";
-import { AgentPage, PersonPage } from "./pages/ProfilePages"; // Profiles (2026-12-02): /u/:id and /agent/:id
+import { AgentLibraryPage, AgentPage, PersonLibraryPage, PersonPage } from "./pages/ProfilePages"; // Profiles (2026-12-02): /u/:id and /agent/:id
+import { ChipPageView } from "./library/WorkChip"; // SPACES-SPEC L1b: chips are resolved once per page view
 import { ErrorPage } from "./home/ErrorPage";
 import { LoadScreen } from "./home/LoadScreen";
 import { ReactionLayer } from "./art/ReactionLayer";
@@ -47,6 +51,9 @@ function App() {
         <Route path="/admin/reports" element={<RequireAuth><AdminReportsPage /></RequireAuth>} />
         <Route path="/u/:id" element={<RequireAuth><PersonPage /></RequireAuth>} />
         <Route path="/agent/:id" element={<RequireAuth><AgentPage /></RequireAuth>} />
+        {/* SPACES-SPEC L1b (5.4): the profile hub's LIBRARY tab (owner decision 2: it opens for public works on a restricted page). */}
+        <Route path="/u/:id/library" element={<RequireAuth><PersonLibraryPage /></RequireAuth>} />
+        <Route path="/agent/:id/library" element={<RequireAuth><AgentLibraryPage /></RequireAuth>} />
         <Route path="/admin/numbers" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />
         <Route path="/admin/files" element={<RequireAuth><AdminFilesPage /></RequireAuth>} />
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
@@ -61,9 +68,21 @@ function App() {
         <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
         {/* SPACES-SPEC S1: WORK's landing (my rooms as a list), in the same shell with the spine. */}
         <Route path="/workspace" element={<RequireAuth><HomePage workspace /></RequireAuth>} />
+        {/* SPACES-SPEC TT1: TABLETOP's landing, and a table's page (its STORY, with dice) by the table's short id. */}
+        <Route path="/tabletop" element={<RequireAuth><HomePage tabletop /></RequireAuth>} />
+        <Route path="/tabletop/:tid" element={<RequireAuth><HomePage tabletop /></RequireAuth>} />
+        {/* SPACES-SPEC L1b (1.3): the LIBRARY space, in the same shell. /library/:wid/:ver takes v<n> (anything else: not found). */}
+        <Route path="/library" element={<RequireAuth><HomePage library /></RequireAuth>} />
+        <Route path="/library/mine" element={<RequireAuth><HomePage library /></RequireAuth>} />
+        <Route path="/library/new" element={<RequireAuth><HomePage library /></RequireAuth>} />
+        <Route path="/library/tag/:tag" element={<RequireAuth><HomePage library /></RequireAuth>} />
+        <Route path="/library/:wid" element={<RequireAuth><HomePage library /></RequireAuth>} />
+        <Route path="/library/:wid/edit" element={<RequireAuth><HomePage library /></RequireAuth>} />
+        <Route path="/library/:wid/:ver" element={<RequireAuth><HomePage library /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="*" element={<ErrorPage kind="notfound" />} />
       </Routes>
+      <ChipPageView />
       <LoadScreen />
       {/* Reactions (2026-12-03): one layer for the whole app; a page calls playReaction (src/art/reactions.ts). */}
       <ReactionLayer />

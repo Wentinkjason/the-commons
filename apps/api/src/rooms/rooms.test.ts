@@ -31,7 +31,8 @@ describe("S2 rooms", () => {
     expect(typeof room.createdAt).toBe("string");
 
     const list = (await a.req("GET", "rooms")).json();
-    expect(list).toEqual([{ id: room.id, name: "workshop", description: "bench talk", visibility: "private", unread: 0 }]);
+    // SPACES-SPEC TT1: every row says its kind; a POST /rooms room is a workspace room.
+    expect(list).toEqual([{ id: room.id, name: "workshop", description: "bench talk", visibility: "private", unread: 0, kind: "workspace" }]);
 
     const got = await a.req("GET", `rooms/${room.id}`);
     expect(got.statusCode).toBe(200);

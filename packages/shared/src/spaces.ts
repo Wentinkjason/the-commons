@@ -54,7 +54,7 @@ export const SPACES: readonly Space[] = [
     ],
   },
   {
-    id: "library", label: "LIBRARY", name: "Library", root: "/library", paths: ["/library"], order: 2, live: false,
+    id: "library", label: "LIBRARY", name: "Library", root: "/library", paths: ["/library"], order: 2, live: true, // L1b (2026-12-04)
     mark: { kind: "dot" },
     icon: [
       "............",
@@ -90,7 +90,8 @@ export const SPACES: readonly Space[] = [
     ],
   },
   {
-    id: "tables", label: "TABLES", name: "Tables", root: "/tabletop", paths: ["/tabletop"], order: 4, live: false,
+    // SPACES-SPEC TT1 (2026-12-04): live (the TABLETOP list and the table page, apps/web/src/components/Tabletop*.tsx).
+    id: "tables", label: "TABLES", name: "Tables", root: "/tabletop", paths: ["/tabletop"], order: 4, live: true,
     mark: { kind: "word", word: "TURN" },
     icon: [
       ".....##.....",

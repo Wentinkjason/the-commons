@@ -3,13 +3,14 @@
 // Why: the member panel is a transformed drawer below 1100 px, and a fixed box inside a transformed parent is placed
 // against the parent, not the screen; a portal keeps every modal on the screen at 344-1440 px.
 // How to tell it works: e2e/agents-in-rooms.mjs opens all three at five widths and checks nothing scrolls sideways.
+// SPACES-SPEC L1b (2026-12-04): an optional className (the Library's CITE sheet sits at the foot of a phone's screen).
 // What makes it stale: the app gaining a shared dialog component (use it), or RoomDelete.css renaming .modal.
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "./RoomDelete.css";
 import "./RoomAgents.css";
 
-export function AgentModal({ title, onClose, children, label }: { title: string; onClose: () => void; children: ReactNode; label?: string }) {
+export function AgentModal({ title, onClose, children, label, className }: { title: string; onClose: () => void; children: ReactNode; label?: string; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const close = useRef(onClose);
@@ -24,7 +25,7 @@ export function AgentModal({ title, onClose, children, label }: { title: string;
   }, []);
   return createPortal(
     <div className="modal-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) close.current(); }}>
-      <div className="modal ra-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-label={label} ref={box} tabIndex={-1}>
+      <div className={`modal ra-modal${className ? ` ${className}` : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-label={label} ref={box} tabIndex={-1}>
         <div className="ra-modal-head">
           <h2 className="pix modal-title ra-modal-title" id={titleId}>{title}</h2>
           <button type="button" className="iconbtn" onClick={() => close.current()} aria-label="Close">✕</button>

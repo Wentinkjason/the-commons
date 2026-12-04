@@ -1,7 +1,20 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `spaces.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `tabletop.mjs`
+(2026-12-04, SPACES-SPEC TT1, the Tabletop space: TABLES on the spine opens /tabletop, START A TABLE opens its page,
+WORK and TABLETOP each list their own kind only, BROWSE never a table, a public table joined from PUBLIC TABLES, a roll
+at the table live on the other tab, no dice in a workspace room and the API's 409 there, /r/<table room> goes to its
+page, 390 and 1440 px, mock mode; shots `docs/mockups/tabletop-*.png`). With it `dice.mjs` rolls at a table (started
+from /tabletop; mock mode at The Sunken Library, which holds the seeded rolls) and `spaces.mjs` reads the spine's
+expected spaces from the registry (`liveSpaces()`), so a space going live no longer breaks it. Also new that day,
+`library.mjs` (2026-12-04, SPACES-SPEC L1b, the Library web, real API and mock: LIBRARY on the spine, write a draft that saves by
+itself with its preview, IMPORT FROM A DOC, publish to a room with the dialog's sentence then widen to everyone, read
+by another member with paragraph anchors, CITE's PLAIN, APA 7 and BibTeX each copied and read back from the clipboard
+(its permission granted to the throwaway profile; Windows' CRLF read as LF), a citation pasted in chat drawn as a chip
+on the other tab and an unreadable one left a plain link, withdraw's tombstone and the chip's WITHDRAWN, RESTORE, the
+profile's LIBRARY tab and the name card's "LIBRARY 1", 390 and 1440 px; screenshots `docs/mockups/library-*.png`).
+Before them `spaces.mjs`
 (2026-12-03, SPACES-SPEC S1, the spine: the mark and WORK alone on it, /workspace and + NEW ROOM there, WORK's unread
 count arriving live and WORK going back to the last room, the me menu's PROFILE, MY AGENTS and SIGN OUT with Escape and
 focus, the drawer's 56 + 224 px on a phone and 64 + 220 px from 768, a 180 px textarea and no sideways scroll at five

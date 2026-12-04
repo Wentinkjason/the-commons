@@ -22,6 +22,7 @@
 // CAD1d (2026-12-03): the CAD1c calls are real (api/models-http.ts); CAD2's claim stays a stub.
 // D3 (2026-12-03): the doc calls (D1b's routes and D2's large-change and state routes), sendOp for doc frames, and
 // onSocketClose so the doc page can tell close 4008 (docs opened on a ninth connection) from a plain drop.
+// SPACES-SPEC L1b (2026-12-04): CommonsApi extends api/library.ts LibraryApi (the L1a routes; mock: api/mock-library.ts).
 import type {
   AgentView,
   AuditPage,
@@ -68,6 +69,9 @@ import type {
   PersonProfile,
   AgentProfile,
   SiteNumbers,
+  CreateTableRequest,
+  RoomKind,
+  TableView,
 } from "@commons/shared";
 import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -78,6 +82,7 @@ import { modelsNotBuilt, type ModelsApi } from "./models";
 import { filesNotBuilt, type FilesApi } from "./files";
 import { httpFiles } from "./files-http";
 import { httpModels } from "./models-http";
+import { httpLibrary, type LibraryApi } from "./library"; // SPACES-SPEC L1b
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -101,7 +106,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -110,7 +115,12 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi {
   me(): Promise<Me>;
   updateMe(patch: MePatch): Promise<Me>;
   // S2 rooms
-  listRooms(): Promise<RoomSummary[]>;
+  /** SPACES-SPEC TT1 (2.3): `kind` lists one kind (WORK asks `workspace`, TABLETOP `table`); without it, both. */
+  listRooms(kind?: RoomKind): Promise<RoomSummary[]>;
+  /** SPACES-SPEC TT1: POST /tables (a table room and its table, one transaction), GET /tables/:tid, GET /rooms/:id/table. */
+  createTable(req: CreateTableRequest): Promise<TableView>;
+  getTable(tid: string): Promise<TableView>;
+  getRoomTable(roomId: string): Promise<TableView>;
   getRoom(roomId: string): Promise<Room>;
   createRoom(req: CreateRoomRequest): Promise<Room>;
   listMembers(roomId: string): Promise<RoomMember[]>;
@@ -130,7 +140,7 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi {
    * joining one without a code (200 Room, already a member too), and the owner's switch (`confirm` must be true to make
    * a room public; the API answers 400 with PUBLIC_ROOM_WARNING otherwise).
    */
-  listPublicRooms(opts?: { before?: string; limit?: number; sort?: PublicRoomsSort }): Promise<PublicRoomsPage>;
+  listPublicRooms(opts?: { before?: string; limit?: number; sort?: PublicRoomsSort; kind?: RoomKind }): Promise<PublicRoomsPage>;
   joinRoom(roomId: string): Promise<Room>;
   setRoomVisibility(roomId: string, visibility: RoomVisibility, confirm?: boolean): Promise<Room>;
   // S3 chat
@@ -702,6 +712,7 @@ export const httpApi: CommonsApi = {
   ...filesNotBuilt(),
   ...httpFiles,
   filesConfig: () => (HTTP_FILES_READY ? httpFiles.filesConfig() : Promise.resolve({ enabled: false })),
+  ...httpLibrary(API_BASE), // SPACES-SPEC L1b: the L1a routes (api/library.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
@@ -709,7 +720,10 @@ export const httpApi: CommonsApi = {
   me: () => request("GET", "/me"),
   updateMe: (patch) => request("PATCH", "/me", patch),
 
-  listRooms: () => request("GET", "/rooms"),
+  listRooms: (kind) => request("GET", kind ? `/rooms?kind=${enc(kind)}` : "/rooms"),
+  createTable: (req) => request("POST", "/tables", req), // SPACES-SPEC TT1
+  getTable: (tid) => request("GET", `/tables/${enc(tid)}`),
+  getRoomTable: (id) => request("GET", `/rooms/${enc(id)}/table`),
   getRoom: (id) => request("GET", `/rooms/${enc(id)}`),
   createRoom: (req) => request("POST", "/rooms", req),
   listMembers: (id) => request("GET", `/rooms/${enc(id)}/members`),
@@ -725,6 +739,7 @@ export const httpApi: CommonsApi = {
     if (opts.before) q.set("before", opts.before);
     if (opts.limit) q.set("limit", String(opts.limit));
     if (opts.sort) q.set("sort", opts.sort);
+    if (opts.kind) q.set("kind", opts.kind); // SPACES-SPEC TT1: absent = workspace (the API's default)
     const qs = q.toString();
     return request("GET", `/rooms/public${qs ? `?${qs}` : ""}`);
   },

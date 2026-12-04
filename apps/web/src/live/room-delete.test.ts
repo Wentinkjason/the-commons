@@ -14,9 +14,9 @@ import { mockApi } from "../api/mock";
 import { ApiRequestError } from "../api/errors";
 
 const list: RoomSummary[] = [
-  { id: "a", name: "alpha", visibility: "private", unread: 0 },
-  { id: "d", name: "Sam", visibility: "private", unread: 0, dm: true },
-  { id: "b", name: "beta", visibility: "private", unread: 2 },
+  { id: "a", name: "alpha", visibility: "private", unread: 0, kind: "workspace" },
+  { id: "d", name: "Sam", visibility: "private", unread: 0, dm: true, kind: "workspace" },
+  { id: "b", name: "beta", visibility: "private", unread: 2, kind: "workspace" },
 ];
 
 describe("confirmMatches: the API's rule", () => {

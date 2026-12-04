@@ -15,7 +15,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, gt, gte, isNotNull, isNull, lt, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import {
-  ACTIVE_SIGNAL, MESSAGES_COUNTED, ONLINE_SIGNAL, PAGE_VIEWS_NOT_COUNTED, ROOMS_COUNTED, ROOM_RESTORE_DAYS,
+  ACTIVE_SIGNAL, MESSAGES_COUNTED, ONLINE_SIGNAL, PAGE_VIEWS_NOT_COUNTED, ROOMS_COUNTED, ROOM_RESTORE_DAYS, TABLES_COUNTED,
   SITE_NUMBERS_CACHE_MS, SITE_NUMBERS_DAYS, type DayCount, type DayMessages, type SiteNumbers,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
@@ -108,20 +108,26 @@ export async function countSiteNumbers(db: Db, presence: Presence, now: number):
     .groupBy(sql`1, 2`);
 
   const restorable = new Date(now - ROOM_RESTORE_DAYS * DAY_MS);
+  // SPACES-SPEC TT1 (2.3): rooms made, split by kind. `group` is a workspace room that isn't a DM; a table is never a DM.
+  const counts = (group: SQL) => ({
+    live: int(sql`count(*) filter (where ${group} and ${isNull(rooms.deletedAt)})`),
+    public: int(sql`count(*) filter (where ${group} and ${isNull(rooms.deletedAt)} and ${rooms.visibility} = 'public')`),
+    private: int(sql`count(*) filter (where ${group} and ${isNull(rooms.deletedAt)} and ${rooms.visibility} <> 'public')`),
+    deleted: int(sql`count(*) filter (where ${group} and ${isNotNull(rooms.deletedAt)} and ${gt(rooms.deletedAt, restorable)})`),
+  });
+  const workspaceGroup = sql`not ${isDm} and ${rooms.kind} = 'workspace'`;
+  const tableRoom = sql`${rooms.kind} = 'table'`;
   const [r] = await db
-    .select({
-      live: int(sql`count(*) filter (where not ${isDm} and ${isNull(rooms.deletedAt)})`),
-      public: int(sql`count(*) filter (where not ${isDm} and ${isNull(rooms.deletedAt)} and ${rooms.visibility} = 'public')`),
-      private: int(sql`count(*) filter (where not ${isDm} and ${isNull(rooms.deletedAt)} and ${rooms.visibility} <> 'public')`),
-      deleted: int(sql`count(*) filter (where not ${isDm} and ${isNotNull(rooms.deletedAt)} and ${gt(rooms.deletedAt, restorable)})`),
-      dms: int(sql`count(*) filter (where ${isDm} and ${isNull(rooms.deletedAt)})`),
-    })
+    .select({ ...counts(workspaceGroup), dms: int(sql`count(*) filter (where ${isDm} and ${isNull(rooms.deletedAt)})`) })
     .from(rooms);
-  const made = await db
+  const [tb] = await db.select(counts(tableRoom)).from(rooms);
+  const madeOf = (group: SQL) => db
     .select({ day: utcDay(rooms.createdAt), n: int(sql`count(*)`) })
     .from(rooms)
-    .where(and(sql`not ${isDm}`, gte(rooms.createdAt, from), lt(rooms.createdAt, to)))
+    .where(and(group, gte(rooms.createdAt, from), lt(rooms.createdAt, to)))
     .groupBy(sql`1`);
+  const made = await madeOf(workspaceGroup);
+  const tablesMade = await madeOf(tableRoom);
 
   const [a] = await db
     .select({
@@ -173,6 +179,7 @@ export async function countSiteNumbers(db: Db, presence: Presence, now: number):
     active: { today: active?.today ?? 0, last7Days: active?.week ?? 0, signal: ACTIVE_SIGNAL },
     messages: { today: { people: last.people, agents: last.agents }, perDay, counted: MESSAGES_COUNTED },
     rooms: { live: r.live, public: r.public, private: r.private, deletedRestorable: r.deleted, madePerDay: fill(days, made), counted: ROOMS_COUNTED },
+    tables: { live: tb.live, public: tb.public, private: tb.private, deletedRestorable: tb.deleted, madePerDay: fill(days, tablesMade), counted: TABLES_COUNTED },
     dms: { total: r.dms },
     agents: { live: a.live, suspended: a.suspended, keyUsedLast24h: a.day, keyUsedLast7Days: a.week },
     siteInvites: { open: inv.open, usesTaken: inv.taken, usesLeft: inv.left },

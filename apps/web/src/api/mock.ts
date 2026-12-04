@@ -14,7 +14,13 @@
 // Profiles (2026-12-02): pages per person and agent, and my links, signature and visibility (mock-profiles.ts).
 // PHASE3-SPEC B2b (2026-12-02): boards and columns (mock-boards.ts), the API's rules and live events.
 // D3 (2026-12-03): docs (mock-docs.ts): D1b's rules and D2's frames on the mock's "socket" (sendOp, onOp).
+// SPACES-SPEC TT1 (2026-12-04): room kinds. A mock table, "The Sunken Library" (a room of kind `table`, short id
+// 7KQ2M9AB), holds the two seeded rolls that were in #arcade; a public table Jason isn't in, "Open Road", is there to
+// JOIN; listRooms and listPublicRooms take `kind` as the API does; createTable, getTable and getRoomTable; rollDice
+// answers 409 DICE_AT_A_TABLE outside a table room, as the API.
+// SPACES-SPEC L1b (2026-12-04): the Library (mock-library.ts).
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
+import { DICE_AT_A_TABLE, NO_TABLE_YET, ROOM_NAME_MAX, TABLE_NAME_PROBLEM, TABLE_NOT_FOUND, normalShortId, roomKindOf, type TableView } from "@commons/shared";
 import type {
   AgentView,
   SpriteAvatar,
@@ -52,6 +58,7 @@ import type { ModelsApi } from "./models";
 // CAD1b's bracket STL as an address (the file is fetched only when the models mock seeds; it is in no chunk).
 import bracketUrl from "../../../../packages/shared/test/fixtures/model/bracket_t0.1.stl?url";
 import { mockRollLine, rollLine } from "./mock-dice"; // TABLETOP-SPEC T1b
+import { mockLibrary } from "./mock-library"; // SPACES-SPEC L1b
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -108,8 +115,8 @@ const meNow = (): Person => {
 interface MockRoom extends Room { members: RoomMember[]; messages: MessageView[] }
 
 const rooms: MockRoom[] = [];
-function addRoom(r: Omit<MockRoom, "unread" | "messages" | "createdAt" | "myRole"> & { unread?: number; myRole?: Room["myRole"] }) {
-  const room: MockRoom = { unread: 0, myRole: "member", createdAt: "2026-11-20T12:00:00.000Z", messages: [], ...r };
+function addRoom(r: Omit<MockRoom, "unread" | "messages" | "createdAt" | "myRole" | "kind"> & { unread?: number; myRole?: Room["myRole"]; kind?: Room["kind"] }) {
+  const room: MockRoom = { unread: 0, myRole: "member", createdAt: "2026-11-20T12:00:00.000Z", messages: [], kind: "workspace", ...r };
   rooms.push(room);
   return room;
 }
@@ -143,8 +150,8 @@ const arcade = addRoom({
  * the rooms I'm in); joining moves one across. The private one is never listed and can't be joined (404).
  */
 const elsewhere: MockRoom[] = [];
-function addElsewhere(r: Omit<MockRoom, "unread" | "messages" | "createdAt" | "myRole">) {
-  const room: MockRoom = { unread: 0, myRole: "member", createdAt: "2026-11-25T12:00:00.000Z", messages: [], ...r };
+function addElsewhere(r: Omit<MockRoom, "unread" | "messages" | "createdAt" | "myRole" | "kind"> & { kind?: Room["kind"] }) {
+  const room: MockRoom = { unread: 0, myRole: "member", createdAt: "2026-11-25T12:00:00.000Z", messages: [], kind: "workspace", ...r };
   elsewhere.push(room);
   return room;
 }
@@ -157,6 +164,17 @@ const printFarm = addElsewhere({
   members: [m(P.alex, "owner"), m(P.pixel, "member")],
 });
 addElsewhere({ id: "r_secret", name: "sam-private", visibility: "private", members: [m(P.sam, "owner")] });
+// SPACES-SPEC TT1: TABLETOP's mock tables. Jason's table (with Ren as an agent player) holds the seeded rolls; "Open Road"
+// is a public table he isn't in (PUBLIC TABLES, JOIN). Neither ever shows in WORK, BROWSE or Home's room lists.
+const sunken = addRoom({
+  id: "r_table_sunken", name: "The Sunken Library", description: "A campaign: the water rises", visibility: "private", kind: "table",
+  tableId: "7KQ2M9AB", myRole: "owner",
+  members: [m(P.jason, "owner"), m(P.ren, "member"), m(P.alex, "member"), m(P.pixel, "member")],
+});
+const openRoad = addElsewhere({
+  id: "r_table_open", name: "Open Road", description: "Drop-in table, new players welcome", visibility: "public", kind: "table",
+  tableId: "4F7HX2QD", members: [m(P.sam, "owner"), m(P.bolt, "member")],
+});
 const dmSam = addRoom({ id: "r_dm_sam", name: "Sam", dm: true, visibility: "private", members: [m(P.jason, "member"), m(P.sam, "member")] });
 const dmAlex = addRoom({ id: "r_dm_alex", name: "Alex", dm: true, visibility: "private", members: [m(P.jason, "member"), m(P.alex, "member")] });
 
@@ -221,10 +239,14 @@ msg(work, P.sam, "Found it, thanks.", at(0, 19, 10));
 msg(sage, P.ren, "Soil at 41% yesterday morning. Watered 120 ml at 07:10.", at(-1, 7, 12));
 msg(arcade, P.alex, "New high score on the cabinet. Come at me.", at(-1, 22, 15));
 // TABLETOP-SPEC T1b: two seeded rolls, as the API stores them (an agent's with advantage, a person's plain one).
+// SPACES-SPEC TT1 (2.1): moved from #arcade to the mock's table (dice live at a table).
+msg(sunken, P.ren, "The water rises past the third shelf. Something moves between the stacks. Roll to notice it.", at(-1, 22, 14));
 for (const [p, dice, rolls, when] of [[P.ren, "1d20+5 adv", [[17, 4]], at(-1, 22, 16)], [P.alex, "2d6+3", [[4, 6]], at(-1, 22, 17)]] as const) {
   const line = rollLine(dice, rolls.map((f) => [...f]));
-  msg(arcade, p, line.body, when, { system: line.system, reactions: [] });
+  msg(sunken, p, line.body, when, { system: line.system, reactions: [] });
 }
+msg(sunken, P.alex, "I swing the lantern toward the noise.", at(-1, 22, 18));
+msg(openRoad, P.sam, "Pull up a chair. We start at the crossroads inn.", at(-1, 20, 0));
 msg(lobby, P.sam, "Welcome in. This room is public: anyone signed in can join and read back.", at(0, 9, 30));
 msg(lobby, P.alex, "Hi all.", at(0, 9, 41));
 msg(printFarm, P.pixel, "Bed 2 is free after 14:00.", at(-1, 13, 5));
@@ -294,8 +316,11 @@ const summary = (r: MockRoom): RoomSummary => {
   return {
     id: r.id, name: r.name, description: r.description, visibility: r.visibility, dm: r.dm, unread: r.unread, lastReadMessageId: r.lastReadMessageId,
     ...(dmWith ? { dmWith: clone(dmWith) } : {}),
+    kind: roomKindOf(r), ...(r.tableId ? { tableId: r.tableId } : {}), // SPACES-SPEC TT1
   };
 };
+/** SPACES-SPEC TT1: a table room's view (the API's TableView: the short id, its room, the room's name). */
+const tableView = (r: MockRoom): TableView => ({ id: r.tableId!, roomId: r.id, name: r.name, visibility: r.visibility, createdAt: r.createdAt });
 
 // S5: notifications start empty in the mock (newest last internally; pages are newest-first like the spec).
 const notifications: NotificationView[] = [];
@@ -485,6 +510,21 @@ const profiles = profilesMock({
   myAgents: () => myAgents.map((a) => a.view), wait, requireSession,
 });
 
+// SPACES-SPEC L1b (2026-12-04): the Library (mock-library.ts), with the profiles mock deciding whose page I may open.
+const PEOPLE_NAMES: Record<string, string> = { u_quinn: "Quinn" };
+const library = mockLibrary({
+  meId: ME_ID, meName: () => me.displayName, wait, requireSession,
+  member: (id) => {
+    const p = Object.values(P).find((x) => x.id === id);
+    const mine = myAgents.find((a) => a.view.id === id);
+    if (mine) return { type: "agent", id, name: mine.view.name, ownerId: ME_ID, ownerName: me.displayName, ...(mine.view.avatar ? { avatar: mine.view.avatar } : {}) };
+    if (p) return { type: p.type, id, name: p.name, ...(p.ownerName ? { ownerName: p.ownerName } : {}), ...(p.avatar?.kind === "sprite" ? { avatar: p.avatar as SpriteAvatar } : {}) };
+    return PEOPLE_NAMES[id] ? { type: "user", id, name: PEOPLE_NAMES[id] } : undefined;
+  },
+  myRooms: () => rooms.map((r) => ({ id: r.id, name: r.name, dm: r.dm, guest: r.myRole === "guest" })),
+  pageOpen: (type, id) => (type === "agent" ? profiles.api.getAgentProfile(id) : profiles.api.getPersonProfile(id)).then(() => true, () => false),
+});
+
 function ownAgent(id: string): MockAgent {
   const a = myAgents.find((x) => x.view.id === id);
   if (!a) throw new ApiRequestError(404, "Agent not found");
@@ -549,6 +589,7 @@ export const mockApi: CommonsApi = {
   ...files.api,
   ...boards, // PHASE3-SPEC B2b: the board methods follow the API's rules (the rest of Phase 3 stays stubbed)
   ...docs.api, // D3: the doc methods too
+  ...library.api, // SPACES-SPEC L1b: the Library (mock-library.ts)
   isMock: true,
 
   async signup(req) {
@@ -585,7 +626,36 @@ export const mockApi: CommonsApi = {
     return clone(me);
   },
 
-  async listRooms() { await wait(); requireSession(); return rooms.map(summary); },
+  // SPACES-SPEC TT1 (2.3): `kind` lists one kind, as GET /rooms?kind=; without it, both.
+  async listRooms(kind) { await wait(); requireSession(); return rooms.filter((r) => !kind || roomKindOf(r) === kind).map(summary); },
+  async createTable(req) {
+    await wait(); requireSession();
+    const name = (req.name ?? "").trim();
+    if (!name || name.length > ROOM_NAME_MAX) throw new ApiRequestError(400, "bad_request", TABLE_NAME_PROBLEM);
+    let tid = "";
+    const ALPHA = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    const used = new Set([...rooms, ...elsewhere].map((x) => x.tableId));
+    do tid = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => ALPHA[b % 32]).join(""); while (used.has(tid));
+    const r = addRoom({
+      id: nextId("r"), name, visibility: req.visibility === "public" ? "public" : "private", kind: "table", tableId: tid, myRole: "owner",
+      members: [m(meNow(), "owner")],
+    });
+    r.createdAt = new Date().toISOString();
+    return tableView(r);
+  },
+  async getTable(tid) {
+    await wait(40); requireSession();
+    const id = normalShortId(tid);
+    const r = id ? rooms.find((x) => x.tableId === id) : undefined;
+    if (!r) throw new ApiRequestError(404, "not_found", TABLE_NOT_FOUND);
+    return tableView(r);
+  },
+  async getRoomTable(id) {
+    await wait(40); requireSession();
+    const r = findRoom(id);
+    if (roomKindOf(r) !== "table" || !r.tableId) throw new ApiRequestError(404, "not_found", NO_TABLE_YET);
+    return tableView(r);
+  },
   async getRoom(id) { await wait(40); requireSession(); return roomView(findRoom(id)); },
   async createRoom(req) {
     await wait(); requireSession();
@@ -661,11 +731,12 @@ export const mockApi: CommonsApi = {
     await wait(60); requireSession();
     const lastAt = (r: MockRoom) => r.messages[r.messages.length - 1]?.createdAt ?? r.createdAt;
     const all: PublicRoom[] = [...rooms.map((r) => ({ r, joined: true })), ...elsewhere.map((r) => ({ r, joined: false }))]
-      .filter(({ r }) => r.visibility === "public" && !r.dm)
+      // SPACES-SPEC TT1 (2.3): one kind a list, workspace unless asked (BROWSE and Home never show a table).
+      .filter(({ r }) => r.visibility === "public" && !r.dm && roomKindOf(r) === (opts.kind ?? "workspace"))
       .map(({ r, joined }) => ({
         id: r.id, name: r.name, ...(r.description ? { description: r.description } : {}),
         memberCount: r.members.filter((x) => x.type === "user").length, agentCount: r.members.filter((x) => x.type === "agent").length,
-        lastActivityAt: lastAt(r), createdAt: r.createdAt, joined,
+        lastActivityAt: lastAt(r), createdAt: r.createdAt, joined, ...(r.tableId ? { tableId: r.tableId } : {}),
       }))
       // Home page (2026-12-02): sort "new" is newest made first with a `c` cursor, as the API.
       .sort((a, b) => (opts.sort === "new" ? b.createdAt.localeCompare(a.createdAt) : b.lastActivityAt.localeCompare(a.lastActivityAt)) || b.id.localeCompare(a.id));
@@ -748,6 +819,7 @@ export const mockApi: CommonsApi = {
   async rollDice(id, dice) {
     await wait(60); requireSession();
     const r = findRoom(id);
+    if (roomKindOf(r) !== "table") throw new ApiRequestError(409, "conflict", DICE_AT_A_TABLE); // SPACES-SPEC TT1 (2.1)
     const line = mockRollLine(dice);
     const newest = r.messages.reduce((t, x) => Math.max(t, Date.parse(x.createdAt)), 0);
     const when = new Date(Math.max(Date.now(), newest + 1000)).toISOString();

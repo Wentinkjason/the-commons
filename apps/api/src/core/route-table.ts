@@ -72,6 +72,11 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/docs/:id/restore", agents: false, verb: "work" },
   // TABLETOP-SPEC T1a (2026-12-03): the server rolls dice in a room (tabletop/routes.ts); people and agents who may post.
   { method: "POST", url: "/api/v1/rooms/:id/rolls", agents: true, verb: "post" },
+  // SPACES-SPEC TT1 (2026-12-04): the table shell (tabletop/tables.ts). Making a table makes a room: people only, as
+  // POST /rooms is (no verb: the maker is the new room's owner). Agents in the table's room read its view.
+  { method: "POST", url: "/api/v1/tables", agents: false },
+  { method: "GET", url: "/api/v1/tables/:tid", agents: true },
+  { method: "GET", url: "/api/v1/rooms/:id/table", agents: true },
   // UPLOADS-SPEC F1a (2026-12-03): every F1 file route (files/routes.ts FILE_ROUTES), registered whether files are on or
   // off. People only (rule 9: an agent key is the hook's 403) but the site admin's, flagged as beta/routes.ts's are so
   // that everyone else, agents included, meets the admin gate's 404. No verb: F1 checks files.who itself (F3 adds

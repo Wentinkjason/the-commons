@@ -6,6 +6,8 @@
 // was invite-only: rooms.visibility was stored on create and nothing read it.
 // Home page (2026-12-02): `sort=new` (newest made first, its own `c`-cursor) and `createdAt` on every row, for NEW ROOMS
 // (rooms/public-sort.test.ts); the list's rule (public, not deleted, not a DM) is the same WHERE for both orders.
+// SPACES-SPEC TT1 (2026-12-04, 2.3): `kind` (default `workspace`): BROWSE ROOMS and Home's lists never show a table;
+// TABLETOP's PUBLIC TABLES asks `kind=table` and each row carries its `tableId` (tabletop/kinds.test.ts).
 // How to tell it works: rooms/public.test.ts (every status code, the switch's role matrix, paging, live events, the
 // join limit), rooms/delete-doors.test.ts (a deleted public room: not listed, not joinable), core/lock-order.test.ts.
 // UPLOADS-SPEC F1e (2026-12-03): making a room public sets its files switch to `mods` in the same transaction (unless
@@ -17,8 +19,8 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import {
-  PUBLIC_ROOM_WARNING,
-  type Actor, type PublicRoom, type PublicRoomsPage, type PublicRoomsSort, type Room, type RoomVisibility, type UpdateRoomRequest,
+  PUBLIC_ROOM_WARNING, ROOM_KINDS,
+  type Actor, type RoomKind, type PublicRoom, type PublicRoomsPage, type PublicRoomsSort, type Room, type RoomVisibility, type UpdateRoomRequest,
 } from "@commons/shared";
 import { roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -31,7 +33,7 @@ import type { LoginLimiter } from "../accounts/rate-limit.js";
 import { DM_NO_SETTINGS, isDm, mergeFilesWho } from "./agents.js";
 import { filesWho } from "../files/who.js";
 import { refuseUnknownKeys } from "./routes.js";
-import { getRoom, toVisibility } from "./service.js";
+import { getRoom, tableIdSql, toVisibility } from "./service.js";
 
 export const OWNER_ONLY_VISIBILITY = "Only the room's owner can make it public or private";
 /** The DM wording the spec uses ("You can't leave a direct message", "You can't delete a direct message"). */
@@ -80,7 +82,7 @@ const createdMs = sql<number>`(extract(epoch from date_trunc('milliseconds', "ro
  * then by id; `limit` 1..100.
  */
 export async function listPublicRooms(
-  ctx: Ctx, actor: Actor, opts: { before?: string; limit?: number; sort?: PublicRoomsSort },
+  ctx: Ctx, actor: Actor, opts: { before?: string; limit?: number; sort?: PublicRoomsSort; kind?: RoomKind },
 ): Promise<PublicRoomsPage> {
   if (actor.type !== "user") throw new HttpError(403, PEOPLE_ONLY); // the auth hook's default deny answers first
   const limit = opts.limit ?? PUBLIC_PAGE_DEFAULT;
@@ -93,13 +95,14 @@ export async function listPublicRooms(
   const rows = await ctx.db
     .select({
       id: rooms.id, name: rooms.name, description: rooms.description,
-      memberCount: peopleCount, agentCount, activity: activityMs, created: createdMs, joined,
+      memberCount: peopleCount, agentCount, activity: activityMs, created: createdMs, joined, tableId: tableIdSql,
     })
     .from(rooms)
     .where(and(
       eq(rooms.visibility, "public"),
       isNull(rooms.deletedAt),
       notDm,
+      eq(rooms.kind, opts.kind ?? "workspace"), // TT1: one kind a list, workspace unless asked (a table never shows in BROWSE)
       cursor ? sql`(${key}, "rooms"."id") < (${cursor.ms}::bigint, ${cursor.id}::uuid)` : undefined,
     ))
     .orderBy(desc(key), desc(rooms.id))
@@ -114,6 +117,7 @@ export async function listPublicRooms(
     lastActivityAt: new Date(r.activity).toISOString(),
     createdAt: new Date(r.created).toISOString(),
     joined: Boolean(r.joined),
+    ...(r.tableId ? { tableId: r.tableId } : {}),
   }));
   const hasMore = rows.length > limit;
   const last = page[page.length - 1];
@@ -240,7 +244,7 @@ export async function publicRoomsPlugin(app: FastifyInstance, opts: { ctx: Ctx; 
   const meta = (ip: string) => ({ ip });
 
   // A static path: it wins over GET /rooms/:id in the router (as /rooms/deleted does).
-  app.get<{ Querystring: { before?: string; limit?: number; sort?: PublicRoomsSort } }>(
+  app.get<{ Querystring: { before?: string; limit?: number; sort?: PublicRoomsSort; kind?: RoomKind } }>(
     "/api/v1/rooms/public",
     {
       onRequest: requireActor,
@@ -251,6 +255,8 @@ export async function publicRoomsPlugin(app: FastifyInstance, opts: { ctx: Ctx; 
             before: { type: "string" },
             limit: { type: "integer", minimum: 1, maximum: PUBLIC_PAGE_MAX, default: PUBLIC_PAGE_DEFAULT },
             sort: { type: "string", enum: ["active", "new"], default: "active" }, // Home page (2026-12-02): NEW ROOMS
+            // SPACES-SPEC TT1 (2.3): BROWSE and Home ask nothing and get workspace rooms; TABLETOP asks `table`.
+            kind: { type: "string", enum: [...ROOM_KINDS], default: "workspace" },
           },
         },
       },

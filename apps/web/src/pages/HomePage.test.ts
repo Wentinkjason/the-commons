@@ -75,8 +75,8 @@ vi.mock("react", async (orig) => {
 });
 
 const rooms: RoomSummary[] = [
-  { id: "r1", name: "one", visibility: "private", unread: 0 },
-  { id: "r2", name: "two", visibility: "private", unread: 0 },
+  { id: "r1", name: "one", visibility: "private", unread: 0, kind: "workspace" },
+  { id: "r2", name: "two", visibility: "private", unread: 0, kind: "workspace" },
 ];
 const fake = vi.hoisted(() => ({
   listRooms: vi.fn(),
@@ -89,14 +89,17 @@ const fake = vi.hoisted(() => ({
   unsubscribed: vi.fn(),
   nav: vi.fn(),
   /** The URL's params: a room by default; `{}` is "/" (the home page, 2026-12-02). */
-  params: { roomId: "r1" } as { roomId?: string },
+  params: { roomId: "r1" } as { roomId?: string; tid?: string },
+  /** SPACES-SPEC TT1: the address bar (the room's by default). */
+  pathname: "/r/r1",
+  getTable: vi.fn(),
 }));
 vi.mock("../api/client", () => ({ api: fake }));
 vi.mock("../auth", () => ({ useAuth: () => ({ me: { id: "u1", email: "me@example.com", displayName: "Me" }, refreshMe: () => undefined }) }));
 vi.mock("react-router-dom", () => ({
   Navigate: () => null,
   useParams: () => fake.params,
-  useLocation: () => ({ pathname: "/r/r1" }),
+  useLocation: () => ({ pathname: fake.pathname }),
   useNavigate: () => fake.nav,
   Link: () => null,
 }));
@@ -109,6 +112,18 @@ vi.mock("../live/members", async (orig) => ({
   ...(await orig<typeof import("../live/members")>()),
   useMyProfileSync: () => () => undefined,
 }));
+
+/**
+ * SPACES-SPEC TT1: the shell reads its rooms per kind (GET /rooms?kind=workspace, then ?kind=table: tabletop-rules.ts
+ * loadRoomLists), every first load and every re-read. One read of the list is one `workspace` call; every call names a
+ * kind (none asks for both, so a table's events can never put it in WORK's list).
+ */
+function listReads(): number {
+  const kinds = fake.listRooms.mock.calls.map((c: unknown[]) => c[0]);
+  expect(kinds.every((k: unknown) => k === "workspace" || k === "table")).toBe(true);
+  expect(kinds.filter((k: unknown) => k === "table").length).toBe(kinds.filter((k: unknown) => k === "workspace").length);
+  return kinds.filter((k: unknown) => k === "workspace").length;
+}
 
 const { HomePage } = await import("./HomePage");
 const { RoomList } = await import("../components/RoomList");
@@ -146,7 +161,7 @@ function textOf(cls: string): string | undefined {
 }
 
 /** Render, run the effects whose deps changed, let promises settle, and re-render while state changed. */
-async function render(props?: { browse?: boolean }) {
+async function render(props?: { browse?: boolean; tabletop?: boolean }) {
   for (let round = 0; round < 20; round++) {
     h.st.i = 0;
     h.st.ei = 0;
@@ -169,6 +184,7 @@ afterEach(() => {
   h.unmount();
   vi.clearAllMocks();
   fake.params = { roomId: "r1" };
+  fake.pathname = "/r/r1";
 });
 
 describe("HomePage's room list is live (R6)", () => {
@@ -196,7 +212,7 @@ describe("HomePage's room list is live (R6)", () => {
     fake.listRooms.mockResolvedValue([made, ...rooms]);
     handler({ event: "member.joined", roomId: "r3", data: { type: "user", id: "u1", name: "Me", role: "owner" }, at: "" });
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(listReads()).toBe(2);
     expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r3", "r1", "r2"]);
   });
 
@@ -206,7 +222,7 @@ describe("HomePage's room list is live (R6)", () => {
     const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
     handler({ event: "room.deleted", roomId: "r1", data: { roomId: "r1" }, at: "" });
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(1); // no reload: the list drops it itself
+    expect(listReads()).toBe(1); // no reload: the list drops it itself
     expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r2"]);
     expect(fake.nav).toHaveBeenCalledWith("/r/r2", { replace: true });
   });
@@ -217,7 +233,7 @@ describe("HomePage's room list is live (R6)", () => {
     const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
     handler({ event: "room.deleted", roomId: "gone-already", data: { roomId: "gone-already" }, at: "" });
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(1);
+    expect(listReads()).toBe(1);
     handler({ event: "room.deleted", roomId: "r2", data: { roomId: "r2" }, at: "" });
     await render();
     expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r1"]);
@@ -234,7 +250,7 @@ describe("HomePage's room list is live (R6)", () => {
     fake.listRooms.mockResolvedValue([rooms[1]]);
     reconnected();
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(listReads()).toBe(2);
     expect(fake.nav).toHaveBeenCalledWith("/r/r2", { replace: true });
     expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r2"]);
   });
@@ -246,7 +262,7 @@ describe("HomePage's room list is live (R6)", () => {
     fake.listRooms.mockResolvedValue([rooms[0]]);
     reconnected();
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(listReads()).toBe(2);
     expect(fake.nav).not.toHaveBeenCalled();
   });
 
@@ -260,7 +276,7 @@ describe("HomePage's room list is live (R6)", () => {
     const reconnected = fake.onReconnect.mock.calls.at(-1)![0] as () => void;
     reconnected();
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(listReads()).toBe(2);
     expect(fake.getRoom).toHaveBeenCalledTimes(2);
     expect(fake.listMembers).toHaveBeenCalledTimes(2);
     expect(fake.listMembers.mock.calls.at(-1)![0]).toBe("r1");
@@ -272,11 +288,11 @@ describe("HomePage's room list is live (R6)", () => {
     const refused = fake.onRefused.mock.calls.at(-1)![0] as (ids: string[]) => void;
     refused(["not-listed"]);
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(1); // a room the list doesn't have: nothing to re-read
+    expect(listReads()).toBe(1); // a room the list doesn't have: nothing to re-read
     fake.listRooms.mockResolvedValue([rooms[1]]);
     refused(["r1"]);
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(listReads()).toBe(2);
     expect(fake.nav).toHaveBeenCalledWith("/r/r2", { replace: true });
   });
 
@@ -290,7 +306,7 @@ describe("HomePage's room list is live (R6)", () => {
     fake.listRooms.mockResolvedValue([first]);
     handler({ event: "member.joined", roomId: "r9", data: { type: "user", id: "u1", name: "Me", role: "owner" }, at: "" });
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(listReads()).toBe(2);
     expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r9"]);
   });
 
@@ -302,7 +318,7 @@ describe("HomePage's room list is live (R6)", () => {
     const by = { type: "user", id: "u2", name: "Owner", isAgent: false };
     handler({ event: "room.updated", roomId: "r1", data: { roomId: "r1", visibility: "public", by }, at: "" });
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(1);
+    expect(listReads()).toBe(1);
     expect(propsOf(RoomView)!.room.visibility).toBe("public");
     expect(propsOf(RoomList)!.rooms.map((r: RoomSummary) => r.visibility)).toEqual(["public", "private"]);
     handler({ event: "room.updated", roomId: "r2", data: { roomId: "r2", visibility: "public", by }, at: "" });
@@ -324,7 +340,7 @@ describe("HomePage's room list is live (R6)", () => {
     fake.getRoom.mockImplementation(async (id: string) => ({ ...rooms.find((r) => r.id === id)!, visibility: id === rooms[0].id ? "public" : rooms.find((r) => r.id === id)!.visibility, myRole: "owner", createdAt: "2026-12-02T00:00:00Z" }));
     reconnected();
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(listReads()).toBe(2);
     expect(propsOf(RoomView)!.room.visibility).toBe("public");
     expect(textOf("vis-notice")).toContain("#one is now public");
     expect(fake.nav).not.toHaveBeenCalled();
@@ -432,7 +448,7 @@ describe("HomePage's room list is live (R6)", () => {
   // home showed the order of the app's first GET /rooms: the room with the newest message (and the only unread) last,
   // and my own post in the open room moved nothing. The shell keeps the stamps now and hands them to HomeView.
   it("home page: YOUR ROOMS order survives a visit to a room (a message elsewhere, then my own post in the open room)", async () => {
-    setup([...rooms, { id: "r3", name: "three", visibility: "private", unread: 0 }]);
+    setup([...rooms, { id: "r3", name: "three", visibility: "private", unread: 0, kind: "workspace" }]);
     fake.params = { roomId: "r1" };
     await render();
     const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
@@ -451,7 +467,7 @@ describe("HomePage's room list is live (R6)", () => {
     await render();
     expect(order()).toEqual(["r2", "r3", "r1"]);
     // A reconnect's fresh GET /rooms is the truth for everything before it was sent: the old stamps go.
-    fake.listRooms.mockResolvedValue([{ ...rooms[1] }, { ...rooms[0] }, { id: "r3", name: "three", visibility: "private", unread: 0 }]);
+    fake.listRooms.mockResolvedValue([{ ...rooms[1] }, { ...rooms[0] }, { id: "r3", name: "three", visibility: "private", unread: 0, kind: "workspace" }]);
     (fake.onReconnect.mock.calls.at(-1)![0] as () => void)();
     await render();
     expect(propsOf(HomeView)!.activity.size).toBe(0);
@@ -466,8 +482,61 @@ describe("HomePage's room list is live (R6)", () => {
     expect(propsOf(ErrorPage)).toMatchObject({ kind: "load", detail: "network down" });
     propsOf(ErrorPage)!.onRetry();
     await render();
-    expect(fake.listRooms).toHaveBeenCalledTimes(2);
+    expect(listReads()).toBe(2);
     expect(propsOf(ErrorPage)).toBeUndefined();
     expect(propsOf(HomeView)!.rooms.map((r: RoomSummary) => r.id)).toEqual(["r1", "r2"]);
+  });
+});
+
+// SPACES-SPEC TT1 (2026-12-04): the shell holds both kinds (each read with its own ?kind=), and WORK's views never see a
+// table; a table room's workspace address goes to its table page; /tabletop/:tid opens its table's room.
+describe("HomePage and room kinds (SPACES-SPEC TT1)", () => {
+  const table: RoomSummary = { id: "t1", name: "The Sunken Library", visibility: "private", unread: 2, kind: "table", tableId: "7KQ2M9AB" };
+  function setupKinds() {
+    fake.listRooms.mockImplementation(async (kind?: string) => (kind === "table" ? [table] : kind === "workspace" ? rooms : [...rooms, table]));
+    fake.getRoom.mockImplementation(async (id: string) => ({ ...[...rooms, table].find((r) => r.id === id)!, myRole: "owner", createdAt: "2026-12-02T00:00:00Z" }));
+    fake.listMembers.mockResolvedValue([]);
+    fake.subscribe.mockImplementation(() => fake.unsubscribed);
+  }
+
+  it("WORK's room list and Home get workspace rows only; the table is still subscribed (its unread stays live)", async () => {
+    setupKinds();
+    fake.params = {};
+    fake.pathname = "/";
+    await render();
+    expect(propsOf(RoomList)!.rooms.map((r: RoomSummary) => r.id)).toEqual(["r1", "r2"]);
+    expect(propsOf(HomeView)!.rooms.map((r: RoomSummary) => r.id)).toEqual(["r1", "r2"]);
+    expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r1", "r2", "t1"]);
+    expect(fake.listRooms.mock.calls.map((c: unknown[]) => c[0]).sort()).toEqual(["table", "workspace"]);
+  });
+
+  it("/r/<a table room> goes to /tabletop/<tid> (replace), never drawing the workspace view", async () => {
+    setupKinds();
+    fake.params = { roomId: "t1" };
+    fake.pathname = "/r/t1";
+    await render();
+    expect(fake.nav).toHaveBeenCalledWith("/tabletop/7KQ2M9AB", { replace: true });
+    expect(propsOf(RoomView)).toBeUndefined();
+  });
+
+  it("/tabletop/<tid> (any case) opens that table's room in the STORY view; a workspace room never opens there", async () => {
+    setupKinds();
+    fake.params = { tid: "7kq2m9ab" };
+    fake.pathname = "/tabletop/7kq2m9ab";
+    await render({ tabletop: true });
+    expect(fake.getRoom).toHaveBeenCalledWith("t1");
+    expect(propsOf(RoomView)!.room).toMatchObject({ id: "t1", kind: "table" });
+    expect(fake.nav).not.toHaveBeenCalled();
+  });
+
+  it("/tabletop/<tid> not in the list asks GET /tables/:tid once; a 404 says the table isn't there", async () => {
+    setupKinds();
+    fake.getTable.mockRejectedValue(new Error("Table not found"));
+    fake.params = { tid: "ZZZZZZZZ" };
+    fake.pathname = "/tabletop/ZZZZZZZZ";
+    await render({ tabletop: true });
+    expect(fake.getTable).toHaveBeenCalledTimes(1);
+    expect(propsOf(RoomView)).toBeUndefined();
+    expect(textOf("empty")).toContain("That table doesn't exist or you're not at it.");
   });
 });

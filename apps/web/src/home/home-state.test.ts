@@ -9,7 +9,7 @@ import {
   stampsSince, unreadText, yourRooms,
 } from "./home-state";
 
-const room = (id: string, unread = 0, dm = false): RoomSummary => ({ id, name: id, visibility: "private", unread, ...(dm ? { dm: true } : {}) });
+const room = (id: string, unread = 0, dm = false): RoomSummary => ({ id, name: id, visibility: "private", unread, kind: "workspace", ...(dm ? { dm: true } : {}) });
 const pub = (id: string, lastActivityAt: string, createdAt: string, joined = false): PublicRoom =>
   ({ id, name: id, memberCount: 1, agentCount: 0, lastActivityAt, createdAt, joined });
 const who = (id: string, name: string, isAgent = false): PresenceMember => ({ type: isAgent ? "agent" : "user", id, name, isAgent });

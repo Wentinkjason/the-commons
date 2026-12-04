@@ -33,6 +33,7 @@ const PAGE = 30;
 /** One line of text for a notification; plain strings only. `did` is what happened, by kind (B5: an assignment). */
 function line(n: NotificationView): { who: string; did: string; where: string; text?: string } {
   if (n.kind === "file.removed") return fileRemovedLine(n);
+  if (n.kind === "library.publish_request") return publishRequestLine(n); // SPACES-SPEC L1b
   const assigned = n.kind === "card.assigned";
   const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
   if (!n.roomId) {
@@ -44,6 +45,16 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (onCard) return { who: n.by?.name ?? "Someone", did: `${onCard} card #${n.cardNumber ?? "?"} in`, where, text: n.excerpt ?? n.cardTitle };
   if (!n.excerpt && n.pictures) return { who: n.by?.name ?? "Someone", did: `${sentPictures(n.pictures)} in`, where };
   return { who: n.by?.name ?? "Someone", did: "mentioned you in", where, text: n.excerpt };
+}
+
+/**
+ * SPACES-SPEC L1b: an agent asks its owner to publish a work to the whole site (owner decision 3). The owner decides on
+ * the work's page (APPROVE / DECLINE); the line says how it stands now.
+ */
+function publishRequestLine(n: NotificationView): { who: string; did: string; where: string; text?: string } {
+  if (n.closed || !n.workId) return { who: "An agent", did: "asked to publish a work that", where: "is gone now" };
+  const state = n.requestState && n.requestState !== "waiting" ? ` (${n.requestState})` : "";
+  return { who: n.by?.name ?? "Your agent", did: "wants to publish", where: `“${n.workTitle ?? "a work"}” to the whole site${state}` };
 }
 
 /** 10x9 pixel bell drawn in currentColor, so it takes the header's colours. */
@@ -118,6 +129,11 @@ export function NotificationBell({ meId }: { meId: string }) {
   async function openOne(n: NotificationView) {
     // Wait for the mark before navigating: the room view (and this bell inside it) remounts and re-reads the count.
     if (!n.readAt) await markRead([n.id]);
+    if (n.kind === "library.publish_request" && n.workId && !n.closed) {
+      setOpen(false);
+      nav(`/library/${n.workId}`); // L1b: APPROVE / DECLINE on the work's page
+      return;
+    }
     if (n.roomId) {
       setOpen(false);
       nav(n.kind.startsWith("card.") && n.cardId ? `/r/${n.roomId}/card/${n.cardId}` : `/r/${n.roomId}`); // B5, B6: the card itself
@@ -147,7 +163,7 @@ export function NotificationBell({ meId }: { meId: string }) {
               const { who, did, where, text } = line(n);
               return (
                 <li key={n.id}>
-                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId ? "" : " gone"}`} onClick={() => void openOne(n)}>
+                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || (n.workId && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
                     <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
                     {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>

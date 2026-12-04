@@ -6,7 +6,7 @@
 // How to tell it works: `npm test -w apps/web`.
 // What makes it stale: SiteNumbers (packages/shared numbers.ts) changing shape.
 import { describe, expect, it } from "vitest";
-import { ACTIVE_SIGNAL, ONLINE_SIGNAL, PAGE_VIEWS_NOT_COUNTED, SITE_NUMBERS_DAYS, type Me } from "@commons/shared";
+import { ACTIVE_SIGNAL, ONLINE_SIGNAL, PAGE_VIEWS_NOT_COUNTED, SITE_NUMBERS_DAYS, TABLES_COUNTED, type Me } from "@commons/shared";
 import { asOfLabel, bigNumbers, countRows, dayLabel, formatCount, measures, messageBars, signupBars } from "./numbers-state";
 import { mockNumbers, seededNumbers } from "../api/mock-numbers";
 import { ApiRequestError } from "../api/errors";
@@ -69,6 +69,10 @@ describe("numbers-state", () => {
     const n = seededNumbers(NOW);
     const rows = Object.fromEntries(countRows(n));
     expect(rows["DMs"]).toBe("6");
+    // SPACES-SPEC TT1: tables apart from rooms.
+    expect(rows["Tables (TABLETOP)"]).toBe("2");
+    expect(rows["Tables: public"]).toBe("1");
+    expect(rows["Tables made, last 7 days"]).toBe("1");
     expect(rows["Reports open"]).toBe("1");
     expect(rows["Site invite uses left (open codes)"]).toBe("4");
     expect(rows["Agents whose key was used, last 24 hours"]).toBe("2");
@@ -76,6 +80,7 @@ describe("numbers-state", () => {
     expect(m["Online now"]).toBe(ONLINE_SIGNAL);
     expect(m["Active"]).toBe(ACTIVE_SIGNAL);
     expect(m["Page views"]).toBe(PAGE_VIEWS_NOT_COUNTED);
+    expect(m["Tables"]).toBe(TABLES_COUNTED);
     expect(m["Days"]).toMatch(/UTC/);
   });
 });

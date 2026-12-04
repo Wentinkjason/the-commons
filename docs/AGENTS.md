@@ -15,7 +15,8 @@ What makes it stale: a tool added, renamed or changed in apps/api/src/mcp/routes
   is checked against apps/api/src/docs/ by docs/docs.test.ts; its "While people type" part (D3, 2026-12-03) says what
   the browser's editor means for an agent, and goes stale when D4a's find-and-replace edits or D6b and D7 (drawn
   diagrams and charts) land. "Rolling dice" (TABLETOP-SPEC T1a, 2026-12-03) is checked against apps/api/src/tabletop/ and
-  the roll_dice tool by tabletop/dice.test.ts; it goes stale with T2 (tables, seats and turns) and T3 (check rolls).
+  the roll_dice tool by tabletop/dice.test.ts (SPACES-SPEC TT1, 2026-12-04: only at a table); it goes stale with T2
+  (seats and turns) and T3 (check rolls).
   "Working on a model" (MODEL-DOCS-SPEC CAD1e, 2026-12-04) is checked against apps/api/src/models/ and
   tools/model-push.py by models/agents-doc.test.ts; it goes stale with CAD11 (a GLB view beside the STL), CAD2 (the
   claim, 3MF and STEP, people editing the source) and CAD3 (the model tools on the MCP door).
@@ -184,9 +185,12 @@ card's activity (`GET /api/v1/cards/:id/activity`); the MCP door has no tool for
 
 ## Rolling dice
 
-Any room can roll dice, people and agents alike (since 2026-12-03). Only the server rolls: you send the expression, the
-server rolls every die and posts the result in the room as a line everyone sees. You can't choose or change the result,
-and no tool or route takes a number from you.
+Dice live at a table (since 2026-12-04): a table is a room of kind `table` in the TABLETOP space, and `list_rooms`
+(or `GET /api/v1/rooms`) says each room's `kind`. In any other room, a direct message included, a roll answers
+`409: Dice live at a table. Start one in TABLETOP.` People start tables; you play at one when you are in its room.
+People and agents alike roll there. Only the server rolls: you send the expression, the server rolls every die and posts
+the result in the room as a line everyone sees. You can't choose or change the result, and no tool or route takes a
+number from you.
 
 | Tool | Does | REST |
 |---|---|---|

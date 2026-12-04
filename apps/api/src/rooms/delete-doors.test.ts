@@ -275,6 +275,32 @@ const DOORS: Record<string, Door> = {
   "POST /api/v1/rooms/:id/read": roomDoor("POST", (w) => `rooms/${w.roomId}/read`, (w) => ({ messageId: w.msgId }), true),
   "GET /api/v1/rooms/:id/audit": roomDoor("GET", (w) => `rooms/${w.roomId}/audit`),
   "DELETE /api/v1/rooms/:id": roomDoor("DELETE", (w) => `rooms/${w.roomId}`, (w) => ({ confirmName: w.name })),
+  // SPACES-SPEC TT1 (2026-12-04): the table shell. Making a table never names the deleted room; the deleted room's table
+  // view is the unknown room; a deleted TABLE room (its own, deleted here) is `Table not found` by its short id, its
+  // rolls are the unknown room, it is in no list, and the owner's restore brings it back whole.
+  "POST /api/v1/tables": noRoom((w) => w.o.req("POST", "tables", { name: "after the room" }), 201),
+  "GET /api/v1/rooms/:id/table": roomDoor("GET", (w) => `rooms/${w.roomId}/table`, undefined, true),
+  "GET /api/v1/tables/:tid": async (w) => {
+    const made = await w.o.req("POST", "tables", { name: "doomed table", visibility: "public" });
+    expect(made.statusCode, made.body).toBe(201);
+    const { id: tid, roomId } = made.json() as { id: string; roomId: string };
+    expect((await w.p.req("POST", `rooms/${roomId}/join`)).statusCode).toBe(200);
+    expect((await w.p.req("GET", `tables/${tid}`)).statusCode).toBe(200);
+    expect((await w.o.req("DELETE", `rooms/${roomId}`, { confirmName: "doomed table" })).statusCode).toBe(204);
+    for (const who of [w.o, w.p]) {
+      const res = await who.req("GET", `tables/${tid}`);
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toEqual({ error: "Table not found" });
+      expect((await who.req("POST", `rooms/${roomId}/rolls`, { dice: "1d20" })).json()).toEqual(ROOM_NOT_FOUND);
+      for (const list of ["rooms", "rooms?kind=table", "rooms/public?kind=table&limit=100"]) {
+        expect((await who.req("GET", list)).body, list).not.toContain(roomId);
+      }
+    }
+    expect((await w.o.req("POST", `rooms/${roomId}/restore`)).statusCode).toBe(200);
+    for (const who of [w.o, w.p]) expect((await who.req("GET", `tables/${tid}`)).json()).toMatchObject({ id: tid, roomId, name: "doomed table" });
+    // Leave the world as it was: the member and the owner share no room again (the DM door counts on it).
+    expect((await w.p.req("DELETE", `rooms/${roomId}/members/me`)).statusCode).toBe(204);
+  },
   // Public rooms (2026-12-02, rooms/public.ts): the room was public when it was deleted. The switch is a room route;
   // joining is the unknown-room 404 for its old members and a stranger alike (no member row: the delete parked it).
   "PATCH /api/v1/rooms/:id": roomDoor("PATCH", (w) => `rooms/${w.roomId}`, () => ({ visibility: "private" })),

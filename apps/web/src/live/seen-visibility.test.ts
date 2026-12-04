@@ -17,7 +17,7 @@ class FakeStore implements SeenStore, ForgetStore {
   get length() { return this.data.size; }
 }
 const room = (id: string, visibility: "public" | "private", dm = false): RoomSummary =>
-  ({ id, name: `room ${id}`, visibility, unread: 0, ...(dm ? { dm: true } : {}) });
+  ({ id, name: `room ${id}`, visibility, unread: 0, kind: "workspace", ...(dm ? { dm: true } : {}) });
 
 describe("seen visibility (what this browser last saw)", () => {
   it("reports a room last seen private that is public now, and only that one", () => {

@@ -28,7 +28,7 @@ export function ReportProblem() {
  * The box. UPLOADS-SPEC F1g: with `fileId` it is SOMETHING WRONG? on a picture (the viewer, a removed tile): the report
  * names the picture, and the box says so ("Sent with your report: this picture, the page's path, the app version.").
  */
-export function ReportBox({ onClose, fileId }: { onClose: () => void; fileId?: string }) {
+export function ReportBox({ onClose, fileId, workId, workVersion }: { onClose: () => void; fileId?: string; workId?: string; workVersion?: number }) {
   const loc = useLocation();
   const ctx = reportContext(loc);
   const [text, setText] = useState("");
@@ -43,7 +43,7 @@ export function ReportBox({ onClose, fileId }: { onClose: () => void; fileId?: s
     setBusy(true);
     setError(undefined);
     try {
-      await api.sendReport({ body: text, ...ctx, ...(fileId ? { fileId } : {}) });
+      await api.sendReport({ body: text, ...ctx, ...(fileId ? { fileId } : {}), ...(workId ? { workId, ...(workVersion ? { workVersion } : {}) } : {}) }); // L1b: a Library work
       setSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't send it.");

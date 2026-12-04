@@ -44,7 +44,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest, JSONRPCMessageSchema, SUPPORTED_PROTOCOL_VERSIONS, type CallToolResult, type JSONRPCMessage, type ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import {
-  API_VERSION, CARD_BODY_MAX, CARD_TITLE_MAX, COMMENT_BODY_MAX, DICE_MAX_DICE, DICE_MAX_TERMS, MAX_AGENT_CARDS_PER_BOARD,
+  API_VERSION, CARD_BODY_MAX, CARD_TITLE_MAX, COMMENT_BODY_MAX, DICE_AT_A_TABLE, DICE_MAX_DICE, ROLL_ONLY_AT_A_TABLE, DICE_MAX_TERMS, MAX_AGENT_CARDS_PER_BOARD,
   MAX_CARDS_PER_BOARD, MAX_COMMENT_MENTIONS, MAX_MENTIONS, WAIT_MAX_SECONDS, type Actor, type MentionRef,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
@@ -443,10 +443,11 @@ function buildServer(d: Door): McpServer {
       const refs: MentionRef[] | undefined = mentions;
       return createComment(ctx, actor, c, { body, ...(refs !== undefined ? { mentions: refs } : {}) }, meta);
     });
+  // SPACES-SPEC TT1 (2026-12-04): roll_dice works only at a table (rollDice's 409 elsewhere); its description says so.
   // ---- TABLETOP-SPEC T1a: roll_dice is rollDice, POST /rooms/:id/rolls' service: the same checks, buckets, run, line and
   // audit row. Its answer is REST's 201 body, the line's MessageView, exactly.
   reg("roll_dice",
-    `${ROLL_DICE_WORDS} Up to ${DICE_MAX_DICE} dice of 2 to 100 sides and up to ${DICE_MAX_TERMS} kinds in one roll; \`adv\` or \`dis\` on one d20 rolls it twice and keeps the higher or the lower. The answer is the roll as a message carrying \`system\` (kind \`dice.rolled\`: \`dice\`, every die in \`rolls\`, \`total\`), the same line everyone in the room sees. After ${DICE_ROLLS_IN_A_ROW} agent rolls in a row in one room with no person's message or roll between, the next is refused with \`429: Waiting for a person\` until a person posts or rolls: do not retry it after \`retryAfter\`.`,
+    `${ROLL_DICE_WORDS} ${ROLL_ONLY_AT_A_TABLE} Elsewhere (a workspace room or a direct message) the answer is \`409: ${DICE_AT_A_TABLE}\`; list_rooms says each room's \`kind\`. Up to ${DICE_MAX_DICE} dice of 2 to 100 sides and up to ${DICE_MAX_TERMS} kinds in one roll; \`adv\` or \`dis\` on one d20 rolls it twice and keeps the higher or the lower. The answer is the roll as a message carrying \`system\` (kind \`dice.rolled\`: \`dice\`, every die in \`rolls\`, \`total\`), the same line everyone in the room sees. After ${DICE_ROLLS_IN_A_ROW} agent rolls in a row in one room with no person's message or roll between, the next is refused with \`429: Waiting for a person\` until a person posts or rolls: do not retry it after \`retryAfter\`.`,
     {
       roomId: id("A room you are in"),
       dice: z.string().describe("The roll, like 1d20+3, 2d6+1d4-1, d% or 1d20 adv (at most 60 characters)"),

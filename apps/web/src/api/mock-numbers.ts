@@ -5,7 +5,7 @@
 // How to tell it works: admin/numbers-state.test.ts ("the mock's numbers"); e2e/admin-numbers.mjs's mock pass.
 // What makes it stale: SiteNumbers (packages/shared numbers.ts) changing shape.
 import {
-  ACTIVE_SIGNAL, MESSAGES_COUNTED, ONLINE_SIGNAL, PAGE_VIEWS_NOT_COUNTED, ROOMS_COUNTED, SITE_NUMBERS_DAYS,
+  ACTIVE_SIGNAL, MESSAGES_COUNTED, ONLINE_SIGNAL, PAGE_VIEWS_NOT_COUNTED, ROOMS_COUNTED, SITE_NUMBERS_DAYS, TABLES_COUNTED,
   type Me, type SiteNumbers,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -31,6 +31,8 @@ export function seededNumbers(now = Date.now()): SiteNumbers {
     active: { today: 5, last7Days: 9, signal: ACTIVE_SIGNAL },
     messages: { today: { people: PEOPLE_MSGS[SITE_NUMBERS_DAYS - 1], agents: AGENT_MSGS[SITE_NUMBERS_DAYS - 1] }, perDay, counted: MESSAGES_COUNTED },
     rooms: { live: 7, public: 3, private: 4, deletedRestorable: 1, madePerDay: days.map((day, i) => ({ day, count: ROOMS_MADE[i] })), counted: ROOMS_COUNTED },
+    // SPACES-SPEC TT1: tables are counted apart from workspace rooms.
+    tables: { live: 2, public: 1, private: 1, deletedRestorable: 0, madePerDay: days.map((day, i) => ({ day, count: i === SITE_NUMBERS_DAYS - 1 ? 1 : 0 })), counted: TABLES_COUNTED },
     dms: { total: 6 },
     agents: { live: 5, suspended: 1, keyUsedLast24h: 2, keyUsedLast7Days: 4 },
     siteInvites: { open: 2, usesTaken: 12, usesLeft: 4 },

@@ -31,7 +31,15 @@
 // their unread marks, the me menu) beside the current space's list (WORK: RoomList); on a phone both sit in the ☰
 // drawer, which Escape and the scrim close. /workspace (`workspace`) is WORK's landing (components/WorkspaceView.tsx).
 // The spine's WORK opens the last room this tab had open (components/spine-state.ts), remembered from an effect.
-import { ROOM_RESTORE_DAYS, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
+// SPACES-SPEC L1b (2026-12-04): /library... (`library`) shows the LIBRARY space: its list in the rail (LibraryList) and its
+// pages in the centre (library/LibraryView.tsx), with no right rail (.app.no-right: nothing of a room sits beside a work).
+// SPACES-SPEC TT1 (2026-12-04): the shell reads its rooms per kind (GET /rooms?kind=workspace and ?kind=table, every
+// re-read too: components/tabletop-rules.ts loadRoomLists) into one list whose rows say their kind; WORK's views (the
+// room list, /workspace, Home, the spine's WORK number, WORK's remembered room) take the workspace rows only, TABLES'
+// (the rail's TablesList, /tabletop) the table rows only. `tabletop` is /tabletop (TabletopView) and /tabletop/:tid (that
+// table's STORY: RoomView, with dice because the room's kind is `table`). /r/<id>[/...] of a table room goes to its
+// /tabletop/<tid>: a table is never drawn in the workspace shell (spec 2.2).
+import { ROOM_RESTORE_DAYS, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -59,15 +67,20 @@ import { useRoomActivity } from "../home/room-activity";
 import { MenuButton, Spine, SpineContext } from "../components/Spine";
 import { WorkspaceView } from "../components/WorkspaceView";
 import { rememberRoom, tabStore, workHref } from "../components/spine-state";
+import { LibraryList, LibraryView } from "../library/LibraryView"; // SPACES-SPEC L1b
 import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: the public notice says files too while they are on
+import { TablesList } from "../components/TablesList";
+import { TabletopView } from "../components/TabletopView";
+import { loadRoomLists, rememberable, tableRedirect, tableRoomOf } from "../components/tabletop-rules";
 
-export function HomePage({ browse = false, board = false, docs = false, workspace = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean } = {}) {
+export function HomePage({ browse = false, board = false, docs = false, workspace = false, tabletop = false, library = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
   const boardId = canonId(params.boardId); // PHASE3-SPEC B2b: /r/:roomId/board/:boardId
   const cardId = canonId(params.cardId); // PHASE3-SPEC B3b: /r/:roomId/card/:cardId (the board view with the card open)
   const docId = canonId(params.docId); // PHASE3-SPEC D3: /r/:roomId/docs/:docId
+  const tid = tabletop ? params.tid : undefined; // SPACES-SPEC TT1: /tabletop/:tid (a table's short id)
   const loc = useLocation();
   const nav = useNavigate();
   const filesOn = useRef(false);
@@ -94,7 +107,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   useEffect(() => keepLive(api), []);
 
   useEffect(() => {
-    api.listRooms()
+    loadRoomLists(api)
       .then((list) => {
         // Public rooms repair (2026-12-02, verifier): rooms of mine that went public while this browser had no tab open
         // (signed out, or closed) get the same notice the live path gives; compared with what this browser last saw
@@ -108,8 +121,14 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
 
   // Public rooms: on /browse no room is open (the centre shows the public list). Home page (2026-12-02): "/" opens no
   // room either: the centre shows the home page (it used to redirect to the first room).
-  const home = !browse && !workspace && !roomId;
-  const activeId = browse || home || workspace ? undefined : roomId;
+  // SPACES-SPEC TT1: /tabletop opens no room; /tabletop/:tid opens its table's room, found in the list by its short id,
+  // or (a table joined elsewhere, not listed yet) through GET /tables/:tid.
+  const [tableLookup, setTableLookup] = useState<{ tid: string; roomId?: string; missing?: boolean }>();
+  const tableRoom = tid ? tableRoomOf(rooms, tid) : undefined;
+  const tableRoomId = tid ? tableRoom?.id ?? (tableLookup?.tid === tid ? tableLookup.roomId : undefined) : undefined;
+  const home = !browse && !workspace && !tabletop && !library && !roomId;
+  const activeId = browse || home || workspace || library ? undefined : tabletop ? tableRoomId : roomId;
+  const workRooms = useMemo(() => (rooms ? roomsOfKind(rooms, "workspace") : undefined), [rooms]);
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
 
   // Room delete (2026-12-02): a room.deleted event (any member's tab, any device) or my own DELETE ROOM's 204 drops the
@@ -132,6 +151,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   // `after`: the room was found missing from a re-read list (GET /rooms), not announced by room.deleted, so the page
   // can't tell a delete from a removal: the notice says either, and the next room comes from that list.
   const roomGone = useCallback((id: string, mine: boolean, name?: string, after?: RoomSummary[]) => {
+    const wasTable = roomKindOf(latest.current.rooms?.find((r) => r.id === id) ?? latest.current.room ?? {}) === "table";
     const out = applyRoomDeleted(latest.current.rooms, id, latest.current.activeId);
     setRooms((prev) => applyRoomDeleted(prev, id, undefined).rooms);
     const shown = name ?? out.name;
@@ -146,7 +166,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
     if (out.leave) {
       setRoom(undefined);
       setMembers([]);
-      nav(nextRoomPath(after ?? out.rooms), { replace: true });
+      // TT1: a table that went away leaves for TABLETOP's landing; a workspace room for the next workspace room.
+      nav(wasTable ? "/tabletop" : nextRoomPath(roomsOfKind(after ?? out.rooms ?? [], "workspace")), { replace: true });
     }
   }, [nav]);
 
@@ -163,9 +184,10 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
     setMemberTick((t) => t + 1);
     if (open === id || name) setNotice({ text: `You left #${shownName ?? "that room"}.`, mine: false, roomId: id });
     if (open === id) {
+      const wasTable = roomKindOf(was ?? shown ?? {}) === "table";
       setRoom(undefined);
       setMembers([]);
-      nav("/", { replace: true });
+      nav(wasTable ? "/tabletop" : "/", { replace: true }); // TT1: leaving a table goes back to TABLETOP
     }
   }, [nav]);
 
@@ -179,7 +201,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
     let tries = 0;
     const attempt = () => {
       const since = activity.sent();
-      api.listRooms()
+      loadRoomLists(api) // TT1 (2.3): the re-read asks per kind, so a table's events never put it in WORK's list
         .then((list) => {
           activity.reloaded(since); // the fresh order holds everything older (home/room-activity.ts)
           // Room delete repair (2026-12-02, verifier): a tab that missed room.deleted (socket down at the time, or the
@@ -246,6 +268,23 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
 
   useEffect(() => { setDrawer(null); }, [loc.pathname]);
 
+  // SPACES-SPEC TT1: /tabletop/:tid for a table this list doesn't have yet (joined on another tab, or the list still
+  // loading) asks GET /tables/:tid once; a 404 is "doesn't exist or you're not in it", as for a room.
+  useEffect(() => {
+    if (!tid || !rooms || tableRoom) return;
+    if (tableLookup?.tid === tid) return;
+    let live = true;
+    setTableLookup({ tid });
+    api.getTable(tid)
+      .then((t) => { if (live) { setTableLookup({ tid, roomId: t.roomId }); reloadRooms(); } })
+      .catch(() => { if (live) setTableLookup({ tid, missing: true }); });
+    return () => { live = false; };
+  }, [tid, rooms, tableRoom]); // eslint-disable-line react-hooks/exhaustive-deps
+  // TT1 (spec 2.2): a table room is never drawn in the workspace shell: /r/<id>, its board or docs go to its table page.
+  // Known from the list before the room loads (no flash of the workspace view), or from the loaded room.
+  const redirectTo = !tabletop && roomId ? tableRedirect(loc.pathname, rooms?.find((r) => r.id === roomId) ?? (room?.id === roomId ? room : undefined)) : undefined;
+  useEffect(() => { if (redirectTo) nav(redirectTo, { replace: true }); }, [redirectTo, nav]);
+
   // SPACES-SPEC S1: the space whose list the rail shows: the page's own space (Home shows WORK's). In the phone's drawer
   // a tap on another space's entry switches it (Spine.tsx); closing the drawer puts it back.
   const pageSpace: SpaceId = spaceOfPath(loc.pathname) ?? "work";
@@ -253,11 +292,13 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   useEffect(() => { if (drawer !== "rooms") setListSpace(pageSpace); }, [drawer, pageSpace]);
   // The spine's marks, from the room list's own unread counts. (Notification kinds of other spaces join here when such a
   // space is live; every kind today is WORK's, whose number is its rooms', so S1 passes none.)
-  const marks = useMemo(() => spaceMarks({ roomUnread: (rooms ?? []).map((r) => r.unread) }), [rooms]);
+  // TT1: WORK's number counts workspace rooms and DMs only (a table's unread is on its own row in TABLES' list).
+  const marks = useMemo(() => spaceMarks({ roomUnread: (workRooms ?? []).map((r) => r.unread) }), [workRooms]);
   const spine = useMemo(() => ({ menuDot: otherSpacesUnread(marks, listSpace) }), [marks, listSpace]);
   // The spine's WORK goes back to the last room this tab had open (its exact view), once that room has loaded.
   useEffect(() => {
-    if (room && room.id === activeId) rememberRoom(tabStore(), loc.pathname.replace(/^\/r\/[^/]+/, `/r/${activeId}`));
+    // TT1: WORK remembers workspace rooms only (a table page is TABLES').
+    if (room && room.id === activeId && rememberable(loc.pathname, room)) rememberRoom(tabStore(), loc.pathname.replace(/^\/r\/[^/]+/, `/r/${activeId}`));
   }, [room?.id, activeId, loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // Escape closes the phone's drawer (the me menu takes the first Escape when it is open: MeMenu.tsx).
   useEffect(() => {
@@ -326,6 +367,15 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
     void api.markRead(id, messageId).catch(() => undefined);
   }, []);
 
+  // SPACES-SPEC TT1: + START A TABLE (the rail's, private; the landing's, with PUBLIC): POST /tables, then the room it
+  // made joins the list and its table page opens.
+  const onStartTable = useCallback(async (name: string, visibility: "private" | "public") => {
+    const t = await api.createTable({ name, visibility });
+    const r = await api.getRoom(t.roomId);
+    setRooms((prev) => [r, ...(prev ?? []).filter((x) => x.id !== r.id)]);
+    nav(`/tabletop/${t.id}`);
+  }, [nav]);
+
   const onCreateRoom = useCallback(async (name: string) => {
     const r = await api.createRoom({ name, visibility: "private" });
     setRooms((prev) => [r, ...(prev ?? []).filter((x) => x.id !== r.id)]);
@@ -342,7 +392,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   // Public rooms: JOIN on the browse page (the API answered the Room): list it and open it.
   const onJoined = useCallback((r: Room) => {
     setRooms((prev) => (prev?.some((x) => x.id === r.id) ? prev : [r, ...(prev ?? [])]));
-    nav(`/r/${r.id}`);
+    nav(tableHref(r) ?? `/r/${r.id}`); // TT1: a joined public table opens its table page
   }, [nav]);
   // The owner's switch answered: the tag changes at once here (room.updated tells every other tab).
   const onVisibility = useCallback((r: Room) => {
@@ -358,13 +408,13 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
 
   return (
     <SpineContext.Provider value={spine}>
-    <div className={`app${drawer ? ` drawer-${drawer}` : ""}`}>
+    <div className={`app${library ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}`}>
       <aside className="rail-left">
         <Spine
           me={me ?? undefined}
           pathname={loc.pathname}
           marks={marks}
-          workHref={workHref(tabStore(), rooms)}
+          workHref={workHref(tabStore(), workRooms)}
           inDrawer={drawer === "rooms"}
           listSpace={listSpace}
           onSwitch={setListSpace}
@@ -372,8 +422,12 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
         />
         <div className="rail-list">
           {listSpace === "work" && (
-            <RoomList rooms={rooms ?? []} activeId={activeId} me={me} onNavigate={() => setDrawer(null)} onCreateRoom={onCreateRoom} browsing={browse} />
+            <RoomList rooms={workRooms ?? []} activeId={activeId} me={me} onNavigate={() => setDrawer(null)} onCreateRoom={onCreateRoom} browsing={browse} />
           )}
+          {listSpace === "tables" && (
+            <TablesList rooms={rooms ?? []} activeId={activeId} me={me ?? undefined} onNavigate={() => setDrawer(null)} onStart={onStartTable} />
+          )}
+          {listSpace === "library" && <LibraryList onNavigate={() => setDrawer(null)} />}
         </div>
       </aside>
       <main className="center">
@@ -390,16 +444,33 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
             <button type="button" className="iconbtn" aria-label="Dismiss" onClick={() => setVisNotice(undefined)}>✕</button>
           </div>
         )}
-        {workspace ? (
+        {library ? (
+          // SPACES-SPEC L1b: the Library's pages (library/LibraryView.tsx), with no member panel beside them.
+          <LibraryView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
+        ) : redirectTo ? (
+          <div className="empty"><p className="pix muted">LOADING…</p></div>
+        ) : tabletop && !tid ? (
+          // SPACES-SPEC TT1: TABLETOP's landing (start a table, my tables, public tables).
+          <TabletopView key={loc.key} rooms={rooms} me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} onStart={onStartTable} onJoined={onJoined} />
+        ) : tabletop && tid && tableLookup?.tid === tid && tableLookup.missing && !tableRoom ? (
+          <div className="empty">
+            <MenuButton onClick={() => setDrawer("rooms")} />
+            <p className="pix muted">That table doesn't exist or you're not at it.</p>
+            <div className="empty-next">
+              <p className="muted small">If someone sent you this address, ask them for an invite link.</p>
+              <div className="row"><Link className="btn pix" to="/tabletop">TABLETOP</Link></div>
+            </div>
+          </div>
+        ) : workspace ? (
           // SPACES-SPEC S1: WORK's landing, my rooms as a list.
-          <WorkspaceView rooms={rooms} me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} onCreateRoom={onCreateRoom} />
+          <WorkspaceView rooms={workRooms} me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} onCreateRoom={onCreateRoom} />
         ) : browse ? (
           // Keyed on the navigation: clicking BROWSE ROOMS again (already on /browse) reads the list afresh.
           <BrowseRooms key={loc.key} onJoined={onJoined} onOpen={(id) => nav(`/r/${id}`)} onOpenRooms={() => setDrawer("rooms")} />
         ) : home ? (
           // Home page (2026-12-02): your rooms (this list, so the unread counts are the room list's), what's hot, new,
           // who's online. Keyed on the navigation so clicking HOME again reads the public lists afresh.
-          <HomeView key={loc.key} rooms={rooms} activity={activity.stamps} me={me} memberTick={memberTick} visibilityTick={visibilityTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} />
+          <HomeView key={loc.key} rooms={workRooms} activity={activity.stamps} me={me} memberTick={memberTick} visibilityTick={visibilityTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} />
         ) : room && me && docs ? (
           // PHASE3-SPEC D3: the room's documents, or one of them, in place of its chat (CHAT | BOARD | DOCS).
           <DocsView
@@ -454,9 +525,11 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
           </div>
         )}
       </main>
-      <aside className="rail-right">
-        <MemberPanel members={members} meId={me?.id} onMessage={room?.dm ? undefined : onMessage} room={room} onStale={refreshOpenRoom} />
-      </aside>
+      {!library && (
+        <aside className="rail-right">
+          <MemberPanel members={members} meId={me?.id} onMessage={room?.dm ? undefined : onMessage} room={room} onStale={refreshOpenRoom} />
+        </aside>
+      )}
       {drawer && <div className="scrim" onClick={() => setDrawer(null)} aria-hidden="true" />}
     </div>
     </SpineContext.Provider>

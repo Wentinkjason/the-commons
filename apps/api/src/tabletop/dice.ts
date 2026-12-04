@@ -17,12 +17,15 @@
 // always, `since_join` from joining, `mentions` only when named, which T1 rolls never do). DMs roll too.
 // How to tell it works: tabletop/dice.test.ts (the route, MCP, buckets, the run, hide, the writer grep),
 // tabletop/fairness.test.ts (rollFaces' spread), core/lock-order.test.ts, rooms/delete-doors.test.ts.
+// SPACES-SPEC TT1 (2026-12-04, 2.1): only at a table. A room whose kind isn't `table` (DMs included) answers 409
+// `Dice live at a table. Start one in TABLETOP.` after the membership 404 and before everything else; roll lines already
+// stored in workspace rooms stay as they are (tabletop/tables.test.ts).
 // What makes it stale: T2 (a table's rolls carry tableId and take the table lock between lockLineParties and
 // insertSystemLine), T3 (`check` rolls built from a sheet), open question 4 (hidden GM rolls with a sealed proof).
 import { randomInt } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
-  ROLL_NOT_TEXT, ROLL_REQUIRED, normalDice, diceTotal, facesPerTerm, parseDice, type Actor, type DiceExpr, type MessageView,
+  DICE_AT_A_TABLE, ROLL_NOT_TEXT, ROLL_REQUIRED, normalDice, diceTotal, facesPerTerm, parseDice, type Actor, type DiceExpr, type MessageView,
 } from "@commons/shared";
 import { agents } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -30,6 +33,7 @@ import { ROOM_NOT_FOUND, audit, canonId, requireMember, type Ctx, type RequestMe
 import { assertCan } from "../core/access.js";
 import { limitKey, type Slot } from "../core/limits.js";
 import { msOf, nowOf } from "../core/clock.js";
+import { kindOf } from "../rooms/service.js";
 import { insertSystemLine, lockLineParties, publishSystemLine, systemLineOf } from "../chat/system-lines.js";
 import {
   DICE_AGENT, DICE_AGENT_DAY, DICE_OWNER, DICE_OWNER_ROOM, DICE_PERSON, DICE_ROLLS_IN_A_ROW, DICE_ROOM_AGENT, diceRunsOf,
@@ -97,6 +101,9 @@ export async function rollDice(
   ctx: Ctx, actor: Actor, roomId: string, input: { dice?: unknown }, meta: RequestMeta,
 ): Promise<MessageView> {
   const { room, member } = await requireMember(ctx.db, canonId(roomId), actor);
+  // SPACES-SPEC TT1 (2.1): dice live at a table. After the room rule (an outsider learns nothing of the room's kind),
+  // before the verb and the dice: a workspace room or a DM never rolls, whoever asks and whatever they write.
+  if (kindOf(room) !== "table") throw new HttpError(409, DICE_AT_A_TABLE);
   await assertCan(ctx.db, member, "post", nowOf(ctx));
   const expr = diceOf(input?.dice);
   const dice = normalDice(expr);

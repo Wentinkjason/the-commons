@@ -125,9 +125,16 @@ export const rooms = pgTable("rooms", {
   // owner, then purged. A deleted room has no members (its rows wait in parked_room_members), so no door reaches it.
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   deletedBy: uuid("deleted_by").references(() => users.id),
+  // SPACES-SPEC TT1 (2026-12-04, 1.1): which space the room belongs to. 'workspace' is every room made before (the
+  // migration's default) and every room made by POST /rooms or a DM; 'table' is a TABLETOP table's room, made only by
+  // POST /tables with its `tables` row. Every place that lists rooms says which kind it wants (spec 2.3).
+  kind: text("kind").notNull().default("workspace"),
 }, (t) => [
   uniqueIndex("rooms_dm_key").on(t.dmKey),
   index("rooms_deleted").on(t.deletedBy, t.deletedAt), // GET /rooms/deleted (mine) and the purge (by deleted_at)
+  check("rooms_kind", sql`${t.kind} in ('workspace', 'table')`),
+  // A DM is a workspace room (spec 1.1: "a DM keeps 'workspace' and its dm_key"), so a table can never be a DM.
+  check("rooms_kind_dm", sql`${t.kind} = 'workspace' or ${t.dmKey} is null`),
 ]);
 
 export const roomMembers = pgTable("room_members", {
@@ -1081,6 +1088,23 @@ export const workPublishRequests = pgTable("work_publish_requests", {
   check("work_publish_requests_decision", sql`(${t.decidedAt} is null) = (${t.decision} is null) and ${t.decision} in (${inList(WORK_REQUEST_DECISIONS)})`),
   uniqueIndex("work_publish_requests_one_waiting").on(t.workId).where(sql`${t.decidedAt} is null`),
   index("work_publish_requests_agent_waiting").on(t.agentId).where(sql`${t.decidedAt} is null`),
+]);
+
+// SPACES-SPEC TT1 (2026-12-04, 1.1 and 2.2): a TABLETOP table, the empty shell T2a builds on. One row per table room,
+// made with it in one transaction by POST /tables (tabletop/tables.ts). `short_id` is the table's address
+// (`/tabletop/:tid`, 8 Crockford characters, random; a name for the row, not a permission: every read checks the
+// room's membership). The table's name is its room's name (one place to rename). Seats, the GM seat, turns and the
+// rest of TABLETOP-SPEC's "Data model" come with T2a's own migration, which adds its columns here.
+export const tables = pgTable("tables", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  shortId: text("short_id").notNull(),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [
+  uniqueIndex("tables_short_id").on(t.shortId),
+  uniqueIndex("tables_room").on(t.roomId), // one table per room, structural (spec 2.2, owner decision 6)
+  check("tables_short_id_form", sql`${t.shortId} ~ '^[0-9A-HJKMNP-TV-Z]{8}$'`),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

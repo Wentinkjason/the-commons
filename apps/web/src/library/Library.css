@@ -1,0 +1,164 @@
+/* SPACES-SPEC L1b: the Library's pages (library/*.tsx), its chips and its dialogs.
+   Breakpoints as the shell's: 760 (phone drawer), 768 (CITE becomes a card), 1024 (WRITE and PREVIEW side by side).
+   Every control a person taps is 44 px tall on a phone; the chip is one line, ellipsed. */
+
+/* The shell without a right rail on Library pages (HomePage `library`). */
+.app.no-right { grid-template-columns: calc(var(--spine) + var(--rail-left)) minmax(0, 1fr); }
+@media (max-width: 760px) { .app.no-right { grid-template-columns: minmax(0, 1fr); } }
+
+.library { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.lib-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px 40px; }
+.lib-head-link { color: var(--accent); text-decoration: none; }
+.lib-h { font-size: 10px; color: var(--accent); margin: 18px 0 8px; }
+.lib-empty { margin: 4px 0 12px; }
+.lib-notfound { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 24px 0; }
+
+/* The rail's list. */
+.lib-rail .lib-railitem { min-height: 40px; }
+.lib-rail .lib-railitem .roomname { font-size: 9px; }
+.lib-write-link { display: block; text-align: left; text-decoration: none; }
+
+/* The shelf and lists. */
+.lib-shelf-top { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.lib-search { display: flex; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.lib-search input { flex: 1; min-width: 0; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 9px 10px; font: inherit; }
+.lib-write { text-decoration: none; white-space: nowrap; }
+.lib-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lib-row { background: var(--navy2); border: 2px solid var(--line); padding: 10px 12px; min-width: 0; }
+.lib-row-title { color: var(--cream); font-weight: 600; text-decoration: none; display: block; overflow-wrap: anywhere; }
+.lib-row-title:hover { text-decoration: underline; }
+.lib-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; margin-top: 2px; }
+.lib-row-author { color: var(--cyan); }
+.lib-agent-tag { margin-left: 4px; }
+.lib-stage { background: var(--line); color: var(--cream); }
+.lib-stage-public { background: var(--green); color: var(--navy); }
+.lib-gone { background: var(--pink); color: var(--navy); }
+.lib-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.lib-tag { color: var(--cyan); font-size: 13px; text-decoration: none; padding: 2px 6px; border: 1px solid var(--line); }
+.lib-tagcloud { margin-top: 18px; }
+
+/* A work. */
+.lib-work { max-width: 760px; }
+.lib-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--panel); border: 2px solid var(--accent); padding: 10px 12px; margin-bottom: 12px; }
+.lib-bar a { font-size: 9px; }
+.lib-request { border-color: var(--cyan); }
+.lib-newest { margin: 0 0 8px; }
+.lib-newest a { font-size: 8px; margin-left: 4px; }
+.lib-title { font-size: 24px; line-height: 1.25; margin: 4px 0 6px; overflow-wrap: anywhere; }
+.lib-byline { margin: 0 0 2px; }
+.lib-author { color: var(--cyan); font-weight: 600; }
+.lib-vline, .lib-room { margin: 0 0 4px; }
+.lib-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; position: relative; }
+.lib-menu-wrap { position: relative; }
+.lib-more { font-size: 14px; padding: 6px 12px; }
+.lib-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; background: var(--navy2); border: 2px solid var(--line); display: flex; flex-direction: column; min-width: 210px; box-shadow: 4px 4px 0 var(--navy); }
+.lib-menu > button, .lib-menu > a { background: none; border: 0; color: var(--cream); text-align: left; padding: 12px 14px; min-height: 44px; font: 9px var(--font-pix); text-decoration: none; cursor: pointer; }
+.lib-menu > button:hover, .lib-menu > a:hover { background: var(--panel); }
+.lib-danger, .lib-menu > .lib-danger { color: var(--pink); }
+.lib-danger-btn { background: var(--pink); }
+.lib-versions { background: var(--navy2); border: 2px solid var(--line); padding: 8px 12px; margin-bottom: 14px; }
+.lib-vlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.lib-vlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 40px; }
+.lib-vlist li.on { border-left: 3px solid var(--accent); padding-left: 6px; }
+.lib-vlist a { font-size: 9px; }
+.lib-vnote { color: var(--dim); font-size: 13px; }
+.lib-vcite { padding: 6px 10px; font-size: 8px; margin-left: auto; }
+.lib-abstract { background: var(--navy2); border-left: 3px solid var(--accent); padding: 4px 12px 8px; margin: 6px 0 16px; }
+.lib-abstract p { margin: 0; }
+.lib-abstract .lib-h { margin-top: 8px; }
+.lib-text { overflow-wrap: anywhere; }
+.lib-block { position: relative; }
+.lib-pnum { position: absolute; left: -38px; top: 2px; width: 32px; min-height: 24px; background: none; border: 0; color: var(--dim); font-size: 7px; cursor: pointer; opacity: 0; }
+.lib-block:hover .lib-pnum, .lib-pnum:focus-visible { opacity: 1; }
+.lib-draftnote { margin-top: 18px; }
+.lib-tomb { background: var(--navy2); border: 2px dashed var(--line); padding: 14px; margin: 10px 0; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.lib-tomb-line { font-weight: 600; margin: 0; }
+.lib-tomb-reason { margin: 0; color: var(--dim); }
+.lib-tomb .pix { font-size: 9px; }
+.lib-draftonly { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+
+/* Desktop: the ¶ gutter needs room on the left. */
+@media (min-width: 761px) { .lib-work { margin-left: 18px; } }
+
+/* The writer. */
+.lib-writer { display: flex; flex-direction: column; gap: 10px; max-width: 1200px; }
+.lib-writer-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.lib-writer-top .lib-h { margin: 0; }
+.lib-status { color: var(--dim); }
+.lib-status.bad { color: var(--pink); }
+.lib-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lib-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lib-field-wide { grid-column: 1 / -1; }
+.lib-field input, .lib-field select, .lib-field textarea, .lib-bodybox, .lib-publish select {
+  background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 9px 10px; font: inherit; min-height: 44px; min-width: 0; width: 100%;
+}
+.lib-field textarea { resize: vertical; }
+.lib-tabs { display: none; gap: 6px; }
+.lib-tabs button { background: var(--navy2); border: 2px solid var(--line); color: var(--dim); padding: 10px 14px; min-height: 44px; font-size: 9px; cursor: pointer; }
+.lib-tabs button.on { color: var(--navy); background: var(--accent); border-color: var(--accent); }
+.lib-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lib-pane { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lib-pane-h { color: var(--dim); }
+.lib-bodybox { min-height: 360px; resize: vertical; font: 14px/1.5 ui-monospace, Consolas, monospace; }
+.lib-pane-preview { background: var(--navy2); border: 2px solid var(--line); padding: 8px 12px; min-height: 360px; overflow: auto; }
+.lib-writer-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.lib-writer-actions .btn { min-height: 44px; text-decoration: none; display: inline-flex; align-items: center; }
+@media (max-width: 1023px) {
+  .lib-tabs { display: flex; }
+  .lib-panes { grid-template-columns: 1fr; }
+  .lib-panes.show-write .lib-pane-preview, .lib-panes.show-preview .lib-pane-write { display: none; }
+}
+
+/* Dialogs. */
+.modal.ra-modal.lib-dialog { max-width: 560px; }
+.lib-choice { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.lib-choice label { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.lib-sentence { background: var(--navy); border-left: 3px solid var(--accent); padding: 8px 10px; margin: 8px 0; }
+.lib-doclist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lib-docpick { width: 100%; text-align: left; min-height: 44px; }
+
+/* CITE: a bottom sheet on a phone, a card from 768. */
+.modal.ra-modal.cite-sheet { width: min(640px, 96vw); max-width: 640px; max-height: 90vh; overflow-y: auto; }
+.cite-what { margin: 0 0 8px; }
+.cite-blocks { display: flex; flex-direction: column; gap: 10px; }
+.cite-block { background: var(--navy); border: 2px solid var(--line); padding: 8px 10px; }
+.cite-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cite-label { font-size: 9px; color: var(--accent); margin: 0; }
+.cite-copy { min-height: 44px; min-width: 88px; }
+.cite-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ui-monospace, Consolas, monospace; margin: 8px 0 0; user-select: all; }
+.cite-text.selected { outline: 2px solid var(--accent); }
+@media (max-width: 767px) {
+  .modal-scrim:has(> .cite-sheet) { align-items: end; justify-items: stretch; padding: 0; }
+  .modal.ra-modal.cite-sheet { width: 100%; max-width: none; max-height: 85vh; margin: 0; border-left: 0; border-right: 0; border-bottom: 0; }
+}
+
+/* The chip (5.2): one line, ellipsed; the type word in pixel font, never colour alone. */
+.lib-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; vertical-align: bottom; background: var(--navy2); border: 1px solid var(--cyan);
+  color: var(--cream); text-decoration: none; padding: 1px 6px; line-height: 1.5; }
+.lib-chip:hover { background: var(--panel); }
+.lib-chip.gone { border-color: var(--pink); }
+.lib-chip-type { font-size: 7px; background: var(--cyan); color: var(--navy); padding: 2px 3px; flex: none; }
+.lib-chip.gone .lib-chip-type { background: var(--pink); }
+.lib-chip-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: 13px; }
+.lib-chip-title { font-weight: 600; }
+.lib-chip-agent { font-size: 6px; margin-left: 4px; }
+.lib-chip-flag { color: var(--pink); font-weight: 600; }
+
+/* Phones. */
+@media (max-width: 760px) {
+  .lib-body { padding: 12px 12px 32px; }
+  .lib-fields { grid-template-columns: 1fr; }
+  .lib-title { font-size: 20px; }
+  .lib-actions .btn, .lib-bar .btn, .lib-search .btn, .lib-write, .lib-tomb .btn { min-height: 44px; }
+  .lib-bar a, .lib-newest a, .lib-vlist a { display: inline-flex; align-items: center; min-height: 44px; }
+  .lib-vcite { min-height: 44px; }
+  .lib-tag { min-height: 32px; display: inline-flex; align-items: center; }
+  .lib-row-title { min-height: 24px; }
+  /* PARAGRAPH LINKS: a 44 px ¶ button after each block, so it never fights text selection. */
+  .lib-pnum { display: none; }
+  .para-mode .lib-pnum { display: inline-flex; position: static; opacity: 1; min-height: 44px; min-width: 44px; align-items: center; justify-content: center;
+    border: 1px solid var(--line); font-size: 8px; margin: 0 0 8px; order: 2; }
+  .para-mode .lib-block { display: flex; flex-direction: column; }
+  .para-mode .lib-block > div { order: 1; }
+}
+@media (min-width: 761px) { .lib-para-toggle { display: none; } }

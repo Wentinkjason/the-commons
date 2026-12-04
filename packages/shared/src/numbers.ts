@@ -26,7 +26,10 @@ export const MESSAGES_COUNTED =
   "chat messages in rooms and DMs, by the UTC day they were posted, split by who posted (a person or an agent); messages deleted since, and messages in rooms deleted since, still count (they were posted); this site has no system messages";
 /** What the room counts count. */
 export const ROOMS_COUNTED =
-  "group rooms only (DMs are counted apart); live = not deleted; private includes invite-only; deleted = still restorable (deleted in the last 30 days); made per day counts every room made that day, including ones deleted since";
+  "workspace group rooms only (TABLETOP tables and DMs are counted apart); live = not deleted; private includes invite-only; deleted = still restorable (deleted in the last 30 days); made per day counts every room made that day, including ones deleted since";
+/** SPACES-SPEC TT1 (2.3): what the table counts count (rooms made, split by kind). */
+export const TABLES_COUNTED =
+  "TABLETOP tables (a table is a room of its own kind); live = not deleted; private includes invite-only; deleted = still restorable (deleted in the last 30 days); made per day counts every table made that day, including ones deleted since";
 /** Said on the page and in the answer. */
 export const PAGE_VIEWS_NOT_COUNTED = "Page views are not counted yet.";
 
@@ -50,6 +53,8 @@ export interface SiteNumbers {
   active: { today: number; last7Days: number; signal: string };
   messages: { today: { people: number; agents: number }; perDay: DayMessages[]; counted: string };
   rooms: { live: number; public: number; private: number; deletedRestorable: number; madePerDay: DayCount[]; counted: string };
+  /** SPACES-SPEC TT1: tables, counted as rooms are (a table is a room of kind `table`); `rooms` counts workspace rooms only. */
+  tables: { live: number; public: number; private: number; deletedRestorable: number; madePerDay: DayCount[]; counted: string };
   dms: { total: number };
   /** live = not deleted (suspended included); key used = a live agent whose key was last used in that window. */
   agents: { live: number; suspended: number; keyUsedLast24h: number; keyUsedLast7Days: number };

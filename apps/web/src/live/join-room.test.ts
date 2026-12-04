@@ -8,7 +8,7 @@ import { joinPublicRoom } from "./join-room";
 /** The API's sentence (apps/api/src/rooms/public.ts JOIN_TOO_FAST); the web shows whatever the API says. */
 const JOIN_TOO_FAST_TEXT = "You're joining rooms too fast; try again in a minute";
 
-const room = { id: "r1", name: "lobby", visibility: "public" as const, unread: 0, myRole: "member" as const, createdAt: "2026-12-02T00:00:00Z" };
+const room = { id: "r1", name: "lobby", visibility: "public" as const, unread: 0, kind: "workspace" as const, myRole: "member" as const, createdAt: "2026-12-02T00:00:00Z" };
 
 describe("joinPublicRoom", () => {
   it("answers the Room on success", async () => {

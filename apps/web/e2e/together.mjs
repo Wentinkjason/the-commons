@@ -93,6 +93,19 @@ async function newUser(label) {
   return { label, browser, page, errors };
 }
 
+// Open the phone's rooms drawer by finding and clicking the ☰ in one page-side step, at most once a second (it toggles).
+// Right after a cold load the shell re-renders the header, and a puppeteer handle found a moment earlier can be
+// detached by click time (ship run 21, 2026-12-04: dm-smoke and this check, "Node is detached from document").
+async function openRoomsDrawer(page) {
+  await page.waitForSelector('button[aria-label="Open rooms"]');
+  await page.waitForFunction(() => {
+    if (document.querySelector(".app")?.classList.contains("drawer-rooms")) return true;
+    const b = document.querySelector('button[aria-label="Open rooms"]');
+    if (b && Date.now() - (window.__roomsClickAt || 0) > 1000) { window.__roomsClickAt = Date.now(); b.click(); }
+    return false;
+  }, { timeout: 30_000, polling: 100 });
+}
+
 async function clickText(page, selector, text) {
   const h = await page.waitForFunction(
     (sel, t) => [...document.querySelectorAll(sel)].find((el) => el.textContent?.includes(t) && el.getClientRects().length),
@@ -192,8 +205,7 @@ async function main() {
     await B.page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     await gotoReady(B.page, `${base}/r/${roomId}`);
     await B.page.waitForFunction((id) => window.__ws.some((f) => f.op === "subscribed" && f.roomIds.includes(id)), { timeout: T }, dmId);
-    await B.page.click('button[aria-label="Open rooms"]');
-    await B.page.waitForFunction(() => document.querySelector(".app")?.classList.contains("drawer-rooms"));
+    await openRoomsDrawer(B.page);
     await sleep(400); // the drawer slides in (.18s) before its links are clickable
     if (!(await fitsAcross(B.page, ".rail-left .dmlink"))) throw new Error("DIRECT rows don't fit the drawer at phone width");
     await clickText(B.page, ".dmlink", "Avery");
@@ -233,8 +245,7 @@ async function main() {
     }
     mkdirSync(outDir, { recursive: true });
     await B.page.screenshot({ path: join(outDir, "together-phone.png") });
-    await B.page.click('button[aria-label="Open rooms"]');
-    await B.page.waitForFunction(() => document.querySelector(".app")?.classList.contains("drawer-rooms"));
+    await openRoomsDrawer(B.page);
     await sleep(400);
     await textIn(B.page, ".dmlink", "Avery Two");
     if (!(await fitsAcross(B.page, ".rail-left .dmlink"))) throw new Error("DIRECT rows don't fit the drawer after the rename");

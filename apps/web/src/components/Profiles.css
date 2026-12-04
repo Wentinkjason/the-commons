@@ -2,6 +2,19 @@
    /profile. Targets: every control at least 32 px tall, primary actions 44 px on a phone; nothing wider than the screen
    at 344 px (long hosts and labels wrap anywhere). Checked by e2e/profiles.mjs at 344, 390, 768, 1024 and 1440. */
 
+/* ---- SPACES-SPEC L1b (5.4): the profile hub's tabs (ProfilePages.tsx ProfileTabs), links with the current one barred,
+   the LIBRARY tab's lines, and a name card's "LIBRARY 3" line (NameCard.tsx). */
+.profile-tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--line); margin: 4px 0 0; }
+.profile-tab { font-size: 9px; color: var(--dim); text-decoration: none; padding: 12px 14px 10px; min-height: 44px; display: inline-flex; align-items: center;
+  border-bottom: 3px solid transparent; margin-bottom: -2px; }
+.profile-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.profile-works { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.profile-work { overflow-wrap: anywhere; }
+.profile-work-title { color: var(--cream); font-weight: 600; }
+.profile-agent-works { margin-top: 6px; }
+.namecard-spaces { margin: 6px 0 0; }
+.namecard-space { font-size: 9px; display: inline-flex; align-items: center; min-height: 44px; }
+
 /* ---- a name that opens a card: looks like the text it replaced */
 .namecard-btn { background: none; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; min-width: 0; }
 .namecard-btn:hover .who, .namecard-btn.who:hover, .namecard-btn:hover .member-name, .namecard-btn:hover .home-who-name,

@@ -66,9 +66,14 @@ import { YOU_REMOVED, undoLabel, undoMinutes } from "../attach/feed-rules";
 import { useAuth } from "../auth";
 import { isRemovedFile, type FileView, type RemoveFileRequest } from "@commons/shared";
 import { linkPieces } from "./linkify";
+import { WorkChip } from "../library/WorkChip"; // SPACES-SPEC L1b: chips in chat
+import { workLinkOf } from "../library/link-resolver";
 import { Link } from "react-router-dom";
 import { RoomTabs } from "./RoomTabs";
 import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
+// SPACES-SPEC TT1 (2026-12-04): a table room's STORY is this same view; dice (onRoll) are passed only when the room's kind
+// is `table` (diceShown), and a table never shows the workspace's CHAT | BOARD | DOCS switch (RoomTabs itself unchanged).
+import { diceShown } from "./tabletop-rules";
 
 const PAGE = 50;
 const TYPING_TTL = 5000;
@@ -101,6 +106,9 @@ function Linked({ text }: { text: string }): ReactNode {
   const pieces = linkPieces(text, location.origin);
   if (pieces.length === 1 && !pieces[0].href) return text;
   return pieces.map((p, i) => {
+    // SPACES-SPEC L1b: a Library work's address (on koinon.place or this origin) is a chip (library/WorkChip.tsx).
+    const work = p.href ? workLinkOf(p.href, location.origin) : null;
+    if (work && p.href) return <WorkChip key={i} link={work} href={p.href}>{p.text}</WorkChip>;
     if (p.inApp) return <Link key={i} to={p.inApp} className="msg-link">{p.text}</Link>;
     if (p.href) return <a key={i} href={p.href} className="msg-link" target="_blank" rel="noopener noreferrer nofollow ugc">{p.text}</a>;
     return <Fragment key={i}>{p.text}</Fragment>;
@@ -386,12 +394,14 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
           // never squeezes the name out of the header (PublicRooms.css); beside the name, the tag shrinks to an icon
           // before the name would show fewer than 12 characters (compact-tag.ts, repair 2026-12-02).
           <span className="head-title">
-            <span className="name pix" title={`#${room.name}`}>{room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
+            <span className="name pix" title={diceShown(room) ? room.name : `#${room.name}`}>{room.dm ? "@" : diceShown(room) ? "" : "#"}{room.name.toUpperCase()}</span>
             <VisibilityTag room={room} compact={compactTag} />
           </span>
         )}
-        {/* PHASE3-SPEC B2b: CHAT | BOARD (hidden in a DM and in mock mode; on a phone it takes its own row). */}
-        <RoomTabs room={room} current="chat" />
+        {/* PHASE3-SPEC B2b: CHAT | BOARD (hidden in a DM and in mock mode; on a phone it takes its own row). SPACES-SPEC
+            TT1: never at a table (a table's page is its STORY; boards and docs are the workspace's). */}
+        {!diceShown(room) && <RoomTabs room={room} current="chat" />}
+        {diceShown(room) && <span className="table-tag pix" aria-label="A TABLETOP table">STORY</span>}
         {room.description && <span className="desc">{room.description}</span>}
         <span className="head-spacer" />
         {inVoice > 0 && (
@@ -416,7 +426,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                 {loadingOlder ? "▲ LOADING OLDER…" : "▲ SCROLL UP FOR OLDER"}
               </button>
             ) : (
-              <span className="pix muted">★ THE BEGINNING OF {room.dm ? "@" : "#"}{room.name.toUpperCase()}</span>
+              <span className="pix muted">★ THE BEGINNING OF {room.dm ? "@" : diceShown(room) ? "" : "#"}{room.name.toUpperCase()}</span>
             )}
         </div>
         {/* Home page (2026-12-02). PHASE3-SPEC B1 (decided 2026-12-02, checker's question): a stored line is not "something
@@ -540,9 +550,11 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         whoSees={{ name: room.name, dm: room.dm, dmWithName: room.dmWith?.name }}
         everyone={members}
         addRef={addPictures}
-        // TABLETOP-SPEC T1b's onRoll is deliberately NOT passed in a workspace room (Jason TG 36902/36904, 2026-12-03:
-        // games get their own space, "not every feature jammed onto a single page"). Without it the composer shows no
-        // DICE button, `/roll` hint or sheet; roll lines an agent posts still draw. It returns in the Tabletop space.
+        // TABLETOP-SPEC T1b's onRoll is passed only at a table (SPACES-SPEC TT1, 2.1; Jason TG 36902/36904, 2026-12-03:
+        // games get their own space, "not every feature jammed onto a single page"). In a workspace room or a DM the
+        // composer shows no DICE button, `/roll` hint or sheet (and the API refuses a roll there); stored roll lines
+        // still draw.
+        {...(diceShown(room) ? { onRoll: (dice: string) => sendFeed.current?.roll(dice) ?? Promise.reject(new Error("This room isn't open.")) } : {})}
         onTyping={() => api.sendTyping(room.id)}
       />
     </section>

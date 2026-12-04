@@ -38,6 +38,25 @@ export async function person(app: App, name = `Person ${++n}`): Promise<Person> 
   };
 }
 
+/**
+ * SPACES-SPEC TT1: owner starts a table (POST /tables: a room of kind `table`), everyone else joins through one invite.
+ * Returns the table room's id (what room routes and rolls take); the table's short id is on GET /rooms/:id/table.
+ */
+export async function tableWith(owner: Person, others: Person[] = [], name = "test table"): Promise<string> {
+  const made = await owner.req("POST", "tables", { name });
+  if (made.statusCode !== 201) throw new Error(`create table failed: ${made.body}`);
+  const roomId = made.json().roomId as string;
+  if (others.length) {
+    const inv = await owner.req("POST", `rooms/${roomId}/invites`, {});
+    const code = inv.json().code as string;
+    for (const p of others) {
+      const r = await p.req("POST", `invites/${code}/accept`);
+      if (r.statusCode !== 200) throw new Error(`accept failed: ${r.body}`);
+    }
+  }
+  return roomId;
+}
+
 /** Owner creates a room, everyone else joins through one invite. Returns the room id. */
 export async function roomWith(owner: Person, others: Person[] = [], name = "test room"): Promise<string> {
   const room = await owner.req("POST", "rooms", { name, visibility: "private" });
