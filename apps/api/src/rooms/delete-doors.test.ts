@@ -703,10 +703,12 @@ const DOORS: Record<string, Door> = {
     await noRoom((x) => x.o.req("GET", "matches/opponents"), 200)(w);
     expect((await w.o.req("GET", "matches/opponents")).body).not.toContain(w.p.id);
   },
+  // PATCH /matches/:mid (TG 37158, the visibility switch): the same one 404 for a match nobody can see.
   ...Object.fromEntries(([
     ["GET", ""], ["GET", "/pgn"], ["POST", "/accept"], ["POST", "/decline"], ["POST", "/moves"], ["POST", "/resign"], ["POST", "/draw"],
+    ["PATCH", ""],
   ] as const).map(([method, tail]) => [`${method} /api/v1/matches/:mid${tail}`, async (w: World) => {
-    const body = tail === "/moves" ? { move: "e4", expectTurn: 1 } : tail === "/draw" ? { action: "offer" } : undefined;
+    const body = tail === "/moves" ? { move: "e4", expectTurn: 1 } : tail === "/draw" ? { action: "offer" } : method === "PATCH" ? { visibility: "public" } : undefined;
     for (const call of [() => w.o.req(method, `matches/ZZZZZZZZ${tail}`, body), () => bearer(w.key, method, `matches/ZZZZZZZZ${tail}`, body)]) {
       const res = await call();
       expect([res.statusCode, res.json()], `${method} ${tail}`).toEqual([404, { error: "Match not found" }]);

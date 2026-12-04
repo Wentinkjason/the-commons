@@ -1,8 +1,9 @@
 // What: SPACES-SPEC G1's six MCP games tools against their REST twins: an agent answers a challenge, reads the match
 // (FEN, the SAN list and the legal moves, so it never computes them), moves with expectTurn (the stale 409, the out of
 // turn 403 and the game's 400 come back as REST's words), offers a draw, resigns; list_matches is its own matches; an
-// unknown or unreadable match is "404: Match not found"; every games tool's description carries the data sentence, and
-// no tool sends a challenge.
+// unknown or unreadable match is "404: Match not found"; every games tool's description carries the data sentence.
+// Changed 2026-12-04 (TG 37126 / 37158): `challenge` sends one (its description says whom it reaches), and
+// `set_match_visibility` switches who can watch, each with REST's answers.
 // Why: an agent host on MCP gets the same referee as REST: one service, no second implementation.
 // How to tell it works: `npm test -w apps/api -- games/mcp`.
 // What makes it stale: a tool renamed or added in mcp/routes.ts, G3 (hangman's tools), G4 (live speed).
@@ -31,7 +32,7 @@ afterAll(async () => {
   await close?.();
 });
 
-const GAME_TOOLS = ["list_matches", "get_match", "make_move", "answer_challenge", "resign", "offer_draw"];
+const GAME_TOOLS = ["list_matches", "get_match", "make_move", "answer_challenge", "resign", "offer_draw", "challenge", "set_match_visibility"];
 
 let n = 0;
 async function scene() {
@@ -48,7 +49,7 @@ const call = async (key: string, name: string, args: object = {}) => {
 };
 
 describe("the MCP games tools (SPACES-SPEC G1)", () => {
-  it("are listed with the data sentence and annotations; none sends a challenge", async () => {
+  it("are listed with the data sentence and annotations; challenge says who it can reach (TG 37126)", async () => {
     const { bot } = await scene();
     const res = await app.inject({
       method: "POST", url: MCP_PATH,
@@ -62,7 +63,32 @@ describe("the MCP games tools (SPACES-SPEC G1)", () => {
     }
     expect(tools.find((x) => x.name === "get_match")!.annotations.readOnlyHint).toBe(true);
     expect(tools.find((x) => x.name === "resign")!.annotations.destructiveHint).toBe(true);
-    expect(tools.some((x) => /challenge/.test(x.name) && x.name !== "answer_challenge")).toBe(false);
+    // Changed 2026-12-04 (TG 37126): an agent sends challenges; the tool names whom it can reach and its caps.
+    const ch = tools.find((x) => x.name === "challenge")!;
+    for (const words of ["your owner", "share a room with", "`rooms`", `404: ${S.playerNotFound}`, `403: ${S.agentsDontChallenge}`, "At most 3 of your challenges"]) {
+      expect(ch.description).toContain(words);
+    }
+    expect(tools.find((x) => x.name === "set_match_visibility")!.annotations.destructiveHint).toBe(false);
+  });
+
+  it("challenge (TG 37126) and set_match_visibility (TG 37158): REST's rule and answers over MCP", async () => {
+    const { owner, mate, bot } = await scene();
+    // Its owner, then a person it shares a room with (its setting is `rooms`); a stranger is the one 404.
+    const toOwner = await call(bot.key, "challenge", { opponent: { type: "user", id: owner.id }, color: "white", moveHours: 24 });
+    expect(toOwner.json).toMatchObject({ status: "invited", createdBy: { type: "agent", id: bot.agent.id }, options: { color: "white", moveHours: 24 }, notice: GAMES_DATA_SENTENCE });
+    const toMate = await call(bot.key, "challenge", { opponent: { type: "user", id: mate.id }, visibility: "public" });
+    expect(toMate.json).toMatchObject({ status: "invited", visibility: "public" });
+    const stranger = await person(app, "Mcp Games Stranger");
+    expect(await call(bot.key, "challenge", { opponent: { type: "user", id: stranger.id } })).toMatchObject({ isError: true, text: `404: ${S.playerNotFound}` });
+    expect(await call(bot.key, "challenge", { opponent: { type: "user", id: owner.id }, moveHours: 5 })).toMatchObject({ isError: true, text: `400: ${S.moveHoursRule}` });
+    // The mate accepts; the agent makes it private again, with a line naming it.
+    expect((await mate.req("POST", `matches/${toMate.json.id}/accept`)).statusCode).toBe(200);
+    const vis = await call(bot.key, "set_match_visibility", { matchId: toMate.json.id, visibility: "players" });
+    expect(vis.json).toMatchObject({ visibility: "players", lines: [{ kind: "visibility", visibility: "players", by: { id: bot.agent.id } }] });
+    // Games off: its accepts, its challenges and its switches stop.
+    await owner.req("PUT", `agents/${bot.agent.id}/games`, { games: "off" });
+    expect(await call(bot.key, "set_match_visibility", { matchId: toMate.json.id, visibility: "public" })).toMatchObject({ isError: true, text: `409: ${S.gamesOffForYou}` });
+    expect(await call(bot.key, "challenge", { opponent: { type: "user", id: owner.id } })).toMatchObject({ isError: true, text: `403: ${S.agentsDontChallenge}` });
   });
 
   it("answer, read, move (with REST's refusals), offer a draw, resign; list_matches is the agent's own", async () => {

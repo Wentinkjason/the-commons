@@ -275,7 +275,10 @@ async function flow(base) {
   await resetRecord(A.page, ".tabletop");
   await A.page.click(SPINE("tables"));
   await A.page.waitForSelector(".cutscene");
-  const still = await A.page.evaluate(() => new URL(document.querySelector(".cutscene img").currentSrc || "http://x/").pathname);
+  // The picture's source is chosen a moment after it is put in the page (currentSrc is "" until then): read it once it
+  // is. (2026-12-04: read at once, it said "/" 1 run in 3; the still holds for CUT_MIN_MS, far longer than the wait.)
+  await A.page.waitForFunction(() => !!document.querySelector(".cutscene img")?.currentSrc, { timeout: 2000 }).catch(() => undefined);
+  const still = await A.page.evaluate(() => new URL(document.querySelector(".cutscene img")?.currentSrc || "http://x/").pathname);
   const r3 = await gone(A.page, "Home -> TABLES, reduced motion");
   await A.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
   if (tables.still === tables.file) throw new Error(`${tables.id} has no still frame of its own`);

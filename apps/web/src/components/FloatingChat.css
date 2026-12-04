@@ -41,10 +41,46 @@
 .floatchat .empty-art { width: min(140px, 40%); }
 .floatchat .empty-title { font-size: 13px; }
 
-/* The corner grip: drag (or arrow keys) to resize. Clear of SEND (the composer's 8 px margin and its border). */
-.floatchat-resize { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; padding: 0; border: 0; background: none;
-  color: var(--line); font-size: 11px; line-height: 16px; text-align: right; cursor: nwse-resize; touch-action: none; }
-.floatchat-resize:hover, .floatchat-resize:focus-visible { color: var(--accent); }
+/* Resizing (2026-12-04, the owner: it "needs to have the ability to be resized"; the old 16 px corner in --line was
+   too dim to find). The grip: dots in a triangle at the bottom right, in --dim (cream while the pointer is over the
+   chat, the accent on the grip itself), "Drag to resize"; arrow keys on it too. Its button reaches 7 px past the border,
+   and inside it stays 19 px from the corner, clear of SEND (21 px in: the composer's 8 px margin, its 3 px border and
+   10 px padding). Every edge and corner: strips 9 px thick over the border (7 outside, 2 inside, so the chat's own
+   scrollbar and buttons keep their clicks), each with its cursor, lit in the accent along the border while hovered. */
+.floatchat-resize { position: absolute; z-index: 3; right: -7px; bottom: -7px; width: 26px; height: 26px; padding: 0 10px 10px 0;
+  display: flex; align-items: flex-end; justify-content: flex-end; border: 0; background: none;
+  color: var(--dim); cursor: nwse-resize; touch-action: none; }
+.floatchat-resize .pixel-icon { display: block; flex: none; }
+.floatchat:hover .floatchat-resize { color: var(--cream); }
+.floatchat .floatchat-resize:hover, .floatchat .floatchat-resize:focus-visible, .floatchat.rs-se .floatchat-resize { color: var(--accent); }
+.floatchat-resize:focus-visible { outline-offset: -4px; }
+
+.floatchat-edge { position: absolute; z-index: 2; touch-action: none; }
+.floatchat-edge.e-n, .floatchat-edge.e-s { left: 7px; right: 7px; height: 9px; cursor: ns-resize; }
+.floatchat-edge.e-n { top: -7px; }
+.floatchat-edge.e-s { bottom: -7px; right: 19px; } /* stops at the grip */
+.floatchat-edge.e-w, .floatchat-edge.e-e { top: 7px; bottom: 7px; width: 9px; cursor: ew-resize; }
+.floatchat-edge.e-w { left: -7px; }
+.floatchat-edge.e-e { right: -7px; bottom: 19px; }
+.floatchat-edge.e-nw, .floatchat-edge.e-ne, .floatchat-edge.e-sw { width: 14px; height: 14px; }
+.floatchat-edge.e-nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.floatchat-edge.e-ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.floatchat-edge.e-sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+/* The accent over the border (the strip's 7 px outside: 4 of shadow ring and air, then the 3 px border). */
+.floatchat-edge::after { content: ""; position: absolute; background: var(--accent); opacity: 0; pointer-events: none; }
+.floatchat-edge.e-n::after, .floatchat-edge.e-s::after { left: 0; right: 0; height: var(--bar); }
+.floatchat-edge.e-n::after { top: 4px; }
+.floatchat-edge.e-s::after { bottom: 4px; }
+.floatchat-edge.e-w::after, .floatchat-edge.e-e::after { top: 0; bottom: 0; width: var(--bar); }
+.floatchat-edge.e-w::after { left: 4px; }
+.floatchat-edge.e-e::after { right: 4px; }
+.floatchat-edge:hover::after { opacity: 1; }
+/* While a resize is under way the whole window keeps its cursor (the pointer runs ahead of the strip it began on). */
+.floatchat.rs-n, .floatchat.rs-n *, .floatchat.rs-s, .floatchat.rs-s * { cursor: ns-resize; }
+.floatchat.rs-e, .floatchat.rs-e *, .floatchat.rs-w, .floatchat.rs-w * { cursor: ew-resize; }
+.floatchat.rs-ne, .floatchat.rs-ne *, .floatchat.rs-sw, .floatchat.rs-sw * { cursor: nesw-resize; }
+.floatchat.rs-nw, .floatchat.rs-nw *, .floatchat.rs-se, .floatchat.rs-se * { cursor: nwse-resize; }
+.floatchat.is-resizing { user-select: none; }
 
 /* Shrunk: the header alone, the room's name in it (a click opens it again; the bar still drags). */
 .floatchat.is-bar .floatchat-head { height: 100%; border-bottom: 0; }
@@ -79,7 +115,22 @@
 @media (pointer: coarse) {
   .floatchat-head .iconbtn, .floatchat-grip { min-height: 44px; min-width: 40px; }
   .floatchat-pick, .floatchat-barname { min-height: 44px; }
-  .floatchat-resize { width: 28px; height: 28px; line-height: 28px; font-size: 14px; }
+  /* A finger needs more: the grip 32 px (12 of it outside, still 20 px clear of SEND's corner), the strips 16. */
+  .floatchat-resize { right: -12px; bottom: -12px; width: 32px; height: 32px; padding: 0 15px 15px 0; }
+  .floatchat-edge.e-n, .floatchat-edge.e-s { height: 16px; }
+  .floatchat-edge.e-w, .floatchat-edge.e-e { width: 16px; }
+  .floatchat-edge.e-n { top: -12px; }
+  .floatchat-edge.e-s { bottom: -12px; }
+  .floatchat-edge.e-w { left: -12px; }
+  .floatchat-edge.e-e { right: -12px; }
+  .floatchat-edge.e-nw, .floatchat-edge.e-ne, .floatchat-edge.e-sw { width: 20px; height: 20px; }
+  .floatchat-edge.e-nw { left: -12px; top: -12px; }
+  .floatchat-edge.e-ne { right: -12px; top: -12px; }
+  .floatchat-edge.e-sw { left: -12px; bottom: -12px; }
+  .floatchat-edge.e-n::after { top: 9px; }
+  .floatchat-edge.e-s::after { bottom: 9px; }
+  .floatchat-edge.e-w::after { left: 9px; }
+  .floatchat-edge.e-e::after { right: 9px; }
   .popped-out .btn { min-height: 44px; }
 }
 

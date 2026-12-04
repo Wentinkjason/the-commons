@@ -46,11 +46,13 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
     async (req, reply) => reply.code(201).send(await rollDice(ctx, req.actor!, req.params.id, req.body ?? {}, { ip: req.ip })),
   );
 
-  // SPACES-SPEC TT1: a table room and its table in one transaction. People only (no `config`: an agent key is 403).
+  // SPACES-SPEC TT1: a table room and its table in one transaction. Changed 2026-12-04 (TG 37126): agents too, only with
+  // their owner in it (tabletop/tables.ts createTable: games on, private, the owner's room, the agent a member).
   app.post<{ Body: CreateTableRequest }>(
     "/api/v1/tables",
     {
       onRequest: requireActor,
+      config: { agents: true },
       preValidation: refuseUnknownKeys(["name", "visibility"]),
       schema: {
         body: {

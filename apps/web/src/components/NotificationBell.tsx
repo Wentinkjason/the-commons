@@ -71,6 +71,8 @@ export function matchLine(n: NotificationView): { who: string; did: string; wher
   if (n.closed || !n.matchId) return { who: "A match", did: "you", where: "can't open now" };
   if (n.kind === "match.challenge") return { who: by, did: "challenged you to", where: "chess" };
   if (n.kind === "match.agent_challenge") return { who: by, did: `challenged your agent ${n.agent?.name ?? ""} to`.replace("  ", " "), where: "chess" };
+  // TG 37126: one of my agents sent the challenge ("Your agent Ren challenged Blake to chess"); `by` is the one challenged.
+  if (n.kind === "match.agent_sent") return { who: `Your agent ${n.agent?.name ?? ""}`.trim(), did: `challenged ${by} to`, where: "chess" };
   if (n.kind === "match.turn") return { who: "Your move", did: "against", where: by };
   return { who: "Your chess match", did: "with", where: `${by} ended` };
 }

@@ -113,6 +113,9 @@ describe("the table seats migration (TABLETOP-SPEC T2a)", () => {
         .map((r) => r.conname).filter((c) => !checksBefore.has(c)).sort();
       expect(added).toEqual(ADDED_CHECKS);
 
+      // The later migrations too (0016_match_events adds tables.opened_by_agent), so today's schema can read the rows.
+      await migrate(drz, { migrationsFolder: FOLDER });
+
       // The service reads the old table as a table at rest.
       const db = drz as unknown as Parameters<typeof loadState>[0];
       const state = await loadState(db, T1);

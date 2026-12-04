@@ -12,25 +12,43 @@
 //    move outlined; he taps e7, then e5, and the move waits for the CONFIRM bar ("Move pawn to e5?") until he confirms.
 // 5. Avery's page has e5 live; she types "Nf3" in the typed box (and "Nf6" first, refused with the API's sentence).
 // 6. PGN saves <id>.pgn with the moves; COPY LINK says the link was copied.
+// 6b. (TG 37158, 2026-12-04) Who can watch: Wren watches; Avery's MAKE PRIVATE (beside COPY LINK) puts "Avery made this
+//    match private." on both players' pages and drops it from Wren's WATCH live; Blake's MAKE PUBLIC at 390 (44 px)
+//    brings it back live; Wren's page shows both lines and no switch; private again, Wren's page says "THIS MATCH IS
+//    PRIVATE NOW" live while the players keep the moves and the PGN; public again for the rest.
+//    Shots games-private-1440.png (Wren), games-visibility-1440.png (Avery's lines).
 // 7. Blake resigns (asked first): "You resigned. Avery won." on his page, "Blake resigned. You won." live on hers.
 // 8. Blake's PLAY tab on Avery's profile lists the match (public, finished).
-// 9. At 344, 390, 768, 1024 and 1440 px: the lobby and the match page don't scroll sideways; the board is 328 px at
-//    344 and 374 at 390 (41 and 46 px squares) and 480 at 1440; the phone's buttons and fields are 44 px tall.
-//    Screenshots: games-lobby-{390,1440}.png, games-match-3d-{390,1440}.png, games-match-flat-{390,1440}.png.
+// 9. At 344, 390, 768, 1024, 1440 and 1920 px: the lobby and the match page don't scroll sideways; the board is 328 px
+//    at 344 and 374 at 390 (41 and 46 px squares) and 480 at 1024; at 1440 x 900 and 1920 x 1080 it is as big as fits
+//    (games/board-size.ts: over 600 and 800 px) with its tools and both player lines on screen and nothing scrolled; the
+//    phone's buttons and fields are 44 px tall. FULL SCREEN at 1440: the board's box is the full-screen element, the
+//    board the biggest square under its tools, its canvas redrawn at that size (drawing buffer = its box x pixel ratio);
+//    Escape leaves and the board is its page size again. Screenshots: games-lobby-{390,1440}.png,
+//    games-match-3d-{390,1440,1920}.png, games-match-fullscreen-1440.png, games-match-flat-{390,1440}.png.
 // 10 (mock, VITE_MOCK on): the lobby holds the seeded matches (YOUR MOVE v Ren, two challenges, the won match, WATCH
 //    Sam v Bolt); the match against Ren shows the Ruy Lopez and "You have 31 h to move"; "Ba4" typed, and the mock agent
 //    Ren answers live; games-mock-390.png.
 // 11 (mock): My agents shows Ren's GAMES setting ("rooms", 44 px on the phone); set to Off, Ren leaves NEW GAME's list.
+// 12 (mock; alone with --drawer): the owner's bug of 2026-12-04, "When I hit the three lines next to Games, the window
+//    darkens and does nothing". A 390 px touch phone with reduced motion OFF, on SwiftShader (a slow GPU, as a phone's
+//    is, whatever this machine has), the 3D board turning by itself: ☰ puts the rooms drawer wholly on screen within 1 s
+//    of the tap (before the fix it stayed at -280 px for 1 s and more after the tap, which itself took 2.6 s to arrive:
+//    the turning board's frames held the slide; games/frame-scheduler.ts has the measurements); while it is open the
+//    turn is held and no frame is drawn; closed, it turns again. SLOW TURN
+//    off: no frame drawn in a second (render on demand). Scrolled off screen: held, no frames; back: turning.
 // Why: G2's "done" is used in a browser (the rules are unit-tested: games/*.test.ts, api/games.test.ts,
 // api/mock-games.test.ts).
 // How: like tabletop.mjs it binds NO fixed port: the API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite preview`
 // take free ephemeral ports (never a protected one); Chrome runs headless on throwaway profiles in temp folders through
 // lib/chrome.mjs; headless Chrome without WebGL 2 is restarted on SwiftShader (as models.mjs does) and says so; at the
 // end it stops only the processes it started, by pid.
-// Run:   node apps/web/e2e/games.mjs        (needs Chrome at CHROME_PATH; builds the web app itself)
+// Run:   node apps/web/e2e/games.mjs           (needs Chrome at CHROME_PATH; builds the web app itself)
+//        node apps/web/e2e/games.mjs --drawer  (step 12 alone, mock mode, about a minute: the drawer over the 3D board)
 // Output: docs/mockups/games-*.png. Prints "GAMES PASS: ..." or "GAMES FAIL: ...".
 // What makes it stale: G3/G4, the classes read here (.games, .match-page, .chess-board[data-mode], .fb-sq[data-square],
-// .confirm-bar, .typed-move, .match-state, .match-clock, .move-san, [data-list], [data-match]).
+// .confirm-bar, .typed-move, .match-state, .match-clock, .move-san, [data-list], [data-match], .rail-left, .menu-btn,
+// .scrim, .fs-btn), the board's stats (window.__commonsChess.stats(): frames, autoTurn, turning, holds).
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -38,7 +56,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "./lib/chrome.mjs";
-import { gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
+import { cutsceneGone, gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
@@ -50,7 +68,9 @@ const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Applic
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
-const WIDTHS = [344, 390, 768, 1024, 1440];
+const WIDTHS = [344, 390, 768, 1024, 1440, 1920];
+/** The window's height at a width: a phone's 844, a laptop's 900, a 1920 monitor's 1080. */
+const heightAt = (w) => (w < 700 ? 844 : w >= 1920 ? 1080 : 900);
 
 const children = [];
 const servers = [];
@@ -82,10 +102,13 @@ async function waitFor(url, ms = 180_000) {
   throw new Error(`timed out waiting for ${url}`);
 }
 
-async function browserAt(label, viewport, { reduce = true } = {}) {
+/** SwiftShader: WebGL drawn by the CPU, the slow GPU step 12 stands in for the owner's phone with. */
+const SWIFTSHADER = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+
+async function browserAt(label, viewport, { reduce = true, gpu = gpuArgs } = {}) {
   const browser = await puppeteer.launch({
     executablePath: CHROME, headless: true, userDataDir: tmp(`chrome-${label}`), // throwaway profile, never the owner's
-    args: ["--no-first-run", "--no-default-browser-check", "--disable-extensions", ...gpuArgs], defaultViewport: viewport,
+    args: ["--no-first-run", "--no-default-browser-check", "--disable-extensions", ...gpu], defaultViewport: viewport,
   });
   browsers.push(browser);
   const page = await browser.newPage();
@@ -105,7 +128,7 @@ async function settleGpu(base) {
   const ok = await probe.page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
   await probe.browser.close();
   if (ok) return;
-  gpuArgs = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+  gpuArgs = SWIFTSHADER;
   const again = await browserAt("gpu-probe2", { width: 800, height: 600 });
   await again.page.goto(`${base}/api/v1/health`);
   const ok2 = await again.page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
@@ -187,25 +210,85 @@ async function tap3d(page, square) {
   await sleep(150);
 }
 
-/** Avery's match page at one width: fits, the board's size, the phone's 44 px controls; a screenshot. */
+/**
+ * Avery's match page at one width: fits, the board's size, the phone's 44 px controls; a screenshot. On a wide screen
+ * (1440 x 900, 1920 x 1080) the board is as big as fits (games/board-size.ts): bigger than `min`, its tools, the board
+ * and both player lines on screen with the page unscrolled, the moves beside it.
+ */
 async function measureMatch(page, w, shot) {
-  await page.setViewport({ width: w, height: w < 700 ? 844 : 900 });
+  const h = heightAt(w);
+  await page.setViewport({ width: w, height: h });
   await sleep(350);
   await page.waitForSelector(".chess-board");
+  await page.$eval(".match-body", (e) => { e.scrollTop = 0; });
   await noSideways(page, `${w} match page`);
   const board = await rect(page, ".chess-board .flat-board, .chess-board .board3d");
-  const want = w === 344 ? 328 : w === 390 ? 374 : w >= 1024 ? 480 : undefined;
+  const want = w === 344 ? 328 : w === 390 ? 374 : w === 1024 ? 480 : undefined;
   if (want && Math.abs(board.w - want) > 2.5) throw new Error(`${w}px: the board is ${Math.round(board.w)} px wide (want ${want})`);
+  const min = { 1440: 640, 1920: 820 }[w];
+  let fit = "";
+  if (min) {
+    if (board.w < min) throw new Error(`${w} x ${h}: the board is ${Math.round(board.w)} px (want over ${min}: as big as fits)`);
+    const tools = await rect(page, ".chess-board .board-tools");
+    const head = await rect(page, ".match-head");
+    const lines = await page.$$eval(".match-main .player-line", (ls) => ls.map((l) => l.getBoundingClientRect().bottom));
+    const side = await rect(page, ".match-side");
+    if (tools.t < head.b - 0.5 || lines.some((b) => b > h + 0.5) || board.b > h + 0.5) {
+      throw new Error(`${w} x ${h}: the board and its controls don't fit on screen (tools ${Math.round(tools.t)}, board ${Math.round(board.t)}-${Math.round(board.b)}, player lines' bottoms ${lines.map(Math.round)}, window ${h})`);
+    }
+    if (side.l < board.r) throw new Error(`${w} x ${h}: the moves aren't beside the board (${JSON.stringify({ board, side })})`);
+    fit = ` (tools to the bottom player line ${Math.round(tools.t)}-${Math.round(Math.max(...lines))} of ${h})`;
+  }
   if (board.r > w + 0.5) throw new Error(`${w}px: the board runs off screen ${JSON.stringify(board)}`);
   if (Math.abs(board.w - board.h) > 2) throw new Error(`${w}px: the board isn't square ${JSON.stringify(board)}`);
   let n = 0;
   if (w <= 760) n = await tall(page, ".match-actions .btn, .typed-move input, .typed-move .send, .board-tools button", 44, `${w}px match page`);
   if (shot) await page.screenshot({ path: join(outDir, shot) });
-  return `${w}: board ${Math.round(board.w)} px${n ? `, ${n} controls 44 px` : ""}`;
+  return `${w}: board ${Math.round(board.w)} px${fit}${n ? `, ${n} controls 44 px` : ""}`;
+}
+
+/**
+ * FULL SCREEN on the 3D board at 1440 x 900: the board's box is the full-screen element; the board is the biggest square
+ * under its tools; its canvas was redrawn at that size (the drawing buffer is its box x the pixel ratio, frames went
+ * up); Escape leaves and the board is its page size again.
+ */
+async function fullScreen(page) {
+  await page.setViewport({ width: 1440, height: 900 });
+  await sleep(350);
+  const before = await rect(page, ".chess-board .board3d");
+  const f0 = (await page.evaluate(() => window.__commonsChess.stats())).frames;
+  await page.click(".chess-board .fs-btn");
+  await page.waitForFunction(() => document.fullscreenElement?.classList.contains("chess-board"), { timeout: T })
+    .catch((e) => { throw new Error(`FULL SCREEN: the board's box never went full screen (${e.message})`); });
+  await sleep(600);
+  const inFull = await page.evaluate(() => {
+    const c = document.querySelector(".board3d-canvas");
+    const b = document.querySelector(".chess-board .board3d").getBoundingClientRect();
+    return { w: b.width, h: b.height, t: b.top, bottom: b.bottom, vw: innerWidth, vh: innerHeight, cw: c.width, ccw: c.clientWidth, dpr: Math.min(devicePixelRatio, 2),
+      pressed: document.querySelector(".chess-board .fs-btn").getAttribute("aria-pressed"), frames: window.__commonsChess.stats().frames };
+  });
+  const side = Math.min(inFull.vw - 32, inFull.vh - 32 - 52 - 14);
+  if (Math.abs(inFull.w - side) > 3 || Math.abs(inFull.w - inFull.h) > 2 || inFull.bottom > inFull.vh) throw new Error(`FULL SCREEN: the board is ${JSON.stringify(inFull)} (want a ${side} px square on screen)`);
+  if (Math.abs(inFull.cw - Math.round(inFull.ccw * inFull.dpr)) > 2) throw new Error(`FULL SCREEN: the canvas draws ${inFull.cw} px for ${inFull.ccw} px on screen (not sharp)`);
+  if (inFull.frames <= f0) throw new Error("FULL SCREEN: the board didn't draw again at its new size");
+  if (inFull.pressed !== "true") throw new Error("FULL SCREEN isn't pressed while full screen");
+  await page.screenshot({ path: join(outDir, "games-match-fullscreen-1440.png") });
+  await page.keyboard.press("Escape");
+  let left = await page.waitForFunction(() => !document.fullscreenElement, { timeout: 3000 }).then(() => "Escape", () => undefined);
+  if (!left) {
+    // Headless Chrome may not hand Escape to its full-screen manager; the button is the other way out.
+    await page.click(".chess-board .fs-btn");
+    await page.waitForFunction(() => !document.fullscreenElement, { timeout: T });
+    left = "the button (Escape didn't reach headless Chrome's full-screen manager)";
+  }
+  await sleep(500);
+  const after = await rect(page, ".chess-board .board3d");
+  if (Math.abs(after.w - before.w) > 2) throw new Error(`FULL SCREEN left: the board is ${Math.round(after.w)} px (was ${Math.round(before.w)})`);
+  return `FULL SCREEN at 1440 x 900: a ${Math.round(inFull.w)} px board (was ${Math.round(before.w)}), canvas ${inFull.cw} px; left by ${left}, back to ${Math.round(after.w)} px`;
 }
 
 async function measureLobby(page, base, w, shot) {
-  await page.setViewport({ width: w, height: w < 700 ? 844 : 900 });
+  await page.setViewport({ width: w, height: heightAt(w) });
   await gotoReady(page, `${base}/games`);
   await page.waitForSelector(".games .ws-body [data-list], .games .ws-empty");
   await sleep(200);
@@ -387,6 +470,65 @@ async function realFlow(base) {
   if (copied !== `${base}/games/m/${mid}`) throw new Error(`COPY LINK copied ${copied}`);
   log(`6: PGN saved ${pgnFile} (White Avery, Black Blake, 1. e4 e5 2. Nf3); COPY LINK copied ${copied}`);
 
+  // 6b. Who can watch (Jason, TG 37158): a third person, Wren, watches. Avery makes the match private (her switch sits
+  // beside COPY LINK): the line on both players' pages, and Wren's WATCH loses it live; Blake, on his phone, makes it
+  // public again: Wren's WATCH gains it live; Wren opens it (both lines, no switch for a watcher); Avery makes it
+  // private: Wren's page says so live; the players keep the moves and the PGN; Avery makes it public again.
+  const W = await browserAt("wren", { width: 1440, height: 900 });
+  await gotoReady(W.page, `${base}/signup`);
+  await signup(W.page, "Wren", `wren-${stamp}@example.test`);
+  await gotoReady(W.page, `${base}/games`);
+  const watchRow = `.games [data-list="watch"] [data-match="${mid}"]`;
+  await W.page.waitForSelector(watchRow, { timeout: T });
+  await W.page.evaluate(() => { window.__noReload = true; });
+  const aButtons = await A.page.$$eval(".match-actions button", (bs) => bs.map((b) => b.textContent.trim()));
+  if (aButtons.indexOf("MAKE PRIVATE") !== aButtons.indexOf("COPY LINK") + 1) throw new Error(`Avery's match actions: ${JSON.stringify(aButtons)}`);
+  const linesOf = (page) => page.$$eval(".match-lines li", (ls) => ls.map((l) => l.textContent.replace(/\s+/g, " ").trim()));
+  const waitLine = (page, text, who) => page.waitForFunction((t) => [...document.querySelectorAll(".match-lines li")].some((l) => l.textContent.includes(t)), { timeout: T }, text)
+    .catch(async (e) => { throw new Error(`${who}: waiting for the line "${text}" (${e.message}); lines ${JSON.stringify(await linesOf(page))}`); });
+  await clickText(A.page, ".match-actions button", "MAKE PRIVATE");
+  await waitLine(A.page, "Avery made this match private.", "Avery");
+  await waitLine(B.page, "Avery made this match private.", "Blake (live)");
+  await A.page.waitForFunction(() => [...document.querySelectorAll(".match-facts dd")].some((d) => d.textContent === "Just the players"), { timeout: T });
+  await W.page.waitForFunction((sel) => !document.querySelector(sel), { timeout: T }, watchRow)
+    .catch((e) => { throw new Error(`Wren's WATCH kept the match after it went private: ${e.message}`); });
+  await tall(B.page, "[data-visibility-switch]", 44, "390px MAKE PUBLIC");
+  await clickText(B.page, ".match-actions button", "MAKE PUBLIC");
+  await waitLine(B.page, "Blake made this match public.", "Blake");
+  await W.page.waitForSelector(watchRow, { timeout: T }).catch((e) => { throw new Error(`Wren's WATCH never gained the match back live: ${e.message}`); });
+  if (!(await W.page.evaluate(() => window.__noReload === true))) throw new Error("Wren's tab reloaded");
+  await W.page.click(watchRow);
+  await W.page.waitForFunction((m) => location.pathname === `/games/m/${m}`, {}, mid);
+  await waitLine(W.page, "Blake made this match public.", "Wren");
+  const wLines = await linesOf(W.page);
+  if (wLines.length !== 2 || !wLines[0].startsWith("Avery made this match private.") || !wLines[1].startsWith("Blake made this match public.")) {
+    throw new Error(`Wren's lines: ${JSON.stringify(wLines)}`);
+  }
+  if (await W.page.$("[data-visibility-switch]")) throw new Error("a watcher has the visibility switch");
+  await W.page.evaluate(() => { window.__noReload = true; });
+  await clickText(A.page, ".match-actions button", "MAKE PRIVATE");
+  await W.page.waitForSelector('[data-went-private="1"]', { timeout: T }).catch(async (e) => {
+    throw new Error(`Wren's page never said the match went private (${e.message}): ${await W.page.$eval(".match-page", (p) => p.textContent).catch(() => "no page")}`);
+  });
+  const wSays = await W.page.$eval(".match-page", (p) => p.textContent);
+  if (!wSays.includes("THIS MATCH IS PRIVATE NOW") || !(await W.page.evaluate(() => window.__noReload === true))) throw new Error(`Wren's page: ${wSays}`);
+  await cutsceneGone(W.page); // the chess room's cutscene (Wren came in from the lobby) stays up to 2.5 s
+  await W.page.screenshot({ path: join(outDir, "games-private-1440.png") });
+  const wGet = await api(W.page, "GET", `matches/${mid}`);
+  if (wGet.status !== 404) throw new Error(`Wren still reads the private match: ${wGet.status}`);
+  const keep = await B.page.evaluate(async (m) => {
+    const r = await fetch(`/api/v1/matches/${m}/pgn`);
+    return { status: r.status, text: await r.text() };
+  }, mid);
+  if (keep.status !== 200 || !/1\. e4 e5 2\. Nf3/.test(keep.text) || (await pageMatch(A.page)).moves.join(" ") !== "e4 e5 Nf3") {
+    throw new Error(`the players lost something when it went private: PGN ${keep.status}, Avery's moves ${(await pageMatch(A.page)).moves.join(" ")}`);
+  }
+  await clickText(A.page, ".match-actions button", "MAKE PUBLIC");
+  await W.page.waitForSelector(".match-page .chess-board", { timeout: T }).catch((e) => { throw new Error(`Wren's page never showed the match again: ${e.message}`); });
+  await cutsceneGone(A.page);
+  await A.page.screenshot({ path: join(outDir, "games-visibility-1440.png") });
+  log(`6b: Avery's MAKE PRIVATE beside COPY LINK (${aButtons.join(", ")}); the line live on Blake's page; Wren's WATCH lost it live, regained it when Blake made it public at 390 (44 px switch); Wren's lines ${JSON.stringify(wLines.map((l) => l.replace(/ [A-Z][a-z]{2} \d.*$/, "")))}, no switch for a watcher; made private again, Wren's page said "THIS MATCH IS PRIVATE NOW" live (GET 404), the players kept the moves and the PGN; public again, Wren's page showed it`);
+
   // 7. Blake resigns.
   await clickText(B.page, ".match-actions button", "RESIGN");
   await B.page.waitForSelector(".resign-ask");
@@ -411,25 +553,120 @@ async function realFlow(base) {
     await gotoReady(A.page, `${base}/games/m/${mid}`);
     await A.page.waitForSelector(".chess-board");
     if ((await pageMatch(A.page)).mode === "3d") await board3dDrawn(A.page, `${w}px 3D`);
-    said.push(await measureMatch(A.page, w, w === 390 ? "games-match-3d-390.png" : undefined));
+    said.push(await measureMatch(A.page, w, w === 390 || w === 1920 ? `games-match-3d-${w}.png` : undefined));
   }
+  said.push(await fullScreen(A.page));
   await A.page.setViewport({ width: 1440, height: 900 });
   await clickText(A.page, ".board-tools .seg button", "FLAT");
   await A.page.waitForSelector('.chess-board[data-mode="flat"] .flat-board');
   for (const w of [390, 1440]) said.push(`flat ${await measureMatch(A.page, w, `games-match-flat-${w}.png`)}`);
   log(`9: no sideways scroll at ${WIDTHS.join(", ")} (lobby and match page): ${said.join("; ")}`);
 
-  const errs = [...A.errors, ...B.errors].filter((e) => !/401 \(Unauthorized\)/.test(e) && !/40[09] \(/.test(e));
+  // Wren's 404s are the point of step 6b (a match made private reads as gone to her).
+  const errs = [...A.errors, ...B.errors, ...W.errors].filter((e) => !/401 \(Unauthorized\)/.test(e) && !/40[049] \(/.test(e));
   if (errs.length) throw new Error(`browser errors:\n${errs.join("\n")}`);
 }
 
-async function mockFlow() {
+async function startMock() {
   const port = await freePort();
   const dist = tmp("dist-mock");
   await build({ root: webDir, mode: "mock", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // mode mock: .env.mock, VITE_MOCK=1 (the mock is opt-in since M23)
   const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
   servers.push(server);
-  const mbase = `http://127.0.0.1:${port}`;
+  return `http://127.0.0.1:${port}`;
+}
+
+/** The 3D board's frame count, its slow turn (wanted, turning now) and what holds it. */
+const boardStats = (page) => page.evaluate(() => window.__commonsChess?.stats?.());
+const railLeft = (page) => page.evaluate(() => Math.round(document.querySelector(".rail-left").getBoundingClientRect().left));
+
+/**
+ * 12. The owner's bug (2026-12-04): "When I hit the three lines next to Games, the window darkens and does nothing."
+ * A 390 px touch phone, reduced motion OFF, the 3D board turning by itself: ☰ must put the rooms drawer on screen within
+ * a second; while it is open the turn is held and no frame drawn; closed, it turns again. Render on demand: SLOW TURN
+ * off, no frame in a second. Off screen: held, no frames; back on screen: turning.
+ * Always on SwiftShader, whatever the machine's GPU: a slow GPU is what the owner's phone has, and on this box's own GPU
+ * the old board turned fast enough to hide the bug. (On SwiftShader each display frame showing a new canvas image costs
+ * about 360 ms; measured 2026-12-04, see games/frame-scheduler.ts.)
+ */
+async function drawerOverBoard(mbase) {
+  const D = await browserAt("drawer", { width: 390, height: 844, isMobile: true, hasTouch: true }, { reduce: false, gpu: SWIFTSHADER });
+  const p = D.page;
+  await gotoReady(p, `${mbase}/games/m/R3NM4TCH`);
+  await p.waitForFunction(() => window.__commonsChess?.view3d === "ready" && (window.__commonsChess.stats()?.pieces ?? 0) >= 2, { timeout: 30_000 });
+  await sleep(800);
+  const s0 = await boardStats(p);
+  await sleep(1000);
+  const s1 = await boardStats(p);
+  if (!s1.autoTurn || s1.reducedMotion || s1.frames <= s0.frames) throw new Error(`12: the 3D board isn't turning by itself with motion allowed: ${JSON.stringify({ s0, s1 })}`);
+  const fps = s1.frames - s0.frames;
+  if ((await railLeft(p)) > -200) throw new Error(`12: the rooms drawer is open before ☰: ${await railLeft(p)}`);
+
+  // ☰: the drawer wholly on screen within a second of the tap. (The tap itself, touchstart to touchend, arrives at the
+  // page's frame rate: on SwiftShader with a turning board that is itself most of a second, so the second is counted
+  // from the tap's end, when the click opens the drawer.)
+  const tapStart = Date.now();
+  await (await p.$(".match-page .menu-btn")).tap();
+  const t0 = Date.now();
+  const opened = await p.waitForFunction(() => document.querySelector(".rail-left").getBoundingClientRect().left >= -1, { timeout: 1000, polling: 25 })
+    .then(() => Date.now() - t0, () => undefined);
+  if (opened === undefined) {
+    const at = [await railLeft(p)];
+    await sleep(2000);
+    at.push(await railLeft(p));
+    const cls = await p.$eval(".app", (e) => e.className);
+    throw new Error(`12: ☰ over the turning 3D board: the drawer isn't on screen 1 s after the tap (rail at ${at[0]} px, and ${at[1]} px 2 s later; .app "${cls}"; scrim ${!!(await p.$(".scrim"))}; the tap took ${t0 - tapStart} ms; the board drew ${fps} frames a second before it)`);
+  }
+  // Held while open: not turning, the overlay named, no frame drawn.
+  await sleep(300);
+  const h0 = await boardStats(p);
+  await sleep(800);
+  const h1 = await boardStats(p);
+  if (h1.turning || !h1.holds.includes("overlay") || !h1.autoTurn) throw new Error(`12: with the drawer open the slow turn isn't held: ${JSON.stringify(h1)}`);
+  if (h1.frames !== h0.frames) throw new Error(`12: with the drawer open the board drew ${h1.frames - h0.frames} frames in 0.8 s`);
+  if (!(await p.$(".rail-left .games-list"))) throw new Error("12: the drawer doesn't show GAMES' list");
+  await p.screenshot({ path: join(outDir, "games-drawer-390.png") });
+
+  // Closed (a tap on the scrim beside it): turning again (once the tap's own hold, a second after it lifts, is over).
+  await p.touchscreen.tap(370, 500);
+  await p.waitForFunction(() => !document.querySelector(".scrim") && document.querySelector(".rail-left").getBoundingClientRect().left < -200, { timeout: T });
+  await p.waitForFunction(() => window.__commonsChess.stats().turning, { timeout: 4000 })
+    .catch(async () => { throw new Error(`12: the drawer closed, the board didn't turn again: ${JSON.stringify(await boardStats(p))}`); });
+  const c0 = await boardStats(p);
+  await sleep(800);
+  const c1 = await boardStats(p);
+  if (!c1.turning || c1.frames <= c0.frames) throw new Error(`12: the drawer closed, the board didn't draw its turn again: ${JSON.stringify({ c0, c1 })}`);
+
+  // Render on demand: SLOW TURN off and nothing else moving, so no frame at all.
+  await (await p.waitForFunction(() => [...document.querySelectorAll(".board-tools .tool")].find((b) => b.textContent === "SLOW TURN"))).asElement().tap();
+  await sleep(500);
+  const q0 = await boardStats(p);
+  await sleep(1000);
+  const q1 = await boardStats(p);
+  if (q1.autoTurn || q1.frames !== q0.frames) throw new Error(`12: SLOW TURN off, the board still drew ${q1.frames - q0.frames} frames in a second: ${JSON.stringify(q1)}`);
+
+  // Off screen: SLOW TURN on, the page scrolled well past the board (3000 px of room added under the page for it, the
+  // page's own foot being too near): held, no frames; back up: turning.
+  await (await p.waitForFunction(() => [...document.querySelectorAll(".board-tools .tool")].find((b) => b.textContent === "SLOW TURN"))).asElement().tap();
+  await p.$eval(".match-body", (e) => { e.style.paddingBottom = "3000px"; e.scrollTop = e.scrollHeight; });
+  await p.waitForFunction(() => window.__commonsChess.stats().holds.includes("offscreen"), { timeout: 3000 })
+    .catch(async () => { throw new Error(`12: scrolled off screen, the board isn't held: ${JSON.stringify(await boardStats(p))} (board bottom ${await p.$eval(".board3d", (e) => Math.round(e.getBoundingClientRect().bottom))})`); });
+  const o0 = await boardStats(p);
+  await sleep(800);
+  const o1 = await boardStats(p);
+  if (o1.frames !== o0.frames) throw new Error(`12: off screen the board drew ${o1.frames - o0.frames} frames`);
+  await p.$eval(".match-body", (e) => { e.scrollTop = 0; e.style.paddingBottom = ""; });
+  await p.waitForFunction(() => window.__commonsChess.stats().turning, { timeout: 3000 });
+  const b0 = await boardStats(p);
+  await sleep(600);
+  if ((await boardStats(p)).frames <= b0.frames) throw new Error("12: back on screen the board didn't turn");
+  if (D.errors.length) throw new Error(`12: browser errors:\n${D.errors.join("\n")}`);
+  await D.browser.close();
+  log(`12 (mock): 390 px touch, motion on, the 3D board turning (${fps} frames a second here): the ☰ tap took ${t0 - tapStart} ms to arrive and the drawer was on screen ${opened} ms after it; open, the turn was held (${h1.holds.join(", ")}) and no frame drawn in 0.8 s; closed, it turned again; SLOW TURN off drew nothing in 1 s; scrolled off screen it was held (no frames) and turned again back on screen`);
+  return opened;
+}
+
+async function mockFlow(mbase) {
   const M = await browserAt("mock", { width: 390, height: 844, isMobile: true, hasTouch: true });
   await gotoReady(M.page, `${mbase}/games`);
   await M.page.waitForSelector(".games .ws-body [data-list='your-move']");
@@ -483,9 +720,17 @@ async function mockFlow() {
 
 let failed = false;
 try {
-  await realFlow(await startReal());
-  await mockFlow();
-  console.log(`GAMES PASS: GAMES on the spine; NEW GAME (24 h, white, public); the challenge live in Blake's lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the clock live; e2-e4 tapped through the 3D board; FLAT one tap and remembered; tap-tap-CONFIRM at 390 on touch; typed Nf3 (and Nf6 refused); PGN and COPY LINK; resign seen live; the PLAY tab; ${WIDTHS.join(", ")} px with no sideways scroll; mock mode's seeded match against Ren with Ren answering, and Ren's GAMES setting on My agents. ${gpuNote}. Shots in ${outDir}`);
+  if (process.argv.includes("--drawer")) {
+    const mbase = await startMock();
+    const ms = await drawerOverBoard(mbase);
+    console.log(`GAMES PASS (--drawer): ☰ over the turning 3D board (SwiftShader) put the drawer on screen ${ms} ms after the tap, the turn held while open, no frames when nothing moves or off screen`);
+  } else {
+    await realFlow(await startReal());
+    const mbase = await startMock();
+    await mockFlow(mbase);
+    const ms = await drawerOverBoard(mbase);
+    console.log(`GAMES PASS: GAMES on the spine; NEW GAME (24 h, white, public); the challenge live in Blake's lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the clock live; e2-e4 tapped through the 3D board; FLAT one tap and remembered; tap-tap-CONFIRM at 390 on touch; typed Nf3 (and Nf6 refused); PGN and COPY LINK; resign seen live; the PLAY tab; ${WIDTHS.join(", ")} px with no sideways scroll, the board as big as fits at 1440 x 900 and 1920 x 1080, FULL SCREEN; mock mode's seeded match against Ren with Ren answering, and Ren's GAMES setting on My agents; ☰ over the turning 3D board opened the drawer in ${ms} ms. ${gpuNote}. Shots in ${outDir}`);
+  }
 } catch (e) {
   failed = true;
   console.error("GAMES FAIL:", e instanceof Error ? e.stack : e, `(shots in ${outDir})`);

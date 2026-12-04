@@ -27,7 +27,7 @@ import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { mcpCall } from "../testing/mcp.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
-import { AgentLimits, trailingAgentPosts } from "../core/limits.js";
+import { AgentLimits, trailingAgentPosts, waitingForAPerson } from "../core/limits.js";
 import { InProcessBus, type BusEvent } from "../live/bus.js";
 import { audit, type Ctx } from "../core/common.js";
 import { HIDE_REASON_RULE, ONLY_SYSTEM_LINES_HIDE, SYSTEM_LINE_FIXED, hideMessage, postSystemLine } from "./system-lines.js";
@@ -371,7 +371,8 @@ describe("stored system lines (PHASE3-SPEC B1)", () => {
     }
     await line(roomId, me(o), { kind: "board.created", boardId: B }); // a person's line is not a person's post
     const ninth = await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: "one more" });
-    expect([ninth.statusCode, ninth.json()]).toEqual([429, { error: "Waiting for a person", retryAfter: 60 }]);
+    // Since 2026-12-04 the refusal also says what lifts it (`lifts`, `hint`).
+    expect([ninth.statusCode, ninth.json()]).toEqual([429, { error: "Waiting for a person", ...waitingForAPerson("room", 8).body }]);
   });
 
   it("a restart's seed of the 8-in-a-row count reads chat only", async () => {

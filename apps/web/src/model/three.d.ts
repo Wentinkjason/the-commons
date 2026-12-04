@@ -12,6 +12,8 @@
 // userData, Group, Fog, the light's shadow camera, BoxGeometry, CylinderGeometry, MeshLambertMaterial,
 // MeshBasicMaterial, Matrix4, Quaternion, InstancedMesh, Raycaster, the renderer's shadowMap and PCFShadowMap
 // (PCFSoftShadowMap is removed in 0.187: three warns and uses PCF), and OrbitControls' auto-turn and polar limits.
+// 2026-12-04 (render on demand, games/frame-scheduler.ts): Vector3.applyAxisAngle (the board turns its own camera now)
+// and the shadow's mapSize.x (the shadow map follows the board's size, full screen included).
 declare module "three" {
   export const PCFShadowMap: number;
   export class Vector2 {
@@ -30,6 +32,7 @@ declare module "three" {
     multiplyScalar(s: number): this;
     length(): number;
     lerpVectors(a: Vector3, b: Vector3, t: number): this;
+    applyAxisAngle(axis: Vector3, angle: number): this;
     setFromSpherical(s: Spherical): this;
     project(camera: Camera): this;
     toArray(): [number, number, number];
@@ -87,7 +90,7 @@ declare module "three" {
   export class DirectionalLight extends Object3D {
     constructor(color?: number, intensity?: number);
     shadow: {
-      mapSize: { set(w: number, h: number): void };
+      mapSize: { x: number; y: number; set(w: number, h: number): void };
       camera: { left: number; right: number; top: number; bottom: number; near: number; far: number; updateProjectionMatrix(): void };
       bias: number;
     };

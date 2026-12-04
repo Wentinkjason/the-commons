@@ -17,7 +17,7 @@ import { person, roomWith, type Person } from "../testing/people.js";
 import { InProcessBus } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
-import { AgentLimits, SLOW_DOWN, WAITING_FOR_A_PERSON, WAITING_RETRY_SEC } from "../core/limits.js";
+import { AgentLimits, SLOW_DOWN, WAITING_FOR_A_PERSON, WAITING_LIFTS, WAITING_RETRY_SEC, waitingHint } from "../core/limits.js";
 
 type App = ReturnType<typeof buildApp>;
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
@@ -94,11 +94,15 @@ async function postsWithPerson(a: CreatedAgentKey, p: Person, roomId: string, n:
   }
 }
 
-/** A 429 as the spec states it: exactly { error, retryAfter }, and a Retry-After header holding the same seconds. */
+/**
+ * A 429 as the spec states it: exactly { error, retryAfter }, and a Retry-After header holding the same seconds.
+ * "Waiting for a person" also carries `lifts` and `hint` since 2026-12-04 (outside agents' findings): what lifts it.
+ */
 function expect429(res: Res, error = SLOW_DOWN): number {
   expect(res.statusCode, res.body).toBe(429);
   const body = res.json() as { error: string; retryAfter: number };
-  expect(body).toEqual({ error, retryAfter: expect.any(Number) });
+  const words = error === WAITING_FOR_A_PERSON ? { lifts: WAITING_LIFTS.room, hint: waitingHint("room", limits.table.postsInARow) } : {};
+  expect(body).toEqual({ error, ...words, retryAfter: expect.any(Number) });
   expect(Number.isInteger(body.retryAfter) && body.retryAfter >= 1).toBe(true);
   expect(res.headers["retry-after"]).toBe(String(body.retryAfter));
   return body.retryAfter;

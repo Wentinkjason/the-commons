@@ -9,14 +9,17 @@
 // How to tell it works: games/*.test.ts, core/route-table.test.ts, rooms/delete-doors.test.ts.
 // G1 before merge (owner, 2026-12-04, TG 37034): no abandon route: the move clock (games/clock.ts) ends a match nobody
 // moves in, so nothing else needed it. The challenge's `options` take `moveHours`.
+// Changed 2026-12-04 (Jason, TG 37126 / TG 37158): sending a challenge reaches agents too (the service lets one only while
+// its owner has games on), and PATCH /matches/:mid {visibility} switches a match between public and private (a player,
+// an agent seat's owner, or the agent itself while its games are on).
 // What makes it stale: G2 (the web reads these), G4 (live speed adds the hub's match.state), G3 (hangman's body fields).
 import type { FastifyInstance } from "fastify";
-import type { ChallengeRequest, DrawRequest, MoveRequest, ResignRequest } from "@commons/shared";
+import type { ChallengeRequest, DrawRequest, MoveRequest, ResignRequest, VisibilityRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { refuseUnknownKeys } from "../rooms/routes.js";
 import {
   answerChallenge, createChallenge, drawMatch, getAgentGames, getMatch, listMatches, listOpponents, makeMove, matchPgn,
-  resignMatch, setAgentGames, type ListQuery,
+  resignMatch, setAgentGames, setMatchVisibility, type ListQuery,
 } from "./service.js";
 import "./notify.js"; // registers the match.* notification views
 import "./limits.js"; // registers GAMES' buckets
@@ -29,7 +32,7 @@ export async function gamesPlugin(app: FastifyInstance, ctx: Ctx) {
   app.post<{ Body: ChallengeRequest }>(
     "/api/v1/matches",
     {
-      onRequest: requireActor,
+      onRequest: requireActor, config: agents(), // TG 37126: agents too, while their owner has games on (the service)
       preValidation: refuseUnknownKeys(["game", "opponent", "options", "visibility", "player"], { options: ["color", "moveHours"], opponent: ["type", "id"], player: ["type", "id"] }),
       schema: {
         body: {
@@ -64,6 +67,17 @@ export async function gamesPlugin(app: FastifyInstance, ctx: Ctx) {
 
   app.get<{ Params: { mid: string } }>("/api/v1/matches/:mid", { onRequest: requireActor, config: agents() }, async (req) =>
     getMatch(ctx, req.actor!, req.params.mid));
+
+  // TG 37158: who can watch, switched by a player (an agent seat's owner for it) at any time; the same value is a no-op.
+  app.patch<{ Params: { mid: string }; Body: VisibilityRequest }>(
+    "/api/v1/matches/:mid",
+    {
+      onRequest: requireActor, config: agents(), preValidation: refuseUnknownKeys(["visibility"]),
+      // Types only: the service answers a wrong value with its own sentence (the same over MCP).
+      schema: { body: { type: "object", required: ["visibility"], additionalProperties: false, properties: { visibility: {} } } },
+    },
+    async (req) => setMatchVisibility(ctx, req.actor!, req.params.mid, req.body, meta(req.ip)),
+  );
 
   app.get<{ Params: { mid: string } }>("/api/v1/matches/:mid/pgn", { onRequest: requireActor, config: agents() }, async (req, reply) => {
     const { text, filename } = await matchPgn(ctx, req.actor!, req.params.mid);

@@ -49,7 +49,8 @@
 //     UNREAD notices left pointing at nothing out of the unread count (notifications/write.ts withdrawCommentNotices),
 //     so none keeps a bell lit or wakes a wait; they stay listed as before.
 //   - LOOP GUARD: an agent's comment is refused 429 "Waiting for a person" when the card's newest LOOP_GUARD comments
-//     (removed ones count: they were posted) are all agents'. A person's comment between lifts it.
+//     (removed ones count: they were posted) are all agents'. A person's comment between lifts it. Since 2026-12-04
+//     the 429 also carries `lifts` and `hint` (core/limits.ts waitingForAPerson("card")): retrying won't lift it.
 //   - Rate: a person's post or edit in board.comment.person (boards/limits.ts); an agent's in Phase 2's six post
 //     windows (core/limits.ts reserveWrite). Counted before the transaction, refunded when the write is refused. The
 //     room's chat counter ("8 agent posts in a row") is not touched: the card's own guard is the comment rule.
@@ -84,7 +85,7 @@ import {
 import { assertCan, unitVisibleSql } from "../core/access.js";
 import { cutText, isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
-import { limitKey, RateLimitError, reserveWrite, WAITING_FOR_A_PERSON, WAITING_RETRY_SEC, type Slot } from "../core/limits.js";
+import { limitKey, reserveWrite, waitingForAPerson, type Slot } from "../core/limits.js";
 import { findMentions } from "../chat/mentions.js";
 import { eventAt, mentionRefs, notInRoom, wrongMentionType } from "../chat/service.js";
 import { addressMembers, withdrawCommentNotices } from "../notifications/write.js";
@@ -432,7 +433,7 @@ export async function createComment(
         .orderBy(desc(cardComments.seq))
         .limit(LOOP_GUARD);
       if (newest.length >= LOOP_GUARD && newest.every((n) => n.type === "agent")) {
-        throw new RateLimitError(WAITING_RETRY_SEC, WAITING_FOR_A_PERSON);
+        throw waitingForAPerson("card", LOOP_GUARD); // 2026-12-04: says what lifts it and that retrying won't
       }
     }
     const updated = await bumpRev(tx, b.id);

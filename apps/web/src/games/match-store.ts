@@ -6,7 +6,9 @@
 // more at the end.
 // Why: G1 has no live match event (4b.4: the page re-reads); the rail and the lobby are on screen together at 1440 and
 // must agree without each polling.
-// How to tell it works: games/match-store.test.ts; e2e/games.mjs (the challenge shows on the other person's lobby live).
+// Since TG 37158 (2026-12-04) also when a `match.visibility` event arrives (a match made public or private).
+// How to tell it works: games/match-store.test.ts; e2e/games.mjs (the challenge shows on the other person's lobby live;
+// a match made public joins a watcher's WATCH live, and leaves it when made private).
 // What makes it stale: G4's per-match subscription (match.state), FRIENDS-SPEC, a page size past 50.
 import { useEffect, useState } from "react";
 import type { MatchView, NotificationView } from "@commons/shared";
@@ -61,11 +63,18 @@ export const isMatchNotice = (data: unknown): boolean => {
   return typeof n?.kind === "string" && n.kind.startsWith("match.");
 };
 
+/**
+ * A live event after which the lists are read again: a GAMES notice, or (TG 37158) `match.visibility`, a match switched
+ * between public and private, so WATCH gains or loses it live on every person's screen while it can be watched.
+ */
+export const changesLists = (ev: { event: string; data?: unknown }): boolean =>
+  (ev.event === "notification.created" && isMatchNotice(ev.data)) || ev.event === "match.visibility";
+
 // One set of listeners however many components read the lists (the rail and the lobby are on screen together).
 let users = 0;
 let stop: (() => void) | undefined;
 function start(): () => void {
-  const offEvents = api.subscribe([], (ev) => { if (ev.event === "notification.created" && isMatchNotice(ev.data)) void refreshMatches(); });
+  const offEvents = api.subscribe([], (ev) => { if (changesLists(ev)) void refreshMatches(); });
   const offReconnect = api.onReconnect(() => void refreshMatches());
   const onFocus = () => { if (document.visibilityState === "visible") void refreshMatches(); };
   window.addEventListener("focus", onFocus);

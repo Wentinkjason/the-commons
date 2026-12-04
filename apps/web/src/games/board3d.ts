@@ -8,10 +8,19 @@
 // top) and handed to the page; the page decides what it means. Marks: the last move's two squares outlined in amber,
 // the selected square lit, the legal targets dotted (captures outlined), the king in check outlined in pink (the page
 // also says CHECK in words), and the keyboard's square outlined in cream. A move hops the piece across (instantly under
-// reduced motion). It draws on demand: a frame loop runs only while it turns, eases or hops.
+// reduced motion). It draws on demand (frame-scheduler.ts): a frame when something changed (the pieces, a resize, the
+// camera moved), while a hop or the camera's easing runs, and for the slow turn at most 30 times a second; nothing while
+// the page is hidden or the board off screen, and the slow turn waits while a drawer, scrim or dialog is open, or a
+// press is under way elsewhere on the page (board-holds.ts). The slow turn is the board's own (the camera turned about
+// the table's axis by the seconds that passed), not OrbitControls' autoRotate, whose easing carried on turning, and
+// drawing, for a dozen frames after a touch or SLOW TURN had stopped it.
 // Why: the board is the slice's centrepiece; keeping three in its own lazily loaded module is the model viewer's rule.
-// How to tell it works: e2e/games.mjs (the canvas draws, a tap through the 3D board moves a piece, FLAT is one tap);
-// model/chunks.test.ts (no three in the main chunk). The pure parts are tested in voxels.test.ts and board-math.test.ts.
+// Render on demand (2026-12-04): a frame on every animation frame for an idle turn held the ☰ drawer's slide on the
+// owner's phone ("the window darkens and does nothing"); see frame-scheduler.ts.
+// How to tell it works: e2e/games.mjs (the canvas draws, a tap through the 3D board moves a piece, FLAT is one tap;
+// step 12: the ☰ drawer opens over the turning board, the turn held while it is open, no frames when nothing moves);
+// model/chunks.test.ts (no three in the main chunk). The pure parts are tested in voxels.test.ts, board-math.test.ts,
+// frame-scheduler.test.ts and board-holds.test.ts.
 // What makes it stale: three upgrades (model/three.d.ts lists what this touches), an earnable set (PIECE_SETS: data),
 // G4's live clocks (nothing here), a camera the owner prefers.
 import {
@@ -24,6 +33,8 @@ import { BOARD_COLOURS, type PieceKind, type PieceSet, type Side } from "./piece
 import { buildVoxels, hash01, pieceHeight, type Voxel } from "./voxels";
 import { FILES, SQ, pickSquare, squareCentre } from "./board-math";
 import type { Position } from "./chess-view";
+import { createFrameScheduler, type Hold } from "./frame-scheduler";
+import { watchHolds } from "./board-holds";
 
 export interface Board3DScene {
   pieces: Position;
@@ -51,7 +62,8 @@ export interface Board3D {
   resize(): void;
   /** Where a square is on screen (client px): on a piece, its upper half, so a tap there means that piece. */
   screenPoint(square: string): { x: number; y: number } | undefined;
-  stats(): { pieces: number; cubes: number; autoTurn: boolean; frames: number; reducedMotion: boolean };
+  /** autoTurn: the slow turn is wanted; turning: it is turning now (nothing holds it); frames: frames drawn. */
+  stats(): { pieces: number; cubes: number; autoTurn: boolean; turning: boolean; holds: Hold[]; frames: number; reducedMotion: boolean };
   dispose(): void;
 }
 
@@ -63,6 +75,9 @@ const NAVY = 0x14183a;
 const HOP_MS = 520;
 const TAP_PX = 6;
 const TAP_MS = 650;
+/** The slow turn: OrbitControls' autoRotateSpeed 0.6 as it was (2 pi / 60 x 0.6 radians a second, about 3.6 degrees). */
+const TURN_RAD_PER_S = ((2 * Math.PI) / 60) * 0.6;
+const UP = new Vector3(0, 1, 0);
 
 interface PieceMesh { mesh: InstancedMesh; kind: PieceKind; side: Side }
 
@@ -84,16 +99,13 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
   controls.maxPolarAngle = 1.35;
   controls.minDistance = 90;
   controls.maxDistance = 520;
-  controls.autoRotate = !opts.reducedMotion;
-  controls.autoRotateSpeed = 0.6;
 
   // The lamp (warm, from the left and above, casting soft shadows), the sky's fill and a cool rim from behind.
   scene.add(new HemisphereLight(0xfff1d6, 0x1d2350, 1.5));
   const lamp = new DirectionalLight(0xffe2b0, 2.1);
   lamp.position.set(-90, 220, 120);
   lamp.castShadow = true;
-  const small = Math.min(canvas.clientWidth || 0, canvas.clientHeight || 0) < 600;
-  lamp.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
+  lamp.shadow.mapSize.set(1024, 1024); // 2048 once the board is 600 px or more (resize)
   Object.assign(lamp.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 10, far: 600 });
   lamp.shadow.camera.updateProjectionMatrix();
   lamp.shadow.bias = -0.0005;
@@ -238,34 +250,54 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
     controls.update();
   }
 
-  // ---------------------------------------------------------------- drawing
-  let frame = 0;
-  let frames = 0;
-  let disposed = false;
+  // ---------------------------------------------------------------- drawing (on demand: frame-scheduler.ts)
   let hop: { pm: PieceMesh; from: Vector3; to: Vector3; t0: number } | undefined;
-  const loop = () => {
-    frame = 0;
-    if (disposed) return;
-    let more = false;
-    if (hop) {
-      const k = Math.min(1, (performance.now() - hop.t0) / HOP_MS);
-      const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-      hop.pm.mesh.position.lerpVectors(hop.from, hop.to, e);
-      hop.pm.mesh.position.y = Math.sin(Math.PI * k) * 12;
-      if (k >= 1) { hop.pm.mesh.position.copy(hop.to); hop = undefined; } else more = true;
-    }
-    const moved = controls.update();
-    renderer.render(scene, camera);
-    frames++;
-    if (more || controls.autoRotate || (controls.enableDamping && moved)) request();
-  };
-  const request = () => { if (!frame && !disposed) frame = requestAnimationFrame(loop); };
-  controls.addEventListener("change", request);
+  /** The slow turn is wanted (never under reduced motion; the first touch, FROM ABOVE or SLOW TURN stop it). */
+  let turnWanted = !opts.reducedMotion;
+  /** True inside a frame: the camera's "change" there is this frame's own, not a reason for another. */
+  let drawing = false;
+  const offset = new Vector3();
+  const sched = createFrameScheduler({
+    clock: { request: (cb) => requestAnimationFrame(cb), cancel: (id) => cancelAnimationFrame(id) },
+    draw({ now, turn }) {
+      let more = false;
+      if (hop) {
+        // max(0): a frame's time can be a hair before the performance.now() the hop started at.
+        const k = Math.min(1, Math.max(0, (now - hop.t0) / HOP_MS));
+        const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+        hop.pm.mesh.position.lerpVectors(hop.from, hop.to, e);
+        hop.pm.mesh.position.y = Math.sin(Math.PI * k) * 12;
+        if (k >= 1) { hop.pm.mesh.position.copy(hop.to); hop = undefined; } else more = true;
+      }
+      if (turn > 0) {
+        // Turn the camera about the table's upright axis through the target (as autoRotate did: the same way round).
+        offset.copy(camera.position).sub(controls.target).applyAxisAngle(UP, -TURN_RAD_PER_S * turn);
+        camera.position.copy(controls.target).add(offset);
+      }
+      drawing = true;
+      const moved = controls.update(); // easing after a drag; picks up the turned camera
+      drawing = false;
+      renderer.render(scene, camera);
+      // Easing keeps frames coming until it settles. A turn frame always "moved": the turn's own pace carries it.
+      return more || (controls.enableDamping && moved && turn === 0);
+    },
+  });
+  sched.setTurn(turnWanted);
+  const request = () => sched.invalidate();
+  const onChange = () => { if (!drawing) request(); }; // a drag or a wheel moved the camera
+  controls.addEventListener("change", onChange);
+  // The board's box (ChessBoard's .chess-board: the board and its tools) is its own: a press there isn't "elsewhere".
+  const stopHolds = watchHolds(canvas.parentElement ?? canvas, (h, on) => sched.hold(h, on), { own: canvas.closest(".chess-board") });
 
   function resize() {
     const w = Math.max(1, canvas.clientWidth);
     const h = Math.max(1, canvas.clientHeight);
+    // Sharp at any size: the screen's pixel ratio again (a zoom, full screen on another monitor), and a finer shadow
+    // map once the board is big.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
+    const map = Math.min(w, h) < 600 ? 1024 : 2048;
+    if (lamp.shadow.mapSize.x !== map) lamp.shadow.mapSize.set(map, map); // three resizes its shadow map to match
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     if (!touched) goTo(viewName === "top" ? topView() : playerView());
@@ -274,12 +306,18 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(resize) : undefined;
   ro?.observe(canvas);
 
+  function setTurn(on: boolean) {
+    turnWanted = on && !opts.reducedMotion;
+    sched.setTurn(turnWanted);
+    opts.onAutoTurn?.(turnWanted);
+  }
+
   // A press that didn't drag is a tap; any press stops the slow turn (the person has taken the board).
   let touched = false;
   let down: { x: number; y: number; t: number; id: number } | undefined;
   const onDown = (e: PointerEvent) => {
     down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
-    if (controls.autoRotate) { controls.autoRotate = false; opts.onAutoTurn?.(false); }
+    if (turnWanted) setTurn(false);
     touched = true;
   };
   const onUp = (e: PointerEvent) => {
@@ -345,16 +383,12 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
 
   return {
     show,
-    setAutoTurn(on) {
-      controls.autoRotate = on && !opts.reducedMotion;
-      opts.onAutoTurn?.(controls.autoRotate);
-      request();
-    },
-    autoTurning: () => controls.autoRotate,
+    setAutoTurn: setTurn,
+    autoTurning: () => turnWanted,
     view(name) {
       viewName = name;
       touched = false;
-      if (controls.autoRotate) { controls.autoRotate = false; opts.onAutoTurn?.(false); }
+      if (turnWanted) setTurn(false);
       goTo(name === "top" ? topView() : playerView());
       request();
     },
@@ -366,15 +400,18 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
       const v = new Vector3(x, p ? pieceHeight(p.kind, opts.set) * 0.6 : 0, z).project(camera);
       return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
     },
-    stats: () => ({ pieces: meshes.size, cubes, autoTurn: controls.autoRotate, frames, reducedMotion: opts.reducedMotion }),
+    stats: () => ({
+      pieces: meshes.size, cubes, autoTurn: turnWanted, turning: sched.turning(), holds: sched.holds(), frames: sched.frames(),
+      reducedMotion: opts.reducedMotion,
+    }),
     dispose() {
-      disposed = true;
-      cancelAnimationFrame(frame);
+      sched.dispose();
+      stopHolds();
       ro?.disconnect();
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("webglcontextlost", lost);
-      controls.removeEventListener("change", request);
+      controls.removeEventListener("change", onChange);
       controls.dispose();
       for (const sq of [...meshes.keys()]) drop(sq);
       for (const o of owned) o.dispose();

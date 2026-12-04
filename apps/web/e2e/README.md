@@ -1,7 +1,27 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `connect-guides.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `games.mjs` step 12
+and `floating-chat.mjs` step 3 (2026-12-04, the ☰ drawer that wouldn't open over the turning 3D board, the bigger board
+and the floating chat's resize). `games.mjs` step 12 (mock; `node apps/web/e2e/games.mjs --drawer` runs it alone in about
+a minute) launches its browser on SwiftShader whatever the machine's GPU, at 390 px touch with reduced motion OFF, and
+asserts the rooms drawer is wholly on screen within 1 s of the ☰ tap over the turning board (it failed on the code before:
+-280 px a second after the tap), then that the turn is held while it is open, that nothing is drawn with SLOW TURN off or
+the board scrolled away, and that the turn comes back; step 9 adds 1920 x 1080, checks at 1440 x 900 and 1920 x 1080 that
+the board is as big as fits with its tools and both player lines on screen, and FULL SCREEN at 1440 (Escape doesn't reach
+headless Chrome's full-screen manager, so the check leaves by the button and says so); shots `games-match-3d-1920.png`,
+`games-match-fullscreen-1440.png`, `games-drawer-390.png`. `floating-chat.mjs` step 3 also resizes from the LEFT edge and
+the TOP edge (the far side stays put), checks the seven edges' and corners' cursors, the grip's "Drag to resize" and size,
+and arrow keys on the grip; `--mockups` adds `floating-chat-resize-1440.png`. Run from a worktree with no node_modules of
+its own, `floating-chat.mjs`'s vite dev server answers 403 for the font files under the main checkout's node_modules
+(outside its allow list; measured 2026-12-04): the check fails on those console lines, not on the chat. And
+`cutscene.mjs` step 3 waits for the picture's `currentSrc` before reading it (read at once it was "" 1 run in 6, before
+the browser had chosen the reduced-motion still). Before them
+`games.mjs` step 6b (2026-12-04, Jason TG 37158, real API: a third person, Wren, watches; Avery's MAKE PRIVATE beside
+COPY LINK puts "Avery made this match private." on both players' pages and takes the match out of Wren's WATCH live;
+Blake's MAKE PUBLIC at 390 (44 px) brings it back live; Wren's page shows both lines and no switch; private again, Wren's
+page says "THIS MATCH IS PRIVATE NOW" live while the players keep the moves and the PGN; shots `games-private-1440.png`,
+`games-visibility-1440.png`). Before it `connect-guides.mjs`
 (2026-12-04, the connect guides and three fixes from the agent review, real API: the public `/agents/connect` signed out
 with no load screen, every platform picked at 390 and 1440 with its steps or "Not written yet", its date line, the
 site's `/mcp` in the copy lines, no sideways scroll and every control 32 px or taller, the choice moved with the arrow

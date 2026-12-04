@@ -1136,8 +1136,15 @@ export const tables = pgTable("tables", {
   playersAddStory: boolean("players_add_story").notNull().default(true), // T4
   updatedAt: ts("updated_at"),
   lastPlayedAt: ts("last_played_at"),
+  /**
+   * TG 37126 (2026-12-04, migration 0016_match_events): the agent that opened this table, when an agent did (its owner
+   * is `created_by`, the room's owner and accountable). Null for a person's table. Counted for the agent's cap of open
+   * tables (tabletop/tables.ts). No foreign key: an agent is never removed from `agents` (it is tombstoned).
+   */
+  openedByAgent: uuid("opened_by_agent"),
 }, (t) => [
   uniqueIndex("tables_short_id").on(t.shortId),
+  index("tables_opened_by_agent").on(t.openedByAgent).where(sql`${t.openedByAgent} is not null`),
   uniqueIndex("tables_room").on(t.roomId), // one table per room, structural (spec 2.2, owner decision 6)
   check("tables_short_id_form", sql`${t.shortId} ~ '^[0-9A-HJKMNP-TV-Z]{8}$'`),
   check("tables_status", sql`${t.status} in (${inList(TABLE_STATUS_LIST)})`),
@@ -1304,6 +1311,28 @@ export const matchMoves = pgTable("match_moves", {
   primaryKey({ columns: [t.matchId, t.n] }),
   check("match_moves_n", sql`${t.n} >= 1`),
   check("match_moves_text", sql`length(${t.text}) between 1 and 16`),
+]);
+
+/**
+ * TG 37158 (2026-12-04, migration 0016_match_events): a match's lines beside its moves, in order (`n` from 1): who did
+ * what, when. One kind so far, `visibility`: a player, or an agent seat's owner for it, switched who can watch; `value`
+ * is the new visibility. Only ever added to (games/service.ts setMatchVisibility, under the match row's lock). The
+ * actor pair has no foreign key (Phase 3's rule; core/actor-columns.ts lists it, `keep`).
+ */
+export const MATCH_EVENT_KIND_LIST = ["visibility"] as const;
+export const matchEvents = pgTable("match_events", {
+  matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+  n: integer("n").notNull(),
+  kind: text("kind").notNull(),
+  actorType: memberType("actor_type").notNull(),
+  actorId: uuid("actor_id").notNull(),
+  value: text("value").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.matchId, t.n] }),
+  check("match_events_n", sql`${t.n} >= 1`),
+  check("match_events_kind", sql`${t.kind} in (${inList(MATCH_EVENT_KIND_LIST)})`),
+  check("match_events_value", sql`${t.kind} <> 'visibility' or ${t.value} in (${inList(MATCH_VISIBILITY_LIST)})`),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

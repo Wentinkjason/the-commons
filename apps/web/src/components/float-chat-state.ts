@@ -1,5 +1,6 @@
 // What: the pure rules of the floating chat (FloatingChat.tsx; PLAN.md "Added 2026-12-04 (Jason, TG 36999)"): where
-// the panel may sit and how big it may be (clampRect, moveRect, resizeRect, barRect), what this device remembers
+// the panel may sit and how big it may be (clampRect, moveRect, resizeRect, resizeEdge: any edge or corner, barRect),
+// what this device remembers
 // (readFloatChat / writeFloatChat: open, shrunk, room, place and size, localStorage per person), which rooms the
 // picker offers (pickerGroups) and which room it opens on (startRoom), and when the screen is a phone (isPhoneWidth).
 // Why: the owner's words: "take a chat and make it so it pops out into its own window that you can move around. If I'm
@@ -81,11 +82,38 @@ export function moveRect(start: Rect, dx: number, dy: number, vp: Viewport, bar 
 
 /** The corner grip (or arrow keys on it) resized the panel by dw, dh from `start`: its top left stays put. */
 export function resizeRect(start: Rect, dw: number, dh: number, vp: Viewport): Rect {
+  return resizeEdge(start, "se", dw, dh, vp);
+}
+
+/**
+ * Which edge or corner a resize drags (2026-12-04, the owner: the pop-out chat "needs to have the ability to be
+ * resized"; the corner grip alone was too hard to find): n, s, e, w and the four corners, as CSS's cursors name them.
+ */
+export type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+export const EDGES: readonly Edge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+/**
+ * A drag of one edge or corner by dx, dy from `start` (the rect drawn when the drag began). The edge dragged moves with
+ * the pointer and the opposite one stays put: dragging the left edge left widens the panel leftwards. It stops at the
+ * window's edge and at the minimum size (MIN_W x MIN_H), where the window allows it.
+ */
+export function resizeEdge(start: Rect, edge: Edge, dx: number, dy: number, vp: Viewport): Rect {
   const vw = Math.floor(vp.w);
   const vh = Math.floor(vp.h);
-  const w = clamp(start.w + dw, MIN_W, vw - start.x);
-  const h = clamp(start.h + dh, MIN_H, vh - start.y);
-  return clampRect({ x: start.x, y: start.y, w, h }, vp);
+  let { x, y, w, h } = start;
+  if (edge.includes("e")) w = clamp(start.w + dx, MIN_W, vw - start.x);
+  if (edge.includes("s")) h = clamp(start.h + dy, MIN_H, vh - start.y);
+  if (edge.includes("w")) {
+    const right = start.x + start.w;
+    x = clamp(start.x + dx, 0, right - MIN_W);
+    w = right - x;
+  }
+  if (edge.includes("n")) {
+    const bottom = start.y + start.h;
+    y = clamp(start.y + dy, 0, bottom - MIN_H);
+    h = bottom - y;
+  }
+  return clampRect({ x, y, w, h }, vp);
 }
 
 /** An arrow key's move (or resize) in px: [dx, dy], or undefined for any other key. */

@@ -8,7 +8,7 @@ import type { MatchView } from "@commons/shared";
 
 const fake = vi.hoisted(() => ({ listMatches: vi.fn() }));
 vi.mock("../api/client", () => ({ api: fake }));
-const { isMatchNotice, matchesNow, refreshMatches, resetMatches, upsertMatch } = await import("./match-store");
+const { changesLists, isMatchNotice, matchesNow, refreshMatches, resetMatches, upsertMatch } = await import("./match-store");
 
 const m = (id: string, extra: Partial<MatchView> = {}) => ({ id, rev: 1, yourSeat: 0, ...extra }) as MatchView;
 
@@ -47,6 +47,13 @@ describe("the match store", () => {
     await refreshMatches();
     expect(matchesNow().mine?.map((x) => x.id)).toEqual(["A"]);
     expect(matchesNow().error).toBe("offline");
+  });
+
+  it("reads the lists again after a GAMES notice or a match.visibility event (TG 37158), and nothing else", () => {
+    expect(changesLists({ event: "match.visibility", data: { matchId: "W", visibility: "players", rev: 3 } })).toBe(true);
+    expect(changesLists({ event: "notification.created", data: { kind: "match.agent_sent" } })).toBe(true);
+    expect(changesLists({ event: "notification.created", data: { kind: "mention" } })).toBe(false);
+    expect(changesLists({ event: "typing", data: {} })).toBe(false);
   });
 
   it("knows a GAMES notice", () => {

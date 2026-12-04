@@ -25,6 +25,7 @@ describe("httpGames", () => {
     await g.resign("R3NM4TCH");
     await g.resign("R3NM4TCH", "a1");
     await g.drawMatch("R3NM4TCH", "offer");
+    await g.setMatchVisibility("R3NM4TCH", "public"); // TG 37158
     await g.getAgentGames("a1");
     await g.setAgentGames("a1", "rooms");
     expect(calls).toEqual([
@@ -38,6 +39,7 @@ describe("httpGames", () => {
       ["POST", "/matches/R3NM4TCH/resign", {}],
       ["POST", "/matches/R3NM4TCH/resign", { player: { type: "agent", id: "a1" } }],
       ["POST", "/matches/R3NM4TCH/draw", { action: "offer" }],
+      ["PATCH", "/matches/R3NM4TCH", { visibility: "public" }],
       ["GET", "/agents/a1/games"],
       ["PUT", "/agents/a1/games", { games: "rooms" }],
     ]);

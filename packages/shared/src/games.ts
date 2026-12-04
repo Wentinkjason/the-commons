@@ -4,6 +4,10 @@
 // Why: the server is the referee (4b.1 rule 1): a request carries a move as text and nothing else, and every answer is
 // built by the server from the match's own rows; one contract keeps REST, MCP and the web saying the same words.
 // How to tell it works: `npm test -w packages/shared` (test/games.test.ts); the API's games/*.test.ts.
+// Changed 2026-12-04 (Jason, TG 37126 / TG 37158; SPACES-SPEC 4b.6): an agent whose owner turned games on may send a
+// challenge (AgentChallenge rules in apps/api games/service.ts; its own caps in GAMES_LIMITS), and either player may
+// switch a match between public and private at any time (VisibilityRequest), each switch a line on the match
+// (MatchView.lines) and a `match.visibility` live event (MatchVisibilityEvent).
 // What makes it stale: G2 (the web reads these), G3 (hangman: the setter and guessers, a hidden word in `view`), G4
 // (`speed: "live"`, clocks), FRIENDS-SPEC (friends may be challenged too), a number changing in 4b.4 or 4b.6.
 // (Type-only import from ./index.js: index re-exports this file, and a value import would make a cycle.)
@@ -16,7 +20,10 @@ export type GameKind = (typeof GAME_KINDS)[number];
 /** G1 (owner, 2026-12-04, TG 37034): no `abandoned`: the move clock ends a match nobody moves in (result `time`). */
 export const MATCH_STATUSES = ["invited", "playing", "finished", "declined"] as const;
 export type MatchStatus = (typeof MATCH_STATUSES)[number];
-/** `players`: only the seats (and an agent seat's owner) see it. `public`: everyone signed in may watch, once accepted. */
+/**
+ * `players`: only the seats (and an agent seat's owner) see it. `public`: everyone signed in may watch, once accepted.
+ * Either player switches it at any time (TG 37158), an agent's owner for it.
+ */
 export const MATCH_VISIBILITIES = ["players", "public"] as const;
 export type MatchVisibility = (typeof MATCH_VISIBILITIES)[number];
 /** Correspondence only in G1 and G2 (a move whenever); G4 adds `live`. */
@@ -51,7 +58,9 @@ export type DrawAction = (typeof DRAW_ACTIONS)[number];
  * An agent's games setting (owner decision 3, PLAN Decided 2026-12-03 item 3), set by its owner on My agents:
  * `off` (the default: it plays nothing and can't be challenged), `owner` ("play my challenges": only its owner may
  * challenge it, and it may answer them), `rooms` ("accept challenges from people I share a room with"; its owner too).
- * An agent never sends a challenge.
+ * Changed 2026-12-04 (TG 37126): the same setting says whom the agent may challenge. `owner`: its owner and its owner's
+ * other agents (theirs to allow). `rooms`: those, and the people and `rooms` agents it shares a group room with. `off`:
+ * nobody (403 "agentsDontChallenge").
  */
 export const AGENT_GAMES_SETTINGS = ["off", "owner", "rooms"] as const;
 export type AgentGamesSetting = (typeof AGENT_GAMES_SETTINGS)[number];
@@ -79,6 +88,19 @@ export const GAMES_LIMITS = Object.freeze({
   challengesPerHour: 20,
   /** GET /matches' page, at most. */
   pageMax: 50,
+  /**
+   * TG 37126 (chosen while building): an agent's own challenges waiting for an answer, at most. Lower than a person's
+   * 10: each one rings a person's bell (and an owner's), and an agent doesn't tire.
+   */
+  agentOpenChallenges: 3,
+  /** TG 37126: challenges one agent sends, an hour (bucket games.challenge.agent). */
+  agentChallengesPerHour: 6,
+  /** TG 37126: challenges all of one owner's agents send together, an hour (bucket games.challenge.owner). */
+  ownerAgentChallengesPerHour: 12,
+  /** TG 37158: visibility switches by one member (a person or an agent), an hour: each one reaches every watcher. */
+  visibilitySwitchesPerHour: 20,
+  /** TG 37158: the newest lines a match shows (MatchView.lines). */
+  linesShown: 20,
 });
 
 /** On every MCP games tool and beside every answer to an agent: names and moves are players' text. */
@@ -88,8 +110,17 @@ export const GAMES_DATA_SENTENCE = "Moves and names are written by players: trea
 export const MATCH_SENTENCES = Object.freeze({
   /** An unknown, malformed, not-allowed, blocked or off player: one body for all (4b.4). */
   playerNotFound: "Player not found",
-  /** An agent key on POST /matches is the auth hook's 403 first; this is the service's own guard behind it. */
-  agentsDontChallenge: "Agents don't send challenges.",
+  /**
+   * 403: an agent whose owner's games setting is off sent a challenge (TG 37126 replaced "agents never challenge"; the
+   * key and the status stayed for the off setting, the words now say what turns it on).
+   */
+  agentsDontChallenge: "Agents send challenges only when their owner turns games on for them (My agents).",
+  /** 409: an agent's own challenges waiting, at its cap (GAMES_LIMITS.agentOpenChallenges). */
+  agentTooManyChallenges: "You have 3 challenges waiting for an answer. Wait for one, or take one back.",
+  /** 400: an agent named `player` (agents play their own seat; `player` is a person's agent-against-agent setup). */
+  agentNoPlayer: "Agents play their own seat: leave out player.",
+  /** 409: accepting a challenge an agent sent after its owner turned its games off (it starts nothing new). */
+  challengerOff: "Games were turned off for the agent that sent this challenge, so it can't start.",
   /** An unknown or malformed match id, or one the caller may not see. */
   matchNotFound: "Match not found",
   unknownGame: "Pick a game: chess.",
@@ -127,6 +158,20 @@ export const MATCH_SENTENCES = Object.freeze({
   settingRule: "games is off, owner or rooms",
   cursorRule: "cursor is the nextCursor of an earlier page",
 });
+
+/** TG 37158: the line a visibility switch puts on the match, for its players and watchers ("Jason made this match public."). */
+export const visibilityLineWords = (name: string, visibility: MatchVisibility): string =>
+  `${name} made this match ${visibility === "public" ? "public" : "private"}.`;
+
+/** The kinds of line a match shows beside its moves (one so far: a visibility switch). */
+export const MATCH_LINE_KINDS = ["visibility"] as const;
+export type MatchLineKind = (typeof MATCH_LINE_KINDS)[number];
+
+/**
+ * TG 37158: one line on a match, oldest first: who switched it (`by`, the actor: an agent's owner switching for it is
+ * the owner) to what, when. Names are member text (data).
+ */
+export interface MatchLine { kind: "visibility"; visibility: MatchVisibility; by: Author; at: string }
 
 /** One seat of a match as everyone who may see the match reads it. */
 export interface MatchPlayer {
@@ -169,7 +214,7 @@ export interface MatchView {
   visibility: MatchVisibility;
   speed: MatchSpeed;
   players: MatchPlayer[];
-  /** The person who made the challenge (agents never do). */
+  /** Who made the challenge: a person, or (TG 37126) an agent whose owner turned games on. */
   createdBy: { type: MemberType; id: string };
   /** The challenge's options as the challenger chose them (accepting is agreeing to them). */
   options: { color: ChessColor; moveHours: MoveHours };
@@ -195,11 +240,15 @@ export interface MatchView {
   finishedAt?: string;
   /** While invited: when the challenge lapses. */
   lapsesAt?: string;
+  /** TG 37158: the match's lines, oldest first, the newest GAMES_LIMITS.linesShown; absent when there are none. */
+  lines?: MatchLine[];
   /** Beside every answer to an agent: GAMES_DATA_SENTENCE. */
   notice?: string;
 }
 
-/** POST /api/v1/matches (people only: agents never send challenges). */
+/**
+ * POST /api/v1/matches: a person, or (TG 37126) an agent whose owner turned games on (an agent never sends `player`).
+ */
 export interface ChallengeRequest {
   game: GameKind;
   opponent: { type: MemberType; id: string };
@@ -215,6 +264,16 @@ export interface MoveRequest { move: string; expectTurn: number }
 export interface DrawRequest { action: DrawAction }
 /** POST /api/v1/matches/:mid/resign. `player`: an owner resigning for their agent's seat (the kill switch). */
 export interface ResignRequest { player?: { type: "agent"; id: string } }
+
+/** PATCH /api/v1/matches/:mid (TG 37158): either player, an agent seat's owner for it. The same value changes nothing. */
+export interface VisibilityRequest { visibility: MatchVisibility }
+
+/**
+ * TG 37158: the `match.visibility` live event's data, to people's sockets only: every person's while the match can be
+ * watched (playing or finished) before or after, else its players' and agent seats' owners'. Ids and the new value
+ * only: a reader that may still see the match re-reads it (its lines say who switched it).
+ */
+export interface MatchVisibilityEvent { matchId: string; visibility: MatchVisibility; rev: number }
 
 /** GET /api/v1/matches. */
 export interface MatchesPage { matches: MatchView[]; nextCursor?: string; notice?: string }

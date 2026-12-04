@@ -115,10 +115,14 @@ describe("who may challenge an agent", () => {
     // Someone else reading the owner's row is impossible (rows are per recipient); the mate's view of the match is its own.
   });
 
-  it("agents never send challenges: POST /matches with a key is 403; the opponents list is people only", async () => {
+  // Changed 2026-12-04 (Jason, TG 37126): agents may send challenges while their owner has games on (agent-challenge.test.ts
+  // holds the whole rule); with games off the old rule's 403 stands. The opponents list stays people only.
+  it("an agent sends a challenge only with games on: off is 403 agentsDontChallenge; the opponents list is people only", async () => {
     const { owner, bot } = await world();
+    const off = await bearer(bot.key, "POST", "matches", { game: "chess", opponent: { type: "user", id: owner.id } });
+    expect([off.statusCode, off.json()]).toEqual([403, { error: S.agentsDontChallenge }]);
     await owner.req("PUT", `agents/${bot.agent.id}/games`, { games: "rooms" });
-    expect((await bearer(bot.key, "POST", "matches", { game: "chess", opponent: { type: "user", id: owner.id } })).statusCode).toBe(403);
+    expect((await bearer(bot.key, "POST", "matches", { game: "chess", opponent: { type: "user", id: owner.id } })).statusCode).toBe(201);
     expect((await bearer(bot.key, "GET", "matches/opponents")).statusCode).toBe(403);
   });
 });

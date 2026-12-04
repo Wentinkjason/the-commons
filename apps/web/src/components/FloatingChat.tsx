@@ -1,6 +1,7 @@
 // What: the floating chat (PLAN.md "Added 2026-12-04 (Jason, TG 36999)"): a room's chat in a small panel over any page
 // of the shell (Home, WORK, a room's board, its docs and model pages, the Library, Tabletop, Browse). On a desktop it is
-// a window: dragged by its header (or its ⠿ grip, arrow keys too), resized from its corner (◢, arrow keys too), shrunk
+// a window: dragged by its header (or its ⠿ grip, arrow keys too), resized from any edge or corner (each with its own
+// cursor) or from the dotted grip at its bottom right ("Drag to resize"; arrow keys on the grip too), shrunk
 // to a bar (▁, or Escape while focus is in it), closed (✕), and a room picker in its header lists the rooms and DMs the
 // shell already lists. On a phone (760 px and down) it is a drawer from the bottom: a bar to pull up (or tap), and down
 // again. It remembers whether it is open, shrunk, its room, its place and its size, per person on this device
@@ -14,6 +15,8 @@
 // (Spine.tsx) opens or closes it on the room it remembers (else the page's room, else the first in the list).
 // Why: the owner's words: "Would it be possible to take a chat and make it so it pops out into its own window that you
 // can move around? If I'm on the CAD screen but I still wanted to chat with you without having to change locations."
+// And (2026-12-04): "the pop-out chat window, which is amazing, needs to have the ability to be resized": it could, from
+// a dim 16 px corner nobody found, so now every edge and corner resizes it and the corner's grip is one you can see.
 // Focus: nothing here takes focus by itself (a message arriving, a reload with it open). A drag on the header keeps the
 // focus where it was (a doc's text, a model's view). Escape shrinks it only while focus is inside it and no menu, picker
 // or dialog of its own is open. Every place it is drawn is clamped to the window (float-chat-state.ts clampRect), so a
@@ -33,8 +36,8 @@ import { browserStore } from "../live/seen-visibility";
 import { RoomChat } from "./RoomChat";
 import { PixelIcon } from "./Spine";
 import {
-  CLOSED, arrowStep, barRect, clampRect, drawerHeight, isPhoneWidth, moveRect, optionText, pickerGroups, readFloatChat, resizeRect,
-  roomLabel, startRect, startRoom, writeFloatChat, type FloatChatSaved, type Rect, type Viewport,
+  CLOSED, EDGES, arrowStep, barRect, clampRect, drawerHeight, isPhoneWidth, moveRect, optionText, pickerGroups, readFloatChat,
+  resizeEdge, resizeRect, roomLabel, startRect, startRoom, writeFloatChat, type Edge, type FloatChatSaved, type Rect, type Viewport,
 } from "./float-chat-state";
 import { CHAT_ICON, useFloatChat, type FloatChatControls } from "./float-chat-context";
 import "./FloatingChat.css";
@@ -187,8 +190,22 @@ export interface FloatingChatProps {
   onRead: (roomId: string, messageId: string) => void;
 }
 
-/** A drag under way: which pointer, where it began, the rect then, whether the bar is shrunk, whether it began on the bar's name. */
-type Drag = { kind: "move" | "resize"; id: number; x: number; y: number; start: Rect; bar: boolean; onName: boolean };
+/**
+ * A drag under way: which pointer, where it began, the rect then, whether the bar is shrunk, whether it began on the bar's
+ * name, and for a resize which edge or corner.
+ */
+type Drag = { kind: "move" | "resize"; id: number; x: number; y: number; start: Rect; bar: boolean; onName: boolean; edge: Edge };
+
+/** The resize grip: six dots in a triangle, the corner a window is pulled out by (drawn in currentColor, 3 px a dot). */
+const GRIP = [
+  "....#",
+  ".....",
+  "..#.#",
+  ".....",
+  "#.#.#",
+];
+/** The edges and corners that resize by a drag alone (the bottom right is the grip, a button the keyboard reaches). */
+const DRAG_EDGES = EDGES.filter((e) => e !== "se");
 
 export function FloatingChat({ ctl, rooms, meId, shellRoom, shellMembers, onRead }: FloatingChatProps) {
   const nav = useNavigate();
@@ -233,7 +250,7 @@ export function FloatingChat({ ctl, rooms, meId, shellRoom, shellMembers, onRead
   if (!ctl.open) return null;
 
   // ---- drag and resize (desktop)
-  const begin = (kind: Drag["kind"], e: ReactPointerEvent<HTMLElement>) => {
+  const begin = (kind: Drag["kind"], e: ReactPointerEvent<HTMLElement>, edge: Edge) => {
     if (e.button !== 0) return;
     const el = e.target as HTMLElement;
     // The header's own controls (the picker, its buttons) work as controls; the grip and the bare header drag.
@@ -242,15 +259,16 @@ export function FloatingChat({ ctl, rooms, meId, shellRoom, shellMembers, onRead
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     drag.current = {
       kind, id: e.pointerId, x: e.clientX, y: e.clientY, start: ctl.shrunk ? { ...bar, h: full.h } : full, bar: ctl.shrunk,
-      onName: !!el.closest(".floatchat-barname"),
+      onName: !!el.closest(".floatchat-barname"), edge,
     };
   };
+  const dragTo = (d: Drag, dx: number, dy: number) => (d.kind === "move" ? moveRect(d.start, dx, dy, vp, d.bar) : resizeEdge(d.start, d.edge, dx, dy, vp));
   const moveDrag = (e: ReactPointerEvent<HTMLElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
-    const r = d.kind === "move" ? moveRect(d.start, dx, dy, vp, d.bar) : resizeRect(d.start, dx, dy, vp);
+    const r = dragTo(d, dx, dy);
     liveRect.current = r;
     setLive(r);
   };
@@ -273,11 +291,11 @@ export function FloatingChat({ ctl, rooms, meId, shellRoom, shellMembers, onRead
     const dy = e.clientY - d.y;
     const moved = Math.abs(dx) + Math.abs(dy) > 2;
     setLive(undefined);
-    if (moved) ctl.moveTo(d.kind === "move" ? moveRect(d.start, dx, dy, vp, d.bar) : resizeRect(d.start, dx, dy, vp));
+    if (moved) ctl.moveTo(dragTo(d, dx, dy));
     else if (d.bar && d.onName) ctl.expand(); // a click (not a drag) on the bar's name opens it
   };
-  const dragHandlers = (kind: Drag["kind"]) => ({
-    onPointerDown: (e: ReactPointerEvent<HTMLElement>) => begin(kind, e),
+  const dragHandlers = (kind: Drag["kind"], edge: Edge = "se") => ({
+    onPointerDown: (e: ReactPointerEvent<HTMLElement>) => begin(kind, e, edge),
     onPointerMove: moveDrag,
     onPointerUp: endDrag,
     onPointerCancel: dropDrag,
@@ -404,8 +422,12 @@ export function FloatingChat({ ctl, rooms, meId, shellRoom, shellMembers, onRead
 
   // ---- desktop: the window
   return (
-    <section ref={panel} className={`floatchat${live ? " is-moving" : ""}`} aria-label={`Floating chat: ${label}`} onKeyDown={onKeyDown}
-      style={{ left: full.x, top: full.y, width: full.w, height: full.h }}>
+    <section ref={panel} className={`floatchat${live ? (drag.current?.kind === "resize" ? ` is-resizing rs-${drag.current.edge}` : " is-moving") : ""}`}
+      aria-label={`Floating chat: ${label}`} onKeyDown={onKeyDown} style={{ left: full.x, top: full.y, width: full.w, height: full.h }}>
+      {/* Every edge and corner resizes (a pointer only; the grip below is the keyboard's way): thin strips over the border. */}
+      {DRAG_EDGES.map((edge) => (
+        <div key={edge} className={`floatchat-edge e-${edge}`} aria-hidden="true" title="Drag to resize" {...dragHandlers("resize", edge)} />
+      ))}
       <div className="floatchat-head" {...dragHandlers("move")}>
         <button type="button" className="floatchat-grip" aria-label="Move the chat" title="Drag to move it; arrow keys move it too" onKeyDown={keyMove}>⠿</button>
         {picker}
@@ -417,8 +439,8 @@ export function FloatingChat({ ctl, rooms, meId, shellRoom, shellMembers, onRead
         {closeBtn}
       </div>
       {body}
-      <button type="button" className="floatchat-resize" aria-label="Resize the chat" title="Drag to resize it; arrow keys resize it too"
-        onKeyDown={keyResize} {...dragHandlers("resize")}>◢</button>
+      <button type="button" className="floatchat-resize" aria-label="Resize the chat (arrow keys)" title="Drag to resize"
+        onKeyDown={keyResize} {...dragHandlers("resize", "se")}><PixelIcon rows={GRIP} width={15} /></button>
     </section>
   );
 }

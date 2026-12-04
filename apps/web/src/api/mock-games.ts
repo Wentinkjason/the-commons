@@ -11,13 +11,15 @@
 // else in mock mode changes (the spine's MOVE mark lights when the agent moves while I'm elsewhere).
 // Why: the web is built and clicked through against this before and beside the real API (G2: "mock mode with a seeded
 // match against a mock agent").
+// TG 37158 (2026-12-04): a player (or my agent's owner, me) switches who can watch; each switch is a line naming me.
+// The mock has one person, so no other screen hears the live `match.visibility` here; the real API's is in e2e/games.mjs.
 // How to tell it works: api/mock-games.test.ts; e2e/games.mjs's mock steps.
 // What makes it stale: any rule or sentence of apps/api/src/games changing; G3 (hangman), G4 (live speed).
 import { Chess } from "chess.js";
 import {
   DEFAULT_MOVE_HOURS, GAMES_LIMITS, MATCH_SENTENCES as S, MOVE_HOURS,
-  type AgentGamesSetting, type Author, type ChallengeRequest, type ChessColor, type DrawAction, type MatchPlayer, type MatchResult,
-  type MatchRole, type MatchStatus, type MatchView, type MatchVisibility, type MoveHours, type NotificationView,
+  type AgentGamesSetting, type Author, type ChallengeRequest, type ChessColor, type DrawAction, type MatchLine, type MatchPlayer,
+  type MatchResult, type MatchRole, type MatchStatus, type MatchView, type MatchVisibility, type MoveHours, type NotificationView,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 import type { GamesApi, ListMatchesQuery } from "./games";
@@ -45,6 +47,8 @@ interface MockMatch {
   id: string; status: MatchStatus; visibility: MatchVisibility; seats: Seat[]; createdBy: string; color: ChessColor; moveHours: MoveHours;
   moves: string[]; turnNumber: number; rev: number; deadline?: string; drawOfferSeat?: number; drawOffers: Record<number, number>;
   result?: MatchResult; createdAt: string; acceptedAt?: string; lastMoveAt?: string; finishedAt?: string;
+  /** TG 37158: the visibility switches, oldest first (the API's match_events lines). */
+  lines?: MatchLine[];
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -160,6 +164,7 @@ export function mockGames(d: MockGamesDeps): { api: GamesApi; settings: Map<stri
       ...(m.lastMoveAt ? { lastMoveAt: m.lastMoveAt } : {}),
       ...(m.finishedAt ? { finishedAt: m.finishedAt } : {}),
       ...(status === "invited" ? { lapsesAt: new Date(Date.parse(m.createdAt) + GAMES_LIMITS.challengeLapseDays * DAY).toISOString() } : {}),
+      ...(m.lines?.length ? { lines: clone(m.lines.slice(-GAMES_LIMITS.linesShown)) } : {}),
     };
   }
 
@@ -389,6 +394,18 @@ export function mockGames(d: MockGamesDeps): { api: GamesApi; settings: Map<stri
       if (action === "decline") { m.drawOfferSeat = undefined; bump(m); return view(m); }
       m.result = { reason: "agreement" };
       finish(m);
+      return view(m);
+    },
+    async setMatchVisibility(mid, visibility) {
+      await d.wait(); d.requireSession();
+      const m = find(mid);
+      if (visibility !== "players" && visibility !== "public") throw new ApiRequestError(400, S.visibilityRule);
+      // A player, or my agent's seat (its owner switches for it); a watcher can't.
+      if (!mySeat(m) && !sitsMyAgent(m)) throw new ApiRequestError(403, S.notAPlayer);
+      if (m.visibility === visibility) return view(m); // the same value: nothing written
+      m.visibility = visibility;
+      m.lines = [...(m.lines ?? []), { kind: "visibility", visibility, by: d.me(), at: now() }];
+      bump(m);
       return view(m);
     },
     async getAgentGames(agentId) {

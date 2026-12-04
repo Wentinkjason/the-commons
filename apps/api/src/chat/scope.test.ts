@@ -276,7 +276,9 @@ describe("A3 visibleSql and isVisible", () => {
       if ("key" in who) {
         const w = await bearer(who.key, "GET", `messages/wait?cursor=0&timeout=0&roomIds=${roomId}`);
         expect(w.statusCode, w.body).toBe(200);
-        expect(new Set((w.json() as { messages: MessageView[] }).messages.map((m) => m.id)), `wait ${key}`).toEqual(new Set(visible.map((m) => m.id)));
+        // 2026-12-04: minus the agent's own messages, which a wait never hands back (chat/wait.ts readAfter).
+        const others = visible.filter((m) => `${m.authorType}:${m.authorId}` !== key);
+        expect(new Set((w.json() as { messages: MessageView[] }).messages.map((m) => m.id)), `wait ${key}`).toEqual(new Set(others.map((m) => m.id)));
       }
 
       const othersLive = visible.filter((m) => !m.deletedAt && `${m.authorType}:${m.authorId}` !== key);

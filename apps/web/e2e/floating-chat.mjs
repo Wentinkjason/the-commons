@@ -4,7 +4,10 @@
 //      composer has the caret, and the room's page shows "#WORKSHOP IS IN THE FLOATING CHAT" instead of a second chat.
 //   2. Avery goes to DOCS and writes a document: the panel floats over the doc page, the same room.
 //   3. Avery drags the panel by its grip and resizes it from its corner, with the doc's text box keeping the focus; the
-//      panel lands exactly where it was dragged.
+//      panel lands exactly where it was dragged. (2026-12-04) The corner's grip reads as one ("Drag to resize", 24 px or
+//      more, brighter than the border); every edge and corner has its resize cursor; the LEFT edge dragged left and the
+//      TOP edge dragged up resize from that side with the far side put; arrow keys on the grip resize and back;
+//      `--mockups` adds floating-chat-resize-1440.png (the panel close up, the pointer on its lit left edge).
 //   4. Avery sends from the panel; Blake (on #workshop's chat page) sees it live.
 //   5. Avery types in the doc; Blake replies; Avery's panel shows the reply live and the doc's text box still has the
 //      focus (nothing was stolen). Escape in the doc leaves the panel open.
@@ -270,9 +273,48 @@ async function main() {
     if (!sameBox(box, { ...before, x: before.x - 520, y: before.y - 260 })) throw new Error(`dragged by -520,-260 from ${JSON.stringify(before)} it is at ${JSON.stringify(box)}`);
     if ((await active(A.page)) !== "textarea.doc-text") throw new Error(`the drag took the focus from the doc: ${await active(A.page)}`);
     await drag(A.page, `${PANEL} .floatchat-resize`, 70, 40);
-    const moved = await panelBox(A.page);
+    let moved = await panelBox(A.page);
     if (!sameBox(moved, { ...box, w: box.w + 70, h: box.h + 40 })) throw new Error(`resized by 70,40 from ${JSON.stringify(box)} it is ${JSON.stringify(moved)}`);
     if ((await active(A.page)) !== "textarea.doc-text") throw new Error(`the resize took the focus from the doc: ${await active(A.page)}`);
+    // The grip reads as one: "Drag to resize", in a colour brighter than the border, a bigger target than the old 16 px.
+    const grip0 = await A.page.$eval(`${PANEL} .floatchat-resize`, (b) => {
+      const r = b.getBoundingClientRect();
+      return { title: b.title, w: r.width, h: r.height, color: getComputedStyle(b).color, line: getComputedStyle(b.closest(".floatchat")).borderTopColor };
+    });
+    if (grip0.title !== "Drag to resize" || grip0.w < 24 || grip0.h < 24 || grip0.color === grip0.line) throw new Error(`the resize grip: ${JSON.stringify(grip0)}`);
+    // 2026-12-04: every edge resizes. The left edge, dragged left: the left side follows, the right side stays put; the
+    // top edge, dragged up: the top follows, the bottom stays. Each with its cursor; the doc keeps the focus.
+    const cursors = await A.page.$$eval(`${PANEL} .floatchat-edge`, (es) => Object.fromEntries(es.map((e) => [e.className.split(" e-")[1], getComputedStyle(e).cursor])));
+    const wantCursors = { n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize", ne: "nesw-resize", nw: "nwse-resize", sw: "nesw-resize" };
+    if (JSON.stringify(cursors) !== JSON.stringify(Object.fromEntries(Object.keys(cursors).map((k) => [k, wantCursors[k]]))) || Object.keys(cursors).length !== 7) {
+      throw new Error(`the edges' cursors: ${JSON.stringify(cursors)}`);
+    }
+    await drag(A.page, `${PANEL} .floatchat-edge.e-w`, -60, 15);
+    let edged = await panelBox(A.page);
+    if (!sameBox(edged, { ...moved, x: moved.x - 60, w: moved.w + 60 })) throw new Error(`the left edge dragged by -60 from ${JSON.stringify(moved)}: ${JSON.stringify(edged)}`);
+    await drag(A.page, `${PANEL} .floatchat-edge.e-n`, 10, -50);
+    const topped = await panelBox(A.page);
+    if (!sameBox(topped, { ...edged, y: edged.y - 50, h: edged.h + 50 })) throw new Error(`the top edge dragged by -50 from ${JSON.stringify(edged)}: ${JSON.stringify(topped)}`);
+    if ((await active(A.page)) !== "textarea.doc-text") throw new Error(`an edge resize took the focus from the doc: ${await active(A.page)}`);
+    // Keyboard: arrow keys on the grip still resize from the corner (then put back).
+    await A.page.focus(`${PANEL} .floatchat-resize`);
+    await A.page.keyboard.press("ArrowRight");
+    await A.page.keyboard.press("ArrowDown");
+    edged = await panelBox(A.page);
+    if (!sameBox(edged, { ...topped, w: topped.w + 16, h: topped.h + 16 })) throw new Error(`arrow keys on the grip: ${JSON.stringify(edged)} from ${JSON.stringify(topped)}`);
+    await A.page.keyboard.press("ArrowLeft");
+    await A.page.keyboard.press("ArrowUp");
+    if (!sameBox(await panelBox(A.page), topped)) throw new Error(`arrow keys back: ${JSON.stringify(await panelBox(A.page))}`);
+    if (process.argv.includes("--mockups")) {
+      // The grip and a lit edge, close up: the pointer resting on the left edge (the chat drawn, not LOADING).
+      await textIn(A.page, `${PANEL} .feed`, "made a doc").catch(() => undefined);
+      const lb = await (await A.page.$(`${PANEL} .floatchat-edge.e-w`)).boundingBox();
+      await A.page.mouse.move(lb.x + lb.width / 2, lb.y + lb.height * 0.7);
+      await sleep(250);
+      await A.page.screenshot({ path: join(outDir, "floating-chat-resize-1440.png"), clip: { x: Math.max(0, topped.x - 24), y: Math.max(0, topped.y - 24), width: Math.min(1440 - Math.max(0, topped.x - 24), topped.w + 48), height: Math.min(900 - Math.max(0, topped.y - 24), topped.h + 48) } });
+    }
+    await A.page.evaluate(() => document.querySelector("textarea.doc-text").focus());
+    moved = topped;
     // Dragged past an edge, it stops at the edge (the mouse stays inside the window: headless Chrome drops a button
     // release outside it). The grip is near the panel's top left, so the mouse at the window's corner pulls the panel
     // past the top left; at the bottom right corner, past the bottom and right edges.
@@ -289,7 +331,7 @@ async function main() {
     await drag(A.page, `${PANEL} .floatchat-grip`, moved.x - box.x, moved.y - box.y);
     box = await panelBox(A.page);
     if (!sameBox(box, moved)) throw new Error(`dragged back it is at ${JSON.stringify(box)} (want ${JSON.stringify(moved)})`);
-    log(`3: dragged from ${before.x},${before.y} to ${moved.x},${moved.y}, resized to ${moved.w} x ${moved.h}, stopped at the window's edges (top left and bottom right) and dragged back; the doc kept the focus`);
+    log(`3: dragged from ${before.x},${before.y}, resized from the corner grip ("${grip0.title}", ${Math.round(grip0.w)} px), then the left edge by -60 and the top edge by -50 (the far sides stayed put; seven edges and corners with their cursors) to ${moved.x},${moved.y} ${moved.w} x ${moved.h}; arrow keys on the grip resized and back; stopped at the window's edges (top left and bottom right) and dragged back; the doc kept the focus`);
 
     // 4. Avery sends from the panel; Blake sees it live.
     const hello = `From the floating chat ${stamp}`;

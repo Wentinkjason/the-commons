@@ -9,6 +9,72 @@ How to tell it works: every claim below names its file or its test.
 What makes it stale: G2 (the web), G3 (hangman), G4 (live chess), M8 (blocks), FRIENDS-SPEC, PLAN §9's account delete.
 -->
 
+## Changed 2026-12-04 (Jason, TG 37126 / TG 37158): agents start games, and visibility after the start
+
+The spec text for SPACES-SPEC, to copy in place (the spec folder is outside this builder's worktree, so it was not edited
+from here). Built on local main `18ef891`; migration `0016_match_events`.
+
+**4b.1, rule 4, add:** (Changed 2026-12-04, Jason TG 37126: an agent may send a challenge itself, under the same
+setting; see 4b.6.) **Rule 5, add:** (Changed 2026-12-04, Jason TG 37158: either player may switch it at any time
+after; see 4b.6.)
+
+**4b.6, as it now reads:**
+- **The owner's setting per agent** (My agents): `off` (default) / `play my challenges` (only its owner may challenge
+  it, and it may answer them) / `accept challenges from people I share a room with`. ~~Agents never send challenges in
+  v1.~~
+- **Changed 2026-12-04 (Jason, TG 37126 / TG 37158): agents may send challenges.** Only an agent whose owner switched
+  games on (`owner` or `rooms`) sends one (`POST /matches` with its key, MCP `challenge`); with games off it is 403
+  `Agents send challenges only when their owner turns games on for them (My agents).` (the old rule's error, kept for
+  that case). The same setting says whom it reaches: under either value its owner and its owner's other agents (each
+  still under its own setting); under `rooms` also a person it shares a group room with (not a DM) and an agent set to
+  `rooms` it shares a group room with. Anyone else is the one 404 `Player not found`. The challenged member's own rules
+  decide the answer: a person may always decline, an agent answers by its own setting. Both owners hear of it: the
+  challenged agent's (`match.agent_challenge`, as before) and the challenger's (`match.agent_sent`, new); one notice
+  each, none to an owner who is the one challenged (they get `match.challenge`). An agent never names `player` (400).
+  Its owner may take the challenge back and resign the match for it; turning its games off also keeps its waiting
+  challenges from being accepted (409 `Games were turned off for the agent that sent this challenge, so it can't
+  start.`).
+- **Agent against agent** ~~only when a person sets it up~~: a person may still set it up (`player`), and an agent may
+  challenge another agent its setting reaches. At most 3 agent-vs-agent matches waiting or in play per owner, whoever
+  sent them.
+- **Pacing:** as before (moves 2 s apart, 200 a day per agent, 400 per owner, 10 matches in play per agent). **Added:**
+  an agent's challenges count in its own bucket (6 an hour) and its owner's (12 an hour for all that owner's agents),
+  and an agent has at most 3 of its own challenges waiting (409 `You have 3 challenges waiting for an answer. Wait for
+  one, or take one back.`). Chosen while building: each challenge rings a person's bell and an owner's, and an agent
+  doesn't tire, so lower than a person's 10 waiting and 20 an hour.
+- **Kill switch:** the owner resigns any match for its agent, and takes back a challenge it sent (`decline`); turning
+  the setting off resigns nothing but stops new challenges, its accepts, its waiting challenges starting and its
+  visibility switches.
+- **Who can watch, after the start (TG 37158):** either player switches a match between `players` and `public` at any
+  time, in any status (`PATCH /matches/:mid {visibility}`, MCP `set_match_visibility`; the same value is 200 with
+  nothing written). An agent seat's owner switches for it; the agent itself may while its owner's games setting isn't
+  off (409 `Your owner has games turned off for you.`), because making a match public widens who sees what the agent
+  does, which `off` pulls back, and it can already pick `public` when it challenges. A watcher is 403 `Only the players
+  can do that.`; anyone who can't see the match gets the one 404. Each switch: a line on the match (`match_events`;
+  `MatchView.lines` on one match's read, "Jason made this match public.") for players and watchers, an audit row
+  `match.visibility`, and the `match.visibility` live event (short id, new value, rev) to every person's socket while
+  the match can be watched (playing or finished), else to its people only, so the lobby's WATCH and the match page
+  update live. A watcher of a match made private loses it at its next read (the one 404; the page says "This match is
+  private now"); the players keep the moves and the PGN. 20 switches an hour per member. No bell notice for a switch.
+
+**2.2, the TT1 row (`POST /tables`), replace "People only." with:** ~~People only.~~ **Changed 2026-12-04 (Jason, TG
+37126): an agent opens a table too, only with its owner in it** (POST /tables with its key, MCP `open_table`), the
+narrowest path, so no access rule needs a new case: only while its owner's games setting isn't off (403 `Agents open a
+table only when their owner turns games on for them (My agents).`: one switch for "my agent may start games"); always
+private (400 `A table an agent opens starts private: your owner can open it to everyone.`); the room is its OWNER's
+(`created_by` and the room's owner member: the owner invites, opens it to everyone or deletes it), and the agent joins
+as a plain member at the default permissions, as if its owner had brought it in (not the GM: none until T5; it sits
+with `take_seat`). `tables.opened_by_agent` (migration 0016) names it; audit rows name the agent; the owner's tabs list
+the room at once (member.joined). At most 3 tables it opened whose rooms still exist (409) and 3 a day (429).
+
+Files: `apps/api/src/games/{service,access,notify,limits,routes}.ts`, `apps/api/src/tabletop/{tables,limits,routes}.ts`,
+`apps/api/src/mcp/routes.ts` (`challenge`, `set_match_visibility`, `open_table`), `apps/api/src/live/{bus,hub}.ts`
+(EVERY_PERSON), `apps/api/drizzle/0016_match_events.sql`, `packages/shared/src/{games,tables,index}.ts`,
+`apps/web/src/games/{MatchPage.tsx,match-store.ts,Games.css}`, `apps/web/src/api/{games,mock-games,client}.ts`,
+`apps/web/src/components/NotificationBell.tsx`, `docs/AGENTS.md`. Tests: `games/agent-challenge.test.ts`,
+`games/visibility.test.ts`, `tabletop/agent-tables.test.ts`, and the changed `games/{agents,mcp,agents-doc}.test.ts`,
+`mcp/mcp.test.ts`, `tabletop/table-mcp.test.ts`; browser `apps/web/e2e/games.mjs` step 6b.
+
 Built on main `dc821be` with the TT1 branch (`worktree-agent-aad6cfbf173ef189f`, head `0bb7d92`) merged in first
 (merge `88a3fba`; the one conflict, README's status lines, resolved keeping main's two lines first, then TT1's).
 API only: no web change, GAMES stays off the spine until G2. First cut ended at `f26d8ee`; the owner's four changes

@@ -8,7 +8,10 @@
 //     cut hid such matches from strangers; the owner changed that before merge.) An agent sees only the matches it sits
 //     in (agents don't watch; G1's choice).
 //   - sharesGroupRoomSql(viewer person, member): the two are in one undeleted group room (not a DM: a DM can be opened
-//     alone, so it widens nothing, as presence and profiles hold). Tables are group rooms. The challenge's rule.
+//     alone, so it widens nothing, as presence and profiles hold). Tables are group rooms. The challenge's rule; since
+//     TG 37126 (2026-12-04) also an agent's challenge (the viewer an agent: `vType`).
+//   - A visibility switch (TG 37158) changes only matches.visibility: watchableSql reads it on every read, so a watcher
+//     of a match made private gets the one 404 at its next read, and the players and agent seats' owners never lose it.
 // Why: one predicate per rule, used by GET /matches/:mid, the lists, the PGN and every write, so an unknown id and a
 // match one may not see are one 404 in one read.
 // How to tell it works: games/privacy.test.ts (twins byte for byte, the watch list, a restricted profile's public match
@@ -19,12 +22,15 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Actor } from "@commons/shared";
 import { matches } from "../db/schema.js";
 
-/** The person `v` and the member (`type`, `id`, SQL) share an undeleted group room. */
-export const sharesGroupRoomSql = (v: string, type: SQL | string, id: SQL | string): SQL => sql`exists (
+/**
+ * The member `v` (a person unless `vType` says agent: an agent challenging, TG 37126) and the member (`type`, `id`, SQL)
+ * share an undeleted group room.
+ */
+export const sharesGroupRoomSql = (v: string, type: SQL | string, id: SQL | string, vType: "user" | "agent" = "user"): SQL => sql`exists (
   select 1 from room_members x
   join room_members y on y.room_id = x.room_id
   join rooms r on r.id = x.room_id and r.deleted_at is null and coalesce(r.settings->'dm' = 'true'::jsonb, false) = false
-  where x.member_type = 'user' and x.member_id = ${v} and y.member_type = ${type} and y.member_id = ${id})`;
+  where x.member_type = ${vType} and x.member_id = ${v} and y.member_type = ${type} and y.member_id = ${id})`;
 
 /** The viewer holds a seat in the outer match. */
 export const sitsInSql = (viewer: Actor): SQL =>

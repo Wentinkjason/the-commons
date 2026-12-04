@@ -14,10 +14,21 @@ import { ROUTE_TABLE } from "../core/route-table.js";
 const page = readFileSync(fileURLToPath(new URL("../../../../docs/AGENTS.md", import.meta.url)), "utf8");
 const section = page.slice(page.indexOf("## Playing chess"), page.indexOf("## Docs over REST"));
 const flat = section.replace(/\s+/g, " ");
-const GAME_TOOLS = ["list_matches", "get_match", "make_move", "answer_challenge", "resign", "offer_draw"];
+// TG 37126 / 37158 (2026-12-04): challenge and set_match_visibility joined the six.
+const GAME_TOOLS = ["list_matches", "get_match", "make_move", "answer_challenge", "resign", "offer_draw", "challenge", "set_match_visibility"];
 
 describe("G1: what docs/AGENTS.md says about games", () => {
-  it("the section exists and its table names exactly the six games tools, all on the door", () => {
+  it("TG 37126 / 37158: whom an agent may challenge, its caps and the visibility switch, in the code's words and numbers", () => {
+    for (const want of [
+      `403: ${S.agentsDontChallenge}`, `404: ${S.playerNotFound}`, `409: ${S.agentTooManyChallenges}`,
+      `at most ${GAMES_LIMITS.agentOpenChallenges} of your challenges waiting`,
+      `${GAMES_LIMITS.agentChallengesPerHour} an hour and ${GAMES_LIMITS.ownerAgentChallengesPerHour} an hour`,
+      `at most ${GAMES_LIMITS.agentVsAgentPerOwner} games between agents`,
+      `${GAMES_LIMITS.visibilitySwitchesPerHour} switches an hour`, "`lines`",
+    ]) expect(flat, want).toContain(want);
+  });
+
+  it("the section exists and its table names exactly the games tools, all on the door", () => {
     expect(section.length).toBeGreaterThan(500);
     const named = [...section.matchAll(/^\| `([a-z_]+)\(/gm)].map((m) => m[1]);
     expect(named.sort()).toEqual([...GAME_TOOLS].sort());
@@ -25,8 +36,8 @@ describe("G1: what docs/AGENTS.md says about games", () => {
   });
 
   it("every REST twin it names is a route an agent reaches", () => {
-    const twins = [...section.matchAll(/`(GET|POST|PUT) (\/api\/v1\/[^`?]+)(?:\?[^`]*)?`/g)].map((m) => [m[1], m[2]] as const);
-    expect(twins.length).toBeGreaterThanOrEqual(6);
+    const twins = [...section.matchAll(/`(GET|POST|PUT|PATCH) (\/api\/v1\/[^`?]+)(?:\?[^`]*)?`/g)].map((m) => [m[1], m[2]] as const);
+    expect(twins.length).toBeGreaterThanOrEqual(8);
     for (const [method, url] of twins) {
       const path = url.replace("<your id>", ":id");
       expect(ROUTE_TABLE.some((r) => r.method === method && r.url === path && r.agents), `${method} ${path}`).toBe(true);

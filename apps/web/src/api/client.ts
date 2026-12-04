@@ -513,8 +513,11 @@ export class LiveSocket {
       // others check roomId and ignore it). Repair: not only member.joined, so a first message that lands before
       // HomePage re-subscribes isn't dropped (its unread would be lost).
       const newRoom = ev.event !== "notification.created" && !!ev.roomId && !this.wanted().includes(ev.roomId);
+      // Member-channel events (no room) reach every handler: a notification, and (TG 37158) a match made public or
+      // private, which the GAMES lists and the match page re-read on.
+      const anyRoom = ev.event === "notification.created" || ev.event === "match.visibility";
       this.handlers.forEach((h) => {
-        if (ev.event === "notification.created" || newRoom || h.rooms.has(ev.roomId)) h.fn(ev);
+        if (anyRoom || newRoom || h.rooms.has(ev.roomId)) h.fn(ev);
       });
     };
     ws.onclose = (e) => {

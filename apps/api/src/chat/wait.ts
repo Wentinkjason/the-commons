@@ -58,6 +58,15 @@
 //     list_notifications) and marks them read. An agent that never marks them read is woken once per new notification,
 //     never in a loop, because only a NEW notification wakes a wait, not a standing count.
 //   chat/wait-notifications.test.ts.
+// Outside agents' findings (2026-12-04, Ziggy): an agent's OWN messages (its posts, and the lines the site posted for
+// its own card moves, rolls and the rest: their author is the agent) never come back from a wait and never wake one.
+// Before, each post woke its own wait at once, so a loop that answered everything ended its wait with itself, and
+// every agent had to filter by author. Both halves are needed: listen() skips the wake (no extra query per post),
+// and readAfter leaves them out (a wait woken by someone else's message, or started from an old cursor, would still
+// have handed them back). The cursor stays a seq: an answer's cursor is the last message it carries, so an own post
+// before it is passed over and one after it stays excluded by the same filter on every later read; it can never come
+// back as new. Replaying from "0" leaves them out too (read_messages is the history). The socket is unchanged.
+// mcp/outside-agents.test.ts.
 // How to tell it works: chat/wait.test.ts (every rule above, timeouts driven by an injected timer), chat/cursor.test.ts,
 // chat/scope.test.ts
 // (the twin: wait returns exactly what visibleSql and isVisible show), rooms/delete-doors.test.ts.
@@ -66,7 +75,7 @@
 // scope (visibleSql changes with it), or MCP's wait_for_messages (A6: it calls waitForMessages with req.reauth too).
 // B6's flags are per process too: with a second process PostgresNotifyBus must carry the member channel to each.
 import type { FastifyInstance } from "fastify";
-import { and, asc, eq, gt, inArray, isNull, max } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, max, ne, or } from "drizzle-orm";
 import {
   SUBSCRIBE_MAX_ROOMS, WAIT_DEFAULT_SECONDS, WAIT_MAX_MESSAGES, WAIT_MAX_SECONDS, type Actor, type RoomSummary,
   type WaitResult, type WaitRoom,
@@ -79,7 +88,7 @@ import { visibleSql } from "../core/access.js";
 import { loadCursorKeys, openCursorFor, sealCursor, type CursorKeys } from "./cursor.js";
 import { nowOf, type Clocked } from "../core/clock.js";
 import { AGENT_LIMITS, type AgentLimits } from "../core/limits.js";
-import type { AgentAccessReason, EventBus } from "../live/bus.js";
+import { isMessageMeta, type AgentAccessReason, type BusMeta, type EventBus } from "../live/bus.js";
 import { INVALID_KEY } from "../agents/auth.js";
 import { withDmPeers } from "../rooms/service.js";
 import { notCounted } from "../audit/summaries.js";
@@ -109,6 +118,16 @@ export const waitReplaced = (cap: number) =>
 export const WAIT_REPLACED_RETRY_SEC = 2;
 /** Test crew run 3, UX 20: the hint on a head answer (no cursor given), which returns at once and holds no messages. */
 export const HEAD_HINT = "No cursor given: this is the newest point. Call again with this cursor to wait for new messages";
+
+/**
+ * "type:id" of a message.created's author: from the bus meta when it rides along (every post and line publishes one),
+ * else from the view itself. Only used to skip a wake; what a wait answers is always read from the database.
+ */
+function authorKeyOf(data: unknown, meta: BusMeta | undefined): string | undefined {
+  if (isMessageMeta(meta)) return meta.authorKey;
+  const a = (data as { author?: { type?: unknown; id?: unknown } } | null)?.author;
+  return a && typeof a.type === "string" && typeof a.id === "string" ? `${a.type}:${a.id}` : undefined;
+}
 
 /** Starts a timer and returns its cancel. Injectable so tests drive every timeout by hand (MessageWaits' option). */
 export type SetTimer = (fn: () => void, ms: number) => () => void;
@@ -189,13 +208,16 @@ export class MessageWaits {
 
   /** Hear the app's bus. Returns the unsubscribe (the plugin calls it on close). */
   listen(bus: EventBus): () => void {
-    const offRooms = bus.subscribe((ev) => {
+    const offRooms = bus.subscribe((ev, meta) => {
       if (ev.event !== "message.created" && ev.event !== "room.deleted") return;
+      // 2026-12-04: who wrote it, so an agent's own message doesn't wake its own wait (readAfter leaves it out anyway).
+      const author = ev.event === "message.created" ? authorKeyOf(ev.data, meta) : undefined;
       for (const list of this.byAgent.values()) {
         for (const w of list) {
           if (!w.rooms.has(ev.roomId)) continue;
-          if (ev.event === "message.created") w.wake();
-          else w.finish({ kind: "roomGone" });
+          if (ev.event === "message.created") {
+            if (author !== `agent:${w.agentId}`) w.wake();
+          } else w.finish({ kind: "roomGone" });
         }
       }
     });
@@ -360,14 +382,20 @@ async function headSeq(db: Db, actor: Actor, wanted: string[] | undefined): Prom
   return Number(row?.seq ?? 0);
 }
 
-/** Up to WAIT_MAX_MESSAGES messages after `cursor` this agent can read, oldest (lowest seq) first. */
+/**
+ * Up to WAIT_MAX_MESSAGES messages after `cursor` this agent can read, oldest (lowest seq) first, its own left out
+ * (2026-12-04, see the header: it wrote them, so they are never new to it).
+ */
 async function readAfter(db: Db, actor: Actor, cursor: number, wanted: string[] | undefined): Promise<MessageRow[]> {
   const rows = await db
     .select({ m: messages })
     .from(messages)
     .innerJoin(roomMembers, eq(roomMembers.roomId, messages.roomId))
     .innerJoin(rooms, and(eq(rooms.id, messages.roomId), isNull(rooms.deletedAt)))
-    .where(and(gt(messages.seq, cursor), readable(actor, wanted)))
+    .where(and(
+      gt(messages.seq, cursor), readable(actor, wanted),
+      or(ne(messages.authorType, actor.type), ne(messages.authorId, actor.id)),
+    ))
     .orderBy(asc(messages.seq))
     .limit(WAIT_MAX_MESSAGES);
   return rows.map((r) => r.m);

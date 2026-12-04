@@ -3,6 +3,8 @@
 // me), `match.turn` (my move: one row a match, brought back unread each turn, play/turn-notice.ts), `match.finished` (a
 // match I play in ended: by a move, a resignation, a draw or the move clock) and `match.agent_challenge` (someone
 // challenged one of MY agents: its owner hears too, "just in case the agent is a bit more asynchronous or forgetful").
+// TG 37126 (2026-12-04): a fifth, `match.agent_sent` (one of MY agents sent a challenge: agents may now challenge), to
+// that agent's owner; `agent` is my agent (the challenger seat) and `by` the one it challenged.
 // The payload holds ids only ({matchId}, and {agentId} on the owner's); the view is built from the rows now: `matchId`
 // (the short id), `game`, `matchStatus` (as it reads now: a lapsed challenge is declined), `matchResult` once over, `by`
 // (the other player; on the owner's notice, the challenger) and, on the owner's, `agent` (which agent, by its current
@@ -45,14 +47,16 @@ export const matchViews: NotificationViewBuilder = async (db: Db, rows: Notifica
     const members = m ? seatsOf(m.id) : [];
     let other: { type: "user" | "agent"; id: string } | undefined;
     let agent: { type: "user" | "agent"; id: string } | undefined;
-    if (row.kind === "match.agent_challenge") {
-      // The owner's notice: open while the reader owns the agent in the challenged seat.
-      const challenged = members.find((x) => x.seat === 1);
-      if (!m || !challenged || challenged.type !== "agent" || !row.userId || owners.get(challenged.id) !== row.userId) {
+    if (row.kind === "match.agent_challenge" || row.kind === "match.agent_sent") {
+      // The owner's notices: open while the reader owns the agent in that seat (the challenged one, seat 1; or, TG
+      // 37126, the one that sent the challenge, seat 0). `by` is the player on the other side.
+      const mySeat = row.kind === "match.agent_challenge" ? 1 : 0;
+      const theirs = members.find((x) => x.seat === mySeat);
+      if (!m || !theirs || theirs.type !== "agent" || !row.userId || owners.get(theirs.id) !== row.userId) {
         return { ...baseView(row), closed: true as const };
       }
-      agent = challenged;
-      other = members.find((x) => x.seat === 0);
+      agent = theirs;
+      other = members.find((x) => x.seat !== mySeat);
     } else {
       if (!m || !members.some((x) => keyOf(x) === reader)) return { ...baseView(row), closed: true as const };
       other = members.find((x) => keyOf(x) !== reader);
@@ -76,3 +80,4 @@ registerNotificationView("match.challenge", matchViews);
 registerNotificationView("match.turn", matchViews);
 registerNotificationView("match.finished", matchViews);
 registerNotificationView("match.agent_challenge", matchViews);
+registerNotificationView("match.agent_sent", matchViews);

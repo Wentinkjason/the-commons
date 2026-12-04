@@ -7,10 +7,14 @@
 // check gets a border (the page says CHECK in words). The board is also a grid of 64 buttons for a screen reader and the
 // keyboard (`e4, white pawn`; arrow keys move, Enter taps): it IS the flat board, and under the 3D board it is there but
 // visually hidden, its focused square outlined in the 3D view. The typed-move box lives on the match page.
+// FULL SCREEN (2026-12-04, the owner: "the ability to pop out or be resized"): the board with its tools fills the screen
+// (the Fullscreen API on this box, games/fullscreen.ts); Escape or the button again leaves; the 3D board re-measures its
+// canvas and draws sharp at the new size. Not drawn where the browser can't (iPhone Safari), nor on a phone's width,
+// where a full-screen board is no bigger (Games.css).
 // Why: the owner approved the 3D look (TG 37052) with the flat board one tap away; tap-tap-confirm and the grid are the
 // spec's way for touch, keyboard and screen readers.
-// How to tell it works: e2e/games.mjs (3D draws and a tap moves; FLAT is one tap and sticks; coarse-pointer CONFIRM);
-// games/move-input.test.ts and board-math.test.ts for the rules under it.
+// How to tell it works: e2e/games.mjs (3D draws and a tap moves; FLAT is one tap and sticks; coarse-pointer CONFIRM;
+// FULL SCREEN at 1440); games/move-input.test.ts, board-math.test.ts and fullscreen.test.ts for the rules under it.
 // What makes it stale: G4's clocks (a running clock beside the board), an earnable set (the `set` prop), hangman's board.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Move } from "chess.js";
@@ -22,6 +26,7 @@ import { confirmWords, movesBetween, promotionWord, targetsFrom } from "./move-i
 import { CLASSIC_SET, type PieceSet, type Side } from "./pieces";
 import { PieceSprite } from "./PieceSprite";
 import { browserStore, readBoardMode, writeBoardMode, type BoardMode } from "./view-pref";
+import { enterFullscreen, exitFullscreen, fullscreenAvailable, fullscreenElement, onFullscreenChange } from "./fullscreen";
 
 /** What the board tells the browser check (and nothing in the app reads). */
 export interface ChessBoardHook {
@@ -168,6 +173,20 @@ export function ChessBoard({ fen, moves, check, bottom, moveAs, onMove, set = CL
     return () => { delete window.__commonsChess; };
   }, [show3d, view3d]);
 
+  // ---------------------------------------------------------------- FULL SCREEN
+  const boxRef = useRef<HTMLDivElement>(null);
+  const canFull = useMemo(() => fullscreenAvailable(), []);
+  const [full, setFull] = useState(false);
+  useEffect(() => onFullscreenChange(document, () => {
+    setFull(!!boxRef.current && fullscreenElement() === boxRef.current);
+    board.current?.resize(); // its ResizeObserver will too; this one doesn't wait for it
+  }), []);
+  // (Leaving the page while full screen needs nothing here: a full-screen element taken out of the page leaves it.)
+  function toggleFull() {
+    if (full) void exitFullscreen();
+    else if (boxRef.current) void enterFullscreen(boxRef.current);
+  }
+
   // ---------------------------------------------------------------- the grid (flat board, or the 3D board's text twin)
   const gridRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -241,7 +260,7 @@ export function ChessBoard({ fen, moves, check, bottom, moveAs, onMove, set = CL
   );
 
   return (
-    <div className={`chess-board${show3d ? " is-3d" : " is-flat"}`} data-mode={show3d ? "3d" : "flat"}>
+    <div ref={boxRef} className={`chess-board${show3d ? " is-3d" : " is-flat"}${full ? " is-full" : ""}`} data-mode={show3d ? "3d" : "flat"}>
       <div className="board-tools" role="group" aria-label="Board view">
         <span className="seg">
           <button type="button" className="pix" aria-pressed={show3d} disabled={!webgl} onClick={() => choose("3d")}
@@ -253,6 +272,10 @@ export function ChessBoard({ fen, moves, check, bottom, moveAs, onMove, set = CL
         )}
         {show3d && view3d === "ready" && (
           <button type="button" className="pix tool" aria-pressed={top} onClick={() => { const t = !top; setTop(t); board.current?.view(t ? "top" : "player"); }}>FROM ABOVE</button>
+        )}
+        {canFull && (
+          <button type="button" className="pix tool fs-btn" aria-pressed={full} onClick={toggleFull}
+            title={full ? "Leave full screen (Esc)" : "The board fills the screen (Esc leaves)"}>FULL SCREEN</button>
         )}
       </div>
       {!webgl && <p className="muted small board-note">This device can't draw 3D here, so the board is flat.</p>}

@@ -69,6 +69,8 @@
 // Phase 3 D2 (2026-12-03, docs/socket.test.ts): every socket gets a server-stamped id (OpSocket.id, the `socket` that
 // doc presence is keyed by), an op handler may end its socket (OpSocket.close: a 9th editor socket closes the oldest
 // 4008), and registerOps' onGone hears each person's socket that goes, whichever way, so a doc's holds never outlive it.
+// GAMES (TG 37158, 2026-12-04, games/visibility.test.ts): the member channel's EVERY_PERSON key (live/bus.ts) reaches
+// every person's sockets, never an agent's: `match.visibility` when a match that can be watched changes visibility.
 // Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: a new event type is added (an
 // agent never sees it until it is listed here), a new socket op (it is one call like the rest), or several API
 // processes run (then the throttle map, socket counts and call counters are per-process).
@@ -91,7 +93,7 @@ import { AGENT_LIMITS, RateLimitError, type AgentLimits } from "../core/limits.j
 import { msOf } from "../core/clock.js";
 import type { AuditSummaries } from "../audit/summaries.js";
 import { personalize, type ReactionBusData, type ReactionEventData } from "../chat/reactions.js";
-import { isMessageMeta, type AgentAccessEvent, type BusEvent, type BusMeta } from "./bus.js";
+import { EVERY_PERSON, isMessageMeta, type AgentAccessEvent, type BusEvent, type BusMeta } from "./bus.js";
 import { memberOfKey, peopleSharingWith, presenceViews, type Presence } from "./presence.js";
 
 /** The hub's path: the only route that may upgrade to a websocket (app.ts refuses an upgrade anywhere else, bug 9). */
@@ -1042,10 +1044,15 @@ export class LiveHub {
     }
   }
 
-  /** The member channel (S5's user channel): every socket of that member, whatever rooms it subscribed to; nobody else. */
+  /**
+   * The member channel (S5's user channel): every socket of that member, whatever rooms it subscribed to; nobody else.
+   * GAMES (TG 37158): the key EVERY_PERSON is every person's sockets (an agent's never), for what everyone signed in may
+   * see (a public match's visibility switch).
+   */
   private deliverToMember(key: string, ev: ServerEvent) {
+    const everyone = key === EVERY_PERSON;
     for (const conn of this.conns) {
-      if (conn.key !== key || conn.checking || !this.alive(conn)) continue;
+      if ((everyone ? conn.actor.type !== "user" : conn.key !== key) || conn.checking || !this.alive(conn)) continue;
       if (conn.actor.type === "agent" && !AGENT_MEMBER_EVENTS.has(ev.event)) continue; // A4a: default deny
       this.send(conn, ev);
     }

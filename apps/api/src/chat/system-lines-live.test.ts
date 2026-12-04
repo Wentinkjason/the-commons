@@ -1,6 +1,7 @@
 // What: PHASE3-SPEC B1's stored system lines reaching agents under `mentions` scope through every door an agent reads:
 // its socket (message.created, and the hide's message.edited), its REST page, the wait (and an open wait waking only on
-// a line that names it), and MCP read_messages / wait_for_messages. Two agents A and B in one room, both `mentions`:
+// a line that names it), and MCP read_messages / wait_for_messages (which, since 2026-12-04, leave each agent's own
+// line out). Two agents A and B in one room, both `mentions`:
 // each gets exactly the lines that name it (alone or with others) and its own lines, each line's agentMentions holds
 // only its own id, a line that names A in `system.assignee` alone reaches A too, and no frame carries `meta`.
 // Why: the spec's rule is that a line naming an agent is visible to it under `mentions` and reaches wait_for_messages;
@@ -164,19 +165,22 @@ describe("stored system lines reach `mentions`-scoped agents through every door 
     for (const m of onB) expect(m.agentMentions, `B ${m.body}`).toEqual(named[`B:${m.id}`]);
     for (const m of [...onA, ...onB]) if (!m.agentMentions) expect("agentMentions" in m, m.body).toBe(false);
 
-    // REST page, the wait from the head, MCP read_messages and wait_for_messages: the same lines, the same views.
-    for (const [key, want, live] of [[a.key, wantA, onA], [b.key, wantB, onB]] as const) {
+    // REST page, the wait from the head, MCP read_messages and wait_for_messages: the same lines, the same views. Since
+    // 2026-12-04 the two waits leave out the agent's own line (l3 for A, l4 for B): a wait never hands an agent its own.
+    for (const [key, want, live, own] of [[a.key, wantA, onA, l3.id], [b.key, wantB, onB, l4.id]] as const) {
       const page = ((await bearer(key, `rooms/${roomId}/messages?limit=100`)).json() as MessagePage).messages.filter((m) => all.includes(m.id));
       expect(page.map((m) => m.id)).toEqual([...want].reverse());
       expect([...page].reverse()).toEqual(live);
+      const others = live.filter((m) => m.id !== own);
+      expect(others).toHaveLength(live.length - 1);
       const waited = (await bearer(key, `messages/wait?cursor=${encodeURIComponent(key === a.key ? headA : headB)}&timeout=0&roomIds=${roomId}`)).json() as WaitResult;
-      expect(waited.messages.filter((m) => all.includes(m.id))).toEqual(live);
+      expect(waited.messages.filter((m) => all.includes(m.id))).toEqual(others);
       const read = await mcpCall(app, key, "read_messages", { roomId, limit: 50 });
       expect(read.isError, read.text).toBe(false);
       expect([...(JSON.parse(read.text) as MessagePage).messages.filter((m) => all.includes(m.id))].reverse()).toEqual(live);
       const mw = await mcpCall(app, key, "wait_for_messages", { cursor: key === a.key ? headA : headB, timeoutSec: 0, roomIds: [roomId] });
       expect(mw.isError, mw.text).toBe(false);
-      expect((JSON.parse(mw.text) as WaitResult).messages.filter((m) => all.includes(m.id))).toEqual(live);
+      expect((JSON.parse(mw.text) as WaitResult).messages.filter((m) => all.includes(m.id))).toEqual(others);
     }
 
     // The hide: A (who saw l1) gets message.edited with the hidden view; B gets none for l1. Hiding l8 after is the

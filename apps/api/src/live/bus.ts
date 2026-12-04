@@ -47,6 +47,14 @@ export type BusMeta = EventMeta | UnitVisibilityMeta;
 /** True for a message's meta (it names an author; a unit's names a creator). */
 export const isMessageMeta = (m: BusMeta | undefined): m is EventMeta => !!m && "authorKey" in m;
 
+/**
+ * GAMES (TG 37158, 2026-12-04): the member-channel key that means every PERSON's sockets (never an agent's), for an
+ * event about something everyone signed in may see: a public match's visibility switch (`match.visibility`, ids and
+ * the new value only). Not a member key (those are `user:<id>` and `agent:<id>`), so it can't name anyone by accident.
+ * The hub's deliverToMember reads it.
+ */
+export const EVERY_PERSON = "people:*";
+
 export type BusHandler = (ev: BusEvent, meta?: BusMeta) => void;
 /** The member channel: `key` (`user:<id>` or `agent:<id>`) is who gets it, on every socket they have open. */
 export type MemberBusHandler = (key: string, ev: ServerEvent) => void;

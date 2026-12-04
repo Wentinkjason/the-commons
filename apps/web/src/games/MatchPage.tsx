@@ -12,11 +12,17 @@
 // Why: the match page is where chess is played.
 // How to tell it works: e2e/games.mjs (two people: challenge with 24 h, accept, tap-tap-confirm and typed moves, the
 // other screen updating live, resign; five widths; mock mode's seeded match against the mock agent).
+// Who can watch (Jason, TG 37158, 2026-12-04): beside COPY LINK, MAKE PUBLIC / MAKE PRIVATE for whoever may switch it
+// (a player, or the owner of an agent in a seat); every switch is a line under the match's facts ("Jason made this
+// match public.") for players and watchers alike. A `match.visibility` event for this match re-reads it at once; a
+// watcher whose re-read finds it gone (made private) is told so in words, never shown "doesn't exist".
+// The board's size (2026-12-04): on a wide screen it grows with the window, as tall as fits with its tools and the two
+// player lines (games/board-size.ts: this page measures its body and sets --board-side for Games.css).
 // What makes it stale: G4 (live speed: a hub subscription and running clocks), G3 (hangman's page), owner decisions on
 // the page's words.
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import type { Me, MatchPlayer, MatchView, NotificationView } from "@commons/shared";
+import { visibilityLineWords, type Me, type MatchPlayer, type MatchView, type MatchVisibilityEvent, type NotificationView } from "@commons/shared";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { AgentBadge } from "../components/AgentBadge";
@@ -24,6 +30,7 @@ import { NotificationBell } from "../components/NotificationBell";
 import { MenuButton } from "../components/Spine";
 import { notificationsChanged } from "../components/unread-kinds";
 import { ChessBoard } from "./ChessBoard";
+import { useBoardSide } from "./board-size";
 import { bottomSide, moveRows, mySide } from "./chess-view";
 import { clockLine, moveHoursWords } from "./clock-text";
 import { challengedMe, pairWords, playerOf, statusWords } from "./match-words";
@@ -62,10 +69,15 @@ function colourTerms(match: MatchView): string {
 }
 
 const dateWords = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+/** A line's time: "Dec 4, 14:05". */
+const timeWords = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOpenRooms: () => void }) {
   const [match, setMatch] = useState<MatchView>();
   const [missing, setMissing] = useState(false);
+  /** TG 37158: I was watching it and a player made it private (my re-read is the one 404 now). */
+  const [wentPrivate, setWentPrivate] = useState(false);
+  const shown = useRef<MatchView>();
   const [loadError, setLoadError] = useState<string>();
   const [error, setError] = useState<string>();
   const [typed, setTyped] = useState("");
@@ -74,11 +86,13 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState<string>();
   const [, tick] = useState(0);
+  const [bodyRef, boardSide] = useBoardSide();
   const latest = useRef(mid);
   latest.current = mid;
 
   const take = useCallback((v: MatchView) => {
     if (v.id !== latest.current.toUpperCase() && v.id !== latest.current) return;
+    if (!shown.current || shown.current.id !== v.id || shown.current.rev <= v.rev) shown.current = v;
     setMatch((prev) => (prev && prev.id === v.id && prev.rev > v.rev ? prev : v));
     upsertMatch(v);
   }, []);
@@ -87,9 +101,14 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
     try {
       take(await api.getMatch(mid));
       setLoadError(undefined);
+      setWentPrivate(false); // made public again: the watcher sees it again
     } catch (e) {
-      if (e instanceof ApiRequestError && e.status === 404) setMissing(true);
-      else setLoadError(said(e));
+      if (e instanceof ApiRequestError && e.status === 404) {
+        // A match I was watching (no seat) that reads as gone now was made private: say that, not "doesn't exist".
+        const was = shown.current;
+        if (was && was.yourSeat === undefined && was.id === mid.toUpperCase()) setWentPrivate(true);
+        else setMissing(true);
+      } else setLoadError(said(e));
     }
   }, [mid, take]);
 
@@ -107,6 +126,8 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
   useEffect(() => {
     setMatch(undefined);
     setMissing(false);
+    setWentPrivate(false);
+    shown.current = undefined;
     setError(undefined);
     setTyped("");
     setTypedError(undefined);
@@ -114,6 +135,11 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
     void load().then(() => seen());
   }, [load, seen]);
   useEffect(() => api.subscribe([], (ev) => {
+    // TG 37158: this match was switched between public and private: read it again now (a watcher may have lost it).
+    if (ev.event === "match.visibility") {
+      if ((ev.data as MatchVisibilityEvent | undefined)?.matchId === mid.toUpperCase()) void load();
+      return;
+    }
     if (ev.event !== "notification.created") return;
     const n = ev.data as NotificationView;
     if (n.matchId !== mid) return;
@@ -206,6 +232,18 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
     </header>
   );
 
+  if (wentPrivate) {
+    return (
+      <section className="workspace games match-page" aria-label="Match made private" data-went-private="1">
+        {header}
+        <div className="ws-body">
+          <p className="pix">THIS MATCH IS PRIVATE NOW</p>
+          <p className="muted">One of its players made it private, so only the players can see it. If they make it public again, it shows here.</p>
+          <div className="row"><Link className="btn pix" to="/games">GAMES</Link></div>
+        </div>
+      </section>
+    );
+  }
   if (missing) {
     return (
       <section className="workspace games match-page" aria-label="Match not found">
@@ -244,11 +282,16 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
   // 4b.4 / 4b.6: an agent's owner answers a challenge to it, and may resign any match for it (the kill switch).
   const myAgent = me ? match.players.find((p) => p.member.type === "agent" && p.member.ownerId === me.id && p.seat !== meSeat) : undefined;
   const agentChallenged = match.status === "invited" && myAgent && !myAgent.accepted ? myAgent : undefined;
+  // TG 37126: my agent sent this challenge (its seat is the accepted one): I may take it back for it.
+  const agentSent = match.status === "invited" && myAgent && myAgent.accepted ? myAgent : undefined;
+  // TG 37158: a player, or an agent seat's owner, switches who can watch (not on a declined challenge: nothing to watch).
+  const maySwitch = (player || !!myAgent) && match.status !== "declined";
+  const nextVisibility = match.visibility === "public" ? "players" : "public";
 
   return (
     <section className="workspace games match-page" aria-label={`Chess: ${pairWords(match)}`} data-match={match.id} data-status={match.status} data-rev={match.rev}>
       {header}
-      <div className="match-body">
+      <div className="match-body" ref={bodyRef} style={boardSide ? ({ "--board-side": `${boardSide}px` } as CSSProperties) : undefined}>
         <div className="match-main">
           <PlayerLine match={match} player={topPlayer} where="top" />
           <ChessBoard
@@ -292,7 +335,9 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
                   ? <><b>{match.players.find((p) => p.accepted)?.member.name ?? "Someone"}</b> challenged you to chess.</>
                   : !player && agentChallenged
                     ? <><b>{match.players.find((p) => p.accepted)?.member.name ?? "Someone"}</b> challenged your agent <b>{agentChallenged.member.name}</b> to chess. You or {agentChallenged.member.name} may answer.</>
-                    : <>You challenged <b>{match.players.find((p) => !p.accepted)?.member.name ?? "them"}</b> to chess. {status}.</>}
+                    : !player && agentSent
+                      ? <>Your agent <b>{agentSent.member.name}</b> challenged <b>{match.players.find((p) => !p.accepted)?.member.name ?? "them"}</b> to chess. {status}.</>
+                      : <>You challenged <b>{match.players.find((p) => !p.accepted)?.member.name ?? "them"}</b> to chess. {status}.</>}
               </p>
               <ul className="challenge-terms small">
                 <li>{colourTerms(match)}</li>
@@ -313,6 +358,8 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
                     <button type="button" className="btn pix" disabled={!!busy} onClick={() => void act("accept", () => api.answerChallenge(match.id, true))}>{busy === "accept" ? "…" : `ACCEPT FOR ${agentChallenged.member.name.toUpperCase()}`}</button>
                     <button type="button" className="btn btn-ghost pix" disabled={!!busy} onClick={() => void act("decline", () => api.answerChallenge(match.id, false))}>DECLINE</button>
                   </>
+                ) : agentSent ? (
+                  <button type="button" className="btn btn-ghost pix" disabled={!!busy} onClick={() => void act("decline", () => api.answerChallenge(match.id, false))}>{`TAKE IT BACK FOR ${agentSent.member.name.toUpperCase()}`}</button>
                 ) : null}
               </div>
             </div>
@@ -349,6 +396,18 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
               </button>
             )}
             <button type="button" className="btn btn-ghost pix" onClick={() => void copyLink()}>COPY LINK</button>
+            {maySwitch && (
+              <button
+                type="button"
+                className="btn btn-ghost pix"
+                data-visibility-switch={nextVisibility}
+                aria-label={nextVisibility === "public" ? "Make public: everyone signed in may watch" : "Make private: only the players can see it"}
+                disabled={!!busy}
+                onClick={() => void act("visibility", () => api.setMatchVisibility(match.id, nextVisibility))}
+              >
+                {busy === "visibility" ? "…" : nextVisibility === "public" ? "MAKE PUBLIC" : "MAKE PRIVATE"}
+              </button>
+            )}
             {match.status !== "invited" && match.status !== "declined" && (
               <button type="button" className="btn btn-ghost pix" disabled={busy === "pgn"} onClick={() => void savePgn()}>PGN</button>
             )}
@@ -376,6 +435,15 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
             {match.acceptedAt && <><dt>Started</dt><dd>{dateWords(match.acceptedAt)}</dd></>}
             {!player && <><dt>You</dt><dd>are watching</dd></>}
           </dl>
+          {match.lines?.length ? (
+            <ul className="match-lines small" aria-label="Changes to this match">
+              {match.lines.map((l) => (
+                <li key={`${l.at}-${l.by.type}-${l.by.id}`} data-line={l.kind}>
+                  {visibilityLineWords(l.by.name, l.visibility)} <span className="muted">{timeWords(l.at)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </aside>
       </div>
     </section>

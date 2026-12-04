@@ -2,8 +2,12 @@
    .ws-* rows), NEW GAME (NewGame.tsx), the match page (MatchPage.tsx) and the board (ChessBoard.tsx: the flat pixel board
    with its wood squares on a navy frame, the 3D board's box, the CONFIRM bar).
    Why its own file: the slice leaves styles.css and Spaces.css as they are.
-   How to tell it works: e2e/games.mjs at 344, 390, 768, 1024 and 1440 (nothing scrolls sideways; the board 328 px at
-   344 and 374 at 390 (41 and 46 px squares), 480 at 1440; every button and field 44 px on a phone).
+   How to tell it works: e2e/games.mjs at 344, 390, 768, 1024, 1440 and 1920 (nothing scrolls sideways; the board 328 px
+   at 344 and 374 at 390 (41 and 46 px squares), 480 at 768 and 1024; at 1440 x 900 and 1920 x 1080 as tall as fits with
+   its tools and the player lines; every button and field 44 px on a phone).
+   The board's size on a wide screen (2026-12-04, the owner: "on the computer it's fairly small"): --board-side, set by
+   MatchPage from games/board-size.ts, sizes the board's column and the board (480 where it isn't set). FULL SCREEN
+   (.chess-board:fullscreen): the tools and the board fill the screen, the board the biggest square that fits.
    What makes it stale: G3's hangman board, G4's running clock, the site palette (the squares are --photo-b/--photo-a). */
 
 .game-icon { flex: none; width: 16px; height: 16px; display: inline-flex; }
@@ -23,9 +27,12 @@
 
 /* ---------------------------------------------------------------- the match page */
 .match-page .games-name { text-decoration: none; }
+/* The scrollbar's gutter is kept (stable) so the width the board's size is measured from never changes when the column
+   grows taller than the window. */
 .match-body {
   flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 20px 28px; padding: 16px 24px 32px;
-  grid-template-columns: minmax(0, 480px) minmax(200px, 300px); align-content: start; justify-content: start;
+  grid-template-columns: minmax(0, var(--board-side, 480px)) minmax(200px, 300px); align-content: start; justify-content: start;
+  scrollbar-gutter: stable;
 }
 .match-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .match-side { min-width: 0; }
@@ -62,9 +69,12 @@
 .move-san:target { background: var(--accent); color: var(--navy); }
 .match-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 16px 0 0; color: var(--dim); }
 .match-facts dd { margin: 0; color: var(--cream); }
+/* TG 37158: who switched the match between public and private, oldest first. */
+.match-lines { list-style: none; margin: 12px 0 0; padding: 8px 0 0; border-top: 2px solid var(--line); display: flex; flex-direction: column; gap: 4px; color: var(--cream); }
+.match-lines .muted { margin-left: 4px; white-space: nowrap; } /* the time never splits over two lines */
 
 /* ---------------------------------------------------------------- the board */
-.chess-board { position: relative; width: 100%; max-width: 480px; display: flex; flex-direction: column; gap: 8px; }
+.chess-board { position: relative; width: 100%; max-width: var(--board-side, 480px); display: flex; flex-direction: column; gap: 8px; }
 .board-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .board-tools .seg { display: inline-flex; border: 2px solid var(--line); }
 .board-tools button { background: transparent; border: 0; color: var(--dim); font-size: 8px; padding: 0 12px; min-height: 36px; cursor: pointer; }
@@ -113,6 +123,21 @@
 .confirm-q { flex: 1 1 100%; font-weight: 600; }
 .confirm-bar .btn { min-height: 44px; }
 
+/* FULL SCREEN: the board's box fills the screen; the board is the biggest square under its tools (16 px of padding round
+   it, the tools' row and gap, and the flat board's 7 px frame above and below); the CONFIRM bar floats over its foot. */
+.chess-board:fullscreen {
+  --fs-side: min(calc(100vw - 32px), calc(100vh - 32px - 52px - 14px));
+  max-width: none; width: 100vw; height: 100vh; padding: 16px; gap: 8px; background: var(--navy);
+  align-items: center; justify-content: center; overflow: hidden;
+}
+.chess-board:fullscreen .board-tools, .chess-board:fullscreen .board-note { width: var(--fs-side); }
+.chess-board:fullscreen .board3d, .chess-board:fullscreen .flat-board { width: var(--fs-side); flex: none; }
+.chess-board:fullscreen .confirm-bar {
+  position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(var(--fs-side), 520px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+}
+.chess-board::backdrop { background: var(--navy); }
+
 /* ---------------------------------------------------------------- My agents' GAMES line (AgentGames.tsx) */
 .agent-games { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }
 .agent-games select { max-width: 100%; min-height: 36px; background: var(--navy2); color: var(--cream); border: 2px solid var(--line); font: inherit; padding: 0 6px; }
@@ -130,8 +155,10 @@
 .ng-choice input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
 
 @media (max-width: 1100px) {
-  .match-body { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 24px; }
+  /* No gutter kept here: the board isn't measured from this width, and a phone's 328 and 374 px keep every pixel. */
+  .match-body { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 24px; scrollbar-gutter: auto; }
   .match-main, .match-side { max-width: 560px; }
+  .chess-board:not(:fullscreen) { max-width: 480px; }
   .move-list { flex-direction: row; flex-wrap: wrap; gap: 4px 14px; max-height: none; }
   .move-row { display: inline-flex; gap: 4px; }
 }
@@ -139,6 +166,8 @@
   .match-body { padding: 8px 8px 24px; gap: 14px; }
   .games-list .roomlink, .games-list .browse-link, .games-list .gl-new, .games-list .rail-head { min-height: 44px; }
   .board-tools button { min-height: 44px; }
+  /* A phone's board already spans its width: full screen would be no bigger, and a fourth tool would wrap the row. */
+  .board-tools .fs-btn { display: none; }
 }
 @media (pointer: coarse) {
   .board-tools button { min-height: 44px; }

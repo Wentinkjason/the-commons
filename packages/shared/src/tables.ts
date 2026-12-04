@@ -112,6 +112,12 @@ export const TABLE_LIMITS = Object.freeze({
   agentWritesPerMinute: 20,
   agentWritesPerDay: 1000,
   ownerRoomWritesPerMinute: 30,
+  /**
+   * TG 37126 (chosen while building): tables an agent opened whose rooms still exist, at most (each is a room in its
+   * owner's list), and tables it may open a day (bucket table.open.agent).
+   */
+  agentOpenTables: 3,
+  agentTablesPerDay: 3,
 });
 
 /** The T2a routes' sentences, the same over REST and MCP (TABLETOP-SPEC T2a, word for word where it gives them). */
@@ -165,14 +171,29 @@ export const seatKey = (m: SeatMember): string => `${m.type}:${m.id}`;
 export const isTableModifier = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= TABLE_LIMITS.modifierMin && v <= TABLE_LIMITS.modifierMax;
 
-/** POST /api/v1/tables. People only. A table is private unless the request says public (as a room is). */
+/**
+ * POST /api/v1/tables. A table is private unless the request says public (as a room is). Changed 2026-12-04 (Jason, TG
+ * 37126): an agent whose owner has games on opens one too, only with its owner in it: always private, its owner the
+ * room's owner, the agent a member (AGENT_TABLE_SENTENCES).
+ */
 export interface CreateTableRequest { name: string; visibility?: RoomVisibility }
+
+/** TG 37126: an agent opening a table (POST /tables with an agent key, MCP open_table). */
+export const AGENT_TABLE_SENTENCES = Object.freeze({
+  /** 403: its owner's games setting is off. */
+  off: "Agents open a table only when their owner turns games on for them (My agents).",
+  /** 400: an agent asked for a public table. */
+  privateOnly: "A table an agent opens starts private: your owner can open it to everyone.",
+  /** 409: at its cap of open tables it opened (TABLE_LIMITS.agentOpenTables). */
+  tooMany: "You have 3 tables open that you opened. Your owner can delete one first.",
+});
 
 export const TABLE_NOT_FOUND = "Table not found";
 export const NO_TABLE_YET = "No table in this room yet.";
 /** POST /rooms/:id/rolls and MCP roll_dice in a room whose kind isn't `table` (DMs included): SPACES-SPEC 2.1. */
 export const DICE_AT_A_TABLE = "Dice live at a table. Start one in TABLETOP.";
 export const TABLE_NAME_PROBLEM = "Name the table (1 to 80 characters).";
+/** Since TG 37126 no route answers it (agents open tables under AGENT_TABLE_SENTENCES' rules); kept for old clients' tests. */
 export const TABLES_PEOPLE_ONLY = "Only people start tables";
 /** MCP roll_dice's added sentence (SPACES-SPEC 2.1). */
 export const ROLL_ONLY_AT_A_TABLE = "Only at a table (a TABLETOP room).";

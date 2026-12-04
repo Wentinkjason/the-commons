@@ -7,7 +7,8 @@
 //     owner across their agents (A5a's fleet rule).
 //   - The dice run: the 21st agent roll in one room with no person's chat post or roll between is 429 "Waiting for a
 //     person", chat's words and shape (core/limits.ts WAITING_FOR_A_PERSON, retryAfter WAITING_RETRY_SEC as a polling
-//     hint: waiting doesn't lift it, a person does).
+//     hint: waiting doesn't lift it, a person does). Since 2026-12-04 the answer also carries `lifts` and `hint`
+//     (core/limits.ts waitingForAPerson("dice")), which say so in words.
 // Why: a roll is a stored line any member and agent can make; without these an agent loop (or two agents rolling at
 // each other) floods a room. Separate from chat's buckets on purpose: a game's dice never starve an agent's chat
 // allowance, nor the other way round, and a roll never counts toward chat's 8-in-a-row (no system line does).
@@ -24,7 +25,7 @@ import { and, desc, eq, or, sql } from "drizzle-orm";
 import { TABLE_LIMITS } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { messages } from "../db/schema.js";
-import { AgentLimits, RUN_IDLE_MS, RateLimitError, WAITING_FOR_A_PERSON, WAITING_RETRY_SEC, registerBuckets } from "../core/limits.js";
+import { AgentLimits, RUN_IDLE_MS, registerBuckets, waitingForAPerson } from "../core/limits.js";
 import type { Tx } from "../core/common.js";
 
 const MINUTE = 60_000;
@@ -52,8 +53,12 @@ export const TABLE_PERSON = "table.person";
 export const TABLE_AGENT = "table.agent";
 export const TABLE_AGENT_DAY = "table.agent.day";
 export const TABLE_OWNER_ROOM = "table.owner.room";
+// TG 37126 (2026-12-04): an agent opening a table (tabletop/tables.ts createTable): 3 a day per agent. Each one is a new
+// room in its owner's list; the cap of 3 open at once is counted by createTable.
+export const TABLE_OPEN_AGENT = "table.open.agent";
 
 registerBuckets([
+  { name: TABLE_OPEN_AGENT, limit: TABLE_LIMITS.agentTablesPerDay, windowMs: DAY, keys: ["agent"] },
   { name: TABLE_PERSON, limit: TABLE_LIMITS.personWritesPerMinute, windowMs: MINUTE, keys: ["person", "room"] },
   { name: TABLE_AGENT, limit: TABLE_LIMITS.agentWritesPerMinute, windowMs: MINUTE, keys: ["agent", "room"] },
   { name: TABLE_AGENT_DAY, limit: TABLE_LIMITS.agentWritesPerDay, windowMs: DAY, keys: ["agent"] },
@@ -90,7 +95,7 @@ export class DiceRuns {
   /** Throws 429 "Waiting for a person" when the room's run is full; nothing counted. */
   check(roomId: string): void {
     const run = this.runs.get(roomId);
-    if (run && run.count >= DICE_ROLLS_IN_A_ROW) throw new RateLimitError(WAITING_RETRY_SEC, WAITING_FOR_A_PERSON);
+    if (run && run.count >= DICE_ROLLS_IN_A_ROW) throw waitingForAPerson("dice", DICE_ROLLS_IN_A_ROW);
   }
 
   /** One agent roll counted; the answer takes it back (a roll that failed after counting). */

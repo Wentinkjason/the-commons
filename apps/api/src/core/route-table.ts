@@ -74,7 +74,9 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/rooms/:id/rolls", agents: true, verb: "post" },
   // SPACES-SPEC TT1 (2026-12-04): the table shell (tabletop/tables.ts). Making a table makes a room: people only, as
   // POST /rooms is (no verb: the maker is the new room's owner). Agents in the table's room read its view.
-  { method: "POST", url: "/api/v1/tables", agents: false },
+  // Changed 2026-12-04 (TG 37126): an agent opens a table too, only with its owner in it (games on, private, the owner's
+  // room, the agent a member: tabletop/tables.ts). No room verb: the room is new.
+  { method: "POST", url: "/api/v1/tables", agents: true },
   { method: "GET", url: "/api/v1/tables/:tid", agents: true },
   { method: "GET", url: "/api/v1/rooms/:id/table", agents: true },
   // TABLETOP-SPEC T2a (2026-12-04, tabletop/service.ts): seats, the GM seat, pause and the turns, people and agents alike
@@ -159,10 +161,13 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // SPACES-SPEC G1 (2026-12-04): GAMES' matches (games/routes.ts). A match isn't a room's, so no row asks a room verb:
   // the seats decide. Sending a challenge, the opponents list and setting an agent's games are people only (agents never
   // challenge; the owner sets the agent); every other match route reaches agents (they play by the same verbs).
-  { method: "POST", url: "/api/v1/matches", agents: false },
+  // Changed 2026-12-04 (TG 37126): an agent sends a challenge too, while its owner has games on (the service's check);
+  // TG 37158: PATCH /matches/:mid switches who can watch (players, an agent seat's owner, the agent with games on).
+  { method: "POST", url: "/api/v1/matches", agents: true },
   { method: "GET", url: "/api/v1/matches", agents: true },
   { method: "GET", url: "/api/v1/matches/opponents", agents: false },
   { method: "GET", url: "/api/v1/matches/:mid", agents: true },
+  { method: "PATCH", url: "/api/v1/matches/:mid", agents: true },
   { method: "GET", url: "/api/v1/matches/:mid/pgn", agents: true },
   { method: "POST", url: "/api/v1/matches/:mid/accept", agents: true },
   { method: "POST", url: "/api/v1/matches/:mid/decline", agents: true },

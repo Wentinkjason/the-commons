@@ -34,12 +34,12 @@ import { person, roomWith, type Person } from "../testing/people.js";
 import { mcpCall } from "../testing/mcp.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { MessageWaits } from "../chat/wait.js";
-import { registeredBuckets } from "../core/limits.js";
+import { registeredBuckets, waitingForAPerson } from "../core/limits.js";
 import {
   BOARD_ASSIGN_PERSON, BOARD_COMMENT_PERSON, BOARD_LINES_ROOM, BOARD_TEMPLATE_PERSON, BOARD_WRITE_AGENT, BOARD_WRITE_OWNER,
   BOARD_WRITE_PERSON, BOARD_WRITE_ROOM,
 } from "../boards/limits.js";
-import { BOARD_DATA_SENTENCE, CARD_SCOPE_SENTENCE, MCP_PATH, SERVER_INSTRUCTIONS } from "./routes.js";
+import { BOARD_DATA_SENTENCE, CARD_SCOPE_SENTENCE, DATA_RULE_LINE, MCP_PATH, SERVER_INSTRUCTIONS } from "./routes.js";
 
 /** Timers a test fires by hand: a wait's timeout never runs on the real clock here. */
 class Timers {
@@ -180,8 +180,10 @@ describe("X1 board tools: the list", () => {
       const by = Object.fromEntries(tools.map((x) => [x.name, x]));
       const board = ["list_boards", "get_board", "get_card", "list_my_cards", "create_card", "update_card", "move_card", "archive_card", "take_card", "list_card_comments", "comment_on_card"];
       for (const name of board) expect(by[name], name).toBeDefined();
+      // The board sentence rides in the instructions; since 2026-12-04 each description carries only DATA_RULE_LINE.
       expect(c.getInstructions()).toBe(SERVER_INSTRUCTIONS);
-      for (const x of tools) expect(x.description, x.name).toContain(BOARD_DATA_SENTENCE);
+      expect(SERVER_INSTRUCTIONS).toContain(BOARD_DATA_SENTENCE);
+      for (const x of tools) expect(x.description, x.name).toContain(DATA_RULE_LINE);
       for (const name of board.filter((x) => x !== "list_boards")) expect(by[name].description, name).toContain(CARD_SCOPE_SENTENCE);
       // The fields the spec names: title, card body, comment body, board and column name, cardTitle.
       for (const word of ["`title`", "a card's `body`", "a comment's `body`", "a board's or a column's `name`", "`cardTitle`"]) {
@@ -623,10 +625,12 @@ describe("X1 board tools: what docs/AGENTS.md and the descriptions promise (revi
     const card = await personCard(o, board.board.id, { title: "chatty" });
     for (let i = 0; i < 4; i++) await ok(a, "comment_on_card", { cardId: card.id, body: `note ${i}` });
     const fifth = await tool(a, "comment_on_card", { cardId: card.id, body: "and another" });
-    expect(fifth.text).toBe('429: Waiting for a person {"retryAfter":60}');
+    // Since 2026-12-04 (outside agents' findings) `lifts` and `hint` ride beside retryAfter and say only a person lifts it.
+    expect(fifth.text).toBe(`429: Waiting for a person ${JSON.stringify(waitingForAPerson("card", 4).body)}`);
+    expect(fifth.text).toMatch(/"retryAfter":60/);
     tick(61_000);
     expect((await tool(a, "comment_on_card", { cardId: card.id, body: "after the wait" })).text).toBe(fifth.text); // waiting does not help
-    expect((await descriptions(a)).comment_on_card).toMatch(/do not retry it after `retryAfter`/);
+    expect((await descriptions(a)).comment_on_card).toMatch(/retrying won't help, whatever `retryAfter` says/);
     expect(guide()).toMatch(/`429: Waiting for a person` is the exception/);
   });
 

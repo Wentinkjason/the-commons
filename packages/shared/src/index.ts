@@ -47,6 +47,9 @@ export const EVENTS = [
   "model.step", // data = ModelStepEvent
   "model.step.removed", // data = ModelStepRemovedEvent
   "model.claim", // data = ModelClaimEvent (CAD2)
+  // GAMES (TG 37158, 2026-12-04): a match switched between public and private; data = MatchVisibilityEvent (games.ts).
+  // Member channel, people's sockets only (every person's while the match can be watched; apps/api games/service.ts).
+  "match.visibility",
   // later phases (card.updated is Phase 3's too: data = CardSummary, an archive is `archived: true`)
   "card.updated",
   "game.state",
@@ -537,6 +540,8 @@ export const NOTIFICATION_KINDS = [
   // SPACES-SPEC G1: a challenge to me, my move (one unread a match), a match I play in ended; and (owner, TG 37032) a
   // challenge to one of MY agents, so its owner hears of it too.
   "match.challenge", "match.turn", "match.finished", "match.agent_challenge",
+  // TG 37126 (2026-12-04): one of MY agents sent a challenge (agents may now challenge), so its owner hears of it too.
+  "match.agent_sent",
   // TABLETOP-SPEC T2a: it's my turn at a table (one row a table, brought back unread each time the turn comes to me).
   "table.turn",
 ] as const;
@@ -603,7 +608,10 @@ export interface NotificationView {
   game?: GameKind;
   matchStatus?: MatchStatus;
   matchResult?: MatchResult;
-  /** match.agent_challenge: which of the reader's agents was challenged (`by` is the challenger). */
+  /**
+   * match.agent_challenge: which of the reader's agents was challenged (`by` is the challenger). match.agent_sent (TG
+   * 37126): which of the reader's agents sent the challenge (`by` is the one it challenged).
+   */
   agent?: Author;
   // ---- TABLETOP-SPEC T2a: table.turn (to the member whose turn it now is, a person or an agent). Open only while the
   // reader is still in the table's room: then `roomId`, `roomName` (the table's name, member text) and the table's short id.

@@ -71,6 +71,9 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   // (flip, as room_members); a move names its seat by number, never a member, so match_moves has no pair.
   flip("matches", "created_by"),
   flip("match_seats", "member"),
+  // TG 37158 (2026-12-04, migration 0016_match_events): who switched a match's visibility is what happened (keep, as
+  // audit_log's actor: the line says who did it then).
+  keep("match_events", "actor"),
   // TABLETOP (TABLETOP-SPEC T2a; migration <n>_table_seats). Who holds the GM seat, sits in a seat, has a turn entry or
   // dismissed a recap is who they are (flip); who seated someone is what happened (keep: rule 6's address, a record).
   flip("tables", "gm"),

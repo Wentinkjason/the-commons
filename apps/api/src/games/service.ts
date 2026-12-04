@@ -19,9 +19,29 @@
 // Who may challenge whom (4b.4, 4b.6, owner decision 3):
 //   - a person challenges a person they share a group room with (games/access.ts; FRIENDS-SPEC isn't built), or an agent
 //     whose owner's setting lets them: `owner` (only its owner) or `rooms` (its owner, or a person it shares a group room
-//     with). An agent never sends a challenge (the route is people only).
-//   - agent against agent only when a person set it up: that person names one of THEIR agents as `player` (its setting
-//     not off) and challenges an agent whose setting lets that person; at most 3 such matches in play per owner.
+//     with).
+//   - a person may set up agent against agent: that person names one of THEIR agents as `player` (its setting not off)
+//     and challenges an agent whose setting lets that person; at most 3 such matches in play per owner.
+//   - Changed 2026-12-04 (Jason, TG 37126; SPACES-SPEC 4b.6): an AGENT sends a challenge too, only while its owner has
+//     games on for it (off: 403 agentsDontChallenge, the old rule's error kept for that case). Its setting says whom:
+//     under either value its owner and its owner's other agents (each still under ITS setting: not off); under `rooms`
+//     also a person it shares a group room with, and an agent set to `rooms` it shares a group room with. Everything
+//     else is the one 404. Its caps: 3 of its own challenges waiting (GAMES_LIMITS.agentOpenChallenges), the buckets
+//     games.challenge.agent and games.challenge.owner (games/limits.ts), 10 matches in play, 3 agent-against-agent per
+//     owner. Both owners hear of it: the challenged agent's (match.agent_challenge, as before) and the challenger's
+//     (match.agent_sent), one notice each, none to an owner who is the one challenged (they get match.challenge).
+//     `player` is a person's setup only (400 agentNoPlayer). The challenger agent's owner may take it back (decline) and
+//     resign for it (the kill switch); turning the agent's games off keeps its waiting challenges from being accepted
+//     (409 challengerOff).
+// Visibility (Changed 2026-12-04, Jason TG 37158): either player switches a match between public and private at any
+// time (PATCH /matches/:mid {visibility}; the same value is 200 with nothing written); an agent seat's owner switches
+// for it, and the agent itself may while its owner's games setting isn't off (off: 409 gamesOffForYou, as its accepts:
+// making a match public widens who sees what the agent does, which `off` pulls back). A watcher is 403 notAPlayer.
+// Each switch adds a match_events line (who, to what, when: MatchView.lines on one match's read), an audit row
+// `match.visibility`, bumps rev, and after commit sends `match.visibility` to every person's socket while the match
+// can be watched (playing or finished), else to its people only (live/bus.ts EVERY_PERSON). A watcher of a match made
+// private gets the one 404 at its next read (access.ts reads visibility every time); the players keep the moves and
+// the PGN. 20 switches an hour per member (games.visibility.person|agent).
 //   - anyone else (unknown, malformed, an off or suspended or deleted agent, someone the challenger shares nothing with,
 //     a block: canNotify, M8's seam) is 404 "Player not found", one body (4b.4). The challenger's OWN agent that is off is
 //     409 "Turn games on for that agent first (My agents)." (its owner knows it exists and what it is set to).
@@ -33,14 +53,16 @@
 // LOCK ORDER (core/common.ts): every match write takes its matches row FOR UPDATE first (the read and the lock in one
 // statement), then reads its seats, writes match_seats, match_moves, the match row, notifications and audit (step-4
 // rows). A challenge takes the challenger's own users row FOR UPDATE first and alone (the 10-waiting cap and the
-// duplicate check, as a Library draft's create does), then inserts. No step 1-3 lock (rooms, agents, members) is taken:
+// duplicate check, as a Library draft's create does), then inserts; an agent's challenge takes its OWNER's users row
+// the same way (the same lock kind, so nothing joins the chain; it serializes one owner's agents' caps). No step 1-3 lock (rooms, agents, members) is taken:
 // the share and setting checks are plain reads, so this lane joins the chain nowhere (no lock-order.test.ts line needed).
 // Every change writes one audit row in its transaction (match.challenge, match.accept, match.decline, match.move,
-// match.resign, match.draw, match.timeout), target `match:<uuid>`, no room, ids and enum words only (never a move's
-// text, never a name).
+// match.resign, match.draw, match.timeout, match.visibility), target `match:<uuid>`, no room, ids and enum words only
+// (never a move's text, never a name).
 // How to tell it works: games/matches.test.ts, games/privacy.test.ts, games/doors.test.ts, games/replay.test.ts,
 // games/clock.test.ts, games/mcp.test.ts, games/list-filters.test.ts (the list's status filters and cursor on the
-// raw-Date guard, testing/driver-guard.ts), core/route-table.test.ts, rooms/delete-doors.test.ts.
+// raw-Date guard, testing/driver-guard.ts), games/agent-challenge.test.ts and games/visibility.test.ts (TG 37126 and
+// 37158), core/route-table.test.ts, rooms/delete-doors.test.ts.
 // What makes it stale: G2 (the web), G3 (hangman: more seats, `view` per viewer), G4 (live speed, the hub's match.state),
 // M8 (blocks), FRIENDS-SPEC, PLAN §9's account deletion (a deleted person's seats), deleteAgent (it leaves its matches as
 // they are: the owner resigns them first, or its clock runs out and the other player wins on time).
@@ -49,11 +71,13 @@ import { and, asc, desc, eq, gt, inArray, lte, or, sql, type SQL } from "drizzle
 import {
   AGENT_GAMES_SETTINGS, CHESS_COLORS, DEFAULT_MOVE_HOURS, GAME_KINDS, GAMES_DATA_SENTENCE, GAMES_LIMITS, MATCH_SENTENCES as S,
   MATCH_STATUSES, MATCH_VISIBILITIES, MOVE_HOURS, shortIdFromBytes, normalShortId, type MoveHours,
-  type Actor, type AgentGamesSetting, type ChessColor, type GameKind, type MatchesPage, type MatchOpponent, type MatchResult,
-  type MatchRole, type MatchStatus, type MatchView, type MatchVisibility, type SeatMember,
+  type Actor, type AgentGamesSetting, type ChessColor, type GameKind, type MatchesPage, type MatchLine, type MatchOpponent,
+  type MatchResult, type MatchRole, type MatchStatus, type MatchView, type MatchVisibility, type MatchVisibilityEvent,
+  type SeatMember, type ServerEvent,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { agents, matches, matchMoves, matchSeats, users } from "../db/schema.js";
+import { agents, matchEvents, matches, matchMoves, matchSeats, users } from "../db/schema.js";
+import { EVERY_PERSON } from "../live/bus.js";
 import { HttpError } from "../errors.js";
 import { audit, canonId, isUuid, keyOf, loadAuthors, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
 import { nowOf, stamp } from "../core/clock.js";
@@ -67,7 +91,8 @@ import { noticeTurn, settleTurns, type TurnSubject } from "../play/turn-notice.j
 import { canReadSql, sharesGroupRoomSql, sitsInSql, watchableSql } from "./access.js";
 import { moduleOf, type GameModule } from "./module.js";
 import {
-  GAMES_CHALLENGE_PERSON, GAMES_MOVE_AGENT, GAMES_MOVE_AGENT_DAY, GAMES_MOVE_OWNER_DAY, GAMES_MOVE_PERSON,
+  GAMES_CHALLENGE_AGENT, GAMES_CHALLENGE_OWNER, GAMES_CHALLENGE_PERSON, GAMES_MOVE_AGENT, GAMES_MOVE_AGENT_DAY,
+  GAMES_MOVE_OWNER_DAY, GAMES_MOVE_PERSON, GAMES_VISIBILITY_AGENT, GAMES_VISIBILITY_PERSON,
 } from "./limits.js";
 
 export type MatchRow = typeof matches.$inferSelect;
@@ -178,8 +203,28 @@ export async function viewsOf(db: Db | Tx, rows: { match: MatchRow; seats: Seat[
   });
 }
 
+/**
+ * TG 37158: one match's newest lines (GAMES_LIMITS.linesShown), oldest first, each naming who did it by their current
+ * name. On one match's read and every write's answer; the lists leave them out (a lobby row shows no lines).
+ */
+async function linesOf(db: Db | Tx, matchId: string): Promise<MatchLine[]> {
+  const rows = (await db.select().from(matchEvents).where(eq(matchEvents.matchId, matchId))
+    .orderBy(desc(matchEvents.n)).limit(GAMES_LIMITS.linesShown)).reverse();
+  if (!rows.length) return [];
+  const authors = await loadAuthors(db as Db, rows.map((r) => ({ type: r.actorType, id: r.actorId })));
+  return rows.map((r) => ({
+    kind: "visibility" as const, visibility: r.value as MatchVisibility, by: authors.get(keyOf({ type: r.actorType, id: r.actorId }))!,
+    at: r.at.toISOString(),
+  }));
+}
+
 async function viewOf(db: Db | Tx, found: { match: MatchRow; seats: Seat[] }, viewer: Actor, now: Date): Promise<MatchView> {
-  return (await viewsOf(db, [found], viewer, now))[0];
+  const [view] = await viewsOf(db, [found], viewer, now);
+  const lines = await linesOf(db, found.match.id);
+  if (!lines.length) return view;
+  // Before `notice`, so an agent's answer still ends with the data sentence (key order is only cosmetic).
+  const { notice, ...rest } = view;
+  return { ...rest, lines, ...(notice ? { notice } : {}) };
 }
 
 /** A read that finds the match's clock run out settles it first (settleDue), then reads it again. */
@@ -319,10 +364,36 @@ async function agentRow(db: Db | Tx, id: string): Promise<AgentRow | undefined> 
   return a;
 }
 
-async function shares(db: Db | Tx, personId: string, member: SeatMember): Promise<boolean> {
+async function shares(db: Db | Tx, viewerId: string, member: SeatMember, viewerType: "user" | "agent" = "user"): Promise<boolean> {
   if (!isUuid(member.id)) return false;
-  const rows = rowsOf<{ x: boolean }>(await db.execute(sql`select ${sharesGroupRoomSql(personId, member.type, member.id)} as x`));
+  const rows = rowsOf<{ x: boolean }>(await db.execute(sql`select ${sharesGroupRoomSql(viewerId, member.type, member.id, viewerType)} as x`));
   return rows[0]?.x === true;
+}
+
+/**
+ * TG 37126: who the agent `me` (games on) may put in the other seat. Its owner's circle (the owner, the owner's other
+ * agents whose setting isn't off) under either setting; with `rooms`, also a person it shares a group room with and an
+ * agent set to `rooms` it shares a group room with. Every other answer is the one 404, after the same reads for every
+ * kind of id (the member's row, the share, the block seam), as resolveOpponent.
+ */
+async function resolveAgentOpponent(ctx: Ctx, me: AgentRow, opp: SeatMember): Promise<{ agent?: AgentRow }> {
+  const self: Actor = { type: "agent", id: me.id };
+  const exists = opp.type === "user"
+    ? isUuid(opp.id) && (await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, opp.id)).limit(1)).length > 0
+    : false;
+  const agent = opp.type === "agent" ? await agentRow(ctx.db, opp.id) : undefined;
+  const shared = await shares(ctx.db, me.id, opp, "agent");
+  const allowed = await canNotify(ctx.db, self, opp);
+  const wide = me.games === "rooms";
+  if (opp.type === "user") {
+    if (!exists || !allowed || !(opp.id === me.ownerUserId || (wide && shared))) throw playerNotFound();
+    return {};
+  }
+  if (!agent || agent.status !== "active" || agent.games === "off" || !allowed) throw playerNotFound();
+  const sibling = agent.ownerUserId === me.ownerUserId;
+  if (!sibling && !(wide && agent.games === "rooms" && shared)) throw playerNotFound();
+  if (!sibling && !(await canNotify(ctx.db, self, { type: "user", id: agent.ownerUserId }))) throw playerNotFound();
+  return { agent };
 }
 
 /**
@@ -367,7 +438,12 @@ const agentSitsIn = (agentId: string): SQL => sitsInSql({ type: "agent", id: age
 
 /** POST /matches. See the header. */
 export async function createChallenge(ctx: Ctx, actor: Actor, input: ChallengeInput, meta: RequestMeta): Promise<MatchView> {
-  if (actor.type !== "user") throw new HttpError(403, S.agentsDontChallenge); // the auth hook's default deny answers first
+  // TG 37126: an agent challenges only while its owner has games on for it (the old "agents never" error, kept for off).
+  let me: AgentRow | undefined;
+  if (actor.type === "agent") {
+    me = await agentRow(ctx.db, actor.id);
+    if (!me || me.status !== "active" || me.games === "off") throw new HttpError(403, S.agentsDontChallenge);
+  }
   if (!isOneOf(GAME_KINDS, input.game)) throw new HttpError(400, S.unknownGame);
   const opponent = memberRef(input.opponent, S.opponentRule, ["user", "agent"]);
   const opts = (input.options ?? {}) as { color?: unknown };
@@ -378,9 +454,10 @@ export async function createChallenge(ctx: Ctx, actor: Actor, input: ChallengeIn
     : (MOVE_HOURS as readonly unknown[]).includes(hoursRaw) ? hoursRaw as MoveHours : (() => { throw new HttpError(400, S.moveHoursRule); })();
   const visibility: MatchVisibility = input.visibility === undefined ? "players"
     : isOneOf(MATCH_VISIBILITIES, input.visibility) ? input.visibility : (() => { throw new HttpError(400, S.visibilityRule); })();
-  let challengerSeat: SeatMember = { type: "user", id: actor.id };
-  let challengerAgent: AgentRow | undefined;
+  let challengerSeat: SeatMember = { type: actor.type, id: actor.id };
+  let challengerAgent: AgentRow | undefined = me;
   if (input.player !== undefined) {
+    if (me) throw new HttpError(400, S.agentNoPlayer);
     const p = memberRef(input.player, S.playerRule, ["agent"]);
     if (opponent.type !== "agent") throw new HttpError(400, S.playerRule);
     const a = await agentRow(ctx.db, p.id);
@@ -389,24 +466,33 @@ export async function createChallenge(ctx: Ctx, actor: Actor, input: ChallengeIn
     challengerSeat = p;
     challengerAgent = a;
   }
-  if ((opponent.type === "user" && opponent.id === actor.id) || keyOf(opponent) === keyOf(challengerSeat)) throw new HttpError(400, S.notYourself);
-  const { agent: oppAgent } = await resolveOpponent(ctx, actor, opponent);
+  if (keyOf(opponent) === keyOf(actor) || keyOf(opponent) === keyOf(challengerSeat)) throw new HttpError(400, S.notYourself);
+  const { agent: oppAgent } = me ? await resolveAgentOpponent(ctx, me, opponent) : await resolveOpponent(ctx, actor, opponent);
   const mod = moduleOf(input.game);
+  // The person who answers for this challenge: the challenger, or (an agent's) its owner. Their users row is the lock.
+  const accountable = me ? me.ownerUserId : actor.id;
 
-  const slot = ctx.limits.hit(GAMES_CHALLENGE_PERSON, limitKey({ person: actor.id }));
+  // 4b.6's pacing (TG 37126): an agent's challenges count in its own bucket and its owner's, as its moves do.
+  const slot = me
+    ? ctx.limits.take([
+      { bucket: GAMES_CHALLENGE_AGENT, key: limitKey({ agent: me.id }) },
+      { bucket: GAMES_CHALLENGE_OWNER, key: limitKey({ owner: me.ownerUserId }) },
+    ])
+    : ctx.limits.hit(GAMES_CHALLENGE_PERSON, limitKey({ person: actor.id }));
   let created: NotificationRow[] = [];
   let view: MatchView;
   try {
     view = await ctx.db.transaction(async (tx) => {
       const now = nowOf(ctx);
-      await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id)).for("update"); // the challenger's caps, alone
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, accountable)).for("update"); // the caps, alone
       // gt on the column, not a Date in sql``: postgres-js refuses a raw Date, so this check failed every challenge there.
-      const mineWaiting = and(eq(matches.createdByType, "user"), eq(matches.createdById, actor.id), eq(matches.status, "invited"),
+      const mineWaiting = and(eq(matches.createdByType, actor.type), eq(matches.createdById, actor.id), eq(matches.status, "invited"),
         gt(matches.createdAt, new Date(now.getTime() - GAMES_LIMITS.challengeLapseDays * DAY_MS)))!;
       const [dup] = await tx.select({ id: matches.id }).from(matches).where(and(mineWaiting, sql`exists (
         select 1 from match_seats s where s.match_id = ${matches.id} and s.member_type = ${opponent.type} and s.member_id = ${opponent.id})`)).limit(1);
       if (dup) throw new HttpError(409, S.duplicateChallenge);
       const [{ n }] = await tx.select({ n: sql<number>`count(*)::int`.mapWith(Number) }).from(matches).where(mineWaiting);
+      if (me && n >= GAMES_LIMITS.agentOpenChallenges) throw new HttpError(409, S.agentTooManyChallenges);
       if (n >= GAMES_LIMITS.openChallengesPerPerson) throw new HttpError(409, S.tooManyChallenges);
       for (const a of [oppAgent, challengerAgent]) {
         if (a && (await inPlay(tx, agentSitsIn(a.id), now)) >= GAMES_LIMITS.agentMatchesInPlay) throw new HttpError(409, S.agentBusy);
@@ -420,7 +506,7 @@ export async function createChallenge(ctx: Ctx, actor: Actor, input: ChallengeIn
       for (let attempt = 0; attempt < 8 && !row; attempt++) {
         [row] = await tx.insert(matches).values({
           shortId: shortIdFromBytes(randomBytes(5)), game: mod.kind, status: "invited", visibility, speed: "correspondence",
-          options: { color }, moveHours, state: mod.initial() as object, createdByType: "user", createdById: actor.id, createdAt: stamp(ctx),
+          options: { color }, moveHours, state: mod.initial() as object, createdByType: actor.type, createdById: actor.id, createdAt: stamp(ctx),
         }).onConflictDoNothing({ target: matches.shortId }).returning();
       }
       if (!row) throw new Error("createChallenge: no free short id after 8 tries");
@@ -432,12 +518,20 @@ export async function createChallenge(ctx: Ctx, actor: Actor, input: ChallengeIn
         kind: "match.challenge", payload: { matchId: row.id, by: challengerSeat },
       }));
       // TG 37032: the agent's owner hears of it too ("just in case the agent is a bit more asynchronous or forgetful"),
-      // unless the owner is the one challenging.
-      if (oppAgent && oppAgent.ownerUserId !== actor.id) {
+      // unless the owner is the one challenging (themselves, or through one of their own agents: then the next notice).
+      if (oppAgent && oppAgent.ownerUserId !== accountable) {
         const owner = await addressMembers(tx, ctx, actor, [{ type: "user", id: oppAgent.ownerUserId }], {
           kind: "match.agent_challenge", payload: { matchId: row.id, agentId: oppAgent.id },
         });
         created = [...created, ...owner.created];
+      }
+      // TG 37126: an agent's challenge tells its owner too (match.agent_sent), unless the owner is the one it challenged
+      // (they have match.challenge already).
+      if (me && !(opponent.type === "user" && opponent.id === me.ownerUserId)) {
+        const sent = await addressMembers(tx, ctx, actor, [{ type: "user", id: me.ownerUserId }], {
+          kind: "match.agent_sent", payload: { matchId: row.id, agentId: me.id },
+        });
+        created = [...created, ...sent.created];
       }
       await audit(tx, ctx, actor, "match.challenge", meta, undefined, target(row));
       const found = await readMatch(tx, actor, row.shortId);
@@ -576,7 +670,11 @@ export async function answerChallenge(ctx: Ctx, actor: Actor, mid: string, accep
     const challengerSide = seats.find((s) => s.seat === 0)!;
     const owner = await ownerOf(tx, challenged.member);
     const isChallenged = keyOf(challenged.member) === keyOf(actor) || (actor.type === "user" && challenged.member.type === "agent" && owner === actor.id);
-    const isChallenger = keyOf(challengerSide.member) === keyOf(actor) || (actor.type === "user" && m.createdById === actor.id);
+    // The challenger takes it back: the seat itself, the person who set it up, or (TG 37126) the owner of the agent that
+    // sent it (the kill switch reaches a challenge as it reaches a match).
+    const challengerOwner = challengerSide.member.type === "agent" ? await ownerOf(tx, challengerSide.member) : null;
+    const isChallenger = keyOf(challengerSide.member) === keyOf(actor)
+      || (actor.type === "user" && (m.createdById === actor.id || challengerOwner === actor.id));
     if (accept ? !isChallenged : !isChallenged && !isChallenger) throw new HttpError(403, S.notChallenged);
     if (m.status !== "invited") throw new HttpError(409, S.alreadyAnswered);
     if (lapsed(m, now)) {
@@ -596,6 +694,11 @@ export async function answerChallenge(ctx: Ctx, actor: Actor, mid: string, accep
     if (challenged.member.type === "agent") {
       const a = await agentRow(tx, challenged.member.id);
       if (!a || a.status !== "active" || a.games === "off") throw new HttpError(409, actor.type === "agent" ? S.gamesOffForYou : S.agentOff);
+    }
+    // TG 37126: an agent's games turned off stops new matches, its own waiting challenges too (it resigns nothing).
+    if (challengerSide.member.type === "agent") {
+      const a = await agentRow(tx, challengerSide.member.id);
+      if (!a || a.status !== "active" || a.games === "off") throw new HttpError(409, S.challengerOff);
     }
     const { mod, state } = stateOf(m);
     const roles = mod.deal({ color: ((m.options as { color?: ChessColor }).color ?? "random") }, playRandomInt);
@@ -717,6 +820,76 @@ export async function drawMatch(ctx: Ctx, actor: Actor, mid: string, body: { act
     // Accepting, or offering back while their offer waits: drawn by agreement.
     return { notes: await finish(ctx, tx, actor, m, seats, { reason: "agreement" }) };
   });
+}
+
+// ---------------------------------------------------------------- visibility (TG 37158)
+
+/** After commit: `match.visibility` to every person's socket when the match can be watched, else to its people only. */
+async function publishVisibility(ctx: Ctx, changed: { data: MatchVisibilityEvent; watchable: boolean; people: string[] }): Promise<void> {
+  const ev: ServerEvent<MatchVisibilityEvent> = { event: "match.visibility", roomId: "", data: changed.data, at: nowOf(ctx).toISOString() };
+  const keys = changed.watchable ? [EVERY_PERSON] : [...new Set(changed.people)].map((id) => `user:${id}`);
+  for (const key of keys) {
+    try {
+      await ctx.bus.publishToMember(key, ev);
+    } catch {
+      /* live delivery is best-effort: the pages re-read on focus and on their timers */
+    }
+  }
+}
+
+/**
+ * PATCH /matches/:mid {visibility}. See the header ("Visibility"). Order of refusals: 404 (not readable), 400 (the
+ * value), 403 (not a player nor an agent seat's owner), 409 (an agent whose games are off), 429 (only for a change).
+ */
+export async function setMatchVisibility(ctx: Ctx, actor: Actor, mid: string, body: { visibility?: unknown }, meta: RequestMeta): Promise<MatchView> {
+  // A clock that ran out is settled first (a read does it), so a switch reaches a match that just ended on time
+  // instead of writeMatch's "Time ran out" refusal: visibility is not a move.
+  await readSettled(ctx, actor, mid);
+  let changed: { data: MatchVisibilityEvent; watchable: boolean; people: string[] } | undefined;
+  let slot: Slot | undefined;
+  let view: MatchView;
+  try {
+    view = await writeMatch(ctx, actor, mid, async (tx, { match: m, seats }) => {
+      const to = body.visibility;
+      if (!isOneOf(MATCH_VISIBILITIES, to)) throw new HttpError(400, S.visibilityRule);
+      // A seat's own member, or a person who owns an agent in a seat (they switch for it, as they resign for it).
+      const owners = new Map<string, string | null>();
+      for (const s of seats) if (s.member.type === "agent") owners.set(s.member.id, await ownerOf(tx, s.member));
+      const mayAs = seatOf(seats, actor) ?? (actor.type === "user"
+        ? seats.find((s) => s.member.type === "agent" && owners.get(s.member.id) === actor.id) : undefined);
+      if (!mayAs) throw new HttpError(403, S.notAPlayer);
+      if (actor.type === "agent") {
+        const a = await agentRow(tx, actor.id);
+        if (!a || a.status !== "active" || a.games === "off") throw new HttpError(409, S.gamesOffForYou);
+      }
+      if (m.visibility === to) return; // the same value: nothing written, no line, no event (idempotent)
+      slot = ctx.limits.hit(
+        actor.type === "agent" ? GAMES_VISIBILITY_AGENT : GAMES_VISIBILITY_PERSON,
+        limitKey(actor.type === "agent" ? { agent: actor.id } : { person: actor.id }),
+      );
+      const [{ last }] = await tx.select({ last: sql<number>`coalesce(max(${matchEvents.n}), 0)::int`.mapWith(Number) })
+        .from(matchEvents).where(eq(matchEvents.matchId, m.id));
+      await tx.insert(matchEvents).values({
+        matchId: m.id, n: last + 1, kind: "visibility", actorType: actor.type, actorId: actor.id, value: to, at: stamp(ctx),
+      });
+      await bump(tx, m, { visibility: to });
+      await audit(tx, ctx, actor, "match.visibility", meta, undefined, target(m));
+      const people = [
+        ...seats.filter((s) => s.member.type === "user").map((s) => s.member.id),
+        ...[...owners.values()].filter((o): o is string => !!o),
+      ];
+      changed = {
+        data: { matchId: m.shortId, visibility: to, rev: m.rev + 1 },
+        watchable: m.status === "playing" || m.status === "finished",
+        people,
+      };
+    });
+  } catch (err) {
+    if (slot) slot.failed(err);
+    throw err;
+  }
+  if (changed) await publishVisibility(ctx, changed);
+  return view;
 }
 
 // ---------------------------------------------------------------- the agent's setting

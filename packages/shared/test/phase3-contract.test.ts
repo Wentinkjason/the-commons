@@ -23,9 +23,9 @@ describe("Phase 3 contract (C0b)", () => {
     // file.removed: UPLOADS-SPEC F1a (files-contract.test.ts), after Phase 3's.
     // match.*: SPACES-SPEC G1 (games-contract in games.test.ts).
     expect([...NOTIFICATION_KINDS].sort()).toEqual([
-      "card.assigned", "card.comment", "card.mention", "file.removed", "library.publish_request", "match.agent_challenge", "match.challenge", "match.finished",
-      "match.turn", "mention", "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
-    ]);
+      "card.assigned", "card.comment", "card.mention", "file.removed", "library.publish_request", "match.agent_challenge", "match.agent_sent",
+      "match.challenge", "match.finished", "match.turn", "mention", "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
+    ]); // match.agent_sent: TG 37126 (2026-12-04), an owner's agent sent a challenge
     expect([...SYSTEM_LINE_KINDS].sort()).toEqual([
       "board.created", "card.archived", "card.assigned", "card.created", "card.moved", "dice.rolled", "doc.created", "doc.deleted",
       "doc.edited", "doc.restored", "model.built", "model.kept",

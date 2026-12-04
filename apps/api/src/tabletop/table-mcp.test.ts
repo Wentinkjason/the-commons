@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { NO_TABLE_YET, PLAY_SENTENCES, TABLE_LIMITS, TABLE_SENTENCES as S, type TableView } from "@commons/shared";
+import { AGENT_TABLE_SENTENCES, NO_TABLE_YET, PLAY_SENTENCES, TABLE_LIMITS, TABLE_SENTENCES as S, type TableView } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
@@ -124,6 +124,10 @@ describe("docs/AGENTS.md: Sitting at a table", () => {
       "`end_turn(roomId, expectTurn)`", "`POST /api/v1/tables/:tid/turn/next`",
       S.askToBeSeated, PLAY_SENTENCES.staleTurn, S.notYourTurn, S.paused, S.data,
       `${TABLE_LIMITS.agentWritesPerMinute} table writes a minute`, "1,000 a day", `${TABLE_LIMITS.ownerRoomWritesPerMinute} a minute at one table`,
+      // TG 37126 (2026-12-04): open_table, with its gates in the code's words and numbers.
+      "`open_table(name)`", "`POST /api/v1/tables`", `403: ${AGENT_TABLE_SENTENCES.off}`, `400: ${AGENT_TABLE_SENTENCES.privateOnly}`,
+      `409: ${AGENT_TABLE_SENTENCES.tooMany}`, `At most ${TABLE_LIMITS.agentOpenTables} tables you opened at once`,
+      `and ${TABLE_LIMITS.agentTablesPerDay} a day`,
     ]) expect(section, want).toContain(want);
   });
 });

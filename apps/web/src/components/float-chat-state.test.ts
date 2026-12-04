@@ -10,8 +10,8 @@
 import { describe, expect, it } from "vitest";
 import type { RoomSummary } from "@commons/shared";
 import {
-  BAR_H, BIG_STEP, CLOSED, EDGE, MIN_H, MIN_W, START_H, START_W, STEP, arrowStep, barRect, clampRect, drawerHeight, floatChatKey,
-  isPhoneWidth, moveRect, optionText, parseFloatChat, pickerGroups, readFloatChat, resizeRect, roomLabel, startRect, startRoom,
+  BAR_H, BIG_STEP, CLOSED, EDGE, EDGES, MIN_H, MIN_W, START_H, START_W, STEP, arrowStep, barRect, clampRect, drawerHeight, floatChatKey,
+  isPhoneWidth, moveRect, optionText, parseFloatChat, pickerGroups, readFloatChat, resizeEdge, resizeRect, roomLabel, startRect, startRoom,
   writeFloatChat, type Rect, type Viewport,
 } from "./float-chat-state";
 
@@ -101,6 +101,52 @@ describe("the panel's place and size", () => {
     expect(resizeRect(start, 120, 80, DESK)).toEqual({ x: 600, y: 200, w: 500, h: 580 });
     expect(resizeRect(start, -1000, -1000, DESK)).toEqual({ x: 600, y: 200, w: MIN_W, h: MIN_H });
     expect(resizeRect(start, 5000, 5000, DESK)).toEqual({ x: 600, y: 200, w: 1440 - 600, h: 900 - 200 });
+  });
+
+  // 2026-12-04: any edge or corner (the owner: the pop-out chat "needs to have the ability to be resized").
+  it("resizes from the left and top edges: that edge follows the pointer, the opposite one stays put", () => {
+    const start = { x: 600, y: 200, w: 380, h: 500 };
+    expect(resizeEdge(start, "w", -100, 999, DESK)).toEqual({ x: 500, y: 200, w: 480, h: 500 }); // dy ignored
+    expect(resizeEdge(start, "w", 50, 0, DESK)).toEqual({ x: 650, y: 200, w: 330, h: 500 });
+    expect(resizeEdge(start, "n", 999, -150, DESK)).toEqual({ x: 600, y: 50, w: 380, h: 650 }); // dx ignored
+    expect(resizeEdge(start, "n", 0, 120, DESK)).toEqual({ x: 600, y: 320, w: 380, h: 380 });
+    // The right edge (x + w) and the bottom (y + h) never moved.
+    for (const [e, dx, dy] of [["w", -100, 0], ["w", 50, 0], ["n", 0, -150], ["n", 0, 120], ["nw", -40, -30]] as const) {
+      const r = resizeEdge(start, e, dx, dy, DESK);
+      expect(r.x + r.w).toBe(980);
+      expect(r.y + r.h).toBe(700);
+    }
+  });
+
+  it("the left and top edges stop at the window's edge and at the minimum size, without moving the far edge", () => {
+    const start = { x: 600, y: 200, w: 380, h: 500 };
+    expect(resizeEdge(start, "w", -5000, 0, DESK)).toEqual({ x: 0, y: 200, w: 980, h: 500 });
+    expect(resizeEdge(start, "w", 5000, 0, DESK)).toEqual({ x: 980 - MIN_W, y: 200, w: MIN_W, h: 500 });
+    expect(resizeEdge(start, "n", 0, -5000, DESK)).toEqual({ x: 600, y: 0, w: 380, h: 700 });
+    expect(resizeEdge(start, "n", 0, 5000, DESK)).toEqual({ x: 600, y: 700 - MIN_H, w: 380, h: MIN_H });
+  });
+
+  it("the right and bottom edges alone change one side; corners change two", () => {
+    const start = { x: 600, y: 200, w: 380, h: 500 };
+    expect(resizeEdge(start, "e", 70, 999, DESK)).toEqual({ x: 600, y: 200, w: 450, h: 500 });
+    expect(resizeEdge(start, "s", 999, 40, DESK)).toEqual({ x: 600, y: 200, w: 380, h: 540 });
+    expect(resizeEdge(start, "e", 5000, 0, DESK)).toEqual({ x: 600, y: 200, w: 840, h: 500 });
+    expect(resizeEdge(start, "se", 70, 40, DESK)).toEqual(resizeRect(start, 70, 40, DESK));
+    expect(resizeEdge(start, "nw", -40, -30, DESK)).toEqual({ x: 560, y: 170, w: 420, h: 530 });
+    expect(resizeEdge(start, "ne", 40, -30, DESK)).toEqual({ x: 600, y: 170, w: 420, h: 530 });
+    expect(resizeEdge(start, "sw", -40, 30, DESK)).toEqual({ x: 560, y: 200, w: 420, h: 530 });
+  });
+
+  it("every edge's answer is wholly inside the window and at least the minimum, whatever the drag", () => {
+    const start = { x: 30, y: 20, w: 380, h: 500 };
+    for (const e of EDGES) {
+      for (const [dx, dy] of [[-9999, -9999], [9999, 9999], [-9999, 9999], [9999, -9999], [3, -7]]) {
+        const r = resizeEdge(start, e, dx, dy, DESK);
+        expect(inside(r, DESK), `${e} ${dx},${dy}`).toBe(true);
+        expect(r.w).toBeGreaterThanOrEqual(MIN_W);
+        expect(r.h).toBeGreaterThanOrEqual(MIN_H);
+      }
+    }
   });
 
   it("steps by arrow keys, further with Shift, and ignores other keys", () => {

@@ -117,6 +117,19 @@ describe("the mock's seeded GAMES", () => {
     expect(v.result).toMatchObject({ winner: "white", winnerSeat: 0, reason: "resignation" });
   });
 
+  // TG 37158: who can watch, switched by a player at any time; a line names who did it; a watcher can't switch.
+  it("a player makes a match public then private, each a line; the same value changes nothing; a watcher is refused", async () => {
+    const { api } = setup();
+    const before = await api.getMatch("R3NM4TCH");
+    const pub = await api.setMatchVisibility("R3NM4TCH", "public");
+    expect(pub).toMatchObject({ visibility: "public", rev: before.rev + 1, lines: [{ kind: "visibility", visibility: "public", by: { id: me.id } }] });
+    expect((await api.setMatchVisibility("R3NM4TCH", "public")).rev).toBe(pub.rev);
+    const back = await api.setMatchVisibility("R3NM4TCH", "players");
+    expect(back.lines!.map((l) => l.visibility)).toEqual(["public", "players"]);
+    expect((await api.listMatches({ public: true })).matches.map((m) => m.id)).not.toContain("R3NM4TCH");
+    await expect(api.setMatchVisibility("W4TCH8B7", "players")).rejects.toMatchObject({ status: 403, message: "Only the players can do that." });
+  });
+
   it("PGN with the players' names and the result", async () => {
     const { api } = setup();
     const { text, filename } = await api.matchPgn("9XNDGM3W");

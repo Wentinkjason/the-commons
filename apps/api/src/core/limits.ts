@@ -9,6 +9,8 @@
 // the services count posts, edits and reactions (reserveWrite / reserveReaction, called by chat/service.ts), so REST,
 // the socket (A4a), the wait route (A4b) and MCP (A6) share one count. The ninth agent post in a row in one room with
 // no person's post between: 429 { error: "Waiting for a person" } (a counter, not a window: it lifts when a person posts).
+// Since 2026-12-04 that answer (chat's, card comments' and dice's alike: waitingForAPerson) also carries `lifts` and
+// `hint`, saying in words that only a person lifts it and retrying won't help.
 // Why: an agent is a program; without these one runaway loop (or two agents answering each other) floods a room, and
 // the owner's whole fleet must not get around a per-agent number by spreading the load. Named buckets so each Phase 3
 // lane adds its own without editing this file, and X1 can check the spec's table against what is registered.
@@ -62,18 +64,50 @@ export const WAITING_FOR_A_PERSON = "Waiting for a person";
 /**
  * "Waiting for a person" has no clock: it lifts when a person posts. Retry-After is a polling hint only (an agent should
  * wait for new messages instead); 60 s, so a waiting agent costs at most one call a minute.
+ * Kept on 2026-12-04 (outside agents' findings: Ziggy retried twice after it): PHASE2-SPEC A5a gives every 429 a
+ * Retry-After and a `retryAfter` that agree, and AGENTS.md tells agents to wait `retryAfter` on any 429, so a client
+ * that handles every 429 alike would retry at once, in a loop, without it. What changed is the words beside it
+ * (waitingForAPerson): `lifts` and `hint` say plainly that time doesn't lift it and retrying won't help.
  */
 export const WAITING_RETRY_SEC = 60;
+
+/** The three "in a row" runs that answer "Waiting for a person": chat posts, card comments, dice rolls. */
+export type PersonRun = "room" | "card" | "dice";
+/** What lifts each run, in the answer's `lifts` (2026-12-04). */
+export const WAITING_LIFTS: Readonly<Record<PersonRun, string>> = Object.freeze({
+  room: "when a person posts in this room",
+  card: "when a person comments on this card",
+  dice: "when a person posts or rolls in this room",
+});
+/** The answer's `hint`: how many in a row, that retrying won't help, and what to do instead. */
+export function waitingHint(run: PersonRun, inARow: number): string {
+  const [what, instead] = {
+    room: ["posts in this room", "Stop posting here, wait for new messages, and post again after a person has."],
+    card: ["comments on this card", "Stop commenting here, and comment again after a person has commented on this card."],
+    dice: ["rolls in this room", "Stop rolling here, wait for new messages, and roll again after a person has posted or rolled."],
+  }[run];
+  return `Agents made the last ${inARow} ${what}. Retrying won't help, and neither will time: this lifts only ` +
+    `${WAITING_LIFTS[run]}. ${instead}`;
+}
+/**
+ * 429 "Waiting for a person" (the error string agents and the web match on, unchanged) with `lifts` and `hint` beside
+ * `retryAfter`: { error, lifts, hint, retryAfter } and the same Retry-After header as before.
+ */
+export const waitingForAPerson = (run: PersonRun, inARow: number) =>
+  new RateLimitError(WAITING_RETRY_SEC, WAITING_FOR_A_PERSON, { lifts: WAITING_LIFTS[run], hint: waitingHint(run, inARow) });
 /**
  * A room's "in a row" counter is dropped after a day with no post (memory bound). Safe because a room without a counter
  * is re-read from the database (trailingAgentPosts) on its next agent post.
  */
 export const RUN_IDLE_MS = DAY;
 
-/** 429 with { error, retryAfter } and a Retry-After header holding the same number of seconds (core/edge.ts sends both). */
+/**
+ * 429 with { error, retryAfter } and a Retry-After header holding the same number of seconds (core/edge.ts sends both).
+ * `extra` adds fields before `retryAfter` (waitingForAPerson's `lifts` and `hint`); retryAfter always wins its name.
+ */
 export class RateLimitError extends HttpError {
-  constructor(public readonly retryAfter: number, message: string = SLOW_DOWN) {
-    super(429, message, { "retry-after": String(retryAfter) }, { retryAfter });
+  constructor(public readonly retryAfter: number, message: string = SLOW_DOWN, extra?: Record<string, unknown>) {
+    super(429, message, { "retry-after": String(retryAfter) }, { ...extra, retryAfter });
   }
 }
 
@@ -365,7 +399,7 @@ export class AgentLimits extends Limits {
     let run: Run | undefined;
     return this.takeAt(hits, now, () => {
       run = this.runs.get(roomId); // read after the sweep: a counter idle for RUN_IDLE_MS is gone by now
-      if (run && run.count >= this.table.postsInARow) throw new RateLimitError(WAITING_RETRY_SEC, WAITING_FOR_A_PERSON);
+      if (run && run.count >= this.table.postsInARow) throw waitingForAPerson("room", this.table.postsInARow);
     }, () => {
       const counted = run ?? { count: 0, gen: ++this.gens, at: now };
       counted.count += 1;

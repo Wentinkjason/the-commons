@@ -36,6 +36,9 @@ describe("the bell's match lines", () => {
     expect(matchLine(n("match.finished", false, { matchId: "M", by: sam }))).toEqual({ who: "Your chess match", did: "with", where: "Sam ended" });
     expect(matchLine(n("match.agent_challenge", false, { matchId: "M", by: sam, agent: { type: "agent", id: "a", name: "Ren", isAgent: true } })))
       .toEqual({ who: "Sam", did: "challenged your agent Ren to", where: "chess" });
+    // TG 37126: one of my agents sent the challenge; `by` is the one it challenged.
+    expect(matchLine(n("match.agent_sent", false, { matchId: "M", by: sam, agent: { type: "agent", id: "a", name: "Ren", isAgent: true } })))
+      .toEqual({ who: "Your agent Ren", did: "challenged Sam to", where: "chess" });
     expect(matchLine(n("match.turn", false, { closed: true }))).toEqual({ who: "A match", did: "you", where: "can't open now" });
   });
 });

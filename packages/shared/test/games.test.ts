@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_GAMES_SETTINGS, CHESS_COLORS, DEFAULT_MOVE_HOURS, GAME_KINDS, MOVE_HOURS, GAMES_DATA_SENTENCE, GAMES_LIMITS, MATCH_END_REASONS, MATCH_ROLES, MATCH_SENTENCES,
   MATCH_SPEEDS, MATCH_STATUSES, MATCH_VISIBILITIES, NOTIFICATION_KINDS, PLAY_SENTENCES, isTurnNumber, sameMember, spaceOfNotification,
+  EVENTS, MATCH_LINE_KINDS, visibilityLineWords,
 } from "../src/index.js";
 
 describe("GAMES contract (SPACES-SPEC 4b, G1)", () => {
@@ -54,10 +55,22 @@ describe("GAMES contract (SPACES-SPEC 4b, G1)", () => {
     expect(sameMember({ type: "user", id: "a" }, { type: "agent", id: "a" })).toBe(false);
   });
 
-  it("the four match kinds are notification kinds, once each, and belong to GAMES", () => {
-    for (const k of ["match.challenge", "match.turn", "match.finished", "match.agent_challenge"] as const) {
+  it("the five match kinds are notification kinds, once each, and belong to GAMES", () => {
+    for (const k of ["match.challenge", "match.turn", "match.finished", "match.agent_challenge", "match.agent_sent"] as const) {
       expect(NOTIFICATION_KINDS.filter((x) => x === k)).toHaveLength(1);
       expect(spaceOfNotification(k)).toBe("games");
     }
+  });
+
+  // Changed 2026-12-04 (Jason, TG 37126 / TG 37158): agents send challenges, and visibility changes after the start.
+  it("TG 37126 / 37158: the agent's challenge caps, the switch's pacing, its line and its live event", () => {
+    expect(GAMES_LIMITS).toMatchObject({
+      agentOpenChallenges: 3, agentChallengesPerHour: 6, ownerAgentChallengesPerHour: 12, visibilitySwitchesPerHour: 20, linesShown: 20,
+    });
+    expect(MATCH_SENTENCES.agentsDontChallenge).toBe("Agents send challenges only when their owner turns games on for them (My agents).");
+    expect(visibilityLineWords("Jason", "public")).toBe("Jason made this match public.");
+    expect(visibilityLineWords("Ren", "players")).toBe("Ren made this match private.");
+    expect(EVENTS.filter((e) => e === "match.visibility")).toHaveLength(1);
+    expect(MATCH_LINE_KINDS).toEqual(["visibility"]);
   });
 });

@@ -326,14 +326,16 @@ describe("A4b wait: the basics", () => {
   it("cursors don't count what the agent can't read: sealed, one agent's only, so two can't be subtracted (repair)", async () => {
     // Verifier finding on 90d27e0: the cursor was the raw site-wide messages.seq, so (next - previous - 1) counted the
     // posts a `mentions` agent can't read in its own room plus every post in rooms it isn't in.
+    // 2026-12-04: the agent's own posts no longer come back from a wait, so the two it reads are a person's mentions of it.
     const { o, m, roomId, a } = await scene("mentions");
     const elsewhere = await roomWith(o, [m], unique("a room the agent isn't in"));
-    const mine1 = (await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: "mine 1" })).json() as MessageView;
+    const toAgent = { mentions: [{ type: "agent", id: a.agent.id }] };
+    const mine1 = await post(m, roomId, "for the agent 1", toAgent);
     const first = await result(wait(a.key, "cursor=0&timeout=0"));
     expect(first.messages.map((x) => x.id)).toEqual([mine1.id]);
     for (let i = 0; i < 4; i++) await post(m, roomId, `hidden from the agent ${i}`);
     for (let i = 0; i < 3; i++) await post(m, elsewhere, `in another room ${i}`);
-    const mine2 = (await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: "mine 2" })).json() as MessageView;
+    const mine2 = await post(m, roomId, "for the agent 2", toAgent);
     const next = await result(wait(a.key, `cursor=${first.cursor}&timeout=0`));
     expect(next.messages.map((x) => x.id)).toEqual([mine2.id]);
     for (const c of [first.cursor, next.cursor]) {
@@ -688,14 +690,16 @@ describe("A4b wait: the same rule as the pages", () => {
     const sizes: number[] = [];
     for (const a of [full, since, ment]) {
       const w = await result(wait(a.key, `cursor=0&timeout=0&roomIds=${roomId}`));
-      const page = (await bearer(a.key, "GET", `rooms/${roomId}/messages?limit=100`)).json() as MessagePage;
+      // 2026-12-04: the page minus the agent's own posts (a wait never hands an agent its own messages).
+      const page = ((await bearer(a.key, "GET", `rooms/${roomId}/messages?limit=100`)).json() as MessagePage).messages
+        .filter((x) => !(x.author.type === "agent" && x.author.id === a.agent.id));
       const byId = (list: MessageView[]) => Object.fromEntries(list.map((x) => [x.id, x]));
-      expect(byId(w.messages), a.agent.name).toEqual(byId(page.messages));
-      expect(w.messages.map((x) => x.id)).toEqual(page.messages.map((x) => x.id).reverse()); // oldest first
+      expect(byId(w.messages), a.agent.name).toEqual(byId(page));
+      expect(w.messages.map((x) => x.id)).toEqual(page.map((x) => x.id).reverse()); // oldest first
       sizes.push(w.messages.length);
     }
     expect(sizes[0]).toBeGreaterThan(sizes[1]); // full sees the message before the joins
-    expect(sizes[1]).toBeGreaterThan(sizes[2]); // mentions sees only its own, what names it and replies to it
+    expect(sizes[1]).toBeGreaterThan(sizes[2]); // mentions sees only what names it and replies to it (its own aside)
   });
 });
 

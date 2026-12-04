@@ -30,13 +30,17 @@ import { testDb } from "../testing/db.js";
 import { person, roomWith, tableWith, type Person } from "../testing/people.js";
 import { mcpCall } from "../testing/mcp.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
-import { AgentLimits, registeredBuckets } from "../core/limits.js";
+import { AgentLimits, registeredBuckets, waitingForAPerson } from "../core/limits.js";
 import { InProcessBus } from "../live/bus.js";
 import type { Ctx } from "../core/common.js";
 import { ROLLS_CANT_BE_HIDDEN, SYSTEM_LINE_FIXED, postSystemLine, systemLineOf } from "../chat/system-lines.js";
 import { ROLL_DICE_WORDS } from "../mcp/routes.js";
 import { rollDice } from "./dice.js";
-import { trailingAgentRolls } from "./limits.js";
+import { DICE_ROLLS_IN_A_ROW, trailingAgentRolls } from "./limits.js";
+
+/** The two runs' refusals as REST answers them (since 2026-12-04 `lifts` and `hint` say only a person lifts them). */
+const WAITING_CHAT = { error: "Waiting for a person", ...waitingForAPerson("room", 8).body };
+const WAITING_DICE = { error: "Waiting for a person", ...waitingForAPerson("dice", DICE_ROLLS_IN_A_ROW).body };
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 let db: Db;
@@ -482,7 +486,7 @@ describe("dice buckets and the dice run (TABLETOP-SPEC T1a)", () => {
     tick();
     for (let i = 0; i < 4; i++) expect((await post(`after ${i}`)).statusCode).toBe(201);
     const ninth = await post("a ninth");
-    expect([ninth.statusCode, ninth.json()]).toEqual([429, { error: "Waiting for a person", retryAfter: 60 }]);
+    expect([ninth.statusCode, ninth.json()]).toEqual([429, WAITING_CHAT]);
     await roll(o, roomId); // decided in the spec: a person's roll does NOT reset chat's run
     expect((await post("still waiting")).statusCode).toBe(429);
     expect((await o.req("POST", `rooms/${roomId}/messages`, { body: "here I am" })).statusCode).toBe(201);
@@ -503,8 +507,9 @@ describe("dice buckets and the dice run (TABLETOP-SPEC T1a)", () => {
     };
     const refused = async (k: CreatedAgentKey) => {
       const res = await bearer(k.key, "POST", `rooms/${roomId}/rolls`, { dice: "1d6" });
-      expect([res.statusCode, res.json()]).toEqual([429, { error: "Waiting for a person", retryAfter: 60 }]);
-      expect(await mcpCall(app, k.key, "roll_dice", { roomId, dice: "1d6" })).toMatchObject({ isError: true, text: '429: Waiting for a person {"retryAfter":60}' });
+      expect([res.statusCode, res.json()]).toEqual([429, WAITING_DICE]);
+      const { error, ...rest } = WAITING_DICE;
+      expect(await mcpCall(app, k.key, "roll_dice", { roomId, dice: "1d6" })).toMatchObject({ isError: true, text: `429: ${error} ${JSON.stringify(rest)}` });
     };
     await twenty();
     await refused(a);
@@ -542,7 +547,7 @@ describe("dice buckets and the dice run (TABLETOP-SPEC T1a)", () => {
     try {
       const go = (k: CreatedAgentKey) => app2.inject({ method: "POST", url: `/api/v1/rooms/${roomId}/rolls`, headers: { authorization: `Bearer ${k.key}` }, payload: { dice: "1d6" } });
       const res = await go(a);
-      expect([res.statusCode, res.json()]).toEqual([429, { error: "Waiting for a person", retryAfter: 60 }]);
+      expect([res.statusCode, res.json()]).toEqual([429, WAITING_DICE]);
       // A person's chat post (any process) breaks the seeded run: the next restart reads it.
       expect((await p.req("POST", `rooms/${roomId}/messages`, { body: "a person" })).statusCode).toBe(201);
       expect(await trailingAgentRolls(db, roomId, 20)).toBe(0);
