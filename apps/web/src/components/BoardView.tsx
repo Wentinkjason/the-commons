@@ -62,6 +62,7 @@ import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
 import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
+import { PopOutButton } from "./FloatingChat"; // floating chat (2026-12-04): pop this room's chat out over its board or docs
 
 export interface BoardViewProps {
   room: Room;
@@ -216,6 +217,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
         </span>
         <RoomTabs room={room} current="board" />
         <span className="head-spacer" />
+        <PopOutButton roomId={room.id} />
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{memberCount}</span> ☺
         </button>

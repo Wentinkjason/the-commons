@@ -36,7 +36,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "./lib/chrome.mjs";
-import { gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
+import { cutsceneGone, gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 import { liveSpaces } from "@commons/shared";
 
@@ -184,6 +184,7 @@ async function copyBlock(page, format) {
 }
 
 async function shoot(page, name, w) {
+  await cutsceneGone(page); // cutscenes (2026-12-04): LIBRARY from the spine shows the Library's picture for a second
   await noSideways(page, `${name} ${w}`);
   await page.screenshot({ path: join(shots, `library-${name}-${w}.png`) });
 }
@@ -416,7 +417,7 @@ async function realFlow(base) {
 async function mockFlow() {
   const port = await freePort();
   const dist = tmp("dist-mock");
-  await build({ root: webDir, logLevel: "warn", build: { outDir: dist, emptyOutDir: true } });
+  await build({ root: webDir, mode: "mock", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // mode mock: the mock is opt-in since M23
   const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
   servers.push(server);
   const mbase = `http://127.0.0.1:${port}`;

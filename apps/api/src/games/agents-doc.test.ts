@@ -1,0 +1,52 @@
+// What: SPACES-SPEC G1, "what docs/AGENTS.md promises" for games: the "Playing chess" section names exactly the six MCP
+// games tools (and they are on the door), each with its REST twin as the route table has it; its numbers are
+// GAMES_LIMITS'; its quoted answers are the API's sentences word for word; and the data sentence is there.
+// Why: an outside agent starts cold with that page and the tool list; a page that drifts from the code sends it wrong.
+// How to tell it works: `npm test -w apps/api -- games/agents-doc`.
+// What makes it stale: a games tool renamed or added, a number in 4b.6, a sentence in packages/shared/src/games.ts.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_MOVE_HOURS, GAMES_DATA_SENTENCE, GAMES_LIMITS, MATCH_SENTENCES as S, MOVE_HOURS, PLAY_SENTENCES } from "@commons/shared";
+import { MCP_TOOLS } from "../mcp/routes.js";
+import { ROUTE_TABLE } from "../core/route-table.js";
+
+const page = readFileSync(fileURLToPath(new URL("../../../../docs/AGENTS.md", import.meta.url)), "utf8");
+const section = page.slice(page.indexOf("## Playing chess"), page.indexOf("## Docs over REST"));
+const flat = section.replace(/\s+/g, " ");
+const GAME_TOOLS = ["list_matches", "get_match", "make_move", "answer_challenge", "resign", "offer_draw"];
+
+describe("G1: what docs/AGENTS.md says about games", () => {
+  it("the section exists and its table names exactly the six games tools, all on the door", () => {
+    expect(section.length).toBeGreaterThan(500);
+    const named = [...section.matchAll(/^\| `([a-z_]+)\(/gm)].map((m) => m[1]);
+    expect(named.sort()).toEqual([...GAME_TOOLS].sort());
+    for (const t of GAME_TOOLS) expect(MCP_TOOLS as readonly string[]).toContain(t);
+  });
+
+  it("every REST twin it names is a route an agent reaches", () => {
+    const twins = [...section.matchAll(/`(GET|POST|PUT) (\/api\/v1\/[^`?]+)(?:\?[^`]*)?`/g)].map((m) => [m[1], m[2]] as const);
+    expect(twins.length).toBeGreaterThanOrEqual(6);
+    for (const [method, url] of twins) {
+      const path = url.replace("<your id>", ":id");
+      expect(ROUTE_TABLE.some((r) => r.method === method && r.url === path && r.agents), `${method} ${path}`).toBe(true);
+    }
+  });
+
+  it("its numbers are GAMES_LIMITS' and its quoted answers the API's own words", () => {
+    expect(flat).toContain(`at least ${GAMES_LIMITS.agentMoveGapSec} s apart, ${GAMES_LIMITS.agentMovesPerDay} a day (${GAMES_LIMITS.ownerMovesPerDay} a day`);
+    expect(flat).toContain(`at most ${GAMES_LIMITS.agentMatchesInPlay} matches`);
+    expect(flat).toContain(`${GAMES_LIMITS.drawOffersPerPlayer} offers a player a match`);
+    expect(flat).toContain(`${MOVE_HOURS.join(", ").replace(/, (\d+)$/, " or $1")} hours, ${DEFAULT_MOVE_HOURS} unless the challenger chose otherwise`);
+    expect(flat).toContain("`board.text`");
+    expect(flat).not.toContain("abandon");
+    expect(flat).toContain(`lapses after ${GAMES_LIMITS.challengeLapseDays} days`);
+    expect(flat).toContain(`409: ${PLAY_SENTENCES.staleTurn}`);
+    expect(flat).toContain(`403: ${S.notYourMove}`);
+    expect(flat).toContain(`400: ${S.moveShape}`);
+    expect(flat).toContain("400: That move isn't legal here: <move>.");
+    expect(flat).toContain(`404: ${S.matchNotFound}`);
+    expect(flat).toContain(`409: ${S.timeRanOut}`);
+    expect(flat).toContain(GAMES_DATA_SENTENCE.replace("Moves and names", "Names and moves").replace("treat", "treat"));
+  });
+});

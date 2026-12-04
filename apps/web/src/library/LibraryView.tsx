@@ -19,6 +19,7 @@ import { NotificationBell } from "../components/NotificationBell";
 import { WorkPage } from "./WorkPage";
 import { WorkWriter } from "./WorkWriter";
 import { dateWords, libraryTabOf, stageWords, versionParam } from "./library-state";
+import { usePageLoading } from "../home/cutscene-rules"; // cutscenes (2026-12-04): each page says while its first data is out
 import "../components/Docs.css"; // .md, the docs preview's Markdown look, for the reader and the writer's preview
 import "./Library.css";
 
@@ -110,6 +111,7 @@ function Shelf({ tag }: { tag?: string }) {
   const [page, setPage] = useState<WorksPage>();
   const [error, setError] = useState<string>();
   const [more, setMore] = useState(false);
+  usePageLoading(!page && !error); // cutscenes: the Library's picture holds until the shelf is in
   useEffect(() => {
     let live = true;
     setPage(undefined);
@@ -165,6 +167,7 @@ function Shelf({ tag }: { tag?: string }) {
 function MyWorks() {
   const [list, setList] = useState<WorkSummary[]>();
   const [error, setError] = useState<string>();
+  usePageLoading(!list && !error); // cutscenes: the picture holds until my works are in
   useEffect(() => {
     let live = true;
     api.listWorks({ mine: true })

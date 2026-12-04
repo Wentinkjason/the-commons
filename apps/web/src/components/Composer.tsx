@@ -74,6 +74,8 @@ export interface ComposerProps {
   addRef?: { current: ((files: ArrayLike<File>) => void) | undefined };
   /** TABLETOP-SPEC T1b: roll on the server (`/roll`, the dice sheet); rejects with the API's sentence. */
   onRoll?: (dice: string) => Promise<void>;
+  /** Floating chat (2026-12-04): a narrow box on any screen (the floating chat), so the short placeholder, as on a phone. */
+  narrow?: boolean;
 }
 
 const MAX = 4000;
@@ -83,7 +85,7 @@ function touchOnly(): boolean {
   return typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
 }
 
-export function Composer({ roomName, dm, members, replyTo, onCancelReply, onReplyAgain, onSend, onTyping, roomId, files, whoSees, everyone, addRef, onRoll }: ComposerProps) {
+export function Composer({ roomName, dm, members, replyTo, onCancelReply, onReplyAgain, onSend, onTyping, roomId, files, whoSees, everyone, addRef, onRoll, narrow }: ComposerProps) {
   const book = roomId ? files?.book : undefined;
   const initial = useMemo(() => {
     const d = book && roomId ? book.get(roomId) : emptyDraft();
@@ -260,7 +262,8 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
       if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertMention(matches[pick]); return; }
       if (e.key === "Escape") { e.preventDefault(); setDismissed(true); return; }
     }
-    if (e.key === "Escape" && replyTo) { cancelReply(); return; }
+    // Floating chat (2026-12-04): this Escape is taken (preventDefault), so the floating chat doesn't also shrink on it.
+    if (e.key === "Escape" && replyTo) { e.preventDefault(); cancelReply(); return; }
     // UX 10: a phone's return key makes a new line; SEND sends.
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !touch) { e.preventDefault(); send(); }
   }
@@ -310,7 +313,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
             value={text}
             // Jason, 2026-12-02, on his phone: "the words in the background get cut off by the send button". A textarea's
             // placeholder can't be ellipsised reliably, so a narrow screen gets the short one (the room's name alone).
-            placeholder={dm || narrowScreen() ? label : `${label} — @ to mention a person or agent`}
+            placeholder={dm || narrow || narrowScreen() ? label : `${label} — @ to mention a person or agent`}
             aria-label={label}
             maxLength={MAX + 200}
             enterKeyHint={touch ? "enter" : "send"}

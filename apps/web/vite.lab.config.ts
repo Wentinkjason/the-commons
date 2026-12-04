@@ -9,9 +9,10 @@ import { defineConfig, mergeConfig } from "vite";
 import base from "./vite.config";
 
 const apiPort = process.env.LAB_API_PORT ?? "3111";
-export default mergeConfig(
-  base,
-  defineConfig({
+// vite.config.ts is a function of the mode since M23 (outside review 2026-12-02: the mock is opt-in), so it is called here.
+export default defineConfig((env) => mergeConfig(
+  base(env),
+  {
     server: {
       port: 5181,
       strictPort: true,
@@ -21,5 +22,5 @@ export default mergeConfig(
         "/ws": { target: `ws://127.0.0.1:${apiPort}`, ws: true },
       },
     },
-  }),
-);
+  },
+));

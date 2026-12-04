@@ -30,6 +30,14 @@ describe("stored system lines (B1)", () => {
       "dice.rolled": ["dice", "rolls", "total"], // TABLETOP-SPEC T1a (its own tests: dice-parse.test.ts)
       "model.built": ["docId", "number"], // MODEL-DOCS-SPEC CAD1c
       "model.kept": ["docId", "number"],
+      // TABLETOP-SPEC T2a (its own tests: tables.test.ts): ids and numbers only.
+      "table.gm": ["tableId", "assignee", "how"],
+      "table.initiative": ["tableId", "count", "entries", "faces", "mods"],
+      "table.order": ["tableId"],
+      "table.turn": ["tableId", "count"],
+      "table.cleared": ["tableId"],
+      "table.paused": ["tableId"],
+      "table.resumed": ["tableId"],
     });
   });
 

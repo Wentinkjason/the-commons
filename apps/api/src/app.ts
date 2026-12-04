@@ -48,7 +48,7 @@ import type { Db } from "./db/index.js";
 import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeouts } from "./core/edge.js";
 import { accountsPlugin } from "./accounts/routes.js";
 import { InProcessBus, type EventBus } from "./live/bus.js";
-import { LIVE_PATH, livePlugin, type LiveLimits } from "./live/hub.js";
+import { closeAllSockets, LIVE_PATH, livePlugin, type LiveLimits } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
 import { chatPlugin } from "./chat/routes.js";
 import { dmsPlugin } from "./dms/routes.js";
@@ -79,6 +79,7 @@ import { DOC_LIVE_SWEEP_MS, DocLive, type DocLiveOptions } from "./docs/socket.j
 import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
 import { msClock, realClock, type Clock } from "./core/clock.js";
 import { recordRoutes } from "./core/route-table.js";
+import { expectedMigrations, notReady, READY_URL } from "./core/ready.js";
 import { FilesRuntime, type FilesOptions } from "./files/runtime.js";
 import { filesPlugin } from "./files/routes.js";
 import { modelsPlugin, type ModelsOptions } from "./models/routes.js";
@@ -86,7 +87,10 @@ import { ModelsRuntime } from "./models/runtime.js";
 import { ModelSweeper } from "./models/sweep.js";
 import { registerModelsLive } from "./models/live.js";
 import { tabletopPlugin } from "./tabletop/routes.js";
+import { registerTabletopLive } from "./tabletop/live.js"; // TABLETOP-SPEC T2a: the hub's "game." hook (game.state)
 import { libraryPlugin } from "./library/routes.js";
+import { gamesPlugin } from "./games/routes.js";
+import { MATCH_CLOCK_EVERY_MS, MatchClock } from "./games/clock.js";
 import { FileSweeper } from "./files/sweep.js";
 
 export interface BuildAppOptions {
@@ -188,6 +192,11 @@ export interface BuildAppOptions {
    * D2's live sweep timer (DOC_LIVE_SWEEP_MS) doesn't start either.
    */
   docSweepMs?: number;
+  /**
+   * SPACES-SPEC G1 (owner, TG 37034): how often the match clock (games/clock.ts) settles matches whose move clock ran out
+   * (default MATCH_CLOCK_EVERY_MS, a minute); 0 starts no timer (tests call app.matchClock.runOnce()).
+   */
+  matchClockMs?: number;
   /**
    * UPLOADS-SPEC F1a: files. Absent = off: every file route is the edge's 404 and GET /files/config {enabled: false}.
    * `{store, now?, limits?, disk?}` (files/runtime.ts FilesOptions); tests pass testing/files.ts testFiles().files.
@@ -312,11 +321,22 @@ export function buildApp(opts: BuildAppOptions = {}) {
   refuseUpgradesOffTheHub(app);
 
   app.get("/api/v1/health", async () => ({ ok: true, version: API_VERSION }));
+  // Outside review 2026-12-02, M18: /health is "the process is up" and never reads the database (bug 7). /ready is what
+  // the compose healthcheck and restore.sh wait on: the database answers, every migration is applied, the name gate is
+  // open (core/ready.ts). 503 + Retry-After with a fixed sentence otherwise.
+  let readyNames: NameGate | undefined;
+  const migrationsWanted = expectedMigrations();
+  app.get(READY_URL, async (_req, reply) => {
+    const why = await notReady(opts.db, readyNames, migrationsWanted);
+    if (why) return reply.code(503).header("retry-after", "5").send({ ok: false, version: API_VERSION, error: why });
+    return { ok: true, version: API_VERSION };
+  });
   // The 404 (no log line, no echo of the URL) is installEdge's, set once above.
 
   if (opts.db) {
     // `names` is closed until the name-key backfill below succeeds once (core/names.ts NameGate, read by claimName).
     const names: NameGate = { ready: false };
+    readyNames = names;
     // A4a: the one bus (also the framework-error path's, for a key leaked in a URL); A5a: the one limiter.
     const ms = msClock(now);
     const limits = opts.agentLimits ?? new AgentLimits({ now: ms, overrides: opts.limits });
@@ -325,7 +345,12 @@ export function buildApp(opts: BuildAppOptions = {}) {
     const filesRuntime = opts.files ? new FilesRuntime(opts.files, now) : undefined;
     const ctx: Ctx = { db: opts.db, bus, names, limits, now, files: filesRuntime ?? null };
     app.register(cookie);
-    app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+    // Outside review 2026-12-02, M22: a stop asks every socket to close (1001) and cuts it after a second
+    // (live/hub.ts closeAllSockets), instead of the plugin's default that let a sleeping client hold the stop 30 s.
+    app.register(websocket, {
+      options: { maxPayload: 64 * 1024 },
+      preClose: async function (this: FastifyInstance) { await closeAllSockets(this.websocketServer); },
+    });
     const signupMode = opts.signupMode ?? "open";
     const inviteClock = opts.siteInviteClock ?? ms;
     // Profiles: ONE limiter for a person's profile saves, PATCH /me and their agents' signatures on PATCH /agents/:id
@@ -394,6 +419,13 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // SPACES-SPEC L1a: the Library's works, lists and the link resolver (library/routes.ts), on the app's doc store for
     // IMPORT FROM A DOC.
     app.register(libraryPlugin, { ctx, store: docStore, memberReadLimiter: opts.libraryReadLimiter });
+    // SPACES-SPEC G1: GAMES' matches and an agent's games setting (games/routes.ts; the MCP games tools call the same),
+    // and the move clock's sweeper (games/clock.ts: at start, then every minute; matchClockMs 0 = no timer).
+    app.register(gamesPlugin, ctx);
+    const matchClock = new MatchClock(ctx, opts.matchClockMs ?? MATCH_CLOCK_EVERY_MS);
+    app.decorate("matchClock", matchClock);
+    app.addHook("onReady", async () => matchClock.start(app.log));
+    app.addHook("onClose", async () => matchClock.stop());
     const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
     let docSweep: ReturnType<typeof setInterval> | undefined;
     let liveSweep: ReturnType<typeof setInterval> | undefined;
@@ -413,7 +445,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     });
     app.register(livePlugin, {
       ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits,
-      onHub: [registerBoardsLive, registerDocsLive, registerModelsLive, (hub) => docLive.attach(hub)],
+      onHub: [registerBoardsLive, registerDocsLive, registerModelsLive, registerTabletopLive, (hub) => docLive.attach(hub)],
     });
     // UPLOADS-SPEC F1a: the file routes, always registered; with files on, the sentinel and the disk are read at start
     // (never failing startup) and every 30 s. (filesRuntime is made above, beside ctx.)

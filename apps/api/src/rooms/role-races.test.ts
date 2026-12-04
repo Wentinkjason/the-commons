@@ -24,7 +24,7 @@ import { person, roomWith, type Person } from "../testing/people.js";
 import { racingCtx } from "../testing/race.js";
 import { InProcessBus, type BusEvent } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
-import { changeRole, leaveRoom } from "./service.js";
+import { changeRole, leaveRoom, OWNER_COUNT_WRONG } from "./service.js";
 import {
   MODS_ONLY_PERMS, OWNER_ONLY_FULL, OWNER_ONLY_SETTINGS, agentSettingsOf, updateRoomAgent, updateRoomSettings,
 } from "./agents.js";
@@ -163,5 +163,27 @@ describe("H5: role and membership races (outside review 2026-12-02)", () => {
     expect(await auditRows(roomId, "room.agent.scope_full")).toHaveLength(0);
     // Only the two competing role changes went out, never anything about the agent.
     expect(events.slice(before).filter((e) => (e.data as { id?: string }).id === agentId)).toHaveLength(0);
+  });
+});
+
+describe("H5 follow-up (2026-12-04): a hand-off ends with exactly one owner or not at all", () => {
+  it("a room already carrying a second owner row (written without the lock): the hand-off rolls back, 409, nothing said", async () => {
+    const { o, a, b, roomId } = await cast();
+    // A second owner, as a writer that skipped the room lock (or a hand edit) could leave one.
+    await db.update(roomMembers).set({ role: "owner" }).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, b.id)));
+    const before = events.length;
+    const res = await o.req("PATCH", `rooms/${roomId}/members/user/${a.id}`, { role: "owner" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: OWNER_COUNT_WRONG });
+    expect((await owners(roomId)).sort()).toEqual([o.id, b.id].sort()); // nothing changed: O still owner, A a member
+    expect(await roleOf(roomId, a)).toBe("member");
+    expect(await auditRows(roomId, "member.role", `user:${a.id}:owner`)).toHaveLength(0);
+    expect(events.slice(before).filter((e) => e.roomId === roomId)).toHaveLength(0);
+  });
+
+  it("an ordinary hand-off still passes the count", async () => {
+    const { o, a, roomId } = await cast();
+    expect((await o.req("PATCH", `rooms/${roomId}/members/user/${a.id}`, { role: "owner" })).statusCode).toBe(200);
+    expect(await owners(roomId)).toEqual([a.id]);
   });
 });

@@ -8,7 +8,9 @@
 // public, leave, members); roll lines already stored in a workspace room still read back.
 // Why: a table is a room of kind `table`, so every room rule holds for it; these pin the doors TT1 adds.
 // How to tell it works: `npm test -w apps/api -- tables`.
-// What makes it stale: TABLETOP-SPEC T2a (seats, GM, turns; DELETE /tables/:tid), T6's `starter`.
+// TABLETOP-SPEC T2a (2026-12-04): the view carries the play state now (a new table: playing, empty, round 0, rev 1);
+// the seats, GM and turns are tabletop/table.test.ts and its neighbours. DELETE /tables/:tid is not built (the room's).
+// What makes it stale: T6's `starter`.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
@@ -63,8 +65,12 @@ describe("POST /tables", () => {
   it("201 TableView: a room of kind table, the maker its owner, one tables row, private unless asked, two audit rows", async () => {
     const o = await person(app, unique("Maker"));
     const view = await makeTable(o, "  The Sunken Library  ");
-    expect(Object.keys(view).sort()).toEqual(["createdAt", "id", "name", "roomId", "visibility"]);
-    expect(view).toMatchObject({ name: "The Sunken Library", visibility: "private" });
+    // TABLETOP-SPEC T2a (2026-12-04): the view carries the play state too; a new table is playing, empty, round 0, rev 1.
+    expect(Object.keys(view).sort()).toEqual([
+      "createdAt", "id", "lastPlayedAt", "name", "order", "rev", "roomId", "round", "seats", "status", "visibility",
+    ]);
+    expect(view).toMatchObject({ name: "The Sunken Library", visibility: "private", status: "playing", seats: [], order: [], round: 0, rev: 1 });
+    expect(view.lastPlayedAt).toBe(view.createdAt);
     expect(view.id).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
     const [room] = await db.select().from(rooms).where(eq(rooms.id, view.roomId));
     expect(room).toMatchObject({ kind: "table", name: "The Sunken Library", visibility: "private", dmKey: null, createdBy: o.id });

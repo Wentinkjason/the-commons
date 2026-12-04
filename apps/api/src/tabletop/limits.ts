@@ -19,8 +19,9 @@
 // people's chat posts (trailingAgentRolls). Decided (spec): a person's roll does NOT reset chat's 8-post run.
 // How to tell it works: tabletop/dice.test.ts ("the buckets", "the dice run"), core/route-table.test.ts.
 // What makes it stale: a number in TABLETOP-SPEC's "Limits" table; a second API process (the counters move to the
-// planned rate_limits table with chat's); T2's table buckets (they register here too).
+// planned rate_limits table with chat's); T3's sheet writes (they count in the table buckets below).
 import { and, desc, eq, or, sql } from "drizzle-orm";
+import { TABLE_LIMITS } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { messages } from "../db/schema.js";
 import { AgentLimits, RUN_IDLE_MS, RateLimitError, WAITING_FOR_A_PERSON, WAITING_RETRY_SEC, registerBuckets } from "../core/limits.js";
@@ -43,6 +44,21 @@ export const DICE_OWNER = "dice.owner";
 export const DICE_OWNER_PER_DAY = 600;
 /** Agent rolls in a row in one room with no person's chat post or roll; the next is 429 "Waiting for a person". */
 export const DICE_ROLLS_IN_A_ROW = 20;
+
+// TABLETOP-SPEC T2a (2026-12-04): the table buckets, counted by tabletop/service.ts before every table write (seats, the
+// GM seat, pause, initiative, order, NPCs, turns; T3's sheet writes will count here too) and refunded when the write is
+// refused. "Per table" is keyed by the table's room: one table a room (SPACES-SPEC 2.2), and the bucket keys know rooms.
+export const TABLE_PERSON = "table.person";
+export const TABLE_AGENT = "table.agent";
+export const TABLE_AGENT_DAY = "table.agent.day";
+export const TABLE_OWNER_ROOM = "table.owner.room";
+
+registerBuckets([
+  { name: TABLE_PERSON, limit: TABLE_LIMITS.personWritesPerMinute, windowMs: MINUTE, keys: ["person", "room"] },
+  { name: TABLE_AGENT, limit: TABLE_LIMITS.agentWritesPerMinute, windowMs: MINUTE, keys: ["agent", "room"] },
+  { name: TABLE_AGENT_DAY, limit: TABLE_LIMITS.agentWritesPerDay, windowMs: DAY, keys: ["agent"] },
+  { name: TABLE_OWNER_ROOM, limit: TABLE_LIMITS.ownerRoomWritesPerMinute, windowMs: MINUTE, keys: ["owner", "room"] },
+]);
 
 registerBuckets([
   { name: DICE_PERSON, limit: DICE_PERSON_PER_ROOM_MIN, windowMs: MINUTE, keys: ["person", "room"] },

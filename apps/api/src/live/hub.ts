@@ -106,6 +106,33 @@ export const ROOM_IDS_ARRAY = "roomIds must be an array";
 export const CLOSE_GRACE_MS = 1000;
 /** WHO'S ONLINE repair: how often every socket is pinged; one that has not answered the previous ping is cut. */
 export const HEARTBEAT_MS = 10_000;
+/** M22: the close code every open socket gets at a server stop (1001 "going away"; the web client reconnects). */
+export const SHUTDOWN_CLOSE = 1001;
+export const SHUTDOWN_REASON = "Server restarting";
+
+/**
+ * Outside review 2026-12-02, M22: the app's preClose for the websocket server (app.ts). @fastify/websocket's default
+ * asks every socket to close and lets the server wait for each answer, which the ws library gives 30 s; a phone asleep
+ * held the stop past Docker's grace period, so the audit summaries' last flush and the database close never ran. Here
+ * every socket is asked with 1001 and cut after `graceMs` if it hasn't closed, then the websocket server closes.
+ */
+export async function closeAllSockets(
+  wss: { clients: Set<WebSocket>; close: (cb?: (err?: Error) => void) => void }, graceMs = CLOSE_GRACE_MS,
+): Promise<void> {
+  await Promise.all([...wss.clients].map((ws) => new Promise<void>((resolve) => {
+    if (ws.readyState === ws.CLOSED) return resolve();
+    const cut = () => { try { ws.terminate(); } catch { /* already gone */ } resolve(); };
+    const timer = setTimeout(cut, graceMs);
+    ws.once("close", () => { clearTimeout(timer); resolve(); });
+    try {
+      ws.close(SHUTDOWN_CLOSE, SHUTDOWN_REASON);
+    } catch {
+      clearTimeout(timer);
+      cut();
+    }
+  })));
+  await new Promise<void>((resolve) => wss.close(() => resolve()));
+}
 
 // ---------------------------------------------------------------- A4a: agents
 // A4a meets A5 (2026-12-02, live/agents-limits.test.ts): the open-socket cap is A5a's number

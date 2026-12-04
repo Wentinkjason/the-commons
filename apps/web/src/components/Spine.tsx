@@ -9,10 +9,13 @@
 // packages/shared/test/spaces.test.ts.
 // What makes it stale: a second space going live (its list in HomePage's rail, its own landing), the drawer moving off
 // the left (FIRST-TIME-TOUR-SPEC is written around it), or IDEA INBOX / PIXEL PAD being built (they join the me menu).
+// Floating chat (2026-12-04, PLAN.md "Added 2026-12-04 (Jason, TG 36999)"): CHAT above my avatar opens or closes the
+// floating chat (FloatingChat.tsx) over whatever page is open; a button, not a space (spaces.mjs counts links only).
 import { badgeText, liveSpaces, spaceOfPath, spineTapAction, type Me, type SpaceId, type SpaceMark } from "@commons/shared";
 import { createContext, useContext, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { MeMenu } from "./MeMenu";
+import { CHAT_ICON, useFloatChat } from "./float-chat-context";
 import "./Spaces.css";
 
 /** "TC", the site mark: 16 x 12 pixels drawn in the link's colour. */
@@ -72,6 +75,7 @@ export interface SpineProps {
 }
 
 export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSwitch, onNavigate }: SpineProps) {
+  const chat = useFloatChat(); // floating chat: CHAT at the spine's foot, inside the shell only
   const current = spaceOfPath(pathname);
   const home = pathname === "/";
   function tap(space: SpaceId, e: MouseEvent) {
@@ -112,6 +116,15 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
           );
         })}
       </div>
+      {chat && (
+        // Floating chat (2026-12-04): not a space (no page of its own), so a button, not a link; it opens the chat over
+        // whatever page is open, or closes it (the chat's own bar carries its room's unread count).
+        <button type="button" className={`spine-chat${chat.open ? " on" : ""}`} aria-pressed={chat.open} onClick={() => { chat.toggle(); onNavigate?.(); }}
+          aria-label={chat.open ? "Close the floating chat" : "Floating chat"} title={chat.open ? "Close the floating chat" : "Open the floating chat: it floats over any page"}>
+          <PixelIcon rows={CHAT_ICON} width={24} />
+          <span className="spine-word pix" aria-hidden="true">CHAT</span>
+        </button>
+      )}
       {me && <MeMenu me={me} onNavigate={onNavigate} />}
     </nav>
   );

@@ -713,7 +713,7 @@ async function offFlow(env, { roomId, docId, A }) {
 async function mockFlow() {
   const port = await freePort();
   const dist = tmp("dist-mock");
-  await build({ root: webDir, logLevel: "warn", build: { outDir: dist, emptyOutDir: true } });
+  await build({ root: webDir, mode: "mock", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } });
   const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
   servers.push(server);
   const mbase = `http://127.0.0.1:${port}`;

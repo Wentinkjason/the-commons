@@ -38,6 +38,7 @@ import {
 import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
 import { filesWho } from "../files/who.js";
 import { announceReleased, releaseSeat } from "../boards/release.js";
+import { announceDropped, dropMember } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 import { agentPerms, visibleSql } from "../core/access.js";
 import { nowOf, stamp } from "../core/clock.js";
 
@@ -327,7 +328,7 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
   roomId = room.id; // the stored id: member.left goes out under it, and the hub's room sets hold stored ids
   if (isDm(room)) throw new HttpError(409, DM_CANT_LEAVE); // S4
   if (member.role === "owner") throw new HttpError(409, OWNER_CANT_LEAVE);
-  const { view, agentsGone, released } = await ctx.db.transaction(async (tx) => {
+  const { view, agentsGone, released, dropped } = await ctx.db.transaction(async (tx) => {
     // Repair: the room lock addAgentToRoom holds, so an add racing this leave either commits first (and its agent is
     // among `mine` below) or reads no membership for me and is 404; never an agent left behind in a room its owner left.
     await lockRoom(tx, roomId);
@@ -346,7 +347,10 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
       await dropAgentRows(tx, roomId, [actor.id]); // its notifications for the room
       // PHASE3-SPEC B5: the cards it was assigned to let go of it (boards/release.ts), last: the board locks come
       // after every member row (LOCK ORDER step 3b).
-      return { view, agentsGone: [], released: await releaseSeat(tx, ctx, actor, [{ roomId, member: actor }]) };
+      const released = await releaseSeat(tx, ctx, actor, [{ roomId, member: actor }]);
+      // TABLETOP-SPEC T2a: right after it, its seat, turn entry and GM seat at this room's table (step 3d).
+      const dropped = await dropMember(tx, ctx, actor, [{ roomId, member: actor }]);
+      return { view, agentsGone: [], released, dropped };
     }
     const mine = await ownedAgentRows(tx, roomId, actor.id);
     const views = await Promise.all(mine.map((m) => memberView(tx, m)));
@@ -354,13 +358,16 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
     for (const m of mine) await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${m.memberId}`);
     // B5: my cards and my agents' cards let go of us, last (as above).
     const seats = [actor, ...mine.map((m): Actor => ({ type: "agent", id: m.memberId }))].map((member) => ({ roomId, member }));
-    return { view, agentsGone: views, released: await releaseSeat(tx, ctx, actor, seats) };
+    const released = await releaseSeat(tx, ctx, actor, seats);
+    const dropped = await dropMember(tx, ctx, actor, seats); // T2a: and our seats at the table (tabletop/seats.ts)
+    return { view, agentsGone: views, released, dropped };
   });
   // The websocket hub drops the leaver's subscription to this room when it sees this event.
   await publish(ctx, { event: "member.left", roomId, data: view, at: nowOf(ctx).toISOString() });
   if (actor.type === "agent") await announceAgentAccess(ctx, actor.id, "membership", roomId);
   await announceRemoved(ctx, roomId, agentsGone);
   await announceReleased(ctx, released); // B5: open boards see the assignee go (card.updated, a higher rev)
+  await announceDropped(ctx, dropped); // T2a: the table's game.state, and the notice of whoever's turn it now is
 }
 
 /**
@@ -424,6 +431,11 @@ export async function changeRole(
     }
     const [updated] = await tx.update(roomMembers).set({ role }).where(themWhere).returning();
     if (!updated) throw new HttpError(404, NO_SUCH_MEMBER);
+    // H5 follow-up (2026-12-04): a hand-off is the one write that moves the owner role, so it ends by counting the
+    // owners: exactly one, or the whole hand-off rolls back. Nothing in the code path above can make two, but a row
+    // written some other way (a future writer without the room lock, a hand edit) would otherwise be carried forward
+    // silently. A database-level guard (a unique partial index on owners) needs a migration: the owner's call.
+    if (role === "owner") await assertOneOwner(tx, roomId);
     await audit(tx, ctx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
     views.push(await memberView(tx, updated));
     return { views, wrote: true };
@@ -434,6 +446,14 @@ export async function changeRole(
   for (const view of changed.views) await publish(ctx, { event: "member.updated", roomId, data: view, at });
   if (them.memberType === "agent") await announceAgentAccess(ctx, them.memberId, "permissions", roomId); // A2: its standing changed
   return last;
+}
+
+/** H5 follow-up: the room has exactly one owner now (inside the hand-off's transaction, under the room lock), else 409. */
+export const OWNER_COUNT_WRONG = "The room's owner changed meanwhile; reload and try again";
+async function assertOneOwner(tx: Db, roomId: string): Promise<void> {
+  const rows = await tx.select({ id: roomMembers.memberId }).from(roomMembers)
+    .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.role, "owner")));
+  if (rows.length !== 1) throw new HttpError(409, OWNER_COUNT_WRONG);
 }
 
 /**

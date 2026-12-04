@@ -20,8 +20,11 @@
 // SPACES-SPEC TT1 (2026-12-04, 2.1): only at a table. A room whose kind isn't `table` (DMs included) answers 409
 // `Dice live at a table. Start one in TABLETOP.` after the membership 404 and before everything else; roll lines already
 // stored in workspace rooms stay as they are (tabletop/tables.test.ts).
-// What makes it stale: T2 (a table's rolls carry tableId and take the table lock between lockLineParties and
-// insertSystemLine), T3 (`check` rolls built from a sheet), open question 4 (hidden GM rolls with a sealed proof).
+// TABLETOP-SPEC T2a (2026-12-04), decided: a roll carries no `tableId` and takes no table lock. Since TT1 a roll is made
+// only in a table's own room (one table a room), so the room names the table; and a roll changes no table row, so it
+// has nothing to serialise against the table's writes (a paused table still rolls, as the spec wants).
+// What makes it stale: T3 (`check` rolls built from a sheet: they read the seat's sheet, and may then take the table
+// row FOR SHARE between lockLineParties and insertSystemLine), open question 4 (hidden GM rolls with a sealed proof).
 import { randomInt } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {

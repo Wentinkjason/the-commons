@@ -8,6 +8,9 @@
 // 390 and 1440 and the still under reduced motion; screenshots at five widths.
 // What makes it stale: new art for the bell or My agents (give them a place in the registry), or a fifth empty state
 // that needs a different shape.
+// Tabletop series (2026-12-04): two more places, the TABLETOP landing with no tables ("empty-tables", in
+// components/TabletopView.tsx) and a table's story with nothing said yet ("empty-table", components/RoomChat.tsx). A
+// landscape or wide scene there is drawn up to 420 px wide (.empty-art-wide, Home.css), not the square drawings' 240.
 import type { ReactNode } from "react";
 import { useScene } from "../art/picker";
 import type { Place } from "../art/registry";
@@ -15,13 +18,17 @@ import { ScenePicture } from "../art/Scene";
 import "./Home.css";
 
 export type EmptyArt = "empty-no-notifications" | "empty-no-agents";
+/** The registry's places an empty state can show. */
+export type EmptyPlace = Extract<Place, "empty-home" | "empty-room" | "empty-tables" | "empty-table">;
 
-export function EmptyState({ art, place, title, children, size = "normal", lazy = false }: {
+export function EmptyState({ art, place, title, titleClass, children, size = "normal", lazy = false }: {
   /** One fixed drawing (the bell, My agents) ... */
   art?: EmptyArt;
-  /** ... or a place in the art registry, which rotates (the home page with no rooms, an empty room). */
-  place?: Extract<Place, "empty-home" | "empty-room">;
+  /** ... or a place in the art registry, which rotates (the home page with no rooms, an empty room, the Tabletop's). */
+  place?: EmptyPlace;
   title: string;
+  /** More classes for the sentence (TABLETOP keeps its list's .ws-empty on it). */
+  titleClass?: string;
   children?: ReactNode;
   /** "small" in tight places (the bell's panel). */
   size?: "normal" | "small";
@@ -29,18 +36,20 @@ export function EmptyState({ art, place, title, children, size = "normal", lazy 
   lazy?: boolean;
 }) {
   return (
-    <div className={`empty-state${size === "small" ? " empty-state-small" : ""}`}>
+    <div className={`empty-state${size === "small" ? " empty-state-small" : ""}`} data-place={place}>
       {place ? <PlaceArt place={place} lazy={lazy} /> : art && (
         // Decoration: the sentence beside it says what it means.
         <img className="empty-art" src={`/art/${art}.jpg`} alt="" width={1254} height={1254} loading={lazy ? "lazy" : undefined} />
       )}
-      <p className="empty-title">{title}</p>
+      <p className={`empty-title${titleClass ? ` ${titleClass}` : ""}`}>{title}</p>
       {children && <div className="empty-actions">{children}</div>}
     </div>
   );
 }
 
-function PlaceArt({ place, lazy }: { place: Extract<Place, "empty-home" | "empty-room">; lazy: boolean }) {
+function PlaceArt({ place, lazy }: { place: EmptyPlace; lazy: boolean }) {
   const scene = useScene(place);
-  return scene ? <ScenePicture scene={scene} className="empty-art" lazy={lazy} /> : null;
+  if (!scene) return null;
+  const wide = scene.shape === "landscape" || scene.shape === "wide";
+  return <ScenePicture scene={scene} className={`empty-art${wide ? " empty-art-wide" : ""}`} lazy={lazy} />;
 }

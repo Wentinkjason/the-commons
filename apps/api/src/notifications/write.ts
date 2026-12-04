@@ -94,6 +94,35 @@ export async function addressMembers(
 }
 
 /**
+ * SPACES-SPEC 4b.3 (G1, 2026-12-04): "It's your turn", at most one unread per person per match or table. The one row a
+ * recipient has for this kind and subject (`payload->>subjectKey`), read or not, is brought back unread with the new
+ * time and payload; with none, one is written through addressMembers. Either way canNotify is asked first and a refusal
+ * writes nothing. So a long game keeps one row per player, not one per turn. Returns the rows to publish after commit.
+ * Callers: play/turn-notice.ts (GAMES' match.turn; T2a's table.turn will be the second).
+ */
+export async function renewTurnNotice(
+  tx: Tx, clock: Clocked, from: Actor, to: Actor, opts: { kind: NotificationKind; subjectKey: string; subjectId: string; payload: Record<string, unknown> },
+): Promise<NotificationRow[]> {
+  if (!(await canNotify(tx, from, to))) return [];
+  const mine = to.type === "agent" ? eq(notifications.agentId, to.id) : eq(notifications.userId, to.id);
+  const [had] = await tx.select({ id: notifications.id }).from(notifications)
+    .where(and(mine, eq(notifications.kind, opts.kind), sql`${notifications.payload}->>${opts.subjectKey} = ${opts.subjectId}`))
+    .limit(1);
+  if (had) {
+    return tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: opts.payload })
+      .where(eq(notifications.id, had.id)).returning();
+  }
+  return (await addressMembers(tx, clock, from, [to], { kind: opts.kind, payload: opts.payload })).created;
+}
+
+/** SPACES-SPEC 4b.3: the turn is over for good (the match ended): unread turn notices about it leave the unread count. */
+export async function settleTurnNotices(tx: Tx, clock: Clocked, kind: NotificationKind, subjectKey: string, subjectId: string): Promise<void> {
+  await tx.update(notifications).set({ readAt: stamp(clock) }).where(and(
+    eq(notifications.kind, kind), isNull(notifications.readAt), sql`${notifications.payload}->>${subjectKey} = ${subjectId}`,
+  ));
+}
+
+/**
  * Mention edges: a chat message was deleted (chat/service.ts deleteMessage, in its transaction): its unread `mention`
  * notices are taken out of the unread count (read_at = the delete's time); the rows stay listed, closed, no text.
  * Ids compared lower-cased, as the room purge does (rows from before chat canonicalised its ids).

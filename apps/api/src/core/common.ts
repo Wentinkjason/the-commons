@@ -62,6 +62,16 @@
 //      3b's), then takes its docs row FOR UPDATE (a text write inside the store's transaction, before the seq UPDATE;
 //      a rename, the agentsWrite switch and a delete under the room's KEY SHARE; a restore under the room's NO KEY
 //      UPDATE, so restores queue with creates and the caps hold). Nothing of steps 1-3 after the docs row.
+//   3d. TABLETOP-SPEC T2a (2026-12-04, tabletop/service.ts): TABLE rows. A table write takes lockLineParties first (the
+//      room FOR KEY SHARE, then every agent its lines may name, the seated and GM agents and those the body names, actor
+//      included, FOR KEY SHARE in id order, then their member rows FOR SHARE: steps 1-3), THEN its tables row FOR UPDATE
+//      (every writer of the table's seats and turn entries holds it, so those rows are read plainly under it), then the
+//      seat and turn rows, then insertSystemLine (the message-order lock, the insert), notification and audit rows
+//      (step 4). The table.gm and table.turn lines name an agent, which is why the agents come first; a line that would
+//      name one not locked ends the transaction and it runs again with it. Nothing of steps 1-3 after the tables row.
+//      The exits (tabletop/seats.ts dropMember, right after releaseSeat in each of its callers, who hold the room FOR
+//      UPDATE): the tables rows of those rooms FOR UPDATE in one statement by id, after the board locks (3b), then
+//      their seats and turns, notification rows. A roll (tabletop/dice.ts) takes no table lock: it changes no table row.
 //   3e. SPACES-SPEC L1a (2026-12-03, library/service.ts): WORK rows. A publish to a room takes the room FOR KEY SHARE first
 //      (step 1, shareRoom) and reads the author's member row again (a plain read), then its works row FOR UPDATE; every
 //      other work write (draft save, the owner's decision, withdraw, restore, delete, the admin's removal) takes only its

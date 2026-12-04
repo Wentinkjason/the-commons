@@ -11,8 +11,9 @@
 // both read this file (art.mjs loads it in plain Node, so it holds data, types and the width rule, and imports nothing).
 // One limit: a scene for "load" must loop within LOAD_MIN_MS (home/load-gate.ts, 2.16 s now), the load screen's
 // shortest stay; picker.test.ts reads each load scene's frames and fails with the words "raise LOAD_MIN_MS" if not.
-// TO TAKE ONE OUT: delete its entry. e2e/home.mjs and e2e/shot-signin.mjs force some scenes by id (robot-chess-alone,
-// chess-night, robot-wave, friends-laughing); taking out one of those means changing them too.
+// TO TAKE ONE OUT: delete its entry. e2e/home.mjs, e2e/art.mjs and e2e/shot-signin.mjs force some scenes by id
+// (cozy-office, robot-chess-alone, robot-wave, friends-laughing); taking out one of those means changing them too.
+// e2e/cutscene.mjs expects one scene per cutscene place it visits (LIBRARY, TABLES).
 // TO ADD A REACTION: drop its sprite sheet in public/art (prepare-art.py makes it from a GIF: frames side by side, the
 // ground cut away) and fill its slot in REACTIONS. A page plays it with playReaction("<name>", ...).
 //
@@ -21,12 +22,62 @@
 // both widths, every scene eligible() gives it.
 // What makes it stale: a new place (add it to Place and PLACE_RULES and render it with <Scene>), a file renamed in
 // public/art, or a place whose box changes shape (then its rule changes).
+//
+// CUTSCENES (2026-12-04, PLAN.md "Added 2026-12-04 (Jason, TG 37039): a cutscene between spaces"): each space has its
+// own place, "cut-<space>" (cut-work, cut-library, cut-forums, cut-tables, cut-games): the picture shown when someone
+// enters that space from another (src/home/Cutscene.tsx; when it shows is src/home/cutscene-rules.ts). TO GIVE A SPACE THE
+// OWNER'S ART: add the scene (above) with places: ["cut-<space>"] and take "cut-<space>" out of the placeholder's
+// places; two scenes listing the same space rotate per page load, like every place. Every space in the shared SPACES
+// list must have one (picker.test.ts); e2e/cutscene.mjs shows them.
+// A space can also have ROOMS with their own cutscene (CUT_ROOMS below): a part of the space, by its addresses, that
+// shows its own picture when entered from anywhere outside it, the rest of its own space included (going back out to
+// the space's main part shows none). The one today: GAMES' chess room (the chess lobby and a match page).
+// The owner's art calls (TG 37057, 37060): Cozy Office is the load screen at every width; the chess game is the chess
+// room's cutscene; his series of 2026-12-04 gives TABLES the party marching through a castle hall, FORUMS the party at
+// the town notice board, and the GAMES lobby the party at the tavern table rolling a 20. Placeholders until his art
+// comes: WORK the workshop cover, LIBRARY the robot waving in a reading room. FORUMS and GAMES are not built yet: their
+// slots are ready and light up when the space goes live (packages/shared SPACES `live`).
+// THE TABLETOP SERIES (2026-12-04): the party march is TABLES' cutscene; the TABLETOP landing with no tables
+// ("empty-tables") shows the party over the map and the crystal, and on a phone the caped robot at its pedestal (there
+// is no game-master place in the web yet); a table where nothing is said yet ("empty-table") shows the camp at night.
+// Registered with no place yet (places: []), ready for the slices that bring their spot: the ruins adventure (a
+// public-tables header, if one comes) and the three fights (T2b's table page, while a fight is on: initiative rolled).
 
 /** The picture's outline: tall (portrait), wide (a strip, about 3 to 1), square, landscape (about 4 to 3 or 16 to 9). */
 export type Shape = "tall" | "wide" | "square" | "landscape";
 
-/** Where a scene can be shown. */
-export type Place = "load" | "signin" | "empty-home" | "empty-room";
+/** The site's spaces, as packages/shared's SPACES names them (a plain list here: this file imports nothing). */
+export const CUT_SPACES = ["work", "library", "forums", "tables", "games"] as const;
+export type CutSpace = (typeof CUT_SPACES)[number];
+/** A space's cutscene place. */
+export type CutPlace = `cut-${CutSpace}`;
+export const cutPlace = (space: CutSpace): CutPlace => `cut-${space}`;
+
+/** A room's cutscene place (CUT_ROOMS). */
+export type CutRoomPlace = "cut-games-chess";
+
+/** Where a scene can be shown. "empty-tables": the TABLETOP landing with no tables; "empty-table": a table's story with
+ *  nothing said yet (both 2026-12-04, the owner's Tabletop series). */
+export type Place = "load" | "signin" | "empty-home" | "empty-room" | "empty-tables" | "empty-table" | CutPlace | CutRoomPlace;
+
+/** A part of a space with its own cutscene (src/home/cutscene-rules.ts says when it shows). */
+export interface CutRoom {
+  space: CutSpace;
+  place: CutRoomPlace;
+  /** Its addresses: "/x" is /x and everything under it; "/x/" everything under /x only. */
+  paths: readonly string[];
+  /** The card's words and the status's name ("Opening Chess"). */
+  label: string;
+  name: string;
+}
+
+export const CUT_ROOMS: readonly CutRoom[] = [
+  // The owner (TG 37039): "If you click on chess it shows the people playing chess and then it transitions into the
+  // chess game page." SPACES-SPEC 1.3's GAMES addresses: /games/chess (chess's lobby) and /games/m/:mid (a match). Only
+  // chess has matches so far: when a second game comes, a match's address doesn't say its game, so this needs the
+  // match's kind (or the match page names its own room).
+  { space: "games", place: "cut-games-chess", paths: ["/games/chess", "/games/m/"], label: "CHESS", name: "Chess" },
+];
 
 export interface SceneEntry {
   /** Short and stable: used in the forced-pick flag (?art=) and in the checks. */
@@ -45,20 +96,29 @@ export interface SceneEntry {
 }
 
 export const SCENES: SceneEntry[] = [
+  // The owner's Cozy Office (2026-12-04, TG 37057): "this should be the log in screen to home page transition and the
+  // refresh transition". The load screen at every width (a phone fits it to its width).
+  {
+    id: "cozy-office", file: "/art/cozy-office.webp", still: "/art/cozy-office-still.webp", width: 553, height: 309, shape: "landscape",
+    alt: "A cozy shared office at dusk: people at a desk with laptops, small robots helping, plants and a big arched window.",
+    places: ["load"],
+  },
+  // The load screen's picture until 2026-12-04; now the chess room's cutscene (TG 37060: "the chess gif we are using
+  // now to the refresh can be the transition screen for the chess room").
   {
     id: "chess-night", file: "/art/chess-night.webp", still: "/art/chess-night-still.webp", width: 478, height: 352, shape: "landscape",
     alt: "A girl and a small robot playing chess by lamplight at night, a cat asleep under the table.",
-    places: ["load"],
+    places: ["cut-games-chess"],
   },
   {
     id: "robot-chess-alone", file: "/art/robot-chess-alone.webp", still: "/art/robot-chess-alone-still.webp", width: 306, height: 548, shape: "tall",
     alt: "A small robot alone at a chess board under a lamp, the chair across from it empty.",
-    places: ["load", "empty-room"],
+    places: ["empty-room"],
   },
   {
     id: "robot-wave", file: "/art/robot-wave.webp", still: "/art/robot-wave-still.webp", width: 408, height: 408, shape: "square",
     alt: "A small robot in a reading room, waving hello.",
-    places: ["load", "empty-home"],
+    places: ["empty-home", "cut-library"], // LIBRARY's cutscene: a placeholder until the owner's art
   },
   {
     id: "friends-laughing", file: "/art/friends-laughing.webp", still: "/art/friends-laughing-still.webp", width: 720, height: 237, shape: "wide",
@@ -81,15 +141,78 @@ export const SCENES: SceneEntry[] = [
     alt: "A quiet room with an empty desk and chair, a laptop smiling on the desk.",
     places: ["empty-room"],
   },
+  // Cutscene placeholders (2026-12-04) from the owner's earlier drawings, until his art for each space comes.
+  {
+    id: "cover-workshop", file: "/art/cover-workshop.jpg", still: "/art/cover-workshop.jpg", width: 1280, height: 548, shape: "wide",
+    alt: "A busy workshop: workbenches, a wall of tools, small robots building things.",
+    places: ["cut-work"],
+  },
+  // The owner's FORUMS and GAMES pictures (2026-12-04, the same series): ready for when those spaces go live.
+  {
+    id: "forums-quest-board", file: "/art/forums-quest-board.webp", still: "/art/forums-quest-board-still.webp", width: 439, height: 389, shape: "landscape",
+    alt: "Adventurers and a small robot at a town notice board, the robot pinning up a note.",
+    places: ["cut-forums"],
+  },
+  {
+    id: "games-critical-roll-tavern", file: "/art/games-critical-roll-tavern.webp", still: "/art/games-critical-roll-tavern-still.webp", width: 436, height: 387, shape: "landscape",
+    alt: "Adventurers and a small robot round a tavern table cheering as a glowing twenty-sided die lands on 20.",
+    places: ["cut-games"],
+  },
+  // The owner's Tabletop series (2026-12-04): a party of adventurers and the robot, in the load screen's pixel style.
+  {
+    id: "tabletop-party-march", file: "/art/tabletop-party-march.webp", still: "/art/tabletop-party-march-still.webp", width: 477, height: 357, shape: "landscape",
+    alt: "Four adventurers and a small robot walking in a line through a castle hall, a waterfall through the arch behind them.",
+    places: ["cut-tables"],
+  },
+  {
+    id: "tabletop-crystal-ruin", file: "/art/tabletop-crystal-ruin.webp", still: "/art/tabletop-crystal-ruin.webp", width: 960, height: 540, shape: "landscape",
+    alt: "Adventurers and a small robot gathered in a ruin over a map, a crystal glowing on a stone between them.",
+    places: ["empty-tables"],
+  },
+  {
+    id: "tabletop-robot-pedestal", file: "/art/tabletop-robot-pedestal.webp", still: "/art/tabletop-robot-pedestal-still.webp", width: 412, height: 414, shape: "square",
+    alt: "A small robot in a purple cape on a stone pedestal, summoning a glowing crystal, potions and books beside it.",
+    places: ["empty-tables"], // on a phone (the place's rule): there is no game-master place in the web yet
+  },
+  {
+    id: "tabletop-campfire", file: "/art/tabletop-campfire.webp", still: "/art/tabletop-campfire.webp", width: 960, height: 720, shape: "landscape",
+    alt: "The adventurers and the robot camped for the night in a ruin round a campfire, a tent and a map beside them.",
+    places: ["empty-table"],
+  },
+  // Registered, not placed yet: no spot for them in today's web (see the header).
+  {
+    id: "tabletop-ruins-adventure", file: "/art/tabletop-ruins-adventure.webp", still: "/art/tabletop-ruins-adventure.webp", width: 960, height: 720, shape: "landscape",
+    alt: "The adventurers exploring an overgrown ruin by lantern light, the robot reaching for a glowing butterfly.",
+    places: [],
+  },
+  {
+    id: "tabletop-troll-battle", file: "/art/tabletop-troll-battle.webp", still: "/art/tabletop-troll-battle-still.webp", width: 437, height: 388, shape: "landscape",
+    alt: "The adventurers and the robot fighting a club-swinging troll in a moonlit ruin, arrows and spells flying.",
+    places: [],
+  },
+  {
+    id: "tabletop-dragon-battle", file: "/art/tabletop-dragon-battle.webp", still: "/art/tabletop-dragon-battle.webp", width: 960, height: 1080, shape: "square",
+    alt: "The adventurers and the robot with a lantern facing a red dragon breathing fire over a ruined castle.",
+    places: [],
+  },
+  {
+    id: "tabletop-ogre-battle", file: "/art/tabletop-ogre-battle.webp", still: "/art/tabletop-ogre-battle.webp", width: 960, height: 540, shape: "landscape",
+    alt: "The adventurers and the robot reading a spell book, facing a huge roaring ogre with a spiked club.",
+    places: [],
+  },
 ];
 
 /** Which shapes a place accepts, by the width of the screen (CSS pixels). The first rule that matches the width wins. */
 export interface PlaceRule { maxWidth?: number; shapes: Shape[] }
 
+/** Every shape: a cutscene shows its space's picture whatever the width (the curtain fits any shape whole). */
+const ANY_SHAPE: Shape[] = ["landscape", "wide", "square", "tall"];
+
 export const PLACE_RULES: Record<Place, PlaceRule[]> = {
-  // The load screen fills the screen: a phone held upright gets a tall or square picture, anything wider a landscape
-  // or square one, so the picture is as big as the screen allows.
-  load: [{ maxWidth: 600, shapes: ["tall", "square"] }, { shapes: ["landscape", "square"] }],
+  // The load screen: the owner's Cozy Office at every width since 2026-12-04 (TG 37057, 37061: on a phone the same
+  // picture, fitted to the width). Until then a phone took a tall or square picture and anything wider a landscape or
+  // square one; a second load scene of another shape needs this rule widened again.
+  load: [{ shapes: ["landscape"] }],
   // Above the sign-in form (beside it on a wide screen): a strip or a landscape scene; never tall (it would push the
   // form off a phone's first screen).
   signin: [{ shapes: ["wide", "landscape"] }],
@@ -97,6 +220,19 @@ export const PLACE_RULES: Record<Place, PlaceRule[]> = {
   "empty-home": [{ shapes: ["square"] }],
   // In the middle of an empty feed, which is tall at every width: tall or square.
   "empty-room": [{ shapes: ["tall", "square"] }],
+  // The TABLETOP landing with no tables (under YOUR TABLES, below START A TABLE): a square or tall picture on a phone,
+  // so START A TABLE and the lists stay near; a landscape one wider, where the centre column has room for it.
+  "empty-tables": [{ maxWidth: 600, shapes: ["square", "tall"] }, { shapes: ["landscape", "wide"] }],
+  // A table's story with nothing said yet, in the middle of the feed: landscape at every width (the feed is wide
+  // enough on a phone for a picture fitted to it).
+  "empty-table": [{ shapes: ["landscape"] }],
+  // Cutscenes: the space's picture at every width, any shape, drawn whole the way the load screen draws its own.
+  "cut-work": [{ shapes: ANY_SHAPE }],
+  "cut-library": [{ shapes: ANY_SHAPE }],
+  "cut-forums": [{ shapes: ANY_SHAPE }],
+  "cut-tables": [{ shapes: ANY_SHAPE }],
+  "cut-games": [{ shapes: ANY_SHAPE }],
+  "cut-games-chess": [{ shapes: ANY_SHAPE }],
 };
 
 /** The shapes a place accepts at this width (the first rule whose maxWidth covers it). */

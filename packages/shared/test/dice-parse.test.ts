@@ -114,7 +114,11 @@ describe("the widened field model (T1a)", () => {
     expect(SYSTEM_LINE_FIELD_TYPES).toEqual({
       boardId: "id", cardId: "id", cardNumber: "count", fromColumnId: "id", toColumnId: "id", docId: "id", assignee: "actor",
       count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
+      // TABLETOP-SPEC T2a (2026-12-04): the table lines' fields (tables.test.ts).
+      tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
     });
-    expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({}); // T2 adds tableId, T3 check
+    // T2a: table.turn's assignee (an NPC's turn names nobody). dice.rolled keeps its three (a roll happens only in its
+    // table's own room since SPACES-SPEC TT1, so no tableId); T3 adds `check`.
+    expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({ "table.turn": ["assignee"] });
   });
 });

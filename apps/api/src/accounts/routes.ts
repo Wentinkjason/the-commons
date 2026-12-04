@@ -41,6 +41,7 @@ declare module "fastify" {
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const HEALTH_URL = "/api/v1/health";
+const READY_URL = "/api/v1/ready"; // core/ready.ts (M18); spelled here so accounts doesn't import core/ready's fs read
 
 export interface AccountsOptions {
   db: Db;
@@ -125,7 +126,8 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       await revokeLeakedKeys(db, leaked, req.ip, opts.bus, badKeys, clocked);
       return reply.code(400).send({ error: KEY_IN_URL });
     }
-    if (req.routeOptions.url === HEALTH_URL) return;
+    // M18 (outside review 2026-12-02): /ready likewise reads no bearer and no session; its own check reads the database.
+    if (req.routeOptions.url === HEALTH_URL || req.routeOptions.url === READY_URL) return;
     const apiKey = mcpApiKey(req); // x-api-key, on /mcp only (2026-12-02)
     if (req.headers.authorization !== undefined || apiKey !== undefined) {
       return authenticateAgent({ db, badKeys, limits: opts.agentLimits, now: clock }, req, reply, apiKey);
@@ -149,7 +151,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     req.actor = { type: "user", id: s.user.id };
     req.sessionId = s.sessionId;
     req.sessionExpiresAt = s.expiresAt;
-    if (s.slid) setSessionCookie(reply, s.sessionId);
+    if (s.slid) setSessionCookie(reply, s.token); // M1: the cookie carries the token; s.sessionId is its stored hash
     // Run by core/edge.ts after a write's body is read, on routes that need a caller: the session may have ended (a
     // logout, an expiry) while the body was on its way. The user row is re-read too, so the handler sees it as of now.
     req.reauth = async () => {

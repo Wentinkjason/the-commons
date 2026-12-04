@@ -67,4 +67,15 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   // refuses any change to it anyway).
   flip("works", "author"),
   keep("work_versions", "published_by"),
+  // GAMES (SPACES-SPEC 4b.4, G1; migration <n>_games). Who made the challenge and who sits in a seat are who they are
+  // (flip, as room_members); a move names its seat by number, never a member, so match_moves has no pair.
+  flip("matches", "created_by"),
+  flip("match_seats", "member"),
+  // TABLETOP (TABLETOP-SPEC T2a; migration <n>_table_seats). Who holds the GM seat, sits in a seat, has a turn entry or
+  // dismissed a recap is who they are (flip); who seated someone is what happened (keep: rule 6's address, a record).
+  flip("tables", "gm"),
+  flip("table_seats", "member"),
+  keep("table_seats", "seated_by"),
+  flip("table_turns", "member"),
+  flip("table_recap_seen", "member"),
 ];

@@ -18,8 +18,12 @@
 // come back with their cards on a restore.
 // How to tell it works: boards/assignees.test.ts "an assignee leaves" and "every way out of a room releases the seat";
 // boards/assignees-live.test.ts (a second socket sees the assignee go with a higher rev); core/lock-order.test.ts.
+// TABLETOP-SPEC T2a (2026-12-04): every caller calls tabletop/seats.ts dropMember right after this, in the same
+// transaction (the leaver's seat, turn entry and GM seat at the room's table; step 3d), and announceDropped after
+// commit. Not folded in here on purpose: the spec wants each exit to name both.
 // What makes it stale: M1 (removeMember becomes the one caller; it adds the audit row `member.release` with the counts
-// and the cause, which is not written here), a new way out of a room (suspend, ban: M3) that forgets to call this, D5a
+// and the cause, which is not written here; it calls dropMember beside this too), a new way out of a room (suspend,
+// ban: M3) that forgets to call this or dropMember, D5a
 // (its message and share rows join the unit_mentions rows this deletes; B6's comment rows are written since 2026-12-03,
 // boards/comments.ts).
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";

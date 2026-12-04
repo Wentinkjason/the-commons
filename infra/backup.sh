@@ -70,6 +70,8 @@ fi
 
 mkdir -p "$BACKUP_DIR" || fail "can't create $BACKUP_DIR"
 [ -w "$BACKUP_DIR" ] || fail "can't write to $BACKUP_DIR"
+# Outside review 2026-12-02, M21: never beside a restore (infra/files-lib.sh take_db_lock). Waits up to 30 minutes.
+take_db_lock 1800 || fail "couldn't take the lock $DB_LOCK in 30 minutes (a restore running, or the file not this user's): nothing was dumped"
 
 files_here=0
 [ -d "$FILES_LIVE" ] && files_here=1

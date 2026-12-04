@@ -24,12 +24,38 @@ if [ "${1:-}" = compose ]; then
   sub="$1"; shift
   case "$sub" in
     ps) for s in ${STUB_SERVICES-postgres api}; do echo "$s"; done ;;
+    # restore.sh (infra/test/restore.test.sh, M21): starting services always works here; stopping one fails with
+    # STUB_STOP_FAIL set.
+    up) ;;
+    stop) [ -z "${STUB_STOP_FAIL:-}" ] || exit 1 ;;
     exec)
       [ "$1" = -T ] && shift
       svc="$1"; shift
       case "$svc:$1" in
         postgres:pg_dump) printf 'PGDMP fake dump %s\n' "$RANDOM$RANDOM" ;;
         postgres:pg_restore) cat > /dev/null; case "$*" in *--list*) echo "215; 0 16390 TABLE DATA public users commons" ;; esac ;;
+        postgres:pg_isready) ;;
+        postgres:psql)
+          # The SQL is the last argument. STUB_PSQL_FAIL (a grep -E pattern) makes matching statements fail;
+          # STUB_PSQL_SIGNAL (a pattern) sends restore.sh (this stub's parent) SIGTERM once that statement has run.
+          # The databases are a list in $STUB_LOG.dbs (made on first use: "commons", or nothing when STUB_DB_EXISTS is
+          # set empty); CREATE, DROP and RENAME change it, and "SELECT 1 FROM pg_database WHERE datname = 'x'" reads it.
+          for q in "$@"; do :; done
+          echo "psql: $q" >> "${STUB_LOG:-/dev/null}"
+          if [ -n "${STUB_PSQL_FAIL:-}" ] && printf '%s' "$q" | grep -Eq -- "$STUB_PSQL_FAIL"; then exit 1; fi
+          dbs="${STUB_LOG:-/dev/null}.dbs"
+          [ -f "$dbs" ] || { if [ -n "${STUB_DB_EXISTS-1}" ]; then echo commons > "$dbs"; else : > "$dbs"; fi; }
+          read -r w1 w2 w3 w4 w5 w6 _ <<< "$q"
+          case "$q" in
+            "CREATE DATABASE "*) echo "$w3" >> "$dbs" ;;
+            "DROP DATABASE IF EXISTS "*) grep -vx -- "$w5" "$dbs" > "$dbs.n" || true; mv "$dbs.n" "$dbs" ;;
+            "ALTER DATABASE "*" RENAME TO "*) { grep -vx -- "$w3" "$dbs" || true; echo "$w6"; } > "$dbs.n"; mv "$dbs.n" "$dbs" ;;
+            *"FROM pg_database WHERE datname = '"*) n="${q#*datname = \'}"; n="${n%\'*}"; if grep -qx -- "$n" "$dbs"; then echo 1; fi ;;
+            *"count(*) FROM users"*) echo "3 2 10" ;;
+          esac
+          : "$w1$w2$w4"
+          if [ -n "${STUB_PSQL_SIGNAL:-}" ] && printf '%s' "$q" | grep -Eq -- "$STUB_PSQL_SIGNAL"; then kill -TERM "$PPID"; fi ;;
+        api:node) exit "${STUB_API_READY:-0}" ;;
         api:sh) printf '%s' "${STUB_FILES_ENABLED-}" ;;
         *) echo "stub docker: unexpected exec $svc $*" >&2; exit 99 ;;
       esac ;;

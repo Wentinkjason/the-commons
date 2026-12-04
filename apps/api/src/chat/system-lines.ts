@@ -40,14 +40,18 @@
 // message-order lock, the insert, addressMembers), which postSystemLine calls in order as before; rollDice calls both
 // inside its own transaction, with its audit row, so a roll lands whole or answers an error. hideMessage refuses a
 // dice.rolled line: 403 "Rolls can't be hidden." (a roll carries no member text, and a hidden bad roll is the fake).
+// TABLETOP-SPEC T2a (2026-12-04): three more field types (`short` a table's short id, `ids`, `ints`) and the table.*
+// kinds; a table.initiative line is checked whole (one entry, d20 and modifier each, `count` of them, d20s 1..20,
+// modifiers -10..+10). The table writes (tabletop/service.ts) call lockLineParties, then take the table row, then call
+// insertSystemLine, inside their own transaction (LOCK ORDER step 3d); they never go through postSystemLine.
 // What makes it stale: the first callers (B2a board.created, B3a card lines, B4a card.moved, B5 card.assigned, D1b/D3
-// doc lines), a new kind (SYSTEM_LINE_FIELDS first), P1's upvote (409 on a line), M2a's reason storage decision, T2's
-// table writes (their table lock goes between lockLineParties and insertSystemLine).
+// doc lines), a new kind (SYSTEM_LINE_FIELDS first), P1's upvote (409 on a line), M2a's reason storage decision, T3's
+// `check` word on dice.rolled.
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import {
   HIDE_REASON_MAX, HIDE_REASON_MIN, SYSTEM_LINE_FIELDS, SYSTEM_LINE_FIELD_TYPES, SYSTEM_LINE_KINDS, SYSTEM_LINE_OPTIONAL_FIELDS,
-  SYSTEM_LINE_WORDS, diceTotal, normalDice, parseDice, systemLineBody, type Actor, type MessageView, type StoredSystemLine,
-  type StoredSystemLineKind, type SystemLineField,
+  SYSTEM_LINE_WORDS, diceTotal, isTableModifier, normalDice, normalShortId, parseDice, systemLineBody, type Actor, type MessageView,
+  type StoredSystemLine, type StoredSystemLineKind, type SystemLineField,
 } from "@commons/shared";
 import { agents, messages, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -120,6 +124,16 @@ function fieldOf(f: SystemLineField, v: unknown): unknown {
     case "id":
       if (!isUuid(v)) throw new BadLine(`system.${f}: not an id`);
       return v.toLowerCase();
+    // TABLETOP-SPEC T2a: a table's short id, a list of ids (turn entries), a list of whole numbers (d20s, modifiers).
+    case "short":
+      if (typeof v !== "string" || normalShortId(v) !== v) throw new BadLine(`system.${f}: not a short id`);
+      return v;
+    case "ids":
+      if (!Array.isArray(v) || !v.every(isUuid)) throw new BadLine(`system.${f}: not a list of ids`);
+      return v.map((id: string) => id.toLowerCase());
+    case "ints":
+      if (!Array.isArray(v) || !v.every(isInt)) throw new BadLine(`system.${f}: not a list of whole numbers`);
+      return [...v];
   }
 }
 
@@ -144,6 +158,17 @@ export function systemLineOf(input: unknown): StoredSystemLine {
   if (raw.kind === "dice.rolled") {
     const p = parseDice(out.dice as string);
     if (!p.ok || diceTotal(p.dice, out.rolls) !== out.total) throw new BadLine("system: the rolls or the total don't fit the dice");
+  }
+  if (raw.kind === "table.initiative") {
+    // T2a: one entry, one d20 (1..20) and one modifier (-10..+10) each, as many as `count`, no entry twice.
+    const entries = out.entries as string[];
+    const faces = out.faces as number[];
+    const mods = out.mods as number[];
+    const n = out.count as number;
+    if (entries.length !== n || faces.length !== n || mods.length !== n || new Set(entries).size !== n
+      || !faces.every((x) => x >= 1 && x <= 20) || !mods.every(isTableModifier)) {
+      throw new BadLine("system: the entries, faces and modifiers don't fit the count");
+    }
   }
   return out as unknown as StoredSystemLine;
 }

@@ -7,7 +7,7 @@
 // landed on the picture), agents.mjs timed out (verifier, 2026-12-02). One helper, no sleeps.
 // How to tell it works: every check in apps/web/e2e imports it and prints its PASS line.
 // What makes it stale: the load screen's class (.loadscreen / .leaving) or the app's root element (#root) changes, or
-// sign-in stops being /signin and /signup.
+// sign-in stops being /signin and /signup. Cutscenes (2026-12-04): cutsceneGone() waits out a space's picture.
 
 // Loaded for what it does, not for a name: it makes every Chrome launch skip a failed Windows logon (see chrome.mjs).
 import "./chrome.mjs";
@@ -30,6 +30,15 @@ export async function loadScreenGone(page, timeout = WAIT_MS) {
 export async function signedIn(page, timeout = WAIT_MS) {
   await page.waitForFunction(() => !/^\/sign(in|up)\/?$/.test(location.pathname), { timeout });
   await loadScreenGone(page, timeout);
+}
+
+/**
+ * Cutscenes (2026-12-04, apps/web/src/home/Cutscene.tsx): a link into another space shows that space's picture for
+ * about a second (2.5 s at most while the page loads). It takes no click and no key (pointer-events: none, no inert),
+ * so a check may go on at once; wait for it before a screenshot, or before reading what is drawn on top.
+ */
+export async function cutsceneGone(page, timeout = WAIT_MS) {
+  await page.waitForFunction(() => !document.querySelector(".cutscene"), { timeout });
 }
 
 /** page.goto, then the load screen gone. */

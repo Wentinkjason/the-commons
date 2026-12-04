@@ -4,8 +4,11 @@
 // show, loaded, with its width and height set, pixelated, its shape kept (never stretched), inside its box and the
 // screen, with no sideways scroll: the sign-in page (signed out), the load screen (a cold load with the room list held),
 // the home page of a person with no rooms, and a room with no messages. Then once unforced (?art=random): the pick
-// must be one the place allows at that width (no landscape picture on a phone's load screen, no tall one on a
-// desktop's). Under prefers-reduced-motion each place shows its scene's still frame instead of the animation.
+// must be one the place allows at that width. Under prefers-reduced-motion each place shows its scene's still frame
+// instead of the animation. Since 2026-12-04 the load screen is the owner's Cozy Office at every width, and two places
+// came with his Tabletop series: the TABLETOP landing with no tables (the robot at its pedestal on a phone, the party
+// over the crystal wider, between START A TABLE and PUBLIC TABLES) and a table with nothing said yet (the camp at
+// night), each photographed at 1440 and 390. The cutscenes' places are e2e/cutscene.mjs's.
 // Reactions: on a board, the thumbs-up robot plays when I move a card into the Done column with MOVE: once (its CSS
 // animation runs one time and stops on the last frame), in the bottom right corner inside the screen, never on the
 // bell, never taking focus or clicks, with the polite words "Card N moved to Done"; it is gone about two seconds later
@@ -20,9 +23,10 @@
 // lib/load-screen.mjs); the three people are three browser contexts inside it. At the end it stops only the processes it
 // started, by pid, and removes its temp folders. Run it alone: never beside another browser check or the API tests.
 // Run:   node apps/web/e2e/art.mjs              (needs Chrome at CHROME_PATH; builds the web app itself)
-//        node apps/web/e2e/art.mjs --mockups    (also copies the six art-*.png screenshots to docs/mockups)
+//        node apps/web/e2e/art.mjs --mockups    (also copies the art-*.png screenshots to docs/mockups)
 // Output: art-load-phone.png, art-load-desktop.png, art-signin.png, art-empty-home.png, art-empty-room.png,
-// art-reaction.png in a temp folder whose path is printed (kept). Prints "ART PASS: ..." or "ART FAIL: ...".
+// art-reaction.png, art-empty-tables-1440.png, art-empty-tables-390.png, art-empty-table-1440.png and
+// art-empty-table-390.png in a temp folder whose path is printed (kept). Prints "ART PASS: ..." or "ART FAIL: ...".
 // Review fixes (2026-12-03): what each place may show is read from src/art/registry.ts itself (no hand copy); the load
 // screen is also checked 56 px shorter than 100vh (a phone's browser bar showing) and must still fit unstretched; and
 // a card someone else moved into Done while my edit was open is "In Done" after CANCEL, with no move into Done offered.
@@ -50,7 +54,11 @@ const T = 15_000;
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1440, height: 900 };
-const SHOTS = ["art-load-phone.png", "art-load-desktop.png", "art-signin.png", "art-empty-home.png", "art-empty-room.png", "art-reaction.png"];
+const SHOTS = [
+  "art-load-phone.png", "art-load-desktop.png", "art-signin.png", "art-empty-home.png", "art-empty-room.png", "art-reaction.png",
+  // The owner's Tabletop series (2026-12-04): the TABLETOP landing with no tables, and a table with nothing said yet.
+  "art-empty-tables-1440.png", "art-empty-tables-390.png", "art-empty-table-1440.png", "art-empty-table-390.png",
+];
 
 /**
  * What each place may show at a phone's width and at a desktop's, read from the registry itself (review 2026-12-03:
@@ -70,6 +78,8 @@ const WHERE = {
   signin: { img: ".auth-page > .scene img", box: ".auth-page" },
   "empty-home": { img: ".home .empty-state .scene img", box: ".home-body" },
   "empty-room": { img: ".feed .empty-state .scene img", box: ".feed" },
+  "empty-tables": { img: ".tabletop .empty-state .scene img", box: ".tabletop .ws-body" },
+  "empty-table": { img: ".feed .empty-state .scene img", box: ".feed" },
 };
 /** The thumbs-up: 9 frames of 140 ms, then REST_MS 600 and LEAVE_MS 260 (src/art/ReactionLayer.tsx). */
 const PLAY_MS = 9 * 140;
@@ -257,19 +267,20 @@ async function showPlace(who, place, w, id, open) {
 
 /**
  * Each scene the place allows at 390 and 1440, then one unforced pick at each; then the still under reduced motion (of
- * the place's first animated scene). `shotFile`: a screenshot of its first animated scene at 1440.
+ * the place's first animated scene). `shotFile`: a screenshot of its first animated scene at 1440, or (2026-12-04)
+ * `{ 1440: file, 390: file }`, one at each width of the scene that width shows.
  */
 async function everyScene(who, place, open, shotFile) {
   const seen = [];
   const stillId = moving(place);
-  const shot = shotFile && { w: 1440, id: moving(place, 1440), file: shotFile };
+  const shots = typeof shotFile === "string" ? [{ w: 1440, file: shotFile }] : Object.entries(shotFile ?? {}).map(([w, file]) => ({ w: Number(w), file }));
   for (const w of [390, 1440]) {
     for (const id of SETS[place][w]) seen.push(`${w}: ${await showPlace(who, place, w, id, open)}`);
     seen.push(`${w} unforced: ${await showPlace(who, place, w, undefined, open)}`);
   }
-  if (shot) {
+  for (const shot of shots) {
     await who.page.setViewport(shot.w === 390 ? PHONE : DESKTOP);
-    await open(`art=${place}:${shot.id}`, async () => who.page.screenshot({ path: join(outDir, shot.file) }));
+    await open(`art=${place}:${moving(place, shot.w)}`, async () => who.page.screenshot({ path: join(outDir, shot.file) }));
   }
   await who.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   await who.page.setViewport(DESKTOP);
@@ -328,7 +339,7 @@ async function realFlow({ base }) {
   }, "art-signin.png");
 
   // 2. The home page of a person with no rooms.
-  await gotoReady(A.page, `${base}/signup?art=load:chess-night`);
+  await gotoReady(A.page, `${base}/signup?art=load:cozy-office`);
   await signup(A.page, `Avery${stamp.slice(-3)}`, `avery-art-${stamp}@example.test`);
   await everyScene(A, "empty-home", async (q, shoot) => {
     await gotoReady(A.page, `${base}/?${q}`);
@@ -388,6 +399,32 @@ async function realFlow({ base }) {
   }
   report.push(`load screen with a 56 px browser bar showing (the screen shorter than 100vh): ${bar.join("; ")}`);
   log(report.at(-1));
+
+  // 3b (2026-12-04, the owner's Tabletop series). The TABLETOP landing with no tables (Avery has none yet): under YOUR
+  // TABLES, the robot at its pedestal on a phone, the party over the crystal wider; START A TABLE stays above it.
+  await everyScene(A, "empty-tables", async (q, shoot) => {
+    await gotoReady(A.page, `${base}/tabletop?${q}`);
+    await A.page.waitForFunction(() => document.querySelector(".tabletop .ws-empty")?.textContent?.includes("You're not at any tables yet"), { timeout: T });
+    const m = await measure(A.page, "empty-tables");
+    const order = await A.page.evaluate(() => {
+      const top = (s) => document.querySelector(s)?.getBoundingClientRect().top ?? NaN;
+      return { start: top(".tabletop .start-table"), art: top(".tabletop .empty-state"), pub: top("#public-tables") };
+    });
+    if (!(order.start < order.art && order.art < order.pub)) throw new Error(`the TABLETOP picture is not between START A TABLE and PUBLIC TABLES: ${JSON.stringify(order)}`);
+    if (shoot) await shoot();
+    return m;
+  }, { 1440: "art-empty-tables-1440.png", 390: "art-empty-tables-390.png" });
+
+  // 3c. A table with nothing said yet: the camp at night in its STORY's feed (a workspace room keeps its own, step 4).
+  const table = await api(A.page, "POST", "tables", { name: `art table ${stamp.slice(-4)}`, visibility: "private" });
+  if (table.status !== 201) throw new Error(`start a table: ${JSON.stringify(table)}`);
+  await everyScene(A, "empty-table", async (q, shoot) => {
+    await gotoReady(A.page, `${base}/tabletop/${table.body.id}?${q}`);
+    await A.page.waitForFunction(() => document.querySelector(".feed .empty-state")?.textContent?.includes("Say hi"), { timeout: T });
+    const m = await measure(A.page, "empty-table");
+    if (shoot) await shoot();
+    return m;
+  }, { 1440: "art-empty-table-1440.png", 390: "art-empty-table-390.png" });
 
   // 4. A room with no messages (a public one, so Blake can join it later).
   const made = await api(A.page, "POST", "rooms", { name: `art room ${stamp.slice(-4)}`, visibility: "public" });
@@ -557,7 +594,7 @@ async function realFlow({ base }) {
 
 let failed = false;
 try {
-  log(`screenshots go to ${outDir}${mockups ? ` (and the six art-*.png to ${mockups})` : ""}`);
+  log(`screenshots go to ${outDir}${mockups ? ` (and the ${SHOTS.length} art-*.png to ${mockups})` : ""}`);
   await realFlow(await startReal());
   if (mockups) {
     mkdirSync(mockups, { recursive: true });

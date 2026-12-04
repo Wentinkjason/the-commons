@@ -193,6 +193,7 @@ On your own computer (replace the name):
 
 ```sh
 curl -fsS https://commons.example.org/api/v1/health          # {"ok":true,"version":"v1"}
+curl -fsS https://commons.example.org/api/v1/ready           # {"ok":true,...}: database, migrations, name gate (M18)
 curl -fsS https://commons.example.org/api/v1/auth/signup-mode # {"mode":"invite"}
 curl -sI  http://commons.example.org/ | head -3               # 308 Permanent Redirect to https
 curl -sI  https://commons.example.org/ | grep -iE 'strict-transport|content-security|x-frame'
@@ -348,25 +349,55 @@ dc run --rm api npm run db:migrate -w apps/api
 dc up -d                                         # recreates what changed; a few seconds of 502 while the API restarts
 dc ps
 curl -fsS https://<domain>/api/v1/health
+curl -fsS https://<domain>/api/v1/ready         # 503 "missing migrations": the db:migrate line above didn't run
 ```
 
 Open sockets drop during the restart; the web app reconnects by itself.
 
+**Session tokens hashed (outside review M1, code of 2026-12-04).** From this version the database keeps
+`sha256(token)` in `sessions.id`, never the cookie's token. Nobody is signed out: a session from before is re-keyed the
+first time its cookie is used. To re-key every remaining old one at once (so no live token sits in tonight's dump),
+once, after the update:
+
+```sh
+dc exec postgres psql -U commons -d commons -c "UPDATE sessions SET id = encode(sha256(convert_to(id, 'UTF8')), 'hex') WHERE length(id) = 43"
+```
+
+Rolling the code back to before this signs everyone out once (the old code looks for the token and finds only hashes);
+they sign in again. Local dumps are still not encrypted on the box (`umask 077` only); the off-box copies are (restic).
+
 ## 14. Roll back
 
-If the new version misbehaves:
+If the new version misbehaves. The order matters (outside review 2026-12-02, M19, rewritten 2026-12-04): the API stops
+first, the database goes back (when it must) with the restore script of the version you are leaving, and only then is
+the old code checked out, built and started. The old order started the old code against the new schema under live
+traffic, and could check out an older `restore.sh`, or none.
 
 ```sh
 cd ~/commons/infra
+alias dc='docker compose -f docker-compose.prod.yml'   # a fresh emergency shell has no alias
+dc stop api                                            # Caddy answers 502 until the old version is up
+
+# ONLY if the update added a migration (step 13's diff --stat listed a new file in apps/api/drizzle): the dump taken
+# just before the update, put back with TODAY's restore.sh (before the checkout), the API left stopped.
+~/commons/infra/restore.sh /var/backups/commons/<the dump from step 13> --yes --no-api
+
 git -C ~/commons checkout <the commit you wrote down>
-export COMMONS_VERSION=$(git rev-parse --short HEAD)
-dc build && dc up -d
+export COMMONS_VERSION=$(git -C ~/commons rev-parse --short HEAD)
+dc build
+dc up -d
+dc ps                                                  # api "healthy"
+curl -fsS https://<domain>/api/v1/health
 ```
 
-If the update **added a migration** (step 13's `diff --stat` listed a new file in `apps/api/drizzle`), the old code may
-not understand the new schema: restore the backup you took just before the update (step 15) after checking out the old
-commit. Anything people did between the update and the restore is lost, so roll back early or not at all. When the fix
-is in, go back to the branch you deploy (`git -C ~/commons checkout <branch>`) and follow step 13.
+Without a migration the old code reads the new version's data as it is (no restore). With one, anything people did
+between the update and the restore is lost, so roll back early or not at all. With files on, the pictures go back too:
+set `FILES_ENABLED=0` in `.env` before the restore line; then, after `dc build` (the old code's image) and before
+`dc up -d`, run step 18's "Restore the files" steps 3 to 5 (the same night's snapshot, `files:check`) and set
+`FILES_ENABLED=1` again. When the
+fix is in, go back to the branch you deploy (`git -C ~/commons checkout <branch>`) and follow step 13.
+Rolling back to a commit from before 2026-12-04 also brings back its compose file, whose healthcheck asks
+`/api/v1/health` (that version has no `/api/v1/ready`); that is expected.
 
 ## 15. Restore from a backup
 
@@ -383,7 +414,13 @@ people, N rooms, N messages) and the API answers"; the health check alone never 
 tables an update added that point at the old ones. The database as it was is **kept**; once the app looks right, drop
 it with the `dropdb` line the script prints (`dc exec postgres psql -U commons -d postgres -l` lists the databases).
 If the dump is older than the code's newest migration and you are **not** rolling the code back, run
-`dc run --rm api npm run db:migrate -w apps/api` afterwards.
+`dc run --rm api npm run db:migrate -w apps/api` afterwards (until then `/api/v1/ready` answers 503 "missing
+migrations", and `restore.sh` says so instead of "restore ok").
+Since 2026-12-04 (outside review M21): `restore.sh` and `backup.sh` share one lock (`/var/backups/commons/.commons-db.lock`,
+`flock`), so a restore waits up to 10 minutes for a running backup and the nightly backup waits for a restore; a
+Ctrl+C, a dropped SSH session or an unexpected error during the swap puts the old database back under its name, opens
+it and starts the API; it refuses to start when there is no `commons` database. Still, run it inside `tmux` (or
+`screen`) so a dropped connection doesn't interrupt it at all.
 
 **Practise once** before the beta starts: take a backup, make a test room, restore the backup, and see the room gone.
 **This practice restore is the only proof that the backups work** (`backup.sh`'s own checks read the file, they don't

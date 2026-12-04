@@ -56,6 +56,13 @@
    240 px wide and at most 300 px or 42% of the screen tall, so a tall one never pushes the sentence and the buttons
    off a phone's first screen. Height follows width, so it is never stretched. */
 .empty-art { display: block; width: min(240px, 70%, calc(min(300px, 42vh) * var(--ar, 1))); height: auto; image-rendering: pixelated; border: var(--bar) solid var(--line); }
+/* Tabletop series (2026-12-04): a landscape scene (the TABLETOP landing with no tables, a table with nothing said yet)
+   is drawn up to 420 px wide, the whole width on a phone, still at most 300 px or 42% of the screen tall. */
+.empty-art-wide { width: min(420px, 100%, calc(min(300px, 42vh) * var(--ar, 1))); }
+/* The scene's <picture> spans the empty state and centres its picture under the sentence (2026-12-04: as a
+   shrink-wrapped flex item it left the picture at its left edge, plainly so for the wide Tabletop ones; the square
+   and tall ones keep their size, the 240 px cap binds before 70% of the full width does). */
+.empty-state > .scene { align-self: stretch; display: flex; justify-content: center; }
 .empty-title { margin: 0; max-width: 42ch; font-size: 15px; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; align-items: center; }
 .empty-actions .btn { text-decoration: none; }
@@ -74,9 +81,14 @@
 .error-actions { justify-content: center; }
 .error-actions .btn { text-decoration: none; }
 
-/* ------------------------------------------------------------------ the load screen */
-.loadscreen { position: fixed; inset: 0; z-index: 100; background: var(--navy); overflow: hidden; opacity: 1; transition: opacity 450ms ease-out; }
-.loadscreen.leaving { opacity: 0; pointer-events: none; }
+/* ------------------------------------------------------------------ the load screen, and the cutscenes */
+/* Cutscenes (2026-12-04, home/Cutscene.tsx): the same picture and card (home/Curtain.tsx) under its own root class, so
+   every rule below holds for both: "same exact thing as the load screen" (the owner, TG 37039). Two differences: a
+   cutscene sits under the floating chat (z-index 23; the chat is 24, FloatingChat.css) and over everything else of the
+   page, and it lets every click through (pointer-events: none): it never blocks input, during or after. */
+.loadscreen, .cutscene { position: fixed; inset: 0; z-index: 100; background: var(--navy); overflow: hidden; opacity: 1; transition: opacity 450ms ease-out; }
+.cutscene { z-index: 23; pointer-events: none; }
+.loadscreen.leaving, .cutscene.leaving { opacity: 0; pointer-events: none; }
 /* The picture is one of the owner's pixel-art scenes (src/art/registry.ts, any shape): shown whole, as large as fits
    above the name card, never smoothed. The picture element is a centring box that leaves the card's strip free at the
    bottom; the image keeps its own shape (its width and height attributes; --ar, its width over its height, is set by
@@ -88,7 +100,7 @@
    tall robot was squashed by about 9%. The 100vh line stays first for a browser without container units, and
    object-fit: contain keeps the drawn picture true even if a clamp ever wins again. Checked by e2e/art.mjs (the load
    screen 56 px shorter than 100vh). */
-.loadscreen picture { position: absolute; inset: 0 0 max(120px, 22vh) 0; display: flex; align-items: center; justify-content: center; padding: 16px; container-type: size; }
+.loadscreen picture, .cutscene picture { position: absolute; inset: 0 0 max(120px, 22vh) 0; display: flex; align-items: center; justify-content: center; padding: 16px; container-type: size; }
 .loadscreen-art { display: block; height: auto; max-width: 100%; max-height: 100%; object-fit: contain;
   width: min(100%, calc((100vh - max(120px, 22vh) - 38px) * var(--ar) + 6px));
   width: min(100%, calc((100cqh - 6px) * var(--ar) + 6px)); image-rendering: pixelated;
@@ -135,6 +147,6 @@
   .home-card, .home-dm { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .loadscreen { transition: none; }
+  .loadscreen, .cutscene { transition: none; }
   .loadscreen-bar span { animation: none; background: var(--accent); }
 }

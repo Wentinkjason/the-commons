@@ -29,6 +29,7 @@ import { ApiRequestError } from "./errors";
 import { browserStore, forgetSeen, type ForgetStore } from "../live/seen-visibility";
 import { browserTabStore, forgetDrafts } from "../components/composer-draft";
 import { forgetLastRoom } from "../components/spine-state";
+import { forgetFloatChat } from "../components/float-chat-state";
 
 /** Waits between /me re-checks that got no answer about the session (network error, 5xx); the last one repeats. */
 export const SESSION_RECHECK_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
@@ -70,6 +71,7 @@ export function watchSessionEnd(
           forgetSeen(store);
           forgetDrafts(tabStore);
           forgetLastRoom(tabStore);
+          forgetFloatChat(store);
           setMe(undefined);
           return;
         }
@@ -129,6 +131,7 @@ export async function signOut(
   forgetSeen(store);
   forgetDrafts(tabStore);
   forgetLastRoom(tabStore);
+  forgetFloatChat(store);
   setMe(undefined);
 }
 

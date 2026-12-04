@@ -37,6 +37,10 @@
 // (its own lock_timeout before and after), then the model_docs seq UPDATE, then the insert; a file's store takes the
 // room first, then reads the maker again, then the build row FOR UPDATE, then inserts the blob. Part 2 adds the
 // retention deletes and the budget SUMs between the bytes lock and the seq.
+// TABLETOP-SPEC T2a (2026-12-04): table writes rank their tables row as step 3d (rank 6): lockLineParties first (the
+// room KEY SHARE, the seated agents KEY SHARE, their member rows FOR SHARE), then the tables row FOR UPDATE and its
+// UPDATE, nothing of steps 1-3 after; an exit at a table (deleteAgent, leaveRoom) takes the tables rows last, after
+// releaseSeat (tabletop/seats.ts dropMember), one statement in id order.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -60,6 +64,7 @@ import { joinPublicRoom, setRoomVisibility } from "../rooms/public.js";
 import { mintSiteInvite } from "../beta/site-invites.js";
 import { hideMessage, postSystemLine } from "../chat/system-lines.js";
 import { rollDice } from "../tabletop/dice.js";
+import { nextTurn, rollInitiative, setGm, takeSeat } from "../tabletop/service.js";
 import {
   createBoard, createColumn, deleteColumn, getBoard, listBoards, moveColumn, updateBoard, updateColumn,
 } from "../boards/service.js";
@@ -72,7 +77,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILES_QUOTA_LOCK, MESSAGE_ORDER_LOCK } from "../chat/service.js";
-import { files } from "../db/schema.js";
+import { files, tables } from "../db/schema.js";
 import { FilesRuntime, HALF_USED_DISK } from "../files/runtime.js";
 import { LocalDiskStore } from "../files/local-store.js";
 import { startUpload } from "../files/uploads.js";
@@ -119,6 +124,8 @@ function locks(statements: string[]): Lock[] {
     else if ((locking && /from "boards"/.test(q)) || /^update "boards"/.test(q)) rank = 4;
     // PHASE3-SPEC D1b: step 3c, a docs row (FOR UPDATE, FOR SHARE, or the store's seq UPDATE).
     else if ((locking && /from "docs"/.test(q)) || /^update "docs"/.test(q)) rank = 5;
+    // TABLETOP-SPEC T2a: step 3d, a tables row (FOR UPDATE, and its UPDATE).
+    else if ((locking && /from "tables"/.test(q)) || /^update "tables"/.test(q)) rank = 6;
     if (rank >= 0) out.push({ rank, sql: q.slice(0, 120), full: q });
   }
   return out;
@@ -147,6 +154,12 @@ async function inOrder(name: string, f: () => Promise<unknown>) {
   if (firstDoc >= 0) {
     const late = got.slice(firstDoc).find((l) => l.rank < 4);
     expect(late, `${name}: a room, agent or member row locked after a docs row: ${late?.sql}`).toBeUndefined();
+  }
+  // T2a: nothing of steps 1-3 after a tables row lock (step 3d).
+  const firstTable = got.findIndex((l) => l.rank === 6);
+  if (firstTable >= 0) {
+    const late = got.slice(firstTable).find((l) => l.rank < 4);
+    expect(late, `${name}: a room, agent or member row locked after a tables row: ${late?.sql}`).toBeUndefined();
   }
   return got;
 }
@@ -234,6 +247,49 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
       expect(insert).toBe(order + 2);
       expect(auditRow, "the audit row after the insert").toBeGreaterThan(insert);
     }
+  });
+
+  it("a table write (TABLETOP-SPEC T2a, step 3d): the room KEY SHARE, the seated agents, their member rows, THEN the tables row; nothing ranked after", async () => {
+    const { o, p, roomId } = await fixture(true);
+    const agentId = await agentIn(p, roomId);
+    const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits() } as never;
+    const [{ shortId: tid }] = await db.select({ shortId: tables.shortId }).from(tables).where(eq(tables.roomId, roomId));
+    const agent = { type: "agent" as const, id: agentId };
+    await setGm(full, me(o), { tid }, {}, {});
+    await takeSeat(full, agent, { tid }, { characterName: "Bolt" }, {});
+    await takeSeat(full, me(p), { tid }, { characterName: "Mara" }, {});
+    const fight = await rollInitiative(full, me(o), { tid }, {}, {});
+    // NEXT TURN onto (or past) the agent's seat: its table.turn line may name the agent, so the agent is locked first.
+    const got = await inOrder("nextTurn", () => nextTurn(full, me(o), { tid }, { expectTurn: fight.turn!.number }, {}));
+    expect(got.map((l) => l.rank)).toEqual([0, 1, 3, 6, 6]);
+    expect(got[0].sql).toContain("for key share");
+    expect(got[3].full).toMatch(/from "tables" where "tables"."id" = \$1 for update$/);
+    // The message-order lock and the line come after the table row, as insertSystemLine always does.
+    const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+    expect(q.findIndex((s) => s.includes("pg_advisory_xact_lock"))).toBeGreaterThan(q.findIndex((s) => s === got[3].full));
+  });
+
+  it("the exits at a table (TABLETOP-SPEC T2a): deleteAgent of a seated agent and leaveRoom take the tables row last (dropMember after releaseSeat)", async () => {
+    const { p, roomId } = await fixture(true);
+    const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits() } as never;
+    const [{ shortId: tid }] = await db.select({ shortId: tables.shortId }).from(tables).where(eq(tables.roomId, roomId));
+    const agentId = await agentIn(p, roomId);
+    await takeSeat(full, { type: "agent", id: agentId }, { tid }, { characterName: "Bolt" }, {});
+    await takeSeat(full, me(p), { tid }, { characterName: "Mara" }, {});
+    await setGm(full, me(p), { tid }, {}, {});
+    for (const [name, run] of [
+      ["deleteAgent", () => deleteAgent(ctx(), me(p), agentId, {})],
+      ["leaveRoom", () => leaveRoom(ctx(), me(p), roomId, {})],
+    ] as const) {
+      const got = await inOrder(name, run);
+      const tableLocks = got.filter((l) => l.rank === 6 && / for update$/.test(l.full));
+      expect(tableLocks.length, `${name}: one statement locks the tables`).toBe(1);
+      expect(tableLocks[0].full, name).toContain(`order by "tables"."id" asc for update`);
+      expect(got.at(-1)!.rank, name).toBe(6); // the tables row's UPDATE, after everything else ranked
+    }
+    const after = await db.select().from(tables).where(eq(tables.roomId, roomId));
+    expect(after[0].gmId).toBeNull();
+    // (A workspace room's exits take no table lock at all: the release case below still ends on its board lock.)
   });
 
   it("hideMessage takes only the room FOR KEY SHARE, first (PHASE3-SPEC B1)", async () => {

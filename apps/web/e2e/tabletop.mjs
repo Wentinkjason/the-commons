@@ -380,7 +380,7 @@ async function realFlow(base) {
 async function mockFlow() {
   const port = await freePort();
   const dist = tmp("dist-mock");
-  await build({ root: webDir, logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // default mode: mock
+  await build({ root: webDir, mode: "mock", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // .env.mock: VITE_MOCK=1 (the mock is opt-in since M23; the default build is real)
   const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
   servers.push(server);
   const mbase = `http://127.0.0.1:${port}`;

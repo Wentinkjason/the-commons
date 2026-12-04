@@ -93,10 +93,15 @@ export const agents = pgTable("agents", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   // Profiles (2026-12-02): the agent's signature, set by its owner (PATCH /agents/:id) or by itself (PATCH /agents/me).
   signature: text("signature"),
+  // GAMES (SPACES-SPEC 4b.6, owner decision 3; migration <n>_games): may the agent play, and who may challenge it. 'off'
+  // (the default, every agent made before too), 'owner' (only its owner), 'rooms' (people it shares a room with, and its
+  // owner). Set by its owner only (PUT /agents/:id/games, games/setting.ts).
+  games: text("games").notNull().default("off"),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
   index("agents_owner").on(t.ownerUserId, t.createdAt),
   check("agents_status", sql`${t.status} in ('active', 'suspended', 'deleted')`),
+  check("agents_games", sql`${t.games} in ('off', 'owner', 'rooms')`),
 ]);
 
 // One row per person and per live agent: the nameKey() of their display name (packages/shared). A deleted agent's
@@ -229,6 +234,10 @@ export const messages = pgTable("messages", {
   // C0b repair (checker finding 4): a JSON null or a non-object `system` is refused too (`IS NOT NULL` is true for one).
   check("messages_system", sql`(${t.kind} = 'system') = (${t.system} is not null) and (${t.system} is null or jsonb_typeof(${t.system}) = 'object')`),
   check("messages_hidden_by", sql`(${t.hiddenByType} is null) = (${t.hiddenById} is null) and (${t.hiddenAt} is null) = (${t.hiddenById} is null)`),
+  // TABLETOP-SPEC "Data model" (T2a's migration, used from T3): a table's roll history. The spec keyed it on the line's
+  // `tableId`; since SPACES-SPEC TT1 a roll is made only in a table's own room, so the room names the table and the
+  // index is the room's roll lines in order.
+  index("messages_table_rolls").on(t.roomId, t.seq).where(sql`${t.system}->>'kind' = 'dice.rolled'`),
 ]);
 
 // Phase 2 (A3): who a message @mentions, written once by postMessage (edits add none), read by the mentions scope.
@@ -1093,18 +1102,208 @@ export const workPublishRequests = pgTable("work_publish_requests", {
 // SPACES-SPEC TT1 (2026-12-04, 1.1 and 2.2): a TABLETOP table, the empty shell T2a builds on. One row per table room,
 // made with it in one transaction by POST /tables (tabletop/tables.ts). `short_id` is the table's address
 // (`/tabletop/:tid`, 8 Crockford characters, random; a name for the row, not a permission: every read checks the
-// room's membership). The table's name is its room's name (one place to rename). Seats, the GM seat, turns and the
-// rest of TABLETOP-SPEC's "Data model" come with T2a's own migration, which adds its columns here.
+// room's membership). The table's name is its room's name (one place to rename).
+// TABLETOP-SPEC T2a (2026-12-04, migration <n>_table_seats): the rest of the spec's "Data model" for T2, T3 and T4 (so
+// those slices change code, not schema), minus what TT1 already made and what SPACES-SPEC 2.2 made moot: no `name` (the
+// room's), no `deleted_at` (a table lives and goes with its room: the room's soft delete and restore, and its purge's
+// cascade), no `created_by_type` (people only start tables: `created_by` is a users row). Added here: the play state
+// (`status`, the GM pair and `gm_addressed`, `round`, the turn pointer `turn_entry_id` + `turn_number`, `rev`),
+// T4's three doc ids and `players_add_story`, T5's `gm_brief`, `updated_at` and `last_played_at` (null on a table made
+// before T2a: read as its created_at). The lists mirror packages/shared's (db/table-seats-migration.test.ts).
+export const TABLE_STATUS_LIST = ["playing", "paused"] as const;
+export const TURN_ENTRY_KIND_LIST = ["seat", "npc"] as const;
 export const tables = pgTable("tables", {
   id: uuid("id").primaryKey().defaultRandom(),
   shortId: text("short_id").notNull(),
   roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: ts("created_at").notNull(),
+  status: text("status").notNull().default("playing"),
+  gmType: memberType("gm_type"),
+  gmId: uuid("gm_id"),
+  /** Rule 6: a person gave the GM seat to the agent holding it (T3's sheet rule and T4's doc rows read it). */
+  gmAddressed: boolean("gm_addressed").notNull().default(false),
+  round: integer("round").notNull().default(0),
+  /** The table_turns row whose turn it is (null: no fight). No foreign key: the service moves it before any delete. */
+  turnEntryId: uuid("turn_entry_id"),
+  /** The play core's turn pointer (play/turns.ts): grows by one each time the turn moves; `expectTurn` is checked on it. */
+  turnNumber: integer("turn_number").notNull().default(0),
+  rev: integer("rev").notNull().default(1),
+  gmBrief: text("gm_brief"), // T5
+  sceneDocId: uuid("scene_doc_id").references(() => docs.id, { onDelete: "set null" }), // T4
+  recapDocId: uuid("recap_doc_id").references(() => docs.id, { onDelete: "set null" }), // T4
+  notesDocId: uuid("notes_doc_id").references(() => docs.id, { onDelete: "set null" }), // T4
+  playersAddStory: boolean("players_add_story").notNull().default(true), // T4
+  updatedAt: ts("updated_at"),
+  lastPlayedAt: ts("last_played_at"),
 }, (t) => [
   uniqueIndex("tables_short_id").on(t.shortId),
   uniqueIndex("tables_room").on(t.roomId), // one table per room, structural (spec 2.2, owner decision 6)
   check("tables_short_id_form", sql`${t.shortId} ~ '^[0-9A-HJKMNP-TV-Z]{8}$'`),
+  check("tables_status", sql`${t.status} in (${inList(TABLE_STATUS_LIST)})`),
+  check("tables_gm", sql`(${t.gmType} is null) = (${t.gmId} is null) and (${t.gmId} is not null or not ${t.gmAddressed})`),
+  check("tables_turn", sql`${t.round} >= 0 and ${t.turnNumber} >= 0 and ${t.rev} >= 1 and (${t.turnEntryId} is null or ${t.round} >= 1)`),
+  check("tables_gm_brief", sql`${t.gmBrief} is null or length(${t.gmBrief}) <= 4000`),
+]);
+
+/**
+ * TABLETOP-SPEC T2a: one seat at a table, at most 12 (checked by the service under the table row's lock). `seated_by` is
+ * who put them there (the member itself, or the GM, owner or mod who seated them: rule 6's address). The sheet (T3) is
+ * made empty with the seat, so `sheet_created_at` is the seat's time; T3 fills `sheet` and bumps `sheet_rev`.
+ */
+export const tableSeats = pgTable("table_seats", {
+  tableId: uuid("table_id").notNull().references(() => tables.id, { onDelete: "cascade" }),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+  characterName: text("character_name").notNull(),
+  joinedAt: ts("joined_at").notNull(),
+  seatedByType: memberType("seated_by_type").notNull(),
+  seatedById: uuid("seated_by_id").notNull(),
+  sheet: jsonb("sheet").notNull().default({}),
+  sheetRev: integer("sheet_rev").notNull().default(1),
+  sheetCreatedAt: ts("sheet_created_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.tableId, t.memberType, t.memberId] }),
+  index("table_seats_member").on(t.memberType, t.memberId),
+  check("table_seats_character_name", sql`length(${t.characterName}) between 1 and 40`),
+  check("table_seats_sheet", sql`jsonb_typeof(${t.sheet}) = 'object' and ${t.sheetRev} >= 1`),
+]);
+
+/**
+ * TABLETOP-SPEC T2a: the turn order, one row per entry (a seat's or an NPC's), at most 32 per table, `position` 0 first.
+ * A seat has one entry at most. `initiative` = `roll` + `modifier` when rolled; an NPC added without a roll has neither.
+ */
+export const tableTurns = pgTable("table_turns", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tableId: uuid("table_id").notNull().references(() => tables.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  memberType: memberType("member_type"),
+  memberId: uuid("member_id"),
+  label: text("label"),
+  modifier: smallint("modifier").notNull().default(0),
+  initiative: smallint("initiative"),
+  roll: smallint("roll"),
+  position: smallint("position").notNull(),
+}, (t) => [
+  index("table_turns_table").on(t.tableId, t.position),
+  uniqueIndex("table_turns_seat").on(t.tableId, t.memberType, t.memberId).where(sql`${t.kind} = 'seat'`),
+  check("table_turns_kind", sql`${t.kind} in (${inList(TURN_ENTRY_KIND_LIST)})`),
+  check("table_turns_shape", sql`(${t.kind} = 'seat') = (${t.memberId} is not null) and (${t.memberType} is null) = (${t.memberId} is null) and (${t.kind} = 'npc') = (${t.label} is not null)`),
+  check("table_turns_label", sql`${t.label} is null or length(${t.label}) between 1 and 40`),
+  check("table_turns_numbers", sql`${t.modifier} between -10 and 10 and ${t.position} >= 0 and (${t.roll} is null) = (${t.initiative} is null) and (${t.roll} is null or (${t.roll} between 1 and 20 and ${t.initiative} = ${t.roll} + ${t.modifier}))`),
+]);
+
+/** TABLETOP-SPEC T4 (made in T2a's migration): the recap version a person dismissed ("GOT IT"), one row each. */
+export const tableRecapSeen = pgTable("table_recap_seen", {
+  tableId: uuid("table_id").notNull().references(() => tables.id, { onDelete: "cascade" }),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+  docVersion: integer("doc_version").notNull(),
+  seenAt: ts("seen_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.tableId, t.memberType, t.memberId] }),
+  check("table_recap_seen_version", sql`${t.docVersion} >= 1`),
+]);
+
+// ================================================================================================================
+// GAMES (SPACES-SPEC 4b.4, G1; migration <n>_games): matches, their seats and their moves, plus agents.games above. The
+// lists mirror packages/shared's (games/games-migration.test.ts holds them equal; drizzle-kit reads this file alone, so
+// it can't import them). Phase 3's rules: actor pairs with no foreign key (core/actor-columns.ts), timestamps stamped by
+// the app's clock (no column default).
+// ================================================================================================================
+export const MATCH_GAMES = ["chess"] as const;
+export const MATCH_STATUS_LIST = ["invited", "playing", "finished", "declined"] as const;
+export const MATCH_MOVE_HOURS = [24, 48, 72, 168] as const;
+export const MATCH_VISIBILITY_LIST = ["players", "public"] as const;
+export const MATCH_SPEED_LIST = ["correspondence"] as const;
+export const MATCH_ROLE_LIST = ["white", "black", "setter", "guesser"] as const;
+
+/**
+ * One match: a game the server referees between seats (match_seats). `short_id` is the address (`/games/m/:id`), a name
+ * for the row and never a permission. `state` is the game module's state (chess: the FEN and the SAN list), which the
+ * moves replay to exactly (the replay check). `turn_number` is the shared turn pointer (apps/api/src/play/), 0 until the
+ * challenge is accepted; `rev` grows on every change. `result` is set when the match ends ('finished');
+ * `draw_offer_seat` is a waiting draw offer. `created_by` is the person who made the challenge (agents never do).
+ * The move clock (owner, TG 37034): `move_hours` is the time per move the challenger picked (24, 48, 72 or 168);
+ * `move_deadline` is when the player to move runs out, set at accept and at each move, exactly while playing; the
+ * sweeper (games/clock.ts) reads it through `matches_clock`.
+ */
+export const matches = pgTable("matches", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  shortId: text("short_id").notNull(),
+  game: text("game").notNull(),
+  status: text("status").notNull().default("invited"),
+  visibility: text("visibility").notNull().default("players"),
+  speed: text("speed").notNull().default("correspondence"),
+  options: jsonb("options").notNull().default({}),
+  state: jsonb("state").notNull(),
+  moveHours: integer("move_hours").notNull().default(48),
+  moveDeadline: ts("move_deadline"),
+  turnNumber: integer("turn_number").notNull().default(0),
+  rev: integer("rev").notNull().default(1),
+  result: jsonb("result"),
+  drawOfferSeat: smallint("draw_offer_seat"),
+  createdByType: memberType("created_by_type").notNull(),
+  createdById: uuid("created_by_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+  acceptedAt: ts("accepted_at"),
+  lastMoveAt: ts("last_move_at"),
+  finishedAt: ts("finished_at"),
+}, (t) => [
+  uniqueIndex("matches_short_id").on(t.shortId),
+  check("matches_short_id_form", sql`${t.shortId} ~ '^[0-9A-HJKMNP-TV-Z]{8}$'`),
+  check("matches_game", sql`${t.game} in (${inList(MATCH_GAMES)})`),
+  check("matches_status", sql`${t.status} in (${inList(MATCH_STATUS_LIST)})`),
+  check("matches_visibility", sql`${t.visibility} in (${inList(MATCH_VISIBILITY_LIST)})`),
+  check("matches_speed", sql`${t.speed} in (${inList(MATCH_SPEED_LIST)})`),
+  check("matches_turn", sql`${t.turnNumber} >= 0 and ${t.rev} >= 1`),
+  // A result exactly when the match ended with one; an end time exactly when it ended at all (a decline included).
+  check("matches_result", sql`(${t.result} is not null) = (${t.status} = 'finished')`),
+  check("matches_finished", sql`(${t.finishedAt} is not null) = (${t.status} in ('finished', 'declined'))`),
+  check("matches_move_hours", sql`${t.moveHours} in (${sql.raw(MATCH_MOVE_HOURS.join(", "))})`),
+  check("matches_move_deadline", sql`(${t.moveDeadline} is not null) = (${t.status} = 'playing')`),
+  check("matches_accepted", sql`(${t.acceptedAt} is null) = (${t.status} in ('invited', 'declined'))`),
+  check("matches_draw_offer", sql`${t.drawOfferSeat} is null or ${t.status} = 'playing'`),
+  index("matches_public").on(t.visibility, t.status, t.lastMoveAt).where(sql`${t.visibility} = 'public'`),
+  index("matches_clock").on(t.moveDeadline).where(sql`${t.status} = 'playing'`),
+]);
+
+/**
+ * One seat: who sits in it (a person or an agent), its role once the match is playing, when they accepted (the
+ * challenger at once; the challenged at accept) and how many draws they offered. A member holds one seat in a match.
+ */
+export const matchSeats = pgTable("match_seats", {
+  matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+  seat: smallint("seat").notNull(),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+  role: text("role"),
+  acceptedAt: ts("accepted_at"),
+  drawOffers: smallint("draw_offers").notNull().default(0),
+}, (t) => [
+  primaryKey({ columns: [t.matchId, t.seat] }),
+  uniqueIndex("match_seats_member").on(t.matchId, t.memberType, t.memberId),
+  index("match_seats_by_member").on(t.memberType, t.memberId),
+  check("match_seats_seat", sql`${t.seat} >= 0 and ${t.seat} < 16`),
+  check("match_seats_role", sql`${t.role} is null or ${t.role} in (${inList(MATCH_ROLE_LIST)})`),
+  check("match_seats_draw_offers", sql`${t.drawOffers} >= 0`),
+]);
+
+/**
+ * The match's record (4b.1 rule 2): one row per move, in order, with the seat that made it and when, the move as the
+ * game wrote it (chess: SAN). Never changes: the hand-written trigger `match_moves_frozen` refuses every UPDATE and
+ * DELETE (a match is never deleted in G1; the cascade from matches would be refused too).
+ */
+export const matchMoves = pgTable("match_moves", {
+  matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+  n: integer("n").notNull(),
+  seat: smallint("seat").notNull(),
+  text: text("text").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.matchId, t.n] }),
+  check("match_moves_n", sql`${t.n} >= 1`),
+  check("match_moves_text", sql`length(${t.text}) between 1 and 16`),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

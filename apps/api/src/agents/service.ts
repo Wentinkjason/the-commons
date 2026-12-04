@@ -34,6 +34,7 @@ import { nowOf, stamp } from "../core/clock.js";
 import { parseAvatar, serializeAvatar } from "../accounts/avatar.js";
 import { newKey, type AgentRow } from "./keys.js";
 import { announceReleased, releaseSeat } from "../boards/release.js";
+import { announceDropped, dropMember, type Dropped } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 import type { CardRow } from "../boards/service.js";
 import { normalizeCidrs } from "./cidr.js";
 
@@ -303,6 +304,7 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
   // lock), we start over rather than lock that room after the agent row.
   let views: { roomId: string; view: RoomMember }[] | null = null;
   let released: CardRow[] = []; // PHASE3-SPEC B5: the cards that lost it as an assignee (boards/release.ts)
+  let dropped: Dropped[] = []; // TABLETOP-SPEC T2a: the tables it left (tabletop/seats.ts)
   for (let attempt = 0; views === null; attempt++) {
     const roomIds = (await ctx.db
       .select({ roomId: roomMembers.roomId })
@@ -339,7 +341,11 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       // B5: every room it leaves lets go of its cards: board locks come after the rooms, the agent row and its member
       // rows (LOCK ORDER step 3b; every one of those rooms is locked FOR UPDATE above, so no board write of theirs is
       // in flight), and before holdName, which stays the last lock this transaction waits for.
-      released = await releaseSeat(tx, ctx, actor, gone.map((g) => ({ roomId: g.roomId, member: { type: "agent" as const, id } })));
+      const leaving = gone.map((g) => ({ roomId: g.roomId, member: { type: "agent" as const, id } }));
+      released = await releaseSeat(tx, ctx, actor, leaving);
+      // TABLETOP-SPEC T2a: right after it, its seats, turn entries and GM seats at those rooms' tables (step 3d, the
+      // tables in id order), still before holdName.
+      dropped = await dropMember(tx, ctx, actor, leaving);
       await holdName(tx, id, ctx);
       await audit(tx, ctx, actor, "agent.delete", meta, undefined, `agent:${id}`);
       return views;
@@ -348,6 +354,7 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
   const at = nowOf(ctx).toISOString();
   for (const { roomId, view } of views ?? []) await publish(ctx, { event: "member.left", roomId, data: view, at });
   await announceReleased(ctx, released);
+  await announceDropped(ctx, dropped);
   // Test crew run 3 (UX 33): announced as a key change, so its sockets close 4401 ("your key is dead"), not 4403 (which
   // says reconnect and subscribe again, a try that could only be 401 and spends one of its address's bad-key tries).
   await announceAgentAccess(ctx, id, "key");

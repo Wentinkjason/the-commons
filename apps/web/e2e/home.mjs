@@ -24,7 +24,8 @@
 // Rotation (2026-12-03): the load screen and the no-rooms art now rotate (src/art/registry.ts); this check forces the
 // pick with ?art= (artFlag: at a phone's width the robot alone at the chess board, wider the chess game; the wave for
 // the empty home) and fails if the load screen shows anything else, so it proves what it proved before with a known
-// picture. e2e/art.mjs covers the rotation itself.
+// picture. e2e/art.mjs covers the rotation itself. Since 2026-12-04 the load screen is the owner's Cozy Office at every
+// width (LOAD_ART), forced the same way; the chess game is the GAMES cutscene (e2e/cutscene.mjs checks cutscenes).
 // Why: the slice's "done" is this check; the rules are unit-tested (src/home/*.test.ts, api live/presence.test.ts).
 // How: like public-rooms.mjs it binds NO fixed port. The API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite
 // preview` take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway profiles in
@@ -67,7 +68,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * forces a known one with ?art= (kept for the tab), the one each place would suit at that width, so it can say which
  * picture it saw and the screenshots stay comparable from run to run. e2e/art.mjs checks the others.
  */
-const LOAD_ART = (w) => (w <= 600 ? "robot-chess-alone" : "chess-night");
+const LOAD_ART = () => "cozy-office"; // every width since 2026-12-04 (the owner, TG 37057)
 const artFlag = (w) => `art=load:${LOAD_ART(w)},empty-home:robot-wave,empty-room:robot-chess-alone`;
 
 function freePort() {
@@ -832,7 +833,7 @@ async function screenSizes(base) {
 async function mockFlow() {
   const port = await freePort();
   const dist = tmp("dist-mock");
-  await build({ root: webDir, logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // default mode: mock
+  await build({ root: webDir, mode: "mock", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // mode mock: .env.mock, VITE_MOCK=1 (the mock is opt-in since M23)
   const server = await preview({ root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist }, preview: { port, strictPort: true, host: "127.0.0.1", proxy: {} } });
   servers.push(server);
   const M = await browserAt("mock", { width: 1440, height: 900 });

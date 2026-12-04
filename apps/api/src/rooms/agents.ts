@@ -58,6 +58,7 @@ import { DEFAULT_AGENT_PERMISSIONS, agentPerms, scopeOf, toPermissionsJson } fro
 import { nowOf, stamp, type Clocked } from "../core/clock.js";
 import type { Tx } from "../core/names.js";
 import { announceReleased, releaseSeat } from "../boards/release.js";
+import { announceDropped, dropMember } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 
 export const AGENT_MAX_LIMIT = 20;
 export const AGENT_SETTINGS_DEFAULTS: RoomAgentSettings = { policy: "mods", max: 5, maxPerOwner: 2 };
@@ -225,7 +226,7 @@ export async function updateRoomSettings(
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   if (isDm(room)) throw new HttpError(403, DM_NO_SETTINGS);
   if (member.role !== "owner") throw new HttpError(403, OWNER_ONLY_SETTINGS);
-  const { settings, removed, released, who } = await ctx.db.transaction(async (tx) => {
+  const { settings, removed, released, dropped, who } = await ctx.db.transaction(async (tx) => {
     await lockRoom(tx, roomId);
     // Outside review 2026-12-02, H5: my role again, under the lock: an owner whose hand-off committed since
     // requireMember is a mod now, and changed the settings anyway. The same answers as above for what is found.
@@ -249,11 +250,14 @@ export async function updateRoomSettings(
     if (patch !== undefined || filesChanged) await audit(tx, ctx, actor, "room.settings", meta, roomId, `room:${roomId}`);
     // PHASE3-SPEC B5: the cards those agents were assigned to let go of them (boards/release.ts), last: board locks
     // come after every member row (LOCK ORDER step 3b).
-    const released = await releaseSeat(tx, ctx, actor, removed.map((r) => ({ roomId, member: { type: "agent" as const, id: r.id } })));
-    return { settings, removed, released, who };
+    const leaving = removed.map((r) => ({ roomId, member: { type: "agent" as const, id: r.id } }));
+    const released = await releaseSeat(tx, ctx, actor, leaving);
+    const dropped = await dropMember(tx, ctx, actor, leaving); // TABLETOP-SPEC T2a: and their seats at the table (step 3d)
+    return { settings, removed, released, dropped, who };
   });
   await announceRemoved(ctx, roomId, removed);
   await announceReleased(ctx, released);
+  await announceDropped(ctx, dropped);
   return { agents: settings, ...(filesOn ? { files: { who } } : {}) };
 }
 
@@ -527,7 +531,7 @@ export async function updateRoomAgent(
     // says the same (else the write below is what brings it in line). Siblings were bound when this standing was set.
     if (state && setBy === state.setBy && sameStanding(state, next)
       && (!membership || (!next.blocked && sameStanding({ ...agentPerms(membership), blocked: false }, next)))) {
-      return { saved: state, before, after: null, inRoom: !!membership, siblings: [], noop: true, released: [] };
+      return { saved: state, before, after: null, inRoom: !!membership, siblings: [], noop: true, released: [], dropped: [] };
     }
     const values = { ...next, setBy, at: stamp(ctx) };
     const [saved] = await tx
@@ -561,7 +565,11 @@ export async function updateRoomAgent(
     const released = membership && next.blocked
       ? await releaseSeat(tx, ctx, actor, [{ roomId, member: { type: "agent", id: agentId } }])
       : [];
-    return { saved, before, after: afterView, inRoom: !!after, siblings, noop: false, released };
+    // TABLETOP-SPEC T2a: right after it, the blocked agent's seat, turn entry and GM seat at the table (step 3d).
+    const dropped = membership && next.blocked
+      ? await dropMember(tx, ctx, actor, [{ roomId, member: { type: "agent", id: agentId } }])
+      : [];
+    return { saved, before, after: afterView, inRoom: !!after, siblings, noop: false, released, dropped };
   });
 
   if (out.noop) return (await toStateViews(ctx.db, [{ state: out.saved, inRoom: out.inRoom }]))[0];
@@ -578,6 +586,7 @@ export async function updateRoomAgent(
     await announceAgentAccess(ctx, s.after.id, "permissions", roomId);
   }
   await announceReleased(ctx, out.released); // B5: after every member event (it reads the database)
+  await announceDropped(ctx, out.dropped); // T2a: the table's game.state and turn notice, after them too
   const [view, ...also] = await toStateViews(ctx.db, [
     { state: out.saved, inRoom: out.inRoom }, ...out.siblings.map((s) => ({ state: s.state, inRoom: true })),
   ]);
@@ -681,7 +690,7 @@ export async function removeRoomAgent(ctx: Ctx, actor: Actor, roomId: string, ag
   await requireMember(ctx.db, roomId, actor);
   if (!isUuid(agentId)) throw new HttpError(404, AGENT_NOT_HERE);
 
-  const { view, released } = await ctx.db.transaction(async (tx) => {
+  const { view, released, dropped } = await ctx.db.transaction(async (tx) => {
     await lockRoom(tx, roomId); // serialized with adds, permission changes and other removes (see updateRoomAgent)
     const [me] = await tx
       .select({ role: roomMembers.role })
@@ -718,10 +727,13 @@ export async function removeRoomAgent(ctx: Ctx, actor: Actor, roomId: string, ag
     }
     // PHASE3-SPEC B5: its cards let go of it (boards/release.ts), last, after the standing row (LOCK ORDER step 3b).
     const released = membership ? await releaseSeat(tx, ctx, actor, [{ roomId, member: { type: "agent", id: agentId } }]) : [];
-    return { view, released };
+    // TABLETOP-SPEC T2a: right after it, its seat, turn entry and GM seat at the table (step 3d).
+    const dropped = membership ? await dropMember(tx, ctx, actor, [{ roomId, member: { type: "agent", id: agentId } }]) : [];
+    return { view, released, dropped };
   });
   if (view) await announceRemoved(ctx, roomId, [view]);
   await announceReleased(ctx, released);
+  await announceDropped(ctx, dropped);
 }
 
 /** GET /rooms/:id/agents (room owner and mods): every agent this room has a say over, in the room first, then held. */

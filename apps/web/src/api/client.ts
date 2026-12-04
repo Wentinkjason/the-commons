@@ -1,7 +1,7 @@
 // The web app's one door to the API. Typed functions match docs/PHASE1-SPEC.md (S1-S5).
 // WHY a single interface with two implementations: the real API is being built in parallel, so the
-// UI runs against mock.ts until it lands; flipping VITE_MOCK=0 at build/dev time switches to HTTP
-// with no UI change. Mock is ON by default (anything but "0").
+// UI could run against mock.ts before it landed. Since outside review 2026-12-02 (M23) the mock is opt-in: VITE_MOCK=1
+// (npm run dev, vitest, `vite build --mode mock`) runs it; anything else is HTTP, and the build carries no mock code.
 // Rules every real request follows: credentials "include" (session cookie), and every mutating
 // request sends `X-Commons: 1` (the spec's CSRF guard).
 // A7a (2026-12-02): the My agents calls (list, create, edit, rotate, revoke, delete) and the /mcp probe.
@@ -905,5 +905,7 @@ export const httpApi: CommonsApi = {
   siteNumbers: () => request("GET", "/admin/numbers"),
 };
 
-export const USE_MOCK = import.meta.env.VITE_MOCK !== "0";
+// Outside review 2026-12-02, M23: opt-in. Only VITE_MOCK=1 (dev, vitest and `--mode mock` builds; vite.config.ts) runs
+// the in-browser mock; unset means the real API. With it off, "./mock" above is src/api/mock-off.ts (no mock code ships).
+export const USE_MOCK = import.meta.env.VITE_MOCK === "1";
 export const api: CommonsApi = USE_MOCK ? mockApi : httpApi;

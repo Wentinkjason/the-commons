@@ -219,25 +219,33 @@ interface BackfillLog extends Log { error: (obj: object, msg: string) => void }
  */
 export function startNameBackfill(
   db: Db, gate: NameGate, log: BackfillLog, timers: BackfillTimers = realTimers,
-): { first: Promise<void>; stop: () => void } {
+): { first: Promise<void>; stop: () => Promise<void> } {
   let handle: unknown;
   let stopped = false;
-  const attempt = async (delay: number): Promise<void> => {
-    if (stopped) return;
-    try {
-      await ensureNameKeys(db, log);
-      gate.ready = true;
-    } catch (err) {
-      log.error({ err }, "name key backfill failed; name claims answer 503 until it succeeds; retrying");
-      if (!stopped) handle = timers.set(() => attempt(Math.min(delay * 2, BACKFILL_MAX_MS)), delay);
-    }
+  // Outside review 2026-12-02, M22: the attempt in flight, so stop() (app close) waits for it before the database closes.
+  let running: Promise<void> | undefined;
+  const attempt = (delay: number): Promise<void> => {
+    if (stopped) return Promise.resolve();
+    const run = (async () => {
+      try {
+        await ensureNameKeys(db, log);
+        gate.ready = true;
+      } catch (err) {
+        log.error({ err }, "name key backfill failed; name claims answer 503 until it succeeds; retrying");
+        if (!stopped) handle = timers.set(() => attempt(Math.min(delay * 2, BACKFILL_MAX_MS)), delay);
+      }
+    })();
+    running = run; // never rejects: the failure is caught above
+    void run.finally(() => { if (running === run) running = undefined; });
+    return run;
   };
   return {
     first: attempt(BACKFILL_FIRST_MS),
-    stop: () => {
+    stop: async () => {
       stopped = true;
       if (handle !== undefined) timers.clear(handle);
       handle = undefined;
+      await running;
     },
   };
 }

@@ -1,7 +1,22 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `tabletop.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `cutscene.mjs`
+(2026-12-04, the cutscenes between spaces, mock mode: WORK to LIBRARY shows the Library's picture in the load screen's
+look before the page is ever drawn without it, keeps the focus on the spine link, lets a click through and leaves the
+floating chat on top and typing, then fades and goes in under a second; none within a space, on back or forward, or to
+Home; reduced motion shows TABLES' still and goes with no fade; at 390 from the ☰ drawer it fits the phone; `--mockups`
+writes `docs/mockups/cutscene-*.png`). With it, `lib/load-screen.mjs` has `cutsceneGone(page)` (a cutscene takes no
+input, so wait for it only before a screenshot; `library.mjs`'s shots now do), `art.mjs` checks the two Tabletop places
+(no tables yet, a table with nothing said) at 390 and 1440 and forces Cozy Office for the load screen, `home.mjs`
+expects Cozy Office at every width, and `tabletop.mjs`'s mock step builds with `mode: "mock"` (it built the default,
+real since M23, and failed waiting for the MOCK API tag). Before it `floating-chat.mjs`
+(2026-12-04, the floating chat, real API: two people; ⧉ pops the room's chat out and the room's page shows its note; the
+panel floats over a doc page and the Library, is dragged, resized and stopped at the window's edges with the doc keeping
+the focus; a message sent from it reaches the other person live and the reply arrives live with no focus taken and no
+unread counted; Escape to its bar and back; a reload in the same place, size and room; its picker; a 900 x 600 window
+keeps it on screen; the phone drawer at 390 px up and down with the page above its bar; `--mockups` writes
+`docs/mockups/floating-chat-1440.png` and `-390.png`). Before it `tabletop.mjs`
 (2026-12-04, SPACES-SPEC TT1, the Tabletop space: TABLES on the spine opens /tabletop, START A TABLE opens its page,
 WORK and TABLETOP each list their own kind only, BROWSE never a table, a public table joined from PUBLIC TABLES, a roll
 at the table live on the other tab, no dice in a workspace room and the API's 409 there, /r/<table room> goes to its

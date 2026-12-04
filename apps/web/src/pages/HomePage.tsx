@@ -39,6 +39,13 @@
 // (the rail's TablesList, /tabletop) the table rows only. `tabletop` is /tabletop (TabletopView) and /tabletop/:tid (that
 // table's STORY: RoomView, with dice because the room's kind is `table`). /r/<id>[/...] of a table room goes to its
 // /tabletop/<tid>: a table is never drawn in the workspace shell (spec 2.2).
+// Floating chat (2026-12-04, PLAN.md "Added 2026-12-04 (Jason, TG 36999)"): the shell holds the floating chat's state
+// (components/FloatingChat.tsx useFloatChatState, remembered per person on this device) and draws it over every page it
+// shows; the spine's CHAT, ⧉ on a room's header and the room page's note read it through FloatChatContext. A message in
+// the room the floating chat shows (open, not shrunk) is not counted unread: it is on screen. On a phone the shell
+// leaves room at the bottom for the chat's bar (.app.chat-open, FloatingChat.css).
+// Cutscenes (2026-12-04, PLAN.md "Added 2026-12-04 (Jason, TG 37039)"): the shell says while its page is loading
+// (usePageLoading), so a space's cutscene (home/Cutscene.tsx) holds until then and no longer.
 import { ROOM_RESTORE_DAYS, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
@@ -62,6 +69,7 @@ import { BrowseRooms } from "../components/BrowseRooms";
 import { HomeView } from "../home/HomeView";
 import { ErrorPage } from "../home/ErrorPage";
 import { bootGate } from "../home/load-gate";
+import { usePageLoading } from "../home/cutscene-rules"; // cutscenes (2026-12-04): the picture holds while this page loads
 import { keepLive } from "../home/keep-live";
 import { useRoomActivity } from "../home/room-activity";
 import { MenuButton, Spine, SpineContext } from "../components/Spine";
@@ -72,6 +80,7 @@ import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: the p
 import { TablesList } from "../components/TablesList";
 import { TabletopView } from "../components/TabletopView";
 import { loadRoomLists, rememberable, tableRedirect, tableRoomOf } from "../components/tabletop-rules";
+import { FloatChatContext, FloatingChat, useFloatChatState } from "../components/FloatingChat";
 
 export function HomePage({ browse = false, board = false, docs = false, workspace = false, tabletop = false, library = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
@@ -114,7 +123,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
         // (live/seen-visibility.ts; a new device has nothing to compare and says nothing).
         const missed = me ? missedPublic(readSeen(browserStore(), me.id), list) : [];
         if (missed.length) setVisNotice(visibilityNotice(missed.map((r) => r.name), "public", filesOn.current));
-        setRooms(list); setLoadFailed(false); bootGate.dataReady();
+        setRooms(list); setLoadFailed(false); // the load screen's first data: below, once the open room is drawn too
       })
       .catch((e) => { setError(e instanceof Error ? e.message : "Couldn't load rooms."); setLoadFailed(true); bootGate.failed(); });
   }, [tries]);
@@ -130,6 +139,10 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   const activeId = browse || home || workspace || library ? undefined : tabletop ? tableRoomId : roomId;
   const workRooms = useMemo(() => (rooms ? roomsOfKind(rooms, "workspace") : undefined), [rooms]);
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
+  // Floating chat: its state, and the room it shows right now (read by the socket handler below through a ref).
+  const float = useFloatChatState(me?.id, rooms, activeId);
+  const floatShowing = useRef<string>();
+  floatShowing.current = float.showingRoomId;
 
   // Room delete (2026-12-02): a room.deleted event (any member's tab, any device) or my own DELETE ROOM's 204 drops the
   // room from the list; if it is the open room, the page leaves it with a notice. Read through refs so the socket
@@ -284,6 +297,22 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   // Known from the list before the room loads (no flash of the workspace view), or from the loaded room.
   const redirectTo = !tabletop && roomId ? tableRedirect(loc.pathname, rooms?.find((r) => r.id === roomId) ?? (room?.id === roomId ? room : undefined)) : undefined;
   useEffect(() => { if (redirectTo) nav(redirectTo, { replace: true }); }, [redirectTo, nav]);
+  // Cutscenes (2026-12-04, home/cutscene-rules.ts): a space's picture holds while the page under it is loading. The shell's
+  // page is loading while its room list, the open room (a room, its board or docs, a table) or a table it is still
+  // looking up is out; a failed load is not loading (the error page shows). The Library's pages say so themselves.
+  const tableMissing = !!tid && tableLookup?.tid === tid && !!tableLookup.missing;
+  usePageLoading(!library && ((!rooms && !loadFailed) || !!redirectTo || (!!tid && !tableRoomId && !tableMissing) || (!!activeId && room?.id !== activeId && !error)));
+
+  // The load screen's first data (home/load-gate.ts): the room list and, on a room's own address, that room (its read
+  // answered, or failed and the page says so), so what the picture uncovers is the page that stays. A table room's /r/
+  // address waits for its table page. The gate's cap (LOAD_CAP_MS) still bounds the wait.
+  // Repair (2026-12-04): the list alone was the first data. It answers before the room's own read (GET /rooms then
+  // GET /rooms/:id on the same server), so the picture left (at once under reduced motion, no LOAD_MIN_MS hold) over the
+  // LOADING placeholder, and the room view replaced that placeholder 10 to 60 ms later: its ☰ went from under a click
+  // (dm-smoke.mjs, together.mjs: "Node is detached"), and a check's first message landed before the feed's first page
+  // (room-page.mjs). pages/room-cold-load.test.tsx pins it.
+  const firstDataIn = !!rooms && !redirectTo && (!activeId || room?.id === activeId || !!error);
+  useEffect(() => { if (firstDataIn) bootGate.dataReady(); }, [firstDataIn]);
 
   // SPACES-SPEC S1: the space whose list the rail shows: the page's own space (Home shows WORK's). In the phone's drawer
   // a tap on another space's entry switches it (Spine.tsx); closing the drawer puts it back.
@@ -339,8 +368,9 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
         setRooms((prev) => applyRoomUpdated(prev, d));
         setRoom((prev) => applyRoomUpdatedToRoom(prev, d));
         setVisibilityTick((t) => t + 1);
-      } else if (ev.event === "message.created" && ev.roomId !== activeId) {
+      } else if (ev.event === "message.created" && ev.roomId !== activeId && ev.roomId !== floatShowing.current) {
         // PHASE3-SPEC B1: chat only (a stored system line is never unread); live/room-list-live.ts bumpUnread.
+        // Floating chat: nor in the room the floating chat shows (its feed marks it read).
         setRooms((prev) => bumpUnread(prev, ev.roomId, ev.data as MessageView | undefined, activeId));
       } else if ((ev.event === "member.joined" || ev.event === "member.left") && ev.roomId === activeId) {
         const m = ev.data as RoomMember;
@@ -408,7 +438,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
 
   return (
     <SpineContext.Provider value={spine}>
-    <div className={`app${library ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}`}>
+    <FloatChatContext.Provider value={float}>
+    <div className={`app${library ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
       <aside className="rail-left">
         <Spine
           me={me ?? undefined}
@@ -532,6 +563,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
       )}
       {drawer && <div className="scrim" onClick={() => setDrawer(null)} aria-hidden="true" />}
     </div>
+    {me && <FloatingChat ctl={float} rooms={rooms} meId={me.id} shellRoom={room} shellMembers={members} onRead={onRead} />}
+    </FloatChatContext.Provider>
     </SpineContext.Provider>
   );
 }

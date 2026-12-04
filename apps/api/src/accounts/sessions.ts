@@ -1,8 +1,15 @@
-// Sessions: the cookie value is a random 32-byte id (base64url) that is the sessions.id primary key.
-// 30 days, sliding: an authenticated request pushes expiry out again, at most once a day to spare writes.
+// Sessions: the cookie value is a random 32-byte token (base64url, 43 characters). 30 days, sliding: an authenticated
+// request pushes expiry out again, at most once a day to spare writes.
+// Outside review 2026-12-02, M1 (2026-12-04): the database keeps sha256(token) as hex (64 characters) in sessions.id,
+// never the token, as agent keys and site invites already were: a database read or a backup dump no longer hands out
+// live sessions. The session's id everywhere inside the API (req.sessionId, logout, the hub's sockets, the bus's
+// session.ended) is that stored key; only the cookie carries the token. No migration and nobody signed out: a row from
+// before (its id the 43-character token itself) is found by the token once and re-keyed to its hash on that request
+// (resolveSession); rows nobody presents again simply expire, or DEPLOY.md's one-line UPDATE re-keys them all at once.
+// Rolling the code back past this signs everyone out once (old code looks the token up and finds only hashes).
 // PHASE3-SPEC C0a: every function takes `now` (the app clock's time; the auth hook and sign-up pass it), so a fake
 // clock moves session expiry with no real wait (core/clock.test.ts). The default, the real time, is for tests only.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import { sessions, users } from "../db/schema.js";
@@ -16,35 +23,56 @@ export type UserRow = typeof users.$inferSelect;
 /** True when `id` could be a cookie createSession issued (32 bytes base64url = 43 chars); anything else never queries. */
 export const isSessionIdShape = (id: string) => /^[A-Za-z0-9_-]{43}$/.test(id);
 
+/** M1: what sessions.id holds for a cookie token: sha256 of it, hex. Never 43 characters, so never a token. */
+export const sessionKey = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/** `id` is the cookie's token (shown once, here); `key` is what the database and the rest of the API call it. */
 export async function createSession(db: Db, userId: string, now = new Date()) {
   const id = randomBytes(32).toString("base64url");
+  const key = sessionKey(id);
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
-  await db.insert(sessions).values({ id, userId, expiresAt, createdAt: stampAt(now.getTime()) });
-  return { id, expiresAt };
+  await db.insert(sessions).values({ id: key, userId, expiresAt, createdAt: stampAt(now.getTime()) });
+  return { id, key, expiresAt };
 }
 
-/** The user behind a live session (sliding its expiry when due), or null. Expired rows are deleted on sight. */
-export async function resolveSession(db: Db, id: string, now = new Date()) {
-  const rows = await db
+/**
+ * The user behind the cookie `token` (sliding its expiry when due), or null. Expired rows are deleted on sight.
+ * `sessionId` is the stored key (M1); a row stored before M1 under the token itself is re-keyed here, once.
+ */
+export async function resolveSession(db: Db, token: string, now = new Date()) {
+  const key = sessionKey(token);
+  const find = (id: string) => db
     .select({ session: sessions, user: users })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(eq(sessions.id, id))
     .limit(1);
-  const row = rows[0];
-  if (!row) return null;
+  let [row] = await find(key);
+  if (!row) {
+    // M1: a session from before hashing, stored under the token. Re-keyed to its hash now (the token is no longer in
+    // the database). A parallel request (a page load sends several) may re-key it between this request's two reads:
+    // then the key is read once more before the answer is "no session".
+    const [legacy] = await find(token);
+    if (legacy) {
+      row = legacy;
+      await db.update(sessions).set({ id: key }).where(eq(sessions.id, token));
+    } else {
+      [row] = await find(key);
+      if (!row) return null;
+    }
+  }
   if (row.session.expiresAt.getTime() <= now.getTime()) {
-    await db.delete(sessions).where(eq(sessions.id, id));
+    await db.delete(sessions).where(eq(sessions.id, key));
     return null;
   }
   let expiresAt = row.session.expiresAt;
   let slid = false;
   if (expiresAt.getTime() - now.getTime() < SESSION_TTL_MS - SLIDE_AFTER_MS) {
     expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
-    await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id));
+    await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, key));
     slid = true;
   }
-  return { sessionId: id, user: row.user, expiresAt, slid };
+  return { sessionId: key, token, user: row.user, expiresAt, slid };
 }
 
 /**

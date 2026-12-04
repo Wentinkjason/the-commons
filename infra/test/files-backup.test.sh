@@ -20,8 +20,9 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/infra" "$T/home"
 cp "$REPO_INFRA/test/stub-docker.sh" "$T/bin/docker"
+cp "$REPO_INFRA/test/stub-flock.sh" "$T/bin/flock" # M21: backup.sh takes the db lock (infra/files-lib.sh take_db_lock)
 for f in backup.sh files-lib.sh restore-files.sh files-restore-check.sh files-setup.sh docker-compose.prod.yml; do cp "$REPO_INFRA/$f" "$T/infra/"; done
-chmod +x "$T/bin/docker" "$T/infra/"*.sh
+chmod +x "$T/bin/docker" "$T/bin/flock" "$T/infra/"*.sh
 export PATH="$T/bin:$PATH" HOME="$T/home" STUB_LOG="$T/docker.log"
 export BACKUP_DIR="$T/backups" FILES_SRV="$T/srv" STUB_FILES_ENABLED=0 STUB_DOCKER_ROOT="$T/dockerroot"
 unset RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
@@ -52,6 +53,14 @@ run env MIN_FREE_KB=999999999999 "$I/backup.sh"
 check "fails when the disk is short" [ "$code" != 0 ]
 check "says nothing was dumped" has "$out" "nothing was dumped"
 check "writes BACKUP-FAILED" [ -f "$BACKUP_DIR/BACKUP-FAILED" ]
+check "never ran pg_dump" bash -c '! grep -q pg_dump "$1"' _ "$STUB_LOG"
+
+echo "== backup.sh: a restore holds the db lock (M21)"
+: > "$STUB_LOG"
+run env STUB_FLOCK_EXIT=1 "$I/backup.sh"
+check "fails" [ "$code" != 0 ]
+check "says nothing was dumped" has "$out" "nothing was dumped"
+check "asked flock for the lock" grep -qF "flock -w 1800 9" "$STUB_LOG"
 check "never ran pg_dump" bash -c '! grep -q pg_dump "$1"' _ "$STUB_LOG"
 
 echo "== backup.sh: no repository"

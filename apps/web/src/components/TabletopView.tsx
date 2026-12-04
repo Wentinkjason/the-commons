@@ -6,6 +6,7 @@
 // drawer, and public tables have somewhere to be found that is never BROWSE ROOMS (which lists workspace rooms only).
 // How to tell it works: e2e/tabletop.mjs (start a table here at 390 and 1440, it lists under YOUR TABLES; mock mode).
 // What makes it stale: T2a/T2b (YOUR TURN, the table panel), a public table's join rules changing (rooms/public.ts).
+// Art (2026-12-04): with no tables, YOUR TABLES shows the owner's Tabletop picture (src/art/registry.ts "empty-tables").
 import { useCallback, useEffect, useState } from "react";
 import { badgeText, roomsOfKind, tableHref, type Me, type PublicRoom, type Room, type RoomSummary } from "@commons/shared";
 import { Link } from "react-router-dom";
@@ -17,6 +18,7 @@ import { RefusalText } from "./RefusalText";
 import { NotificationBell } from "./NotificationBell";
 import { MenuButton } from "./Spine";
 import { StartTable } from "./TablesList";
+import { EmptyState } from "../home/EmptyState"; // the owner's Tabletop art when there are no tables (2026-12-04)
 import "./PublicRooms.css";
 import "./Tabletop.css";
 
@@ -66,7 +68,9 @@ export function TabletopView({ rooms, me, onOpenRooms, onStart, onJoined }: {
         <StartTable onStart={onStart} withVisibility startOpen />
         <h2 className="pix ws-h">YOUR TABLES</h2>
         {!tables ? <p className="pix muted">LOADING…</p> : tables.length === 0 ? (
-          <p className="muted ws-empty">You're not at any tables yet. Start one, or join a public one.</p>
+          // The owner's Tabletop art (2026-12-04, the registry's "empty-tables"): the party over the map and the
+          // crystal; on a phone the caped robot at its pedestal.
+          <EmptyState place="empty-tables" title="You're not at any tables yet. Start one, or join a public one." titleClass="muted ws-empty" />
         ) : (
           <div className="ws-list" data-list="your-tables">
             {tables.map((r) => (

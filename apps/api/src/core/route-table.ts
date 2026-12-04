@@ -77,6 +77,23 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/tables", agents: false },
   { method: "GET", url: "/api/v1/tables/:tid", agents: true },
   { method: "GET", url: "/api/v1/rooms/:id/table", agents: true },
+  // TABLETOP-SPEC T2a (2026-12-04, tabletop/service.ts): seats, the GM seat, pause and the turns, people and agents alike
+  // (the verb is the floor; the GM, owner and mod rules come after it). Taking or handing the GM seat and pausing ask
+  // `work`; stepping down asks only `post`, so a GM can always leave the seat. POST /rooms/:id/table and DELETE
+  // /tables/:tid are not built (SPACES-SPEC 2.2: POST /tables makes the table's room; the room's delete is the table's).
+  { method: "PATCH", url: "/api/v1/tables/:tid", agents: true, verb: "work" },
+  { method: "POST", url: "/api/v1/tables/:tid/seats", agents: true, verb: "post" },
+  { method: "PATCH", url: "/api/v1/tables/:tid/seats/me", agents: true, verb: "post" },
+  { method: "DELETE", url: "/api/v1/tables/:tid/seats/me", agents: true, verb: "post" },
+  { method: "DELETE", url: "/api/v1/tables/:tid/seats/:type/:memberId", agents: true, verb: "post" },
+  { method: "PUT", url: "/api/v1/tables/:tid/gm", agents: true, verb: "work" },
+  { method: "DELETE", url: "/api/v1/tables/:tid/gm", agents: true, verb: "post" },
+  { method: "POST", url: "/api/v1/tables/:tid/initiative", agents: true, verb: "post" },
+  { method: "PUT", url: "/api/v1/tables/:tid/order", agents: true, verb: "post" },
+  { method: "POST", url: "/api/v1/tables/:tid/npcs", agents: true, verb: "post" },
+  { method: "DELETE", url: "/api/v1/tables/:tid/npcs/:entryId", agents: true, verb: "post" },
+  { method: "POST", url: "/api/v1/tables/:tid/turn/next", agents: true, verb: "post" },
+  { method: "POST", url: "/api/v1/tables/:tid/turn/clear", agents: true, verb: "post" },
   // UPLOADS-SPEC F1a (2026-12-03): every F1 file route (files/routes.ts FILE_ROUTES), registered whether files are on or
   // off. People only (rule 9: an agent key is the hook's 403) but the site admin's, flagged as beta/routes.ts's are so
   // that everyone else, agents included, meets the admin gate's 404. No verb: F1 checks files.who itself (F3 adds
@@ -139,6 +156,21 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "GET", url: "/api/v1/agents/:id/works", agents: true },
   { method: "POST", url: "/api/v1/links/resolve", agents: true },
   { method: "POST", url: "/api/v1/admin/works/:wid/remove", agents: true },
+  // SPACES-SPEC G1 (2026-12-04): GAMES' matches (games/routes.ts). A match isn't a room's, so no row asks a room verb:
+  // the seats decide. Sending a challenge, the opponents list and setting an agent's games are people only (agents never
+  // challenge; the owner sets the agent); every other match route reaches agents (they play by the same verbs).
+  { method: "POST", url: "/api/v1/matches", agents: false },
+  { method: "GET", url: "/api/v1/matches", agents: true },
+  { method: "GET", url: "/api/v1/matches/opponents", agents: false },
+  { method: "GET", url: "/api/v1/matches/:mid", agents: true },
+  { method: "GET", url: "/api/v1/matches/:mid/pgn", agents: true },
+  { method: "POST", url: "/api/v1/matches/:mid/accept", agents: true },
+  { method: "POST", url: "/api/v1/matches/:mid/decline", agents: true },
+  { method: "POST", url: "/api/v1/matches/:mid/moves", agents: true },
+  { method: "POST", url: "/api/v1/matches/:mid/resign", agents: true },
+  { method: "POST", url: "/api/v1/matches/:mid/draw", agents: true },
+  { method: "GET", url: "/api/v1/agents/:id/games", agents: true },
+  { method: "PUT", url: "/api/v1/agents/:id/games", agents: false },
 ];
 
 /**
@@ -160,6 +192,7 @@ export const PRE_PHASE3_ROUTES: readonly string[] = [
   "GET /api/v1/agents/me",
   "GET /api/v1/auth/signup-mode",
   "GET /api/v1/health",
+  "GET /api/v1/ready", // outside review 2026-12-02, M18 (core/ready.ts)
   "GET /api/v1/invites/:code",
   "GET /api/v1/me",
   "GET /api/v1/messages/:id/history",

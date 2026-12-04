@@ -319,8 +319,14 @@ const summary = (r: MockRoom): RoomSummary => {
     kind: roomKindOf(r), ...(r.tableId ? { tableId: r.tableId } : {}), // SPACES-SPEC TT1
   };
 };
-/** SPACES-SPEC TT1: a table room's view (the API's TableView: the short id, its room, the room's name). */
-const tableView = (r: MockRoom): TableView => ({ id: r.tableId!, roomId: r.id, name: r.name, visibility: r.visibility, createdAt: r.createdAt });
+/**
+ * SPACES-SPEC TT1: a table room's view (the API's TableView: the short id, its room, the room's name). TABLETOP-SPEC T2a
+ * added the play state; the mock has no seats or turns until T2b, so its tables read as a new one: playing, empty, round 0.
+ */
+const tableView = (r: MockRoom): TableView => ({
+  id: r.tableId!, roomId: r.id, name: r.name, visibility: r.visibility, createdAt: r.createdAt,
+  status: "playing", seats: [], order: [], round: 0, rev: 1, lastPlayedAt: r.createdAt,
+});
 
 // S5: notifications start empty in the mock (newest last internally; pages are newest-first like the spec).
 const notifications: NotificationView[] = [];

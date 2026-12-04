@@ -13,6 +13,7 @@
 // SPACES-SPEC TT1 (2026-12-04): /tabletop (TABLETOP's landing) and /tabletop/:tid (a table's page), the same shell.
 // SPACES-SPEC L1b (2026-12-04): /library and its pages (HomePage library), the profile hub's /u/:id/library and
 // /agent/:id/library, and ChipPageView (one set of chip answers per page view).
+// Cutscenes (2026-12-04): home/Cutscene.tsx sits beside the load screen, once for every page.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -30,6 +31,7 @@ import { AgentLibraryPage, AgentPage, PersonLibraryPage, PersonPage } from "./pa
 import { ChipPageView } from "./library/WorkChip"; // SPACES-SPEC L1b: chips are resolved once per page view
 import { ErrorPage } from "./home/ErrorPage";
 import { LoadScreen } from "./home/LoadScreen";
+import { Cutscene } from "./home/Cutscene"; // PLAN.md "Added 2026-12-04 (Jason, TG 37039): a cutscene between spaces"
 import { ReactionLayer } from "./art/ReactionLayer";
 import { AdminInvitesPage } from "./admin/AdminInvitesPage";
 import { AdminReportsPage } from "./admin/AdminReportsPage";
@@ -84,6 +86,9 @@ function App() {
       </Routes>
       <ChipPageView />
       <LoadScreen />
+      {/* Cutscenes (2026-12-04): a space's picture when a link enters it from another space (home/Cutscene.tsx). After
+          the routes, so the new page has mounted and said whether it is loading before it looks at the move. */}
+      <Cutscene />
       {/* Reactions (2026-12-03): one layer for the whole app; a page calls playReaction (src/art/reactions.ts). */}
       <ReactionLayer />
     </AuthProvider>

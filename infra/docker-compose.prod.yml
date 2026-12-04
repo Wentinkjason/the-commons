@@ -52,6 +52,10 @@ services:
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     logging: *logging
+    # Outside review 2026-12-02, M22: Docker's default is 10 s from SIGTERM to SIGKILL. The API closes its sockets in about
+    # a second, finishes the audit summaries' flush and closes the database, and gives up at 20 s by itself
+    # (apps/api/src/shutdown.ts FORCE_EXIT_MS), so 25 s means SIGKILL never cuts a flush short.
+    stop_grace_period: 25s
     environment:
       NODE_ENV: production # Secure cookies; logs on
       PORT: "3000"
@@ -84,8 +88,12 @@ services:
           create_host_path: false
     depends_on:
       postgres: { condition: service_healthy }
+    # Outside review 2026-12-02, M18: /api/v1/ready, not /health. /ready answers 200 only when the database answers,
+    # every migration is applied and the name gate is open (apps/api/src/core/ready.ts), so `dc ps` says unhealthy for a
+    # dead database or a skipped db:migrate, and caddy's depends_on waits for a usable API. The image must have /ready
+    # (built from 2026-12-04 on): an older image answers it 404 and never turns healthy.
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/ready').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 6

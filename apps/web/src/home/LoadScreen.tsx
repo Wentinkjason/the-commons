@@ -12,13 +12,15 @@
 // nothing under it takes focus, a key or a click. The picture itself is drawn outside #root (a portal into <body>), so
 // it stays announced; the root stops being inert in the same commit that starts the fade ("leaving"), so the page is
 // usable from the first frame of the fade. e2e/home.mjs step 9b proves it with real Tab and Enter presses.
+// Cutscenes (2026-12-04): the picture and the card are drawn by home/Curtain.tsx, which the cutscenes between spaces
+// (home/Cutscene.tsx) draw too, so the two look exactly alike. Since then the load screen's scene is the owner's Cozy
+// Office at every width (TG 37057); the chess game moved to the GAMES cutscene.
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "../auth";
 import { bootGate, isShellPath } from "./load-gate";
 import { useScene } from "../art/picker";
-import { ScenePicture } from "../art/Scene";
+import { Curtain } from "./Curtain";
 import "./Home.css";
 
 export function LoadScreen() {
@@ -42,20 +44,7 @@ export function LoadScreen() {
     return () => { root.inert = false; };
   }, [covering]);
   if (st.phase === "off" || st.phase === "gone") return null;
-  return createPortal(
-    <div className={`loadscreen${st.phase === "leaving" ? " leaving" : ""}`} role="status" aria-live="polite" aria-label="Loading The Commons">
-      {/* The owner's scene (src/art/registry.ts, "load"): the whole picture, shown entire (never cropped) and
-          unsmoothed on the navy ground, its box reserved by its own size so nothing jumps while the file arrives.
-          Decoration: the name below says what this is. A device that asks for less motion gets the still frame.
-          (The chess game was the only picture here until the rotation; before it, the night lounge,
-          /art/commons-lounge*.jpg, which stays in public/art.) */}
-      {scene && <ScenePicture scene={scene} className="loadscreen-art" decorative />}
-      <div className="loadscreen-card">
-        <h1 className="pix loadscreen-title">THE COMMONS</h1>
-        <div className="loadscreen-bar" aria-hidden="true"><span /><span /><span /><span /><span /></div>
-        <p className="pix loadscreen-hint">LOADING…</p>
-      </div>
-    </div>,
-    document.body,
-  );
+  // The owner's scene (src/art/registry.ts, "load"). (The chess game was the only picture here until the rotation;
+  // before it, the night lounge, /art/commons-lounge*.jpg, which stays in public/art.)
+  return <Curtain kind="loadscreen" leaving={st.phase === "leaving"} scene={scene} label="Loading The Commons" title="THE COMMONS" heading />;
 }

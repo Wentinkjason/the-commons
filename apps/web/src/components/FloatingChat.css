@@ -1,0 +1,110 @@
+/* What: the floating chat (FloatingChat.tsx): the window over any page of the shell, its bar when shrunk, the phone's
+   drawer from the bottom, ⧉ on a room's header, the spine's CHAT, and the room page's note while its chat is out.
+   Why its own file: the slice leaves styles.css alone; the chat inside the panel is RoomChat's (the room page's own
+   classes), made a little tighter here because the panel is narrow on any screen.
+   How to tell it works: e2e/floating-chat.mjs (1440 and 390 px, a smaller window, screenshots floating-chat-1440.png
+   and -390.png); nothing here may scroll the page sideways.
+   What makes it stale: styles.css's phone breakpoint (760 px), the shell's z-index ladder (drawers 30, the me menu 35,
+   dialogs 40 and up; the chat sits at 24, under them and over the page), or RoomChat's classes (.feed, .msg, .compose). */
+
+.floatchat { position: fixed; z-index: 24; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--navy); border: var(--bar) solid var(--line);
+  box-shadow: 0 0 0 2px var(--navy), 6px 6px 0 rgba(0, 0, 0, .35), 0 14px 36px rgba(0, 0, 0, .45); }
+.floatchat:focus-within { border-color: #5560b0; }
+
+/* The header: the handle it is dragged by (not its controls), the room picker, put back, shrink, close. */
+.floatchat-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: 42px; padding: 3px 4px 3px 2px;
+  background: var(--navy2); border-bottom: 2px solid var(--line); cursor: move; user-select: none; touch-action: none; }
+.floatchat-grip { flex: none; background: none; border: 0; color: var(--dim); cursor: grab; font-size: 16px; line-height: 1;
+  min-width: 28px; min-height: 34px; padding: 0 4px; touch-action: none; }
+.floatchat-grip:hover { color: var(--cream); }
+.floatchat.is-moving, .floatchat.is-moving .floatchat-grip { cursor: grabbing; }
+.floatchat-pick { flex: 0 1 auto; min-width: 0; max-width: 62%; min-height: 32px; background: var(--navy); color: var(--cream);
+  border: 2px solid var(--line); border-radius: 0; font: 600 13px/1.2 var(--font-body); padding: 4px 6px; cursor: pointer; }
+.floatchat-pick:focus { border-color: var(--accent); outline: none; }
+.floatchat-pick optgroup { font-style: normal; color: var(--dim); }
+.floatchat-pick option { color: var(--cream); background: var(--navy2); }
+.floatchat-spacer { flex: 1; }
+.floatchat-head .iconbtn { flex: none; min-width: 30px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+
+/* The chat itself: the room page's feed, typing line and composer, a little tighter. */
+.floatchat-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.floatchat-note { margin: 18px 14px; font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
+.floatchat-note.pix { font-size: 8px; }
+.floatchat .feed { padding: 10px 12px; gap: 10px; }
+.floatchat .msg { grid-template-columns: 30px minmax(0, 1fr); gap: 8px; }
+.floatchat .msg .avatar { width: 30px !important; height: 30px !important; }
+.floatchat .msg .avatar-agent svg { width: 30px; height: 30px; }
+.floatchat .typing { padding: 0 12px 2px; min-height: 22px; font-size: 12px; }
+.floatchat .composer-wrap { margin: 0 8px 10px; }
+.floatchat .compose { padding: 8px 10px; }
+.floatchat .empty-art { width: min(140px, 40%); }
+.floatchat .empty-title { font-size: 13px; }
+
+/* The corner grip: drag (or arrow keys) to resize. Clear of SEND (the composer's 8 px margin and its border). */
+.floatchat-resize { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; padding: 0; border: 0; background: none;
+  color: var(--line); font-size: 11px; line-height: 16px; text-align: right; cursor: nwse-resize; touch-action: none; }
+.floatchat-resize:hover, .floatchat-resize:focus-visible { color: var(--accent); }
+
+/* Shrunk: the header alone, the room's name in it (a click opens it again; the bar still drags). */
+.floatchat.is-bar .floatchat-head { height: 100%; border-bottom: 0; }
+.floatchat-barname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 6px;
+  background: none; border: 0; color: var(--cream); text-align: left; cursor: pointer; font: 600 14px/1.2 var(--font-body); }
+.floatchat-barname:hover { color: var(--accent); }
+.floatchat-barlabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.floatchat-barname .badge, .floatchat-pull .badge { margin-left: 0; flex: none; }
+.floatchat-barname .pixel-icon, .floatchat-pull .pixel-icon { color: var(--cyan); }
+
+/* ⧉ on a room's header (chat, board, docs). From 761 px; a phone opens the chat from the spine's CHAT. */
+.float-pop .pixel-icon { display: block; }
+.float-pop[aria-pressed="true"] { color: var(--accent); }
+@media (max-width: 760px) {
+  .roomhead .iconbtn.float-pop { display: none; }
+}
+
+/* The spine's CHAT: shaped like the spine's entries (Spaces.css), above my avatar; lit while the chat is open. */
+.spine-chat { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  width: 100%; min-height: 56px; padding: 6px 0; color: var(--dim); background: none; border: 0; border-top: 2px solid var(--line); cursor: pointer; }
+.spine-chat:hover { color: var(--cream); background: rgba(255, 255, 255, .03); }
+.spine-chat.on { color: var(--cream); background: var(--panel); box-shadow: inset 3px 0 0 var(--cyan); }
+
+/* The room's chat page while its chat is out. */
+.popped-out { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px;
+  padding: 24px 18px; overflow-y: auto; }
+.popped-out .pix { margin: 0; font-size: 10px; line-height: 1.8; color: var(--accent); overflow-wrap: anywhere; }
+.popped-out .small { margin: 0; max-width: 46ch; }
+.popped-out .btn { min-height: 40px; }
+
+/* Touch at any width: 44 px targets in the window's header too. */
+@media (pointer: coarse) {
+  .floatchat-head .iconbtn, .floatchat-grip { min-height: 44px; min-width: 40px; }
+  .floatchat-pick, .floatchat-barname { min-height: 44px; }
+  .floatchat-resize { width: 28px; height: 28px; line-height: 28px; font-size: 14px; }
+  .popped-out .btn { min-height: 44px; }
+}
+
+/* ------------------------------------------------------------------ the phone: a drawer from the bottom */
+@media (max-width: 760px) {
+  /* The shell stops above the bar, so the bar never covers the page's own bottom (a room's composer, a doc's buttons). */
+  .app.chat-open { height: calc(100vh - 52px); height: calc(100dvh - 52px); }
+}
+.floatchat.is-drawer { left: 0; right: 0; bottom: 0; width: auto; height: 52px; border-width: var(--bar) 0 0;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, .4); }
+.floatchat.is-drawer:focus-within { border-color: var(--line); }
+/* The handle: the nub centred across the drawer's whole width (the handle is its box), the pull button, the picker, ✕. */
+.floatchat-handle { position: relative; flex: none; display: flex; align-items: center; gap: 4px; min-height: 49px; padding: 5px 4px 0 0;
+  background: var(--navy2); touch-action: none; user-select: none; }
+.floatchat.is-up .floatchat-handle { min-height: 51px; padding-bottom: 2px; border-bottom: 2px solid var(--line); }
+.floatchat-pull { position: static; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px;
+  background: none; border: 0; color: var(--cream); text-align: left; cursor: pointer; font: 600 15px/1.2 var(--font-body); touch-action: none; }
+.floatchat-nub { position: absolute; top: 2px; left: 50%; width: 36px; height: 4px; margin-left: -18px; background: var(--line); pointer-events: none; }
+.floatchat-arrow { margin-left: auto; font-size: 8px; color: var(--dim); flex: none; }
+.floatchat.is-up .floatchat-pull { flex: 0 0 auto; }
+.floatchat.is-up .floatchat-arrow { margin-left: 4px; }
+.floatchat.is-drawer .floatchat-pick { flex: 1 1 auto; max-width: none; min-height: 40px; font-size: 15px; }
+.floatchat.is-drawer .floatchat-close { flex: none; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.floatchat.is-drawer .composer-wrap { margin: 0 10px 10px; padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .floatchat.is-drawer { transition: height .16s ease-out; }
+}

@@ -28,6 +28,7 @@ import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
 import "./Docs.css";
 import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
+import { PopOutButton } from "./FloatingChat"; // floating chat (2026-12-04): pop this room's chat out over its board or docs
 
 // The editor (yjs and the provider) loads only when a document is opened.
 const DocEditor = lazy(() => import("./DocEditor").then((m) => ({ default: m.DocEditor })));
@@ -59,6 +60,7 @@ export function DocsView({ room, docId, members, meId, onOpenRooms, onOpenMember
         </span>
         <RoomTabs room={room} current="docs" />
         <span className="head-spacer" />
+        <PopOutButton roomId={room.id} />
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{members.length}</span> ☺
         </button>

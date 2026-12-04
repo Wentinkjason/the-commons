@@ -70,7 +70,9 @@ vi.mock("react", async (orig) => {
   return {
     ...real,
     useState: h.useState, useRef: h.useRef, useCallback: h.useCallback, useMemo: h.useMemo, useEffect: h.useEffect,
-    useLayoutEffect: notEmulated("useLayoutEffect"), useReducer: notEmulated("useReducer"), useContext: notEmulated("useContext"),
+    // Cutscenes (2026-12-04): HomePage's usePageLoading (home/cutscene-rules.ts) is a layout effect; with no DOM here it
+    // runs in the same ordered list as the effects (it only counts the page as loading for a cutscene).
+    useLayoutEffect: h.useEffect, useReducer: notEmulated("useReducer"), useContext: notEmulated("useContext"),
   };
 });
 

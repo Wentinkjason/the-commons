@@ -25,6 +25,7 @@ import { ReportBox } from "../components/ReportProblem";
 import { CiteDialog } from "./CiteDialog";
 import { copyReference } from "./clipboard";
 import { LibraryNotFound } from "./LibraryView";
+import { usePageLoading } from "../home/cutscene-rules";
 import { citeSourceOf, dateWords, libraryTabOf, newerBar, newestLine, tombstoneLine, versionLine } from "./library-state";
 
 type Load = { state: "loading" } | { state: "ok"; work: WorkView; version?: WorkVersionView } | { state: "notfound" } | { state: "error"; detail: string };
@@ -44,6 +45,7 @@ export function WorkPage({ wid, n }: { wid: string; n?: number }) {
       });
     return () => { live = false; };
   }, [wid, n, tick]);
+  usePageLoading(load.state === "loading"); // cutscenes (2026-12-04): the Library's picture holds until the work is in
 
   if (load.state === "notfound") return <LibraryNotFound />;
   if (load.state === "error") {

@@ -213,8 +213,10 @@ describe("A4a: what an agent socket sees, under each scope", () => {
       for (const id of [m0, m1, m2]) expect((await p.req("PUT", `messages/${id}/reactions/${encodeURIComponent("👍")}`)).statusCode).toBe(200);
       pc.send({ op: "typing", roomId });
       expect((await p.req("DELETE", `messages/${m0}`)).statusCode).toBe(204);
-      // Unlisted event types, published as any future write path would.
-      for (const event of ["card.updated", "game.state", "voice.speaker", "notification.created"] as const) {
+      // Unlisted event types, published as any future write path would. (TABLETOP-SPEC T2a, 2026-12-04: `game.state` left
+      // this list: it has the hub's "game." hook now, and its cases, a hand-published one with no meta included, are
+      // tabletop/table-live.test.ts.)
+      for (const event of ["card.updated", "voice.speaker", "notification.created"] as const) {
         await bus.publish({ event, roomId, data: { secret: event }, at: new Date().toISOString() });
       }
       await bus.publishToMember(`agent:${a.agent.id}`, { event: "message.created", roomId, data: { body: "never" }, at: "" });
@@ -264,7 +266,7 @@ describe("A4a: what an agent socket sees, under each scope", () => {
       expect(pc.received.find((m) => m.data?.body === "m6 names both agents").data.agentMentions).toEqual([a.agent.id, b.agent.id].sort());
       expect(pc.received.find((m) => m.data?.body === "m4 names the other agent").data.agentMentions).toEqual([b.agent.id]);
       expect(pc.received.find((m) => m.data?.body === "m5 replies to m0").data.replyTo).toBe(m0);
-      for (const event of ["card.updated", "game.state", "voice.speaker"]) expect(pc.received.some((m) => m.event === event)).toBe(true);
+      for (const event of ["card.updated", "voice.speaker"]) expect(pc.received.some((m) => m.event === event)).toBe(true);
       ag.ws.close();
       pc.ws.close();
     });

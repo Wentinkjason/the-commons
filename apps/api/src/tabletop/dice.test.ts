@@ -599,6 +599,8 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
     const value: Record<string, unknown> = {
       boardId: B, cardId: B, cardNumber: 3, fromColumnId: B, toColumnId: B, docId: B, assignee: { type: "user", id: B }, count: 2,
       number: 4,
+      // TABLETOP-SPEC T2a's fields (a table.initiative line of `count` 2: two entries, two d20s, two modifiers).
+      tableId: "7KQ2M9AB", how: "took", entries: [B, B.replace(/.$/, "f")], faces: [12, 3], mods: [2, -1],
     };
     for (const kind of SYSTEM_LINE_KINDS.filter((k) => k !== "dice.rolled")) {
       const line: Record<string, unknown> = { kind };
@@ -641,15 +643,19 @@ describe("the only writer of a roll (TABLETOP-SPEC T1a rule 3)", () => {
     expect(files.length).toBeGreaterThan(50);
     const naming = files.filter((f) => readFileSync(f, "utf8").includes("dice.rolled")).map(rel).sort();
     // system-lines.ts checks the line (systemLineOf), refuses it from postSystemLine and from a hide; limits.ts reads
-    // the room's rolls to seed the run; dice.ts writes it; routes.ts and the MCP tool only say so in words.
-    expect(naming).toEqual(["chat/system-lines.ts", "mcp/routes.ts", "tabletop/dice.ts", "tabletop/limits.ts", "tabletop/routes.ts"]);
+    // the room's rolls to seed the run; dice.ts writes it; routes.ts and the MCP tool only say so in words. TABLETOP-SPEC
+    // T2a (2026-12-04): db/schema.ts names it in the `messages_table_rolls` index's condition (a table's roll history).
+    expect(naming).toEqual(["chat/system-lines.ts", "db/schema.ts", "mcp/routes.ts", "tabletop/dice.ts", "tabletop/limits.ts", "tabletop/routes.ts"]);
     const builders = files.filter((f) => /kind:\s*["']dice\.rolled["']/.test(readFileSync(f, "utf8"))).map(rel);
     expect(builders).toEqual(["tabletop/dice.ts"]);
-    const rollers = files.filter((f) => /\brandomInt\b/.test(readFileSync(f, "utf8"))).map(rel);
-    expect(rollers).toEqual(["tabletop/dice.ts"]);
-    // And the one caller of insertSystemLine outside postSystemLine is rollDice.
+    const rollers = files.filter((f) => /\brandomInt\b/.test(readFileSync(f, "utf8"))).map(rel).sort();
+    // SPACES-SPEC G1 (2026-12-04): play/random.ts is the shared core's server randomness (4b.3: who plays white now, the
+    // dice when T2a moves them onto it). It draws numbers only; it builds no line (the builders check above).
+    expect(rollers).toEqual(["play/random.ts", "tabletop/dice.ts"]);
+    // And the callers of insertSystemLine outside postSystemLine are rollDice and (T2a, 2026-12-04) the table writes,
+    // which build only table.* lines (tabletop/turns.test.ts holds that); no dice.rolled builder there (above).
     const inserters = files.filter((f) => /\binsertSystemLine\(/.test(readFileSync(f, "utf8"))).map(rel).sort();
-    expect(inserters).toEqual(["chat/system-lines.ts", "tabletop/dice.ts"]);
+    expect(inserters).toEqual(["chat/system-lines.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
   });
 
   it("docs/AGENTS.md's Rolling dice section matches the route, the tool and the numbers", async () => {

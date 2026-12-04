@@ -243,11 +243,21 @@ async function summaryPlugin(app: FastifyInstance, opts: { db: Db; summaries: Au
     if (req.actor?.type !== "agent" || notCounted.has(req)) return;
     recordAgentOutcome(summaries, req.actor.id, { read: req.method === "GET", status: code, roomId: roomOf(req), ip: req.ip });
   });
-  const tick = () => summaries.flush(db, { log: app.log }).catch((err) => app.log.error({ err }, "audit summaries flush failed"));
+  // Outside review 2026-12-02, M22: the timer's flush in flight is kept, so app close waits for it before its own final
+  // flush (and before the database closes): a tick that had taken the ended windows and was still writing them at a stop
+  // lost them when the database went. One tick at a time, too: a slow write is never joined by a second.
+  let inFlight: Promise<unknown> | undefined;
+  const tick = () => {
+    if (inFlight) return;
+    inFlight = summaries.flush(db, { log: app.log })
+      .catch((err) => app.log.error({ err }, "audit summaries flush failed"))
+      .finally(() => { inFlight = undefined; });
+  };
   const timer = setInterval(tick, opts.flushEveryMs ?? SUMMARY_FLUSH_EVERY_MS);
   timer.unref();
   app.addHook("onClose", async () => {
     clearInterval(timer);
+    await inFlight;
     await summaries.flush(db, { all: true, log: app.log }).catch((err) => app.log.error({ err }, "audit summaries final flush failed"));
   });
 }

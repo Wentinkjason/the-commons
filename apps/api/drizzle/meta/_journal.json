@@ -99,6 +99,20 @@
       "when": 1796387250872,
       "tag": "0013_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796395808125,
+      "tag": "0014_games",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796398346265,
+      "tag": "0015_table_seats",
+      "breakpoints": true
     }
   ]
 }

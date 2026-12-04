@@ -130,6 +130,10 @@ export * from "./tables.js";
 import type { RoomKind } from "./tables.js";
 // SPACES-SPEC L1b (2026-12-04): the CITE button's three references (cite.ts).
 export * from "./cite.js";
+// SPACES-SPEC G1 (2026-12-04): the shared turn core (play.ts, used by GAMES now and TABLETOP T2a) and GAMES' contract.
+export * from "./play.js";
+export * from "./games.js";
+import type { GameKind, MatchResult, MatchStatus } from "./games.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -264,6 +268,9 @@ export const SYSTEM_LINE_KINDS = [
   "board.created", "card.created", "card.moved", "card.assigned", "card.archived", "doc.created", "doc.deleted", "doc.restored", "doc.edited",
   "dice.rolled", // TABLETOP-SPEC T1a: a roll the server made (tabletop/dice.ts rollDice is its only writer)
   "model.built", "model.kept", // MODEL-DOCS-SPEC CAD1c: a model's new build (one per maker per model per 10 min), a build kept with a label
+  // TABLETOP-SPEC T2a: the table's lines (apps/api tabletop/service.ts is their one writer): the GM seat taken or handed on,
+  // initiative rolled (every d20 and modifier on the line), a hand reorder, whose turn it is, a fight ended, a pause.
+  "table.gm", "table.initiative", "table.order", "table.turn", "table.cleared", "table.paused", "table.resumed",
 ] as const;
 export type StoredSystemLineKind = (typeof SYSTEM_LINE_KINDS)[number];
 /**
@@ -288,6 +295,16 @@ export interface StoredSystemLine {
   total?: number;
   /** MODEL-DOCS-SPEC CAD1c, model.built and model.kept: the build's number in its model. */
   number?: number;
+  /** TABLETOP-SPEC T2a, every table.* line: the table's short id (TableView.id, its address /tabletop/:id). */
+  tableId?: string;
+  /** table.gm: `took` (the holder took the empty seat) or `handed` (the seat was handed on to `assignee`). */
+  how?: "took" | "handed";
+  /** table.initiative: the turn entries rolled for, in rolled order (TurnEntry.id). */
+  entries?: string[];
+  /** table.initiative: each entry's d20, in the same order (1 to 20). */
+  faces?: number[];
+  /** table.initiative: each entry's modifier, in the same order (-10 to +10). */
+  mods?: number[];
 }
 /**
  * PHASE3-SPEC B1 (2026-12-02): the fields each stored kind carries, every one required, and nothing else: ids (`*Id`),
@@ -309,6 +326,15 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   "dice.rolled": ["dice", "rolls", "total"],
   "model.built": ["docId", "number"],
   "model.kept": ["docId", "number"],
+  // TABLETOP-SPEC T2a. `count`: table.initiative's number of entries, table.turn's round. table.turn's `assignee` (the
+  // seat whose turn it is) is optional: an NPC's turn names nobody.
+  "table.gm": ["tableId", "assignee", "how"],
+  "table.initiative": ["tableId", "count", "entries", "faces", "mods"],
+  "table.order": ["tableId"],
+  "table.turn": ["tableId", "count"],
+  "table.cleared": ["tableId"],
+  "table.paused": ["tableId"],
+  "table.resumed": ["tableId"],
 };
 /**
  * TABLETOP-SPEC T1a (2026-12-03): the field model, widened. Each field has one type, checked by the API's systemLineOf:
@@ -317,18 +343,27 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
  * `word` one word from the field's fixed list (SYSTEM_LINE_WORDS; T3's `check`). B1's kinds keep exactly their fields
  * and types, every one required.
  */
-export type SystemLineFieldType = "id" | "actor" | "count" | "dice" | "faces" | "int" | "word";
+/**
+ * TABLETOP-SPEC T2a (2026-12-04) adds three: `short` an 8-character short id (a table's address), `ids` a list of uuids
+ * (stored lowercase), `ints` a list of safe whole numbers.
+ */
+export type SystemLineFieldType = "id" | "actor" | "count" | "dice" | "faces" | "int" | "word" | "short" | "ids" | "ints";
 export const SYSTEM_LINE_FIELD_TYPES: Readonly<Record<SystemLineField, SystemLineFieldType>> = {
   boardId: "id", cardId: "id", cardNumber: "count", fromColumnId: "id", toColumnId: "id", docId: "id", assignee: "actor",
   count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
+  tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
 };
-/** The fixed lists of `word` fields (none yet: T3's `check` is the first). */
-export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = {};
+/** The fixed lists of `word` fields: T2a's table.gm `how` (T3's `check` will be the second). */
+export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = { how: ["took", "handed"] };
 /**
- * Fields a kind may carry or leave out (typed as in SYSTEM_LINE_FIELD_TYPES when present). None yet: T2 adds `tableId`
- * and T3 `check` to dice.rolled here. Every field in SYSTEM_LINE_FIELDS is required.
+ * Fields a kind may carry or leave out (typed as in SYSTEM_LINE_FIELD_TYPES when present): T2a's table.turn `assignee`
+ * (absent on an NPC's turn). T3 adds `check` to dice.rolled here. Every field in SYSTEM_LINE_FIELDS is required.
+ * (TABLETOP-SPEC had T2 add `tableId` to dice.rolled too; since SPACES-SPEC TT1 a roll happens only in a table's own
+ * room, so the room already names the table and dice.rolled keeps its three fields: written down in T2A-STATUS.)
  */
-export const SYSTEM_LINE_OPTIONAL_FIELDS: Readonly<Partial<Record<StoredSystemLineKind, readonly SystemLineField[]>>> = {};
+export const SYSTEM_LINE_OPTIONAL_FIELDS: Readonly<Partial<Record<StoredSystemLineKind, readonly SystemLineField[]>>> = {
+  "table.turn": ["assignee"],
+};
 /**
  * PHASE3-SPEC B1: a stored line's `body`, a fixed sentence from its kind and card number ("card #12 moved"), for readers
  * that don't draw the line from its ids (an agent, a notification excerpt). Never a title or any other member text.
@@ -348,6 +383,14 @@ export function systemLineBody(s: StoredSystemLine): string {
     case "dice.rolled": return `rolled ${diceBody(s.dice ?? "", s.rolls ?? [], s.total ?? 0)}`;
     case "model.built": return `model build #${s.number}`;
     case "model.kept": return `model build #${s.number} kept`;
+    // TABLETOP-SPEC T2a: ids and numbers only; the web names the table and the characters from the table it loaded.
+    case "table.gm": return s.how === "handed" ? "handed the game master's seat on" : "took the game master's seat";
+    case "table.initiative": return `rolled initiative for ${s.count}`;
+    case "table.order": return "changed the turn order";
+    case "table.turn": return `turn: round ${s.count}`;
+    case "table.cleared": return "ended the fight";
+    case "table.paused": return "paused the table";
+    case "table.resumed": return "picked the table back up";
   }
 }
 /** PHASE3-SPEC B1: what a hidden line pages as (with `hidden: true` and `system: {kind: "hidden"}`). */
@@ -491,6 +534,11 @@ export const NOTIFICATION_KINDS = [
   "mention", "card.assigned", "card.mention", "card.comment", "moderation", "file.removed",
   // SPACES-SPEC L1a: an agent asks its owner to publish a work to everyone signed in (owner decision 3).
   "library.publish_request",
+  // SPACES-SPEC G1: a challenge to me, my move (one unread a match), a match I play in ended; and (owner, TG 37032) a
+  // challenge to one of MY agents, so its owner hears of it too.
+  "match.challenge", "match.turn", "match.finished", "match.agent_challenge",
+  // TABLETOP-SPEC T2a: it's my turn at a table (one row a table, brought back unread each time the turn comes to me).
+  "table.turn",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -549,6 +597,17 @@ export interface NotificationView {
   requestId?: string;
   workTitle?: string;
   requestState?: "waiting" | "approved" | "declined" | "stale";
+  // ---- SPACES-SPEC G1: match.challenge, match.turn, match.finished (to a player: a person or an agent; `by` is the other
+  // player). The match's short id, its game, its status now and, once over, its result.
+  matchId?: string;
+  game?: GameKind;
+  matchStatus?: MatchStatus;
+  matchResult?: MatchResult;
+  /** match.agent_challenge: which of the reader's agents was challenged (`by` is the challenger). */
+  agent?: Author;
+  // ---- TABLETOP-SPEC T2a: table.turn (to the member whose turn it now is, a person or an agent). Open only while the
+  // reader is still in the table's room: then `roomId`, `roomName` (the table's name, member text) and the table's short id.
+  tableId?: string;
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */

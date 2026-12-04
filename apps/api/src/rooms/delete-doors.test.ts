@@ -249,6 +249,48 @@ const workDoor = (method: Method, path: (w: World) => string, body?: (w: World) 
     expect(res.json()).toEqual({ error: "Work not found" });
   }
 };
+/**
+ * TABLETOP-SPEC T2a (2026-12-04): one table room (a third person's, so the owner's deleted-rooms list stays the world's
+ * room alone) with the owner, the member and the doors' agent in it, the member the GM and seated, a fight running
+ * (the member's own roll, so nobody of the world gets a turn notice), then deleted (made once, by the first T2a door). Every T2a route by the table's short id answers the owner,
+ * the member and the agent (each route is flagged for agents) the one `Table not found`, naming nothing of the room.
+ * (The restore bringing it back whole is tabletop/exits.test.ts; restoring it here would give the owner and the member
+ * a room together again, which the DM door counts on them not having.)
+ */
+let deletedTable: Promise<{ tid: string; roomId: string }> | undefined;
+const deletedTableOf = (w: World) => (deletedTable ??= (async () => {
+  const maker = await person(app, "Door Table Maker");
+  const made = await maker.req("POST", "tables", { name: "doomed T2a table" });
+  expect(made.statusCode, made.body).toBe(201);
+  const { id: tid, roomId } = made.json() as { id: string; roomId: string };
+  expect((await maker.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members" } })).statusCode).toBe(200);
+  const code = (await maker.req("POST", `rooms/${roomId}/invites`, {})).json().code as string;
+  for (const who of [w.o, w.p]) expect((await who.req("POST", `invites/${code}/accept`)).statusCode).toBe(200);
+  expect((await w.p.req("POST", `rooms/${roomId}/agents`, { agentId: w.agentId })).statusCode).toBe(201);
+  expect((await w.p.req("PUT", `tables/${tid}/gm`, {})).statusCode).toBe(200);
+  expect((await w.p.req("POST", `tables/${tid}/seats`, { characterName: `Mara ${DOOR_TEXT}` })).statusCode).toBe(201);
+  // The agent stays unseated: a seated agent might roll the first turn and get its notice, and the notifications door
+  // lists the agent's notifications exactly. Its 404s below are a member's all the same.
+  expect((await w.p.req("POST", `tables/${tid}/initiative`, { npcs: [{ label: `Goblin ${DOOR_TEXT}` }] })).statusCode).toBe(200);
+  expect((await maker.req("DELETE", `rooms/${roomId}`, { confirmName: "doomed T2a table" })).statusCode).toBe(204);
+  return { tid, roomId };
+})());
+const tableDoor = (method: Method, tail: string, body?: object): Door => async (w) => {
+  const { tid, roomId } = await deletedTableOf(w);
+  for (const [label, call] of [
+    [w.o.name, () => w.o.req(method, `tables/${tid}${tail}`, body)],
+    [w.p.name, () => w.p.req(method, `tables/${tid}${tail}`, body)],
+    ["the agent", () => bearer(w.key, method, `tables/${tid}${tail}`, body)],
+  ] as const) {
+    const res = await call();
+    expect(res.statusCode, `${method} tables/:tid${tail} as ${label}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error: "Table not found" });
+    expect(res.body).not.toContain(roomId);
+    expect(res.body).not.toContain(DOOR_TEXT);
+  }
+};
+const SOME_ID = "11111111-1111-4111-8111-111111111111";
+
 /** One small binary STL (one triangle), for the model built before the delete. */
 const MODEL_TRI = (() => {
   const b = Buffer.alloc(134);
@@ -301,6 +343,20 @@ const DOORS: Record<string, Door> = {
     // Leave the world as it was: the member and the owner share no room again (the DM door counts on it).
     expect((await w.p.req("DELETE", `rooms/${roomId}/members/me`)).statusCode).toBe(204);
   },
+  // TABLETOP-SPEC T2a (2026-12-04): every table write by its short id, on a deleted table room (deletedTableOf above).
+  "PATCH /api/v1/tables/:tid": tableDoor("PATCH", "", { status: "paused", expectRev: 1 }),
+  "POST /api/v1/tables/:tid/seats": tableDoor("POST", "/seats", { characterName: "after the end" }),
+  "PATCH /api/v1/tables/:tid/seats/me": tableDoor("PATCH", "/seats/me", { characterName: "after the end" }),
+  "DELETE /api/v1/tables/:tid/seats/me": tableDoor("DELETE", "/seats/me"),
+  "DELETE /api/v1/tables/:tid/seats/:type/:memberId": tableDoor("DELETE", `/seats/user/${SOME_ID}`),
+  "PUT /api/v1/tables/:tid/gm": tableDoor("PUT", "/gm", {}),
+  "DELETE /api/v1/tables/:tid/gm": tableDoor("DELETE", "/gm"),
+  "POST /api/v1/tables/:tid/initiative": tableDoor("POST", "/initiative", {}),
+  "PUT /api/v1/tables/:tid/order": tableDoor("PUT", "/order", { order: [], expectRev: 1 }),
+  "POST /api/v1/tables/:tid/npcs": tableDoor("POST", "/npcs", { label: "after the end" }),
+  "DELETE /api/v1/tables/:tid/npcs/:entryId": tableDoor("DELETE", `/npcs/${SOME_ID}`),
+  "POST /api/v1/tables/:tid/turn/next": tableDoor("POST", "/turn/next", { expectTurn: 1 }),
+  "POST /api/v1/tables/:tid/turn/clear": tableDoor("POST", "/turn/clear"),
   // Public rooms (2026-12-02, rooms/public.ts): the room was public when it was deleted. The switch is a room route;
   // joining is the unknown-room 404 for its old members and a stranger alike (no member row: the delete parked it).
   "PATCH /api/v1/rooms/:id": roomDoor("PATCH", (w) => `rooms/${w.roomId}`, () => ({ visibility: "private" })),
@@ -628,6 +684,43 @@ const DOORS: Record<string, Door> = {
     }
   },
   "POST /api/v1/admin/works/:wid/remove": noRoom((w) => w.p.req("POST", `admin/works/${w.workId}/remove`, { category: "spam" }), 404),
+  // SPACES-SPEC G1 (2026-12-04): GAMES. A match isn't a room's; but the deleted room was all the owner and the member
+  // shared, so a challenge between them is now the one 404 "Player not found" (as an unknown id), the opponents list
+  // leaves the member out, and every match route on an unknown match is "Match not found", naming nothing of the room.
+  // (games/doors.test.ts: a match made before its players' room is deleted lives on.)
+  "POST /api/v1/matches": async (w) => {
+    for (const opponent of [{ type: "user", id: w.p.id }, { type: "agent", id: w.agentId }]) {
+      const res = await w.o.req("POST", "matches", { game: "chess", opponent });
+      expect([res.statusCode, res.json()], JSON.stringify(opponent)).toEqual([404, { error: "Player not found" }]);
+    }
+    expect((await bearer(w.key, "POST", "matches", { game: "chess", opponent: { type: "user", id: w.o.id } })).statusCode).toBe(403);
+  },
+  "GET /api/v1/matches": async (w) => {
+    await noRoom((x) => x.o.req("GET", "matches?mine=true"), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", "matches?mine=true"), 200)(w);
+  },
+  "GET /api/v1/matches/opponents": async (w) => {
+    await noRoom((x) => x.o.req("GET", "matches/opponents"), 200)(w);
+    expect((await w.o.req("GET", "matches/opponents")).body).not.toContain(w.p.id);
+  },
+  ...Object.fromEntries(([
+    ["GET", ""], ["GET", "/pgn"], ["POST", "/accept"], ["POST", "/decline"], ["POST", "/moves"], ["POST", "/resign"], ["POST", "/draw"],
+  ] as const).map(([method, tail]) => [`${method} /api/v1/matches/:mid${tail}`, async (w: World) => {
+    const body = tail === "/moves" ? { move: "e4", expectTurn: 1 } : tail === "/draw" ? { action: "offer" } : undefined;
+    for (const call of [() => w.o.req(method, `matches/ZZZZZZZZ${tail}`, body), () => bearer(w.key, method, `matches/ZZZZZZZZ${tail}`, body)]) {
+      const res = await call();
+      expect([res.statusCode, res.json()], `${method} ${tail}`).toEqual([404, { error: "Match not found" }]);
+    }
+  }])),
+  "GET /api/v1/agents/:id/games": async (w) => {
+    await noRoom((x) => x.p.req("GET", `agents/${x.agentId}/games`), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", `agents/${x.agentId}/games`), 200)(w);
+    expect((await w.o.req("GET", `agents/${w.agentId}/games`)).json()).toEqual({ error: "Agent not found" });
+  },
+  "PUT /api/v1/agents/:id/games": async (w) => {
+    await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/games`, { games: "off" }), 200)(w);
+    expect((await bearer(w.key, "PUT", `agents/${w.agentId}/games`, { games: "rooms" })).statusCode).toBe(403);
+  },
   ...mcpDoors(() => app, DOOR_TEXT),
 };
 

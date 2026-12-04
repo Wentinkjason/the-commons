@@ -8,13 +8,31 @@
 // SPACES-SPEC TT1 (2026-12-04): rolls only at a table (a room of kind `table`; elsewhere 409 DICE_AT_A_TABLE, in
 // dice.ts), and the table shell's three routes: POST /tables (people only), GET /tables/:tid and GET /rooms/:id/table
 // (people and agents in the table's room). tabletop/tables.test.ts.
-// What makes it stale: T2's table routes (they join this plugin), T3's `check` field on this body.
+// TABLETOP-SPEC T2a (2026-12-04, as SPACES-SPEC 2.2 changed it): the table's routes by its short id, every one flagged
+// for agents with its route-table row (core/route-table.ts): PATCH /tables/:tid (pause; `work`), the seats (POST
+// /tables/:tid/seats, PATCH and DELETE /tables/:tid/seats/me, DELETE /tables/:tid/seats/:type/:memberId; `post`), the GM
+// seat (PUT /tables/:tid/gm `work`, DELETE /tables/:tid/gm `post`), the turns (POST initiative, PUT order, POST npcs,
+// DELETE npcs/:entryId, POST turn/next, POST turn/clear; `post`). Each body's unknown keys are 400 here; every value is
+// typed "anything" so the service answers with the spec's sentences, the same over REST and MCP (tabletop/service.ts).
+// What makes it stale: T3's `check` field on the rolls body and the sheet routes, T4's PUT /tables/:tid/recap/seen, T5's
+// PUT /tables/:tid/brief.
 import type { FastifyInstance } from "fastify";
 import type { CreateTableRequest, RollDiceRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { refuseUnknownKeys } from "../rooms/routes.js";
 import { rollDice } from "./dice.js";
 import { createTable, getRoomTable, getTable } from "./tables.js";
+import {
+  addNpc, clearGm, clearTurn, leaveSeat, nextTurn, removeNpc, renameSeat, reorderTurns, rollInitiative, setGm, takeSeat, updateTable,
+} from "./service.js";
+import "./notify.js"; // T2a: registers the `table.turn` notification view
+
+/** A body of exactly these keys (each any JSON; the service reads it), nested `{type, id}` members refused past their two. */
+const bodyOf = (keys: string[], nested: Record<string, string[]> = {}) => ({
+  preValidation: refuseUnknownKeys(keys, nested),
+  schema: { body: { type: "object", additionalProperties: false, properties: Object.fromEntries(keys.map((k) => [k, {}])) } },
+});
+const MEMBER = ["type", "id"];
 
 export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
   app.post<{ Params: { id: string }; Body: Partial<RollDiceRequest> }>(
@@ -54,4 +72,46 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
   app.get<{ Params: { id: string } }>("/api/v1/rooms/:id/table", { onRequest: requireActor, config: { agents: true } }, async (req) =>
     getRoomTable(ctx, req.actor!, req.params.id),
   );
+
+  // ---- TABLETOP-SPEC T2a. `tid` is the table's short id; `meta` the request's ip for the audit row.
+  type T = { Params: { tid: string }; Body: Record<string, unknown> };
+  const agentsToo = { onRequest: requireActor, config: { agents: true } } as const;
+  const ref = (tid: string) => ({ tid });
+
+  app.patch<T>("/api/v1/tables/:tid", { ...agentsToo, ...bodyOf(["status", "expectRev"]) }, async (req) =>
+    updateTable(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+
+  app.post<T>("/api/v1/tables/:tid/seats", { ...agentsToo, ...bodyOf(["characterName", "member"], { member: MEMBER }) }, async (req, reply) =>
+    reply.code(201).send(await takeSeat(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip })));
+  app.patch<T>("/api/v1/tables/:tid/seats/me", { ...agentsToo, ...bodyOf(["characterName"]) }, async (req) =>
+    renameSeat(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+  app.delete<T>("/api/v1/tables/:tid/seats/me", agentsToo, async (req, reply) => {
+    await leaveSeat(ctx, req.actor!, ref(req.params.tid), "me", { ip: req.ip });
+    return reply.code(204).send();
+  });
+  app.delete<{ Params: { tid: string; type: string; memberId: string } }>("/api/v1/tables/:tid/seats/:type/:memberId", agentsToo, async (req, reply) => {
+    await leaveSeat(ctx, req.actor!, ref(req.params.tid), { type: req.params.type, id: req.params.memberId }, { ip: req.ip });
+    return reply.code(204).send();
+  });
+
+  app.put<T>("/api/v1/tables/:tid/gm", { ...agentsToo, ...bodyOf(["to"], { to: MEMBER }) }, async (req) =>
+    setGm(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+  app.delete<T>("/api/v1/tables/:tid/gm", agentsToo, async (req, reply) => {
+    await clearGm(ctx, req.actor!, ref(req.params.tid), { ip: req.ip });
+    return reply.code(204).send();
+  });
+
+  app.post<T>("/api/v1/tables/:tid/initiative", { ...agentsToo, ...bodyOf(["npcs", "modifiers"]) }, async (req) =>
+    rollInitiative(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+  app.put<T>("/api/v1/tables/:tid/order", { ...agentsToo, ...bodyOf(["order", "expectRev"]) }, async (req) =>
+    reorderTurns(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+  app.post<T>("/api/v1/tables/:tid/npcs", { ...agentsToo, ...bodyOf(["label", "modifier", "roll"]) }, async (req) =>
+    addNpc(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+  app.delete<{ Params: { tid: string; entryId: string } }>("/api/v1/tables/:tid/npcs/:entryId", agentsToo, async (req) =>
+    removeNpc(ctx, req.actor!, ref(req.params.tid), req.params.entryId, { ip: req.ip }));
+  app.post<T>("/api/v1/tables/:tid/turn/next", { ...agentsToo, ...bodyOf(["expectTurn"]) }, async (req) =>
+    nextTurn(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+  // No body to speak of: an empty one is fine, any key in one is 400 (no schema, so no body at all is fine too).
+  app.post<T>("/api/v1/tables/:tid/turn/clear", { ...agentsToo, preValidation: refuseUnknownKeys([]) }, async (req) =>
+    clearTurn(ctx, req.actor!, ref(req.params.tid), { ip: req.ip }));
 }

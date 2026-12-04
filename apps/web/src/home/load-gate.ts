@@ -1,7 +1,8 @@
 // What: when the load screen (home/LoadScreen.tsx) shows and when it leaves (PHASE1-SPEC "Home page", 2026-12-02).
 // It starts on a cold load of the app and after a sign-in or sign-up; nothing else starts it, so ordinary navigation
 // inside the app never shows it. It leaves (cross-fading, or at once under prefers-reduced-motion) as soon as the
-// first data is in (the room shell's GET /rooms answered), at once when that load failed (the error page shows instead
+// first data is in (the room shell's GET /rooms answered and, on a room's address, that room is drawn or said to be
+// out of reach: pages/HomePage.tsx firstDataIn, since 2026-12-04), at once when that load failed (the error page shows instead
 // of a frozen picture), when the session check finds nobody signed in (the sign-in page has its own art), or when it
 // isn't waiting for data (a cold load of /profile or /agents) once the session is known; and after LOAD_CAP_MS whatever
 // is still pending, so a request that hangs never traps anyone behind it.
@@ -24,6 +25,9 @@ export const FADE_MS = 450;
  * s), so every one plays at least once. Not applied under prefers-reduced-motion (a still frame shows there), to a
  * visitor who turns out to be signed out, or to a failed load. Stale when a longer load-screen scene joins the
  * registry: src/art/picker.test.ts reads every load scene's frames and fails then, saying to raise this.
+ * Since 2026-12-04 the load screen is Cozy Office alone (9 frames of 150 ms, a 1.35 s loop) and the chess game is the
+ * GAMES cutscene; the stay is kept at 2.16 s, the length the owner has seen and approved, so Cozy Office plays once
+ * and most of a second time. One whole loop would be 1350, two 2700: the owner's call.
  */
 export const LOAD_MIN_MS = 2160;
 
@@ -46,13 +50,21 @@ export interface LoadGate {
   dataReady(): void;
   /** The first load failed: leave at once (no fade) so the error page is seen. */
   failed(): void;
+  /** Leave now (a fade, unless reduced motion), the hold and the data aside: the page it was for is no longer the one going. */
+  cut(): void;
 }
 
-export function createLoadGate(opts: { setTimer?: GateTimer; capMs?: number; minMs?: number; fadeMs?: number; reducedMotion?: () => boolean } = {}): LoadGate {
+export function createLoadGate(opts: {
+  setTimer?: GateTimer; capMs?: number; minMs?: number; fadeMs?: number; reducedMotion?: () => boolean;
+  /** Keep the shortest stay under prefers-reduced-motion too (the cutscenes, home/cutscene-rules.ts: a still that holds a
+   *  moment and then cuts, instead of one that flashes for a frame when the page is already there). */
+  holdReduced?: boolean;
+} = {}): LoadGate {
   const setTimer = opts.setTimer ?? realTimer;
   const capMs = opts.capMs ?? LOAD_CAP_MS;
   const fadeMs = opts.fadeMs ?? FADE_MS;
   const reduced = opts.reducedMotion ?? prefersReducedMotion;
+  const holdReduced = opts.holdReduced ?? false;
   let st: GateState = { phase: "off", failed: false };
   const minMs = opts.minMs ?? LOAD_MIN_MS;
   let expectData = false;
@@ -67,7 +79,7 @@ export function createLoadGate(opts: { setTimer?: GateTimer; capMs?: number; min
   };
   const leave = (now = false) => {
     if (st.phase !== "showing") return;
-    if (held && !now && !reduced()) { waiting = true; return; }
+    if (held && !now && (holdReduced || !reduced())) { waiting = true; return; }
     clear();
     if (reduced()) { set({ ...st, phase: "gone" }); return; }
     set({ ...st, phase: "leaving" });
@@ -98,6 +110,7 @@ export function createLoadGate(opts: { setTimer?: GateTimer; capMs?: number; min
       clear();
       set({ phase: "gone", failed: true });
     },
+    cut: () => leave(true),
   };
 }
 

@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -14,22 +14,54 @@ function appVersion(): string {
   }
 }
 
-export default defineConfig({
-  plugins: [react()],
-  define: { __APP_VERSION__: JSON.stringify(appVersion()) },
-  // /mcp (PHASE2-SPEC A6, not built yet) is proxied like /api, so the My agents page's probe reaches the API's 404
-  // instead of vite's index.html fallback (A7a).
-  server: {
-    port: 5180,
-    proxy: { "/api": "http://127.0.0.1:3000", "/mcp": "http://127.0.0.1:3000", "/ws": { target: "ws://127.0.0.1:3000", ws: true } },
-  },
-  build: {
-    rollupOptions: {
-      // avatar.html: standalone avatar editor page (pixel avatars), kept off the app's routing.
-      input: {
-        main: fileURLToPath(new URL("./index.html", import.meta.url)),
-        avatar: fileURLToPath(new URL("./avatar.html", import.meta.url)),
+// Outside review 2026-12-02, M23: the in-browser mock is opt-in. VITE_MOCK=1 turns it on, and only these modes carry it:
+// development (`npm run dev`, .env.development), test (vitest, .env.test) and mock (`vite build --mode mock`, .env.mock,
+// what the browser checks build for their mock-mode steps). A production-mode build (`npm run build`, the Dockerfile) has
+// it off whatever the environment or .env files say (a VITE_MOCK=1 there is ignored with a warning; vitest itself puts
+// VITE_MOCK=1 in the environment, and a test that builds for production must still get the real thing). With it off,
+// client.ts's `./mock` import resolves to src/api/mock-off.ts, so no mock code is in the bundle (src/api/mock-off.test.ts
+// builds and looks).
+export const MOCK_OFF_MODULE = fileURLToPath(new URL("./src/api/mock-off.ts", import.meta.url));
+
+export function mockIsOn(mode: string, value: string | undefined, warn: (m: string) => void = console.warn): boolean {
+  if (value === "1" && mode === "production") {
+    warn("VITE_MOCK=1 is ignored in a production build (the mock signs anyone in as a site admin): this bundle talks to the real API; build with --mode mock for a mock bundle");
+    return false;
+  }
+  return value === "1";
+}
+
+/** client.ts's `import { mockApi } from "./mock"` becomes mock-off.ts while the mock is off. */
+export function mockOffPlugin(on: boolean): Plugin {
+  return {
+    name: "commons-mock-off",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (on || source !== "./mock" || !importer) return null;
+      return /[\\/]src[\\/]api[\\/]client\.ts$/.test(importer) ? MOCK_OFF_MODULE : null;
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => {
+  const mock = mockIsOn(mode, loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_").VITE_MOCK);
+  return {
+    plugins: [react(), mockOffPlugin(mock)],
+    define: { __APP_VERSION__: JSON.stringify(appVersion()), "import.meta.env.VITE_MOCK": JSON.stringify(mock ? "1" : "0") },
+    // /mcp (PHASE2-SPEC A6, not built yet) is proxied like /api, so the My agents page's probe reaches the API's 404
+    // instead of vite's index.html fallback (A7a).
+    server: {
+      port: 5180,
+      proxy: { "/api": "http://127.0.0.1:3000", "/mcp": "http://127.0.0.1:3000", "/ws": { target: "ws://127.0.0.1:3000", ws: true } },
+    },
+    build: {
+      rollupOptions: {
+        // avatar.html: standalone avatar editor page (pixel avatars), kept off the app's routing.
+        input: {
+          main: fileURLToPath(new URL("./index.html", import.meta.url)),
+          avatar: fileURLToPath(new URL("./avatar.html", import.meta.url)),
+        },
       },
     },
-  },
+  };
 });

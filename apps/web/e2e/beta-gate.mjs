@@ -438,7 +438,7 @@ async function mockFlow() {
   const dist = tmp("dist-mock");
   process.env.VITE_SIGNUP_MODE = "invite"; // the mock follows the gate when built so (vite reads VITE_* from the environment)
   try {
-    await build({ root: webDir, logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // default mode: mock
+    await build({ root: webDir, mode: "mock", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // mode mock: .env.mock, VITE_MOCK=1 (the mock is opt-in since M23)
   } finally {
     delete process.env.VITE_SIGNUP_MODE;
   }

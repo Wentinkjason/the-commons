@@ -56,6 +56,17 @@ in_box_sh() {
   docker run --rm --entrypoint /bin/sh -v "$FILES_SRV":/srv -v "$BACKUP_DIR":/backups:ro "$RESTIC_IMAGE" -c "$script" sh "$@"
 }
 
+# Outside review 2026-12-02, M21: backup.sh and restore.sh never run at once (a nightly dump taken while restore.sh has
+# the databases renamed, or a restore racing a half-written dump). Both take this one lock with flock on fd 9, held
+# until the script exits (the kernel lets go of it even after a kill -9). `take_db_lock <seconds to wait>`; non-zero
+# when another holder kept it that long. flock is util-linux (on every Ubuntu box); infra/test stubs it.
+DB_LOCK="${DB_LOCK:-$BACKUP_DIR/.commons-db.lock}"
+take_db_lock() {
+  mkdir -p "$(dirname "$DB_LOCK")" 2>/dev/null || true
+  exec 9>>"$DB_LOCK" || return 1
+  flock -w "$1" 9
+}
+
 # Is the running API's FILES_ENABLED off? (unset, 0 or false; also true when the api container isn't running.)
 api_files_off() {
   local v

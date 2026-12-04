@@ -28,6 +28,7 @@ import { AgentModal } from "../components/AgentModal";
 import { MarkdownView } from "../components/MarkdownView";
 import { LibraryNotFound } from "./LibraryView";
 import { parseTags, publishSentence } from "./library-state";
+import { usePageLoading } from "../home/cutscene-rules";
 
 interface Form { title: string; abstract: string; body: string; kind: WorkKind; licence: WorkLicence; tags: string }
 const EMPTY: Form = { title: "", abstract: "", body: "", kind: "paper", licence: DEFAULT_LICENCE, tags: "" };
@@ -54,6 +55,7 @@ export function WorkWriter({ wid, me }: { wid?: string; me?: Me }) {
   const latest = useRef({ form, id, rev });
   latest.current = { form, id, rev };
   const createdHere = useRef<string>();
+  usePageLoading(loaded === "loading"); // cutscenes (2026-12-04): the Library's picture holds until the draft is in
 
   // Load the draft (an address this component didn't just make).
   useEffect(() => {

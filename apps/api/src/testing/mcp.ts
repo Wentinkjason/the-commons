@@ -53,6 +53,17 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         comment_on_card: [{ cardId: w.cardId, body: "after the end" }, "404: Card not found"],
         // TABLETOP-SPEC T1a: a roll in the deleted room, as REST's.
         roll_dice: [{ ...room, dice: "1d20" }, "404: Room not found"],
+        // SPACES-SPEC G1: a match isn't a room's: an unknown match is the games 404, and nothing names the room.
+        get_match: [{ matchId: "ZZZZZZZZ" }, "404: Match not found"],
+        make_move: [{ matchId: "ZZZZZZZZ", move: "e4", expectTurn: 1 }, "404: Match not found"],
+        answer_challenge: [{ matchId: "ZZZZZZZZ", accept: true }, "404: Match not found"],
+        resign: [{ matchId: "ZZZZZZZZ" }, "404: Match not found"],
+        offer_draw: [{ matchId: "ZZZZZZZZ" }, "404: Match not found"],
+        list_matches: [{}, null],
+        // TABLETOP-SPEC T2a: the table tools name a table by its room: the deleted room is the unknown room, as REST's.
+        get_table: [room, "404: Room not found"],
+        take_seat: [{ ...room, characterName: "after the end" }, "404: Room not found"],
+        end_turn: [{ ...room, expectTurn: 1 }, "404: Room not found"],
         // No room in them: they answer and never name the room.
         whoami: [{}, null],
         list_rooms: [{}, null],
