@@ -2,13 +2,15 @@
 
 **What:** a runbook for putting The Commons on the internet for the closed beta: one Linux server, Docker Compose,
 Postgres 16, the API, and Caddy with automatic HTTPS. Files: `infra/docker-compose.prod.yml`, `infra/Caddyfile.prod`,
-`infra/.env.example`, `infra/backup.sh`, `infra/restore.sh`.
+`infra/.env.example`, `infra/backup.sh`, `infra/restore.sh`; for pictures (step 18, UPLOADS-SPEC F1h)
+`infra/files-setup.sh`, `infra/restore-files.sh`, `infra/files-restore-check.sh`, `infra/files-headers-check.sh`
+(all sharing `infra/files-lib.sh`) and the gate, `docs/FILES-GATE.md`.
 **Why:** Jason wants a closed beta with five to ten invited friends (2026-12-02); sign-up is invite-only
 (`docs/PHASE1-SPEC.md` "Closed beta gate").
 **How to tell it works:** step 9 below: `https://<your domain>/api/v1/health` answers `{"ok":true,...}`, plain http
 redirects to https, and `/api/v1/auth/signup-mode` says `{"mode":"invite"}`.
-**What makes it stale:** a second API process, file storage (MinIO), voice (LiveKit), or the API reading a new
-environment variable (`infra/.env.example` lists them all).
+**What makes it stale:** a second API process, files moving off the box's disk (UPLOADS-SPEC F5's S3 store), voice
+(LiveKit), or the API reading a new environment variable (`infra/.env.example` lists them all).
 
 > **UNVERIFIED.** These files were written on a Windows machine with no Docker and no Postgres. Nothing in `infra/` has
 > been run. Read "Before real people use it" at the end and do it on the box before sending the first invite.
@@ -243,6 +245,14 @@ crontab -e
 17 3 * * * /home/commons/commons/infra/backup.sh >> /home/commons/backup.log 2>&1
 ```
 
+Since F1h `backup.sh` first refuses to start with under 2 GB free on the dumps' disk (or the files' disk): a dump
+that fills the disk takes Postgres down with it. After the dump it also copies the files folder, when there is one
+(step 18): a snapshot of hard links in `/srv/commons/snapshots/<the dump's stamp>/files` (pictures, markers and the
+sentinel; never uploads in flight or held pictures; no new bytes on disk), the newest 14 kept like the dumps, and the
+dump and that snapshot go off the box together as one restic snapshot. Its line then reads `... files: snapshot
+<stamp> (N objects, M markers, sentinel yes; 14 kept); off-box: snapshot <id> (dump and files))`; with no
+repository set it says `files are NOT backed up off this box`, every night.
+
 `backup.sh` dumps the database (`pg_dump -Fc`, compressed) with `umask 077` (the dumps hold every message and account,
 so only the `commons` user can read them), checks the file isn't empty, that `pg_restore --list` can read its table of
 contents and that the whole archive reads back (`pg_restore --file=/dev/null`), keeps the newest 14, and exits non-zero
@@ -379,6 +389,8 @@ If the dump is older than the code's newest migration and you are **not** rollin
 **This practice restore is the only proof that the backups work** (`backup.sh`'s own checks read the file, they don't
 put it back into a database). Repeat it after any change to `backup.sh`, `restore.sh` or the Postgres version, and
 once from an off-box copy (step 12).
+**Pictures have their own half** (step 18, "Restore the files"): with files on, a database restore is followed by
+`infra/restore-files.sh` from the same night, then `files:check`. The database alone is what step 15 restores.
 **And practise the rollback once**: with a dump taken before a migration (the first update that adds one, or by
 checking out an older commit on a scratch copy), follow step 14 to the end and see the old version answer.
 
@@ -395,6 +407,10 @@ checking out an older commit on a scratch copy), follow step 14 to the end and s
 | Open sign-up to everyone | set `SIGNUP_MODE=open` in `.env`, then `dc up -d api` |
 | A psql prompt | `dc exec postgres psql -U commons commons` |
 | Disk space | `df -h /` and `docker system df` |
+| Is the files folder right? (owner, mode, one filesystem) | `~/commons/infra/files-setup.sh --check` |
+| Pictures off / on | `sed -i 's/^FILES_ENABLED=.*/FILES_ENABLED=0/' .env && dc up -d api` (`=1` to turn them on) |
+| Do the backups bring the pictures back? (changes nothing) | `~/commons/infra/files-restore-check.sh` |
+| The files snapshots, here and off the box | `~/commons/infra/restore-files.sh --list` |
 
 ## 17. Pictures: removing, reporting, holding (only once files are on)
 
@@ -423,6 +439,138 @@ A picture an open report names is kept, whoever removed it and however, until th
 only a picture an open report names or one that is held. Whether held material may ever leave the box, and what the
 law asks of a site that holds it, is a question for a lawyer before sign-up opens (UPLOADS-SPEC "Verified and
 UNVERIFIED", 18 U.S.C. 2258A).
+
+## 18. Files on the box: the runbook (UPLOADS-SPEC F1h)
+
+What F1h changes on the box: the API runs as its image's own user `node` (uid 1000), not root; it gets a folder,
+`/srv/commons/files`, bound in at `/data/files` (never into Caddy: every picture byte goes through the API's checks);
+three settings (`FILES_ENABLED`, default 0; `FILES_DIR`, set by the compose file; `FILES_SITE_MAX_BYTES`, empty = 10
+GiB); Caddy stops replacing the API's own `Content-Security-Policy` and `Referrer-Policy` on pictures (they became
+defaults, `?`); `backup.sh` takes the files folder with the dump (step 12). No migration.
+
+Three parts, in this order. Part A is reversible and changes nothing anyone sees. Part B turns files on for the gate's
+box steps while the web still offers no pictures. Part C is a code change (the web's switch) and is where pictures go
+live. Every command runs in `~/commons/infra` with the `dc` alias, as `commons`.
+
+### Part A: land F1h with files off
+
+```sh
+cd ~/commons/infra && alias dc='docker compose -f docker-compose.prod.yml'
+# 1. Backup first, with the script as it is now; write down the rollback point
+~/commons/infra/backup.sh                                   # "backup ok: ..."
+git -C ~/commons rev-parse --short HEAD                     # the commit to go back to
+# 2. The code and the images
+git -C ~/commons pull
+git -C ~/commons diff --stat HEAD@{1} HEAD -- apps/api/drizzle   # empty: F1h adds no migration
+export COMMONS_VERSION=$(git -C ~/commons rev-parse --short HEAD)
+dc build                                                    # the api image now says USER node
+# 3. The folder, BEFORE `dc up`: the bind mount refuses a missing folder (create_host_path: false)
+~/commons/infra/files-setup.sh --check                      # "the API runs as uid 1000, gid 1000"; lists what to do
+~/commons/infra/files-setup.sh --dry-run                    # the exact sudo commands
+~/commons/infra/files-setup.sh --yes                        # sudo: the commons password (owner's hands if Ren doesn't hold it)
+~/commons/infra/files-setup.sh --check                      # "files folder ok ... nothing to do", "same filesystem (gate step 2): yes"
+# 4. The settings: files stay off (no secret in these lines)
+grep -q '^FILES_ENABLED=' .env || printf 'FILES_ENABLED=0\nFILES_SITE_MAX_BYTES=\n' >> .env
+dc config > /dev/null && echo ok
+# 5. Apply
+dc run --rm api npm run db:migrate -w apps/api              # nothing new; also the first CLI run as `node`
+dc up -d                                                    # recreates api (user, mount, settings) and caddy (Caddyfile)
+dc ps                                                       # postgres and api healthy, caddy running
+```
+
+Verify:
+
+```sh
+dc exec api id -u                                           # 1000, not 0
+dc exec api sh -c 'touch /data/files/.w && rm /data/files/.w && echo writable'
+dc exec api printenv FILES_ENABLED                          # 0
+curl -fsS https://koinon.place/api/v1/health                # {"ok":true,...}
+curl -sI https://koinon.place/ | grep -iE 'content-security|referrer|^server'   # the site's policy, strict-origin-when-cross-origin, no Server
+~/commons/infra/backup.sh                                   # "... files: snapshot <stamp> (0 objects, 0 markers, sentinel no; 1 kept); off-box: snapshot <id> (dump and files))"
+~/commons/infra/restore-files.sh --list                     # that snapshot, here and off the box
+```
+
+The cron line (step 12) stays as it is: same script, same path.
+
+**Roll back part A** (nothing in the database changed, so no restore):
+
+```sh
+git -C ~/commons checkout <the commit you wrote down>
+export COMMONS_VERSION=$(git -C ~/commons rev-parse --short HEAD)
+dc build && dc up -d                                        # the API as root with no folder, the old Caddyfile
+```
+
+`/srv/commons/files` and `/srv/commons/snapshots` stay behind, empty or nearly (harmless; `sudo rm -r` them only
+once F1h is abandoned). The old `backup.sh` ignores them; restic snapshots that hold `/files` stay readable.
+
+### Part B: the gate's box steps (files on, the web still offers nothing)
+
+`docs/FILES-GATE.md`, "Before the gate", then steps 1, 2, 3, 4, 5, 7 and 8. `FILES_ENABLED=1` makes the API take
+pictures, but the web asks the API for its files config only once `HTTP_FILES_READY` is true, so no one sees a +
+button; the gate's pictures go in with `tools/files-upload.mjs` (a signed-in person calling the API by hand could
+add one too, unseen by anyone else, for as long as part B lasts). Steps 4 and 5 put the live database back by a few
+minutes: a quiet hour, or tell the friends. **Roll back part B:** `FILES_ENABLED=0` and `dc up -d api`; the gate's
+pictures stay in the folder and the database, unseen, until files are on again (delete the gate room to be rid of them).
+
+pg-races on the box (gate step 7: paste the output here):
+
+```
+(not run yet)
+```
+
+### Part C: the web's switch, then the phones (gate step 6)
+
+A code change, reviewed like any other: `HTTP_FILES_READY = true` in `apps/web/src/api/client.ts`. It is not in F1h's
+commits on purpose: `apps/api/src/dev-server.ts` has files on by default, so after the switch every browser check
+that starts the dev API (27 scripts in `apps/web/e2e/`) sees the + button, `e2e/f0-pictures.mjs` (which expects F0's
+"Pictures are coming soon" against the real API) must start its API with `FILES_ENABLED=0`, and `e2e/files.mjs`
+gains its real-API half. Then step 13 (update) deploys it, gate step 6 is walked with the two phones, and pictures
+are on for everyone. **Roll back part C:** `FILES_ENABLED=0` and `dc up -d api` (the web then shows and offers no
+pictures; nothing is deleted).
+
+### Restore the files
+
+Same box (a rollback; the spec's order, both halves from the same night):
+
+```sh
+sed -i 's/^FILES_ENABLED=.*/FILES_ENABLED=0/' .env && dc up -d api        # 1. files off: no sweeper against half a pair
+~/commons/infra/restore.sh /var/backups/commons/commons-<stamp>.dump --yes   # 2. the database, as step 15
+~/commons/infra/restore-files.sh --from-local <stamp> --dry-run           # 3. the same night's pictures: count first,
+~/commons/infra/restore-files.sh --from-local <stamp> --yes               #    then f/ only, linked in, never overwriting;
+                                                                          #    g/ markers, h/, tmp/ and the sentinel untouched
+#    (no local snapshot of that night: --from-restic <id>, the off-box snapshot whose dump is <stamp>; --list shows them)
+dc run --rm api npm run files:check -w apps/api                           # 4. what doesn't match
+dc run --rm api npm run files:check -w apps/api -- --fix                  # 5. only if it listed something; it says what first
+sed -i 's/^FILES_ENABLED=.*/FILES_ENABLED=1/' .env && dc up -d api        # 6. files on
+```
+
+A picture removed or held after that backup stays 404 (its marker in `g/` outlives the database); `files:check` lists
+it as a ready file that carries a marker and `--fix` makes it removed again.
+
+New box (the folder was lost with the old box): part A's steps 2 to 4 on the new box, then
+
+```sh
+~/commons/infra/restore-files.sh --new-box --from-restic latest --dry-run  # counts; the folder must be empty
+~/commons/infra/restore-files.sh --new-box --from-restic latest --yes      # f/, g/ and the sentinel; the snapshot's dump into /var/backups/commons
+~/commons/infra/restore.sh /var/backups/commons/commons-<that stamp>.dump --yes
+dc run --rm api npm run files:check -w apps/api                            # held pictures show as "held, bytes missing": never in the backup
+```
+
+Everything is as it was that night: a picture removed since then is back until someone removes it again.
+
+**Practise** with `~/commons/infra/files-restore-check.sh` (it restores the newest off-box snapshot into a scratch
+folder and compares every picture byte for byte with the live folder; it changes nothing): after any change to the
+files scripts, and once a month.
+
+**Bytes that must leave the backups now** (UNVERIFIED until practised): the picture's key is `f/<first 2 hex of the
+id>/<the id's 32 hex, no dashes>/` (`o` and `t` under it).
+
+```sh
+cd ~/commons/infra && HERE=$PWD && . ./files-lib.sh && load_restic_env
+restic_run rewrite --forget --exclude "files/f/<2 hex>/<32 hex>"         # every off-box snapshot, without it
+restic_run prune
+in_box_sh 'rm -rf -- "$1"/*/files/f/"$2"' /srv/snapshots "<2 hex>/<32 hex>"   # every local snapshot
+```
 
 ---
 
@@ -458,6 +606,9 @@ use) or not at all, and must be run on this box's Postgres first:
    `backup.sh`, `restore.sh`): never run. Step 9's checks and a practice restore (step 15) are their first test.
    `restore.sh`'s control flow has run only against a stub `docker` that records commands; its database swap
    (`ALTER DATABASE ... RENAME`) has never met a real Postgres. Practise the rollback across a migration too (step 15).
+   The files scripts (step 18) ran here against a stub `docker`, a temp folder, GNU tools and a real restic 0.19.1
+   (`bash infra/test/files-backup.test.sh`); on the box they meet busybox, real Docker and restic 0.20.0 for the
+   first time, which is what the files gate's steps 3 to 5 are for.
 5. **One API process only.** These live in the API process's memory, so a second `api` container (or `--scale api=2`)
    would split them and break the app in quiet ways: the live hub (socket subscriptions, typing, frame queues), who is
    online (presence), agents' open waits, every rate counter (sign-in, sign-up invite codes, joins, reports, agent

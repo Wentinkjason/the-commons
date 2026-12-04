@@ -5,9 +5,17 @@
 # Why: the closed beta is reached over the internet; cookies are Secure and agent keys refuse plain HTTP off loopback.
 # How to tell it works: `curl -fsS https://$COMMONS_DOMAIN/api/v1/health` answers {"ok":true,...}; `curl -sI
 # http://$COMMONS_DOMAIN/` is a 308 to https; the response headers below are present (docs/DEPLOY.md step 9).
-# UNVERIFIED: written on a machine with no Docker or Caddy; never run.
+# UNVERIFIED: never run on the box. F1h (2026-12-04): `caddy adapt` reads it (Caddy v2.10.2 on Windows), and
+# apps/api/src/files/caddy.test.ts runs this file's header block and API proxy in a real Caddy in front of the real API
+# (CADDY_BIN set; skipped otherwise): a picture keeps exactly one Content-Security-Policy, the API's `sandbox` one, and
+# `Referrer-Policy: no-referrer`; the web app's pages keep the site's.
+# Files (F1h): Caddy serves no file bytes itself. Pictures are /api/v1/files/<id>/content and /thumb, through the API's
+# checks like every other /api path; the files folder is never mounted into this container, and no `file_server` here
+# may ever point at it. Upload pieces are capped by the API (512 KiB, refused from Content-Length before the body is
+# read), so there is no request_body limit here to disagree with it.
 # What makes it stale: a new API path outside /api, /ws and /mcp; images or connections to another origin (widen the
-# Content-Security-Policy); LiveKit (Phase 4) needing its own ports.
+# Content-Security-Policy); LiveKit (Phase 4) needing its own ports; a second header directive (its order against this
+# block would matter).
 {
 	email {$ACME_EMAIL}
 }
@@ -19,11 +27,15 @@
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		# `?` = a default: written only when the upstream sent none (UPLOADS-SPEC F1h). This block deletes a field
+		# (-Server), so Caddy applies the whole block to the finished response, after the API wrote its own headers; a
+		# plain set would replace the API's `Referrer-Policy: no-referrer` and its file policy (`default-src 'none';
+		# sandbox; ...`) on every picture. The web app's own files carry neither, so they get these two as before.
+		?Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 		# The web app is one origin: its scripts, styles (React sets style attributes, hence 'unsafe-inline' for styles
 		# only), fonts and the API. Photo avatars may be https images from elsewhere. Nothing may frame the site.
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss://{$COMMONS_DOMAIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss://{$COMMONS_DOMAIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 		-Server
 	}
 

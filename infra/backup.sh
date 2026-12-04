@@ -1,27 +1,39 @@
 #!/usr/bin/env bash
-# What: the nightly database backup for the box (docs/DEPLOY.md "Nightly backup"): pg_dump of the commons database from
-# the compose stack's postgres container to $BACKUP_DIR/commons-YYYYMMDD-HHMMSS.dump (custom format, compressed), checked
-# (not empty, its table of contents readable, every byte of its data readable), then only the newest $KEEP (14) dumps
-# are kept.
-# Why: one box, one disk: a bad update, a mistaken delete or a dead volume must be one restore away (infra/restore.sh).
-# How to tell it works: run it by hand once (`infra/backup.sh`): it prints "backup ok: <file> (<size>)", exits 0 and
-# writes $BACKUP_DIR/LAST-OK; any failure prints "backup FAILED: <why>", exits non-zero, leaves no half-written file
-# behind and writes $BACKUP_DIR/BACKUP-FAILED saying when and why (removed by the next good run). Cron logs that line;
-# DEPLOY.md step 12 has the one-line check that reads the two markers. UNVERIFIED: written on a machine with no Docker
-# or Postgres; never run (only `bash -n`).
-# What makes it stale: the compose file's name or service name changing, the database or user name changing, or a
-# second database (files) that needs backing up too. Off the box: restic, see the block below (2026-12-03).
+# What: the nightly backup for the box (docs/DEPLOY.md "Nightly backup"): a free-space check, then pg_dump of the commons
+# database from the compose stack's postgres container to $BACKUP_DIR/commons-YYYYMMDD-HHMMSS.dump (custom format,
+# compressed), checked (not empty, its table of contents readable, every byte of its data readable); then, when the
+# files folder exists, a local snapshot of it with the same stamp (UPLOADS-SPEC F1h); then only the newest $KEEP (14)
+# dumps and snapshots are kept; then both go off the box with restic.
+# Why: one box, one disk: a bad update, a mistaken delete or a dead volume must be one restore away (infra/restore.sh,
+# infra/restore-files.sh).
+# How to tell it works: run it by hand once (`infra/backup.sh`): it prints "backup ok: <file> (<size>) ... files: ...
+# off-box: ...", exits 0 and writes $BACKUP_DIR/LAST-OK; any failure prints "backup FAILED: <why>", exits non-zero,
+# leaves no half-written file behind and writes $BACKUP_DIR/BACKUP-FAILED saying when and why (removed by the next good
+# run). Cron logs that line; DEPLOY.md step 12 has the one-line check that reads the two markers. The files half's logic
+# runs in infra/test/files-backup.test.sh (a stub docker, a temp folder, a real local restic). UNVERIFIED: never run
+# against real Docker or Postgres; the busybox side of the files steps never ran (the test's shell is GNU).
+# What makes it stale: the compose file's name or service name changing, the database or user name changing, the files
+# folder moving (infra/files-lib.sh), the store moving to S3 (F5).
 # Repair (2026-12-02, runbook review): umask 077 (dumps were world-readable under the default 022: every message and
 # account is in them); a failure now leaves a marker file someone can see, not only a line in a log nobody reads; and
 # the comment no longer calls `pg_restore --list` a proof of a good dump (it reads the table of contents only). The
 # proof is a practice restore (DEPLOY.md step 15).
+# F1h (2026-12-04): the free-space check (under 2 GB free on the dumps' or the files' disk fails before pg_dump: a dump
+# that fills the disk takes Postgres down with it); the files folder, database first and files second, so every row in
+# the dump has its bytes in the snapshot made just after it:
+#   local: $FILES_SRV/snapshots/<stamp>/files holds hard links to f/, g/ and the sentinel (never tmp/, never h/: held
+#     material is never copied by this script). Hard links cost no new bytes (an object never changes under its key),
+#     so 14 of them cost about one folder; a purged picture leaves the last of them after 14 nights.
+#   off the box: restic backs up that snapshot and the dump in ONE snapshot (tag nightly), then forget --keep-daily 14
+#     --prune as before. With no repository it says "files are NOT backed up off this box", every night.
 set -euo pipefail
 umask 077 # dumps, markers and the log are the owner's alone
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COMPOSE=(docker compose -f "$HERE/docker-compose.prod.yml" --project-directory "$HERE")
-BACKUP_DIR="${BACKUP_DIR:-/var/backups/commons}"
+# shellcheck source=infra/files-lib.sh
+. "$HERE/files-lib.sh" # COMPOSE, BACKUP_DIR, FILES_SRV, FILES_LIVE, FILES_SNAPS, restic_run, in_box_sh, the box scripts
 KEEP="${KEEP:-14}"
+MIN_FREE_KB="${MIN_FREE_KB:-2097152}" # 2 GiB
 DB=commons
 DB_USER=commons
 FAILED_MARK="$BACKUP_DIR/BACKUP-FAILED"
@@ -40,32 +52,40 @@ fail() {
 trap 'fail "a command failed at line $LINENO (exit $?)"' ERR
 
 # ---- Off the box (added 2026-12-03, Jason's pick: DigitalOcean Spaces, bucket koinon-backup in SFO3, the droplet is NYC3).
-# What: after the local dump is checked, the same dump goes into an encrypted restic repository off this box, then the
-# repository keeps 14 daily snapshots. Why: one box, one disk; a dead droplet or a lost volume must not take every
-# backup with it. How to tell it works: the "backup ok" line ends "off-box: snapshot <id>"; `infra/backup.sh --offbox-check`
-# lists the snapshots. What makes it stale: the bucket, region or key changing (infra/.env), or restic's image tag.
+# What: after the local dump (and the files snapshot) are made, both go into an encrypted restic repository off this
+# box, then the repository keeps 14 daily snapshots. Why: one box, one disk; a dead droplet or a lost volume must not
+# take every backup with it. How to tell it works: the "backup ok" line ends "off-box: snapshot <id>";
+# `infra/backup.sh --offbox-check` lists the snapshots. What makes it stale: the bucket, region or key changing
+# (infra/.env), or restic's image tag (infra/files-lib.sh).
 # The four settings live in infra/.env (never committed): RESTIC_REPOSITORY, RESTIC_PASSWORD, AWS_ACCESS_KEY_ID,
 # AWS_SECRET_ACCESS_KEY. They are read by name, never by sourcing the file, and never printed.
 # restic runs from its own pinned image, so nothing is installed on the box.
-ENV_FILE="$HERE/.env"
-RESTIC_IMAGE="${RESTIC_IMAGE:-restic/restic:0.20.0}"
-envval() { [ -f "$ENV_FILE" ] && grep -E "^$1=" "$ENV_FILE" | tail -n 1 | cut -d= -f2- || true; }
-export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-$(envval RESTIC_REPOSITORY)}"
-export RESTIC_PASSWORD="${RESTIC_PASSWORD:-$(envval RESTIC_PASSWORD)}"
-export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-$(envval AWS_ACCESS_KEY_ID)}"
-export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-$(envval AWS_SECRET_ACCESS_KEY)}"
-restic_run() {
-  docker run --rm -e RESTIC_REPOSITORY -e RESTIC_PASSWORD -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
-    -v "$BACKUP_DIR":/backups:ro -v commons-restic-cache:/root/.cache/restic "$RESTIC_IMAGE" "$@"
-}
+load_restic_env
 if [ "${1:-}" = "--offbox-check" ]; then
   [ -n "$RESTIC_REPOSITORY" ] || { echo "no RESTIC_REPOSITORY in infra/.env"; exit 1; }
   restic_run snapshots --tag nightly
   exit $?
 fi
+[ $# -eq 0 ] || fail "unknown argument: $1 (infra/backup.sh takes none, or --offbox-check)"
 
 mkdir -p "$BACKUP_DIR" || fail "can't create $BACKUP_DIR"
 [ -w "$BACKUP_DIR" ] || fail "can't write to $BACKUP_DIR"
+
+files_here=0
+[ -d "$FILES_LIVE" ] && files_here=1
+
+# Free space first (F1h): under MIN_FREE_KB on the dumps' disk, or on the files' disk when it has a folder, nothing is
+# dumped. df -P: one line per filesystem, the 4th field is the space available to us, in KiB.
+free_kb() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
+check_free() {
+  local kb
+  kb="$(free_kb "$1")"
+  [ -n "$kb" ] || fail "can't read the free space on $1 (df)"
+  [ "$kb" -ge "$MIN_FREE_KB" ] || fail "only $((kb / 1024)) MB free on $1's disk (needs $((MIN_FREE_KB / 1024)) MB): nothing was dumped. Make room first (df -h /; docker system df; old dumps in $BACKUP_DIR)"
+}
+check_free "$BACKUP_DIR"
+[ "$files_here" = 0 ] || check_free "$FILES_SRV"
+
 "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx postgres || fail "the postgres service isn't running (cd $HERE && docker compose -f docker-compose.prod.yml up -d postgres)"
 
 stamp="$(date -u +%Y%m%d-%H%M%S)"
@@ -94,11 +114,19 @@ fi
 mv "$partial" "$final"
 trap - EXIT
 
+# Files, second (F1h): the local snapshot right after the dump, then the newest $KEEP of them kept.
+files_line="files: none (no $FILES_LIVE on this box)"
+if [ "$files_here" = 1 ]; then
+  got="$(in_box_sh "$SNAPSHOT_SH" /srv/files "/srv/snapshots/$stamp")" || fail "files: the local snapshot failed (the dump $final is kept)"
+  kept="$(in_box_sh "$PRUNE_SH" /srv/snapshots "$KEEP")" || fail "files: removing old snapshots failed (snapshot $stamp was made)"
+  files_line="files: snapshot $stamp ($got; $kept)"
+fi
+
 # Keep the newest $KEEP dumps (names sort by time).
 mapfile -t old < <(ls -1 "$BACKUP_DIR"/commons-*.dump 2>/dev/null | sort | head -n -"$KEEP")
 for f in "${old[@]}"; do rm -f -- "$f"; done
 
-offbox_line="off-box: NOT backed up off this box (no RESTIC_REPOSITORY in infra/.env)"
+offbox_line="off-box: NOT backed up off this box (no RESTIC_REPOSITORY in infra/.env); files are NOT backed up off this box"
 if [ -n "$RESTIC_REPOSITORY" ]; then
   for k in RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
     [ -n "${!k}" ] || fail "off-box: $k is missing from infra/.env (the local dump $final is kept)"
@@ -107,14 +135,27 @@ if [ -n "$RESTIC_REPOSITORY" ]; then
   if ! restic_run cat config > /dev/null 2>&1; then
     restic_run init > /dev/null || fail "off-box: restic init failed (the local dump $final is kept)"
   fi
-  snap="$(restic_run backup --json --tag nightly "/backups/$(basename "$final")" | grep -o '"snapshot_id":"[0-9a-f]*"' | tail -n 1 | cut -d'"' -f4)" \
+  # One restic snapshot holds the night's dump and its files snapshot (mounted at /files). The excludes repeat what the
+  # local snapshot already leaves out (it never holds tmp/ or h/), in case a later change ever points this at the live
+  # folder. Patterns without a leading slash match at any depth (checked with restic 0.19.1, 2026-12-04).
+  paths=("/backups/$(basename "$final")")
+  RESTIC_MOUNTS=()
+  if [ "$files_here" = 1 ]; then
+    RESTIC_MOUNTS=(-v "$FILES_SNAPS/$stamp/files":/files:ro)
+    paths+=(/files)
+  fi
+  snap="$(restic_run backup --json --tag nightly --exclude files/tmp --exclude files/h "${paths[@]}" | grep -o '"snapshot_id":"[0-9a-f]*"' | tail -n 1 | cut -d'"' -f4)" \
     || fail "off-box: restic backup failed (the local dump $final is kept)"
+  RESTIC_MOUNTS=()
   [ -n "$snap" ] || fail "off-box: restic gave no snapshot id (the local dump $final is kept)"
   restic_run forget --tag nightly --keep-daily 14 --prune > /dev/null || fail "off-box: restic forget/prune failed (snapshot ${snap:0:8} was made)"
   offbox_line="off-box: snapshot ${snap:0:8}"
+  if [ "$files_here" = 1 ]; then offbox_line="$offbox_line (dump and files)"; fi
+else
+  echo "WARNING: files are NOT backed up off this box (no RESTIC_REPOSITORY in infra/.env)" >&2
 fi
 
-line="backup ok: $final ($(du -h "$final" | cut -f1), $tables tables with data; $(ls -1 "$BACKUP_DIR"/commons-*.dump | wc -l) kept; $offbox_line)"
+line="backup ok: $final ($(du -h "$final" | cut -f1), $tables tables with data; $(ls -1 "$BACKUP_DIR"/commons-*.dump | wc -l) kept; $files_line; $offbox_line)"
 rm -f "$FAILED_MARK" "$HOME/commons-BACKUP-FAILED"
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $line" > "$OK_MARK"
 echo "$line"
