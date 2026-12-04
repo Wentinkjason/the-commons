@@ -39,7 +39,7 @@ const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820,
 const WIDTHS = [344, 390, 768, 1024, 1440];
 /** What headerFits saw of the room's name at each width: "<width>:<characters shown>/<characters>[ icon]". */
 const headerShown = [];
-const WARNING = "Making a room public lets anyone here join and read everything already said in it";
+const WARNING = "Making a room public lets anyone here join, read everything already said in it and see every file in it"; // UPLOADS-SPEC F1d
 
 const children = [];
 const servers = [];

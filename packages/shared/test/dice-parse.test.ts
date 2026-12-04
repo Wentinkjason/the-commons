@@ -113,7 +113,7 @@ describe("the widened field model (T1a)", () => {
     expect(Object.keys(SYSTEM_LINE_FIELD_TYPES).sort()).toEqual([...listed].sort());
     expect(SYSTEM_LINE_FIELD_TYPES).toEqual({
       boardId: "id", cardId: "id", cardNumber: "count", fromColumnId: "id", toColumnId: "id", docId: "id", assignee: "actor",
-      count: "count", dice: "dice", rolls: "faces", total: "int",
+      count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
     });
     expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({}); // T2 adds tableId, T3 check
   });

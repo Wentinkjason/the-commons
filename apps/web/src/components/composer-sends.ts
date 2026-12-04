@@ -17,6 +17,8 @@ export interface Outgoing extends Draft {
   body: string;
   replyTo?: string;
   mentions?: MentionRef[];
+  /** UPLOADS-SPEC F1f part 2: the READY pictures this message carries (file ids, tray order). */
+  attachments?: string[];
 }
 
 /** Picks moved `by` characters (their text now starts `by` later). */

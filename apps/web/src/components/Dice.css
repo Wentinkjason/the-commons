@@ -1,0 +1,72 @@
+/* What: TABLETOP-SPEC T1b's look: the DICE button (44 px; left of SEND from 768 px, on the `/` hint line below it), the
+   dice sheet (a bottom sheet below 768 px, a popover above the composer from 768), and the roll line in the feed (a pixel
+   die, faces in small boxes, the dropped die struck, `= 17` bold, NAT 20 / NAT 1 as words) and its provenance dialog.
+   Why: kept apart from styles.css so the composer's other crews (pictures) and this slice don't edit the same lines.
+   How to tell it works: e2e/dice.mjs step 6 measures it at 344, 390 and 1440 (no sideways scroll, buttons 44 px, the
+   textarea at least 180 px wide, the sheet and the dialog wholly on screen).
+   What makes it stale: the composer's layout (styles.css .compose-row, .send, .composer-wrap) or the 760 / 768 px
+   breakpoints moving; T2b's turn strip adding its own DICE button. */
+
+/* The DICE button. In the send row only from 768 px; on the hint line only below it. */
+.dice-btn { min-width: 44px; min-height: 44px; padding: 0 8px; font-size: 8px; background: transparent; color: var(--accent);
+  border: 2px solid var(--accent); cursor: pointer; flex: none; }
+.dice-btn[aria-expanded="true"] { background: var(--accent); color: var(--navy); }
+.dice-btn-row { display: none; }
+@media (min-width: 768px) {
+  .dice-btn-row { display: inline-block; }
+  .dice-btn-hint { display: none; }
+}
+
+.dice-hint { display: flex; align-items: center; gap: 10px; color: var(--cream); }
+.dice-hint-cmd { font-family: ui-monospace, monospace; color: var(--accent); }
+
+/* The sheet. */
+.dice-sheet { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; width: 340px; max-width: calc(100vw - 20px);
+  background: var(--navy2); border: var(--bar) solid var(--accent); padding: 12px; box-shadow: 4px 4px 0 var(--navy);
+  display: flex; flex-direction: column; gap: 10px; color: var(--cream); }
+.dice-sheet-title { font-size: 10px; margin: 0; color: var(--accent); }
+.dice-dice { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.dice-die, .dice-stepbtn, .dice-toggle, .dice-act { min-height: 44px; min-width: 44px; font-size: 8px; background: var(--panel);
+  color: var(--cream); border: 2px solid var(--line); cursor: pointer; padding: 0 6px; }
+.dice-die:hover, .dice-stepbtn:hover:not(:disabled), .dice-toggle:hover, .dice-act:hover:not(:disabled) { border-color: var(--accent); }
+.dice-stepbtn:disabled, .dice-act:disabled { opacity: .5; cursor: default; }
+.dice-mods { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.dice-step, .dice-advdis { display: flex; gap: 6px; align-items: center; }
+.dice-modval { min-width: 36px; text-align: center; font-size: 10px; }
+.dice-toggle[aria-pressed="true"] { background: var(--accent); color: var(--navy); border-color: var(--accent); }
+.dice-words { margin: 0; font-size: 15px; min-height: 22px; overflow-wrap: anywhere; }
+.dice-error { margin: 0; color: var(--pink); font-size: 13px; }
+.dice-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.dice-go { background: var(--accent); color: var(--navy); border-color: var(--accent); }
+
+/* Below 768 px: a bottom sheet across the screen, the seven dice four and three to a row. */
+@media (max-width: 767px) {
+  .dice-sheet { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 80dvh; overflow-y: auto;
+    border-width: var(--bar) 0 0; box-shadow: 0 -6px 18px rgba(0, 0, 0, .45); padding: 14px 12px calc(14px + env(safe-area-inset-bottom)); }
+  .dice-dice { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dice-actions .dice-act { flex: 1; }
+}
+
+/* The roll line in the feed: a button that looks like the other system lines. */
+.dice-line { padding: 0; border-style: solid; }
+.dice-roll { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; padding: 6px 10px;
+  min-height: 44px; width: 100%; }
+.dice-roll:hover .dice-what { text-decoration: underline; }
+.dice-visual { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.dice-visual b { color: var(--cream); font-weight: 600; }
+.die-mark { flex: none; image-rendering: pixelated; }
+.dice-group { display: inline-flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+.dice-face { display: inline-block; min-width: 24px; padding: 2px 4px; text-align: center; border: 2px solid var(--line);
+  background: var(--navy); color: var(--cream); font-variant-numeric: tabular-nums; font-size: 13px; }
+.dice-face.dropped { color: var(--dim); text-decoration: line-through; text-decoration-thickness: 2px; border-style: dashed; }
+.dice-total { font-size: 15px; }
+.dice-nat { font-size: 8px; padding: 3px 5px; border: 2px solid var(--accent); color: var(--accent); }
+.dice-mode { font-style: italic; }
+.dice-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* The provenance dialog. */
+.dice-proof { background: var(--navy2); color: var(--cream); border: var(--bar) solid var(--accent); padding: 16px; max-width: min(360px, calc(100vw - 24px)); }
+.dice-proof::backdrop { background: rgba(10, 12, 30, .6); }
+.dice-proof-title { display: flex; gap: 8px; align-items: center; font-size: 10px; margin: 0 0 10px; color: var(--accent); }
+.dice-proof p { margin: 0 0 14px; line-height: 1.5; }
+.dice-proof-close { min-height: 44px; min-width: 44px; }

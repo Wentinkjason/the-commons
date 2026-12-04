@@ -34,6 +34,7 @@ import {
   type Ctx, type MemberRow, type RequestMeta, type RoomRow,
 } from "../core/common.js";
 import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
+import { filesWho } from "../files/who.js";
 import { announceReleased, releaseSeat } from "../boards/release.js";
 import { agentPerms, visibleSql } from "../core/access.js";
 import { nowOf, stamp } from "../core/clock.js";
@@ -112,10 +113,12 @@ function toSummary(room: RoomRow, member: MemberRow, unread: number): RoomSummar
   };
 }
 
-function toRoom(room: RoomRow, member: MemberRow, unread: number): Room {
+/** `filesOn` (UPLOADS-SPEC F1e): the room's file switch rides along, on every room but a DM, only while files are on. */
+function toRoom(room: RoomRow, member: MemberRow, unread: number, filesOn: boolean): Room {
   return {
     ...toSummary(room, member, unread), myRole: member.role, createdAt: room.createdAt.toISOString(),
     ...(isDm(room) ? {} : { agentSettings: agentSettingsOf(room.settings) }),
+    ...(filesOn && !isDm(room) ? { fileSettings: { who: filesWho(room) } } : {}),
   };
 }
 
@@ -158,7 +161,7 @@ export async function createRoom(
   // theirs (another device, another tab) and the web there adds the room without a reload, as an invite accept does.
   // Nothing after the commit touches the database; publish() is best-effort.
   await publish(ctx, { event: "member.joined", roomId: room.id, data: view, at: nowOf(ctx).toISOString() });
-  return toRoom(room, member, 0);
+  return toRoom(room, member, 0, !!ctx.files);
 }
 
 /**
@@ -181,7 +184,7 @@ export async function listMyRooms(ctx: Ctx, actor: Actor): Promise<RoomSummary[]
 export async function getRoom(ctx: Ctx, actor: Actor, roomId: string): Promise<Room> {
   roomId = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
-  const [view] = await withDmPeers(ctx.db, actor, [toRoom(room, member, await unreadFor(ctx.db, roomId, actor))]);
+  const [view] = await withDmPeers(ctx.db, actor, [toRoom(room, member, await unreadFor(ctx.db, roomId, actor), !!ctx.files)]);
   return view;
 }
 

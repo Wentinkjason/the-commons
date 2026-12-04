@@ -3,11 +3,13 @@
 // When the server ends the websocket's session (close 4001), watchSessionEnd re-checks /me: a 401 signs out, a network
 // error or 5xx retries with backoff until /me answers (api/session.ts). Signing out or in by hand ends a re-check in
 // flight (sessionChanged), so its late answer about the old cookie can't sign out whoever signs in next in this tab.
+// UPLOADS-SPEC F1f part 2 (2026-12-03): sign-out also cancels the person's picture uploads and forgets their drafts.
 import type { LoginRequest, Me, MePatch, SignupRequest } from "@commons/shared";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { api } from "./api/client";
 import { recheckSession, signIn, signOut, watchSessionEnd, type SessionWatch } from "./api/session";
+import { currentAppFiles, endAppFiles } from "./attach/app-files";
 
 interface AuthState {
   me?: Me;
@@ -48,7 +50,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const watch = useCallback(() => sessionWatch.current, []);
   const login = useCallback((req: LoginRequest) => signIn(() => api.login(req), watch, setMe), [watch]);
   const signup = useCallback((req: SignupRequest) => signIn(() => api.signup(req), watch, setMe), [watch]);
-  const logout = useCallback(() => signOut(api, watch, setMe), [watch]);
+  // UPLOADS-SPEC F1f part 2: sign-out cancels this person's uploads and forgets their drafts (attach/app-files.ts),
+  // waiting briefly so the DELETEs go out while the cookie still works.
+  const logout = useCallback(async () => { await endAppFiles(); await signOut(api, watch, setMe); }, [watch]);
+  // The server ended the session (the re-check's 401): the same, after the fact (only if this load had a person's
+  // pictures open: a failed /me at start must not wipe a draft).
+  useEffect(() => { if (ready && !me && currentAppFiles()) void endAppFiles(0); }, [me, ready]);
   const updateMe = useCallback(async (patch: MePatch) => setMe(await api.updateMe(patch)), []);
   const refreshMe = useCallback(async () => { try { setMe(await api.me()); } catch { /* keep what we have */ } }, []);
   // Repair 2026-12-02: /agents has no socket, so it asks for this itself (api/session.ts recheckSession).

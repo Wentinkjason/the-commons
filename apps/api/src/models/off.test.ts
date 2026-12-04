@@ -2,16 +2,15 @@
 // {enabled: false}) every registered model route, and the HEAD beside the download, answers the edge's 404 `Not found`
 // after the 401 for a signed-out caller, to a person and to an agent key alike; D1b's create refuses kind `model` with
 // "Models aren't turned on here" (and still refuses canvas); a model doc already in the database still reads as text
-// through GET /docs/:id, for a person and for an agent in the room. With models on, every model route answers 501 until
-// CAD1c builds it, and a model create is refused with "Model docs are not built yet". modelsFromEnv reads MODELS_ENABLED
-// as server.ts (default off) and dev-server.ts (default on) do.
+// through GET /docs/:id, for a person and for an agent in the room. With models on, every route answers (none 501 since
+// CAD1c part 2), and a model is created. modelsFromEnv reads MODELS_ENABLED as server.ts (default off) and
+// dev-server.ts (default on) do, and MODELS_DISK_PATH and MODELS_SITE_MAX_BYTES (part 2).
 // Why: the routes are always registered (so the route table, delete-doors and this walk can name them), off must look
 // like nothing is there, and production stays off until CAD1's browser check and the owner's hand check pass.
 // How to tell it works: `npm test -w apps/api -- models/off` (PGlite, app.inject). The routes walked are read from the
 // app itself (core/route-table.ts appRoutes) and compared with models/routes.ts MODEL_ROUTES, so a route added to one but
 // not the other fails here.
-// What makes it stale: CAD1c building the handlers (the "on" block's 501 list shrinks, and a model create succeeds),
-// CAD2 adding the claim routes.
+// What makes it stale: CAD2 adding the claim routes (each 501 until built, then a line in BUILT).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MODEL_SENTENCES, SESSION_COOKIE, type CreatedAgentKey, type Doc } from "@commons/shared";
 import { buildApp } from "../app.js";
@@ -21,7 +20,7 @@ import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { appRoutes, routeKey } from "../core/route-table.js";
-import { NO_CANVAS_YET, NO_MODEL_YET } from "../docs/store.js";
+import { NO_CANVAS_YET } from "../docs/store.js";
 import { MODEL_ROUTES, NOT_BUILT, modelsFromEnv, type ModelsOptions } from "./routes.js";
 
 const ID = "00000000-0000-4000-8000-0000000000ab";
@@ -151,7 +150,7 @@ for (const [name, models] of [["no BuildAppOptions.models", undefined], ["{enabl
       }
       const canvas = await w.o.req("POST", `rooms/${w.roomId}/docs`, { kind: "canvas", title: "c" });
       expect(canvas.json()).toEqual({ error: NO_CANVAS_YET });
-      // `lang` is an unknown field until CAD1c takes it.
+      // `lang` is still an unknown field while models are off (CAD1c takes it only with them on).
       const lang = await w.o.req("POST", `rooms/${w.roomId}/docs`, { kind: "markdown", title: "m", lang: "cadquery" });
       expect(lang.statusCode).toBe(400);
       expect(lang.json()).toEqual({ error: "Unknown field: lang" });
@@ -172,23 +171,44 @@ describe("models on ({enabled: true}, as dev-server.ts starts)", () => {
     await w?.app.close();
   });
 
-  it("every model route answers 501 until CAD1c builds it (person and agent); signed out is still 401", async () => {
+  // CAD1c part 1 and part 2 build every route. A made-up id gets each route's unknown-id 404.
+  const BUILT: Record<string, string> = {
+    "PATCH /api/v1/model-builds/:id": MODEL_SENTENCES.buildNotFound,
+    "DELETE /api/v1/model-builds/:id": MODEL_SENTENCES.buildNotFound,
+    "POST /api/v1/docs/:id/steps": MODEL_SENTENCES.docNotFound,
+    "DELETE /api/v1/model-steps/:id": MODEL_SENTENCES.stepNotFound,
+    "GET /api/v1/docs/:id/model": MODEL_SENTENCES.docNotFound,
+    "POST /api/v1/docs/:id/builds": MODEL_SENTENCES.docNotFound,
+    "PUT /api/v1/model-builds/:id/files/:format": MODEL_SENTENCES.buildNotFound,
+    "GET /api/v1/docs/:id/timeline": MODEL_SENTENCES.docNotFound,
+    "GET /api/v1/model-builds/:id": MODEL_SENTENCES.buildNotFound,
+    "GET /api/v1/model-builds/:id/source": MODEL_SENTENCES.buildNotFound,
+    "GET /api/v1/model-builds/:id/files/:format": MODEL_SENTENCES.fileNotFound,
+    "HEAD /api/v1/model-builds/:id/files/:format": MODEL_SENTENCES.fileNotFound,
+  };
+
+  it("every route answers (a made-up id: its unknown-id 404; none is 501); signed out is still 401", async () => {
     for (const r of walk()) {
       const path = pathFor(r.url);
+      const built = BUILT[`${r.method} ${r.url}`];
       for (const as of ["person", "agent"] as const) {
-        const res = await call(w, as, r.method, path);
-        expect(res.statusCode, `${r.method} ${path} as the ${as}: ${res.body}`).toBe(501);
-        if (r.method !== "HEAD") expect(res.json()).toEqual({ error: NOT_BUILT });
+        const res = await call(w, as, r.method, path, r.method === "PUT" ? { "content-type": "application/octet-stream" } : {});
+        expect(res.statusCode, `${r.method} ${path} as the ${as}: ${res.body}`).toBe(built ? 404 : 501);
+        if (r.method !== "HEAD") expect(res.json()).toEqual({ error: built ?? NOT_BUILT });
       }
       expect((await call(w, null, r.method, path)).statusCode).toBe(401);
     }
+    expect(Object.keys(BUILT).length).toBe(12);
   });
 
-  it("a model create is refused until CAD1c (\"Model docs are not built yet\"); a model doc reads as text", async () => {
-    const res = await w.o.req("POST", `rooms/${w.roomId}/docs`, { kind: "model", title: "bracket" });
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toEqual({ error: NO_MODEL_YET });
+  it("a model is created (CAD1c); a model doc put in by hand (no model row) reads as text, and its model doors say it isn't one", async () => {
+    const res = await w.o.req("POST", `rooms/${w.roomId}/docs`, { kind: "model", title: "bracket", lang: "cadquery" });
+    expect(res.statusCode, res.body).toBe(201);
+    expect((res.json() as Doc).text).toBe('import cadquery as cq\n\nresult = cq.Workplane("XY").box(20, 20, 5)\n');
+    await w.o.req("DELETE", `docs/${(res.json() as Doc).id}`); // keep the list as modelDocReads expects it
     await modelDocReads(w);
+    const hand = await w.o.req("GET", `docs/${w.modelDocId}/model`);
+    expect(hand.json()).toEqual({ error: MODEL_SENTENCES.notAModel });
   });
 });
 
@@ -200,5 +220,14 @@ describe("modelsFromEnv (MODELS_ENABLED)", () => {
     for (const v of ["1", "true", "TRUE", " on "]) expect(modelsFromEnv({ MODELS_ENABLED: v }, false), v).toEqual({ enabled: true });
     for (const v of ["0", "false", "Off"]) expect(modelsFromEnv({ MODELS_ENABLED: v }, true), v).toEqual({ enabled: false });
     for (const v of ["yes", "2", "enabled"]) expect(() => modelsFromEnv({ MODELS_ENABLED: v }, false), v).toThrow("MODELS_ENABLED must be 1 or 0 (true or false)");
+  });
+
+  it("CAD1c part 2: MODELS_DISK_PATH (else the caller's default) and MODELS_SITE_MAX_BYTES reach the runtime; junk throws", () => {
+    expect(modelsFromEnv({}, true, "/data/pg")).toEqual({ enabled: true, runtimeOptions: { disk: { path: "/data/pg" } } });
+    expect(modelsFromEnv({ MODELS_DISK_PATH: "/var/lib/docker" }, true, "/data/pg"))
+      .toEqual({ enabled: true, runtimeOptions: { disk: { path: "/var/lib/docker" } } });
+    expect(modelsFromEnv({ MODELS_SITE_MAX_BYTES: "2147483648" }, true)).toEqual({ enabled: true, runtimeOptions: { limits: { siteBytes: 2147483648 } } });
+    expect(modelsFromEnv({ MODELS_ENABLED: "0", MODELS_DISK_PATH: "/x" }, true, "/y")).toEqual({ enabled: false });
+    for (const v of ["1GB", "-1", "0", "1.5"]) expect(() => modelsFromEnv({ MODELS_SITE_MAX_BYTES: v }, true), v).toThrow("MODELS_SITE_MAX_BYTES must be a whole number of bytes");
   });
 });

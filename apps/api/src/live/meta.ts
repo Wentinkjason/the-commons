@@ -7,30 +7,53 @@
 // so the hub never queries per socket. Meta is never part of the serialised event.
 // How to tell it works: live/agents-live.test.ts (each scope's fixture: messages before and after the join, mentions by
 // id, a reply to the agent's own message, a reply to a hidden one; edits and reactions on hidden messages).
+// MODEL-DOCS-SPEC CAD1c part 2 (2026-12-03): a system line naming a doc also carries that doc's facts (`doc`), so the
+// hub leaves it out for an agent that can't see the doc, as visibleSql does on every read (models/live.test.ts).
 // What makes it stale: anything new that makes a message visible (a new scope, a new kind of mention) must reach this
 // meta too, or isVisible and visibleSql disagree for events (core/access.ts says the same from its side).
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/index.js";
-import { messageMentions, messages } from "../db/schema.js";
-import type { VisibilityMeta } from "../core/access.js";
+import { docs, messageMentions, messages, unitMentions } from "../db/schema.js";
+import type { UnitVisibilityMeta, VisibilityMeta } from "../core/access.js";
 import type { EventMeta } from "./bus.js";
 
-type MessageRow = Pick<typeof messages.$inferSelect, "id" | "createdAt" | "authorType" | "authorId" | "replyTo">;
+type MessageRow = Pick<typeof messages.$inferSelect, "id" | "createdAt" | "authorType" | "authorId" | "replyTo"> &
+  Partial<Pick<typeof messages.$inferSelect, "roomId" | "kind" | "system">>;
 
 const key = (type: string, id: string) => `${type}:${id}`;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * MODEL-DOCS-SPEC CAD1c: a system line naming a doc carries that doc's visibility facts (core/access.ts isVisible's
+ * doc-line rule, visibleSql's twin); undefined for anything else, a doc id no doc has included.
+ */
+async function docFactsOf(db: Db, m: MessageRow): Promise<UnitVisibilityMeta | undefined> {
+  if (m.kind !== "system" || !m.system || typeof m.system !== "object") return undefined;
+  const docId = (m.system as { docId?: unknown }).docId;
+  // visibleSql compares the id as text, so only a lower-case uuid can match a doc there; here too.
+  if (typeof docId !== "string" || !UUID.test(docId)) return undefined;
+  const [doc] = await db.select({ id: docs.id, createdAt: docs.createdAt, type: docs.createdByType, by: docs.createdById }).from(docs)
+    .where(eq(docs.id, docId)).limit(1);
+  if (!doc) return undefined;
+  const rows = await db.select({ type: unitMentions.memberType, id: unitMentions.memberId }).from(unitMentions)
+    .where(and(eq(unitMentions.unitType, "doc"), eq(unitMentions.unitId, doc.id)));
+  return { createdAt: doc.createdAt, creatorKey: key(doc.type, doc.by), addressed: [...new Set(rows.map((r) => key(r.type, r.id)))] };
+}
 
 async function factsOf(db: Db, m: MessageRow): Promise<VisibilityMeta> {
-  const [mentioned, parent] = await Promise.all([
+  const [mentioned, parent, doc] = await Promise.all([
     db.select({ type: messageMentions.memberType, id: messageMentions.memberId }).from(messageMentions).where(eq(messageMentions.messageId, m.id)),
     m.replyTo
       ? db.select({ authorType: messages.authorType, authorId: messages.authorId }).from(messages).where(eq(messages.id, m.replyTo)).limit(1)
       : Promise.resolve([]),
+    docFactsOf(db, m),
   ]);
   return {
     createdAt: m.createdAt,
     authorKey: key(m.authorType, m.authorId),
     mentions: mentioned.map((r) => key(r.type, r.id)),
     replyToAuthorKey: parent[0] ? key(parent[0].authorType, parent[0].authorId) : null,
+    ...(doc ? { doc } : {}),
   };
 }
 
@@ -39,7 +62,10 @@ export async function eventMeta(db: Db, m: MessageRow): Promise<EventMeta> {
   const own = await factsOf(db, m);
   if (!m.replyTo) return { ...own, parent: null };
   const [parent] = await db
-    .select({ id: messages.id, createdAt: messages.createdAt, authorType: messages.authorType, authorId: messages.authorId, replyTo: messages.replyTo })
+    .select({
+      id: messages.id, createdAt: messages.createdAt, authorType: messages.authorType, authorId: messages.authorId, replyTo: messages.replyTo,
+      roomId: messages.roomId, kind: messages.kind, system: messages.system,
+    })
     .from(messages)
     .where(eq(messages.id, m.replyTo))
     .limit(1);

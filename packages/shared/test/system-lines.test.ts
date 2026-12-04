@@ -28,6 +28,8 @@ describe("stored system lines (B1)", () => {
       "doc.restored": ["docId"],
       "doc.edited": ["docId", "count"],
       "dice.rolled": ["dice", "rolls", "total"], // TABLETOP-SPEC T1a (its own tests: dice-parse.test.ts)
+      "model.built": ["docId", "number"], // MODEL-DOCS-SPEC CAD1c
+      "model.kept": ["docId", "number"],
     });
   });
 
@@ -44,6 +46,8 @@ describe("stored system lines (B1)", () => {
       [{ kind: "doc.restored", docId: D }, "doc restored"],
       [{ kind: "doc.edited", docId: D, count: 1 }, "doc edited (1 edit)"],
       [{ kind: "doc.edited", docId: D, count: 3 }, "doc edited (3 edits)"],
+      [{ kind: "model.built", docId: D, number: 14 }, "model build #14"],
+      [{ kind: "model.kept", docId: D, number: 12 }, "model build #12 kept"],
     ];
     for (const [line, body] of lines) expect(systemLineBody(line), line.kind).toBe(body);
   });

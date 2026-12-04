@@ -137,6 +137,11 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi {
   postMessage(roomId: string, req: PostMessageRequest): Promise<MessageView>;
   editMessage(messageId: string, body: string): Promise<MessageView>;
   deleteMessage(messageId: string): Promise<void>;
+  /**
+   * TABLETOP-SPEC T1b: POST /rooms/:id/rolls {dice}. The server rolls and answers the `dice.rolled` line (201); a bad roll
+   * is 400 with the shared parser's sentence (packages/shared/src/dice.ts). Nothing here sends a number.
+   */
+  rollDice(roomId: string, dice: string): Promise<MessageView>;
   addReaction(messageId: string, emoji: string): Promise<Reaction[]>;
   removeReaction(messageId: string, emoji: string): Promise<Reaction[]>;
   markRead(roomId: string, messageId: string): Promise<void>;
@@ -675,6 +680,14 @@ if (typeof addEventListener === "function") {
   addEventListener("pageshow", (e) => { if ((e as PageTransitionEvent).persisted) live.pageShown(); });
 }
 
+/**
+ * UPLOADS-SPEC F1f part 2: whether the web asks the REAL API for its files config. False until F1d (a message can't
+ * carry `attachments` yet: the API answers "Unknown field: attachments") and F1h (the box's gate) are on main.
+ * dev-server.ts turns the API's files on by default, so without this the + button would show against it and every
+ * picture SEND would fail. The mock has its own switch (localStorage commons.mock.files).
+ */
+export const HTTP_FILES_READY = false;
+
 export const httpApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError until its slice replaces it below.
   ...phase3NotBuilt(),
@@ -684,6 +697,7 @@ export const httpApi: CommonsApi = {
   // calls (api/files-http.ts); reading, describing, removing and the admin's stay stubs until F1d and F1e.
   ...filesNotBuilt(),
   ...httpFiles,
+  filesConfig: () => (HTTP_FILES_READY ? httpFiles.filesConfig() : Promise.resolve({ enabled: false })),
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
@@ -721,6 +735,7 @@ export const httpApi: CommonsApi = {
     return request("GET", `/rooms/${enc(id)}/messages?${q}`);
   },
   postMessage: (id, req) => request("POST", `/rooms/${enc(id)}/messages`, req),
+  rollDice: (id, dice) => request("POST", `/rooms/${enc(id)}/rolls`, { dice }), // TABLETOP-SPEC T1b
   editMessage: (mid, body) => request("PATCH", `/messages/${enc(mid)}`, { body }),
   deleteMessage: (mid) => request("DELETE", `/messages/${enc(mid)}`),
   addReaction: (mid, emoji) => request("PUT", `/messages/${enc(mid)}/reactions/${enc(emoji)}`),

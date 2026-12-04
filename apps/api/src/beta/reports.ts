@@ -2,17 +2,23 @@
 // page's path and the app's version the web attached (and showed them); site admins list and close them.
 // Why: closed-beta friends need one place to say what broke, without screenshots of their chats or anything secret.
 // How to tell it works: beta/reports.test.ts.
+// UPLOADS-SPEC F1e (2026-12-03): a report may name a file (`fileId`, files on only; off it is the unknown-field 400): the
+// reporter must be able to see its unit and it must be `ready`, or `removed` with its bytes not yet purged, else the
+// unknown-file 404. Stored as reports.file_id and room_id (ids, no foreign key, so a report outlives the file); while the
+// report is open the sweeper keeps the bytes (files/sweep.ts pass 5). The admin's list carries both ids. Tested in
+// files/hold.test.ts.
 // What makes it stale: replies, attachments, reports from agents, or paging past REPORTS_PAGE_MAX.
 // Nothing is attached by the server: no message bodies, keys, cookies, IP or user agent in the report itself (the
 // audit row keeps the IP as every audit row does). A page given with a query or #part is cut to its path, so a code in
 // a URL (?code=, #...) never lands in a report.
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
-  REPORTS_PAGE_MAX, REPORTS_PER_HOUR, REPORT_BODY_MAX, REPORT_PAGE_MAX, REPORT_VERSION_MAX, type Actor, type ReportView,
-  type ReportsPage, type SendReportRequest, type SentReport,
+  FILES_SENTENCES, REPORTS_PAGE_MAX, REPORTS_PER_HOUR, REPORT_BODY_MAX, REPORT_PAGE_MAX, REPORT_VERSION_MAX, type Actor,
+  type ReportView, type ReportsPage, type SendReportRequest, type SentReport,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { auditLog, reports, users } from "../db/schema.js";
+import { auditLog, files, reports, users } from "../db/schema.js";
+import { fileForActor } from "../files/access.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, type RequestMeta } from "../core/common.js";
 import type { LoginLimiter } from "../accounts/rate-limit.js";
@@ -41,13 +47,18 @@ export function reportPage(raw: string | undefined): string | null {
  * units. Only a well-formed report counts toward REPORTS_PER_HOUR per person (a refused one stores nothing); past it,
  * 429 with retryAfter. Audited `report.create`, target `report:<id>` (ids only, never the text).
  */
-export async function sendReport(db: Db, actor: Actor, req: SendReportRequest, limiter: LoginLimiter, meta: RequestMeta, now: number): Promise<SentReport> {
+export async function sendReport(
+  db: Db, actor: Actor, req: SendReportRequest, limiter: LoginLimiter, meta: RequestMeta, now: number, opts: { filesOn?: boolean } = {},
+): Promise<SentReport> {
+  if (req.fileId !== undefined && !opts.filesOn) throw new HttpError(400, "Unknown field: fileId"); // files off: as before F1e
   const body = req.body.trim();
   if (!body) throw new HttpError(400, REPORT_EMPTY);
   if (body.length > REPORT_BODY_MAX) throw new HttpError(400, REPORT_LONG);
   const page = reportPage(req.page);
   const version = req.appVersion?.trim() || null;
   if (version && version.length > REPORT_VERSION_MAX) throw new HttpError(400, REPORT_VERSION_LONG);
+  // F1e: the file it names, as the reporter can see it (its unit visible to them), ready or removed and not yet purged.
+  const file = req.fileId !== undefined ? await reportableFile(db, actor, req.fileId) : null;
   const gate = limiter.hit(`report|${actor.type}:${actor.id}`);
   if (!gate.allowed) {
     const s = gate.retryAfterSec;
@@ -55,10 +66,29 @@ export async function sendReport(db: Db, actor: Actor, req: SendReportRequest, l
   }
   return db.transaction(async (tx) => {
     const at = stampAt(now);
-    const [row] = await tx.insert(reports).values({ userId: actor.id, body, page, appVersion: version, createdAt: at }).returning();
+    if (file) {
+      // The file row FOR SHARE, its state read again under it: a purge (sweeper pass 5 takes the row FOR UPDATE) either
+      // finished first (then this is the 404) or waits for this report and then finds it open.
+      const [still] = await tx.select({ state: files.state }).from(files).where(eq(files.id, file.id)).for("share");
+      if (!still || (still.state !== "ready" && still.state !== "removed")) throw new HttpError(404, FILES_SENTENCES.fileNotFound);
+    }
+    const [row] = await tx.insert(reports).values({
+      userId: actor.id, body, page, appVersion: version, createdAt: at, ...(file ? { fileId: file.id, roomId: file.roomId } : {}),
+    }).returning();
     await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "report.create", target: `report:${row.id}`, ip: meta.ip, at });
     return { id: row.id, createdAt: row.createdAt.toISOString() };
   });
+}
+
+/**
+ * F1e: the file a report may name: one whose unit the reporter can see (files/access.ts, the stub's door), `ready`, or
+ * `removed` with its bytes not yet purged (a picture a mod removed inside the hour can still be reported, and the report
+ * keeps the bytes). Anything else, a malformed id included, is the unknown-file 404.
+ */
+async function reportableFile(db: Db, actor: Actor, fileId: unknown): Promise<{ id: string; roomId: string }> {
+  const found = await fileForActor(db, actor, fileId, { removed: true });
+  if (!found || (found.file.state !== "ready" && found.file.state !== "removed")) throw new HttpError(404, FILES_SENTENCES.fileNotFound);
+  return { id: found.file.id, roomId: found.file.roomId! };
 }
 
 async function views(db: Db, rows: ReportRow[]): Promise<ReportView[]> {
@@ -76,6 +106,8 @@ async function views(db: Db, rows: ReportRow[]): Promise<ReportView[]> {
     by: who(r.userId),
     ...(r.closedAt ? { closedAt: r.closedAt.toISOString() } : {}),
     ...(r.closedAt && r.closedBy ? { closedBy: who(r.closedBy) } : {}),
+    ...(r.fileId ? { fileId: r.fileId } : {}),
+    ...(r.roomId ? { roomId: r.roomId } : {}),
   }));
 }
 

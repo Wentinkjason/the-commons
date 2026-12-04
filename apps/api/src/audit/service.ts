@@ -37,7 +37,9 @@ const PEOPLE_ONLY = "Only people read the audit log";
  * room.visibility (target room:<id>:<was>-><now>) and room.join (target room:<id>) rows were written but never shown.
  */
 // PHASE3-SPEC B1 (2026-12-02): message.hide, a mod hiding a system line (M2a's filter names it; it lands with the action).
-const ROOM_ACTIONS = ["room.settings", "message.edit", "message.delete", "room.visibility", "room.join", "message.hide"];
+// UPLOADS-SPEC F1e (2026-12-03): file.remove.mod (a mod's removal, with or without a report: the log must not say who was
+// reported) and file.restore.
+const ROOM_ACTIONS = ["room.settings", "message.edit", "message.delete", "room.visibility", "room.join", "message.hide", "file.remove.mod", "file.restore"];
 const roomFilter = (roomId: string) => and(
   eq(auditLog.roomId, roomId),
   or(eq(auditLog.actorType, "agent"), like(auditLog.action, "room.agent.%"), inArray(auditLog.action, ROOM_ACTIONS)),

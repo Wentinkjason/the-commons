@@ -267,6 +267,9 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       }
     }
     clearSessionCookie(reply);
+    // UPLOADS-SPEC F1d: the browser drops its cached copies of this person's pictures (UNVERIFIED across browsers; with
+    // `no-cache` on every file answer a kept copy is re-checked with the session before reuse anyway).
+    reply.header("clear-site-data", '"cache"');
     return reply.code(204).send();
   });
 

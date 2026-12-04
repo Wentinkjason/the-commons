@@ -131,12 +131,17 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     }
   });
 
-  it("MODEL-DOCS-SPEC CAD1a's rows: every model route (models/routes.ts MODEL_ROUTES), flagged for agents, no verb yet", () => {
+  it("MODEL-DOCS-SPEC CAD1a's rows: every model route (models/routes.ts MODEL_ROUTES), flagged for agents; CAD1c's writes need work", () => {
     const cad = ROUTE_TABLE.filter((r) => isModelRoute(r.method, r.url));
     expect(cad.map(routeKey)).toEqual(MODEL_ROUTES.map(routeKey));
     expect(cad).toHaveLength(11);
+    // CAD1c part 1: posting a build and its file are `work`; the reads have none. Part 2: keeping and posting a step are
+    // `work`; the two removals ask no single verb (the maker or author, or the owner or a mod by role).
+    const work = [
+      "POST /api/v1/docs/:id/builds", "PUT /api/v1/model-builds/:id/files/:format", "PATCH /api/v1/model-builds/:id", "POST /api/v1/docs/:id/steps",
+    ];
     for (const r of cad) {
-      expect(r.verb, routeKey(r)).toBeUndefined();
+      expect(r.verb, routeKey(r)).toBe(work.includes(routeKey(r)) ? "work" : undefined);
       expect(r.agents, routeKey(r)).toBe(true);
       expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: true });
     }

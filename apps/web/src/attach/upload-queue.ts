@@ -15,6 +15,9 @@
 // clock), so attach/upload-queue.test.ts runs it in node on fake timers against the mock files API.
 // How to tell it works: attach/upload-queue.test.ts. What makes it stale: part 2's tray (AttachTray.tsx) reading tiles
 // differently; the spec's numbers (25 s, the halving, the backoff); F1i/F2 (non-picture files skip prepare).
+// Part 2 (2026-12-03): made and wired by attach/app-files.ts (wake on `online` and the tab coming back); sent(room, ids)
+// takes only the message's pictures (one picked while it was on its way stays); cancelAll resolves once its DELETEs
+// answered, so sign-out can wait for them briefly (tested in attach/app-files.test.ts).
 import { FILES_SENTENCES, FILE_LIMITS, type LiveFileView, type FileView } from "@commons/shared";
 import { isRemovedFile } from "@commons/shared";
 import { ApiRequestError } from "../api/errors";
@@ -104,12 +107,19 @@ export interface UploadQueue {
   resumeDiscards(): void;
   /** What SEND attaches: READY ids named by the draft and not discarded, in tray order. */
   sendIds(roomId: string): string[];
-  /** SEND answered 201: the tray and the draft's pictures go. */
-  sent(roomId: string): void;
+  /**
+   * SEND answered 201: the tray and the draft's pictures go. With `ids` (F1f part 2: the ids that message carried), only
+   * those tiles and ids go, so a picture added while the message was on its way stays in the tray, and the draft's
+   * text (the composer's own, typed since) is left alone.
+   */
+  sent(roomId: string, ids?: readonly string[]): void;
   /** SEND answered the attach 400 for ids[index]: that tile becomes the expiry sentence and leaves the draft. */
   attachRefused(roomId: string, uploadId: string): void;
-  /** Sign-out: every upload cancelled (best effort), every draft forgotten, every timer stopped. */
-  cancelAll(): void;
+  /**
+   * Sign-out: every upload cancelled (best effort), every draft forgotten, every timer stopped. The promise settles when
+   * every DELETE has answered or failed (part 2: sign-out waits on it, briefly, so they go out with the cookie).
+   */
+  cancelAll(): Promise<void>;
   subscribe(fn: () => void): () => void;
 }
 
@@ -433,7 +443,13 @@ export function createUploadQueue(deps: QueueDeps): UploadQueue {
       const ready = live().filter((i) => i.roomId === roomId && i.state.kind === "ready" && i.uploadId).map((i) => i.uploadId!);
       return attachableIds(book.get(roomId), ready);
     },
-    sent(roomId) {
+    sent(roomId, ids) {
+      if (ids) {
+        for (const id of ids) book.dropUpload(roomId, id);
+        for (const it of live().filter((i) => i.roomId === roomId && i.uploadId !== undefined && ids.includes(i.uploadId))) drop(it);
+        notify();
+        return;
+      }
       book.sent(roomId);
       for (const it of live().filter((i) => i.roomId === roomId && (i.phase === "done" || i.phase === "failed"))) drop(it);
       notify();
@@ -444,17 +460,20 @@ export function createUploadQueue(deps: QueueDeps): UploadQueue {
       if (it) { clearTimer(it); it.phase = "failed"; set(it, { kind: "expired" }); }
     },
     cancelAll() {
+      const asked: Promise<unknown>[] = [];
       for (const it of [...items]) {
         const id = it.uploadId;
         drop(it);
-        if (id) api.cancelUpload(id).catch(() => { /* best effort: the sweeper ends it within the hour */ });
+        if (id) asked.push(api.cancelUpload(id).catch(() => { /* best effort: the sweeper ends it within the hour */ }));
       }
+      for (const d of deletions.values()) asked.push(api.cancelUpload(d.id).catch(() => undefined));
       for (const d of deletions.values()) clearTimer(d);
       deletions.clear();
       notices.clear();
       restored.clear();
       book.forgetAll();
       notify();
+      return Promise.all(asked).then(() => undefined);
     },
     subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
   };

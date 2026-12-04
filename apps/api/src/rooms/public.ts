@@ -8,6 +8,8 @@
 // (rooms/public-sort.test.ts); the list's rule (public, not deleted, not a DM) is the same WHERE for both orders.
 // How to tell it works: rooms/public.test.ts (every status code, the switch's role matrix, paging, live events, the
 // join limit), rooms/delete-doors.test.ts (a deleted public room: not listed, not joinable), core/lock-order.test.ts.
+// UPLOADS-SPEC F1e (2026-12-03): making a room public sets its files switch to `mods` in the same transaction (unless
+// it is `off`); tested in files/remove.test.ts.
 // What makes it stale: Phase 3 M1 (a demotion that sticks: joinPublicRoom must seat a capped person as a guest) and M3
 // (bans and suspensions: refuseBarredJoin is the hook), a room rename (the list shows the current name), a second
 // API process (the join limiter is in memory per process, like the login limiter), or a room table large enough that
@@ -26,7 +28,8 @@ import {
 } from "../core/common.js";
 import { nowOf, stamp } from "../core/clock.js";
 import type { LoginLimiter } from "../accounts/rate-limit.js";
-import { DM_NO_SETTINGS, isDm } from "./agents.js";
+import { DM_NO_SETTINGS, isDm, mergeFilesWho } from "./agents.js";
+import { filesWho } from "../files/who.js";
 import { refuseUnknownKeys } from "./routes.js";
 import { getRoom, toVisibility } from "./service.js";
 
@@ -212,6 +215,12 @@ export async function setRoomVisibility(
     const was = toVisibility(locked.visibility);
     if (was === want) return null; // another switch got there first: the same-value no-op
     await tx.update(rooms).set({ visibility: want }).where(eq(rooms.id, room.id));
+    // UPLOADS-SPEC F1e: a room made public lets only its owner and mods add files from then on, in this same change
+    // (whether or not files are on today, so turning them on later finds it). A room whose files are off stays off.
+    if (want === "public") {
+      const [now] = await tx.select().from(rooms).where(eq(rooms.id, room.id));
+      if (filesWho(now) === "members") await mergeFilesWho(tx, room.id, "mods");
+    }
     await audit(tx, ctx, actor, "room.visibility", meta, room.id, `room:${room.id}:${was}->${want}`);
     return (await loadAuthors(tx, [actor])).get(keyOf(actor))!; // read before commit, as createRoom does
   });

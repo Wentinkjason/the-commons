@@ -198,9 +198,13 @@ export const MODEL_LIMITS = {
   uploadMs: 10 * 60_000,
   /** A deleted model's bytes are erased this long after the delete. */
   deletedEraseMs: 30 * 24 * 60 * 60_000,
-  /** In flight: uploads per member and site-wide; downloads per member and site-wide; a stalled stream is cut. */
+  /**
+   * In flight: uploads per member and site-wide; downloads per member and site-wide; a stalled stream is cut. Site-wide
+   * uploads are 2, not 4: CAD1c part 2 measured four parallel 8 MiB PUTs on on-disk PGlite at +451 to +461 MB of RSS
+   * (two: +392 MB), past the spec's 400 MB line, so the spec's fallback applies (models/memory.measure.test.ts).
+   */
   uploadsPerMember: 2,
-  uploadsSite: 4,
+  uploadsSite: 2,
   downloadsPerMember: 4,
   downloadsSite: 8,
   stallMs: 30_000,
@@ -266,7 +270,24 @@ export const MODEL_SENTENCES = {
   stepRemoveRights: "Only the step's author or a mod can remove a step",
   // Removing
   removeRights: "Only the maker or a mod can remove a build",
+  // Not worded in the spec (CAD1c's words): a declared file's SHA-256, a build with no `source` key.
+  sha256Rule: "sha256 is 64 hex characters",
+  sourceRule: "source is the model's text, or null for a mesh made outside any text",
+  // Not worded in the spec (CAD1c part 2's words): PATCH's `kept` that isn't a boolean.
+  keptRule: "kept must be true or false",
 } as const;
+
+/**
+ * CAD1c: what a model holds when it is created with no text, per lang (POST /rooms/:id/docs {kind: "model", lang}).
+ * Each is a 20 x 20 x 5 mm box; `other` is empty.
+ */
+export const MODEL_STARTERS: Readonly<Record<ModelLang, string>> = Object.freeze({
+  cadquery: 'import cadquery as cq\n\nresult = cq.Workplane("XY").box(20, 20, 5)\n',
+  build123d: "from build123d import *\n\nresult = Box(20, 20, 5)\n",
+  openscad: "cube([20, 20, 5]);\n",
+  jscad: 'const { cuboid } = require("@jscad/modeling").primitives\n\nconst main = () => cuboid({ size: [20, 20, 5] })\n\nmodule.exports = { main }\n',
+  other: "",
+});
 
 /** 400 on a build or step: `sourceVersion` outside 1 to the doc's current version `v`. */
 export const sourceVersionRule = (v: number) => `sourceVersion must be a version this doc has had (1 to ${v})`;

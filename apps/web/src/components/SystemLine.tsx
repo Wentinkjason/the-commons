@@ -3,11 +3,14 @@
 // from the room's current member list (what this reader may load), boards, cards, columns and docs from `names` when a
 // later slice hands the page a way to read them ("a card", "a doc" until then). AGENT after an agent actor, as on every
 // author. A hidden line reads "(hidden by a mod)" and names nobody. Quieter than a chat bubble, like the agent lines.
+// TABLETOP-SPEC T1b (2026-12-03): a `dice.rolled` line draws as DiceLine (faces, total, provenance dialog) from its fields.
 // Stale when: B2b-D3 pass board, card or doc names (LineNames), or a mod's HIDE control lands here (M-slices).
 import type { MessageView, RoomMember } from "@commons/shared";
 import { AgentBadge } from "./AgentBadge";
 import { authorShown, memberIndex } from "../live/members";
 import { storedLineWords, type LineNames } from "../live/system-lines";
+import { DiceLine } from "./DiceLine";
+import { diceLineModel } from "./dice-line";
 
 export interface SystemLineProps {
   m: MessageView;
@@ -23,6 +26,8 @@ export function SystemLine({ m, members, names = {} }: SystemLineProps) {
   const index = memberIndex(members);
   const member: LineNames["member"] = (ref) => index.get(`${ref.type}:${ref.id}`)?.name;
   const who = authorShown(m.author, index).name;
+  const dice = m.system?.kind === "dice.rolled" ? diceLineModel(m.system) : null;
+  if (dice) return <DiceLine m={m} model={dice} who={who} />;
   return (
     <div className="system-line" role="status">
       <b>{who}</b>

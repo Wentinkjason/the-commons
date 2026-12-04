@@ -581,6 +581,7 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
   it("every B1 kind still refuses a missing field, and its fields keep their types", () => {
     const value: Record<string, unknown> = {
       boardId: B, cardId: B, cardNumber: 3, fromColumnId: B, toColumnId: B, docId: B, assignee: { type: "user", id: B }, count: 2,
+      number: 4,
     };
     for (const kind of SYSTEM_LINE_KINDS.filter((k) => k !== "dice.rolled")) {
       const line: Record<string, unknown> = { kind };

@@ -29,12 +29,13 @@
 // (shutdown()), and the hub's "doc." visibility hook (docs/live.ts).
 // Files (UPLOADS-SPEC F1a, 2026-12-03): BuildAppOptions.files (absent = files off; buildApp never reads FILES_ENABLED,
 // server.ts and dev-server.ts do), the routes (files/routes.ts, registered either way) and the runtime's sentinel and
-// disk check at start and every 30 s (files/runtime.ts).
+// disk check at start and every 30 s (files/runtime.ts). F1c part 2: the FileSweeper (files/sweep.ts) beside it.
 // Phase 3 D2 (2026-12-03): live co-editing (docs/socket.ts DocLive): the hub's "doc." ops, POST /docs/:id/updates, the
 // bus's doc channel, and a timer calling its sweep() every DOC_LIVE_SWEEP_MS (typing's coalesced doc.updated).
 // Models (MODEL-DOCS-SPEC CAD1a, 2026-12-03): BuildAppOptions.models (absent = off; buildApp never reads MODELS_ENABLED,
 // server.ts and dev-server.ts do), the model routes (models/routes.ts, registered either way: the edge's 404 while off),
-// and the switch handed to the docs plugin (a model doc can't be created while off).
+// and the switch handed to the docs plugin (a model doc can't be created while off). CAD1c part 2: the models runtime,
+// the ModelSweeper (models/sweep.ts) and the hub's "model." visibility hook (models/live.ts).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -78,7 +79,11 @@ import { recordRoutes } from "./core/route-table.js";
 import { FilesRuntime, type FilesOptions } from "./files/runtime.js";
 import { filesPlugin } from "./files/routes.js";
 import { modelsPlugin, type ModelsOptions } from "./models/routes.js";
+import { ModelsRuntime } from "./models/runtime.js";
+import { ModelSweeper } from "./models/sweep.js";
+import { registerModelsLive } from "./models/live.js";
 import { tabletopPlugin } from "./tabletop/routes.js";
+import { FileSweeper } from "./files/sweep.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -309,7 +314,10 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // A4a: the one bus (also the framework-error path's, for a key leaked in a URL); A5a: the one limiter.
     const ms = msClock(now);
     const limits = opts.agentLimits ?? new AgentLimits({ now: ms, overrides: opts.limits });
-    const ctx: Ctx = { db: opts.db, bus, names, limits, now };
+    // UPLOADS-SPEC F1a: files. F1d (2026-12-03): made here, before ctx, so postMessage, editMessage and deleteMessage see
+    // whether files are on (ctx.files); started and stopped further down beside the sweeper.
+    const filesRuntime = opts.files ? new FilesRuntime(opts.files, now) : undefined;
+    const ctx: Ctx = { db: opts.db, bus, names, limits, now, files: filesRuntime ?? null };
     app.register(cookie);
     app.register(websocket, { options: { maxPayload: 64 * 1024 } });
     const signupMode = opts.signupMode ?? "open";
@@ -363,8 +371,18 @@ export function buildApp(opts: BuildAppOptions = {}) {
     const docLive = new DocLive(ctx, docStore, opts.docLive);
     app.decorate("docLive", docLive); // tests reach its sweep() and counters (docs/socket.test.ts)
     app.register(docsPlugin, { ctx, store: docStore, live: docLive, models: opts.models?.enabled === true });
-    // MODEL-DOCS-SPEC CAD1a: the model routes, always registered (the edge's 404 while models are off).
-    app.register(modelsPlugin, { ctx, models: opts.models });
+    // MODEL-DOCS-SPEC CAD1a: the model routes, always registered (the edge's 404 while models are off). CAD1c part 2:
+    // with models on, one ModelsRuntime here (the plugin's and the sweeper's) and the ModelSweeper (models/sweep.ts:
+    // expired uploads, deleted models' bytes after 30 days), every minute on the app clock (0 in tests: runOnce).
+    const modelsOn = opts.models?.enabled === true;
+    const modelsRuntime = modelsOn ? (opts.models!.runtime ?? new ModelsRuntime(opts.models!.runtimeOptions)) : undefined;
+    app.register(modelsPlugin, { ctx, models: modelsOn ? { ...opts.models!, runtime: modelsRuntime } : opts.models });
+    const modelSweeper = modelsRuntime ? new ModelSweeper(ctx, modelsRuntime) : undefined;
+    app.decorate("modelSweeper", modelSweeper ?? null);
+    if (modelSweeper) {
+      app.addHook("onReady", async () => modelSweeper.start(app.log));
+      app.addHook("onClose", async () => modelSweeper.stop());
+    }
     // TABLETOP-SPEC T1a: dice the server rolls, POST /rooms/:id/rolls (tabletop/routes.ts; MCP roll_dice calls the same).
     app.register(tabletopPlugin, ctx);
     const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
@@ -386,16 +404,25 @@ export function buildApp(opts: BuildAppOptions = {}) {
     });
     app.register(livePlugin, {
       ...ctx, summaries, presence, heartbeatMs: opts.heartbeatMs, liveLimits: opts.liveLimits,
-      onHub: [registerBoardsLive, registerDocsLive, (hub) => docLive.attach(hub)],
+      onHub: [registerBoardsLive, registerDocsLive, registerModelsLive, (hub) => docLive.attach(hub)],
     });
     // UPLOADS-SPEC F1a: the file routes, always registered; with files on, the sentinel and the disk are read at start
-    // (never failing startup) and every 30 s.
-    const filesRuntime = opts.files ? new FilesRuntime(opts.files, now) : undefined;
+    // (never failing startup) and every 30 s. (filesRuntime is made above, beside ctx.)
     app.decorate("filesRuntime", filesRuntime ?? null); // F1c: tests read its in-flight counters (files/gates.test.ts)
+    // F1c part 2: the FileSweeper (files/sweep.ts), after the first sentinel check (it skips every run while files are
+    // unavailable); every 5 minutes (limits.sweepEveryMs; 0 in tests, which call runOnce), and now at disk level 2.
+    const fileSweeper = filesRuntime ? new FileSweeper(filesRuntime) : undefined;
+    app.decorate("fileSweeper", fileSweeper ?? null);
     app.register(filesPlugin, { ctx, runtime: filesRuntime });
-    if (filesRuntime) {
-      app.addHook("onReady", async () => filesRuntime.start(opts.db!, app.log));
-      app.addHook("onClose", async () => filesRuntime.stop());
+    if (filesRuntime && fileSweeper) {
+      app.addHook("onReady", async () => {
+        await filesRuntime.start(opts.db!, app.log);
+        await fileSweeper.start(opts.db!, app.log);
+      });
+      app.addHook("onClose", async () => {
+        await fileSweeper.stop();
+        await filesRuntime.stop();
+      });
     }
     app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)

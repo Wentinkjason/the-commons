@@ -9,8 +9,9 @@
 // can refuse a piece must run here; a stray or over-limit piece then costs no memory, and "8 pieces in flight" really
 // is at most 8 x 512 KiB held at once.
 // How to tell it works: files/gates.test.ts (withheld bodies hold at most 8 slots, the 3rd from one person is 429, a
-// socket closed mid-body frees its slot), files/upload.test.ts (every sentence here, nothing written on a refusal).
-// What makes it stale: F1c part 2's disk-level tests (level 3 here), F3 (agents' pieces), a Fastify version that reads
+// socket closed mid-body frees its slot), files/upload.test.ts (every sentence here, nothing written on a refusal),
+// files/limits.test.ts (F1c part 2: level 3 refuses a piece with 507 and keeps the upload; level 1 lets pieces in).
+// What makes it stale: F3 (agents' pieces), a Fastify version that reads
 // the body before onRequest hooks finish (it never has), or HTTP/2 (no Content-Length required there).
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { continueFrom, FILES_SENTENCES } from "@commons/shared";

@@ -396,6 +396,34 @@ checking out an older commit on a scratch copy), follow step 14 to the end and s
 | A psql prompt | `dc exec postgres psql -U commons commons` |
 | Disk space | `df -h /` and `docker system df` |
 
+## 17. Pictures: removing, reporting, holding (only once files are on)
+
+Files stay off (`FILES_ENABLED` unset) until the files gate (UPLOADS-SPEC F1h) passes. This is the instruction for
+mods and the site's admin from then on (UPLOADS-SPEC F1e; the admin page will carry it too once it is built):
+
+- **For anything that looks like sexual abuse of a child:** press REMOVE AND REPORT TO THE SITE'S ADMIN, write
+  `not allowed here` as the reason and nothing else, do not open it again, do not forward or save it, and tell Jason
+  at once by phone or text. Jason holds it and reports it.
+- A member who is not a mod presses SOMETHING WRONG? on it and tells a mod.
+- Everything else: remove it with a reason (the person who added it sees the reason).
+
+What the API does (no page for it yet; a site admin's session at the shell, with `curl` and the session cookie):
+
+| What | Call |
+|---|---|
+| Files numbers (bytes, disk, top rooms, pending, awaiting purge, held, orphans, missing) | `GET /api/v1/admin/files/usage` |
+| Open reports (a report about a picture names `fileId` and `roomId`) | `GET /api/v1/admin/reports` |
+| Look at a reported or held picture (each look is written to the audit log) | `GET /api/v1/admin/files/<id>`, `/content`, `/thumb` |
+| Keep it: unfetchable by everyone, never purged, left out of the off-box backup; the uploader is not told | `POST /api/v1/admin/files/<id>/hold {"reason": "..."}` |
+| Let it go back to what it was | `POST /api/v1/admin/files/<id>/release` |
+| Remove it for good (the uploader is told, with the reason) | `POST /api/v1/admin/files/<id>/remove {"reason": "..."}` |
+| Close the report (a removed picture's bytes are then erased at the next sweep, unless held) | `POST /api/v1/admin/reports/<id>/close` |
+
+A picture an open report names is kept, whoever removed it and however, until the report is closed; the admin can read
+only a picture an open report names or one that is held. Whether held material may ever leave the box, and what the
+law asks of a site that holds it, is a question for a lawyer before sign-up opens (UPLOADS-SPEC "Verified and
+UNVERIFIED", 18 U.S.C. 2258A).
+
 ---
 
 ## Before real people use it

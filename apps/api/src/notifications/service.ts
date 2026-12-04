@@ -18,12 +18,14 @@
 // Phase 3 C0b (2026-12-02): toViews dispatches each kind's rows to the builder registered for it
 // (registerNotificationView); `mention` is this file's; a kind with no builder shows {id, kind, createdAt, readAt} only.
 // Every row is written by notifications/write.ts addressMembers (canNotify). Tests: core/seams.test.ts.
+// UPLOADS-SPEC F1d (2026-12-03): a mention of a message with pictures carries `pictures: <count>` (ready, not held) only
+// while the row is open to its reader, and nothing else about a file (files/attach.test.ts).
 // Works when: notifications.test.ts and notifications/agents.test.ts pass. Stale when: a new read scope (visibleSql
 // changes with it), or the payload shape written in chat/service.ts changes without this reader changing with it.
 import { and, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Actor, Author, NotificationKind, NotificationView, NotificationsPage, ServerEvent } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { messages, notifications, roomMembers, rooms } from "../db/schema.js";
+import { files, messages, notifications, roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, keyOf, loadAuthors, type Ctx } from "../core/common.js";
 import { visibleSql } from "../core/access.js";
@@ -165,6 +167,16 @@ async function mentionViews(db: Db, rows: NotificationRow[]): Promise<Notificati
       .where(and(inArray(messages.id, messageIds), isNull(messages.deletedAt)));
     for (const m of ms) live.set(`${m.roomId}:${m.id}`, m.body);
   }
+  // UPLOADS-SPEC F1d: how many pictures the message carries (ready, not held), shown only on a row open to its reader.
+  const pictures = new Map<string, number>();
+  if (live.size) {
+    const counts = await db
+      .select({ messageId: files.unitId, n: sql<number>`count(*)::int`.mapWith(Number) })
+      .from(files)
+      .where(and(eq(files.unitType, "message"), inArray(files.unitId, messageIds), eq(files.state, "ready"), isNull(files.heldAt)))
+      .groupBy(files.unitId);
+    for (const c of counts) if (c.messageId && c.n > 0) pictures.set(c.messageId, c.n);
+  }
   const openKey = (i: number) => {
     const p = parsed[i];
     const r = recipients[i];
@@ -202,6 +214,7 @@ async function mentionViews(db: Db, rows: NotificationRow[]): Promise<Notificati
       messageId: p.messageId,
       ...(by ? { by } : {}),
       excerpt: excerptOf(body!), // the current text (visible implies live): an edit replaces what the bell shows
+      ...(pictures.has(p.messageId!) ? { pictures: pictures.get(p.messageId!)! } : {}), // F1d: never anything else about a file
     };
   });
 }

@@ -34,7 +34,8 @@
 //   - Conn.rooms maps each room to the grant read at subscribe time {scope, joinedAt, post, muted}. An agent socket gets
 //     listed event types only (default deny: AGENT_ROOM_EVENTS, AGENT_MEMBER_EVENTS): message.* and reaction.* only
 //     when core/access.ts isVisible (visibleSql's twin) says the event's meta shows it, with a hidden parent's replyTo
-//     dropped and agentMentions cut by agentMentionsFor; member.* under every scope; typing except under `mentions`;
+//     dropped and agentMentions cut by agentMentionsFor (UPLOADS-SPEC F1d, 2026-12-03: and `attachments` cut to
+//     `{id, kind, size}` per ready file, rule 9; file.* events are not listed until F3); member.* under every scope; typing except under `mentions`;
 //     notification.created addressed to it. Its own member.joined never subscribes it (people only).
 //   - It sends typing only with `post` and unmuted (assertCan). agent.access closes its sockets at once (no event is
 //     sent after the access change reaches the hub): 4401 key or status, 4403 permissions or membership.
@@ -74,10 +75,11 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import { and, eq, inArray } from "drizzle-orm";
 import {
-  SUBSCRIBE_MAX_ROOMS, type Actor, type AgentScope, type EventName, type MessageView, type PresenceEvent, type RoomMember,
+  SUBSCRIBE_MAX_ROOMS, isRemovedFile, type Actor, type AgentScope, type EventName, type MessageView, type PresenceEvent, type RoomMember,
   type ServerEvent, type SubscribedAck, type TypingEvent, type UnsubscribedAck,
 } from "@commons/shared";
 import { roomMembers } from "../db/schema.js";
+import { agentFileView } from "../files/views.js";
 import { authorOf, canonId, isUuid, keyOf, requireActor, type Ctx, type MemberRow } from "../core/common.js";
 import { agentMentionsFor, agentPerms, assertCan, isVisible, scopeOf, type AssertCanMember } from "../core/access.js";
 import { writeRawError } from "../core/edge.js";
@@ -967,6 +969,10 @@ export class LiveHub {
         const ids = agentMentionsFor(conn.key, meta.authorKey, data.agentMentions);
         if (ids) data.agentMentions = ids;
         else delete data.agentMentions;
+        // UPLOADS-SPEC F1d rule 9: an agent reads {id, kind, size} per ready file and nothing else (no stub).
+        const cut = data.attachments?.flatMap((f) => (isRemovedFile(f) ? [] : [agentFileView(f)]));
+        if (cut?.length) data.attachments = cut as typeof data.attachments;
+        else delete data.attachments;
         return { ...ev, data };
       }
       default:

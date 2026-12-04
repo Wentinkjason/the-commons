@@ -44,7 +44,7 @@ export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: 
     {
       onRequest: requireActor,
       config: agents(),
-      schema: { body: { type: "object", required: ["kind", "title"], additionalProperties: false, properties: { kind: str, title: str, text: str } } },
+      schema: { body: { type: "object", required: ["kind", "title"], additionalProperties: false, properties: { kind: str, title: str, text: str, lang: {} } } },
     },
     async (req, reply) => reply.code(201).send(await createDoc(ctx, store, req.actor!, req.params.id, req.body, meta(req.ip), req.log, { models: opts.models })),
   );

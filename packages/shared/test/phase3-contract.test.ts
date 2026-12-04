@@ -24,7 +24,7 @@ describe("Phase 3 contract (C0b)", () => {
     expect([...NOTIFICATION_KINDS].sort()).toEqual(["card.assigned", "card.comment", "card.mention", "file.removed", "mention", "moderation"]);
     expect([...SYSTEM_LINE_KINDS].sort()).toEqual([
       "board.created", "card.archived", "card.assigned", "card.created", "card.moved", "dice.rolled", "doc.created", "doc.deleted",
-      "doc.edited", "doc.restored",
-    ]); // dice.rolled: TABLETOP-SPEC T1a (2026-12-03)
+      "doc.edited", "doc.restored", "model.built", "model.kept",
+    ]); // model.*: MODEL-DOCS-SPEC CAD1c // dice.rolled: TABLETOP-SPEC T1a (2026-12-03)
   });
 });

@@ -8,8 +8,9 @@
 // a file out from under the walker.
 // How to tell it works: files/upload.test.ts (the protocol and every sentence of part 1), files/gates.test.ts (the gate
 // before the body), core/lock-order.test.ts (the start's transaction), rooms/delete-doors.test.ts (a deleted room).
-// What makes it stale: F1c part 2 (quota enforcement's tests, the disk levels, FileSweeper: pass 1 and 2 act on the
-// rows this file writes, pass 11 on the temp names in files/runtime.ts TempPaths), F1d (attach: a ready row gains a
+// F1c part 2 (2026-12-03): removeTemps is exported for files/sweep.ts (passes 1 and 6 delete an upload's temp names);
+// the sweeper's passes 1 and 2 act on the rows this file writes, pass 11 on the temp names in runtime.ts TempPaths.
+// What makes it stale: a new temp name (add it to removeTemps and to sweep.ts TEMP_NAME), F1d (attach: a ready row gains a
 // unit), F1e (files.who from PATCH /rooms/:id/settings; removal of attached files), F3 (agents upload).
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
@@ -40,21 +41,9 @@ const uploadNotFound = () => new HttpError(404, S.uploadNotFound);
 const stillChecking = () => new HttpError(409, S.stillChecking, { "retry-after": "1" });
 const clockOf = (rt: FilesRuntime) => ({ now: rt.now });
 
-/** What files.who a room has (F1e sets it; a DM is always members). */
-export type FilesWho = "members" | "mods" | "off";
-export function filesWho(room: RoomRow): FilesWho {
-  if (room.dmKey) return "members";
-  const who = (room.settings as { files?: { who?: unknown } } | null)?.files?.who;
-  return who === "mods" || who === "off" ? who : "members";
-}
-
-/** May this member add files here (UPLOADS-SPEC F1c start, F1e's switch)? Throws the 403 sentence if not. */
-export function assertMayAddFiles(room: RoomRow, member: MemberRow): void {
-  if (member.role === "guest") throw new HttpError(403, S.guests);
-  const who = filesWho(room);
-  if (who === "off") throw new HttpError(403, S.roomOff);
-  if (who === "mods" && member.role !== "owner" && member.role !== "mod") throw new HttpError(403, S.modsOnly);
-}
+// The room's switch (filesWho, assertMayAddFiles) lives in files/who.ts since F1d (attach checks it too); kept here too.
+import { assertMayAddFiles } from "./who.js";
+export { assertMayAddFiles, filesWho, type FilesWho } from "./who.js";
 
 // ---------------------------------------------------------------- start
 
@@ -201,7 +190,7 @@ export function thumbFits(pic: { width: number; height: number }, th: { width: n
   return Math.abs(th.height - expectedHeight) <= limits.thumbAspectPx;
 }
 
-async function removeTemps(rt: FilesRuntime, id: string, which: "all" | "outputs"): Promise<void> {
+export async function removeTemps(rt: FilesRuntime, id: string, which: "all" | "outputs"): Promise<void> {
   const t = rt.tempPaths(id);
   const paths = which === "all" ? [t.original, t.walked, t.thumbIn, t.thumb, t.thumbWalked] : [t.walked, t.thumbWalked];
   await Promise.all(paths.map((p) => rm(p, { force: true, maxRetries: 3, retryDelay: 20 })));

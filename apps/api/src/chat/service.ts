@@ -39,6 +39,12 @@
 // notifications/write.ts addressMembers (which asks canNotify for each target) and runs chat/hooks.ts's post hooks
 // (validate, in-transaction, after-commit); deleteMessage runs the delete hooks in its transaction (core/seams.test.ts,
 // notifications/can-notify.test.ts).
+// UPLOADS-SPEC F1d (2026-12-03): postMessage takes `attachments` (files/attach.ts: the shape here, the rows FOR UPDATE in
+// its transaction before the message-order lock, stamped after the insert; refused as an unknown field while files are
+// off), a body may be empty when there is at least one (an edit likewise while the message has a live one), and
+// deleteMessage removes the message's ready files in its transaction (markers after the commit). Every builder of a
+// MessageView here (messageViews for the pages and the wait, postMessage's 201 and message.created, editMessage's two
+// answers and message.edited) adds `attachments` through files/views.ts attachmentsFor (files/attach.test.ts).
 // Phase 3 B1 (2026-12-02, PHASE3-SPEC "B1"): a stored system line (messages.kind 'system', written only by
 // chat/system-lines.ts postSystemLine) pages and waits like any message (toView draws it from its `system`, or as hidden);
 // edit, delete and react on one are 409 SYSTEM_LINE_FIXED for everyone (chat/system-lines.test.ts).
@@ -66,6 +72,10 @@ import { saveRevision } from "../audit/service.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { addressMembers } from "../notifications/write.js";
 import { postHookRun, runDeleteHooks } from "./hooks.js";
+import {
+  assertMayAttach, attachmentIds, hasLiveAttachment, lockAttachments, removeWithMessage, stampAttachments, writeGoneMarkers,
+} from "../files/attach.js";
+import { attachmentsFor, withAttachments } from "../files/views.js";
 
 export const MAX_BODY = 4000;
 export const DEFAULT_PAGE = 50;
@@ -281,7 +291,7 @@ export async function listMessages(
   // Run 3 (UX 21): the next page's cursor, under the same name. Forward pages are newest-first too, so it is the FIRST
   // item; taking the last one (as paging back does) re-read two of every three messages.
   const next = hasMore && page.length ? (forward ? page[0].id : page[page.length - 1].id) : undefined;
-  return { messages: await messageViews(ctx.db, actor, page), hasMore, ...(next ? { next } : {}) };
+  return { messages: await messageViews(ctx.db, actor, page, nowOf(ctx)), hasMore, ...(next ? { next } : {}) };
 }
 
 /**
@@ -290,11 +300,13 @@ export async function listMessages(
  * One builder for the pages and A4b's wait (chat/wait.ts), so a waited message reads exactly as the page shows it
  * (chat/wait.test.ts compares them). Rows may come from several rooms (a wait): parents are checked room by room.
  */
-export async function messageViews(db: Db, actor: Actor, rows: MessageRow[]): Promise<MessageView[]> {
+export async function messageViews(db: Db, actor: Actor, rows: MessageRow[], now: Date = new Date()): Promise<MessageView[]> {
   const live = rows.filter((m) => !m.deletedAt).map((m) => m.id);
   const authors = await loadAuthors(db, rows.map((m) => ({ type: m.authorType, id: m.authorId })));
   const tallies = await loadTallies(db, live);
   const agentMentions = await loadAgentMentions(db, live);
+  // F1d: the files on each live message, as this viewer reads them (an agent: {id, kind, size} per ready file).
+  const attached = await attachmentsFor(db, actor, rows.filter((m) => !m.deletedAt && !isSystemRow(m)).map((m) => m.id), now);
   const viewer = keyOf(actor);
   const hidden = new Set<string>();
   for (const roomId of new Set(rows.map((m) => m.roomId))) {
@@ -304,7 +316,10 @@ export async function messageViews(db: Db, actor: Actor, rows: MessageRow[]): Pr
   return rows.map((m) => {
     const authorKey = keyOf({ type: m.authorType, id: m.authorId });
     // A4a: an agent reads its own id here, or every id on its own messages (core/access.ts agentMentionsFor).
-    const view = withAgentMentions(toView(m, authors.get(authorKey)!), agentMentionsFor(viewer, authorKey, agentMentions.get(m.id)));
+    const view = withAttachments(
+      withAgentMentions(toView(m, authors.get(authorKey)!), agentMentionsFor(viewer, authorKey, agentMentions.get(m.id))),
+      attached.get(m.id),
+    );
     return {
       ...(m.replyTo && hidden.has(`${m.roomId}:${m.replyTo}`) ? withoutReplyTo(view) : view),
       reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
@@ -418,7 +433,12 @@ export async function postMessage(
   const { room, member: me } = await requireMember(ctx.db, roomId, actor);
   roomId = room.id;
   await assertCan(ctx.db, me, "post", nowOf(ctx)); // Phase 2 A2: a muted agent, or one without post, is 403
-  const body = messageBody(input.body, "Message is empty");
+  // F1d: `attachments` (files/attach.ts); with at least one, the body may be empty ("Message is empty" only with neither).
+  const attaching = attachmentIds(input.attachments, !!ctx.files, ctx.files?.limits.perMessage);
+  const body = attaching.length && typeof input.body === "string" && isBlankText(input.body.trim())
+    ? ""
+    : messageBody(input.body, "Message is empty");
+  assertMayAttach(actor, room, me, attaching); // an agent has no files; the room's switch, checked again
   // A3: a reply target the poster's read scope hides is the same 400 as one that isn't here.
   if (input.replyTo !== undefined && !(await visibleInRoom(ctx.db, actor, roomId, input.replyTo))) {
     throw new HttpError(400, REPLY_NOT_HERE);
@@ -486,11 +506,14 @@ export async function postMessage(
       }
       for (const f of found) if (mentioned.has(keyOf(f))) mentioned.set(keyOf(f), { type: f.type, id: f.id });
     }
+    // F1d: the files rows FOR UPDATE (ascending id), each checked, BEFORE the order lock (core/common.ts LOCK ORDER).
+    await lockAttachments(tx, actor, roomId, attaching);
     await takeMessageOrder(tx); // A4b: from here to commit, one post at a time, so seq order is commit order
     const [msg] = await tx
       .insert(messages)
       .values({ roomId, authorType: actor.type, authorId: actor.id, body, replyTo: input.replyTo ?? null, createdAt: stamp(ctx) })
       .returning();
+    await stampAttachments(tx, ctx, actor, roomId, msg.id, attaching, meta); // F1d: unit, position, `file.attach` each
     const targets = [...mentioned.values()];
     if (targets.length) {
       // PHASE3-SPEC C0b: the one writer of mention and notification rows, which asks canNotify for each target.
@@ -503,7 +526,9 @@ export async function postMessage(
   }).catch(slot.failed);
   slot.done(); // A5a: a person's post lets the room's agents post again
   const mentionedAgents = addressed.filter((m) => m.type === "agent").map((m) => m.id).sort();
-  const view: MessageView = { ...withAgentMentions(toView(msg, author), mentionedAgents), reactions: [] };
+  // F1d: every attached file is ready, so the room's event and the 201 read alike (no stub, nobody's reason).
+  const attached = attaching.length ? await attachmentsFor(ctx.db, null, [msg.id], nowOf(ctx)) : undefined;
+  const view: MessageView = { ...withAttachments(withAgentMentions(toView(msg, author), mentionedAgents), attached?.get(msg.id)), reactions: [] };
   await publish(ctx, { event: "message.created", roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, msg));
   await publishCreated(ctx, created);
   await hooks.afterCommit(ctx, msg, view); // C0b: best-effort, never fails the committed post
@@ -538,17 +563,21 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   if (keyOf({ type: msg.authorType, id: msg.authorId }) !== keyOf(actor)) throw new HttpError(403, "You can only edit your own messages");
   await assertCan(ctx.db, member, "edit", nowOf(ctx));
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
-  const body = messageBody(input.body, "Message is empty (delete it instead)");
+  // F1d: a body may be empty while the message has a live attachment.
+  const body = typeof input.body === "string" && isBlankText(input.body.trim()) && (await hasLiveAttachment(ctx.db, msg.id))
+    ? ""
+    : messageBody(input.body, "Message is empty (delete it instead)");
   // Nothing changed (same text, maybe re-padded): no editedAt, no audit row, no event -- like a repeat reaction or
   // a same-value profile patch. Before, each identical PATCH marked the message edited and broadcast it.
   if (body === msg.body) {
-    const [author, tallies, hidden, agentMentions] = await Promise.all([
+    const [author, tallies, hidden, agentMentions, attached] = await Promise.all([
       authorOf(ctx.db, actor),
       loadTallies(ctx.db, [msg.id]),
       hiddenParents(ctx.db, actor, msg.roomId, msg.replyTo ? [msg.replyTo] : []),
       loadAgentMentions(ctx.db, [msg.id]),
+      attachmentsFor(ctx.db, actor, [msg.id], nowOf(ctx)), // F1d: as the editor reads them
     ]);
-    const view = withAgentMentions(toView(msg, author), agentMentions.get(msg.id));
+    const view = withAttachments(withAgentMentions(toView(msg, author), agentMentions.get(msg.id)), attached.get(msg.id));
     return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
   }
   // Decision: edits don't send new @mention notifications (no re-pinging on typo fixes).
@@ -565,9 +594,16 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   if (!result) return editMessage(ctx, actor, messageId, input, meta); // the same text now: the no-op path answers
   const { updated, agentMentions } = result;
   const author = await authorOf(ctx.db, actor);
-  const view = withAgentMentions(toView(updated, author), agentMentions.get(msg.id));
+  const bare = withAgentMentions(toView(updated, author), agentMentions.get(msg.id));
+  // F1d: the room's event carries the files as the room reads them (a stub says who and when only); the answer as the
+  // editor reads them.
+  const [forRoom, forMe] = await Promise.all([
+    attachmentsFor(ctx.db, null, [msg.id], nowOf(ctx)),
+    attachmentsFor(ctx.db, actor, [msg.id], nowOf(ctx)),
+  ]);
   // Event omits `reactions` so clients merging it keep their own (viewer-specific) reaction state.
-  await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, updated));
+  await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: withAttachments(bare, forRoom.get(msg.id)), at: eventAt(ctx) }, await metaOf(ctx, updated));
+  const view = withAttachments(bare, forMe.get(msg.id));
   const tallies = await loadTallies(ctx.db, [msg.id]);
   const hidden = await hiddenParents(ctx.db, actor, msg.roomId, updated.replyTo ? [updated.replyTo] : []);
   return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
@@ -580,13 +616,17 @@ export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, m
   const mine = keyOf({ type: msg.authorType, id: msg.authorId }) === keyOf(actor);
   if (!mine && !isModerator(member.role)) throw new HttpError(403, "Only the author or a mod can delete this");
   if (msg.deletedAt) return;
+  let removedFiles: string[] = [];
   const updated = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
     const [u] = await tx.update(messages).set({ deletedAt: stamp(ctx) }).where(eq(messages.id, msg.id)).returning();
+    // UPLOADS-SPEC F1d: the message's ready files go with it (removed, purge due now, no undo), after the message row.
+    removedFiles = await removeWithMessage(tx, ctx, actor, msg.id);
     await runDeleteHooks(tx, ctx, { actor, message: u }); // PHASE3-SPEC C0b: D5a deletes the message's grants here
     await audit(tx, ctx, actor, "message.delete", meta, msg.roomId, `message:${msg.id}`);
     return u;
   });
+  await writeGoneMarkers(ctx, ctx.files, removedFiles); // F1d: their g/ markers, after the commit (best-effort)
   const authors = await loadAuthors(ctx.db, [{ type: msg.authorType, id: msg.authorId }]);
   const view = { ...toView(updated, authors.get(keyOf({ type: msg.authorType, id: msg.authorId }))!), reactions: [] };
   await publish(ctx, { event: "message.deleted", roomId: msg.roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, updated));

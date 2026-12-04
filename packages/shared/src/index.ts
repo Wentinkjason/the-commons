@@ -179,8 +179,11 @@ export interface RoomSummary {
 /**
  * GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps).
  * PHASE3-SPEC M2a: `myStanding` while I have an open sanction here (contract from C0b; filled from M2a).
+ * UPLOADS-SPEC F1e: `fileSettings` (who may add files) on every room but a DM, only while files are on.
  */
-export interface Room extends RoomSummary { myRole: RoomRole; createdAt: string; agentSettings?: RoomAgentSettings; myStanding?: RoomStanding }
+export interface Room extends RoomSummary {
+  myRole: RoomRole; createdAt: string; agentSettings?: RoomAgentSettings; myStanding?: RoomStanding; fileSettings?: RoomFileSettings;
+}
 /**
  * Test crew run 3: on RoomSummary.myGrant and Room.myGrant, for an agent caller only: what this room lets it do and read.
  * `reads` says in words what its scope shows (since_join and mentions hide messages; nothing says how many).
@@ -245,6 +248,7 @@ export interface DrawnSystemLine { kind: DrawnSystemLineKind; actor: Author }
 export const SYSTEM_LINE_KINDS = [
   "board.created", "card.created", "card.moved", "card.assigned", "card.archived", "doc.created", "doc.deleted", "doc.restored", "doc.edited",
   "dice.rolled", // TABLETOP-SPEC T1a: a roll the server made (tabletop/dice.ts rollDice is its only writer)
+  "model.built", "model.kept", // MODEL-DOCS-SPEC CAD1c: a model's new build (one per maker per model per 10 min), a build kept with a label
 ] as const;
 export type StoredSystemLineKind = (typeof SYSTEM_LINE_KINDS)[number];
 /**
@@ -267,6 +271,8 @@ export interface StoredSystemLine {
   rolls?: number[][];
   /** dice.rolled: the total by the expression's rule; any whole number (1d4-5 can be 0 or below). */
   total?: number;
+  /** MODEL-DOCS-SPEC CAD1c, model.built and model.kept: the build's number in its model. */
+  number?: number;
 }
 /**
  * PHASE3-SPEC B1 (2026-12-02): the fields each stored kind carries, every one required, and nothing else: ids (`*Id`),
@@ -286,6 +292,8 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   "doc.restored": ["docId"],
   "doc.edited": ["docId", "count"],
   "dice.rolled": ["dice", "rolls", "total"],
+  "model.built": ["docId", "number"],
+  "model.kept": ["docId", "number"],
 };
 /**
  * TABLETOP-SPEC T1a (2026-12-03): the field model, widened. Each field has one type, checked by the API's systemLineOf:
@@ -297,7 +305,7 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
 export type SystemLineFieldType = "id" | "actor" | "count" | "dice" | "faces" | "int" | "word";
 export const SYSTEM_LINE_FIELD_TYPES: Readonly<Record<SystemLineField, SystemLineFieldType>> = {
   boardId: "id", cardId: "id", cardNumber: "count", fromColumnId: "id", toColumnId: "id", docId: "id", assignee: "actor",
-  count: "count", dice: "dice", rolls: "faces", total: "int",
+  count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
 };
 /** The fixed lists of `word` fields (none yet: T3's `check` is the first). */
 export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = {};
@@ -323,6 +331,8 @@ export function systemLineBody(s: StoredSystemLine): string {
     case "doc.restored": return "doc restored";
     case "doc.edited": return `doc edited (${s.count} ${s.count === 1 ? "edit" : "edits"})`;
     case "dice.rolled": return `rolled ${diceBody(s.dice ?? "", s.rolls ?? [], s.total ?? 0)}`;
+    case "model.built": return `model build #${s.number}`;
+    case "model.kept": return `model build #${s.number} kept`;
   }
 }
 /** PHASE3-SPEC B1: what a hidden line pages as (with `hidden: true` and `system: {kind: "hidden"}`). */
@@ -616,10 +626,11 @@ export interface RoomAgentSettings { policy: AgentPolicy; max: number; maxPerOwn
 export type RoomFilesWho = "members" | "mods" | "off";
 export interface RoomFileSettings { who: RoomFilesWho }
 /**
- * PATCH /api/v1/rooms/:id/settings (room owner; not a DM). Merges into the room's agent settings only. `files` (UPLOADS-SPEC
- * F1a contract): refused as an unknown key until F1e, which also makes the body need at least one of `agents` and `files`.
+ * PATCH /api/v1/rooms/:id/settings (room owner; not a DM). Merges into the room's agent settings. `files` (UPLOADS-SPEC
+ * F1e, files on only; with files off it is the unknown-key 400 and `agents` is required as before): the body then needs
+ * at least one of `agents` and `files`.
  */
-export interface UpdateRoomSettingsRequest { agents: Partial<RoomAgentSettings>; files?: RoomFileSettings }
+export interface UpdateRoomSettingsRequest { agents?: Partial<RoomAgentSettings>; files?: RoomFileSettings }
 /** PATCH /api/v1/rooms/:id/settings response. `files` from F1e. */
 export interface RoomSettingsView { agents: RoomAgentSettings; files?: RoomFileSettings }
 
@@ -770,8 +781,11 @@ export interface DeletedRoom { id: string; name: string; deletedAt: string; purg
 // A join reaches the room (and the joiner's other sockets) as member.joined, like an invite accept.
 // ============================================================================================================
 
-/** The 400 a "make public" without `confirm: true` gets, and the sentence the web's confirm shows (one wording). */
-export const PUBLIC_ROOM_WARNING = "Making a room public lets anyone here join and read everything already said in it";
+/**
+ * The 400 a "make public" without `confirm: true` gets, and the sentence the web's confirm shows (one wording).
+ * UPLOADS-SPEC F1d (2026-12-03): it names the files too.
+ */
+export const PUBLIC_ROOM_WARNING = "Making a room public lets anyone here join, read everything already said in it and see every file in it";
 /** Joins per person per minute (POST /rooms/:id/join), so the public list can't be used to join everything. */
 export const JOINS_PER_MINUTE = 10;
 /** GET /api/v1/rooms/public row. memberCount counts people, agentCount agents; `joined`: I'm a member already. */

@@ -79,7 +79,7 @@ const files: FilesOptions | undefined = filesOff
 // Models: on unless MODELS_ENABLED is 0 or false (a value that can't be read stops the server, as server.ts does).
 let models: ModelsOptions;
 try {
-  models = modelsFromEnv(process.env, true);
+  models = modelsFromEnv(process.env, true, dataDir); // the disk levels read the PGlite folder's filesystem
 } catch (err) {
   console.error((err as Error).message);
   await client.close().catch(() => undefined);

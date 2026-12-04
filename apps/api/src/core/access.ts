@@ -25,6 +25,9 @@
 // cards and docs: unitVisibleSql(unitType, u, rm) and its JavaScript twin isUnitVisible(member, meta)
 // (core/verbs.test.ts, core/unit-scope.test.ts). Each later slice asks for its own verbs; the first is B1 (2026-12-02):
 // chat/system-lines.ts hideMessage asks for `moderate`.
+// MODEL-DOCS-SPEC CAD1c part 2 (2026-12-03, decision 17): visibleSql and isVisible leave out, for an agent, a system line
+// whose `docId` names a doc it can't see (D1b's doc.* lines and CAD1c's model.* lines), on REST, MCP, the wait and the
+// socket alike (chat/scope.test.ts, models/live.test.ts).
 // What makes it stale: a new verb (upload, speak) needs a line in assertCan and in core/verbs.test.ts; a new scope
 // ("last N messages") must land in visibleSql AND isVisible (and unitVisibleSql AND isUnitVisible) together, or the twin
 // tests fail; M2b fills assertCan's mute check for people.
@@ -175,7 +178,14 @@ export function visibleSql(m: string, rm: string): SQL {
   if (!ALIAS.test(m) || !ALIAS.test(rm)) throw new Error(`visibleSql: bad alias ${m} / ${rm}`);
   const M = sql.raw(`"${m}"`);
   const R = sql.raw(`"${rm}"`);
-  return sql`coalesce((${R}.member_type = 'user'
+  // MODEL-DOCS-SPEC CAD1c (decision 17): a system line naming a doc (D1b's doc.* lines, CAD1c's model.* lines) is left
+  // out for an agent when that doc exists and is not visible to it (unitVisibleSql). An id no doc has names nothing
+  // (lines are written by the server about its own docs; a room's purge takes its lines with it). People are unaffected
+  // (they see every doc in their room).
+  const docLine = sql`(${R}.member_type = 'user' or ${M}.kind <> 'system' or (${M}.system->>'docId') is null
+    or not exists (select 1 from docs vis_d where vis_d.id::text = ${M}.system->>'docId'
+                   and not ${unitVisibleSql("doc", "vis_d", rm)}))`;
+  return sql`coalesce(((${R}.member_type = 'user'
     or (${M}.author_type = ${R}.member_type and ${M}.author_id = ${R}.member_id)
     or ${R}.permissions->>'scope' = 'full'
     or (date_trunc('milliseconds', ${M}.created_at) >= date_trunc('milliseconds', ${R}.joined_at)
@@ -185,7 +195,8 @@ export function visibleSql(m: string, rm: string): SQL {
                           and vis_mm.member_id = ${R}.member_id)
              or exists (select 1 from messages vis_rt
                         where vis_rt.id = ${M}.reply_to and vis_rt.author_type = ${R}.member_type
-                          and vis_rt.author_id = ${R}.member_id)))), false)`;
+                          and vis_rt.author_id = ${R}.member_id))))
+    and ${docLine}), false)`;
 }
 
 /**
@@ -198,6 +209,11 @@ export interface VisibilityMeta {
   authorKey: string;
   mentions: readonly string[];
   replyToAuthorKey?: string | null;
+  /**
+   * MODEL-DOCS-SPEC CAD1c: for a system line naming a doc that exists, that doc's UnitVisibilityMeta; absent for every
+   * other message. An agent sees the line only when it may see the doc.
+   */
+  doc?: UnitVisibilityMeta;
 }
 
 const ms = (t: Date | string) => Math.floor((typeof t === "string" ? new Date(t) : t).getTime());
@@ -221,6 +237,13 @@ export function isVisible(
   member: Pick<MemberRow, "memberType" | "memberId" | "permissions" | "joinedAt">, meta: VisibilityMeta,
 ): boolean {
   if (member.memberType === "user") return true;
+  if (!scopeShows(member, meta)) return false;
+  // CAD1c: a line naming a doc, only when the doc is visible too (visibleSql's docLine).
+  return meta.doc === undefined || isUnitVisible(member, meta.doc);
+}
+
+/** An agent's scope alone (isVisible before the doc-line rule). */
+function scopeShows(member: Pick<MemberRow, "memberType" | "memberId" | "permissions" | "joinedAt">, meta: VisibilityMeta): boolean {
   const self = `${member.memberType}:${member.memberId}`;
   if (meta.authorKey === self) return true;
   const { scope } = agentPerms(member);

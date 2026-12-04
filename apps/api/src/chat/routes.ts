@@ -6,6 +6,8 @@
 // Test crew run 2: requireActor is an onRequest hook (401 before any 400/404, bug 8), and id fields (replyTo, messageId,
 // before, after) carry no schema length, so an over-long id gets the service's own answer, not ajv's (bug 18).
 // Phase 3 B1 (2026-12-02): POST /messages/:id/hide (core/route-table.ts ROUTE_TABLE: people only, verb moderate).
+// UPLOADS-SPEC F1d (2026-12-03): POST takes `attachments` (any JSON here: the service checks its shape, files/attach.ts,
+// and refuses it as an unknown field while files are off); PATCH still takes none (400 `Unknown field: attachments`).
 import type { FastifyInstance } from "fastify";
 import type { PostMessageRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
@@ -48,14 +50,14 @@ export async function chatPlugin(app: FastifyInstance, ctx: Ctx) {
       onRequest: requireActor,
       config: agents(), // Phase 2 A2: agents post (core/access.ts decides whether this one may)
       // A3 mentions by id: an unknown key is 400 (ajv would drop it: a misspelt "mention" must not post unmentioned).
-      preValidation: refuseUnknownKeys(["body", "replyTo", "mentions"]),
+      preValidation: refuseUnknownKeys(["body", "replyTo", "mentions", "attachments"]),
       schema: {
         body: {
           type: "object",
           required: ["body"],
           additionalProperties: false,
           // `mentions` is any JSON here: the service checks its shape (mentionRefs), so REST and MCP answer alike.
-          properties: { body, replyTo: { type: "string" }, mentions: {} },
+          properties: { body, replyTo: { type: "string" }, mentions: {}, attachments: {} },
         },
       },
     },

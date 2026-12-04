@@ -9,7 +9,11 @@
 // flight (per person and site-wide, taken by files/piece-gate.ts before a body is read), the completion queue (one
 // walking, at most 8 waiting), the 30-starts-a-minute window, readDisk() (the start's fresh reading) and the temp
 // folder's paths (tempPaths).
-// What makes it stale: F1c part 2 (the sweeper reads `disk` and `available()`), a second process (each keeps its own
+// F1c part 2 (2026-12-03): onDiskChecked, so the sweeper (files/sweep.ts) hears each reading's level (level 2: sweep now,
+// alarm every 10 minutes).
+// F1d (2026-12-03): `streams`, the content and thumb streams in flight (6 a person, 32 site-wide; models/runtime.ts's
+// Slots class), taken by files/routes.ts after the file is found and freed when the answer ends or its socket closes.
+// What makes it stale: the admin page (F1e: shows the level and the sweeper's counts), a second process (each keeps its own
 // reading and its own counters, as every limiter today; the rows decide everything that matters), the S3 store (no
 // statfs: inject a probe; temp bytes then need a local folder of their own, see tmpRoot).
 import { statfs } from "node:fs/promises";
@@ -22,6 +26,7 @@ import { checkSentinel, type SentinelResult } from "./sentinel.js";
 import { LocalDiskStore } from "./local-store.js";
 import { diskLevel, filesLimits, siteBytesFromEnv, type DiskLevels, type DiskReading, type FilesLimits } from "./limits.js";
 import { tempNames, type FileStore } from "./store.js";
+import { Slots } from "../models/runtime.js";
 
 /**
  * At most `running` at once and `maxWaiting` in line (UPLOADS-SPEC F1c: one completion walking, 8 waiting). enter()
@@ -107,6 +112,8 @@ export class FilesRuntime {
   readonly now: Clock;
   readonly limits: FilesLimits;
   private readonly probe?: DiskProbe;
+  /** Called after every check's disk reading with the level (F1c part 2: the sweeper sweeps now at level 2). */
+  private readonly diskWatchers: ((level: 0 | 1 | 2 | 3) => void)[] = [];
   private state: FilesState = "unavailable"; // until the first check says otherwise
   private lastResult?: SentinelResult;
   private lastDisk?: DiskReading;
@@ -120,6 +127,8 @@ export class FilesRuntime {
   readonly completions: TurnQueue;
   /** 30 starts a minute per person (in memory, like every limiter today). */
   readonly starts: LoginLimiter;
+  /** F1d: content and thumb streams in flight, 6 a person and 32 site-wide (a HEAD takes none). */
+  readonly streams: Slots;
 
   constructor(opts: FilesOptions, appClock: Clock = realClock) {
     this.store = opts.store;
@@ -129,6 +138,7 @@ export class FilesRuntime {
     this.probe = opts.disk?.probe ?? (opts.store instanceof LocalDiskStore ? statfsProbe(opts.store.root) : undefined);
     this.completions = new TurnQueue(this.limits.completionsAtOnce, this.limits.completionsWaiting);
     this.starts = new LoginLimiter(this.limits.startsPerMinute, 60_000, msClock(this.now));
+    this.streams = new Slots(() => this.limits.contentStreamsPerPerson, () => this.limits.contentStreams);
   }
 
   /** Pieces in flight now (tests: files/gates.test.ts). */
@@ -237,11 +247,24 @@ export class FilesRuntime {
             log?.error({ err }, "files disk check failed");
           }
         }
+        const level = this.diskLevel();
+        for (const w of this.diskWatchers) {
+          try {
+            w(level);
+          } catch (err) {
+            log?.error({ err }, "files disk watcher failed");
+          }
+        }
       } finally {
         this.running = undefined;
       }
     })();
     return this.running;
+  }
+
+  /** Hear every check's disk level (files/sweep.ts FileSweeper.watchDisk). A watcher that throws is logged, not fatal. */
+  onDiskChecked(fn: (level: 0 | 1 | 2 | 3) => void): void {
+    this.diskWatchers.push(fn);
   }
 
   /** At start, then every checkEveryMs; the timer doesn't keep the process alive. Startup never fails on it. */

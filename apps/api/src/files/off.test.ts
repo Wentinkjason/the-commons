@@ -7,8 +7,10 @@
 // How to tell it works: `npm test -w apps/api -- files/off` (PGlite, app.inject). The routes walked are read from the
 // app itself (core/route-table.ts appRoutes) and compared with files/routes.ts FILE_ROUTES, so a route added to one but
 // not the other fails here.
-// What makes it stale: F1d-F1e building their handlers (the "on" block's 501 list shrinks; F1c's left it on 2026-12-03),
-// F3 flagging routes.
+// F1d (2026-12-03): with files off a message's `attachments` is the unknown-field 400 and no view carries one.
+// F1e (2026-12-03): every route is built; with files on none answers 501 (F1c's, F1d's and F1e's left the list
+// 2026-12-03). With files off a report's `fileId` and the settings' `files` are the unknown-field 400.
+// What makes it stale: a slice adding a route here before its handler (501 again), F3 flagging routes.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { FILE_LIMITS, SESSION_COOKIE, type CreatedAgentKey } from "@commons/shared";
@@ -112,6 +114,33 @@ describe("files off (no BuildAppOptions.files)", () => {
     }
   });
 
+  it("F1d: a message's `attachments` is the unknown-field 400 (an empty list too); a message without it posts as before", async () => {
+    for (const attachments of [[], [ID], "x"]) {
+      const res = await o.req("POST", `rooms/${roomId}/messages`, { body: "hello", attachments });
+      expect(res.statusCode, JSON.stringify(attachments)).toBe(400);
+      expect(res.json()).toEqual({ error: "Unknown field: attachments" });
+    }
+    const ok = await o.req("POST", `rooms/${roomId}/messages`, { body: "hello" });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json().attachments).toBeUndefined();
+    const page = await o.req("GET", `rooms/${roomId}/messages`);
+    expect(page.body).not.toContain("attachments");
+  });
+
+  it("F1e off: a report's fileId and the settings' files are the unknown-field 400, a room carries no fileSettings", async () => {
+    const rep = await o.req("POST", "reports", { body: "this picture", fileId: ID });
+    expect(rep.statusCode).toBe(400);
+    expect(rep.json()).toEqual({ error: "Unknown field: fileId" });
+    const set = await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { max: 3 }, files: { who: "mods" } });
+    expect(set.statusCode).toBe(400);
+    expect(set.json()).toEqual({ error: "Unknown field: files" });
+    const agentsOnly = await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { max: 3 } });
+    expect(agentsOnly.statusCode).toBe(200);
+    expect(agentsOnly.json().files).toBeUndefined();
+    expect((await o.req("PATCH", `rooms/${roomId}/settings`, {})).statusCode).toBe(400); // agents still required
+    expect((await o.req("GET", `rooms/${roomId}`)).json().fileSettings).toBeUndefined();
+  });
+
   it("a piece's octet-stream body is never read: the 404 comes before the body", async () => {
     const res = await app.inject({
       method: "PUT", url: `/api/v1/uploads/${ID}/bytes?offset=0`, headers: { "content-type": "application/octet-stream", "x-commons": "1" }, cookies: { [SESSION_COOKIE]: o.sid },
@@ -136,7 +165,7 @@ describe("files on (testFiles())", () => {
     await tf?.close();
   });
 
-  it("GET /files/config gives the limits; the routes later slices build answer 501 until then", async () => {
+  it("GET /files/config gives the limits; every route is built (an unknown file is the one 404; the admin's 404 to a non-admin)", async () => {
     const res = await o.req("GET", "files/config");
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
@@ -147,13 +176,18 @@ describe("files on (testFiles())", () => {
       },
     });
     expect(res.json().limits.maxPiece).toBe(FILE_LIMITS.maxPiece);
-    // F1c part 1 (2026-12-03) built its routes (files/upload.test.ts has them); F1d's and F1e's are still 501.
-    const later = new Set(FILE_ROUTES.filter((r) => r.slice === "F1d" || r.slice === "F1e").map((r) => r.url));
-    for (const r of walk().filter((x) => !x.admin && later.has(x.url))) {
+    // F1c part 1 (2026-12-03) built its routes (files/upload.test.ts has them); F1d's and F1e's too (2026-12-03: an
+    // unknown file is the one 404 here, files/privacy.test.ts, remove.test.ts and hold.test.ts have the rest). No route
+    // answers 501 any more. A site admin's route is the admin gate's 404 `Not found` to this person (not an admin).
+    // By method and URL: DELETE /files/:id is F1e's while GET and PATCH of the same URL are F1d's. A HEAD goes with its GET.
+    const sliceOf = (method: string, url: string) => FILE_ROUTES.find((r) => r.url === url && r.method === (method === "HEAD" ? "GET" : method))?.slice;
+    for (const r of walk().filter((x) => sliceOf(x.method, x.url) === "F1d" || sliceOf(x.method, x.url) === "F1e")) {
       const path = pathFor(r.url, roomId);
       const got = await call(app, o, r.method, path);
-      expect(got.statusCode, `${r.method} ${path}`).toBe(501);
-      if (r.method !== "HEAD") expect(got.json()).toEqual({ error: NOT_BUILT });
+      expect(got.statusCode, `${r.method} ${path}`).toBe(404);
+      if (r.method !== "HEAD") expect(got.json()).toEqual({ error: r.admin ? "Not found" : "File not found" });
+      expect(got.statusCode).not.toBe(501);
+      if (r.method !== "HEAD") expect(got.json()).not.toEqual({ error: NOT_BUILT });
     }
   });
 

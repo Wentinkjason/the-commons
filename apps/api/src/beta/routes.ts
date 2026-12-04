@@ -63,17 +63,21 @@ export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
     "/api/v1/reports",
     {
       onRequest: requireActor,
-      preValidation: refuseUnknownKeys(["body", "page", "appVersion"]),
+      // UPLOADS-SPEC F1e: `fileId` (any string; the service answers 404 for one that isn't a file the reporter can see,
+      // and the unknown-field 400 while files are off).
+      preValidation: refuseUnknownKeys(["body", "page", "appVersion", "fileId"]),
       schema: {
         body: {
           type: "object",
           required: ["body"],
           additionalProperties: false,
-          properties: { body: { type: "string" }, page: { type: "string" }, appVersion: { type: "string" } },
+          properties: { body: { type: "string" }, page: { type: "string" }, appVersion: { type: "string" }, fileId: { type: "string" } },
         },
       },
     },
-    async (req, reply) => reply.code(201).send(await sendReport(ctx.db, req.actor!, req.body, opts.reportLimiter, meta(req.ip), msOf(ctx))),
+    async (req, reply) => reply.code(201).send(
+      await sendReport(ctx.db, req.actor!, req.body, opts.reportLimiter, meta(req.ip), msOf(ctx), { filesOn: !!ctx.files }),
+    ),
   );
 
   app.get("/api/v1/admin/invites", admin(), async () => listSiteInvites(ctx.db, now()));

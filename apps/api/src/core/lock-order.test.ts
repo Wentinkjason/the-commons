@@ -26,8 +26,17 @@
 // restore NO KEY UPDATE), the docs row FOR UPDATE (or the store's seq UPDATE) after it, and nothing of steps 1-3 after.
 // UPLOADS-SPEC F1c (2026-12-03): an upload's start takes the room FOR KEY SHARE, then the files quota lock (an advisory
 // lock, FILES_QUOTA_LOCK), then its sums, then its insert; with the lock call deleted, its case fails.
+// UPLOADS-SPEC F1d (2026-12-03): postMessage with attachments sends its `SELECT ... FROM "files" ... ORDER BY "id" FOR
+// UPDATE` after the room share and before the message-order lock; deleteMessage with files sends the room share, the
+// message row's UPDATE, then the files rows' UPDATE.
+// UPLOADS-SPEC F1e (2026-12-03): a restore sends the room share, the message row FOR SHARE, then its files row FOR
+// UPDATE (deleteMessage's order: message, then file).
 // TABLETOP-SPEC T1a (2026-12-03): a roll is postSystemLine's order inside its own transaction (lockLineParties, then
 // insertSystemLine), with its audit row after the insert.
+// MODEL-DOCS-SPEC CAD1c part 1 (2026-12-03): a model build's start takes the room FOR KEY SHARE, then MODEL_BYTES_LOCK
+// (its own lock_timeout before and after), then the model_docs seq UPDATE, then the insert; a file's store takes the
+// room first, then reads the maker again, then the build row FOR UPDATE, then inserts the blob. Part 2 adds the
+// retention deletes and the budget SUMs between the bytes lock and the seq.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -62,10 +71,16 @@ import { createDoc, deleteDoc, putDocText, restoreDoc, updateDoc } from "../docs
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILES_QUOTA_LOCK } from "../chat/service.js";
+import { FILES_QUOTA_LOCK, MESSAGE_ORDER_LOCK } from "../chat/service.js";
+import { files } from "../db/schema.js";
 import { FilesRuntime, HALF_USED_DISK } from "../files/runtime.js";
 import { LocalDiskStore } from "../files/local-store.js";
 import { startUpload } from "../files/uploads.js";
+import { restoreFile } from "../files/remove.js";
+import { eq } from "drizzle-orm";
+import { MODEL_BYTES_LOCK, postBuild, storeFile } from "../models/service.js";
+import { ModelsRuntime } from "../models/runtime.js";
+import { sha256, stl } from "../testing/models.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -547,6 +562,127 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("attach (UPLOADS-SPEC F1d): postMessage locks its files rows in id order BEFORE the message-order lock; deleteMessage takes the room, the message, then its files", async () => {
+    const { o, roomId } = await fixture();
+    const root = mkdtempSync(join(tmpdir(), "commons-lock-files-"));
+    try {
+      const rt = new FilesRuntime({ store: new LocalDiskStore(root), disk: { probe: async () => HALF_USED_DISK }, limits: { checkEveryMs: 0 } });
+      const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits(), now: () => new Date(), files: rt } as never;
+      const ids = ["00000000-0000-4000-8000-00000000f1d2", "00000000-0000-4000-8000-00000000f1d1"];
+      const now = new Date();
+      for (const id of ids) {
+        await db.insert(files).values({
+          id, roomId, uploaderType: "user", uploaderId: o.id, ownerUserId: o.id, state: "ready", kind: "image", mime: "image/png",
+          declaredSize: 10, received: 10, size: 10, storageKey: `f/00/${id.replace(/-/g, "")}/o`, createdAt: now, touchedAt: now, completedAt: now,
+        });
+      }
+      const got = await inOrder("postMessage with attachments", () => postMessage(full, me(o), roomId, { body: "", attachments: ids }, {}));
+      expect(got.map((l) => l.rank)).toEqual([0]);
+      const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+      const share = q.findIndex((s) => s === got[0].full);
+      const fileLock = q.findIndex((s) => / from "files"/.test(s) && /order by "files"\."id"/.test(s) && / for update\b/.test(s));
+      const order = q.findIndex((s) => s.includes(`pg_advisory_xact_lock(${MESSAGE_ORDER_LOCK})`));
+      const insert = q.findIndex((s) => s.startsWith(`insert into "messages"`));
+      const stamp = q.findIndex((s) => s.startsWith(`update "files"`));
+      expect(fileLock, "the files rows FOR UPDATE, by id").toBeGreaterThan(share);
+      expect(order, "the message-order lock after the files rows").toBeGreaterThan(fileLock);
+      expect(stamp, "the files stamped after the insert").toBeGreaterThan(insert);
+      // deleteMessage: the room share, the message row (its UPDATE), then the files rows (one UPDATE).
+      const msgId = (await db.select({ unitId: files.unitId }).from(files).where(eq(files.id, ids[0])))[0].unitId!;
+      const gone = await inOrder("deleteMessage with files", () => deleteMessage(full, me(o), msgId, {}));
+      expect(gone.map((l) => l.rank)).toEqual([0]);
+      const d = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+      const room = d.findIndex((s) => s === gone[0].full);
+      const message = d.findIndex((s) => s.startsWith(`update "messages"`));
+      const fileRows = d.findIndex((s) => s.startsWith(`update "files"`));
+      expect(message).toBeGreaterThan(room);
+      expect(fileRows).toBeGreaterThan(message);
+      expect((await db.select({ state: files.state }).from(files).where(eq(files.id, ids[1])))[0].state).toBe("removed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("restore (UPLOADS-SPEC F1e): the room share, the message row FOR SHARE, then the file row FOR UPDATE", async () => {
+    const { o, roomId } = await fixture();
+    const root = mkdtempSync(join(tmpdir(), "commons-lock-files-"));
+    try {
+      const rt = new FilesRuntime({ store: new LocalDiskStore(root), disk: { probe: async () => HALF_USED_DISK }, limits: { checkEveryMs: 0 } });
+      const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits(), now: () => new Date(), files: rt } as never;
+      const msg = await postMessage(full, me(o), roomId, { body: "a picture was here" }, {});
+      const id = "00000000-0000-4000-8000-00000000f1e1";
+      const now = new Date();
+      await db.insert(files).values({
+        id, roomId, uploaderType: "user", uploaderId: o.id, ownerUserId: o.id, state: "removed", kind: "image", mime: "image/png",
+        declaredSize: 10, received: 10, size: 10, storageKey: `f/00/${id.replace(/-/g, "")}/o`, createdAt: now, touchedAt: now, completedAt: now,
+        unitType: "message", unitId: msg.id, position: 0, attachedAt: now, removedAt: now, removedByType: "user", removedById: o.id,
+        removedHow: "uploader", restoreUntil: new Date(now.getTime() + 60 * 60 * 1000), purgeAt: new Date(now.getTime() + 60 * 60 * 1000),
+      });
+      const got = await inOrder("restoreFile", () => restoreFile(full, rt, me(o), id, {}));
+      expect(got.map((l) => l.rank)).toEqual([0]);
+      expect(got[0].sql).toContain("for key share");
+      const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+      const share = q.findIndex((s) => s === got[0].full);
+      const message = q.findIndex((s) => / from "messages"/.test(s) && / for share\b/.test(s));
+      const file = q.findIndex((s) => / from "files"/.test(s) && / for update\b/.test(s));
+      const update = q.findIndex((s) => s.startsWith(`update "files"`));
+      expect(message, "the message row FOR SHARE after the room").toBeGreaterThan(share);
+      expect(file, "the file row FOR UPDATE after the message").toBeGreaterThan(message);
+      expect(update).toBeGreaterThan(file);
+      expect((await db.select({ state: files.state }).from(files).where(eq(files.id, id)))[0].state).toBe("ready");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("a model build's start and its file's store (MODEL-DOCS-SPEC CAD1c): the room first, then the bytes lock, then the seq", async () => {
+    const { o, roomId } = await fixture();
+    const store = new DocStore({ db });
+    const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits({ overrides: { "doc.lines.room": 0 } }), now: () => new Date() } as never;
+    const doc = await createDoc(full, store, me(o), roomId, { kind: "model", title: unique("Locked model"), lang: "cadquery" }, {}, undefined, { models: true });
+    const rt = new ModelsRuntime();
+    const file = stl([[0, 0, 0, 10, 0, 0, 0, 10, 0]]);
+    const q = () => log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+
+    // The start: shareRoom, the doc read again under it, the bytes lock with its own lock_timeout around it, then the
+    // retention pass and the budget SUMs (CAD1c part 2), then the model_docs seq UPDATE, then the build's insert.
+    const got = await inOrder("postBuild", () => postBuild(full, rt, me(o), doc.id, {
+      source: doc.text, sourceVersion: doc.version, files: [{ format: "stl", size: file.length, sha256: sha256(file) }],
+    }, {}));
+    expect(got[0].sql).toContain("for key share");
+    const start = q();
+    const share = start.findIndex((s) => s === got[0].full);
+    const lock = start.findIndex((s) => s.includes(`pg_advisory_xact_lock(${MODEL_BYTES_LOCK})`));
+    const seq = start.findIndex((s) => s.startsWith(`update "model_docs"`));
+    const insert = start.findIndex((s) => s.startsWith(`insert into "model_builds"`));
+    expect(lock, "the bytes lock after the room").toBeGreaterThan(share);
+    expect(start[lock - 1]).toContain("set_config('lock_timeout'");
+    expect(start[lock + 1]).toContain("set_config('lock_timeout'");
+    expect(seq, "the seq UPDATE after the bytes lock").toBeGreaterThan(lock);
+    expect(insert, "the build's insert after the seq").toBeGreaterThan(seq);
+    // Part 2: the retention pass's read of the model's ready builds and the budgets' SUMs (model, room, site) sit
+    // between the bytes lock and the seq, so one model's byte totals can't move under a start.
+    const retention = start.findIndex((s, i) => i > lock && /from "model_builds"/.test(s) && /"state" = \$/.test(s));
+    const sums = start.map((s, i) => (i > lock && i < seq && /sum\(/.test(s) ? i : -1)).filter((i) => i >= 0);
+    expect(retention, "the retention pass after the bytes lock").toBeGreaterThan(lock);
+    expect(retention, "the retention pass before the seq").toBeLessThan(seq);
+    expect(sums.length, "the budget SUMs between the bytes lock and the seq").toBeGreaterThanOrEqual(4);
+    expect(got.slice(1).some((l) => l.rank < 4), "nothing of steps 1-3 after the room").toBe(false);
+
+    // The store: shareRoom before the maker's re-check and before the build row FOR UPDATE and the blob's insert.
+    const [build] = await db.select().from(schema.modelBuilds).where(eq(schema.modelBuilds.docId, doc.id));
+    const put = await inOrder("storeFile", () => storeFile(full, rt, me(o), build, "stl", file, {}));
+    expect(put[0].sql).toContain("for key share");
+    const stored = q();
+    const room = stored.findIndex((s) => s === put[0].full);
+    const recheck = stored.findIndex((s, i) => i > room && /"room_members"/.test(s) && /"docs"/.test(s));    const row = stored.findIndex((s) => / from "model_builds"/.test(s) && / for update$/.test(s));
+    const blob = stored.findIndex((s) => s.startsWith(`insert into "model_blobs"`));
+    expect(recheck, "the maker read again after the room").toBeGreaterThan(room);
+    expect(row, "the build row after the re-check").toBeGreaterThan(recheck);
+    expect(blob, "the blob after the build row").toBeGreaterThan(row);
+    await store.shutdown();
   });
 });
 

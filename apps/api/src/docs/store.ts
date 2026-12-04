@@ -44,6 +44,9 @@
 // a socket that opens between two changes gets each one exactly once, in its state or relayed. openState() takes a
 // socket's hold and encodes the state it lacks in one step on the chain. applyUpdate() takes `hooks` (the sender's
 // rights asked again under the room lock, no audit row per keystroke) and `origin`.
+// MODEL-DOCS-SPEC CAD1c (2026-12-03): the one per-kind hook. For kind `model`, createDoc and write() call
+// models/text-hashes.ts recordModelText inside their transaction (after the insert, after the seq update), so every
+// stored change to a model's text leaves its (doc_id, seq, sha256) row whichever door wrote it (models/source-state.test.ts).
 // What makes it stale: a second API process (each would keep its own Y.Doc; the seq and epoch checks drop a copy that
 // another writer moved, and D2's fan-out rides the bus's doc channel, which only InProcessBus carries today), the canvas (K1a keeps elements in their own table), a new cap in
 // the spec's "Rate limits and caps".
@@ -59,6 +62,7 @@ import { canonId, isUuid, ROOM_NOT_FOUND, shareRoom, type Tx } from "../core/com
 import { msOf, stamp, type Clocked } from "../core/clock.js";
 import { refuseText, unstorable } from "../core/text.js";
 import { replaceYText, type TextDiff } from "./diff.js";
+import { recordModelText } from "../models/text-hashes.js";
 
 // ---------------------------------------------------------------- numbers and words
 
@@ -324,6 +328,8 @@ export class DocStore {
         updatedByType: input.by.type, updatedById: input.by.id, updatedAt: at,
         seq: 1, text, state, stateSeq: 1, epoch: 1,
       }).returning({ id: docs.id });
+      // MODEL-DOCS-SPEC CAD1c: a model's first text-hash row, in the doc's own transaction.
+      if (input.kind === "model") await recordModelText(tx, row.id, 1, text, at);
       await input.hooks?.after?.(tx, row.id);
       return row.id;
     });
@@ -705,6 +711,8 @@ export class DocStore {
       e.stateBytes = actual;
     }
 
+    // MODEL-DOCS-SPEC CAD1c: a model's text after this change, for its text-hash row (the change is in memory already).
+    const modelText = e.kind === "model" ? text$(e.doc!).toString() : null;
     let stored: { seq: number };
     try {
       stored = await this.ctx.db.transaction(async (tx) => {
@@ -724,6 +732,8 @@ export class DocStore {
         }
         await this.checkRoomBytes(tx, e.roomId, update!.length);
         await tx.insert(docUpdates).values({ docId: e.id, seq: row.seq, update: update!, actorType: by.type, actorId: by.id, at: stamp(this.ctx) });
+        // MODEL-DOCS-SPEC CAD1c: the per-kind hook, after the seq update: one text-hash row for a model's new text.
+        if (modelText !== null) await recordModelText(tx, e.id, row.seq, modelText, at);
         await hooks?.after?.(tx, e.id);
         return row;
       });

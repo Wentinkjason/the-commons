@@ -14,6 +14,9 @@ import { DmList } from "./DmList";
 import "./PublicRooms.css";
 import { HomeLink } from "../home/HomeLink";
 import { ReportProblem } from "./ReportProblem";
+// UPLOADS-SPEC F1f part 2 (2026-12-03): a room (or DM) with pictures still going reads "2 pictures uploading" under its
+// name, from the app's one upload queue, so leaving a room mid-upload shows it carrying on.
+import { UploadingLine } from "./AttachTray";
 
 const DOT_COLOURS = ["var(--accent)", "var(--green)", "var(--cyan)", "var(--pink)"];
 
@@ -83,6 +86,7 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom, browsi
       {r.unread > 0 && (
         <span className="badge pix" aria-label={`${r.unread} unread`}>{r.unread > 99 ? "99+" : r.unread}</span>
       )}
+      <UploadingLine roomId={r.id} />
     </Link>
   );
   return (

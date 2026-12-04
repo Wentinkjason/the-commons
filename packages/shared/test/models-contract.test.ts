@@ -47,7 +47,7 @@ describe("models contract (MODEL-DOCS-SPEC CAD1a)", () => {
       dayBytesAgent: 256 * MiB, dayBytesOwnerAgents: 512 * MiB, dayBytesPerson: 256 * MiB,
       keepNewest: 40, keepEvery: 5, sourcesKept: 200, textHashesKept: 500,
       unkeepHoldMs: 24 * 3_600_000, uploadMs: 600_000, deletedEraseMs: 30 * 86_400_000,
-      uploadsPerMember: 2, uploadsSite: 4, downloadsPerMember: 4, downloadsSite: 8, stallMs: 30_000,
+      uploadsPerMember: 2, uploadsSite: 2 /* CAD1c's memory measurement: 4 was past 400 MB */, downloadsPerMember: 4, downloadsSite: 8, stallMs: 30_000,
       timelineDefault: 50, timelineMax: 100,
       claimMinutesMin: 5, claimMinutesMax: 120, claimMinutesDefault: 30, claimNoteChars: 120,
     });

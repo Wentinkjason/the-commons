@@ -61,7 +61,7 @@ export type FeedChange = "first" | "restart" | "catchup" | "live" | "mine" | "ol
 export type RoomFeedApi = Pick<
   CommonsApi,
   "listMessages" | "postMessage" | "addReaction" | "removeReaction" | "subscribe" | "isLiveFor" | "onLiveChange"
-> & Partial<Pick<CommonsApi, "editMessage" | "deleteMessage">>; // test crew run 3: edit and delete from the page
+> & Partial<Pick<CommonsApi, "editMessage" | "deleteMessage" | "rollDice">>; // run 3: edit and delete; T1b: rolls
 
 /** Waits between failed newest-page reads; the last one repeats while the room is open. */
 export const CATCHUP_RETRY_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
@@ -74,7 +74,12 @@ export interface RoomFeed {
    * Post over REST; rejects like api.postMessage (the composer shows the error). `mentions` are the composer's picks
    * (PHASE2-SPEC "A3 mentions by id": the only way to mention an agent); sent only when there are any.
    */
-  send(body: string, replyTo?: string, mentions?: MentionRef[]): Promise<void>;
+  send(body: string, replyTo?: string, mentions?: MentionRef[], attachments?: string[]): Promise<void>; // F1f part 2: attachments
+  /**
+   * TABLETOP-SPEC T1b: the composer's `/roll` and dice sheet. The server rolls; its `dice.rolled` line joins the feed
+   * like my own post (the live echo may beat it; one copy is kept). Rejects like api.rollDice (the API's sentence).
+   */
+  roll(dice: string): Promise<void>;
   toggleReaction(m: MessageView, emoji: string): Promise<void>;
   /**
    * Test crew run 3 (UX 1): my edit of my own message. The answer is applied like a live message.edited (an older edit
@@ -334,12 +339,12 @@ export function openRoomFeed(opts: {
       emit("older");
     },
 
-    async send(body, replyTo, mentions) {
+    async send(body, replyTo, mentions, attachments) {
       const seq = ++tick;
       inFlight.add(seq);
       let m: MessageView;
       try {
-        m = await api.postMessage(roomId, { body, replyTo, ...(mentions?.length ? { mentions } : {}) });
+        m = await api.postMessage(roomId, { body, replyTo, ...(mentions?.length ? { mentions } : {}), ...(attachments?.length ? { attachments } : {}) });
       } catch (e) {
         done(seq);
         throw e;
@@ -349,6 +354,23 @@ export function openRoomFeed(opts: {
       done(seq);
       if (stopped || belowRange(m) || has(m.id)) return;
       setMessages(insertSorted(state.messages, shown), "mine"); // not anchored: see the header
+    },
+
+    async roll(dice) {
+      if (!api.rollDice) throw new Error("Rolling isn't available here.");
+      const seq = ++tick;
+      inFlight.add(seq);
+      let m: MessageView;
+      try {
+        m = await api.rollDice(roomId, dice);
+      } catch (e) {
+        done(seq);
+        throw e;
+      }
+      const [shown] = replay([m], new Set([m.id]), seq);
+      done(seq);
+      if (stopped || belowRange(m) || has(m.id)) return;
+      setMessages(insertSorted(state.messages, shown), "mine");
     },
 
     async toggleReaction(m, emoji) {

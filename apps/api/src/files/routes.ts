@@ -4,8 +4,10 @@
 //   - files off (BuildAppOptions.files absent): the edge's 404 `Not found`, and GET /files/config {enabled: false};
 //   - files on but unavailable (the sentinel, files/sentinel.ts): 503 FILES_SENTENCES.unavailable;
 //   - files on and available: the route's handler. GET /files/config (F1a) and F1c's upload routes (part 1,
-//     2026-12-03: files/uploads.ts, the two binary routes behind files/piece-gate.ts) have one; the others answer 501
-//     until their slice (F1d: reading, describing; F1e: removal, restore, the admin's) replaces it.
+//     2026-12-03: files/uploads.ts, the two binary routes behind files/piece-gate.ts) have one; F1d (2026-12-03)
+//     reading and describing (files/reading.ts; the bytes through files/serve.ts serveFile, the HEADs too); F1e
+//     (2026-12-03) removal and restore (files/remove.ts) and the site admin's (files/admin.ts). Every route has its
+//     handler now; `notBuilt` (501) stays for a route a later slice adds here first.
 // Byte routes (content, thumb) are registered with exposeHeadRoute: false and an explicit HEAD beside each (F1d: the
 // automatic HEAD would run the GET and drain the stream), so HEAD meets the same gate.
 // Why: one list of the routes, so files/off.test.ts can walk every one, the route table and delete-doors can name them,
@@ -16,12 +18,17 @@
 // a real door), a route added to the spec (add it here first), F3 flagging routes for agents.
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod, RouteOptions } from "fastify";
 import { FILE_ACCEPT, FILE_LIMITS, FILES_SENTENCES, type FilesConfig } from "@commons/shared";
-import { requireActor, type Ctx } from "../core/common.js";
+import { keyOf, requireActor, type Ctx } from "../core/common.js";
 import { siteAdminGate } from "../beta/routes.js";
 import { HttpError } from "../errors.js";
 import type { FilesRuntime } from "./runtime.js";
 import { pieceGate, releasePiece } from "./piece-gate.js";
 import { cancelUpload, completeUpload, getUpload, myUploads, putThumb, startUpload, usage, writePiece } from "./uploads.js";
+import { describeFile, fileForBytes, getFile } from "./reading.js";
+import { serveFile, type Which } from "./serve.js";
+import { removeFile, restoreFile } from "./remove.js";
+import { adminFile, adminFileForBytes, adminRemove, adminUsage, holdFile, releaseFile } from "./admin.js";
+import "./notify.js"; // F1e: registers the `file.removed` notification view (notifications/service.ts toViews)
 
 /** The edge's 404 body (core/edge.ts NOT_FOUND). */
 export const FILES_OFF = "Not found";
@@ -90,6 +97,12 @@ const BINARY: Record<string, "bytes" | "thumb"> = { [`${V}/uploads/:id/bytes`]: 
 const BODY: Record<string, object> = {
   [`POST ${V}/rooms/:id/uploads`]: { type: ["object", "null"], properties: { size: {} } },
   [`POST ${V}/uploads/:id/complete`]: { type: ["object", "null"], properties: { alt: { type: "string" } } },
+  // F1d: `alt` is any JSON here; the service words a missing or non-string one (files/reading.ts ALT_REQUIRED).
+  [`PATCH ${V}/files/:id`]: { type: ["object", "null"], properties: { alt: {} } },
+  // F1e: `reason` is any JSON (the service words a bad one: files/remove.ts removalReason); `now` and `report` booleans.
+  [`DELETE ${V}/files/:id`]: { type: ["object", "null"], properties: { reason: {}, now: { type: "boolean" }, report: { type: "boolean" } } },
+  [`POST ${V}/admin/files/:id/remove`]: { type: ["object", "null"], properties: { reason: {} } },
+  [`POST ${V}/admin/files/:id/hold`]: { type: ["object", "null"], properties: { reason: {} } },
 };
 
 export async function filesPlugin(app: FastifyInstance, opts: FilesPluginOptions) {
@@ -108,6 +121,18 @@ export async function filesPlugin(app: FastifyInstance, opts: FilesPluginOptions
   const notBuilt: RouteHandlerMethod = async (_req, reply) => reply.code(501).send({ error: NOT_BUILT });
   type Req = FastifyRequest<{ Params: { id: string }; Body: unknown }>;
   const meta = (req: FastifyRequest) => ({ ip: req.ip });
+  /** F1d: GET and HEAD of /files/:id/content or /thumb: the file for this caller (404), then serveFile. */
+  const bytesRoute = (which: Which) => {
+    const h = async (req: Req, reply: FastifyReply, rt: FilesRuntime) =>
+      serveFile(req, reply, rt, await fileForBytes(ctx, req.actor!, req.params.id), which, keyOf(req.actor!), req.log);
+    return { [`GET ${V}/files/:id/${which}`]: h, [`HEAD ${V}/files/:id/${which}`]: h };
+  };
+  /** F1e: the site admin's content and thumb (GET and HEAD): a reported or held file, audited, the same header set. */
+  const adminBytesRoute = (which: Which) => {
+    const h = async (req: Req, reply: FastifyReply, rt: FilesRuntime) =>
+      serveFile(req, reply, rt, await adminFileForBytes(ctx, rt, req.actor!, req.params.id, meta(req)), which, keyOf(req.actor!), req.log, { admin: true });
+    return { [`GET ${V}/admin/files/:id/${which}`]: h, [`HEAD ${V}/admin/files/:id/${which}`]: h };
+  };
   // F1c part 1: the upload protocol (files/uploads.ts). `rt` is there whenever a handler runs (the gate answered otherwise).
   const built: Record<string, (req: Req, reply: FastifyReply, rt: FilesRuntime) => Promise<unknown>> = {
     [`GET ${V}/files/config`]: async (_req, _reply, rt) => filesConfig(rt),
@@ -133,6 +158,27 @@ export async function filesPlugin(app: FastifyInstance, opts: FilesPluginOptions
     },
     [`GET ${V}/rooms/:id/uploads/mine`]: async (req, _reply, rt) => myUploads(ctx, rt, req.actor!, req.params.id),
     [`GET ${V}/rooms/:id/files/usage`]: async (req, _reply, rt) => usage(ctx, rt, req.actor!, req.params.id),
+    // F1d (2026-12-03): reading and describing (files/reading.ts, files/serve.ts). Every door is fileForActor.
+    [`GET ${V}/files/:id`]: async (req, _reply, rt) => getFile(ctx, rt, req.actor!, req.params.id),
+    [`PATCH ${V}/files/:id`]: async (req, _reply, rt) => describeFile(ctx, rt, req.actor!, req.params.id, req.body, meta(req), req.log),
+    ...bytesRoute("content"),
+    ...bytesRoute("thumb"),
+    // F1e (2026-12-03): removal, restore (files/remove.ts) and the site admin's (files/admin.ts).
+    [`DELETE ${V}/files/:id`]: async (req, reply, rt) => {
+      await removeFile(ctx, rt, req.actor!, req.params.id, req.body, meta(req), req.log);
+      return reply.code(204).send();
+    },
+    [`POST ${V}/files/:id/restore`]: async (req, _reply, rt) => restoreFile(ctx, rt, req.actor!, req.params.id, meta(req), req.log),
+    [`GET ${V}/admin/files/usage`]: async (req, _reply, rt) => adminUsage(ctx, rt, req.server.fileSweeper ?? null),
+    [`GET ${V}/admin/files/:id`]: async (req, _reply, rt) => adminFile(ctx, rt, req.actor!, req.params.id, meta(req)),
+    ...adminBytesRoute("content"),
+    ...adminBytesRoute("thumb"),
+    [`POST ${V}/admin/files/:id/remove`]: async (req, reply, rt) => {
+      await adminRemove(ctx, rt, req.actor!, req.params.id, req.body, meta(req), req.log);
+      return reply.code(204).send();
+    },
+    [`POST ${V}/admin/files/:id/hold`]: async (req, _reply, rt) => holdFile(ctx, rt, req.actor!, req.params.id, req.body, meta(req), req.log),
+    [`POST ${V}/admin/files/:id/release`]: async (req, _reply, rt) => releaseFile(ctx, rt, req.actor!, req.params.id, meta(req), req.log),
   };
   const handlerFor = (r: FileRoute): RouteHandlerMethod => {
     const h = built[`${r.method} ${r.url}`];
@@ -150,7 +196,7 @@ export async function filesPlugin(app: FastifyInstance, opts: FilesPluginOptions
       ...(BODY[`${r.method} ${r.url}`] ? { schema: { body: BODY[`${r.method} ${r.url}`] } } : {}),
     });
     target.route({ method: r.method, url: r.url, ...options(), ...(r.bytes ? { exposeHeadRoute: false } : {}), handler: handlerFor(r) } as RouteOptions);
-    if (r.bytes) target.route({ method: "HEAD", url: r.url, ...options(), handler: notBuilt } as RouteOptions);
+    if (r.bytes) target.route({ method: "HEAD", url: r.url, ...options(), handler: handlerFor({ ...r, method: "HEAD" }) } as RouteOptions);
   };
 
   for (const r of FILE_ROUTES) if (!BINARY[r.url]) register(app, r);

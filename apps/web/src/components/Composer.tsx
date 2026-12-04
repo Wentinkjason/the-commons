@@ -19,15 +19,30 @@
 //    back after a room switch or a reload.
 // Uploads spec F0 (2026-12-03): a pasted or dropped picture is not inserted; PICTURES_SOON shows under the box until the
 // next edit or send. Pasted text is untouched. Logic and tests: composer-pictures.ts.
+// UPLOADS-SPEC F1f part 2 (2026-12-03): with files on (the config says so; `files` is the app's attach/app-files.ts),
+// the 44 px + sits left of the box, a pasted or dropped picture goes into the tray (AttachTray.tsx) above the box, and
+// SEND is live with text or at least one READY picture and nothing still going, else "SEND waits for 1 upload (62%)".
+// A message's pictures leave the tray while it is on its way and come back if it fails; the attach 400 drops that one
+// picture with the expiry sentence and keeps the text (the raw "attachments[0] is not..." is never shown). With files
+// off nothing changes: no +, and F0's sentence. The draft (text, picks, reply target, pictures) is attach/draft.ts's
+// (localStorage `commons.draft.<user>.<room>`, written 300 ms after a change and on pagehide), no longer
+// composer-draft.ts's sessionStorage.
+// TABLETOP-SPEC T1b (2026-12-03): `/roll` and the dice sheet, all in composer-dice.tsx (onRoll; nothing without it).
 import { PICTURES_SOON, type MentionRef, type MessageView, type RoomMember } from "@commons/shared";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { AgentMentionHint } from "./AgentMentionHint"; // test crew run 3: an agent named by hand won't hear it
 import { insertMention as insertAt, matchMembers, mentionQuery, mentionsToSend, remember, track, type Picked } from "./mention-picks";
 import { putBack, sendQueue, type Outgoing } from "./composer-sends";
-import { loadDraft, saveDraft } from "./composer-draft";
-import { pictureHandlers } from "./composer-pictures";
+import { isPicked } from "./composer-draft";
+import { hasPicture, pastedPicture, pictureHandlers } from "./composer-pictures";
+import { ApiRequestError } from "../api/errors";
+import type { AppFiles } from "../attach/app-files";
+import { EXPIRED, attachRefusal, sendState, type WhoSeesRoom } from "../attach/attach-rules";
+import { emptyDraft } from "../attach/draft";
+import { AddPictures, AttachTray, addFiles, useTiles } from "./AttachTray";
+import { useComposerDice } from "./composer-dice";
 
 /** F0: the line under the box after a pasted or dropped picture (exported for composer-pictures.test.ts). */
 export function PicturesSoon() {
@@ -43,10 +58,22 @@ export interface ComposerProps {
   onCancelReply: () => void;
   /** Run 3: a failed send that was a reply comes back as a reply (the room finds the message by id). */
   onReplyAgain?: (messageId: string) => void;
-  onSend: (body: string, replyTo?: string, mentions?: MentionRef[]) => Promise<void>;
+  onSend: (body: string, replyTo?: string, mentions?: MentionRef[], attachments?: string[]) => Promise<void>;
   onTyping: () => void;
-  /** Run 3 (UX 55): where the draft is kept (this person, this room). Without it, nothing is kept. */
-  draftKey?: string;
+  /**
+   * F1f part 2: this room's id. With `files`, the draft is kept (attach/draft.ts) and, when the config says files are
+   * on, pictures can be added. Without either, nothing is kept and there is no +.
+   */
+  roomId?: string;
+  files?: AppFiles;
+  /** For the who-sees line: the room's name, whether it's a DM and with whom. */
+  whoSees?: WhoSeesRoom;
+  /** Everyone in the room, me included (the who-sees line counts people and agents). */
+  everyone?: RoomMember[];
+  /** The room's own drop (DROP TO ADD, from 768 px) adds through the composer, so its sentences show here. */
+  addRef?: { current: ((files: ArrayLike<File>) => void) | undefined };
+  /** TABLETOP-SPEC T1b: roll on the server (`/roll`, the dice sheet); rejects with the API's sentence. */
+  onRoll?: (dice: string) => Promise<void>;
 }
 
 const MAX = 4000;
@@ -56,8 +83,12 @@ function touchOnly(): boolean {
   return typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
 }
 
-export function Composer({ roomName, dm, members, replyTo, onCancelReply, onReplyAgain, onSend, onTyping, draftKey }: ComposerProps) {
-  const initial = useMemo(() => loadDraft(draftKey), [draftKey]);
+export function Composer({ roomName, dm, members, replyTo, onCancelReply, onReplyAgain, onSend, onTyping, roomId, files, whoSees, everyone, addRef, onRoll }: ComposerProps) {
+  const book = roomId ? files?.book : undefined;
+  const initial = useMemo(() => {
+    const d = book && roomId ? book.get(roomId) : emptyDraft();
+    return { text: d.text, picked: d.picked.filter(isPicked), replyTo: d.replyTo };
+  }, [book, roomId]);
   const [text, setText] = useState(initial.text);
   const [caret, setCaret] = useState(0);
   const [pick, setPick] = useState(0);
@@ -67,40 +98,111 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
   const [picked, setPicked] = useState<Picked[]>(initial.picked);
   const [pictureNote, setPictureNote] = useState(false); // F0
   const pictures = useMemo(() => pictureHandlers(() => setPictureNote(true)), []);
+  // F1f part 2: files on for this room (the config answered enabled), the tray's tiles, and the pictures of messages
+  // still on their way (out of the tray until the answer; back in it if the send fails).
+  const filesOn = !!(files && roomId && files.enabled());
+  const allTiles = useTiles(filesOn ? files : undefined, roomId);
+  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(new Set());
+  const tiles = allTiles.filter((t) => !t.uploadId || !inFlight.has(t.uploadId));
+  const [attachNotice, setAttachNotice] = useState<string>();
   const ref = useRef<HTMLTextAreaElement>(null);
   const lastTyping = useRef(0);
   const touch = useMemo(touchOnly, []);
   // The box as it is now, for a failed send's put-back (the queue answers long after this render).
   const box = useRef({ text, picked });
   box.current = { text, picked };
-  const props = useRef({ onSend, onReplyAgain, replyTo, draftKey });
-  props.current = { onSend, onReplyAgain, replyTo, draftKey };
+  const props = useRef({ onSend, onReplyAgain, replyTo, roomId, files });
+  props.current = { onSend, onReplyAgain, replyTo, roomId, files };
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
+  // The draft's reply target: asked for again on open (the room finds the message once its page is in), kept in the
+  // draft until a reply is cancelled or sent.
+  const keptReply = useRef(initial.replyTo);
+  useEffect(() => { if (initial.replyTo) onReplyAgain?.(initial.replyTo); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (replyTo) keptReply.current = replyTo.id; }, [replyTo]);
+  const cancelReply = () => { keptReply.current = undefined; onCancelReply(); };
+  // Written 300 ms after a change (attach/draft.ts); only what changed since the last write, so opening a room never
+  // overwrites its draft.
+  const lastSaved = useRef(JSON.stringify({ t: initial.text, p: initial.picked, r: initial.replyTo }));
+  useEffect(() => {
+    if (!book || !roomId) return;
+    const r = replyTo?.id ?? keptReply.current;
+    const now = JSON.stringify({ t: text, p: picked, r });
+    if (now === lastSaved.current) return;
+    lastSaved.current = now;
+    book.setText(roomId, { text, picked, ...(r ? { replyTo: r } : {}) });
+  }, [book, roomId, text, picked, replyTo?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const release = (ids: readonly string[] | undefined) => {
+    if (!ids?.length || !mounted.current) return;
+    setInFlight((s) => { const n = new Set(s); for (const id of ids) n.delete(id); return n; });
+  };
+
   const queue = useMemo(() => sendQueue(
-    (o: Outgoing) => props.current.onSend(o.body, o.replyTo, o.mentions),
+    async (o: Outgoing) => {
+      await props.current.onSend(o.body, o.replyTo, o.mentions, o.attachments);
+      const { files: f, roomId: r } = props.current;
+      if (o.attachments?.length && f && r) f.queue.sent(r, o.attachments); // the 201: those pictures are the message's
+      release(o.attachments);
+    },
     (unsent, e) => {
-      const key = props.current.draftKey;
-      if (!mounted.current) { saveDraft(key, putBack(unsent, loadDraft(key))); return; } // the room was left: kept for it
+      const { files: f, roomId: r } = props.current;
+      // The attach 400 (a picture expired or was taken away): that one picture goes, with the expiry sentence; the text
+      // comes back. Its raw sentence ("attachments[0] is not...") is never shown to a person.
+      const refused = e instanceof ApiRequestError && e.status === 400 ? attachRefusal(e.message) : null;
+      const refusedId = refused ? unsent[0].attachments?.[refused.index] : undefined;
+      if (refusedId && f && r) f.queue.attachRefused(r, refusedId);
+      for (const o of unsent) release(o.attachments);
+      if (!mounted.current) {
+        // The room was left: the text is kept in its draft for when it is opened again.
+        if (f && r) { const d = f.book.get(r); const back = putBack(unsent, { text: d.text, picked: d.picked.filter(isPicked) }); f.book.setText(r, { ...back, ...(d.replyTo ? { replyTo: d.replyTo } : {}) }); }
+        return;
+      }
       const back = putBack(unsent, box.current);
       setText(back.text);
       setPicked(back.picked);
-      const why = e instanceof Error ? e.message : "Couldn't send.";
-      setError(`${why} ${unsent.length > 1 ? "Your messages are" : "Your message is"} back in the box.`);
+      const where = back.text.trim() ? ` ${unsent.length > 1 ? "Your messages are" : "Your message is"} back in the box.` : "";
+      const why = refused ? EXPIRED : e instanceof Error ? e.message : "Couldn't send.";
+      setError(`${why}${where}`);
       const reply = unsent[0].replyTo;
       if (reply && !props.current.replyTo) props.current.onReplyAgain?.(reply);
       setPending(0);
     },
     (n) => { if (mounted.current) setPending(n); },
-  ), []);
+  ), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Picked, pasted or dropped files into this room's tray (a GIF or the eleventh is said, and stays out). */
+  const add = (list: ArrayLike<File>) => {
+    if (!filesOn) return;
+    setAttachNotice(undefined);
+    addFiles(files!, roomId!, list, setAttachNotice);
+  };
+  if (addRef) addRef.current = filesOn ? add : undefined;
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (filesOn && pastedPicture(e.clipboardData)) {
+      e.preventDefault();
+      add(Array.from(e.clipboardData.files ?? []).filter((f) => f.type.startsWith("image/")));
+      return;
+    }
+    pictures.onPaste(e);
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (filesOn && hasPicture(e.dataTransfer)) {
+      e.preventDefault();
+      e.stopPropagation(); // the room's own drop handler (the overlay) must not add them twice
+      add(e.dataTransfer.files);
+      return;
+    }
+    pictures.onDrop(e);
+  };
+  const sendRule = sendState(text, tiles.map((t) => t.state));
 
   const mq = dismissed ? null : mentionQuery(text, caret, members);
   const matches = useMemo(() => (mq ? matchMembers(members, mq.q) : []), [mq?.q, members]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setPick(0); }, [mq?.q]);
   useEffect(() => { if (replyTo) ref.current?.focus(); }, [replyTo]);
-  useEffect(() => { saveDraft(draftKey, { text, picked }); }, [draftKey, text, picked]);
 
   // Auto-grow; the cap is the CSS max-height (by screen height, UX 12). An empty box stays one line: its placeholder
   // wrapping on a phone used to grow it to five (UX 44).
@@ -110,6 +212,11 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
     el.style.height = "auto";
     if (text) el.style.height = `${el.scrollHeight}px`;
   }, [text]);
+
+  const dice = useComposerDice({
+    onRoll, text, onError: setError,
+    onRolled: (rolled) => { if (box.current.text === rolled) { setText(""); setCaret(0); setPicked([]); } },
+  });
 
   function insertMention(m: RoomMember) {
     if (!mq) return;
@@ -125,18 +232,24 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
 
   function send() {
     const body = text.trim();
-    if (!body) return;
+    if (body && dice.tryRoll()) return; // T1b: a `/roll` goes to the server's dice, not the chat
+    // F1f part 2: SEND waits while a picture is still going; with none going, a READY picture is enough on its own.
+    if (!sendRule.live) return;
+    const ids = filesOn ? files!.queue.sendIds(roomId!).filter((id) => !inFlight.has(id)) : [];
+    if (!body && !ids.length) return;
     if (body.length > MAX) { setError(`Messages max out at ${MAX} characters.`); return; }
     setError(undefined);
     setPictureNote(false);
+    setAttachNotice(undefined);
     const mentions = mentionsToSend(text, picked, members); // the untrimmed text: the picks' offsets are into it
-    queue.push({ text, picked, body, replyTo: replyTo?.id, ...(mentions.length ? { mentions } : {}) });
+    if (ids.length) setInFlight((s) => new Set([...s, ...ids]));
+    queue.push({ text, picked, body, replyTo: replyTo?.id, ...(mentions.length ? { mentions } : {}), ...(ids.length ? { attachments: ids } : {}) });
     // Out of the box now: whatever is typed from here on is the next message.
     setText("");
     setCaret(0);
     setPicked([]);
     setPending(queue.pending);
-    if (replyTo) onCancelReply();
+    if (replyTo || keptReply.current) cancelReply();
     ref.current?.focus();
   }
 
@@ -147,7 +260,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
       if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertMention(matches[pick]); return; }
       if (e.key === "Escape") { e.preventDefault(); setDismissed(true); return; }
     }
-    if (e.key === "Escape" && replyTo) { onCancelReply(); return; }
+    if (e.key === "Escape" && replyTo) { cancelReply(); return; }
     // UX 10: a phone's return key makes a new line; SEND sends.
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !touch) { e.preventDefault(); send(); }
   }
@@ -175,17 +288,22 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
           ))}
         </ul>
       )}
-      <div className="compose" onPaste={pictures.onPaste} onDrop={pictures.onDrop}>
+      <div className="compose" onPaste={onPaste} onDrop={onDrop}>
         {replyTo && (
           <div className="replybar">
             <span className="pix replybar-label">REPLY ▸</span>
             <span className="replybar-who">{replyTo.author.name}</span>
             {replyTo.author.isAgent && <AgentBadge who={replyTo.author} showOwner={false} />}
             <span className="replybar-text">{replyTo.body}</span>
-            <button type="button" className="iconbtn" onClick={onCancelReply} aria-label="Cancel reply">✕</button>
+            <button type="button" className="iconbtn" onClick={cancelReply} aria-label="Cancel reply">✕</button>
           </div>
         )}
+        {filesOn && (
+          <AttachTray files={files!} roomId={roomId!} tiles={tiles} room={whoSees ?? { name: roomName, dm }} everyone={everyone ?? members}
+            notice={attachNotice} onNotice={setAttachNotice} />
+        )}
         <div className="compose-row">
+          {filesOn && <AddPictures onFiles={add} />}
           <textarea
             ref={ref}
             rows={1}
@@ -210,18 +328,22 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={onKeyDown}
           />
-          <button type="button" className="send pix" onClick={send} disabled={!text.trim()}>
+          {dice.rowButton}
+          <button type="button" className="send pix" onClick={send} disabled={!sendRule.live}>
             SEND
           </button>
         </div>
+        {sendRule.wait && <div className="compose-wait muted" role="status">{sendRule.wait}</div>}
         {/* Merge seam (run 3): two crews each wrote the "typed, not picked" line. One is shown: AgentMentionHint (the
             agent pages' crew; e2e/agents-in-rooms.mjs reads it). The pages crew's typedAgents() stays in
             mention-picks.ts with its tests, not drawn here, so the line is never said twice. */}
         <AgentMentionHint text={text} picked={picked} members={members} />
         {pictureNote && <PicturesSoon />}
+        {dice.hint}
         {pending > 0 && <div className="compose-sending muted" role="status">Sending{pending > 1 ? ` ${pending} messages` : ""}…</div>}
         {error && <div className="compose-error" role="alert">{error}</div>}
       </div>
+      {dice.sheet}
     </div>
   );
 }

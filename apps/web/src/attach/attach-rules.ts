@@ -98,6 +98,8 @@ export const roomListLine = (n: number) => (n > 0 ? `${plural(n, "picture", "pic
 export const fromEarlierLine = (n: number) => `${plural(n, "picture", "pictures")} from earlier ${n === 1 ? "wasn't" : "weren't"} sent.`;
 /** This draft's uploads that were in flight when the page closed (each was cancelled on load). */
 export const pageClosedLine = (n: number) => `${plural(n, "picture", "pictures")} didn't finish before the page closed. Add ${n === 1 ? "it" : "them"} again.`;
+/** Part 2, until F1g draws them: a sent message's pictures named under its text, in the reply quote's words. */
+export const picturesNote = (n: number) => (n === 1 ? "(picture)" : `(${n} pictures)`);
 
 // ---------------------------------------------------------------- SEND
 

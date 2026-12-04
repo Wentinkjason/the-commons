@@ -4,6 +4,7 @@
 // Phase 2 A2: GET /rooms, GET /rooms/:id, its members and DELETE members/me are flagged for agents
 // (`config: {agents: true}`); the agent routes below (settings, add, permissions, remove, list) are people only.
 // Tests: rooms.test.ts, rooms/agents.test.ts.
+// UPLOADS-SPEC F1e (2026-12-03): PATCH /rooms/:id/settings takes `files: {who}` while files are on (files/remove.test.ts).
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
   AddRoomAgentRequest, CreateInviteRequest, CreateRoomRequest, MemberType, RoomRole, UpdateRoomAgentRequest,
@@ -119,17 +120,23 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
 
   // ---------------------------------------------------------------- Phase 2 A2: agents in rooms (people only)
 
+  // UPLOADS-SPEC F1e: with files on (ctx.files, fixed when the app is built) `files: {who}` joins and `agents` becomes
+  // optional (the service asks for one of the two and words `who` itself); with files off the route is as before.
+  const filesOn = !!ctx.files;
   app.patch<{ Params: { id: string }; Body: UpdateRoomSettingsRequest }>(
     "/api/v1/rooms/:id/settings",
     {
       onRequest: requireActor,
-      preValidation: refuseUnknownKeys(["agents"], { agents: ["policy", "max", "maxPerOwner"] }),
+      preValidation: filesOn
+        ? refuseUnknownKeys(["agents", "files"], { agents: ["policy", "max", "maxPerOwner"], files: ["who"] })
+        : refuseUnknownKeys(["agents"], { agents: ["policy", "max", "maxPerOwner"] }),
       schema: {
         body: {
           type: "object",
-          required: ["agents"],
+          ...(filesOn ? {} : { required: ["agents"] }),
           additionalProperties: false,
           properties: {
+            ...(filesOn ? { files: {} } : {}),
             agents: {
               type: "object",
               minProperties: 1,
@@ -144,7 +151,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
         },
       },
     },
-    async (req) => updateRoomSettings(ctx, req.actor!, req.params.id, req.body.agents, meta(req.ip)),
+    async (req) => updateRoomSettings(ctx, req.actor!, req.params.id, req.body?.agents, meta(req.ip), req.body?.files),
   );
 
   app.get<{ Params: { id: string } }>("/api/v1/rooms/:id/agents", { onRequest: requireActor }, async (req) =>

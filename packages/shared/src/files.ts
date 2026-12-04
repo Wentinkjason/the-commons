@@ -252,9 +252,13 @@ export const FILES_SENTENCES = {
   onlyUploaderOrMod: "Only the person who added it or a mod can remove this",
   onlyModsReport: "Only a room's owner or mods can remove and report",
   messageDeleted: "The message it was on has been deleted",
+  // The site admin's hold (F1e: the spec names no sentence; the uploader is never told, so not the removal's wording)
+  holdReason: "Say why (3 to 500 characters). Only the site's admins see it.",
   // The room's switch
   whoBad: "files.who must be members, mods or off",
   publicFilesLine: "Only you and the mods can add files until you change that in room settings.",
+  /** F1e: PATCH /rooms/:id/settings with files on and neither key (the spec names no sentence). */
+  settingsEmpty: "Give agents or files",
 } as const;
 
 /** 413 at the start: the file is over FILE_LIMITS.fileBytes. */

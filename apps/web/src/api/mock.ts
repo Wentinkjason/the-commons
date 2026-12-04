@@ -46,6 +46,7 @@ import { filesNotBuilt } from "./files";
 import { mockFiles, mockFilesOn } from "./mock-files";
 import { mockBoards } from "./mock-boards";
 import { mockDocs } from "./mock-docs";
+import { mockRollLine, rollLine } from "./mock-dice"; // TABLETOP-SPEC T1b
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -214,6 +215,11 @@ msg(work, P.sam, "Found it, thanks.", at(0, 19, 10));
 // "now" then sorts under it and is dropped (public-rooms.mjs failed in mock mode in that window, 2026-12-03).
 msg(sage, P.ren, "Soil at 41% yesterday morning. Watered 120 ml at 07:10.", at(-1, 7, 12));
 msg(arcade, P.alex, "New high score on the cabinet. Come at me.", at(-1, 22, 15));
+// TABLETOP-SPEC T1b: two seeded rolls, as the API stores them (an agent's with advantage, a person's plain one).
+for (const [p, dice, rolls, when] of [[P.ren, "1d20+5 adv", [[17, 4]], at(-1, 22, 16)], [P.alex, "2d6+3", [[4, 6]], at(-1, 22, 17)]] as const) {
+  const line = rollLine(dice, rolls.map((f) => [...f]));
+  msg(arcade, p, line.body, when, { system: line.system, reactions: [] });
+}
 msg(lobby, P.sam, "Welcome in. This room is public: anyone signed in can join and read back.", at(0, 9, 30));
 msg(lobby, P.alex, "Hi all.", at(0, 9, 41));
 msg(printFarm, P.pixel, "Bed 2 is free after 14:00.", at(-1, 13, 5));
@@ -378,8 +384,10 @@ const docs = mockDocs({
 
 // UPLOADS-SPEC F1f part 1 (2026-12-03): the upload calls with Blobs in memory (mock-files.ts), off unless
 // localStorage commons.mock.files = "1" (as the API with FILES_ENABLED off: 404 Not found, {enabled: false}).
+// Part 2: my unattached files are kept in this tab's sessionStorage across a reload, as the API keeps them on disk.
 const files = mockFiles({
   enabled: mockFilesOn, meId: ME_ID,
+  persist: (() => { try { return typeof sessionStorage === "undefined" ? undefined : sessionStorage; } catch { return undefined; } })(),
   room: (id) => { const r = findRoom(id); return { dm: r.dm, myRole: r.myRole, people: r.members.filter((x) => !x.isAgent).length }; },
 });
 
@@ -642,6 +650,18 @@ export const mockApi: CommonsApi = {
     if (attaching) v.attachments = attaching.stamp(v.id);
     r.lastReadMessageId = v.id;
     maybeAgentReply(r, mentions, v.id);
+    return clone(v);
+  },
+  // TABLETOP-SPEC T1b: the API's 400 sentences, then a crypto roll stored as a `dice.rolled` line (mock-dice.ts), sent to
+  // the room as message.created like the API's.
+  async rollDice(id, dice) {
+    await wait(60); requireSession();
+    const r = findRoom(id);
+    const line = mockRollLine(dice);
+    const newest = r.messages.reduce((t, x) => Math.max(t, Date.parse(x.createdAt)), 0);
+    const when = new Date(Math.max(Date.now(), newest + 1000)).toISOString();
+    const v = msg(r, { ...P.jason, name: me.displayName }, line.body, when, { system: line.system, reactions: [] });
+    emit("message.created", r.id, clone(v));
     return clone(v);
   },
   async editMessage(mid, body) {

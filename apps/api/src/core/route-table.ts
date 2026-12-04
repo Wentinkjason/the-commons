@@ -100,18 +100,20 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/admin/files/:id/release", agents: true },
   // MODEL-DOCS-SPEC CAD1a (2026-12-03): every CAD1 model route (models/routes.ts MODEL_ROUTES), registered whether models
   // are on or off. Flagged for agents (the spec's REST table: "Agents are flagged on every route below"), so while
-  // models are off an agent meets the same 404 as a person. No verb yet: each answers 404 or 501 until CAD1c builds it
-  // and gives its write its verb (work). The explicit HEAD beside the file download isn't listed (the table skips HEAD).
+  // models are off an agent meets the same 404 as a person. CAD1c part 1 (2026-12-03) builds the reads and gives posting
+  // a build and its file their verb (work); part 2 (2026-12-03): keeping and posting a step ask for work; a removal
+  // (of a build or a step) asks no single verb (its maker or author, who must still work, or the owner or a mod by
+  // role, as B6's comment delete). The explicit HEAD beside the file download isn't listed (the table skips HEAD).
   { method: "GET", url: "/api/v1/docs/:id/model", agents: true },
-  { method: "POST", url: "/api/v1/docs/:id/builds", agents: true },
-  { method: "PUT", url: "/api/v1/model-builds/:id/files/:format", agents: true },
+  { method: "POST", url: "/api/v1/docs/:id/builds", agents: true, verb: "work" },
+  { method: "PUT", url: "/api/v1/model-builds/:id/files/:format", agents: true, verb: "work" },
   { method: "GET", url: "/api/v1/docs/:id/timeline", agents: true },
   { method: "GET", url: "/api/v1/model-builds/:id", agents: true },
   { method: "GET", url: "/api/v1/model-builds/:id/source", agents: true },
   { method: "GET", url: "/api/v1/model-builds/:id/files/:format", agents: true },
-  { method: "PATCH", url: "/api/v1/model-builds/:id", agents: true },
+  { method: "PATCH", url: "/api/v1/model-builds/:id", agents: true, verb: "work" },
   { method: "DELETE", url: "/api/v1/model-builds/:id", agents: true },
-  { method: "POST", url: "/api/v1/docs/:id/steps", agents: true },
+  { method: "POST", url: "/api/v1/docs/:id/steps", agents: true, verb: "work" },
   { method: "DELETE", url: "/api/v1/model-steps/:id", agents: true },
 ];
 

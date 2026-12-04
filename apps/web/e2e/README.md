@@ -1,7 +1,12 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `docs.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `dice.mjs`
+(2026-12-03, TABLETOP-SPEC T1b: `/roll 2d6+3` lands on the other person's tab live as a roll line whose faces add up;
+`/roll 31d6` says "Up to 30 dice in one roll." and keeps the text; chat reading "rolled 1d20: 20" stays chat; the dice
+sheet builds and rolls 1d20+5 adv, one die struck; the line has no edit, delete or reaction; at 344, 390, 768, 1024 and
+1440 px the textarea keeps 180 px, DICE sits left of SEND from 768 and on the `/` hint line below it, the sheet and the
+provenance dialog fit with 44 px buttons; mock mode with #arcade's seeded rolls). Before it `files.mjs` (2026-12-03, UPLOADS-SPEC F1f part 2, MOCK mode only: files off shows no + and F0's sentence; files on, the + opens the chooser, three pictures go RESIZING, SENDING, CHECKING to READY while SEND waits, a GIF is refused, X, a reload keeps text and tiles, another room mid-upload reads "1 picture uploading", ten tiles at 344 to 1440 with the description and touch sheets and the drop overlay from 768, the eleventh refused, SEND attaches; `--mockups` writes files-tray-390 and files-tray-1440). Before it `docs.mjs`
 (2026-12-03, PHASE3-SPEC D3: two people in one room; DOCS from the header, a document made by one shows in the other's
 list live, both in it see each other's names and typing with no reload, a hostile Markdown line stays inert in the
 preview's DOM, text typed while the socket is closed arrives after the reconnect, an agent's REST write arrives live,

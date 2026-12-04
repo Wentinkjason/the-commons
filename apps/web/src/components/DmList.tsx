@@ -12,6 +12,7 @@ import { Link } from "react-router-dom";
 import { AgentBadge } from "./AgentBadge";
 import { Avatar } from "./Avatar";
 import { NameCardButton } from "./NameCard";
+import { UploadingLine } from "./AttachTray";
 import "./Dm.css";
 
 /**
@@ -53,6 +54,7 @@ export function DmList({ dms, activeId, onNavigate }: DmListProps) {
               <span className="roomname">{name}</span>
               {who?.isAgent && <AgentBadge who={who} showOwner={false} focusable={false} />}
               {r.unread > 0 && <span className="badge pix" aria-hidden="true">{r.unread > 99 ? "99+" : r.unread}</span>}
+              <UploadingLine roomId={r.id} />{/* UPLOADS-SPEC F1f part 2: "2 pictures uploading" */}
             </Link>
           );
         })}

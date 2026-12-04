@@ -9,7 +9,7 @@
 // How to tell it works: live/system-lines.test.ts, components/system-line.test.tsx, live/room-feed.stored.test.ts.
 // Stale when: a new stored kind (SYSTEM_LINE_KINDS), a new drawn kind (isDrawnSystemLine), or B2b-D3 giving the page
 // board, card, column or doc names (pass them in LineNames; nothing else changes).
-import { HIDDEN_LINE_BODY, isDrawnSystemLine, type MentionRef, type MessageView, type StoredSystemLine } from "@commons/shared";
+import { HIDDEN_LINE_BODY, diceBody, isDrawnSystemLine, type MentionRef, type MessageView, type StoredSystemLine } from "@commons/shared";
 
 /** A line the feed drew from an event (join, leave, public/private): client-only, never paged, never a cursor. */
 export const isClientLine = (m: MessageView): boolean => !!m.system && isDrawnSystemLine(m.system);
@@ -72,6 +72,9 @@ export function storedLineWords(m: MessageView, names: LineNames = {}): string {
       const n = s.count;
       return `edited ${docWords(s, names)}${typeof n === "number" ? ` (${n} ${n === 1 ? "edit" : "edits"})` : ""}`;
     }
+    // TABLETOP-SPEC T1b: from the line's fields (the same words as its stored body); components/DiceLine.tsx draws it.
+    case "dice.rolled":
+      return typeof s.dice === "string" && Array.isArray(s.rolls) && typeof s.total === "number" ? `rolled ${diceBody(s.dice, s.rolls, s.total)}` : m.body;
     default: return m.body;
   }
 }

@@ -77,6 +77,15 @@
 //      Nothing holding the quota lock waits on a file row. The spec's full order for later slices: the room, the agent
 //      and member steps, a message row, then `files` rows in ascending id (F1d attach, F1e restore), then the
 //      message-order lock. A piece's and a completion's UPDATEs of their own files row run in no wider transaction.
+//      UPLOADS-SPEC F1d (2026-12-03, files/attach.ts): postMessage with `attachments` takes its files rows (one SELECT
+//      ... ORDER BY id FOR UPDATE) after the room, the agents and the member rows and BEFORE takeMessageOrder, so the
+//      order lock is never held while waiting on a file row; deleteMessage takes the room share, its message row (the
+//      UPDATE), then the message's files rows (one UPDATE); PATCH /files/:id the room share, then its one files row.
+//      UPLOADS-SPEC F1e (2026-12-03, files/remove.ts, files/admin.ts): DELETE /files/:id takes the room share, then its
+//      one files row FOR UPDATE (then step-4 rows: audit, a report, a notification); a restore takes the room share,
+//      the message row FOR SHARE, then its files row FOR UPDATE (deleteMessage's order: message, then file); POST
+//      /reports with a fileId takes that one files row FOR SHARE and nothing else; the site admin's removal, hold and
+//      release take only their one files row FOR UPDATE (no room: the admin's door isn't a room's).
 // name_keys rows are NOT step-4 rows (corrected 2026-12-02): claimName (signup, updateProfile, createAgent,
 // updateAgent) locks other members' rows too (the key it wants, whoever holds it) as well as its own. It locks all of
 // them in one SELECT ... ORDER BY key FOR UPDATE before deleting or inserting any, so two renames onto each other's
@@ -110,6 +119,7 @@ import { HttpError } from "../errors.js";
 import type { AgentAccessReason, BusMeta, EventBus } from "../live/bus.js";
 import { agentPerms } from "./access.js";
 import type { NameGate } from "./names.js";
+import type { FilesRuntime } from "../files/runtime.js";
 import type { AgentLimits } from "./limits.js";
 import { nowOf, stamp, type Clock, type Clocked } from "./clock.js";
 
@@ -119,8 +129,10 @@ import { nowOf, stamp, type Clock, type Clocked } from "./clock.js";
  * required so a plugin that rebuilds its own Ctx can't drop it without a type error.
  * `now`: the app's one clock (PHASE3-SPEC C0a, core/clock.ts; BuildAppOptions.clock, default the real time). Every
  * time the app reads, and every timestamp a write stores (stamp(ctx)), comes from it.
+ * `files` (UPLOADS-SPEC F1d, 2026-12-03): the app's files runtime, absent or null while files are off (then a message's
+ * `attachments` is refused as an unknown field, as before F1d). Optional: a service that never touches files needs none.
  */
-export interface Ctx { db: Db; bus: EventBus; names: Readonly<NameGate>; limits: AgentLimits; now: Clock }
+export interface Ctx { db: Db; bus: EventBus; names: Readonly<NameGate>; limits: AgentLimits; now: Clock; files?: FilesRuntime | null }
 export interface RequestMeta { ip?: string }
 /** A transaction handle (what db.transaction passes its callback). */
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];

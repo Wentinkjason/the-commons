@@ -7,9 +7,9 @@
 // (files/uploads.ts startUpload: shareRoom, then FILES_QUOTA_LOCK, then these sums, then the insert), and the usage page
 // must count exactly what a start counts.
 // How to tell it works: core/lock-order.test.ts (the sums come after the lock and before the insert); files/upload.test.ts
-// (the usage route; the 7th open upload). F1c part 2's files/limits.test.ts owns the full matrix on an injected clock
-// (day bytes and files with retryAfter, room full, the share rule, the site ceiling) and is NOT written yet.
-// What makes it stale: F1c part 2 (this is the one function it fills in or corrects), F3 (agents' own allowance; an
+// (the usage route; the 7th open upload); files/limits.test.ts "the quota matrix" (F1c part 2, 2026-12-03: day bytes and
+// files with retryAfter, counted after cancel and removal, room full, the share rule, the site ceiling, the disk levels).
+// What makes it stale: F3 (agents' own allowance; an
 // agent's rows count in its owner's day through owner_user_id), a new state that holds bytes (add it to HOLDING).
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import {

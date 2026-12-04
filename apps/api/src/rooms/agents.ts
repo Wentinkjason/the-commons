@@ -34,14 +34,18 @@
 // PHASE3-SPEC B5 (2026-12-03): every removal here (removeRoomAgent, updateRoomAgent's block, policy off) ends its
 // transaction with boards/release.ts releaseSeat, so the cards the agent was assigned to let go of it (one board rev,
 // card.updated after commit) and a re-added agent starts clean (boards/assignees.test.ts "every way out of a room").
+// UPLOADS-SPEC F1e (2026-12-03): updateRoomSettings takes `files: {who}` while files are on (mergeFilesWho, also used by
+// rooms/public.ts when a room is made public); tested in files/remove.test.ts ("the room's switch").
 // What makes it stale: A3 (scope starts deciding reads), A4a (the hub consumes agent.access), A5b (room audit reads
 // room.agent.* rows), a join-request queue (Phase 3), or agents getting roles above member; M1's removeMember (it
 // becomes the one path that deletes a member row, and the one caller of releaseSeat).
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type {
-  Actor, AgentPermissions, AgentPolicy, AgentScope, RoomAgentSettings, RoomAgentState, RoomMember, RoomRole, RoomSettingsView,
+  Actor, AgentPermissions, AgentPolicy, AgentScope, RoomAgentSettings, RoomAgentState, RoomFilesWho, RoomMember, RoomRole, RoomSettingsView,
   UpdateRoomAgentRequest,
 } from "@commons/shared";
+import { FILES_SENTENCES } from "@commons/shared";
+import { filesWho } from "../files/who.js";
 import type { Db } from "../db/index.js";
 import { agents, notifications, roomAgentState, roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -183,36 +187,74 @@ export async function mergeAgentSettings(db: Tx | Db, roomId: string, patch: Par
   return row?.settings;
 }
 
-/** PATCH /rooms/:id/settings: the room owner only; a DM 403. `policy: "off"` removes every agent in the room. */
+/**
+ * UPLOADS-SPEC F1e: set settings.files.who, keeping every other key (as mergeAgentSettings does for agents). Also the
+ * make-public path (rooms/public.ts), which sets `mods` in its own transaction.
+ */
+export async function mergeFilesWho(db: Tx | Db, roomId: string, who: RoomFilesWho): Promise<unknown> {
+  const [row] = await db
+    .update(rooms)
+    .set({
+      settings: sql`(case when jsonb_typeof(${rooms.settings}) = 'object' then ${rooms.settings} else '{}'::jsonb end)
+        || jsonb_build_object('files', jsonb_build_object('who', ${who}::text))`,
+    })
+    .where(eq(rooms.id, roomId))
+    .returning({ settings: rooms.settings });
+  return row?.settings;
+}
+
+/** PATCH /rooms/:id/settings's `files` as sent (UPLOADS-SPEC F1e): `{who}` with one of the three words, else the 400. */
+export function filesSettingOf(raw: unknown): RoomFilesWho {
+  const who = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { who?: unknown }).who : undefined;
+  if (who !== "members" && who !== "mods" && who !== "off") throw new HttpError(400, FILES_SENTENCES.whoBad);
+  return who;
+}
+
+/**
+ * PATCH /rooms/:id/settings: the room owner only; a DM 403. `policy: "off"` removes every agent in the room.
+ * UPLOADS-SPEC F1e (files on only; `filesOn`): `files: {who}` too, and the body needs at least one of the two. A files
+ * switch set to the value it has writes nothing and audits nothing (a body with `agents` audits as before).
+ */
 export async function updateRoomSettings(
-  ctx: Ctx, actor: Actor, roomId: string, patch: Partial<RoomAgentSettings>, meta: RequestMeta,
+  ctx: Ctx, actor: Actor, roomId: string, patch: Partial<RoomAgentSettings> | undefined, meta: RequestMeta, filesIn?: unknown,
 ): Promise<RoomSettingsView> {
   roomId = canonId(roomId);
+  const filesOn = !!ctx.files;
+  if (filesOn && patch === undefined && filesIn === undefined) throw new HttpError(400, FILES_SENTENCES.settingsEmpty);
+  const filesWant = filesOn && filesIn !== undefined ? filesSettingOf(filesIn) : undefined;
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   if (isDm(room)) throw new HttpError(403, DM_NO_SETTINGS);
   if (member.role !== "owner") throw new HttpError(403, OWNER_ONLY_SETTINGS);
-  const { settings, removed, released } = await ctx.db.transaction(async (tx) => {
+  const { settings, removed, released, who } = await ctx.db.transaction(async (tx) => {
     await lockRoom(tx, roomId);
     // Outside review 2026-12-02, H5: my role again, under the lock: an owner whose hand-off committed since
     // requireMember is a mod now, and changed the settings anyway. The same answers as above for what is found.
     if ((await roleUnderLock(tx, roomId, actor)) !== "owner") throw new HttpError(403, OWNER_ONLY_SETTINGS);
-    const settings = agentSettingsOf(await mergeAgentSettings(tx, roomId, patch));
+    const [locked] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
+    let who = filesWho(locked);
+    let filesChanged = false;
+    if (filesWant !== undefined && filesWant !== who) {
+      await mergeFilesWho(tx, roomId, filesWant);
+      who = filesWant;
+      filesChanged = true;
+    }
+    const settings = patch !== undefined ? agentSettingsOf(await mergeAgentSettings(tx, roomId, patch)) : agentSettingsOf(locked.settings);
     let removed: RoomMember[] = [];
-    if (settings.policy === "off") {
+    if (patch !== undefined && settings.policy === "off") {
       const rows = await tx.select().from(roomMembers).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "agent")));
       removed = await Promise.all(rows.map((r) => memberView(tx, r)));
       await dropAgentRows(tx, roomId, rows.map((r) => r.memberId));
       for (const r of rows) await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${r.memberId}`);
     }
-    await audit(tx, ctx, actor, "room.settings", meta, roomId, `room:${roomId}`);
+    if (patch !== undefined || filesChanged) await audit(tx, ctx, actor, "room.settings", meta, roomId, `room:${roomId}`);
     // PHASE3-SPEC B5: the cards those agents were assigned to let go of them (boards/release.ts), last: board locks
     // come after every member row (LOCK ORDER step 3b).
     const released = await releaseSeat(tx, ctx, actor, removed.map((r) => ({ roomId, member: { type: "agent" as const, id: r.id } })));
-    return { settings, removed, released };
+    return { settings, removed, released, who };
   });
   await announceRemoved(ctx, roomId, removed);
   await announceReleased(ctx, released);
-  return { agents: settings };
+  return { agents: settings, ...(filesOn ? { files: { who } } : {}) };
 }
 
 // ---------------------------------------------------------------- add

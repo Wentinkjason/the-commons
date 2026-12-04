@@ -51,7 +51,12 @@ import { NameCardButton } from "./NameCard";
 import { DeleteMessageDialog, MessageActionBar, MessageEditBox } from "./MessageActions";
 import { canDelete, canEdit, isMine } from "./message-actions";
 import { RoomOptions } from "./LeaveRoom";
-import { draftKeyOf } from "./composer-draft";
+// UPLOADS-SPEC F1f part 2 (2026-12-03): the composer's pictures (AttachTray.tsx) through this person's app-level queue
+// (attach/app-files.ts); a message's pictures ride its send; from 768 px a drag of files over the room shows
+// "DROP TO ADD TO #room". The draft (with its reply target) is attach/draft.ts's now: a kept reply comes back once its
+// message is in the feed.
+import { DropOverlay, useAppFiles, useRoomDrop } from "./AttachTray";
+import { picturesNote } from "../attach/attach-rules";
 import { linkPieces } from "./linkify";
 import { Link } from "react-router-dom";
 import { RoomTabs } from "./RoomTabs";
@@ -196,6 +201,11 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   const sendFeed = useRef<RoomFeed>();
   const readRef = useRef(onRead);
   readRef.current = onRead;
+  const files = useAppFiles();
+  const addPictures = useRef<((list: ArrayLike<File>) => void) | undefined>();
+  const drop = useRoomDrop(files?.enabled() ? (list) => addPictures.current?.(list) : undefined);
+  // A reply kept in the draft whose message isn't in the feed yet: set once its page arrives.
+  const pendingReply = useRef<string>();
 
   const nearBottom = () => {
     const el = feed.current;
@@ -281,11 +291,18 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     void ctl.current?.loadOlder();
   }
 
-  async function send(body: string, reply?: string, mentions?: MentionRef[]) {
+  async function send(body: string, reply?: string, mentions?: MentionRef[], attachments?: string[]) {
     const f = sendFeed.current;
     if (!f) throw new Error("This room isn't open.");
-    await f.send(body, reply, mentions);
+    await f.send(body, reply, mentions, attachments);
   }
+
+  useEffect(() => {
+    const id = pendingReply.current;
+    if (!id) return;
+    const m = byId.get(id);
+    if (m) { pendingReply.current = undefined; if (!m.deleted) setReplyTo(m); }
+  }, [byId]);
 
   const onPick = (id: string) => (open: boolean) => setPickerFor(open ? id : undefined);
 
@@ -304,7 +321,8 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   const compactTag = useCompactTag(headRef, room.name, room.visibility);
 
   return (
-    <section className="roomview" aria-label={`#${room.name}`}>
+    <section className={`roomview${drop.over ? " is-dropping" : ""}`} aria-label={`#${room.name}`} {...drop.handlers}>
+      {drop.over && <DropOverlay roomName={room.name} />}
       <header className="roomhead with-tabs" ref={headRef}>
         <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
         {room.dm && room.dmWith ? <DmTitle member={room.dmWith} /> : (
@@ -394,6 +412,9 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                   ) : (
                     <div className="body">{m.deleted ? <i className="muted">message deleted</i> : renderBody(m.body, members, meId, m.agentMentions)}</div>
                   )}
+                  {/* F1f part 2: until F1g draws them, a message's pictures are named, so a pictures-only message is
+                      never an empty bubble. */}
+                  {!m.deleted && !!m.attachments?.length && <div className="msg-pictures muted small">{picturesNote(m.attachments.length)}</div>}
                   {!!m.reactions?.length && (
                     <div className="reactions">
                       {m.reactions.map((r) => (
@@ -440,9 +461,16 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
         members={members.filter((m) => m.id !== meId)}
         replyTo={replyShown}
         onCancelReply={() => setReplyTo(undefined)}
-        onReplyAgain={(id) => { const m = byId.get(id); if (m && !m.deleted) setReplyTo(m); }}
+        onReplyAgain={(id) => { const m = byId.get(id); if (m) { if (!m.deleted) setReplyTo(m); } else pendingReply.current = id; }}
         onSend={send}
-        draftKey={draftKeyOf(meId, room.id)}
+        roomId={room.id}
+        files={files}
+        whoSees={{ name: room.name, dm: room.dm, dmWithName: room.dmWith?.name }}
+        everyone={members}
+        addRef={addPictures}
+        // TABLETOP-SPEC T1b's onRoll is deliberately NOT passed in a workspace room (Jason TG 36902/36904, 2026-12-03:
+        // games get their own space, "not every feature jammed onto a single page"). Without it the composer shows no
+        // DICE button, `/roll` hint or sheet; roll lines an agent posts still draw. It returns in the Tabletop space.
         onTyping={() => api.sendTyping(room.id)}
       />
     </section>

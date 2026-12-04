@@ -7,6 +7,9 @@
 // How to tell it works: composer-draft.test.ts (a fake Storage); the sign-out tests in api/live-socket.test.ts.
 // What makes it stale: the picks' shape (mention-picks.ts Picked) changing; a stored draft that doesn't parse as one is
 // read as empty.
+// UPLOADS-SPEC F1f part 2 (2026-12-03): the ROOM composer's draft moved onto attach/draft.ts (localStorage, the same
+// key shape, with the reply target and the pictures; sign-out clears it through attach/app-files.ts). What stays here
+// is the card comments' draft (live/comments.ts, CardComments.tsx, CardDialog.tsx) and forgetDrafts for this tab.
 import type { Picked } from "./mention-picks";
 import type { Draft } from "./composer-sends";
 
@@ -46,7 +49,8 @@ export function forgetDrafts(store: DraftForgetStore | undefined): void {
 
 const EMPTY: Draft = { text: "", picked: [] };
 
-function isPicked(x: unknown): x is Picked {
+/** A stored @ pick that still has the shape mention-picks.ts gives (Composer.tsx reads draft.ts's picks through it). */
+export function isPicked(x: unknown): x is Picked {
   const p = x as Picked;
   return !!p && typeof p.id === "string" && (p.type === "user" || p.type === "agent") && Array.isArray(p.spans)
     && p.spans.every((s) => typeof s?.at === "number" && typeof s?.name === "string");

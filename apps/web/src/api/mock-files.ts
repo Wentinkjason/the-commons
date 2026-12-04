@@ -41,7 +41,17 @@ export interface MockFilesDeps {
   room(roomId: string): MockFilesRoom;
   now?(): number;
   pieceMs?: number;
+  /**
+   * F1f part 2: where my unattached files are kept across a reload (mockApi passes this tab's sessionStorage), as the
+   * API keeps them on its disk: finished ones with their bytes, unfinished ones as a row only (the web cancels those
+   * on load: "didn't finish before the page closed"). Attached files and the day's counts are not kept.
+   */
+  persist?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 }
+
+export const MOCK_FILES_STORE = "commons.mock.files.store";
+const toB64 = (b: Uint8Array) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 interface MFile {
   id: string;
@@ -79,6 +89,38 @@ export function mockFiles(deps: MockFilesDeps) {
   const starts: { at: number; size: number }[] = [];
   const urls = new Map<string, string>();
 
+  // ---- kept across a reload (deps.persist)
+  type Kept = Omit<MFile, "bytes" | "thumb"> & { b64?: string; thumb?: { b64: string; width: number; height: number } };
+  function save() {
+    if (!deps.persist) return;
+    const kept: Kept[] = [];
+    for (const f of files.values()) {
+      if (f.attachedTo) continue;
+      const { bytes, thumb, ...row } = f;
+      kept.push(f.state === "ready"
+        ? { ...row, b64: toB64(bytes), ...(thumb ? { thumb: { b64: toB64(thumb.bytes), width: thumb.width, height: thumb.height } } : {}) }
+        : row);
+    }
+    try {
+      if (kept.length) deps.persist.setItem(MOCK_FILES_STORE, JSON.stringify(kept));
+      else deps.persist.removeItem(MOCK_FILES_STORE);
+    } catch {
+      // Full (a tab's storage holds about 5 MB): nothing is kept rather than an old copy that would bring back finished
+      // pictures as unfinished ones after a reload. The pictures live in memory until the tab closes.
+      try { deps.persist.removeItem(MOCK_FILES_STORE); } catch { /* refused */ }
+    }
+  }
+  try {
+    const raw = deps.persist?.getItem(MOCK_FILES_STORE);
+    for (const k of raw ? (JSON.parse(raw) as Kept[]) : []) {
+      const { b64, thumb, ...row } = k;
+      files.set(k.id, {
+        ...row, bytes: b64 ? fromB64(b64) : new Uint8Array(k.size),
+        ...(thumb ? { thumb: { bytes: fromB64(thumb.b64), width: thumb.width, height: thumb.height } } : {}),
+      });
+    }
+  } catch { /* unreadable: start empty */ }
+
   function on() { if (!deps.enabled()) refuse(404, "Not found"); }
   function roomOf(roomId: string): MockFilesRoom {
     try { return deps.room(roomId); } catch { return refuse(404, "Room not found"); }
@@ -97,6 +139,7 @@ export function mockFiles(deps: MockFilesDeps) {
     files.delete(id);
     finished.add(id);
     for (const w of ["thumb", "content"]) { const u = urls.get(`${id} ${w}`); if (u) { try { URL.revokeObjectURL(u); } catch { /* */ } urls.delete(`${id} ${w}`); } }
+    save();
   }
   function uploadOf(id: string): MFile {
     sweep();
@@ -177,6 +220,7 @@ export function mockFiles(deps: MockFilesDeps) {
       starts.push({ at: t, size: n });
       const f: MFile = { id: hex(), roomId, size: n, received: 0, bytes: new Uint8Array(n), state: "uploading", startedAt: t, touchedAt: t, createdAt: t };
       files.set(f.id, f);
+      save();
       return uploadView(f);
     },
 
@@ -240,6 +284,7 @@ export function mockFiles(deps: MockFilesDeps) {
       f.height = h!.height;
       if (alt) f.alt = alt;
       f.expiresAt = now() + UNATTACHED_MS;
+      save();
       return fileView(f);
     },
 
@@ -320,6 +365,7 @@ export function mockFiles(deps: MockFilesDeps) {
       if (containsAgentKey(alt)) refuse(400, S.altKey);
       if (f.attachedAt !== undefined && now() - f.attachedAt > DESCRIBE_WINDOW_MS) refuse(409, S.describeWindow);
       if (alt) f.alt = alt; else delete f.alt;
+      save();
       return fileView(f);
     },
   };
@@ -345,6 +391,7 @@ export function mockFiles(deps: MockFilesDeps) {
       stamp(messageId) {
         const t = now();
         for (const f of picked) { f.attachedTo = messageId; f.attachedAt = t; delete f.expiresAt; }
+        save();
         return picked.map(fileView);
       },
     };

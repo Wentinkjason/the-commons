@@ -24,9 +24,10 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FILES_SENTENCES, SESSION_COOKIE } from "@commons/shared";
-import { testFiles, type TestFiles } from "../testing/files.js"; // UPLOADS-SPEC F1c: files on in this app
-import { NOT_BUILT } from "../files/routes.js";
+import { testFiles, uploadPicture, type TestFiles } from "../testing/files.js"; // UPLOADS-SPEC F1c: files on in this app
 import { fileKeys } from "../files/store.js";
+import { MODEL_SENTENCES } from "@commons/shared";
+import { createHash } from "node:crypto";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -36,7 +37,7 @@ const routes: string[] = [];
 beforeAll(async () => {
   ({ db, close } = await testDb());
   tf = testFiles();
-  app = buildApp({ db, badKeyLimiter: new LoginLimiter(100_000), files: tf.files });
+  app = buildApp({ db, badKeyLimiter: new LoginLimiter(100_000), files: tf.files, models: { enabled: true } }); // CAD1c: models on
   app.addHook("onRoute", (r: RouteOptions) => {
     for (const m of [r.method].flat()) if (m !== "HEAD") routes.push(`${m} ${r.url}`);
   });
@@ -62,6 +63,12 @@ interface World {
   docId: string;
   /** UPLOADS-SPEC F1c: the owner's upload in the room, its first 100 bytes in, made before the delete. */
   uploadId: string;
+  /** UPLOADS-SPEC F1d: a picture the owner attached to a message in the room before the delete. */
+  fileId: string;
+  /** MODEL-DOCS-SPEC CAD1c: a model doc, a ready build of it and the owner's uploading build, made before the delete. */
+  modelId: string; buildId: string; uploadingId: string;
+  /** MODEL-DOCS-SPEC CAD1c part 2: a step note on that model (its text carries DOOR_TEXT), made before the delete. */
+  stepId: string;
 }
 type Door = (w: World) => Promise<void>;
 
@@ -162,45 +169,76 @@ const uploadDoor = (method: Method, path: (w: World) => string, opts: { binary?:
   expect(res.body).not.toContain(w.roomId);
 };
 /**
- * UPLOADS-SPEC F1d-F1e's routes while not built (files are on in this app): 501 to people whatever the path names, the
- * hook's 403 to the agent, and the admin gate's 404 on the admin's to all three. F1d and F1e replace these lines with
- * real doors (fileDoor) when they build each route.
+ * UPLOADS-SPEC F1e: the site admin's file routes, by the deleted room's attached picture. Nobody in this world is a site
+ * admin, so the owner, the member and the agent all meet the admin gate's 404 `Not found` (the admin's door is report-
+ * and hold-bound, not room-bound: files/hold.test.ts has it), and nothing names the room.
  */
-const filesNotBuiltDoor = (method: Method, path: (w: World) => string, admin = false): Door => async (w) => {
+const adminFileDoor = (method: Method, path: (w: World) => string): Door => async (w) => {
   for (const who of [w.o, w.p]) {
-    const res = await who.req(method, path(w), method === "GET" || method === "DELETE" ? undefined : {});
-    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(admin ? 404 : 501);
-    expect(res.json()).toEqual({ error: admin ? "Not found" : NOT_BUILT });
+    const res = await who.req(method, path(w), method === "GET" ? undefined : { reason: "after the end" });
+    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error: "Not found" });
+    expect(res.headers["content-disposition"]).toBeUndefined();
   }
   const res = await bearer(w.key, method, path(w));
-  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(admin ? 404 : 403);
+  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(404);
   expect(res.body).not.toContain(w.roomId);
 };
-const NO_FILE = "00000000-0000-4000-8000-0000000000f1";
+/**
+ * UPLOADS-SPEC F1d: a file route by the attached picture's id. The owner (its uploader) and the member get the
+ * unknown-file 404 with no header of the file; the agent the hook's 403 (people only). After the walk the owner restores
+ * the room and the same picture answers 200 again with the same bytes (the end of "none reaches the deleted room"). HEAD
+ * is skipped here (the walk reads routes from onRoute without HEAD): files/privacy.test.ts has it.
+ */
+const fileDoor = (method: Method, path: (w: World) => string, body?: unknown): Door => async (w) => {
+  for (const who of [w.o, w.p]) {
+    const res = await who.req(method, path(w), body);
+    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error: FILES_SENTENCES.fileNotFound });
+    for (const h of ["content-security-policy", "etag", "content-disposition"]) expect(res.headers[h]).toBeUndefined();
+  }
+  const res = await bearer(w.key, method, path(w));
+  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(403);
+  expect(res.body).not.toContain(w.roomId);
+};
 const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../files/fixtures/chrome-canvas.png"));
+const THUMB = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../files/fixtures/chrome-canvas.jpg"));
 const pieceOf = (p: Person, uploadId: string, offset: number, bytes: Buffer) => app.inject({
   method: "PUT", url: `/api/v1/uploads/${uploadId}/bytes?offset=${offset}`, cookies: { [SESSION_COOKIE]: p.sid },
   headers: { "x-commons": "1", "content-type": "application/octet-stream" }, payload: bytes,
 });
 
 /**
- * MODEL-DOCS-SPEC CAD1a: a model route while models are off (this app is built without `models`): the owner, the member
- * and the agent (every model route is flagged for agents) all get the edge's 404 `Not found`, the deleted room's doc
- * included, and nothing names the room. CAD1c replaces these lines with real doors (the doc's or the build's 404) when it
- * builds each route and this app gains `models: {enabled: true}`.
+ * MODEL-DOCS-SPEC CAD1c: a model route (models on in this app). The owner, the member and the agent (every model route
+ * is flagged for agents) all get the unknown-id 404 of that door (`Doc not found`, `Build not found`, `File not found`)
+ * for the deleted room's model, its ready build and the owner's uploading build, with no file header and nothing that
+ * names the room. The file PUT is sent the declared bytes as octet-stream, so only the room's delete can refuse it.
  */
-const modelsOffDoor = (method: Method, path: (w: World) => string): Door => async (w) => {
-  for (const who of [w.o, w.p]) {
-    const res = await who.req(method, path(w), method === "GET" || method === "DELETE" ? undefined : {});
-    expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
-    expect(res.json()).toEqual({ error: "Not found" });
+const modelDoor = (method: Method, path: (w: World) => string, error: string, body?: (w: World) => unknown): Door => async (w) => {
+  const asBytes = method === "PUT";
+  const send = (auth: { sid?: string; key?: string }) => app.inject({
+    method, url: `/api/v1/${path(w)}`,
+    headers: { "x-commons": "1", ...(auth.key ? { authorization: `Bearer ${auth.key}` } : {}), ...(asBytes ? { "content-type": "application/octet-stream" } : {}) },
+    ...(auth.sid ? { cookies: { [SESSION_COOKIE]: auth.sid } } : {}),
+    ...(asBytes ? { payload: MODEL_TRI } : body ? { payload: body(w) as object } : {}),
+  });
+  for (const [label, auth] of [[w.o.name, { sid: w.o.sid }], [w.p.name, { sid: w.p.sid }], ["the agent", { key: w.key }]] as const) {
+    const res = await send(auth);
+    expect(res.statusCode, `${method} ${path(w)} as ${label}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error });
+    expect(res.headers["content-disposition"]).toBeUndefined();
+    expect(res.body).not.toContain(w.roomId);
+    expect(res.body).not.toContain(DOOR_TEXT);
   }
-  const res = await bearer(w.key, method, path(w));
-  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(404);
-  expect(res.json()).toEqual({ error: "Not found" });
-  expect(res.body).not.toContain(w.roomId);
 };
-const NO_BUILD = "00000000-0000-4000-8000-0000000000b1";
+/** One small binary STL (one triangle), for the model built before the delete. */
+const MODEL_TRI = (() => {
+  const b = Buffer.alloc(134);
+  b.writeUInt32LE(1, 80);
+  [0, 0, 0, 10, 0, 0, 0, 10, 0].forEach((f, k) => b.writeFloatLE(f, 84 + 12 + 4 * k));
+  return b;
+})();
+const MODEL_FILE = { format: "stl", size: MODEL_TRI.length, sha256: createHash("sha256").update(MODEL_TRI).digest("hex") };
 
 const DOORS: Record<string, Door> = {
   // ---- rooms (requireMember: no member row, no room)
@@ -305,32 +343,34 @@ const DOORS: Record<string, Door> = {
   "DELETE /api/v1/uploads/:id": uploadDoor("DELETE", (w) => `uploads/${w.uploadId}`),
   "GET /api/v1/rooms/:id/uploads/mine": roomDoor("GET", (w) => `rooms/${w.roomId}/uploads/mine`),
   "GET /api/v1/rooms/:id/files/usage": roomDoor("GET", (w) => `rooms/${w.roomId}/files/usage`),
-  // F1d and F1e, not built yet (501 with files on); their slices replace these lines with real doors.
-  "GET /api/v1/files/:id": filesNotBuiltDoor("GET", () => `files/${NO_FILE}`),
-  "GET /api/v1/files/:id/content": filesNotBuiltDoor("GET", () => `files/${NO_FILE}/content`),
-  "GET /api/v1/files/:id/thumb": filesNotBuiltDoor("GET", () => `files/${NO_FILE}/thumb`),
-  "PATCH /api/v1/files/:id": filesNotBuiltDoor("PATCH", () => `files/${NO_FILE}`),
-  "DELETE /api/v1/files/:id": filesNotBuiltDoor("DELETE", () => `files/${NO_FILE}`),
-  "POST /api/v1/files/:id/restore": filesNotBuiltDoor("POST", () => `files/${NO_FILE}/restore`),
-  "GET /api/v1/admin/files/usage": filesNotBuiltDoor("GET", () => "admin/files/usage", true),
-  "GET /api/v1/admin/files/:id": filesNotBuiltDoor("GET", () => `admin/files/${NO_FILE}`, true),
-  "GET /api/v1/admin/files/:id/content": filesNotBuiltDoor("GET", () => `admin/files/${NO_FILE}/content`, true),
-  "GET /api/v1/admin/files/:id/thumb": filesNotBuiltDoor("GET", () => `admin/files/${NO_FILE}/thumb`, true),
-  "POST /api/v1/admin/files/:id/remove": filesNotBuiltDoor("POST", () => `admin/files/${NO_FILE}/remove`, true),
-  "POST /api/v1/admin/files/:id/hold": filesNotBuiltDoor("POST", () => `admin/files/${NO_FILE}/hold`, true),
-  "POST /api/v1/admin/files/:id/release": filesNotBuiltDoor("POST", () => `admin/files/${NO_FILE}/release`, true),
-  // ---- MODEL-DOCS-SPEC CAD1a: the model routes, models off here (modelsOffDoor).
-  "GET /api/v1/docs/:id/model": modelsOffDoor("GET", (w) => `docs/${w.docId}/model`),
-  "POST /api/v1/docs/:id/builds": modelsOffDoor("POST", (w) => `docs/${w.docId}/builds`),
-  "PUT /api/v1/model-builds/:id/files/:format": modelsOffDoor("PUT", () => `model-builds/${NO_BUILD}/files/stl`),
-  "GET /api/v1/docs/:id/timeline": modelsOffDoor("GET", (w) => `docs/${w.docId}/timeline`),
-  "GET /api/v1/model-builds/:id": modelsOffDoor("GET", () => `model-builds/${NO_BUILD}`),
-  "GET /api/v1/model-builds/:id/source": modelsOffDoor("GET", () => `model-builds/${NO_BUILD}/source`),
-  "GET /api/v1/model-builds/:id/files/:format": modelsOffDoor("GET", () => `model-builds/${NO_BUILD}/files/stl`),
-  "PATCH /api/v1/model-builds/:id": modelsOffDoor("PATCH", () => `model-builds/${NO_BUILD}`),
-  "DELETE /api/v1/model-builds/:id": modelsOffDoor("DELETE", () => `model-builds/${NO_BUILD}`),
-  "POST /api/v1/docs/:id/steps": modelsOffDoor("POST", (w) => `docs/${w.docId}/steps`),
-  "DELETE /api/v1/model-steps/:id": modelsOffDoor("DELETE", () => `model-steps/${NO_BUILD}`),
+  // F1d (2026-12-03): the attached picture by its id, the one 404 for everyone.
+  "GET /api/v1/files/:id": fileDoor("GET", (w) => `files/${w.fileId}`),
+  "GET /api/v1/files/:id/content": fileDoor("GET", (w) => `files/${w.fileId}/content`),
+  "GET /api/v1/files/:id/thumb": fileDoor("GET", (w) => `files/${w.fileId}/thumb`),
+  "PATCH /api/v1/files/:id": fileDoor("PATCH", (w) => `files/${w.fileId}`, { alt: "after the end" }),
+  // F1e (2026-12-03): removal and restore are the file's 404 (the picture is still there after the room comes back: the
+  // restore check below reads its bytes); the admin's are the admin gate's 404 to everyone here.
+  "DELETE /api/v1/files/:id": fileDoor("DELETE", (w) => `files/${w.fileId}`),
+  "POST /api/v1/files/:id/restore": fileDoor("POST", (w) => `files/${w.fileId}/restore`),
+  "GET /api/v1/admin/files/usage": adminFileDoor("GET", () => "admin/files/usage"),
+  "GET /api/v1/admin/files/:id": adminFileDoor("GET", (w) => `admin/files/${w.fileId}`),
+  "GET /api/v1/admin/files/:id/content": adminFileDoor("GET", (w) => `admin/files/${w.fileId}/content`),
+  "GET /api/v1/admin/files/:id/thumb": adminFileDoor("GET", (w) => `admin/files/${w.fileId}/thumb`),
+  "POST /api/v1/admin/files/:id/remove": adminFileDoor("POST", (w) => `admin/files/${w.fileId}/remove`),
+  "POST /api/v1/admin/files/:id/hold": adminFileDoor("POST", (w) => `admin/files/${w.fileId}/hold`),
+  "POST /api/v1/admin/files/:id/release": adminFileDoor("POST", (w) => `admin/files/${w.fileId}/release`),
+  // ---- MODEL-DOCS-SPEC CAD1c: the model routes, models on here (every one a modelDoor since part 2).
+  "GET /api/v1/docs/:id/model": modelDoor("GET", (w) => `docs/${w.modelId}/model`, MODEL_SENTENCES.docNotFound),
+  "POST /api/v1/docs/:id/builds": modelDoor("POST", (w) => `docs/${w.modelId}/builds`, MODEL_SENTENCES.docNotFound, () => ({ source: null, files: [MODEL_FILE] })),
+  "PUT /api/v1/model-builds/:id/files/:format": modelDoor("PUT", (w) => `model-builds/${w.uploadingId}/files/stl`, MODEL_SENTENCES.buildNotFound),
+  "GET /api/v1/docs/:id/timeline": modelDoor("GET", (w) => `docs/${w.modelId}/timeline`, MODEL_SENTENCES.docNotFound),
+  "GET /api/v1/model-builds/:id": modelDoor("GET", (w) => `model-builds/${w.buildId}`, MODEL_SENTENCES.buildNotFound),
+  "GET /api/v1/model-builds/:id/source": modelDoor("GET", (w) => `model-builds/${w.buildId}/source`, MODEL_SENTENCES.buildNotFound),
+  "GET /api/v1/model-builds/:id/files/:format": modelDoor("GET", (w) => `model-builds/${w.buildId}/files/stl`, MODEL_SENTENCES.fileNotFound),
+  "PATCH /api/v1/model-builds/:id": modelDoor("PATCH", (w) => `model-builds/${w.buildId}`, MODEL_SENTENCES.buildNotFound, () => ({ kept: true, label: "x" })),
+  "DELETE /api/v1/model-builds/:id": modelDoor("DELETE", (w) => `model-builds/${w.buildId}`, MODEL_SENTENCES.buildNotFound),
+  "POST /api/v1/docs/:id/steps": modelDoor("POST", (w) => `docs/${w.modelId}/steps`, MODEL_SENTENCES.docNotFound, () => ({ text: "x" })),
+  "DELETE /api/v1/model-steps/:id": modelDoor("DELETE", (w) => `model-steps/${w.stepId}`, MODEL_SENTENCES.stepNotFound),
   // D2: one Yjs update too big for a frame (people only).
   "POST /api/v1/docs/:id/updates": cardDoor("POST", (w) => `docs/${w.docId}/updates`, "Doc not found", () => ({ epoch: 1, update: "AAA=" }), false),
   // A list: the deleted room's card is left out for the person and the agent it was assigned to; naming the room is 404.
@@ -541,11 +581,35 @@ describe("a deleted room, through every door the app has", () => {
     expect(up.statusCode, up.body).toBe(201);
     const uploadId = up.json().id as string;
     expect((await pieceOf(o, uploadId, 0, PNG.subarray(0, 100))).statusCode).toBe(200);
+    // UPLOADS-SPEC F1d: a picture on a message, read once before the delete.
+    const fileId = (await uploadPicture(app, o, roomId, PNG, { thumb: THUMB })).id;
+    expect((await o.req("POST", `rooms/${roomId}/messages`, { body: "a picture", attachments: [fileId] })).statusCode).toBe(201);
+    const before = (await p.req("GET", `files/${fileId}/content`)).rawPayload;
+    expect(before.length).toBeGreaterThan(0);
+    // MODEL-DOCS-SPEC CAD1c: a model (title carrying the marker), a ready build of it, and the owner's uploading build.
+    const model = await o.req("POST", `rooms/${roomId}/docs`, { kind: "model", title: `door model ${DOOR_TEXT}`, lang: "openscad" });
+    expect(model.statusCode, model.body).toBe(201);
+    const modelId = model.json().id as string;
+    const modelBuild = async () => {
+      const res = await o.req("POST", `docs/${modelId}/builds`, { source: null, files: [MODEL_FILE] });
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json().build.id as string;
+    };
+    const modelPut = (id: string) => app.inject({
+      method: "PUT", url: `/api/v1/model-builds/${id}/files/stl`, cookies: { [SESSION_COOKIE]: o.sid },
+      headers: { "x-commons": "1", "content-type": "application/octet-stream" }, payload: MODEL_TRI,
+    });
+    const buildId = await modelBuild();
+    expect((await modelPut(buildId)).statusCode).toBe(200);
+    const uploadingId = await modelBuild();
+    const step = await o.req("POST", `docs/${modelId}/steps`, { text: `step ${DOOR_TEXT}` });
+    expect(step.statusCode, step.body).toBe(201);
+    const stepId = step.json().id as string;
     // Public rooms (2026-12-02): public when deleted, and listed for a stranger until then.
     expect((await o.req("PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
     expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
-    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId, docId, uploadId };
+    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId, docId, uploadId, fileId, modelId, buildId, uploadingId, stepId };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
     for (const route of order) {
       try {
@@ -564,5 +628,20 @@ describe("a deleted room, through every door the app has", () => {
     expect(done.statusCode, done.body).toBe(200);
     expect(done.json()).toMatchObject({ id: uploadId, roomId, width: 160, height: 120 });
     expect(await tf.store.exists(fileKeys(uploadId).original)).toBe(true);
-  });
+    // UPLOADS-SPEC F1d: restored, the picture reads again for the member, the same bytes, and its view and thumbnail too.
+    const again = await p.req("GET", `files/${fileId}/content`);
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.rawPayload.equals(before)).toBe(true);
+    expect((await p.req("GET", `files/${fileId}`)).json()).toMatchObject({ id: fileId, roomId });
+    expect((await p.req("GET", `files/${fileId}/thumb`)).statusCode).toBe(200);
+    // MODEL-DOCS-SPEC CAD1c: restored, the model and its build read again, and the owner's waiting upload goes in.
+    expect((await o.req("GET", `docs/${modelId}/model`)).json()).toMatchObject({ counts: { ready: 1 } });
+    expect((await o.req("GET", `model-builds/${buildId}/files/stl`)).statusCode).toBe(200);
+    const finished = await modelPut(uploadingId);
+    expect(finished.statusCode, finished.body).toBe(200);
+    expect(finished.json().build).toMatchObject({ state: "ready", number: 2 });
+    // CAD1c part 2: the step note is back in the timeline too.
+    const items = (await o.req("GET", `docs/${modelId}/timeline`)).json().items as { type: string; step?: { id: string } }[];
+    expect(items.some((i) => i.type === "step" && i.step?.id === stepId)).toBe(true);
+  }, 60_000); // every door of the app, one after another (about 9 s alone since CAD1c part 2; 5 s was too tight)
 });

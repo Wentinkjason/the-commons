@@ -1,0 +1,68 @@
+/* What: the composer's pictures (AttachTray.tsx, UPLOADS-SPEC F1f part 2): the 44 px + button, the hidden inputs, the
+   touch sheet's two rows, the tray of 72 px tiles (64 at 344) scrolling sideways inside itself, the lines under it, the
+   description sheet, the room list's "uploading" line and the drop overlay.
+   Why: the page must never scroll sideways with ten tiles, and every tile, X, + and SEND stays on screen at 344 to 1440
+   (e2e/files.mjs measures them). How to tell it works: e2e/files.mjs. Stale when: the composer's markup changes. */
+.attach-plus { flex: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-end;
+  background: var(--panel); border: 2px solid var(--line); color: var(--cream); font-size: 14px; cursor: pointer; padding: 0; margin: -10px 0 -4px -4px; }
+.attach-plus:hover { border-color: var(--accent); color: var(--accent); }
+.attach-plus:disabled { opacity: .5; cursor: default; }
+.attach-input { display: none; }
+
+.attach { min-width: 0; margin-bottom: 8px; }
+.attach-tray { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 6px; min-width: 0; overscroll-behavior-x: contain; }
+.attach-tile { flex: none; width: 72px; display: flex; flex-direction: column; gap: 3px; }
+.attach-thumb { position: relative; width: 72px; height: 72px; background: var(--panel); border: 2px solid var(--line); overflow: hidden; }
+.attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-thumb-empty { display: block; width: 100%; height: 100%; background: repeating-linear-gradient(45deg, var(--panel) 0 6px, var(--navy2) 6px 12px); }
+.attach-tile.is-ready .attach-thumb { border-color: var(--green); }
+.attach-tile.is-failed .attach-thumb, .attach-tile.is-expired .attach-thumb { border-color: var(--pink); }
+.attach-tile.is-failed img, .attach-tile.is-expired img { opacity: .45; }
+.attach-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0, 0, 0, .5); }
+.attach-bar > span { display: block; height: 100%; background: var(--accent); }
+.attach-x { position: absolute; top: 0; right: 0; width: 26px; height: 26px; padding: 0; border: 0; background: rgba(8, 10, 30, .78); color: var(--cream);
+  font-size: 12px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.attach-x:hover { color: var(--pink); }
+.attach-words { font-size: 10px; line-height: 1.3; color: var(--dim); overflow-wrap: anywhere; }
+.attach-tile.is-ready .attach-words { color: var(--green); }
+.attach-tile.is-failed .attach-words, .attach-tile.is-expired .attach-words { color: var(--pink); }
+.attach-alt { align-self: flex-start; font-size: 7px; background: none; border: 1px solid var(--line); color: var(--cream); padding: 4px 5px; cursor: pointer; }
+.attach-count { font-size: 7px; margin: 0 0 4px; }
+.attach-lines { display: flex; flex-direction: column; gap: 3px; }
+.attach-line { font-size: 12px; line-height: 1.4; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; overflow-wrap: anywhere; min-width: 0; }
+.attach-line > span { min-width: 0; }
+.attach-notice, .attach-failed { color: var(--pink); }
+.attach-day { color: var(--accent); }
+.attach-link { font-size: 7px; background: none; border: 1px solid var(--accent); color: var(--accent); padding: 4px 6px; cursor: pointer; }
+.attach-dismiss { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 0 4px; font-size: 12px; }
+.compose-wait { font-size: 12px; margin-top: 4px; }
+
+.attach-sheet-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(8, 10, 30, .72); display: flex; align-items: flex-end; justify-content: center; }
+.attach-sheet { width: 100%; max-width: 480px; background: var(--navy2); border-top: var(--bar) solid var(--line); padding: 14px 14px max(14px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 10px; }
+.attach-sheet-title { font-size: 9px; color: var(--accent); margin: 0 0 2px; }
+.attach-sheet-row { min-height: 52px; width: 100%; text-align: left; padding: 0 14px; background: var(--panel); border: 2px solid var(--line); color: var(--cream); font-size: 10px; cursor: pointer; }
+.attach-sheet-cancel { min-height: 44px; }
+
+.attach-alt-sheet { gap: 10px; }
+.attach-alt-title { color: var(--accent); }
+.attach-alt-text { width: 100%; resize: vertical; background: var(--navy); border: 2px solid var(--line); color: var(--cream); font: 15px/1.4 var(--font-body); padding: 8px 10px; }
+.attach-alt-count { text-align: right; }
+
+.uploading-line { display: block; flex-basis: 100%; font-size: 11px; color: var(--accent); padding-left: 16px; line-height: 1.3; }
+.roomlink:has(.uploading-line) { flex-wrap: wrap; }
+
+.roomview.is-dropping { position: relative; }
+.drop-overlay { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; pointer-events: none;
+  background: rgba(20, 24, 58, .82); border: 3px dashed var(--accent); }
+.drop-overlay span { color: var(--accent); font-size: 12px; padding: 0 20px; text-align: center; }
+
+@media (max-width: 360px) {
+  .attach-tile, .attach-thumb { width: 64px; }
+  .attach-thumb { height: 64px; }
+}
+@media (pointer: coarse) {
+  .attach-x { width: 32px; height: 32px; }
+  .attach-alt, .attach-link { min-height: 36px; padding: 6px 8px; }
+  .attach-dismiss { min-width: 36px; min-height: 36px; }
+}
