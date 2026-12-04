@@ -10,6 +10,7 @@
 // How to tell it works: docs/docs.test.ts, core/route-table.test.ts, core/edge-run3.test.ts, rooms/delete-doors.test.ts.
 // MODEL-DOCS-SPEC CAD1a: the plugin takes `models` (app.ts, from BuildAppOptions.models) and hands it to createDoc, which
 // refuses kind `model` while it is off (models/off.test.ts). The model routes themselves are models/routes.ts's.
+// MODEL-DOCS-SPEC CAD1d: the list's DocSummary.model too only while it is on (models/off.test.ts).
 // What makes it stale: a new doc route (D4a's edits, versions and compact, D5b's shares
 // and discussion), D4b's MCP tools (they call the same service functions).
 import type { FastifyInstance } from "fastify";
@@ -36,7 +37,7 @@ export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: 
       config: agents(),
       schema: { querystring: { type: "object", additionalProperties: false, properties: { kind: str } } },
     },
-    async (req) => listDocs(ctx, req.actor!, req.params.id, { kind: req.query.kind }),
+    async (req) => listDocs(ctx, req.actor!, req.params.id, { kind: req.query.kind, models: opts.models === true }),
   );
 
   app.post<{ Params: { id: string }; Body: CreateDocRequest }>(

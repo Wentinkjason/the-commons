@@ -2,6 +2,7 @@
 // application/octet-stream, never JSON; X-Commons on every write), 204s, and a refusal carrying the API's sentence,
 // `received` and `retryAfter` (from the body, else the Retry-After header; a non-JSON 502 still refuses).
 // Why: the API's routes are built in parallel; this pins the web's side to the spec's words.
+// F1g: F1d's and F1e's routes (read, describe, remove, restore, the room's switch, the admin's) and the byte addresses.
 // How to tell it works: `npm test -w apps/web`. What makes it stale: F1c's routes changing as built.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "./errors";
@@ -61,6 +62,42 @@ describe("files-http: the F1c routes", () => {
     expect(seen[4].body).toBe("{}");
     expect(seen[5].body).toBe('{"alt":"a sketch"}');
     expect(seen[7].headers).toEqual({ "X-Commons": "1" });
+  });
+  it("F1g: F1d's and F1e's routes, each method, path and body (X-Commons on every write)", async () => {
+    const seen = fakeFetch((s) => (s.method === "DELETE" || s.url.endsWith("/remove") ? new Response(null, { status: 204 }) : json(200, { ok: s.url })));
+    await httpFiles.getFile("f 1");
+    await httpFiles.describeFile("f1", "the wrist mount");
+    await httpFiles.removeFile("f1");
+    await httpFiles.removeFile("f1", { reason: "Wrong part", report: true });
+    await httpFiles.restoreFile("f1");
+    await httpFiles.setRoomFiles("r1", "mods");
+    await httpFiles.adminFilesUsage();
+    await httpFiles.adminGetFile("f1");
+    await httpFiles.adminRemoveFile("f1", "not allowed here");
+    await httpFiles.adminHoldFile("f1", "looking");
+    await httpFiles.adminReleaseFile("f1");
+    expect(seen.map((s) => `${s.method} ${s.url} ${typeof s.body === "string" ? s.body : ""}`.trim())).toEqual([
+      "GET /api/v1/files/f%201",
+      'PATCH /api/v1/files/f1 {"alt":"the wrist mount"}',
+      "DELETE /api/v1/files/f1 {}",
+      'DELETE /api/v1/files/f1 {"reason":"Wrong part","report":true}',
+      "POST /api/v1/files/f1/restore",
+      'PATCH /api/v1/rooms/r1/settings {"files":{"who":"mods"}}',
+      "GET /api/v1/admin/files/usage",
+      "GET /api/v1/admin/files/f1",
+      'POST /api/v1/admin/files/f1/remove {"reason":"not allowed here"}',
+      'POST /api/v1/admin/files/f1/hold {"reason":"looking"}',
+      "POST /api/v1/admin/files/f1/release",
+    ]);
+    expect(seen.filter((s) => s.method !== "GET").every((s) => s.headers["X-Commons"] === "1")).toBe(true);
+  });
+  it("F1g: the byte addresses are on the app's origin, /api/v1/files/<id>/..., download only on content", () => {
+    expect(httpFiles.fileUrl("f1", "thumb")).toBe("/api/v1/files/f1/thumb");
+    expect(httpFiles.fileUrl("f1", "content")).toBe("/api/v1/files/f1/content");
+    expect(httpFiles.fileUrl("f1", "content", { download: true })).toBe("/api/v1/files/f1/content?download=1");
+    expect(httpFiles.fileUrl("f1", "thumb", { download: true })).toBe("/api/v1/files/f1/thumb");
+    expect(httpFiles.adminFileUrl("f1", "content")).toBe("/api/v1/admin/files/f1/content");
+    expect(httpApi.fileUrl).toBe(httpFiles.fileUrl);
   });
   it("a refusal carries the sentence, received and retryAfter", async () => {
     fakeFetch(() => json(409, { error: "This upload is at byte 1024. Continue from there.", received: 1024 }));

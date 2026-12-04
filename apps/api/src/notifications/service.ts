@@ -19,7 +19,9 @@
 // (registerNotificationView); `mention` is this file's; a kind with no builder shows {id, kind, createdAt, readAt} only.
 // Every row is written by notifications/write.ts addressMembers (canNotify). Tests: core/seams.test.ts.
 // UPLOADS-SPEC F1d (2026-12-03): a mention of a message with pictures carries `pictures: <count>` (ready, not held) only
-// while the row is open to its reader, and nothing else about a file (files/attach.test.ts).
+// while the row is open to its reader, and nothing else about a file (files/attach.test.ts). Files off after on (owner's
+// decision 2026-12-03, item 6): toViews takes NotificationViewOpts ({files}, from ctx via viewOptsOf) for every builder,
+// and a mention carries no `pictures` while files are off (files/off-views.test.ts).
 // Works when: notifications.test.ts and notifications/agents.test.ts pass. Stale when: a new read scope (visibleSql
 // changes with it), or the payload shape written in chat/service.ts changes without this reader changing with it.
 import { and, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
@@ -82,7 +84,11 @@ export function recipientWhere(actor: Actor): SQL {
  * boards/comments.ts (B6, 2026-12-03); M2a registers moderation from its own file.
  * A builder returns one view per row, in the order given.
  */
-export type NotificationViewBuilder = (db: Db, rows: NotificationRow[]) => Promise<NotificationView[]>;
+export type NotificationViewBuilder = (db: Db, rows: NotificationRow[], opts: NotificationViewOpts) => Promise<NotificationView[]>;
+/** What a builder may need from the app beyond its database: whether files are on (ctx.files; item 6, 2026-12-03). */
+export interface NotificationViewOpts { files: boolean }
+/** The options for this app's views, from its ctx. */
+export const viewOptsOf = (ctx: Pick<Ctx, "files">): NotificationViewOpts => ({ files: !!ctx.files });
 const viewBuilders = new Map<string, NotificationViewBuilder>();
 
 /** Register the view builder for `kind`; returns its unregister function. One builder a kind. */
@@ -103,7 +109,7 @@ export const baseView = (r: NotificationRow): NotificationView => ({
 });
 
 /** Rows (any recipients, any kinds) -> views, in row order, each kind through its builder (above). */
-export async function toViews(db: Db, rows: NotificationRow[]): Promise<NotificationView[]> {
+export async function toViews(db: Db, rows: NotificationRow[], opts: NotificationViewOpts): Promise<NotificationView[]> {
   if (!rows.length) return [];
   const out: NotificationView[] = rows.map(baseView);
   const byKind = new Map<string, number[]>();
@@ -114,7 +120,7 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
     else byKind.set(r.kind, [i]);
   });
   for (const [kind, idx] of byKind) {
-    const views = await viewBuilders.get(kind)!(db, idx.map((i) => rows[i]));
+    const views = await viewBuilders.get(kind)!(db, idx.map((i) => rows[i]), opts);
     idx.forEach((rowIndex, j) => { out[rowIndex] = views[j]; });
   }
   return out;
@@ -126,7 +132,7 @@ export async function toViews(db: Db, rows: NotificationRow[]): Promise<Notifica
  * the messages themselves, and the mentioners' CURRENT names (so a rename shows up; a deleted account reads "(gone)"
  * like message authors do).
  */
-async function mentionViews(db: Db, rows: NotificationRow[]): Promise<NotificationView[]> {
+async function mentionViews(db: Db, rows: NotificationRow[], opts: NotificationViewOpts): Promise<NotificationView[]> {
   if (!rows.length) return [];
   const parsed = rows.map((r) => parsePayload(r.payload));
   const recipients = rows.map(recipientOf);
@@ -167,9 +173,10 @@ async function mentionViews(db: Db, rows: NotificationRow[]): Promise<Notificati
       .where(and(inArray(messages.id, messageIds), isNull(messages.deletedAt)));
     for (const m of ms) live.set(`${m.roomId}:${m.id}`, m.body);
   }
-  // UPLOADS-SPEC F1d: how many pictures the message carries (ready, not held), shown only on a row open to its reader.
+  // UPLOADS-SPEC F1d: how many pictures the message carries (ready, not held), shown only on a row open to its reader,
+  // and never while files are off (owner's decision 2026-12-03, item 6: not counted, not read).
   const pictures = new Map<string, number>();
-  if (live.size) {
+  if (live.size && opts.files) {
     const counts = await db
       .select({ messageId: files.unitId, n: sql<number>`count(*)::int`.mapWith(Number) })
       .from(files)
@@ -263,7 +270,7 @@ export async function listNotifications(
     .limit(limit + 1);
   const page = rows.slice(0, limit);
   return {
-    notifications: await toViews(ctx.db, page),
+    notifications: await toViews(ctx.db, page, viewOptsOf(ctx)),
     unread: await unreadCount(ctx.db, actor),
     hasMore: rows.length > limit,
   };
@@ -300,7 +307,7 @@ export async function markNotificationsRead(
 export async function publishCreated(ctx: Ctx, rows: NotificationRow[]): Promise<void> {
   if (!rows.length) return;
   try {
-    const views = await toViews(ctx.db, rows);
+    const views = await toViews(ctx.db, rows, viewOptsOf(ctx));
     const at = nowOf(ctx).toISOString();
     for (let i = 0; i < rows.length; i++) {
       const to = recipientOf(rows[i]);

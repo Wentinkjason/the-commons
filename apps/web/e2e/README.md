@@ -1,7 +1,21 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `dice.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `models.mjs`
+(2026-12-03, MODEL-DOCS-SPEC CAD1d, the model page: two people watch an agent's builds drawn in a room, the source badge,
+a failed build over the dimmed last mesh, scrubbing with the arrival bar, keep, Chrome's download equal to the walker's
+copy, removal, privacy and hostile files, five widths, reduced motion, WebGL off, three only on a model page, the API
+restarted with models off showing nothing, mock mode. It prints MODELS PASS with CAD1c part 2 on the API (MODELS
+PARTIAL, exit 2, with a list, against an API without it); headless Chrome with no WebGL 2 is restarted on SwiftShader,
+and it says so). Before
+it, `dice.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `files.mjs` grew
+UPLOADS-SPEC F1g (2026-12-03, MOCK mode only; the real-API half waits for HTTP_FILES_READY): ten sent pictures draw as
+four squares with "+6"; the viewer ("2 / 10", focus kept inside, arrows, Esc, the back button), DOWNLOAD saving
+picture-<8 hex>.jpg, REMOVE with its dialog, the undo bar and UNDO, REMOVE NOW; the delete confirm's "...and its 9
+pictures."; a content request failed once recovers by itself; the seeded removed tile; the member panel's FILES line and
+switch; the bell's file.removed line; the viewer and the mod's dialog at 344 to 1440; REMOVE AND REPORT; the DM cover;
+/admin/files (`--mockups` adds files-feed, files-viewer, files-admin at 390 and 1440 and files-remove-390). Before it `dice.mjs`
 (2026-12-03, TABLETOP-SPEC T1b: `/roll 2d6+3` lands on the other person's tab live as a roll line whose faces add up;
 `/roll 31d6` says "Up to 30 dice in one roll." and keeps the text; chat reading "rolled 1d20: 20" stays chat; the dice
 sheet builds and rolls 1d20+5 adv, one die struck; the line has no edit, delete or reaction; at 344, 390, 768, 1024 and

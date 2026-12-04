@@ -348,7 +348,10 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
         <section className="doc-preview" aria-label="Preview">
           {meta && meta.kind !== "markdown" ? (
             <p className="muted">
-              {meta.kind === "mermaid" ? "This is a diagram's source (Mermaid). Drawings come in a later update; for now edit its text." : "This is a chart's source (Vega-Lite JSON). Drawings come in a later update; for now edit its text."}
+              {meta.kind === "mermaid" ? "This is a diagram's source (Mermaid). Drawings come in a later update; for now edit its text."
+                : meta.kind === "chart" ? "This is a chart's source (Vega-Lite JSON). Drawings come in a later update; for now edit its text."
+                // A model doc opened as text (models off: it reads `Text`, and nothing of models shows) and anything newer.
+                : "Plain text. There's no preview for it."}
             </p>
           ) : preview.trim() ? (
             <MarkdownView className="md" text={preview} />

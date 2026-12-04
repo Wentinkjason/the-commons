@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { PublicRoom, Room } from "@commons/shared";
 import { api } from "../api/client";
-import { mergePublicPages, publicRoomMeta } from "../live/public-rooms";
+import { browseSubtitle, mergePublicPages, publicRoomMeta } from "../live/public-rooms";
+import { useFilesOn } from "./RoomFiles"; // UPLOADS-SPEC F1g: the subtitle says files too while they are on
 import { joinPublicRoom } from "../live/join-room";
 import type { Refusal } from "./refusal-help";
 import { RefusalText } from "./RefusalText";
@@ -23,6 +24,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
   onOpen: (roomId: string) => void;
   onOpenRooms: () => void;
 }) {
+  const filesOn = useFilesOn();
   const [rooms, setRooms] = useState<PublicRoom[]>();
   const [next, setNext] = useState<string>();
   const [error, setError] = useState<Refusal>();
@@ -67,7 +69,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
       <header className="roomhead">
         <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
         <span className="name pix">BROWSE ROOMS</span>
-        <span className="desc">Public rooms: anyone signed in can join and read everything said in them.</span>
+        <span className="desc">{browseSubtitle(filesOn)}</span>
       </header>
       <div className="browse-body">
         {error && <p className="form-error" role="alert"><RefusalText r={error} /></p>}

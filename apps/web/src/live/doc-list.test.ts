@@ -30,4 +30,16 @@ describe("doc list events", () => {
     expect(applyDocEvent(list, "r1", ev("doc.created", { id: "d9" }, "r2"))).toEqual({ list, reread: false });
     expect(applyDocEvent(list, "r1", ev("card.created", { id: "d1" }))).toEqual({ list, reread: false });
   });
+
+  // MODEL-DOCS-SPEC CAD1d: `MODEL · build 14 · 2 min ago` follows model.build with no request.
+  it("a ready model.build moves a model row's latest build on; never backwards, never a row without a summary (models off)", () => {
+    const models: DocSummary[] = [{ ...row("m1", "Bracket", 3, "2026-12-03T10:00:00Z"), kind: "model", model: { lang: "cadquery", latestNumber: 4, latestAt: "x" } }, { ...row("m2", "Off", 1, "2026-12-03T09:00:00Z"), kind: "model" }];
+    const b = (n: number, state = "ready", docId = "m1") => ({ docId, build: { id: `b${n}`, docId, number: n, state, readyAt: `at${n}` } });
+    const step = applyDocEvent(models, "r1", ev("model.build", b(5)));
+    expect(step.list![0].model).toEqual({ lang: "cadquery", latestNumber: 5, latestAt: "at5" });
+    expect(applyDocEvent(step.list, "r1", ev("model.build", b(3))).list).toBe(step.list);
+    expect(applyDocEvent(step.list, "r1", ev("model.build", b(6, "failed"))).list).toBe(step.list);
+    expect(applyDocEvent(step.list, "r1", ev("model.build", b(9, "ready", "m2"))).list).toBe(step.list);
+    expect(applyDocEvent(step.list, "r1", ev("model.build", b(9), "r2")).list).toBe(step.list);
+  });
 });

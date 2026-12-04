@@ -38,11 +38,17 @@
 // PHASE3-SPEC B1 (2026-12-02): "client-only" means a line this feed DREW (join, leave, public/private:
 // live/system-lines.ts isClientLine). A STORED system line, hidden or not, is a server message like any chat message: it
 // anchors, may be the read marker and the "scroll up" cursor (live/room-feed.stored.test.ts).
-import type { MentionRef, MessagePage, MessageView, Reaction, RoomMember, RoomUpdatedEvent } from "@commons/shared";
+// UPLOADS-SPEC F1g (2026-12-03): file.removed, file.restored and file.updated swap one picture of a message (replayed on
+// a message a page in flight brings, like an edit), and setFile puts my own removal's stub (with its undo), a restore's
+// answer or a description's answer in its place.
+import {
+  isRemovedFile, type FileRemovedEvent, type FileRestoredEvent, type FileUpdatedEvent, type FileView, type MentionRef, type MessagePage,
+  type MessageView, type Reaction, type RoomMember, type RoomUpdatedEvent,
+} from "@commons/shared";
 import { visibilityLine } from "./public-rooms";
 import type { CommonsApi, LiveEvent } from "../api/client";
 import { ApiRequestError } from "../api/errors";
-import { applyEdit, applyReactions, before, foldPage, insertSorted } from "./messages";
+import { applyEdit, applyFile, applyReactions, before, foldPage, insertSorted } from "./messages";
 import { isClientLine } from "./system-lines";
 
 export interface FeedState {
@@ -88,6 +94,8 @@ export interface RoomFeed {
   edit(m: MessageView, body: string): Promise<void>;
   /** Test crew run 3 (UX 1): delete a message (mine, or anyone's as the room's owner or a mod; the API decides). */
   remove(m: MessageView): Promise<void>;
+  /** UPLOADS-SPEC F1g: one picture of a message replaced by an answer I got (my removal's stub, a restore, a description). */
+  setFile(messageId: string, file: FileView): void;
   stop(): void;
 }
 
@@ -288,6 +296,24 @@ export function openRoomFeed(opts: {
         system: { kind: ev.event, actor },
       };
       if (!belowRange(line)) setMessages(insertSorted(state.messages, line), "live");
+    } else if (ev.event === "file.removed") {
+      // UPLOADS-SPEC F1g: the tile becomes its stub (as everyone reads it: no undo, no reason; the remover's own answer
+      // carries those, through setFile).
+      const d = ev.data as FileRemovedEvent;
+      if (d.unit?.type !== "message") return;
+      update(d.unit.id, (x) => applyFile(x, d.fileId, (v) => (isRemovedFile(v) ? v : { id: d.fileId, roomId: d.roomId, removed: { by: d.by, at: ev.at, canRestore: false } })), now);
+    } else if (ev.event === "file.restored") {
+      const d = ev.data as FileRestoredEvent;
+      if (d.unit?.type !== "message") return;
+      update(d.unit.id, (x) => applyFile(x, d.file.id, () => d.file), now);
+    } else if (ev.event === "file.updated") {
+      const d = ev.data as FileUpdatedEvent;
+      if (d.unit?.type !== "message") return;
+      update(d.unit.id, (x) => applyFile(x, d.fileId, (v) => {
+        if (isRemovedFile(v)) return v;
+        const { alt: _old, ...rest } = v;
+        return d.alt ? { ...rest, alt: d.alt } : rest;
+      }), now);
     } else if (ev.event === "room.updated") {
       // Public rooms (2026-12-02): "This room is now public / private", drawn from the event like join lines (the API
       // stores none of these: B1's stored kinds are boards, cards and docs only, and join, leave and visibility lines
@@ -397,6 +423,11 @@ export function openRoomFeed(opts: {
       await api.deleteMessage(m.id);
       if (stopped) return;
       update(m.id, (x) => applyEdit(x, x, true), ++tick);
+    },
+
+    setFile(messageId, file) {
+      if (stopped) return;
+      update(messageId, (x) => applyFile(x, file.id, () => file), ++tick);
     },
 
     stop() {

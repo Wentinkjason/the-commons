@@ -367,8 +367,13 @@ describe("B6: who is notified", () => {
     t += 1000;
     let [mine] = (await bell(b)).filter((x) => !x.readAt);
     expect([mine.commentId, mine.by?.id]).toEqual([fresh.id, a.id]);
+    const rowId = mine.id;
     ok(await req(a, "DELETE", `card-comments/${fresh.id}`), 204);
-    [mine] = (await bell(b)).filter((x) => !x.readAt);
+    // Mention edges (2026-12-03): nothing it could point at is left, so it no longer counts as unread
+    // (notifications/write.ts withdrawCommentNotices); listed still, pointing nowhere.
+    expect((await bell(b)).filter((x) => !x.readAt)).toEqual([]);
+    mine = (await bell(b)).find((x) => x.id === rowId)!;
+    expect(mine.readAt).toBeDefined();
     expect(mine.commentId).toBeUndefined();
     expect(mine.excerpt).toBeUndefined();
     expect(mine.by?.id).toBe(a.id);
@@ -390,6 +395,7 @@ describe("B6: who is notified", () => {
     [mine] = await bell(b);
     expect(mine).toEqual({
       id: mine.id, kind: "card.comment", createdAt: mine.createdAt,
+      readAt: expect.any(String), // mention edges (2026-12-03): nothing left to point at, so no longer unread
       roomId: card.roomId, roomName: expect.any(String), boardId: card.boardId, cardId: card.id, cardNumber: card.number, cardTitle: card.title,
       by: expect.objectContaining({ id: a.id }),
     }); // still open (the card is there), with no comment id and no text
@@ -703,10 +709,11 @@ describe("B6: edit, history and delete", () => {
     refused(await as(ment.key, "GET", `cards/${hidden.id}`), 404, CARD_NOT_FOUND);
     refused(await as(ment.key, "GET", `cards/${hidden.id}/comments`), 404, CARD_NOT_FOUND);
     expect(ok<BoardView>(await as(ment.key, "GET", `boards/${board.board.id}`)).cards).toEqual([]);
-    // Its notification stays listed, closed: no title, no text, no id of anything.
+    // Its notification stays listed, closed: no title, no text, no id of anything. Mention edges (2026-12-03): and no
+    // longer unread, so it wakes no wait for nothing (notifications/write.ts withdrawCommentNotices).
     const mine = await botBell(ment);
     expect(mine).toHaveLength(1);
-    expect(mine[0]).toEqual({ id: mine[0].id, kind: "card.mention", createdAt: mine[0].createdAt, closed: true });
+    expect(mine[0]).toEqual({ id: mine[0].id, kind: "card.mention", createdAt: mine[0].createdAt, readAt: new Date(t).toISOString(), closed: true });
     expect(JSON.stringify(ok(await as(ment.key, "GET", "notifications")))).not.toContain("HIDE-ME");
     // People still see the thread as tombstones; the text is out of the row and in the history; the count dropped.
     expect((await thread(b, hidden.id)).comments.map((c) => [c.body, c.deleted])).toEqual([["", true], ["", true]]);
@@ -860,7 +867,7 @@ describe("B6: the loop guard, paging, guests and the buckets", () => {
     } finally {
       await small.close();
     }
-  });
+  }, 60_000); // 31 comments in a row; past 5 s under a full suite (12/03 ship run and two builders saw it time out)
 
   it("the comment count on the board: live comments only, the same for every reader who sees the card", async () => {
     const { a, b, board, open, since, ment } = await scene();

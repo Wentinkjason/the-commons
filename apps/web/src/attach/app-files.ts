@@ -96,7 +96,8 @@ export function createAppFiles(deps: AppFilesDeps): AppFiles {
     loadConfig() {
       if (config) return Promise.resolve(config);
       if (!asking) {
-        asking = deps.api.filesConfig().then(
+        // Through a promise, so even an API without the call (a test's fake) answers "off" instead of throwing in a render.
+        asking = Promise.resolve().then(() => deps.api.filesConfig()).then(
           (c) => { if (!ended) { config = c; tell(); } return c; },
           // No answer: off for now (the + button stays away), and asked again next time a composer opens.
           () => { asking = undefined; return OFF; },

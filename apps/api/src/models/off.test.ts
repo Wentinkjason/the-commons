@@ -2,9 +2,10 @@
 // {enabled: false}) every registered model route, and the HEAD beside the download, answers the edge's 404 `Not found`
 // after the 401 for a signed-out caller, to a person and to an agent key alike; D1b's create refuses kind `model` with
 // "Models aren't turned on here" (and still refuses canvas); a model doc already in the database still reads as text
-// through GET /docs/:id, for a person and for an agent in the room. With models on, every route answers (none 501 since
-// CAD1c part 2), and a model is created. modelsFromEnv reads MODELS_ENABLED as server.ts (default off) and
-// dev-server.ts (default on) do, and MODELS_DISK_PATH and MODELS_SITE_MAX_BYTES (part 2).
+// through GET /docs/:id, for a person and for an agent in the room, and the room's list carries no DocSummary.model
+// (CAD1d: the web shows a model doc as text then). With models on, every route answers (none 501 since CAD1c part 2),
+// and a model is created. modelsFromEnv reads MODELS_ENABLED as server.ts (default off) and dev-server.ts (default
+// on) do, and MODELS_DISK_PATH and MODELS_SITE_MAX_BYTES (part 2).
 // Why: the routes are always registered (so the route table, delete-doors and this walk can name them), off must look
 // like nothing is there, and production stays off until CAD1's browser check and the owner's hand check pass.
 // How to tell it works: `npm test -w apps/api -- models/off` (PGlite, app.inject). The routes walked are read from the
@@ -15,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MODEL_SENTENCES, SESSION_COOKIE, type CreatedAgentKey, type Doc } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
-import { docs } from "../db/schema.js";
+import { docs, modelDocs } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
@@ -158,6 +159,15 @@ for (const [name, models] of [["no BuildAppOptions.models", undefined], ["{enabl
 
     it("GET /docs/:id on a model doc still works (text is text)", async () => {
       await modelDocReads(w);
+    });
+
+    it("CAD1d: the room's list carries no DocSummary.model, even for a doc with a model row (nothing of models shows)", async () => {
+      await db.insert(modelDocs).values({ docId: w.modelDocId, roomId: w.roomId, lang: "cadquery", createdAt: new Date() })
+        .onConflictDoNothing();
+      const list = (await w.o.req("GET", `rooms/${w.roomId}/docs`)).json() as { docs: { id: string; kind: string; model?: unknown }[] };
+      const row = list.docs.find((d) => d.id === w.modelDocId);
+      expect(row?.kind).toBe("model");
+      expect(row && "model" in row).toBe(false);
     });
   });
 }

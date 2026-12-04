@@ -11,8 +11,21 @@
 // B6 (2026-12-03): `unit` writes one unit_mentions row per target (a card comment's explicit mentions from a person
 // who is not a guest: boards/comments.ts), the rows core/access.ts unitVisibleSql reads. D5a's message and share
 // grants write theirs through the same option.
-// What makes it stale: a new kind of addressing row (add its option here, never a second writer).
+// Mention edges (2026-12-03, outside review: "a wait-until-you-are-mentioned hook rots the first time a mention is ...
+// deleted before delivery"): withdrawMessageNotices and withdrawCommentNotices take, in the deleting transaction, the
+// UNREAD notices whose only news was the message or comment just removed out of the unread count: read_at is set to
+// the delete's time. Before, such a notice stayed unread with nothing to show: it kept the bell's count up and woke an
+// agent's next wait (chat/wait.ts "notified while away", and `unreadNotifications` on every answer) to read nothing.
+// The row itself stays listed exactly as PHASE1 S5 and B6 already show it (closed, or open on a card with no comment
+// and no text: "a removed one points nowhere"), so a person's list keeps its record and nothing is deleted. Chosen over
+// deleting the rows because the specs and their tests keep a removed item's row listed. No text is involved either
+// way: the views never showed a deleted body. Rows only, no live event: an open bell drops the count at its next
+// GET /notifications (as after any re-sync).
+// Tests: notifications/mention-edges.test.ts.
+// What makes it stale: a new kind of addressing row (add its option here, never a second writer), or a notification
+// kind that points at something deletable (give it a withdraw rule here).
 import type { Actor, NotificationKind } from "@commons/shared";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { messageMentions, notifications, unitMentions } from "../db/schema.js";
 import { keyOf, type Tx } from "../core/common.js";
 import { stamp, type Clocked } from "../core/clock.js";
@@ -78,4 +91,48 @@ export async function addressMembers(
     })),
   ).returning();
   return { written, created };
+}
+
+/**
+ * Mention edges: a chat message was deleted (chat/service.ts deleteMessage, in its transaction): its unread `mention`
+ * notices are taken out of the unread count (read_at = the delete's time); the rows stay listed, closed, no text.
+ * Ids compared lower-cased, as the room purge does (rows from before chat canonicalised its ids).
+ */
+export async function withdrawMessageNotices(tx: Tx, clock: Clocked, messageId: string): Promise<void> {
+  await tx.update(notifications).set({ readAt: stamp(clock) }).where(and(
+    eq(notifications.kind, "mention"), isNull(notifications.readAt),
+    sql`lower(${notifications.payload}->>'messageId') = ${messageId.toLowerCase()}`,
+  ));
+}
+
+/**
+ * Mention edges: a card comment was removed (boards/comments.ts deleteComment, in its transaction, after the row is
+ * marked deleted). Unread notices about this card that now point at nothing are taken out of the unread count
+ * (read_at = the delete's time; the rows stay listed as B6 shows them):
+ *   - a `card.mention` written for (or moved to) this comment: the mention itself is gone. (If it had absorbed an
+ *     unread card.comment when it was moved, that news goes with it; the next comment tells the follower again.)
+ *   - a `card.comment` with no comment left to show: no comment on the card, not removed, by someone other than its
+ *     reader, at or after the one it was written for (the same "newest since" rule its view uses,
+ *     commentNoticeViews). One that still has such a comment stays unread, and its view points at that one.
+ */
+export async function withdrawCommentNotices(tx: Tx, clock: Clocked, cardId: string, commentId: string): Promise<void> {
+  const id = commentId.toLowerCase();
+  const card = cardId.toLowerCase();
+  const at = stamp(clock);
+  await tx.update(notifications).set({ readAt: at }).where(and(
+    eq(notifications.kind, "card.mention"), isNull(notifications.readAt),
+    sql`lower(${notifications.payload}->>'commentId') = ${id}`,
+  ));
+  await tx.update(notifications).set({ readAt: at }).where(and(
+    eq(notifications.kind, "card.comment"), isNull(notifications.readAt),
+    sql`lower(${notifications.payload}->>'cardId') = ${card}`,
+    sql`not exists (
+      select 1 from card_comments c
+      where c.card_id = ${card}::uuid and c.deleted_at is null
+        and c.seq >= coalesce(
+          (select f.seq from card_comments f where f.id::text = lower(${notifications.payload}->>'commentId')), 0)
+        and not (c.author_type = 'user' and c.author_id is not distinct from ${notifications.userId})
+        and not (c.author_type = 'agent' and c.author_id is not distinct from ${notifications.agentId})
+    )`,
+  ));
 }

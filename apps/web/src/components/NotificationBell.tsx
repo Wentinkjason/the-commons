@@ -16,7 +16,11 @@
 // card.comment ("<who> commented on card #n in <room>: <the comment>"); a click opens the card, where the thread is.
 // B6 followers (2026-12-03): card.comment now also reaches the card's maker and earlier commenters, not only assignees;
 // its line says what happened ("commented on card #n"), never why you were told, so it reads right for each of them.
+// UPLOADS-SPEC F1g (2026-12-03): kind file.removed reads "A mod removed your picture in #room: <reason>" (the site's admin
+// likewise; opening it lands in the room); a mention of a message with pictures and no text reads "sent a picture" /
+// "sent 3 pictures" (attach/feed-rules.ts).
 import type { NotificationView } from "@commons/shared";
+import { fileRemovedLine, sentPictures } from "../attach/feed-rules";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -28,6 +32,7 @@ const PAGE = 30;
 
 /** One line of text for a notification; plain strings only. `did` is what happened, by kind (B5: an assignment). */
 function line(n: NotificationView): { who: string; did: string; where: string; text?: string } {
+  if (n.kind === "file.removed") return fileRemovedLine(n);
   const assigned = n.kind === "card.assigned";
   const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
   if (!n.roomId) {
@@ -37,6 +42,7 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   const where = n.dm ? "a direct message" : `#${n.roomName ?? "a room"}`;
   if (assigned) return { who: n.by?.name ?? "Someone", did: `assigned you card #${n.cardNumber ?? "?"} in`, where, text: n.cardTitle };
   if (onCard) return { who: n.by?.name ?? "Someone", did: `${onCard} card #${n.cardNumber ?? "?"} in`, where, text: n.excerpt ?? n.cardTitle };
+  if (!n.excerpt && n.pictures) return { who: n.by?.name ?? "Someone", did: `${sentPictures(n.pictures)} in`, where };
   return { who: n.by?.name ?? "Someone", did: "mentioned you in", where, text: n.excerpt };
 }
 

@@ -77,7 +77,7 @@ import { HttpError } from "../errors.js";
 import { ROOM_NOT_FOUND, canonId, isUuid, requireActor, type Ctx } from "../core/common.js";
 import { visibleSql } from "../core/access.js";
 import { loadCursorKeys, openCursorFor, sealCursor, type CursorKeys } from "./cursor.js";
-import type { Clocked } from "../core/clock.js";
+import { nowOf, type Clocked } from "../core/clock.js";
 import { AGENT_LIMITS, type AgentLimits } from "../core/limits.js";
 import type { AgentAccessReason, EventBus } from "../live/bus.js";
 import { INVALID_KEY } from "../agents/auth.js";
@@ -385,8 +385,9 @@ async function withUnread(db: Db, waits: MessageWaits, actor: Actor, result: Wai
 }
 
 /** The answer for these rows: each as its page shows it, one WaitRoom per room (a DM named for the other member). */
-async function answer(db: Db, actor: Actor, rows: MessageRow[], cursor: string, seal: (seq: number) => string): Promise<WaitResult> {
+async function answer(ctx: Ctx, actor: Actor, rows: MessageRow[], cursor: string, seal: (seq: number) => string): Promise<WaitResult> {
   if (!rows.length) return { messages: [], rooms: [], cursor };
+  const db = ctx.db;
   const roomIds = [...new Set(rows.map((m) => m.roomId))];
   const found = await db.select().from(rooms).where(inArray(rooms.id, roomIds));
   // withDmPeers names a DM for the other member; only id, name and dm are read back (visibility and unread are unused).
@@ -399,7 +400,8 @@ async function answer(db: Db, actor: Actor, rows: MessageRow[], cursor: string, 
     const s = byId.get(id);
     return s ? [{ id, name: s.name, ...(s.dm ? { dm: true } : {}) }] : [];
   });
-  return { messages: await messageViews(db, actor, rows), rooms: waitRooms, cursor: seal(Number(rows[rows.length - 1].seq)) };
+  // ctx carries the files switch: no `attachments` while files are off (owner's decision 2026-12-03, item 6).
+  return { messages: await messageViews(ctx, actor, rows, nowOf(ctx)), rooms: waitRooms, cursor: seal(Number(rows[rows.length - 1].seq)) };
 }
 
 /**
@@ -427,7 +429,7 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   const given = rawCursor!;
   // B6: every 200 answer goes out through withUnread (the count, and the "notified while away" flag cleared).
   const empty = (): Promise<WaitResult> => withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: given });
-  const reply = async (rows: MessageRow[]) => withUnread(ctx.db, waits, actor, await answer(ctx.db, actor, rows, given, seal));
+  const reply = async (rows: MessageRow[]) => withUnread(ctx.db, waits, actor, await answer(ctx, actor, rows, given, seal));
 
   if (seconds === 0) {
     // A check, not a wait (A4b repair): no registry, so it holds none of the agent's slots and releases none of its

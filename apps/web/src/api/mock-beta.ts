@@ -103,7 +103,11 @@ export function mockBeta(deps: { me: () => Me; requireSession: () => void; wait:
       if (!inv.revoked) { inv.revoked = true; inv.view.revokedAt = new Date().toISOString(); }
       return viewOf(inv);
     },
-    async sendReport(req: SendReportRequest): Promise<SentReport> {
+    /**
+     * UPLOADS-SPEC F1g: `roomId` is the room of the file a report names (mock.ts checks `fileId` against the files first,
+     * as the API does, and passes its room); both are kept on the report as ids. `by` overrides the sender (a seeded one).
+     */
+    async sendReport(req: SendReportRequest, file?: { roomId: string; by?: { id: string; name: string } }): Promise<SentReport> {
       await deps.wait(); deps.requireSession();
       const problem = reportTextProblem(req.body);
       if (problem) throw new ApiRequestError(400, problem);
@@ -115,10 +119,19 @@ export function mockBeta(deps: { me: () => Me; requireSession: () => void; wait:
       const page = req.page?.trim().split(/[?#]/, 1)[0];
       const r: ReportView = {
         id: `rep_${++seq}`, body: req.body.trim(), ...(page ? { page } : {}), ...(req.appVersion ? { appVersion: req.appVersion } : {}),
-        createdAt: new Date(now).toISOString(), by: { id: me.id, name: me.displayName },
+        createdAt: new Date(now).toISOString(), by: file?.by ?? { id: me.id, name: me.displayName },
+        ...(req.fileId && file ? { fileId: req.fileId, roomId: file.roomId } : {}),
       };
       reports.push(r);
       return { id: r.id, createdAt: r.createdAt };
+    },
+    /** F1g: a report seeded with the mock's files on (a member's SOMETHING WRONG? on a picture), outside the hourly count. */
+    seedReport(r: Omit<ReportView, "id">): void {
+      reports.push({ id: `rep_${++seq}`, ...r });
+    },
+    /** F1g: whether an open report names this file (its bytes are kept; the admin may look). */
+    fileReported(fileId: string): boolean {
+      return reports.some((r) => r.fileId === fileId && !r.closedAt);
     },
     async listReports(state: "open" | "closed" | "all" = "open"): Promise<ReportsPage> {
       await deps.wait(); admin();

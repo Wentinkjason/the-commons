@@ -38,13 +38,18 @@
 // Phase 3 C0b (2026-12-02, PHASE3-SPEC "C0b" seams): postMessage writes its mention and notification rows through
 // notifications/write.ts addressMembers (which asks canNotify for each target) and runs chat/hooks.ts's post hooks
 // (validate, in-transaction, after-commit); deleteMessage runs the delete hooks in its transaction (core/seams.test.ts,
-// notifications/can-notify.test.ts).
+// notifications/can-notify.test.ts). Mention edges (2026-12-03): deleteMessage also takes the message's UNREAD
+// mention notices out of the unread count in its transaction (notifications/write.ts withdrawMessageNotices: they stay
+// listed, closed, and no longer wake a wait; notifications/mention-edges.test.ts).
 // UPLOADS-SPEC F1d (2026-12-03): postMessage takes `attachments` (files/attach.ts: the shape here, the rows FOR UPDATE in
 // its transaction before the message-order lock, stamped after the insert; refused as an unknown field while files are
 // off), a body may be empty when there is at least one (an edit likewise while the message has a live one), and
 // deleteMessage removes the message's ready files in its transaction (markers after the commit). Every builder of a
 // MessageView here (messageViews for the pages and the wait, postMessage's 201 and message.created, editMessage's two
 // answers and message.edited) adds `attachments` through files/views.ts attachmentsFor (files/attach.test.ts).
+// Files off after on (owner's decision 2026-12-03, PLAN.md item 6): attachmentsFor gets ctx (its `files` is the switch)
+// and gives none while off, so every builder above leaves `attachments` out; an edit may then no longer empty a body on
+// the strength of a hidden picture (files/off-views.test.ts).
 // Phase 3 B1 (2026-12-02, PHASE3-SPEC "B1"): a stored system line (messages.kind 'system', written only by
 // chat/system-lines.ts postSystemLine) pages and waits like any message (toView draws it from its `system`, or as hidden);
 // edit, delete and react on one are 409 SYSTEM_LINE_FIXED for everyone (chat/system-lines.test.ts).
@@ -70,7 +75,7 @@ import { excerptOf, publishCreated, type NotificationRow } from "../notification
 import { reserveReaction, reserveWrite } from "../core/limits.js";
 import { saveRevision } from "../audit/service.js";
 import { nowOf, stamp } from "../core/clock.js";
-import { addressMembers } from "../notifications/write.js";
+import { addressMembers, withdrawMessageNotices } from "../notifications/write.js";
 import { postHookRun, runDeleteHooks } from "./hooks.js";
 import {
   assertMayAttach, attachmentIds, hasLiveAttachment, lockAttachments, removeWithMessage, stampAttachments, writeGoneMarkers,
@@ -291,7 +296,7 @@ export async function listMessages(
   // Run 3 (UX 21): the next page's cursor, under the same name. Forward pages are newest-first too, so it is the FIRST
   // item; taking the last one (as paging back does) re-read two of every three messages.
   const next = hasMore && page.length ? (forward ? page[0].id : page[page.length - 1].id) : undefined;
-  return { messages: await messageViews(ctx.db, actor, page, nowOf(ctx)), hasMore, ...(next ? { next } : {}) };
+  return { messages: await messageViews(ctx, actor, page, nowOf(ctx)), hasMore, ...(next ? { next } : {}) };
 }
 
 /**
@@ -300,13 +305,17 @@ export async function listMessages(
  * One builder for the pages and A4b's wait (chat/wait.ts), so a waited message reads exactly as the page shows it
  * (chat/wait.test.ts compares them). Rows may come from several rooms (a wait): parents are checked room by room.
  */
-export async function messageViews(db: Db, actor: Actor, rows: MessageRow[], now: Date = new Date()): Promise<MessageView[]> {
+export async function messageViews(
+  ctx: Pick<Ctx, "db" | "files">, actor: Actor, rows: MessageRow[], now: Date = new Date(),
+): Promise<MessageView[]> {
+  const db = ctx.db;
   const live = rows.filter((m) => !m.deletedAt).map((m) => m.id);
   const authors = await loadAuthors(db, rows.map((m) => ({ type: m.authorType, id: m.authorId })));
   const tallies = await loadTallies(db, live);
   const agentMentions = await loadAgentMentions(db, live);
-  // F1d: the files on each live message, as this viewer reads them (an agent: {id, kind, size} per ready file).
-  const attached = await attachmentsFor(db, actor, rows.filter((m) => !m.deletedAt && !isSystemRow(m)).map((m) => m.id), now);
+  // F1d: the files on each live message, as this viewer reads them (an agent: {id, kind, size} per ready file); none
+  // while files are off (ctx.files, the owner's decision 2026-12-03 item 6).
+  const attached = await attachmentsFor(ctx, actor, rows.filter((m) => !m.deletedAt && !isSystemRow(m)).map((m) => m.id), now);
   const viewer = keyOf(actor);
   const hidden = new Set<string>();
   for (const roomId of new Set(rows.map((m) => m.roomId))) {
@@ -527,7 +536,7 @@ export async function postMessage(
   slot.done(); // A5a: a person's post lets the room's agents post again
   const mentionedAgents = addressed.filter((m) => m.type === "agent").map((m) => m.id).sort();
   // F1d: every attached file is ready, so the room's event and the 201 read alike (no stub, nobody's reason).
-  const attached = attaching.length ? await attachmentsFor(ctx.db, null, [msg.id], nowOf(ctx)) : undefined;
+  const attached = attaching.length ? await attachmentsFor(ctx, null, [msg.id], nowOf(ctx)) : undefined;
   const view: MessageView = { ...withAttachments(withAgentMentions(toView(msg, author), mentionedAgents), attached?.get(msg.id)), reactions: [] };
   await publish(ctx, { event: "message.created", roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, msg));
   await publishCreated(ctx, created);
@@ -563,8 +572,9 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   if (keyOf({ type: msg.authorType, id: msg.authorId }) !== keyOf(actor)) throw new HttpError(403, "You can only edit your own messages");
   await assertCan(ctx.db, member, "edit", nowOf(ctx));
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
-  // F1d: a body may be empty while the message has a live attachment.
-  const body = typeof input.body === "string" && isBlankText(input.body.trim()) && (await hasLiveAttachment(ctx.db, msg.id))
+  // F1d: a body may be empty while the message has a live attachment (and files are on: with files off its pictures
+  // show nowhere, so an emptied body would leave a blank message; owner's decision 2026-12-03 item 6).
+  const body = typeof input.body === "string" && isBlankText(input.body.trim()) && !!ctx.files && (await hasLiveAttachment(ctx.db, msg.id))
     ? ""
     : messageBody(input.body, "Message is empty (delete it instead)");
   // Nothing changed (same text, maybe re-padded): no editedAt, no audit row, no event -- like a repeat reaction or
@@ -575,7 +585,7 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
       loadTallies(ctx.db, [msg.id]),
       hiddenParents(ctx.db, actor, msg.roomId, msg.replyTo ? [msg.replyTo] : []),
       loadAgentMentions(ctx.db, [msg.id]),
-      attachmentsFor(ctx.db, actor, [msg.id], nowOf(ctx)), // F1d: as the editor reads them
+      attachmentsFor(ctx, actor, [msg.id], nowOf(ctx)), // F1d: as the editor reads them (none while files are off)
     ]);
     const view = withAttachments(withAgentMentions(toView(msg, author), agentMentions.get(msg.id)), attached.get(msg.id));
     return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
@@ -598,8 +608,8 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   // F1d: the room's event carries the files as the room reads them (a stub says who and when only); the answer as the
   // editor reads them.
   const [forRoom, forMe] = await Promise.all([
-    attachmentsFor(ctx.db, null, [msg.id], nowOf(ctx)),
-    attachmentsFor(ctx.db, actor, [msg.id], nowOf(ctx)),
+    attachmentsFor(ctx, null, [msg.id], nowOf(ctx)),
+    attachmentsFor(ctx, actor, [msg.id], nowOf(ctx)),
   ]);
   // Event omits `reactions` so clients merging it keep their own (viewer-specific) reaction state.
   await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: withAttachments(bare, forRoom.get(msg.id)), at: eventAt(ctx) }, await metaOf(ctx, updated));
@@ -623,6 +633,7 @@ export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, m
     // UPLOADS-SPEC F1d: the message's ready files go with it (removed, purge due now, no undo), after the message row.
     removedFiles = await removeWithMessage(tx, ctx, actor, msg.id);
     await runDeleteHooks(tx, ctx, { actor, message: u }); // PHASE3-SPEC C0b: D5a deletes the message's grants here
+    await withdrawMessageNotices(tx, ctx, msg.id); // mention edges: its unread mention notices stop counting (notifications/write.ts)
     await audit(tx, ctx, actor, "message.delete", meta, msg.roomId, `message:${msg.id}`);
     return u;
   });

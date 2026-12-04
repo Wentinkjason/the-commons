@@ -8,8 +8,10 @@
 // JOIN, the tag changing live on the other member's screen).
 // What makes it stale: the API's warning sentence (PUBLIC_ROOM_WARNING, shared) or RoomUpdatedEvent changing, or Phase 3
 // B1's stored system lines (then the feed should read the stored line instead of drawing one).
+// UPLOADS-SPEC F1g (2026-12-03): with files on, the notice, the confirm and BROWSE's subtitle say files too (`files`:
+// whether this person's files config is on; off, every sentence is as it was).
 import {
-  PUBLIC_ROOM_WARNING,
+  FILES_SENTENCES, PUBLIC_ROOM_WARNING,
   type MessageView, type PublicRoom, type Room, type RoomSummary, type RoomUpdatedEvent, type RoomVisibility,
 } from "@commons/shared";
 
@@ -37,11 +39,11 @@ export function wentPublic(before: RoomSummary[] | undefined, after: RoomSummary
  * The page's notice when rooms of mine went public and no feed line showed it (the room wasn't open, or the tab missed
  * the event): who can now read what. `private` only arises for the open room's missed change.
  */
-export function visibilityNotice(names: string[], v: RoomVisibility): string {
+export function visibilityNotice(names: string[], v: RoomVisibility, files = false): string {
   const rooms = names.map((n) => `#${n}`).join(", ");
   const are = names.length === 1 ? "is" : "are";
   return v === "public"
-    ? `${rooms} ${are} now public: anyone signed in can find ${names.length === 1 ? "it" : "them"} under BROWSE ROOMS, join, and read everything already said.`
+    ? `${rooms} ${are} now public: anyone signed in can find ${names.length === 1 ? "it" : "them"} under BROWSE ROOMS, join, and read everything already said${files ? " and see every file" : ""}.`
     : `${rooms} ${are} now private: everyone already in stays, and new people need an invite.`;
 }
 
@@ -70,11 +72,13 @@ export function visibilityTagTitle(v: RoomVisibility): string {
 }
 
 /** What the owner's MAKE PUBLIC confirm says: the API's own sentence, then what it means here. */
-export function makePublicWarning(roomName: string): string[] {
+export function makePublicWarning(roomName: string, files = false): string[] {
   return [
     `${PUBLIC_ROOM_WARNING}.`,
     `Anyone signed in can find #${roomName} under BROWSE ROOMS and join it without an invite, and they will see every message already in it, not only new ones.`,
     "You can make it private again at any time: everyone already in stays, and nobody new can join.",
+    // F1e: making it public sets who can add files to the owner and mods, in the same step.
+    ...(files ? [FILES_SENTENCES.publicFilesLine] : []),
   ];
 }
 
@@ -100,6 +104,10 @@ export function publicRoomMeta(r: Pick<PublicRoom, "memberCount" | "agentCount" 
   const agents = r.agentCount ? ` · ${r.agentCount} agent${r.agentCount === 1 ? "" : "s"}` : "";
   return `${people}${agents} · active ${ago(r.lastActivityAt, now)}`;
 }
+
+/** BROWSE ROOMS' subtitle. */
+export const browseSubtitle = (files = false) =>
+  `Public rooms: anyone signed in can join and read everything said in them${files ? " and see every file in them" : ""}.`;
 
 /** Pages of the list joined in order, each room once (a later page never repeats one, but a reload might). */
 export function mergePublicPages(prev: PublicRoom[], next: PublicRoom[]): PublicRoom[] {

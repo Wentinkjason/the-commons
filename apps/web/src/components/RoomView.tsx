@@ -56,7 +56,15 @@ import { RoomOptions } from "./LeaveRoom";
 // "DROP TO ADD TO #room". The draft (with its reply target) is attach/draft.ts's now: a kept reply comes back once its
 // message is in the feed.
 import { DropOverlay, useAppFiles, useRoomDrop } from "./AttachTray";
-import { picturesNote } from "../attach/attach-rules";
+// UPLOADS-SPEC F1g (2026-12-03): a message's pictures in the feed (MessagePictures.tsx), the viewer (PictureViewer.tsx),
+// the remover's "You removed a picture. UNDO (58 min)" over the composer, SOMETHING WRONG? on a picture, and the DM
+// cover lifting once I've written in the DM.
+import { MessagePictures, uncoverDm, type PicturesContext } from "./MessagePictures";
+import { PictureViewer } from "./PictureViewer";
+import { ReportBox } from "./ReportProblem";
+import { YOU_REMOVED, undoLabel, undoMinutes } from "../attach/feed-rules";
+import { useAuth } from "../auth";
+import { isRemovedFile, type FileView, type RemoveFileRequest } from "@commons/shared";
 import { linkPieces } from "./linkify";
 import { Link } from "react-router-dom";
 import { RoomTabs } from "./RoomTabs";
@@ -202,10 +210,17 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
   const readRef = useRef(onRead);
   readRef.current = onRead;
   const files = useAppFiles();
+  const filesOn = !!files?.enabled(); // F1g: pictures draw only while files are on (owner decision 2026-12-03 22:58)
   const addPictures = useRef<((list: ArrayLike<File>) => void) | undefined>();
   const drop = useRoomDrop(files?.enabled() ? (list) => addPictures.current?.(list) : undefined);
   // A reply kept in the draft whose message isn't in the feed yet: set once its page arrives.
   const pendingReply = useRef<string>();
+  // F1g: the open viewer (a message and one of its pictures), my removal's undo, a picture being reported.
+  const [viewing, setViewing] = useState<{ messageId: string; fileId: string }>();
+  const [undo, setUndo] = useState<{ messageId: string; fileId: string; until: string }>();
+  const [reporting, setReporting] = useState<string>();
+  const [, tickUndo] = useState(0);
+  const { recheckMe } = useAuth();
 
   const nearBottom = () => {
     const el = feed.current;
@@ -295,7 +310,47 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     const f = sendFeed.current;
     if (!f) throw new Error("This room isn't open.");
     await f.send(body, reply, mentions, attachments);
+    if (room.dm) uncoverDm(meId, room.id); // F1g: this device has written here, so the other person's pictures show
   }
+
+  // F1g: a picture's file view replaced (a failed load found it removed, a restore, a description).
+  const setFile = (messageId: string, f: FileView) => ctl.current?.setFile(messageId, f);
+  const pictures: PicturesContext = {
+    meId, roomId: room.id, dm: room.dm,
+    onFile: setFile,
+    onOpen: (messageId, fileId) => setViewing({ messageId, fileId }),
+    onReport: (fileId) => setReporting(fileId),
+    onRestored: (messageId, f) => { setFile(messageId, f); setUndo((u) => (u?.fileId === f.id ? undefined : u)); },
+    onSignedOut: () => void recheckMe(),
+  };
+  /** REMOVE went through: my own stub (with its undo, when there is one) replaces the picture, and the bar offers UNDO. */
+  async function removed(messageId: string, fileId: string, req: RemoveFileRequest) {
+    setViewing(undefined);
+    try {
+      const v = await api.getFile(fileId);
+      setFile(messageId, v);
+      if (isRemovedFile(v) && v.removed.canRestore && v.removed.restoreUntil && !req.now && !req.report) setUndo({ messageId, fileId, until: v.removed.restoreUntil });
+    } catch { /* the live file.removed already swapped the tile */ }
+  }
+  async function undoRemove() {
+    const u = undo;
+    if (!u) return;
+    try {
+      setFile(u.messageId, await api.restoreFile(u.fileId));
+    } catch { /* the hour is over, or the message went: the tile says what is true */ }
+    setUndo(undefined);
+  }
+  const undoLeft = undo ? undoMinutes(undo.until) : 0;
+  useEffect(() => {
+    if (!undo) return;
+    const t = setInterval(() => tickUndo((x) => x + 1), 30_000);
+    return () => clearInterval(t);
+  }, [undo]);
+  const viewed = viewing ? byId.get(viewing.messageId) : undefined;
+  const viewedLive = !!viewed && !viewed.deleted && !!viewed.attachments?.some((a) => a.id === viewing?.fileId && !isRemovedFile(a));
+  // F1g: a deleted message (or my picture removed elsewhere, or the room gone) closes an open viewer.
+  useEffect(() => { if (viewing && !loading && !viewedLive) setViewing(undefined); }, [viewing, viewedLive, loading]);
+  useEffect(() => { setViewing(undefined); setUndo(undefined); setReporting(undefined); }, [room.id]);
 
   useEffect(() => {
     const id = pendingReply.current;
@@ -412,9 +467,10 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
                   ) : (
                     <div className="body">{m.deleted ? <i className="muted">message deleted</i> : renderBody(m.body, members, meId, m.agentMentions)}</div>
                   )}
-                  {/* F1f part 2: until F1g draws them, a message's pictures are named, so a pictures-only message is
-                      never an empty bubble. */}
-                  {!m.deleted && !!m.attachments?.length && <div className="msg-pictures muted small">{picturesNote(m.attachments.length)}</div>}
+                  {/* F1g: the message's pictures (a pictures-only message is never an empty bubble). */}
+                  {/* Owner decision 2026-12-03 22:58 (PLAN.md item 6): with files switched off, a message shows no picture
+                      entries and no removed stubs, whatever the view carries. */}
+                  {filesOn && !m.deleted && !!m.attachments?.length && <MessagePictures m={m} authorName={shown.name} ctx={pictures} />}
                   {!!m.reactions?.length && (
                     <div className="reactions">
                       {m.reactions.map((r) => (
@@ -453,6 +509,21 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
       {deleting && (
         <DeleteMessageDialog m={deleting} mine={isMine(deleting, meId)} dm={room.dm}
           onDelete={() => ctl.current?.remove(deleting) ?? Promise.resolve()} onClose={() => setDeleting(undefined)} />
+      )}
+      {viewing && viewed && viewedLive && (
+        <PictureViewer attachments={viewed.attachments ?? []} fileId={viewing.fileId} authorName={authorShown(viewed.author, authors).name}
+          postedAt={viewed.createdAt} room={{ name: room.name, dm: room.dm, dmWithName: room.dmWith?.name, myRole: room.myRole }} meId={meId}
+          onClose={() => setViewing(undefined)} onShow={(fileId) => setViewing({ messageId: viewed.id, fileId })}
+          onFile={(f) => setFile(viewed.id, f)} onRemoved={(fileId, req) => void removed(viewed.id, fileId, req)}
+          onReport={(fileId) => { setViewing(undefined); setReporting(fileId); }} />
+      )}
+      {reporting && <ReportBox fileId={reporting} onClose={() => setReporting(undefined)} />}
+      {undo && undoLeft > 0 && (
+        <div className="undo-bar" role="status">
+          <span>{YOU_REMOVED}</span>
+          <button type="button" className="pic-btn pix" onClick={() => void undoRemove()}>{undoLabel(undoLeft)}</button>
+          <button type="button" className="iconbtn" onClick={() => setUndo(undefined)} aria-label="Dismiss">✕</button>
+        </div>
       )}
       <div className="typing" aria-live="polite">{typingLine}</div>
       <Composer

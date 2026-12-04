@@ -8,10 +8,13 @@
 // joins, the tag changes live on the other screen, MAKE PRIVATE hides it from a third person); the words are
 // live/public-rooms.ts (unit-tested).
 // What makes it stale: rooms getting a settings page (move the switch there), or the API's rule changing.
+// UPLOADS-SPEC F1g (2026-12-03): with files on, the confirm adds "Only you and the mods can add files until you change that
+// in room settings." (the API sets the room's switch to mods in the same step).
 import { useEffect, useId, useRef, useState } from "react";
 import type { Room, RoomVisibility } from "@commons/shared";
 import { api } from "../api/client";
 import { makePublicWarning, visibilityTag, visibilityTagTitle } from "../live/public-rooms";
+import { useFilesOn } from "./RoomFiles";
 
 /** The header tag: PUBLIC or PRIVATE (none in a DM). */
 /**
@@ -41,7 +44,7 @@ export function MakePublicDialog({ roomId, roomName, onCancel, onDone }: {
   const cancel = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const textId = useId();
-  const words = makePublicWarning(roomName);
+  const words = makePublicWarning(roomName, useFilesOn()); // F1g: "Only you and the mods can add files..." while files are on
 
   useEffect(() => { cancel.current?.focus(); }, []); // the safe choice has focus
   useEffect(() => {

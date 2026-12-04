@@ -1,6 +1,6 @@
-// What: the browser check for UPLOADS-SPEC F1f part 2 (the composer's pictures), in MOCK mode only (the real API's
-// files stay off in the web until F1d attaches and F1h's gate passes: api/client.ts HTTP_FILES_READY). Not `npm test`.
-// Steps (a subset of the spec's "The browser check: files.mjs", the rest lands with F1g and against the real API):
+// What: the browser check for UPLOADS-SPEC F1f part 2 (the composer's pictures) and F1g (the feed, the viewer, removal),
+// in MOCK mode only (the real API's files stay off in the web until F1h's gate passes: api/client.ts HTTP_FILES_READY,
+// the owner's switch). Not `npm test`. The spec's steps run against the real API are NOT here yet (see the README).
 //  0. files OFF (the default): no + button, and a pasted picture still says F0's sentence.
 //  1. files ON (localStorage commons.mock.files = "1"): the + (44 px, "Add pictures") opens the file chooser; three
 //     pictures (a big JPEG that is shrunk, a PNG screenshot sent as it is, a WebP the web converts) go RESIZING…,
@@ -8,21 +8,27 @@
 //     who-sees line shows. A GIF gets its "coming soon" sentence and no tile.
 //  2. X on a READY tile takes it out (and out of the draft).
 //  3. A reload keeps the text and rebuilds the READY tiles from the draft.
-//  4. A picture picked, then another room opened mid-upload: the room list reads "1 picture uploading" for the first
-//     room, and back there the picture is READY (the queue lives in the app).
-//  5. At 344, 390, 768, 1024 and 1440 px with ten tiles: no sideways page scroll; every tile (scrolled into the tray's
-//     view), its X, the + and SEND wholly on screen; the eleventh pick gets the API's sentence and no tile; the
-//     description sheet (+ ALT) on screen and SAVE marks the tile; on a touch screen (390, 344) + opens the two-row
-//     sheet, PHOTO LIBRARY and TAKE A PHOTO on screen; dragging files over the room shows DROP TO ADD TO #room only
-//     from 768. Screenshots of the tray at 390 and 1440.
-//  6. SEND attaches: the message shows its text and "(10 pictures)", the tray empties, the draft forgets them.
+//  4. Another room opened mid-upload: the room list reads "1 picture uploading"; back there the picture is READY.
+//  5. Five widths with ten tiles: no sideways scroll; tiles, X, + and SEND on screen; the description and touch sheets;
+//     the drop overlay only from 768. Screenshots of the tray at 390 and 1440.
+//  6. SEND attaches: the message draws four squares, the last reading "+6"; the tray and the draft empty.
+//  7. (F1g) The viewer: "2 / 10", focus inside, arrows, Tab kept inside, Esc, the back button; DOWNLOAD saves picture-<8 hex>.<ext>.
+//  8. (F1g) REMOVE my picture: the dialog's words and buttons, the tile's words, the undo bar, UNDO; REMOVE NOW leaves no
+//     undo; the delete confirm says "...and its 9 pictures."
+//  9. (F1g) Seeded pictures (#hand-project): a content request forced to fail once says "Couldn't load this picture. TAP
+//     TO TRY AGAIN" and recovers by itself; the removed tile "Picture removed by a mod".
+// 10-11. The member panel's agents line, FILES line and the owner's switch (saved); the bell's file.removed line.
+// 12. Five widths: the pictures, the viewer's buttons and the mod's remove dialog wholly on screen, no sideways scroll.
+// 13. The owner removes Sam's picture: a reason is required; REMOVE AND REPORT TO THE SITE'S ADMIN; no undo.
+// 14. A DM: "Picture from Sam. SHOW", then the picture.  15. /admin/files: instruction, numbers, LOOK, SHOW PICTURE,
+//     HOLD, RELEASE; five widths.
 // Binds NO fixed ports (a free ephemeral port, the protected list skipped), throwaway Chrome profiles only (through
 // lib/chrome.mjs, via load-screen.mjs). Stops only what it started.
 // Run:   node apps/web/e2e/files.mjs [--mockups]   (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output: with --mockups, docs/mockups/files-tray-390.png and files-tray-1440.png (else a temp folder).
+// Output: with --mockups, docs/mockups/files-{tray,feed,viewer,admin}-{390,1440}.png and files-remove-390.png.
 // Prints "FILES PASS" or "FILES FAIL: ...".
-// How to tell it works: it prints FILES PASS. Stale when: the tray's markup (.attach-tile, .attach-x, .attach-plus,
-// data-words) or its words change, or F1g draws the pictures in the feed (the "(n pictures)" note goes).
+// How to tell it works: it prints FILES PASS. Stale when: the tray's or the pictures' markup (.attach-*, .pic-*, .viewer*,
+// .pic-dialog, .adm-file) or words change, the mock's seeds change, or HTTP_FILES_READY flips (then add the real-API run).
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -278,14 +284,270 @@ async function filesOn(base) {
   await page.setViewport({ width: 1280, height: 860 });
   await sleep(200);
   await page.click(".compose .send");
-  await page.waitForFunction(() => [...document.querySelectorAll(".msg")].some((m) => m.textContent.includes("two from the bench") && m.querySelector(".msg-pictures")?.textContent === "(10 pictures)"));
+  // F1g: the message draws its pictures: four squares, the last reading "+6".
+  await page.waitForFunction(() => [...document.querySelectorAll(".msg")].some((m) => m.textContent.includes("two from the bench")
+    && m.querySelectorAll(".pics-grid .pic-tile").length === 4 && m.querySelector(".pic-more")?.textContent === "+6"));
   await page.waitForFunction(() => !document.querySelector(".attach-tile"));
   await sleep(450);
   const d = await draftOf(page);
   if (d && (d.uploads.length || d.text)) throw new Error(`the draft kept what was sent: ${JSON.stringify(d)}`);
-  log("6. SEND: the message shows its text and \"(10 pictures)\", the tray is empty, the draft forgot them");
+  log("6. SEND: the message shows its text and its ten pictures as four squares with \"+6\", the tray is empty, the draft forgot them");
+  await feedAndViewer(page);
   const errs = errors.filter((e) => !/favicon/.test(e));
   if (errs.length) throw new Error(`browser errors:\n${errs.join("\n")}`);
+}
+
+// ------------------------------------------------------------------ F1g: the feed, the viewer, removal (my pictures)
+
+/** The message that says `text`, as a selector-friendly index among .msg articles. */
+const msgIndex = (page, text) => page.$$eval(".msg", (ms, t) => ms.findIndex((m) => m.textContent.includes(t)), text);
+const viewerState = (page) => page.evaluate(() => {
+  const v = document.querySelector(".viewer");
+  return v ? { count: v.querySelector(".viewer-count")?.textContent, img: v.querySelector(".viewer-stage img")?.getAttribute("src") ?? null } : null;
+});
+/** Every listed element wholly inside the viewport (and the page not scrolling sideways). */
+const onScreen = (page, sels) => page.evaluate((list) => {
+  const vw = innerWidth; const vh = innerHeight;
+  const out = [];
+  for (const s of list) {
+    const els = [...document.querySelectorAll(s)];
+    if (!els.length) { out.push(`${s} (missing)`); continue; }
+    for (const el of els) { const r = el.getBoundingClientRect(); if (!(r.left >= -0.5 && r.right <= vw + 0.5 && r.top >= -0.5 && r.bottom <= vh + 0.5 && r.width > 0)) out.push(`${s} ${JSON.stringify({ l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) })}`); }
+  }
+  return { out, sideways: document.documentElement.scrollWidth > vw + 0.5 };
+}, sels);
+
+async function feedAndViewer(page) {
+  const i = await msgIndex(page, "two from the bench");
+  const square = async (n) => (await page.$$(".msg"))[i].$$(".pic-open").then((b) => b[n]);
+
+  // The viewer: "2 / 10", the arrow key moves, Esc closes; the phone's back button closes it and stays in the room.
+  await (await square(1)).click();
+  await page.waitForSelector(".viewer");
+  let v = await viewerState(page);
+  if (v?.count !== "2 / 10") throw new Error(`the viewer opened at ${JSON.stringify(v)}, not "2 / 10"`);
+  const focusIn = await page.evaluate(() => document.querySelector(".viewer").contains(document.activeElement));
+  if (!focusIn) throw new Error("the viewer's focus isn't inside it");
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => document.querySelector(".viewer-count")?.textContent === "3 / 10");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(() => document.querySelector(".viewer-count")?.textContent === "1 / 10");
+  // Tab stays inside the dialog.
+  for (let k = 0; k < 8; k++) await page.keyboard.press("Tab");
+  if (!(await page.evaluate(() => document.querySelector(".viewer").contains(document.activeElement)))) throw new Error("Tab left the viewer");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".viewer"));
+  await (await square(0)).click();
+  await page.waitForSelector(".viewer");
+  await page.goBack();
+  await page.waitForFunction(() => !document.querySelector(".viewer"));
+  if (!page.url().endsWith(ROOM)) throw new Error(`the back button left the room: ${page.url()}`);
+  await sleep(300);
+  if (await page.$(".viewer")) throw new Error("the viewer came back after the back button");
+  log("7. the viewer: opened at \"2 / 10\", focus inside, the arrows moved (3 / 10, 1 / 10), Tab stayed inside, Esc closed it, the back button closed it and stayed in the room");
+
+  // DOWNLOAD saves picture-<8 hex>.<ext>.
+  const dl = tmp("download");
+  const cdp = await page.target().createCDPSession();
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dl });
+  await (await square(0)).click();
+  await page.waitForSelector(".viewer");
+  const want = await page.$eval(".viewer-actions a", (a) => a.getAttribute("download"));
+  if (!/^picture-[0-9a-f]{8}$/.test(want)) throw new Error(`DOWNLOAD's name is "${want}"`);
+  await page.click(".viewer-actions a");
+  const { readdirSync } = await import("node:fs");
+  let saved = [];
+  for (let k = 0; k < 40 && !saved.some((f) => !f.endsWith(".crdownload")); k++) { await sleep(150); saved = readdirSync(dl); }
+  const file = saved.find((f) => !f.endsWith(".crdownload"));
+  if (!file || !file.startsWith(want)) throw new Error(`DOWNLOAD saved ${JSON.stringify(saved)} (wanted ${want}.*)`);
+  log(`7. DOWNLOAD saved "${file}"`);
+
+  // REMOVE (mine): the dialog's words, the tile's words, the undo bar; UNDO brings it back; REMOVE NOW leaves no undo.
+  await page.click(".viewer-actions .pic-danger");
+  await page.waitForSelector(".pic-dialog");
+  const dlg = await page.$eval(".pic-dialog", (d) => ({ text: d.textContent, buttons: [...d.querySelectorAll("button")].map((b) => b.textContent), why: !!d.querySelector("textarea") }));
+  if (!dlg.text.includes("Remove this picture? It disappears for everyone now. Copies are destroyed within the hour unless the site's admin has been asked to look at it.")) throw new Error(`the remove dialog says: ${dlg.text}`);
+  if (JSON.stringify(dlg.buttons) !== JSON.stringify(["REMOVE", "REMOVE NOW (NO UNDO)", "CANCEL"]) || dlg.why) throw new Error(`my own picture's dialog: ${JSON.stringify(dlg)}`);
+  await page.click(".pic-dialog .pic-danger");
+  await page.waitForFunction(() => !document.querySelector(".viewer"));
+  await page.waitForFunction((k) => document.querySelectorAll(".msg")[k].querySelector(".pic-removed")?.textContent.includes("Picture removed by the person who added it"), {}, i);
+  await page.waitForSelector(".undo-bar", { timeout: 5000 });
+  await page.waitForSelector(".pic-removed .pic-btn", { timeout: 5000 });
+  const bar = await page.$eval(".undo-bar", (b) => b.textContent);
+  if (!/^You removed a picture\.UNDO \((59|60) min\)✕$/.test(bar)) throw new Error(`the undo bar reads "${bar}"`);
+  const tileUndo = await page.$eval(".pic-removed .pic-btn", (b) => b.textContent);
+  await page.click(".undo-bar .pic-btn");
+  await page.waitForFunction((k) => !document.querySelectorAll(".msg")[k].querySelector(".pic-removed") && !document.querySelector(".undo-bar"), {}, i);
+  log(`8. REMOVE (mine): the dialog's words and REMOVE / REMOVE NOW (NO UNDO) / CANCEL; the tile read "Picture removed by the person who added it" with "${tileUndo}"; the bar "${bar.replace("✕", "")}"; UNDO put it back`);
+  await (await square(0)).click();
+  await page.waitForSelector(".viewer");
+  await page.click(".viewer-actions .pic-danger");
+  await page.waitForSelector(".pic-dialog");
+  await page.click(".pic-dialog .pic-danger:nth-of-type(2)");
+  await page.waitForFunction((k) => document.querySelectorAll(".msg")[k].querySelector(".pic-removed"), {}, i);
+  if (await page.$(".undo-bar") || await page.$(".pic-removed .pic-btn")) throw new Error("REMOVE NOW left an undo");
+  log("8. REMOVE NOW: the tile is removed and no undo is offered");
+
+  // Deleting the message: "...and its 9 pictures." (one is already removed); CANCEL.
+  const article = (await page.$$(".msg"))[i];
+  await article.hover();
+  const del = await article.$('button[aria-label^="Delete"]');
+  if (del) {
+    await del.click();
+    await page.waitForSelector(".delete-message");
+    const line = await page.$eval(".delete-message-pictures", (p) => p.textContent).catch(() => null);
+    if (line !== "...and its 9 pictures.") throw new Error(`the delete confirm's pictures line: "${line}"`);
+    await page.click(".delete-message .btn-ghost");
+    log(`8. the delete confirm says "${line}"`);
+  } else log("8. (no Delete button found on hover: the delete line is unit-tested)");
+}
+
+// ------------------------------------------------------------------ F1g: seeded pictures (someone else's), five widths
+
+async function seeded(base) {
+  const { page, errors } = await browserAt("seeded", { width: 1440, height: 900 });
+  await page.evaluateOnNewDocument(() => {
+    localStorage.setItem("commons.mock.files", "1");
+    // Every word a picture tile says, from the first paint (the failed load's line lasts only until its 2 s retry).
+    window.__tileWords = new Set();
+    addEventListener("DOMContentLoaded", () => new MutationObserver(() => {
+      for (const e of document.querySelectorAll(".pic-tile")) window.__tileWords.add(e.textContent);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true }));
+  });
+  // A content request forced to fail once: the tile asks, says "Couldn't load this picture", and recovers by itself.
+  await page.setRequestInterception(true);
+  let failedOnce = false;
+  const onRequest = (r) => {
+    if (r.isInterceptResolutionHandled?.()) return;
+    if (!failedOnce && r.url().endsWith("/art/commons-window.jpg")) { failedOnce = true; void r.abort("failed"); return; }
+    void r.continue();
+  };
+  page.on("request", onRequest);
+  await gotoReady(page, `${base}/r/r_hand`);
+  const seedPics = ".pics:has([data-file='5eed0000000000000000000000000002'])";
+  await page.waitForSelector(seedPics);
+  await page.$eval(seedPics, (e) => e.scrollIntoView({ block: "center" }));
+  await page.waitForFunction(() => [...window.__tileWords].some((w) => w.includes("Couldn't load this picture. TAP TO TRY AGAIN")), { timeout: 8000 })
+    .catch(() => { throw new Error(`the forced failure never said "Couldn't load this picture" (failed once: ${failedOnce})`); });
+  await page.waitForFunction(() => { const img = document.querySelector("[data-file='5eed0000000000000000000000000002'] img"); return img && img.complete && img.naturalWidth > 0; }, { timeout: 8000 });
+  log("9. a content request failed once: the tile said \"Couldn't load this picture. TAP TO TRY AGAIN\" and loaded by itself");
+  page.off("request", onRequest);
+  await page.setRequestInterception(false);
+
+  const tilesText = await page.$eval(seedPics, (e) => ({ n: e.querySelectorAll(".pic-tile").length, removed: e.querySelector(".pic-removed")?.textContent }));
+  if (tilesText.n !== 3 || !tilesText.removed?.startsWith("Picture removed by a mod")) throw new Error(`the seeded message: ${JSON.stringify(tilesText)}`);
+  log(`9. the seeded message: three squares, one reading "${tilesText.removed}"`);
+
+  // The room's files (owner): the FILES line and the switch.
+  const files = await page.$eval(".room-files", (e) => ({ line: e.querySelector(".room-files-line")?.textContent, choices: [...e.querySelectorAll(".room-files-choice")].map((c) => c.textContent) }));
+  if (!/^FILES [\d.]+ MB of 1 GB · yours [\d.]+ of 341 MB$/.test(files.line ?? "") || JSON.stringify(files.choices) !== JSON.stringify(["Members", "Owner and mods", "Nobody"])) throw new Error(`the room's files: ${JSON.stringify(files)}`);
+  const agentsLine = await page.$eval(".room-files-agents", (e) => e.textContent);
+  await page.click(".room-files-choice:nth-of-type(2) input");
+  await page.waitForFunction(() => document.querySelector(".room-files-choice:nth-of-type(2) input").checked && !document.querySelector(".room-files-who").disabled);
+  log(`10. member panel: "${agentsLine}", "${files.line}", the switch ${files.choices.join(" / ")}; Owner and mods saved`);
+
+  // The bell's file.removed line.
+  await page.click(".nbell-btn");
+  await page.waitForSelector(".nbell-panel");
+  const bell = await page.$$eval(".nbell-item", (els) => els.map((e) => e.querySelector(".nbell-line").textContent + ": " + (e.querySelector(".nbell-excerpt")?.textContent ?? "")));
+  if (!bell.some((l) => l.startsWith("A mod removed your picture in #workroom:: Blurry"))) throw new Error(`the bell: ${JSON.stringify(bell)}`);
+  await page.keyboard.press("Escape");
+  log(`11. the bell: "${bell.find((l) => l.startsWith("A mod")).replace("::", ":")}"`);
+
+  // Five widths: the feed's pictures, the viewer and the mod's remove dialog all on screen.
+  for (const width of WIDTHS) {
+    const touch = width < 768;
+    await page.setViewport({ width, height: width < 700 ? 844 : 900, isMobile: touch, hasTouch: touch });
+    await loadScreenGone(page);
+    await page.waitForSelector(seedPics);
+    await page.$eval(seedPics, (e) => e.scrollIntoView({ block: "center" }));
+    await sleep(300);
+    const feed = await onScreen(page, [`${seedPics} .pic-tile`]);
+    if (feed.sideways || feed.out.length) throw new Error(`${width}px: the feed's pictures: ${JSON.stringify(feed)}`);
+    if (SHOTS.has(width)) await page.screenshot({ path: join(outDir, `files-feed-${width}.png`) });
+    const press = (sel) => (touch ? page.tap(sel) : page.click(sel));
+    await press(`${seedPics} .pic-open`);
+    await page.waitForSelector(".viewer");
+    await page.waitForFunction(() => document.querySelector(".viewer-stage img")?.complete);
+    const vs = await onScreen(page, [".viewer-close", ".viewer-actions .btn", ".viewer-nav", ".viewer-count"]);
+    if (vs.sideways || vs.out.length) throw new Error(`${width}px: the viewer: ${JSON.stringify(vs)}`);
+    const count = (await viewerState(page)).count;
+    if (count !== "1 / 2") throw new Error(`${width}px: the viewer reads ${count}`);
+    if (SHOTS.has(width)) await page.screenshot({ path: join(outDir, `files-viewer-${width}.png`) });
+    await press(".viewer-actions .pic-danger");
+    await page.waitForSelector(".pic-dialog");
+    const ds = await onScreen(page, [".pic-dialog", ".pic-dialog textarea", ".pic-dialog-actions .btn"]);
+    if (ds.out.length) throw new Error(`${width}px: the remove dialog: ${JSON.stringify(ds)}`);
+    if (width === 390) await page.screenshot({ path: join(outDir, "files-remove-390.png") });
+    await press(".pic-dialog .btn-ghost");
+    await page.waitForFunction(() => !document.querySelector(".pic-dialog"));
+    await press(".viewer-close");
+    await page.waitForFunction(() => !document.querySelector(".viewer"));
+    log(`12. ${width}px: no sideways scroll; the pictures, the viewer's ${["CLOSE", "DOWNLOAD", "REMOVE", "SOMETHING WRONG?", "‹ ›"].join(", ")} and the mod's remove dialog wholly on screen`);
+  }
+
+  // The owner removes Sam's picture: a reason is required; REMOVE AND REPORT TO THE SITE'S ADMIN; no undo.
+  await page.setViewport({ width: 1440, height: 900, isMobile: false, hasTouch: false });
+  await loadScreenGone(page);
+  await page.waitForSelector(seedPics);
+  await page.click(`${seedPics} .pic-open`);
+  await page.waitForSelector(".viewer");
+  await page.click(".viewer-actions .pic-danger");
+  await page.waitForSelector(".pic-dialog");
+  const mod = await page.$eval(".pic-dialog", (d) => ({ text: d.textContent, buttons: [...d.querySelectorAll("button")].map((b) => b.textContent) }));
+  if (!mod.text.includes("Why? The person who added it will see this.") || JSON.stringify(mod.buttons) !== JSON.stringify(["REMOVE", "REMOVE NOW (NO UNDO)", "REMOVE AND REPORT TO THE SITE'S ADMIN", "CANCEL"])) throw new Error(`the mod's dialog: ${JSON.stringify(mod)}`);
+  await page.click(".pic-dialog .pic-danger");
+  await page.waitForFunction(() => document.querySelector(".pic-dialog .form-error")?.textContent === "Say why (3 to 500 characters). The person who added it will see it.");
+  await page.type(".pic-dialog textarea", "Wrong room for this one");
+  await page.click(".pic-dialog .pic-danger:nth-of-type(3)");
+  await page.waitForFunction(() => !document.querySelector(".viewer"));
+  await page.waitForFunction((s) => [...document.querySelectorAll(`${s} .pic-removed`)].length === 2, {}, seedPics);
+  if (await page.$(".undo-bar")) throw new Error("REMOVE AND REPORT offered an undo");
+  log("13. the owner on Sam's picture: \"Why? ...\" and REMOVE AND REPORT TO THE SITE'S ADMIN; no reason refused; reported, no undo");
+
+  // The DM cover: "Picture from Sam. SHOW", then the picture.
+  await page.goto(`${base}/r/r_dm_sam`);
+  await loadScreenGone(page);
+  await page.waitForSelector(".pics-covered");
+  const cover = await page.$eval(".pics-covered", (e) => e.textContent);
+  if (cover !== "Picture from Sam.SHOW") throw new Error(`the DM cover reads "${cover}"`);
+  if (await page.$(".pics-covered img")) throw new Error("the DM cover shows the picture");
+  await page.click(".pics-covered .pic-btn");
+  await page.waitForSelector(".pics-one img");
+  log("14. a DM: the picture is covered (\"Picture from Sam. SHOW\") until SHOW, then shown");
+
+  // The admin page: the instruction, the numbers, the reported pictures; LOOK, SHOW PICTURE, HOLD, RELEASE; five widths.
+  await page.goto(`${base}/admin/files`);
+  await loadScreenGone(page);
+  await page.waitForSelector(".adm-numbers");
+  await page.waitForSelector(".adm-file");
+  const adm = await page.evaluate(() => ({ warn: document.querySelector(".adm-warn")?.textContent, files: document.querySelectorAll(".adm-file").length }));
+  if (!adm.warn?.startsWith("For anything that looks like sexual abuse of a child: press REMOVE AND REPORT TO THE SITE'S ADMIN") || adm.files < 1) throw new Error(`the admin page: ${JSON.stringify(adm)}`);
+  const item = ".adm-file[aria-label='File 5eed0000000000000000000000000002']";
+  await page.click(`${item} .btn`);
+  await page.waitForFunction((s) => document.querySelector(`${s} .muted.small`)?.textContent.startsWith("READY"), {}, item);
+  if (await page.$(`${item} img`)) throw new Error("LOOK showed the picture before SHOW PICTURE");
+  await page.click(`${item} .btn-ghost`);
+  await page.waitForSelector(`${item} img`);
+  await page.type(`${item} input`, "looking into it");
+  await page.$$eval(`${item} .btn`, (bs) => bs.find((b) => b.textContent === "HOLD").click());
+  await page.waitForFunction((s) => document.querySelector(`${s} .adm-done`)?.textContent.startsWith("Held"), {}, item);
+  await page.$$eval(`${item} .btn`, (bs) => bs.find((b) => b.textContent === "RELEASE").click());
+  await page.waitForFunction((s) => document.querySelector(`${s} .adm-done`)?.textContent.startsWith("Released"), {}, item);
+  for (const width of WIDTHS) {
+    const touch = width < 768;
+    await page.setViewport({ width, height: width < 700 ? 844 : 900, isMobile: touch, hasTouch: touch });
+    await loadScreenGone(page);
+    await page.waitForSelector(".adm-numbers");
+    const a = await onScreen(page, [".adm-box h1"]);
+    if (a.sideways) throw new Error(`${width}px: the admin page scrolls sideways`);
+    if (SHOTS.has(width)) await page.screenshot({ path: join(outDir, `files-admin-${width}.png`), fullPage: true });
+  }
+  log("15. /admin/files: the instruction, the numbers, the reported picture: LOOK (facts only), SHOW PICTURE, HOLD, RELEASE; no sideways scroll at five widths");
+  const errs = errors.filter((e) => !/favicon|ERR_FAILED|net::/.test(e));
+  if (errs.length) throw new Error(`browser errors:\n${errs.join("\n")}`);
+  await page.browser().close();
 }
 
 async function atWidth(page, width, roomName) {
@@ -385,7 +647,8 @@ try {
   const base = `http://127.0.0.1:${port}`;
   await filesOff(base);
   await filesOn(base);
-  console.log(`FILES PASS: files off shows no + and F0's sentence; with the mock's files on, the + opens the chooser, three pictures go RESIZING, SENDING, CHECKING to READY while SEND waits, a GIF is refused, X, a reload keeps text and tiles, another room mid-upload shows "1 picture uploading", ten tiles at five widths with the description and touch sheets and the drop overlay from 768, the eleventh refused, SEND attaches (shots in ${outDir})`);
+  await seeded(base);
+  console.log(`FILES PASS: files off shows no + and F0's sentence; with the mock's files on, the + opens the chooser, three pictures go RESIZING, SENDING, CHECKING to READY while SEND waits, a GIF is refused, X, a reload keeps text and tiles, another room mid-upload shows "1 picture uploading", ten tiles at five widths with the description and touch sheets and the drop overlay from 768, the eleventh refused, SEND attaches as four squares with +6; F1g: the viewer, DOWNLOAD, REMOVE and UNDO, a failed load recovering, the removed tiles, the room's files, the bell, the mod's REMOVE AND REPORT, the DM cover and /admin/files at five widths (shots in ${outDir})`);
 } catch (e) {
   failed = true;
   console.error("FILES FAIL:", e instanceof Error ? e.stack : e);

@@ -87,7 +87,7 @@ describe("notification view registry (toViews)", () => {
       return rs.map((r) => ({ id: r.id, kind: "moderation", createdAt: r.createdAt.toISOString(), cardId: (r.payload as { cardId: string }).cardId }));
     });
     try {
-      const views = await toViews(db, rows);
+      const views = await toViews(db, rows, { files: false });
       expect(seen).toHaveLength(1); // one call for the kind's rows, batched
       expect(seen[0].map((r) => r.id)).toEqual([rows[0].id, rows[2].id]);
       expect(views.map((v) => v.id)).toEqual(rows.map((r) => r.id));
@@ -101,7 +101,7 @@ describe("notification view registry (toViews)", () => {
     } finally {
       off();
     }
-    const after = await toViews(db, [rows[0]]);
+    const after = await toViews(db, [rows[0]], { files: false });
     expect(after[0]).toEqual({ id: rows[0].id, kind: "moderation", createdAt: t.toISOString() } satisfies NotificationView);
   });
 });

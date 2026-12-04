@@ -1,0 +1,121 @@
+// What: a short local declaration of the part of three 0.187.0 the model viewer uses (model/viewer.ts): the renderer,
+// scene, camera, two lights, the grey material, a mesh, the grid, a few math classes, and the two addons (STLLoader,
+// OrbitControls). Only the members viewer.ts touches are declared.
+// Why: MODEL-DOCS-SPEC decision 3 recommends no `@types/three` (it pulls six packages into the dev install, one of them
+// a physics engine); the owner approved `three` alone. A wrong declaration here fails at run time, not at compile time,
+// so viewer.ts keeps to plain, long-stable three API.
+// How to tell it works: `npm run typecheck -w apps/web`; the browser check draws a part (e2e/models.mjs).
+// What makes it stale: viewer.ts using a member not declared here (declare it, checked against
+// node_modules/three/src), a three upgrade that renames one, CAD11 adding GLTFLoader.
+declare module "three" {
+  export class Vector3 {
+    constructor(x?: number, y?: number, z?: number);
+    x: number; y: number; z: number;
+    set(x: number, y: number, z: number): this;
+    copy(v: Vector3): this;
+    clone(): Vector3;
+    add(v: Vector3): this;
+    sub(v: Vector3): this;
+    multiplyScalar(s: number): this;
+    length(): number;
+    lerpVectors(a: Vector3, b: Vector3, t: number): this;
+    setFromSpherical(s: Spherical): this;
+    toArray(): [number, number, number];
+  }
+  export class Spherical {
+    constructor(radius?: number, phi?: number, theta?: number);
+    radius: number; phi: number; theta: number;
+    setFromVector3(v: Vector3): this;
+    makeSafe(): this;
+  }
+  export class Box3 {
+    constructor();
+    min: Vector3; max: Vector3;
+    setFromObject(o: Object3D): this;
+    getSize(target: Vector3): Vector3;
+    getCenter(target: Vector3): Vector3;
+    isEmpty(): boolean;
+  }
+  export class Color { constructor(c?: number | string); }
+  export class Object3D {
+    position: Vector3;
+    rotation: { x: number; y: number; z: number };
+    visible: boolean;
+    add(...o: Object3D[]): this;
+    remove(...o: Object3D[]): this;
+    updateMatrixWorld(force?: boolean): void;
+  }
+  export class Scene extends Object3D { background: Color | null; }
+  export class Camera extends Object3D {
+    up: Vector3;
+    lookAt(x: number | Vector3, y?: number, z?: number): void;
+  }
+  export class PerspectiveCamera extends Camera {
+    constructor(fov?: number, aspect?: number, near?: number, far?: number);
+    fov: number; aspect: number; near: number; far: number;
+    updateProjectionMatrix(): void;
+  }
+  export class HemisphereLight extends Object3D { constructor(sky?: number, ground?: number, intensity?: number); }
+  export class DirectionalLight extends Object3D { constructor(color?: number, intensity?: number); }
+  export class BufferGeometry {
+    computeBoundingBox(): void;
+    computeVertexNormals(): void;
+    dispose(): void;
+  }
+  export class Material {
+    transparent: boolean;
+    opacity: number;
+    needsUpdate: boolean;
+    dispose(): void;
+  }
+  export class MeshStandardMaterial extends Material {
+    constructor(p?: { color?: number; roughness?: number; metalness?: number; flatShading?: boolean });
+  }
+  export class Mesh extends Object3D {
+    constructor(g?: BufferGeometry, m?: Material);
+    geometry: BufferGeometry;
+    material: Material;
+  }
+  export class GridHelper extends Object3D {
+    constructor(size?: number, divisions?: number, color1?: number, color2?: number);
+    geometry: BufferGeometry;
+    material: Material;
+    dispose(): void;
+  }
+  export class WebGLRenderer {
+    constructor(p?: { canvas?: HTMLCanvasElement; antialias?: boolean; powerPreference?: string; alpha?: boolean; failIfMajorPerformanceCaveat?: boolean });
+    domElement: HTMLCanvasElement;
+    setPixelRatio(r: number): void;
+    setSize(w: number, h: number, updateStyle?: boolean): void;
+    setClearColor(c: number, alpha?: number): void;
+    render(scene: Scene, camera: Camera): void;
+    dispose(): void;
+    forceContextLoss(): void;
+  }
+}
+
+declare module "three/examples/jsm/loaders/STLLoader.js" {
+  import type { BufferGeometry } from "three";
+  export class STLLoader {
+    constructor();
+    parse(data: ArrayBuffer | string): BufferGeometry;
+  }
+}
+
+declare module "three/examples/jsm/controls/OrbitControls.js" {
+  import type { Camera, Vector3 } from "three";
+  export class OrbitControls {
+    constructor(camera: Camera, dom?: HTMLElement);
+    target: Vector3;
+    enableDamping: boolean;
+    dampingFactor: number;
+    enablePan: boolean;
+    screenSpacePanning: boolean;
+    minDistance: number;
+    maxDistance: number;
+    update(): boolean;
+    addEventListener(type: "change" | "start" | "end", fn: () => void): void;
+    removeEventListener(type: "change" | "start" | "end", fn: () => void): void;
+    dispose(): void;
+  }
+}

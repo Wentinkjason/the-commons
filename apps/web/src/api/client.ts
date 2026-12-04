@@ -19,6 +19,7 @@
 // with FilesNotBuiltError (fileUrl and adminFileUrl throw it) until F1f builds them (api/files.test.ts).
 // Models (MODEL-DOCS-SPEC CAD1a, 2026-12-03): CommonsApi extends api/models.ts ModelsApi, every model method a stub that
 // rejects with ModelsNotBuiltError (modelFileUrl throws it) until CAD1d builds them (api/models-stubs.test.ts).
+// CAD1d (2026-12-03): the CAD1c calls are real (api/models-http.ts); CAD2's claim stays a stub.
 // D3 (2026-12-03): the doc calls (D1b's routes and D2's large-change and state routes), sendOp for doc frames, and
 // onSocketClose so the doc page can tell close 4008 (docs opened on a ninth connection) from a plain drop.
 import type {
@@ -76,6 +77,7 @@ import { phase3NotBuilt, type Phase3Api } from "./phase3";
 import { modelsNotBuilt, type ModelsApi } from "./models";
 import { filesNotBuilt, type FilesApi } from "./files";
 import { httpFiles } from "./files-http";
+import { httpModels } from "./models-http";
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -693,8 +695,10 @@ export const httpApi: CommonsApi = {
   ...phase3NotBuilt(),
   // MODEL-DOCS-SPEC CAD1a: every model method rejects with ModelsNotBuiltError until CAD1d replaces it.
   ...modelsNotBuilt(),
+  ...httpModels, // CAD1d: the CAD1c routes (api/models-http.ts); the claim stays a stub until CAD2
   // UPLOADS-SPEC F1a: every file method rejects with FilesNotBuiltError until F1f replaces it. F1f part 1: F1c's upload
-  // calls (api/files-http.ts); reading, describing, removing and the admin's stay stubs until F1d and F1e.
+  // calls (api/files-http.ts). F1g: reading, describing, removing, the undo, the room's switch and the admin's too. With
+  // HTTP_FILES_READY false the config says off, so nothing offers a picture; a message's pictures still draw.
   ...filesNotBuilt(),
   ...httpFiles,
   filesConfig: () => (HTTP_FILES_READY ? httpFiles.filesConfig() : Promise.resolve({ enabled: false })),

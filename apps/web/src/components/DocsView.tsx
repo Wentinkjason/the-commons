@@ -9,6 +9,10 @@
 // the room's subscription is acknowledged again (events in between could be missed).
 // How to tell it works: live/doc-list.test.ts (the events on the list), e2e/docs.mjs (two people: one makes a document,
 // both see it, rename and archive show for both, 390 and 1440 px).
+// MODEL-DOCS-SPEC CAD1d (2026-12-03): a doc of kind `model` opens the model page (model/ModelPage.tsx, its own chunk;
+// three only after it) while models are on, and as text in the editor while they are off (GET /docs/:id/model is the
+// edge's 404 then: text is text). The list shows a model as `MODEL · build 14 · 2 min ago` from DocSummary.model, which
+// the API sends only with models on, and moves it on with the room's model.build events (live/doc-list.ts).
 // What makes it stale: D5b's discussion panel, D6b and D7 (Mermaid and charts drawn: the kind picker then offers them),
 // D4a's versions, a list of archived documents (the API has none yet: an archive is undone from the bar shown right
 // after it, or from the document's address).
@@ -18,6 +22,7 @@ import { DOC_TITLE_MAX, type DocSummary, type Room, type RoomMember } from "@com
 import { api } from "../api/client";
 import { applyDocEvent, sortDocs } from "../live/doc-list";
 import { changedWords, kindWords } from "../live/doc-peers";
+import { listWords } from "../model/words";
 import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
@@ -25,6 +30,8 @@ import "./Docs.css";
 
 // The editor (yjs and the provider) loads only when a document is opened.
 const DocEditor = lazy(() => import("./DocEditor").then((m) => ({ default: m.DocEditor })));
+// The model page (MODEL-DOCS-SPEC CAD1d) loads only when a model is opened; three loads after it, only to draw.
+const ModelPage = lazy(() => import("../model/ModelPage").then((m) => ({ default: m.ModelPage })));
 
 export interface DocsViewProps {
   room: Room;
@@ -58,13 +65,29 @@ export function DocsView({ room, docId, members, meId, onOpenRooms, onOpenMember
       </header>
       {docId ? (
         <Suspense fallback={<p className="board-empty pix muted docs-page">LOADING…</p>}>
-          <DocEditor key={docId} room={room} docId={docId} members={members} meId={meId} />
+          <DocOpen key={docId} room={room} docId={docId} members={members} meId={meId} />
         </Suspense>
       ) : (
         <DocsList room={room} members={members} />
       )}
     </section>
   );
+}
+
+/** One doc: the model page for kind `model` while models are on, else the editor (D3). */
+function DocOpen({ room, docId, members, meId }: { room: Room; docId: string; members: RoomMember[]; meId: string }) {
+  const [kind, setKind] = useState<string>();
+  const [asText, setAsText] = useState(false);
+  const toText = useCallback(() => setAsText(true), []);
+  useEffect(() => {
+    let live = true;
+    // One line read for the kind (the editor reads its own; a hidden or missing doc is the editor's to word).
+    api.getDoc(docId, { startLine: 1, endLine: 1 }).then((d) => { if (live) setKind(d.kind); }, () => { if (live) setKind("unknown"); });
+    return () => { live = false; };
+  }, [docId]);
+  if (!kind) return <p className="board-empty pix muted docs-page">LOADING…</p>;
+  if (kind === "model" && !asText) return <ModelPage room={room} docId={docId} members={members} meId={meId} onModelsOff={toText} />;
+  return <DocEditor room={room} docId={docId} members={members} meId={meId} />;
 }
 
 function DocsList({ room, members }: { room: Room; members: RoomMember[] }) {
@@ -186,7 +209,9 @@ function DocsList({ room, members }: { room: Room; members: RoomMember[] }) {
               <Link className="docs-link" to={`/r/${room.id}/docs/${d.id}`} aria-label={`Open document ${d.title}`}>
                 <span className="docs-title">{d.title}</span>
               </Link>
-              <span className="docs-meta muted small">{kindWords(d.kind)} · {changedWords(d, members)}</span>
+              <span className="docs-meta muted small">
+                {d.model ? <span className="docs-model-tag">{listWords(d.model)}</span> : kindWords(d.kind)} · {changedWords(d, members)}
+              </span>
             </li>
           ))}
         </ul>

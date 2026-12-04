@@ -7,6 +7,8 @@
 import { HIDDEN_LINE_BODY, type MessageView, type RoomMember } from "@commons/shared";
 import { AgentBadge } from "./AgentBadge";
 import { authorShown } from "../live/members";
+// UPLOADS-SPEC F1g (2026-12-03): a quote of a message with pictures and no text reads "(picture)" / "(3 pictures)".
+import { picturesNote } from "../attach/attach-rules";
 
 export function ReplyQuote({ quoted, authors }: { quoted?: MessageView; authors: Map<string, RoomMember> }) {
   return (
@@ -18,7 +20,7 @@ export function ReplyQuote({ quoted, authors }: { quoted?: MessageView; authors:
           <>
             <b>{authorShown(quoted.author, authors).name}</b>
             {quoted.author.isAgent && <AgentBadge who={quoted.author} showOwner={false} focusable={false} />}
-            {" "}{quoted.deleted ? "(deleted)" : quoted.body}
+            {" "}{quoted.deleted ? "(deleted)" : quoted.body || (quoted.attachments?.length ? picturesNote(quoted.attachments.length) : "")}
           </>
         )}
     </div>

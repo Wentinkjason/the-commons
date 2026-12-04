@@ -272,7 +272,7 @@ export async function hideMessage(
   if ((msg.system as { kind?: unknown } | null)?.kind === "dice.rolled") throw new HttpError(403, ROLLS_CANT_BE_HIDDEN);
   hideReason(input.reason);
   if (!isSystemRow(msg)) throw new HttpError(409, ONLY_SYSTEM_LINES_HIDE);
-  const viewOf = async (row: MessageRow) => (await messageViews(ctx.db, actor, [row]))[0];
+  const viewOf = async (row: MessageRow) => (await messageViews(ctx, actor, [row]))[0];
   if (msg.hiddenAt) return viewOf(msg); // a repeat: nothing written, no event
   const updated = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // LOCK ORDER step 1, as edit and delete (a room delete stops it)

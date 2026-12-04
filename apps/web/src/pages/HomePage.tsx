@@ -52,6 +52,7 @@ import { ErrorPage } from "../home/ErrorPage";
 import { bootGate } from "../home/load-gate";
 import { keepLive } from "../home/keep-live";
 import { useRoomActivity } from "../home/room-activity";
+import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: the public notice says files too while they are on
 
 export function HomePage({ browse = false, board = false, docs = false }: { browse?: boolean; board?: boolean; docs?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
@@ -62,6 +63,8 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
   const docId = canonId(params.docId); // PHASE3-SPEC D3: /r/:roomId/docs/:docId
   const loc = useLocation();
   const nav = useNavigate();
+  const filesOn = useRef(false);
+  filesOn.current = useFilesOn();
   const [rooms, setRooms] = useState<RoomSummary[]>();
   const [room, setRoom] = useState<Room>();
   const [members, setMembers] = useState<RoomMember[]>([]);
@@ -90,7 +93,7 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
         // (signed out, or closed) get the same notice the live path gives; compared with what this browser last saw
         // (live/seen-visibility.ts; a new device has nothing to compare and says nothing).
         const missed = me ? missedPublic(readSeen(browserStore(), me.id), list) : [];
-        if (missed.length) setVisNotice(visibilityNotice(missed.map((r) => r.name), "public"));
+        if (missed.length) setVisNotice(visibilityNotice(missed.map((r) => r.name), "public", filesOn.current));
         setRooms(list); setLoadFailed(false); bootGate.dataReady();
       })
       .catch((e) => { setError(e instanceof Error ? e.message : "Couldn't load rooms."); setLoadFailed(true); bootGate.failed(); });
@@ -185,8 +188,8 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
           if (openChanged) setRoom((prev) => applyRoomUpdatedToRoom(prev, { roomId: openChanged.id, visibility: openChanged.visibility }));
           const others = wentPublic(before, list).filter((r) => r.id !== openChanged?.id);
           if (openChanged?.visibility === "public") others.unshift(openChanged);
-          if (others.length) setVisNotice(visibilityNotice(others.map((r) => r.name), "public"));
-          else if (openChanged) setVisNotice(visibilityNotice([openChanged.name], openChanged.visibility));
+          if (others.length) setVisNotice(visibilityNotice(others.map((r) => r.name), "public", filesOn.current));
+          else if (openChanged) setVisNotice(visibilityNotice([openChanged.name], openChanged.visibility, filesOn.current));
           if (list.some((r) => before?.some((b) => b.id === r.id && b.visibility !== r.visibility))) setVisibilityTick((t) => t + 1);
           setRooms(list);
           st.busy = false;
@@ -262,7 +265,7 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
         // public with no navigation the captured list still said "public" and the notice never came.
         const was = latest.current.rooms?.find((r) => r.id === d.roomId);
         if (d.roomId !== latest.current.activeId && d.visibility === "public" && was && was.visibility !== "public") {
-          setVisNotice(visibilityNotice([was.name], "public"));
+          setVisNotice(visibilityNotice([was.name], "public", filesOn.current));
         }
         setRooms((prev) => applyRoomUpdated(prev, d));
         setRoom((prev) => applyRoomUpdatedToRoom(prev, d));

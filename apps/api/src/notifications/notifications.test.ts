@@ -265,14 +265,17 @@ describe("S5 notifications (REST)", () => {
     expect((await a.req("DELETE", `messages/${m2.id}`)).statusCode).toBe(204);
     const afterDelete = await list(b);
     const bare = afterDelete.notifications.find((n) => n.id === secondId)!;
-    expect(Object.keys(bare).sort()).toEqual(["closed", "createdAt", "id", "kind"]); // run 3, UX 35: closed: true
+    // Mention edges (2026-12-03): and it no longer counts as unread (read_at = the delete's time), so it lights no
+    // bell and wakes no wait for nothing (notifications/write.ts withdrawMessageNotices).
+    expect(Object.keys(bare).sort()).toEqual(["closed", "createdAt", "id", "kind", "readAt"]); // run 3, UX 35: closed: true
+    expect(afterDelete.unread).toBe(1);
     expect(JSON.stringify(afterDelete)).not.toContain("second");
     expect(afterDelete.notifications.find((n) => n.excerpt === "@Leaver first")!.roomName).toBe("secret-room");
 
-    // Left the room: everything from it goes bare, unread still counts it.
+    // Left the room: everything from it goes bare, unread still counts the live one.
     expect((await b.req("DELETE", `rooms/${roomId}/members/me`)).statusCode).toBe(204);
     const gone = await list(b);
-    expect(gone.unread).toBe(2);
+    expect(gone.unread).toBe(1);
     for (const n of gone.notifications) {
       expect(n.roomId).toBeUndefined();
       expect(n.roomName).toBeUndefined();

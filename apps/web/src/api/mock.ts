@@ -46,6 +46,11 @@ import { filesNotBuilt } from "./files";
 import { mockFiles, mockFilesOn } from "./mock-files";
 import { mockBoards } from "./mock-boards";
 import { mockDocs } from "./mock-docs";
+import { mockModelsOn } from "./mock-models-on";
+import type { MockModels } from "./mock-models";
+import type { ModelsApi } from "./models";
+// CAD1b's bracket STL as an address (the file is fetched only when the models mock seeds; it is in no chunk).
+import bracketUrl from "../../../../packages/shared/test/fixtures/model/bracket_t0.1.stl?url";
 import { mockRollLine, rollLine } from "./mock-dice"; // TABLETOP-SPEC T1b
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
@@ -303,6 +308,7 @@ const mentionAt = new Date(Math.min(Date.parse(samMention.createdAt), Date.now()
 notifications.push({ id: nextId("n"), kind: "mention", roomId: work.id, roomName: work.name, messageId: samMention.id, by: author(P.sam), excerpt: samMention.body, createdAt: mentionAt });
 const roomView = (r: MockRoom): Room => ({
   ...summary(r), myRole: r.myRole, createdAt: r.createdAt, ...(r.dm ? {} : { agentSettings: { ...roomAgents.settingsOf(r.id) } }), // A7b
+  ...(!r.dm && mockFilesOn() ? { fileSettings: { who: files.whoOf(r.id) } } : {}), // F1e/F1g: only while files are on
 });
 
 /**
@@ -375,11 +381,57 @@ const boards = mockBoards({
   emit: (event, roomId, data) => emit(event, roomId, data),
 });
 
+// MODEL-DOCS-SPEC CAD1d (2026-12-03): the models mock (mock-models.ts), loaded with import() only while localStorage
+// commons.mock.models = "1" (as the API with MODELS_ENABLED off: every model call is the edge's 404 `Not found`, and no
+// model doc exists). On, it seeds one model in #hand-project the first time docs or models are read.
+let modelsMock: MockModels | undefined;
+let modelsLoading: Promise<MockModels> | undefined;
+function models(): Promise<MockModels> {
+  return (modelsLoading ??= import("./mock-models").then((mod) => {
+    modelsMock = mod.mockModels({
+      enabled: mockModelsOn, wait, requireSession, me: () => author(meNow()), ren: author(P.ren), bolt: author(P.bolt),
+      room: (id) => { const r = findRoom(id); return { id: r.id, dm: r.dm, myRole: r.myRole }; },
+      emit: (event, roomId, data) => emit(event, roomId, data),
+      docs: { seedDoc: (s) => docs.seedDoc(s), peek: (id) => docs.peek(id) },
+      bracket: async () => new Uint8Array(await (await fetch(bracketUrl)).arrayBuffer()),
+    });
+    // The browser check's hand in mock mode: an agent posting a build, and an agent's PATCH on a person's keep.
+    if (typeof window !== "undefined") {
+      (window as unknown as { __commonsMockModels?: unknown }).__commonsMockModels = {
+        agentBuild: modelsMock.agentBuild, agentUnkeep: modelsMock.agentUnkeep,
+      };
+    }
+    return modelsMock;
+  }));
+}
+const notFound = async (): Promise<never> => { await wait(); throw new ApiRequestError(404, "Not found"); };
+/** CAD1c's calls through the models mock while the switch is on; the edge's 404 while it is off (nothing is loaded). */
+const modelCalls: Omit<ModelsApi, "claimModel" | "releaseModelClaim"> = {
+  getModel: async (...a) => (mockModelsOn() ? (await models()).api.getModel(...a) : notFound()),
+  modelTimeline: async (...a) => (mockModelsOn() ? (await models()).api.modelTimeline(...a) : notFound()),
+  postBuild: async (...a) => (mockModelsOn() ? (await models()).api.postBuild(...a) : notFound()),
+  putModelFile: async (...a) => (mockModelsOn() ? (await models()).api.putModelFile(...a) : notFound()),
+  getBuild: async (...a) => (mockModelsOn() ? (await models()).api.getBuild(...a) : notFound()),
+  getBuildSource: async (...a) => (mockModelsOn() ? (await models()).api.getBuildSource(...a) : notFound()),
+  modelFileUrl: (...a) => {
+    if (!mockModelsOn() || !modelsMock) throw new ApiRequestError(404, "Not found");
+    return modelsMock.api.modelFileUrl(...a);
+  },
+  modelFileBytes: async (...a) => (mockModelsOn() ? (await models()).api.modelFileBytes(...a) : notFound()),
+  patchBuild: async (...a) => (mockModelsOn() ? (await models()).api.patchBuild(...a) : notFound()),
+  removeBuild: async (...a) => (mockModelsOn() ? (await models()).api.removeBuild(...a) : notFound()),
+  postStep: async (...a) => (mockModelsOn() ? (await models()).api.postStep(...a) : notFound()),
+  removeStep: async (...a) => (mockModelsOn() ? (await models()).api.removeStep(...a) : notFound()),
+};
+
 // PHASE3-SPEC D3 (2026-12-03): docs with D1b's rules and D2's live frames (mock-docs.ts), starting empty in every room.
+// CAD1d: plus the models mock's seeded model while its switch is on (seeded before any read; DocSummary.model from it).
 const docs = mockDocs({
   wait, requireSession, me: () => author(meNow()),
   room: (id) => { const r = findRoom(id); return { id: r.id, dm: r.dm, myRole: r.myRole }; },
   emit: (event, roomId, data) => emit(event, roomId, data),
+  before: () => (mockModelsOn() ? models().then((m) => m.ensureSeeded()) : Promise.resolve()),
+  modelOf: (id) => (mockModelsOn() ? modelsMock?.summary(id) : undefined),
 });
 
 // UPLOADS-SPEC F1f part 1 (2026-12-03): the upload calls with Blobs in memory (mock-files.ts), off unless
@@ -389,7 +441,44 @@ const files = mockFiles({
   enabled: mockFilesOn, meId: ME_ID,
   persist: (() => { try { return typeof sessionStorage === "undefined" ? undefined : sessionStorage; } catch { return undefined; } })(),
   room: (id) => { const r = findRoom(id); return { dm: r.dm, myRole: r.myRole, people: r.members.filter((x) => !x.isAgent).length }; },
+  // F1g: the hub's file events, a removed file's stub only on a message still there, a report keeping its bytes.
+  emit: (event, roomId, data) => emit(event, roomId, data),
+  messageLive: (id) => { try { return !findMessage(id).deleted; } catch { return false; } },
+  reported: (id) => beta.fileReported(id),
 });
+// F1g: a mod's REMOVE AND REPORT files a report from me, as the API writes one in the same transaction.
+files.onReport((fileId, roomId, reason) => beta.seedReport({ body: reason, createdAt: new Date().toISOString(), by: { id: me.id, name: me.displayName }, fileId, roomId }));
+// F1g: with the mock's files on, #hand-project carries a message from Sam with two pictures from /art and one a mod
+// removed (its tile), the DM with Sam a picture (covered until I write there or tap SHOW), Alex's report names one
+// picture (the admin page has something to look at), and the bell says a mod removed a picture of mine.
+if (mockFilesOn()) {
+  const placed = (room: MockRoom, after: MessageView, p: Person, body: string, gapMin: number) => {
+    const v = msg(room, p, body, new Date(Date.parse(after.createdAt) + gapMin * 60_000).toISOString());
+    room.messages.pop();
+    room.messages.splice(room.messages.indexOf(after) + 1, 0, v);
+    return v;
+  };
+  const seedId = (n: number) => `5eed${String(n).padStart(28, "0")}`;
+  const bench = placed(hand, samPush, P.sam, "Wrist mount v2 on the bench, three angles.", 0.5);
+  const fit = placed(dmSam, dmSam.messages[0], P.sam, "", 1);
+  const sam = { type: "user" as const, id: P.sam.id };
+  files.seed([
+    { id: seedId(1), roomId: hand.id, messageId: bench.id, uploader: sam, url: "/art/cover-workshop.jpg", width: 1280, height: 548, size: 218_536, alt: "The wrist mount v2 on the workbench" },
+    { id: seedId(2), roomId: hand.id, messageId: bench.id, uploader: sam, url: "/art/commons-window.jpg", width: 1254, height: 1254, size: 164_633 },
+    { id: seedId(3), roomId: hand.id, messageId: bench.id, uploader: sam, url: "/art/commons-room.jpg", width: 1280, height: 720, size: 198_545, removedBy: "mod", reason: "Wrong part: that's the old palm" },
+    { id: seedId(4), roomId: dmSam.id, messageId: fit.id, uploader: sam, url: "/art/commons-room.jpg", width: 1280, height: 720, size: 198_545 },
+  ]);
+  bench.attachments = [seedId(1), seedId(2), seedId(3)].map((id) => ({ id, roomId: hand.id, removed: { by: "mod" as const, at: bench.createdAt, canRestore: false } }));
+  fit.attachments = [{ id: seedId(4), roomId: dmSam.id, removed: { by: "mod" as const, at: fit.createdAt, canRestore: false } }];
+  beta.seedReport({ body: "Is this someone's house? Not sure it should be here.", createdAt: minutesAgo(20), by: { id: P.alex.id, name: P.alex.name }, fileId: seedId(2), roomId: hand.id });
+  notifications.push({
+    id: nextId("n"), kind: "file.removed", roomId: work.id, roomName: work.name, fileId: seedId(9), byRole: "mod",
+    reason: "Blurry: please take it again in daylight", createdAt: minutesAgo(3),
+  });
+}
+
+/** F1g: a message's attachments as I see them now (removed ones as stubs), on every page and answer. */
+const withFiles = (v: MessageView): MessageView => (v.attachments?.length ? { ...v, attachments: files.refresh(v.attachments) } : v);
 
 const profiles = profilesMock({
   meId: ME_ID, me: () => me, myRooms: () => rooms, otherRooms: () => elsewhere, member: (id) => Object.values(P).find((p) => p.id === id) as RoomMember | undefined,
@@ -454,7 +543,8 @@ function announceMyProfile() {
 export const mockApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError; only M6 and P4 give the mock behaviour.
   ...phase3NotBuilt(),
-  ...modelsNotBuilt(), // MODEL-DOCS-SPEC CAD1a: stubs until CAD1d (a seeded model with three builds, two steps and a final)
+  ...modelsNotBuilt(), // MODEL-DOCS-SPEC CAD1a: stubs; CAD1d builds CAD1c's calls (the claim stays a stub until CAD2)
+  ...modelCalls,
   ...filesNotBuilt(), // UPLOADS-SPEC F1a: stubs; F1f part 1 builds the upload calls below (removal and the admin's stay stubs)
   ...files.api,
   ...boards, // PHASE3-SPEC B2b: the board methods follow the API's rules (the rest of Phase 3 stays stubbed)
@@ -609,6 +699,7 @@ export const mockApi: CommonsApi = {
     if (r.visibility === visibility) return roomView(r); // the same value: nothing written, nothing sent
     if (visibility === "public" && confirm !== true) throw new ApiRequestError(400, "confirm", PUBLIC_ROOM_WARNING);
     r.visibility = visibility;
+    if (visibility === "public") files.madePublic(r.id); // F1e: only the owner and mods add files until the owner says otherwise
     emit("room.updated", r.id, { roomId: r.id, visibility, by: author(meNow()) });
     return roomView(r);
   },
@@ -624,7 +715,7 @@ export const mockApi: CommonsApi = {
     }
     const start = Math.max(0, end - limit);
     const page = all.slice(start, end).reverse(); // newest-first, like the spec
-    return { messages: clone(page), hasMore: start > 0 };
+    return { messages: clone(page.map(withFiles)), hasMore: start > 0 };
   },
   async postMessage(id, req) {
     await wait(60); requireSession();
@@ -650,7 +741,7 @@ export const mockApi: CommonsApi = {
     if (attaching) v.attachments = attaching.stamp(v.id);
     r.lastReadMessageId = v.id;
     maybeAgentReply(r, mentions, v.id);
-    return clone(v);
+    return clone(withFiles(v));
   },
   // TABLETOP-SPEC T1b: the API's 400 sentences, then a crypto roll stored as a `dice.rolled` line (mock-dice.ts), sent to
   // the room as message.created like the API's.
@@ -671,7 +762,7 @@ export const mockApi: CommonsApi = {
     if (body.trim() === v.body) return clone(v); // the same text: a no-op (no revision, no editedAt), as the API
     roomAgents.saveRevision(v, meAuthor()); // A7b: history keeps the body being replaced
     v.body = body; v.editedAt = new Date().toISOString();
-    return clone(v);
+    return clone(withFiles(v));
   },
   async deleteMessage(mid) {
     await wait(); requireSession();
@@ -682,6 +773,7 @@ export const mockApi: CommonsApi = {
     if (v.deleted) return;
     roomAgents.keepDeleted(v, meAuthor()); // A7b: history keeps a deleted message's body
     v.deleted = true; v.body = "";
+    if (v.attachments) { files.messageDeleted(v.id); delete v.attachments; } // F1d: its pictures go with it, no undo
   },
   async addReaction(mid, emoji) { await wait(40); requireSession(); return clone(toggleReaction(findMessage(mid), emoji, true)); },
   async removeReaction(mid, emoji) { await wait(40); requireSession(); return clone(toggleReaction(findMessage(mid), emoji, false)); },
@@ -849,7 +941,16 @@ export const mockApi: CommonsApi = {
   listSiteInvites: () => beta.listSiteInvites(),
   createSiteInvite: (req) => beta.createSiteInvite(req),
   revokeSiteInvite: (id) => beta.revokeSiteInvite(id),
-  sendReport: (req) => beta.sendReport(req),
+  // F1g: a report about a picture: one the reporter can see (ready, or removed with its bytes kept), else the unknown-file
+  // 404 (and nothing at all while files are off: the API's 400 for an unknown field).
+  sendReport: async (req) => {
+    if (req.fileId === undefined) return beta.sendReport(req);
+    if (!mockFilesOn()) throw new ApiRequestError(400, "Unknown field: fileId");
+    await wait(40); requireSession();
+    if (!files.reportable(req.fileId)) throw new ApiRequestError(404, "File not found");
+    const f = await files.api.getFile(req.fileId);
+    return beta.sendReport(req, { roomId: f.roomId });
+  },
   listReports: (state) => beta.listReports(state),
   closeReport: (id) => beta.closeReport(id),
   siteNumbers: () => numbers.siteNumbers(),

@@ -1,0 +1,75 @@
+/* What: a message's pictures in the feed (MessagePictures.tsx), the full-screen viewer (PictureViewer.tsx), the remove
+   dialog and the remover's undo bar (UPLOADS-SPEC F1g).
+   Why: a single picture's box is reserved from its stored size (aspect-ratio), so the feed never jumps as bytes arrive;
+   the grid is two columns of squares; the viewer and its buttons stay wholly on screen at 344 to 1440 px.
+   How to tell it works: e2e/files.mjs (boxes reserved, the viewer's buttons on screen at five widths, no sideways scroll).
+   Stale when: the feed's bubble markup changes, or F1i adds the GIF tag. */
+.pics { margin-top: 6px; max-width: 100%; }
+.pics-one { display: block; }
+.pics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; width: min(100%, 320px); }
+.pic-tile { position: relative; background: var(--panel); border: 2px solid var(--line); overflow: hidden; min-width: 0; }
+.pics-grid .pic-tile { aspect-ratio: 1; }
+.pic-tile.is-one { width: min(100%, 320px); aspect-ratio: var(--ar, 1); }
+@media (max-width: 767px) {
+  .pic-tile.is-one { width: min(100%, var(--phone-w, 100%)); }
+}
+.pic-open { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.pic-open img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.pic-open img.is-cover { object-fit: cover; }
+.pic-open.is-loading { background: repeating-linear-gradient(45deg, var(--panel) 0 8px, var(--navy2) 8px 16px); }
+.pic-more { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(8, 10, 30, .62); color: var(--cream); font-size: 16px; pointer-events: none; }
+.pic-words { font-size: 12px; line-height: 1.35; padding: 6px 8px; overflow-wrap: anywhere; }
+.pic-fail { color: var(--pink); display: block; }
+.pic-fail-btn { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px;
+  background: none; border: 0; color: var(--cream); cursor: pointer; text-align: center; }
+.pic-try { font-size: 7px; color: var(--accent); }
+.pic-big, .pic-removed { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 4px 2px; }
+.pic-removed { min-height: 64px; border-style: dashed; }
+.pics-one .pic-removed { width: min(100%, 320px); }
+.pic-reason { font-size: 12px; padding: 0 8px; overflow-wrap: anywhere; }
+.pic-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 4px; }
+.pic-btn { min-height: 32px; font-size: 8px; background: var(--navy2); border: 2px solid var(--accent); color: var(--accent); padding: 4px 8px; cursor: pointer; }
+.pic-btn:disabled { opacity: .6; cursor: default; }
+.pic-link { background: none; border: 0; padding: 0; color: var(--dim); text-decoration: underline; font-size: 12px; cursor: pointer; }
+.pics-covered { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; width: min(100%, 320px); background: var(--panel); border: 2px dashed var(--line); }
+
+/* The viewer: the whole screen, the picture in the middle, its words and buttons wrapping under it. */
+.viewer-scrim { position: fixed; inset: 0; z-index: 60; background: rgba(6, 8, 24, .96); display: flex; }
+.viewer { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; outline: none; }
+.viewer-top { display: flex; align-items: center; gap: 8px; padding: 8px 10px; min-height: 48px; }
+.viewer-count { font-size: 10px; color: var(--cream); }
+.viewer-top .head-spacer { flex: 1; }
+.viewer-close { min-height: 40px; }
+.viewer-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; user-select: none; }
+.viewer-stage img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center center; transition: transform .12s ease-out; -webkit-user-drag: none; }
+.viewer-stage.is-zoomed img { transition: none; cursor: grab; }
+.viewer-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; border: 0; background: rgba(8, 10, 30, .6); color: var(--cream); font-size: 22px; cursor: pointer; }
+.viewer-nav.prev { left: 4px; }
+.viewer-nav.next { right: 4px; }
+.viewer-foot { padding: 8px 12px max(10px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; }
+.viewer-alt { margin: 0; overflow-wrap: anywhere; max-height: 6.5em; overflow-y: auto; }
+.viewer-meta { margin: 0; font-size: 12px; }
+.viewer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.viewer-actions .btn { min-height: 40px; display: inline-flex; align-items: center; text-decoration: none; }
+.viewer-error { margin: 0; }
+
+/* The remove dialog and the describe sheet sit over the viewer (or the feed). */
+.pic-dialog-scrim { position: fixed; inset: 0; z-index: 70; background: rgba(8, 10, 30, .78); display: flex; align-items: center; justify-content: center; padding: 10px; }
+.pic-dialog { width: min(100%, 460px); max-height: calc(100% - 20px); overflow-y: auto; background: var(--navy2); border: var(--bar) solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.pic-dialog p { margin: 0; }
+.pic-dialog textarea { width: 100%; resize: vertical; background: var(--navy); border: 2px solid var(--line); color: var(--cream); font: 15px/1.4 var(--font-body); padding: 8px 10px; }
+.pic-dialog-actions { display: flex; flex-direction: column; gap: 6px; }
+.pic-dialog-actions .btn { width: 100%; min-height: 44px; text-align: center; justify-content: center; }
+.pic-danger { background: var(--navy) !important; border: 2px solid var(--pink) !important; color: var(--pink) !important; box-shadow: none !important; }
+
+/* The room's files in the member panel (RoomFiles.tsx). */
+.room-files { padding: 4px 0 8px; }
+.room-files-line { margin: 0 0 6px; overflow-wrap: anywhere; }
+.room-files-agents { margin: 2px 0 8px; }
+.room-files-who { border: 1px solid var(--line); padding: 6px 8px 8px; margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.room-files-who legend { padding: 0 4px; }
+.room-files-choice { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+
+/* The remover's undo, over the composer. */
+.undo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; margin: 0 12px 4px; background: var(--panel); border: 2px solid var(--accent); font-size: 13px; }
+.undo-bar .pic-btn { min-height: 36px; }

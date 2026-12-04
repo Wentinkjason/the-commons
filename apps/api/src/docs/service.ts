@@ -418,8 +418,14 @@ async function reserve(ctx: Ctx, actor: Actor, at: { roomId: string; docId?: str
 
 // ---------------------------------------------------------------- reads
 
-/** GET /rooms/:id/docs?kind= → the live docs the caller may see, newest edit first (at most 200 a room). */
-export async function listDocs(ctx: Ctx, actor: Actor, roomId: string, opts: { kind?: string } = {}): Promise<DocsPage> {
+/**
+ * GET /rooms/:id/docs?kind= → the live docs the caller may see, newest edit first (at most 200 a room). MODEL-DOCS-SPEC
+ * CAD1d: `DocSummary.model` only while models are on (`opts.models`, from BuildAppOptions.models), so a server with them
+ * off shows nothing of models in the list either (a model doc there is a row of text, as GET /docs/:id reads it).
+ */
+export async function listDocs(
+  ctx: Ctx, actor: Actor, roomId: string, opts: { kind?: string; models?: boolean } = {},
+): Promise<DocsPage> {
   const id = canonId(roomId);
   await requireMember(ctx.db, id, actor);
   const kind = opts.kind === undefined ? undefined : (["markdown", "mermaid", "chart", "canvas", "model"].includes(opts.kind) ? opts.kind : null);
@@ -442,7 +448,7 @@ export async function listDocs(ctx: Ctx, actor: Actor, roomId: string, opts: { k
   return {
     docs: rows.map((r) => {
       const s = summaryOf(r.doc, authors);
-      if (r.doc.kind !== "model" || !r.lang) return s;
+      if (r.doc.kind !== "model" || !r.lang || opts.models !== true) return s;
       const model: ModelDocSummary = {
         lang: r.lang as ModelLang,
         ...(r.latestNumber != null ? { latestNumber: r.latestNumber } : {}),

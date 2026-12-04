@@ -3,9 +3,10 @@
 // never the text) applied to it, newest text change first.
 // Why: two people on the same room see a new, renamed or archived document without a reload; a doc.created for one the
 // list doesn't hold (made or restored elsewhere) asks for a re-read, because the event has no creator in it.
+// MODEL-DOCS-SPEC CAD1d: a model's row also follows the room's model.build events (its latest build number and time).
 // How to tell it works: live/doc-list.test.ts. What makes it stale: the events gaining or losing fields (packages/shared
 // DocEvent), D5b's discussion counts, paging (a room holds at most 200 docs, so the list is read whole).
-import type { DocEvent, DocSummary } from "@commons/shared";
+import type { DocEvent, DocSummary, ModelBuildEvent } from "@commons/shared";
 import type { LiveEvent } from "../api/client";
 
 export interface DocListStep {
@@ -20,8 +21,26 @@ export function sortDocs(list: DocSummary[]): DocSummary[] {
   return [...list].sort(newestFirst);
 }
 
+/**
+ * MODEL-DOCS-SPEC CAD1d: a ready build moves a model's `MODEL · build 14 · 2 min ago` on (DocSummary.model), with no
+ * request. Only a model row the list already holds with its summary (so with models off, nothing changes), and never
+ * backwards (a late event for an older build).
+ */
+function applyModelBuild(list: DocSummary[] | undefined, ev: LiveEvent): DocListStep {
+  const d = ev.data as ModelBuildEvent | undefined;
+  const b = d?.build;
+  if (!list || !b || b.state !== "ready" || typeof d.docId !== "string") return { list, reread: false };
+  const at = list.findIndex((x) => x.id === d.docId);
+  const had = at < 0 ? undefined : list[at];
+  if (!had?.model || (had.model.latestNumber !== undefined && had.model.latestNumber >= b.number)) return { list, reread: false };
+  const copy = [...list];
+  copy[at] = { ...had, model: { ...had.model, latestNumber: b.number, ...(b.readyAt ? { latestAt: b.readyAt } : {}) } };
+  return { list: copy, reread: false };
+}
+
 /** One room event on the list (anything not a doc event, or for another room, changes nothing). */
 export function applyDocEvent(list: DocSummary[] | undefined, roomId: string, ev: LiveEvent): DocListStep {
+  if (ev.roomId === roomId && ev.event === "model.build") return applyModelBuild(list, ev);
   if (ev.roomId !== roomId || !ev.event.startsWith("doc.")) return { list, reread: false };
   const d = ev.data as DocEvent;
   if (!d || typeof d.id !== "string") return { list, reread: false };

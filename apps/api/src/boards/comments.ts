@@ -45,7 +45,9 @@
 //     and `updated_at` are left alone. Each write: one audit row (comment.create | edit | delete, target comment:<id>).
 //     An edit and a delete save the body they replace to unit_revisions (cause 'edit' | 'delete'); a delete also blanks
 //     the row's body, deletes its unit_mentions rows (it stops addressing) and so takes its text out of every
-//     notification (their views read the comment as it is now).
+//     notification (their views read the comment as it is now); since 2026-12-03 (mention edges) it also takes the
+//     UNREAD notices left pointing at nothing out of the unread count (notifications/write.ts withdrawCommentNotices),
+//     so none keeps a bell lit or wakes a wait; they stay listed as before.
 //   - LOOP GUARD: an agent's comment is refused 429 "Waiting for a person" when the card's newest LOOP_GUARD comments
 //     (removed ones count: they were posted) are all agents'. A person's comment between lifts it.
 //   - Rate: a person's post or edit in board.comment.person (boards/limits.ts); an agent's in Phase 2's six post
@@ -85,7 +87,7 @@ import { nowOf, stamp } from "../core/clock.js";
 import { limitKey, RateLimitError, reserveWrite, WAITING_FOR_A_PERSON, WAITING_RETRY_SEC, type Slot } from "../core/limits.js";
 import { findMentions } from "../chat/mentions.js";
 import { eventAt, mentionRefs, notInRoom, wrongMentionType } from "../chat/service.js";
-import { addressMembers } from "../notifications/write.js";
+import { addressMembers, withdrawCommentNotices } from "../notifications/write.js";
 import { baseView, publishCreated, registerNotificationView, type NotificationRow } from "../notifications/service.js";
 import { BOARD_ARCHIVED, bumpRev, memberOn, underBoardLock, type BoardRow, type CardRow } from "./service.js";
 import { CARD_ARCHIVED, CARD_NOT_FOUND, PAGE_DEFAULT, announce, cardForMember, unitMeta } from "./cards.js";
@@ -565,6 +567,7 @@ export async function deleteComment(ctx: Ctx, actor: Actor, commentId: string, m
       .delete(unitMentions)
       .where(and(eq(unitMentions.unitType, "card"), eq(unitMentions.via, "comment"), eq(unitMentions.sourceId, now.id)))
       .returning({ type: unitMentions.memberType, id: unitMentions.memberId });
+    await withdrawCommentNotices(tx, ctx, c.id, now.id); // mention edges: unread notices left pointing at nothing stop counting
     const updated = await bumpRev(tx, b.id);
     const [bumped] = await tx.update(cards).set({ rev: updated.rev }).where(eq(cards.id, c.id)).returning();
     if (!bumped) throw new HttpError(404, COMMENT_NOT_FOUND);

@@ -29,6 +29,7 @@ import { ReactionLayer } from "./art/ReactionLayer";
 import { AdminInvitesPage } from "./admin/AdminInvitesPage";
 import { AdminReportsPage } from "./admin/AdminReportsPage";
 import { AdminNumbersPage } from "./admin/AdminNumbersPage";
+import { AdminFilesPage } from "./admin/AdminFilesPage"; // UPLOADS-SPEC F1g: /admin/files
 import { installDropGuard } from "./components/composer-pictures";
 
 function App() {
@@ -46,6 +47,7 @@ function App() {
         <Route path="/u/:id" element={<RequireAuth><PersonPage /></RequireAuth>} />
         <Route path="/agent/:id" element={<RequireAuth><AgentPage /></RequireAuth>} />
         <Route path="/admin/numbers" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />
+        <Route path="/admin/files" element={<RequireAuth><AdminFilesPage /></RequireAuth>} />
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
         {/* PHASE3-SPEC B2b: a room's board (the oldest live one, or the offer to make one, without an id). */}
         <Route path="/r/:roomId/board" element={<RequireAuth><HomePage board /></RequireAuth>} />

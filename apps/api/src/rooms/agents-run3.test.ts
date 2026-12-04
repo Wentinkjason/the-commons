@@ -9,7 +9,9 @@
 // row on every PATCH and copied its kept setter, and the add path read deleted agents' rows.
 // Works when: these pass. Stale when: open questions 9 or 10 are decided differently (PHASE2-SPEC).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { CreatedAgentKey, RoomAgentState } from "@commons/shared";
+import type { CreatedAgentKey, RoomAgentState, RoomMember } from "@commons/shared";
+import { and, eq } from "drizzle-orm";
+import { roomAgentState, roomMembers } from "../db/schema.js";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
@@ -125,4 +127,41 @@ describe("test crew run 3: one owner's agents bind each other only by actual res
     expect(refused.statusCode).toBe(403);
     expect(refused.json().error).toBe(`${AGENT_HELD}: Atl ${n - 3}`);
   });
+});
+
+// Models CAD1d (2026-12-03): the browser check gave Avery two full agents, raised the per-owner cap and added a third at
+// `mentions`; the rail then read "Reads only when mentioned" on all three. That is rule F, not a leak or a label slip:
+// the PATCH that narrowed the third narrowed its owner's other two in the database too, and every view says so.
+describe("CAD1d: an owner's third agent set to `mentions` narrows the other two (rule F), in every view", () => {
+  it("the stored scope, GET members, GET agents and the PATCH answer agree, before and after", async () => {
+    const o = await person(app);
+    const roomId = await roomWith(o, [], `cad1d ${++n}`);
+    const a = await agent(o);
+    const b = await agent(o);
+    for (const id of [a, b]) {
+      expect((await add(o, roomId, id)).statusCode).toBe(201);
+      expect((await patch(o, roomId, id, { scope: "full" })).statusCode).toBe(200);
+    }
+    const stored = async (id: string) => {
+      const [s] = await db.select().from(roomAgentState).where(and(eq(roomAgentState.roomId, roomId), eq(roomAgentState.agentId, id)));
+      const [m] = await db.select().from(roomMembers).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, id)));
+      const members = (await o.req("GET", `rooms/${roomId}/members`)).json() as RoomMember[];
+      return [s.scope, (m.permissions as { scope?: string }).scope, members.find((x) => x.id === id)!.agent!.scope, (await standing(o, roomId, id)).scope];
+    };
+    expect(await stored(a)).toEqual(["full", "full", "full", "full"]);
+    expect(await stored(b)).toEqual(["full", "full", "full", "full"]);
+    expect((await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { maxPerOwner: 3 } })).statusCode).toBe(200);
+    const c = await agent(o);
+    expect((await add(o, roomId, c)).statusCode).toBe(201);
+    expect(await stored(a)).toEqual(["full", "full", "full", "full"]); // adding the third changes nobody
+    const cut = await patch(o, roomId, c, { scope: "mentions" });
+    expect(cut.statusCode).toBe(200);
+    expect(cut.json().alsoChanged.map((s: RoomAgentState) => [s.agent.id, s.scope]).sort()).toEqual([[a, "mentions"], [b, "mentions"]].sort());
+    for (const id of [a, b, c]) expect(await stored(id)).toEqual(["mentions", "mentions", "mentions", "mentions"]);
+    // The owner can give the first two their full scope back without touching the third (nothing loosens a sibling).
+    expect((await patch(o, roomId, a, { scope: "full" })).statusCode).toBe(200);
+    expect(await stored(a)).toEqual(["full", "full", "full", "full"]);
+    expect(await stored(b)).toEqual(["mentions", "mentions", "mentions", "mentions"]);
+    expect(await stored(c)).toEqual(["mentions", "mentions", "mentions", "mentions"]);
+  }, 60_000);
 });

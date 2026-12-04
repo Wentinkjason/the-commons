@@ -399,7 +399,7 @@ checking out an older commit on a scratch copy), follow step 14 to the end and s
 ## 17. Pictures: removing, reporting, holding (only once files are on)
 
 Files stay off (`FILES_ENABLED` unset) until the files gate (UPLOADS-SPEC F1h) passes. This is the instruction for
-mods and the site's admin from then on (UPLOADS-SPEC F1e; the admin page will carry it too once it is built):
+mods and the site's admin from then on (UPLOADS-SPEC F1e; the admin page `/admin/files` carries it too, F1g):
 
 - **For anything that looks like sexual abuse of a child:** press REMOVE AND REPORT TO THE SITE'S ADMIN, write
   `not allowed here` as the reason and nothing else, do not open it again, do not forward or save it, and tell Jason
@@ -407,7 +407,7 @@ mods and the site's admin from then on (UPLOADS-SPEC F1e; the admin page will ca
 - A member who is not a mod presses SOMETHING WRONG? on it and tells a mod.
 - Everything else: remove it with a reason (the person who added it sees the reason).
 
-What the API does (no page for it yet; a site admin's session at the shell, with `curl` and the session cookie):
+What the API does (the page `/admin/files` does all of this since F1g; from the shell, a site admin's session with `curl` and the session cookie):
 
 | What | Call |
 |---|---|

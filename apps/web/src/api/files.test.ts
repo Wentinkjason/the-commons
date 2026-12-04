@@ -1,50 +1,51 @@
-// What: UPLOADS-SPEC F1a on the web side. CommonsApi gains every file method (api/files.ts FilesApi) as a stub on BOTH
-// implementations, HTTP and mock: each rejects with FilesNotBuiltError and sends nothing; fileUrl and adminFileUrl
-// throw it. FILES_METHODS is the one list of the names.
-// Why: F1f and F1g build against this interface while the API is built in parallel; a stub that quietly resolved could
+// What: UPLOADS-SPEC F1a on the web side, then F1f and F1g building it. CommonsApi gains every file method (api/files.ts
+// FilesApi); FILES_METHODS is the one list of the names. filesNotBuilt() is the base each implementation spreads first:
+// each of its stubs rejects with FilesNotBuiltError and sends nothing (fileUrl and adminFileUrl throw it).
+// Why: F1f and F1g built against this interface while the API was built in parallel; a stub that quietly resolved could
 // make a page look finished against nothing.
 // How to tell it works: `npm test -w apps/web`; `npm run typecheck` proves both implementations satisfy CommonsApi.
-// What makes it stale: F1f building the calls (each leaves the stub list here as its HTTP call and mock land).
-// F1f part 1 (2026-12-03): F1c's upload calls are built on both (api/files-http.ts, api/mock-files.ts), and on the mock
-// also reading my own file, its address and its description; the rest are still stubs here.
+// What makes it stale: a new files method (it lands in FILES_METHODS, then on both implementations).
+// F1g (2026-12-03): every method is built on both, HTTP (api/files-http.ts) and mock (api/mock-files.ts): none of them
+// is the stub any more.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { httpApi } from "./client";
 import { mockApi } from "./mock";
-import { FILES_METHODS, FILES_SYNC_METHODS, FilesNotBuiltError, filesNotBuilt, type FilesApi } from "./files";
-
-/** Built in F1f part 1: F1c's routes on both; on the mock also getFile, fileUrl and describeFile (my own pending file). */
-const BUILT_HTTP: (keyof FilesApi)[] = [
-  "filesConfig", "startUpload", "putUploadPiece", "putUploadThumb", "completeUpload", "getUpload", "cancelUpload", "myUploads", "roomFileUsage",
-];
-const BUILT_MOCK: (keyof FilesApi)[] = [...BUILT_HTTP, "getFile", "fileUrl", "describeFile"];
+import { httpFiles } from "./files-http";
+import { FILES_METHODS, FILES_SYNC_METHODS, FilesNotBuiltError, filesNotBuilt } from "./files";
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe("files stubs (UPLOADS-SPEC F1a)", () => {
-  it("FILES_METHODS names every stub, once", () => {
+  it("FILES_METHODS names every method, once", () => {
     expect(Object.keys(filesNotBuilt()).sort()).toEqual([...FILES_METHODS].sort());
     expect(new Set(FILES_METHODS).size).toBe(FILES_METHODS.length);
-    expect(FILES_METHODS.length).toBe(20);
+    expect(FILES_METHODS.length).toBe(21);
   });
 
-  it("every file method not yet built rejects (or, for an address, throws) FilesNotBuiltError on the HTTP client and on the mock, and sends nothing", async () => {
+  it("a stub rejects (or, for an address, throws) FilesNotBuiltError and sends nothing", async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
-    for (const [impl, built] of [[httpApi, BUILT_HTTP], [mockApi, BUILT_MOCK]] as const) {
-      for (const name of FILES_METHODS.filter((n) => !built.includes(n))) {
-        const fn = (impl as unknown as Record<string, (...a: unknown[]) => unknown>)[name];
-        expect(typeof fn, name).toBe("function");
-        if (FILES_SYNC_METHODS.includes(name)) {
-          expect(() => fn("x", "thumb"), name).toThrow(FilesNotBuiltError);
-          expect(() => fn("x", "content"), name).toThrow(`${name} isn't built yet (files)`);
-        } else {
-          await expect(fn("x", "y", "z"), name).rejects.toBeInstanceOf(FilesNotBuiltError);
-          await expect(fn("x") as Promise<unknown>, name).rejects.toThrow(`${name} isn't built yet (files)`);
-        }
-      }
+    const stubs = filesNotBuilt() as unknown as Record<string, (...a: unknown[]) => unknown>;
+    for (const name of FILES_METHODS) {
+      if (FILES_SYNC_METHODS.includes(name)) expect(() => stubs[name]("x", "thumb"), name).toThrow(FilesNotBuiltError);
+      else await expect(stubs[name]("x", "y"), name).rejects.toThrow(`${name} isn't built yet (files)`);
     }
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("F1g: no file method is a stub on the HTTP client or on the mock", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Not found" }), { status: 404 })));
+    for (const name of FILES_METHODS) {
+      // filesConfig is client.ts's own (asked only once HTTP_FILES_READY); every other is files-http.ts's call.
+      if (name !== "filesConfig") expect((httpApi as unknown as Record<string, unknown>)[name], name).toBe((httpFiles as unknown as Record<string, unknown>)[name]);
+      for (const impl of [httpApi, mockApi]) {
+        const fn = (impl as unknown as Record<string, (...a: unknown[]) => unknown>)[name];
+        if (FILES_SYNC_METHODS.includes(name)) { expect(() => fn("x", "thumb"), name).not.toThrow(); continue; }
+        const got = await (fn("x", "y") as Promise<unknown>).then(() => undefined, (e: unknown) => e);
+        expect(got, name).not.toBeInstanceOf(FilesNotBuiltError);
+      }
+    }
   });
 });

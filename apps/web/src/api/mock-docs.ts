@@ -14,7 +14,7 @@
 import {
   DOC_REST_UPDATE_MAX, DOC_SOCKET_UPDATE_MAX, DOC_TEXT_MAX, DOC_TITLE_MAX, MAX_DOCS_PER_ROOM, MERMAID_TEXT_MAX, NAME_BAD_CHARS,
   NAME_BLANK_CHARS, containsAgentKey, isBlankText, nameCharsProblem,
-  type Author, type CreateDocRequest, type Doc, type DocEvent, type DocKind, type DocSummary, type PostDocUpdateRequest,
+  type Author, type CreateDocRequest, type Doc, type DocEvent, type DocKind, type DocSummary, type ModelDocSummary, type PostDocUpdateRequest,
   type PostDocUpdateResponse, type PutDocTextRequest, type RoomRole, type ServerEvent, type UpdateDocRequest,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -74,6 +74,23 @@ export interface MockDocsDeps {
   me: () => Author;
   emit: (event: ServerEvent["event"], roomId: string, data: unknown) => void;
   now?: () => number;
+  /** MODEL-DOCS-SPEC CAD1d: run before every read (the models mock seeds its model doc here, only while it is on). */
+  before?: () => Promise<void>;
+  /** CAD1d: a model doc's DocSummary.model (absent while models are off, as the API sends it). */
+  modelOf?: (docId: string) => ModelDocSummary | undefined;
+}
+
+/** CAD1d: a doc put in by the models mock (its seeded model), as the API's store would hold it. */
+export interface SeedDoc {
+  id: string;
+  roomId: string;
+  kind: DocKind;
+  title: string;
+  /** The text's versions, oldest first: the doc's version is their count. */
+  texts: string[];
+  createdBy: Author;
+  updatedBy: Author;
+  updatedAt: string;
 }
 
 type YModule = typeof import("yjs");
@@ -163,10 +180,14 @@ export function mockDocs(deps: MockDocsDeps) {
     if (!(d.createdBy.type === "user" && d.createdBy.id === me.id)) refuse(403, DOC_DELETE_RIGHTS);
   };
 
-  const summaryOf = (d: MockDoc): DocSummary => ({
-    id: d.id, roomId: d.roomId, kind: d.kind, title: d.title, version: d.version,
-    createdBy: { ...d.createdBy }, updatedBy: { ...d.updatedBy }, updatedAt: d.updatedAt,
-  });
+  const summaryOf = (d: MockDoc): DocSummary => {
+    const model = d.kind === "model" ? deps.modelOf?.(d.id) : undefined;
+    return {
+      id: d.id, roomId: d.roomId, kind: d.kind, title: d.title, version: d.version,
+      createdBy: { ...d.createdBy }, updatedBy: { ...d.updatedBy }, updatedAt: d.updatedAt, ...(model ? { model } : {}),
+    };
+  };
+  const seedFirst = () => deps.before?.() ?? Promise.resolve();
   const eventOf = (d: MockDoc): DocEvent => ({ id: d.id, kind: d.kind, title: d.title, version: d.version, updatedBy: { ...d.updatedBy }, updatedAt: d.updatedAt });
   function viewOf(d: MockDoc, role: RoomRole, range: { startLine?: number; endLine?: number } = {}): Doc {
     const text = textOf(d);
@@ -222,9 +243,9 @@ export function mockDocs(deps: MockDocsDeps) {
 
   const api: MockDocsApi = {
     async listDocs(roomId, kind) {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       roomFor(roomId);
-      if (kind !== undefined && kind !== "markdown" && kind !== "mermaid" && kind !== "chart") {
+      if (kind !== undefined && kind !== "markdown" && kind !== "mermaid" && kind !== "chart" && kind !== "model") {
         if (kind === "canvas") return { docs: [] };
         refuse(400, DOC_KIND_RULE);
       }
@@ -233,7 +254,7 @@ export function mockDocs(deps: MockDocsDeps) {
       return { docs: list.map(summaryOf) };
     },
     async createDoc(roomId, req: CreateDocRequest) {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       const r = roomFor(roomId);
       if (r.dm) refuse(403, DM_NO_DOCS);
       mayWork(r.myRole);
@@ -256,13 +277,13 @@ export function mockDocs(deps: MockDocsDeps) {
       return viewOf(d, r.myRole);
     },
     async getDoc(docId, range = {}) {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       const { d, role } = docFor(docId);
       if (range.startLine !== undefined && range.endLine !== undefined && range.startLine > range.endLine) refuse(400, "startLine can't be after endLine");
       return viewOf(d, role, range);
     },
     async putDocText(docId, req: PutDocTextRequest) {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       const { d, role } = docFor(docId);
       mayWork(role);
       const text = req?.text;
@@ -288,7 +309,7 @@ export function mockDocs(deps: MockDocsDeps) {
       return viewOf(d, role);
     },
     async updateDoc(docId, patch: UpdateDocRequest) {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       const { d, role } = docFor(docId);
       mayWork(role);
       if (patch?.agentsWrite !== undefined && role !== "owner" && role !== "mod") refuse(403, AGENTS_WRITE_MODS_ONLY);
@@ -304,7 +325,7 @@ export function mockDocs(deps: MockDocsDeps) {
       return viewOf(d, role);
     },
     async deleteDoc(docId) {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       const { d, role } = docFor(docId);
       mayWork(role);
       mayDelete(d, role);
@@ -313,7 +334,7 @@ export function mockDocs(deps: MockDocsDeps) {
       if (open.has(d.id)) { open.delete(d.id); tell({ op: "doc.closed", docId: d.id, reason: "deleted" }); }
     },
     async restoreDoc(docId) {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       const { d, role } = docFor(docId, { deleted: true });
       if (d.deletedAt !== undefined && now() - d.deletedAt >= RESTORE_DAYS * 86_400_000) refuse(404, DOC_NOT_FOUND);
       mayWork(role);
@@ -325,7 +346,7 @@ export function mockDocs(deps: MockDocsDeps) {
       return viewOf(d, role);
     },
     async postDocUpdate(docId, req: PostDocUpdateRequest): Promise<PostDocUpdateResponse> {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       const { d, role } = docFor(docId);
       mayWork(role);
       const bytes = typeof req?.update === "string" ? fromB64(req.update) : undefined;
@@ -338,7 +359,7 @@ export function mockDocs(deps: MockDocsDeps) {
       return { version: d.version, epoch: d.epoch };
     },
     async docState(docId, sv) {
-      await deps.wait(); deps.requireSession();
+      await deps.wait(); deps.requireSession(); await seedFirst();
       const { d } = docFor(docId);
       const y = await yjs();
       return { update: y.encodeStateAsUpdate(d.ydoc, sv), epoch: d.epoch, version: d.version };
@@ -350,6 +371,7 @@ export function mockDocs(deps: MockDocsDeps) {
     void (async () => {
       const docId = typeof frame.docId === "string" ? frame.docId : "";
       if (frame.op === "doc.open") {
+        await seedFirst();
         let found: { d: MockDoc; role: RoomRole };
         try { found = docFor(docId); } catch { return tell({ op: "doc.refused", docId, reason: "not_found", error: DOC_NOT_FOUND }); }
         const y = await yjs();
@@ -391,5 +413,23 @@ export function mockDocs(deps: MockDocsDeps) {
     return () => { opListeners.delete(entry); };
   }
 
-  return { api, sendOp, onOp };
+  /** CAD1d: put a doc in as if its versions had been written (the models mock's seed). Once per id. */
+  async function seedDoc(s: SeedDoc): Promise<void> {
+    if (docs.some((d) => d.id === s.id)) return;
+    const y = await yjs();
+    const ydoc = new y.Doc();
+    const text = s.texts[s.texts.length - 1] ?? "";
+    if (text) ydoc.getText("content").insert(0, text);
+    docs.push({
+      id: s.id, roomId: s.roomId, kind: s.kind, title: s.title, createdBy: s.createdBy, updatedBy: s.updatedBy, updatedAt: s.updatedAt,
+      version: Math.max(1, s.texts.length), epoch: 1, agentsWrite: true, ydoc,
+    });
+  }
+  /** CAD1d: a doc as the store holds it (for the models mock's hashes and checks), or undefined. */
+  function peek(docId: string): { roomId: string; kind: DocKind; title: string; version: number; text: string; deleted: boolean } | undefined {
+    const d = docs.find((x) => x.id === docId);
+    return d && { roomId: d.roomId, kind: d.kind, title: d.title, version: d.version, text: textOf(d), deleted: d.deletedAt !== undefined };
+  }
+
+  return { api, sendOp, onOp, seedDoc, peek };
 }

@@ -1,0 +1,80 @@
+/* The model page (MODEL-DOCS-SPEC CAD1d: model/ModelPage.tsx), inside the docs page's frame (Docs.css, Board.css).
+   Why these rules: from 1024 px the view (4:3, at least 360 px tall) and the timeline sit left, facts, STEPS, SOURCE and
+   FILES right; 600 to 1023 px stacks them; under 600 px (390 and 344) the tabs VIEW | STEPS | SOURCE | FILES show one at
+   a time, the view full width and min(60vh, 420px) tall, every button at least 44 px. The source scrolls sideways
+   inside its own box, never the page; every name and note wraps anywhere.
+   How to tell it works: e2e/models.mjs measures 344, 390, 768, 1024 and 1440 px (no sideways page scroll, every control
+   on screen, 44 px where touch applies). Stale when: styles.css renames its tokens or .btn; a fifth pane; CAD2's claim
+   line and editor. */
+
+.model-page .btn { min-height: 44px; }
+.model-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.model-final { font-size: 11px; color: var(--accent); }
+.model-grid-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.model-left, .model-right { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+.model-view-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.model-view { position: relative; width: 100%; aspect-ratio: 4 / 3; min-height: 260px; background: var(--navy); border: 2px solid var(--line); overflow: hidden; }
+.model-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.model-canvas:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.model-card {
+  position: absolute; inset: auto 10px 10px 10px; padding: 10px 12px; background: rgba(20, 24, 58, .92); border-left: 3px solid var(--cyan);
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; max-height: calc(100% - 20px); overflow-y: auto;
+}
+.model-card p { margin: 0; }
+.model-card.failed { border-left-color: var(--pink); }
+.model-view.no-3d { aspect-ratio: auto; min-height: 120px; }
+.model-view.no-3d .model-card { position: static; margin: 10px; }
+.model-loading { position: absolute; top: 10px; right: 10px; font-size: 9px; color: var(--dim); }
+.model-viewbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.model-viewbar .btn { padding: 8px 10px; }
+.model-grid { overflow-wrap: anywhere; }
+.model-facts { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+.model-timeline { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.model-slider { display: flex; flex-direction: column; gap: 4px; }
+.model-slider input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--accent); }
+.model-steps-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.model-arrived { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-left: 3px solid var(--green); background: rgba(123, 211, 137, .1); overflow-wrap: anywhere; }
+
+.model-about { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.model-about p { margin: 0; }
+.model-badge.badge-matches b { color: var(--green); }
+.model-badge.badge-behind b { color: var(--accent); }
+.model-badge.badge-not_in_doc b { color: var(--pink); }
+.model-badge.badge-outside b { color: var(--cyan); }
+.model-error { color: var(--pink); }
+.model-params { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.model-params code { font: 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.model-menu { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.model-menu-items { display: flex; flex-wrap: wrap; gap: 6px; }
+.model-ask .field input { width: 100%; box-sizing: border-box; }
+
+.model-panel { background: var(--navy2); border: 2px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.model-h { margin: 0; font-size: 10px; color: var(--cream); }
+.model-step-list, .model-file-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; }
+.model-file-list { max-height: none; }
+.model-step { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; overflow-wrap: anywhere; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.model-step > span:first-child { min-width: 0; flex: 1 1 160px; }
+.model-step.is-build.on .model-step-build { color: var(--accent); }
+.model-step-build { background: none; border: 0; color: var(--cream); text-align: left; cursor: pointer; padding: 6px 0; min-height: 44px; font: inherit; overflow-wrap: anywhere; }
+.model-step-build:hover, .model-step-build:focus-visible { text-decoration: underline; }
+.model-file { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.model-file a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+/* Its own switch (Docs.css hides .doc-pane-tabs from 900 px, which is for the editor). */
+.model-switch { display: flex; gap: 6px; flex-wrap: wrap; }
+.model-switch .room-tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; min-height: 44px; padding: 8px 10px; }
+.model-switch .room-tab.on { border-bottom-color: var(--accent); }
+.model-source-note { margin: 0; overflow-wrap: anywhere; }
+.model-code { max-height: 420px; overflow: auto; background: var(--navy); border: 2px solid var(--line); }
+.model-code pre { margin: 0; padding: 8px 10px; font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre; counter-reset: none; }
+.model-ln { display: inline-block; width: 3ch; margin-right: 10px; text-align: right; color: var(--dim); user-select: none; }
+.model-tabs { flex-wrap: wrap; }
+.model-tabs .room-tab { min-height: 44px; flex: 1 1 auto; }
+
+/* From 1024 px: the view and timeline on the left, the rest on the right. */
+.model-page.layout-side .model-grid-layout { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+.model-page.layout-side .model-view { min-height: 360px; }
+/* Under 600 px: one tab at a time, the view full width and min(60vh, 420px) tall. */
+.model-page.layout-tabs .model-view { aspect-ratio: auto; height: min(60vh, 420px); min-height: 0; }
+.model-page.layout-tabs .model-view.no-3d { height: auto; }

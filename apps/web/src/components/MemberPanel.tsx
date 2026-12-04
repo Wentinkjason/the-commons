@@ -5,12 +5,15 @@
 // may do; owner and mods get a popover; held agents; + ADD MY AGENT; AGENT ACTIVITY; the owner's settings dialog),
 // and it lists every agent, an agent in voice too (IN VOICE still shows it there as well).
 // Without a room (or in a DM) the plain rows are drawn as before.
+// UPLOADS-SPEC F1g (2026-12-03): with files on, under the agents "Agents can see that a picture was added, not the
+// picture.", then the room's FILES line and, for the owner, who can add files (RoomFiles.tsx).
 import type { Room, RoomMember } from "@commons/shared";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { MemberMenu } from "./MemberActions";
 import { RoomAgents } from "./RoomAgents";
 import { NameCardButton } from "./NameCard";
+import { AgentsSeeLine, RoomFiles, useFilesOn } from "./RoomFiles";
 
 function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => Promise<void> }) {
   return (
@@ -38,6 +41,7 @@ export interface MemberPanelProps {
 }
 
 export function MemberPanel({ members, meId, onMessage, room, onStale }: MemberPanelProps) {
+  const filesOn = useFilesOn();
   const dmable = (m: RoomMember) => (onMessage && meId && m.type === "user" && m.id !== meId ? onMessage : undefined);
   const voice = members.filter((m) => m.inVoice);
   const people = members.filter((m) => !m.inVoice && !m.isAgent);
@@ -58,6 +62,8 @@ export function MemberPanel({ members, meId, onMessage, room, onStale }: MemberP
       {room && !room.dm && meId
         ? <RoomAgents room={room} agents={members.filter((m) => m.isAgent)} members={members} meId={meId} onStale={onStale} />
         : section("AGENTS", agents)}
+      {filesOn && room && !room.dm && <AgentsSeeLine />}
+      {room && <RoomFiles room={room} onStale={onStale} />}
     </div>
   );
 }

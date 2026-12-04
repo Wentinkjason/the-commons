@@ -8,9 +8,11 @@
 // How to tell it works: api/files.test.ts; `npm run typecheck -w apps/web` (FILES_NAMES must name every method).
 // What makes it stale: F1f building the calls (they leave the stub list), a method F1f or F1g needs that isn't here
 // (add it here first, with its shared types).
+// F1g (2026-12-03): every method is built on both implementations now (api/files-http.ts, api/mock-files.ts); setRoomFiles
+// joined for the room owner's switch. filesNotBuilt() stays as the base a later method lands on.
 import type {
   AdminFileView, AdminFilesUsage, CompleteUploadRequest, FileView, FilesConfig, MyUploads, RemoveFileRequest, RoomFileUsage,
-  StartUploadRequest, UploadPieceResult, UploadView,
+  RoomFilesWho, RoomSettingsView, StartUploadRequest, UploadPieceResult, UploadView,
 } from "@commons/shared";
 
 export interface FilesApi {
@@ -36,6 +38,8 @@ export interface FilesApi {
   // ---- Removing and restoring (F1e)
   removeFile(fileId: string, req?: RemoveFileRequest): Promise<void>;
   restoreFile(fileId: string): Promise<FileView>;
+  /** F1g: the room owner's switch, PATCH /rooms/:id/settings {files: {who}} (members, mods or off; never a DM). */
+  setRoomFiles(roomId: string, who: RoomFilesWho): Promise<RoomSettingsView>;
   // ---- The site admin's (F1e)
   adminFilesUsage(): Promise<AdminFilesUsage>;
   adminGetFile(fileId: string): Promise<AdminFileView>;
@@ -49,7 +53,7 @@ export interface FilesApi {
 const FILES_NAMES: Record<keyof FilesApi, true> = {
   filesConfig: true, startUpload: true, putUploadPiece: true, putUploadThumb: true, completeUpload: true, getUpload: true,
   cancelUpload: true, myUploads: true, roomFileUsage: true, getFile: true, fileUrl: true, describeFile: true, removeFile: true,
-  restoreFile: true, adminFilesUsage: true, adminGetFile: true, adminFileUrl: true, adminRemoveFile: true, adminHoldFile: true,
+  restoreFile: true, setRoomFiles: true, adminFilesUsage: true, adminGetFile: true, adminFileUrl: true, adminRemoveFile: true, adminHoldFile: true,
   adminReleaseFile: true,
 };
 export const FILES_METHODS = Object.keys(FILES_NAMES) as (keyof FilesApi)[];

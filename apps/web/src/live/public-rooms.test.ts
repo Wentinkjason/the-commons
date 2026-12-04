@@ -13,7 +13,7 @@ import { mockApi } from "../api/mock";
 import { ApiRequestError } from "../api/errors";
 import { openRoomFeed, type RoomFeedApi } from "./room-feed";
 import {
-  applyRoomUpdated, applyRoomUpdatedToRoom, makePublicWarning, mergePublicPages, publicRoomMeta, visibilityLine,
+  applyRoomUpdated, applyRoomUpdatedToRoom, browseSubtitle, makePublicWarning, mergePublicPages, publicRoomMeta, visibilityLine,
   visibilityLineText, visibilityNotice, visibilityTag, wentPublic,
 } from "./public-rooms";
 
@@ -54,6 +54,14 @@ describe("public-rooms rules", () => {
     expect(words[0]).toBe(`${PUBLIC_ROOM_WARNING}.`);
     expect(words.join(" ")).toContain("#garage");
     expect(words.join(" ")).toContain("every message already in it");
+    expect(words.join(" ")).not.toContain("add files");
+  });
+  it("UPLOADS-SPEC F1g: with files on, the confirm, the notice and BROWSE's subtitle say files too", () => {
+    const words = makePublicWarning("garage", true);
+    expect(words.at(-1)).toBe("Only you and the mods can add files until you change that in room settings.");
+    expect(visibilityNotice(["alpha"], "public", true)).toBe("#alpha is now public: anyone signed in can find it under BROWSE ROOMS, join, and read everything already said and see every file.");
+    expect(browseSubtitle()).toBe("Public rooms: anyone signed in can join and read everything said in them.");
+    expect(browseSubtitle(true)).toBe("Public rooms: anyone signed in can join and read everything said in them and see every file in them.");
   });
   it("the system line and its words", () => {
     const line = visibilityLine("r1", ev("r1", "public"), "2026-12-02T10:00:00.000Z");

@@ -4,6 +4,7 @@
 // Why: one place for Jason to read what the beta's friends ran into.
 // How to tell it works: e2e/beta-gate.mjs (a report sent from the rail shows here, CLOSE moves it to CLOSED; five widths).
 // What makes it stale: replies to reports, or more than REPORTS_PAGE_MAX of them (paging).
+// UPLOADS-SPEC F1g (2026-12-03): a report that names a picture links to /admin/files, where it is looked at.
 import type { ReportView } from "@commons/shared";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -76,6 +77,8 @@ export function AdminReportsPage() {
                     {r.page ? ` · page ${r.page}` : ""}
                     {r.appVersion ? ` · version ${r.appVersion}` : ""}
                   </span>
+                  {/* UPLOADS-SPEC F1g: a report about a picture opens it on /admin/files (looked at only from there). */}
+                  {r.fileId && <Link to={`/admin/files?file=${encodeURIComponent(r.fileId)}`} className="pix small-link">ABOUT A PICTURE: OPEN IN FILES ▶</Link>}
                   {r.closedAt && <span className="pix adm-state off">CLOSED{r.closedBy ? ` BY ${r.closedBy.name.toUpperCase()}` : ""}</span>}
                 </div>
                 {!r.closedAt && (

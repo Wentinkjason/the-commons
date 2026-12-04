@@ -11,7 +11,9 @@
 // PHASE3-SPEC B1 (2026-12-02): a hidden system line sticks like a delete (reconcile, applyEdit).
 // How to tell it works: messages.test.ts and room-feed.walk.test.ts pass.
 // Stale when: the feed stops being oldest-first with newest-first pages (spec S3), or messages gain a hard delete.
-import type { MessageView, Reaction } from "@commons/shared";
+// UPLOADS-SPEC F1g (2026-12-03): a message's pictures follow its edits and deletes (a deleted message carries none), and
+// applyFile swaps one picture on a live file event.
+import { isRemovedFile, type FileView, type MessageView, type Reaction } from "@commons/shared";
 
 /** Feed order: (createdAt, id), the same pair the API pages on. */
 export function before(a: MessageView, b: MessageView): boolean {
@@ -34,7 +36,10 @@ export function reconcile(server: MessageView, ours: MessageView | undefined, ke
   if (server.hidden) return server;
   if (ours.hidden) return ours;
   const { editedAt: _e, ...rest } = server;
-  if (server.deleted || ours.deleted) return { ...rest, body: "", deleted: true, reactions: [] };
+  if (server.deleted || ours.deleted) {
+    const { attachments: _a, ...kept } = rest; // UPLOADS-SPEC F1g: a deleted message carries no pictures
+    return { ...kept, body: "", deleted: true, reactions: [] };
+  }
   const text = (ours.editedAt ?? "") > (server.editedAt ?? "") ? ours : server;
   return {
     ...rest,
@@ -51,11 +56,31 @@ export function applyEdit(ours: MessageView, ev: MessageView, deleted: boolean):
   // `hidden`, no agentMentions, no reactions).
   if (ev.hidden) return { ...ev, reactions: [] };
   if (deleted) {
-    const { editedAt: _e, ...rest } = ours;
+    const { editedAt: _e, attachments: _a, ...rest } = ours; // F1g: a deleted message's pictures drop (and its viewer closes)
     return { ...rest, body: "", deleted: true, reactions: [] };
   }
   if ((ev.editedAt ?? "") < (ours.editedAt ?? "")) return ours;
-  return { ...ours, body: ev.body, ...(ev.editedAt ? { editedAt: ev.editedAt } : {}) };
+  return {
+    ...ours, body: ev.body, ...(ev.editedAt ? { editedAt: ev.editedAt } : {}),
+    ...(ev.attachments ? { attachments: mergeAttachments(ours.attachments, ev.attachments) } : {}),
+  };
+}
+
+/**
+ * UPLOADS-SPEC F1g: an edit's pictures (message.edited is one event for the whole room, so its stubs are reader-neutral:
+ * no undo, no reason). A stub we already hold for the same file keeps our own copy (the undo the remover was given).
+ */
+export function mergeAttachments(ours: FileView[] | undefined, theirs: FileView[]): FileView[] {
+  return theirs.map((t) => {
+    const o = ours?.find((x) => x.id === t.id);
+    return o && isRemovedFile(o) && isRemovedFile(t) ? o : t;
+  });
+}
+
+/** F1g: one file of a message replaced (a live file.removed / file.restored / file.updated, or my own removal's stub). */
+export function applyFile(ours: MessageView, fileId: string, f: (v: FileView) => FileView): MessageView {
+  if (ours.deleted || !ours.attachments?.some((a) => a.id === fileId)) return ours;
+  return { ...ours, attachments: ours.attachments.map((a) => (a.id === fileId ? f(a) : a)) };
 }
 
 /** A live reaction event (or my own toggle's answer) applied to our copy. */

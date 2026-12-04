@@ -4,6 +4,7 @@
 // Why: closed-beta friends need a one-click way to tell Jason what broke, from wherever they are.
 // How to tell it works: e2e/beta-gate.mjs sends one and finds it on /admin/reports; admin/beta-state.test.ts.
 // What makes it stale: screenshots or logs attached to reports (then the "sent with" list grows and must say so).
+// UPLOADS-SPEC F1g (2026-12-03): ReportBox is also SOMETHING WRONG? on a picture (`fileId`), from the viewer and a removed tile.
 import { REPORT_BODY_MAX } from "@commons/shared";
 import { useState, type FormEvent } from "react";
 import { useLocation } from "react-router-dom";
@@ -11,6 +12,7 @@ import { api } from "../api/client";
 import { AgentModal } from "./AgentModal";
 import { reportContext, reportTextProblem } from "../admin/beta-state";
 import "../admin/Admin.css";
+import { REPORT_PICTURE_SENT_WITH } from "../attach/feed-rules";
 
 export function ReportProblem() {
   const [open, setOpen] = useState(false);
@@ -22,7 +24,11 @@ export function ReportProblem() {
   );
 }
 
-function ReportBox({ onClose }: { onClose: () => void }) {
+/**
+ * The box. UPLOADS-SPEC F1g: with `fileId` it is SOMETHING WRONG? on a picture (the viewer, a removed tile): the report
+ * names the picture, and the box says so ("Sent with your report: this picture, the page's path, the app version.").
+ */
+export function ReportBox({ onClose, fileId }: { onClose: () => void; fileId?: string }) {
   const loc = useLocation();
   const ctx = reportContext(loc);
   const [text, setText] = useState("");
@@ -37,7 +43,7 @@ function ReportBox({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError(undefined);
     try {
-      await api.sendReport({ body: text, ...ctx });
+      await api.sendReport({ body: text, ...ctx, ...(fileId ? { fileId } : {}) });
       setSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't send it.");
@@ -61,7 +67,7 @@ function ReportBox({ onClose }: { onClose: () => void }) {
               placeholder="What you did, what you expected, what happened instead." />
             <small className="muted">{text.trim().length} / {REPORT_BODY_MAX}</small>
           </label>
-          <p className="muted small">Sent with your report:</p>
+          <p className="muted small">{fileId ? REPORT_PICTURE_SENT_WITH : "Sent with your report:"}</p>
           <dl className="report-attached" aria-label="Sent with your report">
             <dt>Page</dt><dd>{ctx.page}</dd>
             <dt>App version</dt><dd>{ctx.appVersion}</dd>

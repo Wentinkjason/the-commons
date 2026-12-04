@@ -47,7 +47,9 @@ export function peersShown(
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const KIND_WORDS: Record<string, string> = { markdown: "Markdown", mermaid: "Diagram (Mermaid)", chart: "Chart (Vega-Lite)", canvas: "Canvas" };
+// MODEL-DOCS-SPEC CAD1d: a model doc read with models off is plain text (the list says `MODEL · build 14` only from
+// DocSummary.model, which the API sends only while models are on), so nothing of models shows.
+const KIND_WORDS: Record<string, string> = { markdown: "Markdown", mermaid: "Diagram (Mermaid)", chart: "Chart (Vega-Lite)", canvas: "Canvas", model: "Text" };
 export const kindWords = (kind: string): string => KIND_WORDS[kind] ?? kind;
 
 /** "5 minutes ago", "just now", "yesterday", or a date. */

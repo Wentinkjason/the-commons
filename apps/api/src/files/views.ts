@@ -13,10 +13,15 @@
 // files/attach.test.ts the attached view, the stub and the agent's cut in every builder.
 // F1e (2026-12-03): files/remove.ts writes the columns the stub reads and asks mayRestore (exported) before a restore; a
 // hold keeps reading as `by: "admin"` with no reason.
+// Files off after on (PLAN.md "Decided 2026-12-03 22:58" item 6, 2026-12-03): attachmentsFor takes the app's files
+// switch (ctx.files, the same one the routes use) and answers no entry for any message while files are off, so every
+// MessageView builder leaves `attachments` out (absent, as for a message with none: the shared type has it optional and
+// the web draws nothing then). The rows are never touched; with files back on they read again (files/off-views.test.ts).
 // What makes it stale: F2 (`name`), F3 (the agent's cut gains `alt` and `name`).
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Actor, AgentFileView, FileRemovedBy, FileView, LiveFileView, RemovedFileView, RoomRole, UploadView } from "@commons/shared";
 import type { Db } from "../db/index.js";
+import type { Ctx } from "../core/common.js";
 import { files, roomMembers } from "../db/schema.js";
 import type { FilesLimits } from "./limits.js";
 
@@ -128,10 +133,15 @@ export const agentFileView = (v: Pick<LiveFileView, "id" | "kind" | "size">): Ag
  * MessageView.attachments for these messages (UPLOADS-SPEC F1d "Where the views are built"): each message's files in
  * position order, removed ones as stubs; a message with none has no entry. `viewer`: the person reading (stubs built for
  * them), an agent (`{id, kind, size}` per ready file, nothing else, no stub), or null for a room event (stubs say who and
- * when only). Callers leave deleted messages out (a deleted message carries none).
+ * when only). Callers leave deleted messages out (a deleted message carries none). Files off (`ctx.files` absent or
+ * null): an empty map, nothing read, so no view carries a picture or a stub (owner's decision 2026-12-03, item 6).
  */
-export async function attachmentsFor(db: Db, viewer: Actor | null, messageIds: string[], now: Date): Promise<Map<string, FileView[]>> {
+export async function attachmentsFor(
+  ctx: Pick<Ctx, "db" | "files">, viewer: Actor | null, messageIds: string[], now: Date,
+): Promise<Map<string, FileView[]>> {
   const out = new Map<string, FileView[]>();
+  if (!ctx.files) return out;
+  const db = ctx.db;
   const ids = [...new Set(messageIds)];
   if (!ids.length) return out;
   const rows = await db

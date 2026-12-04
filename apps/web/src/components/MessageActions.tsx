@@ -7,10 +7,12 @@
 // scrolls itself into view when it opens under the feed's bottom edge.
 // How to tell it works: e2e/room-page.mjs steps 2 and 3; message-actions.test.ts.
 // What makes it stale: the API's edit/delete rule changing, or the feed's markup (.msg / .msg-actions) moving.
+// UPLOADS-SPEC F1g (2026-12-03): the delete confirm adds "...and its 3 pictures." when the message carries live pictures.
 import type { MessageView } from "@commons/shared";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { EDIT_MENTION_RULE, deleteQuestion, editOutcome } from "./message-actions";
 import "./RoomDelete.css";
+import { deletePicturesLine } from "../attach/feed-rules"; // UPLOADS-SPEC F1g
 
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
 
@@ -149,6 +151,8 @@ export function DeleteMessageDialog({ m, mine, dm, onDelete, onClose }: {
         <h2 className="pix modal-title" id={titleId}>▶ DELETE {mine ? "YOUR" : "THIS"} MESSAGE?</h2>
         <blockquote className="delete-message-quote">{excerpt}</blockquote>
         <p id={textId}>{deleteQuestion(m.author.name, mine, dm)}</p>
+        {/* UPLOADS-SPEC F1g: its pictures go with it (no undo). */}
+        {deletePicturesLine(m.attachments) && <p className="delete-message-pictures">{deletePicturesLine(m.attachments)}</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="row modal-actions">
           <button type="button" ref={cancel} className="btn btn-ghost pix" onClick={onClose} disabled={busy}>CANCEL</button>

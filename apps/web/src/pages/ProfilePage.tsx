@@ -31,12 +31,14 @@ import { celebrationsOn, prefersReducedMotion, prefStore, setCelebrations } from
 import "../components/RoomDelete.css";
 import "../admin/Admin.css";
 import "../components/Profiles.css";
+import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: FILES among the admin links while files are on
 
 /** A link field a refusal points at: that row's key and field (aria-invalid, the sentence under it). */
 type Invalid = { key: string; field: "label" | "kind" | "url"; text: string };
 
 export function ProfilePage() {
   const { me, updateMe, logout } = useAuth();
+  const filesOn = useFilesOn();
   const nav = useNavigate();
   const [draft, setDraft] = useState<Draft | undefined>(() => (me ? draftOf(me) : undefined));
   const [busy, setBusy] = useState(false);
@@ -155,6 +157,7 @@ export function ProfilePage() {
               <Link to="/admin/invites" className="btn pix" onClick={guardLeave}>INVITES</Link>
               <Link to="/admin/reports" className="btn pix" onClick={guardLeave}>REPORTS</Link>
               <Link to="/admin/numbers" className="btn pix" onClick={guardLeave}>NUMBERS</Link>
+              {filesOn && <Link to="/admin/files" className="btn pix" onClick={guardLeave}>FILES</Link>}
             </div>
           </section>
         )}
