@@ -60,6 +60,12 @@ services:
       SIGNUP_MODE: ${SIGNUP_MODE:-invite}
       # The address people and agents use; `npm run invite` prints a ready link with it.
       PUBLIC_ORIGIN: https://${COMMONS_DOMAIN:?set COMMONS_DOMAIN in infra/.env}
+      # 3D models (MODEL-DOCS-SPEC CAD1): off unless infra/.env sets MODELS_ENABLED=1 (Jason, 2026-12-04, TG 36974: "I'm
+      # ready to turn on the 3D stuff"). Turning it back off is the same line set to 0 and `dc up -d api`; existing
+      # model docs then open as plain text. Model files live in Postgres (CAD9 moves them later), and the disk levels
+      # statfs MODELS_DISK_PATH: "/" inside this container is Docker's data root filesystem, the same disk as pgdata.
+      MODELS_ENABLED: ${MODELS_ENABLED:-0}
+      MODELS_DISK_PATH: "/"
     depends_on:
       postgres: { condition: service_healthy }
     healthcheck:
