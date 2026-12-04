@@ -14,6 +14,7 @@
 // Output (a temp folder; with --mockups, docs/mockups): room-delete-confirm.png, room-delete-phone.png, room-delete-gone.png, room-delete-profile.png,
 // room-delete-restored.png. Prints "ROOM DELETE PASS" or "ROOM DELETE FAIL: ...".
 // Stale when: the labels change (selectors are button text and aria-labels), or the room routes move.
+// SPACES-SPEC S1 (2026-12-03): mock mode reaches the profile through the spine's me menu (lib/me-menu.mjs).
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -22,6 +23,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
+import { meMenuItem } from "./lib/me-menu.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
@@ -395,7 +397,7 @@ async function mockFlow() {
   await clickText(M.page, "form.delete-room button", "DELETE ROOM");
   await M.page.waitForFunction(() => document.querySelector(".room-notice")?.textContent?.includes("You deleted #planter-sage"), { timeout: T });
   if ((await roomNames(M.page)).includes("planter-sage")) throw new Error("mock: the room is still listed");
-  await M.page.click(".me-link");
+  await meMenuItem(M.page, "profile");
   await M.page.waitForSelector("li.deleted-room");
   await clickText(M.page, "li.deleted-room button", "RESTORE");
   await M.page.waitForFunction(() => document.body.textContent.includes("is back for everyone"), { timeout: T });

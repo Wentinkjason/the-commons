@@ -27,10 +27,14 @@
 // /r/:roomId/card/:cardId is the same board view with that card open in a dialog (`cardId`).
 // D3 (2026-12-03): /r/:roomId/docs[/:docId] (`docs`) shows the room's documents, or one document edited live
 // (components/DocsView.tsx), in the centre the same way.
-import { ROOM_RESTORE_DAYS, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
+// SPACES-SPEC S1 (2026-12-03): the left column is the spine (components/Spine.tsx: the site mark, the live spaces with
+// their unread marks, the me menu) beside the current space's list (WORK: RoomList); on a phone both sit in the ☰
+// drawer, which Escape and the scrim close. /workspace (`workspace`) is WORK's landing (components/WorkspaceView.tsx).
+// The spine's WORK opens the last room this tab had open (components/spine-state.ts), remembered from an effect.
+import { ROOM_RESTORE_DAYS, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { applyRoomDeleted, nextRoomPath } from "../live/room-delete";
 import "../components/RoomDelete.css";
@@ -52,9 +56,12 @@ import { ErrorPage } from "../home/ErrorPage";
 import { bootGate } from "../home/load-gate";
 import { keepLive } from "../home/keep-live";
 import { useRoomActivity } from "../home/room-activity";
+import { MenuButton, Spine, SpineContext } from "../components/Spine";
+import { WorkspaceView } from "../components/WorkspaceView";
+import { rememberRoom, tabStore, workHref } from "../components/spine-state";
 import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: the public notice says files too while they are on
 
-export function HomePage({ browse = false, board = false, docs = false }: { browse?: boolean; board?: boolean; docs?: boolean } = {}) {
+export function HomePage({ browse = false, board = false, docs = false, workspace = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
@@ -101,8 +108,8 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
 
   // Public rooms: on /browse no room is open (the centre shows the public list). Home page (2026-12-02): "/" opens no
   // room either: the centre shows the home page (it used to redirect to the first room).
-  const home = !browse && !roomId;
-  const activeId = browse || home ? undefined : roomId;
+  const home = !browse && !workspace && !roomId;
+  const activeId = browse || home || workspace ? undefined : roomId;
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
 
   // Room delete (2026-12-02): a room.deleted event (any member's tab, any device) or my own DELETE ROOM's 204 drops the
@@ -239,6 +246,27 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
 
   useEffect(() => { setDrawer(null); }, [loc.pathname]);
 
+  // SPACES-SPEC S1: the space whose list the rail shows: the page's own space (Home shows WORK's). In the phone's drawer
+  // a tap on another space's entry switches it (Spine.tsx); closing the drawer puts it back.
+  const pageSpace: SpaceId = spaceOfPath(loc.pathname) ?? "work";
+  const [listSpace, setListSpace] = useState<SpaceId>(pageSpace);
+  useEffect(() => { if (drawer !== "rooms") setListSpace(pageSpace); }, [drawer, pageSpace]);
+  // The spine's marks, from the room list's own unread counts. (Notification kinds of other spaces join here when such a
+  // space is live; every kind today is WORK's, whose number is its rooms', so S1 passes none.)
+  const marks = useMemo(() => spaceMarks({ roomUnread: (rooms ?? []).map((r) => r.unread) }), [rooms]);
+  const spine = useMemo(() => ({ menuDot: otherSpacesUnread(marks, listSpace) }), [marks, listSpace]);
+  // The spine's WORK goes back to the last room this tab had open (its exact view), once that room has loaded.
+  useEffect(() => {
+    if (room && room.id === activeId) rememberRoom(tabStore(), loc.pathname.replace(/^\/r\/[^/]+/, `/r/${activeId}`));
+  }, [room?.id, activeId, loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Escape closes the phone's drawer (the me menu takes the first Escape when it is open: MeMenu.tsx).
+  useEffect(() => {
+    if (drawer !== "rooms") return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) setDrawer(null); };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [drawer]);
+
   // Unread counts for rooms you're not looking at; member list for the one you are. The subscription and the deps it
   // re-runs on live in live/room-list-live.ts, so the random-walk gate drives the same re-subscribe on every room click.
   useEffect(() => {
@@ -329,9 +357,24 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
   }
 
   return (
+    <SpineContext.Provider value={spine}>
     <div className={`app${drawer ? ` drawer-${drawer}` : ""}`}>
       <aside className="rail-left">
-        <RoomList rooms={rooms ?? []} activeId={activeId} me={me} onNavigate={() => setDrawer(null)} onCreateRoom={onCreateRoom} browsing={browse} />
+        <Spine
+          me={me ?? undefined}
+          pathname={loc.pathname}
+          marks={marks}
+          workHref={workHref(tabStore(), rooms)}
+          inDrawer={drawer === "rooms"}
+          listSpace={listSpace}
+          onSwitch={setListSpace}
+          onNavigate={() => setDrawer(null)}
+        />
+        <div className="rail-list">
+          {listSpace === "work" && (
+            <RoomList rooms={rooms ?? []} activeId={activeId} me={me} onNavigate={() => setDrawer(null)} onCreateRoom={onCreateRoom} browsing={browse} />
+          )}
+        </div>
       </aside>
       <main className="center">
         {notice && (
@@ -347,7 +390,10 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
             <button type="button" className="iconbtn" aria-label="Dismiss" onClick={() => setVisNotice(undefined)}>✕</button>
           </div>
         )}
-        {browse ? (
+        {workspace ? (
+          // SPACES-SPEC S1: WORK's landing, my rooms as a list.
+          <WorkspaceView rooms={rooms} me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} onCreateRoom={onCreateRoom} />
+        ) : browse ? (
           // Keyed on the navigation: clicking BROWSE ROOMS again (already on /browse) reads the list afresh.
           <BrowseRooms key={loc.key} onJoined={onJoined} onOpen={(id) => nav(`/r/${id}`)} onOpenRooms={() => setDrawer("rooms")} />
         ) : home ? (
@@ -393,7 +439,7 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
           />
         ) : (
           <div className="empty">
-            <button type="button" className="iconbtn only-phone" onClick={() => setDrawer("rooms")} aria-label="Open rooms">☰</button>
+            <MenuButton onClick={() => setDrawer("rooms")} />
             <p className="pix muted">{error ?? (rooms && rooms.length === 0 ? "NO ROOMS YET. MAKE ONE (+ NEW ROOM) OR OPEN AN INVITE LINK." : "LOADING…")}</p>
             {/* Test crew run 3 (UX 58): a way on from "doesn't exist or you're not in it" (which never says which). */}
             {error && activeId && (
@@ -413,5 +459,6 @@ export function HomePage({ browse = false, board = false, docs = false }: { brow
       </aside>
       {drawer && <div className="scrim" onClick={() => setDrawer(null)} aria-hidden="true" />}
     </div>
+    </SpineContext.Provider>
   );
 }

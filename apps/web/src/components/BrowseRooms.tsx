@@ -14,6 +14,7 @@ import { joinPublicRoom } from "../live/join-room";
 import type { Refusal } from "./refusal-help";
 import { RefusalText } from "./RefusalText";
 import "./PublicRooms.css";
+import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
 
 const PAGE = 30;
 
@@ -67,7 +68,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
   return (
     <section className="browse" aria-label="Browse public rooms">
       <header className="roomhead">
-        <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
+        <MenuButton onClick={onOpenRooms} />
         <span className="name pix">BROWSE ROOMS</span>
         <span className="desc">{browseSubtitle(filesOn)}</span>
       </header>

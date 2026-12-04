@@ -1,0 +1,190 @@
+// @vitest-environment jsdom
+// What: SPACES-SPEC S1's spine (Spine.tsx) and me menu (MeMenu.tsx) rendered in jsdom: WORK alone on the spine (no
+// unbuilt space, no dead button), the current one marked with aria-current, WORK's count in its accessible name, the
+// me menu's three items in order (no IDEA INBOX or PIXEL PAD), Escape and a press outside closing it with focus given
+// back, SIGN OUT calling logout, a drawer tap on another space switching the list instead of following the link, and
+// the ☰'s name when another space has unread. console.error is spied: no "Cannot update a component while rendering a
+// different component" (tonight's bug class) and no other React warning.
+// Why: the spine is the site's top-level menu; these are the parts a browser check sees only at one moment each.
+// How to tell it works: `npm test -w apps/web`. What makes it stale: a second space going live, or a personal page
+// (IDEA INBOX, PIXEL PAD) joining the me menu.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { spaceMarks, type Me } from "@commons/shared";
+import { AuthContext } from "../auth";
+import { MenuButton, Spine, SpineContext, type SpineProps } from "./Spine";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const me = { id: "u1", displayName: "Avery", avatar: null } as unknown as Me;
+let root: Root | undefined;
+let host: HTMLDivElement;
+let errors: string[];
+let logout: ReturnType<typeof vi.fn>;
+let path = "";
+
+function Where() { path = useLocation().pathname; return null; }
+
+function mount(at: string, props: Partial<SpineProps> = {}) {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const value = { me, ready: true, login: vi.fn(), signup: vi.fn(), logout, updateMe: vi.fn(), refreshMe: vi.fn(), recheckMe: vi.fn() };
+  act(() => {
+    root!.render(
+      <AuthContext.Provider value={value as never}>
+        <MemoryRouter initialEntries={[at]}>
+          <Where />
+          <Routes>
+            <Route path="*" element={(
+              <Spine me={me} pathname={at} marks={{}} workHref="/workspace" inDrawer={false} listSpace="work" onSwitch={() => undefined} {...props} />
+            )} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+  });
+}
+
+beforeEach(() => {
+  errors = [];
+  logout = vi.fn(async () => undefined);
+  vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => { errors.push(a.map(String).join(" ")); });
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  root = undefined;
+  host?.remove();
+  vi.restoreAllMocks();
+});
+
+const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(sel) as T | null;
+const meBtn = () => q<HTMLButtonElement>(".spine-me")!;
+
+describe("the spine", () => {
+  it("shows the mark and WORK alone (no unbuilt space), WORK current on a room", () => {
+    mount("/r/abc");
+    const nav = q('nav[aria-label="Spaces"]')!;
+    const links = [...nav.querySelectorAll("a")].filter((a) => !a.closest(".me-menu"));
+    expect(links.map((a) => a.getAttribute("aria-label"))).toEqual(["Home", "Work"]);
+    expect(links[1].textContent).toContain("WORK");
+    expect(links[1].getAttribute("aria-current")).toBe("page");
+    expect(links[0].getAttribute("aria-current")).toBeNull();
+    for (const word of ["LIBRARY", "FORUMS", "TABLES", "GAMES"]) expect(nav.textContent).not.toContain(word);
+    expect(errors).toEqual([]);
+  });
+
+  it("marks Home current on /, and no space", () => {
+    mount("/");
+    expect(q('a[aria-label="Home"]')!.getAttribute("aria-current")).toBe("page");
+    expect(q('a[data-space="work"]')!.getAttribute("aria-current")).toBeNull();
+  });
+
+  it("WORK's unread count is a badge and part of its name, capped 99+", () => {
+    mount("/", { marks: spaceMarks({ roomUnread: [2, 1] }) });
+    const work = q('a[data-space="work"]')!;
+    expect(work.getAttribute("aria-label")).toBe("Work, 3 unread");
+    expect(work.querySelector(".spine-badge")!.textContent).toBe("3");
+    act(() => root!.unmount()); host.remove();
+    mount("/", { marks: spaceMarks({ roomUnread: [150] }) });
+    expect(q('a[data-space="work"] .spine-badge')!.textContent).toBe("99+");
+  });
+
+  it("WORK goes where it's told (the last room, else /workspace) and says so to the drawer", () => {
+    const onNavigate = vi.fn();
+    mount("/", { workHref: "/r/abc/board", onNavigate });
+    expect(q('a[data-space="work"]')!.getAttribute("href")).toBe("/r/abc/board");
+    act(() => q<HTMLAnchorElement>('a[data-space="work"]')!.click());
+    expect(path).toBe("/r/abc/board");
+    expect(onNavigate).toHaveBeenCalled();
+  });
+
+  it("in the drawer, a tap on a space other than the listed one switches the list and stays put", () => {
+    const onSwitch = vi.fn();
+    const onNavigate = vi.fn();
+    mount("/", { inDrawer: true, listSpace: "library", onSwitch, onNavigate });
+    act(() => q<HTMLAnchorElement>('a[data-space="work"]')!.click());
+    expect(onSwitch).toHaveBeenCalledWith("work");
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(path).toBe("/");
+  });
+});
+
+describe("the me menu", () => {
+  it("opens PROFILE, MY AGENTS, SIGN OUT in that order, each 44 px tall by class, and nothing unbuilt", () => {
+    mount("/");
+    expect(meBtn().getAttribute("aria-expanded")).toBe("false");
+    expect(meBtn().getAttribute("aria-label")).toBe("Me menu, Avery");
+    expect(meBtn().textContent).toContain("ME");
+    act(() => meBtn().click());
+    expect(meBtn().getAttribute("aria-expanded")).toBe("true");
+    const items = [...host.querySelectorAll(".me-menu .me-menu-item")];
+    expect(items.map((i) => i.textContent)).toEqual(["PROFILE", "MY AGENTS", "SIGN OUT"]);
+    expect(items[0].getAttribute("href")).toBe("/profile");
+    expect(items[1].getAttribute("href")).toBe("/agents");
+    expect(host.textContent).not.toMatch(/IDEA INBOX|PIXEL PAD/);
+    expect(errors).toEqual([]);
+  });
+
+  it("Escape closes it and gives focus back to the avatar; the drawer's own Escape isn't reached", () => {
+    mount("/");
+    const drawerEscape = vi.fn();
+    const drawer = (e: KeyboardEvent) => { if (!e.defaultPrevented) drawerEscape(); };
+    document.addEventListener("keydown", drawer);
+    act(() => meBtn().click());
+    act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    document.removeEventListener("keydown", drawer);
+    expect(q(".me-menu")).toBeNull();
+    expect(document.activeElement).toBe(meBtn());
+    expect(drawerEscape).not.toHaveBeenCalled();
+  });
+
+  it("a press outside closes it; a press inside doesn't", () => {
+    mount("/");
+    act(() => meBtn().click());
+    act(() => { q(".me-menu-name")!.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(q(".me-menu")).not.toBeNull();
+    act(() => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(q(".me-menu")).toBeNull();
+  });
+
+  it("PROFILE follows its link and closes the menu", () => {
+    const onNavigate = vi.fn();
+    mount("/", { onNavigate });
+    act(() => meBtn().click());
+    act(() => q<HTMLAnchorElement>('.me-menu [data-item="profile"]')!.click());
+    expect(path).toBe("/profile");
+    expect(onNavigate).toHaveBeenCalled();
+  });
+
+  it("SIGN OUT signs out and goes to /signin", async () => {
+    mount("/");
+    act(() => meBtn().click());
+    await act(async () => { q<HTMLButtonElement>('.me-menu [data-item="signout"]')!.click(); });
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(path).toBe("/signin");
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("the phone's ☰", () => {
+  function menuButton(dot: boolean) {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => root!.render(<SpineContext.Provider value={{ menuDot: dot }}><MenuButton onClick={() => undefined} /></SpineContext.Provider>));
+    return host.querySelector("button")!;
+  }
+  it("is \"Open rooms\" with no dot while nothing elsewhere is unread", () => {
+    const b = menuButton(false);
+    expect(b.getAttribute("aria-label")).toBe("Open rooms");
+    expect(b.querySelector(".menu-dot")).toBeNull();
+  });
+  it("carries a dot and says why when another space has unread", () => {
+    const b = menuButton(true);
+    expect(b.getAttribute("aria-label")).toBe("Open menu, unread in other spaces");
+    expect(b.querySelector(".menu-dot")).not.toBeNull();
+  });
+});

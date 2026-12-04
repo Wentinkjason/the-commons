@@ -20,6 +20,7 @@
   --font-pix: "Press Start 2P", ui-monospace, monospace;
   --font-body: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --rail-left: 220px;
+  --spine: 64px; /* SPACES-SPEC S1: the spine, left of the rail (components/Spine.tsx, Spaces.css) */
   --rail-right: 240px;
   --bar: 3px;
   color-scheme: dark;
@@ -37,9 +38,12 @@ button { font: inherit; color: inherit; }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 /* ------------------------------------------------------------------ shell */
-.app { display: grid; grid-template-columns: var(--rail-left) minmax(0, 1fr) var(--rail-right); height: 100vh; height: 100dvh; }
-.rail-left, .rail-right { background: var(--navy2); padding: 14px; overflow-y: auto; }
-.rail-left { border-right: var(--bar) solid var(--line); }
+.app { display: grid; grid-template-columns: calc(var(--spine) + var(--rail-left)) minmax(0, 1fr) var(--rail-right); height: 100vh; height: 100dvh; }
+.rail-left, .rail-right { background: var(--navy2); }
+.rail-right { padding: 14px; overflow-y: auto; }
+/* SPACES-SPEC S1: the left rail is the spine beside the space's list (.rail-list scrolls, the spine scrolls its own
+   entries, and the me menu may hang out over the list): Spaces.css. */
+.rail-list { border-right: var(--bar) solid var(--line); } /* S1: on the list, so spine + list are the column's whole width */
 .rail-right { border-left: var(--bar) solid var(--line); }
 .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .scrim { display: none; }
@@ -62,8 +66,6 @@ button { font: inherit; color: inherit; }
 .dot { width: 8px; height: 8px; flex: none; display: inline-block; }
 .badge { margin-left: auto; background: var(--pink); color: var(--navy); font-size: 8px; padding: 3px 5px; line-height: 1; }
 h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
-.me-link { margin-top: auto; display: flex; align-items: center; gap: 8px; padding: 10px 6px 2px; color: var(--cream); text-decoration: none; border-top: 2px solid var(--line); font-size: 14px; }
-.me-link-label { margin-left: auto; font-size: 7px; color: var(--dim); }
 
 /* ------------------------------------------------------------------ room view */
 .roomview { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -222,7 +224,7 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 
 /* ------------------------------------------------------------------ narrower than desktop: members become a right drawer */
 @media (max-width: 1100px) {
-  .app { grid-template-columns: var(--rail-left) minmax(0, 1fr); }
+  .app { grid-template-columns: calc(var(--spine) + var(--rail-left)) minmax(0, 1fr); }
   .rail-right { position: fixed; top: 0; right: 0; bottom: 0; width: min(280px, 85vw); z-index: 30; transform: translateX(100%); transition: transform .18s ease-out; }
   .drawer-members .rail-right { transform: none; box-shadow: -8px 0 24px rgba(0, 0, 0, .4); }
   .only-narrow { display: inline-flex; align-items: center; gap: 4px; }
@@ -232,7 +234,7 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 /* ------------------------------------------------------------------ phone: single column, rooms become a left drawer */
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); }
-  .rail-left { position: fixed; top: 0; left: 0; bottom: 0; width: min(280px, 85vw); z-index: 30; transform: translateX(-100%); transition: transform .18s ease-out; border-right: var(--bar) solid var(--line); }
+  .rail-left { position: fixed; top: 0; left: 0; bottom: 0; width: min(280px, 85vw); z-index: 30; transform: translateX(-100%); transition: transform .18s ease-out; }
   .drawer-rooms .rail-left { transform: none; box-shadow: 8px 0 24px rgba(0, 0, 0, .4); }
   .only-phone { display: inline-block; }
   .roomhead { padding: 10px 12px; gap: 10px; }
@@ -349,9 +351,6 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .member .tag { flex: none; margin-left: 0; }
 .member .owner { flex: 0 3 auto; min-width: 0; margin-left: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .member .member-name { flex: 0 1 auto; min-width: 0; }
-.agents-link { display: flex; align-items: center; gap: 8px; padding: 8px 6px 0; color: var(--dim); text-decoration: none; font-size: 14px; }
-.agents-link:hover, .agents-link.on { color: var(--cream); }
-.agents-link .pix { font-size: 7px; margin-left: auto; }
 /* PHASE3-SPEC B1: a stored system line (components/SystemLine.tsx), quiet like the agent lines; a hidden one dimmer. */
 .system-line { align-self: center; max-width: 100%; margin: 4px 0; padding: 6px 10px; border: 2px dashed var(--line); color: var(--dim);
   font-size: 13px; text-align: center; overflow-wrap: anywhere; }

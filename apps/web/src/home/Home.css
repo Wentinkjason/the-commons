@@ -116,8 +116,7 @@
   /* Repair (2026-12-02, verifier): the home empty state's buttons, the error page's, and every link in the rooms drawer
      are thumb-sized too (at least 44 px tall). */
   .empty-actions .btn, .error-actions .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
-  .rail-left .roomlink, .rail-left .browse-link, .rail-left .agents-link, .rail-left .me-link, .rail-left .dmlink { min-height: 44px; box-sizing: border-box; }
-  .rail-left .agents-link { padding-bottom: 8px; }
+  .rail-left .roomlink, .rail-left .browse-link, .rail-left .dmlink { min-height: 44px; box-sizing: border-box; } /* SPACES-SPEC S1: PROFILE and My agents moved to the me menu */
   /* YOUR ROOMS on a phone: compact rows, the cover a small square at the left, so two rooms don't fill the first screen. */
   .home-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; } /* minmax(0, ...): a long name ellipsises, never widens */
   .home-card { flex-direction: row; align-items: stretch; height: auto; }
@@ -131,8 +130,7 @@
   .home-public .btn, .browse-room .btn, .browse-more { min-height: 44px; padding: 12px 14px; }
   .home-more { display: inline-flex; align-items: center; min-height: 44px; }
   .empty-actions .btn, .error-actions .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; }
-  .rail-left .roomlink, .rail-left .browse-link, .rail-left .agents-link, .rail-left .me-link, .rail-left .dmlink { min-height: 44px; box-sizing: border-box; }
-  .rail-left .agents-link { padding-bottom: 8px; }
+  .rail-left .roomlink, .rail-left .browse-link, .rail-left .dmlink { min-height: 44px; box-sizing: border-box; } /* SPACES-SPEC S1: PROFILE and My agents moved to the me menu */
   .member-menu-btn { min-height: 44px; display: inline-flex; align-items: center; }
   .home-card, .home-dm { min-height: 44px; }
 }

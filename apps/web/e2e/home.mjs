@@ -311,9 +311,9 @@ async function holdPicture(who) {
 /**
  * Step 9b: what the picture lets through, by mouse and by keyboard. With the room list held, the picture covers the page:
  * the app's root is inert; Tab presses reach no control under it (it used to reach the rail's links, and Enter opened
- * one: tester report 2026-12-02); a real click at the middle of the rail's AGENTS link lands on the picture and does
+ * one: tester report 2026-12-02); a real click at the middle of the spine's ME button lands on the picture and does
  * nothing. The moment the picture starts to leave (its class "leaving") the root is no longer inert and that spot is the
- * link's; a real click there opens /agents.
+ * button's; a real click there opens the me menu.
  * Sturdy on a loaded machine (repair 2026-12-02: the old step's wait on window.__fadeHit timed out 3 of 3 runs under
  * load): (1) the probe that records the first frame of the fade is installed with evaluateOnNewDocument BEFORE the
  * navigation, so no class change can happen before it exists (the old one was installed by page.evaluate after the
@@ -322,6 +322,11 @@ async function holdPicture(who) {
  * in); (3) in the probe's page the load gate's 4 s cap is stretched (only its 4000 ms timers), so the picture stays up
  * until the release, not until the clock runs out. The cap itself is step 9's check. Returns one line for the log.
  */
+// SPACES-SPEC S1 (2026-12-03): the control under the picture is the spine's ME button (it was the rail's AGENTS link, which
+// moved into the me menu). Like AGENTS it sits at a foot, so it doesn't move when the held room list arrives and pushes
+// the rail's links down (BROWSE ROOMS did: the click at the old spot opened a room). "Opened" is now the me menu.
+const UNDER = ".rail-left .spine-me";
+const menuOpen = () => !!document.querySelector(".me-menu");
 async function underThePicture(A, base) {
   const { page } = A;
   // The fade this step checks exists only without prefers-reduced-motion. Headless Chrome takes that setting from
@@ -350,54 +355,55 @@ async function underThePicture(A, base) {
       p.fadeHit = hit?.closest(".loadscreen") ? "picture" : hit && el.contains(hit) ? "control" : `other: ${hit?.className}`;
       p.inertAtFade = !!document.getElementById("root")?.inert;
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
-  }, ".agents-link");
+  }, UNDER);
   try {
     await page.goto(`${base}/`);
     await page.waitForSelector(".loadscreen:not(.leaving)");
-    await page.waitForSelector(".agents-link");
+    await page.waitForSelector(UNDER);
     // The keyboard: real Tab presses from the top of the page; any focus inside the app's root is a control under the
-    // picture. If one is the AGENTS link, Enter is pressed on it as a person would (that opened /agents before the fix).
+    // picture. If one is the ME button, Enter is pressed on it as a person would (AGENTS opened /agents before the fix).
     await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
     const reached = [];
     for (let i = 0; i < 25; i++) {
       await page.keyboard.press("Tab");
-      const f = await page.evaluate(() => {
+      const f = await page.evaluate((sel) => {
         const a = document.activeElement;
         if (!a || a === document.body || !document.getElementById("root")?.contains(a)) return null;
-        return { what: a.getAttribute("aria-label") || a.textContent?.trim().slice(0, 30) || a.tagName, agents: a.matches(".agents-link") };
-      });
+        return { what: a.getAttribute("aria-label") || a.textContent?.trim().slice(0, 30) || a.tagName, agents: a.matches(sel) };
+      }, UNDER);
       if (!f) continue;
       reached.push(f.what);
       if (f.agents) { await page.keyboard.press("Enter"); break; }
     }
     if (!reached.length) await page.keyboard.press("Enter");
     await sleep(300);
-    const afterKeys = await page.evaluate(() => ({ path: location.pathname, covering: !!document.querySelector(".loadscreen:not(.leaving)") }));
-    if (reached.length || afterKeys.path !== "/") {
-      throw new Error(`while the load screen covers the page, Tab reached ${reached.length} control(s) under it (${reached.join(" | ")}) and Enter left the page at ${afterKeys.path}`);
+    const afterKeys = await page.evaluate(() => ({ path: location.pathname, menu: !!document.querySelector(".me-menu"), covering: !!document.querySelector(".loadscreen:not(.leaving)") }));
+    if (reached.length || afterKeys.path !== "/" || afterKeys.menu) {
+      throw new Error(`while the load screen covers the page, Tab reached ${reached.length} control(s) under it (${reached.join(" | ")}) and Enter left the page at ${afterKeys.path}${afterKeys.menu ? " with the me menu open" : ""}`);
     }
     if (!afterKeys.covering) throw new Error(`the load screen left before the keyboard check ended (phases ${JSON.stringify(await page.evaluate(() => window.__probe?.phases))})`);
     const inert = await page.evaluate(() => !!document.getElementById("root")?.inert);
     if (!inert) throw new Error("while the load screen covers the page, the app's root is not inert");
     // The mouse.
-    const covering = await clickLandsOn(page, ".agents-link");
-    if (covering !== "picture") throw new Error(`while the load screen covers the page, a click on AGENTS lands on: ${covering}`);
-    const spot = await page.$eval(".agents-link", (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+    const covering = await clickLandsOn(page, UNDER);
+    if (covering !== "picture") throw new Error(`while the load screen covers the page, a click on ME lands on: ${covering}`);
+    const spot = await page.$eval(UNDER, (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
     await page.mouse.click(spot.x, spot.y);
     await sleep(300);
-    const stillThere = await page.evaluate(() => ({ path: location.pathname, covering: !!document.querySelector(".loadscreen:not(.leaving)") }));
-    if (stillThere.path !== "/") throw new Error(`a click under the covering load screen reached the link (now at ${stillThere.path})`);
+    const stillThere = await page.evaluate(() => ({ path: location.pathname, menu: !!document.querySelector(".me-menu"), covering: !!document.querySelector(".loadscreen:not(.leaving)") }));
+    if (stillThere.path !== "/" || stillThere.menu) throw new Error(`a click under the covering load screen reached the control (now at ${stillThere.path}, me menu ${stillThere.menu ? "open" : "shut"})`);
     if (!stillThere.covering) throw new Error(`the load screen left before the blocked click could be checked (phases ${JSON.stringify(await page.evaluate(() => window.__probe?.phases))})`);
     // Release the room list: the picture starts to leave; the probe saw that first frame.
     release();
     await page.waitForFunction(() => window.__probe.fadeHit !== "not seen" || window.__probe.phases.at(-1)?.startsWith("none"), { timeout: T })
       .catch(async () => { throw new Error(`the fade never began after the release (phases ${JSON.stringify(await page.evaluate(() => window.__probe?.phases))})`); });
     const p = await page.evaluate(() => window.__probe);
-    if (p.fadeHit !== "control") throw new Error(`once the load screen starts to leave, a click on AGENTS lands on: ${p.fadeHit} (phases ${JSON.stringify(p.phases)})`);
+    if (p.fadeHit !== "control") throw new Error(`once the load screen starts to leave, a click on ME lands on: ${p.fadeHit} (phases ${JSON.stringify(p.phases)})`);
     if (p.inertAtFade) throw new Error("the app's root was still inert at the first frame of the fade");
     await page.mouse.click(spot.x, spot.y);
-    await page.waitForFunction(() => location.pathname === "/agents", { timeout: T });
-    return `the load screen, a click and the keyboard: covering, the root was inert, 25 Tab presses reached no control under it and Enter did nothing, a real click on AGENTS landed on the picture; at the first frame of the fade (phases ${p.phases.join(" ")}) the root was not inert and the spot was the link's, and the click opened /agents`;
+    await page.waitForFunction(menuOpen, { timeout: T });
+    await page.keyboard.press("Escape");
+    return `the load screen, a click and the keyboard: covering, the root was inert, 25 Tab presses reached no control under it and Enter did nothing, a real click on ME landed on the picture; at the first frame of the fade (phases ${p.phases.join(" ")}) the root was not inert and the spot was the button's, and the click opened the me menu`;
   } finally {
     release();
     A.ctl.hold = null;
@@ -713,7 +719,8 @@ async function screenSizes(base) {
       await onScreen(P.page, ".browse-link:not(.home-link)", `BROWSE in the drawer ${w}`);
       if (w <= 390) {
         // Repair (2026-12-02, verifier): every link in the drawer is thumb-sized.
-        for (const sel of [".rail-left .roomlink", ".rail-left .browse-link", ".rail-left .agents-link", ".rail-left .me-link"]) {
+        // SPACES-SPEC S1: the drawer holds the spine too (its entries and the me menu's avatar, 56 px).
+        for (const sel of [".rail-left .roomlink", ".rail-left .browse-link", ".rail-left .spine-link", ".rail-left .spine-me"]) {
           await tallEnough(P.page, sel, 44, `${sel} at ${w}`);
         }
       }

@@ -27,6 +27,7 @@ import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
 import "./Docs.css";
+import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
 
 // The editor (yjs and the provider) loads only when a document is opened.
 const DocEditor = lazy(() => import("./DocEditor").then((m) => ({ default: m.DocEditor })));
@@ -52,7 +53,7 @@ export function DocsView({ room, docId, members, meId, onOpenRooms, onOpenMember
   return (
     <section className="roomview boardview docsview" aria-label={`#${room.name} documents`}>
       <header className="roomhead with-tabs">
-        <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
+        <MenuButton onClick={onOpenRooms} />
         <span className="head-title">
           <span className="name pix" title={`#${room.name}`}>#{room.name.toUpperCase()}</span>
         </span>

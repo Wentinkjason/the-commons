@@ -1,0 +1,118 @@
+// What: SPACES-SPEC S1 (research folder `people-and-agents-platform/SPACES-SPEC.md` 1.2), the spine: the 64 px column
+// left of the rail (56 px inside the phone's drawer) with the site mark (to Home), one entry per live space from the
+// shared SPACES registry (S1: WORK alone), each with its unread mark, and at its foot my avatar, which opens the me menu
+// (MeMenu.tsx: PROFILE, MY AGENTS, SIGN OUT). Also MenuButton, the ☰ every centre header shows on a phone, which carries
+// a dot when a space whose list the drawer isn't showing has unread (SpineContext says so).
+// Why: the owner wants separate spaces, not every feature on one page (TG 36902/36904/36906/36908); the spine is how a
+// person moves between them, the same menu at every width (spec 7.2: no bottom tab bar). A space shows only when built.
+// How to tell it works: apps/web/e2e/spaces.mjs (five widths, mock mode); spine.test.tsx (jsdom); the pure rules in
+// packages/shared/test/spaces.test.ts.
+// What makes it stale: a second space going live (its list in HomePage's rail, its own landing), the drawer moving off
+// the left (FIRST-TIME-TOUR-SPEC is written around it), or IDEA INBOX / PIXEL PAD being built (they join the me menu).
+import { badgeText, liveSpaces, spaceOfPath, spineTapAction, type Me, type SpaceId, type SpaceMark } from "@commons/shared";
+import { createContext, useContext, type MouseEvent } from "react";
+import { Link } from "react-router-dom";
+import { MeMenu } from "./MeMenu";
+import "./Spaces.css";
+
+/** "TC", the site mark: 16 x 12 pixels drawn in the link's colour. */
+const MARK = [
+  "................",
+  "................",
+  ".######...#####.",
+  ".######..######.",
+  "...##....##.....",
+  "...##....##.....",
+  "...##....##.....",
+  "...##....##.....",
+  "...##....######.",
+  "...##.....#####.",
+  "................",
+  "................",
+];
+
+/** A pixel icon from sprite text ("#" drawn, anything else empty), crisp at any whole multiple, in currentColor. */
+export function PixelIcon({ rows, width }: { rows: readonly string[]; width: number }) {
+  const w = Math.max(...rows.map((r) => r.length));
+  const h = rows.length;
+  return (
+    <svg className="pixel-icon" width={width} height={(width * h) / w} viewBox={`0 0 ${w} ${h}`} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
+      {rows.flatMap((row, y) => [...row].map((c, x) => (c === "#" ? <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="currentColor" /> : null)))}
+    </svg>
+  );
+}
+
+/** What the centre headers' ☰ needs from the shell: whether to carry the "unread elsewhere" dot. */
+export const SpineContext = createContext<{ menuDot: boolean }>({ menuDot: false });
+
+/** The phone's ☰ (only-phone). Its name stays "Open rooms" unless the dot shows, when it says why (spec 1.2). */
+export function MenuButton({ onClick }: { onClick: () => void }) {
+  const { menuDot } = useContext(SpineContext);
+  return (
+    <button type="button" className="iconbtn only-phone menu-btn" onClick={onClick} aria-label={menuDot ? "Open menu, unread in other spaces" : "Open rooms"}>
+      ☰{menuDot && <span className="menu-dot" aria-hidden="true" />}
+    </button>
+  );
+}
+
+export interface SpineProps {
+  me?: Me;
+  pathname: string;
+  marks: Partial<Record<SpaceId, SpaceMark>>;
+  /** WORK's address: the last room opened in this tab, else /workspace (spec 1.3). */
+  workHref: string;
+  /** The phone's drawer is open (the spine sits in it beside the list). */
+  inDrawer: boolean;
+  /** The space whose list the rail (or drawer) shows. */
+  listSpace: SpaceId;
+  /** A tap in the drawer on another space: show its list, keep the drawer open. */
+  onSwitch: (space: SpaceId) => void;
+  /** Any navigation from the spine (closes the drawer). */
+  onNavigate?: () => void;
+}
+
+export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSwitch, onNavigate }: SpineProps) {
+  const current = spaceOfPath(pathname);
+  const home = pathname === "/";
+  function tap(space: SpaceId, e: MouseEvent) {
+    if (spineTapAction({ inDrawer, tapped: space, listSpace }) === "switch") {
+      e.preventDefault();
+      onSwitch(space);
+    } else {
+      onNavigate?.();
+    }
+  }
+  return (
+    <nav className="spine" aria-label="Spaces">
+      <Link to="/" className="spine-mark" aria-label="Home" aria-current={home ? "page" : undefined} onClick={onNavigate}>
+        <PixelIcon rows={MARK} width={32} />
+        <span className="spine-word pix" aria-hidden="true">HOME</span>
+      </Link>
+      <div className="spine-spaces">
+        {liveSpaces().map((s) => {
+          const m = marks[s.id];
+          return (
+            <Link
+              key={s.id}
+              to={s.id === "work" ? workHref : s.root}
+              className={`spine-link${inDrawer && listSpace === s.id ? " listed" : ""}`}
+              data-space={s.id}
+              aria-current={current === s.id ? "page" : undefined}
+              aria-label={m?.label ?? s.name}
+              onClick={(e) => tap(s.id, e)}
+            >
+              <PixelIcon rows={s.icon} width={24} />
+              <span className="spine-word pix" aria-hidden="true">{s.label}</span>
+              {m?.count ? (
+                <span className="spine-badge pix" aria-hidden="true">{badgeText(m.count)}</span>
+              ) : m ? (
+                <span className="spine-flag pix" aria-hidden="true">{m.word ?? "•"}</span>
+              ) : null}
+            </Link>
+          );
+        })}
+      </div>
+      {me && <MeMenu me={me} onNavigate={onNavigate} />}
+    </nav>
+  );
+}

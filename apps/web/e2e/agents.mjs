@@ -15,6 +15,8 @@
 // cookie is 401 JSON) and makes one real MCP call (whoami) through the preview's proxy with the key in a header.
 // Stale when: the page's labels change (selectors are button text and aria-labels), GET /mcp answers something else
 // (the tag rests on the page's probe of it), or the API's agent routes move.
+// SPACES-SPEC S1 (2026-12-03): My agents moved from the room list's foot to the spine's me menu; every visit to /agents
+// through the shell goes through lib/me-menu.mjs (MY AGENTS).
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -23,6 +25,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
+import { meMenuItem } from "./lib/me-menu.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
@@ -243,12 +246,12 @@ async function realFlow({ base }) {
 
   await gotoReady(page, `${base}/signup`);
   await signup(page, "Avery", `avery-${stamp}@example.test`);
-  await page.waitForSelector(".agents-link");
+  await page.waitForSelector(".spine-me");
   if (await page.$(".mock-tag")) throw new Error("web app is on the MOCK api");
-  await page.click(".agents-link");
+  await meMenuItem(page, "agents");
   await page.waitForFunction(() => location.pathname === "/agents");
   await page.waitForFunction(() => document.body.textContent.includes("No agents yet."));
-  log("signed up as Avery; the shell's AGENTS link opens /agents (no agents yet)");
+  log("signed up as Avery; the me menu's MY AGENTS opens /agents (no agents yet)");
 
   // Create, with a sprite drawn in the agent frame.
   await clickText(page, "button", "+ NEW AGENT");
@@ -615,7 +618,7 @@ async function mockFlow() {
   await tipOnScreen(M.page, ren, "mock member panel 1280");
   await tipOnScreen(M.page, ".msg-head .agent-tag", "mock feed 1280");
   const long = "Claude Opus 5.5, one million token window, long label test"; // 59 characters (the API allows 60)
-  await M.page.click(".agents-link");
+  await meMenuItem(M.page, "agents");
   await M.page.waitForFunction(() => location.pathname === "/agents");
   await clickText(M.page, "li.agent-card[aria-label='Ren'] .agent-actions button", "EDIT");
   const label = "li.agent-card[aria-label='Ren'] form.agent-edit input";
@@ -718,7 +721,7 @@ async function oneKeyAtATime(page, mbase) {
 
   // Test crew run 3 (bug "Browser Back with the agent key box open leaves the page without asking"): the browser's
   // Back asks the same question; Cancel stays with the key, OK goes back to the page before and the key is gone.
-  await (await page.waitForSelector(".agents-link")).click();
+  await meMenuItem(page, "agents");
   await page.waitForFunction(() => location.pathname === "/agents" && document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
   await clickText(page, "li.agent-card[aria-label='Ren'] .agent-actions button", "ROTATE KEY");
   await clickText(page, "li.agent-card[aria-label='Ren'] .confirm button", "ROTATE KEY");
@@ -737,7 +740,7 @@ async function oneKeyAtATime(page, mbase) {
 
   // Test crew run 3 (bug "The key box keeps saying 'Copy it now' for a key that was just revoked"): REVOKE KEY on the
   // agent whose box is open closes the box.
-  await (await page.waitForSelector(".agents-link")).click();
+  await meMenuItem(page, "agents");
   await page.waitForFunction(() => location.pathname === "/agents" && document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
   await clickText(page, "li.agent-card[aria-label='Ren'] .agent-actions button", "ROTATE KEY");
   await clickText(page, "li.agent-card[aria-label='Ren'] .confirm button", "ROTATE KEY");

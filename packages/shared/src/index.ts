@@ -1291,3 +1291,4 @@ export interface PointsLedgerEntry {
 export interface PointsLedgerPage { entries: PointsLedgerEntry[]; hasMore: boolean }
 export * from "./model/walk.js"; // MODEL-DOCS-SPEC CAD1b: the binary STL walker, run by the API and the browser
 export * from "./templates.js"; // TEMPLATES-SPEC T1: the site's board templates, checkTemplate and "Start from"'s words
+export * from "./spaces.js"; // SPACES-SPEC S1: the spaces registry, spaceOfNotification and the spine's marks

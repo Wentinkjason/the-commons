@@ -17,6 +17,7 @@
 // Run:   node apps/web/e2e/room-page.mjs          (needs Chrome at CHROME_PATH; builds the web app itself)
 // Output: screenshots in a temp folder (printed); with --mockups, docs/mockups. Prints "ROOM PAGE PASS" or "ROOM PAGE FAIL: ...".
 // Stale when: the labels change (selectors are aria-labels and button text), or the message routes move.
+// SPACES-SPEC S1 (2026-12-03): step 6's rail measure counts the spine's entries and avatar (PROFILE left the rail).
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -530,7 +531,8 @@ async function touchTargets(A, B, base, roomId) {
     await gotoReady(page, `${base}/`);
     await page.waitForSelector(".home-public .btn");
     n += await tall(page, ".home-public .btn", 44, `${w} home JOIN / OPEN`);
-    if (w > 760) n += await tall(page, ".rail-left .roomlink, .rail-left .browse-link, .rail-left .me-link", 44, `${w} rail`);
+    // SPACES-SPEC S1: the rail's foot lost PROFILE (now in the spine's me menu); the spine's entries and avatar count instead.
+    if (w > 760) n += await tall(page, ".rail-left .roomlink, .rail-left .browse-link, .rail-left .spine-link, .rail-left .spine-me", 44, `${w} rail`);
     await gotoReady(page, `${base}/browse`);
     await page.waitForSelector(".browse-room .btn");
     n += await tall(page, ".browse-room .btn", 44, `${w} BROWSE JOIN / OPEN`);

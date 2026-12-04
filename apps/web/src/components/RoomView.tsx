@@ -68,6 +68,7 @@ import { isRemovedFile, type FileView, type RemoveFileRequest } from "@commons/s
 import { linkPieces } from "./linkify";
 import { Link } from "react-router-dom";
 import { RoomTabs } from "./RoomTabs";
+import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
 
 const PAGE = 50;
 const TYPING_TTL = 5000;
@@ -379,7 +380,7 @@ export function RoomView({ room, members, meId, meName, onOpenRooms, onOpenMembe
     <section className={`roomview${drop.over ? " is-dropping" : ""}`} aria-label={`#${room.name}`} {...drop.handlers}>
       {drop.over && <DropOverlay roomName={room.name} />}
       <header className="roomhead with-tabs" ref={headRef}>
-        <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
+        <MenuButton onClick={onOpenRooms} />
         {room.dm && room.dmWith ? <DmTitle member={room.dmWith} /> : (
           // Public rooms: the name and its PUBLIC / PRIVATE tag share one box, stacked on a narrow phone so the tag
           // never squeezes the name out of the header (PublicRooms.css); beside the name, the tag shrinks to an icon

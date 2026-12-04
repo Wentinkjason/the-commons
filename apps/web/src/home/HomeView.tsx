@@ -32,6 +32,7 @@ import {
 } from "./home-state";
 import { OnlineFollower, type OnlineState } from "./online-sync";
 import "./Home.css";
+import { MenuButton } from "../components/Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
 
 export interface HomeViewProps {
   /** The shell's room list (GET /rooms, kept live): the one source of each room's unread count. */
@@ -258,7 +259,7 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
   return (
     <section className="home" aria-label="Home">
       <header className="roomhead home-head">
-        <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
+        <MenuButton onClick={onOpenRooms} />
         <span className="name pix">HOME</span>
         <span className="desc">Your rooms, what's busy, and who's around.</span>
         <span className="head-spacer" />

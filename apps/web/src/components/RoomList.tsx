@@ -5,11 +5,13 @@
 // Public rooms (2026-12-02): BROWSE ROOMS under it opens /browse (the public rooms, JOIN / OPEN; BrowseRooms.tsx).
 // Home page (2026-12-02): ⌂ HOME under BROWSE ROOMS goes back to "/" (home/HomeLink.tsx).
 // Closed beta gate (2026-12-02): "Something wrong?" at the foot of the rail (ReportProblem.tsx).
+// SPACES-SPEC S1 (2026-12-03): this is WORK's list now, beside the spine (Spine.tsx). The logo became the spine's mark;
+// the rail's head is WORK, a link to /workspace (WORK's landing); PROFILE and My agents moved to the spine's me menu
+// (MeMenu.tsx). NewRoom is exported for /workspace (WorkspaceView.tsx).
 import { ROOM_NAME_MAX, type Me, type RoomSummary } from "@commons/shared";
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { USE_MOCK } from "../api/client";
-import { Avatar } from "./Avatar";
 import { DmList } from "./DmList";
 import "./PublicRooms.css";
 import { HomeLink } from "../home/HomeLink";
@@ -34,7 +36,7 @@ export interface RoomListProps {
 /** The API's sentence for a blank name (rooms/service.ts ROOM_NAME_EMPTY): said before the request (run 3, UX 51). */
 export const EMPTY_ROOM_NAME = "Room name can't be empty.";
 
-function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
+export function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -71,6 +73,7 @@ function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void> }) {
 }
 
 export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom, browsing }: RoomListProps) {
+  const atWorkspace = useLocation().pathname === "/workspace";
   const groups = rooms.filter((r) => !r.dm);
   const dms = rooms.filter((r) => r.dm);
   const item = (r: RoomSummary, i: number) => (
@@ -91,7 +94,7 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom, browsi
   );
   return (
     <nav className="roomlist" aria-label="Rooms">
-      <Link to="/" className="logo pix" onClick={onNavigate}>THE<br />COMMONS</Link>
+      <Link to="/workspace" className={`rail-head pix${atWorkspace ? " on" : ""}`} aria-current={atWorkspace ? "page" : undefined} aria-label="Work: all my rooms" onClick={onNavigate}>WORK</Link>
       {USE_MOCK && (
         <span className="mock-tag pix" title="Running against the in-browser mock API (build with VITE_MOCK=0 for the real one)">MOCK API</span>
       )}
@@ -103,22 +106,7 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom, browsi
       </Link>
       <HomeLink onNavigate={onNavigate} />{/* Home page (2026-12-02) */}
       <DmList dms={dms} activeId={activeId} onNavigate={onNavigate} />{/* S4 */}
-      {me && (
-        <Link to="/profile" className="me-link" onClick={onNavigate}>
-          <Avatar name={me.displayName} isAgent={false} avatar={me.avatar ?? undefined} size={28} />
-          <span className="roomname">{me.displayName}</span>
-          <span className="pix me-link-label">PROFILE</span>
-        </Link>
-      )}
-      {me && (
-        // A7a: My agents sits with the profile link (PHASE2-SPEC: "reachable from the app shell").
-        <Link to="/agents" className="agents-link" onClick={onNavigate}>
-          <span aria-hidden="true">⚙</span>
-          <span className="roomname">My agents</span>
-          <span className="pix">AGENTS</span>
-        </Link>
-      )}
-      {me && <ReportProblem />}{/* closed beta gate (2026-12-02): the rail footer's "Something wrong?" */}
+      {me && <div className="rail-foot"><ReportProblem /></div>}{/* closed beta gate (2026-12-02): the rail footer's "Something wrong?" */}
     </nav>
   );
 }

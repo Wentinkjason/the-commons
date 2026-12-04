@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
+import { meMenuItem } from "./lib/me-menu.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
@@ -805,7 +806,7 @@ async function mockFlow() {
   if (!note.includes("Jason's other agents here (Ren)")) throw new Error(`sibling note: ${note}`);
   await clickText(M.page, '.ra-pop[aria-label="Options for Bench Bot"] .ra-toggle', "POSTS ON");
   await M.page.waitForFunction(() => [...document.querySelectorAll(".agent-line")].some((l) => l.textContent === "Ren can no longer post"), { timeout: T });
-  await (await M.page.waitForSelector(".agents-link")).click();
+  await meMenuItem(M.page, "agents"); // SPACES-SPEC S1: My agents is in the spine's me menu
   await M.page.waitForFunction(() => location.pathname === "/agents");
   await clickText(M.page, "li.agent-card[aria-label='Bench Bot'] .agent-actions button", "DELETE");
   await clickText(M.page, ".confirm button", "DELETE AGENT");

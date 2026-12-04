@@ -109,6 +109,41 @@ export async function workForReader(db: Db | Tx, viewer: Actor, rawId: unknown, 
   return { work: row.work, room: row.room?.id ? row.room : null, member: row.member?.roomId ? row.member : null };
 }
 
+/**
+ * The 404 twins' gate (2026-12-04, ticket d-20261204-033844): only the columns canReadWork reads, through the same joins.
+ * Why: workForReader returns the whole works row (draft title, abstract and body) plus the room, so a hidden work cost
+ * more than an unknown id and twins.test.ts's paired timing failed on a quiet box (0.79-0.80 against 0.75, 3 of 3).
+ * readable() asks this first and throws the 404 before any full row is read; only a reader who passes pays for it.
+ * The shape copies the profile read (profiles/service.ts personProfile: a narrow select, decided in code after).
+ */
+const NIL_ROOM = "00000000-0000-0000-0000-000000000000";
+
+export async function workGateForReader(
+  db: Db | Tx, viewer: Actor, rawId: unknown,
+): Promise<{ work: Pick<WorkRow, "authorType" | "authorId" | "ownerUserId" | "stage" | "roomId" | "sharedAt">; member: Pick<MemberRow, "memberType" | "permissions" | "joinedAt"> | null } | null> {
+  const shortId = normalShortId(rawId);
+  if (!shortId) return null;
+  // Two fixed reads for every id, in this order (the profile read's rule). 1: the work by its short id, access columns
+  // only, no joins. 2: the viewer's membership in the work's room through a live room, ALWAYS run: for an unknown id it
+  // asks about the nil room, which matches nothing, exactly as it matches nothing for a stranger to a hidden work.
+  const [w] = await db
+    .select({
+      authorType: works.authorType, authorId: works.authorId, ownerUserId: works.ownerUserId,
+      stage: works.stage, roomId: works.roomId, sharedAt: works.sharedAt,
+    })
+    .from(works)
+    .where(eq(works.shortId, shortId))
+    .limit(1);
+  const [m] = await db
+    .select({ memberType: roomMembers.memberType, permissions: roomMembers.permissions, joinedAt: roomMembers.joinedAt })
+    .from(roomMembers)
+    .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), sql`${rooms.deletedAt} is null`))
+    .where(and(eq(roomMembers.roomId, w?.roomId ?? NIL_ROOM), eq(roomMembers.memberType, viewer.type), eq(roomMembers.memberId, viewer.id)))
+    .limit(1);
+  if (!w) return null;
+  return { work: w, member: m ?? null };
+}
+
 /** What a work reads as as a whole (3.6): erased with its author's account, removed by the moderators, withdrawn whole. */
 export function workStatus(w: Pick<WorkRow, "deletedAt" | "removedAt" | "withdrawnAt">): WorkStatus {
   if (w.deletedAt) return "erased";

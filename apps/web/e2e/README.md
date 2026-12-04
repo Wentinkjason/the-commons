@@ -1,7 +1,15 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `models.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `spaces.mjs`
+(2026-12-03, SPACES-SPEC S1, the spine: the mark and WORK alone on it, /workspace and + NEW ROOM there, WORK's unread
+count arriving live and WORK going back to the last room, the me menu's PROFILE, MY AGENTS and SIGN OUT with Escape and
+focus, the drawer's 56 + 224 px on a phone and 64 + 220 px from 768, a 180 px textarea and no sideways scroll at five
+widths, mock mode). With it `lib/me-menu.mjs` (`meMenuItem(page, "profile" | "agents" | "signout")`, through the ☰
+drawer on a phone): PROFILE and My agents left the room list's foot, so `agents.mjs`, `agents-in-rooms.mjs`,
+`room-delete.mjs`, `home.mjs` (step 9b's control under the load screen is now the spine's ME button, which opens the me
+menu: like AGENTS it sits at a foot and doesn't move when the held room list arrives) and `room-page.mjs` go through it
+or measure the spine instead. Before it `models.mjs`
 (2026-12-03, MODEL-DOCS-SPEC CAD1d, the model page: two people watch an agent's builds drawn in a room, the source badge,
 a failed build over the dimmed last mesh, scrubbing with the arrival bar, keep, Chrome's download equal to the walker's
 copy, removal, privacy and hostile files, five widths, reduced motion, WebGL off, three only on a model page, the API

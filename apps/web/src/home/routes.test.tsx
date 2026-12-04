@@ -28,9 +28,9 @@ vi.mock("../art/ReactionLayer", () => ({ ReactionLayer: () => null }));
 vi.mock("../pages/HomePage", async () => {
   const { useParams } = await import("react-router-dom");
   return {
-    HomePage: ({ browse }: { browse?: boolean }) => {
+    HomePage: ({ browse, workspace }: { browse?: boolean; workspace?: boolean }) => {
       const { roomId } = useParams();
-      return <div>SHELL {browse ? "browse" : roomId ? `room=${roomId}` : "home"}</div>;
+      return <div>SHELL {browse ? "browse" : workspace ? "workspace" : roomId ? `room=${roomId}` : "home"}</div>;
     },
   };
 });
@@ -76,6 +76,7 @@ describe("routes (main.tsx)", () => {
     expect(at("/")).toContain("SHELL home");
     expect(at(`/r/${ROOM}`)).toContain(`SHELL room=${ROOM}`);
     expect(at("/browse")).toContain("SHELL browse");
+    expect(at("/workspace")).toContain("SHELL workspace"); // SPACES-SPEC S1: WORK's landing, in the same shell
     expect(at("/invite/abc123")).toContain("INVITE");
     expect(at("/profile")).toContain("PROFILE");
     expect(at("/agents")).toContain("AGENTS");
@@ -87,6 +88,7 @@ describe("routes (main.tsx)", () => {
     h.auth = { me: undefined, ready: true };
     expect(at("/")).toContain("NAVIGATE /signin?next=%2F");
     expect(at(`/r/${ROOM}`)).toContain(`NAVIGATE /signin?next=${encodeURIComponent(`/r/${ROOM}`)}`);
+    expect(at("/workspace")).toContain("NAVIGATE /signin?next=%2Fworkspace");
     // Test crew run 3 (UX 31): an invite link opened signed out shows the invite (the API serves its preview without a
     // session for this page), with the ways to make an account or sign in; it no longer bounces to a bare sign-in.
     expect(at("/invite/abc123")).toContain("INVITE");

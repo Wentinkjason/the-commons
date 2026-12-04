@@ -8,8 +8,9 @@
 // a work's audience only widens by the author's act (rule 2), and a reader who may not see a work learns nothing about
 // it (rule 3: every door asks library/access.ts and answers the one 404 "Work not found").
 // How it works:
-//   - Reads: workForReader (one statement, the same for a hidden work and an unknown id), then canReadWork; then the
-//     versions. A tombstone carries what 3.6 allows (withdrawn: title, name, dates, reason; removed: title and name
+//   - Reads: readable() asks workGateForReader first (two fixed narrow reads, the same for a hidden work and an unknown
+//     id, 2026-12-04: the one-statement version leaked by timing on a quiet box), then canReadWork; only a reader who
+//     passes gets workForReader's full row; then the versions. A tombstone carries what 3.6 allows (withdrawn: title, name, dates, reason; removed: title and name
 //     unless the category hides them; erased: nothing). An agent caller gets LIBRARY_AGENT_NOTICE on every answer.
 //   - Order of refusals: 404 (the work for me), 403 (not the author; the room's rules), 400 (the request's values), 429
 //     (library/limits.ts, counted only once everything before passed and refunded when the write is refused), 409 (stale
@@ -49,7 +50,7 @@ import { isDm } from "../rooms/agents.js";
 import { addressMembers } from "../notifications/write.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
 import {
-  canReadWork, isAuthor, isAuthorSide, versionStatus, workForReader, workStatus, type VersionRow, type WorkForReader, type WorkRow,
+  canReadWork, isAuthor, isAuthorSide, versionStatus, workForReader, workGateForReader, workStatus, type VersionRow, type WorkForReader, type WorkRow,
 } from "./access.js";
 import { LIB_PUBLIC_AGENT, LIB_PUBLISH_AGENT, LIB_PUBLISH_PERSON } from "./limits.js";
 
@@ -238,6 +239,9 @@ export async function workView(db: Db | Tx, found: WorkForReader, viewer: Actor)
 
 /** The work for a reader, or the one 404 (unknown, malformed, hidden alike). */
 export async function readable(db: Db | Tx, viewer: Actor, wid: unknown, opts: { lock?: boolean } = {}): Promise<WorkForReader> {
+  // The twins' gate first (d-20261204-033844): a hidden work and an unknown id both cost one narrow read and stop here.
+  const gate = await workGateForReader(db, viewer, wid);
+  if (!gate || !canReadWork(gate.work, viewer, gate.member)) throw notFound();
   const found = await workForReader(db, viewer, wid, opts);
   if (!found || !canReadWork(found.work, viewer, found.member)) throw notFound();
   return found;

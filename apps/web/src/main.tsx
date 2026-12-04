@@ -9,6 +9,7 @@
 // B3b (2026-12-03): /r/:roomId/card/:cardId, a card in a dialog over its board.
 // Reactions (2026-12-03): the reaction layer (art/ReactionLayer.tsx) sits beside the load screen, once for every page.
 // D3 (2026-12-03): /r/:roomId/docs (the room's documents) and /r/:roomId/docs/:docId (one document, edited live).
+// SPACES-SPEC S1 (2026-12-03): /workspace, WORK's landing; every page in HomePage's shell carries the spine.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -58,6 +59,8 @@ function App() {
         <Route path="/r/:roomId/docs" element={<RequireAuth><HomePage docs /></RequireAuth>} />
         <Route path="/r/:roomId/docs/:docId" element={<RequireAuth><HomePage docs /></RequireAuth>} />
         <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
+        {/* SPACES-SPEC S1: WORK's landing (my rooms as a list), in the same shell with the spine. */}
+        <Route path="/workspace" element={<RequireAuth><HomePage workspace /></RequireAuth>} />
         <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
         <Route path="*" element={<ErrorPage kind="notfound" />} />
       </Routes>

@@ -61,6 +61,7 @@ import { nameAfterPick, nameAfterTyping, type NameState } from "./new-board-form
 import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
+import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
 
 export interface BoardViewProps {
   room: Room;
@@ -209,7 +210,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
   return (
     <section className="roomview boardview" aria-label={`#${room.name} board`}>
       <header className="roomhead with-tabs">
-        <button type="button" className="iconbtn only-phone" onClick={onOpenRooms} aria-label="Open rooms">☰</button>
+        <MenuButton onClick={onOpenRooms} />
         <span className="head-title">
           <span className="name pix" title={`#${room.name}`}>#{room.name.toUpperCase()}</span>
         </span>
