@@ -83,8 +83,9 @@ describe("assertCan is always awaited", () => {
     // boards/cards.ts asks for work, for people and agents; B5: boards/assignees.ts asks for work too; B6:
     // boards/comments.ts asks for comment; D1b: docs/service.ts asks for work, for people and agents; TABLETOP-SPEC T1a:
     // tabletop/dice.ts asks for post, for people and agents; MODEL-DOCS-SPEC CAD1c part 2: models/service.ts asks for work
-    // of a maker removing its own build or an author its own step).
-    expect(callers).toEqual(["boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "live/hub.ts", "models/service.ts", "tabletop/dice.ts"]);
+    // of a maker removing its own build or an author its own step; SPACES-SPEC L1a: library/service.ts asks an agent for
+    // work in the room it shares a Library work with).
+    expect(callers).toEqual(["boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "library/service.ts", "live/hub.ts", "models/service.ts", "tabletop/dice.ts"]);
     expect(floatingAssertCan(files)).toEqual([]);
   });
 });

@@ -36,6 +36,9 @@
 // server.ts and dev-server.ts do), the model routes (models/routes.ts, registered either way: the edge's 404 while off),
 // and the switch handed to the docs plugin (a model doc can't be created while off). CAD1c part 2: the models runtime,
 // the ModelSweeper (models/sweep.ts) and the hub's "model." visibility hook (models/live.ts).
+// Library (SPACES-SPEC L1a, 2026-12-03): library/routes.ts (works, versions, drafts, publish and the owner's decision,
+// withdraw and restore, the admin's removal, the member lists, POST /links/resolve), on the doc store for imports;
+// BuildAppOptions.libraryReadLimiter for tests.
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -83,6 +86,7 @@ import { ModelsRuntime } from "./models/runtime.js";
 import { ModelSweeper } from "./models/sweep.js";
 import { registerModelsLive } from "./models/live.js";
 import { tabletopPlugin } from "./tabletop/routes.js";
+import { libraryPlugin } from "./library/routes.js";
 import { FileSweeper } from "./files/sweep.js";
 
 export interface BuildAppOptions {
@@ -196,6 +200,8 @@ export interface BuildAppOptions {
   models?: ModelsOptions;
   /** PHASE3-SPEC D2: live co-editing's limits (docs/socket.ts DOC_LIVE_LIMITS); tests lower some. */
   docLive?: DocLiveOptions;
+  /** SPACES-SPEC L1a: the member works lists' reads per caller (default 120 a minute, library/routes.ts). */
+  libraryReadLimiter?: LoginLimiter;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -385,6 +391,9 @@ export function buildApp(opts: BuildAppOptions = {}) {
     }
     // TABLETOP-SPEC T1a: dice the server rolls, POST /rooms/:id/rolls (tabletop/routes.ts; MCP roll_dice calls the same).
     app.register(tabletopPlugin, ctx);
+    // SPACES-SPEC L1a: the Library's works, lists and the link resolver (library/routes.ts), on the app's doc store for
+    // IMPORT FROM A DOC.
+    app.register(libraryPlugin, { ctx, store: docStore, memberReadLimiter: opts.libraryReadLimiter });
     const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
     let docSweep: ReturnType<typeof setInterval> | undefined;
     let liveSweep: ReturnType<typeof setInterval> | undefined;

@@ -62,6 +62,14 @@
 //      3b's), then takes its docs row FOR UPDATE (a text write inside the store's transaction, before the seq UPDATE;
 //      a rename, the agentsWrite switch and a delete under the room's KEY SHARE; a restore under the room's NO KEY
 //      UPDATE, so restores queue with creates and the caps hold). Nothing of steps 1-3 after the docs row.
+//   3e. SPACES-SPEC L1a (2026-12-03, library/service.ts): WORK rows. A publish to a room takes the room FOR KEY SHARE first
+//      (step 1, shareRoom) and reads the author's member row again (a plain read), then its works row FOR UPDATE; every
+//      other work write (draft save, the owner's decision, withdraw, restore, delete, the admin's removal) takes only its
+//      works row FOR UPDATE (through a SELECT ... FOR UPDATE OF works with the room and member rows left-joined, unlocked).
+//      After it: work_versions, work_publish_requests, notifications and audit rows (step 4). A draft's create takes its
+//      author's own users row or agent row FOR UPDATE (the drafts cap), alone, before inserting its works row. Nothing of
+//      steps 1-3 is taken after a works row. The account erasure (eraseAuthorWorks) takes one person's works rows FOR
+//      UPDATE in one statement, then writes only their versions, requests and the works rows themselves.
 //   4. Last, rows the transaction creates or that nothing else holds: messages, message_mentions, notifications,
 //      reactions, audit_log (implicit FOR KEY SHARE from those inserts' foreign keys lands on rows steps 1-2 already
 //      hold, or on users rows, see below).

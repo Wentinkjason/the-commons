@@ -62,4 +62,9 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   flip("model_steps", "by"),
   flip("model_steps", "removed_by"),
   flip("model_docs", "claim"),
+  // Library (SPACES-SPEC 3.8: "ACTOR_COLUMNS gains the actor pairs"; migration <n>_library). The author is who the work
+  // belongs to (flip, as files' uploader); who published a version is part of the frozen record (keep: the trigger
+  // refuses any change to it anyway).
+  flip("works", "author"),
+  keep("work_versions", "published_by"),
 ];

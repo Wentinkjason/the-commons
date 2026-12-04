@@ -7,6 +7,8 @@
 // How to tell it works: `npm test -w apps/api`. Each room route is called by the owner, a member and (where flagged
 // for agents) the agent that was in the room, and must answer exactly as for an unknown room; message routes as for
 // an unknown message; invite codes say expired; lists leave the room out; the rest must not mention the room's id.
+// SPACES-SPEC L1a (2026-12-03): a room-stage Library work in the deleted room is the unknown work to the owner and the
+// agent on every work route, reads for its author with no room named, and is back for all of them after the restore.
 // What makes it stale: a new route (add its line to DOORS: the test says which one is missing), or a route removed
 // (its line then fails as unknown).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -69,6 +71,8 @@ interface World {
   modelId: string; buildId: string; uploadingId: string;
   /** MODEL-DOCS-SPEC CAD1c part 2: a step note on that model (its text carries DOOR_TEXT), made before the delete. */
   stepId: string;
+  /** SPACES-SPEC L1a: a room-stage Library work the member shared with the room (title and body carry DOOR_TEXT). */
+  workId: string;
 }
 type Door = (w: World) => Promise<void>;
 
@@ -229,6 +233,20 @@ const modelDoor = (method: Method, path: (w: World) => string, error: string, bo
     expect(res.headers["content-disposition"]).toBeUndefined();
     expect(res.body).not.toContain(w.roomId);
     expect(res.body).not.toContain(DOOR_TEXT);
+  }
+};
+/**
+ * SPACES-SPEC L1a: a work route by the room-stage work's short id. The room's owner (a member, not its author) and the
+ * agent (it read the work before the delete) get the unknown work's 404, with nothing of the room or the work's text.
+ */
+const workDoor = (method: Method, path: (w: World) => string, body?: (w: World) => unknown): Door => async (w) => {
+  for (const [label, call] of [
+    [w.o.name, () => w.o.req(method, path(w), body?.(w))],
+    ["the agent", () => bearer(w.key, method, path(w), body?.(w))],
+  ] as const) {
+    const res = await call();
+    expect(res.statusCode, `${method} ${path(w)} as ${label}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error: "Work not found" });
   }
 };
 /** One small binary STL (one triangle), for the model built before the delete. */
@@ -527,6 +545,63 @@ const DOORS: Record<string, Door> = {
     const res = await w.p.req("GET", "/ws"); // a plain GET, no upgrade: the hub's own 404
     expect(res.statusCode).toBe(404);
   },
+  // ---- SPACES-SPEC L1a: the Library. The member shared a work with the room before the delete: to the owner and the
+  // agent (who read it before) it is now the unknown work's 404 on every work route; its author still reads it, with no
+  // room named; the room's restore brings it back to them (after the walk).
+  "POST /api/v1/works": noRoom((w) => w.o.req("POST", "works", { title: "after the room" }), 201),
+  "GET /api/v1/works": async (w) => {
+    await noRoom((x) => x.o.req("GET", `works?author=user:${x.p.id}`), 200)(w);
+    expect((await w.o.req("GET", `works?author=user:${w.p.id}`)).body).not.toContain(w.workId);
+    const mine = await w.p.req("GET", `works?author=user:${w.p.id}`); // its author still lists it, with no room named
+    expect(mine.body).toContain(w.workId);
+    expect(mine.body).not.toContain(w.roomId);
+    await noRoom((x) => bearer(x.key, "GET", "works"), 200)(w);
+  },
+  "GET /api/v1/works/:wid": async (w) => {
+    await workDoor("GET", (x) => `works/${x.workId}`)(w);
+    const mine = await w.p.req("GET", `works/${w.workId}`);
+    expect(mine.statusCode, mine.body).toBe(200);
+    expect(mine.body).not.toContain(w.roomId);
+  },
+  "PUT /api/v1/works/:wid/draft": workDoor("PUT", (w) => `works/${w.workId}/draft`, () => ({ expectRev: 1, title: "late" })),
+  "POST /api/v1/works/:wid/publish": async (w) => {
+    await workDoor("POST", (x) => `works/${x.workId}/publish`, () => ({ stage: "room" }))(w);
+    // Its author can't publish a new version to a room that is gone.
+    const res = await w.p.req("POST", `works/${w.workId}/publish`, { stage: "room" });
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json()).toEqual(ROOM_NOT_FOUND);
+  },
+  "POST /api/v1/works/:wid/publish-requests/:id/decide": async (w) => {
+    const res = await w.o.req("POST", `works/${w.workId}/publish-requests/${w.agentId}/decide`, { decision: "approve" });
+    expect(res.statusCode).toBe(404);
+    expect(res.body).not.toContain(w.roomId);
+    expect((await bearer(w.key, "POST", `works/${w.workId}/publish-requests/${w.agentId}/decide`, { decision: "approve" })).statusCode).toBe(403);
+  },
+  "GET /api/v1/works/:wid/versions": workDoor("GET", (w) => `works/${w.workId}/versions`),
+  "GET /api/v1/works/:wid/versions/:n": workDoor("GET", (w) => `works/${w.workId}/versions/1`),
+  "POST /api/v1/works/:wid/withdraw": workDoor("POST", (w) => `works/${w.workId}/withdraw`, () => ({})),
+  "POST /api/v1/works/:wid/restore": workDoor("POST", (w) => `works/${w.workId}/restore`, () => ({})),
+  "DELETE /api/v1/works/:wid": workDoor("DELETE", (w) => `works/${w.workId}`),
+  "GET /api/v1/users/:id/works": async (w) => {
+    await noRoom((x) => x.o.req("GET", `users/${x.p.id}/works`), 404)(w); // they share nothing now, and the work isn't theirs to read
+    const mine = await w.p.req("GET", `users/${w.p.id}/works`); // the author's own page lists it, with no room named
+    expect(mine.statusCode).toBe(200);
+    expect(mine.body).toContain(w.workId);
+    expect(mine.body).not.toContain(w.roomId);
+  },
+  "GET /api/v1/agents/:id/works": async (w) => {
+    await noRoom((x) => x.p.req("GET", `agents/${x.agentId}/works`), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", `agents/${x.agentId}/works`), 200)(w);
+  },
+  "POST /api/v1/links/resolve": async (w) => {
+    const links = [{ type: "work", id: w.workId }, { type: "room", id: w.roomId }, { type: "doc", id: w.docId, room: w.roomId }];
+    for (const call of [() => w.o.req("POST", "links/resolve", { links }), () => bearer(w.key, "POST", "links/resolve", { links })]) {
+      const res = await call();
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().results).toEqual([{ state: "unknown" }, { state: "unknown" }, { state: "unknown" }]);
+    }
+  },
+  "POST /api/v1/admin/works/:wid/remove": noRoom((w) => w.p.req("POST", `admin/works/${w.workId}/remove`, { category: "spam" }), 404),
   ...mcpDoors(() => app, DOOR_TEXT),
 };
 
@@ -605,11 +680,18 @@ describe("a deleted room, through every door the app has", () => {
     const step = await o.req("POST", `docs/${modelId}/steps`, { text: `step ${DOOR_TEXT}` });
     expect(step.statusCode, step.body).toBe(201);
     const stepId = step.json().id as string;
+    // SPACES-SPEC L1a: the member shares a Library work with the room; the owner and the agent read it before the delete.
+    const work = await p.req("POST", "works", { title: `door work ${DOOR_TEXT}`, body: DOOR_TEXT });
+    expect(work.statusCode, work.body).toBe(201);
+    const workId = work.json().id as string;
+    expect((await p.req("POST", `works/${workId}/publish`, { stage: "room", roomId })).statusCode).toBe(201);
+    expect((await o.req("GET", `works/${workId}`)).statusCode).toBe(200);
+    expect((await bearer(agent.key, "GET", `works/${workId}`)).statusCode).toBe(200);
     // Public rooms (2026-12-02): public when deleted, and listed for a stranger until then.
     expect((await o.req("PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
     expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
-    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId, docId, uploadId, fileId, modelId, buildId, uploadingId, stepId };
+    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId, docId, uploadId, fileId, modelId, buildId, uploadingId, stepId, workId };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
     for (const route of order) {
       try {
@@ -643,5 +725,8 @@ describe("a deleted room, through every door the app has", () => {
     // CAD1c part 2: the step note is back in the timeline too.
     const items = (await o.req("GET", `docs/${modelId}/timeline`)).json().items as { type: string; step?: { id: string } }[];
     expect(items.some((i) => i.type === "step" && i.step?.id === stepId)).toBe(true);
+    // SPACES-SPEC L1a: restored, the room-stage work reads again for the owner and the agent, the room named again.
+    expect((await o.req("GET", `works/${workId}`)).json()).toMatchObject({ id: workId, room: { id: roomId } });
+    expect((await bearer(agent.key, "GET", `works/${workId}`)).statusCode).toBe(200);
   }, 60_000); // every door of the app, one after another (about 9 s alone since CAD1c part 2; 5 s was too tight)
 });

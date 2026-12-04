@@ -65,13 +65,17 @@ export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
       onRequest: requireActor,
       // UPLOADS-SPEC F1e: `fileId` (any string; the service answers 404 for one that isn't a file the reporter can see,
       // and the unknown-field 400 while files are off).
-      preValidation: refuseUnknownKeys(["body", "page", "appVersion", "fileId"]),
+      // SPACES-SPEC L1a: `workId` (a short id) and `workVersion` (library/service.ts answers for them).
+      preValidation: refuseUnknownKeys(["body", "page", "appVersion", "fileId", "workId", "workVersion"]),
       schema: {
         body: {
           type: "object",
           required: ["body"],
           additionalProperties: false,
-          properties: { body: { type: "string" }, page: { type: "string" }, appVersion: { type: "string" }, fileId: { type: "string" } },
+          properties: {
+            body: { type: "string" }, page: { type: "string" }, appVersion: { type: "string" }, fileId: { type: "string" },
+            workId: { type: "string" }, workVersion: { type: "integer" },
+          },
         },
       },
     },

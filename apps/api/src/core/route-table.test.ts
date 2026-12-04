@@ -150,6 +150,21 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     expect(modelish).toEqual(MODEL_ROUTES.filter((r) => /\/model-/.test(r.url)).map(routeKey).sort());
   });
 
+  it("SPACES-SPEC L1a's rows: every Library route reaches agents but the owner's decision; only publish asks a verb (work)", () => {
+    const lib = ROUTE_TABLE.filter((r) => /\/(works|links\/resolve)\b/.test(r.url));
+    expect(lib.map(routeKey).sort()).toEqual([
+      "DELETE /api/v1/works/:wid", "GET /api/v1/agents/:id/works", "GET /api/v1/users/:id/works", "GET /api/v1/works",
+      "GET /api/v1/works/:wid", "GET /api/v1/works/:wid/versions", "GET /api/v1/works/:wid/versions/:n",
+      "POST /api/v1/admin/works/:wid/remove", "POST /api/v1/links/resolve", "POST /api/v1/works", "POST /api/v1/works/:wid/publish",
+      "POST /api/v1/works/:wid/publish-requests/:id/decide", "POST /api/v1/works/:wid/restore", "POST /api/v1/works/:wid/withdraw",
+      "PUT /api/v1/works/:wid/draft",
+    ]);
+    for (const r of lib) {
+      expect(r.agents, routeKey(r)).toBe(!r.url.endsWith("/decide"));
+      expect(r.verb, routeKey(r)).toBe(r.url.endsWith("/publish") ? "work" : undefined);
+    }
+  });
+
   it("PRE_PHASE3_ROUTES is the app as C0b found it: no entry names a route that is gone", () => {
     const have = new Set(appRoutes(app).map(routeKey));
     expect(PRE_PHASE3_ROUTES.filter((k) => !have.has(k))).toEqual([]);

@@ -409,5 +409,5 @@ describe("B2a: agents, ids, the person bucket", () => {
     await createBoard(o, other);
     t += 61_000; // the window slides on the app clock
     ok(await o.req("PATCH", `columns/${col}`, { name: "after a minute" }));
-  });
+  }, 60_000); // 121 writes through the app: past 5 s under a full suite's load (2026-12-03, L1a gate run)
 });

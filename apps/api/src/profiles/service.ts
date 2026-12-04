@@ -24,7 +24,8 @@
 // rule already reads); so nothing here invents one.
 // How to tell it works: profiles/profiles.test.ts (the 404 twins byte for byte and a paired timing test with a stranger
 // in many rooms, a third person and a private room, the agent-key rule, deleted rooms and agents),
-// rooms/delete-doors.test.ts.
+// rooms/delete-doors.test.ts. SPACES-SPEC L1a (2026-12-03): viewerGroupRooms, inAnyRoom, ownerOfViewer and personAllowed are
+// exported for library/lists.ts and library/resolve.ts (a member's works and person chips ask this same rule, after the same reads).
 // What makes it stale: a person delete or block (then it is 404 here too), a "friends" relation (a new way to share),
 // writings or workspaces arriving (PersonProfile gains sections: PROFILE_LATER_SECTIONS).
 import { and, asc, eq, ne, or, sql } from "drizzle-orm";
@@ -51,7 +52,7 @@ const uuidArray = (ids: readonly string[]) => sql`${`{${ids.join(",")}}`}::uuid[
  * The viewer's undeleted group rooms (not DMs: settings.dm, the test rooms/public.ts and live/presence.ts use). The
  * first read of every page request, whatever the id: its cost depends on the viewer alone.
  */
-async function viewerGroupRooms(ctx: Ctx, viewer: Actor): Promise<string[]> {
+export async function viewerGroupRooms(ctx: Ctx, viewer: Actor): Promise<string[]> {
   const rows = rowsOf<{ id: string }>(await ctx.db.execute(sql`
     select r.id from room_members mine
     join rooms r on r.id = mine.room_id and r.deleted_at is null and coalesce(r.settings->'dm' = 'true'::jsonb, false) = false
@@ -63,7 +64,7 @@ async function viewerGroupRooms(ctx: Ctx, viewer: Actor): Promise<string[]> {
  * Is this member in any of `rooms`: one primary-key probe per room, the same probes whether the id names someone or
  * nobody. Always run, also for an id that turned out missing.
  */
-async function inAnyRoom(ctx: Ctx, rooms: readonly string[], memberType: "user" | "agent", memberId: string): Promise<boolean> {
+export async function inAnyRoom(ctx: Ctx, rooms: readonly string[], memberType: "user" | "agent", memberId: string): Promise<boolean> {
   const rows = rowsOf<{ x: number }>(await ctx.db.execute(sql`
     select 1 as x from room_members
     where room_id = any(${uuidArray(rooms)}) and member_type = ${memberType} and member_id = ${memberId}
@@ -72,14 +73,14 @@ async function inAnyRoom(ctx: Ctx, rooms: readonly string[], memberType: "user" 
 }
 
 /** An agent viewer's owner (read for every agent viewer, whatever id it asked for); null for a person. */
-async function ownerOfViewer(ctx: Ctx, viewer: Actor): Promise<string | null> {
+export async function ownerOfViewer(ctx: Ctx, viewer: Actor): Promise<string | null> {
   if (viewer.type !== "agent") return null;
   const [row] = await ctx.db.select({ owner: agents.ownerUserId }).from(agents).where(eq(agents.id, viewer.id)).limit(1);
   return row?.owner ?? null;
 }
 
 /** May `viewer` open the page of this person (`shares`: the viewer and they share a group room). */
-function personAllowed(viewer: Actor, viewerOwner: string | null, person: { id: string; visibility: string }, shares: boolean): boolean {
+export function personAllowed(viewer: Actor, viewerOwner: string | null, person: { id: string; visibility: string }, shares: boolean): boolean {
   if (viewer.type === "user") return viewer.id === person.id || person.visibility === "everyone" || shares;
   return shares || viewerOwner === person.id;
 }

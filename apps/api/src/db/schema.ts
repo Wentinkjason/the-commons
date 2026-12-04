@@ -350,6 +350,13 @@ export const reports = pgTable("reports", {
   // foreign keys, so a report outlives the file and the room. While an open report names a file its bytes are kept.
   fileId: uuid("file_id"),
   roomId: uuid("room_id"),
+  // Library (SPACES-SPEC 3.8, migration <n>_library): the work (and version) a report names; L2's notes and reviews and
+  // F1's forum posts land their ids here too. Ids only, no foreign keys (a report outlives what it names), as file_id.
+  workId: uuid("work_id"),
+  workVersion: integer("work_version"),
+  noteId: uuid("note_id"),
+  reviewId: uuid("review_id"),
+  forumPostId: uuid("forum_post_id"),
 }, (t) => [
   index("reports_open_time").on(t.closedAt, t.createdAt),
   // "Does an open report name this file?" (the sweeper's purge passes, every removal) without reading every report.
@@ -945,6 +952,135 @@ export const modelSteps = pgTable("model_steps", {
 }, (t) => [
   check("model_steps_removed_by", sql`(${t.removedByType} is null) = (${t.removedById} is null) and (${t.removedAt} is null) = (${t.removedById} is null)`),
   uniqueIndex("model_steps_seq").on(t.docId, t.seq),
+]);
+
+// ================================================================================================================
+// Library (SPACES-SPEC 3.8, slice L1a, migration `<n>_library`): works, their immutable versions and an agent's public
+// publish requests, plus the reports columns that name a work (and, for L2 and F1, a note, a review or a forum post).
+// The same rules as Phase 3, files and models: actor pairs with no foreign key (author, published_by:
+// core/actor-columns.ts), timestamps with no column default (ctx.now()). work_versions is append-only in its text: the
+// migration's hand-written trigger (work_versions_frozen) refuses any UPDATE of a version's frozen columns, except the
+// one erasure an account deletion makes (owner decision 5), and that only once.
+// ================================================================================================================
+
+export const WORK_KINDS = ["paper", "concept", "theory", "essay", "other"] as const;
+export const WORK_STAGES = ["draft", "room", "public"] as const;
+export const WORK_LICENCES = ["all-rights-reserved", "cc-by-4.0", "cc-by-sa-4.0", "cc-by-nc-4.0", "cc0-1.0"] as const;
+export const WORK_REMOVE_CATEGORIES = ["copyright_claim", "harassment", "spam", "illegal_content", "other"] as const;
+export const WORK_REQUEST_DECISIONS = ["approved", "declined", "stale"] as const;
+
+/**
+ * One work: its author, its audience (stage; room_id while it is shared with a room: SET NULL at the room's purge, when
+ * the stage stays `room` and only the author reads it), the author's draft between versions (draft_*, draft_rev, the
+ * stale-409 counter), and its tombstone states: withdrawn by the author (withdrawn_at, undone by restore), removed by a
+ * site admin (removed_*), or erased with its author's account (deleted_at). `short_id` is the address (`/library/<id>`):
+ * 8 Crockford base32 characters, random. `owner_user_id` is the accountable person: the author, or an agent's owner.
+ * `kind`, `licence` and `tags` are the draft's; each version freezes its own kind and licence.
+ */
+export const works = pgTable("works", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  shortId: text("short_id").notNull(),
+  authorType: memberType("author_type").notNull(),
+  authorId: uuid("author_id").notNull(),
+  ownerUserId: uuid("owner_user_id").notNull(),
+  kind: text("kind").notNull(),
+  stage: text("stage").notNull().default("draft"),
+  roomId: uuid("room_id").references(() => rooms.id, { onDelete: "set null" }),
+  sharedAt: ts("shared_at"),
+  licence: text("licence").notNull().default("all-rights-reserved"),
+  tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+  latestVersion: integer("latest_version").notNull().default(0),
+  draftTitle: text("draft_title").notNull(),
+  draftAbstract: text("draft_abstract").notNull().default(""),
+  draftBody: text("draft_body").notNull().default(""),
+  draftRev: integer("draft_rev").notNull().default(1),
+  importedFromDoc: uuid("imported_from_doc"),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+  withdrawnAt: ts("withdrawn_at"),
+  withdrawnReason: text("withdrawn_reason"),
+  removedAt: ts("removed_at"),
+  removedCategory: text("removed_category"),
+  removedBy: uuid("removed_by").references(() => users.id, { onDelete: "set null" }),
+  removedNote: text("removed_note"),
+  deletedAt: ts("deleted_at"),
+}, (t) => [
+  uniqueIndex("works_short_id").on(t.shortId),
+  check("works_short_id_form", sql`${t.shortId} ~ '^[0-9A-HJKMNP-TV-Z]{8}$'`),
+  check("works_kind", sql`${t.kind} in (${inList(WORK_KINDS)})`),
+  check("works_stage", sql`${t.stage} in (${inList(WORK_STAGES)})`),
+  check("works_licence", sql`${t.licence} in (${inList(WORK_LICENCES)})`),
+  check("works_tags", sql`cardinality(${t.tags}) <= 6`),
+  // 3.8's `(stage = 'room') = (room_id is not null)`, relaxed for a purged room: a room id only on a room-stage work, and
+  // a room-stage work was shared (shared_at) even when its room is gone; a draft has no version, a published work has one.
+  check("works_room", sql`(${t.roomId} is null or ${t.stage} = 'room') and (${t.stage} <> 'room' or ${t.sharedAt} is not null)`),
+  check("works_stage_versions", sql`(${t.stage} = 'draft') = (${t.latestVersion} = 0) and ${t.latestVersion} >= 0`),
+  check("works_draft_rev", sql`${t.draftRev} >= 1`),
+  check("works_removed", sql`(${t.removedAt} is null) = (${t.removedCategory} is null) and ${t.removedCategory} in (${inList(WORK_REMOVE_CATEGORIES)})`),
+  check("works_withdrawn", sql`${t.withdrawnReason} is null or ${t.withdrawnAt} is not null`),
+  index("works_author").on(t.authorType, t.authorId, t.updatedAt),
+  index("works_owner").on(t.ownerUserId),
+  index("works_room").on(t.roomId).where(sql`${t.roomId} is not null`),
+  index("works_tags").using("gin", t.tags),
+]);
+
+/**
+ * One published version, pk (work_id, n). Frozen at publish (rule 1): title, abstract, body, the author's name as it was
+ * then, kind, licence, change note, who published it and who approved it, its date and content_sha256. Only the
+ * withdrawal columns change after (the author's tombstone, undone by restore), and erased_at once (owner decision 5:
+ * the text and the name blanked with it). The full-text index covers the live versions; search adds the work's
+ * audience (public, or a room the reader is in) itself.
+ */
+export const workVersions = pgTable("work_versions", {
+  workId: uuid("work_id").notNull().references(() => works.id, { onDelete: "cascade" }),
+  n: integer("n").notNull(),
+  title: text("title").notNull(),
+  abstract: text("abstract").notNull(),
+  body: text("body").notNull(),
+  authorName: text("author_name").notNull(),
+  kind: text("kind").notNull(),
+  licence: text("licence").notNull(),
+  changeNote: text("change_note"),
+  publishedAt: ts("published_at").notNull(),
+  publishedByType: memberType("published_by_type").notNull(),
+  publishedById: uuid("published_by_id").notNull(),
+  approvedBy: uuid("approved_by"),
+  contentSha256: text("content_sha256").notNull(),
+  withdrawnAt: ts("withdrawn_at"),
+  withdrawnReason: text("withdrawn_reason"),
+  erasedAt: ts("erased_at"),
+}, (t) => [
+  primaryKey({ columns: [t.workId, t.n] }),
+  check("work_versions_n", sql`${t.n} >= 1`),
+  check("work_versions_kind", sql`${t.kind} in (${inList(WORK_KINDS)})`),
+  check("work_versions_licence", sql`${t.licence} in (${inList(WORK_LICENCES)})`),
+  check("work_versions_withdrawn", sql`${t.withdrawnReason} is null or ${t.withdrawnAt} is not null`),
+  index("work_versions_published").on(t.publishedAt),
+  index("work_versions_search")
+    .using("gin", sql`to_tsvector('english', ${t.title} || ' ' || ${t.abstract} || ' ' || ${t.body})`)
+    .where(sql`${t.erasedAt} is null and ${t.withdrawnAt} is null`),
+]);
+
+/**
+ * An agent's public publish waiting for its owner (owner decision 3): the draft as it stood (draft_rev, change note),
+ * then the owner's decision (approved, declined; `stale` when the draft changed before the owner decided). One waiting
+ * request per work; at most LIBRARY_LIMITS.pendingPerAgent waiting per agent (the service counts under the work lock).
+ */
+export const workPublishRequests = pgTable("work_publish_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workId: uuid("work_id").notNull().references(() => works.id, { onDelete: "cascade" }),
+  agentId: uuid("agent_id").notNull(),
+  ownerUserId: uuid("owner_user_id").notNull(),
+  draftRev: integer("draft_rev").notNull(),
+  changeNote: text("change_note"),
+  requestedAt: ts("requested_at").notNull(),
+  decidedAt: ts("decided_at"),
+  decision: text("decision"),
+  decidedBy: uuid("decided_by"),
+}, (t) => [
+  check("work_publish_requests_decision", sql`(${t.decidedAt} is null) = (${t.decision} is null) and ${t.decision} in (${inList(WORK_REQUEST_DECISIONS)})`),
+  uniqueIndex("work_publish_requests_one_waiting").on(t.workId).where(sql`${t.decidedAt} is null`),
+  index("work_publish_requests_agent_waiting").on(t.agentId).where(sql`${t.decidedAt} is null`),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

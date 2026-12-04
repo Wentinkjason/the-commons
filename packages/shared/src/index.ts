@@ -122,6 +122,9 @@ import type { ModelDocSummary, ModelLang } from "./models.js";
 // Tabletop T1a (2026-12-03): dice notation, the stored form and the refusal sentences (dice.ts).
 export * from "./dice.js";
 import { diceBody } from "./dice.js";
+// SPACES-SPEC L1a (2026-12-03): the Library's contract (library.ts) and the one site link format (links.ts).
+export * from "./library.js";
+export * from "./links.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -472,7 +475,11 @@ export interface OpenDmRequest { userId: string }
  * view builder (notifications/service.ts registerNotificationView); a kind with no builder shows {id, kind, createdAt,
  * readAt} only.
  */
-export const NOTIFICATION_KINDS = ["mention", "card.assigned", "card.mention", "card.comment", "moderation", "file.removed"] as const;
+export const NOTIFICATION_KINDS = [
+  "mention", "card.assigned", "card.mention", "card.comment", "moderation", "file.removed",
+  // SPACES-SPEC L1a: an agent asks its owner to publish a work to everyone signed in (owner decision 3).
+  "library.publish_request",
+] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /**
@@ -524,6 +531,12 @@ export interface NotificationView {
   byRole?: FileRemovedBy;
   /** A mention of a message with pictures: how many, only while the row is open to the reader. */
   pictures?: number;
+  // ---- SPACES-SPEC L1a: library.publish_request (to the agent's owner; `by` is the agent). The work's short id, the
+  // request, the draft's title as the agent asked (the owner's own agent's text: data), and whether it still waits.
+  workId?: string;
+  requestId?: string;
+  workTitle?: string;
+  requestState?: "waiting" | "approved" | "declined" | "stale";
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -916,6 +929,9 @@ export interface SendReportRequest {
   body: string; page?: string; appVersion?: string;
   /** Files (UPLOADS-SPEC F1a contract; F1e takes it): the file the report is about (one the reporter can see). */
   fileId?: string;
+  /** SPACES-SPEC L1a: a Library work the report is about (its short id, one the reporter can read) and its version. */
+  workId?: string;
+  workVersion?: number;
 }
 export interface SentReport { id: string; createdAt: string }
 export interface ReportView {
@@ -930,6 +946,9 @@ export interface ReportView {
   /** Files (UPLOADS-SPEC F1a contract; F1e fills them): the file a report names and its room (ids only). */
   fileId?: string;
   roomId?: string;
+  /** SPACES-SPEC L1a: the work a report names (its short id) and the version, when one was named. */
+  workId?: string;
+  workVersion?: number;
 }
 /** GET /api/v1/admin/reports?state=open|closed|all: newest first, at most REPORTS_PAGE_MAX; `more` when there are older ones. */
 export interface ReportsPage { reports: ReportView[]; more: boolean }

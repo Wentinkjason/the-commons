@@ -115,6 +115,25 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "DELETE", url: "/api/v1/model-builds/:id", agents: true },
   { method: "POST", url: "/api/v1/docs/:id/steps", agents: true, verb: "work" },
   { method: "DELETE", url: "/api/v1/model-steps/:id", agents: true },
+  // SPACES-SPEC L1a (2026-12-03): the Library (library/routes.ts). Agents write drafts, read, publish (to a room they may
+  // `work` in: the publish row's verb; to everyone only through their owner's decision), withdraw and restore their own;
+  // the owner's decision is people only; the admin's removal is flagged so an agent meets the admin gate's 404. No other
+  // row asks a room verb: a work isn't a room's (the author's own act decides).
+  { method: "POST", url: "/api/v1/works", agents: true },
+  { method: "GET", url: "/api/v1/works", agents: true },
+  { method: "GET", url: "/api/v1/works/:wid", agents: true },
+  { method: "PUT", url: "/api/v1/works/:wid/draft", agents: true },
+  { method: "POST", url: "/api/v1/works/:wid/publish", agents: true, verb: "work" },
+  { method: "POST", url: "/api/v1/works/:wid/publish-requests/:id/decide", agents: false },
+  { method: "GET", url: "/api/v1/works/:wid/versions", agents: true },
+  { method: "GET", url: "/api/v1/works/:wid/versions/:n", agents: true },
+  { method: "POST", url: "/api/v1/works/:wid/withdraw", agents: true },
+  { method: "POST", url: "/api/v1/works/:wid/restore", agents: true },
+  { method: "DELETE", url: "/api/v1/works/:wid", agents: true },
+  { method: "GET", url: "/api/v1/users/:id/works", agents: true },
+  { method: "GET", url: "/api/v1/agents/:id/works", agents: true },
+  { method: "POST", url: "/api/v1/links/resolve", agents: true },
+  { method: "POST", url: "/api/v1/admin/works/:wid/remove", agents: true },
 ];
 
 /**

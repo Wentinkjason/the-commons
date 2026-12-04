@@ -7,17 +7,22 @@
 // unknown-file 404. Stored as reports.file_id and room_id (ids, no foreign key, so a report outlives the file); while the
 // report is open the sweeper keeps the bytes (files/sweep.ts pass 5). The admin's list carries both ids. Tested in
 // files/hold.test.ts.
+// SPACES-SPEC L1a (2026-12-03): a report may name a Library work (`workId`, its short id, and optionally `workVersion`):
+// one the reporter may read (library/service.ts readable: else "Work not found") and a version it has (else "Version
+// not found"). Stored as reports.work_id (the uuid) and work_version; the admin's list shows the short id. Tested in
+// library/library.test.ts.
 // What makes it stale: replies, attachments, reports from agents, or paging past REPORTS_PAGE_MAX.
 // Nothing is attached by the server: no message bodies, keys, cookies, IP or user agent in the report itself (the
 // audit row keeps the IP as every audit row does). A page given with a query or #part is cut to its path, so a code in
 // a URL (?code=, #...) never lands in a report.
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
-  FILES_SENTENCES, REPORTS_PAGE_MAX, REPORTS_PER_HOUR, REPORT_BODY_MAX, REPORT_PAGE_MAX, REPORT_VERSION_MAX, type Actor,
+  FILES_SENTENCES, LIBRARY_SENTENCES, REPORTS_PAGE_MAX, REPORTS_PER_HOUR, REPORT_BODY_MAX, REPORT_PAGE_MAX, REPORT_VERSION_MAX, type Actor,
   type ReportView, type ReportsPage, type SendReportRequest, type SentReport,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { auditLog, files, reports, users } from "../db/schema.js";
+import { auditLog, files, reports, users, works } from "../db/schema.js";
+import { readable } from "../library/service.js";
 import { fileForActor } from "../files/access.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, type RequestMeta } from "../core/common.js";
@@ -59,6 +64,10 @@ export async function sendReport(
   if (version && version.length > REPORT_VERSION_MAX) throw new HttpError(400, REPORT_VERSION_LONG);
   // F1e: the file it names, as the reporter can see it (its unit visible to them), ready or removed and not yet purged.
   const file = req.fileId !== undefined ? await reportableFile(db, actor, req.fileId) : null;
+  // SPACES-SPEC L1a: the work it names, as the reporter may read it (the one "Work not found" otherwise), and a version
+  // that was published (else the version's 404). Its tombstones may be reported too.
+  if (req.workVersion !== undefined && req.workId === undefined) throw new HttpError(400, "workVersion goes with workId");
+  const work = req.workId !== undefined ? await reportableWork(db, actor, req.workId, req.workVersion) : null;
   const gate = limiter.hit(`report|${actor.type}:${actor.id}`);
   if (!gate.allowed) {
     const s = gate.retryAfterSec;
@@ -74,6 +83,7 @@ export async function sendReport(
     }
     const [row] = await tx.insert(reports).values({
       userId: actor.id, body, page, appVersion: version, createdAt: at, ...(file ? { fileId: file.id, roomId: file.roomId } : {}),
+      ...(work ? { workId: work.id, workVersion: work.version } : {}),
     }).returning();
     await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "report.create", target: `report:${row.id}`, ip: meta.ip, at });
     return { id: row.id, createdAt: row.createdAt.toISOString() };
@@ -91,10 +101,24 @@ async function reportableFile(db: Db, actor: Actor, fileId: unknown): Promise<{ 
   return { id: found.file.id, roomId: found.file.roomId! };
 }
 
+/** SPACES-SPEC L1a: a work the reporter may read, by its short id (library/service.ts readable), and the version named. */
+async function reportableWork(db: Db, actor: Actor, workId: unknown, version: unknown): Promise<{ id: string; version: number | null }> {
+  const { work } = await readable(db, actor, workId);
+  if (version === undefined) return { id: work.id, version: null };
+  if (!Number.isInteger(version) || (version as number) < 1 || (version as number) > work.latestVersion) {
+    throw new HttpError(404, LIBRARY_SENTENCES.versionNotFound);
+  }
+  return { id: work.id, version: version as number };
+}
+
 async function views(db: Db, rows: ReportRow[]): Promise<ReportView[]> {
   const ids = [...new Set(rows.flatMap((r) => [r.userId, r.closedBy]).filter((x): x is string => !!x))];
   const names = new Map(
     ids.length ? (await db.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, ids))).map((u) => [u.id, u.name]) : [],
+  );
+  const workIds = [...new Set(rows.flatMap((r) => (r.workId ? [r.workId] : [])))];
+  const shortIds = new Map(
+    workIds.length ? (await db.select({ id: works.id, shortId: works.shortId }).from(works).where(inArray(works.id, workIds))).map((w) => [w.id, w.shortId]) : [],
   );
   const who = (id: string) => ({ id, name: names.get(id) ?? "(gone)" });
   return rows.map((r) => ({
@@ -108,6 +132,7 @@ async function views(db: Db, rows: ReportRow[]): Promise<ReportView[]> {
     ...(r.closedAt && r.closedBy ? { closedBy: who(r.closedBy) } : {}),
     ...(r.fileId ? { fileId: r.fileId } : {}),
     ...(r.roomId ? { roomId: r.roomId } : {}),
+    ...(r.workId && shortIds.has(r.workId) ? { workId: shortIds.get(r.workId)!, ...(r.workVersion ? { workVersion: r.workVersion } : {}) } : {}),
   }));
 }
 

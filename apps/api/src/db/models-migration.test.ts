@@ -10,7 +10,7 @@
 // is at the files migration and must come through with its docs untouched.
 // How to tell it works: `npm test -w apps/api -- models-migration` (a throwaway copy of the migrations folder, PGlite).
 // The PostgreSQL block is SKIPPED without PG_TEST_URL: skipped is not passed.
-// What makes it stale: a migration after this one (cut the copy at `_models`, as phase3- and files-migration do), the
+// What makes it stale: the copy is cut at `_models` since the library migration (SPACES-SPEC L1a) came after it, the
 // migration regenerated under another number at merge (the tag's `_models` part is what this test finds), CAD9
 // widening model_files_store.
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -53,10 +53,10 @@ const UNTOUCHED = ["users", "rooms", "room_members", "agents", "docs", "doc_upda
 const NEW_TABLES = ["model_docs", "model_sources", "model_text_hashes", "model_builds", "model_files", "model_blobs", "model_steps"];
 
 describe("the models migration (MODEL-DOCS-SPEC CAD1a)", () => {
-  it("exists once, last, right after the files migration", () => {
+  it("exists once, right after the files migration (and before the library one, SPACES-SPEC L1a)", () => {
     const entries = journalOf(FOLDER).entries;
     expect(entries.filter((e) => /_models$/.test(e.tag))).toHaveLength(1);
-    expect(modelsIndex()).toBe(entries.length - 1);
+    expect(entries[modelsIndex() + 1]?.tag).toMatch(/^\d{4}_library$/);
     expect(entries[modelsIndex() - 1].tag).toBe("0010_files");
   });
 
@@ -84,8 +84,14 @@ describe("the models migration (MODEL-DOCS-SPEC CAD1a)", () => {
 
   it("applies on a database at the files migration, keeps every row and the doc's text; each CHECK refuses a bad row", async () => {
     const old = mkdtempSync(join(tmpdir(), "commons-mig-models-"));
+    // The folder as it stood with the models migration last (the library one on, SPACES-SPEC L1a, is cut).
+    const upTo = mkdtempSync(join(tmpdir(), "commons-mig-models-to-"));
     const client = new PGlite();
     try {
+      cpSync(FOLDER, upTo, { recursive: true });
+      const toJournal = journalOf(upTo);
+      toJournal.entries = toJournal.entries.slice(0, modelsIndex() + 1);
+      writeFileSync(join(upTo, "meta", "_journal.json"), JSON.stringify(toJournal));
       cpSync(FOLDER, old, { recursive: true });
       const journal = journalOf(old);
       journal.entries = journal.entries.slice(0, modelsIndex());
@@ -112,7 +118,7 @@ describe("the models migration (MODEL-DOCS-SPEC CAD1a)", () => {
       const before: Record<string, unknown> = {};
       for (const t of UNTOUCHED) before[t] = await dump(t);
 
-      await migrate(db, { migrationsFolder: FOLDER });
+      await migrate(db, { migrationsFolder: upTo });
 
       for (const t of UNTOUCHED) expect(await dump(t), t).toEqual(before[t]);
       const [doc] = (await client.query<{ text: string; seq: number }>(`select text, seq from docs where id = '${D1}'`)).rows;
@@ -170,6 +176,7 @@ describe("the models migration (MODEL-DOCS-SPEC CAD1a)", () => {
     } finally {
       await client.close();
       rmSync(old, { recursive: true, force: true });
+      rmSync(upTo, { recursive: true, force: true });
     }
   }, 120_000);
 });

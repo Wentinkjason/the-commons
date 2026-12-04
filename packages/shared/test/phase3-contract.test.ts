@@ -21,7 +21,7 @@ describe("Phase 3 contract (C0b)", () => {
 
   it("notification kinds and stored system-line kinds", () => {
     // file.removed: UPLOADS-SPEC F1a (files-contract.test.ts), after Phase 3's.
-    expect([...NOTIFICATION_KINDS].sort()).toEqual(["card.assigned", "card.comment", "card.mention", "file.removed", "mention", "moderation"]);
+    expect([...NOTIFICATION_KINDS].sort()).toEqual(["card.assigned", "card.comment", "card.mention", "file.removed", "library.publish_request", "mention", "moderation"]);
     expect([...SYSTEM_LINE_KINDS].sort()).toEqual([
       "board.created", "card.archived", "card.assigned", "card.created", "card.moved", "dice.rolled", "doc.created", "doc.deleted",
       "doc.edited", "doc.restored", "model.built", "model.kept",
