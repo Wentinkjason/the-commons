@@ -2,8 +2,11 @@
 // sprite on a square panel. The shape difference is deliberate: you can tell person from agent
 // at a glance even before reading the AGENT tag.
 import type { Avatar as AvatarData } from "@commons/shared";
+// Agent review (2026-12-04): a sprite with no visible pixel (Scout's) draws the fallback, the house robot for an agent and
+// the initial for a person, never an empty square (components/sprite-pixels.ts says how one gets stored).
 import { Sprite } from "./Sprite";
 import { SAMPLE_SPRITES } from "./sprites";
+import { hasVisiblePixel } from "./sprite-pixels";
 
 export interface AvatarProps {
   name: string;
@@ -16,8 +19,9 @@ export interface AvatarProps {
 export function Avatar({ name, isAgent, avatar, size = 40, speaking }: AvatarProps) {
   const cls = `avatar ${isAgent ? "avatar-agent" : "avatar-person"}${speaking ? " speaking" : ""}`;
   const style = { width: size, height: size, fontSize: Math.round(size * 0.42) };
-  if (avatar?.kind === "sprite" || isAgent) {
-    const rows = avatar?.kind === "sprite" ? avatar.rows : SAMPLE_SPRITES.bot;
+  const own = avatar?.kind === "sprite" && hasVisiblePixel(avatar.rows) ? avatar.rows : undefined;
+  if (own || isAgent) {
+    const rows = own ?? SAMPLE_SPRITES.bot;
     return (
       <span className={cls} style={style} title={name}>
         <Sprite rows={rows} size={size} />

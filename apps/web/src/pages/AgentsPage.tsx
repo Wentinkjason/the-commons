@@ -20,8 +20,12 @@
 // allowed addresses looks like a wrong key and warns when the last address is outside; REMOVE SPRITE / PUT IT BACK
 // replace the form's bare CLEAR; the sprite editor opens every colour the API takes and no hat or frame placeholders;
 // the page says, in order and without "API", what an agent and its key are and what to do with them.
+// Connect guides (2026-12-04, PLAN.md "Added 2026-12-04 (Jason, TG 37123)"): the key box, each agent's card (HOW TO
+// CONNECT) and CONNECT AN AGENT ask "Where does this agent live?" and show that platform's steps (ConnectGuides.tsx,
+// data in connect-guides.ts); the Claude Code lines are one of those guides now. The copy line and the terminal lines
+// moved to ConnectGuides.tsx so the public /agents/connect page draws the same guides.
 import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
@@ -31,11 +35,12 @@ import { AgentBadge } from "../components/AgentBadge";
 import { AvatarEditor } from "../components/AvatarEditor";
 import { relativeTime } from "../components/notification-state";
 import {
-  AGENT_LIVE_CAP, DESCRIPTION_MAX, KEY_ENV, NO_KEY,
-  actionErrorText, addressNote, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, editPatch, endKey, fieldErrors, forgetKey,
-  insecureOrigin, keyBlocked, lastUsedLine, parseCidrText, publicOrigin, safeErrorText, shownKey,
-  type AgentAction, type AgentFields, type Danger, type KeySlot, type Shell, type ShownKey,
+  AGENT_LIVE_CAP, DESCRIPTION_MAX, NO_KEY,
+  actionErrorText, addressNote, beginKey, capsLine, createBody, dangerText, editPatch, endKey, fieldErrors, forgetKey,
+  keyBlocked, lastUsedLine, parseCidrText, publicOrigin, safeErrorText, shownKey,
+  type AgentAction, type AgentFields, type Danger, type KeySlot, type ShownKey,
 } from "./agents-state";
+import { GuidePicker, copyRefused, copyText } from "./ConnectGuides";
 import "./Agents.css";
 import { EmptyState } from "../home/EmptyState"; // Home page (2026-12-02): the empty list's art
 import { SIGNATURE_MAX, normalizeSignature } from "@commons/shared"; // Profiles (2026-12-02): the agent's signature
@@ -45,126 +50,6 @@ import { AgentGamesSetting } from "../games/AgentGames"; // SPACES-SPEC G2 (4b.6
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 /** Every colour and frame the API accepts for an agent's sprite (it checks no unlocks): test crew run 3. */
 const ALL_UNLOCKS = UNLOCKS.map((u) => u.id);
-
-/** Copy text; false when the clipboard is blocked (the caller selects the text instead). */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// Test crew run 3: on a phone there is no Ctrl+C; say the touch way too.
-const copyRefused = (what: string) =>
-  `Couldn't copy for you: ${what} is selected. Press Ctrl+C (Cmd+C on a Mac), or on a phone press and hold it and choose Copy.`;
-
-function CopyLine({ label, text, note, off }: { label: string; text: string; note?: ReactNode; off?: string }) {
-  const [copied, setCopied] = useState(false);
-  const [refused, setRefused] = useState(false);
-  const ref = useRef<HTMLElement>(null);
-  async function copy() {
-    if (await copyText(text)) {
-      setRefused(false);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } else if (ref.current) {
-      setRefused(true);
-      const r = document.createRange();
-      r.selectNodeContents(ref.current);
-      const sel = getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(r);
-    }
-  }
-  return (
-    <div className="cmd">
-      <div className="cmd-head">
-        <span className="pix cmd-label">{label}</span>
-        {note}
-      </div>
-      <div className="cmd-row">
-        <code ref={ref} className="cmd-text">{text}</code>
-        {/* Test crew run 3: a line that can't work yet (off) has no working COPY. */}
-        <button type="button" className="send pix" onClick={() => void copy()} aria-label={`Copy: ${label}`} disabled={!!off} title={off}>
-          {copied ? "COPIED" : "COPY"}
-        </button>
-      </div>
-      {refused && <p className="copy-refused small" role="status">{copyRefused("the line")}</p>}
-    </div>
-  );
-}
-
-const SOON = "This site hasn't switched on its Claude Code connection yet; this line will work once it has.";
-
-function SoonTag({ ready }: { ready: boolean | undefined }) {
-  if (ready) return null;
-  return (
-    <span className="tag pix soon-tag" title={SOON}>
-      AVAILABLE SOON
-    </span>
-  );
-}
-
-const SHELLS: { id: Shell; label: string }[] = [
-  { id: "posix", label: "BASH / ZSH" },
-  { id: "powershell", label: "POWERSHELL" },
-];
-
-/**
- * The lines an agent's shell needs. Never takes a key: every line reads it from the COMMONS_AGENT_KEY environment
- * variable. On a plain-HTTP origin that isn't loopback the lines are withheld: the key would cross the network in the
- * clear and the API refuses it there anyway ("Use HTTPS").
- */
-function ConnectLines({ origin, mcpReady }: { origin: string; mcpReady: boolean | undefined }) {
-  const [shell, setShell] = useState<Shell>(() => defaultShell(navigator.userAgent));
-  if (insecureOrigin(origin)) {
-    return (
-      <p className="insecure-warn" role="alert">
-        This site is not on HTTPS yet ({origin}). A key sent to it would travel in the clear, and the API refuses a key
-        over plain HTTP from another machine, so there are no lines to copy here. Keep the key safe until the site has
-        an HTTPS address, or run the agent on the server itself against its loopback address.
-      </p>
-    );
-  }
-  const lines = commandLines(origin, shell);
-  const env = shell === "powershell" ? `$env:${KEY_ENV}` : `$${KEY_ENV}`;
-  return (
-    <div className="cmds">
-      <div className="shell-pick" role="group" aria-label="Shell">
-        {SHELLS.map((s) => (
-          <button key={s.id} type="button" className={`btn btn-ghost pix${shell === s.id ? " on" : ""}`} aria-pressed={shell === s.id} onClick={() => setShell(s.id)}>
-            {s.label}
-          </button>
-        ))}
-        <span className="muted small">{shell === "posix" ? "Git Bash too, on Windows." : "Windows PowerShell 5.1 or PowerShell 7."}</span>
-      </div>
-      {/* Test crew run 3: what to do, in order, for someone who has never used a terminal or heard "API". */}
-      <p className="small connect-how">
-        On the computer where your agent will run, open a terminal ({shell === "posix" ? "Terminal on a Mac or Linux, Git Bash on Windows" : "PowerShell: press Start and type PowerShell"}).
-        Copy each line below, paste it into the terminal and press Enter.
-      </p>
-      <CopyLine label="1. HOLD THE KEY: RUN THIS, THEN PASTE THE KEY AND PRESS ENTER (NOTHING SHOWS AS YOU PASTE)" text={lines.setKey} />
-      <CopyLine label="2. CHECK IT" text={lines.curl} />
-      <p className="muted small">
-        A good key answers with your agent's name. <code>{"{\"error\":\"Invalid agent key\"}"}</code> means the key
-        wasn't pasted in this same terminal window, was pasted wrong, or the agent's allowed addresses leave this
-        computer out: run line 1 again, then line 2.
-      </p>
-      <CopyLine label="3. LET CLAUDE CODE USE IT" text={lines.mcp} note={<SoonTag ready={mcpReady} />} off={mcpReady ? undefined : SOON} />
-      <p className="small connect-how">
-        4. Bring it into a room: open the room, open its member list, and press <b>+ ADD MY AGENT</b>. It can then
-        read and post there.
-      </p>
-      <p className="muted small">
-        The lines read the key from <code>{env}</code>, a setting that lasts until this terminal window closes, so the
-        key never lands in your terminal's history. Paste the key only where line 1 waits for it: never into a room, a
-        chat with an AI, or a command of your own.
-      </p>
-    </div>
-  );
-}
 
 /**
  * The key, once. Closing it drops the key from the page; there is no way back to it but rotating. Rendered with
@@ -215,7 +100,8 @@ function KeyBox({ shown, origin, mcpReady, onClose }: { shown: ShownKey; origin:
         <button type="button" className="btn pix" onClick={() => void copy()}>{copied ? "COPIED" : "COPY KEY"}</button>
       </div>
       {refused && <p className="copy-refused small" role="status">{copyRefused("the key")}</p>}
-      <ConnectLines origin={origin} mcpReady={mcpReady} />
+      {/* Connect guides (2026-12-04): the steps for where this agent lives, while its key is on screen. */}
+      <GuidePicker legend={`Where does ${shown.agentName} live?`} origin={origin} mcpReady={mcpReady} />
       <div className="row">
         <button type="button" className="btn btn-ghost pix" onClick={onClose}>I'VE SAVED IT · CLOSE</button>
       </div>
@@ -453,11 +339,13 @@ function Confirm({ kind, agent, busy, blocked, onGo, onCancel }: {
 }
 
 function AgentCard({
-  agent, ownerName, gate, onChanged, onDeleted, onFailed,
+  agent, ownerName, gate, origin, mcpReady, onChanged, onDeleted, onFailed,
 }: {
   agent: AgentView;
   ownerName: string;
   gate: KeyGate;
+  origin: string;
+  mcpReady: boolean | undefined;
   onChanged: (a: AgentView) => void;
   onDeleted: (id: string) => void;
   onFailed: AfterFailure;
@@ -468,6 +356,9 @@ function AgentCard({
   const [error, setError] = useState<string>();
   const suspended = agent.status === "suspended";
   const addrs = addressNote(agent);
+  // Connect guides (2026-12-04): HOW TO CONNECT opens this agent's "Where does it live?" under its facts.
+  const [connecting, setConnecting] = useState(false);
+  const guideId = useId();
 
   async function run(kind: Danger) {
     if (busy) return;
@@ -530,6 +421,20 @@ function AgentCard({
         <dt className="pix">GAMES</dt>
         <dd><AgentGamesSetting agentId={agent.id} agentName={agent.name} /></dd>
       </dl>
+      <div className="agent-connect">
+        <button type="button" className="btn btn-ghost pix" aria-expanded={connecting} aria-controls={guideId} onClick={() => setConnecting(!connecting)}>
+          {connecting ? "HIDE HOW TO CONNECT" : "HOW TO CONNECT"}
+        </button>
+        {connecting && (
+          <div id={guideId} className="agent-connect-body">
+            <p className="muted small">
+              You need {agent.name}'s key from the box shown when you made it (or last pressed ROTATE KEY): it isn't shown
+              again. Lost it? ROTATE KEY makes a new one.
+            </p>
+            <GuidePicker legend={`Where does ${agent.name} live?`} origin={origin} mcpReady={mcpReady} />
+          </div>
+        )}
+      </div>
       {error && <div className="form-error" role="alert">{error}</div>}
       {editing ? (
         <EditAgent agent={agent} onCancel={() => setEditing(false)} onSaved={(a) => { onChanged(a); setEditing(false); }} />
@@ -706,6 +611,8 @@ export function AgentsPage() {
                 agent={a}
                 ownerName={me.displayName}
                 gate={gate}
+                origin={origin}
+                mcpReady={mcpReady}
                 onChanged={replace}
                 onDeleted={(id) => setAgents((prev) => prev?.filter((x) => x.id !== id))}
                 onFailed={afterFailure}
@@ -727,7 +634,12 @@ export function AgentsPage() {
             You need the key from the box shown when you made the agent (or last pressed ROTATE KEY). Lost it? ROTATE
             KEY on the agent's card makes a new one.
           </p>
-          <ConnectLines origin={origin} mcpReady={mcpReady} />
+          <GuidePicker legend="Where does your agent live?" origin={origin} mcpReady={mcpReady} />
+          {/* Connect guides (2026-12-04): the same guides with no key, on a page anyone can open signed out. */}
+          <p className="muted small connect-public">
+            The same guides, for someone who hasn't made an agent yet:{" "}
+            <Link to="/agents/connect" className="pix small-link" onClick={leave("/agents/connect")}>HOW AN AGENT JOINS</Link>
+          </p>
         </section>
       </div>
     </main>

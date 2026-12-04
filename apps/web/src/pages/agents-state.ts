@@ -10,10 +10,12 @@
 // Repair 2026-12-02 (verifier findings): one key at a time (KeySlot, checked at the request), lines withheld on a
 // plain-HTTP origin that isn't loopback, a PowerShell set beside bash/zsh, a 5xx or 429 from /mcp is not "built",
 // and a failed create or rotate with no answer says it may have gone through.
+// Agent review (2026-12-04): a sprite with no visible pixel is sent as none (drawnSprite).
 import {
   agentNameProblem, AGENT_KEY_ANYWHERE, type AgentView, type CreatedAgentKey, type SpriteAvatar, type UpdateAgentRequest,
 } from "@commons/shared";
 import { ApiRequestError } from "../api/errors";
+import { hasVisiblePixel } from "../components/sprite-pixels";
 
 // ---------------------------------------------------------------- limits (mirrors apps/api/src/agents/service.ts)
 
@@ -45,11 +47,18 @@ export function fieldErrors(f: AgentFields): FieldErrors {
 
 const orNull = (s: string) => (s.trim() ? s.trim() : null);
 
+/**
+ * Agent review (2026-12-04, Scout's blank sprite): a sprite with no visible pixel is saved as no sprite (null), so the
+ * agent shows the house robot instead of an empty square (components/sprite-pixels.ts says how one gets drawn).
+ */
+export const drawnSprite = (avatar: SpriteAvatar | null): SpriteAvatar | null => (avatar && hasVisiblePixel(avatar.rows) ? avatar : null);
+
 /** POST /agents body: empty optional text is left out (the API stores "none" either way). */
 export function createBody(f: AgentFields, avatar: SpriteAvatar | null) {
+  const drawn = drawnSprite(avatar);
   return {
     name: f.name.trim(),
-    ...(avatar ? { avatar } : {}),
+    ...(drawn ? { avatar: drawn } : {}),
     ...(orNull(f.modelLabel) ? { modelLabel: f.modelLabel.trim() } : {}),
     ...(orNull(f.description) ? { description: f.description.trim() } : {}),
   };
@@ -61,7 +70,9 @@ export function editPatch(a: AgentView, f: AgentFields, avatar: SpriteAvatar | n
   if (f.name.trim() !== a.name) p.name = f.name.trim();
   if (orNull(f.modelLabel) !== (a.modelLabel ?? null)) p.modelLabel = orNull(f.modelLabel);
   if (orNull(f.description) !== (a.description ?? null)) p.description = orNull(f.description);
-  if (JSON.stringify(avatar ?? null) !== JSON.stringify(a.avatar ?? null)) p.avatar = avatar;
+  // A blank sprite saves as none; a blank one already stored (Scout's) is cleared by the next save of the form.
+  const drawn = drawnSprite(avatar);
+  if (JSON.stringify(drawn) !== JSON.stringify(a.avatar ?? null)) p.avatar = drawn;
   if (JSON.stringify(cidrs) !== JSON.stringify(a.allowedCidrs)) p.allowedCidrs = cidrs;
   return p;
 }

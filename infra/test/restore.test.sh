@@ -21,7 +21,10 @@ mkdir -p "$T/bin" "$T/infra" "$T/home" "$T/backups"
 cp "$REPO_INFRA/test/stub-docker.sh" "$T/bin/docker"
 cp "$REPO_INFRA/test/stub-flock.sh" "$T/bin/flock"
 for f in restore.sh files-lib.sh docker-compose.prod.yml; do cp "$REPO_INFRA/$f" "$T/infra/"; done
-chmod +x "$T/bin/docker" "$T/bin/flock" "$T/infra/"*.sh
+# A `sync` that does nothing: restore.sh flushes its journal with `sync FILE`, which Git Bash refuses on Windows, and
+# the whole-disk fallback takes most of a second per step here. The box runs the real one.
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
+chmod +x "$T/bin/docker" "$T/bin/flock" "$T/bin/sync" "$T/infra/"*.sh
 export PATH="$T/bin:$PATH" HOME="$T/home" BACKUP_DIR="$T/backups" STUB_LOG="$T/docker.log"
 unset STUB_FLOCK_EXIT STUB_PSQL_FAIL STUB_PSQL_SIGNAL STUB_DB_EXISTS STUB_API_READY STUB_STOP_FAIL
 DUMP="$T/backups/commons-20261204-031700.dump"

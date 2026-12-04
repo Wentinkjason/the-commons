@@ -16,6 +16,7 @@ import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith } from "../testing/people.js";
+import { createSession, sessionKey } from "../accounts/sessions.js";
 import { InProcessBus } from "./bus.js";
 import { CLOSE_GRACE_MS, LiveHub } from "./hub.js";
 
@@ -85,14 +86,19 @@ class FakeSocket extends EventEmitter {
   terminate() { this.terminated = true; this.readyState = 3; this.emit("close"); }
 }
 
+// 2026-12-04: attach reads a person's session again once the socket is in the set (live/attach-after-logout.test.ts),
+// so these sockets carry real sessions (a sign-up's, its stored key) and each test waits for attach before publishing.
+// The hub's clock here is fake and early; the sessions' rows expire 30 days from the real now, so they read as live,
+// and the expiry these tests move past is the one handed to attach.
 describe("an expired session's socket gets nothing and is closed", () => {
   it("room events and user-channel events stop at expiresAt", async () => {
     const bus = new InProcessBus();
     let now = 1_000;
     const hub = new LiveHub({ db: db, bus }, () => now);
     const sock = new FakeSocket();
-    const me = { type: "user" as const, id: "11111111-1111-4111-8111-111111111111" };
-    hub.attach(sock as never, me, { id: "sid-1", expiresAt: new Date(2_000) });
+    const p = await person(app, "Expiring");
+    const me = { type: "user" as const, id: p.id };
+    await hub.attach(sock as never, me, { id: sessionKey(p.sid), expiresAt: new Date(2_000) });
     const roomId = "22222222-2222-4222-8222-222222222222";
     const ev = (event: ServerEvent["event"], data: unknown): ServerEvent => ({ event, roomId, data, at: new Date(now).toISOString() });
 
@@ -111,15 +117,17 @@ describe("an expired session's socket gets nothing and is closed", () => {
     hub.close();
   });
 
-  it("dropSession closes only that session's sockets", () => {
+  it("dropSession closes only that session's sockets", async () => {
     const bus = new InProcessBus();
     const hub = new LiveHub({ db: db, bus }, () => 0);
-    const me = { type: "user" as const, id: "33333333-3333-4333-8333-333333333333" };
+    const p = await person(app, "Two Tabs");
+    const me = { type: "user" as const, id: p.id };
+    const second = await createSession(db, p.id); // a second sign-in of the same person
     const a = new FakeSocket();
     const b = new FakeSocket();
-    hub.attach(a as never, me, { id: "sid-a", expiresAt: new Date(10_000) });
-    hub.attach(b as never, me, { id: "sid-b", expiresAt: new Date(10_000) });
-    bus.publishSessionEnded("sid-a");
+    await hub.attach(a as never, me, { id: sessionKey(p.sid), expiresAt: new Date(10_000) });
+    await hub.attach(b as never, me, { id: second.key, expiresAt: new Date(10_000) });
+    bus.publishSessionEnded(sessionKey(p.sid));
     expect(a.closedWith).toBe(4001);
     expect(b.closedWith).toBeUndefined();
     bus.publishToUser(me.id, { event: "notification.created", roomId: "", data: {}, at: "" });
@@ -138,14 +146,15 @@ describe("an expired session's socket gets nothing and is closed", () => {
     const published: ServerEvent[] = [];
     bus.subscribe((e) => published.push(e));
     const hub = new LiveHub({ db: db, bus }, () => 0);
-    const me = { type: "user" as const, id: "44444444-4444-4444-8444-444444444444" };
+    const p = await person(app, "Stubborn");
+    const me = { type: "user" as const, id: p.id };
     const roomId = "55555555-5555-4555-8555-555555555555";
     const sock = new StubbornSocket();
-    hub.attach(sock as never, me, { id: "sid-s", expiresAt: new Date(10_000) });
+    await hub.attach(sock as never, me, { id: sessionKey(p.sid), expiresAt: new Date(10_000) });
     bus.publish({ event: "member.joined", roomId, data: { ...me }, at: "" }); // subscribes the socket (S4)
     expect(sock.sent).toHaveLength(2); // run 2 (R4): the auto `subscribed`, then the event
 
-    bus.publishSessionEnded("sid-s");
+    bus.publishSessionEnded(sessionKey(p.sid));
     expect(sock.closedWith).toBe(4001);
     expect(sock.readyState).toBe(1); // still open: it ignored the close
     sock.emit("message", Buffer.from(JSON.stringify({ op: "typing", roomId })));

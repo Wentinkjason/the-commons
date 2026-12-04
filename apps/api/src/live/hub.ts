@@ -10,6 +10,8 @@
 // Repair: a socket lives no longer than its session. Logout closes that session's sockets (bus session channel),
 // and a socket whose session has passed its expiresAt is closed (code 4001) instead of being sent anything
 // (live/session-end.test.ts). A slid session simply reconnects: the client re-authenticates on the new upgrade.
+// 2026-12-04: a person's socket also reads its session again once it is in the set (attach), as an agent's reads its
+// key, so a logout that landed while the upgrade was on its way closes it too (live/attach-after-logout.test.ts).
 // Room ids a client sends are canonicalised (canonId) so any letter case subscribes/types (core/id-case.test.ts).
 // Test crew run 1 (live/test-crew-ws.test.ts): each socket's frames run one at a time in arrival order (bug 12);
 // an ended socket's frames are ignored at once and the socket is cut off after CLOSE_GRACE_MS if it doesn't answer
@@ -80,7 +82,8 @@ import {
 } from "@commons/shared";
 import { roomMembers } from "../db/schema.js";
 import { agentFileView } from "../files/views.js";
-import { authorOf, canonId, isUuid, keyOf, requireActor, type Ctx, type MemberRow } from "../core/common.js";
+import { NOT_SIGNED_IN, authorOf, canonId, isUuid, keyOf, requireActor, type Ctx, type MemberRow } from "../core/common.js";
+import { liveSessionUser } from "../accounts/sessions.js";
 import { agentMentionsFor, agentPerms, assertCan, isVisible, scopeOf, type AssertCanMember } from "../core/access.js";
 import { writeRawError } from "../core/edge.js";
 import { HttpError } from "../errors.js";
@@ -506,36 +509,58 @@ export class LiveHub {
    * to close, and nothing ever would (agent sockets have no expiry). Checked after the add, a change committed before
    * the re-read fails it (closed 4401), and one committed after it publishes after the attach (dropAgent closes it).
    * Until the check passes the socket's frames wait in its queue and nothing is sent to it.
+   * People (2026-12-04): a person's socket opened with a session gets the same re-check, built here: the session is read
+   * again (accounts/sessions.ts liveSessionUser) once the socket is in the set. A logout that committed and published
+   * session.ended while the upgrade was between its session read and this attach found no socket to drop, and alive()
+   * only knows the expiry (30 days, sliding), so the socket stayed open and kept getting room events. A logout committed
+   * before the re-read fails it (closed SESSION_ENDED_CLOSE, as a logout closes any socket); one committed after it
+   * publishes after the attach, and dropSession closes it (live/attach-after-logout.test.ts).
+   * Answers once the socket is trusted: at once when there is nothing to re-check, else when the re-check has settled
+   * (passed, or the socket closed). The route doesn't wait on it; tests do.
    */
-  attach(socket: WebSocket, actor: Actor, session?: { id: string; expiresAt: Date }, recheck?: () => Promise<void>) {
+  attach(socket: WebSocket, actor: Actor, session?: { id: string; expiresAt: Date }, recheck?: () => Promise<void>): Promise<void> {
     if (actor.type === "agent" && this.agentSockets(actor.id) >= this.socketCap) {
       // Two upgrades raced past the 429 check in the route: the later one is closed at once, never attached.
       try { socket.close(AGENT_FLOOD_CLOSE, tooManySockets(this.socketCap)); } catch { /* already closing */ }
-      return;
+      return Promise.resolve();
     }
     // H3 (outside review 2026-12-02): the newest socket past a cap is refused with a code and why; open ones stay.
-    if (this.conns.size >= this.limits.maxSockets) return this.refuseSocket(socket, HUB_FULL_CLOSE, HUB_FULL);
+    if (this.conns.size >= this.limits.maxSockets) {
+      this.refuseSocket(socket, HUB_FULL_CLOSE, HUB_FULL);
+      return Promise.resolve();
+    }
     if (actor.type === "user" && this.personSockets(actor.id) >= this.limits.socketsPerPerson) {
-      return this.refuseSocket(socket, PERSON_LIMIT_CLOSE, tooManyPersonSockets(this.limits.socketsPerPerson));
+      this.refuseSocket(socket, PERSON_LIMIT_CLOSE, tooManyPersonSockets(this.limits.socketsPerPerson));
+      return Promise.resolve();
     }
     const conn: Conn = {
       id: `${this.socketPrefix}${(++this.nextSocket).toString(36)}`,
       socket, actor, key: keyOf(actor), rooms: new Map(), queue: Promise.resolve(), queued: 0, refusing: 0, ended: false,
       ...(session ? { sessionId: session.id, expiresAtMs: session.expiresAt.getTime() } : {}),
     };
+    // A person's session is read again after the add, as an agent's key is (see above).
+    const check = recheck ?? (actor.type === "user" && session ? () => this.sessionStillLive(actor.id, session.id) : undefined);
     this.conns.add(conn);
-    if (!recheck) this.count(conn); // Home page: online from now (an agent's socket once its key re-check passed)
-    if (recheck) {
+    if (!check) this.count(conn); // Home page: online from now (a socket with a re-check once it passed)
+    if (check) {
       conn.checking = true;
-      conn.queue = recheck().then(
+      conn.queue = check().then(
         () => { conn.checking = false; this.count(conn); },
         (e: unknown) => {
+          const refused = e instanceof HttpError && (e.status === 401 || e.status === 403);
+          if (conn.actor.type === "user") {
+            // 401: the session is gone (logged out, expired): the close every ended session gets. Else nothing is known.
+            if (refused) this.end(conn);
+            else this.end(conn, RECHECK_FAILED_CLOSE, "Couldn't check the session, reconnect");
+            return;
+          }
           // 401 (key gone, wrong address) or 403 (suspended): what the upgrade itself would answer now.
-          if (e instanceof HttpError && (e.status === 401 || e.status === 403)) this.end(conn, AGENT_KEY_CLOSE, "Agent key or status changed");
+          if (refused) this.end(conn, AGENT_KEY_CLOSE, "Agent key or status changed");
           else this.end(conn, RECHECK_FAILED_CLOSE, "Couldn't check the agent key, reconnect");
         },
       );
     }
+    const trusted = conn.queue; // the re-check (never rejects: both outcomes are handled above), or nothing to wait for
     socket.on("message", (raw) => {
       if (!this.alive(conn)) return;
       if (conn.actor.type === "agent" && this.flooding(conn)) {
@@ -590,6 +615,16 @@ export class LiveHub {
     // no rooms), or a key re-check still in flight would count it in Presence after this ran (online until restart).
     socket.on("close", () => { conn.ended = true; conn.rooms.clear(); this.conns.delete(conn); this.uncount(conn); this.gone(conn); });
     socket.on("error", () => { conn.ended = true; conn.rooms.clear(); this.conns.delete(conn); this.uncount(conn); this.gone(conn); });
+    return trusted;
+  }
+
+  /**
+   * A person's re-check after attach: their session is still there and unexpired on the app clock, and still theirs.
+   * 401 (NOT_SIGNED_IN, what the upgrade itself would answer now) when not; a database error passes through.
+   */
+  private async sessionStillLive(userId: string, sessionId: string): Promise<void> {
+    const user = await liveSessionUser(this.ctx.db, sessionId, new Date(this.nowMs()));
+    if (!user || user.id !== userId) throw new HttpError(401, NOT_SIGNED_IN);
   }
 
   /** D2: tell every registered op prefix's onGone, once, that this socket is gone (its docs close, its holds go). */
@@ -1080,11 +1115,12 @@ export async function livePlugin(app: FastifyInstance, opts: Ctx & {
     handler: async (_req, reply) => reply.code(404).send({ error: "Not found" }),
     wsHandler: (socket, req) => {
       const session = req.sessionId && req.sessionExpiresAt ? { id: req.sessionId, expiresAt: req.sessionExpiresAt } : undefined;
-      // A4a repair: an agent's key is read again once the socket is in the hub's set (LiveHub.attach, `recheck`).
+      // A4a repair: an agent's key is read again once the socket is in the hub's set (LiveHub.attach, `recheck`). A
+      // person's session is read again there too (2026-12-04); attach builds that check itself from `session`.
       const reauth = req.actor?.type === "agent" && req.reauth ? req.reauth : undefined;
       // A4a meets A5b: the upgrade that opened is one agent.read (no room: a socket names its rooms in frames).
       if (req.actor?.type === "agent") summaries?.record("agent.read", req.actor.id, { ip: req.ip });
-      hub.attach(socket, req.actor!, session, reauth);
+      void hub.attach(socket, req.actor!, session, reauth); // never rejects; nothing here waits on the re-check
     },
   });
 }

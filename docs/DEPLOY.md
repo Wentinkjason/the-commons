@@ -419,8 +419,14 @@ migrations", and `restore.sh` says so instead of "restore ok").
 Since 2026-12-04 (outside review M21): `restore.sh` and `backup.sh` share one lock (`/var/backups/commons/.commons-db.lock`,
 `flock`), so a restore waits up to 10 minutes for a running backup and the nightly backup waits for a restore; a
 Ctrl+C, a dropped SSH session or an unexpected error during the swap puts the old database back under its name, opens
-it and starts the API; it refuses to start when there is no `commons` database. Still, run it inside `tmux` (or
-`screen`) so a dropped connection doesn't interrupt it at all.
+it and starts the API. A kill nothing can catch (`kill -9`, the out-of-memory killer, a reboot) is handled by the next
+run: every step is first written to a journal (`/var/backups/commons/.commons-restore.journal`), and when one is
+there, running the same `restore.sh` line again first puts the old database back, says so, and then restores; when
+the swap had already happened it finishes that restore instead (opens the restored database, starts the API unless
+`--no-api` was given, restores nothing twice).
+When the databases don't match the journal it stops, says what it found and what to do by hand, and changes nothing;
+it never drops a `commons_before_restore_*`. Without a journal it refuses to start when there is no `commons`
+database. Still, run it inside `tmux` (or `screen`) so a dropped connection doesn't interrupt it at all.
 
 **Practise once** before the beta starts: take a backup, make a test room, restore the backup, and see the room gone.
 **This practice restore is the only proof that the backups work** (`backup.sh`'s own checks read the file, they don't

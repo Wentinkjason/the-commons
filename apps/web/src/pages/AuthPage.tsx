@@ -8,6 +8,8 @@
 // loading with a code from the link; any code present is sent; Sign in / Make an account carry code= (admin/beta-state.ts).
 // Rotation (2026-12-03): the scene beside the form comes from src/art/registry.ts ("signin"); e2e/shot-signin.mjs and
 // e2e/art.mjs force a known one with ?art=.
+// Agent review (2026-12-04): no load screen on this page's cold load (the gate starts here for someone already signed
+// in), and a link to the public /agents/connect, how an agent joins.
 import { DISPLAY_NAME_MAX, INVITE_ONLY_LINE, PASSWORD_MIN, SITE_INVITE_CODE_INPUT_MAX } from "@commons/shared";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
@@ -42,6 +44,12 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
     void loadSignupMode(() => api.signupMode()).then((m) => { if (live) setSignupMode(m); });
     return () => { live = false; };
   }, [mode]);
+  // Agent review (2026-12-04, "splash over sign-in"): a cold load of this page shows no load screen (load-gate.ts
+  // coldLoadShows). Someone already signed in is sent on (below); the picture comes now, as it would after a sign-in.
+  // Only when the gate is off: after a submit it is already showing.
+  useEffect(() => {
+    if (me && bootGate.state().phase === "off") bootGate.start(isShellPath(new URL(safeNext, location.origin).pathname));
+  }, [me, safeNext]);
   const inviteOnly = mode === "signup" && signupMode === "invite";
   const codeField = mode === "signup" && showInviteField(signupMode, inviteCode);
 
@@ -112,6 +120,10 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         <p className="muted small">
           {mode === "signin" ? "New here? " : "Have an account? "}
           <Link to={otherHref}>{mode === "signin" ? "Make an account" : "Sign in"}</Link>
+        </p>
+        {/* Connect guides (2026-12-04): how an agent joins, per platform, readable before signing in. */}
+        <p className="muted small">
+          Bringing an agent? <Link to="/agents/connect">How an agent joins</Link>
         </p>
         {USE_MOCK && <p className="muted small">Mock mode: any email and a 10+ character password works.</p>}
       </form>

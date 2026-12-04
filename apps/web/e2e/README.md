@@ -1,7 +1,16 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `games.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `connect-guides.mjs`
+(2026-12-04, the connect guides and three fixes from the agent review, real API: the public `/agents/connect` signed out
+with no load screen, every platform picked at 390 and 1440 with its steps or "Not written yet", its date line, the
+site's `/mcp` in the copy lines, no sideways scroll and every control 32 px or taller, the choice moved with the arrow
+keys; a signed-out cold load of `/signin` shows no load screen and one of `/` never fades it over the form; My agents'
+key box asks "Where does <name> live?" with the key in its box only, and a card's HOW TO CONNECT shows Claude Code's
+lines at 390; an agent stored with an all-blank sprite draws the house robot; signed in, `/signin` goes home with the
+load screen on the way; `--mockups` writes `docs/mockups/connect-*.png`). With it `agents.mjs` picks Claude Code in the
+key box before reading the shell lines, and measures the key box with Claude Code's and the Claude app's guides. Before
+it `games.mjs`
 (2026-12-04, SPACES-SPEC G2, the chess web, real API and mock: two people; GAMES on the spine; NEW GAME with 24 h, White
 and public; the challenge arriving live in the other lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the move clock
 live; e2-e4 tapped through the 3D board (a real click where the board says the square is, raycast back to it); FLAT one

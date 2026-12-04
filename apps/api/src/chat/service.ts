@@ -53,6 +53,9 @@
 // Phase 3 B1 (2026-12-02, PHASE3-SPEC "B1"): a stored system line (messages.kind 'system', written only by
 // chat/system-lines.ts postSystemLine) pages and waits like any message (toView draws it from its `system`, or as hidden);
 // edit, delete and react on one are 409 SYSTEM_LINE_FIXED for everyone (chat/system-lines.test.ts).
+// 2026-12-04: postMessage asks `post` twice, before its transaction and again inside it on the poster's member row read
+// under the room lock, so a poster muted, held to no-post or removed a moment before the transaction began is refused
+// with the first check's answer instead of posting (chat/post-permission-race.test.ts).
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
   HIDDEN_LINE_BODY, MAX_MENTIONS, containsAgentKey, findMentionSpans, type Actor, type MentionRef, type MessagePage,
@@ -63,7 +66,7 @@ import { agents, messageMentions, messages, reactions, roomMembers } from "../db
 import { HttpError } from "../errors.js";
 import { isBlankText } from "../core/text.js";
 import {
-  audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember, shareRoom,
+  ROOM_NOT_FOUND, audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember, shareRoom,
   type Ctx, type MemberRow, type RequestMeta, type Tx,
 } from "../core/common.js";
 import { AGENT_REACTION_RULE, agentEmojiOk, agentMentionsFor, assertCan, visibleSql } from "../core/access.js";
@@ -484,6 +487,17 @@ export async function postMessage(
     // room's members excludes us), then the agents mentioned, then their member rows. Before 2026-12-02 the member
     // rows came first, the reverse of removeRoomAgent, leaveRoom and deleteAgent: a deadlock on real Postgres.
     await shareRoom(tx, roomId);
+    // The poster's `post` asked again under the room lock (2026-12-04). The check before this transaction can't see a
+    // mute, post taken away or removal that committed since, and every writer of a member's standing (its permissions,
+    // role or the row itself; markRead's read marker is not standing) takes the room FOR UPDATE first, so from here to
+    // commit this row is the one the post lands under. A plain read, as the board and doc
+    // writes' (core/common.ts LOCK ORDER 3b, 3c): step 1's lock already keeps those writers out. Same answers as the
+    // first checks: 404 for a poster no longer in the room, assertCan's 403 for a mute or no post.
+    const [meNow] = await tx.select().from(roomMembers).where(and(
+      eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id),
+    )).limit(1);
+    if (!meNow) throw new HttpError(404, ROOM_NOT_FOUND);
+    await assertCan(tx, meNow, "post", nowOf(ctx));
     if (refs.length) {
       const agentIds = refs.filter((r) => r.type === "agent").map((r) => r.id).sort();
       if (agentIds.length) {

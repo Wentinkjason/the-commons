@@ -17,6 +17,9 @@
 // (the tag rests on the page's probe of it), or the API's agent routes move.
 // SPACES-SPEC S1 (2026-12-03): My agents moved from the room list's foot to the spine's me menu; every visit to /agents
 // through the shell goes through lib/me-menu.mjs (MY AGENTS).
+// Connect guides (2026-12-04): the key box asks where the agent lives; this check picks Claude Code there before reading
+// the shell lines, and measures the key box with Claude Code's and the Claude app's guides open (connect-guides.mjs
+// walks every platform).
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -279,6 +282,9 @@ async function realFlow({ base }) {
   if (clip !== key1) throw new Error("the clipboard doesn't hold the key after COPY KEY");
   const leaks1 = await keyLeaks(page, key1);
   if (leaks1.length) throw new Error(`key found in: ${leaks1.join(", ")}`);
+  // Connect guides (2026-12-04): the key box asks where the agent lives; the shell lines are Claude Code's guide.
+  await clickText(page, ".keybox .guide-chip span", "Claude Code");
+  await page.waitForSelector(".keybox .guide .shell-pick");
   // Two shells (repair 2026-12-02): bash/zsh and PowerShell, each reading the key from the environment.
   const shellLines = async (label) => {
     await clickText(page, ".keybox .shell-pick button", label);
@@ -548,18 +554,23 @@ async function mockFlow() {
   const k = await readKeyBox(M.page);
   // Test crew run 3: My agents with the key box open (its longest state) at the five widths: no sideways scroll, and
   // every control at least 32 px tall (primary ones 44 at phone widths).
-  for (const w of [344, 390, 768, 1024, 1440]) {
-    await M.page.setViewport({ width: w, height: 900 });
-    await sleep(250);
-    await noSidewaysScroll(M.page, `/agents with the key box at ${w}`);
-    const tiny = await M.page.$$eval(".agents-page button, .agents-page a, .agents-page input, .agents-page select", (els, phone) => els
-      .filter((e) => e.getClientRects().length && !e.closest(".agent-editor"))
-      .map((e) => ({ t: (e.textContent || e.getAttribute("aria-label") || e.tagName).trim().slice(0, 30), h: e.getBoundingClientRect().height, primary: e.matches(".btn:not(.btn-ghost)") }))
-      .filter((x) => x.h < (phone && x.primary ? 44 : 32) - 0.5), w <= 760);
-    if (tiny.length) throw new Error(`controls too small on /agents at ${w}: ${JSON.stringify(tiny)}`);
+  // Connect guides (2026-12-04): its two longest guides, Claude Code's terminal lines and the Claude app's steps.
+  for (const guide of ["Claude Code", "Claude app"]) {
+    await clickText(M.page, ".keybox .guide-chip span", guide);
+    await M.page.waitForFunction((g) => document.querySelector(".keybox .guide .guide-name")?.textContent?.startsWith(g.toUpperCase()), { timeout: T }, guide);
+    for (const w of [344, 390, 768, 1024, 1440]) {
+      await M.page.setViewport({ width: w, height: 900 });
+      await sleep(250);
+      await noSidewaysScroll(M.page, `/agents with the key box (${guide}) at ${w}`);
+      const tiny = await M.page.$$eval(".agents-page button, .agents-page a, .agents-page input, .agents-page select", (els, phone) => els
+        .filter((e) => e.getClientRects().length && !e.closest(".agent-editor"))
+        .map((e) => ({ t: (e.textContent || e.getAttribute("aria-label") || e.tagName).trim().slice(0, 30), h: e.getBoundingClientRect().height, primary: e.matches(".btn:not(.btn-ghost)") }))
+        .filter((x) => x.h < (phone && x.primary ? 44 : 32) - 0.5), w <= 760);
+      if (tiny.length) throw new Error(`controls too small on /agents (${guide}) at ${w}: ${JSON.stringify(tiny)}`);
+    }
   }
   await M.page.setViewport({ width: 1280, height: 900 });
-  log("My agents with the key box open: no sideways scroll and every control big enough at 344, 390, 768, 1024 and 1440");
+  log("My agents with the key box open (Claude Code's guide, then the Claude app's): no sideways scroll and every control big enough at 344, 390, 768, 1024 and 1440");
   await M.page.screenshot({ path: join(outDir, "agents-mock.png"), fullPage: true });
   await closeKeyBox(M.page, k);
 
@@ -646,6 +657,20 @@ async function mockFlow() {
 }
 
 /**
+ * On /agents with both mock agents' cards drawn and their GAMES settings read (2026-12-04). Reached through the me menu
+ * there is no load screen to wait out, and Ren's games setting ("rooms") arrives about 40 ms after the cards with a line
+ * of its own under the select, moving the card's buttons down: a click aimed at ROTATE KEY in that moment landed on the
+ * space above it and no confirm opened (1 run in 2 failed here on 2026-12-04, waiting for that confirm).
+ */
+async function cardsSettled(page) {
+  await page.waitForFunction(() => {
+    const cards = document.querySelectorAll("li.agent-card");
+    const selects = [...document.querySelectorAll("li.agent-card .agent-games select")];
+    return location.pathname === "/agents" && cards.length >= 2 && selects.length === cards.length && selects.every((s) => !s.disabled);
+  }, { timeout: T });
+}
+
+/**
  * Repair 2026-12-02, the verifier's two paths to a second key over one not yet copied, in mock mode: (1) a create
  * form opened before a rotate; (2) two rotate confirms open at once. Then: COPY KEY with the clipboard refused says
  * so; leaving the page with the box open asks first. Ends on "/" (the leave was accepted).
@@ -722,7 +747,7 @@ async function oneKeyAtATime(page, mbase) {
   // Test crew run 3 (bug "Browser Back with the agent key box open leaves the page without asking"): the browser's
   // Back asks the same question; Cancel stays with the key, OK goes back to the page before and the key is gone.
   await meMenuItem(page, "agents");
-  await page.waitForFunction(() => location.pathname === "/agents" && document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
+  await cardsSettled(page);
   await clickText(page, "li.agent-card[aria-label='Ren'] .agent-actions button", "ROTATE KEY");
   await clickText(page, "li.agent-card[aria-label='Ren'] .confirm button", "ROTATE KEY");
   const renKey3 = await readKeyBox(page);
@@ -741,7 +766,7 @@ async function oneKeyAtATime(page, mbase) {
   // Test crew run 3 (bug "The key box keeps saying 'Copy it now' for a key that was just revoked"): REVOKE KEY on the
   // agent whose box is open closes the box.
   await meMenuItem(page, "agents");
-  await page.waitForFunction(() => location.pathname === "/agents" && document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
+  await cardsSettled(page);
   await clickText(page, "li.agent-card[aria-label='Ren'] .agent-actions button", "ROTATE KEY");
   await clickText(page, "li.agent-card[aria-label='Ren'] .confirm button", "ROTATE KEY");
   await readKeyBox(page);

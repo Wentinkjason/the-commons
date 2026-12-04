@@ -36,6 +36,9 @@
 // TEMPLATES-SPEC T1 (2026-12-03): + NEW BOARD opens NewBoardForm (below): "Board name" and "Start from", a native select
 // of the site templates with a preview of each; a template board's answer carries its starter cards and goes in as a
 // read, as before. e2e/templates.mjs.
+// Agent review (2026-12-04): a column's done switch read just "Done" (it looked like a button that finishes something,
+// and Jason's "new board" ended with every column done); it says "Make done column" / "Done column ✓" now
+// (components/column-done.ts says why).
 // What makes it stale: the description's agent rule changing, DOCS joining the switch, drag (it must send the intents
 // the menu sends, and ask art/reaction-rules.ts the same question).
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
@@ -58,6 +61,7 @@ import { CardDialog } from "./CardDialog";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { MyCards } from "./MyCards";
 import { nameAfterPick, nameAfterTyping, type NameState } from "./new-board-form";
+import { doneSwitchText } from "./column-done"; // agent review (2026-12-04): the done switch says what it does
 import { NotificationBell } from "./NotificationBell";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
@@ -466,7 +470,7 @@ function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last,
           <button type="button" className="iconbtn wordbtn" disabled={busy} onClick={() => setRenaming(true)} aria-label={`Rename column ${c.name}`} title="Rename this column">Rename</button>
           <button type="button" className="iconbtn" disabled={busy || !left} onClick={() => void act(() => api.moveColumn(c.id, { before: left!.id }))} aria-label={`Move column ${c.name} left`} title="Move left">◀</button>
           <button type="button" className="iconbtn" disabled={busy || !right} onClick={() => void act(() => api.moveColumn(c.id, { after: right!.id }))} aria-label={`Move column ${c.name} right`} title="Move right">▶</button>
-          <button type="button" className="iconbtn wordbtn" disabled={busy} aria-pressed={c.done} onClick={() => void act(() => api.updateColumn(c.id, { done: !c.done }))} aria-label={`Column ${c.name} counts as done`} title={c.done ? "Cards here count as done. Click to turn that off." : "Make this the column where cards count as done"}>{c.done ? "Done ✓" : "Done"}</button>
+          <button type="button" className="iconbtn wordbtn" disabled={busy} aria-pressed={c.done} onClick={() => void act(() => api.updateColumn(c.id, { done: !c.done }))} aria-label={`Column ${c.name} counts as done`} title={c.done ? "Cards here count as done. Click to turn that off." : "Make this the column where cards count as done"}>{doneSwitchText(c.done)}</button>
           {deleteAsk ? (
             <>
               <button type="button" className="btn pix col-confirm" disabled={busy} onClick={() => void act(() => api.deleteColumn(c.id)).then(() => setDeleteAsk(false))}>DELETE</button>

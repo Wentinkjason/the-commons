@@ -23,6 +23,9 @@
 // TABLETOP-SPEC T2a (2026-12-04), decided: a roll carries no `tableId` and takes no table lock. Since TT1 a roll is made
 // only in a table's own room (one table a room), so the room names the table; and a roll changes no table row, so it
 // has nothing to serialise against the table's writes (a paused table still rolls, as the spec wants).
+// 2026-12-04: the `post` verb is asked twice, before the transaction (the cheap refusal) and again inside it on the
+// member row lockLineParties reads FOR SHARE, so a member muted or held to no-post a moment before the roll's
+// transaction began is refused (403, the same words) instead of rolling (tabletop/dice-permission-race.test.ts).
 // What makes it stale: T3 (`check` rolls built from a sheet: they read the seat's sheet, and may then take the table
 // row FOR SHARE between lockLineParties and insertSystemLine), open question 4 (hidden GM rolls with a sealed proof).
 import { randomInt } from "node:crypto";
@@ -114,7 +117,9 @@ export async function rollDice(
   let done: Awaited<ReturnType<typeof insertSystemLine>>;
   try {
     done = await ctx.db.transaction(async (tx) => {
-      const found = await lockLineParties(tx, room.id, actor, [], () => new HttpError(404, ROOM_NOT_FOUND));
+      // `post` is asked again here, on the member row read under the room lock: a mute (or post taken away) that
+      // committed after the check above is refused the same way, 403, before any face is rolled.
+      const found = await lockLineParties(tx, room.id, actor, [], () => new HttpError(404, ROOM_NOT_FOUND), { verb: "post", now: nowOf(ctx) });
       const rolls = rollFaces(expr); // after every check, before the insert: a refused roll consumes nothing
       const total = diceTotal(expr, rolls)!;
       const system = systemLineOf({ kind: "dice.rolled", dice, rolls, total });

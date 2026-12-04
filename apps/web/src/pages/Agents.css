@@ -63,6 +63,39 @@
 .agents-page .small-link { display: inline-flex; align-items: center; }
 .agents-page .send:disabled { opacity: .5; cursor: default; }
 
+/* Connect guides (2026-12-04, pages/ConnectGuides.tsx): "Where does this agent live?" as chips (a native radio laid over
+   each whole chip, so the chip is the target and the control is at least 32 px tall; the chip shows its focus and its
+   choice), then the chosen platform's steps. Also the public /agents/connect page, which shares this file. */
+.guides { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.guide-pick { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.guide-legend { font-size: 8px; color: var(--accent); line-height: 1.8; padding: 0; margin-bottom: 4px; overflow-wrap: anywhere; text-transform: uppercase; }
+.guide-rule { color: var(--cream); border-left: 3px solid var(--accent); padding-left: 10px; overflow-wrap: anywhere; }
+.guide-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.guide-chip { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.guide-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.guide-chip span { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 10px; border: 2px solid var(--line); background: var(--navy); color: var(--cream); font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
+.guide-chip:hover span { border-color: var(--cyan); }
+.guide-chip input:checked + span { background: var(--cyan); border-color: var(--cyan); color: var(--navy); font-weight: 600; }
+.guide-chip input:focus-visible + span { outline: 2px solid var(--green); outline-offset: 2px; }
+.guide { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-top: 2px dashed var(--line); padding-top: 12px; }
+.guide-name { font-size: 9px; color: var(--accent); margin: 0; font-weight: normal; line-height: 1.7; overflow-wrap: anywhere; }
+.guide-head { font-size: 7px; color: var(--dim); margin: 6px 0 0; font-weight: normal; line-height: 1.6; }
+.guide-proven { color: var(--dim); }
+.guide-proven.proven { color: var(--green); }
+.guide-unwritten { color: var(--cream); border-left: 3px solid var(--line); padding-left: 10px; }
+.guide-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; color: var(--cream); min-width: 0; }
+.guide-steps > li { overflow-wrap: anywhere; min-width: 0; }
+.guide-steps > li > .cmd, .guide-steps > li > .cmds, .guide-steps > li > .guide-link { margin-top: 6px; }
+.guide-notes { margin: 0; padding-left: 18px; color: var(--cream); display: flex; flex-direction: column; gap: 4px; }
+.guide-notes li { overflow-wrap: anywhere; }
+/* A link here gets its own line and a 32 px target (agents.mjs measures every control on the page). */
+.guide-link { display: flex; align-items: center; min-height: 32px; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
+.guide-source .guide-link { display: inline-flex; }
+.agent-connect { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; min-width: 0; }
+.agent-connect-body { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; border-left: 3px solid var(--line); padding-left: 10px; }
+.connect-public { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.connect-page .box-title { margin: 0; }
+
 @media (max-width: 760px), (pointer: coarse) {
   .agents-page .btn:not(.btn-ghost), .keybox .btn { min-height: 44px; }
 }

@@ -10,6 +10,8 @@
 // you get to the home page."
 // How to tell it works: home/load-gate.test.ts drives every rule with an injected timer; e2e/home.mjs in a browser.
 // What makes it stale: a second "first data" the home must wait for (add it to dataReady's caller), or the cap.
+// Agent review (2026-12-04, "splash over sign-in"): a cold load of a page for signed-out people (coldLoadShows) doesn't
+// start it, and finding nobody signed in takes it away at once with no fade.
 
 export type GatePhase = "off" | "showing" | "leaving" | "gone";
 export interface GateState { phase: GatePhase; failed: boolean }
@@ -101,8 +103,13 @@ export function createLoadGate(opts: {
       timers.push(setTimer(() => leave(true), capMs));
     },
     authSettled(signedIn) {
-      if (!signedIn) leave(true); // nothing to wait for: the sign-in page shows at once
-      else if (!expectData) leave();
+      // Nothing to wait for: the sign-in page shows at once. Agent review (2026-12-04, "splash over sign-in"): with no
+      // fade either, which used to draw the picture fading over the sign-in form a signed-out visit to "/" lands on.
+      if (!signedIn) {
+        if (st.phase !== "showing" && st.phase !== "leaving") return;
+        clear();
+        set({ ...st, phase: "gone" });
+      } else if (!expectData) leave();
     },
     dataReady: () => leave(),
     failed() {
@@ -123,4 +130,14 @@ export const bootGate = createLoadGate();
  */
 export function isShellPath(pathname: string): boolean {
   return pathname === "/" || pathname === "/browse" || /^\/r\/[^/]+\/?$/.test(pathname);
+}
+
+/**
+ * Whether a cold load of this address shows the load screen. Not for the pages anyone opens signed out, which carry
+ * their own art and need no data: /signin, /signup and the public /agents/connect. Agent review (2026-12-04, "splash
+ * over sign-in"): their cold load showed the picture until the session check answered, then faded it out over the
+ * form. Someone already signed in who lands on /signin gets the picture from AuthPage, on the way to the page.
+ */
+export function coldLoadShows(pathname: string): boolean {
+  return !/^\/(signin|signup|agents\/connect)\/?$/.test(pathname);
 }

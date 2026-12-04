@@ -16,6 +16,7 @@
 // Cutscenes (2026-12-04): home/Cutscene.tsx sits beside the load screen, once for every page.
 // SPACES-SPEC G2 (2026-12-04): /games (the lobby), /games/new (a challenge), /games/m/:mid (a match), in the same shell;
 // the profile hub's /u/:id/play and /agent/:id/play (games/PlayTab.tsx).
+// Connect guides (2026-12-04): /agents/connect, public (pages/ConnectGuidePage.tsx); no load screen on its cold load.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -29,6 +30,7 @@ import { HomePage } from "./pages/HomePage";
 import { InvitePage } from "./pages/InvitePage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { AgentsPage } from "./pages/AgentsPage";
+import { ConnectGuidePage } from "./pages/ConnectGuidePage"; // Connect guides (2026-12-04): /agents/connect
 import { AgentLibraryPage, AgentPage, PersonLibraryPage, PersonPage } from "./pages/ProfilePages"; // Profiles (2026-12-02): /u/:id and /agent/:id
 import { ChipPageView } from "./library/WorkChip"; // SPACES-SPEC L1b: chips are resolved once per page view
 import { AgentPlayPage, PersonPlayPage } from "./games/PlayTab"; // SPACES-SPEC G2: the profile hub's PLAY tab
@@ -52,6 +54,8 @@ function App() {
         <Route path="/invite/:code" element={<InvitePage />} />
         <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
         <Route path="/agents" element={<RequireAuth><AgentsPage /></RequireAuth>} />
+        {/* Connect guides (2026-12-04): public, how an agent joins, per platform, with no key on it. */}
+        <Route path="/agents/connect" element={<ConnectGuidePage />} />
         <Route path="/admin/invites" element={<RequireAuth><AdminInvitesPage /></RequireAuth>} />
         <Route path="/admin/reports" element={<RequireAuth><AdminReportsPage /></RequireAuth>} />
         <Route path="/u/:id" element={<RequireAuth><PersonPage /></RequireAuth>} />

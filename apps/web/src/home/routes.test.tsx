@@ -1,7 +1,8 @@
 // What: the routing decision of the home page (PHASE1-SPEC "Home page", 2026-12-02), on the app's REAL route table: it
 // imports main.tsx (react-dom/client is replaced so nothing mounts, and the App it renders is taken from that call) and
 // renders it with react-dom/server at each address. Every old deep link still reaches the same page (/r/:roomId the
-// room shell with that room, /browse, /invite/:code, /profile, /agents, /signin, /signup); "/" is the shell's home when
+// room shell with that room, /browse, /invite/:code, /profile, /agents, /signin, /signup, and since 2026-12-04 the public
+// /agents/connect); "/" is the shell's home when
 // signed in and the sign-in page (via the real RequireAuth) when not; an unknown address is the error page with a way
 // home, signed in or not.
 // Why: "/" used to redirect to the first room and an unknown address to "/"; this pins what replaced them, and that
@@ -39,6 +40,7 @@ vi.mock("../pages/AuthPage", () => ({ AuthPage: ({ mode }: { mode: string }) => 
 vi.mock("../pages/InvitePage", () => ({ InvitePage: () => <div>INVITE</div> }));
 vi.mock("../pages/ProfilePage", () => ({ ProfilePage: () => <div>PROFILE</div> }));
 vi.mock("../pages/AgentsPage", () => ({ AgentsPage: () => <div>AGENTS</div> }));
+vi.mock("../pages/ConnectGuidePage", () => ({ ConnectGuidePage: () => <div>CONNECT GUIDES</div> })); // connect guides (2026-12-04)
 vi.mock("../auth", async (orig) => {
   const real = await orig<typeof import("../auth")>();
   const value = () => ({ ...h.auth, login: async () => undefined, signup: async () => undefined, logout: async () => undefined,
@@ -81,6 +83,7 @@ describe("routes (main.tsx)", () => {
     expect(at("/invite/abc123")).toContain("INVITE");
     expect(at("/profile")).toContain("PROFILE");
     expect(at("/agents")).toContain("AGENTS");
+    expect(at("/agents/connect")).toContain("CONNECT GUIDES"); // connect guides (2026-12-04): public, signed in too
     expect(at("/signin")).toContain("AUTH signin");
     expect(at("/signup")).toContain("AUTH signup");
   });
@@ -95,6 +98,10 @@ describe("routes (main.tsx)", () => {
     expect(at("/invite/abc123")).toContain("INVITE");
     expect(at("/invite/abc123")).not.toContain("NAVIGATE");
     expect(at("/signin")).toContain("AUTH signin");
+    // Connect guides (2026-12-04): how an agent joins is public; /agents itself still asks for sign-in.
+    expect(at("/agents/connect")).toContain("CONNECT GUIDES");
+    expect(at("/agents/connect")).not.toContain("NAVIGATE");
+    expect(at("/agents")).toContain(`NAVIGATE /signin?next=${encodeURIComponent("/agents")}`);
   });
 
   it("closed beta gate: /admin/invites and /admin/reports are the admin pages for a site admin, the error page for anyone else, sign-in when signed out", () => {

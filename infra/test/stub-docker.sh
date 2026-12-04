@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What: a stand-in for `docker`, for infra/test/files-backup.test.sh only (copied into a temp bin folder as `docker`).
+# What: a stand-in for `docker`, for infra/test/*.test.sh only (copied into a temp bin folder as `docker`).
 # It records every call in $STUB_LOG and answers the calls the box scripts make:
 #   docker compose ... ps --status running --services   -> $STUB_SERVICES (default "postgres api")
 #   docker compose ... exec -T postgres pg_dump ...      -> a few fake dump bytes
@@ -15,7 +15,8 @@
 # Not proof of the box: the shell here is GNU (the box's is busybox), and restic is whatever version is installed here.
 # What makes it stale: a new docker call in the box scripts (it ends here with exit 99 and the call in the log).
 set -euo pipefail
-echo "docker $*" >> "${STUB_LOG:-/dev/null}"
+call="docker $*"
+echo "$call" >> "${STUB_LOG:-/dev/null}"
 winpath() { if command -v cygpath > /dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 
 if [ "${1:-}" = compose ]; then
@@ -25,9 +26,12 @@ if [ "${1:-}" = compose ]; then
   case "$sub" in
     ps) for s in ${STUB_SERVICES-postgres api}; do echo "$s"; done ;;
     # restore.sh (infra/test/restore.test.sh, M21): starting services always works here; stopping one fails with
-    # STUB_STOP_FAIL set.
-    up) ;;
-    stop) [ -z "${STUB_STOP_FAIL:-}" ] || exit 1 ;;
+    # STUB_STOP_FAIL set. Whether the API runs is kept in $STUB_LOG.api ("up" or "stopped"; no file: up, as on a box
+    # before any restore), for infra/test/restore-resume.test.sh.
+    up) if [ -n "${STUB_LOG:-}" ] && [ "${*: -1}" = api ]; then echo up > "$STUB_LOG.api"; fi ;;
+    stop)
+      [ -z "${STUB_STOP_FAIL:-}" ] || exit 1
+      if [ -n "${STUB_LOG:-}" ] && [ "${*: -1}" = api ]; then echo stopped > "$STUB_LOG.api"; fi ;;
     exec)
       [ "$1" = -T ] && shift
       svc="$1"; shift
@@ -38,19 +42,41 @@ if [ "${1:-}" = compose ]; then
         postgres:psql)
           # The SQL is the last argument. STUB_PSQL_FAIL (a grep -E pattern) makes matching statements fail;
           # STUB_PSQL_SIGNAL (a pattern) sends restore.sh (this stub's parent) SIGTERM once that statement has run.
-          # The databases are a list in $STUB_LOG.dbs (made on first use: "commons", or nothing when STUB_DB_EXISTS is
-          # set empty); CREATE, DROP and RENAME change it, and "SELECT 1 FROM pg_database WHERE datname = 'x'" reads it.
+          # The databases are lines "<name> <data> <connections>" in $STUB_LOG.dbs, made on first use as "commons
+          # original yes" (or empty when STUB_DB_EXISTS is set empty). <data> says whose data a database holds: original
+          # (the live data before any restore) or dump (made by CREATE DATABASE, the restored copy); <connections> is yes
+          # or no (ALLOW_CONNECTIONS). CREATE, DROP, RENAME and ALLOW_CONNECTIONS change it and fail as Postgres would
+          # (a name already taken, a database that isn't there); "SELECT 1 FROM pg_database WHERE datname = 'x'" reads it.
+          # Plain bash, no grep or sed per statement: each process costs tens of milliseconds under Git Bash.
           for q in "$@"; do :; done
           echo "psql: $q" >> "${STUB_LOG:-/dev/null}"
           if [ -n "${STUB_PSQL_FAIL:-}" ] && printf '%s' "$q" | grep -Eq -- "$STUB_PSQL_FAIL"; then exit 1; fi
           dbs="${STUB_LOG:-/dev/null}.dbs"
-          [ -f "$dbs" ] || { if [ -n "${STUB_DB_EXISTS-1}" ]; then echo commons > "$dbs"; else : > "$dbs"; fi; }
+          [ -f "$dbs" ] || { if [ -n "${STUB_DB_EXISTS-1}" ]; then echo "commons original yes" > "$dbs"; else : > "$dbs"; fi; }
+          mapfile -t rows < "$dbs"
+          known() { local r; for r in ${rows[@]+"${rows[@]}"}; do [ "${r%% *}" != "$1" ] || return 0; done; return 1; }
+          # `edit <name> <new line>`: that database's line replaced (an empty new line drops it), the list saved.
+          edit() {
+            local r out=()
+            for r in ${rows[@]+"${rows[@]}"}; do
+              if [ "${r%% *}" != "$1" ]; then out+=("$r"); elif [ -n "$2" ]; then out+=("$2"); fi
+            done
+            if [ "${#out[@]}" -gt 0 ]; then printf '%s\n' "${out[@]}" > "$dbs"; else : > "$dbs"; fi
+          }
+          # `line <name>`: that database's line, into $found.
+          line() { local r; found=""; for r in ${rows[@]+"${rows[@]}"}; do [ "${r%% *}" != "$1" ] || { found="$r"; return; }; done; }
           read -r w1 w2 w3 w4 w5 w6 _ <<< "$q"
           case "$q" in
-            "CREATE DATABASE "*) echo "$w3" >> "$dbs" ;;
-            "DROP DATABASE IF EXISTS "*) grep -vx -- "$w5" "$dbs" > "$dbs.n" || true; mv "$dbs.n" "$dbs" ;;
-            "ALTER DATABASE "*" RENAME TO "*) { grep -vx -- "$w3" "$dbs" || true; echo "$w6"; } > "$dbs.n"; mv "$dbs.n" "$dbs" ;;
-            *"FROM pg_database WHERE datname = '"*) n="${q#*datname = \'}"; n="${n%\'*}"; if grep -qx -- "$n" "$dbs"; then echo 1; fi ;;
+            "CREATE DATABASE "*) if known "$w3"; then exit 1; fi; echo "$w3 dump yes" >> "$dbs" ;;
+            "DROP DATABASE IF EXISTS "*) edit "$w5" "" ;;
+            "ALTER DATABASE "*" RENAME TO "*)
+              if ! known "$w3" || known "$w6"; then exit 1; fi
+              line "$w3"; edit "$w3" "$w6 ${found#* }" ;;
+            "ALTER DATABASE "*" WITH ALLOW_CONNECTIONS "*)
+              known "$w3" || exit 1
+              allow=no; [ "$w6" = true ] && allow=yes
+              line "$w3"; edit "$w3" "${found% *} $allow" ;;
+            *"FROM pg_database WHERE datname = '"*) n="${q#*datname = \'}"; n="${n%\'*}"; if known "$n"; then echo 1; fi ;;
             *"count(*) FROM users"*) echo "3 2 10" ;;
           esac
           : "$w1$w2$w4"
@@ -61,6 +87,11 @@ if [ "${1:-}" = compose ]; then
       esac ;;
     *) echo "stub docker: unexpected compose $sub" >&2; exit 99 ;;
   esac
+  # STUB_KILL_AFTER (a grep -E pattern on the call as logged, "docker compose ... <arguments>"): once a matching call
+  # has done its work, the caller gets SIGKILL, which no trap sees (the OOM killer, a reboot, a lost VM), for
+  # infra/test/restore-resume.test.sh. The caller is this stub's parent, so the call must come straight from restore.sh
+  # (every call that changes something does), not from inside a $(...).
+  if [ -n "${STUB_KILL_AFTER:-}" ] && printf '%s' "$call" | grep -Eq -- "$STUB_KILL_AFTER"; then kill -KILL "$PPID"; fi
   exit 0
 fi
 

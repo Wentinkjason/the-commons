@@ -56,7 +56,7 @@ import {
 import { agents, messages, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, authorOf, canonId, isUuid, keyOf, publish, shareRoom, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
-import { assertCan } from "../core/access.js";
+import { assertCan, type Verb } from "../core/access.js";
 import { isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { addressMembers } from "../notifications/write.js";
@@ -182,10 +182,16 @@ export interface CheckedLine { roomId: string; actor: Actor; system: StoredSyste
  * SHARE in id order, then their member rows FOR SHARE. Answers the current members found (a member named who left since
  * is simply not there). The actor must be one of them; when not, `notMember()` is thrown (BadLine by default: a caller's
  * bug; rollDice answers the unknown-room 404, as for a member who left meanwhile).
+ * `may` (2026-12-04): a verb to ask assertCan again on the actor's member row as read here, under the room lock, for a
+ * write that is the actor's own act (rollDice asks `post`). The caller's first check ran before its transaction, so a
+ * mute or a permission taken away that committed in between would otherwise go unseen; under the room's KEY SHARE no
+ * writer of a member's standing can commit until this transaction ends (they take the room FOR UPDATE first), and the
+ * row's FOR SHARE holds it besides. The refusal is assertCan's own (403, the same words).
  */
 export async function lockLineParties(
   tx: Tx, roomId: string, actor: Actor, named: readonly Actor[],
   notMember: () => Error = () => new BadLine("actor: not a member of the room"),
+  may?: { verb: Verb; now: Date },
 ): Promise<Actor[]> {
   await shareRoom(tx, roomId);
   const all = [actor, ...named];
@@ -195,7 +201,7 @@ export async function lockLineParties(
   }
   // Current members only (a member who left since the caller's write is simply not named), as loaded.
   const found = await tx
-    .select({ type: roomMembers.memberType, id: roomMembers.memberId })
+    .select({ type: roomMembers.memberType, id: roomMembers.memberId, role: roomMembers.role, permissions: roomMembers.permissions })
     .from(roomMembers)
     .where(and(
       eq(roomMembers.roomId, roomId),
@@ -204,7 +210,11 @@ export async function lockLineParties(
     .for("share");
   // Repair (2026-12-02, checker): the actor must be a member of the room now, so a caller's bug can never put a
   // stranger's (or nobody's) id on a room's line.
-  if (!found.some((f) => f.type === actor.type && f.id === actor.id)) throw notMember();
+  const mine = found.find((f) => f.type === actor.type && f.id === actor.id);
+  if (!mine) throw notMember();
+  if (may) {
+    await assertCan(tx, { roomId, memberType: mine.type, memberId: mine.id, permissions: mine.permissions, role: mine.role }, may.verb, may.now);
+  }
   return found.map((f) => ({ type: f.type, id: f.id }));
 }
 

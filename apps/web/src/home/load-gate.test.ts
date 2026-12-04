@@ -4,7 +4,7 @@
 // at most even if a request hangs").
 // How to tell it works: `npm test -w apps/web`. Stale when: the gate waits for more than the room list.
 import { describe, expect, it } from "vitest";
-import { FADE_MS, LOAD_CAP_MS, LOAD_MIN_MS, createLoadGate, isShellPath } from "./load-gate";
+import { FADE_MS, LOAD_CAP_MS, LOAD_MIN_MS, coldLoadShows, createLoadGate, isShellPath } from "./load-gate";
 
 /** A clock the test moves by hand. */
 function clock() {
@@ -76,12 +76,16 @@ describe("the load gate", () => {
     expect(g.state()).toEqual({ phase: "gone", failed: true });
   });
 
-  it("nobody signed in: leaves (the sign-in page has its own picture); a page with no first data leaves once the session is known", () => {
+  // Agent review (2026-12-04, "splash over sign-in"): it used to fade ("leaving", 450 ms) over the sign-in form that a
+  // signed-out visit lands on; now it is gone at once.
+  it("nobody signed in: gone at once, no fade (the sign-in page has its own picture); a page with no first data leaves once the session is known", () => {
     const c = clock();
     const g = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
     g.start(true);
     g.authSettled(false);
-    expect(g.state().phase).toBe("leaving");
+    expect(g.state()).toEqual({ phase: "gone", failed: false });
+    c.advance(LOAD_CAP_MS * 2); // its timers were cleared: nothing comes back
+    expect(g.state().phase).toBe("gone");
     const h = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
     h.start(false); // a cold load of /profile
     h.authSettled(true);
@@ -110,7 +114,7 @@ describe("the load gate", () => {
     const out = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
     out.start(true);
     out.authSettled(false);
-    expect(out.state().phase).toBe("leaving");
+    expect(out.state().phase).toBe("gone");
     const bad = createLoadGate({ setTimer: c.setTimer, reducedMotion: () => false });
     bad.start(true);
     bad.failed();
@@ -147,6 +151,14 @@ describe("the load gate", () => {
   it("waits for data only on the room shell's paths", () => {
     for (const p of ["/", "/browse", "/r/0a1b2c3d-0000-4000-8000-000000000000"]) expect(isShellPath(p), p).toBe(true);
     for (const p of ["/profile", "/agents", "/invite/abc", "/signin", "/r/", "/r/x/y", "/nope"]) expect(isShellPath(p), p).toBe(false);
+  });
+
+  // Agent review (2026-12-04, "splash over sign-in"): the pages people open signed out show no picture on a cold load.
+  it("a cold load shows it everywhere but sign-in, sign-up and how an agent joins", () => {
+    for (const p of ["/signin", "/signup", "/signup/", "/agents/connect"]) expect(coldLoadShows(p), p).toBe(false);
+    for (const p of ["/", "/browse", "/agents", "/profile", "/invite/abc", "/r/x", "/signin/x", "/agents/connected", "/nope"]) {
+      expect(coldLoadShows(p), p).toBe(true);
+    }
   });
 
   it("tells subscribers every change", () => {

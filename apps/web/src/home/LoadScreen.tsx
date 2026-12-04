@@ -15,10 +15,13 @@
 // Cutscenes (2026-12-04): the picture and the card are drawn by home/Curtain.tsx, which the cutscenes between spaces
 // (home/Cutscene.tsx) draw too, so the two look exactly alike. Since then the load screen's scene is the owner's Cozy
 // Office at every width (TG 37057); the chess game moved to the GAMES cutscene.
+// Agent review (2026-12-04, "splash over sign-in"): a cold load of /signin, /signup or /agents/connect shows no picture
+// (load-gate.ts coldLoadShows); the scene is still chosen here at the first render, so a sign-up's picture is the one
+// picked on /signup (e2e/home.mjs and art.mjs force it with ?art= there).
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "../auth";
-import { bootGate, isShellPath } from "./load-gate";
+import { bootGate, coldLoadShows, isShellPath } from "./load-gate";
 import { useScene } from "../art/picker";
 import { Curtain } from "./Curtain";
 import "./Home.css";
@@ -26,9 +29,10 @@ import "./Home.css";
 export function LoadScreen() {
   const { ready, me } = useAuth();
   const loc = useLocation();
-  // A cold load: the first render of the app starts the gate (a sign-in starts it from AuthPage).
+  // A cold load: the first render of the app starts the gate (a sign-in starts it from AuthPage), except on the pages
+  // people open signed out (coldLoadShows: /signin, /signup, /agents/connect; agent review 2026-12-04).
   useState(() => {
-    if (bootGate.state().phase === "off") bootGate.start(isShellPath(loc.pathname));
+    if (bootGate.state().phase === "off" && coldLoadShows(loc.pathname)) bootGate.start(isShellPath(loc.pathname));
     return true;
   });
   const st = useSyncExternalStore(bootGate.subscribe, bootGate.state);

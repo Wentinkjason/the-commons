@@ -11,7 +11,7 @@ import { AGENT_KEY_ANYWHERE, type AgentView } from "@commons/shared";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "../api/errors";
 import {
-  NO_KEY, actionErrorText, addressNote, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, editPatch, endKey,
+  NO_KEY, actionErrorText, addressNote, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, drawnSprite, editPatch, endKey,
   fieldErrors, forgetKey, insecureOrigin, ipFamily, ipInList, keyBlocked, lastUsedLine, mcpAnswered, normalizeCidrs, parseCidrText,
   publicOrigin, safeErrorText, shownKey,
 } from "./agents-state";
@@ -36,7 +36,7 @@ describe("field rules", () => {
 
   it("create body leaves empty optionals out and trims", () => {
     expect(createBody({ name: " Ren ", modelLabel: " ", description: "" }, null)).toEqual({ name: "Ren" });
-    const avatar = { kind: "sprite" as const, rows: ["x"] };
+    const avatar = { kind: "sprite" as const, rows: ["r"] };
     expect(createBody({ name: "Ren", modelLabel: " Opus ", description: "d" }, avatar)).toEqual({ name: "Ren", avatar, modelLabel: "Opus", description: "d" });
   });
 
@@ -47,6 +47,21 @@ describe("field rules", () => {
     const sprite = { kind: "sprite" as const, rows: ["r"] };
     expect(editPatch(a, { name: "Ren", modelLabel: "Opus", description: "old" }, sprite, ["10.0.0.0/8"])).toEqual({ avatar: sprite });
     expect(editPatch(agent({ avatar: sprite }), { name: "Ren", modelLabel: "", description: "" }, null, [])).toEqual({ avatar: null });
+  });
+
+  // Agent review (2026-12-04): Scout's sprite was all blank pixels. One with nothing drawn is sent as no sprite, so the
+  // agent shows the house robot; a blank one already stored goes with the next save.
+  it("a sprite with no visible pixel is saved as none", () => {
+    const blank = { kind: "sprite" as const, rows: Array.from({ length: 16 }, () => ".".repeat(16)) };
+    const unknownOnly = { kind: "sprite" as const, rows: ["xqz.", "...."] }; // no palette key: Sprite.tsx draws nothing
+    expect(drawnSprite(blank)).toBeNull();
+    expect(drawnSprite(unknownOnly)).toBeNull();
+    expect(createBody({ name: "Scout", modelLabel: "", description: "" }, blank)).toEqual({ name: "Scout" });
+    expect(editPatch(agent({ name: "Scout" }), { name: "Scout", modelLabel: "", description: "" }, blank, [])).toEqual({});
+    expect(editPatch(agent({ name: "Scout", avatar: blank }), { name: "Scout", modelLabel: "", description: "" }, blank, [])).toEqual({ avatar: null });
+    const one = { kind: "sprite" as const, rows: [".......h........"] };
+    expect(drawnSprite(one)).toBe(one);
+    expect(createBody({ name: "Scout", modelLabel: "", description: "" }, one)).toEqual({ name: "Scout", avatar: one });
   });
 });
 
