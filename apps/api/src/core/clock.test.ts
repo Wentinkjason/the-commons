@@ -16,7 +16,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { SESSION_COOKIE, type BoardView, type CreatedAgentKey, type MessageView, type SiteNumbers } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
-import { agents, users } from "../db/schema.js";
+import { agents, roomMembers, rooms, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
@@ -431,7 +431,11 @@ describe("C0a repair: a frozen clock past 1,000 stamps, CLOCK_OFFSET_MS's edges,
       const answers = new PingSocket(true);
       hub.attach(silent as never, me);
       hub.attach(answers as never, me);
-      const roomId = "44444444-4444-4444-8444-444444444444";
+      // MOD-CONTROLS-SPEC MC-A1 (2026-12-04): the typing gate reads the member row (a socket whose row is gone loses the
+      // room), so the person is a real member of a real room here.
+      const [room] = await db.insert(rooms).values({ name: "sweep", createdBy: u.id }).returning();
+      await db.insert(roomMembers).values({ roomId: room.id, memberType: "user", memberId: u.id, role: "owner" });
+      const roomId = room.id;
       bus.publish({ event: "member.joined", roomId, data: { ...me }, at: new Date(now).toISOString() }); // subscribes both
       answers.emit("message", Buffer.from(JSON.stringify({ op: "typing", roomId })));
       for (let i = 0; i < 100 && !typed.length; i++) await new Promise((r) => setTimeout(r, 10));

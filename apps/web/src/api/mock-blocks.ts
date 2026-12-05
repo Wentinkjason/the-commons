@@ -31,7 +31,7 @@ interface MockRequest { id: string; from: PersonRef; createdAt: string; state: "
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
-export function mockBlocks(deps: MockBlocksDeps): { api: BlocksApi; requests: MockRequest[] } {
+export function mockBlocks(deps: MockBlocksDeps): { api: BlocksApi; requests: MockRequest[]; blockedIds: () => string[] } {
   const now = deps.now ?? Date.now;
   const blocked: BlockedPerson[] = [];
   const requests: MockRequest[] = [];
@@ -86,5 +86,5 @@ export function mockBlocks(deps: MockBlocksDeps): { api: BlocksApi; requests: Mo
       r.state = "declined";
     },
   };
-  return { api, requests };
+  return { api, requests, blockedIds: () => blocked.map((b) => b.user.id) }; // F3: mock-forums folds their posts
 }

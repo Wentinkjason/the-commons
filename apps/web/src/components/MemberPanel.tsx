@@ -14,6 +14,8 @@ import { MemberMenu } from "./MemberActions";
 import { RoomAgents } from "./RoomAgents";
 import { NameCardButton } from "./NameCard";
 import { AgentsSeeLine, RoomFiles, useFilesOn } from "./RoomFiles";
+// MOD-CONTROLS-SPEC (2026-12-04): MUTED AND BANNED under PEOPLE, and a MUTED tag on a person's row (owner and mods only).
+import { ModList, MutedTag } from "./ModControls";
 
 function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => Promise<string | void> }) {
   return (
@@ -25,6 +27,7 @@ function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => P
       {onMessage ? <MemberMenu member={m} onMessage={onMessage} /> : <NameCardButton who={m} className="member-name">{m.name}</NameCardButton>}
       {m.isAgent && <AgentBadge who={m} />}
       {(m.role === "owner" || m.role === "mod") && <span className="role pix" title={m.role}>{m.role === "owner" ? "OWN" : "MOD"}</span>}
+      {m.type === "user" && <MutedTag id={m.id} />}
     </li>
   );
 }
@@ -58,6 +61,8 @@ export function MemberPanel({ members, meId, onMessage, room, onStale }: MemberP
     <div className="memberpanel" aria-label="Members">
       {section("IN VOICE", voice)}
       {section("PEOPLE", people)}
+      {/* MOD-CONTROLS-SPEC (2026-12-04): the room's owner and mods only (ModControls.tsx decides; nothing in a DM). */}
+      {room && !room.dm && <ModList members={members} />}
       {/* A7b: every agent is listed here, in voice or not: the row is where it says what it may do and where its
           popover lives (IN VOICE above still shows who is in the channel). */}
       {/* Outside review 2026-12-02, M27: keyed by the room, so moving to another room starts it fresh (no open popover,

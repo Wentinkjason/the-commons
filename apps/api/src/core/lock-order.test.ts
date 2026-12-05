@@ -46,7 +46,11 @@
 // UPDATE (or its delete) after everything else ranked, then its pending notice; a transaction that rings no agent with
 // an address takes none.
 // SPACES-SPEC F1 (2026-12-04): the forums sit outside the room chain (step 3f): a new account's users row FOR NO KEY
-// UPDATE, category rows, the thread row, a post row, each after the one before; never a ranked row.
+// UPDATE, category rows, the thread row, a post row, each after the one before; never a ranked row. F3 (2026-12-05): an
+// agent's reply, edit and delete take its own agents row FOR SHARE (rank 1, step 2) before the thread: its only ranked row.
+// MOD-CONTROLS-SPEC (2026-12-04): a sanction's issue, lift and return take the room FOR UPDATE first; inside them, and in
+// invite accept and public join after their room read, the sanction rows (rank 2.3), then the saved seat (2.6), then
+// the member rows (3).
 // Decisions 7, 8 and 10 (2026-12-05, step 3g): a block takes the pair lock (an advisory lock) first, then the pair's DM
 // room FOR UPDATE, then only its own rows; a DM open, a request, an accept and a decline take the pair lock first and no
 // ranked row; a reaction's add takes the message row FOR NO KEY UPDATE after the room's KEY SHARE.
@@ -57,7 +61,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { fileURLToPath } from "node:url";
-import type { Actor } from "@commons/shared";
+import { MOD_SENTENCES as S, type Actor } from "@commons/shared";
 import { schema, type Db } from "../db/index.js";
 import { buildApp } from "../app.js";
 import { InProcessBus } from "../live/bus.js";
@@ -66,7 +70,10 @@ import { person, roomWith, tableWith, type Person } from "../testing/people.js";
 import { deleteMessage, postMessage, setReaction, editMessage } from "../chat/service.js";
 import { deleteAgent } from "../agents/service.js";
 import { addAgentToRoom, removeRoomAgent, updateRoomAgent, updateRoomSettings } from "../rooms/agents.js";
-import { changeRole, createInvite, leaveRoom } from "../rooms/service.js";
+import { acceptInvite, changeRole, createInvite, leaveRoom } from "../rooms/service.js";
+import { issueSanction, liftSanction, listSanctions, returnToRoom } from "../moderation/service.js";
+import { createWork, publishWork } from "../library/service.js";
+import { askForReview } from "../library/notes.js";
 import { AgentLimits } from "./limits.js";
 import { deleteRoom, restoreRoom } from "../rooms/delete.js";
 import { joinPublicRoom, setRoomVisibility } from "../rooms/public.js";
@@ -86,12 +93,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILES_QUOTA_LOCK, MESSAGE_ORDER_LOCK } from "../chat/service.js";
-import { agentWebhooks, files, tableSeats, tables, users } from "../db/schema.js";
+import { agentWebhooks, files, roomMembers, tableSeats, tables, users } from "../db/schema.js";
 import { FilesRuntime, HALF_USED_DISK } from "../files/runtime.js";
 import { LocalDiskStore } from "../files/local-store.js";
 import { startUpload } from "../files/uploads.js";
 import { restoreFile } from "../files/remove.js";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { MODEL_BYTES_LOCK, postBuild, storeFile } from "../models/service.js";
 import { ModelsRuntime } from "../models/runtime.js";
 import { sha256, stl } from "../testing/models.js";
@@ -132,6 +139,10 @@ function locks(statements: string[]): Lock[] {
     if (locking && /from "rooms"/.test(q)) rank = 0;
     else if ((locking && /from "agents"/.test(q)) || /^update "agents"/.test(q)) rank = 1;
     else if ((locking && /from "room_agent_state"/.test(q)) || /^(update|insert into) "room_agent_state"/.test(q)) rank = 2;
+    // MOD-CONTROLS-SPEC (2026-12-04): inside steps 2-3, the sanction rows (tidy, end, insert), then the saved seat, then
+    // the member row: ranks between the agent-standing rows and the member rows, so the order is checked like the rest.
+    else if ((locking && /from "room_sanctions"/.test(q)) || /^(update|insert into) "room_sanctions"/.test(q)) rank = 2.3;
+    else if ((locking && /from "room_member_state"/.test(q)) || /^(update|insert into|delete from) "room_member_state"/.test(q)) rank = 2.6;
     else if ((locking && /from "room_members"/.test(q)) || /^(update|delete from) "room_members"/.test(q)) rank = 3;
     // PHASE3-SPEC B2a: step 3b, the board lock (a boards row FOR UPDATE) and the rev bump it guards.
     else if ((locking && /from "boards"/.test(q)) || /^update "boards"/.test(q)) rank = 4;
@@ -675,8 +686,81 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     expect(sw[0].sql).toContain("for update");
     const q = await person(app, unique("Joiner"));
     const join = await inOrder("joinPublicRoom", () => joinPublicRoom(full(), me(q), roomId, new LoginLimiter(), {}));
-    expect(join.map((l) => l.rank)).toEqual([0]);
+    // MOD-CONTROLS-SPEC: after the room read, the bar (tidy the joiner's sanction rows), then the saved seat (taken and
+    // deleted), then the member row's insert (not ranked: an insert takes no lock on an existing row).
+    expect(join.map((l) => l.rank)).toEqual([0, 2.3, 2.6]);
     expect(join[0].sql).toContain("for key share");
+  });
+
+  it("MOD-CONTROLS-SPEC: issue, lift and return take the room FOR UPDATE first; then sanction rows, the saved seat, the member rows; accept reads the bar after its room read", async () => {
+    const { o, p, roomId } = await fixture();
+    const agentId = await agentIn(p, roomId);
+    const full = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits() }) as never;
+    const sanction = (kind: string, duration?: number) => ({ target: { type: "user", id: p.id }, kind, reason: "for the lock test", ...(duration ? { duration } : {}) });
+    // A mute: the room, then the sanction rows (tidy, insert); no seat, no member row.
+    const mute = await inOrder("issueSanction (mute)", () => issueSanction(full(), me(o), roomId, sanction("mute", 600), {}));
+    expect(mute.map((l) => l.rank)).toEqual([0, 2.3, 2.3]);
+    expect(mute[0].sql).toContain("for update");
+    // Lift it: the room, the tidy, the end.
+    const sid = mute.length && (await listSanctions(full(), me(o), roomId, {})).sanctions[0].id;
+    const lifted = await inOrder("liftSanction", () => liftSanction(full(), me(o), roomId, sid as string, {}, {}));
+    expect(lifted.map((l) => l.rank)).toEqual([0, 2.3, 2.3]);
+    // A suspension of a person with an agent here: the room, the sanction rows, the saved seat, then the member rows
+    // (theirs, their agent's), then nothing of steps 1-3.
+    const susp = await inOrder("issueSanction (suspend)", () => issueSanction(full(), me(o), roomId, sanction("suspend", 60), {}));
+    const ranks = susp.map((l) => l.rank);
+    expect(ranks.slice(0, 4)).toEqual([0, 2.3, 2.3, 2.6]);
+    expect(ranks.slice(4).every((r) => r === 3 || r >= 4), JSON.stringify(ranks)).toBe(true);
+    expect(susp.filter((l) => /^delete from "room_members"/.test(l.full))).toHaveLength(2); // the person, then the agent
+    expect(agentId).toBeTruthy();
+    // Return (after the run-out): the room after the plain reads, then the tidy, then the seat; the member insert last.
+    const later = { ...full() as object, now: () => new Date(Date.now() + 61_000) } as never;
+    const back = await inOrder("returnToRoom", () => returnToRoom(later, me(p), roomId, {}));
+    expect(back.map((l) => l.rank)).toEqual([0, 2.3, 2.6]);
+    expect(back[0].sql).toContain("for update");
+    // Accept (a ban's bar read after the invite's room read): the room KEY SHARE, then the tidy, then the seat.
+    const q = await person(app, unique("Accepter"));
+    const code = (await createInvite(full(), me(o), roomId, {}, {})).code;
+    log.length = 0;
+    await acceptInvite(full(), me(q), code, {});
+    const acc = locks(log);
+    expect(acc.map((l) => l.rank)).toEqual([0, 2.3, 2.6]);
+    expect(acc[0].sql).toContain("for key share");
+  });
+
+  // The merge with the one-owner guard (owner decision 15, migration 0023, 2026-12-05): a hand-off to a muted person is
+  // refused by MC's 409 in its own words before any member row is written, so the database's guard (the one-owner index
+  // and the deferred owner-kept trigger) never sees it; and a hand-off once the mute is lifted still passes both.
+  it("MC + the one-owner guard: a hand-off to a muted person is 409 'Lift their mute first' with no member row written; lifted, it goes through", async () => {
+    const { o, p, roomId } = await fixture();
+    const full = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits() }) as never;
+    await issueSanction(full(), me(o), roomId, { target: { type: "user", id: p.id }, kind: "mute", reason: "for the guard test", duration: 600 }, {});
+    log.length = 0;
+    await expect(changeRole(full(), me(o), roomId, me(p), "owner", {})).rejects.toMatchObject({ status: 409, message: S.liftMuteFirst });
+    expect(log.filter((q) => /^(update|delete from|insert into) "room_members"/i.test(q.replace(/\s+/g, " ").trim()))).toEqual([]);
+    const owners = await db.select({ id: roomMembers.memberId }).from(roomMembers).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.role, "owner")));
+    expect(owners).toEqual([{ id: o.id }]);
+    const sid = (await listSanctions(full(), me(o), roomId, {})).sanctions[0].id;
+    await liftSanction(full(), me(o), roomId, sid, {}, {});
+    await expect(changeRole(full(), me(o), roomId, me(p), "owner", {})).resolves.toMatchObject({ role: "owner" });
+    const after = await db.select({ id: roomMembers.memberId }).from(roomMembers).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.role, "owner")));
+    expect(after).toEqual([{ id: p.id }]);
+  });
+
+  // Decided at the merge (2026-12-05): a review request asks the asker's mute in the rooms it reaches again under those
+  // rooms' KEY SHARE, taken first (step 1, one statement), before the works row FOR UPDATE (step 3e).
+  it("MC: a review request takes the shared rooms FOR KEY SHARE before the works row", async () => {
+    const { o, p } = await fixture();
+    const full = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits() }) as never;
+    const wid = (await createWork(full(), me(o), { title: unique("lock paper"), body: "<p>x</p>" }, {})).id;
+    await publishWork(full(), me(o), wid, { stage: "public" }, {});
+    log.length = 0;
+    await askForReview(full(), me(o), wid, { member: { type: "user", id: p.id } }, {});
+    const flat = log.map((q) => q.replace(/\s+/g, " ").toLowerCase());
+    const roomLock = flat.findIndex((q) => /from "rooms"/.test(q) && / for key share\b/.test(q));
+    const workLock = flat.findIndex((q) => /from "works"/.test(q) && / for update\b/.test(q));
+    expect(roomLock, flat.join("\n")).toBeGreaterThanOrEqual(0);
+    expect(workLock, flat.join("\n")).toBeGreaterThan(roomLock);
   });
 
   it("an upload's start (UPLOADS-SPEC F1c): the room FOR KEY SHARE, then the quota lock, then the sums, then the insert", async () => {
@@ -1011,6 +1095,33 @@ describe("lock order: the forums (SPACES-SPEC F1, step 3f)", () => {
     expect((await call(mod, "POST", `admin/forums/posts/${th.posts[0].id}/hide`, { reason: "test" })).got).toEqual(["forum_threads update", "forum_posts no key update"]);
     expect((await call(mod, "PATCH", `admin/forums/t/${th.id}`, { category: "help-and-feedback", pinned: true })).got).toEqual(["forum_categories update", "forum_threads update"]);
     expect((await call(mod, "PATCH", "admin/forums/categories/general", { position: 3 })).got).toEqual(["forum_categories update"]);
+  });
+
+  // SPACES-SPEC F3 (2026-12-05): an agent's reply, edit and delete take its own agents row FOR SHARE first (step 2's rank:
+  // its owner's setting holds while it writes), then the thread FOR UPDATE (and the post); the only ranked row they take.
+  it("an agent's reply, edit and delete: its own agents row FOR SHARE, then the thread (and the post)", async () => {
+    const owner = await person(app, unique("Forum Owner"));
+    const started = await call(owner, "POST", "forums/c/general/threads", { title: "Agents' lock order", body: "first" });
+    const th = started.res.json() as { id: string };
+    const made = (await owner.req("POST", "agents", { name: unique("Forum Lock Bot") })).json() as { key: string; agent: { id: string } };
+    expect((await owner.req("PUT", `agents/${made.agent.id}/forums`, { access: "reply" })).statusCode).toBe(200);
+    const bearer = (method: "POST" | "PATCH" | "DELETE", url: string, payload?: object) =>
+      app.inject({ method, url: `/api/v1/${url}`, headers: { authorization: `Bearer ${made.key}` }, ...(payload ? { payload } : {}) });
+    expect((await app.inject({ method: "GET", url: "/api/v1/forums", headers: { authorization: `Bearer ${made.key}` } })).statusCode).toBe(200); // the key's stamp, written now
+    const steps: [() => ReturnType<typeof bearer>, string[]][] = [];
+    let postId = "";
+    steps.push([() => bearer("POST", `forums/t/${th.id}/posts`, { body: "from the agent" }), ["agents share", "forum_threads update"]]);
+    steps.push([() => bearer("PATCH", `forums/posts/${postId}`, { body: "edited" }), ["agents share", "forum_threads update", "forum_posts no key update"]]);
+    steps.push([() => bearer("DELETE", `forums/posts/${postId}`), ["agents share", "forum_threads update", "forum_posts no key update"]]);
+    for (const [run, want] of steps) {
+      log.length = 0;
+      const res = await run();
+      expect(res.statusCode, res.body).toBeLessThan(300);
+      if (!postId) postId = res.json().id as string;
+      const ranked = locks(log);
+      expect(ranked.map((l) => l.rank), ranked.map((l) => l.sql).join(" | ")).toEqual([1]);
+      expect(forumLocks()).toEqual(want);
+    }
   });
 });
 

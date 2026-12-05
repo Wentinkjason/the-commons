@@ -295,7 +295,15 @@ interface Conn {
   counted?: boolean;
   /** WHO'S ONLINE repair: the hub pinged this socket and no pong has come back yet. */
   awaitingPong?: boolean;
+  /**
+   * MC-A1 (MOD-CONTROLS-SPEC section 5): the typing gate's last answer per room and when it was read (app clock, ms).
+   * The database is asked at most once per TYPING_THROTTLE_MS per socket and room; frames in between reuse it.
+   */
+  typingChecks?: Map<string, { at: number; refusal: string | null | typeof TYPING_GONE }>;
 }
+
+/** MC-A1: the typing gate found no member row (a removal whose member.left never reached this socket). */
+const TYPING_GONE = Symbol("typing: no member row");
 
 /**
  * Close code for "your session ended": logout or expiry. The web client stops retrying on it, re-checks GET /me once
@@ -877,8 +885,10 @@ export class LiveHub {
       if (!conn.rooms.has(roomId)) {
         return this.send(conn, { op: "error", error: "Subscribe to a room before typing in it" });
       }
-      // A4a: an agent types only with post, unmuted (core/access.ts, the rule REST posts meet).
+      // A4a: an agent types only with post, unmuted (core/access.ts, the rule REST posts meet). MC-A1: a muted person
+      // (or an agent whose owner is muted) neither; and a socket whose member row is gone loses the room here.
       const refusal = await this.typingRefusal(conn, roomId);
+      if (refusal === TYPING_GONE) return this.dropTypingRoom(conn, roomId);
       if (refusal) return this.send(conn, { op: "error", error: refusal });
       // Owner decision 2026-12-04 item 7: typing in a DM whose other person blocked this person reaches nobody, and the
       // typist is told nothing (blocks/pair.ts dmBlocked; blocks/blocks.test.ts). People only: no agent is in a DM.
@@ -893,7 +903,9 @@ export class LiveHub {
       // member.updated reaches anyone then). One primary-key read per relayed typing, at most 1 per 3 s per room.
       const actor = await authorOf(this.ctx.db, conn.actor);
       if (!this.alive(conn) || !conn.rooms.has(roomId)) return; // ended or left while the name loaded
-      if (await this.typingRefusal(conn, roomId)) return; // muted while the name loaded
+      const again = await this.typingRefusal(conn, roomId); // muted while the name loaded (MC-A1: cached for 3 s)
+      if (again === TYPING_GONE) return this.dropTypingRoom(conn, roomId);
+      if (again) return;
       const data: TypingEvent = { roomId, actor };
       await this.ctx.bus.publish({ event: "typing", roomId, data, at: new Date(t).toISOString() });
       return;
@@ -914,23 +926,48 @@ export class LiveHub {
   }
 
   /**
-   * Why this socket may not send typing in this room (an agent without post, or muted), or null. People pass today.
-   * C0a repair: people ask assertCan too, and every member it is handed carries the room and the member's id, so M2b's
-   * mute check (a muted person can't type either) changes assertCan's body only (live/typing-assert-can.test.ts).
+   * Why this socket may not send typing in this room (an agent without post, or muted; MC-A1: a muted person, or an
+   * agent whose owner is muted), or null; TYPING_GONE when the member row is gone.
+   * C0a repair: people ask assertCan too, and every member it is handed carries the room and the member's id
+   * (live/typing-assert-can.test.ts). MC-A1 (MOD-CONTROLS-SPEC section 5): the check ran on every typing frame, before
+   * the 3 second throttle; now the database is asked at most once per TYPING_THROTTLE_MS per socket and room, and the last
+   * answer is reused in between (moderation/typing.test.ts counts the reads). The same read looks for the member row:
+   * one that is gone (a removal whose member.left failed to reach this socket) drops the room (dropTypingRoom).
    */
-  private async typingRefusal(conn: Conn, roomId: string): Promise<string | null> {
-    const g = conn.rooms.get(roomId);
-    if (!g) return null;
+  private async typingRefusal(conn: Conn, roomId: string): Promise<string | null | typeof TYPING_GONE> {
+    if (!conn.rooms.has(roomId)) return null;
+    const t = this.nowMs();
+    const last = conn.typingChecks?.get(roomId);
+    if (last && t - last.at < TYPING_THROTTLE_MS && t >= last.at) return last.refusal;
+    let refusal: string | null | typeof TYPING_GONE;
     try {
-      const member: AssertCanMember = {
-        roomId, memberType: conn.actor.type, memberId: conn.actor.id,
-        permissions: conn.actor.type === "agent" ? { post: g.post, react: false, scope: g.scope, muted: g.muted } : {},
-      };
-      await assertCan(this.ctx.db, member, "typing", new Date(this.nowMs()));
-      return null;
+      const [row] = await this.ctx.db
+        .select({ permissions: roomMembers.permissions, role: roomMembers.role })
+        .from(roomMembers)
+        .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, conn.actor.type), eq(roomMembers.memberId, conn.actor.id)))
+        .limit(1);
+      if (!row) {
+        refusal = TYPING_GONE;
+      } else {
+        const member: AssertCanMember = {
+          roomId, memberType: conn.actor.type, memberId: conn.actor.id, role: row.role,
+          permissions: conn.actor.type === "agent" ? row.permissions : {},
+        };
+        await assertCan(this.ctx.db, member, "typing", new Date(t));
+        refusal = null;
+      }
     } catch (e) {
-      return e instanceof HttpError ? e.message : "You can't type in this room";
+      refusal = e instanceof HttpError ? e.message : "You can't type in this room";
     }
+    if (conn.rooms.has(roomId)) (conn.typingChecks ??= new Map()).set(roomId, { at: t, refusal });
+    return refusal;
+  }
+
+  /** MC-A1: the typing gate found no member row: the room leaves this socket, as a member.left of mine would do. */
+  private dropTypingRoom(conn: Conn, roomId: string): void {
+    conn.typingChecks?.delete(roomId);
+    if (!conn.rooms.delete(roomId)) return;
+    this.send(conn, { op: "unsubscribed", roomIds: [roomId], left: true } satisfies UnsubscribedAck);
   }
 
   /**
@@ -968,6 +1005,7 @@ export class LiveHub {
       const agent = conn.actor.type === "agent";
       // A subscribe in flight must not add a room this member left meanwhile; a rejoin after the leave undoes that.
       if (left === conn.key || gone) conn.leftDuringSubscribe?.add(ev.roomId);
+      if (left === conn.key || gone || joins.has(conn.key)) conn.typingChecks?.delete(ev.roomId); // MC-A1: read again
       if (!agent && joins.has(conn.key)) {
         conn.leftDuringSubscribe?.delete(ev.roomId);
         if (!conn.rooms.has(ev.roomId)) {

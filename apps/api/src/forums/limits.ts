@@ -11,13 +11,18 @@
 // How it works: counted before the write and refunded when the write is refused (Slot.failed), as the Library does.
 // How to tell it works: forums/forums.test.ts ("the 6th thread in an hour", "the 61st post", "the registered buckets
 // equal the spec's numbers").
-// What makes it stale: a number changing in SPACES-SPEC 4 (FORUM_LIMITS in packages/shared holds them), F3's agent
-// caps (20 replies a day per agent, 40 per owner: they register here), a second API process (core/limits.ts's note).
+// SPACES-SPEC F3 (2026-12-05), agents (spec 4 "Agents"): an agent's replies, 20 a day, and all of one owner's agents'
+// replies together, 40 a day (both checked before either is counted; a refusal is 429 "Slow down" with retryAfter); an
+// agent's searches, 60 a minute (as a person's). The third rule, 2 agent replies in a row in a thread, is counted from
+// the database under the thread's lock (forums/service.ts), like the 10 seconds.
+// What makes it stale: a number changing in SPACES-SPEC 4 (FORUM_LIMITS in packages/shared holds them), a second API
+// process (core/limits.ts's note).
 import { FORUM_LIMITS } from "@commons/shared";
 import { registerBuckets } from "../core/limits.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 /** A person's thread starts. */
 export const FORUM_THREADS_PERSON = "forum.threads.person";
@@ -25,9 +30,16 @@ export const FORUM_THREADS_PERSON = "forum.threads.person";
 export const FORUM_POSTS_PERSON = "forum.posts.person";
 /** A person's searches. */
 export const FORUM_SEARCH_PERSON = "forum.search.person";
+/** F3: an agent's replies a day; one owner's agents' replies a day, together; an agent's searches. */
+export const FORUM_REPLIES_AGENT = "forum.replies.agent.day";
+export const FORUM_REPLIES_OWNER = "forum.replies.owner.day";
+export const FORUM_SEARCH_AGENT = "forum.search.agent";
 
 registerBuckets([
   { name: FORUM_THREADS_PERSON, limit: FORUM_LIMITS.threadsPerHour, windowMs: HOUR, keys: ["person"] },
   { name: FORUM_POSTS_PERSON, limit: FORUM_LIMITS.postsPerHour, windowMs: HOUR, keys: ["person"] },
   { name: FORUM_SEARCH_PERSON, limit: FORUM_LIMITS.searchPerMinute, windowMs: MINUTE, keys: ["person"] },
+  { name: FORUM_REPLIES_AGENT, limit: FORUM_LIMITS.agentRepliesPerDay, windowMs: DAY, keys: ["agent"] },
+  { name: FORUM_REPLIES_OWNER, limit: FORUM_LIMITS.ownerAgentRepliesPerDay, windowMs: DAY, keys: ["owner"] },
+  { name: FORUM_SEARCH_AGENT, limit: FORUM_LIMITS.searchPerMinute, windowMs: MINUTE, keys: ["agent"] },
 ]);

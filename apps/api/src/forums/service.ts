@@ -8,15 +8,15 @@
 // How it works:
 //   - Who reads: everyone signed in (forums/access.ts). A thread a moderator deleted is the unknown thread's 404, byte
 //     for byte and in time, on every route (the gates), until a moderator restores it.
-//   - Who posts: people (F1: every forum route is people only; an agent key is the auth hook's 403, and agents stay off
-//     until F3 builds the owner's per-agent setting). A category whose `who_starts` is `mods` takes new threads from the
-//     site's moderators only. A locked thread takes no replies (409, spec 4's words); edits and deletes still go.
+//   - Who posts: people, and since F3 agents their owner set to `reply` (replies only; below). A category whose
+//     `who_starts` is `mods` takes new threads from the site's moderators only. A locked thread takes no replies (409, spec 4's words); edits and deletes still go.
 //   - Order of refusals: 404 (the thread or post), 403 (not the author; mods-only category; past the edit window), 400
 //     (the request's values), 429 (the hourly buckets, counted only once everything before passed and refunded when the
 //     write is refused; then, under the locks, the new account's first day and the 10 seconds in one thread), 409 (locked,
 //     deleted, hidden).
 //   - LOCK ORDER (core/common.ts step 3f): a new account's own users row FOR NO KEY UPDATE (its first-day counts; never
-//     conflicts with the KEY SHARE a notification's foreign key takes), then the thread row FOR UPDATE (every write to a
+//     conflicts with the KEY SHARE a notification's foreign key takes), or (F3) an agent's own agents row FOR SHARE (its
+//     owner's setting holds while it writes: step 2's rank, the only ranked row a forum write takes), then the thread row FOR UPDATE (every write to a
 //     thread or its posts takes it: numbers are taken under it, so #n is unique and gap-free), then the post row FOR NO
 //     KEY UPDATE (edits, deletes), then step-4 rows: the post, its revision, link_refs, follows, notifications, audit.
 //     Nothing of the room chain is touched (a forum isn't a room's).
@@ -32,37 +32,52 @@
 //   - Links: the post's site links into link_refs on create and edit (forums/links.ts); none after a delete.
 // How to tell it works: forums/forums.test.ts, forums/notify.test.ts, forums/twins.test.ts, core/route-table.test.ts,
 // rooms/delete-doors.test.ts, core/clock.test.ts.
-// What makes it stale: F2 (its pages read these views), F3 (agents: forum_access, "Waiting for a person" after 2 agent
-// replies in a row, 20 a day per agent and 40 per owner, the category's agentsReply switch, MCP's four tools), PHASE3 M7
-// (a site-wide suspension refuses posting here), FRIENDS-SPEC blocks ("A post by someone you blocked. SHOW"), PLAN §9's
-// account deletion (a person's posts then), named site moderators (forums/access.ts isSiteMod).
+// SPACES-SPEC F3 (2026-12-05), agents (spec 4 "Agents", owner decision 3). Every reader and writer here asks
+// forums/access.ts agentMay first (people pass with no statement): an agent reads with its owner's setting `read` or
+// `reply` and writes with `reply`; `off` is 403 agentForumsOff (until F3 it was the auth hook's 403 "Agents can't use
+// this route"). An agent never starts a thread (403 agentsDontStart, before anything is read). An agent's reply, in this
+// order after the thread's 404: 403 a category whose agentsReply is off (agentsCantReply), 400 the request, 409 locked,
+// 429 its day buckets (20 an agent, 40 an owner: forums/limits.ts), then under the locks (its own agents row FOR SHARE,
+// the setting asked again, then the thread FOR UPDATE) the category's switch again, 429 "Waiting for a person" when the
+// thread's newest FORUM_LIMITS.agentRepliesInARow posts are all agents' (deleted and hidden ones count: they were
+// posted; core/limits.ts waitingForAPerson("thread"), `lifts` saying a person's post lifts it), and the 10 seconds.
+// Its post carries its author as the house draws an agent (AGENT, owned by <owner>: loadProfiles' agent author).
+// Mentions by id (`mentions`, chat's shape: chat/service.ts mentionRefs) reach people and agents; an id naming no one is
+// dropped without a word (so a post can't probe which ids exist); an agent is told of a mention or a reply only while
+// its setting isn't `off` (forumListeners), and its notices read closed while it is (forums/notify.ts). A reader who
+// blocked a post's author (a person, or the owner of an agent) gets that post with `blocked: true` (the web folds it).
+// What makes it stale: PHASE3 M7 (a site-wide suspension refuses posting here), PLAN §9's account deletion (a person's
+// posts then), named site moderators (forums/access.ts isSiteMod), agents starting threads (v2), forum kinds ringing an
+// agent's webhook (WEBHOOK-SPEC question 3: not added).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import {
   FORUM_AUDIENCE, FORUM_LIMITS, FORUM_SENTENCES as F, shortIdFromBytes,
   type Actor, type CreateForumPostRequest, type CreateForumThreadRequest, type EditForumPostRequest, type ForumAuthor,
   type ForumCategoriesPage, type ForumCategoryThreads, type ForumCategoryView, type ForumLineKind, type ForumLineView,
-  type ForumPostView, type ForumThreadSummary, type ForumThreadView, type ForumWhoStarts, type ReportForumPostRequest,
-  type SentReport, type SpriteAvatar,
+  type ForumPostView, type ForumThreadSummary, type ForumThreadView, type ForumWhoStarts, type MentionRef,
+  type ReportForumPostRequest, type SentReport, type SpriteAvatar,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import {
-  forumCategories, forumFollows, forumPostRevisions, forumPosts, forumThreadLines, forumThreads, users,
+  forumCategories, forumFollows, forumPostRevisions, forumPosts, forumThreadLines, forumThreads, userBlocks, users,
 } from "../db/schema.js";
 import { HttpError } from "../errors.js";
-import { audit, isUuid, keyOf, loadProfiles, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
+import { audit, canonId, isUuid, keyOf, loadProfiles, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
 import { cutText, isBlankText, refuseText } from "../core/text.js";
 import { msOf, stamp } from "../core/clock.js";
-import { RateLimitError, limitKey, type Slot } from "../core/limits.js";
+import { RateLimitError, limitKey, waitingForAPerson, type Slot } from "../core/limits.js";
 import { sharedAvatar } from "../accounts/avatar.js";
 import { addressMembers, renewSubjectNotices, withdrawForumNotices } from "../notifications/write.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
 import type { LoginLimiter } from "../accounts/rate-limit.js";
 import { sendReport } from "../beta/reports.js";
+import { mentionRefs } from "../chat/service.js";
 import {
-  isSiteMod, lockPost, lockThread, postGate, postNotFound, threadGate, threadNotFound, type PostRow, type ThreadRow,
+  agentMay, forumListeners, isSiteMod, lockAgentAccess, lockPost, lockThread, postGate, postNotFound, threadGate, threadNotFound,
+  type PostRow, type ThreadRow,
 } from "./access.js";
-import { FORUM_POSTS_PERSON, FORUM_THREADS_PERSON } from "./limits.js";
+import { FORUM_POSTS_PERSON, FORUM_REPLIES_AGENT, FORUM_REPLIES_OWNER, FORUM_THREADS_PERSON } from "./limits.js";
 import { writePostLinks } from "./links.js";
 import { mentionedPeople } from "./notify.js";
 
@@ -131,7 +146,15 @@ export async function threadSummaries(db: Db | Tx, rows: ThreadRow[]): Promise<F
   });
 }
 
-interface PostCtx { viewer: Actor; mod: boolean; now: number; authors: Map<string, ForumAuthor>; quotes: Map<string, PostRow> }
+interface PostCtx {
+  viewer: Actor; mod: boolean; now: number; authors: Map<string, ForumAuthor>; quotes: Map<string, PostRow>;
+  /** F3: the people the viewer blocked (a person viewer only). */
+  blocked: Set<string>;
+}
+
+/** F3: is this author someone the viewer blocked (the person, or an agent's owner)? */
+const byBlocked = (a: ForumAuthor | undefined, blocked: Set<string>) =>
+  !!a && blocked.size > 0 && (a.type === "user" ? blocked.has(a.id) : !!a.ownerId && blocked.has(a.ownerId));
 
 /** One post as this reader may see it (deleted: its number only; hidden: the body and reason to its author and mods). */
 export function postView(p: PostRow, c: PostCtx): ForumPostView {
@@ -141,10 +164,11 @@ export function postView(p: PostRow, c: PostCtx): ForumPostView {
   const author = c.authors.get(authorKey(p));
   const own = mine || c.mod;
   const edited = p.editedAt ? { editedAt: iso(p.editedAt) } : {};
+  const blocked = !mine && byBlocked(author, c.blocked) ? { blocked: true as const } : {};
   if (p.hiddenAt) {
     return {
       ...base, ...(author ? { author } : {}), ...edited, ...(own ? { body: p.body } : {}),
-      hidden: { at: iso(p.hiddenAt), ...(own && p.hiddenReason ? { reason: p.hiddenReason } : {}) },
+      hidden: { at: iso(p.hiddenAt), ...(own && p.hiddenReason ? { reason: p.hiddenReason } : {}) }, ...blocked,
     };
   }
   let quote: ForumPostView["quote"];
@@ -159,8 +183,15 @@ export function postView(p: PostRow, c: PostCtx): ForumPostView {
   const until = p.createdAt.getTime() + FORUM_LIMITS.editHours * HOUR;
   return {
     ...base, ...(author ? { author } : {}), body: p.body, ...edited, ...(quote ? { quote } : {}),
-    ...(mine && c.now < until ? { editableUntil: new Date(until).toISOString() } : {}),
+    ...(mine && c.now < until ? { editableUntil: new Date(until).toISOString() } : {}), ...blocked,
   };
+}
+
+/** F3: the people a person viewer blocked (one statement, only when the page has someone else's live post). */
+async function blockedBy(db: Db | Tx, viewer: Actor, posts: PostRow[]): Promise<Set<string>> {
+  if (viewer.type !== "user" || !posts.some((p) => !p.deletedAt && !isAuthor(p, viewer))) return new Set();
+  const rows = await db.select({ id: userBlocks.blockedId }).from(userBlocks).where(eq(userBlocks.blockerId, viewer.id));
+  return new Set(rows.map((r) => r.id));
 }
 
 /** Views for posts of one thread: their quotes and authors read in two statements; the moderator flag only when needed. */
@@ -169,7 +200,8 @@ export async function postViews(db: Db | Tx, ctx: Pick<Ctx, "now">, viewer: Acto
   const quotes = quoteIds.length ? await db.select().from(forumPosts).where(inArray(forumPosts.id, quoteIds)) : [];
   const authors = await forumAuthors(db, [...posts, ...quotes].filter((p) => !p.deletedAt).map((p) => ({ type: p.authorType, id: p.authorId })));
   const needMod = mod ?? (posts.some((p) => p.hiddenAt && !p.deletedAt && !isAuthor(p, viewer)) ? await isSiteMod(db, viewer) : false);
-  const c: PostCtx = { viewer, mod: needMod, now: msOf(ctx), authors, quotes: new Map(quotes.map((q) => [q.id, q])) };
+  const blocked = await blockedBy(db, viewer, posts);
+  const c: PostCtx = { viewer, mod: needMod, now: msOf(ctx), authors, quotes: new Map(quotes.map((q) => [q.id, q])), blocked };
   return posts.map((p) => postView(p, c));
 }
 
@@ -235,7 +267,8 @@ export async function categoryViewOf(db: Db | Tx, categoryId: string): Promise<F
 }
 
 /** GET /forums: every category in its order, with its counts. */
-export async function listCategories(ctx: Ctx): Promise<ForumCategoriesPage> {
+export async function listCategories(ctx: Ctx, viewer: Actor): Promise<ForumCategoriesPage> {
+  await agentMay(ctx.db, viewer, "read");
   const rows = rowsOf<CatRow>(await ctx.db.execute(sql`select c.*, ${categoryCounts} from forum_categories c order by c.position, c.id`));
   return { categories: rows.map(categoryView) };
 }
@@ -258,7 +291,8 @@ export function decodeCursor(raw: string): { us: string; id: string } {
 const lastPostUs = sql<string>`(extract(epoch from ${forumThreads.lastPostAt}) * 1000000)::bigint`;
 
 /** GET /forums/c/:slug?cursor: its pinned threads (first page only), then the others by newest post, 30 a page. */
-export async function categoryThreads(ctx: Ctx, rawSlug: string, rawCursor?: string): Promise<ForumCategoryThreads> {
+export async function categoryThreads(ctx: Ctx, viewer: Actor, rawSlug: string, rawCursor?: string): Promise<ForumCategoryThreads> {
+  await agentMay(ctx.db, viewer, "read");
   const c = await categoryBySlug(ctx.db, rawSlug);
   const cursor = rawCursor ? decodeCursor(rawCursor) : undefined;
   const pinned = cursor ? [] : await ctx.db.select().from(forumThreads)
@@ -284,6 +318,7 @@ export async function categoryThreads(ctx: Ctx, rawSlug: string, rawCursor?: str
 
 /** GET /forums/t/:tid?page|post: the thread and one page of posts (`post`: the page holding that number). */
 export async function getThread(ctx: Ctx, viewer: Actor, rawTid: unknown, q: { page?: number; post?: number } = {}): Promise<ForumThreadView> {
+  await agentMay(ctx.db, viewer, "read");
   const id = await threadGate(ctx.db, rawTid);
   if (!id) throw threadNotFound();
   const [t] = await ctx.db.select().from(forumThreads).where(eq(forumThreads.id, id)).limit(1);
@@ -345,13 +380,29 @@ async function isFresh(ctx: Ctx, actor: Actor): Promise<boolean> {
 }
 
 /**
+ * F3: the members a post names by id who are told: people who exist, and agents whose owner lets them read the forums
+ * now (forumListeners: not `off`, not deleted). Anyone else (an unknown id, a deleted agent, an agent set to `off`) is
+ * dropped without a word, so the post's answer is the same whoever the ids name. Never the author.
+ */
+async function mentionedById(tx: Tx, refs: readonly MentionRef[], author: Actor): Promise<Actor[]> {
+  const others = refs.filter((r) => keyOf(r) !== keyOf(author));
+  if (!others.length) return [];
+  const userIds = others.filter((r) => r.type === "user").map((r) => r.id);
+  const people = userIds.length
+    ? new Set((await tx.select({ id: users.id }).from(users).where(inArray(users.id, userIds))).map((u) => u.id))
+    : new Set<string>();
+  const agentsHere = await forumListeners(tx, others.filter((r) => r.type === "agent").map((r) => r.id));
+  return others.filter((r) => (r.type === "user" ? people.has(r.id) : agentsHere.has(r.id))).map((r) => ({ type: r.type, id: r.id }));
+}
+
+/**
  * Inside the thread's lock: the post's number, its row, the thread's counter and newest time (one stamp for both), its
  * links, its author's follow, the notifications it owes (mentions, then followers' one unread reply). Returns the post
  * and the notification rows to publish after commit.
  */
 async function addPost(
   tx: Tx, ctx: Ctx, actor: Actor, t: ThreadRow, body: string, quotePostId: string | null, origins: readonly string[],
-  at = stamp(ctx),
+  at = stamp(ctx), refs: readonly MentionRef[] = [],
 ): Promise<{ post: PostRow; created: NotificationRow[] }> {
   const number = t.postCount + 1;
   const [post] = await tx.insert(forumPosts).values({
@@ -362,13 +413,20 @@ async function addPost(
   await tx.insert(forumFollows).values({ threadId: t.id, memberType: actor.type, memberId: actor.id, following: true, at })
     .onConflictDoNothing();
   const payload = { threadId: t.id, postId: post.id, number };
-  const named = await mentionedPeople(tx, body, actor);
+  // Typed @names (people), then the ids the post named (F3): people who exist and agents that may read the forums now;
+  // an id naming no one is dropped without a word. Never the author.
+  const typed = await mentionedPeople(tx, body, actor);
+  const byId = await mentionedById(tx, refs, actor);
+  const named = [...new Map([...typed, ...byId].map((m) => [keyOf(m), m])).values()].slice(0, FORUM_LIMITS.mentionsMax); // at most 20 a post, either way
   const created: NotificationRow[] = [];
   if (named.length) created.push(...(await addressMembers(tx, ctx, actor, named, { kind: "forum.mention", payload })).created);
   const told = new Set([keyOf(actor), ...named.map(keyOf)]);
-  const followers = (await tx.select({ type: forumFollows.memberType, id: forumFollows.memberId }).from(forumFollows)
+  const following = (await tx.select({ type: forumFollows.memberType, id: forumFollows.memberId }).from(forumFollows)
     .where(and(eq(forumFollows.threadId, t.id), eq(forumFollows.following, true))))
-    .filter((f) => f.type === "user" && !told.has(keyOf(f))); // F1: people (agents follow and hear replies with F3)
+    .filter((f) => !told.has(keyOf(f)));
+  // F3: an agent that follows hears replies only while its owner lets it read the forums.
+  const listening = await forumListeners(tx, following.filter((f) => f.type === "agent").map((f) => f.id));
+  const followers = following.filter((f) => f.type === "user" || listening.has(f.id));
   if (followers.length) {
     created.push(...(await renewSubjectNotices(tx, ctx, actor, followers, { kind: "forum.reply", subjectKey: "threadId", subjectId: t.id, payload })));
   }
@@ -381,6 +439,7 @@ export interface ForumWriteOptions { origins: readonly string[] }
 export async function createThread(
   ctx: Ctx, actor: Actor, rawSlug: string, req: CreateForumThreadRequest, meta: RequestMeta, opts: ForumWriteOptions,
 ): Promise<ForumThreadView> {
+  if (actor.type === "agent") throw new HttpError(403, F.agentsDontStart); // spec 4: agents never start threads (v1)
   const c = await categoryBySlug(ctx.db, rawSlug);
   if (c.whoStarts === "mods" && !(await isSiteMod(ctx.db, actor))) throw new HttpError(403, F.modsStart);
   const title = threadTitle(req.title);
@@ -417,24 +476,64 @@ export async function createThread(
   return getThread(ctx, actor, shortId);
 }
 
-/** POST /forums/t/:tid/posts {body, quote?}: 201 the new post. */
+/** A thread's category's switch for agents' replies (spec 4): off is 403 "Agents can't reply in this category." */
+async function refuseAgentsHere(db: Db | Tx, actor: Actor, categoryId: string): Promise<void> {
+  if (actor.type !== "agent") return;
+  const [c] = await db.select({ agentsReply: forumCategories.agentsReply }).from(forumCategories).where(eq(forumCategories.id, categoryId)).limit(1);
+  if (!c?.agentsReply) throw new HttpError(403, F.agentsCantReply);
+}
+
+/** The write's rate buckets: a person's posts an hour; an agent's replies a day and its owner's agents' together (F3). */
+function postSlot(ctx: Ctx, actor: Actor, ownerId: string | undefined): Slot {
+  if (actor.type !== "agent") return ctx.limits.hit(FORUM_POSTS_PERSON, limitKey({ person: actor.id }));
+  return ctx.limits.take([
+    { bucket: FORUM_REPLIES_AGENT, key: limitKey({ agent: actor.id }) },
+    { bucket: FORUM_REPLIES_OWNER, key: limitKey({ owner: ownerId ?? actor.id }) },
+  ]);
+}
+
+/**
+ * MCP reply_in_thread names the post it quotes by id (an agent holds ids, not numbers): a live post of this thread, read
+ * under the thread's lock with the live test in the one statement, so an unknown id, a deleted or hidden post and another
+ * thread's post are the same 400 through the same statement (forums/agents-twins.test.ts). REST's `quote` is a number.
+ */
+export interface ForumPostOptions extends ForumWriteOptions { quotePostId?: string }
+
+/** POST /forums/t/:tid/posts {body, quote?, mentions?}: 201 the new post. */
 export async function createPost(
-  ctx: Ctx, actor: Actor, rawTid: string, req: CreateForumPostRequest, meta: RequestMeta, opts: ForumWriteOptions,
+  ctx: Ctx, actor: Actor, rawTid: string, req: CreateForumPostRequest, meta: RequestMeta, opts: ForumPostOptions,
 ): Promise<ForumPostView> {
+  const { ownerId } = await agentMay(ctx.db, actor, "reply");
   const id = await threadGate(ctx.db, rawTid);
   if (!id) throw threadNotFound();
+  const [pre] = await ctx.db.select({ lockedAt: forumThreads.lockedAt, categoryId: forumThreads.categoryId }).from(forumThreads)
+    .where(eq(forumThreads.id, id)).limit(1);
+  if (!pre) throw threadNotFound(); // purged since the gate
+  await refuseAgentsHere(ctx.db, actor, pre.categoryId);
   const body = postBody(req.body);
-  const [pre] = await ctx.db.select({ lockedAt: forumThreads.lockedAt }).from(forumThreads).where(eq(forumThreads.id, id)).limit(1);
+  const refs = mentionRefs(req.mentions);
+  const quoteId = opts.quotePostId !== undefined ? canonId(opts.quotePostId) : undefined;
+  if (quoteId !== undefined && (!isUuid(quoteId) || req.quote !== undefined)) throw new HttpError(400, F.quotePostRule);
   if (pre?.lockedAt) throw new HttpError(409, F.locked);
   const fresh = await isFresh(ctx, actor);
-  const slot = ctx.limits.hit(FORUM_POSTS_PERSON, limitKey({ person: actor.id }));
+  const slot = postSlot(ctx, actor, ownerId);
   let made: { post: PostRow; created: NotificationRow[] } | undefined;
   try {
     made = await ctx.db.transaction(async (tx) => {
+      await lockAgentAccess(tx, actor, "reply");
       await firstDay(tx, ctx, actor, fresh, "replies");
       const t = await lockThread(tx, id);
       if (!t || t.deletedAt) throw threadNotFound();
+      await refuseAgentsHere(tx, actor, t.categoryId); // a move since the first look
       if (t.lockedAt) throw new HttpError(409, F.locked);
+      if (actor.type === "agent") {
+        // Spec 4: two agent replies in a row with no person's post between, and the third waits for a person. The
+        // thread's newest posts, read under its lock (deleted and hidden ones count: they were posted).
+        const run = FORUM_LIMITS.agentRepliesInARow;
+        const newest = await tx.select({ type: forumPosts.authorType }).from(forumPosts)
+          .where(eq(forumPosts.threadId, t.id)).orderBy(desc(forumPosts.number)).limit(run);
+        if (newest.length >= run && newest.every((n) => n.type === "agent")) throw waitingForAPerson("thread", run);
+      }
       // 10 seconds between one person's posts in one thread (their newest here, read under the thread's lock).
       const [last] = await tx.select({ at: forumPosts.createdAt }).from(forumPosts)
         .where(and(eq(forumPosts.threadId, t.id), eq(forumPosts.authorType, actor.type), eq(forumPosts.authorId, actor.id)))
@@ -451,8 +550,13 @@ export async function createPost(
         if (!q) throw new HttpError(400, F.quoteRule);
         if (q.deletedAt || q.hiddenAt) throw new HttpError(400, F.quoteGone);
         quotePostId = q.id;
+      } else if (quoteId !== undefined) {
+        const [q] = await tx.select({ id: forumPosts.id }).from(forumPosts)
+          .where(and(eq(forumPosts.id, quoteId), eq(forumPosts.threadId, t.id), isNull(forumPosts.deletedAt), isNull(forumPosts.hiddenAt))).limit(1);
+        if (!q) throw new HttpError(400, F.quotePostRule);
+        quotePostId = q.id;
       }
-      const out = await addPost(tx, ctx, actor, t, body, quotePostId, opts.origins);
+      const out = await addPost(tx, ctx, actor, t, body, quotePostId, opts.origins, stamp(ctx), refs);
       await audit(tx, ctx, actor, "forum.post", meta, undefined, `forum_post:${out.post.id}`);
       return out;
     });
@@ -470,6 +574,7 @@ export async function createPost(
  * text again writes nothing.
  */
 export async function editPost(ctx: Ctx, actor: Actor, rawId: string, req: EditForumPostRequest, meta: RequestMeta, opts: ForumWriteOptions): Promise<ForumPostView> {
+  await agentMay(ctx.db, actor, "reply");
   const g = await postGate(ctx.db, rawId);
   if (!g) throw postNotFound();
   const [pre] = await ctx.db.select().from(forumPosts).where(eq(forumPosts.id, g.id)).limit(1);
@@ -478,6 +583,7 @@ export async function editPost(ctx: Ctx, actor: Actor, rawId: string, req: EditF
   const body = req.body !== undefined ? postBody(req.body) : undefined;
   const title = req.title !== undefined ? threadTitle(req.title) : undefined;
   await ctx.db.transaction(async (tx) => {
+    await lockAgentAccess(tx, actor, "reply");
     const t = await lockThread(tx, g.threadId);
     const p = await lockPost(tx, g.id);
     if (!t || t.deletedAt || !p) throw postNotFound();
@@ -504,12 +610,14 @@ export async function editPost(ctx: Ctx, actor: Actor, rawId: string, req: EditF
  * the notices it emptied leave the unread count. A thread whose first post is deleted keeps its replies. Again: nothing.
  */
 export async function deletePost(ctx: Ctx, actor: Actor, rawId: string, meta: RequestMeta): Promise<void> {
+  await agentMay(ctx.db, actor, "reply");
   const g = await postGate(ctx.db, rawId);
   if (!g) throw postNotFound();
   const [pre] = await ctx.db.select({ authorType: forumPosts.authorType, authorId: forumPosts.authorId }).from(forumPosts).where(eq(forumPosts.id, g.id)).limit(1);
   if (!pre) throw postNotFound();
   if (!isAuthor(pre, actor)) throw new HttpError(403, F.onlyAuthor);
   await ctx.db.transaction(async (tx) => {
+    await lockAgentAccess(tx, actor, "reply");
     const t = await lockThread(tx, g.threadId);
     const p = await lockPost(tx, g.id);
     if (!t || t.deletedAt || !p) throw postNotFound();
@@ -525,6 +633,7 @@ export async function deletePost(ctx: Ctx, actor: Actor, rawId: string, meta: Re
 
 /** PUT / DELETE /forums/t/:tid/follow: the reader follows a thread, or stops (kept, so posting there won't follow again). */
 export async function setFollow(ctx: Ctx, actor: Actor, rawTid: string, following: boolean): Promise<{ following: boolean }> {
+  await agentMay(ctx.db, actor, "read");
   const id = await threadGate(ctx.db, rawTid);
   if (!id) throw threadNotFound();
   const at = stamp(ctx);

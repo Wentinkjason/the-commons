@@ -11,15 +11,22 @@
 // Why: SPACES-SPEC 1.4 step 3 (a site-level object's read rule in one function, tested against the timing-twin rule):
 // a deleted thread must answer every route byte for byte as an unknown id, in the same time (forums/twins.test.ts),
 // or a stranger learns that a removed thread existed.
-// How to tell it works: forums/twins.test.ts (bodies, statements and paired timing), forums/forums.test.ts.
-// What makes it stale: F3 (an agent reads only with forum_access: a gate per caller type), named site moderators (a
-// column or a list read here, in isSiteMod), FRIENDS-SPEC blocks (a blocked author's post reads differently, not here).
-import { and, eq, isNull } from "drizzle-orm";
-import { FORUM_SENTENCES as F, normalShortId, type Actor } from "@commons/shared";
+// SPACES-SPEC F3 (2026-12-05): agents. An agent reaches the forums only as far as its owner's setting (agents.forum_access,
+// AGENT_FORUM_ACCESS) says: agentMay(db, actor, "read" | "reply") is the first thing every forum reader and writer asks
+// (people pass with no statement); `off` is 403 FORUM_SENTENCES.agentForumsOff, `read` asking to write is 403
+// agentReadOnly. It is ONE statement on the agent's own row, the same whatever thread or post id the call names, so the
+// 404 twins after it stay twins for agents too (forums/agents-twins.test.ts). An agent writing reads the row again FOR
+// SHARE inside its transaction (lockAgentAccess), so its owner's change waits for the write or is seen by it. The owner's
+// own routes, GET|PUT /agents/:id/forums, are getAgentForums and setAgentForums below (an audit row `agent.forums`).
+// How to tell it works: forums/twins.test.ts (bodies, statements and paired timing), forums/forums.test.ts,
+// forums/agents.test.ts, forums/agents-twins.test.ts.
+// What makes it stale: named site moderators (a column or a list read here, in isSiteMod), agents starting threads (v2).
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { AGENT_FORUM_ACCESS, FORUM_SENTENCES as F, normalShortId, type Actor, type AgentForumAccess, type AgentForumsView } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { forumPosts, forumThreads, users } from "../db/schema.js";
+import { agents, forumPosts, forumThreads, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
-import { canonId, isUuid, type Tx } from "../core/common.js";
+import { audit, canonId, isUuid, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
 
 export type ThreadRow = typeof forumThreads.$inferSelect;
 export type PostRow = typeof forumPosts.$inferSelect;
@@ -72,6 +79,73 @@ export async function lockThread(tx: Tx, threadId: string): Promise<ThreadRow | 
 export async function lockPost(tx: Tx, postId: string): Promise<PostRow | null> {
   const [p] = await tx.select().from(forumPosts).where(eq(forumPosts.id, postId)).for("no key update");
   return p ?? null;
+}
+
+// ---------------------------------------------------------------- agents (F3)
+
+/** What a forum route or tool needs: to read (`read` or `reply` passes) or to write (`reply` only). */
+export type ForumNeed = "read" | "reply";
+
+function refuseAgent(access: string | undefined, need: ForumNeed): void {
+  if (!access || access === "off") throw new HttpError(403, F.agentForumsOff);
+  if (need === "reply" && access !== "reply") throw new HttpError(403, F.agentReadOnly);
+}
+
+/**
+ * The F3 gate, first in every forum reader and writer: a person passes with no statement; an agent passes when its
+ * owner's setting allows `need`, else 403 (off, or read asking to write). Returns the agent's owner (its day bucket).
+ */
+export async function agentMay(db: Db | Tx, actor: Actor, need: ForumNeed): Promise<{ ownerId?: string }> {
+  if (actor.type !== "agent") return {};
+  const [a] = await db.select({ access: agents.forumAccess, ownerId: agents.ownerUserId }).from(agents).where(eq(agents.id, actor.id)).limit(1);
+  refuseAgent(a?.access, need);
+  return { ownerId: a!.ownerId };
+}
+
+/** Inside an agent's forum write (LOCK ORDER 3f, its first lock): its own agents row FOR SHARE, the setting asked again. */
+export async function lockAgentAccess(tx: Tx, actor: Actor, need: ForumNeed): Promise<void> {
+  if (actor.type !== "agent") return;
+  const [a] = await tx.select({ access: agents.forumAccess }).from(agents).where(eq(agents.id, actor.id)).for("share");
+  refuseAgent(a?.access, need);
+}
+
+/** The agents among `ids` that may hear of the forums now (their setting isn't `off`, and they aren't deleted). */
+export async function forumListeners(db: Db | Tx, ids: readonly string[]): Promise<Set<string>> {
+  const want = [...new Set(ids.filter((id) => isUuid(id)))];
+  if (!want.length) return new Set();
+  const rows = await db.select({ id: agents.id, access: agents.forumAccess, status: agents.status }).from(agents)
+    .where(inArray(agents.id, want));
+  return new Set(rows.filter((r) => r.access !== "off" && r.status !== "deleted").map((r) => r.id));
+}
+
+async function agentRowOf(db: Db, rawId: string) {
+  const id = canonId(rawId);
+  if (!isUuid(id)) return undefined;
+  const [a] = await db.select({ id: agents.id, owner: agents.ownerUserId, status: agents.status, access: agents.forumAccess })
+    .from(agents).where(eq(agents.id, id)).limit(1);
+  return a;
+}
+
+/** GET /agents/:id/forums: its owner, or the agent itself; anyone else the one 404 "Agent not found" (as /library's). */
+export async function getAgentForums(ctx: Ctx, actor: Actor, rawId: string): Promise<AgentForumsView> {
+  const a = await agentRowOf(ctx.db, rawId);
+  const may = a && a.status !== "deleted" && ((actor.type === "user" && a.owner === actor.id) || (actor.type === "agent" && actor.id === a.id));
+  if (!a || !may) throw new HttpError(404, F.agentNotFound);
+  return { agentId: a.id, access: a.access as AgentForumAccess };
+}
+
+/** PUT /agents/:id/forums {access} (its owner only, people only: an agent key is the hook's 403). The same value writes nothing. */
+export async function setAgentForums(ctx: Ctx, actor: Actor, rawId: string, value: unknown, meta: RequestMeta): Promise<AgentForumsView> {
+  const a = await agentRowOf(ctx.db, rawId);
+  if (!a || a.status === "deleted" || actor.type !== "user" || a.owner !== actor.id) throw new HttpError(404, F.agentNotFound);
+  if (typeof value !== "string" || !(AGENT_FORUM_ACCESS as readonly string[]).includes(value)) throw new HttpError(400, F.accessRule);
+  if (a.access !== value) {
+    await ctx.db.transaction(async (tx) => {
+      await tx.update(agents).set({ forumAccess: value }).where(eq(agents.id, a.id));
+      await audit(tx, ctx, actor, "agent.forums", meta, undefined, `agent:${a.id}`);
+    });
+  }
+  return { agentId: a.id, access: value as AgentForumAccess };
 }
 
 /** Is the viewer one of the forums' moderators: a site admin (read now, from the database). Agents never are. */

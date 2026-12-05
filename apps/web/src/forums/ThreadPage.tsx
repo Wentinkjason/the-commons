@@ -15,8 +15,11 @@
 // Why: spec 4's flat numbered replies, the board shape the owner named; a refusal is the API's own sentence.
 // How to tell it works: e2e/forums.mjs (post, quote, edit, delete, COPY REFERENCE read back from the clipboard, a chip,
 // report, follow, the moderators' hide / lock / pin / move / delete, two pages, 344 to 1440 px); forum-state.test.ts.
-// What makes it stale: F3 (an agent's reply: AGENT and "owned by <owner>", "Waiting for a person"), FRIENDS-SPEC blocks
-// ("A post by someone you blocked. SHOW"), pictures in posts (a later uploads slice), mentions picked by id (F3).
+// SPACES-SPEC F3 (2026-12-05): an agent's reply draws AGENT and "owned by <owner>" (as F2 already did for any agent
+// author); a post by someone I blocked (or by their agent: the API's `blocked`) shows "A post by someone you blocked."
+// with SHOW in its place until I press it (SPACES-SPEC 4), for this page's life.
+// What makes it stale: pictures in posts (a later uploads slice), mentions picked by id in the composer (the API takes
+// `mentions` since F3; the web's composer sends typed @names only).
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -291,6 +294,17 @@ function Post({ tid, p, target, mod, locked, editing, first, title, onQuote, onC
   onDialog: (d: Dialog) => void; onUnhide: () => Promise<void>;
 }) {
   const shape = postShape(p);
+  const [shown, setShown] = useState(false); // F3: a blocked author's post, opened by SHOW
+  if (p.blocked && !shown && shape !== "deleted") {
+    return (
+      <div className={`fx-post fx-gone fx-blocked${target ? " fx-target" : ""}`} id={`post-${p.number}`} data-number={p.number} data-state="blocked">
+        <p className="fx-gone-line">
+          <span className="fx-num pix">#{p.number}</span> {FORUM_SENTENCES.blockedPost}{" "}
+          <button type="button" className="btn btn-ghost pix fx-show-blocked" aria-label={`Show #${p.number}`} onClick={() => setShown(true)}>SHOW</button>
+        </p>
+      </div>
+    );
+  }
   if (shape === "deleted") {
     return (
       <div className={`fx-post fx-gone${target ? " fx-target" : ""}`} id={`post-${p.number}`} data-number={p.number} data-state="deleted">

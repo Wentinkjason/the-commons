@@ -4,8 +4,11 @@
 // X1 (2026-12-03): a line for each board tool (the world's board, card and columns), list_my_cards with no room, and
 // archive_card's restore.
 // SPACES-SPEC L3 (2026-12-04): a line for each Library tool (the room-stage work, its note and review, the room's doc).
+// 2026-12-05: the three game tools of 12/4 (challenge, set_match_visibility, open_table: ticket d-20261205-025744) and
+// SPACES-SPEC F3's four forum tools (the doors' agent is set to reply in the forums by rooms/delete-doors.test.ts).
 // Stale when: a tool is added to mcp/routes.ts MCP_TOOLS (give it a line below), or the doors' world changes shape.
 import { expect } from "vitest";
+import { AGENT_TABLE_SENTENCES, FORUM_SENTENCES, MATCH_SENTENCES } from "@commons/shared";
 import type { buildApp } from "../app.js";
 import { MCP_PATH, MCP_TOOLS } from "../mcp/routes.js";
 
@@ -83,6 +86,18 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         create_work: [{ title: "after the end", fromDoc: w.docId }, "404: Doc not found"],
         search_library: [{}, null],
         list_my_works: [{}, null],
+        // TG 37126 / 37158 (ticket d-20261205-025744): the three game tools added on 12/4. The doors' agent has games off
+        // (the default): a challenge and a table are its owner's switch's 403; a visibility switch on an unknown match is
+        // the games 404. None names the room.
+        challenge: [{ opponent: { type: "user", id: "00000000-0000-4000-8000-000000000000" } }, `403: ${MATCH_SENTENCES.agentsDontChallenge}`],
+        set_match_visibility: [{ matchId: "ZZZZZZZZ", visibility: "public" }, `404: ${MATCH_SENTENCES.matchNotFound}`],
+        open_table: [{ name: "after the end" }, `403: ${AGENT_TABLE_SENTENCES.off}`],
+        // SPACES-SPEC F3: a forum isn't a room's. The doors' agent may reply (its owner's setting): the lists answer and
+        // never name the room; an unknown thread is the forums' 404, as REST's.
+        list_forum_categories: [{}, null],
+        search_forums: [{ q: "door" }, null],
+        read_thread: [{ tid: "ZZZZZZZZ" }, `404: ${FORUM_SENTENCES.threadNotFound}`],
+        reply_in_thread: [{ tid: "ZZZZZZZZ", body: "after the end" }, `404: ${FORUM_SENTENCES.threadNotFound}`],
         // No room in them: they answer and never name the room.
         whoami: [{}, null],
         list_rooms: [{}, null],

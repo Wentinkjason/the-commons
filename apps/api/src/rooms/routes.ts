@@ -235,13 +235,24 @@ export function refuseUnknownKeys(allowed: string[], nested: Record<string, stri
     if (!req.actor) return reply.code(401).send({ error: "Not signed in" });
     const body = req.body as Record<string, unknown> | null | undefined;
     if (!body || typeof body !== "object" || Array.isArray(body)) return; // the schema answers that
-    const bad = Object.keys(body).filter((k) => !allowed.includes(k));
-    for (const [k, keys] of Object.entries(nested)) {
-      const inner = body[k];
-      if (inner && typeof inner === "object" && !Array.isArray(inner)) {
-        bad.push(...Object.keys(inner).filter((x) => !keys.includes(x)).map((x) => `${k}.${x}`));
-      }
-    }
-    if (bad.length) return reply.code(400).send({ error: `Unknown field: ${bad.join(", ")}` });
+    const bad = unknownKeysOf(body, allowed, nested);
+    if (bad.length) return reply.code(400).send({ error: unknownFieldWords(bad) });
   };
 }
+
+/**
+ * The keys of `body` outside `allowed` (and, one level down, outside `nested[key]`), as `key` or `key.inner`. Shared by
+ * refuseUnknownKeys and the MOD-CONTROLS-SPEC routes, which ask it inside the service so a body's 400 comes after the
+ * room's 404 and the role's 403 (MC section 8's order of checks).
+ */
+export function unknownKeysOf(body: Record<string, unknown>, allowed: string[], nested: Record<string, string[]> = {}): string[] {
+  const bad = Object.keys(body).filter((k) => !allowed.includes(k));
+  for (const [k, keys] of Object.entries(nested)) {
+    const inner = body[k];
+    if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+      bad.push(...Object.keys(inner).filter((x) => !keys.includes(x)).map((x) => `${k}.${x}`));
+    }
+  }
+  return bad;
+}
+export const unknownFieldWords = (bad: string[]) => `Unknown field: ${bad.join(", ")}`;

@@ -78,6 +78,15 @@ describe("httpApi: the forums", () => {
     expect(calls[9].body).toBeUndefined(); // FOLLOW has no body
   });
 
+  it("F3: an agent's forum setting, read and set by its owner", async () => {
+    const calls = stubFetch(() => ({ status: 200, body: { agentId: "a1", access: "reply" } }));
+    await httpApi.getAgentForums("a1");
+    expect(await httpApi.setAgentForums("a1", "reply")).toEqual({ agentId: "a1", access: "reply" });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET /api/v1/agents/a1/forums", "PUT /api/v1/agents/a1/forums"]);
+    expect(JSON.parse(calls[1].body!)).toEqual({ access: "reply" });
+    expect(calls[1].headers["X-Commons"]).toBe("1");
+  });
+
   it("a refusal is the API's sentence; a 429 keeps retryAfter from the body or the Retry-After header", async () => {
     stubFetch(() => ({ status: 409, body: { error: "Locked by a moderator. No new replies." } }));
     const locked = await httpApi.createForumPost("T", { body: "x" }).catch((e) => e);

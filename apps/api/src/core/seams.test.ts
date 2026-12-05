@@ -8,13 +8,14 @@
 // Why: three lanes build side by side after C0b; each seam lets a lane add a file and register, so no two lanes edit the
 // same function. Each test registers, proves the call reaches it, and unregisters (no registration leaks between tests).
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite, fake sockets and app.inject; no port).
-// B5 (2026-12-03): the registry test's example kind is `moderation` now (it was `card.assigned`, which boards/
-// assignees.ts registers for real since B5; one builder a kind). M2a must move it again when it registers `moderation`.
+// B5 (2026-12-03): the registry test's example kind was `moderation` (it was `card.assigned`, which boards/
+// assignees.ts registers for real since B5; one builder a kind). MOD-CONTROLS-SPEC (2026-12-04) registers `moderation`
+// for real, and every kind in NOTIFICATION_KINDS now has a builder, so the example is a made-up kind (EXAMPLE).
 // What makes it stale: a lane needing a hook point none of these gives (add it here, with its test, before the lane).
 import { EventEmitter } from "node:events";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import type { MessageView, NotificationView, Room, ServerEvent } from "@commons/shared";
+import type { MessageView, NotificationKind, NotificationView, Room, ServerEvent } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { agents, messages, notifications, roomMembers, rooms, users } from "../db/schema.js";
@@ -28,6 +29,9 @@ import { HttpError } from "../errors.js";
 import { registerNotificationView, toViews, type NotificationRow } from "../notifications/service.js";
 import { registerDeleteMessageHook, registerPostMessageHook } from "../chat/hooks.js";
 import { unreadSql } from "../rooms/service.js";
+
+/** A kind no builder is registered for (the registry is keyed by any string; every real kind has one since MC). */
+const EXAMPLE = "seams.example" as NotificationKind;
 
 let db: Db;
 let close: () => Promise<void>;
@@ -76,33 +80,33 @@ describe("notification view registry (toViews)", () => {
     const { userId } = await roomWithAgent("full");
     const t = new Date(Date.UTC(2031, 0, 1));
     const rows = await db.insert(notifications).values([
-      { userId, kind: "moderation", payload: { cardId: "c1" }, createdAt: t },
+      { userId, kind: EXAMPLE, payload: { cardId: "c1" }, createdAt: t },
       { userId, kind: "mention", payload: {}, createdAt: t },
-      { userId, kind: "moderation", payload: { cardId: "c2" }, createdAt: t },
+      { userId, kind: EXAMPLE, payload: { cardId: "c2" }, createdAt: t },
       { userId, kind: "no.such.kind", payload: { secret: "never shown" }, createdAt: t, readAt: t },
     ]).returning();
     const seen: NotificationRow[][] = [];
-    const off = registerNotificationView("moderation", async (_db, rs) => {
+    const off = registerNotificationView(EXAMPLE, async (_db, rs) => {
       seen.push(rs);
-      return rs.map((r) => ({ id: r.id, kind: "moderation", createdAt: r.createdAt.toISOString(), cardId: (r.payload as { cardId: string }).cardId }));
+      return rs.map((r) => ({ id: r.id, kind: EXAMPLE, createdAt: r.createdAt.toISOString(), cardId: (r.payload as { cardId: string }).cardId }));
     });
     try {
       const views = await toViews(db, rows, { files: false });
       expect(seen).toHaveLength(1); // one call for the kind's rows, batched
       expect(seen[0].map((r) => r.id)).toEqual([rows[0].id, rows[2].id]);
       expect(views.map((v) => v.id)).toEqual(rows.map((r) => r.id));
-      expect(views[0]).toMatchObject({ kind: "moderation", cardId: "c1" });
-      expect(views[2]).toMatchObject({ kind: "moderation", cardId: "c2" });
+      expect(views[0]).toMatchObject({ kind: EXAMPLE, cardId: "c1" });
+      expect(views[2]).toMatchObject({ kind: EXAMPLE, cardId: "c2" });
       // The mention builder: nothing to open, which main's test crew run 3 (UX 35) says with `closed` (joined 2026-12-02).
       expect(views[1]).toEqual({ id: rows[1].id, kind: "mention", createdAt: t.toISOString(), closed: true });
       expect(views[3]).toEqual({ id: rows[3].id, kind: "no.such.kind", createdAt: t.toISOString(), readAt: t.toISOString() });
-      expect(() => registerNotificationView("moderation", async () => [])).toThrow(); // one builder per kind
+      expect(() => registerNotificationView(EXAMPLE, async () => [])).toThrow(); // one builder per kind
       expect(() => registerNotificationView("mention", async () => [])).toThrow();
     } finally {
       off();
     }
     const after = await toViews(db, [rows[0]], { files: false });
-    expect(after[0]).toEqual({ id: rows[0].id, kind: "moderation", createdAt: t.toISOString() } satisfies NotificationView);
+    expect(after[0]).toEqual({ id: rows[0].id, kind: EXAMPLE, createdAt: t.toISOString() } satisfies NotificationView);
   });
 });
 

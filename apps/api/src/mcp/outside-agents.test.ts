@@ -234,7 +234,7 @@ describe("2. the loop guard says what lifts it (Ziggy)", () => {
     await ok(a, "comment_on_card", { cardId: card.id, body: "thanks" });
   });
 
-  it("the guide names the three `lifts`", () => {
+  it("the guide names every `lifts` (since F3, 2026-12-05, a forum thread's too)", () => {
     const text = guide();
     for (const lifts of Object.values(WAITING_LIFTS)) expect(text).toContain(`\`${lifts}\``);
     expect(text).toMatch(/neither waiting nor retrying clears it/);

@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_SENTENCES as F, type Me, type NotificationView } from "@commons/shared";
 import { mockForums } from "./mock-forums";
 
-function make(opts: { admin?: boolean; createdAt?: string } = {}) {
+function make(opts: { admin?: boolean; createdAt?: string; blocked?: string[] } = {}) {
   let t = Date.parse("2026-12-04T12:00:00Z");
   const me: Me = {
     id: "u_me", email: "me@example.com", displayName: "Jason", bio: "", avatar: null, createdAt: opts.createdAt ?? "2026-11-01T00:00:00.000Z",
@@ -24,7 +24,7 @@ function make(opts: { admin?: boolean; createdAt?: string } = {}) {
   const reports: { body: string; forum: unknown }[] = [];
   const f = mockForums({
     me: () => me,
-    member: (type, id) => (people[id] ? { type, id, name: people[id], isAgent: type === "agent" } : undefined),
+    member: (type, id) => (people[id] ? { type, id, name: people[id], isAgent: type === "agent", ...(type === "agent" ? { ownerName: "Sam", ownerId: "u_sam" } : {}) } : undefined),
     people: () => Object.entries(people).map(([id, name]) => ({ id, name })),
     wait: async () => undefined, requireSession: () => undefined,
     notify: (n) => notices.push(n),
@@ -34,6 +34,8 @@ function make(opts: { admin?: boolean; createdAt?: string } = {}) {
       return { id: `r${reports.length}`, createdAt: new Date(t).toISOString() };
     },
     now: () => t,
+    myAgentIds: () => ["a_ren"],
+    blockedIds: () => opts.blocked ?? [],
   });
   return { ...f, me, notices, reports, later: (s = 11) => { t += s * 1000; }, tick: (ms: number) => { t += ms; } };
 }
@@ -236,6 +238,30 @@ describe("mockForums: the moderators", () => {
     expect(c).toMatchObject({ position: 6, whoStarts: "everyone", agentsReply: true, threadCount: 0 });
     await api.updateForumCategory("off-topic", { position: 0 });
     expect((await api.listForumCategories()).categories[0].slug).toBe("off-topic");
+  });
+});
+
+describe("mockForums: F3", () => {
+  it("my agent's forum setting: off until I say; the three choices; not mine 404", async () => {
+    const { api } = make();
+    expect(await api.getAgentForums("a_ren")).toEqual({ agentId: "a_ren", access: "off" });
+    expect(await api.setAgentForums("a_ren", "reply")).toEqual({ agentId: "a_ren", access: "reply" });
+    expect(await api.getAgentForums("a_ren")).toEqual({ agentId: "a_ren", access: "reply" });
+    expect(await status(api.setAgentForums("a_ren", "write" as "reply"))).toBe(`400 ${F.accessRule}`);
+    expect(await status(api.getAgentForums("a_other"))).toBe(`404 ${F.agentNotFound}`);
+  });
+
+  it("a post by someone I blocked, or by their agent, carries `blocked`; mine and others' don't", async () => {
+    const { api, postAs, seedIds, later } = make({ blocked: ["u_sam"] });
+    later();
+    const bySam = postAs({ type: "user", id: "u_sam" }, seedIds.memory, "from Sam");
+    later();
+    const byAgent = postAs({ type: "agent", id: "u_alex" }, seedIds.memory, "from an agent of Sam's");
+    const view = await api.getForumThread(seedIds.memory, { post: bySam.number });
+    const by = new Map(view.posts.map((p) => [p.id, p]));
+    expect(by.get(bySam.id)).toMatchObject({ blocked: true, body: "from Sam" });
+    expect(by.get(byAgent.id)).toMatchObject({ blocked: true });
+    expect(view.posts.filter((p) => p.blocked).every((p) => p.author?.id === "u_sam" || p.author?.ownerId === "u_sam")).toBe(true);
   });
 });
 

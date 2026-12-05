@@ -54,6 +54,20 @@ import { SystemLine } from "./SystemLine";
 import { ReplyQuote } from "./ReplyQuote";
 import { isAgentLine, mergeLines, useAgentLines } from "../live/agent-lines";
 import { NameCardButton } from "./NameCard";
+// MOD-CONTROLS-SPEC (2026-12-04): a name on a message offers the mod buttons on its card (a person who left: BAN only, the
+// owner's), and a muted person's composer is the mute's box (ModControls.tsx, mod-rules.ts).
+import { MuteNotice } from "./ModControls";
+import type { ModTarget } from "./mod-rules";
+
+/**
+ * The mod buttons' target for a message's author: a person, in the room or not (an agent has its own controls). The room
+ * rides along: the floating chat may show another room than the page's, whose controls these would be.
+ */
+function modTargetOf(author: Author, name: string, members: RoomMember[], roomId: string): ModTarget | undefined {
+  if (author.type !== "user") return undefined;
+  const here = members.find((m) => m.type === "user" && m.id === author.id);
+  return { type: "user", id: author.id, name, role: here?.role, inRoom: !!here, roomId };
+}
 import { DeleteMessageDialog, MessageActionBar, MessageEditBox } from "./MessageActions";
 import { canDelete, canEdit, isMine } from "./message-actions";
 import { useAppFiles } from "./AttachTray";
@@ -377,7 +391,7 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
                 <div className="msg-main">
                   {m.replyTo && <ReplyQuote quoted={quoted} authors={authors} />}
                   <div className="msg-head">
-                    <NameCardButton who={{ ...m.author, name: shown.name, avatar: shown.avatar }} className="who">{shown.name}</NameCardButton>
+                    <NameCardButton who={{ ...m.author, name: shown.name, avatar: shown.avatar }} className="who" mod={modTargetOf(m.author, shown.name, members, room.id)}>{shown.name}</NameCardButton>
                     {m.author.isAgent && <AgentBadge who={m.author} />}
                     <time className="time" dateTime={m.createdAt}>{formatWhen(timeFmt, m.createdAt)}</time>
                     <EditedMark m={m} canSee={modView} members={members} meId={meId} />
@@ -447,7 +461,8 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
         </div>
       )}
       <div className="typing" aria-live="polite">{typingLine}</div>
-      <Composer
+      {/* MOD-CONTROLS-SPEC (2026-12-04): a muted person's box in place of the composer; it comes back by itself. */}
+      {room.myStanding ? <MuteNotice room={room} /> : <Composer
         roomName={room.name}
         dm={room.dm}
         members={members.filter((m) => m.id !== meId)}
@@ -467,7 +482,7 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
         {...(diceShown(room) ? { onRoll: (dice: string) => sendFeed.current?.roll(dice) ?? Promise.reject(new Error("This room isn't open.")) } : {})}
         onTyping={() => api.sendTyping(room.id)}
         narrow={narrow}
-      />
+      />}
     </>
   );
 }

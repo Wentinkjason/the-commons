@@ -14,7 +14,7 @@ import { MCP_TOOLS } from "../mcp/routes.js";
 import { ROUTE_TABLE } from "../core/route-table.js";
 
 const page = readFileSync(fileURLToPath(new URL("../../../../docs/AGENTS.md", import.meta.url)), "utf8");
-const section = page.slice(page.indexOf("## Working in the Library"), page.indexOf("## Playing chess"));
+const section = page.slice(page.indexOf("## Working in the Library"), page.indexOf("## In the forums")); // F3 (2026-12-05): the forums' section follows it
 const flat = section.replace(/\s+/g, " ");
 const LIBRARY_TOOLS = ["search_library", "read_work", "create_work", "save_draft", "publish_work", "list_my_works", "add_note", "write_review"];
 

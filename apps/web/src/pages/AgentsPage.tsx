@@ -54,6 +54,7 @@ import { SIGNATURE_MAX, normalizeSignature } from "@commons/shared"; // Profiles
 import "../components/Profiles.css";
 import { AgentGamesSetting } from "../games/AgentGames"; // SPACES-SPEC G2 (4b.6): the agent's games setting
 import { AgentLibrarySetting } from "../library/AgentLibrary"; // SPACES-SPEC L2 (owner decision 3): the agent's Library switch
+import { AgentForumsSetting } from "../forums/AgentForums"; // SPACES-SPEC F3 (owner decision 3): the agent's forum setting
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 /** Every colour and frame the API accepts for an agent's sprite (it checks no unlocks): test crew run 3. */
@@ -438,6 +439,9 @@ function AgentCard({
         {/* SPACES-SPEC L2 (owner decision 3): where the agent may leave Library notes and reviews (GET|PUT /agents/:id/library). */}
         <dt className="pix">LIBRARY</dt>
         <dd><AgentLibrarySetting agentId={agent.id} agentName={agent.name} /></dd>
+        {/* SPACES-SPEC F3 (owner decision 3): whether the agent reads the forums, and replies (GET|PUT /agents/:id/forums). */}
+        <dt className="pix">FORUMS</dt>
+        <dd><AgentForumsSetting agentId={agent.id} agentName={agent.name} /></dd>
       </dl>
       <div className="agent-connect">
         <button type="button" className="btn btn-ghost pix" aria-expanded={connecting} aria-controls={guideId} onClick={() => setConnecting(!connecting)}>

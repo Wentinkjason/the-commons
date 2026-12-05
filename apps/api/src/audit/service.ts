@@ -22,6 +22,8 @@ import { stamp, type Clocked } from "../core/clock.js";
 import { authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, requireMember, type Ctx, type Tx } from "../core/common.js";
 // A cycle with chat/service.ts (it imports saveRevision): functions only, none called while either module loads.
 import { isSystemRow, toView } from "../chat/service.js";
+// MOD-CONTROLS-SPEC section 7: the sanction record behind each moderation row (only moderation/ reads the table).
+import { sanctionFacts } from "../moderation/service.js";
 
 export const DEFAULT_AUDIT_PAGE = 50;
 export const MAX_AUDIT_PAGE = 100;
@@ -87,11 +89,41 @@ async function toEntries(ctx: Ctx, rows: AuditRow[], showIp: (r: AuditRow) => bo
   }));
 }
 
-/** GET /rooms/:id/audit: owner and mods (a member 403, anyone else 404). No IPs, no bodies (audit rows hold none). */
-export async function listRoomAudit(ctx: Ctx, actor: Actor, roomId: string, opts: { before?: string; limit?: number }): Promise<AuditPage> {
+/**
+ * MOD-CONTROLS-SPEC (MC) section 7: `?kind=moderation` returns exactly the room's `room.sanction.*`, `invite.revoke` and
+ * `member.return` rows (normal joins are not in it: they can't be told from a return by invite).
+ */
+const moderationFilter = (roomId: string) => and(
+  eq(auditLog.roomId, roomId),
+  or(like(auditLog.action, "room.sanction.%"), inArray(auditLog.action, ["invite.revoke", "member.return"])),
+)!;
+export const AUDIT_KIND_RULE = "kind is moderation, or none";
+
+/**
+ * GET /rooms/:id/audit: owner and mods (a member 403, anyone else 404). No IPs, no bodies (audit rows hold none).
+ * MC section 7: `kind=moderation` lists the moderation rows instead, each `room.sanction.*` row carrying its sanction's
+ * reason, person, kind and end (moderation/service.ts sanctionFacts: the reason is stored once, on the sanction).
+ */
+export async function listRoomAudit(
+  ctx: Ctx, actor: Actor, roomId: string, opts: { before?: string; limit?: number; kind?: string },
+): Promise<AuditPage> {
   roomId = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   if (actor.type !== "user" || !isModerator(member.role)) throw new HttpError(403, ROOM_AUDIT_MODS_ONLY);
+  if (opts.kind !== undefined && opts.kind !== "moderation") throw new HttpError(400, AUDIT_KIND_RULE);
+  if (opts.kind === "moderation") {
+    const { rows, hasMore } = await page(ctx, moderationFilter(room.id), opts);
+    const entries = await toEntries(ctx, rows, () => false);
+    const ids = rows.flatMap((r) => (r.action.startsWith("room.sanction.") && r.target?.startsWith("sanction:") ? [r.target.slice(9)] : []));
+    const facts = await sanctionFacts(ctx.db, ids);
+    return {
+      entries: entries.map((e) => {
+        const f = e.action.startsWith("room.sanction.") && e.target?.startsWith("sanction:") ? facts.get(e.target.slice(9).toLowerCase()) : undefined;
+        return f ? { ...e, reason: f.reason, subject: f.subject, sanctionKind: f.kind, ...(f.until ? { until: f.until } : {}) } : e;
+      }),
+      hasMore,
+    };
+  }
   const { rows, hasMore } = await page(ctx, roomFilter(room.id), opts);
   return { entries: await toEntries(ctx, rows, () => false), hasMore };
 }

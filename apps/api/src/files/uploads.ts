@@ -35,6 +35,7 @@ import { HttpError } from "../errors.js";
 import { RateLimitError } from "../core/limits.js";
 import { audit, canonId, isUuid, requireMember, shareRoom, type Ctx, type RequestMeta, type RoomRow, type MemberRow } from "../core/common.js";
 import { stamp } from "../core/clock.js";
+import { assertNotMuted } from "../core/access.js";
 import { FILES_QUOTA_LOCK, takeXactLock } from "../chat/service.js";
 import type { FilesRuntime } from "./runtime.js";
 import { readQuotaFacts, roomUsage, startRefusal } from "./quota.js";
@@ -73,6 +74,8 @@ export async function startUpload(ctx: Ctx, rt: FilesRuntime, actor: Actor, room
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   const size = declaredSize(body, rt.limits);
   assertMayAddFiles(room, member);
+  // MOD-CONTROLS-SPEC (2026-12-04): a muted person adds no file (after the room's switch, which keeps its words).
+  await assertNotMuted(ctx.db, roomId, actor, rt.now());
   const slot = rt.starts.hit(actor.id);
   if (!slot.allowed) throw new RateLimitError(slot.retryAfterSec);
   const disk = await rt.readDisk(log);
@@ -83,6 +86,7 @@ export async function startUpload(ctx: Ctx, rt: FilesRuntime, actor: Actor, room
   const id = randomUUID();
   const row = await ctx.db.transaction(async (tx) => {
     await shareRoom(tx, roomId);
+    await assertNotMuted(tx, roomId, actor, rt.now()); // MC: again under the room's KEY SHARE
     await takeXactLock(tx, FILES_QUOTA_LOCK, S.uploadsBusy);
     const facts = await readQuotaFacts(tx, actor, roomId, rt.now().getTime());
     const refused = startRefusal(rt.limits, facts, { isDm: !!room.dmKey }, size, rt.now().getTime());

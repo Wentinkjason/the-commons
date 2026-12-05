@@ -169,6 +169,13 @@
       "when": 1796457411843,
       "tag": "0023_accounts_owner_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796469460201,
+      "tag": "0024_forum_access",
+      "breakpoints": true
     }
   ]
 }

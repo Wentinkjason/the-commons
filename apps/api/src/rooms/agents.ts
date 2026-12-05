@@ -54,7 +54,7 @@ import {
   ROOM_NOT_FOUND,
   type Ctx, type MemberRow, type RequestMeta, type RoomRow,
 } from "../core/common.js";
-import { DEFAULT_AGENT_PERMISSIONS, agentPerms, scopeOf, toPermissionsJson } from "../core/access.js";
+import { DEFAULT_AGENT_PERMISSIONS, agentPerms, assertNotMuted, scopeOf, toPermissionsJson } from "../core/access.js";
 import { nowOf, stamp, type Clocked } from "../core/clock.js";
 import type { Tx } from "../core/names.js";
 import { announceReleased, releaseSeat } from "../boards/release.js";
@@ -343,6 +343,7 @@ export async function addAgentToRoom(
     const settings = agentSettingsOf(locked.settings);
     const refusal = policyRefusal(settings.policy, mine.role);
     if (refusal) throw new HttpError(403, refusal);
+    await assertNotMuted(tx, roomId, actor, nowOf(ctx)); // MC-A1: a muted person brings no agent (after the role rule)
 
     const [already] = await tx.select().from(roomMembers).where(agentMember(roomId, agentId)).limit(1);
     if (already) return { row: already, created: false };
@@ -479,6 +480,7 @@ export async function updateRoomAgent(
   const { member: me } = await requireMember(ctx.db, roomId, actor);
   if (!isModerator(me.role)) throw new HttpError(403, MODS_ONLY_PERMS);
   if (patch.scope === "full" && me.role !== "owner") throw new HttpError(403, OWNER_ONLY_FULL);
+  await assertNotMuted(ctx.db, roomId, actor, nowOf(ctx)); // MC-A1: a muted mod changes no agent
   if (!isUuid(agentId)) throw new HttpError(404, AGENT_NOT_HERE);
   if (!Object.keys(patch).length) throw new HttpError(400, "Nothing to change (post, react, work, scope, muted, blocked)");
 
@@ -493,6 +495,7 @@ export async function updateRoomAgent(
     const myRole = await roleUnderLock(tx, roomId, actor);
     if (!isModerator(myRole)) throw new HttpError(403, MODS_ONLY_PERMS);
     if (patch.scope === "full" && myRole !== "owner") throw new HttpError(403, OWNER_ONLY_FULL);
+    await assertNotMuted(tx, roomId, actor, nowOf(ctx)); // MC-A1: again under the lock
     const [state] = await tx
       .select()
       .from(roomAgentState)
@@ -709,6 +712,8 @@ export async function removeRoomAgent(ctx: Ctx, actor: Actor, roomId: string, ag
     const ownerId = agent?.ownerId ?? state!.ownerUserId;
     const ownsIt = actor.type === "user" && ownerId === actor.id;
     if (!ownsIt && !isModerator(me.role)) throw new HttpError(403, CANT_REMOVE);
+    // MC-A1: a muted mod removes nobody else's agent; taking out one's own is still allowed.
+    if (!ownsIt) await assertNotMuted(tx, roomId, actor, nowOf(ctx));
     if (!membership && (ownsIt || state!.blocked)) throw new HttpError(404, AGENT_NOT_HERE);
 
     let view: RoomMember | null = null;

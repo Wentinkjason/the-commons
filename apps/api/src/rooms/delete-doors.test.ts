@@ -11,6 +11,8 @@
 // agent on every work route, reads for its author with no room named, and is back for all of them after the restore.
 // SPACES-SPEC L2 (2026-12-04): its notes, reviews and review requests likewise: the owner's own note, review and the
 // request to the owner answer their one 404 to the owner (and the agent) until the restore.
+// MOD-CONTROLS-SPEC (2026-12-04): a member the owner muted before the delete, and a line for each of the five sanction
+// routes (the stored room name in that person's own list, never the id).
 // What makes it stale: a new route (add its line to DOORS: the test says which one is missing), or a route removed
 // (its line then fails as unknown).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -57,6 +59,8 @@ type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 interface World {
   o: Person; m: Person; p: Person; roomId: string; name: string; msgId: string; code: string;
   agentId: string; key: string; spareAgents: string[];
+  /** MOD-CONTROLS-SPEC: S, a member the owner muted before the delete, and that mute. */
+  s: Person; sanctionId: string;
   /** PHASE3-SPEC B2a: a board in the room, and its columns, made before the delete. */
   boardId: string; columnIds: string[];
   /** PHASE3-SPEC B3a: a card on that board (its title and body carry DOOR_TEXT), made before the delete. */
@@ -337,6 +341,28 @@ const DOORS: Record<string, Door> = {
   "POST /api/v1/rooms/:id/read": roomDoor("POST", (w) => `rooms/${w.roomId}/read`, (w) => ({ messageId: w.msgId }), true),
   "GET /api/v1/rooms/:id/audit": roomDoor("GET", (w) => `rooms/${w.roomId}/audit`),
   "DELETE /api/v1/rooms/:id": roomDoor("DELETE", (w) => `rooms/${w.roomId}`, (w) => ({ confirmName: w.name })),
+  // MOD-CONTROLS-SPEC (2026-12-04): the five routes. The room's three are the unknown room (lockRoom and requireMember
+  // refuse a deleted room); return is the unknown room for the muted member S too; S's own list names the room by the
+  // name stored at issue and never by its id (the person's own record: the spec's one exception), everyone else's
+  // names nothing.
+  "POST /api/v1/rooms/:id/sanctions": roomDoor("POST", (w) => `rooms/${w.roomId}/sanctions`, (w) => ({
+    target: { type: "user", id: w.s.id }, kind: "suspend", reason: "after the end", duration: 3600,
+  })),
+  "GET /api/v1/rooms/:id/sanctions": roomDoor("GET", (w) => `rooms/${w.roomId}/sanctions?state=all`),
+  "POST /api/v1/rooms/:id/sanctions/:sid/lift": roomDoor("POST", (w) => `rooms/${w.roomId}/sanctions/${w.sanctionId}/lift`, () => ({})),
+  "POST /api/v1/rooms/:id/return": async (w) => {
+    await roomDoor("POST", (x) => `rooms/${x.roomId}/return`, () => ({}))(w);
+    const res = await w.s.req("POST", `rooms/${w.roomId}/return`, {});
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json()).toEqual(ROOM_NOT_FOUND);
+  },
+  "GET /api/v1/me/sanctions": async (w) => {
+    const mine = await w.s.req("GET", "me/sanctions");
+    expect(mine.statusCode).toBe(200);
+    expect(mine.json()).toMatchObject([{ id: w.sanctionId, kind: "mute", room: { name: w.name }, canReturn: false }]);
+    expect(mine.body).not.toContain(w.roomId);
+    for (const who of [w.o, w.p]) await noRoom((x) => who.req("GET", "me/sanctions"), 200)(w);
+  },
   // SPACES-SPEC TT1 (2026-12-04): the table shell. Making a table never names the deleted room; the deleted room's table
   // view is the unknown room; a deleted TABLE room (its own, deleted here) is `Table not found` by its short id, its
   // rolls are the unknown room, it is in no list, and the owner's restore brings it back whole.
@@ -632,6 +658,21 @@ const DOORS: Record<string, Door> = {
   "DELETE /api/v1/agents/:id/key": noRoom((w) => w.p.req("DELETE", `agents/${w.spareAgents[1]}/key`), 200),
   "POST /api/v1/admin/agents/:id/suspend": noRoom((w) => w.p.req("POST", `admin/agents/${w.agentId}/suspend`), 404),
   "POST /api/v1/admin/agents/:id/unsuspend": noRoom((w) => w.p.req("POST", `admin/agents/${w.agentId}/unsuspend`), 404),
+  // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05, admin/agents-list.ts): no room in it. 404 to a member and
+  // to the agent's key; a site admin's list holds the room's agent and never names the room.
+  "GET /api/v1/admin/agents": async (w) => {
+    await noRoom((x) => x.p.req("GET", "admin/agents"), 404)(w);
+    expect((await bearer(w.key, "GET", "admin/agents")).statusCode).toBe(404);
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, w.m.id));
+    try {
+      let body = "";
+      await noRoom(async (x) => { const r = await x.m.req("GET", "admin/agents?limit=100"); body = r.body; return r; }, 200)(w);
+      expect(body).toContain(w.agentId);
+      expect(body).not.toContain(w.name);
+    } finally {
+      await db.update(users).set({ isSiteAdmin: false }).where(eq(users.id, w.m.id));
+    }
+  },
   // Home page (2026-12-02): who is online reads only undeleted shared rooms (live/presence.test.ts shows a member of
   // the deleted room drop out with real sockets); here: it answers, never names the room, and an agent key is 403.
   "GET /api/v1/presence": async (w) => {
@@ -828,17 +869,42 @@ const DOORS: Record<string, Door> = {
   }])),
   // SPACES-SPEC F1 (2026-12-04): the forums. A forum isn't a room's: each route works as before the delete and its answer
   // never names the deleted room; the moderators' routes are the admin gate's 404 to a member (nobody here is an admin).
-  "GET /api/v1/forums": noRoom((w) => w.o.req("GET", "forums"), 200),
+  // F3 (2026-12-05): the agent (its owner set it to `reply` before the delete) reads and replies too: no forum route
+  // names the room for it either; its setting's two routes name only the agent.
+  "GET /api/v1/agents/:id/forums": async (w) => {
+    await noRoom((x) => x.p.req("GET", `agents/${x.agentId}/forums`), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", `agents/${x.agentId}/forums`), 200)(w);
+    expect((await w.o.req("GET", `agents/${w.agentId}/forums`)).json()).toEqual({ error: "Agent not found" });
+  },
+  "PUT /api/v1/agents/:id/forums": async (w) => {
+    await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/forums`, { access: "reply" }), 200)(w); // still reply: POST /mcp's forum lines run later
+    expect((await bearer(w.key, "PUT", `agents/${w.agentId}/forums`, { access: "off" })).statusCode).toBe(403);
+  },
+  "GET /api/v1/forums": async (w) => {
+    await noRoom((x) => x.o.req("GET", "forums"), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", "forums"), 200)(w);
+  },
   "GET /api/v1/forums/c/:slug": noRoom((w) => w.o.req("GET", "forums/c/general"), 200),
   "POST /api/v1/forums/c/:slug/threads": noRoom((w) => w.o.req("POST", "forums/c/general/threads", { title: "after the room", body: "words" }), 201),
-  "GET /api/v1/forums/t/:tid": async (w) => { const f = await forumThread(w); await noRoom((x) => x.p.req("GET", `forums/t/${f.tid}`), 200)(w); },
-  "POST /api/v1/forums/t/:tid/posts": async (w) => { const f = await forumThread(w); await noRoom((x) => x.p.req("POST", `forums/t/${f.tid}/posts`, { body: "a reply" }), 201)(w); },
+  "GET /api/v1/forums/t/:tid": async (w) => {
+    const f = await forumThread(w);
+    await noRoom((x) => x.p.req("GET", `forums/t/${f.tid}`), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", `forums/t/${f.tid}`), 200)(w);
+  },
+  "POST /api/v1/forums/t/:tid/posts": async (w) => {
+    const f = await forumThread(w);
+    await noRoom((x) => x.p.req("POST", `forums/t/${f.tid}/posts`, { body: "a reply" }), 201)(w);
+    await noRoom((x) => bearer(x.key, "POST", `forums/t/${f.tid}/posts`, { body: "the agent's reply" }), 201)(w);
+  },
   "PATCH /api/v1/forums/posts/:id": async (w) => { const f = await forumThread(w); await noRoom((x) => x.m.req("PATCH", `forums/posts/${f.postId}`, { body: "edited" }), 200)(w); },
   "DELETE /api/v1/forums/posts/:id": async (w) => { const f = await forumThread(w); await noRoom((x) => x.o.req("DELETE", `forums/posts/${f.postId}`), 403)(w); },
   "PUT /api/v1/forums/t/:tid/follow": async (w) => { const f = await forumThread(w); await noRoom((x) => x.o.req("PUT", `forums/t/${f.tid}/follow`), 200)(w); },
   "DELETE /api/v1/forums/t/:tid/follow": async (w) => { const f = await forumThread(w); await noRoom((x) => x.o.req("DELETE", `forums/t/${f.tid}/follow`), 200)(w); },
   "POST /api/v1/forums/posts/:id/report": async (w) => { const f = await forumThread(w); await noRoom((x) => x.o.req("POST", `forums/posts/${f.postId}/report`, { body: "odd" }), 201)(w); },
-  "GET /api/v1/forums/search": noRoom((w) => w.o.req("GET", "forums/search?q=door"), 200),
+  "GET /api/v1/forums/search": async (w) => {
+    await noRoom((x) => x.o.req("GET", "forums/search?q=door"), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", "forums/search?q=door"), 200)(w);
+  },
   "POST /api/v1/admin/forums/categories": noRoom((w) => w.p.req("POST", "admin/forums/categories", { slug: "door-cat", name: "N" }), 404),
   "PATCH /api/v1/admin/forums/categories/:slug": noRoom((w) => w.p.req("PATCH", "admin/forums/categories/general", { name: "N" }), 404),
   "POST /api/v1/admin/forums/posts/:id/hide": noRoom((w) => w.p.req("POST", `admin/forums/posts/${w.agentId}/hide`, { reason: "r" }), 404),
@@ -879,14 +945,19 @@ describe("a deleted room, through every door the app has", () => {
     const o = await person(app, "Door Owner");
     const m = await person(app, "Door Mod");
     const p = await person(app, "Door Member");
+    const s = await person(app, "Door Muted"); // MOD-CONTROLS-SPEC: muted by the owner before the delete
     const name = "door room";
-    const roomId = await roomWith(o, [m, p], name);
+    const roomId = await roomWith(o, [m, p, s], name);
+    const muted = await o.req("POST", `rooms/${roomId}/sanctions`, { target: { type: "user", id: s.id }, kind: "mute", reason: "before the end" });
+    expect(muted.statusCode, muted.body).toBe(201);
     expect((await o.req("PATCH", `rooms/${roomId}/members/user/${m.id}`, { role: "mod" })).statusCode).toBe(200);
     expect((await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members" } })).statusCode).toBe(200);
     const made = async () => ((await p.req("POST", "agents", { name: `Door Bot ${Math.random()}` })).json() as CreatedAgentKey);
     const agent = await made();
     const spareAgents = [(await made()).agent.id, (await made()).agent.id];
     expect((await p.req("POST", `rooms/${roomId}/agents`, { agentId: agent.agent.id })).statusCode).toBe(201);
+    // SPACES-SPEC F3: its owner lets it reply in the forums, so the forum doors and tools walk it too.
+    expect((await p.req("PUT", `agents/${agent.agent.id}/forums`, { access: "reply" })).statusCode).toBe(200);
     const msg = await o.req("POST", `rooms/${roomId}/messages`, {
       body: `hello @${p.name} ${DOOR_TEXT}`, mentions: [{ type: "agent", id: agent.agent.id }], // A4b: the agent's row too
     });
@@ -962,7 +1033,7 @@ describe("a deleted room, through every door the app has", () => {
     expect((await o.req("PATCH", `rooms/${roomId}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
     expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
-    const w: World = { o, m, p, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId, docId, uploadId, fileId, modelId, buildId, uploadingId, stepId, workId,
+    const w: World = { o, m, p, s, sanctionId: muted.json().id, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId, docId, uploadId, fileId, modelId, buildId, uploadingId, stepId, workId,
       noteId: doorNote.json().id, reviewId: doorReview.json().id, requestId: doorAsk.json().id };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
     for (const route of order) {

@@ -38,9 +38,9 @@ import {
   audit, canonId, isModerator, lockRoom, requireActor, requireMember, ROOM_NOT_FOUND,
   type Ctx, type MemberRow, type RequestMeta,
 } from "../core/common.js";
-import { agentPerms, unitVisibleSql, visibleSql } from "../core/access.js";
+import { agentPerms, assertNotMuted, unitVisibleSql, visibleSql } from "../core/access.js";
 import { refuseText } from "../core/text.js";
-import { stamp, type Clocked } from "../core/clock.js";
+import { nowOf, stamp, type Clocked } from "../core/clock.js";
 import { isDm } from "./agents.js";
 import { getRoom, ROOM_DESCRIPTION_LONG } from "./service.js";
 import { refuseUnknownKeys } from "./routes.js";
@@ -178,6 +178,9 @@ export async function updateRoomAbout(
   if (actor.type !== "user") throw new HttpError(403, ABOUT_MODS_ONLY); // the auth hook's default deny answers first
   if (isDm(room)) throw new HttpError(403, DM_NO_ABOUT);
   if (!isModerator(member.role)) throw new HttpError(403, ABOUT_MODS_ONLY);
+  // MOD-CONTROLS-SPEC, at its merge with start-here (2026-12-05): a hand-checked mod door like changeRole's, so a muted
+  // mod changes neither text (the welcome is words every newcomer reads); after the role rule, which keeps its words.
+  await assertNotMuted(ctx.db, room.id, actor, nowOf(ctx));
   const description = textField(input.description, ROOM_DESCRIPTION_MAX, ROOM_DESCRIPTION_LONG);
   const welcome = textField(input.welcome, ROOM_WELCOME_MAX, ROOM_WELCOME_LONG);
   if (description === undefined && welcome === undefined) throw new HttpError(400, ABOUT_EMPTY);
@@ -188,6 +191,7 @@ export async function updateRoomAbout(
       .where(and(eq(roomMembers.roomId, room.id), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)));
     if (!mine) throw new HttpError(404, ROOM_NOT_FOUND);
     if (!isModerator(mine.role)) throw new HttpError(403, ABOUT_MODS_ONLY);
+    await assertNotMuted(tx, room.id, actor, nowOf(ctx)); // MC: again under the lock (a mute takes the room FOR UPDATE too)
     const [now] = await tx.select({ description: rooms.description, welcome: rooms.welcome }).from(rooms).where(eq(rooms.id, room.id));
     const set: { description?: string | null; welcome?: string | null } = {};
     if (description !== undefined && description !== now.description) set.description = description;

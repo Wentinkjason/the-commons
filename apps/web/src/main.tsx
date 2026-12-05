@@ -21,6 +21,8 @@
 // SPACES-SPEC F2 (2026-12-04): /forums, /forums/search, /forums/c/:slug, /forums/t/:tid and /forums/t/:tid/:postNo
 // (HomePage forums); the profile hub's /u/:id/forums and /agent/:id/forums (forums/ForumsTab.tsx); /admin/forums (the
 // moderators' categories and deleted threads, forums/ForumAdmin.tsx).
+// Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): /admin/agents, the site admin's list of agents with SUSPEND
+// and UNSUSPEND (admin/AdminAgentsPage.tsx); anyone else sees the not-found page.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -50,6 +52,7 @@ import { AdminInvitesPage } from "./admin/AdminInvitesPage";
 import { AdminReportsPage } from "./admin/AdminReportsPage";
 import { AdminNumbersPage } from "./admin/AdminNumbersPage";
 import { AdminFilesPage } from "./admin/AdminFilesPage"; // UPLOADS-SPEC F1g: /admin/files
+import { AdminAgentsPage } from "./admin/AdminAgentsPage"; // d-20261203-052254 item 1: /admin/agents
 import { installDropGuard } from "./components/composer-pictures";
 import { ErrorBoundary } from "./home/ErrorBoundary"; // outside review 2026-12-02, M24: a render error shows the error page
 
@@ -81,6 +84,7 @@ function App() {
         <Route path="/agent/:id/library" element={<RequireAuth><AgentLibraryPage /></RequireAuth>} />
         <Route path="/admin/numbers" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />
         <Route path="/admin/files" element={<RequireAuth><AdminFilesPage /></RequireAuth>} />
+        <Route path="/admin/agents" element={<RequireAuth><AdminAgentsPage /></RequireAuth>} />
         <Route path="/admin/forums" element={<RequireAuth><ForumAdminPage /></RequireAuth>} />
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
         {/* PHASE3-SPEC B2b: a room's board (the oldest live one, or the offer to make one, without an id). */}

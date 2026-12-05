@@ -16,6 +16,7 @@ import { files } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, publish, shareRoom, type Ctx, type RequestMeta } from "../core/common.js";
 import { stamp } from "../core/clock.js";
+import { assertNotMuted } from "../core/access.js";
 import type { FilesRuntime } from "./runtime.js";
 import { fileForActor } from "./access.js";
 import { fileViewFor, type FileRow } from "./views.js";
@@ -61,6 +62,8 @@ export async function describeFile(
   const reader = { actor, role: found.member.role as RoomRole };
   const first = found.file;
   if (first.uploaderType !== actor.type || first.uploaderId !== actor.id) throw new HttpError(403, S.onlyUploaderDescribes);
+  // MOD-CONTROLS-SPEC (2026-12-04): a muted person edits nothing the room sees, a picture's description included.
+  await assertNotMuted(ctx.db, first.roomId!, actor, rt.now());
   const text = altOf(body, rt.limits);
   if (!inWindow(first, rt)) throw new HttpError(409, S.describeWindow);
   if ((first.alt ?? "") === text) return fileViewFor(first, reader, rt.limits, rt.now()); // same value: nothing written
@@ -72,6 +75,7 @@ export async function describeFile(
       if (e instanceof HttpError && e.status === 404) throw notFound();
       throw e;
     }
+    await assertNotMuted(tx, first.roomId!, actor, rt.now()); // MC: again under the room's KEY SHARE
     const [row] = await tx.select().from(files)
       .where(and(eq(files.id, first.id), eq(files.state, "ready"), isNull(files.heldAt)))
       .for("update");

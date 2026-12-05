@@ -5,12 +5,13 @@
 // have had to change the hub and the parameter type after all, which the spec promised it would not.
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite, a fake socket, no port). It was red while the hub
 // skipped people.
-// What makes it stale: M2b landing (then a muted person's typing is refused here, and this grows that case), or the
-// typing gate moving out of live/hub.ts.
+// MOD-CONTROLS-SPEC MC-A1 (2026-12-04): landed; a muted person's typing refused, and the gate's one read per 3 s, are
+// moderation/typing.test.ts. This test's person is now a real member (the gate reads the member row).
+// What makes it stale: the typing gate moving out of live/hub.ts.
 import { EventEmitter } from "node:events";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Db } from "../db/index.js";
-import { users } from "../db/schema.js";
+import { roomMembers, rooms, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { AgentLimits } from "../core/limits.js";
 import type { Ctx } from "../core/common.js";
@@ -60,7 +61,11 @@ describe("the hub's typing gate calls assertCan with the ids M2b needs", () => {
       const me = { type: "user" as const, id: u.id };
       const sock = new FakeSocket();
       hub.attach(sock as never, me);
-      const roomId = "55555555-5555-4555-8555-555555555555";
+      // MC-A1 (2026-12-04): the gate reads the member row too (a socket whose row is gone loses the room), so the person
+      // is a real member of a real room here.
+      const [room] = await db.insert(rooms).values({ name: "typing gate", createdBy: u.id }).returning();
+      await db.insert(roomMembers).values({ roomId: room.id, memberType: "user", memberId: u.id, role: "owner" });
+      const roomId = room.id;
       bus.publish({ event: "member.joined", roomId, data: { ...me }, at: now.toISOString() }); // subscribes the socket
       sock.emit("message", Buffer.from(JSON.stringify({ op: "typing", roomId })));
       for (let i = 0; i < 100 && !typed.length; i++) await new Promise((r) => setTimeout(r, 10));

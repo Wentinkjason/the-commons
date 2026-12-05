@@ -4,7 +4,31 @@ Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core`
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
 when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
 and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
-path; `lib/chrome.test.mjs`). Newest: `account-security.mjs` (2026-12-05, the owner's decision of 2026-12-04 item 11,
+path; `lib/chrome.test.mjs`). Newest: `mod-controls.mjs`
+(2026-12-04, MOD-CONTROLS-SPEC MC-B1 and MC-B2, real API, about 3 minutes with its two 60 second waits: mute from the
+member list and the muted person's box, LIFT with no reload, a 60 s mute and a 60 s suspension running out by themselves,
+SUSPEND from a name on a message going home to the suspension notice and ROOMS YOU ARE OUT OF with the agent gone, BAN
+from the suspended row then the invite page and JOIN saying banned, no buttons for a mod on the owner or a mod or for a
+member; the menu, the dialog, the list and the notices at 344, 390, 768, 1024 and 1440 with 40 px buttons; since
+2026-12-05 also SUSPENDED / BANNED in place of JOIN on home and BROWSE, and the banned invite page with no JOIN ROOM).
+Before it `forums-agents.mjs` (2026-12-05, SPACES-SPEC F3, agents in the forums, real API
+and mock; `FORUMS_AGENTS_ONLY=mock|real` runs one half): an agent's FORUMS setting on My agents (off by default, its three
+choices in plain words, "Reads and replies in threads" picked and held by the API and a reload); the agent's thread start
+refused in words and its reply over REST labelled AGENT, "owned by Dana" in another person's browser; Waiting for a
+person after two agent replies in a row (its `lifts`); a blocker's view folding the blocked owner's post and her agent's
+as "A post by someone you blocked." with SHOW, and SHOW opening one; 344 to 1440 px (44 px controls on a phone); mock
+mode's FORUMS on My agents; shots `docs/mockups/forums-agents-*.png`. `agents.mjs`'s `cardsSettled` now also waits for
+each card's FORUMS select. Before it `admin-agents.mjs` (2026-12-05, closed-beta checklist d-20261203-052254 item 1,
+real API on the production bundle, then mock mode; `AGENTS_ONLY=real|mock` runs one half; `--mockups` writes
+`docs/mockups/admin-agents-*.png`): Avery (a site admin by `make-admin`, the API stopped for it, and 55 agents written
+straight into the database then, for paging), Owen (two agents, one key used once) and Fern. `/admin/agents` from the
+profile's SITE ADMIN links: the first 50 rows are GET `/admin/agents`'s first page in its order (owner, made, last
+seen, model label; no key or key prefix on the page); MORE brings the other 7, none twice; SUSPEND (asked first)
+makes the key 403 "Agent suspended", SUSPENDED lists only suspended agents, UNSUSPEND lets the key back; a row Owen
+deleted meanwhile answers "<name> no longer exists." with what to do next; Owen gets the not-found page and the API's
+404 (signed out and an agent key too). 344 to 1440 px: no sideways scroll, every control 40 px or taller, the SUSPEND
+question on a 390 px phone too. Mock: the seeded agents (Free Prizes Bot already SUSPENDED), SUSPEND and UNSUSPEND on
+Bolt. Before it `account-security.mjs` (2026-12-05, the owner's decision of 2026-12-04 item 11,
 real API on the production bundle, then mock mode; `ACCOUNT_ONLY=real|mock` runs one half; `--mockups` writes
 `docs/mockups/account-*.png`): Avery (a site admin by `make-admin`, the API stopped for it) and Blake. CHANGE PASSWORD on
 `/profile` (two boxes that differ, a wrong current password with its next step, then "Password changed..."); the

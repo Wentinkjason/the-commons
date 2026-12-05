@@ -166,3 +166,43 @@ describe("bell: turn notices", () => {
     expect(s.items.map((x) => x.id)).toEqual(["t2", "m", "x"]);
   });
 });
+
+// The MOD-CONTROLS merge (2026-12-05): `moderation` rows (each mute, change, lift a new row) go through the same three
+// rules as every kind: a first page read before a live one keeps it; the same id again, changed, replaces it in place;
+// and a turn's `replaces` takes only the row it names, never a moderation row beside it, on a first page or a later one.
+describe("bell: moderation notices keep the three rules", () => {
+  const mod = (id: string, createdAt: string, extra: Partial<NotificationView> = {}): NotificationView => ({
+    id, kind: "moderation", createdAt, roomId: "r1", roomName: "shop", sanctionId: "s1", sanctionKind: "mute",
+    sanctionWhat: "issued", byRole: "mod", reason: "Spam", ...extra,
+  });
+  const turn = (id: string, createdAt: string, replaces?: string): NotificationView => ({
+    id, kind: "match.turn", matchId: "ABCDEFGH", turn: 2, createdAt, ...(replaces ? { replaces } : {}),
+  });
+  const first = (s: BellState, items: NotificationView[], unread: number, hasMore = false) =>
+    reduceBell(s, { type: "page", page: { notifications: items, unread, hasMore }, append: false });
+
+  it("a first page read before a live mute keeps the mute in the list and the count", () => {
+    let s = first(EMPTY_BELL, [n("m0", "hi")], 1);
+    s = reduceBell(s, { type: "live", n: mod("x1", "2026-12-01T11:00:00Z") });
+    s = first(s, [n("m0", "hi")], 1); // answered from before the mute was written
+    expect([s.items.map((x) => x.id), s.unread]).toEqual([["x1", "m0"], 2]);
+  });
+
+  it("the same moderation row again, changed (read since, or ended), replaces it in place, counted once", () => {
+    let s = first(EMPTY_BELL, [mod("x1", "2026-12-01T11:00:00Z"), n("m0", "hi")], 2);
+    s = reduceBell(s, { type: "live", n: mod("x1", "2026-12-01T11:00:00Z", { endedHow: "lifted" }) });
+    expect(s.items.map((x) => [x.id, x.endedHow ?? null])).toEqual([["x1", "lifted"], ["m0", null]]);
+    expect(s.unread).toBe(2);
+  });
+
+  it("a lift is a new row beside the mute's; a turn's `replaces` takes the old turn only, live, on a first page and on a later page", () => {
+    let s = first(EMPTY_BELL, [turn("t1", "2026-12-01T10:30:00Z"), mod("x1", "2026-12-01T10:00:00Z")], 2, true);
+    s = reduceBell(s, { type: "live", n: mod("x2", "2026-12-01T11:00:00Z", { sanctionWhat: "lifted" }) });
+    s = reduceBell(s, { type: "live", n: turn("t2", "2026-12-01T11:05:00Z", "t1") });
+    expect([s.items.map((x) => x.id), s.unread]).toEqual([["t2", "x2", "x1"], 3]);
+    s = first(s, [turn("t1", "2026-12-01T10:30:00Z"), mod("x1", "2026-12-01T10:00:00Z")], 2, true); // read before both
+    expect(s.items.map((x) => x.id)).toEqual(["t2", "x2", "x1"]);
+    s = reduceBell(s, { type: "page", page: { notifications: [turn("t1", "2026-12-01T10:30:00Z"), mod("x0", "2026-12-01T09:00:00Z")], unread: 3, hasMore: false }, append: true });
+    expect(s.items.map((x) => x.id)).toEqual(["t2", "x2", "x1", "x0"]);
+  });
+});

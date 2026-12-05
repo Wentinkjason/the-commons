@@ -49,7 +49,7 @@ import type { Db } from "../db/index.js";
 import { agents, roomMembers, rooms, users, workNotes, workReviewRequests, workReviews, works, workVersions } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, canonId, isUuid, keyOf, loadAuthors, shareRoom, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
-import { assertCan, scopeOf } from "../core/access.js";
+import { assertCan, assertNotMutedInAny, scopeOf } from "../core/access.js";
 import { isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { limitKey, type Slot } from "../core/limits.js";
@@ -733,6 +733,16 @@ async function candidatesFor(ctx: Ctx, asker: Actor, w: WorkRow): Promise<WorkAu
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).slice(0, LIBRARY_LIMITS.requestCandidatesMax);
 }
 
+/** The rooms among `roomIds` that `member` is in (live rooms only), in ascending id. */
+async function roomsWithMember(db: Db | Tx, roomIds: readonly string[], member: Actor): Promise<string[]> {
+  if (!roomIds.length) return [];
+  const rows = await db.select({ id: roomMembers.roomId }).from(roomMembers)
+    .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt)))
+    .where(and(inArray(roomMembers.roomId, [...roomIds]), eq(roomMembers.memberType, member.type), eq(roomMembers.memberId, member.id)))
+    .orderBy(asc(roomMembers.roomId));
+  return [...new Set(rows.map((r) => r.id))];
+}
+
 /** GET /works/:wid/review-requests: the author side every request (and a person whom they may ask); others theirs. */
 export async function listReviewRequests(ctx: Ctx, viewer: Actor, wid: string): Promise<ReviewRequestsPage> {
   const { work } = await readable(ctx.db, viewer, wid);
@@ -767,6 +777,11 @@ export async function askForReview(ctx: Ctx, actor: Actor, wid: string, req: Ask
       : await ctx.db.select({ id: agents.id }).from(agents).where(and(eq(agents.id, member.id), sql`${agents.status} <> 'deleted'`)).limit(1)
     : [];
   if (!shares || !alive) throw new HttpError(404, S.memberNotFound);
+  // MOD-CONTROLS-SPEC (the coordinator's decision at the merge, 2026-12-05): a request to a member of a room I'm muted in
+  // is speech into that room: 403 in the mute's words. Asked only after the 404 above, so an id that names nobody (or
+  // nobody I share a room with) reads exactly what it read before; again under the rooms' KEY SHARE in the write.
+  const sharedRooms = await roomsWithMember(ctx.db, myRooms, member);
+  await assertNotMutedInAny(ctx.db, sharedRooms, actor, nowOf(ctx));
   const st = await memberStanding(ctx.db, pre.work, member);
   if (!st.reads) throw new HttpError(403, member.type === "agent" ? S.requestAgentCantRead : S.requestPersonCantRead);
   if (st.agentOff) throw new HttpError(403, S.requestAgentOff);
@@ -774,6 +789,12 @@ export async function askForReview(ctx: Ctx, actor: Actor, wid: string, req: Ask
   let out: Written<ReviewRequestRow>;
   try {
     out = await ctx.db.transaction(async (tx) => {
+      // MC: the shared rooms FOR KEY SHARE first (LOCK ORDER step 1, ascending id, one statement), then the mute again: a
+      // mute takes its room FOR UPDATE, so one that committed since the check above is seen here and none commits meanwhile.
+      if (sharedRooms.length) {
+        await tx.select({ id: rooms.id }).from(rooms).where(inArray(rooms.id, sharedRooms)).orderBy(asc(rooms.id)).for("key share");
+        await assertNotMutedInAny(tx, sharedRooms, actor, nowOf(ctx));
+      }
       if (member.type === "agent") await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, member.id)).for("key share");
       const { work: w } = await readable(tx, actor, wid, { lock: true });
       const v = await newestLive(tx, w);

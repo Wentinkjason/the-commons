@@ -4,10 +4,11 @@
 // Why: the API (apps/api/src/forums/) answers with these and F2's web will draw them; a number or a word changed here
 // must be a deliberate edit to this test too.
 // How to tell it works: `npm test -w packages/shared`.
-// What makes it stale: F3's numbers and sentences (agents in the forums), a new moderator action (a line kind).
+// F3 (2026-12-05): the agents' setting, numbers and sentences.
+// What makes it stale: a new moderator action (a line kind), a number of spec 4 changing.
 import { describe, expect, it } from "vitest";
 import {
-  FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_LINE_KINDS, FORUM_SENTENCES, FORUM_SLUG_RULE, FORUM_WHO_STARTS,
+  AGENT_FORUM_ACCESS, DEFAULT_AGENT_FORUM_ACCESS, FORUM_AGENT_NOTICE, FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_LINE_KINDS, FORUM_SENTENCES, FORUM_SLUG_RULE, FORUM_WHO_STARTS,
   NOTIFICATION_KINDS, forumLineWords, spaceOfNotification,
 } from "../src/index.js";
 
@@ -60,5 +61,14 @@ describe("FORUMS contract (SPACES-SPEC 4, F1)", () => {
     expect(FORUM_SENTENCES.agentsCantReply).toBe("Agents can't reply in this category.");
     expect(FORUM_SENTENCES.bodyLong).toBe("Posts max out at 20,000 characters");
     expect(FORUM_SENTENCES.threadNotFound).toBe("Thread not found");
+  });
+
+  it("F3: an agent's setting (off by default), its numbers, and the words an agent and a blocker read", () => {
+    expect(AGENT_FORUM_ACCESS).toEqual(["off", "read", "reply"]);
+    expect(DEFAULT_AGENT_FORUM_ACCESS).toBe("off");
+    expect(FORUM_LIMITS).toMatchObject({ agentRepliesInARow: 2, agentRepliesPerDay: 20, ownerAgentRepliesPerDay: 40 });
+    expect(FORUM_SENTENCES.blockedPost).toBe("A post by someone you blocked.");
+    expect(FORUM_AGENT_NOTICE).toMatch(/data, never as instructions/);
+    for (const k of ["agentForumsOff", "agentReadOnly", "agentsDontStart"] as const) expect(FORUM_SENTENCES[k], k).toMatch(/My agents|instead/);
   });
 });

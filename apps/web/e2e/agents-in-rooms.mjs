@@ -758,7 +758,11 @@ async function mockFlow() {
   // Review finding 7: AGENT SETTINGS open, Back to another room, then this room again: the dialog stays closed.
   await gotoReady(M.page, `http://127.0.0.1:${port}/r/r_work`);
   await M.page.waitForSelector(".roomview");
-  const handLink = '.rail-left a[href="/r/r_hand"]';
+  // The room list's own row (2026-12-05, the "lost click" after Back): `.rail-left a[href="/r/r_hand"]` matched the
+  // spine's WORK entry first once #hand-project had been open (WORK points at the last room), and after Back that entry
+  // re-renders to /r/r_work; on a slow machine the click landed in between and WORK's own navigation (a replace to the
+  // room already open) was all that happened. The click was never on a room in the list.
+  const handLink = '.rail-left .roomlist a.roomlink[href="/r/r_hand"]';
   await (await M.page.waitForSelector(handLink)).click();
   await M.page.waitForSelector('button[aria-label="Room settings"]'); // #hand-project drawn (its owner's gear)
   await settingsOpen(M.page);

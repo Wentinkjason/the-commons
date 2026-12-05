@@ -9,6 +9,7 @@
 import type { PublicRoom, Room } from "@commons/shared";
 import type { CommonsApi } from "../api/client";
 import { publicJoinGoneHelp } from "../components/refusal-help";
+import { modRefusalHelp } from "../components/mod-rules";
 
 export type JoinOutcome = { ok: true; room: Room } | { ok: false; gone: boolean; message: string; next?: string };
 
@@ -20,6 +21,11 @@ export async function joinPublicRoom(api: Pick<CommonsApi, "joinRoom">, r: Pick<
     if (gone) {
       const help = publicJoinGoneHelp(r.name);
       return { ok: false, gone, message: help.text, next: help.next };
+    }
+    // MOD-CONTROLS-SPEC (2026-12-04): a suspended or banned person's JOIN: the API's words, and the next line.
+    if ((err as { status?: number }).status === 403 && err instanceof Error) {
+      const help = modRefusalHelp(403, err.message);
+      return { ok: false, gone, message: help.text, ...(help.next ? { next: help.next } : {}) };
     }
     return { ok: false, gone, message: err instanceof Error ? err.message : "Couldn't join the room." };
   }

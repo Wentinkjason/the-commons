@@ -65,7 +65,12 @@ describe("test crew run 3, bug 3: unknown body keys are refused on every write r
       const filesOff = FILE_ROUTES.some((f) => f.method === r.method && f.url === r.url) && res.statusCode === 404 && res.json().error === "Not found";
       // MODEL-DOCS-SPEC CAD1a: the same for the model routes (models off here); CAD1c gives each its body schema.
       const modelsOff = isModelRoute(r.method, r.url) && res.statusCode === 404 && res.json().error === "Not found";
-      if (!ok && !agentOnly && !filesOff && !modelsOff) missed.push(`${r.method} ${r.url}: ${res.statusCode} ${res.body}`);
+      // MOD-CONTROLS-SPEC (2026-12-04): issuing and lifting a sanction check their body in the service, AFTER the room's
+      // 404 and the role's 403 (MC section 8's order of checks), with the same words; this walk's room doesn't exist, so
+      // they answer the room's 404 here. Their unknown keys are 400 `Unknown field: ...` in moderation/mute.test.ts.
+      const modOrder = (r.url === "/api/v1/rooms/:id/sanctions" || r.url === "/api/v1/rooms/:id/sanctions/:sid/lift")
+        && res.statusCode === 404 && res.json().error === "Room not found";
+      if (!ok && !agentOnly && !filesOff && !modelsOff && !modOrder) missed.push(`${r.method} ${r.url}: ${res.statusCode} ${res.body}`);
     }
     expect(missed).toEqual([]);
   });

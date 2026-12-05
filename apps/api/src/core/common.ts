@@ -34,6 +34,14 @@
 //      rows FOR SHARE, the actor's included.
 //   3. Then room_agent_state and room_members rows, in any order: every transaction that contends for them holds
 //      step 1's lock on their room, so they are never fought over by two transactions at once.
+//      MOD-CONTROLS-SPEC (2026-12-04, moderation/): issuing, lifting and returning take the room FOR UPDATE (lockRoom)
+//      before any write; invite accept and public join keep their own room read (FOR KEY SHARE) and read the bar after
+//      it. Inside any of them the order is always: the person's room_sanctions rows (the tidy of run-out rows, the end
+//      of a replaced one, the insert), then their room_member_state row (the saved seat: written by a suspension or ban,
+//      taken and deleted by a return, accept or join), then the member rows (a suspension or ban's removeSeat: theirs,
+//      then their agents'), then B5's and T2a's releases (3b, 3d). A ban's cancelled invites are single-row UPDATEs of
+//      the invite rows, outside the chain (an accept takes its invite's use only after its room KEY SHARE, which the
+//      ban's FOR UPDATE excludes). core/lock-order.test.ts ranks room_sanctions 2.3 and room_member_state 2.6.
 //   3b. PHASE3-SPEC B2a (2026-12-02, boards/service.ts): BOARD rows, after the room (step 1: FOR KEY SHARE, or FOR NO KEY
 //      UPDATE to create or restore a board, so creates queue and the 20-board cap holds) and after the caller's member
 //      row is read again (a plain read: step 1's lock already keeps every writer of member rows out): `SELECT ... FROM
@@ -85,7 +93,9 @@
 //      SHARE first when the work is room-stage (step 1, the member row then read again plainly), then the agent rows it
 //      involves (the writing agent, so its Library switch holds while it writes, and the agents it notifies) FOR SHARE in
 //      ascending id (step 2), then its works row FOR UPDATE, then its own rows, notifications and audit (step 4). A review
-//      request takes the asked agent's row FOR KEY SHARE (step 2), then the works row FOR UPDATE. Deletes, hide and unhide
+//      request takes the rooms the asker shares with the asked member FOR KEY SHARE (step 1, one statement in ascending id;
+//      MOD-CONTROLS, decided at its merge 2026-12-05: the asker's mute in them is asked again there), then the asked
+//      agent's row FOR KEY SHARE (step 2), then the works row FOR UPDATE. Deletes, hide and unhide
 //      and a request's close touch only their own row (step 4).
 //   3f. SPACES-SPEC F1 (2026-12-04, forums/service.ts, forums/mod.ts): FORUM rows, outside the room chain (a forum isn't
 //      a room's: no room, agent, standing, member, board, doc or table row is ever taken). In this order, each only when
@@ -97,6 +107,11 @@
 //      taken under it), then the forum_posts row FOR NO KEY UPDATE (an edit, a delete, a hide: the lock its UPDATE takes
 //      anyway, which never waits for the KEY SHARE a reply's quote takes on it). After them only step-4 rows: posts,
 //      revisions, lines, follows, link_refs, notifications, audit. core/lock-order.test.ts "the forums" checks it.
+//      SPACES-SPEC F3 (2026-12-05): an agent's reply, edit or delete first takes its own agents row FOR SHARE (step 2:
+//      its owner's forum setting holds while it writes; PUT /agents/:id/forums's UPDATE waits for it), then the thread
+//      and post rows as above; it never takes a users row (an agent has no first day). The agents a post notifies are
+//      read plainly (their setting decides whether they are told; a change racing the post is benign: their notices
+//      read closed while they are off).
 //   4. Last, rows the transaction creates or that nothing else holds: messages, message_mentions, notifications,
 //      reactions, audit_log (implicit FOR KEY SHARE from those inserts' foreign keys lands on rows steps 1-2 already
 //      hold, or on users rows, see below).

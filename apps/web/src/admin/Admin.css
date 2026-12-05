@@ -79,3 +79,21 @@
 @media (max-width: 560px) {
   .adm-reset-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* /admin/agents (closed-beta checklist d-20261203-052254 item 1, AdminAgentsPage.tsx): the site admin's list of agents
+   with SUSPEND / UNSUSPEND. Every control 40 px or taller at every width (e2e/admin-agents.mjs checks 344, 390, 768,
+   1024 and 1440 px: no sideways scroll, every control within the width). */
+.aa-nav { flex-wrap: wrap; gap: 4px 14px; }
+.aa-page .small-link { display: inline-flex; align-items: center; min-height: 40px; }
+.aa-page .btn, .aa-page .ra-btn { min-height: 40px; }
+.aa-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.aa-name strong { overflow-wrap: anywhere; }
+.aa-state.aa-off { color: var(--pink); }
+.aa-item.aa-suspended { border-color: var(--pink); }
+.aa-item .ra-confirm { margin-top: 4px; }
+.aa-item .ra-confirm p { margin: 0 0 8px; font-size: 13px; overflow-wrap: anywhere; }
+.aa-act { min-width: 120px; }
+.aa-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+@media (max-width: 480px) {
+  .aa-act { align-self: stretch; }
+}

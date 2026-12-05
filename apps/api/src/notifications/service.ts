@@ -87,11 +87,13 @@ export function recipientWhere(actor: Actor): SQL {
 export type NotificationViewBuilder = (db: Db, rows: NotificationRow[], opts: NotificationViewOpts) => Promise<NotificationView[]>;
 /**
  * What a builder may need from the app beyond its database: whether files are on (ctx.files; item 6, 2026-12-03), and
- * (2026-12-05, dm.request's lapse) the app clock's time now (absent: the real time).
+ * the app clock's time, for a view that says whether something has run out by now (MOD-CONTROLS-SPEC 2026-12-04: the
+ * moderation rows; 2026-12-05: dm.request's lapse); absent in tests that build views by hand, which then read the real
+ * time. (Both slices added the same `now`; merged 2026-12-05.)
  */
 export interface NotificationViewOpts { files: boolean; now?: Date }
 /** The options for this app's views, from its ctx. */
-export const viewOptsOf = (ctx: Pick<Ctx, "files" | "now">): NotificationViewOpts => ({ files: !!ctx.files, now: nowOf(ctx) });
+export const viewOptsOf = (ctx: Pick<Ctx, "files"> & { now?: Ctx["now"] }): NotificationViewOpts => ({ files: !!ctx.files, now: nowOf(ctx) });
 const viewBuilders = new Map<string, NotificationViewBuilder>();
 
 /** Register the view builder for `kind`; returns its unregister function. One builder a kind. */

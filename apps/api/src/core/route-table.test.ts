@@ -187,18 +187,19 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     }
   });
 
-  it("SPACES-SPEC F1's rows: every forum route is people only; the /admin/forums routes are flagged (the admin gate's 404); none asks a verb", () => {
+  it("SPACES-SPEC F1's and F3's rows: every forum route reaches agents (their owner's setting decides) but REPORT and setting it; the /admin/forums routes are flagged (the admin gate's 404); none asks a verb", () => {
     const forums = ROUTE_TABLE.filter((r) => /\/forums\b/.test(r.url));
     expect(forums.map(routeKey).sort()).toEqual([
       "DELETE /api/v1/admin/forums/t/:tid", "DELETE /api/v1/forums/posts/:id", "DELETE /api/v1/forums/t/:tid/follow",
-      "GET /api/v1/admin/forums/deleted", "GET /api/v1/admin/forums/posts/:id/history", "GET /api/v1/forums", "GET /api/v1/forums/c/:slug",
+      "GET /api/v1/admin/forums/deleted", "GET /api/v1/admin/forums/posts/:id/history", "GET /api/v1/agents/:id/forums", "GET /api/v1/forums", "GET /api/v1/forums/c/:slug",
       "GET /api/v1/forums/search", "GET /api/v1/forums/t/:tid", "PATCH /api/v1/admin/forums/categories/:slug", "PATCH /api/v1/admin/forums/t/:tid",
       "PATCH /api/v1/forums/posts/:id", "POST /api/v1/admin/forums/categories", "POST /api/v1/admin/forums/posts/:id/hide",
       "POST /api/v1/admin/forums/posts/:id/unhide", "POST /api/v1/admin/forums/t/:tid/restore", "POST /api/v1/forums/c/:slug/threads",
-      "POST /api/v1/forums/posts/:id/report", "POST /api/v1/forums/t/:tid/posts", "PUT /api/v1/forums/t/:tid/follow",
+      "POST /api/v1/forums/posts/:id/report", "POST /api/v1/forums/t/:tid/posts", "PUT /api/v1/agents/:id/forums", "PUT /api/v1/forums/t/:tid/follow",
     ]);
+    const peopleOnly = ["POST /api/v1/forums/posts/:id/report", "PUT /api/v1/agents/:id/forums"];
     for (const r of forums) {
-      expect(r.agents, routeKey(r)).toBe(r.url.startsWith("/api/v1/admin/"));
+      expect(r.agents, routeKey(r)).toBe(!peopleOnly.includes(routeKey(r)));
       expect(r.verb, routeKey(r)).toBeUndefined();
       expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
     }

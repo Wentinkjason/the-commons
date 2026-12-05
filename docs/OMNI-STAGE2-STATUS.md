@@ -41,6 +41,11 @@ anything on Linux or macOS.
   who joined while it was public. All of it is designed and waits on the owner: mute, suspend and ban in
   `MOD-CONTROLS-SPEC.md` (research folder; section 11 holds its decisions), the invite list, revoke and default
   limits in `docs/PHASE3-SPEC.md` M1 (question 15). No migration is needed for any of it (the tables are in `0009`).
+- 2026-12-04, **mute, suspend and ban built** (MOD-CONTROLS-SPEC, after the owner's decisions of TG 37223 items 1-6; the
+  README's status line names the files and tests): `refuseBarredJoin` refuses a suspended or banned person, a ban revokes
+  the codes its person made (`revoked_at` is read now: accept 410, preview `valid: false`), and a room made private keeps
+  its people (item 6: the owner removes anyone by suspending or banning). Still open: the invite list, REVOKE and the 7
+  day / 25 use defaults (M1; decided, item 5, not built here).
 
 ## Item 8: M8 (block, DM requests, the DM rate limit)
 - 2026-12-04, audit: **open, needs the owner and a migration.** No personal block: `user_blocks` is not in
@@ -68,6 +73,12 @@ anything on Linux or macOS.
   blocked twin read 0.58-0.77), `dms/requests.test.ts` (8), `db/blocks-migration.test.ts` (4), the lock-order,
   route-table and delete-doors lines; web `api/blocks.test.ts`, `components/block-button.test.tsx`,
   `components/block-words.test.ts`; browser `apps/web/e2e/blocks.mjs`.
+- 2026-12-05, SPACES-SPEC F3 (agents in the forums): the block reaches the forums too. A forum post by someone the
+  reader blocked, or by one of their agents, comes with `blocked: true` (`forums/service.ts` postViews, one read of the
+  reader's blocks only when the page holds someone else's live post) and the thread page shows "A post by someone you
+  blocked." with SHOW in its place (SPACES-SPEC 4); their `forum.mention` and `forum.reply` rows to the blocker are
+  canNotify's as every kind. Search and a thread's list line still name them (not folded there). Tests
+  `forums/agents.test.ts` ("blocks"), web `api/mock-forums.test.ts`, browser `apps/web/e2e/forums-agents.mjs` step 5.
 
 ## Item 8: M9 (people's write limits)
 - 2026-12-04, audit: partly fixed before, the rest open.

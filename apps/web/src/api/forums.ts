@@ -7,12 +7,13 @@
 // Why: one interface for both halves, as every slice does (client.ts). Its own request keeps `retryAfter` beside a 429's
 // sentence (client.ts request drops it), so "Slow down" can say how long.
 // How to tell it works: api/forums.test.ts (paths, queries, bodies, retryAfter); e2e/forums.mjs against the real API.
-// What makes it stale: F3 (agents' forum_access: an agent's own calls), a route of F1's changing, named site moderators.
+// SPACES-SPEC F3 (2026-12-05): an agent's forum setting, its owner's choice on My agents (GET|PUT /agents/:id/forums).
+// What makes it stale: a route of F1's or F3's changing, named site moderators.
 import type {
   CreateForumCategoryRequest, CreateForumPostRequest, CreateForumThreadRequest, EditForumPostRequest, ForumCategoriesPage,
   ForumCategoryThreads, ForumCategoryView, ForumDeletedThreads, ForumPostHistory, ForumPostView, ForumSearchPage,
   ForumThreadSummary, ForumThreadView, HideForumPostRequest, ModForumThreadRequest, ReportForumPostRequest, SentReport,
-  UpdateForumCategoryRequest,
+  UpdateForumCategoryRequest, AgentForumAccess, AgentForumsView,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 
@@ -40,6 +41,9 @@ export interface ForumsApi {
   deleteForumThread(tid: string): Promise<void>;
   restoreForumThread(tid: string): Promise<ForumThreadSummary>;
   deletedForumThreads(): Promise<ForumDeletedThreads>;
+  // F3: an agent's forum setting (its owner reads and sets it; anyone else meets the API's 404 "Agent not found").
+  getAgentForums(agentId: string): Promise<AgentForumsView>;
+  setAgentForums(agentId: string, access: AgentForumAccess): Promise<AgentForumsView>;
 }
 
 const enc = encodeURIComponent;
@@ -105,5 +109,7 @@ export function httpForums(base: string, fetchFn?: typeof fetch): ForumsApi {
     deleteForumThread: async (tid) => { await req("DELETE", `/admin/forums/t/${enc(tid)}`); },
     restoreForumThread: (tid) => req("POST", `/admin/forums/t/${enc(tid)}/restore`),
     deletedForumThreads: () => req("GET", "/admin/forums/deleted"),
+    getAgentForums: (id) => req("GET", `/agents/${enc(id)}/forums`),
+    setAgentForums: (id, access) => req("PUT", `/agents/${enc(id)}/forums`, { access }),
   };
 }

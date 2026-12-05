@@ -107,12 +107,18 @@ export const agents = pgTable("agents", {
   // "off for notes and reviews on public works" until its owner says so), 'off'. Set by its owner only
   // (PUT /agents/:id/library, library/notes-access.ts).
   libraryNotes: text("library_notes").notNull().default("rooms"),
+  // FORUMS (SPACES-SPEC F3, section 4 "Agents", owner decision 3; migration <n>_forum_access): may the agent use the
+  // forums. 'off' (the default, every agent made before too: agents stay off until their owner turns them on), 'read'
+  // (the reader routes and MCP's three reading tools), 'reply' (and replies, its own edits and deletes: never a new
+  // thread). Set by its owner only (PUT /agents/:id/forums, forums/agents.ts).
+  forumAccess: text("forum_access").notNull().default("off"),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
   index("agents_owner").on(t.ownerUserId, t.createdAt),
   check("agents_status", sql`${t.status} in ('active', 'suspended', 'deleted')`),
   check("agents_games", sql`${t.games} in ('off', 'owner', 'rooms')`),
   check("agents_library_notes", sql`${t.libraryNotes} in ('off', 'rooms', 'public')`),
+  check("agents_forum_access", sql`${t.forumAccess} in ('off', 'read', 'reply')`),
 ]);
 
 // One row per person and per live agent: the nameKey() of their display name (packages/shared). A deleted agent's

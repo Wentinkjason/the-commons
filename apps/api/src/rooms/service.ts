@@ -22,10 +22,15 @@
 // the assignee go (card.updated after commit). boards/assignees.test.ts "an assignee leaves".
 // Start here (2026-12-04, rooms/about.ts): a summary carries `welcome` while the room's welcome waits for the member, and
 // a Room carries `welcomeText` (the welcome as set) for the owner and mods (rooms/start-here.test.ts).
+// MOD-CONTROLS-SPEC (2026-12-04, apps/api/src/moderation/): leaveRoom's body is removeSeat, the one way a seat is taken
+// out (leave, suspend, ban); createInvite, changeRole ask assertNotMuted after their role checks, and a muted person is
+// never made owner (409 `Lift their mute first`); acceptInvite reads the bar after its room read (a suspended or banned
+// person is 403, no use taken), refuses a revoked code (410) and seats from the saved seat; getRoom fills a person's
+// myStanding (moderation/*.test.ts).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
-  NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_DESCRIPTION_MAX, ROOM_NAME_MAX, nameCharsProblem,
+  MOD_SENTENCES, NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_DESCRIPTION_MAX, ROOM_NAME_MAX, nameCharsProblem,
   type Actor, type AgentScope, type MyAgentGrant, type Invite, type InvitePreview, type Room, type RoomKind, type RoomMember, type RoomRole, type RoomSummary, type RoomVisibility,
 } from "@commons/shared";
 import { isBlankText } from "../core/text.js";
@@ -35,13 +40,14 @@ import { HttpError } from "../errors.js";
 import {
   announceAgentAccess, audit, canonId, isModerator, isUuid, keyOf, loadProfiles, memberView, publish, requireMember,
   shareRoom, toRoomMember, ROOM_NOT_FOUND,
-  type Ctx, type MemberRow, type RequestMeta, type RoomRow,
+  type Ctx, type MemberRow, type RequestMeta, type RoomRow, type Tx,
 } from "../core/common.js";
 import { agentSettingsOf, announceRemoved, dropAgentRows, isDm, lockRoom, ownedAgentRows } from "./agents.js";
 import { filesWho } from "../files/who.js";
 import { announceReleased, releaseSeat } from "../boards/release.js";
 import { announceDropped, dropMember } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
-import { agentPerms, visibleSql } from "../core/access.js";
+import { agentPerms, assertNotMuted, openMute, visibleSql } from "../core/access.js";
+import { barFor, standingOf, takeSavedSeat } from "../moderation/seats.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { reservePersonWrite } from "../core/limits.js";
 
@@ -225,7 +231,9 @@ export async function getRoom(ctx: Ctx, actor: Actor, roomId: string): Promise<R
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   const tableId = await tableIdOf(ctx.db, room);
   const [view] = await withDmPeers(ctx.db, actor, [toRoom(room, member, await unreadFor(ctx.db, roomId, actor), !!ctx.files, tableId)]);
-  return view;
+  // MC-A1: my open mute here, for a person only (never an agent: nothing an agent reads may say its owner is muted).
+  const myStanding = actor.type === "user" ? await standingOf(ctx.db, room.id, actor.id, nowOf(ctx)) : undefined;
+  return myStanding ? { ...view, myStanding } : view;
 }
 
 const ROLE_ORDER: Record<RoomRole, number> = { owner: 0, mod: 1, member: 2, guest: 3 };
@@ -250,8 +258,9 @@ const toInvite = (i: typeof invites.$inferSelect): Invite => ({
   ...(i.expiresAt ? { expiresAt: i.expiresAt.toISOString() } : {}),
 });
 
+/** MC-A2: a revoked code (a ban cancels the codes its person made) reads as used up: accept 410, preview valid: false. */
 const inviteValid = (i: typeof invites.$inferSelect, now: Date) =>
-  (i.expiresAt == null || i.expiresAt.getTime() > now.getTime()) && (i.maxUses == null || i.uses < i.maxUses);
+  i.revokedAt == null && (i.expiresAt == null || i.expiresAt.getTime() > now.getTime()) && (i.maxUses == null || i.uses < i.maxUses);
 
 export async function createInvite(
   ctx: Ctx, actor: Actor, roomId: string, input: { maxUses?: number; expiresIn?: number }, meta: RequestMeta,
@@ -259,6 +268,7 @@ export async function createInvite(
   roomId = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
   if (member.role === "guest") throw new HttpError(403, "Guests can't invite people");
+  await assertNotMuted(ctx.db, roomId, actor, nowOf(ctx)); // MC-A1: after the role check, which keeps its words
   if (isDm(room)) throw new HttpError(403, "A direct message can't have more people");
   if (actor.type !== "user") throw new HttpError(403, "Only people can create invites for now"); // invites.created_by -> users
   const code = randomBytes(9).toString("base64url"); // 12 chars, 72 bits
@@ -269,6 +279,9 @@ export async function createInvite(
     // key takes the same lock anyway), and a delete that committed since requireMember is the unknown-room 404 here
     // instead of a new invite in the deleted room.
     await shareRoom(tx, roomId);
+    // MC-A1: the mute again under the room's KEY SHARE (a mute takes the room FOR UPDATE first, so one that committed
+    // since the check above is seen here, and none can commit while this holds).
+    await assertNotMuted(tx, roomId, actor, nowOf(ctx));
     const [inv] = await tx
       .insert(invites)
       .values({ code, roomId, createdBy: actor.id, maxUses: input.maxUses ?? null, expiresAt })
@@ -316,17 +329,27 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
       .where(and(eq(roomMembers.roomId, inv.roomId), eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id)))
       .limit(1);
     if (already.length) return { roomId: inv.roomId, joined: null }; // re-accepting doesn't burn a use
+    // MC-A2: a suspended or banned person is refused here, after the room read and "already a member" and before a use
+    // is taken (moderation/seats.ts barFor: tidy, then the bar; 403 in its words).
+    const barred = await barFor(tx, inv.roomId, actor.id, nowOf(ctx));
+    if (barred) throw barred;
     if (!inviteValid(inv, nowOf(ctx))) throw new HttpError(410, INVITE_GONE);
-    // Conditional increment: two people racing for the last use can't both get in.
+    // Conditional increment: two people racing for the last use can't both get in. MC-A2: nor a code revoked meanwhile.
     const bumped = await tx
       .update(invites)
       .set({ uses: sql`${invites.uses} + 1` })
-      .where(and(eq(invites.code, code), sql`(${invites.maxUses} is null or ${invites.uses} < ${invites.maxUses})`))
+      .where(and(eq(invites.code, code), isNull(invites.revokedAt), sql`(${invites.maxUses} is null or ${invites.uses} < ${invites.maxUses})`))
       .returning({ code: invites.code });
     if (!bumped.length) throw new HttpError(410, INVITE_GONE);
+    // MC-A2: seated from the saved seat a suspension or ban kept (a guest comes back a guest, the read marker kept; the
+    // row is deleted once used), else a member as before.
+    const seat = await takeSavedSeat(tx, inv.roomId, actor.id);
     const [joined] = await tx
       .insert(roomMembers)
-      .values({ roomId: inv.roomId, memberType: actor.type, memberId: actor.id, role: "member", joinedAt: stamp(ctx) })
+      .values({
+        roomId: inv.roomId, memberType: actor.type, memberId: actor.id, role: seat.role, lastReadMessageId: seat.lastReadMessageId,
+        joinedAt: stamp(ctx),
+      })
       .returning();
     await audit(tx, ctx, actor, "invite.accept", meta, inv.roomId, `invite:${code}`);
     return { roomId: inv.roomId, joined };
@@ -361,27 +384,9 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
     if (!myRow) throw new HttpError(404, ROOM_NOT_FOUND);
     if (myRow.role === "owner") throw new HttpError(409, OWNER_CANT_LEAVE);
     const view = await memberView(tx, myRow); // the role as it stood at the leave, not as requireMember read it
-    const gone = await tx.delete(roomMembers).where(meNow).returning({ id: roomMembers.memberId });
-    if (!gone.length) throw new HttpError(404, ROOM_NOT_FOUND); // H5: no audit row or member.left for a leave that wasn't
-    await audit(tx, ctx, actor, "member.leave", meta, roomId, keyOf(actor));
-    if (actor.type === "agent") {
-      await dropAgentRows(tx, roomId, [actor.id]); // its notifications for the room
-      // PHASE3-SPEC B5: the cards it was assigned to let go of it (boards/release.ts), last: the board locks come
-      // after every member row (LOCK ORDER step 3b).
-      const released = await releaseSeat(tx, ctx, actor, [{ roomId, member: actor }]);
-      // TABLETOP-SPEC T2a: right after it, its seat, turn entry and GM seat at this room's table (step 3d).
-      const dropped = await dropMember(tx, ctx, actor, [{ roomId, member: actor }]);
-      return { view, agentsGone: [], released, dropped };
-    }
-    const mine = await ownedAgentRows(tx, roomId, actor.id);
-    const views = await Promise.all(mine.map((m) => memberView(tx, m)));
-    await dropAgentRows(tx, roomId, mine.map((m) => m.memberId));
-    for (const m of mine) await audit(tx, ctx, actor, "room.agent.remove", meta, roomId, `agent:${m.memberId}`);
-    // B5: my cards and my agents' cards let go of us, last (as above).
-    const seats = [actor, ...mine.map((m): Actor => ({ type: "agent", id: m.memberId }))].map((member) => ({ roomId, member }));
-    const released = await releaseSeat(tx, ctx, actor, seats);
-    const dropped = await dropMember(tx, ctx, actor, seats); // T2a: and our seats at the table (tabletop/seats.ts)
-    return { view, agentsGone: views, released, dropped };
+    const removed = await removeSeat(tx, ctx, actor, roomId, actor, meta, { leave: true });
+    if (!removed) throw new HttpError(404, ROOM_NOT_FOUND); // H5: no audit row or member.left for a leave that wasn't
+    return { view, ...removed };
   });
   // The websocket hub drops the leaver's subscription to this room when it sees this event.
   await publish(ctx, { event: "member.left", roomId, data: view, at: nowOf(ctx).toISOString() });
@@ -389,6 +394,50 @@ export async function leaveRoom(ctx: Ctx, actor: Actor, roomId: string, meta: Re
   await announceRemoved(ctx, roomId, agentsGone);
   await announceReleased(ctx, released); // B5: open boards see the assignee go (card.updated, a higher rev)
   await announceDropped(ctx, dropped); // T2a: the table's game.state, and the notice of whoever's turn it now is
+}
+
+/** What removeSeat took out, for the caller to announce after its commit (announceRemoved, announceReleased, announceDropped). */
+export interface SeatRemoved {
+  agentsGone: RoomMember[];
+  released: Awaited<ReturnType<typeof releaseSeat>>;
+  dropped: Awaited<ReturnType<typeof dropMember>>;
+}
+
+/**
+ * MOD-CONTROLS-SPEC section 5 (MC-A2): the one way a member's seat is taken out, inside the caller's transaction, which
+ * already holds the room FOR UPDATE (lockRoom). Used by leaveRoom (`leave: true`, which also writes the leaver's
+ * member.leave audit row, exactly as before) and by a suspension or ban (moderation/service.ts, `leave: false`: the
+ * sanction's own audit row says what happened). It deletes `who`'s member row; a person's agents in the room leave with
+ * them (their member rows and notifications for the room go; room_agent_state stays, so a re-add gets the old settings),
+ * one `room.agent.remove` row each by `by`; then (LOCK ORDER steps 3b and 3d) their cards and table seats let go of them.
+ * Returns null, writing nothing, when there was no member row to delete.
+ * B5's card-assignment cleanup is releaseSeat here; anything a later slice must undo when someone leaves goes here too.
+ */
+export async function removeSeat(
+  tx: Tx, ctx: Ctx, by: Actor, roomId: string, who: Actor, meta: RequestMeta, opts: { leave: boolean },
+): Promise<SeatRemoved | null> {
+  const where = and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, who.type), eq(roomMembers.memberId, who.id));
+  const gone = await tx.delete(roomMembers).where(where).returning({ id: roomMembers.memberId });
+  if (!gone.length) return null;
+  if (opts.leave) await audit(tx, ctx, who, "member.leave", meta, roomId, keyOf(who));
+  if (who.type === "agent") {
+    await dropAgentRows(tx, roomId, [who.id]); // its notifications for the room
+    // PHASE3-SPEC B5: the cards it was assigned to let go of it (boards/release.ts), last: the board locks come
+    // after every member row (LOCK ORDER step 3b).
+    const released = await releaseSeat(tx, ctx, by, [{ roomId, member: who }]);
+    // TABLETOP-SPEC T2a: right after it, its seat, turn entry and GM seat at this room's table (step 3d).
+    const dropped = await dropMember(tx, ctx, by, [{ roomId, member: who }]);
+    return { agentsGone: [], released, dropped };
+  }
+  const mine = await ownedAgentRows(tx, roomId, who.id);
+  const views = await Promise.all(mine.map((m) => memberView(tx, m)));
+  await dropAgentRows(tx, roomId, mine.map((m) => m.memberId));
+  for (const m of mine) await audit(tx, ctx, by, "room.agent.remove", meta, roomId, `agent:${m.memberId}`);
+  // B5: their cards and their agents' cards let go of them, last (as above).
+  const seats = [who, ...mine.map((m): Actor => ({ type: "agent", id: m.memberId }))].map((member) => ({ roomId, member }));
+  const released = await releaseSeat(tx, ctx, by, seats);
+  const dropped = await dropMember(tx, ctx, by, seats); // T2a: and their seats at the table (tabletop/seats.ts)
+  return { agentsGone: views, released, dropped };
 }
 
 /**
@@ -406,6 +455,7 @@ export async function changeRole(
   const { room, member: me } = await requireMember(ctx.db, roomId, actor);
   if (isDm(room)) throw new HttpError(403, DM_NO_ROLES); // S4
   if (!isModerator(me.role)) throw new HttpError(403, MODS_ONLY_ROLES);
+  await assertNotMuted(ctx.db, roomId, actor, nowOf(ctx)); // MC-A1: a muted mod changes no role
   if (target.type !== "user" && target.type !== "agent") throw new HttpError(404, NO_SUCH_MEMBER);
   const [them] = isUuid(target.id)
     ? await ctx.db
@@ -418,6 +468,10 @@ export async function changeRole(
   assertRoleRules(actor, me, them, role);
 
   if (them.role === role) return memberView(ctx.db, them);
+  // MC-A1: never hand the room to a muted person (an owner can't be muted, so nobody could ever lift it).
+  if (role === "owner" && them.memberType === "user" && await openMute(ctx.db, roomId, them.memberId, nowOf(ctx))) {
+    throw new HttpError(409, LIFT_MUTE_FIRST);
+  }
 
   // Repair (2026-12-02, verifier): a role change was never live, so a new mod's open tab gained its controls only on a
   // reload. The changed rows' views are built inside the transaction and go out as member.updated after the commit (the
@@ -436,10 +490,15 @@ export async function changeRole(
     const [meNow] = await tx.select().from(roomMembers).where(meWhere).limit(1);
     if (!meNow) throw new HttpError(404, ROOM_NOT_FOUND);
     if (!isModerator(meNow.role)) throw new HttpError(403, MODS_ONLY_ROLES);
+    await assertNotMuted(tx, roomId, actor, nowOf(ctx)); // MC-A1: again under the lock (a mute takes it too)
     const [themNow] = await tx.select().from(roomMembers).where(themWhere).limit(1);
     if (!themNow) throw new HttpError(404, NO_SUCH_MEMBER);
     assertRoleRules(actor, meNow, themNow, role);
     if (themNow.role === role) return { views: [await memberView(tx, themNow)], wrote: false }; // another change got there first
+    // MC-A1: the hand-off to a muted person refused again under the lock (a mute that committed meanwhile counts).
+    if (role === "owner" && themNow.memberType === "user" && await openMute(tx, roomId, themNow.memberId, nowOf(ctx))) {
+      throw new HttpError(409, LIFT_MUTE_FIRST);
+    }
 
     // H5: the row counts are checked before any audit row: no audit row and no event for a write that didn't happen.
     // Under the lock both rows were just read, so a miss here means something changed member rows without the lock.
@@ -510,6 +569,8 @@ const DM_CANT_LEAVE = "You can't leave a direct message";
 const OWNER_CANT_LEAVE = "Hand the room to someone else before leaving";
 const MODS_ONLY_ROLES = "Only the owner or a mod can change roles";
 const NO_SUCH_MEMBER = "No such member";
+/** MC-A1 (MOD-CONTROLS-SPEC section 2, "Handing the room on"): the 409 for making a muted person the owner. */
+export const LIFT_MUTE_FIRST = MOD_SENTENCES.liftMuteFirst;
 export const AGENT_ROLES = "Agents can only be members or guests";
 const DM_NO_ROLES = "Roles don't change in a direct message";
 

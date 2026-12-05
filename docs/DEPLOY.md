@@ -15,6 +15,15 @@ redirects to https, and `/api/v1/auth/signup-mode` says `{"mode":"invite"}`.
 
 > **UNVERIFIED.** These files were written on a Windows machine with no Docker and no Postgres. Nothing in `infra/` has
 > been run. Read "Before real people use it" at the end and do it on the box before sending the first invite.
+>
+> **2026-12-05 (closed-beta checklist d-20261203-052254 item 4): partly proven since.** The site runs on a DigitalOcean
+> droplet as koinon.place. What this repository itself records as having run there: the production compose stack's
+> Postgres and `infra/backup.sh`'s dump and its encrypted restic copy off the box (commit `ebf1465`, 2026-12-03: "Tested
+> on the box: snapshot in 14 s, a practice restore byte-identical with 37 tables"), and the API on postgres-js answering
+> real requests (`apps/api/src/testing/driver-guard.ts`: GET /matches and the MCP `list_matches` answered 500 on the
+> box on 2026-12-04, fixed the same day). Everything else the notes in this file and in `infra/` call unverified stays
+> so until a dated line says otherwise: `restore.sh`'s database swap and the rollback across a migration (steps 14,
+> 15), the files steps (18), the egress rule (19), the PostgreSQL test run ("Before real people use it" item 2).
 
 Every command below runs on the box, in a terminal over SSH, unless it says "on your own computer". Lines starting with
 `#` are notes, not commands.
@@ -795,8 +804,16 @@ use) or not at all, and must be run on this box's Postgres first:
    Until then, at least click through every page with two real people on the box before the friends arrive.
 3. **server.ts on postgres-js** (a connection pool, several queries in flight at once) has never answered a request;
    `dev-server.ts` on PGlite is what every browser check used.
+   *2026-12-05: proven, it answers on the box: on 2026-12-04 the live site's GET /matches and MCP `list_matches` hit a
+   postgres-js-only failure (a raw Date parameter, 500) that every PGlite test had passed; fixed, and
+   `apps/api/src/testing/driver-guard.ts` now makes the tests refuse what postgres-js refuses. Its behaviour under real
+   concurrent load is still only what item 2's tests show.*
 4. **The deploy files themselves** (`docker-compose.prod.yml`, `Caddyfile.prod`, the Dockerfiles' build arguments,
    `backup.sh`, `restore.sh`): never run. Step 9's checks and a practice restore (step 15) are their first test.
+   *2026-12-05: `docker-compose.prod.yml` (its Postgres and api services) and `backup.sh`'s database dump and off-box
+   restic copy have run on the box (commit `ebf1465`, 2026-12-03; the server.ts line in item 3). Not shown by anything in
+   this repository: `restore.sh`'s swap on a real Postgres (the 2026-12-03 practice restore compared a dump restored from
+   restic, not `restore.sh`), the rollback across a migration, and the files half of `backup.sh` (F1h, written after).*
    `restore.sh`'s control flow has run only against a stub `docker` that records commands; its database swap
    (`ALTER DATABASE ... RENAME`) has never met a real Postgres. Practise the rollback across a migration too (step 15).
    The files scripts (step 18) ran here against a stub `docker`, a temp folder, GNU tools and a real restic 0.19.1

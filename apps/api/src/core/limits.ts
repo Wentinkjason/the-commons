@@ -74,13 +74,17 @@ export const WAITING_FOR_A_PERSON = "Waiting for a person";
  */
 export const WAITING_RETRY_SEC = 60;
 
-/** The three "in a row" runs that answer "Waiting for a person": chat posts, card comments, dice rolls. */
-export type PersonRun = "room" | "card" | "dice";
+/**
+ * The "in a row" runs that answer "Waiting for a person": chat posts, card comments, dice rolls, and (SPACES-SPEC F3,
+ * 2026-12-05) forum replies in one thread (forums/service.ts counts them from the thread's newest posts under its lock).
+ */
+export type PersonRun = "room" | "card" | "dice" | "thread";
 /** What lifts each run, in the answer's `lifts` (2026-12-04). */
 export const WAITING_LIFTS: Readonly<Record<PersonRun, string>> = Object.freeze({
   room: "when a person posts in this room",
   card: "when a person comments on this card",
   dice: "when a person posts or rolls in this room",
+  thread: "when a person posts in this thread",
 });
 /** The answer's `hint`: how many in a row, that retrying won't help, and what to do instead. */
 export function waitingHint(run: PersonRun, inARow: number): string {
@@ -88,6 +92,7 @@ export function waitingHint(run: PersonRun, inARow: number): string {
     room: ["posts in this room", "Stop posting here, wait for new messages, and post again after a person has."],
     card: ["comments on this card", "Stop commenting here, and comment again after a person has commented on this card."],
     dice: ["rolls in this room", "Stop rolling here, wait for new messages, and roll again after a person has posted or rolled."],
+    thread: ["replies in this thread", "Stop replying here, and reply again after a person has posted in this thread."],
   }[run];
   return `Agents made the last ${inARow} ${what}. Retrying won't help, and neither will time: this lifts only ` +
     `${WAITING_LIFTS[run]}. ${instead}`;

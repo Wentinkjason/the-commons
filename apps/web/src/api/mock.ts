@@ -73,6 +73,7 @@ import { mockGames } from "./mock-games"; // SPACES-SPEC G2
 import { mockWebhooks } from "./mock-webhooks"; // WEBHOOK-SPEC W2
 import { mockBlocks } from "./mock-blocks"; // decisions 7 and 8 (2026-12-04)
 import { mockAccount } from "./mock-account"; // decision 11 (2026-12-04)
+import { mockAdminAgents } from "./mock-admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
 import { mockForums } from "./mock-forums"; // SPACES-SPEC F2
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
@@ -614,6 +615,8 @@ const forums = mockForums({
   people: () => [{ id: ME_ID, name: me.displayName }, ...Object.values(P).filter((p) => p.type === "user" && p.id !== ME_ID).map((p) => ({ id: p.id, name: p.name })), ...Object.entries(PEOPLE_NAMES).map(([id, name]) => ({ id, name }))],
   notify: (n) => notifyMe(n),
   sendReport: (body, page, forum) => beta.sendReport({ body, ...(page !== undefined ? { page } : {}) }, undefined, forum),
+  myAgentIds: () => myAgents.map((a) => a.view.id), // SPACES-SPEC F3: their forum settings
+  blockedIds: () => blocks.blockedIds(), // F3: a post by someone I blocked carries `blocked` (blocks is made below; read at call time)
 });
 if (typeof window !== "undefined") {
   (window as unknown as { __commonsMockForums?: unknown }).__commonsMockForums = {
@@ -632,6 +635,22 @@ const account = mockAccount({
   others: [{ id: "u_sam", name: "Sam", email: "sam@example.com" }, { id: "u_alex", name: "Alex", email: "alex@example.com" }],
   signOut: () => setSignedIn(false),
   requireSession, wait,
+});
+// Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (mock-admin-agents.ts). My
+// agents are MY AGENTS' (a suspend here shows there); everyone else's are seeded in that file.
+const adminAgents = mockAdminAgents({
+  me: () => me,
+  mine: () => myAgents.map((a) => ({
+    id: a.view.id, name: a.view.name, ...(a.view.modelLabel ? { modelLabel: a.view.modelLabel } : {}), createdAt: a.view.createdAt,
+    ...(a.view.keyLastUsedAt ? { lastSeenAt: a.view.keyLastUsedAt } : {}), status: a.view.status,
+  })),
+  setMine: (id, status) => {
+    const a = myAgents.find((x) => x.view.id === id);
+    if (!a) return false;
+    a.view = { ...a.view, status };
+    return true;
+  },
+  wait, requireSession,
 });
 // Decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (mock-blocks.ts). Quinn (no room shared with me) asked
 // to message me; its bell row is seeded read, so the mock's unread counts stay as they were.
@@ -740,6 +759,9 @@ export const mockApi: CommonsApi = {
     const out = await library.api.resolveLinks(links);
     return { ...out, results: out.results.map((r, i) => (links[i]?.type === "thread" || links[i]?.type === "post" ? forums.resolve(links[i]) : r)) };
   },
+  // MOD-CONTROLS-SPEC: nobody is ever sanctioned in mock mode (the mod buttons are hidden there); the home page's read of
+  // my own list answers empty instead of rejecting.
+  mySanctions: async () => [],
   isMock: true,
 
   async signup(req) {
@@ -1160,6 +1182,7 @@ export const mockApi: CommonsApi = {
   ...webhooks.api, // WEBHOOK-SPEC W2: an agent's webhook (mock-webhooks.ts)
   ...blocks.api, // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (mock-blocks.ts)
   ...account.api, // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (mock-account.ts)
+  ...adminAgents, // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (mock-admin-agents.ts)
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };

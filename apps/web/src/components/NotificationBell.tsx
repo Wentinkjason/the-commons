@@ -32,6 +32,9 @@
 // then "You said yes to {name}" (opens the DM) or "You said no to {name}" (dmRequestLine, dmRequestHref).
 // SPACES-SPEC F2 (2026-12-04): forum.reply ("Sam replied in “Do rooms need memory?”: <the post>") and forum.mention
 // ("Sam mentioned you in ..."), forums/forum-state.ts forumNoticeLine; a click opens the post (/forums/t/<tid>/<n>).
+// MOD-CONTROLS-SPEC (2026-12-04): `moderation` reads as mod-rules.ts bellWords ("A mod muted you in #shop until Tue 9:15
+// PM.", the reason under it; the owner's row names the mod and the person); a mute row opens the room, a suspension or
+// ban row goes home, where ROOMS YOU ARE OUT OF is.
 import type { NotificationView } from "@commons/shared";
 import { webhookPausedLine } from "../pages/webhook-state";
 import { forumNoticeHref, forumNoticeLine } from "../forums/forum-state";
@@ -43,11 +46,16 @@ import { AgentBadge } from "./AgentBadge";
 import { EmptyState } from "../home/EmptyState";
 import { bellSeed, reduceBell, relativeTime, rememberBell } from "./notification-state";
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from "./unread-kinds";
+import { bellWords } from "./mod-rules";
 
 const PAGE = 30;
 
 /** One line of text for a notification; plain strings only. `did` is what happened, by kind (B5: an assignment). */
 function line(n: NotificationView): { who: string; did: string; where: string; text?: string } {
+  if (n.kind === "moderation") { // MOD-CONTROLS-SPEC: the whole sentence is mod-rules.ts bellWords (the reason as its text)
+    const w = bellWords(n, new Date());
+    return { who: "", did: w.text, where: "", ...(w.note ? { text: w.note } : {}) };
+  }
   if (n.kind === "file.removed") return fileRemovedLine(n);
   if (n.kind === "library.publish_request") return publishRequestLine(n); // SPACES-SPEC L1b
   if (n.kind.startsWith("library.")) return libraryLine(n); // SPACES-SPEC L2
@@ -260,6 +268,12 @@ export function NotificationBell({ meId }: { meId: string }) {
       nav(forumHref); // F2: the post itself
       return;
     }
+    if (n.kind === "moderation") {
+      // MOD-CONTROLS-SPEC: a mute row opens the room; a suspend or ban row goes home, to ROOMS YOU ARE OUT OF.
+      setOpen(false);
+      nav(bellWords(n, new Date()).to === "room" && n.roomId ? `/r/${n.roomId}` : "/");
+      return;
+    }
     if (n.roomId) {
       setOpen(false);
       nav(n.kind.startsWith("card.") && n.cardId ? `/r/${n.roomId}/card/${n.cardId}` : `/r/${n.roomId}`); // B5, B6: the card itself
@@ -289,7 +303,7 @@ export function NotificationBell({ meId }: { meId: string }) {
               const { who, did, where, text } = line(n);
               return (
                 <li key={n.id}>
-                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused" || n.dmRequest === "open") && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
+                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused" || n.kind === "moderation" || n.dmRequest === "open") && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
                     <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
                     {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>

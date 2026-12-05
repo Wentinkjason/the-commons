@@ -60,7 +60,7 @@ import { agents, messages, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, authorOf, canonId, isUuid, keyOf, publish, shareRoom, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
 import { assertCan, type Verb } from "../core/access.js";
-import { isBlankText, refuseText } from "../core/text.js";
+import { reasonText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { addressMembers } from "../notifications/write.js";
 import {
@@ -293,12 +293,12 @@ export async function postSystemLine(ctx: Ctx, line: SystemLineInput, log: LineL
   }
 }
 
-/** The reason's rule: 3..500 UTF-16 units after trimming, something visible, storable and not shaped like a key. */
+/**
+ * The reason's rule: 3..500 UTF-16 units after trimming, something visible, storable and not shaped like a key. One
+ * shared helper since MOD-CONTROLS-SPEC (core/text.ts reasonText, also the sanction reason and lift note's rule).
+ */
 function hideReason(raw: unknown): void {
-  if (typeof raw !== "string") throw new HttpError(400, HIDE_REASON_RULE);
-  const reason = raw.trim();
-  if (reason.length < HIDE_REASON_MIN || reason.length > HIDE_REASON_MAX || isBlankText(reason)) throw new HttpError(400, HIDE_REASON_RULE);
-  refuseText(reason);
+  reasonText(raw, HIDE_REASON_MIN, HIDE_REASON_MAX, HIDE_REASON_RULE);
 }
 
 /** POST /messages/:id/hide (see the header). The answer is the line as the caller now reads it. */

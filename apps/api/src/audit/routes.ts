@@ -18,9 +18,11 @@ export async function auditPlugin(app: FastifyInstance, ctx: Ctx) {
     properties: {
       before: { type: "string" },
       limit: { type: "integer", minimum: 1, maximum: MAX_AUDIT_PAGE, default: DEFAULT_AUDIT_PAGE },
+      // MOD-CONTROLS-SPEC section 7: `moderation` (the room's audit only; the service words any other value).
+      kind: { type: "string" },
     },
   } as const;
-  type Q = { Params: { id: string }; Querystring: { before?: string; limit?: number } };
+  type Q = { Params: { id: string }; Querystring: { before?: string; limit?: number; kind?: string } };
 
   app.get<Q>("/api/v1/rooms/:id/audit", { onRequest: requireActor, schema: { querystring } }, async (req) =>
     listRoomAudit(ctx, req.actor!, req.params.id, req.query),

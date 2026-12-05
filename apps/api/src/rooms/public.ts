@@ -12,8 +12,12 @@
 // join limit), rooms/delete-doors.test.ts (a deleted public room: not listed, not joinable), core/lock-order.test.ts.
 // UPLOADS-SPEC F1e (2026-12-03): making a room public sets its files switch to `mods` in the same transaction (unless
 // it is `off`); tested in files/remove.test.ts.
-// What makes it stale: Phase 3 M1 (a demotion that sticks: joinPublicRoom must seat a capped person as a guest) and M3
-// (bans and suspensions: refuseBarredJoin is the hook), a room rename (the list shows the current name), a second
+// MOD-CONTROLS-SPEC (2026-12-04): refuseBarredJoin refuses a suspended or banned person (403, after the room read), and a
+// join seats from the saved seat a suspension or ban kept (moderation/suspend-ban.test.ts). A room made private keeps
+// everyone who joined while it was public (owner's decision 2026-12-04, TG 37223 item 6; the owner removes anyone by
+// suspending or banning them).
+// What makes it stale: Phase 3 M1 (a demotion that sticks after a plain leave: joinPublicRoom must seat a capped person
+// as a guest then too), a room rename (the list shows the current name), a second
 // API process (the join limiter is in memory per process, like the login limiter), or a room table large enough that
 // the list's per-room subqueries need an index on rooms(visibility) or a stored last-activity column.
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
@@ -34,6 +38,7 @@ import { DM_NO_SETTINGS, isDm, mergeFilesWho } from "./agents.js";
 import { filesWho } from "../files/who.js";
 import { refuseUnknownKeys } from "./routes.js";
 import { getRoom, tableIdSql, toVisibility } from "./service.js";
+import { barFor, takeSavedSeat } from "../moderation/seats.js";
 
 export const OWNER_ONLY_VISIBILITY = "Only the room's owner can make it public or private";
 /** The DM wording the spec uses ("You can't leave a direct message", "You can't delete a direct message"). */
@@ -128,14 +133,13 @@ export async function listPublicRooms(
 // ---------------------------------------------------------------- join
 
 /**
- * HOOK for Phase 3 M3 (suspend and ban, docs/PHASE3-SPEC.md M3): a person banned from this room, or suspended and not
- * yet returned, must not join it through the public door either (M3 already says invite accept checks them). Neither
- * exists yet, so this refuses nobody. M3: read the person's open sanction for the room here (inside the join's
- * transaction, after the room lock) and return the HttpError M3 words (403 `You are banned from this room`, or 409
- * `Your suspension runs until <ISO>`); a test belongs in rooms/public.test.ts.
+ * MOD-CONTROLS-SPEC (MC-A2, replacing PHASE3-SPEC M3's hook): a person banned from this room, or suspended and the time
+ * not up, does not join it through the public door either. Inside the join's transaction, after its room read (never
+ * before): tidy their run-out rows, then the bar, 403 `You are banned from this room` or 403 `You are suspended from this
+ * room until <ISO>` (moderation/seats.ts barFor; tests in moderation/suspend-ban.test.ts).
  */
-export async function refuseBarredJoin(_tx: Tx, _roomId: string, _actor: Actor): Promise<HttpError | null> {
-  return null;
+export async function refuseBarredJoin(tx: Tx, roomId: string, actor: Actor, now: Date): Promise<HttpError | null> {
+  return barFor(tx, roomId, actor.id, now);
 }
 
 /**
@@ -167,12 +171,21 @@ export async function joinPublicRoom(ctx: Ctx, actor: Actor, roomId: string, lim
       .where(eq(rooms.id, roomId))
       .for("key share");
     if (!room || room.deletedAt || room.visibility !== "public" || isDm(room)) throw new HttpError(404, ROOM_NOT_FOUND);
-    const barred = await refuseBarredJoin(tx, room.id, actor);
+    // Already a member: nothing written (the bar and the saved seat are for someone coming in).
+    const [mine] = await tx.select({ id: roomMembers.memberId }).from(roomMembers)
+      .where(and(eq(roomMembers.roomId, room.id), eq(roomMembers.memberType, "user"), eq(roomMembers.memberId, actor.id))).limit(1);
+    if (mine) return null;
+    const barred = await refuseBarredJoin(tx, room.id, actor, nowOf(ctx));
     if (barred) throw barred;
+    // MC-A2: seated from the saved seat a suspension or ban kept (guest if capped, the read marker; deleted once used).
+    const seat = await takeSavedSeat(tx, room.id, actor.id);
     // ON CONFLICT: two joins of mine racing both find no row; the second inserts nothing and is "already a member".
     const [joined] = await tx
       .insert(roomMembers)
-      .values({ roomId: room.id, memberType: "user", memberId: actor.id, role: "member", joinedAt: stamp(ctx) })
+      .values({
+        roomId: room.id, memberType: "user", memberId: actor.id, role: seat.role, lastReadMessageId: seat.lastReadMessageId,
+        joinedAt: stamp(ctx),
+      })
       .onConflictDoNothing()
       .returning();
     if (!joined) return null; // already a member: no event, no audit row

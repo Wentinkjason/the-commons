@@ -72,9 +72,28 @@ export function unreadText(n: number): string {
   return n <= 0 ? "" : n > 99 ? "99+" : String(n);
 }
 
-/** JOIN or OPEN: a room I'm in shows OPEN (the API said so, or my room list has it: I may have joined since). */
-export function roomAction(r: Pick<PublicRoom, "id" | "joined">, mine: ReadonlySet<string>): "OPEN" | "JOIN" {
-  return r.joined || mine.has(r.id) ? "OPEN" : "JOIN";
+/**
+ * JOIN or OPEN: a room I'm in shows OPEN (the API said so, or my room list has it: I may have joined since).
+ * MOD-CONTROLS (2026-12-05, from the merge's screenshots): a room I'm suspended or banned from (`out`, my own record:
+ * ModHome's ROOMS YOU ARE OUT OF) offers no JOIN, which the API would refuse: it says SUSPENDED or BANNED instead.
+ */
+export type RoomAction = "OPEN" | "JOIN" | "SUSPENDED" | "BANNED";
+export function roomAction(
+  r: Pick<PublicRoom, "id" | "joined">, mine: ReadonlySet<string>, out: ReadonlyMap<string, "suspend" | "ban"> = new Map(),
+): RoomAction {
+  if (r.joined || mine.has(r.id)) return "OPEN";
+  const kind = out.get(r.id);
+  return kind === "ban" ? "BANNED" : kind === "suspend" ? "SUSPENDED" : "JOIN";
+}
+
+/** The rooms I'm out of, by id, from my own sanction records (only those whose room still names its id). */
+export function outRooms(rows: readonly { kind: string; room: { id?: string }; endedAt?: string }[]): Map<string, "suspend" | "ban"> {
+  const m = new Map<string, "suspend" | "ban">();
+  for (const s of rows) {
+    if (s.endedAt || !s.room.id || (s.kind !== "suspend" && s.kind !== "ban")) continue;
+    if (s.kind === "ban" || !m.has(s.room.id)) m.set(s.room.id, s.kind);
+  }
+  return m;
 }
 
 const time = (iso: string) => Date.parse(iso) || 0;

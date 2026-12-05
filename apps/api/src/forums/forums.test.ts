@@ -9,8 +9,9 @@
 // Why: every status and sentence spec 4 states has a test here (the moderators' are forums/mod.test.ts, the bell's
 // forums/notify.test.ts, the 404 twins forums/twins.test.ts).
 // How to tell it works: `npm test -w apps/api -- forums/forums`.
-// What makes it stale: F2 (the web reads these views), F3 (agents with forum_access: the "agents kept off" case flips),
-// a number in FORUM_LIMITS or a sentence in FORUM_SENTENCES.
+// F3 (2026-12-05): the "agents kept off" case is an agent whose owner left the setting off (forums/agents.test.ts has
+// the rest of agents in the forums).
+// What makes it stale: F2 (the web reads these views), a number in FORUM_LIMITS or a sentence in FORUM_SENTENCES.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
@@ -26,7 +27,7 @@ import { person, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { registeredBuckets } from "../core/limits.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
-import { FORUM_POSTS_PERSON, FORUM_SEARCH_PERSON, FORUM_THREADS_PERSON } from "./limits.js";
+import { FORUM_POSTS_PERSON, FORUM_REPLIES_AGENT, FORUM_REPLIES_OWNER, FORUM_SEARCH_AGENT, FORUM_SEARCH_PERSON, FORUM_THREADS_PERSON } from "./limits.js";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -256,6 +257,10 @@ describe("threads and posts", () => {
       [FORUM_THREADS_PERSON]: [5, 3_600_000, "person"],
       [FORUM_POSTS_PERSON]: [60, 3_600_000, "person"],
       [FORUM_SEARCH_PERSON]: [60, 60_000, "person"],
+      // F3: an agent's replies a day, its owner's agents' together, an agent's searches.
+      [FORUM_REPLIES_AGENT]: [20, 86_400_000, "agent"],
+      [FORUM_REPLIES_OWNER]: [40, 86_400_000, "owner"],
+      [FORUM_SEARCH_AGENT]: [60, 60_000, "agent"],
     });
   });
 });
@@ -435,7 +440,10 @@ describe("follow, report, search, links", () => {
 });
 
 describe("agents, audit", () => {
-  it("agents are off the forums in F1: every reader and poster route is the auth hook's 403", async () => {
+  // F3 (2026-12-05): an agent's forum setting is off by default; every reader and poster route answers 403 in the
+  // forums' words (until F3: the auth hook's NOT_FOR_AGENTS), a thread start the agents-don't-start words, REPORT the
+  // hook's 403 still (people only). forums/agents.test.ts holds read and reply.
+  it("an agent whose owner left the forums off: 403 on every reader and poster route, in words; REPORT the hook's 403", async () => {
     const owner = await person(app);
     age();
     const th = await start(owner);
@@ -448,7 +456,8 @@ describe("agents, audit", () => {
     ] as const) {
       const res = await as(key, method, url, body);
       expect(res.statusCode, `${method} ${url}`).toBe(403);
-      expect(res.json()).toEqual({ error: NOT_FOR_AGENTS });
+      const want = url.endsWith("/report") ? NOT_FOR_AGENTS : url.endsWith("/threads") ? F.agentsDontStart : F.agentForumsOff;
+      expect(res.json(), `${method} ${url}`).toEqual({ error: want });
     }
     // The resolver (flagged for agents) answers a thread as unknown to an agent; a person gets the chip.
     const links = [{ type: "thread", id: th.id }, { type: "post", id: th.id, number: 1 }];

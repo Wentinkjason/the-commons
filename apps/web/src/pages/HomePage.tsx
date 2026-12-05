@@ -92,6 +92,11 @@ import { FloatChatContext, FloatingChat, useFloatChatState } from "../components
 import { GamesList } from "../games/GamesList"; // SPACES-SPEC G2
 import { ForumsList, ForumsView } from "../forums/ForumsView"; // SPACES-SPEC F2
 import { useUnreadKinds } from "../components/unread-kinds";
+// MOD-CONTROLS-SPEC (2026-12-04): the mod controls around the centre and the right rail; a suspension's or ban's words in
+// place of "You left"; ROOMS YOU ARE OUT OF on home; coming back by itself (ModControls.tsx, ModHome.tsx).
+import { ModProvider } from "../components/ModControls";
+import { OutOfList, useModHome } from "../components/ModHome";
+import { outRooms } from "../home/home-state";
 
 const GamesCenter = lazy(() => import("../games/GamesCenter"));
 
@@ -202,6 +207,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   // Test crew run 3 (UX 2, bug 17): I left a room, by LEAVE ROOM here (its 204) or anywhere else (my own member.left on
   // the socket, which the hub sends before it drops the room). The list loses it at once; the public lists read again
   // (OPEN becomes JOIN); if it is the open room the page goes home with "You left #name.". `name`: my own click knows it.
+  // MOD-CONTROLS-SPEC (2026-12-04): the words of a suspension or ban, when that is why I'm out (ModHome.tsx wordsFor).
+  const modWords = useRef<(roomId: string, name: string) => Promise<string | undefined>>();
   const roomLeft = useCallback((id: string, name?: string) => {
     const { rooms: list, activeId: open, room: shown } = latest.current;
     const was = list?.find((r) => r.id === id);
@@ -210,7 +217,14 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
     setRooms((prev) => prev?.filter((r) => r.id !== id));
     setVisibilityTick((t) => t + 1);
     setMemberTick((t) => t + 1);
-    if (open === id || name) setNotice({ text: `You left #${shownName ?? "that room"}.`, mine: false, roomId: id });
+    const plain = `You left #${shownName ?? "that room"}.`;
+    if (name) setNotice({ text: plain, mine: false, roomId: id }); // my own LEAVE ROOM
+    else if (open === id) {
+      // MC section 3: not my click: a suspension or a ban reads as one ("You were suspended from #shop until ..."), never
+      // "You left". The notice the server sent before the "left" event is held; with none, GET /me/sanctions is read once.
+      const words = modWords.current?.(id, shownName ?? "that room") ?? Promise.resolve(undefined);
+      void words.then((text) => setNotice({ text: text ?? plain, mine: false, roomId: id }));
+    }
     if (open === id) {
       const wasTable = roomKindOf(was ?? shown ?? {}) === "table";
       setRoom(undefined);
@@ -270,8 +284,15 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
       .then(([r, m]) => { if (latest.current.activeId === id) { setRoom(r); setMembers(m); } })
       .catch(() => undefined); // gone or removed: the room list's re-read above leaves it
   }, []);
-  // One listener for both (HomePage.test.ts drives the page's reconnect through its one registration).
-  useEffect(() => api.onReconnect(() => { reloadRooms(); refreshOpenRoom(); }), [reloadRooms, refreshOpenRoom]);
+  // MOD-CONTROLS-SPEC (2026-12-04): my own suspensions and bans (ROOMS YOU ARE OUT OF), and coming back by myself.
+  const modHome = useModHome(me?.id, () => reloadRooms());
+  const outMap = useMemo(() => outRooms(modHome.out), [modHome.out]); // home's public lists offer no JOIN for these
+  modWords.current = modHome.wordsFor;
+  const modRead = useRef(modHome.read);
+  modRead.current = modHome.read;
+  // One listener for all three (HomePage.test.ts drives the page's reconnect through its one registration); MC: my own
+  // sanctions are read again too (a suspension that ended while the socket was down brings me back).
+  useEffect(() => api.onReconnect(() => { reloadRooms(); refreshOpenRoom(); void modRead.current(); }), [reloadRooms, refreshOpenRoom]);
   // The hub refused a subscribe for good for a room this list has (deleted or removed while this tab didn't hear it):
   // re-read, which leaves it if it is the open room (above).
   useEffect(() => api.onRefused((ids) => {
@@ -466,6 +487,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   return (
     <SpineContext.Provider value={spine}>
     <FloatChatContext.Provider value={float}>
+    <ModProvider room={room} meId={me?.id} onRoomStale={refreshOpenRoom}>
     <div className={`app${library || games || forums ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
       <aside className="rail-left">
         <Spine
@@ -504,6 +526,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
             <button type="button" className="iconbtn" aria-label="Dismiss" onClick={() => setVisNotice(undefined)}>✕</button>
           </div>
         )}
+        {/* MOD-CONTROLS-SPEC (2026-12-04): on the home page, the rooms I'm suspended or banned from, and why. */}
+        {home && <OutOfList rows={modHome.out} />}
         {/* Outside review 2026-12-02, M24: a centre that throws while drawing shows a note with TRY AGAIN in its place;
             the room list, spine and members stay usable. A new address clears it. */}
         <ErrorBoundary variant="panel" resetKey={loc.key}>
@@ -537,11 +561,11 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
           <WorkspaceView rooms={workRooms} me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} onCreateRoom={onCreateRoom} />
         ) : browse ? (
           // Keyed on the navigation: clicking BROWSE ROOMS again (already on /browse) reads the list afresh.
-          <BrowseRooms key={loc.key} onJoined={onJoined} onOpen={(id) => nav(`/r/${id}`)} onOpenRooms={() => setDrawer("rooms")} />
+          <BrowseRooms key={loc.key} onJoined={onJoined} onOpen={(id) => nav(`/r/${id}`)} onOpenRooms={() => setDrawer("rooms")} out={outMap} />
         ) : home ? (
           // Home page (2026-12-02): your rooms (this list, so the unread counts are the room list's), what's hot, new,
           // who's online. Keyed on the navigation so clicking HOME again reads the public lists afresh.
-          <HomeView key={loc.key} rooms={workRooms} activity={activity.stamps} me={me} memberTick={memberTick} visibilityTick={visibilityTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} />
+          <HomeView key={loc.key} rooms={workRooms} activity={activity.stamps} me={me} memberTick={memberTick} visibilityTick={visibilityTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} out={outMap} />
         ) : room && me && docs ? (
           // PHASE3-SPEC D3: the room's documents, or one of them, in place of its chat (CHAT | BOARD | DOCS).
           <DocsView
@@ -606,6 +630,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
       {drawer && <div className="scrim" onClick={() => setDrawer(null)} aria-hidden="true" />}
     </div>
     {me && <FloatingChat ctl={float} rooms={rooms} meId={me.id} shellRoom={room} shellMembers={members} onRead={onRead} />}
+    </ModProvider>
     </FloatChatContext.Provider>
     </SpineContext.Provider>
   );

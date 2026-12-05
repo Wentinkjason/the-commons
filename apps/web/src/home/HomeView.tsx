@@ -28,7 +28,7 @@ import { RefusalText } from "../components/RefusalText";
 import { coverFor } from "./covers";
 import { EmptyState } from "./EmptyState";
 import {
-  HOME_LIST_MAX, hotRooms, membershipKey, newRoomMeta, newRooms, onlineSummary, roomAction, unreadText, yourRooms,
+  HOME_LIST_MAX, hotRooms, membershipKey, newRoomMeta, newRooms, onlineSummary, roomAction, unreadText, yourRooms, type RoomAction,
 } from "./home-state";
 import { OnlineFollower, type OnlineState } from "./online-sync";
 import "./Home.css";
@@ -49,6 +49,8 @@ export interface HomeViewProps {
   memberTick?: number;
   /** Bumped by the shell when one of my rooms changes visibility: WHAT'S HOT and NEW ROOMS read again (repair 2026-12-02). */
   visibilityTick?: number;
+  /** MOD-CONTROLS (2026-12-05): the rooms I'm suspended or banned from (home-state.ts outRooms): no JOIN for them. */
+  out?: ReadonlyMap<string, "suspend" | "ban">;
 }
 
 function RoomCard({ r, eager }: { r: RoomSummary; eager: boolean }) {
@@ -74,7 +76,7 @@ function RoomCard({ r, eager }: { r: RoomSummary; eager: boolean }) {
 }
 
 function PublicRow({ r, list, action, busy, onJoin, onOpen }: {
-  r: PublicRoom; list: PublicList; action: "OPEN" | "JOIN"; busy: boolean; onJoin: () => void; onOpen: () => void;
+  r: PublicRoom; list: PublicList; action: RoomAction; busy: boolean; onJoin: () => void; onOpen: () => void;
 }) {
   // Repair (2026-12-02, verifier): a NEW ROOMS row says when the room was made, not when it was last active.
   const meta = list === "new" ? newRoomMeta(r) : publicRoomMeta(r);
@@ -87,6 +89,9 @@ function PublicRow({ r, list, action, busy, onJoin, onOpen }: {
       </div>
       {action === "OPEN" ? (
         <button type="button" className="btn btn-ghost pix" onClick={onOpen} aria-label={`Open #${r.name}`}>OPEN</button>
+      ) : action === "SUSPENDED" || action === "BANNED" ? (
+        // MOD-CONTROLS: a room I'm out of offers no JOIN; ROOMS YOU ARE OUT OF above says until when and why.
+        <span className="pix home-out-tag" aria-label={`You are ${action === "BANNED" ? "banned from" : "suspended from"} #${r.name}`}>{action}</span>
       ) : (
         <button type="button" className="btn pix" onClick={onJoin} disabled={busy} aria-label={`Join #${r.name}`}>{busy ? "…" : "JOIN"}</button>
       )}
@@ -107,9 +112,9 @@ function JoinError({ message, next, item = false }: { message: string; next?: st
 }
 
 /** WHAT'S HOT or NEW ROOMS: the rows with JOIN / OPEN, a refused JOIN's sentence under its row, a failed read's RETRY. */
-function PublicSection({ list, title, rooms, empty, loadError, onRetry, joinError, myIds, joining, onJoin, onOpen }: {
+function PublicSection({ list, title, rooms, empty, loadError, onRetry, joinError, myIds, out, joining, onJoin, onOpen }: {
   list: PublicList; title: string; rooms?: PublicRoom[]; empty: string; loadError?: string; onRetry: () => void;
-  joinError?: { list: PublicList; roomId: string; message: string; next?: string }; myIds: ReadonlySet<string>; joining?: string;
+  joinError?: { list: PublicList; roomId: string; message: string; next?: string }; myIds: ReadonlySet<string>; out?: ReadonlyMap<string, "suspend" | "ban">; joining?: string;
   onJoin: (r: PublicRoom, list: PublicList) => void; onOpen: (id: string) => void;
 }) {
   const id = `home-${list}`;
@@ -129,7 +134,7 @@ function PublicSection({ list, title, rooms, empty, loadError, onRetry, joinErro
       ) : (
         <ul className="browse-list">
           {rooms.map((r) => [
-            <PublicRow key={r.id} r={r} list={list} action={roomAction(r, myIds)} busy={joining === r.id} onJoin={() => onJoin(r, list)} onOpen={() => onOpen(r.id)} />,
+            <PublicRow key={r.id} r={r} list={list} action={roomAction(r, myIds, out)} busy={joining === r.id} onJoin={() => onJoin(r, list)} onOpen={() => onOpen(r.id)} />,
             rowShown && mineErr!.roomId === r.id ? <JoinError key={`${r.id}-error`} item message={mineErr!.message} next={mineErr!.next} /> : null,
           ])}
         </ul>
@@ -182,7 +187,7 @@ function NewRoomForm({ onCreate, onCancel }: { onCreate: (name: string) => Promi
   );
 }
 
-export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateRoom, memberTick = 0, visibilityTick = 0 }: HomeViewProps) {
+export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateRoom, memberTick = 0, visibilityTick = 0, out }: HomeViewProps) {
   const nav = useNavigate();
   // YOUR ROOMS: the shell's list, most recent activity first. Repair (2026-12-02): the activity stamps come from the
   // shell (home/room-activity.ts), which outlives this view, so a visit to a room no longer forgets what moved.
@@ -305,12 +310,12 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
         <div className="home-pair">
           <PublicSection
             list="hot" title="WHAT'S HOT" rooms={hot} empty="No public rooms yet. An owner can make a room public from its ⚙ menu."
-            loadError={loadError} onRetry={() => void loadPublic()} joinError={joinError} myIds={myIds} joining={joining}
+            loadError={loadError} onRetry={() => void loadPublic()} joinError={joinError} myIds={myIds} out={out} joining={joining}
             onJoin={join} onOpen={(id) => nav(`/r/${id}`)}
           />
           <PublicSection
             list="new" title="NEW ROOMS" rooms={fresh} empty="Nothing new yet."
-            loadError={loadError} onRetry={() => void loadPublic()} joinError={joinError} myIds={myIds} joining={joining}
+            loadError={loadError} onRetry={() => void loadPublic()} joinError={joinError} myIds={myIds} out={out} joining={joining}
             onJoin={join} onOpen={(id) => nav(`/r/${id}`)}
           />
         </div>

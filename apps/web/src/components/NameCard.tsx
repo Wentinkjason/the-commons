@@ -34,6 +34,8 @@ import { api } from "../api/client";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { cardLines, profilePath, type CardSubject } from "./name-card";
+import { ModButtons } from "./ModControls";
+import type { ModTarget } from "./mod-rules";
 import { BlockButton } from "./BlockButton";
 import "./Profiles.css";
 
@@ -51,13 +53,18 @@ function returnTarget(btn: HTMLButtonElement, decorative: boolean | undefined, c
   return name ?? btn;
 }
 
-export function NameCardButton({ who, children, className, decorative, label }: {
+export function NameCardButton({ who, children, className, decorative, label, mod }: {
   who: CardSubject;
   children: ReactNode;
   className?: string;
   /** A second way to the same card (the avatar beside a name): clickable, not a second tab stop. */
   decorative?: boolean;
   label?: string;
+  /**
+   * MOD-CONTROLS-SPEC (2026-12-04): set only on a name on a message in a room (RoomChat): the card then offers the mod
+   * buttons (ModButtons), closing itself before the dialog opens. The home page and a DM header never set it.
+   */
+  mod?: ModTarget;
 }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -82,12 +89,12 @@ export function NameCardButton({ who, children, className, decorative, label }: 
       >
         {children}
       </button>
-      {open && createPortal(<NameCard who={who} onClose={() => setOpen(false)} />, document.body)}
+      {open && createPortal(<NameCard who={who} onClose={() => setOpen(false)} mod={mod} />, document.body)}
     </>
   );
 }
 
-function NameCard({ who, onClose }: { who: CardSubject; onClose: () => void }) {
+function NameCard({ who, onClose, mod }: { who: CardSubject; onClose: () => void; mod?: ModTarget }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
@@ -165,6 +172,7 @@ function NameCard({ who, onClose }: { who: CardSubject; onClose: () => void }) {
         {page && (
           <Link className="btn pix namecard-view" to={profilePath(who)} onClick={onClose}>VIEW PROFILE</Link>
         )}
+        {mod && <ModButtons target={mod} onPick={onClose} />}
         {/* Decision 7 (2026-12-04): BLOCK / UNBLOCK for a person who isn't me, whether or not their page is mine to open. */}
         {!who.isAgent && loaded.state !== "loading" && <BlockButton who={{ type: who.type, id: who.id, name: page?.name ?? who.name }} className="namecard-block" />}
       </div>

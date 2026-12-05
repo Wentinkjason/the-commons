@@ -4,17 +4,24 @@
 // bring_agent, moderate) are new here and called by no route yet (each later slice calls the one it needs).
 // Why: "Still two enforcement points" (PHASE3-SPEC): every Phase 3 write asks assertCan; a wrong cell here is a hole in
 // every slice that trusts it.
-// How to tell it works: `npm test -w apps/api` (no database: assertCan reads none until M2b).
-// What makes it stale: M2b (a muted PERSON fails every verb: its rows join this table), a new verb, a new role.
-import { describe, expect, it } from "vitest";
+// How to tell it works: `npm test -w apps/api` (an empty in-memory database: assertCan reads the sanction table since MC-A1).
+// What makes it stale: a new verb, a new role.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RoomRole } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import {
   ALL_VERBS, DEFAULT_AGENT_PERMISSIONS, MUTED, agentPerms, assertCan, toPermissionsJson, type AssertCanMember, type Verb,
 } from "./access.js";
 import { HttpError } from "../errors.js";
+import { testDb } from "../testing/db.js";
+import { roomSanctions, rooms, users } from "../db/schema.js";
 
-const db = {} as Db; // assertCan reads nothing yet (M2b will)
+// MOD-CONTROLS-SPEC MC-A1 (2026-12-04): assertCan reads people's mutes (and an agent's owner's), so the matrix runs on an
+// empty database (nobody muted: every answer as before), and one more case mutes the person.
+let db: Db;
+let close: () => Promise<void>;
+beforeAll(async () => { ({ db, close } = await testDb()); }, 60_000);
+afterAll(async () => close?.());
 const NOW = new Date(Date.UTC(2031, 0, 1));
 const ROOM = "11111111-1111-4111-8111-111111111111";
 const ID = "22222222-2222-4222-8222-222222222222";
@@ -112,5 +119,24 @@ describe("assertCan: the verb matrix (PHASE3-SPEC C0b)", () => {
     expect(DEFAULT_AGENT_PERMISSIONS.work).toBe(true); // new agents get work beside post and react
     expect(toPermissionsJson({ post: true, react: false, work: true, scope: "mentions", muted: false }))
       .toEqual({ post: true, react: false, work: true, scope: "mentions", muted: false });
+  });
+
+  it("MC-A1: a muted person fails every verb after the role's rule, in the mute's words; the run-out mute counts for nothing", async () => {
+    const [u] = await db.insert(users).values({ email: "verbs-muted@example.com", passwordHash: "x", displayName: "Muted" }).returning();
+    const [r] = await db.insert(rooms).values({ name: "verbs", createdBy: u.id }).returning();
+    const owner: AssertCanMember = { roomId: r.id, memberType: "user", memberId: u.id, permissions: {}, role: "owner" };
+    for (const verb of ALL_VERBS) expect(await can(owner, verb), verb).toBe(true);
+    const until = new Date(NOW.getTime() + 60_000);
+    await db.insert(roomSanctions).values({
+      roomId: r.id, roomName: "verbs", targetType: "user", targetId: u.id, kind: "mute", reason: "for the matrix", byRole: "owner", createdAt: NOW, expiresAt: until,
+    });
+    for (const verb of ALL_VERBS) {
+      await expect(assertCan(db, owner, verb, NOW), verb).rejects.toMatchObject({ status: 403, message: `${MUTED} until ${until.toISOString()}` });
+    }
+    // A member's role rule answers first (a guest's "work" keeps its own words).
+    await expect(assertCan(db, { ...owner, role: "guest" }, "work", NOW)).rejects.toMatchObject({ message: "You can't change boards or docs in this room" });
+    for (const verb of ALL_VERBS) expect(await can(owner, verb).catch(() => "x"), verb).toBe(false);
+    const later = new Date(until.getTime());
+    await expect(assertCan(db, owner, "post", later)).resolves.toBeUndefined(); // by the clock: no longer in force
   });
 });

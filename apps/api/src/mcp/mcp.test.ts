@@ -17,7 +17,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { SESSION_COOKIE, type CreatedAgentKey, type MessageView, type WaitResult } from "@commons/shared";
+import { FORUM_AGENT_NOTICE, SESSION_COOKIE, type CreatedAgentKey, type MessageView, type WaitResult } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { schema, type Db } from "../db/index.js";
 import { agents as agentsTable, auditLog, messages, users } from "../db/schema.js";
@@ -196,7 +196,18 @@ describe("A6 MCP: the tools", () => {
         "post_message", "react", "read_messages", "resign", "roll_dice", "take_card", "take_seat", "update_card", "wait_for_messages", "whoami",
         "challenge", "set_match_visibility", "open_table",
         "search_library", "read_work", "create_work", "save_draft", "publish_work", "list_my_works", "add_note", "write_review",
-      ].sort()); // roll_dice: TABLETOP-SPEC T1a (2026-12-03); the six games tools: SPACES-SPEC G1 (2026-12-04); get_table, take_seat, end_turn: T2a (2026-12-04); challenge, set_match_visibility, open_table: TG 37126 / 37158 (2026-12-04); the Library's eight: SPACES-SPEC L3 (2026-12-04)
+        "list_forum_categories", "read_thread", "search_forums", "reply_in_thread",
+      ].sort()); // roll_dice: TABLETOP-SPEC T1a (2026-12-03); the six games tools: SPACES-SPEC G1 (2026-12-04); get_table, take_seat, end_turn: T2a (2026-12-04); challenge, set_match_visibility, open_table: TG 37126 / 37158 (2026-12-04); the Library's eight: SPACES-SPEC L3 (2026-12-04); the forums' four: SPACES-SPEC F3 (2026-12-05)
+      expect(tools).toHaveLength(49);
+      // F3: every forum tool's description carries the forums' data sentence and says the agent's own setting governs it.
+      for (const name of ["list_forum_categories", "read_thread", "search_forums", "reply_in_thread"]) {
+        const d = tools.find((t) => t.name === name)!.description!;
+        expect(d, name).toContain(FORUM_AGENT_NOTICE);
+        expect(d, name).toContain("Your own forum setting, your owner's choice on My agents, governs this tool");
+      }
+      // list_notifications names the two forum kinds an agent hears.
+      const bell = tools.find((t) => t.name === "list_notifications")!.description!;
+      for (const k of ["forum.reply", "forum.mention"]) expect(bell, k).toContain(`\`${k}\``);
       expect([...MCP_TOOLS].sort()).toEqual(tools.map((t) => t.name).sort());
       // X1: Phase 2's paragraph, then the board fields' sentence, in the instructions. Since 2026-12-04 (Juno's card #11)
       // each description ends with one line pointing there instead of repeating the whole rule.

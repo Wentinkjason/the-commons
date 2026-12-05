@@ -199,6 +199,14 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/matches/:mid/draw", agents: true },
   { method: "GET", url: "/api/v1/agents/:id/games", agents: true },
   { method: "PUT", url: "/api/v1/agents/:id/games", agents: false },
+  // MOD-CONTROLS-SPEC (2026-12-04, moderation/routes.ts): mute, suspend and ban; people only. Issuing and lifting ask
+  // `moderate` (the role, then a mute of the caller's own); the room's list is a plain role check (a muted mod still
+  // reads it); the person's own list and return ask no room verb (a suspended person is no member).
+  { method: "POST", url: "/api/v1/rooms/:id/sanctions", agents: false, verb: "moderate" },
+  { method: "GET", url: "/api/v1/rooms/:id/sanctions", agents: false },
+  { method: "POST", url: "/api/v1/rooms/:id/sanctions/:sid/lift", agents: false, verb: "moderate" },
+  { method: "GET", url: "/api/v1/me/sanctions", agents: false },
+  { method: "POST", url: "/api/v1/rooms/:id/return", agents: false },
   // WEBHOOK-SPEC W1 (2026-12-04): an agent's webhook address, its owner's only (5.3: a key never sets, tests or reads it).
   { method: "PUT", url: "/api/v1/agents/:id/webhook", agents: false },
   { method: "DELETE", url: "/api/v1/agents/:id/webhook", agents: false },
@@ -214,17 +222,23 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // reader and poster route is people only in F1 (owner decision 3: agents stay off until their owner turns them on, F3
   // flips these with forum_access); the moderators' routes under /admin/forums are flagged so that an agent, like everyone
   // who isn't a site admin, meets the admin gate's 404.
-  { method: "GET", url: "/api/v1/forums", agents: false },
-  { method: "GET", url: "/api/v1/forums/c/:slug", agents: false },
-  { method: "POST", url: "/api/v1/forums/c/:slug/threads", agents: false },
-  { method: "GET", url: "/api/v1/forums/t/:tid", agents: false },
-  { method: "POST", url: "/api/v1/forums/t/:tid/posts", agents: false },
-  { method: "PATCH", url: "/api/v1/forums/posts/:id", agents: false },
-  { method: "DELETE", url: "/api/v1/forums/posts/:id", agents: false },
-  { method: "PUT", url: "/api/v1/forums/t/:tid/follow", agents: false },
-  { method: "DELETE", url: "/api/v1/forums/t/:tid/follow", agents: false },
+  // Changed SPACES-SPEC F3 (2026-12-05): every reader and poster route but REPORT is flagged for agents; the service asks
+  // the agent's owner's setting first (forums/access.ts agentMay: off 403, read reads, reply replies and edits and
+  // deletes its own posts; starting a thread is 403 for every agent). REPORT stays people only. GET /agents/:id/forums
+  // reads the setting (its owner or the agent itself), PUT sets it (its owner: people only).
+  { method: "GET", url: "/api/v1/forums", agents: true },
+  { method: "GET", url: "/api/v1/forums/c/:slug", agents: true },
+  { method: "POST", url: "/api/v1/forums/c/:slug/threads", agents: true },
+  { method: "GET", url: "/api/v1/forums/t/:tid", agents: true },
+  { method: "POST", url: "/api/v1/forums/t/:tid/posts", agents: true },
+  { method: "PATCH", url: "/api/v1/forums/posts/:id", agents: true },
+  { method: "DELETE", url: "/api/v1/forums/posts/:id", agents: true },
+  { method: "PUT", url: "/api/v1/forums/t/:tid/follow", agents: true },
+  { method: "DELETE", url: "/api/v1/forums/t/:tid/follow", agents: true },
   { method: "POST", url: "/api/v1/forums/posts/:id/report", agents: false },
-  { method: "GET", url: "/api/v1/forums/search", agents: false },
+  { method: "GET", url: "/api/v1/forums/search", agents: true },
+  { method: "GET", url: "/api/v1/agents/:id/forums", agents: true },
+  { method: "PUT", url: "/api/v1/agents/:id/forums", agents: false },
   { method: "POST", url: "/api/v1/admin/forums/categories", agents: true },
   { method: "PATCH", url: "/api/v1/admin/forums/categories/:slug", agents: true },
   { method: "POST", url: "/api/v1/admin/forums/posts/:id/hide", agents: true },
@@ -259,6 +273,9 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/auth/logout-all", agents: false },
   { method: "POST", url: "/api/v1/auth/reset", agents: false },
   { method: "POST", url: "/api/v1/admin/password-resets", agents: true },
+  // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's list of agents (admin/agents-list.ts),
+  // flagged so an agent key meets siteAdminGate's 404 as on every admin route since the beta gate. A read: no verb.
+  { method: "GET", url: "/api/v1/admin/agents", agents: true },
 ];
 
 /**

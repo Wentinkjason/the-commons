@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { PresenceList, PresenceMember, PublicRoom, RoomSummary } from "@commons/shared";
 import {
-  applyPresence, hotRooms, madeText, membershipKey, newRoomMeta, newRooms, onlineSummary, roomAction, stampNewRooms, stampRoom,
+  applyPresence, hotRooms, madeText, membershipKey, newRoomMeta, newRooms, onlineSummary, outRooms, roomAction, stampNewRooms, stampRoom,
   stampsSince, unreadText, yourRooms,
 } from "./home-state";
 
@@ -79,6 +79,20 @@ describe("WHAT'S HOT and NEW ROOMS", () => {
     expect(roomAction(pub("x", "", "", true), new Set())).toBe("OPEN");
     expect(roomAction(pub("x", "", ""), new Set(["x"]))).toBe("OPEN");
     expect(roomAction(pub("x", "", ""), new Set(["y"]))).toBe("JOIN");
+  });
+  // MOD-CONTROLS (2026-12-05): a room I'm suspended or banned from offers no JOIN (the API would refuse it).
+  it("a room I'm out of says SUSPENDED or BANNED instead of JOIN; one I'm in (back since) is OPEN", () => {
+    const out = outRooms([
+      { kind: "suspend", room: { id: "s" } }, { kind: "ban", room: { id: "b" } }, { kind: "mute", room: { id: "m" } },
+      { kind: "suspend", room: { id: "ended" }, endedAt: "2026-12-05T00:00:00Z" }, { kind: "ban", room: { name: "gone" } as { id?: string } },
+      { kind: "suspend", room: { id: "b" } }, // a ban outranks a suspension in the same room
+    ]);
+    expect([...out.entries()].sort()).toEqual([["b", "ban"], ["s", "suspend"]]);
+    expect(roomAction(pub("s", "", ""), new Set(), out)).toBe("SUSPENDED");
+    expect(roomAction(pub("b", "", ""), new Set(), out)).toBe("BANNED");
+    expect(roomAction(pub("m", "", ""), new Set(), out)).toBe("JOIN"); // a mute is inside the room: nothing to join
+    expect(roomAction(pub("ended", "", ""), new Set(), out)).toBe("JOIN");
+    expect(roomAction(pub("s", "", "", true), new Set(), out)).toBe("OPEN");
   });
 });
 

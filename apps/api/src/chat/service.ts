@@ -83,7 +83,7 @@ import {
   ROOM_NOT_FOUND, audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember, shareRoom,
   type Ctx, type MemberRow, type RequestMeta, type Tx,
 } from "../core/common.js";
-import { AGENT_REACTION_RULE, agentEmojiOk, agentMentionsFor, assertCan, visibleSql, type Verb } from "../core/access.js";
+import { AGENT_REACTION_RULE, agentEmojiOk, agentMentionsFor, assertCan, assertNotMuted, visibleSql, type Verb } from "../core/access.js";
 import { eventMeta } from "../live/meta.js";
 import type { EventMeta } from "../live/bus.js";
 import { findMentions } from "./mentions.js";
@@ -709,12 +709,15 @@ export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, m
   refuseSystemLine(msg); // B1: the author and a mod alike (a mod hides one instead: chat/system-lines.ts)
   const mine = keyOf({ type: msg.authorType, id: msg.authorId }) === keyOf(actor);
   if (!mine && !isModerator(member.role)) throw new HttpError(403, "Only the author or a mod can delete this");
+  // MC-A1: a muted mod deletes nobody else's message (their own is still theirs to take back).
+  if (!mine) await assertNotMuted(ctx.db, msg.roomId, actor, nowOf(ctx));
   if (msg.deletedAt) return;
   let removedFiles: string[] = [];
   const updated = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
     const now = await messageForMember(tx, actor, msg.id); // M11: 404 for a caller no longer in the room
     if (!mine && !isModerator(now.member.role)) throw new HttpError(403, "Only the author or a mod can delete this");
+    if (!mine) await assertNotMuted(tx, msg.roomId, actor, nowOf(ctx)); // MC-A1: again under the room's KEY SHARE
     if (now.msg.deletedAt) return null; // M11: another delete got there first: nothing more to write or tell
     const [u] = await tx.update(messages).set({ deletedAt: stamp(ctx) })
       .where(and(eq(messages.id, msg.id), isNull(messages.deletedAt))).returning();

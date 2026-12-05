@@ -6,7 +6,7 @@
 // Works when: core/edge.test.ts and chat/text-rules.test.ts pass. Stale when: a new place truncates user text
 // without cutText, or Phase 2 adds name normalisation (then names likely want isBlankText too).
 
-import { containsAgentKey } from "@commons/shared";
+import { containsAgentKey, isBlankText } from "@commons/shared";
 import { HttpError } from "../errors.js";
 
 // In a /u regex a paired surrogate is one astral code point, so \p{Cs} matches only an unpaired half
@@ -54,4 +54,18 @@ export function refuseText(s: string): void {
   const why = unstorable(s);
   if (why) throw new HttpError(400, why);
   if (containsAgentKey(s)) throw new HttpError(400, KEY_IN_TEXT);
+}
+
+/**
+ * A reason a mod types (B1's hide reason; MOD-CONTROLS-SPEC's sanction reason and lift note): `min`..`max` UTF-16 units
+ * after trimming, something visible, then refuseText (storable, not shaped like a key). Anything else, a non-string
+ * included, is 400 in the field's own `sentence`; refuseText's failures keep refuseText's words. Returns the trimmed text.
+ * Moved here from chat/system-lines.ts (MC section 3) so every reason field shares one rule.
+ */
+export function reasonText(raw: unknown, min: number, max: number, sentence: string): string {
+  if (typeof raw !== "string") throw new HttpError(400, sentence);
+  const reason = raw.trim();
+  if (reason.length < min || reason.length > max || isBlankText(reason)) throw new HttpError(400, sentence);
+  refuseText(reason);
+  return reason;
 }

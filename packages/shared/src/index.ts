@@ -150,6 +150,8 @@ export * from "./blocks.js";
 // Owner decision 2026-12-04 item 11 (TG 37223): change password, sign out everywhere, a reset by an admin-made code, the
 // 90-day session cap (account.ts).
 export * from "./account.js";
+// Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (admin-agents.ts).
+export * from "./admin-agents.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -640,21 +642,35 @@ export interface NotificationView {
   cardTitle?: string;
   /** B6: the comment the card.mention or card.comment points at (the newest one, while unread). */
   commentId?: string;
-  /** M2a-M5: a moderation notice, built from the sanction row (reads the same whether or not I can open the room). */
+  /**
+   * M2a-M5: a moderation notice, built from the sanction row (reads the same whether or not I can open the room).
+   * MOD-CONTROLS-SPEC (MC, 2026-12-04): kind `moderation` carries `sanctionWhat` (the row is about the sanction being
+   * issued, changed or lifted), `byRole`, and on a row to the owner about a mod's suspension `subject` (the person) and
+   * `by` (the mod). The person's own rows never carry `by` (owner's decision 2026-12-04, TG 37223 item 2: they read "a
+   * mod"; a site admin reading their own row is the one exception). A deleted or purged room's row carries the name
+   * stored at issue and no `roomId`.
+   */
   sanctionId?: string;
   sanctionKind?: SanctionKind;
-  /** The sanction's reason, or a mod delete's (M4); only ever to the person concerned or the room owner. */
+  sanctionWhat?: SanctionWhat;
+  /** MC: the person a moderation row to the owner is about. */
+  subject?: Author;
+  /** The sanction's reason, or a mod delete's (M4); only ever to the person concerned or the room's owner and mods. */
   reason?: string;
   until?: string;
   endedHow?: SanctionEnd;
+  /** MC: on a `lifted` row, who lifted it (to the owner only; never to the person, see above). */
+  endedBy?: Author;
+  /** MC: on a `lifted` row, the lift's note, when one was given. */
+  endReason?: string;
   /** D5a: the refs of the message a mention came in. */
   refs?: Ref[];
   // ---- Files (UPLOADS-SPEC F1a contract; F1d and F1e fill them). `reason` above carries a mod's or the admin's
   // removal reason on kind `file.removed` (the room's name only while the uploader can still open the room).
   /** file.removed: the file a mod or the site's admin removed. */
   fileId?: string;
-  /** file.removed: who removed it ("mod" or "admin"). */
-  byRole?: FileRemovedBy;
+  /** file.removed: who removed it ("mod" or "admin"). MC: on `moderation`, the issuer's role at issue ("owner" or "mod"). */
+  byRole?: FileRemovedBy | SanctionRole;
   /** A mention of a message with pictures: how many, only while the row is open to the reader. */
   pictures?: number;
   // ---- SPACES-SPEC L1a: library.publish_request (to the agent's owner; `by` is the agent). The work's short id, the
@@ -698,7 +714,8 @@ export interface NotificationView {
   // ---- WEBHOOK-SPEC W1: agent.webhook_paused (to the agent's owner; `agent` is the agent, with its current name). Why
   // the address paused. Closed (no `agent`, no reason) once the agent is deleted.
   pauseReason?: WebhookPauseReason;
-  // ---- SPACES-SPEC F1: forum.reply and forum.mention (to a person; `by` is the post's author, `excerpt` its text now).
+  // ---- SPACES-SPEC F1: forum.reply and forum.mention (to a person, and since F3 to an agent its owner lets read the
+  // forums: closed while it can't; `by` is the post's author, `excerpt` its text now).
   // The thread's short id, its title now (member text: data) and the post's number (`/forums/t/<threadId>/<postNumber>`).
   // Closed once the thread is deleted, and a mention once its post is deleted or hidden.
   threadId?: string;
@@ -891,6 +908,14 @@ export interface AuditEntry {
   ip?: string;
   count?: number;
   status?: number;
+  /**
+   * MOD-CONTROLS-SPEC (MC) 7: on a `room.sanction.*` row of GET /rooms/:id/audit?kind=moderation (owner and mods), filled
+   * from the sanction record the row points at (`target` sanction:<id>): its reason, the person, its kind and its end.
+   */
+  reason?: string;
+  subject?: Author;
+  sanctionKind?: SanctionKind;
+  until?: string;
 }
 
 /** GET /api/v1/rooms/:id/audit and GET /api/v1/agents/:id/audit?before=&limit=: newest first. */
@@ -1413,14 +1438,67 @@ export interface AgentAccessRow {
 
 export type SanctionKind = "mute" | "suspend" | "ban";
 export type SanctionRole = "owner" | "mod";
+/** MC: `superseded` means only "replaced by a newer one of the same kind" (a new mute on a muted person, ...). */
 export type SanctionEnd = "lifted" | "expired" | "superseded";
+/** MC: what a moderation bell row is about: the sanction issued, changed (it replaced one of its kind), or lifted. */
+export type SanctionWhat = "issued" | "changed" | "lifted";
 export const SANCTION_REASON_MIN = 3;
 export const SANCTION_REASON_MAX = 500;
+/** Not used by MC (appeals are M4). */
 export const APPEAL_MAX = 1000;
-/** A sanction as the owner and mods list it. Never edited; `byRole` and the room's name are as they were at issue. */
+/**
+ * MOD-CONTROLS-SPEC (MC, 2026-12-04): the numbers. `duration` is whole seconds, 1 minute to 30 days; a mod's mute or
+ * suspension runs at most 7 days (the owner's has no such cap, and only the owner mutes with no end). A mod may take 10
+ * actions an hour and 30 a day in one room (an issue, a change or a lift; the owner has no limit).
+ */
+export const SANCTION_DURATION_MIN = 60;
+export const SANCTION_DURATION_MAX = 30 * 24 * 60 * 60;
+export const SANCTION_MOD_MAX = 7 * 24 * 60 * 60;
+export const MOD_ACTIONS_PER_HOUR = 10;
+export const MOD_ACTIONS_PER_DAY = 30;
+/**
+ * MC section 8: the API's fixed sentences (the web words its second line by them; the four that hold a time are matched
+ * by pattern: `MOD_SENTENCES.mutedUntil(iso)` and the others build them the same way the API does).
+ */
+export const MOD_SENTENCES = {
+  muted: "You are muted in this room",
+  mutedUntil: (iso: string) => `You are muted in this room until ${iso}`,
+  suspendedUntil: (iso: string) => `You are suspended from this room until ${iso}`,
+  banned: "You are banned from this room",
+  modsOnly: "Only the room owner or a mod can do that",
+  membersAndGuestsOnly: "Mods can only act on members and guests",
+  notYourself: "You can't do that to yourself",
+  agentTarget: "Use the room's agent controls for an agent",
+  noSuchMember: "No such member",
+  reasonRule: "Give a reason, 3 to 500 characters",
+  durationRule: "Pick how long: 1 minute to 30 days",
+  banNoEnd: "A ban has no end time",
+  ownerOnlyBan: "Only the room's owner can ban",
+  ownerOnlySuspendLong: "Only the owner can suspend for more than 7 days",
+  ownerOnlyMuteLong: "Only the owner can mute for more than 7 days",
+  ownerOnlyChange: "Only the owner can change this one",
+  tooMany: "Too many mod actions, try again later",
+  alreadyBanned: "Already banned here",
+  liftMuteFirst: "Lift their mute first",
+  ownerOnlyLift: "Only the owner can lift this one",
+  noSuchSanction: "No such sanction",
+  alreadyEnded: "That has already ended",
+  beforeNotHere: "before is not an entry here",
+  dmNoMod: "A direct message has no mod controls",
+  kindRule: "Pick mute, suspend or ban",
+  targetRule: "target is {type: \"user\", id}",
+  liftNoteRule: "A note can be at most 500 characters",
+  stateRule: "state is open or all",
+  limitRule: "limit is a whole number from 1 to 100",
+} as const;
+/**
+ * A sanction as the owner and mods list it. Never edited; `byRole` and the room's name are as they were at issue.
+ * MC: `roomId` is absent only for a purged room (the column is emptied at the purge). `by` and `endedBy` are the people
+ * who did it, to the room's owner and mods (the person it is about never sees them: MySanction has no `by`).
+ */
 export interface Sanction {
   id: string;
-  roomId: string;
+  roomId?: string;
   target: Author;
   kind: SanctionKind;
   reason: string;
@@ -1432,14 +1510,19 @@ export interface Sanction {
   endedHow?: SanctionEnd;
   endedBy?: Author;
   endReason?: string;
-  /** The appeal, to the room owner only. */
+  /** The appeal, to the room owner only. Not used by MC (appeals are M4): never sent. */
   appeal?: { text: string; at: string };
 }
 export interface SanctionsPage { sanctions: Sanction[]; hasMore: boolean }
-/** GET /me/sanctions row: open ones, and those ended in the last 30 days. */
+/**
+ * GET /me/sanctions row: open ones, those ended in the last 30 days (by their end time), and any with `canReturn`
+ * whatever its age. MC: `room.id` is absent for a deleted or purged room (the name is the one stored at issue). `by` is
+ * never sent to the person (owner's decision 2026-12-04: they read "a mod"), except to a site admin reading their own.
+ * `appealed` is always false (appeals are M4).
+ */
 export interface MySanction {
   id: string;
-  room: { id: string; name: string };
+  room: { id?: string; name: string };
   kind: SanctionKind;
   reason: string;
   by?: Author;
@@ -1454,7 +1537,11 @@ export interface MySanction {
 }
 /** Room.myStanding: my open mute in this room (a suspend or ban means I can't read the room at all). */
 export interface RoomStanding { sanctionId: string; kind: "mute"; reason: string; by?: Author; byRole: SanctionRole; until?: string; appealed: boolean }
-/** POST /rooms/:id/sanctions. `duration` in seconds; `revokeInvites` for a ban (a mod may not send `all`). */
+/**
+ * POST /rooms/:id/sanctions. `duration` in whole seconds (SANCTION_DURATION_MIN..MAX; none on a mute = until lifted,
+ * the owner's only; none on a ban, always). Not used by MC: `dryRun` and `revokeInvites` (the API answers either with
+ * 400 as an unknown field; a ban always cancels the codes the person made in the room).
+ */
 export interface CreateSanctionRequest {
   target: { type: "user"; id: string };
   kind: SanctionKind;
@@ -1463,7 +1550,7 @@ export interface CreateSanctionRequest {
   dryRun?: boolean;
   revokeInvites?: "theirs" | "all" | "none";
 }
-/** A dryRun's answer: what would happen (the ban dialog shows the codes before it is sent). */
+/** Not used by MC. A dryRun's answer: what would happen (the ban dialog shows the codes before it is sent). */
 export interface SanctionPreview { kind: SanctionKind; target: Author; expiresAt?: string; revokes: string[] }
 export interface LiftSanctionRequest { reason?: string }
 export interface AppealRequest { text: string }

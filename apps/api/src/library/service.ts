@@ -46,7 +46,7 @@ import type { Db } from "../db/index.js";
 import { agents, users, workPublishRequests, works, workVersions } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, loadAuthors, requireMember, shareRoom, keyOf, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
-import { assertCan } from "../core/access.js";
+import { assertCan, assertNotMuted } from "../core/access.js";
 import { isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { limitKey, type Slot } from "../core/limits.js";
@@ -467,6 +467,8 @@ async function checkRoom(ctx: Ctx, db: Db | Tx, actor: Actor, roomId: string): P
   const { room, member } = await requireMember(db as Db, roomId, actor);
   if (isDm(room)) throw new HttpError(403, S.dmNoWorks);
   if (actor.type === "user" && member.role === "guest") throw new HttpError(403, S.roomGuest);
+  // MOD-CONTROLS-SPEC (2026-12-04): a muted person shares no work with the room (an agent's owner's mute is assertCan's).
+  if (actor.type === "user") await assertNotMuted(db, roomId, actor, nowOf(ctx));
   if (actor.type === "agent") await assertCan(db, member, "work", nowOf(ctx));
 }
 

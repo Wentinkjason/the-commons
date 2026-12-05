@@ -142,13 +142,19 @@ export const COMMENT_METHODS: readonly (keyof Phase3Api)[] = [
 export const DOC_METHODS: readonly (keyof Phase3Api)[] = [
   "listDocs", "createDoc", "getDoc", "putDocText", "updateDoc", "deleteDoc", "restoreDoc", "postDocUpdate", "docState",
 ];
-export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS]; // B1, B2a, B3a, B4a, B5, B6, D1b, D2
+/**
+ * MOD-CONTROLS-SPEC (2026-12-04): mute, suspend and ban, the room's list, lift, the person's own list and return. Not the
+ * appeal (M4) nor the invite list and revoke (M1). The mock answers `mySanctions` with an empty list (the home page asks
+ * it on every load) and keeps the stub for the rest: the buttons are hidden in mock mode.
+ */
+export const MOD_METHODS: readonly (keyof Phase3Api)[] = ["createSanction", "listSanctions", "liftSanction", "mySanctions", "returnToRoom"];
+export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, ...MOD_METHODS]; // B1, B2a, B3a, B4a, B5, B6, D1b, D2, MC
 /**
  * The methods the mock implements with the API's rules (B2b, 2026-12-02: the build brief asked for a working board in
  * mock mode, api/mock-boards.ts; B3b, 2026-12-03: the cards too; B4b: moveCard with them; B5: the assignee calls and
  * myCards; B6: the comment calls); every other one keeps its stub there.
  */
-export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS]; // D3: mock-docs.ts
+export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, "mySanctions"]; // D3: mock-docs.ts; MC: an empty list
 
 /** What a Phase 3 stub rejects with: the method has no route behind it yet. */
 export class NotBuiltError extends Error {

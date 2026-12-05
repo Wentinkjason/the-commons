@@ -1,0 +1,40 @@
+/* What: MOD-CONTROLS-SPEC's controls (ModControls.tsx): the mod buttons in the member menu and the name card, the dialog,
+   the MUTED AND BANNED list, the muted person's box and the mod's short notice. Why: every button at least 40 px tall on a
+   phone and nothing scrolling sideways (MC section 1, item 10). How to tell it works: e2e/mod-controls.mjs measures them
+   at the five house widths. What makes it stale: the palette's variable names (styles.css). */
+.mod-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* Doubled class: above the member menu's `.member-menu-pop .send` (32 px, Dm.css) whatever order the bundle puts them in. */
+button.mod-btn.mod-btn { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+.mod-ban { border-color: var(--danger, #c0392b); }
+.mod-dialog { border: 2px solid var(--line, #444); background: var(--panel, #1d1d24); color: inherit; padding: 0; max-width: min(520px, calc(100vw - 24px)); width: 100%; box-sizing: border-box; }
+.mod-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.mod-dialog-inner { display: flex; flex-direction: column; gap: 10px; padding: 14px; box-sizing: border-box; max-width: 100%; }
+.mod-title { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+.mod-line { margin: 0; overflow-wrap: anywhere; }
+.mod-lengths { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.mod-lengths legend { margin-bottom: 4px; font-size: 11px; }
+.mod-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.mod-pill.mod-pill { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 10px; border: 1px solid var(--line, #444); background: transparent; color: inherit; cursor: pointer; box-sizing: border-box; }
+.mod-pill.on { border-color: var(--accent, #6cf); }
+.mod-pill input { margin: 0; }
+.mod-reason { display: flex; flex-direction: column; gap: 4px; }
+.mod-reason textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.mod-count { align-self: flex-end; font-size: 12px; }
+.mod-actions { justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.mod-actions .btn { min-height: 40px; }
+.mod-go:disabled { opacity: 0.45; cursor: not-allowed; }
+.mod-toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60; background: var(--panel, #1d1d24); border: 2px solid var(--accent, #6cf); padding: 10px 14px; max-width: calc(100vw - 24px); box-sizing: border-box; }
+.mod-list ul { list-style: none; margin: 0; padding: 0; }
+.mod-row { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--line, #333); overflow-wrap: anywhere; }
+.mod-row-btns { gap: 6px; flex-wrap: wrap; }
+.mod-row-reason { font-size: 13px; }
+.mod-history-btn { min-height: 40px; }
+.mod-muted-tag { background: transparent; }
+.mod-muted { padding: 10px 12px; border-top: 2px solid var(--line, #444); overflow-wrap: anywhere; }
+.mod-muted p { margin: 0 0 4px; }
+.room-notice.mod-out { flex-wrap: wrap; }
+.mod-outof ul { list-style: none; padding: 0; margin: 0; }
+.mod-outof li { padding: 6px 0; border-bottom: 1px solid var(--line, #333); overflow-wrap: anywhere; }
+/* MOD-CONTROLS (2026-12-05): a public room I'm suspended or banned from says so where JOIN would be, on home's lists and
+   BROWSE ROOMS (no button: the API would refuse it). */
+.home-out-tag { flex: none; padding: 9px 4px; font-size: 8px; color: var(--muted, #9aa0c8); white-space: nowrap; }

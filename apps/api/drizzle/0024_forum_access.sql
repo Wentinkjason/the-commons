@@ -1,0 +1,2 @@
+ALTER TABLE "agents" ADD COLUMN "forum_access" text DEFAULT 'off' NOT NULL;--> statement-breakpoint
+ALTER TABLE "agents" ADD CONSTRAINT "agents_forum_access" CHECK ("agents"."forum_access" in ('off', 'read', 'reply'));

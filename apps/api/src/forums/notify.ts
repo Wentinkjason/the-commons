@@ -13,13 +13,16 @@
 // Why: "Ren replied in Do rooms need memory?" must read as the thread is now; a removed post's words never come back
 // through the bell.
 // How to tell it works: forums/notify.test.ts.
-// What makes it stale: F3 (agents as recipients and as mentioned members by id, MCP list_notifications' words), M8
-// blocks (canNotify), a display-name rule change (the candidate cut KEY_MAX below).
+// SPACES-SPEC F3 (2026-12-05): an agent is a recipient too (a follower's forum.reply, a forum.mention by id: written
+// only while its owner's setting isn't `off`, forums/service.ts), and its forum notices read `closed: true` while its
+// setting is `off` (a notice must not read a forum it may no longer read). Blocks are canNotify's (notifications/write.ts).
+// What makes it stale: a display-name rule change (the candidate cut KEY_MAX below), forum kinds ringing webhooks.
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { FORUM_LIMITS, findMentions, nameKey, type Actor, type NotificationView } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { forumPosts, forumThreads, nameKeys, users } from "../db/schema.js";
 import { isUuid, keyOf, loadAuthors, type Tx } from "../core/common.js";
+import { forumListeners } from "./access.js";
 import { cutText } from "../core/text.js";
 import { baseView, registerNotificationView, type NotificationRow, type NotificationViewBuilder } from "../notifications/service.js";
 
@@ -100,6 +103,9 @@ export const forumViews: NotificationViewBuilder = async (db: Db, rows: Notifica
     authorId: forumPosts.authorId, body: forumPosts.body, deletedAt: forumPosts.deletedAt, hiddenAt: forumPosts.hiddenAt,
   };
   const posts: PostBits[] = postIds.length ? await db.select(cols).from(forumPosts).where(inArray(forumPosts.id, postIds)) : [];
+  // F3: an agent reads its forum notices only while its owner lets it read the forums.
+  const listening = await forumListeners(db, rows.flatMap((r) => (r.agentId ? [r.agentId] : [])));
+  const shut = (row: NotificationRow) => !!row.agentId && !listening.has(row.agentId);
   const threadById = new Map(threads.map((t) => [t.id, t]));
   const postById = new Map(posts.map((p) => [p.id, p]));
   // A reply whose post is gone or the reader's own points at the next live post since (rare: one read each).
@@ -108,7 +114,7 @@ export const forumViews: NotificationViewBuilder = async (db: Db, rows: Notifica
     const p = parsed[i];
     const t = p.threadId ? threadById.get(p.threadId) : undefined;
     const post = p.postId ? postById.get(p.postId) : undefined;
-    if (!t || t.deletedAt) { shown.push(undefined); continue; }
+    if (!t || t.deletedAt || shut(row)) { shown.push(undefined); continue; }
     if (row.kind === "forum.mention") { shown.push(post && post.threadId === t.id && isLive(post) ? post : undefined); continue; }
     if (post && post.threadId === t.id && isLive(post) && !byReader(post, row)) { shown.push(post); continue; }
     const [next] = await db.select(cols).from(forumPosts).where(and(
@@ -124,7 +130,7 @@ export const forumViews: NotificationViewBuilder = async (db: Db, rows: Notifica
     const p = parsed[i];
     const t = p.threadId ? threadById.get(p.threadId) : undefined;
     const post = shown[i];
-    if (!t || t.deletedAt || (row.kind === "forum.mention" && !post)) return { ...baseView(row), closed: true as const };
+    if (!t || t.deletedAt || shut(row) || (row.kind === "forum.mention" && !post)) return { ...baseView(row), closed: true as const };
     const by = post ? authors.get(keyOf({ type: post.authorType, id: post.authorId })) : undefined;
     return {
       ...baseView(row),

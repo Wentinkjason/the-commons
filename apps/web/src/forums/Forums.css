@@ -106,6 +106,11 @@
 .fx-post-actions .btn.fx-more { font-size: 14px; padding: 2px 12px; }
 .fx-gone { background: transparent; border-style: dashed; }
 .fx-gone-line { margin: 0; color: var(--dim); font-style: italic; }
+/* F3: a blocked author's post in its place, with SHOW (ThreadPage Post). */
+.fx-blocked .fx-gone-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fx-blocked .fx-num { font-style: normal; }
+.fx-show-blocked { font-style: normal; min-height: 32px; padding: 0 10px; }
+@media (pointer: coarse) { .fx-show-blocked { min-height: 44px; } }
 .fx-hidden { border-style: dashed; border-color: var(--pink); }
 .fx-hidden-line { margin: 6px 0 0; color: var(--pink); font-style: italic; overflow-wrap: anywhere; }
 .fx-line { color: var(--dim); font-size: 13px; text-align: center; padding: 2px 8px; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }

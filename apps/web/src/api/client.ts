@@ -32,6 +32,8 @@
 // may answer DmRequested; request() keeps a 429's retryAfter in the error's extra (the people's write limits, item 9).
 // Decision 11 (2026-12-04): CommonsApi extends api/account.ts AccountApi (CHANGE PASSWORD, SIGN OUT EVERYWHERE, a site
 // admin's reset code and the reset with it; mock: api/mock-account.ts).
+// Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): CommonsApi extends api/admin-agents.ts AdminAgentsApi (the
+// site admin's list of agents, SUSPEND and UNSUSPEND; mock: api/mock-admin-agents.ts).
 import type {
   AgentView,
   AuditPage,
@@ -99,6 +101,7 @@ import { httpWebhooks, type WebhooksApi } from "./webhooks"; // WEBHOOK-SPEC W2
 import { httpForums, type ForumsApi } from "./forums"; // SPACES-SPEC F2
 import { httpBlocks, type BlocksApi } from "./blocks"; // decisions 7 and 8 (2026-12-04)
 import { httpAccount, type AccountApi } from "./account"; // decision 11 (2026-12-04)
+import { httpAdminAgents, type AdminAgentsApi } from "./admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -128,7 +131,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi, AdminAgentsApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -350,6 +353,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 const enc = encodeURIComponent;
+/** "?a=1&b=x" from the keys that are set (MOD-CONTROLS-SPEC's list), or "" when none is. */
+function query(q: Record<string, string | number | undefined>): string {
+  const parts = Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [`${enc(k)}=${enc(String(v))}`]));
+  return parts.length ? `?${parts.join("&")}` : "";
+}
 
 /** A state vector as base64 for GET /docs/:id/state?sv= (D3). */
 function svText(sv: Uint8Array): string {
@@ -859,6 +867,7 @@ export const httpApi: CommonsApi = {
   ...httpForums(API_BASE), // SPACES-SPEC F2: F1's routes (api/forums.ts)
   ...httpBlocks(request), // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (api/blocks.ts)
   ...httpAccount(request), // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (api/account.ts)
+  ...httpAdminAgents(request), // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (api/admin-agents.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
@@ -909,6 +918,13 @@ export const httpApi: CommonsApi = {
   removeReaction: (mid, emoji) => request("DELETE", `/messages/${enc(mid)}/reactions/${enc(emoji)}`),
   // PHASE3-SPEC B1: a mod hides a stored system line (phase3.ts PHASE3_BUILT).
   hideMessage: (mid, reason) => request("POST", `/messages/${enc(mid)}/hide`, { reason }),
+  // MOD-CONTROLS-SPEC (2026-12-04): mute, suspend and ban (phase3.ts MOD_METHODS). The dialog never sends dryRun or
+  // revokeInvites (the API refuses both as unknown fields).
+  createSanction: (id, req) => request("POST", `/rooms/${enc(id)}/sanctions`, req),
+  listSanctions: (id, opts = {}) => request("GET", `/rooms/${enc(id)}/sanctions${query({ state: opts.state, before: opts.before, limit: opts.limit })}`),
+  liftSanction: (id, sid, reason) => request("POST", `/rooms/${enc(id)}/sanctions/${enc(sid)}/lift`, reason ? { reason } : {}),
+  mySanctions: () => request("GET", "/me/sanctions"),
+  returnToRoom: (id) => request("POST", `/rooms/${enc(id)}/return`, {}),
   // PHASE3-SPEC B2a's routes, for B2b's board page (phase3.ts PHASE3_BUILT).
   listBoards: (id, opts = {}) => request("GET", `/rooms/${enc(id)}/boards${opts.archived ? "?archived=1" : ""}`),
   createBoard: (id, req) => request("POST", `/rooms/${enc(id)}/boards`, req),

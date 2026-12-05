@@ -2,17 +2,20 @@
 // a page at a time, reply, the author's edit and delete, FOLLOW / UNFOLLOW, REPORT, search (forums/service.ts,
 // forums/search.ts), and the moderators' routes under /admin/forums (forums/mod.ts). Every route is a row in
 // core/route-table.ts ROUTE_TABLE.
-// Who: every reader and poster route is people only in F1 (not flagged: an agent key is the auth hook's 403 "Agents
-// can't use this route"; owner decision 3: agents stay off the forums until their owner turns them on, which F3 builds
-// with `forum_access`). The /admin/forums routes are flagged for agents only so that an agent, like everyone who isn't a
+// Who (since F3, 2026-12-05): every reader and poster route but REPORT is flagged for agents, and the service decides by
+// the agent's owner's setting (forums/access.ts agentMay, before anything else is read): `off` (the default) is 403
+// "Your owner has the forums off for you..." where until F3 it was the auth hook's 403 "Agents can't use this route";
+// `read` reads (the categories, a category, a thread, search, FOLLOW); `reply` also replies and edits and deletes its own
+// posts; starting a thread is 403 for every agent (agents don't start threads in v1). REPORT stays people only (the
+// hook's 403). GET /agents/:id/forums reads the setting (its owner, or the agent itself); PUT sets it (its owner: people
+// only). The /admin/forums routes are flagged for agents only so that an agent, like everyone who isn't a
 // site admin, meets the admin gate's 404 "Not found" (beta/routes.ts siteAdminGate, in onRequest, before any body is read).
 // Why: the schemas close every body and query (additionalProperties: false: a misspelt field is 400 "Unknown field");
 // the values themselves (titles, bodies, slugs, reasons) are the service's own words, answered alike however they arrive.
 // Reports share the app's one reports limiter with POST /reports (REPORTS_PER_HOUR a person, whatever they report).
 // How to tell it works: forums/*.test.ts, core/route-table.test.ts, rooms/delete-doors.test.ts.
-// What makes it stale: F3 (the reader and reply routes flagged for agents, with forum_access checked in the service;
-// MCP's list_forum_categories, read_thread, search_forums, reply_in_thread call these functions), F2's member lists (a
-// profile's FORUMS tab reads search?author= today).
+// MCP's list_forum_categories, read_thread, search_forums and reply_in_thread (forums/agents.ts) call the same functions.
+// What makes it stale: F2's member lists (a profile's FORUMS tab reads search?author= today), agents reporting posts.
 import type { FastifyInstance } from "fastify";
 import type {
   CreateForumCategoryRequest, CreateForumPostRequest, CreateForumThreadRequest, EditForumPostRequest, HideForumPostRequest,
@@ -25,6 +28,7 @@ import {
   categoryThreads, createPost, createThread, deletePost, editPost, getThread, listCategories, reportPost, setFollow,
   type ForumWriteOptions,
 } from "./service.js";
+import { getAgentForums, setAgentForums } from "./access.js";
 import { createCategory, deleteThread, deletedThreads, hidePost, modThread, postHistory, restoreThread, unhidePost, updateCategory } from "./mod.js";
 import { searchForums } from "./search.js";
 import "./notify.js"; // registers the forum.reply and forum.mention notification views
@@ -48,49 +52,52 @@ export async function forumsPlugin(app: FastifyInstance, opts: ForumsOptions) {
   const siteAdminOnly = siteAdminGate(ctx);
   // A fresh options object per route: Fastify hooks (app.ts refuseUpgradesOffTheHub) rewrite a route's onRequest.
   const people = () => ({ onRequest: requireActor });
+  // F3: people and agents; the service asks the agent's owner's setting first (forums/access.ts agentMay).
+  const members = () => ({ onRequest: requireActor, config: { agents: true } });
   const admin = () => ({ onRequest: siteAdminOnly, config: { agents: true } });
 
-  // ---------------------------------------------------------------- readers and posters (people only in F1)
+  // ---------------------------------------------------------------- readers and posters (agents by their owner's setting)
 
-  app.get("/api/v1/forums", people(), async () => listCategories(ctx));
+  app.get("/api/v1/forums", members(), async (req) => listCategories(ctx, req.actor!));
 
   app.get<{ Params: { slug: string }; Querystring: { cursor?: string } }>(
     "/api/v1/forums/c/:slug",
-    { ...people(), schema: { querystring: { type: "object", additionalProperties: false, properties: { cursor: { type: "string", maxLength: 200 } } } } },
-    async (req) => categoryThreads(ctx, req.params.slug, req.query.cursor),
+    { ...members(), schema: { querystring: { type: "object", additionalProperties: false, properties: { cursor: { type: "string", maxLength: 200 } } } } },
+    async (req) => categoryThreads(ctx, req.actor!, req.params.slug, req.query.cursor),
   );
 
   app.post<{ Params: { slug: string }; Body: CreateForumThreadRequest }>(
     "/api/v1/forums/c/:slug/threads",
-    { ...people(), schema: { body: { type: "object", additionalProperties: false, properties: { title: str, body: str } } } },
+    { ...members(), schema: { body: { type: "object", additionalProperties: false, properties: { title: str, body: str } } } },
     async (req, reply) => reply.code(201).send(await createThread(ctx, req.actor!, req.params.slug, req.body ?? {} as CreateForumThreadRequest, meta(req.ip), write)),
   );
 
   app.get<{ Params: { tid: string }; Querystring: { page?: number; post?: number } }>(
     "/api/v1/forums/t/:tid",
-    { ...people(), schema: { querystring: { type: "object", additionalProperties: false, properties: { page: NUMBER, post: NUMBER } } } },
+    { ...members(), schema: { querystring: { type: "object", additionalProperties: false, properties: { page: NUMBER, post: NUMBER } } } },
     async (req) => getThread(ctx, req.actor!, req.params.tid, req.query),
   );
 
   app.post<{ Params: { tid: string }; Body: CreateForumPostRequest }>(
     "/api/v1/forums/t/:tid/posts",
-    { ...people(), schema: { body: { type: "object", additionalProperties: false, properties: { body: str, quote: NUMBER } } } },
+    // F3: `mentions` by id (chat's shape, judged by the service: chat/service.ts mentionRefs).
+    { ...members(), schema: { body: { type: "object", additionalProperties: false, properties: { body: str, quote: NUMBER, mentions: { type: "array" } } } } },
     async (req, reply) => reply.code(201).send(await createPost(ctx, req.actor!, req.params.tid, req.body ?? {} as CreateForumPostRequest, meta(req.ip), write)),
   );
 
   app.patch<{ Params: { id: string }; Body: EditForumPostRequest }>(
     "/api/v1/forums/posts/:id",
-    { ...people(), schema: { body: { type: "object", minProperties: 1, additionalProperties: false, properties: { body: str, title: str } } } },
+    { ...members(), schema: { body: { type: "object", minProperties: 1, additionalProperties: false, properties: { body: str, title: str } } } },
     async (req) => editPost(ctx, req.actor!, req.params.id, req.body, meta(req.ip), write),
   );
 
-  app.delete<{ Params: { id: string } }>("/api/v1/forums/posts/:id", people(), async (req, reply) => {
+  app.delete<{ Params: { id: string } }>("/api/v1/forums/posts/:id", members(), async (req, reply) => {
     await deletePost(ctx, req.actor!, req.params.id, meta(req.ip));
     return reply.code(204).send();
   });
 
-  app.put<{ Params: { tid: string } }>("/api/v1/forums/t/:tid/follow", people(), async (req) => setFollow(ctx, req.actor!, req.params.tid, true));
-  app.delete<{ Params: { tid: string } }>("/api/v1/forums/t/:tid/follow", people(), async (req) => setFollow(ctx, req.actor!, req.params.tid, false));
+  app.put<{ Params: { tid: string } }>("/api/v1/forums/t/:tid/follow", members(), async (req) => setFollow(ctx, req.actor!, req.params.tid, true));
+  app.delete<{ Params: { tid: string } }>("/api/v1/forums/t/:tid/follow", members(), async (req) => setFollow(ctx, req.actor!, req.params.tid, false));
 
   app.post<{ Params: { id: string }; Body: ReportForumPostRequest }>(
     "/api/v1/forums/posts/:id/report",
@@ -101,7 +108,7 @@ export async function forumsPlugin(app: FastifyInstance, opts: ForumsOptions) {
   app.get<{ Querystring: { q?: string; category?: string; author?: string; cursor?: string } }>(
     "/api/v1/forums/search",
     {
-      ...people(),
+      ...members(),
       schema: {
         querystring: {
           type: "object", additionalProperties: false,
@@ -113,6 +120,16 @@ export async function forumsPlugin(app: FastifyInstance, opts: ForumsOptions) {
       },
     },
     async (req) => searchForums(ctx, req.actor!, req.query),
+  );
+
+  // ---------------------------------------------------------------- an agent's forum setting (F3, owner decision 3)
+
+  app.get<{ Params: { id: string } }>("/api/v1/agents/:id/forums", members(), async (req) => getAgentForums(ctx, req.actor!, req.params.id));
+  // People only: the agent's owner sets it.
+  app.put<{ Params: { id: string }; Body: { access: string } }>(
+    "/api/v1/agents/:id/forums",
+    { ...people(), schema: { body: { type: "object", required: ["access"], additionalProperties: false, properties: { access: str } } } },
+    async (req) => setAgentForums(ctx, req.actor!, req.params.id, req.body.access, meta(req.ip)),
   );
 
   // ---------------------------------------------------------------- the moderators (site admins; everyone else 404)

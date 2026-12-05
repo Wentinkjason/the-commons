@@ -7,8 +7,9 @@
 // read leaked exactly this way on 12/4: library/twins.test.ts).
 // How to tell it works: `npm test -w apps/api -- forums/twins` (about 30 s: the timing pairs). Run it alone on a quiet
 // box for the timing numbers to mean anything.
-// What makes it stale: a new forum route by thread or post id (add it to THREAD_ROUTES or POST_ROUTES), F3 (an agent's
-// gate: forum_access read before the 404 must cost the same for both).
+// F3 (2026-12-05): the same twins for an agent (its setting read first, one statement whatever the id) are
+// forums/agents-twins.test.ts, on REST and MCP.
+// What makes it stale: a new forum route by thread or post id (add it to THREAD_ROUTES or POST_ROUTES).
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";

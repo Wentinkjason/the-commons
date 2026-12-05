@@ -463,10 +463,13 @@ describe("HomePage's room list is live (R6)", () => {
     expect(listSubs()).toBe(before);
     // SPACES-SPEC G2: the second empty subscription is the spine's word marks hearing notification.created
     // (components/unread-kinds.ts); like the keeper, it is made once and held from mount to unmount.
-    expect(fake.subscribe.mock.calls.filter((c) => (c[0] as string[]).length === 0)).toHaveLength(2);
+    // MOD-CONTROLS-SPEC (2026-12-04): a third, made once and held the same way: my own sanctions (ModHome.tsx useModHome,
+    // a moderation notice to me). (ModControls.tsx's ModProvider holds a fourth the same way; it is a child component,
+    // which this emulation of the page's own hooks does not draw.)
+    expect(fake.subscribe.mock.calls.filter((c) => (c[0] as string[]).length === 0)).toHaveLength(3);
     expect(keeperOff).not.toHaveBeenCalled();
     h.unmount(); // sign-out: the shell goes, and the keeper with it
-    expect(keeperOff).toHaveBeenCalledTimes(2);
+    expect(keeperOff).toHaveBeenCalledTimes(3);
   });
 
   // Repair (2026-12-02, reviewers): HomeView kept the activity order itself and is gone while a room is open, so coming

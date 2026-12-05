@@ -12,6 +12,9 @@
 # run). Cron logs that line; DEPLOY.md step 12 has the one-line check that reads the two markers. The files half's logic
 # runs in infra/test/files-backup.test.sh (a stub docker, a temp folder, a real local restic). UNVERIFIED: never run
 # against real Docker or Postgres; the busybox side of the files steps never ran (the test's shell is GNU).
+# 2026-12-05 (closed-beta checklist d-20261203-052254 item 4): the database half and the off-box copy HAVE run, on the
+# box (koinon.place, real Docker and Postgres): commit ebf1465, 2026-12-03, "snapshot in 14 s, a practice restore
+# byte-identical with 37 tables". The files half (F1h, 2026-12-04) and its busybox side are still as the line above says.
 # What makes it stale: the compose file's name or service name changing, the database or user name changing, the files
 # folder moving (infra/files-lib.sh), the store moving to S3 (F5).
 # Repair (2026-12-02, runbook review): umask 077 (dumps were world-readable under the default 022: every message and

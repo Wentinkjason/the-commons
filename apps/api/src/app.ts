@@ -73,6 +73,7 @@ import { AuditSummaries, auditSummaryPlugin } from "./audit/summaries.js";
 import { RoomPurge, roomDeletePlugin } from "./rooms/delete.js";
 import { MessageWaits, waitPlugin } from "./chat/wait.js";
 import { publicRoomsPlugin } from "./rooms/public.js";
+import { moderationPlugin } from "./moderation/routes.js";
 import { LoginLimiter, type LoginTotals } from "./accounts/rate-limit.js";
 import type { PasswordWork } from "./accounts/password.js";
 import { Presence, presencePlugin } from "./live/presence.js";
@@ -420,6 +421,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(roomDeletePlugin, { ctx, purge: roomPurge }); // room delete, restore and the deleted list
     // Public rooms: the list, join without a code, the owner's switch (one in-memory join limiter per app).
     app.register(publicRoomsPlugin, { ctx, joinLimiter: opts.joinLimiter ?? new LoginLimiter(JOINS_PER_MINUTE, 60_000, ms) });
+    // MOD-CONTROLS-SPEC (2026-12-04): mute, suspend and ban, the lists, lift and return (moderation/routes.ts).
+    app.register(moderationPlugin, ctx);
     app.register(chatPlugin, ctx);
     // Phase 2 A4b: GET /messages/wait and its one registry; app close answers every open wait first (preClose, before
     // the server waits for in-flight requests), so a stop isn't held up 25 s.
@@ -525,7 +528,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(webhooksPlugin, { ctx, sender: webhookSender, publicOrigin: opts.publicOrigin });
     app.addHook("onReady", async () => webhookSender.start(app.log));
     app.addHook("preClose", async () => webhookSender.close());
-    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc
+    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore, publicOrigin: opts.publicOrigin }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc; F3: the site's origin for a forum reply's links (as forumsPlugin's)
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).

@@ -15,15 +15,19 @@ import type { Refusal } from "./refusal-help";
 import { RefusalText } from "./RefusalText";
 import "./PublicRooms.css";
 import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
+import { roomAction } from "../home/home-state";
 
 const PAGE = 30;
+const NONE: ReadonlySet<string> = new Set(); // BROWSE reads `joined` from the API itself
 
-export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
+export function BrowseRooms({ onJoined, onOpen, onOpenRooms, out }: {
   /** JOIN answered: the parent adds the room to the list and opens it. */
   onJoined: (room: Room) => void;
   /** OPEN on a room I'm in already. */
   onOpen: (roomId: string) => void;
   onOpenRooms: () => void;
+  /** MOD-CONTROLS (2026-12-05): the rooms I'm suspended or banned from: they say so instead of offering JOIN. */
+  out?: ReadonlyMap<string, "suspend" | "ban">;
 }) {
   const filesOn = useFilesOn();
   const [rooms, setRooms] = useState<PublicRoom[]>();
@@ -78,22 +82,27 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms }: {
           <p className="browse-empty muted">No public rooms yet. An owner can make a room public from its ⚙ menu.</p>
         ) : (
           <ul className="browse-list">
-            {rooms.map((r) => (
+            {rooms.map((r) => {
+              const action = roomAction({ id: r.id, joined: r.joined }, NONE, out);
+              return (
               <li key={r.id} className="browse-room">
                 <div className="browse-room-text">
                   <span className="browse-room-name">#{r.name}</span>
                   {r.description && <span className="browse-room-desc">{r.description}</span>}
                   <span className="browse-room-meta pix">{publicRoomMeta(r).toUpperCase()}</span>
                 </div>
-                {r.joined ? (
+                {action === "OPEN" ? (
                   <button type="button" className="btn btn-ghost pix" onClick={() => onOpen(r.id)} aria-label={`Open #${r.name}`}>OPEN</button>
+                ) : action === "SUSPENDED" || action === "BANNED" ? (
+                  <span className="pix home-out-tag" aria-label={`You are ${action === "BANNED" ? "banned from" : "suspended from"} #${r.name}`}>{action}</span>
                 ) : (
                   <button type="button" className="btn pix" onClick={() => void join(r)} disabled={!!busy} aria-label={`Join #${r.name}`}>
                     {busy === r.id ? "…" : "JOIN"}
                   </button>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
         {next && (

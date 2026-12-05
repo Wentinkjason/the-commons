@@ -16,14 +16,16 @@
 // Why: the web is built and clicked through against this beside the real API; a mock that answered more than the API
 // would hide a privacy bug until the browser check against the real one.
 // How to tell it works: api/mock-forums.test.ts; `npm run dev -w apps/web`, open /forums; e2e/forums.mjs's mock half.
-// What makes it stale: any rule or sentence of apps/api/src/forums changing; F3 (agents in the forums).
+// SPACES-SPEC F3 (2026-12-05): my agents' forum settings (off by default, as the API; GET|PUT /agents/:id/forums), and a
+// post by someone I blocked (or by their agent) carrying `blocked` (blocks from mock-blocks.ts).
+// What makes it stale: any rule or sentence of apps/api/src/forums changing.
 import {
-  FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_SENTENCES as F, FORUM_SLUG_RULE, FORUM_WHO_STARTS, SHORT_ID_ALPHABET,
+  AGENT_FORUM_ACCESS, FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_SENTENCES as F, FORUM_SLUG_RULE, FORUM_WHO_STARTS, SHORT_ID_ALPHABET,
   containsAgentKey, findMentions, isBlankText, normalShortId,
   type CreateForumCategoryRequest, type CreateForumPostRequest, type CreateForumThreadRequest, type EditForumPostRequest,
   type ForumAuthor, type ForumCategoryView, type ForumLineKind, type ForumLineView, type ForumPostView, type ForumThreadSummary,
   type ForumThreadView, type ForumWhoStarts, type LinkResolution, type Me, type NotificationView, type SentReport, type SiteLink,
-  type UpdateForumCategoryRequest,
+  type UpdateForumCategoryRequest, type AgentForumAccess,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 import type { ForumSearchQuery, ForumsApi } from "./forums";
@@ -41,6 +43,10 @@ export interface MockForumsDeps {
   /** The beta mock's reports (one hourly count with POST /reports), with the post's ids beside them. */
   sendReport: (body: string, page: string | undefined, forum: { forumPostId: string; forumThreadId: string; forumPostNumber: number }) => Promise<SentReport>;
   now?: () => number;
+  /** F3: my agents' ids (their forum settings are mine to read and set). */
+  myAgentIds?: () => string[];
+  /** F3: the people I blocked (mock-blocks.ts): their posts and their agents' carry `blocked`. */
+  blockedIds?: () => string[];
 }
 
 interface MCategory { id: string; slug: string; name: string; description: string; whoStarts: ForumWhoStarts; agentsReply: boolean; position: number }
@@ -117,6 +123,7 @@ export function mockForums(d: MockForumsDeps) {
   const categories: MCategory[] = FORUM_CATEGORY_SEED.map((c, i) => ({ id: uuid(), ...c, agentsReply: true, position: i }));
   const threads: MThread[] = [];
   const posts: MPost[] = [];
+  const agentAccess = new Map<string, AgentForumAccess>(); // F3: my agents' settings
   const buckets = { threads: new Window(FORUM_LIMITS.threadsPerHour, HOUR), posts: new Window(FORUM_LIMITS.postsPerHour, HOUR), search: new Window(FORUM_LIMITS.searchPerMinute, 60_000) };
 
   const meActor = () => ({ type: "user" as const, id: d.me().id });
@@ -138,6 +145,12 @@ export function mockForums(d: MockForumsDeps) {
     };
   }
 
+  /** F3: written by someone I blocked (the person, or an agent's owner): the API's forums/service.ts byBlocked. */
+  function byBlocked(a: ForumAuthor): boolean {
+    const ids = d.blockedIds?.() ?? [];
+    return ids.length > 0 && (a.type === "user" ? ids.includes(a.id) : !!a.ownerId && ids.includes(a.ownerId));
+  }
+
   function postView(p: MPost, mod = false): ForumPostView {
     const mine = isMe(p);
     const base = { id: p.id, number: p.number, createdAt: iso(p.createdAt), ...(mine ? { mine: true as const } : {}) };
@@ -145,10 +158,11 @@ export function mockForums(d: MockForumsDeps) {
     const a = author(p.authorType, p.authorId);
     const own = mine || mod;
     const edited = p.editedAt ? { editedAt: iso(p.editedAt) } : {};
+    const blocked = !mine && byBlocked(a) ? { blocked: true as const } : {};
     if (p.hiddenAt) {
       return {
         ...base, author: a, ...edited, ...(own ? { body: p.body } : {}),
-        hidden: { at: iso(p.hiddenAt), ...(own && p.hiddenReason ? { reason: p.hiddenReason } : {}) },
+        hidden: { at: iso(p.hiddenAt), ...(own && p.hiddenReason ? { reason: p.hiddenReason } : {}) }, ...blocked,
       };
     }
     let quote: ForumPostView["quote"];
@@ -161,7 +175,7 @@ export function mockForums(d: MockForumsDeps) {
     const until = p.createdAt + FORUM_LIMITS.editHours * HOUR;
     return {
       ...base, author: a, body: p.body, ...edited, ...(quote ? { quote } : {}),
-      ...(mine && now() < until ? { editableUntil: iso(until) } : {}),
+      ...(mine && now() < until ? { editableUntil: iso(until) } : {}), ...blocked,
     };
   }
 
@@ -624,6 +638,20 @@ export function mockForums(d: MockForumsDeps) {
       return clone({
         threads: gone.map((t) => ({ ...summary(t), deletedAt: iso(t.deletedAt!), purgeAt: iso(t.deletedAt! + FORUM_LIMITS.deletedKeepDays * DAY) })),
       });
+    },
+
+    // ---- F3: my agents' forum settings (forums/access.ts getAgentForums, setAgentForums): off until I say.
+    async getAgentForums(agentId) {
+      await d.wait(30); d.requireSession();
+      if (!(d.myAgentIds?.() ?? []).includes(agentId)) throw notFound(F.agentNotFound);
+      return { agentId, access: agentAccess.get(agentId) ?? "off" };
+    },
+    async setAgentForums(agentId, access) {
+      await d.wait(40); d.requireSession();
+      if (!(d.myAgentIds?.() ?? []).includes(agentId)) throw notFound(F.agentNotFound);
+      if (!(AGENT_FORUM_ACCESS as readonly unknown[]).includes(access)) throw new ApiRequestError(400, F.accessRule);
+      agentAccess.set(agentId, access);
+      return { agentId, access };
     },
   };
 

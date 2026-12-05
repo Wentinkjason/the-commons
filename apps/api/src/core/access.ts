@@ -28,13 +28,19 @@
 // MODEL-DOCS-SPEC CAD1c part 2 (2026-12-03, decision 17): visibleSql and isVisible leave out, for an agent, a system line
 // whose `docId` names a doc it can't see (D1b's doc.* lines and CAD1c's model.* lines), on REST, MCP, the wait and the
 // socket alike (chat/scope.test.ts, models/live.test.ts).
-// What makes it stale: a new verb (upload, speak) needs a line in assertCan and in core/verbs.test.ts; a new scope
-// ("last N messages") must land in visibleSql AND isVisible (and unitVisibleSql AND isUnitVisible) together, or the twin
-// tests fail; M2b fills assertCan's mute check for people.
-import { sql, type SQL } from "drizzle-orm";
+// MOD-CONTROLS-SPEC MC-A1 (2026-12-04): assertCan reads people's mutes (room_sanctions, at the caller's `now`, through
+// the caller's transaction): a muted person fails every verb after their role's rule, and an agent whose owner is muted
+// fails after its own checks, in the words it gets when that permission is off. assertNotMuted is the same check for the
+// seven doors that check a role by hand. This file and apps/api/src/moderation/ are the only readers of the sanction
+// tables (moderation/mute.test.ts, moderation/walk.test.ts).
+// What makes it stale: a new verb (upload, speak) needs a line in assertCan, in AGENT_OFF and in core/verbs.test.ts; a
+// new scope ("last N messages") must land in visibleSql AND isVisible (and unitVisibleSql AND isUnitVisible) together, or
+// the twin tests fail; a door that checks a role by hand without assertNotMuted lets a muted person through it.
+import { and, asc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { AgentPermissions, AgentScope, RoomRole } from "@commons/shared";
 import type { MemberRow, Tx } from "./common.js";
 import type { Db } from "../db/index.js";
+import { agents, roomSanctions } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 
 export const SCOPES: readonly AgentScope[] = ["since_join", "mentions", "full"];
@@ -127,29 +133,105 @@ function agentRefusal(role: RoomRole | undefined, p: AgentPermissions, verb: Ver
 }
 
 /**
- * 403 unless this member may do `verb` here. People pass (their limits are roles, checked where they were).
+ * 403 unless this member may do `verb` here. People: their role's rule (PHASE3-SPEC C0b), then (MOD-CONTROLS-SPEC MC-A1,
+ * 2026-12-04) an open mute fails every verb, in its own words with its end time. Agents: their own mute and permissions,
+ * then MC-A1: an agent whose OWNER is muted in this room fails too, in the fixed words it gets when that permission is
+ * switched off (AGENT_OFF: it is never told its owner is muted, and never sees the reason).
  * Async from PHASE3-SPEC C0a: `await assertCan(db | tx, member, verb, now)`, every caller converted (REST through
- * chat/service.ts, the hub's typing path; MCP reaches it through the same services), so M2b's mute check can read the
- * sanction tables through `db` at `now` without touching a caller. Today neither is read. A test
+ * chat/service.ts, the hub's typing path; MCP reaches it through the same services), so the mute check reads the
+ * sanction table through `db` (the caller's transaction, when it has one) at `now` without touching a caller. A test
  * (core/assert-can-scan.test.ts) fails on any call not preceded by `await` or `return`: a forgotten await would turn
  * every refusal into an unhandled rejection and let the write through.
  * C0a repair: `member` carries the room and the member's id as well (AssertCanMember), and the hub calls this for
- * people's typing too (live/typing-assert-can.test.ts), so M2b's openMute(db, roomId, userId, now) needs nothing more
+ * people's typing too (live/typing-assert-can.test.ts), so openMute(db, roomId, userId, now) needs nothing more
  * from any caller.
  */
 export async function assertCan(
-  _db: Db | Tx, member: AssertCanMember, verb: Verb, _now: Date,
+  db: Db | Tx, member: AssertCanMember, verb: Verb, now: Date,
 ): Promise<void> {
   if (member.memberType !== "agent") {
     const refusal = personRefusal(member.role, verb);
     if (refusal) throw new HttpError(403, refusal);
-    return; // M2b: a muted person fails every verb (openMute, read through _db at _now)
+    await refuseIfMuted(db, member.roomId, member.memberId, now);
+    return;
   }
   const p = agentPerms(member);
   if (p.muted) throw new HttpError(403, MUTED);
   const refusal = agentRefusal(member.role, p, verb);
   if (refusal) throw new HttpError(403, refusal);
+  if (await ownerMuted(db, member.roomId, member.memberId, now)) throw new HttpError(403, AGENT_OFF[verb]);
 }
+
+// ---------------------------------------------------------------- MC-A1: people's mutes (room_sanctions)
+
+/**
+ * MOD-CONTROLS-SPEC 4, "in force": not ended and not run out at `now` (every check compares the clock at that moment,
+ * so a timed mute or suspension stops counting the second it runs out; there is no background job). The time goes
+ * through the column's own mapping (gt on a column: testing/driver-guard.ts, never a raw Date in a template).
+ */
+export const inForce = (now: Date): SQL =>
+  and(isNull(roomSanctions.endedAt), or(isNull(roomSanctions.expiresAt), gt(roomSanctions.expiresAt, now)))!;
+
+/** The person's mute in force in this room at `now`, or null. One indexed read (room_sanctions_open). */
+export async function openMute(db: Db | Tx, roomId: string, userId: string, now: Date): Promise<{ id: string; expiresAt: Date | null } | null> {
+  const [row] = await db.select({ id: roomSanctions.id, expiresAt: roomSanctions.expiresAt }).from(roomSanctions).where(and(
+    eq(roomSanctions.roomId, roomId), eq(roomSanctions.targetType, "user"), eq(roomSanctions.targetId, userId),
+    eq(roomSanctions.kind, "mute"), inForce(now),
+  )).limit(1);
+  return row ?? null;
+}
+
+/** MC section 8: a muted person's refusal, with its end when it has one. */
+export const mutedWords = (expiresAt: Date | null) => (expiresAt ? `${MUTED} until ${expiresAt.toISOString()}` : MUTED);
+
+/**
+ * A person muted in any of `roomIds` at `now`: 403 in that mute's words (the room with the lowest id when there are
+ * several, so the answer is the same each time). For a write that speaks into rooms it names by their members rather
+ * than by one room id: a review request to a member of a room the asker is muted in (the coordinator's decision at the
+ * merge, 2026-12-05). One indexed read; nothing for an agent (an agent's owner's mute is assertCan's).
+ */
+export async function assertNotMutedInAny(db: Db | Tx, roomIds: readonly string[], actor: { type: string; id: string }, now: Date): Promise<void> {
+  if (actor.type !== "user" || !roomIds.length) return;
+  const [row] = await db.select({ expiresAt: roomSanctions.expiresAt }).from(roomSanctions).where(and(
+    inArray(roomSanctions.roomId, [...roomIds]), eq(roomSanctions.targetType, "user"), eq(roomSanctions.targetId, actor.id),
+    eq(roomSanctions.kind, "mute"), inForce(now),
+  )).orderBy(asc(roomSanctions.roomId)).limit(1);
+  if (row) throw new HttpError(403, mutedWords(row.expiresAt));
+}
+
+async function refuseIfMuted(db: Db | Tx, roomId: string, userId: string, now: Date): Promise<void> {
+  const mute = await openMute(db, roomId, userId, now);
+  if (mute) throw new HttpError(403, mutedWords(mute.expiresAt));
+}
+
+/** Is this agent's owner muted in this room at `now`? (One read: the agent's owner joined to the mute.) */
+async function ownerMuted(db: Db | Tx, roomId: string, agentId: string, now: Date): Promise<boolean> {
+  const rows = await db.select({ id: roomSanctions.id }).from(roomSanctions)
+    .innerJoin(agents, eq(agents.ownerUserId, roomSanctions.targetId))
+    .where(and(
+      eq(agents.id, agentId), eq(roomSanctions.roomId, roomId), eq(roomSanctions.targetType, "user"),
+      eq(roomSanctions.kind, "mute"), inForce(now),
+    )).limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * MC-A1, the seven doors that check a role by hand and skip assertCan (make an invite, bring an agent, change a role,
+ * change an agent's settings (twice), remove someone else's agent, delete someone else's message): each calls this right
+ * after its own role check, which keeps its own words. A muted person is 403 in the mute's words. People only: none of
+ * those doors lets an agent past its role check, so an agent caller is passed through. A scan
+ * (core/assert-can-scan.test.ts) fails on a call that is not awaited.
+ */
+export async function assertNotMuted(db: Db | Tx, roomId: string, actor: { type: string; id: string }, now: Date): Promise<void> {
+  if (actor.type !== "user") return;
+  await refuseIfMuted(db, roomId, actor.id, now);
+}
+
+/** An agent whose owner is muted: the words it gets when that permission is off (MC section 6), verb by verb. */
+const AGENT_OFF: Record<Verb, string> = {
+  post: CANT_POST, edit: CANT_POST, typing: CANT_POST, react: CANT_REACT, work: CANT_WORK, comment: CANT_COMMENT,
+  upvote: CANT_UPVOTE, invite: AGENTS_DONT, bring_agent: AGENTS_DONT, moderate: AGENTS_DONT,
+};
 
 // One emoji: an RGI emoji sequence (flags, skin tones and ZWJ families included), so a reaction can't carry text.
 // Built with the constructor: TypeScript refuses a /v literal below an ES2024 target. Verified on Node 24.19 (V8 13.6,

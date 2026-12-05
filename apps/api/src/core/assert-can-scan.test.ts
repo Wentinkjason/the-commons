@@ -31,17 +31,21 @@ function sources(dir: string): string[] {
  * nobody awaits (`members.forEach((m) => { return assertCan(...); })`) it floats like a bare call, and this scan does
  * not follow callers to tell. Write `await` at the call; keep `return` for an async function that is itself awaited.
  */
-export function floatingAssertCan(files: { name: string; text: string }[]): string[] {
+export function floatingAssertCan(files: { name: string; text: string }[], fn = "assertCan"): string[] {
   const bad: string[] = [];
+  // MC-A1: the same scan for assertNotMuted (core/access.ts), by name. Letters only: it goes into a RegExp.
+  if (!/^[A-Za-z]+$/.test(fn)) throw new Error(`floatingAssertCan: bad name ${fn}`);
+  const word = new RegExp(`\\b${fn}\\b`, "g");
+  const renamed = new RegExp(`\\b${fn}\\s+as\\b`);
   for (const { name, text } of files) {
     // Plain imports drop out (the name blanked, the lines kept); a renaming import stays in, and is caught below.
     const code = text.replace(/import\s+(?:type\s+)?\{[^}]*\}\s*from\s*["'][^"']*["']/g, (imp) =>
-      /\bassertCan\s+as\b/.test(imp) ? imp : imp.replace(/\bassertCan\b/g, (w) => " ".repeat(w.length)));
+      renamed.test(imp) ? imp : imp.replace(word, (w) => " ".repeat(w.length)));
     code.split("\n").forEach((raw, i) => {
       const trimmed = raw.trim();
       if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
       const line = raw.replace(/(^|\s)\/\/.*$/, ""); // a trailing comment
-      for (const m of line.matchAll(/\bassertCan\b/g)) {
+      for (const m of line.matchAll(word)) {
         const after = line.slice(m.index! + m[0].length);
         if (!/^\s*\(/.test(after)) {
           bad.push(`${name}:${i + 1}`); // not a call: renamed, passed along, re-exported
@@ -86,8 +90,28 @@ describe("assertCan is always awaited", () => {
     // of a maker removing its own build or an author its own step; SPACES-SPEC L1a: library/service.ts asks an agent for
     // work in the room it shares a Library work with; TABLETOP-SPEC T2a: tabletop/service.ts asks every table write's
     // verb, post or work, for people and agents; SPACES-SPEC L2: library/notes.ts asks comment of anyone with a member row in
-    // a room-stage work's room, before and again inside the write).
-    expect(callers).toEqual(["boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "library/notes.ts", "library/service.ts", "live/hub.ts", "models/service.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
+    // a room-stage work's room, before and again inside the write; MOD-CONTROLS-SPEC: moderation/service.ts asks
+    // moderate of the issuer and the lifter, before and again under the room lock).
+    expect(callers).toEqual(["boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "library/notes.ts", "library/service.ts", "live/hub.ts", "models/service.ts", "moderation/service.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
     expect(floatingAssertCan(files)).toEqual([]);
+  });
+
+  it("MC-A1: every assertNotMuted call is awaited too (the seven doors that check a role by hand)", { timeout: 30_000 }, () => {
+    expect(floatingAssertCan([{ name: "bad.ts", text: "assertNotMuted(tx, roomId, actor, now);\nawait assertNotMuted(tx, r, a, n);" }], "assertNotMuted"))
+      .toEqual(["bad.ts:1"]);
+    const files = sources(SRC).map((p) => ({ name: relative(SRC, p).replace(/\\/g, "/"), text: readFileSync(p, "utf8") }));
+    const callers = files.filter((f) => /\bassertNotMuted\(/.test(f.text)).map((f) => f.name).sort();
+    // The definition, and the doors of MOD-CONTROLS-SPEC section 5: make an invite and change a role (rooms/service.ts),
+    // bring an agent, change one's settings and remove someone else's (rooms/agents.ts), delete another's message; and
+    // three writes the room sees that the spec (written before them) didn't list: adding a file and describing a
+    // picture (files/uploads.ts, files/reading.ts), sharing a Library work with the room (library/service.ts).
+    expect(callers).toEqual([
+      "chat/service.ts", "core/access.ts", "files/reading.ts", "files/uploads.ts", "library/service.ts", "rooms/about.ts", "rooms/agents.ts", "rooms/service.ts",
+    ]);
+    expect(floatingAssertCan(files, "assertNotMuted")).toEqual([]);
+    // Decided at the merge (2026-12-05): a review request to a member of a room I'm muted in (library/notes.ts), by the
+    // rooms it would reach; its calls are awaited the same way.
+    expect(files.filter((f) => /\bassertNotMutedInAny\(/.test(f.text)).map((f) => f.name).sort()).toEqual(["core/access.ts", "library/notes.ts"]);
+    expect(floatingAssertCan(files, "assertNotMutedInAny")).toEqual([]);
   });
 });

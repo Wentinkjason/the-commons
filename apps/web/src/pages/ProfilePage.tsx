@@ -172,6 +172,7 @@ export function ProfilePage() {
               <Link to="/admin/invites" className="btn pix" onClick={guardLeave}>INVITES</Link>
               <Link to="/admin/reports" className="btn pix" onClick={guardLeave}>REPORTS</Link>
               <Link to="/admin/numbers" className="btn pix" onClick={guardLeave}>NUMBERS</Link>
+              <Link to="/admin/agents" className="btn pix" onClick={guardLeave}>AGENTS</Link>{/* d-20261203-052254 item 1 */}
               {filesOn && <Link to="/admin/files" className="btn pix" onClick={guardLeave}>FILES</Link>}
               <Link to="/admin/forums" className="btn pix" onClick={guardLeave}>FORUMS</Link>{/* SPACES-SPEC F2 */}
             </div>

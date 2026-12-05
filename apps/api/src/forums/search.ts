@@ -10,7 +10,9 @@
 // to_tsvector('english', title); the cursor is the last hit's (created_at in microseconds, post id), base64url; a cursor
 // that isn't one is 400.
 // How to tell it works: forums/forums.test.ts ("search").
-// What makes it stale: F3 (an agent searches only with forum_access), FRIENDS-SPEC blocks (a blocked author's posts),
+// SPACES-SPEC F3 (2026-12-05): an agent searches with its owner's setting `read` or `reply` (forums/access.ts agentMay,
+// first), 60 a minute in its own bucket (FORUM_SEARCH_AGENT); MCP search_forums calls this.
+// What makes it stale: a blocked author's posts (they are listed as anyone's: the thread page folds them, search doesn't),
 // ranking by relevance (newest first is the spec's order), a category made private (not in v1).
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { FORUM_LIMITS, FORUM_SENTENCES as F, type Actor, type ForumSearchPage } from "@commons/shared";
@@ -19,7 +21,8 @@ import { HttpError } from "../errors.js";
 import { canonId, isUuid, keyOf, type Ctx } from "../core/common.js";
 import { cutText } from "../core/text.js";
 import { limitKey } from "../core/limits.js";
-import { FORUM_SEARCH_PERSON } from "./limits.js";
+import { FORUM_SEARCH_AGENT, FORUM_SEARCH_PERSON } from "./limits.js";
+import { agentMay } from "./access.js";
 import { categoryBySlug, decodeCursor, forumAuthors } from "./service.js";
 
 export interface ForumSearchQuery { q?: string; category?: string; author?: string; cursor?: string }
@@ -28,6 +31,7 @@ const postUs = sql<string>`(extract(epoch from ${forumPosts.createdAt}) * 100000
 
 /** GET /forums/search. */
 export async function searchForums(ctx: Ctx, viewer: Actor, query: ForumSearchQuery): Promise<ForumSearchPage> {
+  await agentMay(ctx.db, viewer, "read");
   const q = query.q?.trim() ?? "";
   if (!q && query.author === undefined) throw new HttpError(400, F.searchEmpty);
   const filters: (SQL | undefined)[] = [isNull(forumPosts.deletedAt), isNull(forumPosts.hiddenAt), isNull(forumThreads.deletedAt)];
@@ -44,7 +48,8 @@ export async function searchForums(ctx: Ctx, viewer: Actor, query: ForumSearchQu
   }
   const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
   if (cursor) filters.push(sql`(${postUs}, ${forumPosts.id}) < (${cursor.us}::bigint, ${cursor.id}::uuid)`);
-  ctx.limits.hit(FORUM_SEARCH_PERSON, limitKey({ person: viewer.id }));
+  if (viewer.type === "agent") ctx.limits.hit(FORUM_SEARCH_AGENT, limitKey({ agent: viewer.id }));
+  else ctx.limits.hit(FORUM_SEARCH_PERSON, limitKey({ person: viewer.id }));
   const size = FORUM_LIMITS.pageSize;
   const rows = await ctx.db.select({
     id: forumPosts.id, number: forumPosts.number, body: forumPosts.body, createdAt: forumPosts.createdAt, us: postUs,
