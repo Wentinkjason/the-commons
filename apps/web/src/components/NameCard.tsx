@@ -20,6 +20,9 @@
 // the viewer may read (the member's own; a person's agents' works are counted on the agents' cards); left out at zero.
 // It reads the works list beside the page: with owner decision 2, a member whose page is closed to me but who has public
 // works shows the line (and its link) on an otherwise closed card. FORUMS and PLAY join it when built.
+// SPACES-SPEC F2 (2026-12-04): "FORUMS 12" beside it (`LIBRARY 3 · FORUMS 12`), their live forum posts (GET
+// /forums/search?author=, the newest 30, "30+" past that), a link to their FORUMS tab; left out at zero. Posts are
+// public bylines (owner decision 2), so the line shows on a closed card too.
 // What makes it stale: a new place that draws a name (give it a NameCardButton, unless the name already has an action).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -112,6 +115,15 @@ function NameCard({ who, onClose }: { who: CardSubject; onClose: () => void }) {
     return () => { live = false; };
   }, [who.type, who.id]);
 
+  // SPACES-SPEC F2: the FORUMS count (their live posts, the newest 30: "30+" past a page; 404 or failure: no line).
+  const [posts, setPosts] = useState<{ n: number; more: boolean }>();
+  useEffect(() => {
+    let live = true;
+    api.searchForums({ author: `${who.type === "agent" ? "agent" : "user"}:${who.id}` })
+      .then((p) => { if (live) setPosts({ n: p.hits.length, more: !!p.next }); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [who.type, who.id]);
+
   const page = loaded.state === "shown" ? loaded.page : undefined;
   const lines = cardLines(who, page);
   return (
@@ -139,9 +151,11 @@ function NameCard({ who, onClose }: { who: CardSubject; onClose: () => void }) {
         {page?.signature && (
           <p className="namecard-sig"><span className="sr-only">Signature: </span>{page.signature}</p>
         )}
-        {works && works.n > 0 && (
+        {((works && works.n > 0) || (posts && posts.n > 0)) && (
           <p className="namecard-spaces">
-            <Link className="pix namecard-space" to={`${profilePath(who)}/library`} onClick={onClose}>LIBRARY {works.more ? `${works.n}+` : works.n}</Link>
+            {works && works.n > 0 && <Link className="pix namecard-space" to={`${profilePath(who)}/library`} onClick={onClose}>LIBRARY {works.more ? `${works.n}+` : works.n}</Link>}
+            {works && works.n > 0 && posts && posts.n > 0 && <span className="namecard-dot" aria-hidden="true"> · </span>}
+            {posts && posts.n > 0 && <Link className="pix namecard-space" data-space="forums" to={`${profilePath(who)}/forums`} onClick={onClose}>FORUMS {posts.more ? `${posts.n}+` : posts.n}</Link>}
           </p>
         )}
         {loaded.state === "loading" && <p className="pix muted namecard-loading">LOADING…</p>}

@@ -24,6 +24,9 @@
 // WEBHOOK-SPEC W2 (2026-12-04): my agents' webhooks (mock-webhooks.ts): the owner's five routes with W1's rules and
 // sentences, a pretend sender (folding, retries, the pause and its bell line); GET /agents carries each agent's
 // `webhook`, and PATCH, rotate and revoke leave it out, as the API's answers do.
+// SPACES-SPEC F2 (2026-12-04): FORUMS (mock-forums.ts): F1's rules and sentences, seeded threads, my two forum notices
+// (read), REPORT into the beta mock's reports, thread and post chips through the one resolver, and a test hook
+// (window.__commonsMockForums.postAs) for someone else's reply arriving.
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import { ROOM_DESCRIPTION_MAX, ROOM_WELCOME_MAX } from "@commons/shared"; // start here (2026-12-04): updateRoomAbout's caps
 import { DICE_AT_A_TABLE, NO_TABLE_YET, ROOM_NAME_MAX, TABLE_NAME_PROBLEM, TABLE_NOT_FOUND, normalShortId, roomKindOf, type TableView } from "@commons/shared";
@@ -67,6 +70,7 @@ import { mockRollLine, rollLine } from "./mock-dice"; // TABLETOP-SPEC T1b
 import { mockLibrary } from "./mock-library"; // SPACES-SPEC L1b
 import { mockGames } from "./mock-games"; // SPACES-SPEC G2
 import { mockWebhooks } from "./mock-webhooks"; // WEBHOOK-SPEC W2
+import { mockForums } from "./mock-forums"; // SPACES-SPEC F2
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -594,6 +598,30 @@ const webhooks = mockWebhooks({
 if (typeof window !== "undefined") {
   (window as unknown as { __commonsMockWebhooks?: unknown }).__commonsMockWebhooks = { ring: webhooks.ring, runDue: webhooks.runDue, receiver: webhooks.receiver };
 }
+// SPACES-SPEC F2 (2026-12-04): FORUMS (mock-forums.ts). Authors by their names now; Quinn is a stranger (mock-library's).
+const forumMember = (type: "user" | "agent", id: string) => {
+  const a = personAuthor(type, id) ?? (type === "user" && PEOPLE_NAMES[id] ? { type, id, name: PEOPLE_NAMES[id], isAgent: false } : undefined);
+  if (!a) return undefined;
+  const p = Object.values(P).find((x) => x.type === type && x.id === id);
+  const avatar = type === "user" && id === ME_ID ? me.avatar : p?.avatar;
+  return { ...a, ...(avatar?.kind === "sprite" ? { avatar: avatar as SpriteAvatar } : {}) };
+};
+const forums = mockForums({
+  me: () => me, member: forumMember, wait, requireSession,
+  people: () => [{ id: ME_ID, name: me.displayName }, ...Object.values(P).filter((p) => p.type === "user" && p.id !== ME_ID).map((p) => ({ id: p.id, name: p.name })), ...Object.entries(PEOPLE_NAMES).map(([id, name]) => ({ id, name }))],
+  notify: (n) => notifyMe(n),
+  sendReport: (body, page, forum) => beta.sendReport({ body, ...(page !== undefined ? { page } : {}) }, undefined, forum),
+});
+if (typeof window !== "undefined") {
+  (window as unknown as { __commonsMockForums?: unknown }).__commonsMockForums = {
+    postAs: (personId: string, tid: string, body: string) => forums.postAs({ type: "user", id: personId }, tid, body),
+    seedIds: forums.seedIds,
+  };
+}
+{
+  const read = new Date().toISOString();
+  for (const n of forums.seedNotices) notifications.push({ id: nextId("n"), ...n, readAt: read });
+}
 {
   const seededAt = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   const read = new Date().toISOString();
@@ -669,6 +697,12 @@ export const mockApi: CommonsApi = {
   ...docs.api, // D3: the doc methods too
   ...library.api, // SPACES-SPEC L1b: the Library (mock-library.ts)
   ...games.api, // SPACES-SPEC G2: GAMES (mock-games.ts)
+  ...forums.api, // SPACES-SPEC F2: FORUMS (mock-forums.ts)
+  // F2: one resolver for every chip, as the API's: the Library's answers works, the forums' threads and posts.
+  async resolveLinks(links) {
+    const out = await library.api.resolveLinks(links);
+    return { ...out, results: out.results.map((r, i) => (links[i]?.type === "thread" || links[i]?.type === "post" ? forums.resolve(links[i]) : r)) };
+  },
   isMock: true,
 
   async signup(req) {

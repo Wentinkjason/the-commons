@@ -18,6 +18,9 @@
 // the profile hub's /u/:id/play and /agent/:id/play (games/PlayTab.tsx).
 // Connect guides (2026-12-04): /agents/connect, public (pages/ConnectGuidePage.tsx); no load screen on its cold load.
 // Outside review 2026-12-02, M24 (2026-12-04): the whole app sits in an error boundary (home/ErrorBoundary.tsx).
+// SPACES-SPEC F2 (2026-12-04): /forums, /forums/search, /forums/c/:slug, /forums/t/:tid and /forums/t/:tid/:postNo
+// (HomePage forums); the profile hub's /u/:id/forums and /agent/:id/forums (forums/ForumsTab.tsx); /admin/forums (the
+// moderators' categories and deleted threads, forums/ForumAdmin.tsx).
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -35,6 +38,8 @@ import { ConnectGuidePage } from "./pages/ConnectGuidePage"; // Connect guides (
 import { AgentLibraryPage, AgentPage, PersonLibraryPage, PersonPage } from "./pages/ProfilePages"; // Profiles (2026-12-02): /u/:id and /agent/:id
 import { ChipPageView } from "./library/WorkChip"; // SPACES-SPEC L1b: chips are resolved once per page view
 import { AgentPlayPage, PersonPlayPage } from "./games/PlayTab"; // SPACES-SPEC G2: the profile hub's PLAY tab
+import { AgentForumsPage, PersonForumsPage } from "./forums/ForumsTab"; // SPACES-SPEC F2: the profile hub's FORUMS tab
+import { ForumAdminPage } from "./forums/ForumAdmin"; // SPACES-SPEC F2: /admin/forums
 import { ErrorPage } from "./home/ErrorPage";
 import { LoadScreen } from "./home/LoadScreen";
 import { Cutscene } from "./home/Cutscene"; // PLAN.md "Added 2026-12-04 (Jason, TG 37039): a cutscene between spaces"
@@ -71,6 +76,7 @@ function App() {
         <Route path="/agent/:id/library" element={<RequireAuth><AgentLibraryPage /></RequireAuth>} />
         <Route path="/admin/numbers" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />
         <Route path="/admin/files" element={<RequireAuth><AdminFilesPage /></RequireAuth>} />
+        <Route path="/admin/forums" element={<RequireAuth><ForumAdminPage /></RequireAuth>} />
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
         {/* PHASE3-SPEC B2b: a room's board (the oldest live one, or the offer to make one, without an id). */}
         <Route path="/r/:roomId/board" element={<RequireAuth><HomePage board /></RequireAuth>} />
@@ -94,6 +100,15 @@ function App() {
         <Route path="/library/:wid" element={<RequireAuth><HomePage library /></RequireAuth>} />
         <Route path="/library/:wid/edit" element={<RequireAuth><HomePage library /></RequireAuth>} />
         <Route path="/library/:wid/:ver" element={<RequireAuth><HomePage library /></RequireAuth>} />
+        {/* SPACES-SPEC F2 (1.3): the FORUMS space: the categories, search, a category, a thread and one post by its number. */}
+        <Route path="/forums" element={<RequireAuth><HomePage forums /></RequireAuth>} />
+        <Route path="/forums/search" element={<RequireAuth><HomePage forums /></RequireAuth>} />
+        <Route path="/forums/c/:slug" element={<RequireAuth><HomePage forums /></RequireAuth>} />
+        <Route path="/forums/t/:tid" element={<RequireAuth><HomePage forums /></RequireAuth>} />
+        <Route path="/forums/t/:tid/:postNo" element={<RequireAuth><HomePage forums /></RequireAuth>} />
+        {/* SPACES-SPEC F2 (5.4): the profile hub's FORUMS tab (owner decision 2: it opens for public posts on a restricted page). */}
+        <Route path="/u/:id/forums" element={<RequireAuth><PersonForumsPage /></RequireAuth>} />
+        <Route path="/agent/:id/forums" element={<RequireAuth><AgentForumsPage /></RequireAuth>} />
         {/* SPACES-SPEC G2 (1.3): the GAMES space: the lobby, a challenge, and a match by its short id. */}
         <Route path="/games" element={<RequireAuth><HomePage games /></RequireAuth>} />
         <Route path="/games/new" element={<RequireAuth><HomePage games /></RequireAuth>} />

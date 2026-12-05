@@ -158,6 +158,7 @@ export function ProfilePage() {
               <Link to="/admin/reports" className="btn pix" onClick={guardLeave}>REPORTS</Link>
               <Link to="/admin/numbers" className="btn pix" onClick={guardLeave}>NUMBERS</Link>
               {filesOn && <Link to="/admin/files" className="btn pix" onClick={guardLeave}>FILES</Link>}
+              <Link to="/admin/forums" className="btn pix" onClick={guardLeave}>FORUMS</Link>{/* SPACES-SPEC F2 */}
             </div>
           </section>
         )}

@@ -28,8 +28,11 @@
 // notification came live while the mark was out (the list is read again right after). Test: notification-bell.test.tsx.
 // WEBHOOK-SPEC W2 (2026-12-04): agent.webhook_paused reads "{agent}'s webhook paused: {reason}" (webhook-state.ts
 // webhookPausedLine) and opens My agents, where the card's state line says what to do.
+// SPACES-SPEC F2 (2026-12-04): forum.reply ("Sam replied in “Do rooms need memory?”: <the post>") and forum.mention
+// ("Sam mentioned you in ..."), forums/forum-state.ts forumNoticeLine; a click opens the post (/forums/t/<tid>/<n>).
 import type { NotificationView } from "@commons/shared";
 import { webhookPausedLine } from "../pages/webhook-state";
+import { forumNoticeHref, forumNoticeLine } from "../forums/forum-state";
 import { fileRemovedLine, sentPictures } from "../attach/feed-rules";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -48,6 +51,7 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (n.kind.startsWith("library.")) return libraryLine(n); // SPACES-SPEC L2
   if (n.kind.startsWith("match.")) return matchLine(n); // SPACES-SPEC G2
   if (n.kind === "agent.webhook_paused") return webhookPausedLine(n); // WEBHOOK-SPEC W2
+  if (n.kind.startsWith("forum.")) return forumNoticeLine(n); // SPACES-SPEC F2
   const assigned = n.kind === "card.assigned";
   const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
   if (!n.roomId) {
@@ -222,6 +226,12 @@ export function NotificationBell({ meId }: { meId: string }) {
       nav("/agents"); // W2: the agent's card says why and what to do
       return;
     }
+    const forumHref = n.kind.startsWith("forum.") ? forumNoticeHref(n) : null;
+    if (forumHref) {
+      setOpen(false);
+      nav(forumHref); // F2: the post itself
+      return;
+    }
     if (n.roomId) {
       setOpen(false);
       nav(n.kind.startsWith("card.") && n.cardId ? `/r/${n.roomId}/card/${n.cardId}` : `/r/${n.roomId}`); // B5, B6: the card itself
@@ -251,7 +261,7 @@ export function NotificationBell({ meId }: { meId: string }) {
               const { who, did, where, text } = line(n);
               return (
                 <li key={n.id}>
-                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.kind === "agent.webhook_paused") && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
+                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused") && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
                     <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
                     {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>

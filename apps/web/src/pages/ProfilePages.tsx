@@ -17,7 +17,10 @@
 // How to tell it works: e2e/profiles.mjs (five widths, the link's host and rel, the not-found twin, mock mode);
 // e2e/library.mjs (the LIBRARY tab lists a published work).
 // SPACES-SPEC G2 (2026-12-04): PLAY joins the bar (/u/:id/play, /agent/:id/play: games/PlayTab.tsx).
-// What makes it stale: a new profile field, FORUMS (F2), T2b's tables on PLAY, L2's "3 reviews" on each line.
+// SPACES-SPEC F2 (2026-12-04): FORUMS joins it between LIBRARY and PLAY (/u/:id/forums, /agent/:id/forums:
+// forums/ForumsTab.tsx), so the bar reads ABOUT, LIBRARY, FORUMS, PLAY as spec 5.4 orders them.
+// SPACES-SPEC L2 (2026-12-04): each LIBRARY line says "3 reviews" (people's only, WorkLine).
+// What makes it stale: a new profile field, T2b's tables on PLAY.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { KIND_WORDS, agentTieLine, type AgentProfile, type MemberWorks, type PersonProfile, type ProfileRoom, type WorkSummary } from "@commons/shared";
@@ -49,12 +52,14 @@ function useProfile<T>(read: (id: string) => Promise<T>, id: string | undefined)
   return [load, useCallback(() => setTick((t) => t + 1), [])];
 }
 
-/** The profile hub's tabs (5.4), links so each has its address. SPACES-SPEC G2: PLAY (games/PlayTab.tsx). */
-export function ProfileTabs({ base, on }: { base: string; on: "about" | "library" | "play" }) {
+/** The profile hub's tabs (5.4), links so each has its address. SPACES-SPEC G2: PLAY (games/PlayTab.tsx). F2: FORUMS
+ *  (forums/ForumsTab.tsx), in the spec's order ABOUT, LIBRARY, FORUMS, PLAY. */
+export function ProfileTabs({ base, on }: { base: string; on: "about" | "library" | "forums" | "play" }) {
   return (
     <nav className="profile-tabs" aria-label="Profile">
       <Link to={base} className={`pix profile-tab${on === "about" ? " on" : ""}`} aria-current={on === "about" ? "page" : undefined}>ABOUT</Link>
       <Link to={`${base}/library`} className={`pix profile-tab${on === "library" ? " on" : ""}`} aria-current={on === "library" ? "page" : undefined}>LIBRARY</Link>
+      <Link to={`${base}/forums`} className={`pix profile-tab${on === "forums" ? " on" : ""}`} aria-current={on === "forums" ? "page" : undefined}>FORUMS</Link>
       <Link to={`${base}/play`} className={`pix profile-tab${on === "play" ? " on" : ""}`} aria-current={on === "play" ? "page" : undefined}>PLAY</Link>
     </nav>
   );

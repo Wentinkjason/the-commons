@@ -8,6 +8,10 @@
 .profile-tab { font-size: 9px; color: var(--dim); text-decoration: none; padding: 12px 14px 10px; min-height: 44px; display: inline-flex; align-items: center;
   border-bottom: 3px solid transparent; margin-bottom: -2px; }
 .profile-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+/* SPACES-SPEC F2 (2026-12-04): four tabs (ABOUT, LIBRARY, FORUMS, PLAY) fit a 344 px phone with tighter sides; past
+   that the bar wraps rather than push the page sideways. */
+.profile-tabs { flex-wrap: wrap; }
+@media (max-width: 480px) { .profile-tab { padding: 12px 7px 10px; font-size: 8px; } }
 .profile-works { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .profile-work { overflow-wrap: anywhere; }
 .profile-work-title { color: var(--cream); font-weight: 600; }

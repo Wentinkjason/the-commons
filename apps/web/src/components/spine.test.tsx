@@ -64,8 +64,8 @@ const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(s
 const meBtn = () => q<HTMLButtonElement>(".spine-me")!;
 
 describe("the spine", () => {
-  // SPACES-SPEC TT1 (2026-12-04): TABLES is live; G2 (2026-12-04): GAMES too; FORUMS is not built, so it never shows.
-  it("shows the mark, WORK and the built spaces (LIBRARY since L1b, TABLES since TT1, GAMES since G2; no unbuilt space), WORK current on a room", () => {
+  // SPACES-SPEC TT1 (2026-12-04): TABLES is live; G2 (2026-12-04): GAMES too; F2 (2026-12-04): and FORUMS.
+  it("shows the mark, WORK and the built spaces (LIBRARY since L1b, FORUMS since F2, TABLES since TT1, GAMES since G2), WORK current on a room", () => {
     mount("/r/abc");
     const nav = q('nav[aria-label="Spaces"]')!;
     const links = [...nav.querySelectorAll("a")].filter((a) => !a.closest(".me-menu"));
@@ -84,8 +84,19 @@ describe("the spine", () => {
     const games = links.find((a) => a.getAttribute("aria-label") === "Games")!;
     expect(games.getAttribute("href")).toBe("/games");
     expect(games.getAttribute("aria-current")).toBeNull();
-    expect(nav.textContent).not.toContain("FORUMS");
+    // F2 (2026-12-04): FORUMS is built too, between LIBRARY and TABLES; every space is on the spine now.
+    const forums = links.find((a) => a.getAttribute("aria-label") === "Forums")!;
+    expect(forums.getAttribute("href")).toBe("/forums");
+    expect(forums.getAttribute("aria-current")).toBeNull();
+    expect(links.map((a) => a.dataset.space).filter(Boolean)).toEqual(["work", "library", "forums", "tables", "games"]);
     expect(errors).toEqual([]);
+  });
+
+  it("F2: FORUMS is current on the categories, a category, a thread, one post and search", () => {
+    for (const path of ["/forums", "/forums/c/general", "/forums/t/9F3KQ2W1", "/forums/t/9F3KQ2W1/2", "/forums/search"]) {
+      mount(path);
+      expect(q('nav[aria-label="Spaces"] a[data-space="forums"]')!.getAttribute("aria-current"), path).toBe("page");
+    }
   });
 
   it("G2: GAMES is current on /games, NEW GAME and a match's page", () => {

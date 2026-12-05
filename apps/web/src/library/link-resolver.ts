@@ -10,6 +10,7 @@
 // it doesn't change the answer). reset() starts a new page view (main.tsx calls it when the path changes); answers to a
 // call made before the reset are dropped.
 // How to tell it works: library/link-resolver.test.ts (one call for many links, 50 a call, cache, reset, failure).
+// SPACES-SPEC F2 (2026-12-04): chipLinkOf, the test for every address drawn as a chip (works, forum threads and posts).
 // What makes it stale: chips for other kinds (rooms, cards, docs, people: the resolver already answers them), a live
 // update of a chip (a work withdrawn while the page is open shows the old chip until the next page view, by design).
 import { parseSiteLink, siteLinkUrl, type LinkResolution, type ResolveLinksResponse, type SiteLink } from "@commons/shared";
@@ -76,6 +77,15 @@ export function createLinkResolver(
 export function workLinkOf(href: string, origin?: string): SiteLink | null {
   const link = parseSiteLink(href, origin ? [origin] : []);
   return link?.type === "work" ? link : null;
+}
+
+/**
+ * SPACES-SPEC F2: an address in text drawn as a chip: a Library work (L1b), a forum thread or a forum post (F2), on the
+ * canonical origin or this page's own; null for anything else (it stays the link it was).
+ */
+export function chipLinkOf(href: string, origin?: string): SiteLink | null {
+  const link = parseSiteLink(href, origin ? [origin] : []);
+  return link && (link.type === "work" || link.type === "thread" || link.type === "post") ? link : null;
 }
 
 /** Where a chip goes in the app: the address's path and paragraph, whichever origin it was written on. */

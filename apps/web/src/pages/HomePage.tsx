@@ -50,6 +50,9 @@
 // (games/GamesList.tsx) and its pages in the centre (games/GamesCenter.tsx, loaded by import(): chess.js and the board
 // cost the first load nothing), with no right rail (.app.no-right). The spine's word marks (GAMES MOVE, TABLES TURN)
 // come from my unread notifications' kinds (components/unread-kinds.ts) beside WORK's room counts.
+// SPACES-SPEC F2 (2026-12-04): /forums... (`forums`) shows the FORUMS space: its list in the rail (forums/ForumsView.tsx
+// ForumsList: the categories, SEARCH) and its pages in the centre (ForumsView), with no right rail (.app.no-right); the
+// spine's FORUMS dot comes from my unread forum.* notices, as GAMES' MOVE does.
 import { ROOM_RESTORE_DAYS, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
@@ -87,11 +90,12 @@ import { TabletopView } from "../components/TabletopView";
 import { loadRoomLists, rememberable, tableRedirect, tableRoomOf } from "../components/tabletop-rules";
 import { FloatChatContext, FloatingChat, useFloatChatState } from "../components/FloatingChat";
 import { GamesList } from "../games/GamesList"; // SPACES-SPEC G2
+import { ForumsList, ForumsView } from "../forums/ForumsView"; // SPACES-SPEC F2
 import { useUnreadKinds } from "../components/unread-kinds";
 
 const GamesCenter = lazy(() => import("../games/GamesCenter"));
 
-export function HomePage({ browse = false, board = false, docs = false, workspace = false, tabletop = false, library = false, games = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean } = {}) {
+export function HomePage({ browse = false, board = false, docs = false, workspace = false, tabletop = false, library = false, games = false, forums = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean; forums?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
@@ -146,8 +150,8 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   const [tableLookup, setTableLookup] = useState<{ tid: string; roomId?: string; missing?: boolean }>();
   const tableRoom = tid ? tableRoomOf(rooms, tid) : undefined;
   const tableRoomId = tid ? tableRoom?.id ?? (tableLookup?.tid === tid ? tableLookup.roomId : undefined) : undefined;
-  const home = !browse && !workspace && !tabletop && !library && !games && !roomId;
-  const activeId = browse || home || workspace || library || games ? undefined : tabletop ? tableRoomId : roomId;
+  const home = !browse && !workspace && !tabletop && !library && !games && !forums && !roomId;
+  const activeId = browse || home || workspace || library || games || forums ? undefined : tabletop ? tableRoomId : roomId;
   const workRooms = useMemo(() => (rooms ? roomsOfKind(rooms, "workspace") : undefined), [rooms]);
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
   // Floating chat: its state, and the room it shows right now (read by the socket handler below through a ref).
@@ -312,7 +316,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   // page is loading while its room list, the open room (a room, its board or docs, a table) or a table it is still
   // looking up is out; a failed load is not loading (the error page shows). The Library's pages say so themselves.
   const tableMissing = !!tid && tableLookup?.tid === tid && !!tableLookup.missing;
-  usePageLoading(!library && ((!rooms && !loadFailed) || !!redirectTo || (!!tid && !tableRoomId && !tableMissing) || (!!activeId && room?.id !== activeId && !error)));
+  usePageLoading(!library && !forums && ((!rooms && !loadFailed) || !!redirectTo || (!!tid && !tableRoomId && !tableMissing) || (!!activeId && room?.id !== activeId && !error)));
 
   // The load screen's first data (home/load-gate.ts): the room list and, on a room's own address, that room (its read
   // answered, or failed and the page says so), so what the picture uncovers is the page that stays. A table room's /r/
@@ -460,7 +464,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   return (
     <SpineContext.Provider value={spine}>
     <FloatChatContext.Provider value={float}>
-    <div className={`app${library || games ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
+    <div className={`app${library || games || forums ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
       <aside className="rail-left">
         <Spine
           me={me ?? undefined}
@@ -480,6 +484,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
             <TablesList rooms={rooms ?? []} activeId={activeId} me={me ?? undefined} onNavigate={() => setDrawer(null)} onStart={onStartTable} />
           )}
           {listSpace === "library" && <LibraryList onNavigate={() => setDrawer(null)} />}
+          {listSpace === "forums" && <ForumsList onNavigate={() => setDrawer(null)} />}
           {listSpace === "games" && <GamesList me={me ?? undefined} onNavigate={() => setDrawer(null)} />}
         </div>
       </aside>
@@ -503,6 +508,9 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
         {library ? (
           // SPACES-SPEC L1b: the Library's pages (library/LibraryView.tsx), with no member panel beside them.
           <LibraryView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
+        ) : forums ? (
+          // SPACES-SPEC F2: the categories, a category, a thread, search (forums/ForumsView.tsx), no member panel.
+          <ForumsView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
         ) : games ? (
           // SPACES-SPEC G2: the lobby, NEW GAME and a match's page (games/GamesCenter.tsx, its own chunk).
           <Suspense fallback={<div className="empty"><p className="pix muted">LOADING…</p></div>}>
@@ -588,7 +596,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
         )}
         </ErrorBoundary>
       </main>
-      {!library && !games && (
+      {!library && !games && !forums && (
         <aside className="rail-right">
           <MemberPanel members={members} meId={me?.id} onMessage={room?.dm ? undefined : onMessage} room={room} onStale={refreshOpenRoom} />
         </aside>

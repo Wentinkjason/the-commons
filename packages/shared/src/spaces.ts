@@ -72,7 +72,8 @@ export const SPACES: readonly Space[] = [
     ],
   },
   {
-    id: "forums", label: "FORUMS", name: "Forums", root: "/forums", paths: ["/forums"], order: 3, live: false,
+    // SPACES-SPEC F2 (2026-12-04): live (the categories, a category's threads, a thread, search: apps/web/src/forums/).
+    id: "forums", label: "FORUMS", name: "Forums", root: "/forums", paths: ["/forums"], order: 3, live: true,
     mark: { kind: "dot" },
     icon: [
       "............",

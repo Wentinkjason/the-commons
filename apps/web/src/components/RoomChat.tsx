@@ -64,8 +64,8 @@ import { YOU_REMOVED, undoLabel, undoMinutes } from "../attach/feed-rules";
 import { useAuth } from "../auth";
 import { isRemovedFile, type FileView, type RemoveFileRequest } from "@commons/shared";
 import { linkPieces } from "./linkify";
-import { WorkChip } from "../library/WorkChip";
-import { workLinkOf } from "../library/link-resolver";
+import { SiteChip } from "./SiteChip"; // SPACES-SPEC F2: works, forum threads and posts
+import { chipLinkOf } from "../library/link-resolver";
 import { Link } from "react-router-dom";
 import { diceShown } from "./tabletop-rules";
 
@@ -101,8 +101,9 @@ function Linked({ text }: { text: string }): ReactNode {
   if (pieces.length === 1 && !pieces[0].href) return text;
   return pieces.map((p, i) => {
     // SPACES-SPEC L1b: a Library work's address (on koinon.place or this origin) is a chip (library/WorkChip.tsx).
-    const work = p.href ? workLinkOf(p.href, location.origin) : null;
-    if (work && p.href) return <WorkChip key={i} link={work} href={p.href}>{p.text}</WorkChip>;
+    // F2: so is a forum thread's or post's (components/SiteChip.tsx).
+    const chip = p.href ? chipLinkOf(p.href, location.origin) : null;
+    if (chip && p.href) return <SiteChip key={i} link={chip} href={p.href}>{p.text}</SiteChip>;
     if (p.inApp) return <Link key={i} to={p.inApp} className="msg-link">{p.text}</Link>;
     if (p.href) return <a key={i} href={p.href} className="msg-link" target="_blank" rel="noopener noreferrer nofollow ugc">{p.text}</a>;
     return <Fragment key={i}>{p.text}</Fragment>;

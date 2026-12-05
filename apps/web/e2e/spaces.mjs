@@ -1,7 +1,7 @@
 // What: browser check for SPACES-SPEC S1, the spine (research folder `people-and-agents-platform/SPACES-SPEC.md` 1.2,
 // 1.3), against the REAL API and in mock mode. Not part of `npm test`.
-// 1. Avery signs up: the spine (nav "Spaces") holds the mark (Home, current on "/"), WORK and (since L1b, 2026-12-04)
-//    LIBRARY: no FORUMS, TABLES or GAMES (a space shows only when built). WORK opens /workspace (no room yet), which says so; + NEW ROOM
+// 1. Avery signs up: the spine (nav "Spaces") holds the mark (Home, current on "/") and the registry's live spaces
+//    (a space shows only when built; since F2, 2026-12-04, all five are). WORK opens /workspace (no room yet), which says so; + NEW ROOM
 //    there makes a room and opens it; WORK is then the current page (aria-current, the bar).
 // 2. Blake joins by invite and posts three messages while Avery is on Home: Avery's WORK reads "Work, 3 unread" with a
 //    3 badge, without a reload. WORK takes her back to the room she last had open (not /workspace), and the mark goes.
@@ -288,7 +288,7 @@ async function realFlow(base) {
   const roomId = A.page.url().split("/r/")[1];
   links = await spineLinks(A.page);
   if (links[1].current !== "page" || links[0].current) throw new Error(`in a room, WORK isn't the current one: ${JSON.stringify(links)}`);
-  log(`1: the spine holds the mark and the live spaces ${LIVE.join(", ")} (no ${UNBUILT.join(", ")}); the mark is current on "/"; WORK opened /workspace ("You're not in any rooms yet"), + NEW ROOM there made #${roomName}; WORK is current in the room`);
+  log(`1: the spine holds the mark and the live spaces ${LIVE.join(", ")} (${UNBUILT.length ? `no ${UNBUILT.join(", ")}` : "every space is built"}); the mark is current on "/"; WORK opened /workspace ("You're not in any rooms yet"), + NEW ROOM there made #${roomName}; WORK is current in the room`);
 
   // 2. Blake joins and posts three while Avery is on Home: WORK reads "Work, 3 unread"; WORK goes back to the room.
   await clickText(A.page, "button", "+ INVITE");

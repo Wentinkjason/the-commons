@@ -1,0 +1,156 @@
+/* What: SPACES-SPEC F2, the FORUMS pages (forums/*.tsx): the rail's list, the categories, a category's threads, a thread
+   with its numbered posts, lines and composer, search, the profile's FORUMS tab, the moderators' page, and the forum chips.
+   Why: one look for the space, in the house's colours and pixel words; the shell's breakpoints (760: the phone drawer).
+   How to tell it works: e2e/forums.mjs at 344, 390, 768, 1024 and 1440 px (no sideways scroll; every control a person
+   taps 44 px tall on a phone; the composer's box at least 180 px wide; the chip on one line).
+   What makes it stale: the house's colour names (styles.css :root), the shell's breakpoints, F3's agent posts. */
+
+/* The space's column (the Library's shape: a header, then one scrolling body). */
+.forums { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.fx-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px 40px; }
+.fx-headname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-head-link { color: var(--accent); text-decoration: none; }
+.fx-h { font-size: 10px; color: var(--accent); margin: 18px 0 8px; }
+.fx-notfound { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 24px 0; }
+.fx-tag { margin-left: 6px; background: var(--line); color: var(--cream); }
+.fx-pinned { background: var(--accent); color: var(--navy); }
+.fx-locked { background: var(--pink); color: var(--navy); }
+.fx-agent { margin-left: 4px; }
+.fx-danger, .fx-menu > .fx-danger { color: var(--pink); }
+.fx-danger-btn { background: var(--pink); }
+
+/* The rail's list. */
+.fx-rail .fx-railitem { min-height: 40px; }
+.fx-rail .fx-railitem .roomname { font-size: 8px; white-space: normal; line-height: 1.5; }
+.fx-rail-loading { font-size: 8px; padding: 8px 12px; }
+.fx-rail-search { margin-top: 8px; border-top: 2px solid var(--line); }
+
+/* /forums: the categories. */
+.fx-home, .fx-category, .fx-searchpage, .fx-thread { max-width: 860px; }
+.fx-search { display: flex; gap: 8px; min-width: 0; }
+.fx-search input { flex: 1; min-width: 0; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 9px 10px; font: inherit; }
+.fx-cats, .fx-threads, .fx-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fx-cat-row, .fx-row, .fx-hit { background: var(--navy2); border: 2px solid var(--line); padding: 10px 12px; min-width: 0; }
+.fx-cat-name { color: var(--accent); font-size: 10px; text-decoration: none; display: inline-block; padding: 4px 0; }
+.fx-cat-name:hover { text-decoration: underline; }
+.fx-cat-desc { margin: 4px 0 2px; overflow-wrap: anywhere; }
+.fx-cat-meta { margin: 2px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; }
+.fx-audience { margin-top: 14px; }
+
+/* /forums/c/:slug: a category. */
+.fx-cat-top { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px; }
+.fx-cat-id { min-width: 0; flex: 1 1 240px; }
+.fx-cat-title { font-size: 14px; color: var(--accent); margin: 2px 0 6px; overflow-wrap: anywhere; }
+.fx-new { white-space: nowrap; }
+.fx-modsonly, .fx-empty { margin: 4px 0 12px; }
+.fx-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.fx-row-title { color: var(--cream); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.fx-row-title:hover { text-decoration: underline; }
+.fx-row-meta { margin: 4px 0 0; overflow-wrap: anywhere; }
+.fx-row-last { color: var(--dim); }
+
+/* Forms. */
+.fx-newthread, .fx-edit, .fx-adm-form { display: flex; flex-direction: column; gap: 8px; background: var(--navy2); border: 2px solid var(--accent); padding: 12px; margin: 0 0 14px; min-width: 0; }
+.fx-edit { border-color: var(--line); margin: 6px 0; }
+.fx-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fx-field input, .fx-field select, .fx-field textarea, .fx-edit textarea, .fx-compose-row textarea {
+  background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 9px 10px; font: inherit; min-height: 44px; min-width: 0; width: 100%; box-sizing: border-box;
+}
+.fx-field textarea, .fx-edit textarea { resize: vertical; }
+.fx-audience-line { margin: 0; color: var(--cream); border-left: 3px solid var(--cyan); padding: 2px 8px; }
+.fx-form-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.fx-check { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.fx-catpick { max-width: 320px; margin: 10px 0 4px; flex-direction: row; align-items: center; gap: 8px; }
+.fx-catpick select { flex: 1; }
+
+/* Search hits. */
+.fx-hit-title { color: var(--cream); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.fx-hit-title:hover { text-decoration: underline; }
+.fx-hit-meta { margin: 4px 0 0; overflow-wrap: anywhere; }
+.fx-hit-excerpt { margin: 6px 0 0; overflow-wrap: anywhere; color: var(--cream); }
+
+/* A thread. */
+.fx-thread-top { margin-bottom: 10px; }
+.fx-crumb { font-size: 9px; color: var(--accent); text-decoration: none; display: inline-block; padding: 4px 0; }
+.fx-title { font-size: 22px; line-height: 1.25; margin: 4px 0 6px; overflow-wrap: anywhere; }
+.fx-meta { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; }
+.fx-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fx-menu-wrap { position: relative; display: inline-flex; }
+.fx-more { font-size: 14px; padding: 6px 12px; }
+.fx-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; background: var(--navy2); border: 2px solid var(--line); display: flex; flex-direction: column; min-width: 200px; box-shadow: 4px 4px 0 var(--navy); }
+.fx-post-more .fx-menu { left: auto; right: 0; }
+.fx-menu > button { background: none; border: 0; color: var(--cream); text-align: left; padding: 12px 14px; min-height: 44px; font: 9px var(--font-pix); cursor: pointer; }
+.fx-menu > button:hover, .fx-menu > button:focus-visible { background: var(--panel); }
+.fx-menu > .fx-mod { color: var(--cyan); }
+.fx-note { display: flex; gap: 8px; align-items: flex-start; background: var(--panel); border: 2px solid var(--cyan); padding: 8px 10px; margin: 0 0 10px; flex-wrap: wrap; }
+.fx-note-text { margin: 0; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font: 13px/1.45 ui-monospace, Consolas, monospace; user-select: all; }
+.fx-note-select { border-color: var(--accent); }
+.fx-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 8px 0; }
+.fx-pager .btn { min-width: 44px; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+.fx-pager-where { font-size: 8px; color: var(--dim); }
+.fx-pager-gap { width: 44px; }
+.fx-posts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.fx-post { background: var(--navy2); border: 2px solid var(--line); padding: 10px 12px; min-width: 0; scroll-margin-top: 12px; }
+.fx-post.fx-target { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.fx-post-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.fx-num { color: var(--accent); font-size: 9px; text-decoration: none; padding: 4px 2px; }
+.fx-author { color: var(--cyan); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.fx-author:hover { text-decoration: underline; }
+.fx-text { overflow-wrap: anywhere; margin: 6px 0 0; }
+.fx-text > :first-child { margin-top: 0; }
+.fx-quote { margin: 8px 0 4px; padding: 4px 10px; border-left: 3px solid var(--cyan); background: var(--navy); color: var(--dim); overflow-wrap: anywhere; }
+.fx-quote-head { color: var(--cream); }
+.fx-quote.gone .fx-quote-text { font-style: italic; }
+.fx-post-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 6px; }
+.fx-post-actions .btn { padding: 6px 10px; font-size: 8px; }
+.fx-post-actions .btn.fx-more { font-size: 14px; padding: 2px 12px; }
+.fx-gone { background: transparent; border-style: dashed; }
+.fx-gone-line { margin: 0; color: var(--dim); font-style: italic; }
+.fx-hidden { border-style: dashed; border-color: var(--pink); }
+.fx-hidden-line { margin: 6px 0 0; color: var(--pink); font-style: italic; overflow-wrap: anywhere; }
+.fx-line { color: var(--dim); font-size: 13px; text-align: center; padding: 2px 8px; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }
+.fx-lockednote { margin: 14px 0 0; padding: 12px; border: 2px dashed var(--pink); color: var(--pink); font-size: 9px; line-height: 1.6; }
+
+/* The composer. */
+.fx-composer { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; background: var(--navy2); border: 2px solid var(--line); padding: 10px; }
+.fx-quoting { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--navy); border-left: 3px solid var(--cyan); padding: 2px 4px 2px 8px; font-size: 13px; }
+.fx-compose-row { display: flex; gap: 8px; align-items: stretch; }
+.fx-compose-row textarea { flex: 1; resize: vertical; min-width: 180px; }
+.fx-send { min-width: 72px; }
+
+/* Dialogs. */
+.modal.ra-modal.fx-dialog { max-width: 560px; }
+.fx-dialog form { display: flex; flex-direction: column; gap: 10px; }
+.fx-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.fx-history-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--navy); border: 2px solid var(--line); padding: 8px; margin: 4px 0 0; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+
+/* The chips (5.2): the Library chip's look, THREAD and POST in their own colour band (the word says it, never colour alone). */
+.fx-chip .fx-chip-type { background: var(--accent); }
+.fx-chip { border-color: var(--accent); }
+
+/* The profile's FORUMS tab. */
+.fx-tab-row { overflow-wrap: anywhere; }
+.fx-tab-excerpt { margin: 4px 0 0; color: var(--dim); }
+
+/* The moderators' page. */
+.fx-adm-cat { flex-wrap: wrap; }
+.fx-adm-buttons { flex: none; }
+.fx-adm-form { display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin: 0; }
+.fx-adm-form .fx-wide { grid-column: 1 / -1; }
+.fx-adm-title { font-weight: 600; }
+.fx-adm-name { font-size: 10px; color: var(--accent); }
+
+/* Phones. */
+@media (max-width: 760px) {
+  .fx-body { padding: 12px 12px 32px; }
+  .fx-title { font-size: 19px; }
+  .fx-search .btn, .fx-new, .fx-actions .btn, .fx-post-actions .btn, .fx-form-actions .btn, .fx-send, .fx-pager .btn, .fx-adm-buttons .btn, .fx-restore, .fx-adm-new { min-height: 44px; }
+  .fx-post-actions .btn { min-width: 44px; }
+  .fx-cat-name, .fx-crumb, .fx-num { min-height: 44px; display: inline-flex; align-items: center; }
+  .fx-row-title, .fx-hit-title { display: inline-block; min-height: 24px; }
+  .fx-compose-row { flex-direction: column; }
+  .fx-compose-row textarea { min-width: 0; }
+  .fx-adm-form { grid-template-columns: 1fr; }
+  .fx-quoting .iconbtn, .fx-note .iconbtn { min-width: 44px; min-height: 44px; }
+  .fx-rail .fx-railitem { min-height: 44px; }
+}

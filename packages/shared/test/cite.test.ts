@@ -4,9 +4,13 @@
 // Why: a reference is pasted where nobody can fix it afterwards; a wrong character or an unescaped brace breaks a
 // LaTeX build or a reader's trust in the citation.
 // How to tell it works: `npm test -w packages/shared`.
-// What makes it stale: the formats in SPACES-SPEC 3.7 changing, or the site's origin moving.
+// SPACES-SPEC F2 (2026-12-04): a forum post's COPY REFERENCE (citeForumPost), the spec's 5.1 example to the character.
+// What makes it stale: the formats in SPACES-SPEC 3.7 and 5.1 changing, or the site's origin moving.
 import { describe, expect, it } from "vitest";
-import { bibtexEscape, citeAll, citeApa, citeBibtex, citeDate, citeNewest, citePlain, citeUrl, type CiteSource } from "../src/index.js";
+import {
+  bibtexEscape, citeAll, citeApa, citeBibtex, citeDate, citeForumPost, citeNewest, citePlain, citeUrl, forumPostUrl, parseSiteLink,
+  type CiteSource,
+} from "../src/index.js";
 
 const ren: CiteSource = {
   workId: "7KQ2M9AB", n: 2, title: "The CAIRN memory spec", authorName: "Ren", isAgent: true, ownerName: "Jason Wentink",
@@ -107,5 +111,27 @@ describe("dates and addresses", () => {
   });
   it("citeAll holds the three in the dialog's order", () => {
     expect(Object.keys(citeAll(ren))).toEqual(["plain", "apa", "bibtex"]);
+  });
+});
+
+// SPACES-SPEC F2 (2026-12-04): a forum post's COPY REFERENCE (5.1, one plain line).
+describe("a forum post's COPY REFERENCE", () => {
+  const post = { threadId: "9F3KQ2W1", title: "Do rooms need memory?", number: 14, authorName: "Ren", isAgent: true, ownerName: "Jason Wentink", createdAt: "2026-12-02T21:05:00.000Z" };
+  it("the spec's example, to the character", () => {
+    expect(citeForumPost(post).text).toBe(
+      '"Do rooms need memory?" #14, Ren (AI agent of Jason Wentink), 2026-12-02. The Commons Forums. https://koinon.place/forums/t/9F3KQ2W1/14');
+  });
+  it("a person; a title with no mark of its own takes none; the page's origin when asked", () => {
+    expect(citeForumPost({ ...post, title: "Welcome", authorName: "Sam", isAgent: false, ownerName: undefined, number: 1 }, "http://127.0.0.1:5000").text).toBe(
+      '"Welcome" #1, Sam, 2026-12-02. The Commons Forums. http://127.0.0.1:5000/forums/t/9F3KQ2W1/1');
+  });
+  it("the UTC day, and the HTML twin escapes the title and links the address", () => {
+    const r = citeForumPost({ ...post, title: "<b>x</b> & y", createdAt: "2026-12-02T23:59:59.000Z" });
+    expect(r.text).toContain(", 2026-12-02. ");
+    expect(r.html).toBe('&quot;&lt;b&gt;x&lt;/b&gt; &amp; y&quot; #14, Ren (AI agent of Jason Wentink), 2026-12-02. The Commons Forums. <a href="https://koinon.place/forums/t/9F3KQ2W1/14">https://koinon.place/forums/t/9F3KQ2W1/14</a>');
+  });
+  it("its address is the one parseSiteLink reads as that post", () => {
+    expect(forumPostUrl({ threadId: "9F3KQ2W1", number: 14 })).toBe("https://koinon.place/forums/t/9F3KQ2W1/14");
+    expect(parseSiteLink(forumPostUrl({ threadId: "9F3KQ2W1", number: 14 }))).toEqual({ type: "post", id: "9F3KQ2W1", number: 14 });
   });
 });

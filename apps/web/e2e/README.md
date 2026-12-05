@@ -4,7 +4,19 @@ Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core`
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
 when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
 and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
-path; `lib/chrome.test.mjs`). Newest: `start-here.mjs`
+path; `lib/chrome.test.mjs`). Newest: `forums.mjs` (2026-12-04, SPACES-SPEC F2, the Forums web, real API and mock;
+`FORUMS_ONLY=mock|real` runs one half): Avery (made a site admin with `make-admin`, the API stopped for it), Blake and
+Cass, and ten fillers who post a 31-post thread through the API meanwhile (10 seconds between one person's posts in a
+thread, a new account's 10 replies a day); FORUMS on the spine and the six categories; + NEW THREAD; QUOTE and a reply
+naming @Avery, her spine's "Forums, unread" live, her open thread showing it by itself within the 30 s refresh and the
+mark going as it does; the bell's line; COPY REFERENCE and COPY LINK read back from the clipboard; [POST] and [THREAD]
+chips in a post and in a room's chat, an unknown thread a plain link; EDIT, DELETE ("#4 deleted by its author");
+REPORT to /admin/reports and its link; HIDE (the author reads the reason, a third person neither reason nor text, and
+the chip to it turns into a plain link for her), SHOW AGAIN, LOCK, PIN, MOVE, HISTORY, DELETE THREAD and RESTORE on
+/admin/forums; search; two pages; FOLLOW; the FORUMS tab and the name card's "FORUMS 2"; the first day's
+"New accounts can start 2 threads..." in the browser; ANNOUNCEMENTS for moderators; the phone's drawer; 344 to 1440
+px; mock mode with `window.__commonsMockForums.postAs` lighting FORUMS live; shots `docs/mockups/forums-*.png`.
+`library.mjs` step 7 and `games.mjs` step 8 now expect the profile tabs ABOUT, LIBRARY, FORUMS, PLAY. Before it `start-here.mjs`
 (2026-12-04, the start-here for new members, real API: the owner sets a description and a welcome from ⚙ > ABOUT &
 WELCOME… with real keys and sees the description under the header at once and no note; a newcomer on a 390 px touch
 phone sees both on the first open, the note's ✕ 44 px, nothing sideways, the composer on screen, and no note after a

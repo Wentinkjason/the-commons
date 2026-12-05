@@ -1,5 +1,5 @@
-// What: SPACES-SPEC S1's registry and the spine's pure rules (src/spaces.ts): the owner's order, WORK, LIBRARY (L1b), TABLES
-// (TT1) and GAMES (G2) live,
+// What: SPACES-SPEC S1's registry and the spine's pure rules (src/spaces.ts): the owner's order, WORK, LIBRARY (L1b), FORUMS
+// (F2), TABLES (TT1) and GAMES (G2) live,
 // every address mapped to its space, every notification kind shipped today mapped to WORK and the later spaces' kinds
 // to theirs, the marks (a count for WORK capped "99+", a word or a dot for the others, live spaces only), the phone ☰'s
 // dot, and what a tap on a spine entry does in the drawer.
@@ -20,10 +20,10 @@ describe("SPACES registry", () => {
     expect(new Set(SPACES.map((s) => s.id)).size).toBe(5);
   });
 
-  it("no space appears before it is built: WORK (S1), LIBRARY (L1b), TABLES (TT1) and GAMES (G2) are live; FORUMS is not yet", () => {
+  it("no space appears before it is built: WORK (S1), LIBRARY (L1b), FORUMS (F2), TABLES (TT1) and GAMES (G2) are live", () => {
     const live = liveSpaces().map((s) => s.id);
-    expect(live).toEqual(["work", "library", "tables", "games"]);
-    expect(live).not.toContain("forums");
+    expect(live).toEqual(["work", "library", "forums", "tables", "games"]);
+    expect(SPACES.every((s) => s.live)).toBe(true);
   });
 
   it("every icon is 12 rows of 12 pixels of '#' and '.'", () => {

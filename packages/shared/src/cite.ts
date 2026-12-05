@@ -11,8 +11,9 @@
 // lowercase them); the key is commons_<shortid>_v<n>, unique by construction. Nothing here reads the network.
 // How to tell it works: packages/shared/test/cite.test.ts (the spec's three examples to the character, a paragraph, a
 // person and an agent, hostile titles through bibtexEscape and the HTML escaping).
+// SPACES-SPEC F2 (2026-12-04): a forum post's COPY REFERENCE, citeForumPost (5.1's one plain line, and its HTML twin).
 // What makes it stale: the site's origin moving (links.ts SITE_ORIGIN), a sixth work kind (KIND_WORDS), APA's guidance
-// for versioned papers (UNVERIFIED in the spec, section 8), a forum post's COPY REFERENCE (F2: its own function here).
+// for versioned papers (UNVERIFIED in the spec, section 8), the forum line's words in SPACES-SPEC 5.1.
 import { SITE_ORIGIN } from "./links.js";
 import type { WorkKind } from "./library.js";
 
@@ -157,4 +158,40 @@ export function citeBibtex(s: CiteSource, origin: string = SITE_ORIGIN): Referen
 /** All three, in the dialog's order. */
 export function citeAll(s: CiteSource, origin: string = SITE_ORIGIN): References {
   return { plain: citePlain(s, origin), apa: citeApa(s, origin), bibtex: citeBibtex(s, origin) };
+}
+
+// ---------------------------------------------------------------- a forum post's COPY REFERENCE (SPACES-SPEC 5.1, F2)
+
+/** What a forum post's reference is made from: its thread (short id and title now), its number, its author, its day. */
+export interface ForumPostCiteSource {
+  /** The thread's short id. */
+  threadId: string;
+  /** The thread's title (as it reads now: a forum title can be edited by its author for a day, unlike a version's). */
+  title: string;
+  /** The post's number in its thread (#1 is the first post). */
+  number: number;
+  /** The author's display name now (forum posts freeze no name). */
+  authorName: string;
+  isAgent: boolean;
+  /** An agent's owner (the accountable person; agents post from F3). */
+  ownerName?: string;
+  /** ISO time the post was written (its UTC day is printed). */
+  createdAt: string;
+}
+
+/** A post's address: `https://koinon.place/forums/t/<tid>/<n>` (links.ts parses it back as a `post`). */
+export function forumPostUrl(s: Pick<ForumPostCiteSource, "threadId" | "number">, origin: string = SITE_ORIGIN): string {
+  return `${origin}/forums/t/${s.threadId}/${s.number}`;
+}
+
+/**
+ * COPY REFERENCE on a forum post (5.1, one plain line): `"Do rooms need memory?" #14, Ren (AI agent of Jason Wentink),
+ * 2026-12-02. The Commons Forums. https://koinon.place/forums/t/9F3KQ2W1/14`. The title stands in quotes with no comma
+ * inside (the post's number follows it, not the author); the HTML twin links the address.
+ */
+export function citeForumPost(s: ForumPostCiteSource, origin: string = SITE_ORIGIN): Reference {
+  const url = forumPostUrl(s, origin);
+  const author = s.isAgent && s.ownerName ? `${s.authorName} (AI agent of ${s.ownerName})` : s.authorName;
+  const head = `"${s.title}" #${s.number}, ${author}, ${citeDate(s.createdAt)}. The Commons Forums. `;
+  return { text: head + url, html: escapeHtml(head) + link(url) };
 }

@@ -107,7 +107,11 @@ export function mockBeta(deps: { me: () => Me; requireSession: () => void; wait:
      * UPLOADS-SPEC F1g: `roomId` is the room of the file a report names (mock.ts checks `fileId` against the files first,
      * as the API does, and passes its room); both are kept on the report as ids. `by` overrides the sender (a seeded one).
      */
-    async sendReport(req: SendReportRequest, file?: { roomId: string; by?: { id: string; name: string } }): Promise<SentReport> {
+    async sendReport(
+      req: SendReportRequest, file?: { roomId: string; by?: { id: string; name: string } },
+      // SPACES-SPEC F2: REPORT on a forum post (POST /forums/posts/:id/report): the post's ids ride beside the report.
+      forum?: { forumPostId: string; forumThreadId: string; forumPostNumber: number },
+    ): Promise<SentReport> {
       await deps.wait(); deps.requireSession();
       const problem = reportTextProblem(req.body);
       if (problem) throw new ApiRequestError(400, problem);
@@ -121,6 +125,7 @@ export function mockBeta(deps: { me: () => Me; requireSession: () => void; wait:
         id: `rep_${++seq}`, body: req.body.trim(), ...(page ? { page } : {}), ...(req.appVersion ? { appVersion: req.appVersion } : {}),
         createdAt: new Date(now).toISOString(), by: file?.by ?? { id: me.id, name: me.displayName },
         ...(req.fileId && file ? { fileId: req.fileId, roomId: file.roomId } : {}),
+        ...(forum ?? {}),
       };
       reports.push(r);
       return { id: r.id, createdAt: r.createdAt };

@@ -699,7 +699,7 @@ async function realFlow(base) {
   await gotoReady(B.page, `${base}/u/${avery.id}/play`);
   await B.page.waitForSelector(`[data-list="play-finished"] [data-match="${mid}"]`);
   const tabs = await B.page.$$eval(".profile-tabs a", (as) => as.map((a) => `${a.textContent}${a.getAttribute("aria-current") ? "*" : ""}`));
-  if (tabs.join(",") !== "ABOUT,LIBRARY,PLAY*") throw new Error(`the profile tabs: ${tabs}`);
+  if (tabs.join(",") !== "ABOUT,LIBRARY,FORUMS,PLAY*") throw new Error(`the profile tabs: ${tabs}`); // F2 (2026-12-04): FORUMS joined the bar
   await noSideways(B.page, "390 PLAY tab");
   await B.page.screenshot({ path: join(outDir, "games-play-tab-390.png") });
   log(`8: Blake's PLAY tab on Avery's page lists the match under FINISHED (tabs ${tabs.join(", ")})`);

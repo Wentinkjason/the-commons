@@ -5,6 +5,8 @@
 // How to tell it works: e2e/beta-gate.mjs (a report sent from the rail shows here, CLOSE moves it to CLOSED; five widths).
 // What makes it stale: replies to reports, or more than REPORTS_PAGE_MAX of them (paging).
 // UPLOADS-SPEC F1g (2026-12-03): a report that names a picture links to /admin/files, where it is looked at.
+// SPACES-SPEC F2 (2026-12-04): a report that names a forum post links to the post (/forums/t/<tid>/<n>), where a
+// moderator reads it, HIDEs it or reads its HISTORY.
 import type { ReportView } from "@commons/shared";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -79,6 +81,10 @@ export function AdminReportsPage() {
                   </span>
                   {/* UPLOADS-SPEC F1g: a report about a picture opens it on /admin/files (looked at only from there). */}
                   {r.fileId && <Link to={`/admin/files?file=${encodeURIComponent(r.fileId)}`} className="pix small-link">ABOUT A PICTURE: OPEN IN FILES ▶</Link>}
+                  {/* SPACES-SPEC F2: a report about a forum post opens the post (a moderator's HIDE and HISTORY are on it). */}
+                  {r.forumThreadId && r.forumPostNumber && (
+                    <Link to={`/forums/t/${encodeURIComponent(r.forumThreadId)}/${r.forumPostNumber}`} className="pix small-link fx-report-link">ABOUT FORUM POST #{r.forumPostNumber}: OPEN IT ▶</Link>
+                  )}
                   {r.closedAt && <span className="pix adm-state off">CLOSED{r.closedBy ? ` BY ${r.closedBy.name.toUpperCase()}` : ""}</span>}
                 </div>
                 {!r.closedAt && (

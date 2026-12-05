@@ -10,10 +10,12 @@
 // colour alone; AGENT is the house tag.
 // How to tell it works: library/work-chip.test.tsx (the plain link while unresolved and for `unknown`, the chip's words);
 // e2e/library.mjs (a citation pasted in a room's chat resolves to a chip).
-// What makes it stale: chips for rooms, cards, docs and people (5.2 names them; this slice draws Library chips only).
+// SPACES-SPEC F2 (2026-12-04): forum threads and posts get chips too (forums/ForumChip.tsx, drawn through
+// components/SiteChip.tsx); useResolution is shared, keyed by the link's whole address (a post's number included).
+// What makes it stale: chips for rooms, cards, docs and people (5.2 names them; works, threads and posts are drawn).
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import type { LinkResolution, SiteLink } from "@commons/shared";
+import { siteLinkUrl, type LinkResolution, type SiteLink } from "@commons/shared";
 import { api } from "../api/client";
 import { createLinkResolver, inAppPath } from "./link-resolver";
 import { chipText, chipWords } from "./library-state";
@@ -29,9 +31,10 @@ export function ChipPageView() {
   return null;
 }
 
-function useResolution(link: SiteLink): LinkResolution | undefined {
+/** A link's answer from the page view's one resolver (SPACES-SPEC F2: forum chips read it too; the key holds a post's number). */
+export function useResolution(link: SiteLink): LinkResolution | undefined {
   const [r, setR] = useState<LinkResolution | undefined>(() => chipResolver.get(link));
-  const key = `${link.id}/${link.version ?? ""}`;
+  const key = siteLinkUrl({ ...link, block: undefined }, "");
   useEffect(() => {
     let live = true;
     const hit = chipResolver.get(link);

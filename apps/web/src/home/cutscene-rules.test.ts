@@ -84,8 +84,11 @@ describe("when a cutscene shows: a change of space", () => {
     // G2 (2026-12-04) put GAMES live on the spine: its lobby shows the tavern with the real SPACES list now.
     expect(SPACES.find((s) => s.id === "games")?.live).toBe(true);
     expect(place(push("/r/abc", "/games"))).toBe("cut-games");
-    expect(SPACES.find((s) => s.id === "forums")?.live).toBe(false);
-    expect(sp(push("/r/abc", "/forums"))).toBeUndefined();
+    // F2 (2026-12-04) put FORUMS live: the notice board with the real list; with it off again, none.
+    expect(SPACES.find((s) => s.id === "forums")?.live).toBe(true);
+    expect(place(push("/r/abc", "/forums"))).toBe("cut-forums");
+    const forumsOff: Space[] = SPACES.map((s) => (s.id === "forums" ? { ...s, live: false } : s));
+    expect(sp(push("/r/abc", "/forums"), forumsOff)).toBeUndefined();
     expect(place(push("/r/abc", "/games"), gamesLive)).toBe("cut-games");
     expect(place(push("/library", "/forums/t/T1"), gamesLive)).toBe("cut-forums");
     expect(sp(push("/forums", "/forums/c/general"), gamesLive)).toBeUndefined();
