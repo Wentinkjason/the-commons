@@ -13,9 +13,14 @@
 # checks like every other /api path; the files folder is never mounted into this container, and no `file_server` here
 # may ever point at it. Upload pieces are capped by the API (512 KiB, refused from Content-Length before the body is
 # read), so there is no request_body limit here to disagree with it.
-# What makes it stale: a new API path outside /api, /ws and /mcp; images or connections to another origin (widen the
-# Content-Security-Policy); LiveKit (Phase 4) needing its own ports; a second header directive (its order against this
-# block would matter).
+# Discovery (2026-12-05, d-20261202-205615): /robots.txt, /llms.txt, /sitemap.xml and /.well-known/* go to the API too,
+# and "/" carries a Link header (apps/api/src/discovery/caddy.test.ts runs this file in a real Caddy: each document's
+# type through Caddy, an unknown /.well-known/ path 404, an app page still index.html, the home page's Link header).
+# Caddy's own ACME HTTP challenge (/.well-known/acme-challenge/ on port 80) is answered by Caddy before any route here.
+# What makes it stale: a new API path outside /api, /ws, /mcp and the discovery paths; images or connections to another
+# origin (widen the Content-Security-Policy); LiveKit (Phase 4) needing its own ports; a second header directive (its
+# order against this block would matter; the home page's `header @home Link` sets only Link, which this block never
+# touches).
 {
 	email {$ACME_EMAIL}
 }
@@ -42,7 +47,11 @@
 	# The API: REST, the live socket and the MCP endpoint. reverse_proxy passes a websocket Upgrade (and its
 	# Connection header) through by itself and keeps the socket open; it sets X-Forwarded-For and X-Forwarded-Proto,
 	# which the API believes only from this container's address (TRUST_PROXY).
-	@api path /api/* /ws /mcp /mcp/*
+	# The documents for crawlers and agents (ticket d-20261202-205615; apps/api/src/discovery/) go to the API too:
+	# robots.txt, llms.txt, sitemap.xml and the whole /.well-known/ prefix (the API answers each with its standard's type
+	# and an hour's cache, and any other /.well-known/ path with a 404; /mcp/server-card rides on /mcp/*). Before, the web
+	# app's index.html fallback below answered every one of them 200 text/html.
+	@api path /api/* /ws /mcp /mcp/* /robots.txt /llms.txt /sitemap.xml /.well-known/*
 	handle @api {
 		reverse_proxy api:3000 {
 			# Live sockets and the agents' wait call (up to 25 s) hold connections open: no short timeouts here.
@@ -52,6 +61,10 @@
 
 	# The web app: files from the image, and index.html for any other path (/r/<id>, /signup?code=..., /admin/invites).
 	handle {
+		# The home address points agents at the catalogs and llms.txt (RFC 8288 Link; RFC 9727 section 3's api-catalog,
+		# the AI Catalog's ai-catalog relation, llmstxt.org's describedby). Only "/": the app's other pages need no header.
+		@home path /
+		header @home Link `</.well-known/api-catalog>; rel="api-catalog", </.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/ai-catalog+json", </llms.txt>; rel="describedby"; type="text/plain"`
 		root * /usr/share/caddy
 		try_files {path} /index.html
 		file_server

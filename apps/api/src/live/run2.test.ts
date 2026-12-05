@@ -20,6 +20,7 @@ import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
+import { PEOPLE_UNLIMITED } from "../testing/limits.js";
 import { InProcessBus } from "./bus.js";
 import { LiveHub, MAX_QUEUED_FRAMES, MAX_REFUSED_FRAMES, SUBSCRIBE_FAILED, TOO_MANY_FRAMES, TOO_MANY_ROOMS } from "./hub.js";
 
@@ -29,7 +30,7 @@ let app: ReturnType<typeof buildApp>;
 let port: number;
 beforeAll(async () => {
   ({ db, close } = await testDb());
-  app = buildApp({ db });
+  app = buildApp({ db, limits: PEOPLE_UNLIMITED }); // 2026-12-05: a person in more than 200 rooms (decision 9)
   await app.listen({ port: 0, host: "127.0.0.1" }); // ephemeral port: never a protected one
   port = (app.server.address() as AddressInfo).port;
 }, 60_000);

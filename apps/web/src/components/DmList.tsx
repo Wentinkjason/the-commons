@@ -7,8 +7,12 @@
 // Stale when: DMs get more than two people (one dmWith no longer describes the room) or agents become DM-able
 // (then the agent badge here is the first thing to check).
 // Names are user text: always rendered as React text children, never as HTML.
-import type { RoomMember, RoomSummary } from "@commons/shared";
+// Owner decision 2026-12-04 item 8: while anyone waits to message me, DIRECT starts with MESSAGE REQUESTS and their count
+// (a link to /requests), shown even when I have no DM yet.
+import type { NotificationView, RoomMember, RoomSummary } from "@commons/shared";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../api/client";
 import { AgentBadge } from "./AgentBadge";
 import { Avatar } from "./Avatar";
 import { NameCardButton } from "./NameCard";
@@ -30,11 +34,37 @@ export interface DmListProps {
   onNavigate?: () => void;
 }
 
+/**
+ * Owner decision 2026-12-04 item 8: how many people wait to message me (GET /dms/requests), read on mount and again when
+ * a dm.request notice reaches my socket. 0 while unknown or on any failure (the link just isn't drawn).
+ */
+export function useDmRequestCount(): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const read = () => { api.listDmRequests().then((l) => { if (live) setN(l.requests.length); }).catch(() => undefined); };
+    read();
+    const off = api.subscribe([], (ev) => {
+      if (ev.event === "notification.created" && (ev.data as NotificationView | undefined)?.kind === "dm.request") read();
+    });
+    return () => { live = false; off(); };
+  }, []);
+  return n;
+}
+
 export function DmList({ dms, activeId, onNavigate }: DmListProps) {
-  if (dms.length === 0) return null;
+  const waiting = useDmRequestCount();
+  if (dms.length === 0 && waiting === 0) return null;
   return (
     <>
       <h4 className="pix">DIRECT</h4>
+      {waiting > 0 && (
+        // Decision 8: the inbox, above the DMs. Its own row, so a phone's drawer shows it with the rest.
+        <Link to="/requests" className="roomlink dm-requests-link" onClick={onNavigate} aria-label={`Message requests, ${waiting} waiting`}>
+          <span className="roomname pix">MESSAGE REQUESTS</span>
+          <span className="badge pix" aria-hidden="true">{waiting > 99 ? "99+" : waiting}</span>
+        </Link>
+      )}
       <div className="roomgroup">
         {dms.map((r) => {
           const who = r.dmWith;

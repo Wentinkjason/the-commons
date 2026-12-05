@@ -167,18 +167,25 @@ describe("H5: role and membership races (outside review 2026-12-02)", () => {
 });
 
 describe("H5 follow-up (2026-12-04): a hand-off ends with exactly one owner or not at all", () => {
-  it("a room already carrying a second owner row (written without the lock): the hand-off rolls back, 409, nothing said", async () => {
+  // Changed 2026-12-05 (owner decision 2026-12-04 item 15, migration `<n>_accounts_owner_guard`): this case used to write
+  // a second owner row by hand and see the hand-off's own count (assertOneOwner) refuse with 409. The database now
+  // refuses that row itself (the unique partial index room_members_one_owner), so the case can't be set up any more:
+  // the hand write is what fails, nothing changes, and the hand-off after it passes. assertOneOwner stays as the
+  // hand-off's second check (db/owner-guard.test.ts has the guard's whole proof; OWNER_COUNT_WRONG is its answer).
+  it("a second owner row written without the lock is refused by the database; nothing changes; the hand-off then passes", async () => {
     const { o, a, b, roomId } = await cast();
-    // A second owner, as a writer that skipped the room lock (or a hand edit) could leave one.
-    await db.update(roomMembers).set({ role: "owner" }).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, b.id)));
+    // A second owner, as a writer that skipped the room lock (or a hand edit) could have left one before the guard.
+    await expect(db.update(roomMembers).set({ role: "owner" }).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, b.id))))
+      .rejects.toThrow(/room_members_one_owner/);
+    expect(await owners(roomId)).toEqual([o.id]);
+    expect(await roleOf(roomId, a)).toBe("member");
     const before = events.length;
     const res = await o.req("PATCH", `rooms/${roomId}/members/user/${a.id}`, { role: "owner" });
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toEqual({ error: OWNER_COUNT_WRONG });
-    expect((await owners(roomId)).sort()).toEqual([o.id, b.id].sort()); // nothing changed: O still owner, A a member
-    expect(await roleOf(roomId, a)).toBe("member");
-    expect(await auditRows(roomId, "member.role", `user:${a.id}:owner`)).toHaveLength(0);
-    expect(events.slice(before).filter((e) => e.roomId === roomId)).toHaveLength(0);
+    expect(res.statusCode).toBe(200);
+    expect(await owners(roomId)).toEqual([a.id]);
+    expect(await auditRows(roomId, "member.role", `user:${a.id}:owner`)).toHaveLength(1);
+    expect(events.slice(before).filter((e) => e.roomId === roomId).length).toBeGreaterThan(0);
+    expect(OWNER_COUNT_WRONG).toMatch(/reload and try again/); // the hand-off's own answer, should the count ever differ
   });
 
   it("an ordinary hand-off still passes the count", async () => {

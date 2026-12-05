@@ -138,6 +138,19 @@
 //      lands on agent rows the transaction already holds, as step 4 says; boards/comments.ts locks every agent it may
 //      notify first). A transaction queues once: two calls that ring different agents would have to come in ascending
 //      agent order (today no transaction rings twice: a comment's second call writes card.comment, which doesn't ring).
+//   3g. Owner decisions 2026-12-04 items 7, 8 and 10 (2026-12-05: blocks/service.ts, dms/service.ts, dms/requests.ts,
+//      chat/service.ts setReaction). BLOCKS AND DM REQUESTS sit outside the room chain but for one room row. Each block,
+//      DM open past its existing-DM read, request accept and decline takes the PAIR LOCK first (blocks/pair.ts lockPair:
+//      a transaction-scoped two-key advisory lock, class PAIR_LOCK, for the unordered pair of people), then reads its
+//      facts plainly. A block then takes the pair's DM room row FOR UPDATE (when they have one: a post, edit or reaction
+//      in flight there holds its KEY SHARE and finishes first; one after reads the block), then only step-4 rows
+//      (user_blocks, dm_requests, notifications, audit_log). An open that makes a DM inserts its new room and member rows
+//      (held by nobody else), an accept likewise; a request, a decline and a mutual open write dm_requests, notifications
+//      and audit rows. Nothing takes the pair lock while holding a room lock (posts, edits and reactions in a DM take the
+//      room's KEY SHARE and never the pair lock), so the block's wait on the DM's room can't close a cycle. An unblock is
+//      one DELETE and its audit row. Decision 10: setReaction's add takes the message row FOR NO KEY UPDATE after the
+//      room's KEY SHARE (editMessage's order for its revision), so two adds on one message queue for the 20-reaction cap.
+//      core/lock-order.test.ts "blocks, DM requests and the reaction cap".
 // name_keys rows are NOT step-4 rows (corrected 2026-12-02): claimName (signup, updateProfile, createAgent,
 // updateAgent) locks other members' rows too (the key it wants, whoever holds it) as well as its own. It locks all of
 // them in one SELECT ... ORDER BY key FOR UPDATE before deleting or inserting any, so two renames onto each other's
@@ -158,7 +171,13 @@
 // sign-up locks its site_invites row first (the conditional UPDATE that takes a use), then only claimName's name_keys
 // rows and leaf rows (users, sessions, audit_log, site_invite_uses); a revoke is one single-row UPDATE; reports are
 // single-row inserts and updates. None of them touches a step 1-3 row, and nothing holding a name_keys row waits on a
-// site_invites row (core/lock-order.test.ts "an invite-mode sign-up"). A new
+// site_invites row (core/lock-order.test.ts "an invite-mode sign-up"). Owner decision 2026-12-04 item 11 (2026-12-05,
+// accounts/service.ts, accounts/reset.ts): CHANGE PASSWORD updates the person's own users row (a compare-and-set), then
+// deletes their sessions rows; SIGN OUT EVERYWHERE and a login's delete of the browser's old session delete sessions
+// rows only; a reset by code takes its password_resets row first (the conditional UPDATE), then the person's users row,
+// then their sessions rows; making a code deletes and inserts password_resets rows. Each then writes only audit rows.
+// Nothing holding a users or sessions row waits on a password_resets row, and none of them touches a step 1-3 row
+// (core/lock-order.test.ts "passwords and sessions"). A new
 // transaction that touches member, agent-standing or agent rows joins the chain here and gets a line in
 // core/lock-order.test.ts.
 import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";

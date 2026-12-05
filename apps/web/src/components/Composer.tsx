@@ -38,6 +38,7 @@ import { putBack, sendQueue, type Outgoing } from "./composer-sends";
 import { isPicked } from "./composer-draft";
 import { hasPicture, pastedPicture, pictureHandlers } from "./composer-pictures";
 import { ApiRequestError } from "../api/errors";
+import { refusalWords } from "./block-words"; // decisions 7 and 9 (2026-12-04)
 import type { AppFiles } from "../attach/app-files";
 import { EXPIRED, attachRefusal, sendState, type WhoSeesRoom } from "../attach/attach-rules";
 import { emptyDraft } from "../attach/draft";
@@ -165,7 +166,9 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
       setText(back.text);
       setPicked(back.picked);
       const where = back.text.trim() ? ` ${unsent.length > 1 ? "Your messages are" : "Your message is"} back in the box.` : "";
-      const why = refused ? EXPIRED : e instanceof Error ? e.message : "Couldn't send.";
+      // Decisions 7 and 9 (2026-12-04): the refusal in a person's words ("You can't message this person.", "Slow down:
+      // ... Try again in 40 seconds."), the API's sentence otherwise (block-words.ts refusalWords).
+      const why = refused ? EXPIRED : refusalWords(e, "Couldn't send.");
       setError(`${why}${where}`);
       const reply = unsent[0].replyTo;
       if (reply && !props.current.replyTo) props.current.onReplyAgain?.(reply);

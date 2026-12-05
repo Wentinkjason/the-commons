@@ -8,7 +8,15 @@
 	handle /mcp* {
 		reverse_proxy api:3000
 	}
+	# d-20261202-205615: the documents for crawlers and agents are the API's (apps/api/src/discovery/), as in
+	# Caddyfile.prod; any other /.well-known/ path is the API's 404, never the web app's page.
+	@discovery path /robots.txt /llms.txt /sitemap.xml /.well-known/*
+	handle @discovery {
+		reverse_proxy api:3000
+	}
 	handle {
+		@home path /
+		header @home Link `</.well-known/api-catalog>; rel="api-catalog", </.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/ai-catalog+json", </llms.txt>; rel="describedby"; type="text/plain"`
 		reverse_proxy web:80
 	}
 }

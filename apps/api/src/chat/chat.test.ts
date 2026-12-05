@@ -12,6 +12,7 @@ import { auditLog, messages, notifications } from "../db/schema.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
+import { PEOPLE_UNLIMITED } from "../testing/limits.js";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -19,7 +20,7 @@ let app: ReturnType<typeof buildApp>;
 let wsUrl: string;
 beforeAll(async () => {
   ({ db, close } = await testDb());
-  app = buildApp({ db });
+  app = buildApp({ db, limits: PEOPLE_UNLIMITED }); // 2026-12-05: 70 posts by one person in a room (decision 9)
   await app.listen({ port: 0, host: "127.0.0.1" });
   wsUrl = `ws://127.0.0.1:${(app.server.address() as AddressInfo).port}/ws`;
 }, 60_000);

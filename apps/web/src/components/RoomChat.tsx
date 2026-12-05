@@ -68,6 +68,7 @@ import { SiteChip } from "./SiteChip"; // SPACES-SPEC F2: works, forum threads a
 import { chipLinkOf } from "../library/link-resolver";
 import { Link } from "react-router-dom";
 import { diceShown } from "./tabletop-rules";
+import { refusalWords } from "./block-words"; // decisions 7, 9 and 10 (2026-12-04): a refused reaction's words
 
 const PAGE = 50;
 const TYPING_TTL = 5000;
@@ -300,9 +301,17 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
 
   const onPick = (id: string) => (open: boolean) => setPickerFor(open ? id : undefined);
 
+  // Decisions 7, 9 and 10 (2026-12-04): a refused reaction says why under the message's reactions (the 21st different
+  // one, "Slow down", a DM whose other person blocked me) instead of failing silently.
+  const [reactError, setReactError] = useState<{ id: string; text: string }>();
   async function toggleReaction(m: MessageView, emoji: string) {
     setPickerFor(undefined);
-    await ctl.current?.toggleReaction(m, emoji);
+    setReactError(undefined);
+    try {
+      await ctl.current?.toggleReaction(m, emoji);
+    } catch (e) {
+      setReactError({ id: m.id, text: refusalWords(e, "Couldn't react. Try again.") });
+    }
   }
 
   const typingLine = typingParts(Object.values(typing).map((t) => typerShown(t.actor, members))).map((p, i) =>
@@ -399,6 +408,7 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
                       ))}
                     </div>
                   )}
+                  {reactError?.id === m.id && <p className="react-error" role="alert">{reactError.text}</p>}
                 </div>
                 {!m.deleted && editing !== m.id && (
                   <MessageActionBar

@@ -137,7 +137,8 @@ export function isShellPath(pathname: string): boolean {
  * their own art and need no data: /signin, /signup and the public /agents/connect. Agent review (2026-12-04, "splash
  * over sign-in"): their cold load showed the picture until the session check answered, then faded it out over the
  * form. Someone already signed in who lands on /signin gets the picture from AuthPage, on the way to the page.
+ * Decision 11 (2026-12-04): /reset (reset with a code) is one of them.
  */
 export function coldLoadShows(pathname: string): boolean {
-  return !/^\/(signin|signup|agents\/connect)\/?$/.test(pathname);
+  return !/^\/(signin|signup|reset|agents\/connect)\/?$/.test(pathname);
 }

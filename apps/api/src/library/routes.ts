@@ -11,7 +11,9 @@
 // The member lists have their own per-caller read limit (the profile pages' number, for the same timing reason: nobody
 // samples one id's answer hundreds of times a minute); the resolver's limit is a bucket (library/limits.ts).
 // How to tell it works: library/*.test.ts, core/route-table.test.ts, rooms/delete-doors.test.ts.
-// What makes it stale: L3's MCP tools (they call the same service functions), L4's /versions/:n/changes.
+// SPACES-SPEC L3 (2026-12-04): the MCP tools (mcp/routes.ts, through library/agents.ts) call the same service functions;
+// no route changed for them.
+// What makes it stale: L4's /versions/:n/changes.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   LIBRARY_LIMITS,
@@ -24,7 +26,7 @@ import { LoginLimiter } from "../accounts/rate-limit.js";
 import { msClock } from "../core/clock.js";
 import { siteAdminGate } from "../beta/routes.js";
 import type { DocStore } from "../docs/store.js";
-import { getDoc } from "../docs/service.js";
+import { docTextReader } from "./agents.js";
 import {
   createWork, decidePublishRequest, deleteWork, getVersion, getWork, listVersions, publishWork, removeWork, restoreWork, saveDraft,
   withdrawWork, type DocTextReader,
@@ -63,12 +65,7 @@ export async function libraryPlugin(app: FastifyInstance, opts: LibraryOptions) 
     const g = reads.hit(`${req.actor!.type}:${req.actor!.id}`);
     if (!g.allowed) return reply.code(429).header("retry-after", String(g.retryAfterSec)).send({ error: MEMBER_WORKS_LIMITED, retryAfter: g.retryAfterSec });
   };
-  const readDoc: DocTextReader | undefined = opts.store
-    ? async (actor, docId) => {
-      const doc = await getDoc(ctx, opts.store!, actor, docId);
-      return { id: doc.id, text: doc.text };
-    }
-    : undefined;
+  const readDoc: DocTextReader | undefined = docTextReader(ctx, opts.store); // L3: MCP create_work reads through the same
   const siteAdminOnly = siteAdminGate(ctx);
 
   app.post<{ Body: CreateWorkRequest }>(

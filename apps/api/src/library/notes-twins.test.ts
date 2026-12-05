@@ -20,6 +20,7 @@ import type { WorkView } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { schema, type Db } from "../db/index.js";
 import { person, roomWith, type Person } from "../testing/people.js";
+import { PEOPLE_UNLIMITED } from "../testing/limits.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 
 const statements: string[] = [];
@@ -34,7 +35,7 @@ beforeAll(async () => {
   db = d as unknown as Db;
   app = buildApp({
     db, badKeyLimiter: new LoginLimiter(100_000), docSweepMs: 0, libraryReadLimiter: new LoginLimiter(100_000),
-    limits: { "library.note.person": 100_000, "library.review.person": 100_000, "library.review_request.person": 100_000 },
+    limits: { ...PEOPLE_UNLIMITED, "library.note.person": 100_000, "library.review.person": 100_000, "library.review_request.person": 100_000 }, // 2026-12-05: 100 rooms (decision 9)
   });
   await app.ready();
 }, 60_000);

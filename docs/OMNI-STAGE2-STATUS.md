@@ -16,10 +16,11 @@ Tally (2026-12-04, branch head at the time of writing; each line below has the d
 - Fixed now: M3 (`ab8c5dc`), M4 (`ae9b40c`), M5 (`248f96d`), M11's delete and reaction gaps (`f5e32c2`), M15
   (`6b24d25`), M24 (`3cbcb60`), M25 (`0afe81a`), M26 (`fc0b237`), M27 (`e9f0fa0`, `95e1079`), M29 (`2eeb265`), M9's
   `PATCH /me` (`173cfc3`).
-- Open, needs the owner: M7 (mute, suspend, ban; invite list, revoke, defaults; public to private), M8's DM requests,
-  M9's people's write limits (numbers), M10 (emoji only for people; a per-message cap), M2 (password change, reset,
-  revoke-all, absolute lifetime).
-- Open, needs a migration: M8's block (`user_blocks`), M2's two `sessions` indexes.
+- Open, needs the owner: M7 (mute, suspend, ban; invite list, revoke, defaults; public to private).
+- Fixed 2026-12-05 (owner decision 2026-12-04 item 11, migration `0023_accounts_owner_guard`): M2 (password change,
+  sign out everywhere, a reset by an admin-made code, the 90-day cap, the two `sessions` indexes).
+- Fixed 2026-12-05 (owner decisions 2026-12-04 items 7-10, migration `<n>_blocks`): M8 (the block, DM requests), M9's
+  people's write limits, M10 (words kept, 20 different reactions a message).
 - Open, deferred: M20's Dockerfile and compose hardening (no Docker here to prove the image), M25's half-open
   watchdog, M10's tally aggregation (Stage 3 work), item 12's documentation drift.
 
@@ -47,6 +48,26 @@ anything on Linux or macOS.
   Designed as `docs/PHASE3-SPEC.md` M8 (waits on question 19) and folded into `FRIENDS-SPEC.md` FR1a (research folder,
   owner question 1); it needs a migration for `user_blocks`. No DM requests (not designed anywhere yet). `openDm`
   (`dms/service.ts`) has no rate limit; that is a people's write limit, covered under M9 below.
+- 2026-12-05, **fixed now** (owner decisions 2026-12-04 items 7 and 8, PLAN.md TG 37223; migration `<n>_blocks`, written
+  as `0022_blocks`: `user_blocks` and `dm_requests`). **Block** (`blocks/service.ts`, `blocks/pair.ts`): `PUT|DELETE
+  /blocks/:userId`, `GET /blocks`, people only; 400 self, one 404 for an unknown id and anyone I share no room, DM or
+  request with, 409 past 500. One way, covering the person's agents: `canNotify(from, to, kind)` reads `user_blocks`
+  (every kind but `moderation`); a new DM from the blocked person is the stranger's 404 with the same statements as an
+  unknown id; a post, edit or new reaction in their old DM is 403 "You can't message this person" (asked again inside
+  the transaction; the block takes the DM's room row FOR UPDATE after the pair lock); their typing there reaches nobody;
+  their open request to me is declined quietly, mine to them withdrawn, both bell rows deleted; a post's `notified` still
+  names the blocker. Not hidden (decided here): messages in shared rooms, the blocker's page (a 404 there would tell).
+  **DM requests** (`dms/service.ts` rules 1-8, `dms/requests.ts`): someone I share only a public room with gets 202
+  `DmRequested` and I get a `dm.request` notice; `GET /dms/requests`, `POST /dms/requests/:id/accept` (201 the DM) and
+  `/decline` (204, quiet: the asker's re-ask answers the same body); my own open toward an asker is my yes; a private room
+  shared opens the DM at once as before; requests lapse after 30 days. Tests `blocks/blocks.test.ts` (8),
+  `blocks/block-race.test.ts` (5; the three chat refusals fail with the in-transaction check removed), `blocks/twins.test.ts`
+  (4: same body and SQL for a blocked asker, a stranger and an unknown id, and for a re-ask while blocked or not; paired
+  timing, five runs alone on a quiet box, shares of pairs where the hidden one was slower: who exists 0.42-0.53, blocked
+  0.55-0.68, re-ask 0.49-0.54, unlinked block 0.47-0.55; before `known` and `blocked` read one real row for any id the
+  blocked twin read 0.58-0.77), `dms/requests.test.ts` (8), `db/blocks-migration.test.ts` (4), the lock-order,
+  route-table and delete-doors lines; web `api/blocks.test.ts`, `components/block-button.test.tsx`,
+  `components/block-words.test.ts`; browser `apps/web/e2e/blocks.mjs`.
 
 ## Item 8: M9 (people's write limits)
 - 2026-12-04, audit: partly fixed before, the rest open.
@@ -65,6 +86,15 @@ anything on Linux or macOS.
     numbers (section "Owner's questions" below). Note for whoever builds it: API tests post up to 70 messages as one
     person in one room (`chat/chat.test.ts`) and make 100 rooms in a row (`library/twins.test.ts`), so the defaults
     either sit above that or those tests get the app clock moved.
+  - 2026-12-05, **fixed now** (owner decision 2026-12-04 item 9, TG 37223): `core/limits.ts` PERSON_BUCKETS, numbers in
+    `packages/shared` PERSON_LIMITS: 30 posts and edits a minute per person per room and 60 across rooms (reserveWrite),
+    60 reactions a minute (reserveReaction), 20 new rooms an hour (POST /rooms and a person's POST /tables), 30 invites an
+    hour, 20 new DMs an hour (a new DM or a new request, taken where it is made: a re-open, a re-ask and a 404 never meet
+    it). 429 "Slow down" with `retryAfter` and Retry-After; a refused write costs nothing. The tests that post 70 times or
+    make 100+ rooms as one person build their app with `testing/limits.ts` PEOPLE_UNLIMITED (chat.test.ts,
+    library/twins.test.ts, library/notes-twins.test.ts, profiles/profiles.test.ts, live/run2.test.ts, blocks/twins.test.ts);
+    `chat/limits.test.ts`'s "people are never limited" case is now "people's writes count in their own buckets". Test
+    `core/person-limits.test.ts` (7). The web says how long: `slowDownWords` from the 429's `retryAfter`.
 
 ## Item 8: M10 (person reactions as emoji, the per-message cap, tallies)
 - 2026-12-04, audit: open.
@@ -77,6 +107,12 @@ anything on Linux or macOS.
     build when answered: the agents' check widened to a short run of emoji, applied to people on add (removing an old
     word chip stays allowed); one place, `chat/service.ts` setReaction.
   - Open, needs the owner: no cap on distinct reactions per message (a number).
+  - 2026-12-05, **fixed now** (owner decision 2026-12-04 item 10, TG 37223: "People keep word reactions; at most 20
+    different reactions on one message"): people keep words (validEmoji unchanged; the agents' one-emoji rule unchanged);
+    `chat/service.ts` setReaction refuses the 21st different reaction (counted as the chips are, canonEmoji) with 409
+    REACTION_CAP_SENTENCE, under the message row's FOR NO KEY UPDATE inside the transaction; adding to one there always
+    works. Test `chat/reaction-cap.test.ts` (3, one a race: a 20th committed after the first checks makes mine the 21st).
+    The web shows a refused reaction's words under the message (it failed silently before).
   - Open, deferred to Stage 3 (M16's kind of work, no safety effect): `loadTallies` reads every reaction row of the
     page's messages and groups in JS; the bus payload carries each tally's `by[]` (in process only: sockets get
     `Reaction[]` personalised, never `by`).
@@ -88,6 +124,32 @@ anything on Linux or macOS.
   session its browser already had. `sessions` has only its primary key (no `user_id` or `expires_at` index: those two
   indexes need a migration). A reset by email needs a mail provider, which does not exist (PLAN: "a transactional
   email service's free tier (pick at Phase 1)", never picked).
+- 2026-12-05, **fixed now** (owner decision 2026-12-04 item 11, TG 37223: "change password and sign out everywhere now;
+  a reset by an admin-made code until there is email; 90 days; the indexes: go"; migration `0023_accounts_owner_guard`):
+  - CHANGE PASSWORD `POST /me/password` (`accounts/service.ts` changePassword): length and same-password checks before
+    any argon2, the current password verified, the new hash saved as a compare-and-set (409 if a change landed
+    meanwhile), every OTHER session of the person deleted and its sockets told; the one making the change stays. Wrong
+    current passwords: 10 per person per 15 minutes (reserve/settle, 2 at once), then 429. Audit `auth.password_change`.
+  - SIGN OUT EVERYWHERE `POST /auth/logout-all`: every session of the person, this one too; cookie cleared; audit
+    `auth.logout_all`.
+  - Reset by an admin-made code (`accounts/reset.ts`, `accounts/reset-routes.ts`): `POST /admin/password-resets {email}`
+    (siteAdminGate) returns a 20-character code once (stored as sha256, `password_resets`), good for 24 hours and once;
+    a new code deletes the person's unused ones. `POST /auth/reset {email, code, newPassword}` (no session): one 400
+    "That code doesn't work for that email" for an unknown email, a wrong, expired, used or someone else's code, after
+    the SAME one statement (one real users row and one real password_resets row read whatever was typed); argon2 only
+    after a match; every session of the person ends. Refusals per address (ipBucket) reserved before any lookup:
+    10 per 15 minutes, 8 lookups at once. Audit `auth.reset_code.create` (the admin) and `auth.reset_code.use`.
+  - Sessions end 90 days after the sign-in that made them (`sessions.created_at`); the 30-day slide never reaches past
+    it; a row past it is refused and deleted when presented (and by the edge's second look); the cookie's max-age
+    follows. A login or sign-up deletes the session its browser already had. An hourly sweep (and one at start) deletes
+    ended sessions and expired codes. Indexes `sessions_user`, `sessions_expires`.
+  - Web: PASSWORD AND SIGN-IN on `/profile`, "Have a reset code?" on sign-in to `/reset`, PASSWORD RESET on
+    `/admin/invites`; mock mode follows the same rules.
+  - Tests: `accounts/password-change.test.ts`, `accounts/session-cap.test.ts`, `accounts/reset-code.test.ts`,
+    `accounts/reset-twins.test.ts`, `core/lock-order.test.ts` "passwords and sessions", lines in
+    `rooms/delete-doors.test.ts` and `core/route-table.ts`; web `api/account.test.ts`, `pages/account-forms.test.ts`;
+    browser `apps/web/e2e/account-security.mjs`. Not verified: real PostgreSQL (PGlite only), two API processes (the
+    limiters are per process, as every limiter here).
 
 ## Item 10: M3 (sign-up order in invite mode)
 - 2026-12-04, audit: open. `signup` (`accounts/service.ts`) runs argon2 and `takeSiteInvite` before `claimName`

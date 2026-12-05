@@ -4,7 +4,7 @@
 // mention also sat in the future before 19:12 local, so the bell said "in 9 hours".
 // Works when: `npm test -w apps/web` passes. Stale when: the mock is retired for a fixture-backed real API.
 import { describe, expect, it, vi } from "vitest";
-import type { RoomMember } from "@commons/shared";
+import type { Room, RoomMember } from "@commons/shared";
 import { mockApi, sharedOnline } from "./mock";
 
 describe("mock API", () => {
@@ -19,7 +19,7 @@ describe("mock API", () => {
 
     // (acceptInvite builds my row with the same helper; every seeded room already has me, so the public mock API
     // offers no room to join fresh, and it isn't exercised here.)
-    const fresh = await mockApi.openDm("a_ren"); // no seeded DM with Ren: a brand-new DM room
+    const fresh = (await mockApi.openDm("a_ren")) as Room; // no seeded DM with Ren: a brand-new DM room
     const meInDm = (await mockApi.listMembers(fresh.id)).find((x) => x.id === me.id)!;
     expect(meInDm.name).toBe("Jay");
   });

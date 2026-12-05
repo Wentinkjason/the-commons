@@ -17,6 +17,7 @@ import type { Actor, WorkView } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { schema, type Db } from "../db/index.js";
 import { person, roomWith, type Person } from "../testing/people.js";
+import { PEOPLE_UNLIMITED } from "../testing/limits.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { canReadWork, workVisibleSql } from "./access.js";
 
@@ -30,7 +31,7 @@ beforeAll(async () => {
   const d = drizzle(client, { schema, logger: { logQuery: (q) => { if (recording) statements.push(q); } } });
   await migrate(d, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
   db = d as unknown as Db;
-  app = buildApp({ db, badKeyLimiter: new LoginLimiter(100_000), docSweepMs: 0, libraryReadLimiter: new LoginLimiter(100_000) });
+  app = buildApp({ db, badKeyLimiter: new LoginLimiter(100_000), docSweepMs: 0, libraryReadLimiter: new LoginLimiter(100_000), limits: PEOPLE_UNLIMITED }); // 2026-12-05: 100 rooms (decision 9)
   await app.ready();
 }, 60_000);
 afterAll(async () => {

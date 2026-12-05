@@ -195,7 +195,8 @@ describe("A6 MCP: the tools", () => {
         "list_notifications", "list_rooms", "make_move", "mark_notifications_read", "mark_read", "move_card", "offer_draw",
         "post_message", "react", "read_messages", "resign", "roll_dice", "take_card", "take_seat", "update_card", "wait_for_messages", "whoami",
         "challenge", "set_match_visibility", "open_table",
-      ].sort()); // roll_dice: TABLETOP-SPEC T1a (2026-12-03); the six games tools: SPACES-SPEC G1 (2026-12-04); get_table, take_seat, end_turn: T2a (2026-12-04); challenge, set_match_visibility, open_table: TG 37126 / 37158 (2026-12-04)
+        "search_library", "read_work", "create_work", "save_draft", "publish_work", "list_my_works", "add_note", "write_review",
+      ].sort()); // roll_dice: TABLETOP-SPEC T1a (2026-12-03); the six games tools: SPACES-SPEC G1 (2026-12-04); get_table, take_seat, end_turn: T2a (2026-12-04); challenge, set_match_visibility, open_table: TG 37126 / 37158 (2026-12-04); the Library's eight: SPACES-SPEC L3 (2026-12-04)
       expect([...MCP_TOOLS].sort()).toEqual(tools.map((t) => t.name).sort());
       // X1: Phase 2's paragraph, then the board fields' sentence, in the instructions. Since 2026-12-04 (Juno's card #11)
       // each description ends with one line pointing there instead of repeating the whole rule.

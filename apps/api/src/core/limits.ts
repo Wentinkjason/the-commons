@@ -22,15 +22,18 @@
 // docs/PHASE2-SPEC.md / docs/PHASE3-SPEC.md. People's existing limits (sign-in, bad keys, PATCH /agents/me, joins,
 // reports) are fixed windows on accounts/rate-limit.ts LoginLimiter, kept as they are (their Retry-After counts to the
 // window's end, not a sliding log's); Phase 3's person buckets register here.
+// Owner decision 2026-12-04 item 9 (outside review M9): people's chat posts and edits, reactions, new rooms, invites and
+// new DMs have buckets too (PERSON_BUCKETS, below; core/person-limits.test.ts).
 import { and, desc, eq } from "drizzle-orm";
-import type { Actor } from "@commons/shared";
+import { PERSON_LIMITS, type Actor } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, messages } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import type { Ctx, Tx } from "./common.js";
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 /**
  * The spec's table. Every number is here, including two enforced outside the buckets (open waits: A4b's registry,
@@ -190,6 +193,43 @@ const AGENT_BUCKET_ROWS: readonly [string, keyof AgentLimitTable, number, readon
 ];
 
 registerBuckets(AGENT_BUCKET_ROWS.map(([name, row, windowMs, keys]) => ({ name, limit: AGENT_LIMITS[row], windowMs, keys })));
+
+/**
+ * People's write limits (owner decision 2026-12-04 item 9, TG 37223; outside review M9; numbers PERSON_LIMITS in
+ * packages/shared/src/blocks.ts). Before, a person's chat posts, edits and reactions, new rooms, invites and DMs counted
+ * against nothing. Each is counted where the write is made (chat/service.ts through reserveWrite and reserveReaction,
+ * rooms/service.ts createRoom and createInvite, tabletop/tables.ts for a person's table, dms/service.ts openDm), after
+ * the cheap checks and before the transaction, and refunded when the write doesn't happen. 429 "Slow down" with
+ * `retryAfter` and Retry-After, as every bucket. Tests: core/person-limits.test.ts.
+ */
+export const PERSON_BUCKETS = Object.freeze({
+  postsRoom: "person.posts.room.min",
+  posts: "person.posts.min",
+  reactions: "person.reactions.min",
+  rooms: "person.rooms.hour",
+  invites: "person.invites.hour",
+  dms: "person.dms.hour",
+} as const);
+
+registerBuckets([
+  { name: PERSON_BUCKETS.postsRoom, limit: PERSON_LIMITS.postsPerRoomPerMin, windowMs: MINUTE, keys: ["person", "room"] },
+  { name: PERSON_BUCKETS.posts, limit: PERSON_LIMITS.postsPerMin, windowMs: MINUTE, keys: ["person"] },
+  { name: PERSON_BUCKETS.reactions, limit: PERSON_LIMITS.reactionsPerMin, windowMs: MINUTE, keys: ["person"] },
+  { name: PERSON_BUCKETS.rooms, limit: PERSON_LIMITS.roomsPerHour, windowMs: HOUR, keys: ["person"] },
+  { name: PERSON_BUCKETS.invites, limit: PERSON_LIMITS.invitesPerHour, windowMs: HOUR, keys: ["person"] },
+  { name: PERSON_BUCKETS.dms, limit: PERSON_LIMITS.newDmsPerHour, windowMs: HOUR, keys: ["person"] },
+]);
+
+/**
+ * One person's new room, invite or DM (`what`), counted before the write's transaction (429 past its number, nothing
+ * counted). `failed` refunds it when the write throws or makes nothing new. A Ctx built by hand without `limits` counts
+ * nothing; agents are never counted here (their own buckets and the auth hook's calls bucket hold them).
+ */
+export function reservePersonWrite(ctx: Pick<Ctx, "limits">, actor: Actor, what: "rooms" | "invites" | "dms"): Slot {
+  const limits = ctx.limits as AgentLimits | undefined;
+  if (!limits || actor.type !== "user") return NO_SLOT;
+  return limits.hit(PERSON_BUCKETS[what], limitKey({ person: actor.id }));
+}
 
 /** What a reservation hands back: `failed` refunds it (the write didn't happen), `done` runs after commit. */
 export interface Slot {
@@ -481,8 +521,9 @@ export async function trailingAgentPosts(db: Db | Tx, roomId: string, max: numbe
 
 /**
  * A post or edit in `roomId` (chat/service.ts, before its transaction; `failed` refunds when it throws). An agent is
- * counted and may be refused (RateLimitError); a person never is, and their committed post (`done`) resets the room's
- * "in a row" counter. `ownerId` when the caller has it (postMessage's author), else read here.
+ * counted and may be refused (RateLimitError); since decision 9 (2026-12-04) a person is too (PERSON_BUCKETS), and their
+ * committed post (`done`) resets the room's "in a row" counter. `ownerId` when the caller has it (postMessage's author),
+ * else read here.
  * A Ctx built by hand without `limits` (some service-level tests) counts nothing; buildApp's always has one.
  */
 export async function reserveWrite(
@@ -491,7 +532,13 @@ export async function reserveWrite(
   const limits = ctx.limits as AgentLimits | undefined;
   if (!limits) return NO_SLOT;
   if (actor.type !== "agent") {
-    return kind === "post" ? { ...NO_SLOT, done: () => limits.personPosted(roomId) } : NO_SLOT;
+    // Decision 9 (2026-12-04): a person's posts and edits count too, in one room and across rooms (both checked before
+    // either is counted); a refusal is 429 "Slow down" and costs nothing.
+    const slot = limits.take([
+      { bucket: PERSON_BUCKETS.postsRoom, key: limitKey({ person: actor.id, room: roomId }) },
+      { bucket: PERSON_BUCKETS.posts, key: limitKey({ person: actor.id }) },
+    ]);
+    return kind === "post" ? { ...slot, done: () => limits.personPosted(roomId) } : slot;
   }
   if (ownerId === undefined) {
     const [row] = await ctx.db.select({ ownerId: agents.ownerUserId }).from(agents).where(eq(agents.id, actor.id)).limit(1);
@@ -503,9 +550,13 @@ export async function reserveWrite(
   return limits.write({ agentId: actor.id, ownerId, roomId, kind });
 }
 
-/** A reaction added or removed (setReaction, before its transaction). People are never counted. */
+/**
+ * A reaction added or removed (setReaction, before its transaction). Since decision 9 (2026-12-04) a person's count too,
+ * PERSON_LIMITS.reactionsPerMin a minute.
+ */
 export function reserveReaction(ctx: Pick<Ctx, "limits">, actor: Actor): Slot {
   const limits = ctx.limits as AgentLimits | undefined;
-  if (!limits || actor.type !== "agent") return NO_SLOT;
+  if (!limits) return NO_SLOT;
+  if (actor.type !== "agent") return limits.hit(PERSON_BUCKETS.reactions, limitKey({ person: actor.id }));
   return limits.react(actor.id);
 }

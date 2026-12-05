@@ -4,11 +4,19 @@
 // as the API answers them (404).
 // Why: Jason's closed beta: five to ten invited friends, each with a link.
 // How to tell it works: e2e/beta-gate.mjs (mint, copy the link, a sign-up through it, a second use refused, five widths).
+// Owner decision 2026-12-04 item 11: PASSWORD RESET below the invites' form: MAKE RESET CODE for a person (by email),
+// the code shown once with its expiry and the words to give it to them directly (e2e/account-security.mjs).
 // What makes it stale: invites gaining more than "may sign up" (a starting room), or a second admin page with its own nav.
-import { SITE_INVITE_MAX_USES, SITE_INVITE_NOTE_MAX, type CreatedSiteInvite, type SiteInviteView } from "@commons/shared";
+import {
+  RESET_CODE_HOURS, SITE_INVITE_MAX_USES, SITE_INVITE_NOTE_MAX, type CreatedResetCode, type CreatedSiteInvite, type SiteInviteView,
+} from "@commons/shared";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
+import { accountRefusal } from "../api/account"; // decision 11 (2026-12-04): PASSWORD RESET
+import { codeExpiryWords } from "../pages/account-forms";
+import { RefusalText } from "../components/RefusalText";
+import type { Refusal } from "../components/refusal-help";
 import { useAuth } from "../auth";
 import { ErrorPage } from "../home/ErrorPage";
 import { InlineConfirm } from "../components/AgentModal";
@@ -47,6 +55,70 @@ function Shown({ made, onDone }: { made: CreatedSiteInvite; onDone: () => void }
       </div>
       <p className="muted small">Send the link to the person it's for. Only a hash of the code is kept, so it can't be shown again.</p>
     </div>
+  );
+}
+
+/**
+ * Owner decision 2026-12-04 item 11: PASSWORD RESET. There is no email service, so a site admin makes a one-time code
+ * for a person (by the email they sign in with), sees it ONCE with its expiry, and gives it to them directly. The person
+ * uses it on /reset ("Have a reset code?" on sign-in); every session of theirs ends then.
+ */
+function ResetCodes() {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Refusal>();
+  const [made, setMade] = useState<CreatedResetCode>();
+
+  async function make(e: FormEvent) {
+    e.preventDefault();
+    setError(undefined);
+    if (!email.trim()) { setError({ text: "Type the email address the person signs in with." }); return; }
+    setBusy(true);
+    try {
+      setMade(await api.makeResetCode({ email }));
+      setEmail("");
+    } catch (err) {
+      setError(accountRefusal(err, "Couldn't make a reset code."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="adm-section adm-reset" onSubmit={make} aria-label="Make a reset code">
+      <h2 className="pix">PASSWORD RESET</h2>
+      <p className="muted small">
+        For someone who can't sign in. Make a code for the email they sign in with and give it to them yourself: in person,
+        by phone, or in a message you trust. It works once, for {RESET_CODE_HOURS} hours, and signs them out everywhere when used.
+      </p>
+      <div className="adm-reset-row">
+        <label className="field">
+          <span className="pix">THEIR EMAIL</span>
+          <input type="email" name="resetEmail" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" placeholder="name@example.com" />
+        </label>
+        <div className="adm-actions">
+          <button type="submit" className="btn pix" disabled={busy}>{busy ? "…" : "MAKE RESET CODE"}</button>
+        </div>
+      </div>
+      {error && <div className="form-error" role="alert"><RefusalText r={error} /></div>}
+      {made && (
+        <div className="adm-shown adm-reset-shown" role="status" aria-label="New reset code">
+          <p className="pix adm-state">SHOWN ONCE: GIVE IT TO {made.user.name.toUpperCase()} YOURSELF</p>
+          <p className="adm-code reset-code" data-code={made.code}>{made.code}</p>
+          <p className="small">
+            For <strong>{made.user.name}</strong> ({made.user.email}). Works once, {codeExpiryWords(made.expiresAt)}.
+          </p>
+          <p className="muted small">
+            They open the sign-in page, choose "Have a reset code?", and type their email, this code and a new password.
+            Only a hash of the code is kept, so it can't be shown again; making another replaces this one.
+          </p>
+          <div className="adm-actions">
+            <CopyButton text={made.code} label="COPY CODE" />
+            <button type="button" className="btn btn-ghost pix" onClick={() => setMade(undefined)}>DONE</button>
+          </div>
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -134,6 +206,7 @@ export function AdminInvitesPage() {
         </form>
         {error && <p className="form-error" role="alert">{error}</p>}
         {made && <Shown made={made} onDone={() => setMade(undefined)} />}
+        <ResetCodes />
         <section className="adm-section" aria-label="Invites">
           <h2 className="pix">INVITES</h2>
           {!list && !error && <p className="pix muted">LOADING…</p>}

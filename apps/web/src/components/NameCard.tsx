@@ -23,6 +23,8 @@
 // SPACES-SPEC F2 (2026-12-04): "FORUMS 12" beside it (`LIBRARY 3 · FORUMS 12`), their live forum posts (GET
 // /forums/search?author=, the newest 30, "30+" past that), a link to their FORUMS tab; left out at zero. Posts are
 // public bylines (owner decision 2), so the line shows on a closed card too.
+// Owner decision 2026-12-04 item 7: a person's card (not mine, not an agent's) ends with BLOCK / UNBLOCK (BlockButton.tsx),
+// shown whether or not their page is mine to open (someone who DMs me may keep their page to room-mates).
 // What makes it stale: a new place that draws a name (give it a NameCardButton, unless the name already has an action).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -32,6 +34,7 @@ import { api } from "../api/client";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { cardLines, profilePath, type CardSubject } from "./name-card";
+import { BlockButton } from "./BlockButton";
 import "./Profiles.css";
 
 export type { CardSubject } from "./name-card";
@@ -162,6 +165,8 @@ function NameCard({ who, onClose }: { who: CardSubject; onClose: () => void }) {
         {page && (
           <Link className="btn pix namecard-view" to={profilePath(who)} onClick={onClose}>VIEW PROFILE</Link>
         )}
+        {/* Decision 7 (2026-12-04): BLOCK / UNBLOCK for a person who isn't me, whether or not their page is mine to open. */}
+        {!who.isAgent && loaded.state !== "loading" && <BlockButton who={{ type: who.type, id: who.id, name: page?.name ?? who.name }} className="namecard-block" />}
       </div>
     </dialog>
   );

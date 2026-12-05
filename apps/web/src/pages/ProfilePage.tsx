@@ -15,7 +15,17 @@
 // changes (VIEW MY PAGE, ROOMS) asks first.
 // Reactions (2026-12-03): ON THIS DEVICE holds "Little celebrations" (the thumbs-up robot on/off), saved at once in this
 // browser, not with SAVE (no API, no schema).
-import { BIO_MAX, DISPLAY_NAME_MAX, LINKS_MAX, LINK_KINDS, LINK_KIND_LABELS, LINK_LABEL_MAX, SIGNATURE_MAX, linkHost, type DeletedRoom, type LinkKind, type Me } from "@commons/shared";
+// Owner decision 2026-12-04 item 7: BLOCKED PEOPLE (each with UNBLOCK, or "You haven't blocked anyone.") and the way to
+// MESSAGE REQUESTS (item 8), saved at once, not with SAVE.
+// Owner decision 2026-12-04 item 11: PASSWORD AND SIGN-IN (CHANGE PASSWORD, SIGN OUT EVERYWHERE), right under SAVE.
+import { BIO_MAX, DISPLAY_NAME_MAX, LINKS_MAX, LINK_KINDS, LINK_KIND_LABELS, LINK_LABEL_MAX, PASSWORD_MIN, SIGNATURE_MAX, linkHost, type BlockedPerson, type DeletedRoom, type LinkKind, type Me } from "@commons/shared";
+import { accountRefusal } from "../api/account"; // decision 11 (2026-12-04)
+import { PASSWORD_CHANGED, passwordFormProblem } from "./account-forms";
+import { InlineConfirm } from "../components/AgentModal";
+import { RefusalText } from "../components/RefusalText";
+import type { Refusal } from "../components/refusal-help";
+import "../components/RoomAgents.css"; // InlineConfirm's look
+import { NOBODY_BLOCKED, blockRefusal } from "../components/block-words"; // decision 7 (2026-12-04)
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -37,7 +47,7 @@ import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: FILES
 type Invalid = { key: string; field: "label" | "kind" | "url"; text: string };
 
 export function ProfilePage() {
-  const { me, updateMe, logout } = useAuth();
+  const { me, updateMe, logout, recheckMe } = useAuth();
   const filesOn = useFilesOn();
   const nav = useNavigate();
   const [draft, setDraft] = useState<Draft | undefined>(() => (me ? draftOf(me) : undefined));
@@ -87,6 +97,9 @@ export function ProfilePage() {
       await updateMe(send);
       setNote({ text: "Saved." });
     } catch (err) {
+      // Decision 11: this page has no live socket to hear its session end (SIGN OUT EVERYWHERE elsewhere, a password
+      // change or reset): a 401 asks once, and a session that is gone signs out here (RequireAuth goes to sign-in).
+      if (err instanceof ApiRequestError && err.status === 401) void recheckMe();
       refuse(err instanceof Error ? err.message : "Couldn't save.", draft);
     } finally {
       setBusy(false);
@@ -147,7 +160,9 @@ export function ProfilePage() {
           <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : "SAVE"}</button>
           <button className="btn btn-ghost pix" type="button" onClick={() => void logout().then(() => nav("/signin"))}>SIGN OUT</button>
         </div>
+        <PasswordAndSignIn />
         <Celebrations userId={me.id} />
+        <BlockedPeople />
         <DeletedRooms />
         {me.isSiteAdmin && (
           // Closed beta gate (2026-12-02): shown only to a site admin (the routes are 404 to everyone else anyway).
@@ -277,6 +292,95 @@ function LinksEditor({ draft, setDraft, invalid, clearInvalid }: {
 }
 
 /**
+ * Owner decision 2026-12-04 item 11: PASSWORD AND SIGN-IN. CHANGE PASSWORD asks the current password and the new one
+ * twice; it signs every other device out and keeps this one (the API's rule), and says so. SIGN OUT EVERYWHERE asks
+ * first, then ends every session of mine, this one too, and goes to sign-in. Every refusal says what to do next
+ * (api/account.ts accountRefusal). This sits inside the profile's form, so it is no form of its own: Enter in its fields
+ * changes the password instead of saving the profile.
+ */
+function PasswordAndSignIn() {
+  const { logoutEverywhere, recheckMe } = useAuth();
+  const nav = useNavigate();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Refusal>();
+  const [done, setDone] = useState<string>();
+  const [asking, setAsking] = useState(false);
+  const [outError, setOutError] = useState<Refusal>();
+
+  async function change() {
+    setError(undefined);
+    setDone(undefined);
+    const local = passwordFormProblem({ current, next, again });
+    if (local) { setError(local); return; }
+    setBusy(true);
+    try {
+      await api.changePassword({ currentPassword: current, newPassword: next });
+      setCurrent(""); setNext(""); setAgain("");
+      setDone(PASSWORD_CHANGED);
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 401) void recheckMe(); // signed out elsewhere: as save()
+      setError(accountRefusal(err, "Couldn't change your password."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function everywhere() {
+    setBusy(true);
+    setOutError(undefined);
+    try {
+      await logoutEverywhere();
+      nav("/signin?out=everywhere", { replace: true });
+    } catch (err) {
+      setOutError(accountRefusal(err, "Couldn't sign you out everywhere. Try again."));
+      setBusy(false);
+    }
+  }
+
+  const enterChanges = (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); if (!busy) void change(); } };
+  return (
+    <section className="acct-security" aria-labelledby="pe-acct-h">
+      <h2 id="pe-acct-h" className="pix box-title">▶ PASSWORD AND SIGN-IN</h2>
+      <p className="muted small">Changing your password signs you out on every other device. You stay signed in here.</p>
+      <label className="field">
+        <span className="pix">CURRENT PASSWORD</span>
+        <input type="password" name="currentPassword" autoComplete="current-password" value={current} disabled={busy}
+          onChange={(e) => setCurrent(e.target.value)} onKeyDown={enterChanges} />
+      </label>
+      <label className="field">
+        <span className="pix">NEW PASSWORD</span>
+        <input type="password" name="newPassword" autoComplete="new-password" value={next} disabled={busy}
+          onChange={(e) => setNext(e.target.value)} onKeyDown={enterChanges} aria-describedby="pe-new-help" />
+        <small id="pe-new-help" className="muted">At least {PASSWORD_MIN} characters.</small>
+      </label>
+      <label className="field">
+        <span className="pix">NEW PASSWORD AGAIN</span>
+        <input type="password" name="newPasswordAgain" autoComplete="new-password" value={again} disabled={busy}
+          onChange={(e) => setAgain(e.target.value)} onKeyDown={enterChanges} />
+      </label>
+      {error && <div className="form-error" role="alert"><RefusalText r={error} /></div>}
+      {done && <p className="acct-done" role="status">{done}</p>}
+      <div className="row">
+        <button type="button" className="btn pix" disabled={busy} onClick={() => void change()}>{busy && !asking ? "…" : "CHANGE PASSWORD"}</button>
+      </div>
+      <p className="muted small">Lost a phone, or signed in on a computer that isn't yours? Sign out everywhere ends every session of yours, this one too.</p>
+      {asking ? (
+        <InlineConfirm ask="Sign out on every device, this one included? You'll sign in again with your password." go="SIGN OUT EVERYWHERE"
+          busy={busy} onGo={() => void everywhere()} onCancel={() => setAsking(false)} />
+      ) : (
+        <div className="row">
+          <button type="button" className="btn btn-ghost pix" disabled={busy} onClick={() => setAsking(true)}>SIGN OUT EVERYWHERE</button>
+        </div>
+      )}
+      {outError && <div className="form-error" role="alert"><RefusalText r={outError} /></div>}
+    </section>
+  );
+}
+
+/**
  * Reactions (2026-12-03): "Little celebrations", the switch for the reaction layer (art/reactions.ts). It works at once
  * (no SAVE), is kept in this browser only (art/reaction-rules.ts: localStorage, one key per person) and is on unless
  * turned off. A device that asks for less motion gets no reactions whatever this says, and the line says so.
@@ -298,6 +402,64 @@ function Celebrations({ userId }: { userId: string }) {
         A small robot gives a thumbs-up in the corner when you move a card to Done. Kept in this browser only.
         {reduced && " Your device asks for less motion, so they stay off here either way."}
       </p>
+    </section>
+  );
+}
+
+/**
+ * Owner decision 2026-12-04 item 7: BLOCKED PEOPLE, the people I blocked (newest first), each with UNBLOCK, or "You
+ * haven't blocked anyone."; and the way to the DM request inbox (MESSAGE REQUESTS ▶ /requests). An unblock takes the row
+ * off at once; a refusal shows its words under the list.
+ */
+function BlockedPeople() {
+  const [list, setList] = useState<BlockedPerson[]>();
+  const [busyId, setBusyId] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [done, setDone] = useState<string>();
+
+  useEffect(() => {
+    let live = true;
+    api.listBlocks().then((l) => { if (live) setList(l.blocks); }).catch(() => { if (live) setError("Couldn't load the people you blocked."); });
+    return () => { live = false; };
+  }, []);
+
+  async function unblock(b: BlockedPerson) {
+    setBusyId(b.user.id);
+    setError(undefined);
+    setDone(undefined);
+    try {
+      await api.unblockPerson(b.user.id);
+      setList((prev) => (prev ?? []).filter((x) => x.user.id !== b.user.id));
+      setDone(`You unblocked ${b.user.name}.`);
+    } catch (err) {
+      setError(blockRefusal(err));
+    } finally {
+      setBusyId(undefined);
+    }
+  }
+
+  return (
+    <section className="blocked-people" aria-labelledby="pe-blocked-h">
+      <h2 id="pe-blocked-h" className="pix box-title">▶ BLOCKED PEOPLE</h2>
+      <p className="muted small">
+        People you block can't message you, mention you or ask to message you. <Link to="/requests" className="pix small-link">MESSAGE REQUESTS ▶</Link>
+      </p>
+      {list && !list.length && <p className="muted blocked-none">{NOBODY_BLOCKED}</p>}
+      {!!list?.length && (
+        <ul className="blocked-list">
+          {list.map((b) => (
+            <li key={b.user.id} className="blocked-row" aria-label={b.user.name}>
+              <Avatar name={b.user.name} isAgent={false} avatar={b.user.avatar} size={28} />
+              <span className="blocked-name">{b.user.name}</span>
+              <button type="button" className="btn btn-ghost pix" disabled={!!busyId} onClick={() => void unblock(b)}>
+                {busyId === b.user.id ? "…" : "UNBLOCK"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {done && <p className="muted" role="status">{done}</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   );
 }

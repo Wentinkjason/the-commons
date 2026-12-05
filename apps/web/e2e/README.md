@@ -4,7 +4,25 @@ Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core`
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
 when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
 and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
-path; `lib/chrome.test.mjs`). Newest: `forums.mjs` (2026-12-04, SPACES-SPEC F2, the Forums web, real API and mock;
+path; `lib/chrome.test.mjs`). Newest: `account-security.mjs` (2026-12-05, the owner's decision of 2026-12-04 item 11,
+real API on the production bundle, then mock mode; `ACCOUNT_ONLY=real|mock` runs one half; `--mockups` writes
+`docs/mockups/account-*.png`): Avery (a site admin by `make-admin`, the API stopped for it) and Blake. CHANGE PASSWORD on
+`/profile` (two boxes that differ, a wrong current password with its next step, then "Password changed..."); the
+browser that changed stays signed in, Blake's phone on the shell is signed out; the old password refused at sign-in,
+the new one works. SIGN OUT EVERYWHERE (asked first) lands on `/signin` with "You're signed out on every device."; a
+browser on the shell is signed out by its socket, one parked on `/profile` on its next SAVE (a 401 asks `/me`). Avery's
+PASSWORD RESET on `/admin/invites` (an unknown email's refusal, then a code shown once with its expiry); Blake follows
+"Have a reset code?" to `/reset` (mismatch, a wrong code and an unknown email with the one refusal, a short password),
+the code sets the new password, his other session ends, the same code again is refused. 344 to 1440 px: no sideways
+scroll, the new controls 40 px or taller. Before it `blocks.mjs` (2026-12-05, the owner's decisions of 2026-12-04 items 7, 8 and 10,
+real API on the production bundle): Avery and Blake share only a public room; Blake's MESSAGE becomes a request ("Request
+sent. You can message Avery once they accept."), Avery's bell and the rail's MESSAGE REQUESTS light live; the bell row
+opens `/requests`, checked at 1440 and 390 px (rows fit, ACCEPT and DECLINE hit-tested, 44 px on the phone); ACCEPT opens
+the DM; Avery blocks Blake from his name card (confirm first); Blake's post and reaction there read "You can't message
+this person." and reach nobody; BLOCKED PEOPLE on `/profile` and UNBLOCK; the 21st different reaction's sentence and
+adding to a word chip. It runs the production bundle (vite build + preview, as `profiles.mjs`): under the dev server's
+StrictMode a name card's `<dialog>` closes itself (the effect runs twice: showModal, close, showModal, and the queued
+close event ends it), so no check can open a card there. Before it `forums.mjs` (2026-12-04, SPACES-SPEC F2, the Forums web, real API and mock;
 `FORUMS_ONLY=mock|real` runs one half): Avery (made a site admin with `make-admin`, the API stopped for it), Blake and
 Cass, and ten fillers who post a 31-post thread through the API meanwhile (10 seconds between one person's posts in a
 thread, a new account's 10 replies a day); FORUMS on the spine and the six categories; + NEW THREAD; QUOTE and a reply

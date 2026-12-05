@@ -42,7 +42,7 @@ import { agents, roomAgentState, roomMembers, rooms, tables, users } from "../db
 import { HttpError } from "../errors.js";
 import { announceAgentAccess, audit, memberView, publish, type Ctx, type RequestMeta } from "../core/common.js";
 import { DEFAULT_AGENT_PERMISSIONS, toPermissionsJson } from "../core/access.js";
-import { limitKey, type Slot } from "../core/limits.js";
+import { limitKey, reservePersonWrite, type Slot } from "../core/limits.js";
 import { isBlankText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { roomNameProblem } from "../rooms/service.js";
@@ -68,7 +68,8 @@ export async function createTable(ctx: Ctx, actor: Actor, input: CreateTableRequ
   const visibility: RoomVisibility = !opener && input.visibility === "public" ? "public" : "private";
   // The room's owner: the maker, or the agent's owner (the person accountable for it).
   const owner = opener ? opener.ownerUserId : actor.id;
-  const slot: Slot | undefined = opener ? ctx.limits.hit(TABLE_OPEN_AGENT, limitKey({ agent: opener.id })) : undefined;
+  // Decision 9 (2026-12-04): a person's table is a new room, counted with their POST /rooms (PERSON_LIMITS.roomsPerHour).
+  const slot: Slot | undefined = opener ? ctx.limits.hit(TABLE_OPEN_AGENT, limitKey({ agent: opener.id })) : reservePersonWrite(ctx, actor, "rooms");
   let made: { view: TableView; joined: RoomMember[]; roomId: string };
   try {
     made = await ctx.db.transaction(async (tx) => {

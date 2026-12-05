@@ -15,7 +15,7 @@ import { RoomAgents } from "./RoomAgents";
 import { NameCardButton } from "./NameCard";
 import { AgentsSeeLine, RoomFiles, useFilesOn } from "./RoomFiles";
 
-function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => Promise<void> }) {
+function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => Promise<string | void> }) {
   return (
     <li className={`member${m.online === false ? " offline" : ""}`}>
       {/* Profiles (2026-12-02): the avatar opens the name card; so does a name with no menu (my own row, an agent here). */}
@@ -33,7 +33,8 @@ export interface MemberPanelProps {
   members: RoomMember[];
   /** S4: with both set, choosing a person who isn't me offers MESSAGE (MemberActions.tsx). */
   meId?: string;
-  onMessage?: (m: RoomMember) => Promise<void>;
+  /** Decision 8 (2026-12-04): a string back is the line to show instead (the DM became a request). */
+  onMessage?: (m: RoomMember) => Promise<string | void>;
   /** A7b: the open room (my role, its agent settings): the AGENTS section becomes RoomAgents. */
   room?: Room;
   /** A7b repair: re-read the open room's members (after my own agent change went through). */

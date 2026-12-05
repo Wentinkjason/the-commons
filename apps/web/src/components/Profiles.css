@@ -132,3 +132,25 @@
   .pe-link-row { grid-template-columns: minmax(0, 1fr); }
   .pe-mini { min-height: 36px; }
 }
+
+/* Owner decisions 2026-12-04 items 7 and 8 (BlockButton.tsx, ProfilePage.tsx BlockedPeople, pages/DmRequestsPage.tsx). */
+.block-ctl { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 4px; }
+.block-line { font-size: 13px; margin: 0; max-width: 34em; overflow-wrap: anywhere; }
+.block-row { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.block-btn { min-height: 36px; }
+.block-error { margin: 0; font-size: 13px; }
+.blocked-people { margin-top: 18px; }
+.blocked-list, .dmr-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.blocked-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.blocked-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.dm-requests { max-width: 640px; }
+.dmr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.dmr-who { display: inline-flex; align-items: center; gap: 8px; min-width: 0; background: none; border: 0; color: inherit; padding: 0; cursor: pointer; }
+.dmr-name { overflow-wrap: anywhere; font-weight: 600; }
+.dmr-when { flex: 1 1 auto; }
+.dmr-actions { display: inline-flex; gap: 8px; margin-left: auto; }
+@media (max-width: 760px) {
+  .block-btn, .blocked-row .btn, .dmr-actions .btn { min-height: 44px; }
+  .dmr-actions { margin-left: 0; width: 100%; }
+  .dmr-actions .btn { flex: 1 1 0; }
+}

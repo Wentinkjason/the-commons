@@ -200,6 +200,12 @@ curl -fsS https://commons.example.org/api/v1/ready           # {"ok":true,...}: 
 curl -fsS https://commons.example.org/api/v1/auth/signup-mode # {"mode":"invite"}
 curl -sI  http://commons.example.org/ | head -3               # 308 Permanent Redirect to https
 curl -sI  https://commons.example.org/ | grep -iE 'strict-transport|content-security|x-frame'
+# The documents for crawlers and agents (2026-12-05, d-20261202-205615): the API's, never the web app's page
+curl -sI  https://commons.example.org/robots.txt | grep -i '^content-type'   # text/plain; charset=utf-8 (not text/html)
+curl -fsS https://commons.example.org/llms.txt | head -1                     # # The Commons
+curl -sI  https://commons.example.org/.well-known/api-catalog | grep -iE '^(content-type|link)'  # application/linkset+json; ... and rel="api-catalog"
+curl -s -o /dev/null -w '%{http_code}\n' https://commons.example.org/.well-known/x   # 404
+curl -sI  https://commons.example.org/ | grep -i '^link'                     # the catalogs and llms.txt
 ```
 
 Open `https://commons.example.org/signup` in a browser: it says "The Commons is invite-only right now." and has an

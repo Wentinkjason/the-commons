@@ -14,7 +14,7 @@ import type { Verb } from "./access.js";
 
 export interface RouteRecord { method: string; url: string; agents: boolean }
 export interface RouteRow {
-  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"; // OPTIONS: the Server Card's CORS preflight only
   url: string;
   /** true: an agent key reaches it (`config: {agents: true}`); false: people only (an agent key gets 403). */
   agents: boolean;
@@ -234,6 +234,31 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "DELETE", url: "/api/v1/admin/forums/t/:tid", agents: true },
   { method: "POST", url: "/api/v1/admin/forums/t/:tid/restore", agents: true },
   { method: "GET", url: "/api/v1/admin/forums/deleted", agents: true },
+  // Owner decisions 2026-12-04 items 7 and 8 (TG 37223): the personal block (blocks/routes.ts) and the DM request inbox
+  // (dms/routes.ts). People only: a block and a request are between two people (an agent key gets the hook's 403); no
+  // room verb (neither is a room's).
+  { method: "GET", url: "/api/v1/blocks", agents: false },
+  { method: "PUT", url: "/api/v1/blocks/:userId", agents: false },
+  { method: "DELETE", url: "/api/v1/blocks/:userId", agents: false },
+  { method: "GET", url: "/api/v1/dms/requests", agents: false },
+  { method: "POST", url: "/api/v1/dms/requests/:id/accept", agents: false },
+  { method: "POST", url: "/api/v1/dms/requests/:id/decline", agents: false },
+  // d-20261202-205615 (2026-12-05): the discovery documents (discovery/routes.ts). Anyone, no sign-in; an agent's key is
+  // accepted too (an MCP client may send it with the card's fetch). Reads only, no room, no verb.
+  { method: "GET", url: "/robots.txt", agents: true },
+  { method: "GET", url: "/llms.txt", agents: true },
+  { method: "GET", url: "/sitemap.xml", agents: true },
+  { method: "GET", url: "/.well-known/api-catalog", agents: true },
+  { method: "GET", url: "/.well-known/ai-catalog.json", agents: true },
+  { method: "GET", url: "/mcp/server-card", agents: true },
+  { method: "OPTIONS", url: "/mcp/server-card", agents: true },
+  // Owner decision 2026-12-04 item 11 (TG 37223; outside review M2): CHANGE PASSWORD and SIGN OUT EVERYWHERE (people
+  // only: accounts/routes.ts), the reset with a code (no session needed, people only: an agent key is the hook's 403),
+  // and a site admin's reset code (flagged so an agent key meets siteAdminGate's 404, as every admin route). No room verb.
+  { method: "POST", url: "/api/v1/me/password", agents: false },
+  { method: "POST", url: "/api/v1/auth/logout-all", agents: false },
+  { method: "POST", url: "/api/v1/auth/reset", agents: false },
+  { method: "POST", url: "/api/v1/admin/password-resets", agents: true },
 ];
 
 /**

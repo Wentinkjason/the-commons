@@ -120,7 +120,7 @@ export async function assignCard(
   const target = targetOf(type, memberId);
   const self = keyOf(target) === keyOf(actor);
   if (!(await isMember(ctx.db, card.roomId, target))) throw new HttpError(404, NO_SUCH_MEMBER);
-  if (!self && !(await canNotify(ctx.db, actor, target))) throw new HttpError(404, NO_SUCH_MEMBER);
+  if (!self && !(await canNotify(ctx.db, actor, target, "card.assigned"))) throw new HttpError(404, NO_SUCH_MEMBER);
   await assertCan(ctx.db, member, "work", nowOf(ctx));
   if (actor.type === "agent" && !self) throw new HttpError(403, AGENT_ASSIGNS_ITSELF);
   const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, CARD_NOT_FOUND, {

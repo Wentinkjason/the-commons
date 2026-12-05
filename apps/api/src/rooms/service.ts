@@ -43,6 +43,7 @@ import { announceReleased, releaseSeat } from "../boards/release.js";
 import { announceDropped, dropMember } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 import { agentPerms, visibleSql } from "../core/access.js";
 import { nowOf, stamp } from "../core/clock.js";
+import { reservePersonWrite } from "../core/limits.js";
 
 export const ROOM_NAME_EMPTY = "Room name can't be empty";
 export const ROOM_NAME_LONG = `Room names max out at ${ROOM_NAME_MAX} characters`;
@@ -177,6 +178,8 @@ export async function createRoom(
   if (badChars) throw new HttpError(400, badChars);
   const description = input.description?.trim() || null;
   if (description && description.length > ROOM_DESCRIPTION_MAX) throw new HttpError(400, ROOM_DESCRIPTION_LONG);
+  // Decision 9 (2026-12-04): PERSON_LIMITS.roomsPerHour, after every cheap check (a refused name costs nothing).
+  const slot = reservePersonWrite(ctx, actor, "rooms");
   const { room, member, view } = await ctx.db.transaction(async (tx) => {
     const [room] = await tx
       .insert(rooms)
@@ -190,7 +193,7 @@ export async function createRoom(
     // The event's member view is read here, inside the transaction: a read after commit could fail and turn a room
     // that exists into a 500, and a second CREATE into a second room (review of run 2, finding 6).
     return { room, member, view: await memberView(tx, member) };
-  });
+  }).catch(slot.failed);
   // Test crew run 2, bug 7: the creator's member.joined, after commit, so the hub subscribes every open socket of
   // theirs (another device, another tab) and the web there adds the room without a reload, as an invite accept does.
   // Nothing after the commit touches the database; publish() is best-effort.
@@ -260,6 +263,7 @@ export async function createInvite(
   if (actor.type !== "user") throw new HttpError(403, "Only people can create invites for now"); // invites.created_by -> users
   const code = randomBytes(9).toString("base64url"); // 12 chars, 72 bits
   const expiresAt = input.expiresIn ? new Date(nowOf(ctx).getTime() + input.expiresIn * 1000) : null;
+  const slot = reservePersonWrite(ctx, actor, "invites"); // decision 9 (2026-12-04): PERSON_LIMITS.invitesPerHour
   const inv = await ctx.db.transaction(async (tx) => {
     // Room delete repair (2026-12-02, verifier): the room FOR KEY SHARE first (LOCK ORDER step 1; the invite's foreign
     // key takes the same lock anyway), and a delete that committed since requireMember is the unknown-room 404 here
@@ -271,7 +275,7 @@ export async function createInvite(
       .returning();
     await audit(tx, ctx, actor, "invite.create", meta, roomId, `invite:${code}`);
     return inv;
-  });
+  }).catch(slot.failed);
   return toInvite(inv);
 }
 
@@ -451,7 +455,9 @@ export async function changeRole(
     // H5 follow-up (2026-12-04): a hand-off is the one write that moves the owner role, so it ends by counting the
     // owners: exactly one, or the whole hand-off rolls back. Nothing in the code path above can make two, but a row
     // written some other way (a future writer without the room lock, a hand edit) would otherwise be carried forward
-    // silently. A database-level guard (a unique partial index on owners) needs a migration: the owner's call.
+    // silently. Since 2026-12-05 (owner decision 2026-12-04 item 15) the database guards it too: room_members_one_owner
+    // refuses a second owner row at its statement, and the deferred trigger room_members_owner_kept refuses a COMMIT that
+    // leaves a live room with none (migration `<n>_accounts_owner_guard`, db/owner-guard.test.ts). This count stays.
     if (role === "owner") await assertOneOwner(tx, roomId);
     await audit(tx, ctx, actor, "member.role", meta, roomId, `${keyOf(target)}:${role}`);
     views.push(await memberView(tx, updated));

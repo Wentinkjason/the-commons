@@ -9,19 +9,25 @@
 // code and the per-IP limiter (beta/beta-gate.test.ts).
 // Outside review 2026-12-02, H2: login also passes per-IP (/64) and per-account totals, and login and sign-up run argon2
 // inside a bounded PasswordWork (accounts/abuse-limits.test.ts).
+// Owner decision 2026-12-04 item 11 (2026-12-05; outside review M2): POST /me/password (CHANGE PASSWORD: the other
+// sessions end), POST /auth/logout-all (SIGN OUT EVERYWHERE: every session ends), a login or sign-up deletes the session
+// its browser already had, the cookie never outlives the 90-day cap, and the sweep of ended sessions and expired reset
+// codes (at start, then hourly). Tests: accounts/password-change.test.ts, accounts/session-cap.test.ts. The reset by an
+// admin-made code is accounts/reset-routes.ts.
 import type { FastifyInstance, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
-import { CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, PROFILE_SAVES_PER_HOUR, SESSION_COOKIE, type Actor, type SignupMode } from "@commons/shared";
+import { ACCOUNT_SENTENCES, CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, PROFILE_SAVES_PER_HOUR, SESSION_COOKIE, type Actor, type SignupMode } from "@commons/shared";
 import { SIGNUP_TOO_FAST } from "../beta/config.js";
 import type { Db } from "../db/index.js";
 import type { NameGate } from "../core/names.js";
 import { LoginLimiter, LoginTotals } from "./rate-limit.js";
 import { sharedPasswordWork, type PasswordWork } from "./password.js";
-import { isSessionIdShape, liveSessionUser, resolveSession, SESSION_TTL_MS, type UserRow } from "./sessions.js";
+import { isSessionIdShape, liveSessionUser, resolveSession, SESSION_TTL_MS, sweepSessions, type UserRow } from "./sessions.js";
+import { sweepResetCodes } from "./reset.js";
 import type { EventBus } from "../live/bus.js";
 import {
-  EMAIL_LONG, login, logout, normalizeEmail, profileChanged, signup, toMe, touchesProfileFields, updateProfileChange,
-  type SignupGate,
+  EMAIL_LONG, changePassword, login, logout, logoutEverywhere, normalizeEmail, profileChanged, signup, toMe, touchesProfileFields,
+  updateProfileChange, type SignupGate,
 } from "./service.js";
 import { NOT_SIGNED_IN, publishMemberUpdated, requireActor } from "../core/common.js";
 import { HttpError } from "../errors.js";
@@ -72,7 +78,19 @@ export interface AccountsOptions {
   passwordWork?: PasswordWork;
   /** Test crew run 3, bug 2: avatar changes per person (default AVATAR_CHANGES_PER_HOUR an hour). */
   avatarLimiter?: LoginLimiter;
+  /** Decision 11: wrong current passwords on CHANGE PASSWORD, per person (default 10 / 15 min). */
+  passwordChangeLimiter?: LoginLimiter;
+  /**
+   * Decision 11: how often ended sessions and expired reset codes are swept (default hourly, and once at start); 0 runs
+   * no sweep at all (tests that count statements; accounts/session-cap.test.ts calls sweepSessions itself).
+   */
+  sessionSweepMs?: number;
 }
+
+/** Decision 11: CHANGE PASSWORD's wrong-current-password limit, per person, and how many checks may run at once. */
+export const PASSWORD_CHANGE_TRIES = 10;
+const PASSWORD_CHANGES_AT_ONCE = 2;
+export const SESSION_SWEEP_MS = 60 * 60 * 1000;
 
 /** Test crew run 3, bug 2: each avatar change goes live to every room the person is in, so it is rate limited. */
 export const AVATAR_CHANGES_PER_HOUR = 20;
@@ -91,18 +109,53 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   const totals = opts.loginTotals ?? new LoginTotals({ now: msClock(clock) }); // H2 (outside review 2026-12-02)
   const work = opts.passwordWork ?? sharedPasswordWork; // H2
   const avatarLimiter = opts.avatarLimiter ?? new LoginLimiter(AVATAR_CHANGES_PER_HOUR, 60 * 60 * 1000, msClock(clock));
+  const changeLimiter = opts.passwordChangeLimiter ?? new LoginLimiter(PASSWORD_CHANGE_TRIES, 15 * 60 * 1000, msClock(clock));
   const secure = opts.secureCookies ?? process.env.NODE_ENV === "production";
 
-  const setSessionCookie = (reply: FastifyReply, id: string) =>
+  // Decision 11: the cookie lives as long as the session (30 days from now, or less near the 90-day cap).
+  const setSessionCookie = (reply: FastifyReply, id: string, expiresAt?: Date) =>
     reply.setCookie(SESSION_COOKIE, id, {
       path: "/",
       httpOnly: true,
       sameSite: "lax",
       secure,
-      maxAge: Math.floor(SESSION_TTL_MS / 1000),
+      maxAge: Math.max(1, Math.floor((expiresAt ? Math.min(SESSION_TTL_MS, expiresAt.getTime() - clock().getTime()) : SESSION_TTL_MS) / 1000)),
     });
   const clearSessionCookie = (reply: FastifyReply) =>
     reply.clearCookie(SESSION_COOKIE, { path: "/", httpOnly: true, sameSite: "lax", secure });
+  /** Close the websockets of sessions that just ended (live/hub.ts), on every process. Best-effort, as logout's. */
+  const endSockets = async (ended: readonly string[]) => {
+    for (const id of ended) {
+      try {
+        await opts.bus?.publishSessionEnded(id);
+      } catch {
+        /* sockets still end at their next expiry check or on reconnect (401) */
+      }
+    }
+  };
+
+  // Decision 11: ended sessions and expired reset codes are swept at start and then hourly (a row nobody presents again
+  // used to stay for good). Logged, never failing startup; the timer doesn't keep the process alive.
+  const sweepMs = opts.sessionSweepMs ?? SESSION_SWEEP_MS;
+  let sweepTimer: ReturnType<typeof setInterval> | undefined;
+  const sweep = async () => {
+    try {
+      const at = clock();
+      const n = await sweepSessions(db, at);
+      const c = await sweepResetCodes(db, at.getTime());
+      if (n || c) app.log.info({ sessions: n, resetCodes: c }, "swept ended sessions and expired reset codes");
+    } catch (err) {
+      app.log.error({ err }, "session sweep failed; it runs again in an hour");
+    }
+  };
+  if (sweepMs > 0) {
+    app.addHook("onReady", async () => {
+      await sweep();
+      sweepTimer = setInterval(() => void sweep(), sweepMs);
+      sweepTimer.unref?.();
+    });
+    app.addHook("onClose", async () => clearInterval(sweepTimer));
+  }
 
   app.decorateRequest("actor", null);
   app.decorateRequest("user", null);
@@ -154,7 +207,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     req.actor = { type: "user", id: s.user.id };
     req.sessionId = s.sessionId;
     req.sessionExpiresAt = s.expiresAt;
-    if (s.slid) setSessionCookie(reply, s.token); // M1: the cookie carries the token; s.sessionId is its stored hash
+    if (s.slid) setSessionCookie(reply, s.token, s.expiresAt); // M1: the cookie carries the token; s.sessionId is its stored hash
     // Run by core/edge.ts after a write's body is read, on routes that need a caller: the session may have ended (a
     // logout, an expiry) while the body was on its way. The user row is re-read too, so the handler sees it as of now.
     req.reauth = async () => {
@@ -217,8 +270,9 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         if (!g.allowed) return reply.code(429).header("retry-after", String(g.retryAfterSec)).send({ error: SIGNUP_TOO_FAST });
       }
       try {
-        const { user, session } = await signup(db, names, req.body, { ip: req.ip }, gate, work, clocked);
+        const { user, session, ended } = await signup(db, names, req.body, { ip: req.ip }, gate, work, clocked, req.sessionId);
         if (gate.mode === "invite") limiter.refund(key);
+        await endSockets(ended); // decision 11: the session this browser had before is gone
         setSessionCookie(reply, session.id);
         return reply.code(201).send(toMe(user));
       } catch (err) {
@@ -256,11 +310,61 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
           .header("retry-after", String(gate.retryAfterSec))
           .send({ error: "Too many login attempts, try again later" });
       }
-      const { user, session } = await login(db, req.body, { ip: req.ip }, work, clocked);
+      // Decision 11: a login that works deletes the session this browser already had (req.sessionId, whoever's it was).
+      const { user, session, ended } = await login(db, req.body, { ip: req.ip }, work, clocked, req.sessionId);
       limiter.reset(key);
       totals.refund(req.ip, email); // H2: a login that worked gives its try back to the totals
+      await endSockets(ended);
       setSessionCookie(reply, session.id);
       return reply.code(200).send(toMe(user));
+    },
+  );
+
+  // Decision 11 (2026-12-04): SIGN OUT EVERYWHERE. Every session of the person ends, this one included; their sockets
+  // close on every process; this browser's cookie goes. 204. People only (an agent key is the hook's 403).
+  app.post("/api/v1/auth/logout-all", { onRequest: requireActor }, async (req, reply) => {
+    const ended = await logoutEverywhere(db, req.actor!, { ip: req.ip }, clocked);
+    await endSockets(ended);
+    clearSessionCookie(reply);
+    reply.header("clear-site-data", '"cache"'); // as logout (UPLOADS-SPEC F1d)
+    return reply.code(204).send();
+  });
+
+  // Decision 11: CHANGE PASSWORD. The current password, then the new one; the person's OTHER sessions end and this one
+  // stays. Wrong current passwords count per person (PASSWORD_CHANGE_TRIES in 15 minutes, then 429), reserved before
+  // the work and settled after it (M4's pattern: a burst can't run more than PASSWORD_CHANGES_AT_ONCE checks at once).
+  // The cheap checks (lengths, the same password twice) come before any argon2 (changePassword).
+  app.post<{ Body: { currentPassword: string; newPassword: string } }>(
+    "/api/v1/me/password",
+    {
+      onRequest: requireActor,
+      schema: {
+        body: {
+          type: "object",
+          required: ["currentPassword", "newPassword"],
+          additionalProperties: false,
+          // Types only, and the API's own longest password: every other rule is a worded check (changePassword).
+          properties: { currentPassword: { type: "string", maxLength: 1024 }, newPassword: { type: "string" } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const key = `password|${req.actor!.id}`;
+      const g = changeLimiter.reserve(key, PASSWORD_CHANGES_AT_ONCE);
+      if (!g.allowed) {
+        return reply.code(429).header("retry-after", String(g.retryAfterSec)).send({ error: ACCOUNT_SENTENCES.changeTooFast, retryAfter: g.retryAfterSec });
+      }
+      let failed = false;
+      try {
+        const ended = await changePassword(db, req.actor!, req.sessionId!, req.body, { ip: req.ip }, work, clocked);
+        await endSockets(ended);
+        return reply.code(204).send();
+      } catch (err) {
+        failed = err instanceof HttpError && err.message === ACCOUNT_SENTENCES.currentWrong;
+        throw err;
+      } finally {
+        changeLimiter.settle(key, failed);
+      }
     },
   );
 

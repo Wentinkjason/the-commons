@@ -364,7 +364,7 @@ export async function listOpponents(ctx: Ctx, viewer: Actor): Promise<{ opponent
     select 'agent' as type, a.id from agents a where a.owner_user_id = ${viewer.id} and a.status = 'active' and a.games <> 'off'
     limit 400`));
   const ok: Actor[] = [];
-  for (const r of rows) if (await canNotify(ctx.db, viewer, r)) ok.push(r);
+  for (const r of rows) if (await canNotify(ctx.db, viewer, r, "match.challenge")) ok.push(r);
   const authors = await loadAuthors(ctx.db, ok);
   const opponents = ok.map((r) => ({ member: authors.get(keyOf(r))! }))
     .sort((a, b) => a.member.name.localeCompare(b.member.name) || a.member.id.localeCompare(b.member.id))
@@ -412,7 +412,7 @@ async function resolveAgentOpponent(ctx: Ctx, me: AgentRow, opp: SeatMember): Pr
     : false;
   const agent = opp.type === "agent" ? await agentRow(ctx.db, opp.id) : undefined;
   const shared = await shares(ctx.db, me.id, opp, "agent");
-  const allowed = await canNotify(ctx.db, self, opp);
+  const allowed = await canNotify(ctx.db, self, opp, "match.challenge");
   const wide = me.games === "rooms";
   if (opp.type === "user") {
     if (!exists || !allowed || !(opp.id === me.ownerUserId || (wide && shared))) throw playerNotFound();
@@ -421,7 +421,7 @@ async function resolveAgentOpponent(ctx: Ctx, me: AgentRow, opp: SeatMember): Pr
   if (!agent || agent.status !== "active" || agent.games === "off" || !allowed) throw playerNotFound();
   const sibling = agent.ownerUserId === me.ownerUserId;
   if (!sibling && !(wide && agent.games === "rooms" && shared)) throw playerNotFound();
-  if (!sibling && !(await canNotify(ctx.db, self, { type: "user", id: agent.ownerUserId }))) throw playerNotFound();
+  if (!sibling && !(await canNotify(ctx.db, self, { type: "user", id: agent.ownerUserId }, "match.agent_challenge"))) throw playerNotFound();
   return { agent };
 }
 
@@ -435,7 +435,7 @@ async function resolveOpponent(ctx: Ctx, challenger: Actor, opp: SeatMember): Pr
     : false;
   const agent = opp.type === "agent" ? await agentRow(ctx.db, opp.id) : undefined;
   const shared = await shares(ctx.db, challenger.id, opp);
-  const allowed = await canNotify(ctx.db, challenger, opp);
+  const allowed = await canNotify(ctx.db, challenger, opp, "match.challenge");
   if (opp.type === "user") {
     if (!exists || !shared || !allowed) throw playerNotFound();
     return { member: opp };
@@ -447,7 +447,7 @@ async function resolveOpponent(ctx: Ctx, challenger: Actor, opp: SeatMember): Pr
     throw playerNotFound();
   }
   if (!mine && !(agent.games === "rooms" && shared)) throw playerNotFound();
-  if (!mine && !(await canNotify(ctx.db, challenger, { type: "user", id: agent.ownerUserId }))) throw playerNotFound();
+  if (!mine && !(await canNotify(ctx.db, challenger, { type: "user", id: agent.ownerUserId }, "match.agent_challenge"))) throw playerNotFound();
   return { member: opp, agent };
 }
 

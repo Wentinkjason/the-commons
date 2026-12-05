@@ -63,10 +63,17 @@
 // chat/hide-permission-race.test.ts).
 // Start here (2026-12-04, rooms/about.ts): an agent's message page carries `welcome` (the room's welcome, once) and
 // `beforeYouJoined` (how many messages its scope hides from before it joined) (rooms/start-here.test.ts).
+// Owner decisions 2026-12-04 (TG 37223): item 7, a post, an edit or a new reaction in a DM whose other person blocked
+// the writer is 403 "You can't message this person", asked before and again inside the transaction (refuseBlockedDm;
+// blocks/blocks.test.ts), and a post's `notified` names every member mentioned, so a block doesn't show in it; item 9,
+// a person's posts, edits and reactions count (core/limits.ts reserveWrite, reserveReaction; core/person-limits.test.ts);
+// item 10, at most MAX_DISTINCT_REACTIONS different reactions on one message, checked under the message row's lock
+// (chat/reaction-cap.test.ts). People keep word reactions (validEmoji, unchanged).
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
-  HIDDEN_LINE_BODY, MAX_MENTIONS, containsAgentKey, findMentionSpans, type Actor, type MentionRef, type MessagePage,
-  type MessageView, type PostMessageRequest, type PostedMessage, type Reaction, type StoredSystemLine,
+  BLOCK_SENTENCES, HIDDEN_LINE_BODY, MAX_DISTINCT_REACTIONS, MAX_MENTIONS, REACTION_CAP_SENTENCE, containsAgentKey, findMentionSpans,
+  type Actor, type MentionRef, type MessagePage, type MessageView, type PostMessageRequest, type PostedMessage, type Reaction,
+  type StoredSystemLine,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, messageMentions, messages, reactions, roomMembers } from "../db/schema.js";
@@ -92,6 +99,16 @@ import {
 } from "../files/attach.js";
 import { attachmentsFor, withAttachments } from "../files/views.js";
 import { beforeJoinMessagesLine, takeWelcome } from "../rooms/about.js";
+import { dmBlocked } from "../blocks/pair.js";
+
+/**
+ * Owner decision 2026-12-04 item 7: a post, an edit or a new reaction in a DM whose other person blocked the writer is
+ * 403 BLOCK_SENTENCES.dmRefused. Asked before the write's transaction and again inside it, after the room's lock (the
+ * block takes the DM's room row FOR UPDATE, so the answer inside is the one the write lands under).
+ */
+async function refuseBlockedDm(db: Db | Tx, roomId: string, actor: Actor): Promise<void> {
+  if (await dmBlocked(db, roomId, actor)) throw new HttpError(403, BLOCK_SENTENCES.dmRefused);
+}
 
 export const MAX_BODY = 4000;
 export const DEFAULT_PAGE = 50;
@@ -481,6 +498,8 @@ export async function postMessage(
   const { room, member: me } = await requireMember(ctx.db, roomId, actor);
   roomId = room.id;
   await assertCan(ctx.db, me, "post", nowOf(ctx)); // Phase 2 A2: a muted agent, or one without post, is 403
+  const inDm = (room.settings as { dm?: unknown } | null)?.dm === true;
+  if (inDm) await refuseBlockedDm(ctx.db, roomId, actor); // decision 7: asked again in the transaction
   // F1d: `attachments` (files/attach.ts); with at least one, the body may be empty ("Message is empty" only with neither).
   const attaching = attachmentIds(input.attachments, !!ctx.files, ctx.files?.limits.perMessage);
   const body = attaching.length && typeof input.body === "string" && isBlankText(input.body.trim())
@@ -534,6 +553,7 @@ export async function postMessage(
     )).limit(1);
     if (!meNow) throw new HttpError(404, ROOM_NOT_FOUND);
     await assertCan(tx, meNow, "post", nowOf(ctx));
+    if (inDm) await refuseBlockedDm(tx, roomId, actor); // decision 7, under the room lock the block's FOR UPDATE waits on
     if (refs.length) {
       const agentIds = refs.filter((r) => r.type === "agent").map((r) => r.id).sort();
       if (agentIds.length) {
@@ -595,7 +615,10 @@ export async function postMessage(
   // nobody, so an agent that typed "@SomeAgent" learns that typed text reaches people only.
   // Phase 3 merge (2026-12-02): "notified" is the members the post actually addressed (addressMembers, after canNotify),
   // which before Phase 3 was every member mentioned.
-  const notifiedRefs = addressed;
+  // Decision 7 (2026-12-04): every member mentioned again. canNotify refuses only for a block, and the post's own answer
+  // leaving the blocker out would tell the blocked person (the agent chips on the message are what was written, so a
+  // mention of the blocker's agent shows none: a tell listed in blocks/service.ts).
+  const notifiedRefs = [...mentioned.values()];
   const names = await loadAuthors(ctx.db, notifiedRefs);
   const notified = notifiedRefs.map((m) => ({ type: m.type, id: m.id, name: names.get(keyOf(m))?.name ?? "" }));
   const unmatched = unmatchedTyped(body, people
@@ -622,6 +645,7 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   if (keyOf({ type: msg.authorType, id: msg.authorId }) !== keyOf(actor)) throw new HttpError(403, "You can only edit your own messages");
   await assertCan(ctx.db, member, "edit", nowOf(ctx));
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
+  await refuseBlockedDm(ctx.db, msg.roomId, actor); // decision 7: asked again in the transaction
   // F1d: a body may be empty while the message has a live attachment (and files are on: with files off its pictures
   // show nowhere, so an emptied body would leave a blank message; owner's decision 2026-12-03 item 6).
   const body = typeof input.body === "string" && isBlankText(input.body.trim()) && !!ctx.files && (await hasLiveAttachment(ctx.db, msg.id))
@@ -648,6 +672,7 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
     // check above is refused the same way, before any revision or body is written.
     // (A delete that committed since is saveRevision's 409 below: it reads deleted_at under the row's lock.)
     await messageWriterNow(ctx, tx, actor, msg.id, "edit");
+    await refuseBlockedDm(tx, msg.roomId, actor); // decision 7, under the room lock
     // A5b: the body this edit replaces goes to message_revisions, read under the row lock so two edits in flight each
     // save the body they actually replaced (GET /messages/:id/history; audit/service.ts).
     if (!(await saveRevision(tx, msg.id, actor, body, ctx))) throw new SameBody(); // repair: see SameBody
@@ -725,6 +750,7 @@ export async function setReaction(
   refuseSystemLine(msg); // B1: adding and removing alike (a line never has one)
   await assertCan(ctx.db, member, "react", nowOf(ctx));
   if (msg.deletedAt) throw new HttpError(409, "That message was deleted");
+  if (on) await refuseBlockedDm(ctx.db, msg.roomId, actor); // decision 7 (taking one back always works)
   const mineHere = and(eq(reactions.messageId, messageId), eq(reactions.memberType, actor.type), eq(reactions.memberId, actor.id));
   const slot = reserveReaction(ctx, actor); // A5a: an agent's add or remove is counted; refunded if the write throws
   const changed = await ctx.db.transaction(async (tx) => {
@@ -735,12 +761,25 @@ export async function setReaction(
     // Outside review 2026-12-02, M11: a delete that committed since is the check above's 409 (a deleted message carries
     // no reactions), not a reaction stored on the tombstone.
     if (now.msg.deletedAt) throw new HttpError(409, "That message was deleted");
+    if (on) {
+      await refuseBlockedDm(tx, msg.roomId, actor); // decision 7, under the room lock
+      // Decision 10: the message row FOR NO KEY UPDATE, so adds on one message queue (two new reactions can't both see
+      // 19 and make 21); taken after the room's KEY SHARE, as editMessage's revision lock (core/common.ts LOCK ORDER).
+      await tx.select({ id: messages.id }).from(messages).where(eq(messages.id, messageId)).for("no key update");
+    }
     // My rows on this message stored under any spelling of this emoji (a bare "❤" from before run 2, or exactly what
     // was sent): adding when one exists changes nothing; removing takes them all.
     const spellings = (await tx.select({ emoji: reactions.emoji }).from(reactions).where(mineHere))
       .map((r) => r.emoji)
       .filter((e) => e === raw || canonEmoji(e) === emoji);
     if (on && spellings.length) return false;
+    if (on) {
+      // Decision 10 (2026-12-04): at most MAX_DISTINCT_REACTIONS different reactions on one message, counted as the
+      // chips are (canonEmoji); adding to one already there always works. People keep word reactions (validEmoji).
+      const kinds = new Set((await tx.select({ emoji: reactions.emoji }).from(reactions).where(eq(reactions.messageId, messageId)))
+        .map((r) => canonEmoji(r.emoji)));
+      if (!kinds.has(emoji) && kinds.size >= MAX_DISTINCT_REACTIONS) throw new HttpError(409, REACTION_CAP_SENTENCE);
+    }
     const rows = on
       ? await tx
           .insert(reactions)

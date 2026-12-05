@@ -3,14 +3,22 @@
 // its REST twin does for an unknown room or message (isError "404: ..."); the rest never name the room.
 // X1 (2026-12-03): a line for each board tool (the world's board, card and columns), list_my_cards with no room, and
 // archive_card's restore.
+// SPACES-SPEC L3 (2026-12-04): a line for each Library tool (the room-stage work, its note and review, the room's doc).
 // Stale when: a tool is added to mcp/routes.ts MCP_TOOLS (give it a line below), or the doors' world changes shape.
 import { expect } from "vitest";
 import type { buildApp } from "../app.js";
 import { MCP_PATH, MCP_TOOLS } from "../mcp/routes.js";
 
 type App = ReturnType<typeof buildApp>;
-/** X1 (2026-12-03): the board, its columns and the card the doors' world made before the delete, for the board tools. */
-interface DoorWorld { key: string; roomId: string; msgId: string; name: string; boardId: string; cardId: string; columnIds: string[] }
+/**
+ * X1 (2026-12-03): the board, its columns and the card the doors' world made before the delete, for the board tools.
+ * SPACES-SPEC L3 (2026-12-04): its doc, the room-stage Library work the agent read before the delete, and the owner's
+ * note and review on that work, for the Library tools.
+ */
+interface DoorWorld {
+  key: string; roomId: string; msgId: string; name: string; boardId: string; cardId: string; columnIds: string[];
+  docId: string; workId: string; noteId: string; reviewId: string;
+}
 
 /** One tools/call over app.inject; the tool's text and whether it is an error. */
 export async function mcpCall(app: App, key: string, name: string, args: object = {}): Promise<{ status: number; isError: boolean; text: string }> {
@@ -64,12 +72,32 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         get_table: [room, "404: Room not found"],
         take_seat: [{ ...room, characterName: "after the end" }, "404: Room not found"],
         end_turn: [{ ...room, expectTurn: 1 }, "404: Room not found"],
+        // SPACES-SPEC L3: the room-stage work the agent read before the delete is the unknown work now (and its note and
+        // review the unknown note and review), as REST's work routes; the doc in the deleted room is the unknown doc to
+        // create_work's fromDoc; the lists answer and never name the room or the work.
+        read_work: [{ wid: w.workId }, "404: Work not found"],
+        save_draft: [{ wid: w.workId, expectRev: 1, title: "after the end" }, "404: Work not found"],
+        publish_work: [{ wid: w.workId, stage: "room", roomId: w.roomId }, "404: Work not found"],
+        add_note: [{ wid: w.workId, version: 1, block: "p-1", body: "after the end" }, "404: Work not found"],
+        write_review: [{ wid: w.workId, version: 1, verdict: "recommend", body: "after the end" }, "404: Work not found"],
+        create_work: [{ title: "after the end", fromDoc: w.docId }, "404: Doc not found"],
+        search_library: [{}, null],
+        list_my_works: [{}, null],
         // No room in them: they answer and never name the room.
         whoami: [{}, null],
         list_rooms: [{}, null],
         list_notifications: [{}, null],
         mark_notifications_read: [{ all: true }, null],
       };
+      // L3: the replies' half of add_note and write_review, by the note's and the review's ids.
+      expect(await mcpCall(app(), w.key, "add_note", { replyTo: w.noteId, body: "after the end" })).toMatchObject({ isError: true, text: "404: Note not found" });
+      expect(await mcpCall(app(), w.key, "write_review", { replyTo: w.reviewId, body: "after the end" })).toMatchObject({ isError: true, text: "404: Review not found" });
+      // L3: search_library's query, and the lists say nothing of the work either (its id and title carry no marker of the room).
+      for (const [name, args] of [["search_library", { q: "door" }], ["search_library", { stage: "room" }]] as const) {
+        const r = await mcpCall(app(), w.key, name, args);
+        expect(r.isError, r.text).toBe(false);
+        for (const s of [w.workId, w.roomId, secret]) expect(r.text, name).not.toContain(s);
+      }
       // X1: with no room named, list_my_cards answers and leaves the deleted room's card out (the agent was on it).
       const mine = await mcpCall(app(), w.key, "list_my_cards", {});
       expect(mine.isError, mine.text).toBe(false);

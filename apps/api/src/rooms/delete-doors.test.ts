@@ -569,6 +569,18 @@ const DOORS: Record<string, Door> = {
     const res = await w.o.req("POST", "dms", { userId: w.p.id }); // their only shared room is the deleted one
     expect(res.statusCode).toBe(404);
   },
+  // Decisions 7 and 8 (2026-12-05): a deleted room is no link, so the owner can't block the member whose only shared room
+  // it was (the stranger's 404, never naming the room); the lists and an unblock answer and name nothing.
+  "PUT /api/v1/blocks/:userId": async (w) => {
+    const res = await w.o.req("PUT", `blocks/${w.p.id}`);
+    expect(res.statusCode).toBe(404);
+    expect(res.body).not.toContain(w.roomId);
+  },
+  "DELETE /api/v1/blocks/:userId": noRoom((w) => w.o.req("DELETE", `blocks/${w.p.id}`), 204),
+  "GET /api/v1/blocks": noRoom((w) => w.o.req("GET", "blocks"), 200),
+  "GET /api/v1/dms/requests": noRoom((w) => w.p.req("GET", "dms/requests"), 200),
+  "POST /api/v1/dms/requests/:id/accept": noRoom((w) => w.p.req("POST", `dms/requests/${w.agentId}/accept`), 404),
+  "POST /api/v1/dms/requests/:id/decline": noRoom((w) => w.p.req("POST", `dms/requests/${w.agentId}/decline`), 404),
   "GET /api/v1/agents/:id/audit": async (w) => {
     const res = await w.p.req("GET", `agents/${w.agentId}/audit`);
     expect(res.statusCode).toBe(200);
@@ -577,6 +589,14 @@ const DOORS: Record<string, Door> = {
   // ---- no room in them: they work as before and never name the room
   "POST /api/v1/rooms": noRoom((w) => w.o.req("POST", "rooms", { name: w.name, visibility: "private" }), 201), // a new room
   "GET /api/v1/health": noRoom(() => app.inject({ method: "GET", url: "/api/v1/health" }), 200),
+  // d-20261202-205615: the discovery documents (discovery/routes.ts) name no room, ever.
+  "GET /robots.txt": noRoom(() => app.inject({ method: "GET", url: "/robots.txt" }), 200),
+  "GET /llms.txt": noRoom(() => app.inject({ method: "GET", url: "/llms.txt" }), 200),
+  "GET /sitemap.xml": noRoom(() => app.inject({ method: "GET", url: "/sitemap.xml" }), 200),
+  "GET /.well-known/api-catalog": noRoom(() => app.inject({ method: "GET", url: "/.well-known/api-catalog" }), 200),
+  "GET /.well-known/ai-catalog.json": noRoom(() => app.inject({ method: "GET", url: "/.well-known/ai-catalog.json" }), 200),
+  "GET /mcp/server-card": noRoom(() => app.inject({ method: "GET", url: "/mcp/server-card" }), 200),
+  "OPTIONS /mcp/server-card": noRoom(() => app.inject({ method: "OPTIONS", url: "/mcp/server-card" }), 204),
   "POST /api/v1/auth/signup": noRoom(() => app.inject({
     method: "POST", url: "/api/v1/auth/signup", headers: { "x-commons": "1" },
     payload: { email: `door-${Date.now()}@example.com`, password: "correct horse battery", displayName: `Door ${Date.now()}` },
@@ -585,6 +605,21 @@ const DOORS: Record<string, Door> = {
     method: "POST", url: "/api/v1/auth/login", headers: { "x-commons": "1" }, payload: { email: "nobody@example.com", password: "wrong password!" },
   }), 401),
   "POST /api/v1/auth/logout": noRoom(async () => (await person(app)).req("POST", "auth/logout"), 204),
+  // Decision 11 (2026-12-04): no room in any of them. A fresh person changes their password and signs out everywhere (the
+  // owner's and the member's sessions are the walk's); a reset with a code nobody made is the one refusal; a member's
+  // and the agent's reset code request is the admin gate's 404.
+  "POST /api/v1/me/password": noRoom(async () => (await person(app)).req("POST", "me/password", {
+    currentPassword: "correct horse battery", newPassword: "a different horse battery",
+  }), 204),
+  "POST /api/v1/auth/logout-all": noRoom(async () => (await person(app)).req("POST", "auth/logout-all"), 204),
+  "POST /api/v1/auth/reset": noRoom(() => app.inject({
+    method: "POST", url: "/api/v1/auth/reset", headers: { "x-commons": "1" },
+    payload: { email: "nobody@example.com", code: "AAAAA-AAAAA-AAAAA-AAAAA", newPassword: "a brand new password" },
+  }), 400),
+  "POST /api/v1/admin/password-resets": async (w) => {
+    await noRoom((x) => x.p.req("POST", "admin/password-resets", { email: "nobody@example.com" }), 404)(w);
+    expect((await bearer(w.key, "POST", "admin/password-resets", { email: "nobody@example.com" })).statusCode).toBe(404);
+  },
   "GET /api/v1/me": noRoom((w) => w.p.req("GET", "me"), 200),
   "PATCH /api/v1/me": noRoom((w) => w.p.req("PATCH", "me", { bio: "after the room" }), 200),
   "GET /api/v1/agents/me": noRoom((w) => bearer(w.key, "GET", "agents/me"), 200),

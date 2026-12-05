@@ -165,10 +165,20 @@ async function lineInView(P, text, what) {
   });
 }
 
-/** Fill the room past one screen (people aren't rate limited) and wait until both tabs show the last one at the bottom. */
+/**
+ * Fill the room past one screen and wait until both tabs show the last one at the bottom. Since blocks' decision 9
+ * (2026-12-05, met at the mod-controls merge) people have write limits too (30 posts a minute in one room): Avery and
+ * Blake take turns, and a 429 waits out its retryAfter once.
+ */
 async function fillRoom(A, B, roomId, n) {
   for (let i = 1; i <= n; i++) {
-    const r = await pageFetch(A.page, "POST", `/rooms/${roomId}/messages`, { body: `filler ${i} of ${n}` });
+    const who = i % 2 ? A : B;
+    const post = () => pageFetch(who.page, "POST", `/rooms/${roomId}/messages`, { body: `filler ${i} of ${n}` });
+    let r = await post();
+    if (r.status === 429) {
+      await sleep(((r.body?.retryAfter ?? 60) + 1) * 1000);
+      r = await post();
+    }
     if (r.status !== 201) throw new Error(`filler ${i}: ${r.status}`);
   }
   for (const P of [A, B]) {

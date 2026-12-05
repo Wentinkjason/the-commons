@@ -47,6 +47,7 @@ import type {
   RoomSummary,
   ServerEvent,
 } from "@commons/shared";
+import { MAX_DISTINCT_REACTIONS, REACTION_CAP_SENTENCE, isDmRequested } from "@commons/shared";
 import type { CommonsApi, LiveHandler } from "./client";
 import { ApiRequestError } from "./errors";
 import { SAMPLE_SPRITES } from "../components/sprites";
@@ -70,6 +71,8 @@ import { mockRollLine, rollLine } from "./mock-dice"; // TABLETOP-SPEC T1b
 import { mockLibrary } from "./mock-library"; // SPACES-SPEC L1b
 import { mockGames } from "./mock-games"; // SPACES-SPEC G2
 import { mockWebhooks } from "./mock-webhooks"; // WEBHOOK-SPEC W2
+import { mockBlocks } from "./mock-blocks"; // decisions 7 and 8 (2026-12-04)
+import { mockAccount } from "./mock-account"; // decision 11 (2026-12-04)
 import { mockForums } from "./mock-forums"; // SPACES-SPEC F2
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
@@ -622,6 +625,40 @@ if (typeof window !== "undefined") {
   const read = new Date().toISOString();
   for (const n of forums.seedNotices) notifications.push({ id: nextId("n"), ...n, readAt: read });
 }
+// Decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (mock-account.ts). Sam and Alex have emails so an
+// admin's MAKE RESET CODE has someone besides Jason to make one for.
+const account = mockAccount({
+  me: () => me,
+  others: [{ id: "u_sam", name: "Sam", email: "sam@example.com" }, { id: "u_alex", name: "Alex", email: "alex@example.com" }],
+  signOut: () => setSignedIn(false),
+  requireSession, wait,
+});
+// Decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (mock-blocks.ts). Quinn (no room shared with me) asked
+// to message me; its bell row is seeded read, so the mock's unread counts stay as they were.
+const blocks = mockBlocks({
+  meId: ME_ID,
+  person: (id) => {
+    if (PEOPLE_NAMES[id]) return { id, name: PEOPLE_NAMES[id] };
+    const p = Object.values(P).find((x) => x.type === "user" && x.id === id);
+    return p ? { id: p.id, name: p.name } : undefined;
+  },
+  openDmWith: async (id) => {
+    const r = await mockApi.openDm(id);
+    if (isDmRequested(r)) throw new ApiRequestError(409, "Couldn't open that conversation, try again");
+    return r;
+  },
+  wait, requireSession,
+  seedFrom: { id: "u_quinn", name: PEOPLE_NAMES.u_quinn },
+});
+{
+  const seeded = blocks.requests[0];
+  if (seeded) {
+    notifications.push({
+      id: nextId("n"), kind: "dm.request", by: { type: "user", id: seeded.from.id, name: seeded.from.name, isAgent: false },
+      requestId: seeded.id, dmRequest: "open", createdAt: seeded.createdAt, readAt: new Date().toISOString(),
+    });
+  }
+}
 {
   const seededAt = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   const read = new Date().toISOString();
@@ -718,6 +755,8 @@ export const mockApi: CommonsApi = {
   async login(req) {
     await wait();
     if (!req.email || req.password.length < 10) throw new ApiRequestError(401, "bad_credentials", "Email or password is wrong.");
+    // Decision 11: once Jason's password was changed or reset here, his email needs the new one (mock-account.ts).
+    if (!account.loginAllowed(req.email, req.password)) throw new ApiRequestError(401, "bad_credentials", "Email or password is wrong.");
     setSignedIn(true);
     return clone(me);
   },
@@ -992,7 +1031,9 @@ export const mockApi: CommonsApi = {
     await wait(); requireSession();
     const existing = rooms.find((r) => r.dm && r.members.some((x) => x.id === userId));
     if (existing) return roomView(existing);
-    const other = Object.values(P).find((p) => p.id === userId);
+    // Decision 8: Quinn (mock-blocks.ts's request) reaches here only through ACCEPT; the mock opens it like anyone's.
+    const other = Object.values(P).find((p) => p.id === userId)
+      ?? (PEOPLE_NAMES[userId] ? { type: "user" as const, id: userId, name: PEOPLE_NAMES[userId], isAgent: false, online: false } : undefined);
     if (!other) throw new ApiRequestError(404, "not_found", "No such person.");
     return roomView(addRoom({ id: nextId("r_dm"), name: other.name, dm: true, visibility: "private", members: [m(meNow(), "member"), m(other, "member")] }));
   },
@@ -1117,6 +1158,8 @@ export const mockApi: CommonsApi = {
   ...roomAgents.api, // A7b: settings, add, permissions, remove, held list, room audit, message history
   ...profiles.api, // Profiles (2026-12-02): a person's and an agent's page
   ...webhooks.api, // WEBHOOK-SPEC W2: an agent's webhook (mock-webhooks.ts)
+  ...blocks.api, // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (mock-blocks.ts)
+  ...account.api, // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (mock-account.ts)
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };
@@ -1185,6 +1228,8 @@ function toggleReaction(v: MessageView, emoji: string, on: boolean): Reaction[] 
   const list = (v.reactions ??= []);
   const r = list.find((x) => x.emoji === emoji);
   if (on) {
+    // Decision 10 (2026-12-04): at most MAX_DISTINCT_REACTIONS different ones on a message, as the API.
+    if (!r && list.length >= MAX_DISTINCT_REACTIONS) throw new ApiRequestError(409, REACTION_CAP_SENTENCE);
     if (!r) list.push({ emoji, count: 1, mine: true });
     else if (!r.mine) { r.count++; r.mine = true; }
   } else if (r?.mine) {

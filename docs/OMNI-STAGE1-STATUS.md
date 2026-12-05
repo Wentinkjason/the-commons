@@ -36,6 +36,19 @@ Audit base: `main` at `dc821be` (2026-12-04). Each item was checked by reading t
   409 unless there is exactly one (`rooms/service.ts` assertOneOwner). Test: `rooms/role-races.test.ts` "H5 follow-up"
   (fails with the check removed). Not done, owner's call: a database guard (a unique partial index on
   `room_members (room_id) WHERE role = 'owner'`, and a deferred constraint trigger for "at least one") needs a migration.
+- 2026-12-05, **database guard built** (owner decision 2026-12-04 item 15, TG 37223; migration `0023_accounts_owner_guard`):
+  the unique partial index `room_members_one_owner` (a second owner row is refused at its statement) and the
+  DEFERRABLE INITIALLY DEFERRED constraint trigger `room_members_owner_kept` (function `room_owner_kept`, written by hand
+  below a marker in the drizzle-kit migration): at COMMIT, a live room (`deleted_at` null) that is not a DM (`dm_key`
+  null) must have an owner. It fires when an owner row is deleted or its role or room changes, and (`rooms_owner_kept`)
+  when a deleted room comes back; a room's soft delete (rows parked, then `deleted_at` set), the purge's cascade and a
+  hard delete pass because the room is no longer live at commit; member joins, read markers and welcomes never fire it,
+  so a room that had no owner before the migration keeps working. Not guarded: a `rooms` row inserted with no owner at
+  all (about ten test files make bare rooms as fixtures; the two code paths that make rooms insert the owner in the same
+  transaction). PGlite runs the deferred trigger: `db/owner-guard.test.ts` (12: zero owners fails at commit, two at the
+  statement, hand-off, leave, delete, restore, purge, a DM, a table, an agent's delete pass). `rooms/role-races.test.ts`'s
+  "second owner row" case now shows the database refusing that row. Before deploying: `select room_id from room_members
+  where role = 'owner' group by room_id having count(*) > 1` must be empty, or the migration stops at the index.
 
 ## H6 (phantom presence after close)
 - 2026-12-04, audit: **fixed before** (`ef67256`, merged `0daa157`). `live/hub.ts` the socket's `close` and `error`
@@ -96,4 +109,4 @@ Audit base: `main` at `dc821be` (2026-12-04). Each item was checked by reading t
 ## Owner's calls (not done here)
 - H1 (release path, CI visible in the public repo, branch protection, scoped token), H4 (the box rehearsal and the
   `drizzle-orm` upgrade past 0.36.4: a dependency change), M28 (SECURITY.md, LICENSE; private vulnerability reporting is
-  on since `b3d2115`), the database guard in H5's follow-up (a migration).
+  on since `b3d2115`). (The database guard in H5's follow-up: built 2026-12-05, see H5.)

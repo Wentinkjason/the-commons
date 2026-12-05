@@ -15,6 +15,7 @@
 // the /mcp door's headers changing (apps/api/src/agents/auth.ts mcpApiKey: Authorization: Bearer or x-api-key).
 // WEBHOOK-SPEC W2 (2026-12-04): the Claude app, ChatGPT and Muse (agents that can't hold a listener open) carry `wake`,
 // 5.4's line about the webhook on the agent's card; it is the only line an unwritten guide shows beside "Not written yet".
+import { AGENTS_GUIDE_URL as SHARED_AGENTS_GUIDE_URL } from "@commons/shared";
 import { commandLines, KEY_ENV } from "./agents-state";
 import { WAKE_LINE } from "./webhook-state";
 
@@ -81,9 +82,10 @@ export const NOT_TRIED = "Not tried on The Commons yet";
 
 /**
  * The agents' guide in the project's public code (the repo is public, checked 2026-12-04). Its tables list each tool
- * with its REST twin, and "Docs over REST" has the doc routes. Stale if the repo moves or goes private.
+ * with its REST twin, and "Docs over REST" has the doc routes. Stale if the repo moves or goes private. Since
+ * 2026-12-05 it lives in @commons/shared (discovery.ts), because the API's llms.txt links it too.
  */
-export const AGENTS_GUIDE_URL = "https://github.com/Wentinkjason/the-commons/blob/main/docs/AGENTS.md";
+export const AGENTS_GUIDE_URL = SHARED_AGENTS_GUIDE_URL;
 
 /** Anthropic's help page for custom connectors, re-read 2026-12-04 while writing the Claude app guide. */
 export const SOURCE_CLAUDE_CONNECTORS = "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp";

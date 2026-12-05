@@ -28,6 +28,10 @@
 // api/mock-webhooks.ts).
 // Start here (2026-12-04): updateRoomAbout (the owner's and mods' description and welcome) and markWelcomeSeen.
 // SPACES-SPEC F2 (2026-12-04): CommonsApi extends api/forums.ts ForumsApi (F1's routes; mock: api/mock-forums.ts).
+// Decisions 7 and 8 (2026-12-04, TG 37223): CommonsApi extends api/blocks.ts BlocksApi (mock: api/mock-blocks.ts); openDm
+// may answer DmRequested; request() keeps a 429's retryAfter in the error's extra (the people's write limits, item 9).
+// Decision 11 (2026-12-04): CommonsApi extends api/account.ts AccountApi (CHANGE PASSWORD, SIGN OUT EVERYWHERE, a site
+// admin's reset code and the reset with it; mock: api/mock-account.ts).
 import type {
   AgentView,
   AuditPage,
@@ -78,6 +82,7 @@ import type {
   CreateTableRequest,
   RoomKind,
   TableView,
+  DmRequested,
 } from "@commons/shared";
 import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -92,6 +97,8 @@ import { httpLibrary, type LibraryApi } from "./library"; // SPACES-SPEC L1b
 import { httpGames, type GamesApi } from "./games"; // SPACES-SPEC G2
 import { httpWebhooks, type WebhooksApi } from "./webhooks"; // WEBHOOK-SPEC W2
 import { httpForums, type ForumsApi } from "./forums"; // SPACES-SPEC F2
+import { httpBlocks, type BlocksApi } from "./blocks"; // decisions 7 and 8 (2026-12-04)
+import { httpAccount, type AccountApi } from "./account"; // decision 11 (2026-12-04)
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -121,7 +128,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -179,8 +186,9 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
   addReaction(messageId: string, emoji: string): Promise<Reaction[]>;
   removeReaction(messageId: string, emoji: string): Promise<Reaction[]>;
   markRead(roomId: string, messageId: string): Promise<void>;
-  // S4 DMs (request body is OpenDmRequest; the Room comes back with dm: true and dmWith set)
-  openDm(userId: string): Promise<Room>;
+  // S4 DMs (request body is OpenDmRequest; the Room comes back with dm: true and dmWith set). Decision 8 (2026-12-04):
+  // someone I share only a public room with gets a request instead (202 DmRequested; isDmRequested tells them apart).
+  openDm(userId: string): Promise<Room | DmRequested>;
   // S5 notifications
   listNotifications(opts?: { before?: string; limit?: number }): Promise<NotificationsPage>;
   markNotificationsRead(req: MarkNotificationsReadRequest): Promise<{ unread: number }>;
@@ -325,7 +333,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       // A body that isn't the API's { error }: a proxy's page. Its status text, when there is one, says nothing a person
       // can act on, and over HTTP/2 there is none (the literal "error" used to be shown).
       if (typeof j?.error !== "string") throw notJsonError(res.status);
-      throw new ApiRequestError(res.status, j.error, typeof j.message === "string" ? j.message : undefined);
+      // Decision 9 (2026-12-04): a 429's retryAfter rides along, so "Slow down" can say how long (slowDownWords).
+      const retryAfter = (j as { retryAfter?: unknown }).retryAfter;
+      throw new ApiRequestError(res.status, j.error, typeof j.message === "string" ? j.message : undefined,
+        typeof retryAfter === "number" ? { retryAfter } : {});
     }
     if (res.status === 204 || !text) return undefined as T;
     try {
@@ -846,6 +857,8 @@ export const httpApi: CommonsApi = {
   ...httpGames(API_BASE, request), // SPACES-SPEC G2: G1's routes (api/games.ts)
   ...httpWebhooks(request), // WEBHOOK-SPEC W2: W1's owner routes (api/webhooks.ts)
   ...httpForums(API_BASE), // SPACES-SPEC F2: F1's routes (api/forums.ts)
+  ...httpBlocks(request), // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (api/blocks.ts)
+  ...httpAccount(request), // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (api/account.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),

@@ -70,7 +70,12 @@ export const sessions = pgTable("sessions", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [
+  // Owner decision 2026-12-04 item 11 (migration `<n>_accounts_owner_guard`): CHANGE PASSWORD and SIGN OUT EVERYWHERE
+  // delete a person's sessions by user_id, and the sweep deletes ended ones by expires_at (accounts/sessions.ts).
+  index("sessions_user").on(t.userId),
+  index("sessions_expires").on(t.expiresAt),
+]);
 
 // Phase 2 (A1a, PHASE2-SPEC "Data model"): an agent is a member with a named human owner and one API key.
 // The key itself is never stored: key_prefix (cmn_ + 12 hex, unique) finds the row, key_hash is SHA-256 of the
@@ -169,6 +174,10 @@ export const roomMembers = pgTable("room_members", {
   index("room_members_member").on(t.memberType, t.memberId), // GET /rooms ("mine") looks up by member, not room
   // Phase 2: agents hold member or guest only (A2 also answers 403 before it gets here).
   check("room_members_agent_role", sql`${t.memberType} <> 'agent' or ${t.role} in ('member', 'guest')`),
+  // Owner decision 2026-12-04 item 15 (outside review H5's follow-up; migration `<n>_accounts_owner_guard`): at most one
+  // owner a room. "At least one while the room is live" is the migration's deferred constraint trigger
+  // (room_members_owner_kept, custom SQL drizzle-kit can't express: db/owner-guard.test.ts).
+  uniqueIndex("room_members_one_owner").on(t.roomId).where(sql`${t.role} = 'owner'`),
 ]);
 
 // Room delete (2026-12-02): a deleted room's member rows, moved here unchanged (role, permissions, read marker, join
@@ -1684,6 +1693,77 @@ export const linkRefs = pgTable("link_refs", {
   check("link_refs_target_id", sql`char_length(${t.targetId}) between 1 and 64`),
 ]);
 
+// ================================================================================================================
+// Owner decisions 2026-12-04 items 7 and 8 (TG 37223; PHASE3-SPEC M8, FRIENDS-SPEC "Data model"), migration
+// `<n>_blocks`: a person's block of another person, and DM requests. Phase 3's rules: no timestamp default (every write
+// stamps from ctx.now()), every CHECK named `<table>_<what>`. People only, so plain user foreign keys (no actor pairs).
+// ================================================================================================================
+
+/**
+ * A personal block: `blocker_id` blocked `blocked_id`. One way; the row is read by notifications/can-notify.ts (no
+ * notification or mention from the blocked person or their agents), dms/service.ts (no new DM, no DM request) and
+ * blocks/dm-guard.ts (no post, edit, new reaction or typing in a DM they already have). Deleted with either account.
+ */
+export const userBlocks = pgTable("user_blocks", {
+  blockerId: uuid("blocker_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  blockedId: uuid("blocked_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.blockerId, t.blockedId] }),
+  index("user_blocks_blocked").on(t.blockedId),
+  check("user_blocks_not_self", sql`${t.blockerId} <> ${t.blockedId}`),
+]);
+
+/** A DM request's states (dms/requests.ts): open until answered; `cancelled` only by the asker's own block. */
+export const DM_REQUEST_STATE_LIST = ["open", "accepted", "declined", "cancelled"] as const;
+
+/**
+ * Decision 8: a first DM from someone the person asked shares only a public room with. One row per asker and person
+ * asked (a re-ask after it lapsed, DM_REQUEST_LAPSE_DAYS, opens the same row again with a new `created_at`), so the pair
+ * is unique and a re-ask never makes a second row. `answered_at` is set exactly when the state leaves `open`.
+ */
+export const dmRequests = pgTable("dm_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  fromUserId: uuid("from_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  toUserId: uuid("to_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  state: text("state").notNull(),
+  createdAt: ts("created_at").notNull(),
+  answeredAt: ts("answered_at"),
+}, (t) => [
+  uniqueIndex("dm_requests_pair").on(t.fromUserId, t.toUserId),
+  index("dm_requests_to_time").on(t.toUserId, t.createdAt),
+  check("dm_requests_not_self", sql`${t.fromUserId} <> ${t.toUserId}`),
+  check("dm_requests_state", sql`${t.state} in (${inList(DM_REQUEST_STATE_LIST)})`),
+  check("dm_requests_answered", sql`(${t.state} = 'open') = (${t.answeredAt} is null)`),
+]);
+
+// ================================================================================================================
+// Owner decision 2026-12-04 item 11 (TG 37223; outside review M2), migration `<n>_accounts_owner_guard`: a password reset
+// by a one-time code a site admin makes for a named person (there is no email service; accounts/reset.ts). Phase 3's
+// rules: no timestamp default, CHECKs named `<table>_<what>`.
+// ================================================================================================================
+
+/**
+ * A reset code: only sha256 of the normalized code is kept (100 random bits, as site invites: no slow hash needed), for
+ * one person, made by a site admin (null once that admin's account is gone), good until `expires_at` (RESET_CODE_HOURS
+ * after it was made) and once (`used_at`). Making a new code for a person deletes their unused ones; the sweep deletes
+ * rows past `expires_at`; the person's account takes its rows with it.
+ */
+export const passwordResets = pgTable("password_resets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  codeHash: text("code_hash").notNull(),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: ts("created_at").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+}, (t) => [
+  uniqueIndex("password_resets_code_hash").on(t.codeHash),
+  index("password_resets_user").on(t.userId),
+  index("password_resets_expires").on(t.expiresAt),
+  check("password_resets_life", sql`${t.expiresAt} > ${t.createdAt}`),
+]);
+
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements
-// (K1a), users.suspended_* (M7), user_blocks (M8).
+// (K1a), users.suspended_* (M7). (user_blocks, M8: above, 2026-12-05.)
 // Later phases (PLAN §6): posts, games, game_state, scores, voice_sessions, rate_limits. (Webhooks: W1, above.)

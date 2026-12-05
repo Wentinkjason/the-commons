@@ -28,11 +28,13 @@
 // rooms/delete-doors.test.ts, core/route-table.test.ts.
 // SPACES-SPEC L2 (2026-12-04): notes, reviews and review requests are library/notes.ts (they read through readable());
 // the WorkView carries the header's reviewCounts (library/review-counts.ts).
-// What makes it stale: L3 (MCP tools call these functions), L4 (what
+// SPACES-SPEC L3 (2026-12-04): the MCP tools call these functions through library/agents.ts; saveDraft takes `append`
+// (MCP only) and an agent's work shows its author side the last decided request (`lastRequest`).
+// What makes it stale: L4 (what
 // changed), PLAN §9's account deletion (it must call eraseAuthorWorks in its transaction), an admin "unremove" (not in
 // the spec: a removal is for good in L1a).
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   DEFAULT_LICENCE, LIBRARY_AGENT_NOTICE, LIBRARY_LIMITS, LIBRARY_SENTENCES as S, REMOVE_HIDES_BYLINE, TAG_RULE, WORK_KINDS,
   WORK_LICENCES, WORK_REMOVE_CATEGORIES, shortIdFromBytes,
@@ -218,9 +220,15 @@ export async function workView(db: Db | Tx, found: WorkForReader, viewer: Actor)
   const newestLive = live.at(-1);
   const shown = newestLive ?? vs.at(-1);
   let pending: RequestRow | undefined;
+  let last: RequestRow | undefined;
   if (mine && w.authorType === "agent") {
     [pending] = await db.select().from(workPublishRequests)
       .where(and(eq(workPublishRequests.workId, w.id), isNull(workPublishRequests.decidedAt))).limit(1);
+    // L3 (builder's call): with none waiting, the newest decided one, so the agent can tell a decline from a wait.
+    if (!pending) {
+      [last] = await db.select().from(workPublishRequests).where(eq(workPublishRequests.workId, w.id))
+        .orderBy(desc(workPublishRequests.decidedAt), desc(workPublishRequests.requestedAt), desc(workPublishRequests.id)).limit(1);
+    }
   }
   const roomShown = found.room && w.roomId && (mine || found.member) && !hide ? { id: found.room.id, name: found.room.name } : undefined;
   return {
@@ -236,6 +244,7 @@ export async function workView(db: Db | Tx, found: WorkForReader, viewer: Actor)
     ...(mine ? { mine: true as const } : {}),
     ...(mine && !w.deletedAt ? { draft: draftOf(w, vs.at(-1)) } : {}),
     ...(pending ? { pendingRequest: requestView(pending) } : {}),
+    ...(last ? { lastRequest: requestView(last) } : {}),
     // L2 (3.4, TG 37132): the header's reviews, counted apart; none on a never-published, removed or erased work.
     ...(w.latestVersion > 0 && !w.removedAt && !w.deletedAt ? { reviewCounts: await reviewCountsOf(db, w) } : {}),
     ...noticeFor(viewer),
@@ -346,12 +355,18 @@ export async function createWork(
   return getWork(ctx, actor, shortId);
 }
 
-/** PUT /works/:wid/draft. The author only. Stale `expectRev`: 409 with the draft as it is now. */
-export async function saveDraft(ctx: Ctx, actor: Actor, wid: string, req: SaveDraftRequest): Promise<WorkDraft> {
+/**
+ * PUT /works/:wid/draft. The author only. Stale `expectRev`: 409 with the draft as it is now.
+ * L3 (MCP save_draft, 2026-12-04): `append` adds `body` to the end of the draft's body, under the same lock and rev check
+ * (an agent's MCP call carries 48 KB at most, so a long body goes in pieces); the whole is held to the body's cap and the
+ * text rule again (a key split across two pieces is still a key). REST doesn't take it.
+ */
+export async function saveDraft(ctx: Ctx, actor: Actor, wid: string, req: SaveDraftRequest, opts: { append?: boolean } = {}): Promise<WorkDraft> {
   const pre = await readable(ctx.db, actor, wid);
   if (pre.work.deletedAt) throw notFound();
   if (!isAuthor(pre.work, actor)) throw new HttpError(403, S.onlyAuthor);
   if (pre.work.removedAt) throw new HttpError(409, S.removedNoChange);
+  if (opts.append && req.body === undefined) throw new HttpError(400, S.appendNeedsBody);
   const patch: Partial<Pick<WorkRow, "draftTitle" | "draftAbstract" | "draftBody" | "kind" | "licence" | "tags">> = {};
   if (req.title !== undefined) patch.draftTitle = title(req.title);
   if (req.abstract !== undefined) patch.draftAbstract = text(req.abstract, LIBRARY_LIMITS.abstractMax, S.abstractLong);
@@ -364,6 +379,9 @@ export async function saveDraft(ctx: Ctx, actor: Actor, wid: string, req: SaveDr
     const w = found.work;
     const newest = (await versionsOf(tx, w.id)).at(-1);
     if (w.draftRev !== req.expectRev) throw new HttpError(409, S.staleDraft, undefined, { draft: draftOf(w, newest) });
+    if (opts.append && patch.draftBody !== undefined) {
+      patch.draftBody = text(w.draftBody + patch.draftBody, LIBRARY_LIMITS.bodyMax, S.bodyLong);
+    }
     const same = (Object.keys(patch) as (keyof typeof patch)[]).every((k) =>
       k === "tags" ? JSON.stringify(patch.tags) === JSON.stringify(w.tags) : patch[k] === w[k]);
     if (same) return draftOf(w, newest);

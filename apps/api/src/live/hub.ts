@@ -91,6 +91,7 @@ import { writeRawError } from "../core/edge.js";
 import { HttpError } from "../errors.js";
 import { AGENT_LIMITS, RateLimitError, type AgentLimits } from "../core/limits.js";
 import { msOf } from "../core/clock.js";
+import { dmBlocked } from "../blocks/pair.js";
 import type { AuditSummaries } from "../audit/summaries.js";
 import { personalize, type ReactionBusData, type ReactionEventData } from "../chat/reactions.js";
 import { EVERY_PERSON, isMessageMeta, type AgentAccessEvent, type BusEvent, type BusMeta } from "./bus.js";
@@ -879,6 +880,9 @@ export class LiveHub {
       // A4a: an agent types only with post, unmuted (core/access.ts, the rule REST posts meet).
       const refusal = await this.typingRefusal(conn, roomId);
       if (refusal) return this.send(conn, { op: "error", error: refusal });
+      // Owner decision 2026-12-04 item 7: typing in a DM whose other person blocked this person reaches nobody, and the
+      // typist is told nothing (blocks/pair.ts dmBlocked; blocks/blocks.test.ts). People only: no agent is in a DM.
+      if (await dmBlocked(this.ctx.db, roomId, conn.actor)) return;
       const k = `${conn.key}:${roomId}`;
       const t = this.nowMs();
       const last = this.lastTyping.get(k);

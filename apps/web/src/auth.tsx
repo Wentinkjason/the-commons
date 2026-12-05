@@ -20,6 +20,11 @@ interface AuthState {
   login: (req: LoginRequest) => Promise<void>;
   signup: (req: SignupRequest) => Promise<void>;
   logout: () => Promise<void>;
+  /**
+   * Decision 11 (2026-12-04): SIGN OUT EVERYWHERE. Every session of mine ends on the server (this one too), then this tab
+   * signs out exactly as logout does (uploads, drafts and remembered state forgotten).
+   */
+  logoutEverywhere: () => Promise<void>;
   updateMe: (patch: MePatch) => Promise<void>;
   /** S7: re-read GET /me (my profile changed elsewhere, seen via member.updated). Never throws. */
   refreshMe: () => Promise<void>;
@@ -75,6 +80,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // UPLOADS-SPEC F1f part 2: sign-out cancels this person's uploads and forgets their drafts (attach/app-files.ts),
   // waiting briefly so the DELETEs go out while the cookie still works.
   const logout = useCallback(async () => { await endAppFiles(); await signOut(api, watch, setMe); }, [watch]);
+  const logoutEverywhere = useCallback(async () => {
+    await endAppFiles();
+    await signOut({ logout: () => api.logoutEverywhere() }, watch, setMe);
+  }, [watch]);
   // The server ended the session (the re-check's 401): the same, after the fact (only if this load had a person's
   // pictures open: a failed /me at start must not wipe a draft).
   useEffect(() => { if (ready && !me && currentAppFiles()) void endAppFiles(0); }, [me, ready]);
@@ -82,7 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshMe = useCallback(async () => { try { setMe(await api.me()); } catch { /* keep what we have */ } }, []);
   // Repair 2026-12-02: /agents has no socket, so it asks for this itself (api/session.ts recheckSession).
   const recheckMe = useCallback(() => recheckSession(api, () => meRef.current, setMe), []);
-  return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe, refreshMe, recheckMe, bootError, retryBoot }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, ready, login, signup, logout, logoutEverywhere, updateMe, refreshMe, recheckMe, bootError, retryBoot }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthState {

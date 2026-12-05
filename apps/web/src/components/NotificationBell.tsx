@@ -28,6 +28,8 @@
 // notification came live while the mark was out (the list is read again right after). Test: notification-bell.test.tsx.
 // WEBHOOK-SPEC W2 (2026-12-04): agent.webhook_paused reads "{agent}'s webhook paused: {reason}" (webhook-state.ts
 // webhookPausedLine) and opens My agents, where the card's state line says what to do.
+// Owner decision 2026-12-04 item 8: dm.request reads "{name} asked to message you" and opens MESSAGE REQUESTS (/requests),
+// then "You said yes to {name}" (opens the DM) or "You said no to {name}" (dmRequestLine, dmRequestHref).
 // SPACES-SPEC F2 (2026-12-04): forum.reply ("Sam replied in “Do rooms need memory?”: <the post>") and forum.mention
 // ("Sam mentioned you in ..."), forums/forum-state.ts forumNoticeLine; a click opens the post (/forums/t/<tid>/<n>).
 import type { NotificationView } from "@commons/shared";
@@ -52,6 +54,7 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (n.kind.startsWith("match.")) return matchLine(n); // SPACES-SPEC G2
   if (n.kind === "agent.webhook_paused") return webhookPausedLine(n); // WEBHOOK-SPEC W2
   if (n.kind.startsWith("forum.")) return forumNoticeLine(n); // SPACES-SPEC F2
+  if (n.kind === "dm.request") return dmRequestLine(n); // decision 8 (2026-12-04)
   const assigned = n.kind === "card.assigned";
   const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
   if (!n.roomId) {
@@ -63,6 +66,26 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (onCard) return { who: n.by?.name ?? "Someone", did: `${onCard} card #${n.cardNumber ?? "?"} in`, where, text: n.excerpt ?? n.cardTitle };
   if (!n.excerpt && n.pictures) return { who: n.by?.name ?? "Someone", did: `${sentPictures(n.pictures)} in`, where };
   return { who: n.by?.name ?? "Someone", did: "mentioned you in", where, text: n.excerpt };
+}
+
+/**
+ * Owner decision 2026-12-04 item 8: "Quinn asked to message you" (a click opens MESSAGE REQUESTS, /requests), "You said
+ * yes to Quinn" (opens the DM), "You said no to Quinn"; a request no longer open (withdrawn, lapsed) says so, no name.
+ */
+export function dmRequestLine(n: NotificationView): { who: string; did: string; where: string } {
+  const by = n.by?.name;
+  if (n.closed || !by || !n.dmRequest) return { who: "A message request", did: "is", where: "no longer open" };
+  if (n.dmRequest === "accepted") return { who: "You", did: "said yes to", where: by };
+  if (n.dmRequest === "declined") return { who: "You", did: "said no to", where: by };
+  return { who: by, did: "asked to", where: "message you" };
+}
+
+/** Where a dm.request row opens: the inbox while it waits, the DM once accepted, nowhere otherwise. */
+export function dmRequestHref(n: NotificationView): string | null {
+  if (n.closed) return null;
+  if (n.dmRequest === "open") return "/requests";
+  if (n.dmRequest === "accepted" && n.roomId) return `/r/${n.roomId}`;
+  return null;
 }
 
 /**
@@ -226,6 +249,11 @@ export function NotificationBell({ meId }: { meId: string }) {
       nav("/agents"); // W2: the agent's card says why and what to do
       return;
     }
+    if (n.kind === "dm.request") {
+      const href = dmRequestHref(n); // decision 8: the inbox, or the DM once accepted
+      if (href) { setOpen(false); nav(href); }
+      return;
+    }
     const forumHref = n.kind.startsWith("forum.") ? forumNoticeHref(n) : null;
     if (forumHref) {
       setOpen(false);
@@ -261,7 +289,7 @@ export function NotificationBell({ meId }: { meId: string }) {
               const { who, did, where, text } = line(n);
               return (
                 <li key={n.id}>
-                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused") && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
+                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused" || n.dmRequest === "open") && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
                     <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
                     {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>

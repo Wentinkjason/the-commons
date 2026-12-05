@@ -53,7 +53,7 @@
 // SPACES-SPEC F2 (2026-12-04): /forums... (`forums`) shows the FORUMS space: its list in the rail (forums/ForumsView.tsx
 // ForumsList: the categories, SEARCH) and its pages in the centre (ForumsView), with no right rail (.app.no-right); the
 // spine's FORUMS dot comes from my unread forum.* notices, as GAMES' MOVE does.
-import { ROOM_RESTORE_DAYS, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
+import { DM_REQUEST_SENTENCES, ROOM_RESTORE_DAYS, isDmRequested, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -431,9 +431,11 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
     nav(`/r/${r.id}`);
   }, [nav]);
 
-  // S4: MESSAGE in the member panel opens (or reopens) the DM with that person and goes there.
-  const onMessage = useCallback(async (m: RoomMember) => {
+  // S4: MESSAGE in the member panel opens (or reopens) the DM with that person and goes there. Decision 8 (2026-12-04):
+  // when we share only a public room it is a request instead; the menu shows the line this answers.
+  const onMessage = useCallback(async (m: RoomMember): Promise<string | void> => {
     const r = await api.openDm(m.id);
+    if (isDmRequested(r)) return DM_REQUEST_SENTENCES.sent(m.name);
     setRooms((prev) => (prev?.some((x) => x.id === r.id) ? prev : [r, ...(prev ?? [])]));
     nav(`/r/${r.id}`);
   }, [nav]);

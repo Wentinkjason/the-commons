@@ -1,0 +1,61 @@
+// What: the shared contract for the owner's decision 11 of 2026-12-04 (PLAN.md "Decided 2026-12-04", Jason TG 37223;
+// the outside review's M2, docs/OMNI-STAGE2-STATUS.md Item 9): CHANGE PASSWORD, SIGN OUT EVERYWHERE, a password reset by
+// a one-time code a site admin makes (there is no email service), and sessions that end 90 days after sign-in even
+// while in use (the 30-day slide stays).
+// Why one file: the API, the web and its mock speak the same sentences and numbers, so none of them can drift.
+// How to tell it works: packages/shared/test/account.test.ts; apps/api accounts/password-change.test.ts,
+// accounts/reset-code.test.ts, accounts/reset-twins.test.ts, accounts/session-cap.test.ts; apps/web api/account.test.ts;
+// e2e/account-security.mjs.
+// What makes it stale: an email service (then the code can go by mail and the admin's step is optional), or the owner
+// changing a number.
+
+/** Sessions slide: each day of use pushes the end out to this many days from now (accounts/sessions.ts). */
+export const SESSION_SLIDE_DAYS = 30;
+/** Decision 11: and end this many days after the sign-in that made them, used or not. */
+export const SESSION_MAX_DAYS = 90;
+/** Decision 11: a reset code works once, for this many hours after a site admin made it. */
+export const RESET_CODE_HOURS = 24;
+
+/** POST /api/v1/me/password (people only): 204; the person's other sessions end, this one stays. */
+export interface ChangePasswordRequest { currentPassword: string; newPassword: string }
+/** POST /api/v1/admin/password-resets (site admins): a code for the person with this email. */
+export interface MakeResetCodeRequest { email: string }
+/** The answer: the code, this once (formatted like an invite code), when it stops working, and whose it is. */
+export interface CreatedResetCode {
+  code: string;
+  expiresAt: string;
+  user: { id: string; name: string; email: string };
+}
+/** POST /api/v1/auth/reset (no session needed): 204; every session of that person ends. */
+export interface ResetWithCodeRequest { email: string; code: string; newPassword: string }
+
+/** The API's sentences (each a 4xx `error`), word for word; the web shows them with a next step where it has one. */
+export const ACCOUNT_SENTENCES = Object.freeze({
+  /** 400 change password: the current password typed is not the account's. */
+  currentWrong: "That isn't your current password",
+  /** 400 change password: the new one is the current one. */
+  samePassword: "Your new password is the same as your current one",
+  /** 429 change password: ten wrong current passwords in 15 minutes. */
+  changeTooFast: "Too many wrong passwords. Wait 15 minutes and try again",
+  /** 409 change password: another change landed between the check and the save. */
+  changedMeanwhile: "Your password was changed meanwhile. Sign in again with the new one",
+  /**
+   * 400 reset: the ONE answer for an unknown email, a wrong code, an expired code, a used code and someone else's code,
+   * so the answer never says whether an email has an account or a code exists.
+   */
+  resetRefused: "That code doesn't work for that email",
+  /** 429 reset: ten refused codes from one address in 15 minutes. */
+  resetTooFast: "Too many tries from here. Wait 15 minutes and try again",
+  /** 404 make a code (site admins only): nobody has that email. */
+  noAccount: "No account has that email address",
+});
+
+/** The web's next step under each refusal (components/RefusalText.tsx shows it below the API's sentence). */
+export const ACCOUNT_NEXT = Object.freeze({
+  currentWrong: "Type the password you sign in with now. Forgotten it? Ask a site admin for a reset code.",
+  samePassword: "Pick a password you haven't used here.",
+  resetRefused:
+    `Check the email and the code (dashes and spaces don't matter). A code works once, for ${RESET_CODE_HOURS} hours: if yours is used or old, ask a site admin for a new one.`,
+  tooFast: "Nothing is wrong with your account; the wait keeps people from guessing.",
+  noAccount: "Check the spelling, or ask the person which email they signed up with.",
+});

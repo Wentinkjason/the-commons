@@ -72,7 +72,7 @@ export async function addressMembers(
   for (const to of targets) {
     if (seen.has(keyOf(to))) continue;
     seen.add(keyOf(to));
-    if (await canNotify(tx, from, to)) written.push(to);
+    if (await canNotify(tx, from, to, opts.kind)) written.push(to);
   }
   if (!written.length) return { written, created: [] };
   if (opts.messageId) {
@@ -121,7 +121,7 @@ export async function addressMembers(
 export async function renewTurnNotice(
   tx: Tx, clock: Clocked, from: Actor, to: Actor, opts: { kind: NotificationKind; subjectKey: string; subjectId: string; payload: Record<string, unknown> },
 ): Promise<NotificationRow[]> {
-  if (!(await canNotify(tx, from, to))) return [];
+  if (!(await canNotify(tx, from, to, opts.kind))) return [];
   const mine = to.type === "agent" ? eq(notifications.agentId, to.id) : eq(notifications.userId, to.id);
   const gone = await tx.delete(notifications)
     .where(and(mine, eq(notifications.kind, opts.kind), sql`${notifications.payload}->>${opts.subjectKey} = ${opts.subjectId}`))
@@ -151,7 +151,7 @@ export async function renewSubjectNotices(
   for (const to of targets) {
     if (seen.has(keyOf(to))) continue;
     seen.add(keyOf(to));
-    if (await canNotify(tx, from, to)) allowed.push(to);
+    if (await canNotify(tx, from, to, opts.kind)) allowed.push(to);
   }
   if (!allowed.length) return [];
   const userIds = allowed.filter((a) => a.type === "user").map((a) => a.id);

@@ -229,6 +229,21 @@ const api = (page, method, path, body) => page.evaluate(async (m, p, b) => {
   const res = await fetch(`/api/v1/${p}`, { method: m, headers: { "content-type": "application/json", "x-commons": "1" }, ...(b ? { body: JSON.stringify(b) } : {}) });
   return { status: res.status, body: await res.json().catch(() => null) };
 }, method, path, body);
+/**
+ * A DM from `from` to `to` (2026-12-05, blocks' decision 8, met at the mod-controls merge): people who share only a
+ * public room get a request (202), so `to` accepts it from GET /dms/requests; either way the DM is there after.
+ */
+async function openDm(from, to) {
+  const toId = (await api(to, "GET", "me")).body.id;
+  const fromId = (await api(from, "GET", "me")).body.id;
+  const dm = await api(from, "POST", "dms", { userId: toId });
+  if (dm.status === 201 || dm.status === 200) return dm;
+  if (dm.status !== 202) return dm;
+  const list = await api(to, "GET", "dms/requests");
+  const req = list.body?.requests?.find((r) => r.from?.id === fromId);
+  if (!req) return { status: 0, body: { error: "no request to accept", list: list.body } };
+  return api(to, "POST", `dms/requests/${req.id}/accept`);
+}
 const sectionText = (page, id) => page.$eval(`[aria-labelledby="${id}"]`, (e) => e.textContent ?? "");
 const waitSection = (page, id, text, ms = T) =>
   page.waitForFunction((i, t) => document.querySelector(`[aria-labelledby="${i}"]`)?.textContent?.includes(t), { timeout: ms }, id, text);
@@ -668,7 +683,7 @@ async function screenSizes(base) {
   await mk(Q.page, `garden ${stamp.slice(-3)}`, "public");
   const joined = await api(Q.page, "POST", `rooms/${r1}/join`);
   if (joined.status !== 200) throw new Error(`Quinn's join: ${JSON.stringify(joined)}`);
-  const dm = await api(P.page, "POST", "dms", { userId: (await api(Q.page, "GET", "me")).body.id });
+  const dm = await openDm(P.page, Q.page); // a request (they share only the public porch), accepted
   if (dm.status !== 201 && dm.status !== 200) throw new Error(`a DM: ${JSON.stringify(dm)}`);
   // Repair (2026-12-02, reviewer): a DM with a person whose name is the longest allowed (80, one unbroken word) made
   // .home-body scroll sideways at every width while the document itself fit.
@@ -679,7 +694,7 @@ async function screenSizes(base) {
   await atHome(R.page);
   const rJoined = await api(R.page, "POST", `rooms/${r1}/join`); // a DM needs a shared room when it is opened
   if (rJoined.status !== 200) throw new Error(`the long name's join: ${JSON.stringify(rJoined)}`);
-  const dmLong = await api(P.page, "POST", "dms", { userId: (await api(R.page, "GET", "me")).body.id });
+  const dmLong = await openDm(P.page, R.page);
   if (dmLong.status !== 201 && dmLong.status !== 200) throw new Error(`the long-name DM: ${JSON.stringify(dmLong)}`);
   await R.browser.close().catch(() => undefined);
   // Repair (2026-12-02, verifier): someone with no rooms, for the home empty state's buttons on a phone.

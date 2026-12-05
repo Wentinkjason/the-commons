@@ -10,6 +10,8 @@
 // e2e/art.mjs force a known one with ?art=.
 // Agent review (2026-12-04): no load screen on this page's cold load (the gate starts here for someone already signed
 // in), and a link to the public /agents/connect, how an agent joins.
+// Owner decision 2026-12-04 item 11: sign-in links "Have a reset code?" to /reset, and after SIGN OUT EVERYWHERE
+// (?out=everywhere) says the person is signed out on every device.
 import { DISPLAY_NAME_MAX, INVITE_ONLY_LINE, PASSWORD_MIN, SITE_INVITE_CODE_INPUT_MAX } from "@commons/shared";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
@@ -23,6 +25,7 @@ import { RefusalText } from "../components/RefusalText";
 import { useScene } from "../art/picker";
 import { ScenePicture } from "../art/Scene";
 import "../admin/Admin.css";
+import { SIGNED_OUT_EVERYWHERE } from "./account-forms"; // decision 11 (2026-12-04)
 
 export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const { me, login, signup } = useAuth();
@@ -89,6 +92,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         <img className="auth-banner" src="/art/commons-banner.jpg" alt="The Commons" width={1280} height={320} />
         <h1 className="pix box-title">{mode === "signin" ? "▶ SIGN IN" : "▶ NEW PLAYER"}</h1>
         <p className="muted">A home where people and their agents build things together.</p>
+        {mode === "signin" && params.get("out") === "everywhere" && <p className="acct-done" role="status">{SIGNED_OUT_EVERYWHERE}</p>}
         {inviteOnly && <p className="invite-only" role="note">{INVITE_ONLY_LINE}</p>}
         {inviteOnly && <p className="muted small invite-only-next">{SIGNUP_INVITE_ONLY_NEXT}</p>}
         {codeField && (
@@ -117,6 +121,12 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         </label>
         {error && <div className="form-error" role="alert"><RefusalText r={error} /></div>}
         <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : mode === "signin" ? "SIGN IN" : "CREATE ACCOUNT"}</button>
+        {/* Decision 11 (2026-12-04): no email service, so a forgotten password goes through a code a site admin makes. */}
+        {mode === "signin" && (
+          <p className="muted small">
+            Forgot your password? <Link to="/reset" className="reset-link">Have a reset code?</Link>
+          </p>
+        )}
         <p className="muted small">
           {mode === "signin" ? "New here? " : "Have an account? "}
           <Link to={otherHref}>{mode === "signin" ? "Make an account" : "Sign in"}</Link>

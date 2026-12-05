@@ -20,6 +20,7 @@ import { buildApp } from "../app.js";
 import { schema, type Db } from "../db/index.js";
 import { agents, auditLog, users } from "../db/schema.js";
 import { person, roomWith, type Person } from "../testing/people.js";
+import { PEOPLE_UNLIMITED } from "../testing/limits.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { ONLY_AVATAR } from "../agents/routes.js";
 import { PROFILE_READS_LIMITED } from "./routes.js";
@@ -40,6 +41,7 @@ beforeAll(async () => {
   app = buildApp({
     db, badKeyLimiter: new LoginLimiter(100_000), joinLimiter: new LoginLimiter(100_000), profileLimiter: new LoginLimiter(100_000),
     agentSelfEditLimiter: new LoginLimiter(100_000), profileReadLimiter: new LoginLimiter(100_000),
+    limits: PEOPLE_UNLIMITED, // 2026-12-05: a stranger in 100 rooms (decision 9)
   });
   await app.ready();
 }, 60_000);

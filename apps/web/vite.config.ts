@@ -43,16 +43,33 @@ export function mockOffPlugin(on: boolean): Plugin {
   };
 }
 
+/**
+ * What the dev server and `vite preview` hand to the API (on 127.0.0.1:3000) instead of answering with index.html, the
+ * same paths infra/Caddyfile.prod sends to the API. Ticket d-20261202-205615 added the discovery documents (robots.txt,
+ * llms.txt, sitemap.xml and every /.well-known/ path; /mcp/server-card rides on /mcp); src/discovery-proxy.test.ts holds
+ * this list to @commons/shared's discovery paths. Vite matches a key as a path prefix.
+ */
+export const API_PROXY: Record<string, string | { target: string; ws: boolean }> = {
+  "/api": "http://127.0.0.1:3000",
+  "/mcp": "http://127.0.0.1:3000",
+  "/ws": { target: "ws://127.0.0.1:3000", ws: true },
+  "/robots.txt": "http://127.0.0.1:3000",
+  "/llms.txt": "http://127.0.0.1:3000",
+  "/sitemap.xml": "http://127.0.0.1:3000",
+  "/.well-known": "http://127.0.0.1:3000",
+};
+
 export default defineConfig(({ mode }) => {
   const mock = mockIsOn(mode, loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_").VITE_MOCK);
   return {
     plugins: [react(), mockOffPlugin(mock)],
     define: { __APP_VERSION__: JSON.stringify(appVersion()), "import.meta.env.VITE_MOCK": JSON.stringify(mock ? "1" : "0") },
     // /mcp (PHASE2-SPEC A6, not built yet) is proxied like /api, so the My agents page's probe reaches the API's 404
-    // instead of vite's index.html fallback (A7a).
+    // instead of vite's index.html fallback (A7a). `vite preview` (the browser checks' production bundle) uses the same
+    // proxy (Vite's preview.proxy defaults to server.proxy).
     server: {
       port: 5180,
-      proxy: { "/api": "http://127.0.0.1:3000", "/mcp": "http://127.0.0.1:3000", "/ws": { target: "ws://127.0.0.1:3000", ws: true } },
+      proxy: API_PROXY,
     },
     build: {
       rollupOptions: {

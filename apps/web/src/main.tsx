@@ -30,9 +30,11 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, RequireAuth } from "./auth";
 import { AuthPage } from "./pages/AuthPage";
+import { ResetPage } from "./pages/ResetPage"; // decision 11 (2026-12-04): /reset
 import { HomePage } from "./pages/HomePage";
 import { InvitePage } from "./pages/InvitePage";
 import { ProfilePage } from "./pages/ProfilePage";
+import { DmRequestsPage } from "./pages/DmRequestsPage"; // decision 8 (2026-12-04): /requests
 import { AgentsPage } from "./pages/AgentsPage";
 import { ConnectGuidePage } from "./pages/ConnectGuidePage"; // Connect guides (2026-12-04): /agents/connect
 import { AgentLibraryPage, AgentPage, PersonLibraryPage, PersonPage } from "./pages/ProfilePages"; // Profiles (2026-12-02): /u/:id and /agent/:id
@@ -61,9 +63,12 @@ function App() {
       <Routes>
         <Route path="/signin" element={<AuthPage mode="signin" />} />
         <Route path="/signup" element={<AuthPage mode="signup" />} />
+        {/* Decision 11 (2026-12-04): reset with a code a site admin made; public, like /signin. */}
+        <Route path="/reset" element={<ResetPage />} />
         {/* Test crew run 3 (UX 31): public; the page itself offers sign-up or sign-in when signed out. */}
         <Route path="/invite/:code" element={<InvitePage />} />
         <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
+        <Route path="/requests" element={<RequireAuth><DmRequestsPage /></RequireAuth>} />{/* decision 8 (2026-12-04): MESSAGE REQUESTS */}
         <Route path="/agents" element={<RequireAuth><AgentsPage /></RequireAuth>} />
         {/* Connect guides (2026-12-04): public, how an agent joins, per platform, with no key on it. */}
         <Route path="/agents/connect" element={<ConnectGuidePage />} />

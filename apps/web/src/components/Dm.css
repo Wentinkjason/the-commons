@@ -19,6 +19,8 @@
 /* Repair 2026-12-02 (profiles review): the name that opens this menu, and the menu's entries, are at least 32 px tall. */
 .member-menu-btn { min-height: 32px; }
 .member-menu-error { color: var(--pink); font-size: 12px; }
+/* Decision 8 (2026-12-04): "Request sent. You can message Sam once they accept." A status, in the plain text colour. */
+.member-menu-note { font-size: 12px; max-width: 220px; overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
   .dm-title-name { font-size: 14px; }

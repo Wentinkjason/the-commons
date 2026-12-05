@@ -47,6 +47,9 @@
 // an address takes none.
 // SPACES-SPEC F1 (2026-12-04): the forums sit outside the room chain (step 3f): a new account's users row FOR NO KEY
 // UPDATE, category rows, the thread row, a post row, each after the one before; never a ranked row.
+// Decisions 7, 8 and 10 (2026-12-05, step 3g): a block takes the pair lock (an advisory lock) first, then the pair's DM
+// room FOR UPDATE, then only its own rows; a DM open, a request, an accept and a decline take the pair lock first and no
+// ranked row; a reaction's add takes the message row FOR NO KEY UPDATE after the room's KEY SHARE.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -92,6 +95,10 @@ import { eq } from "drizzle-orm";
 import { MODEL_BYTES_LOCK, postBuild, storeFile } from "../models/service.js";
 import { ModelsRuntime } from "../models/runtime.js";
 import { sha256, stl } from "../testing/models.js";
+import { PAIR_LOCK } from "../blocks/pair.js";
+import { blockPerson, unblockPerson } from "../blocks/service.js";
+import { openDm } from "../dms/service.js";
+import { acceptDmRequest, declineDmRequest, listDmRequests } from "../dms/requests.js";
 
 const log: string[] = [];
 let client: PGlite;
@@ -828,6 +835,83 @@ function nameKeyStatements(statements: string[]) {
     .filter((q) => /"name_keys"/.test(q) && (/ for update\b/.test(q) || /^(delete from|insert into|update) "name_keys"/.test(q)));
 }
 
+describe("lock order: blocks, DM requests and the reaction cap (core/common.ts step 3g, decisions 7, 8 and 10)", () => {
+  const normal = () => log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase());
+  const pairLockAt = (q: string[]) => q.findIndex((s) => s.includes("pg_advisory_xact_lock") && s.includes(String(PAIR_LOCK)));
+
+  it("a block takes the pair lock first, then the DM's room FOR UPDATE, then only its own rows", async () => {
+    const a = await person(app, unique("Blocker"));
+    const b = await person(app, unique("Blocked"));
+    await roomWith(a, [b], unique("shared"));
+    const dm = await openDm(ctx() as never, me(a), me(b), {});
+    log.length = 0;
+    expect(await blockPerson(ctx() as never, me(a), b.id, {})).toBe(true);
+    const q = normal();
+    const pair = pairLockAt(q);
+    const room = q.findIndex((s) => /from "rooms"/.test(s) && / for update$/.test(s));
+    expect(pair, "the pair lock").toBeGreaterThanOrEqual(0);
+    expect(room, "the DM's room FOR UPDATE").toBeGreaterThan(pair);
+    expect(q[room]).toContain(`"rooms"."id" = $1`);
+    expect(locks(log).map((l) => l.rank)).toEqual([0]); // the DM's room, and no agent, standing or member row
+    expect(dm.room?.dm).toBe(true);
+    // An unblock is one DELETE and its audit row: no lock at all.
+    log.length = 0;
+    expect(await unblockPerson(ctx() as never, me(a), b.id, {})).toBe(true);
+    expect(pairLockAt(normal())).toBe(-1);
+    expect(locks(log)).toEqual([]);
+  });
+
+  it("an open that makes a DM, a request, an accept and a decline take the pair lock first and no ranked row", async () => {
+    const a = await person(app, unique("Opener"));
+    const b = await person(app, unique("Other"));
+    await roomWith(a, [b], unique("private"));
+    log.length = 0;
+    expect((await openDm(ctx() as never, me(a), me(b), {})).created).toBe(true);
+    expect(pairLockAt(normal()), "openDm").toBeGreaterThanOrEqual(0);
+    expect(locks(log), "openDm").toEqual([]);
+    // Two who share only a public room: a request, then its answers.
+    const c = await person(app, unique("Asker"));
+    const d = await person(app, unique("Asked"));
+    const pub = await roomWith(c, [d], unique("public"));
+    expect((await c.req("PATCH", `rooms/${pub}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
+    for (const [name, call] of [
+      ["request", () => openDm(ctx() as never, me(c), me(d), {})],
+      ["decline", async () => declineDmRequest(ctx() as never, me(d), (await listDmRequests(ctx() as never, me(d))).requests[0].id, {})],
+    ] as const) {
+      log.length = 0;
+      await call();
+      expect(pairLockAt(normal()), name).toBe(normal().findIndex((s) => s.includes("pg_advisory_xact_lock")));
+      expect(locks(log), name).toEqual([]);
+    }
+    const e = await person(app, unique("Asker 2"));
+    const pub2 = await roomWith(e, [], unique("public 2"));
+    expect((await e.req("PATCH", `rooms/${pub2}`, { visibility: "public", confirm: true })).statusCode).toBe(200);
+    expect((await d.req("POST", `rooms/${pub2}/join`)).statusCode).toBe(200);
+    expect((await openDm(ctx() as never, me(e), me(d), {})).requested).toBeTruthy();
+    const id = (await listDmRequests(ctx() as never, me(d))).requests[0].id;
+    log.length = 0;
+    expect((await acceptDmRequest(ctx() as never, me(d), id, {})).created).toBe(true);
+    expect(pairLockAt(normal()), "accept").toBeGreaterThanOrEqual(0);
+    expect(locks(log), "accept").toEqual([]);
+  });
+
+  it("a reaction's add takes the room KEY SHARE, then the message row FOR NO KEY UPDATE; a removal takes no message lock", async () => {
+    const { o, roomId } = await fixture();
+    const msg = await postMessage(ctx(), me(o), roomId, { body: "react to me" }, {});
+    log.length = 0;
+    await setReaction(ctx(), me(o), msg.id, "👍", true, {});
+    const q = normal();
+    const room = q.findIndex((s) => /from "rooms"/.test(s) && / for key share$/.test(s));
+    const message = q.findIndex((s) => /from "messages"/.test(s) && / for no key update$/.test(s));
+    expect(room).toBeGreaterThanOrEqual(0);
+    expect(message, "the message row lock").toBeGreaterThan(room);
+    expect(locks(log).map((l) => l.rank)).toEqual([0]);
+    log.length = 0;
+    await setReaction(ctx(), me(o), msg.id, "👍", false, {});
+    expect(normal().some((s) => /from "messages"/.test(s) && / for no key update$/.test(s))).toBe(false);
+  });
+});
+
 describe("lock order (core/names.ts claimName): name_keys rows locked in key order before any is changed", () => {
   // Integration with main (2026-12-02, verifier): A renaming X -> Y while B renames Y -> X used to delete its own old
   // row (a lock on X) and then insert Y (waiting on B's lock on Y), and B the reverse: a deadlock on Postgres. Now
@@ -927,5 +1011,47 @@ describe("lock order: the forums (SPACES-SPEC F1, step 3f)", () => {
     expect((await call(mod, "POST", `admin/forums/posts/${th.posts[0].id}/hide`, { reason: "test" })).got).toEqual(["forum_threads update", "forum_posts no key update"]);
     expect((await call(mod, "PATCH", `admin/forums/t/${th.id}`, { category: "help-and-feedback", pinned: true })).got).toEqual(["forum_categories update", "forum_threads update"]);
     expect((await call(mod, "PATCH", "admin/forums/categories/general", { position: 3 })).got).toEqual(["forum_categories update"]);
+  });
+});
+
+describe("lock order: passwords and sessions (owner decision 2026-12-04 item 11)", () => {
+  // Outside the chain (core/common.ts): CHANGE PASSWORD updates its own users row, then deletes its sessions rows; SIGN
+  // OUT EVERYWHERE deletes sessions rows; a reset by code takes its password_resets row (the conditional UPDATE), then
+  // the person's users row, then their sessions rows; making a code deletes and inserts password_resets rows. No room,
+  // agent, standing or member row, and no explicit lock at all.
+  const writes = () => log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase()).filter((s) => /^(update|delete|insert)/.test(s))
+    .map((s) => /^(update|delete from|insert into) "([a-z_]+)"/.exec(s)!.slice(1).join(" "));
+  it("change, sign out everywhere, make a code and use it: own rows only, in one order, no ranked row", async () => {
+    const email = `lock-pw-${Date.now()}@example.com`;
+    const up = await app.inject({
+      method: "POST", url: "/api/v1/auth/signup", headers: { "x-commons": "1" },
+      payload: { email, password: "correct horse battery", displayName: unique("Pw") },
+    });
+    const sid = up.cookies.find((c) => c.name === "commons_session")!.value;
+    const as = (url: string, payload?: object) => app.inject({
+      method: "POST", url: `/api/v1/${url}`, headers: { "x-commons": "1" }, cookies: { commons_session: sid }, ...(payload ? { payload } : {}),
+    });
+    log.length = 0;
+    expect((await as("me/password", { currentPassword: "correct horse battery", newPassword: "another horse battery" })).statusCode).toBe(204);
+    expect(writes()).toEqual(["update users", "delete from sessions", "insert into audit_log"]);
+    expect(locks(log)).toEqual([]);
+    const admin = await person(app, unique("Lock Admin"));
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, admin.id));
+    log.length = 0;
+    const made = await admin.req("POST", "admin/password-resets", { email });
+    expect(made.statusCode, made.body).toBe(201);
+    expect(writes()).toEqual(["delete from password_resets", "insert into password_resets", "insert into audit_log"]);
+    log.length = 0;
+    const used = await app.inject({
+      method: "POST", url: "/api/v1/auth/reset", headers: { "x-commons": "1" },
+      payload: { email, code: made.json().code, newPassword: "a third horse battery" },
+    });
+    expect(used.statusCode, used.body).toBe(204);
+    expect(writes()).toEqual(["update password_resets", "update users", "delete from sessions", "insert into audit_log"]);
+    expect(locks(log)).toEqual([]);
+    log.length = 0;
+    expect((await admin.req("POST", "auth/logout-all")).statusCode).toBe(204);
+    expect(writes()).toEqual(["delete from sessions", "insert into audit_log"]);
+    expect(locks(log)).toEqual([]);
   });
 });

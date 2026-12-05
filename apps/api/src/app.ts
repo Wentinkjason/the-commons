@@ -53,12 +53,14 @@ import { betaPlugin } from "./beta/routes.js";
 import type { Db } from "./db/index.js";
 import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeouts } from "./core/edge.js";
 import { accountsPlugin } from "./accounts/routes.js";
+import { accountResetPlugin } from "./accounts/reset-routes.js"; // decision 11 (2026-12-04): reset by an admin-made code
 import { InProcessBus, type EventBus } from "./live/bus.js";
 import { closeAllSockets, LIVE_PATH, livePlugin, type LiveLimits } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
 import { roomAboutPlugin } from "./rooms/about.js";
 import { chatPlugin } from "./chat/routes.js";
 import { dmsPlugin } from "./dms/routes.js";
+import { blocksPlugin } from "./blocks/routes.js";
 import { notificationsPlugin } from "./notifications/routes.js";
 import { agentsPlugin } from "./agents/routes.js";
 import { KEY_IN_URL, keysInUrl, newBadKeyLimiter, revokeLeakedKeys, trustProxyFromEnv } from "./agents/auth.js";
@@ -75,6 +77,7 @@ import { LoginLimiter, type LoginTotals } from "./accounts/rate-limit.js";
 import type { PasswordWork } from "./accounts/password.js";
 import { Presence, presencePlugin } from "./live/presence.js";
 import { mcpPlugin } from "./mcp/routes.js";
+import { discoveryPlugin } from "./discovery/routes.js";
 import { profilesPlugin } from "./profiles/routes.js";
 import { boardsPlugin } from "./boards/routes.js";
 import { cardsPlugin } from "./boards/card-routes.js";
@@ -111,6 +114,15 @@ export interface BuildAppOptions {
   /** Outside review 2026-12-02, H2: login totals per IP (/64) and per account, and the bound on argon2 work at once. */
   loginTotals?: LoginTotals;
   passwordWork?: PasswordWork;
+  /**
+   * Owner decision 2026-12-04 item 11: CHANGE PASSWORD's wrong-password limiter per person (default 10 / 15 min), the
+   * reset's refused-code limiter per address (default 10 / 15 min, accounts/reset-routes.ts), and the sweep of ended
+   * sessions and expired reset codes (default hourly and at start; 0: none). Tests that aren't about these limits pass
+   * their own, raised (accounts/reset-twins.test.ts).
+   */
+  passwordChangeLimiter?: LoginLimiter;
+  resetLimiter?: LoginLimiter;
+  sessionSweepMs?: number;
   /**
    * The reverse proxy's address(es) or CIDR(s) whose X-Forwarded-For / -Proto are believed. Default: env TRUST_PROXY
    * (comma-separated). Never `true`: that believes any client's X-Forwarded-For, and every IP rule rests on req.ip.
@@ -357,6 +369,10 @@ export function buildApp(opts: BuildAppOptions = {}) {
     return { ok: true, version: API_VERSION };
   });
   // The 404 (no log line, no echo of the URL) is installEdge's, set once above.
+  // d-20261202-205615: robots.txt, llms.txt, sitemap.xml, /.well-known/api-catalog, /.well-known/ai-catalog.json and
+  // /mcp/server-card (discovery/routes.ts). No database: they answer while the rest is still starting. Any other
+  // /.well-known/ path is that 404 (Caddy sends the whole prefix here, so the web app's page never answers it).
+  app.register(discoveryPlugin, { publicOrigin: opts.publicOrigin, signupMode: opts.signupMode ?? "open" });
 
   if (opts.db) {
     // `names` is closed until the name-key backfill below succeeds once (core/names.ts NameGate, read by claimName).
@@ -389,7 +405,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
       loginTotals: opts.loginTotals, passwordWork: opts.passwordWork, // H2 (outside review 2026-12-02)
       avatarLimiter: opts.avatarLimiter, // test crew run 3, bug 2
       clock: now, // C0a: sessions, the limiters made there, row times
+      // Decision 11 (2026-12-04): CHANGE PASSWORD's limiter and the sweep of ended sessions and reset codes.
+      passwordChangeLimiter: opts.passwordChangeLimiter, sessionSweepMs: opts.sessionSweepMs,
     });
+    // Decision 11: a site admin's reset code for a person, and the reset with it (accounts/reset-routes.ts).
+    app.register(accountResetPlugin, { ctx, limiter: opts.resetLimiter, work: opts.passwordWork });
     // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports. SPACES-SPEC F1:
     // the one reports limiter is shared with POST /forums/posts/:id/report (a person's reports are counted together).
     const reportLimiter = opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000, ms);
@@ -411,7 +431,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.addHook("preClose", async () => { offWaits(); presence.close(); });
     app.register(waitPlugin, { ctx, waits });
     app.addHook("preClose", async () => waits.endAll());
-    app.register(dmsPlugin, ctx); // S4 fills it
+    app.register(dmsPlugin, ctx); // S4 fills it; decision 8 (2026-12-04): DM requests
+    app.register(blocksPlugin, ctx); // decision 7 (2026-12-04): the personal block
     app.register(notificationsPlugin, ctx); // S5 fills it
     app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter, profileLimiter: profileSaves }); // Phase 2 A1a, A1b
     app.register(profilesPlugin, { ...ctx, readLimiter: opts.profileReadLimiter }); // Profiles (2026-12-02): a person's and an agent's page
@@ -504,7 +525,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(webhooksPlugin, { ctx, sender: webhookSender, publicOrigin: opts.publicOrigin });
     app.addHook("onReady", async () => webhookSender.start(app.log));
     app.addHook("preClose", async () => webhookSender.close());
-    app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
+    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).

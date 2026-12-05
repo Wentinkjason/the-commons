@@ -106,6 +106,10 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .react-count { color: var(--dim); font-variant-numeric: tabular-nums; padding-left: 6px; border-left: 1px solid var(--line); }
 .react.mine .react-count { color: var(--cream); }
 .react.mine { border-color: var(--accent); }
+/* Decisions 7, 9, 10 (2026-12-04): a refused reaction's words under the message (RoomChat.tsx). */
+.react-error { color: var(--pink); font-size: 12px; margin: 4px 0 0; overflow-wrap: anywhere; }
+/* Decision 8: MESSAGE REQUESTS at the top of DIRECT (DmList.tsx). */
+.dm-requests-link .roomname { font-size: 8px; }
 .react:hover { border-color: var(--dim); }
 
 /* Test crew run 3: the bar is in the page (opacity, not display: none) so Tab reaches Reply, React, Edit and Delete on

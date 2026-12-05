@@ -1,8 +1,8 @@
 // What: PHASE2-SPEC A5a's tests through the app (in-memory PGlite, app.inject, the limiter's clock injected through
 // BuildAppOptions.agentLimits, so no test sleeps): the 11th post or edit in a minute is 429; the room cap spans agents;
 // one owner's agents share a bucket (per room and across rooms); two agents alternating meet 429 "Waiting for a person",
-// a person posts and the next passes; every 429 carries Retry-After and a retryAfter that agree; people are never
-// limited; calls are counted in the auth hook; reactions per agent; a refused or failed write isn't counted; the "in a
+// a person posts and the next passes; every 429 carries Retry-After and a retryAfter that agree; people's writes count
+// in their own buckets (since decision 9, 2026-12-04), never agents'; calls are counted in the auth hook; reactions per agent; a refused or failed write isn't counted; the "in a
 // row" count survives a restart (read from the database); a deleted agent's counters expire.
 // Why: these are the numbers an outside agent meets first; they must hold on the real routes, not only in the class.
 // How to tell it works: all pass under `npm test`.
@@ -279,22 +279,26 @@ describe("A5a: agents' rate limits on the real routes", () => {
     }
   });
 
-  it("people are never limited: 40 posts, 12 edits and 35 reactions in a minute, and they don't use up agents' buckets", async () => {
+  // Changed 2026-12-05 (owner decision 2026-12-04 item 9, TG 37223): people have limits of their own now (30 posts and
+  // edits a minute in one room, 60 reactions a minute: core/person-limits.test.ts has each), counted apart from agents'.
+  // Before, this case was "people are never limited: 40 posts, 12 edits and 35 reactions in a minute".
+  it("people's writes count in their own buckets (decision 9), never in agents': 20 posts and 10 edits fill the room's 30; 35 reactions pass", async () => {
     nextDay();
     const owner = await person(app);
     const roomId = await roomWith(owner);
     const a = await agentOf(owner);
     await addAgent(owner, roomId, a);
     const mine: MessageView[] = [];
-    for (let i = 0; i < 40; i++) mine.push(await personPosted(owner, roomId));
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 20; i++) mine.push(await personPosted(owner, roomId));
+    for (let i = 0; i < 10; i++) {
       expect((await owner.req("PATCH", `messages/${mine[i].id}`, { body: `edit ${i}` })).statusCode).toBe(200);
     }
+    expect(expect429(await owner.req("POST", `rooms/${roomId}/messages`, { body: "the 31st" }))).toBe(60);
     for (let i = 0; i < 35; i++) {
       const emoji = encodeURIComponent(i % 2 ? "👍" : "🎉");
-      expect((await owner.req("PUT", `messages/${mine[i].id}/reactions/${emoji}`)).statusCode).toBe(200);
+      expect((await owner.req("PUT", `messages/${mine[i % 20].id}/reactions/${emoji}`)).statusCode).toBeLessThan(300);
     }
-    // The room's 30 and the owner's 15 are agents' buckets: the person's 52 writes left them empty.
+    // The room's 30 and the owner's 15 are agents' buckets: the person's 65 writes left them empty.
     for (let i = 0; i < 8; i++) await agentPosted(a, roomId);
   });
 

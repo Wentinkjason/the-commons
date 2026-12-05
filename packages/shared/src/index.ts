@@ -145,6 +145,11 @@ export * from "./webhooks.js";
 import type { AgentWebhookView, WebhookPauseReason } from "./webhooks.js";
 // SPACES-SPEC F1 (2026-12-04): the FORUMS contract (forums.ts): numbers, seed list, lines, views and sentences.
 export * from "./forums.js";
+// Owner decisions 2026-12-04 items 7-10 (TG 37223): blocks, DM requests, people's write limits, the reaction cap.
+export * from "./blocks.js";
+// Owner decision 2026-12-04 item 11 (TG 37223): change password, sign out everywhere, a reset by an admin-made code, the
+// 90-day session cap (account.ts).
+export * from "./account.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -598,6 +603,8 @@ export const NOTIFICATION_KINDS = [
   "agent.webhook_paused",
   // SPACES-SPEC F1 (2026-12-04): someone replied in a thread I follow (one unread a thread), and an @name in a post named me.
   "forum.reply", "forum.mention",
+  // Owner decision 2026-12-04 item 8: someone I share only a public room with asked to message me (payload {requestId}).
+  "dm.request",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -697,6 +704,10 @@ export interface NotificationView {
   threadId?: string;
   threadTitle?: string;
   postNumber?: number;
+  // ---- Owner decision 2026-12-04 item 8: dm.request (to the person asked; `by` is who asked, `requestId` the request).
+  // `dmRequest` is where it stands now: open (ACCEPT / DECLINE), accepted (then `roomId` and `dm: true` open the DM), or
+  // declined. Closed (no `by`, no state) once the asker withdrew it by blocking, it lapsed, or the asker is gone.
+  dmRequest?: "open" | "accepted" | "declined";
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -1485,3 +1496,4 @@ export interface PointsLedgerPage { entries: PointsLedgerEntry[]; hasMore: boole
 export * from "./model/walk.js"; // MODEL-DOCS-SPEC CAD1b: the binary STL walker, run by the API and the browser
 export * from "./templates.js"; // TEMPLATES-SPEC T1: the site's board templates, checkTemplate and "Start from"'s words
 export * from "./spaces.js"; // SPACES-SPEC S1: the spaces registry, spaceOfNotification and the spine's marks
+export * from "./discovery.js"; // d-20261202-205615: robots.txt, llms.txt, the sitemap and /.well-known/, served by the API

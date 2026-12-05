@@ -63,3 +63,19 @@
 .report-attached { margin: 0; padding: 8px 10px; border: 2px dashed var(--line); font-size: 13px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .report-attached dt { color: var(--dim); font-size: 12px; }
 .report-attached dd { margin: 0 0 4px; font-family: ui-monospace, Consolas, monospace; }
+
+/* Owner decision 2026-12-04 item 11 (TG 37223): the profile's PASSWORD AND SIGN-IN, /reset, sign-in's "Have a reset
+   code?" and the admin's PASSWORD RESET on /admin/invites. Every control 40 px or taller at every width
+   (e2e/account-security.mjs checks 344, 390, 768, 1024 and 1440 px). */
+.acct-done { color: var(--green); margin: 0; font-weight: 600; }
+.acct-security { display: flex; flex-direction: column; gap: 10px; border-top: 2px solid var(--line); padding-top: 12px; margin-top: 4px; }
+.acct-security .field input, .reset-page .field input, .adm-reset .field input { min-height: 40px; box-sizing: border-box; width: 100%; min-width: 0; }
+.acct-security .btn, .reset-page .btn, .adm-reset .btn, .acct-security .ra-btn { min-height: 40px; }
+.reset-signin { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; }
+.auth-page .reset-link, .reset-page .small-link { display: inline-flex; align-items: center; min-height: 40px; }
+.adm-reset-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.adm-reset-row .field { min-width: 0; }
+.adm-reset-shown .small { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .adm-reset-row { grid-template-columns: minmax(0, 1fr); }
+}

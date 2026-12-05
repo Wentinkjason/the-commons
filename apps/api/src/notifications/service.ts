@@ -85,10 +85,13 @@ export function recipientWhere(actor: Actor): SQL {
  * A builder returns one view per row, in the order given.
  */
 export type NotificationViewBuilder = (db: Db, rows: NotificationRow[], opts: NotificationViewOpts) => Promise<NotificationView[]>;
-/** What a builder may need from the app beyond its database: whether files are on (ctx.files; item 6, 2026-12-03). */
-export interface NotificationViewOpts { files: boolean }
+/**
+ * What a builder may need from the app beyond its database: whether files are on (ctx.files; item 6, 2026-12-03), and
+ * (2026-12-05, dm.request's lapse) the app clock's time now (absent: the real time).
+ */
+export interface NotificationViewOpts { files: boolean; now?: Date }
 /** The options for this app's views, from its ctx. */
-export const viewOptsOf = (ctx: Pick<Ctx, "files">): NotificationViewOpts => ({ files: !!ctx.files });
+export const viewOptsOf = (ctx: Pick<Ctx, "files" | "now">): NotificationViewOpts => ({ files: !!ctx.files, now: nowOf(ctx) });
 const viewBuilders = new Map<string, NotificationViewBuilder>();
 
 /** Register the view builder for `kind`; returns its unregister function. One builder a kind. */

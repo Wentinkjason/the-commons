@@ -13,17 +13,19 @@
 // can't be used to ask whether an email has an account (beta/beta-gate.test.ts "a good code with a taken name").
 // Outside review 2026-12-02, H2: login's verify and sign-up's hash run inside a PasswordWork (password.ts), a bound on
 // argon2 work at once (accounts/abuse-limits.test.ts).
+// Owner decision 2026-12-04 item 11 (2026-12-05): changePassword, logoutEverywhere, and login/signup deleting the
+// browser's previous session (accounts/password-change.test.ts).
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
-  BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, INVITE_CODE_INVALID, PASSWORD_MAX, PASSWORD_MIN, PROFILE_VISIBILITIES, VISIBILITY_BAD,
+  ACCOUNT_SENTENCES, BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, INVITE_CODE_INVALID, PASSWORD_MAX, PASSWORD_MIN, PROFILE_VISIBILITIES, VISIBILITY_BAD,
   nameCharsProblem, nameKey, normalizeSignature, validateLinks, type Actor, type Me, type ProfileLink, type ProfileVisibility,
   type SignupMode,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { auditLog, users } from "../db/schema.js";
 import { burnVerify, hashPassword, PasswordWork, sharedPasswordWork, verifyPassword } from "./password.js";
-import { createSession, deleteSession, type UserRow } from "./sessions.js";
+import { createSession, deleteSession, deleteUserSessions, type UserRow } from "./sessions.js";
 import { parseAvatar, serializeAvatar } from "./avatar.js";
 import { HttpError } from "../errors.js";
 import { claimName, NAME_INVISIBLE, type NameGate } from "../core/names.js";
@@ -85,7 +87,7 @@ export function displayNameOf(raw: string): string {
   return name;
 }
 
-function checkPassword(password: string) {
+export function checkPassword(password: string) {
   if (password.length < PASSWORD_MIN) throw new AccountError(400, PASSWORD_SHORT);
   if (password.length > PASSWORD_MAX) throw new AccountError(400, PASSWORD_LONG);
 }
@@ -148,6 +150,8 @@ export async function signup(
   gate: SignupGate = { mode: "open", now: Date.now },
   work: PasswordWork = sharedPasswordWork,
   clock: Clocked = {},
+  /** Decision 11: the session this browser already had; a sign-up that works deletes it, as a login does. */
+  previous?: string | null,
 ) {
   const email = signupEmail(input.email);
   checkPassword(input.password);
@@ -169,10 +173,11 @@ export async function signup(
         .insert(users)
         .values({ id: actor.id, email, passwordHash, displayName, createdAt: stamp(clock) })
         .returning();
+      const ended = previous && (await deleteSession(tx, previous)) ? [previous] : [];
       const session = await createSession(tx, user.id, nowOf(clock));
       await audit(tx, clock, actor, "auth.signup", meta, `user:${user.id}`);
       if (inviteId) await recordSiteInviteUse(tx, inviteId, user.id, meta, clock);
-      return { user, session };
+      return { user, session, ended };
     });
   } catch (err) {
     // Invite mode: an email already used gets the code's own answer, so the answer never says whether the code was good
@@ -182,9 +187,14 @@ export async function signup(
   }
 }
 
-/** Throws AccountError(401, BAD_LOGIN) for unknown email and wrong password alike. */
+/**
+ * Throws AccountError(401, BAD_LOGIN) for unknown email and wrong password alike. Decision 11 (2026-12-04): `previous` is
+ * the session this browser already had (the auth hook's req.sessionId, whoever it belonged to); a login that works
+ * deletes it in its transaction, so one browser holds one session. `ended` lists it when it was deleted.
+ */
 export async function login(
   db: Db, input: { email: string; password: string }, meta: RequestMeta, work: PasswordWork = sharedPasswordWork, clock: Clocked = {},
+  previous?: string | null,
 ) {
   const email = normalizeEmail(input.email);
   const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
@@ -193,9 +203,10 @@ export async function login(
   const ok = await work.run(() => (user ? verifyPassword(user.passwordHash, input.password) : burnVerify(input.password)));
   if (!user || !ok) throw new AccountError(401, BAD_LOGIN);
   return db.transaction(async (tx) => {
+    const ended = previous && (await deleteSession(tx, previous)) ? [previous] : [];
     const session = await createSession(tx, user.id, nowOf(clock));
     await audit(tx, clock, { type: "user", id: user.id }, "auth.login", meta, `user:${user.id}`);
-    return { user, session };
+    return { user, session, ended };
   });
 }
 
@@ -203,6 +214,51 @@ export async function logout(db: Db, actor: Actor, sessionId: string, meta: Requ
   await db.transaction(async (tx) => {
     const removed = await deleteSession(tx, sessionId);
     if (removed) await audit(tx, clock, actor, "auth.logout", meta, `user:${actor.id}`);
+  });
+}
+
+/**
+ * Decision 11: SIGN OUT EVERYWHERE. Every session of the person ends, the caller's included; one audit row
+ * (`auth.logout_all`, target `user:<id>`), written only when a session ended. The stored keys of the sessions it ended.
+ */
+export async function logoutEverywhere(db: Db, actor: Actor, meta: RequestMeta, clock: Clocked = {}): Promise<string[]> {
+  if (actor.type !== "user") throw new AccountError(403, "Only people have sessions here");
+  return db.transaction(async (tx) => {
+    const ended = await deleteUserSessions(tx, actor.id);
+    if (ended.length) await audit(tx, clock, actor, "auth.logout_all", meta, `user:${actor.id}`);
+    return ended;
+  });
+}
+
+/**
+ * Decision 11: CHANGE PASSWORD. Every cheap check first (the new password's length, that it differs from the one typed
+ * as current), so a bad request costs no argon2 (the house rule since M3); then the current password is verified and the
+ * new one hashed, each inside the bounded PasswordWork (H2). The save is a compare-and-set on the hash just verified: a
+ * second change that landed meanwhile makes this one 409 instead of silently replacing it. Every OTHER session of the
+ * person ends (whoever had the old password is out); the one making the change stays signed in. Agents' API keys are
+ * not sessions and stay (an agent's key is its own, rotated on My agents). Audit `auth.password_change`.
+ * Returns the stored keys of the sessions it ended. Wrong current password: 400 ACCOUNT_SENTENCES.currentWrong (the
+ * route counts it against the person's limiter).
+ */
+export async function changePassword(
+  db: Db, actor: Actor, keep: string, input: { currentPassword: string; newPassword: string }, meta: RequestMeta,
+  work: PasswordWork = sharedPasswordWork, clock: Clocked = {},
+): Promise<string[]> {
+  if (actor.type !== "user") throw new AccountError(403, "Only people have a password here");
+  checkPassword(input.newPassword);
+  if (input.newPassword === input.currentPassword) throw new AccountError(400, ACCOUNT_SENTENCES.samePassword);
+  const [row] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, actor.id)).limit(1);
+  if (!row) throw new AccountError(404, "No such user");
+  const ok = await work.run(() => verifyPassword(row.hash, input.currentPassword));
+  if (!ok) throw new AccountError(400, ACCOUNT_SENTENCES.currentWrong);
+  const passwordHash = await work.run(() => hashPassword(input.newPassword));
+  return db.transaction(async (tx) => {
+    const [saved] = await tx.update(users).set({ passwordHash })
+      .where(and(eq(users.id, actor.id), eq(users.passwordHash, row.hash))).returning({ id: users.id });
+    if (!saved) throw new AccountError(409, ACCOUNT_SENTENCES.changedMeanwhile);
+    const ended = await deleteUserSessions(tx, actor.id, keep);
+    await audit(tx, clock, actor, "auth.password_change", meta, `user:${actor.id}`);
+    return ended;
   });
 }
 

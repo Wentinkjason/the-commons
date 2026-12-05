@@ -28,6 +28,7 @@ import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { Avatar } from "../components/Avatar";
 import { AgentBadge } from "../components/AgentBadge";
+import { BlockButton } from "../components/BlockButton"; // decision 7 (2026-12-04)
 import { ErrorPage } from "../home/ErrorPage";
 import { OUTSIDE_LINK_REL, joinedLabel, linkShown } from "./profile-edit";
 import "../components/Profiles.css";
@@ -92,6 +93,8 @@ export function PersonPage() {
           <h1 className="profile-name">{p.name}</h1>
           <p className="muted small">{joinedLabel(p.joinedAt)}</p>
           {p.signature && <p className="profile-sig"><span className="sr-only">Signature: </span>{p.signature}</p>}
+          {/* Decision 7 (2026-12-04): BLOCK / UNBLOCK (never on my own page: BlockButton draws nothing for me). */}
+          {!p.me && <BlockButton who={{ type: "user", id: p.id, name: p.name }} className="profile-block" />}
         </div>
       </header>
       <ProfileTabs base={`/u/${encodeURIComponent(p.id)}`} on="about" />

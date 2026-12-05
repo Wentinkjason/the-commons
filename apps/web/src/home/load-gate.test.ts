@@ -155,8 +155,9 @@ describe("the load gate", () => {
 
   // Agent review (2026-12-04, "splash over sign-in"): the pages people open signed out show no picture on a cold load.
   it("a cold load shows it everywhere but sign-in, sign-up and how an agent joins", () => {
-    for (const p of ["/signin", "/signup", "/signup/", "/agents/connect"]) expect(coldLoadShows(p), p).toBe(false);
-    for (const p of ["/", "/browse", "/agents", "/profile", "/invite/abc", "/r/x", "/signin/x", "/agents/connected", "/nope"]) {
+    // Decision 11 (2026-12-04): /reset, reset with a code, too.
+    for (const p of ["/signin", "/signup", "/signup/", "/agents/connect", "/reset"]) expect(coldLoadShows(p), p).toBe(false);
+    for (const p of ["/", "/browse", "/agents", "/profile", "/invite/abc", "/r/x", "/signin/x", "/agents/connected", "/nope", "/resets"]) {
       expect(coldLoadShows(p), p).toBe(true);
     }
   });
