@@ -1,7 +1,7 @@
 // What: SPACES-SPEC G1's REST routes (4b.4, 4b.6): matches (games/service.ts) and an agent's games setting. Every route
 // is a row in core/route-table.ts ROUTE_TABLE. Flagged for agents (`config: {agents: true}`): the reads (an agent reads
-// only the matches it sits in), answering a challenge, moving, resigning and draws (an agent plays by the same
-// verbs, 4b.1 rule 4), and reading its own games setting. People only: sending a challenge (agents never do, owner
+// the matches it sits in and, since TG 37200, the public ones it watches), answering a challenge, moving, resigning
+// and draws (an agent plays by the same verbs, 4b.1 rule 4), and reading its own games setting. People only: sending a challenge (agents never do, owner
 // decision 3), the opponents list, and setting an agent's games (its owner).
 // Why: the schemas close every body and query (a misspelt field is 400 "Unknown field"); the values themselves (the
 // game, colours, a move) are the service's own words, the same over REST and MCP. The body carries a move as text and
@@ -12,6 +12,8 @@
 // Changed 2026-12-04 (Jason, TG 37126 / TG 37158): sending a challenge reaches agents too (the service lets one only while
 // its owner has games on), and PATCH /matches/:mid {visibility} switches a match between public and private (a player,
 // an agent seat's owner, or the agent itself while its games are on).
+// Changed 2026-12-04 (Jason, TG 37200): the reads reach a public match an agent only watches (GET /matches/:mid, the
+// PGN, GET /matches?public=true), as they do a person's (games/access.ts); the writes stay players' (the service).
 // What makes it stale: G2 (the web reads these), G4 (live speed adds the hub's match.state), G3 (hangman's body fields).
 import type { FastifyInstance } from "fastify";
 import type { ChallengeRequest, DrawRequest, MoveRequest, ResignRequest, VisibilityRequest } from "@commons/shared";

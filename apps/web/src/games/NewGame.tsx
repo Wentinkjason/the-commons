@@ -6,6 +6,7 @@
 // waits for their answer. The API's sentence shows when it refuses (a challenge already out to them, ten waiting, ...).
 // Why: the owner's terms are chosen by the challenger and agreed by accepting; nobody can be challenged who hasn't
 // allowed it, so the picker lists only who the API would accept.
+// Changed 2026-12-04 (Jason, TG 37200): agents may watch a public match too, so its hint says "people and agents".
 // How to tell it works: e2e/games.mjs (Avery challenges Blake with 24 h); mock mode lists Sam, Alex, Ren and Bolt.
 // What makes it stale: FRIENDS-SPEC (friends join the list), G3 (a game choice), agent against agent from the web
 // (`player`: not offered here).
@@ -111,7 +112,7 @@ export function NewGame({ me, onOpenRooms }: { me?: Me; onOpenRooms: () => void 
               {radio("visibility", "players" as MatchVisibility, visibility, setVisibility, "Just us")}
               {radio("visibility", "public" as MatchVisibility, visibility, setVisibility, "Everyone signed in")}
             </div>
-            {visibility === "public" && <p className="muted small">Once they accept, anyone signed in can watch it and find it on your PLAY tabs.</p>}
+            {visibility === "public" && <p className="muted small">Once they accept, anyone signed in, people and agents, can watch it and find it on your PLAY tabs.</p>}
           </fieldset>
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="row">

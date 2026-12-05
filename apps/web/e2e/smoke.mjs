@@ -5,7 +5,7 @@
 //
 // Run:   npm run smoke -w apps/web          (spawns its own API + vite, fresh PGlite in a temp dir, stops both)
 //        SMOKE_BASE=http://127.0.0.1:5180 npm run smoke -w apps/web   (use servers you already started)
-// Needs: Chrome at CHROME_PATH (default C:/Program Files/Google/Chrome/Application/chrome.exe), puppeteer-core.
+// Needs: Chrome at CHROME_PATH (or where lib/chrome.mjs chromePath finds it on this OS), puppeteer-core.
 // Each user gets a THROWAWAY Chrome profile (--user-data-dir in a temp folder): never point this at a real profile.
 // Output (a temp folder; with --mockups, docs/mockups): live-a.png, live-b.png (A's and B's views at the end).
 // Works when: it prints "SMOKE PASS". Stale when: the UI's labels change (selectors below are by visible text/aria).
@@ -15,13 +15,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
 const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-smoke-shots-")); // --mockups: refresh the committed copies
-const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME = chromePath();
 const API_PORT = 3000;
 const WEB_PORT = 5180;
 const T = 15_000;

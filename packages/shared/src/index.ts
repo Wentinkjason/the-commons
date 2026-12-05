@@ -137,6 +137,8 @@ export * from "./cite.js";
 export * from "./play.js";
 export * from "./games.js";
 import type { GameKind, MatchResult, MatchStatus } from "./games.js";
+// Changed 2026-12-04 (Jason, TG 37198): chess material from a FEN, the captured pieces and the lead (material.ts).
+export * from "./material.js";
 // WEBHOOK-SPEC W1 (2026-12-04): agent webhooks, the doorbell for agents that can't listen (webhooks.ts).
 export * from "./webhooks.js";
 import type { AgentWebhookView, WebhookPauseReason } from "./webhooks.js";
@@ -523,7 +525,8 @@ export interface ApiError { error: string; message?: string }
 //     room the member is in, to sockets subscribed to that room, when PATCH /me changes displayName or avatar.
 //   - "notification.created" is a USER-scoped event: delivered to every socket of the notified user, whatever rooms
 //     they subscribed to, and to nobody else. Its data is a NotificationView; ServerEvent.roomId is the
-//     notification's roomId, or "" when it has none.
+//     notification's roomId, or "" when it has none. The same id can come again when the server rewrites a row in
+//     place (a card.comment moved to a card.mention, a turn notice brought back unread): a client replaces its copy.
 // ============================================================================================================
 
 /** S4: POST /api/v1/dms. Response is a Room with dm: true and dmWith set (the existing DM if the pair has one). */

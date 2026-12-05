@@ -19,6 +19,7 @@
 // B5 (2026-12-03): assign and unassign take the same board lock, with an assigned agent's row FOR KEY SHARE before it
 // (step 2); and every transaction that takes a member out of a room (leave, remove, block, policy off, agent delete)
 // ends with boards/release.ts releaseSeat, whose board locks (one statement, ascending id) come after everything else.
+// A room restore that leaves out an agent deleted while the room was parked releases it the same way (2026-12-04).
 // B6 (2026-12-03): a card comment's post, edit and delete take the same board lock (boards/comments.ts); a post takes
 // the agents it may notify (those it names, and the card's agent assignees) FOR KEY SHARE before it, in id order.
 // Followers (2026-12-03): also the card's agent maker and the agents with a comment on it that is not removed.
@@ -80,7 +81,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILES_QUOTA_LOCK, MESSAGE_ORDER_LOCK } from "../chat/service.js";
-import { agentWebhooks, files, tables } from "../db/schema.js";
+import { agentWebhooks, files, tableSeats, tables } from "../db/schema.js";
 import { FilesRuntime, HALF_USED_DISK } from "../files/runtime.js";
 import { LocalDiskStore } from "../files/local-store.js";
 import { startUpload } from "../files/uploads.js";
@@ -378,6 +379,36 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     expect(del.map((l) => l.rank)).toEqual([0, 3]);
     const back = await inOrder("restoreRoom", () => restoreRoom(ctx() as never, me(o), roomId, {}, at));
     expect(back.map((l) => l.rank)).toEqual([0, 1]);
+    // An agent assigned a card and deleted while the room was parked: the restore leaves it out and releases its seat,
+    // the board lock and its rev last (2026-12-04), as deleteAgent's release does.
+    const quiet = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits({ overrides: { "board.lines.room": 0 } }) }) as never;
+    const gone = await agentIn(p, roomId);
+    const board = await createBoard(quiet(), me(o), roomId, { name: unique("Parked Board") }, {});
+    const card = await createCard(quiet(), me(o), board.board.id, { title: unique("Parked card") }, {});
+    await assignCard(quiet(), me(o), card.id, "agent", gone, {});
+    await deleteRoom(ctx() as never, me(o), roomId, { confirmName: name }, {}, at);
+    await deleteAgent(ctx(), me(p), gone, {});
+    const released = await inOrder("restoreRoom releasing a deleted agent", () => restoreRoom(ctx() as never, me(o), roomId, {}, at));
+    expect(released.map((l) => l.rank)).toEqual([0, 1, 4, 4]);
+    expect(released[2].full).toContain(`order by "boards"."id" asc for update`);
+  });
+
+  it("a table room's restore takes a seated agent deleted while the room was parked off the table, the tables row last", async () => {
+    const { o, p, roomId } = await fixture(true);
+    const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits() } as never;
+    const [{ shortId: tid }] = await db.select({ shortId: tables.shortId }).from(tables).where(eq(tables.roomId, roomId));
+    const agentId = await agentIn(p, roomId);
+    await takeSeat(full, { type: "agent", id: agentId }, { tid }, { characterName: "Bolt" }, {});
+    const name = (await o.req("GET", `rooms/${roomId}`)).json().name as string;
+    const at = new Date();
+    await deleteRoom(ctx() as never, me(o), roomId, { confirmName: name }, {}, at);
+    await deleteAgent(ctx(), me(p), agentId, {});
+    const got = await inOrder("restoreRoom at a table", () => restoreRoom(ctx() as never, me(o), roomId, {}, at));
+    const tableLocks = got.filter((l) => l.rank === 6 && / for update$/.test(l.full));
+    expect(tableLocks.length).toBe(1);
+    expect(got.at(-1)!.rank).toBe(6);
+    const seated = await db.select({ id: tableSeats.memberId }).from(tableSeats).where(eq(tableSeats.memberId, agentId));
+    expect(seated).toEqual([]);
   });
 
   it("edit, react, delete-message and create-invite take only the room FOR KEY SHARE, first (room delete repair)", async () => {

@@ -14,14 +14,25 @@ import { validateSprite, type Avatar } from "@commons/shared";
 /** The 400 for a new photo avatar (run 3, bug 2). */
 export const PHOTO_AVATARS_OFF = "Photo avatars are off until uploads arrive: draw one or pick a sprite";
 
+/**
+ * The stored text as an Avatar, or null. Outside review 2026-12-02, M24 (2026-12-04): a stored sprite is checked by the
+ * same validateSprite the write uses before it is handed out, and anything else (a sprite whose rows aren't 16 strings,
+ * an unknown kind, a photo without a URL) reads as no avatar. Before, any JSON came back as it was, and a sprite of the
+ * wrong shape (a row written by hand, an older rule) threw in every viewer's browser while drawing it.
+ */
 export function parseAvatar(stored: string | null): Avatar | null {
   if (!stored) return null;
   if (stored.startsWith("{")) {
+    let a: { kind?: unknown; url?: unknown; rows?: unknown; frames?: unknown } | null;
     try {
-      return JSON.parse(stored) as Avatar;
+      a = JSON.parse(stored) as typeof a;
     } catch {
       return null;
     }
+    if (a?.kind === "photo") return typeof a.url === "string" && a.url ? { kind: "photo", url: a.url } : null;
+    if (a?.kind !== "sprite") return null;
+    const v = validateSprite(a.frames === undefined ? { rows: a.rows } : { rows: a.rows, frames: a.frames });
+    return v.ok ? { kind: "sprite", ...v.sprite } : null;
   }
   return { kind: "photo", url: stored }; // rows written before the JSON format
 }

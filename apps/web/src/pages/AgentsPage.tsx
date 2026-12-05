@@ -39,6 +39,7 @@ import { Avatar } from "../components/Avatar";
 import { AgentBadge } from "../components/AgentBadge";
 import { AvatarEditor } from "../components/AvatarEditor";
 import { relativeTime } from "../components/notification-state";
+import { formatWhen } from "../components/when"; // outside review 2026-12-02, M24
 import {
   AGENT_LIVE_CAP, DESCRIPTION_MAX, NO_KEY,
   actionErrorText, addressNote, beginKey, capsLine, createBody, dangerText, editPatch, endKey, endSecret, fieldErrors, forgetKey,
@@ -420,7 +421,7 @@ function AgentCard({
       {agent.signature && <p className="agent-desc profile-sig"><span className="sr-only">Signature: </span>{agent.signature}</p>}
       <dl className="agent-facts">
         <dt className="pix">KEY</dt>
-        <dd>{lastUsedLine(agent, (iso) => relativeTime(iso))}{agent.hasKey && agent.keyCreatedAt ? ` · made ${dateFmt.format(new Date(agent.keyCreatedAt))}` : ""}</dd>
+        <dd>{lastUsedLine(agent, (iso) => relativeTime(iso))}{agent.hasKey && agent.keyCreatedAt ? ` · made ${formatWhen(dateFmt, agent.keyCreatedAt)}` : ""}</dd>
         <dt className="pix">FROM</dt>
         <dd>
           {agent.allowedCidrs.length ? agent.allowedCidrs.join(", ") : "anywhere"}
@@ -429,7 +430,7 @@ function AgentCard({
           {addrs?.warn && <span className="agent-addr-warn" role="status">{addrs.warn}</span>}
         </dd>
         <dt className="pix">SINCE</dt>
-        <dd>{dateFmt.format(new Date(agent.createdAt))}</dd>
+        <dd>{formatWhen(dateFmt, agent.createdAt)}</dd>
         {/* SPACES-SPEC G2 (4b.6): the agent's games setting (G1's GET|PUT /agents/:id/games). */}
         <dt className="pix">GAMES</dt>
         <dd><AgentGamesSetting agentId={agent.id} agentName={agent.name} /></dd>

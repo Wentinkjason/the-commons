@@ -56,6 +56,13 @@ export const TOO_MANY_BAD_KEYS =
 export const BAD_KEY_MAX = 20;
 export const BAD_KEY_WINDOW_MS = 15 * 60 * 1000;
 export const newBadKeyLimiter = (now?: () => number) => new LoginLimiter(BAD_KEY_MAX, BAD_KEY_WINDOW_MS, now);
+/**
+ * Outside review 2026-12-02, M4: key lookups under way at once from one address (LoginLimiter.reserve). A parallel
+ * burst of bad keys used to reach the database once per request before the first failure counted; now at most this
+ * many, then 429 retry in 1 s until they settle (and once they fail, BAD_KEY_MAX closes the window). Above the bad-key
+ * limit so several good agents behind one address are rarely held up.
+ */
+export const KEY_LOOKUPS_AT_ONCE = 32;
 
 /** A key's last-used time is written at most once a minute (the address whenever it changes). */
 export const LAST_USED_EVERY_MS = 60_000;
@@ -106,9 +113,16 @@ export const URL_KEYS_LOOKED_UP = 8;
 export async function revokeLeakedKeys(
   db: Db, keys: string[], ip: string, bus?: EventBus, badKeys?: LoginLimiter, clock: Clocked = {},
 ): Promise<number> {
-  if (badKeys && !badKeys.peek(ip).allowed) return 0;
-  const found = await findAgentsByKeys(db, [...new Set(keys)].slice(0, URL_KEYS_LOOKED_UP));
-  if (!found.length) badKeys?.hit(ip);
+  // Outside review 2026-12-02, M4: reserved before the lookup, counted when it matched nothing (as the bearer path).
+  if (badKeys && !badKeys.reserve(ip, KEY_LOOKUPS_AT_ONCE).allowed) return 0;
+  let found: Awaited<ReturnType<typeof findAgentsByKeys>> = [];
+  try {
+    found = await findAgentsByKeys(db, [...new Set(keys)].slice(0, URL_KEYS_LOOKED_UP));
+    badKeys?.settle(ip, !found.length);
+  } catch (e) {
+    badKeys?.settle(ip, false);
+    throw e;
+  }
   let revoked = 0;
   for (const { row } of found) {
     if (!row.keyHash) continue;
@@ -184,18 +198,31 @@ export interface AgentAuthDeps {
  * too, the two must hold the same key (else 400 TWO_KEYS, before any lookup).
  */
 export async function authenticateAgent(deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply, apiKey?: string) {
-  const header = req.headers.authorization;
   if (req.cookies[SESSION_COOKIE] !== undefined) return reply.code(400).send({ error: BOTH_CREDENTIALS });
   const ip = req.ip;
-  const gate = deps.badKeys.peek(ip);
+  // Outside review 2026-12-02, M4: the try is reserved before the lookup and counted when it turns out bad (settle), so
+  // a parallel burst gets at most KEY_LOOKUPS_AT_ONCE lookups under way at once from one address, not one each.
+  const gate = deps.badKeys.reserve(ip, KEY_LOOKUPS_AT_ONCE);
   if (!gate.allowed) {
     // Repair (2026-12-02): retryAfter in the body too, A5a's one 429 shape.
     return reply.code(429).header("retry-after", String(gate.retryAfterSec)).send({ error: TOO_MANY_BAD_KEYS, retryAfter: gate.retryAfterSec });
   }
-  const bad = () => {
-    deps.badKeys.hit(ip);
-    return reply.code(401).send({ error: INVALID_KEY });
-  };
+  let failed = false;
+  try {
+    return await checkAgentKey(deps, req, reply, ip, () => {
+      failed = true;
+      return reply.code(401).send({ error: INVALID_KEY });
+    }, apiKey);
+  } finally {
+    deps.badKeys.settle(ip, failed);
+  }
+}
+
+/** authenticateAgent's checks after the bad-key gate; `bad` answers the one 401 and marks the try as a bad key. */
+async function checkAgentKey(
+  deps: AgentAuthDeps, req: FastifyRequest, reply: FastifyReply, ip: string, bad: () => FastifyReply, apiKey?: string,
+) {
+  const header = req.headers.authorization;
 
   // The key: the bearer's, or (on /mcp only, mcpApiKey) x-api-key's. Both with different keys is 400, before any lookup.
   let key: string;

@@ -11,12 +11,14 @@
 // (the Fullscreen API on this box, games/fullscreen.ts); Escape or the button again leaves; the 3D board re-measures its
 // canvas and draws sharp at the new size. Not drawn where the browser can't (iPhone Safari), nor on a phone's width,
 // where a full-screen board is no bigger (Games.css).
+// Changed 2026-12-04 (Jason, TG 37198 round): the tool row takes the page's own control at its end (`aside`: the match
+// page's MAKE PUBLIC / MAKE PRIVATE), outside the "Board view" group and hidden in FULL SCREEN.
 // Why: the owner approved the 3D look (TG 37052) with the flat board one tap away; tap-tap-confirm and the grid are the
 // spec's way for touch, keyboard and screen readers.
 // How to tell it works: e2e/games.mjs (3D draws and a tap moves; FLAT is one tap and sticks; coarse-pointer CONFIRM;
 // FULL SCREEN at 1440); games/move-input.test.ts, board-math.test.ts and fullscreen.test.ts for the rules under it.
 // What makes it stale: G4's clocks (a running clock beside the board), an earnable set (the `set` prop), hangman's board.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Move } from "chess.js";
 import { webgl2Available } from "../model/rules";
 import type { Board3D } from "./board3d";
@@ -49,6 +51,11 @@ export interface ChessBoardProps {
   /** Send a move (SAN); true when the server took it. */
   onMove: (san: string) => Promise<boolean>;
   set?: PieceSet;
+  /**
+   * The page's own control at the end of the tool row, outside the "Board view" group (2026-12-04: the match page's
+   * MAKE PUBLIC / MAKE PRIVATE, so it is on screen beside the bigger board). Not shown in FULL SCREEN (Games.css).
+   */
+  aside?: ReactNode;
 }
 
 function useMedia(query: string): boolean {
@@ -63,7 +70,7 @@ function useMedia(query: string): boolean {
   return v;
 }
 
-export function ChessBoard({ fen, moves, check, bottom, moveAs, onMove, set = CLASSIC_SET }: ChessBoardProps) {
+export function ChessBoard({ fen, moves, check, bottom, moveAs, onMove, set = CLASSIC_SET, aside }: ChessBoardProps) {
   const webgl = useMemo(() => (typeof document === "undefined" ? false : webgl2Available()), []);
   const [mode, setMode] = useState<BoardMode>(() => readBoardMode(browserStore(), webgl));
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
@@ -261,22 +268,25 @@ export function ChessBoard({ fen, moves, check, bottom, moveAs, onMove, set = CL
 
   return (
     <div ref={boxRef} className={`chess-board${show3d ? " is-3d" : " is-flat"}${full ? " is-full" : ""}`} data-mode={show3d ? "3d" : "flat"}>
-      <div className="board-tools" role="group" aria-label="Board view">
-        <span className="seg">
-          <button type="button" className="pix" aria-pressed={show3d} disabled={!webgl} onClick={() => choose("3d")}
-            title={webgl ? "The board in 3D: drag to turn it, pinch or scroll to zoom" : "This device can't draw 3D here"}>3D</button>
-          <button type="button" className="pix" aria-pressed={!show3d} onClick={() => choose("flat")} title="The flat pixel board">FLAT</button>
+      <div className="board-tools">
+        <span className="board-view" role="group" aria-label="Board view">
+          <span className="seg">
+            <button type="button" className="pix" aria-pressed={show3d} disabled={!webgl} onClick={() => choose("3d")}
+              title={webgl ? "The board in 3D: drag to turn it, pinch or scroll to zoom" : "This device can't draw 3D here"}>3D</button>
+            <button type="button" className="pix" aria-pressed={!show3d} onClick={() => choose("flat")} title="The flat pixel board">FLAT</button>
+          </span>
+          {show3d && view3d === "ready" && !reduced && (
+            <button type="button" className="pix tool" aria-pressed={autoTurn} onClick={() => board.current?.setAutoTurn(!autoTurn)}>SLOW TURN</button>
+          )}
+          {show3d && view3d === "ready" && (
+            <button type="button" className="pix tool" aria-pressed={top} onClick={() => { const t = !top; setTop(t); board.current?.view(t ? "top" : "player"); }}>FROM ABOVE</button>
+          )}
+          {canFull && (
+            <button type="button" className="pix tool fs-btn" aria-pressed={full} onClick={toggleFull}
+              title={full ? "Leave full screen (Esc)" : "The board fills the screen (Esc leaves)"}>FULL SCREEN</button>
+          )}
         </span>
-        {show3d && view3d === "ready" && !reduced && (
-          <button type="button" className="pix tool" aria-pressed={autoTurn} onClick={() => board.current?.setAutoTurn(!autoTurn)}>SLOW TURN</button>
-        )}
-        {show3d && view3d === "ready" && (
-          <button type="button" className="pix tool" aria-pressed={top} onClick={() => { const t = !top; setTop(t); board.current?.view(t ? "top" : "player"); }}>FROM ABOVE</button>
-        )}
-        {canFull && (
-          <button type="button" className="pix tool fs-btn" aria-pressed={full} onClick={toggleFull}
-            title={full ? "Leave full screen (Esc)" : "The board fills the screen (Esc leaves)"}>FULL SCREEN</button>
-        )}
+        {aside && <span className="board-aside">{aside}</span>}
       </div>
       {!webgl && <p className="muted small board-note">This device can't draw 3D here, so the board is flat.</p>}
       {mode === "3d" && webgl && view3d === "none" && <p className="muted small board-note">The 3D board wouldn't start here, so it's flat for now.</p>}

@@ -220,6 +220,24 @@ describe("HomePage's room list is live (R6)", () => {
     expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r3", "r1", "r2"]);
   });
 
+  // Outside review 2026-12-02, M27: the subscription keyed on the list's length, so a reload that swapped one room for
+  // another kept the old room subscribed, and each event of the new room reloaded the list again (a loop).
+  it("M27: a reload that swaps one room for another (same length) subscribes the new list; its next event reloads nothing", async () => {
+    setup(rooms);
+    await render();
+    const handler = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
+    const swapped = [rooms[0], { id: "r3", name: "three", visibility: "private" as const, unread: 0, kind: "workspace" as const }];
+    fake.listRooms.mockResolvedValue(swapped);
+    handler({ event: "message.created", roomId: "r3", data: {}, at: "" }); // r2 went (missed), r3 came: same length
+    await render();
+    expect(listReads()).toBe(2);
+    expect(fake.subscribe.mock.calls.at(-1)![0]).toEqual(["r1", "r3"]);
+    const now = fake.subscribe.mock.calls.at(-1)![1] as (ev: unknown) => void;
+    now({ event: "message.created", roomId: "r3", data: {}, at: "" });
+    await render();
+    expect(listReads()).toBe(2); // r3 is in the list now: an unread bump, not another reload
+  });
+
   it("room delete: room.deleted for the open room drops it, re-subscribes without it and leaves for the next room, no reload", async () => {
     setup(rooms);
     await render();
@@ -436,12 +454,13 @@ describe("HomePage's room list is live (R6)", () => {
     expect(fake.subscribe.mock.calls[0][0]).toEqual([]); // the keeper, first
     const listSubs = () => fake.subscribe.mock.calls.filter((c) => (c[0] as string[]).length > 0).length;
     const before = listSubs();
-    // Home -> a room -> home: the list re-subscribes each time (activeId changes); the keeper stays put throughout.
+    // Home -> a room -> home: the keeper stays put throughout. Outside review 2026-12-02, M27: the list no longer
+    // re-subscribes when the open room changes (its key is the list's rooms, live/room-list-live.ts membershipKey).
     fake.params = { roomId: "r1" };
     await render();
     fake.params = {};
     await render();
-    expect(listSubs()).toBeGreaterThan(before);
+    expect(listSubs()).toBe(before);
     // SPACES-SPEC G2: the second empty subscription is the spine's word marks hearing notification.created
     // (components/unread-kinds.ts); like the keeper, it is made once and held from mount to unmount.
     expect(fake.subscribe.mock.calls.filter((c) => (c[0] as string[]).length === 0)).toHaveLength(2);

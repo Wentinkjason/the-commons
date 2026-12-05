@@ -7,7 +7,7 @@
    "expected": "Same as the lowercase leave: every subscribed socket gets member.left once, C's subscription is dropped, C receives nothing more, and C's typing is refused (PHASE1-SPEC line 68: member.left drops that member's subscription).",
    "actual": "204; C is gone from GET /rooms/R/members and gets 404 on GET /rooms/R and /messages. No socket receives member.left. C's still-open socket then receives message.created with the full body (also message.edited and reaction.added per three checkers), and C's typing is relayed to A under C's name. A fresh socket's subscribe is refused, so it lasts until the old socket closes or the session ends. Lowercase control behaves correctly.",
    "rootCause": "leaveRoom publishes member.left with the roomId string from the URL, not room.id from the row requireMember already loaded. isUuid has the /i flag and Postgres matches uuids in any case, so the membership row is deleted, but the hub matches conn.rooms.has(ev.roomId) as an exact string against lowercase ids, so the event reaches nobody and the line that drops the leaver's subscription never runs. The hub never re-checks membership after subscribe. Same family as the next four uppercase-id bugs: lowercasing the id once in requireMember or at the route (as dms/service.ts:64 does) closes this and the post bug.\n\nAll five checkers graded high. Three said critical is defensible if any post-leave delivery of private-room messages to a non-member counts as exposure. They held at high because only the leaver can trigger it, with a hand-built request, and there is no kick route.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/rooms/service.ts:204 (exact-string match at C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:160-163; case-insensitive accept at C:/Users/jason/dev/commons/apps/api/src/core/common.ts:23)",
+   "file": "apps/api/src/rooms/service.ts:204 (exact-string match at apps/api/src/live/hub.ts:160-163; case-insensitive accept at apps/api/src/core/common.ts:23)",
    "foundBy": [
     "messages",
     "dms",
@@ -23,7 +23,7 @@
    "expected": "Either the id is refused, or it behaves like the lowercase call: message.created reaches both sockets and B's bell row carries roomId, roomName, messageId, by and excerpt.",
    "actual": "201 with a lowercase roomId in the response; the message is in history and counts as unread. Neither socket (author's included) gets message.created; a post with no mention produces zero frames. B's socket gets only notification.created with roomId \"\" and data {id, kind, createdAt}. GET /notifications lists that bare row permanently: it counts as unread and marking it read does not repair it. Same result in a DM.",
    "rootCause": "postMessage throws away the room row returned by requireMember and reuses the raw path string: chat/service.ts:153 publishes message.created with the uppercase roomId (dropped by the hub's exact-string match at hub.ts:160), and :146 stores the uppercase id in the notification's jsonb payload, which notifications/service.ts toViews (lines 63-75, 87) looks up against lowercase database ids, so the row is never judged open. Fix: use room.id or msg.roomId at both lines, or lowercase the id in requireMember.\n\nAll six checkers graded medium: the web client always posts with the server-issued lowercase id, so it takes a script or agent client.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:146 and :153 (read side C:/Users/jason/dev/commons/apps/api/src/notifications/service.ts:75 and :87)",
+   "file": "apps/api/src/chat/service.ts:146 and :153 (read side apps/api/src/notifications/service.ts:75 and :87)",
    "foundBy": [
     "messages",
     "mentions-notifications",
@@ -40,7 +40,7 @@
    "expected": "409 \"Make someone else owner to step down\", same as the lowercase id (spec S2: one owner per room; owner changing own role is 409).",
    "actual": "200 with role \"member\" (also \"mod\" and \"guest\"; one capital letter is enough). The room has no owner. Every later role change by anyone is 403, the ex-owner can leave (204, bypassing the owner-leave 409), and a sole owner turned guest cannot invite, so the room is dead. Invite codes still admit newcomers as plain members of the ownerless room. There is no repair or delete route.",
    "rootCause": "changeRole computes `self = keyOf(actor) === keyOf(target)` as a case-sensitive string compare of the raw path id, while isUuid (/i) and the Postgres uuid lookup and UPDATE match in any case. `self` is false, the 409 branch is skipped, and the owner's own row is rewritten. The audit row also records the uppercase id. Fix: compare against the loaded row (them.memberId) or lowercase target.id, as dms/service.ts:62-65 already does.\n\nAll four checkers re-graded from high to medium: only the owner can do it, to their own room, with a hand-built request.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/rooms/service.ts:227 (raw id passed from C:/Users/jason/dev/commons/apps/api/src/rooms/routes.ts:95)",
+   "file": "apps/api/src/rooms/service.ts:227 (raw id passed from apps/api/src/rooms/routes.ts:95)",
    "foundBy": [
     "dms",
     "rooms-roles",
@@ -55,7 +55,7 @@
    "expected": "200 with the message's real Reaction[] and a reaction.added event carrying the lowercase messageId and the same tallies (spec lines 66-67).",
    "actual": "200 []. The socket gets reaction.added (or reaction.removed) with messageId in uppercase and reactions: [], even when other reactions exist on the message. GET shows the reaction was stored or removed correctly. A repeat PUT returns [] with no event.\n\nCorrection to the testers' impact claim: the shipped web client does not wipe the chips. RoomView.tsx:198 matches ids strictly, so other members miss the change until reload (read from code, not browser-tested).",
    "rootCause": "setReaction keeps using the raw path messageId after loading the row. loadTallies keys its Map by the lowercase database id, so `.get(messageId)` at line 222 misses and falls back to []; that empty list is returned (227) and published with the raw id (224). The audit target at 219 uses the raw id too (read from code only). editMessage and deleteMessage use msg.id and are correct. Fix: use msg.id at lines 205, 212, 219, 222, 224.\n\nAll five checkers graded medium.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:222 (setReaction, lines 195-228)",
+   "file": "apps/api/src/chat/service.ts:222 (setReaction, lines 195-228)",
    "foundBy": [
     "messages",
     "dms",
@@ -71,7 +71,7 @@
    "expected": "201, message stored and delivered, B gets one bell row whose excerpt ends on a whole character.",
    "actual": "500 {\"error\":\"Internal error\"} every time; nothing is saved, no events, no notification. Controls all 201: emoji one unit earlier or later, same body without the mention, body exactly 140 units. Same 500 with flags, skin tones, ZWJ sequences, astral CJK, and in DMs. Read path: PATCH 200 and GET 200, but the excerpt ends 0x78 0xD83D 0x2026 (lone high surrogate, then the ellipsis).",
    "rootCause": "excerptOf cuts by UTF-16 code unit (`body.slice(0, 139)`), leaving a lone high surrogate. postMessage writes that excerpt into notifications.payload (jsonb) inside the message's transaction; Postgres rejects it (22P02, \"Unicode low surrogate must follow a high surrogate\", confirmed by one checker in an offline PGlite), the transaction rolls back and the generic handler returns 500. toViews re-cuts with the same function at line 101, giving the ill-formed excerpt after an edit. Fix in excerptOf alone (cut on code points or drop a trailing high surrogate, plus toWellFormed) covers both.\n\nFour checkers graded the 500 medium (down from the testers' high) because the trigger is narrow; the read-path half-emoji alone is low.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/notifications/service.ts:41 (crash site C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:144-147; read site notifications/service.ts:101)",
+   "file": "apps/api/src/notifications/service.ts:41 (crash site apps/api/src/chat/service.ts:144-147; read site notifications/service.ts:101)",
    "foundBy": [
     "messages",
     "mentions-notifications",
@@ -86,7 +86,7 @@
    "expected": "400 for the text fields, 404 for the invite code, 401 for the login; never a 5xx.",
    "actual": "Every one answers 500 {\"error\":\"Internal error\"}. Nothing is written, no events, and the server stays healthy. U+0001 in the same fields is accepted. Id-shaped fields are guarded by isUuid and return 400/404. A NUL in a signup password is fine.",
    "rootCause": "Nothing rejects U+0000 before it is bound into a Postgres text column or WHERE clause: schemas only check length and the \"\\\\S\" pattern, services only trim(), validEmoji only rejects /\\s/u, and the :code and :emoji params have no schema. Postgres refuses 0x00 (22021) and the app-wide error handler maps the driver error to 500. One fix point covers all: reject NUL in a shared hook (body strings, params) with 400, or map 22021 to 400/404.\n\nFour checkers graded medium (anyone can trigger 500s and error-log lines without signing in), one low.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:85-95 (error handler and shared schemas); sinks C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:107 and :162, C:/Users/jason/dev/commons/apps/api/src/chat/reactions.ts:42-44, C:/Users/jason/dev/commons/apps/api/src/rooms/routes.ts:26-27 and :66-70, C:/Users/jason/dev/commons/apps/api/src/rooms/service.ts:70, :150, :163",
+   "file": "apps/api/src/accounts/routes.ts:85-95 (error handler and shared schemas); sinks apps/api/src/chat/service.ts:107 and :162, apps/api/src/chat/reactions.ts:42-44, apps/api/src/rooms/routes.ts:26-27 and :66-70, apps/api/src/rooms/service.ts:70, :150, :163",
    "foundBy": [
     "messages",
     "mentions-notifications",
@@ -102,7 +102,7 @@
    "expected": "An unknown cookie is treated as no session and cleared; login and logout still work; /health stays 200; no database text in any response.",
    "actual": "1. 500 {\"statusCode\":500,\"code\":\"22021\",\"error\":\"Internal Server Error\",\"message\":\"invalid byte sequence for encoding \\\"UTF8\\\": 0x00\"}. 2-4. 500 {\"error\":\"Internal error\"} with no Set-Cookie, so a browser holding that cookie cannot sign in or out until it is removed by hand. Also 500 on GET /, GET /ws and unknown routes. The control gives 200/401/200/204 and clears the junk cookie.",
    "rootCause": "Same NUL-into-Postgres cause as the previous bug, with its own two fix sites. The session onRequest hook passes the URL-decoded cookie to resolveSession with no shape check; the query throws inside the hook before any handler and before the cookie-clearing branch. /health is registered at app.ts:34 before the accounts plugin installs its error handler, so it serialises the raw driver error (the ordering explanation was observed, not proven). Fix: treat any cookie that is not a 43-character base64url string as no session, and register /health after the accounts plugin.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:66-69 (query at C:/Users/jason/dev/commons/apps/api/src/accounts/sessions.ts:22-27; /health at C:/Users/jason/dev/commons/apps/api/src/app.ts:34)",
+   "file": "apps/api/src/accounts/routes.ts:66-69 (query at apps/api/src/accounts/sessions.ts:22-27; /health at apps/api/src/app.ts:34)",
    "foundBy": [
     "accounts-security"
    ]
@@ -114,7 +114,7 @@
    "expected": "Only Sam Lee gets a row. A self-mention notifies nobody. \"@Ann Marie Smith\" notifies only that person.",
    "actual": "Sam and Sam Lee each get a row for the same message. Sam gets a row for Sam Lee's note to self. Ann, Ann Marie and Ann Marie Smith all get a row. Controls are correct: \"@Sam hello\" -> Sam only; \"@Samuel\" -> nobody.",
    "rootCause": "findMentions tests each member name with its own regex; \"@Sam\" followed by a space passes the not-glued-to-a-letter lookahead and nothing prefers the longest name at that position. postMessage also removes the author from the candidates before matching, so the author's own longer name cannot claim a self-mention. Fix: one alternation of all member names sorted longest first (author included), then drop the author. The spec's wording is followed literally; its stated purpose (@Ren is not @Renee) is not. Not tested: the web highlighter at RoomView.tsx:43 may have the same flaw.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/mentions.ts:13-17 (contributing C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:130-135)",
+   "file": "apps/api/src/chat/mentions.ts:13-17 (contributing apps/api/src/chat/service.ts:130-135)",
    "foundBy": [
     "mentions-notifications"
    ]
@@ -126,7 +126,7 @@
    "expected": "No row for Jose: the name typed is José, the same way \"@Joseph\" does not notify Jose. With both members present, José gets the row.",
    "actual": "Jose gets a row. Precomposed \"@José hola\" gives Jose nothing, so identical-looking text notifies or not by byte form. With both members, the decomposed form notifies Jose and misses José. Also \"@Sam̈ hi\" notifies Sam.",
    "rootCause": "The trailing lookahead in findMentions rejects only \\p{L}, \\p{N} and _, so a combining mark (\\p{M}) counts as a separator; and neither body nor display name is Unicode-normalised anywhere. Fix needs both: compare NFC forms and add \\p{M} to the lookahead.\n\nChecker raised it from low to medium because a wrong row is written and the intended person can be missed; noted the tester's \"how macOS sends it\" is overstated.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/mentions.ts:16",
+   "file": "apps/api/src/chat/mentions.ts:16",
    "foundBy": [
     "mentions-notifications"
    ]
@@ -138,7 +138,7 @@
    "expected": "A name with nothing visible in it is refused like whitespace is (the \\S pattern exists for that). Some way to tell two people apart in the DM list and the bell.",
    "actual": "Accepted for display names and room names: U+200B/C/D, U+2060, U+00AD, U+3164, U+2800, a leading U+202E (right-to-left override), embedded newlines, U+0001, ESC sequences. The name comes back unchanged in member lists, message authors, DM names, bell rows and the anonymous invite preview. X's two DM rows and two bell rows are identical apart from ids. An @mention of a duplicated name notifies both holders.",
    "rootCause": "The only check is the JSON-schema pattern \"\\\\S\" plus trim(); JavaScript whitespace does not include zero-width, format, blank-rendering or control characters. There is no uniqueness check and no normalisation, and a DM is labelled only by the other person's display name (withDmPeers; notifications roomName).\n\nGrading: both checkers on the display-name findings graded medium (impersonation path); the room-name checker graded low. Duplicate names do not violate PHASE1-SPEC, so that half is a product decision for Jason. PHASE2-SPEC A1a already plans nameKey() with a 409, but as planned it drops only Cf/Cc, so U+3164 and U+2800 would still pass.\n\nCorrection: a name plus a trailing zero-width space is accepted but does not receive the real person's mentions.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:95 and C:/Users/jason/dev/commons/apps/api/src/accounts/service.ts:56 and :97; C:/Users/jason/dev/commons/apps/api/src/rooms/routes.ts:26 and C:/Users/jason/dev/commons/apps/api/src/rooms/service.ts:70; surfaced by rooms/service.ts:263-281 and C:/Users/jason/dev/commons/apps/api/src/notifications/service.ts:97",
+   "file": "apps/api/src/accounts/routes.ts:95 and apps/api/src/accounts/service.ts:56 and :97; apps/api/src/rooms/routes.ts:26 and apps/api/src/rooms/service.ts:70; surfaced by rooms/service.ts:263-281 and apps/api/src/notifications/service.ts:97",
    "foundBy": [
     "dms",
     "accounts-security",
@@ -152,7 +152,7 @@
    "expected": "The owner's demotion sticks; B comes back as guest or is refused.",
    "actual": "200 with myRole \"member\"; B's POST /rooms/R/invites is 201 again instead of 403. A used-up maxUses:1 code gives 410, so it needs a still-valid code; the default code is unlimited and never expires.",
    "rootCause": "acceptInvite inserts every membership with hardcoded role \"member\" and leaveRoom hard-deletes the row, so nothing remembers the demotion. Guest is the only sanction Phase 1 has (no kick or ban), and no route lists or revokes codes, so the owner cannot block the return. The other two claims in the original finding are under rejected.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/rooms/service.ts:179 (leaveRoom delete at 197-201)",
+   "file": "apps/api/src/rooms/service.ts:179 (leaveRoom delete at 197-201)",
    "foundBy": [
     "rooms-roles"
    ]
@@ -164,7 +164,7 @@
    "expected": "Frames take effect in the order sent: acks \"subscribed\" then \"unsubscribed\", no events afterwards; typing sent after subscribe is accepted.",
    "actual": "Acks arrive \"unsubscribed\" then \"subscribed\", and the socket receives the later message.created (10 of 10 corked; 3 of 10 with two plain sends) and stays subscribed. The typing variant returns \"Subscribe to a room before typing in it\" before the subscribed ack. Not reproduced: subscribe racing a REST leave (8 of 8 clean).",
    "rootCause": "Each frame is dispatched as its own un-awaited async call (`void this.onMessage(...)`) with no per-socket queue. Subscribe awaits a membership query before adding rooms; unsubscribe and the typing check run synchronously, so they overtake a pending subscribe. Fix: chain each connection's frames on a per-conn promise.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:60 (branches at 110-123 and 127)",
+   "file": "apps/api/src/live/hub.ts:60 (branches at 110-123 and 127)",
    "foundBy": [
     "live"
    ]
@@ -176,7 +176,7 @@
    "expected": "One consistent answer: the uppercase id is the room everywhere, or refused everywhere.",
    "actual": "1. {\"op\":\"subscribed\",\"roomIds\":[\"<r lowercase>\"],\"refused\":[\"<R UPPERCASE>\"]} and the socket is in fact subscribed. 2. \"Subscribe to a room before typing in it\". 3. Acked \"unsubscribed\", but the next message.created still arrives. No exposure: a non-member is refused under both spellings.",
    "rootCause": "The hub never lowercases client room ids: conn.rooms holds the database's lowercase ids (121-122), `refused` is built from the raw strings (123), unsubscribe deletes the raw string and acks regardless (111-112), and typing checks the raw string (127). Fix: lowercase ids that pass isUuid at the top of onMessage.\n\nThree of four checkers graded low, one medium (an acked unsubscribe that keeps delivering is functional, not cosmetic).",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:109-127",
+   "file": "apps/api/src/live/hub.ts:109-127",
    "foundBy": [
     "messages",
     "dms",
@@ -191,7 +191,7 @@
    "expected": "400 for a value of the wrong type (schemas declare string/integer/object); a body is returned as sent or refused.",
    "actual": "201/200 with \"5\", \"a\", \"true\"; room named \"5\"; maxUses 5 and 1; member becomes mod; avatar \"\" (also 0, false) clears the stored avatar while \"x\" gets 400; signup stores displayName \"false\" and logs in with \"1234567890\"; the lone surrogate is stored as U+FFFD. null gives a 400 with a misleading message (\"must NOT have fewer than 1 characters\", \"must be >= 1\"). Enum, length and range checks still run after coercion, so no permission check is bypassed.",
    "rootCause": "buildApp() creates Fastify with no ajv options, so the default coerceTypes: 'array' applies to every route schema. Lone surrogates: bodies are never checked with isWellFormed(); the replacement happens on the way into the text column (inferred, PGlite only). Fix note: query-string limits rely on coercion, so body and querystring need separate handling.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/app.ts:29 (avatar type at C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:177; missing well-formed check at C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:107 and :162)",
+   "file": "apps/api/src/app.ts:29 (avatar type at apps/api/src/accounts/routes.ts:177; missing well-formed check at apps/api/src/chat/service.ts:107 and :162)",
    "foundBy": [
     "messages",
     "rooms-roles",
@@ -205,7 +205,7 @@
    "expected": "Either the fields are stored or the request is refused.",
    "actual": "200 both times; the stored avatar has only the keys kind and rows. Control: 15 rows -> 400.",
    "rootCause": "serializeAvatar passes only { rows } to validateSprite and stores { kind, rows }, though validateSprite itself validates frames and rejects unknown fields. The shared types disagree: SpriteAvatar has palette? and no frames; Sprite has frames and refuses palette. Not reachable from the web client today (the pixel editor is not wired to the profile).",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/accounts/avatar.ts:29-31",
+   "file": "apps/api/src/accounts/avatar.ts:29-31",
    "foundBy": [
     "accounts-security"
    ]
@@ -217,7 +217,7 @@
    "expected": "Spec: body is trimmed, then 1..4000 chars, with one consistent error text.",
    "actual": "4200 z -> 400 \"Messages max out at 4000 characters\"; 4201 z -> 400 \"body/body must NOT have more than 4200 characters\". 201 spaces + 4000 y -> the 4200 schema text, though it trims to exactly 4000 (100+100 spaces is accepted). 2001 emoji -> \"Messages max out at 4000 characters\". PATCH behaves the same.",
    "rootCause": "Two gates: the route schema caps the raw body at MAX_BODY + 200, counted in code points before the trim, and its raw validator message is passed straight through; the service trims and checks body.length > 4000 in UTF-16 units. Emoji counting as 2 is not a bug alone (the web composer counts the same way).",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/routes.ts:10; C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:109 and :164; C:/Users/jason/dev/commons/apps/api/src/accounts/routes.ts:88",
+   "file": "apps/api/src/chat/routes.ts:10; apps/api/src/chat/service.ts:109 and :164; apps/api/src/accounts/routes.ts:88",
    "foundBy": [
     "messages"
    ]
@@ -229,7 +229,7 @@
    "expected": "Treated like an empty message (400 \"Message is empty\") / 400 \"Not a valid emoji\".",
    "actual": "Every invisible-only body -> 201 (a blank bubble with a name on it, counted as unread); PATCH -> 200; both reactions -> 200 and listed with count 1. Controls -> 400.",
    "rootCause": "Emptiness is tested only with trim() and reaction validity only with /\\s/u; zero-width, format, blank-rendering and control characters are not whitespace. Follows the letter of the spec; it is a gap the spec never considered.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:107-108 and :162-163; C:/Users/jason/dev/commons/apps/api/src/chat/reactions.ts:42-44",
+   "file": "apps/api/src/chat/service.ts:107-108 and :162-163; apps/api/src/chat/reactions.ts:42-44",
    "foundBy": [
     "messages"
    ]
@@ -241,7 +241,7 @@
    "expected": "Nothing changed, so no editedAt and no event (delete, reactions and profile renames are all no-op-aware).",
    "actual": "200 with editedAt set; B's socket gets message.edited; each repeat moves editedAt forward. The message is permanently shown as edited. The web app has no edit UI yet, so today it is API-only.",
    "rootCause": "editMessage never compares the trimmed body with msg.body before the UPDATE, audit row and publish.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:162-174",
+   "file": "apps/api/src/chat/service.ts:162-174",
    "foundBy": [
     "messages"
    ]
@@ -253,7 +253,7 @@
    "expected": "Spec: a websocket lives no longer than its session; nothing sent on that socket after logout has any effect.",
    "actual": "A received 10 of 10 typing events from B after logout, the last at +28.0 s; the server dropped the TCP connection at +30.0 s. The logged-out socket itself received nothing, which is correct.",
    "rootCause": "end() only removes the conn from the delivery set and sends a graceful close; the inbound message handler stays live until the ws library's 30 s close timer. alive() checks expiry only, and the typing branch checks only conn.rooms, which end() never clears. Any write op later added to onMessage would inherit the hole. Checker graded low (down from medium): needs a hand-built client, bounded at 30 s, unstored typing only.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:85-92 (handler 58-61, alive() 79-83, typing 125-138)",
+   "file": "apps/api/src/live/hub.ts:85-92 (handler 58-61, alive() 79-83, typing 125-138)",
    "foundBy": [
     "live"
    ]
@@ -265,7 +265,7 @@
    "expected": "typing.data.actor.name is \"NewName\" (spec line 128: typing carries the new name at the source).",
    "actual": "member.joined, GET members and message authors show \"NewName\"; the typing event carries \"OldName\" until S reconnects. The web client hides it (looks the typer up by id); raw socket consumers see it.",
    "rootCause": "conn.author is cached at connect and refreshed only from a member.updated event, which is published per room, so a person in zero rooms produces none. The person's own member.joined (hub.ts:158) carries the current name but is not used to refresh the cache.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:136 (cache at 210, refresh at 159); C:/Users/jason/dev/commons/apps/api/src/accounts/profile-live.ts:30-38",
+   "file": "apps/api/src/live/hub.ts:136 (cache at 210, refresh at 159); apps/api/src/accounts/profile-live.ts:30-38",
    "foundBy": [
     "live"
    ]
@@ -277,7 +277,7 @@
    "expected": "Both members of the new DM hear both member.joined events once each.",
    "actual": "B's socket: member.joined for B, then for A. A's socket: member.joined for A only. A's subscription itself is fine (later messages arrive). No visible effect in the web client (read from code, not browser-tested).",
    "rootCause": "openDm publishes the joins in the order [target, actor]; the hub subscribes a socket only on its own member.joined and skips unsubscribed sockets, so the opener misses the target's event. No spec line is contradicted. Either subscribe both members' sockets before publishing, or add one line to spec S4.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/dms/service.ts:97-100 (skip at C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:158-160)",
+   "file": "apps/api/src/dms/service.ts:97-100 (skip at apps/api/src/live/hub.ts:158-160)",
    "foundBy": [
     "live"
    ]
@@ -289,7 +289,7 @@
    "expected": "A clean protocol error like other bad frames (\"Unknown op\" for 42, \"x\", [1,2], true; \"Not JSON\" for garbage).",
    "actual": "{\"op\":\"error\",\"error\":\"Internal error\"}. The socket stays open and keeps working.",
    "rootCause": "JSON.parse(\"null\") succeeds, then `msg.op` is read on null and throws a TypeError, caught by the blanket handler in attach. Fix: one guard that the parsed value is a non-null object.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/live/hub.ts:105",
+   "file": "apps/api/src/live/hub.ts:105",
    "foundBy": [
     "live"
    ]
@@ -301,7 +301,7 @@
    "expected": "PHASE1-SPEC line 67: message.edited and message.deleted omit `reactions`.",
    "actual": "message.edited omits it; message.deleted data is {id, roomId, author, body:\"\", createdAt, deleted:true, reactions:[]}.",
    "rootCause": "deleteMessage publishes { ...toView(...), reactions: [] }. The checker judged the code the better side: with the key omitted the web merge would keep stale chips on a deleted message. Suggested spec wording: \"edited omits reactions; deleted carries reactions: []\", plus one assertion in chat.test.ts.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/chat/service.ts:191 (contract at C:/Users/jason/dev/commons/docs/PHASE1-SPEC.md:67)",
+   "file": "apps/api/src/chat/service.ts:191 (contract at docs/PHASE1-SPEC.md:67)",
    "foundBy": [
     "live"
    ]
@@ -313,7 +313,7 @@
    "expected": "{ \"error\": \"...\" } like every other failure; malformed ids and unknown codes are 404 (spec lines 36 and 45).",
    "actual": "1. 404 {\"message\":\"Route GET:/api/v1/users not found\",\"error\":\"Not Found\",\"statusCode\":404}. 2. 400 with code FST_ERR_BAD_URL. 3. 414 with code FST_ERR_MAX_PARAM_LENGTH and `error` \"Bad Request\". The real reason is in `message`. An invite link with a code over 100 characters shows the raw framework text on the invite page.",
    "rootCause": "No setNotFoundHandler is registered, and Fastify is built without the `frameworkErrors` option, so router-level errors write their own body and never reach setErrorHandler. Default maxParamLength is 100.",
-   "file": "C:/Users/jason/dev/commons/apps/api/src/app.ts:29",
+   "file": "apps/api/src/app.ts:29",
    "foundBy": [
     "accounts-security"
    ]

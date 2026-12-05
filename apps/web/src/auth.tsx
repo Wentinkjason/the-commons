@@ -4,11 +4,14 @@
 // error or 5xx retries with backoff until /me answers (api/session.ts). Signing out or in by hand ends a re-check in
 // flight (sessionChanged), so its late answer about the old cookie can't sign out whoever signs in next in this tab.
 // UPLOADS-SPEC F1f part 2 (2026-12-03): sign-out also cancels the person's picture uploads and forgets their drafts.
+// Outside review 2026-12-02, M26 (2026-12-04): the first GET /me signs out only on a 401; no answer (offline, a timeout,
+// a 5xx) is the error page with TRY AGAIN (bootError, retryBoot).
 import type { LoginRequest, Me, MePatch, SignupRequest } from "@commons/shared";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { api } from "./api/client";
-import { recheckSession, signIn, signOut, watchSessionEnd, type SessionWatch } from "./api/session";
+import { firstMe, recheckSession, signIn, signOut, watchSessionEnd, type SessionWatch } from "./api/session";
+import { ErrorPage } from "./home/ErrorPage"; // outside review 2026-12-02, M26: a boot with no answer
 import { currentAppFiles, endAppFiles } from "./attach/app-files";
 
 interface AuthState {
@@ -22,6 +25,12 @@ interface AuthState {
   refreshMe: () => Promise<void>;
   /** Re-check the session once (a page without a live socket saw a 401 or came back into view): a 401 signs out. */
   recheckMe: () => Promise<void>;
+  /**
+   * Outside review 2026-12-02, M26: the first GET /me got no answer about the session (offline, a timeout, a 5xx), in
+   * words. RequireAuth then shows the error page with TRY AGAIN (retryBoot) instead of the sign-in page.
+   */
+  bootError?: string;
+  retryBoot?: () => void;
 }
 
 const Ctx = createContext<AuthState | null>(null);
@@ -32,9 +41,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Who I am as of the last change, readable at once (not after the next render): recheckSession compares it.
   const meRef = useRef<Me>();
   const setMe = useCallback((m: Me | undefined) => { meRef.current = m; setMeState(m); }, []);
+  // Outside review 2026-12-02, M26: only a 401 signs out at boot (api/session.ts firstMe). A 502 while the API restarts,
+  // a timeout or being offline used to send everyone to the sign-in page; now it is the error page with TRY AGAIN.
+  const [bootError, setBootError] = useState<string>();
+  const [bootTry, setBootTry] = useState(0);
   useEffect(() => {
-    api.me().then(setMe).catch(() => setMe(undefined)).finally(() => setReady(true));
-  }, []);
+    let gone = false;
+    void firstMe(api).then((r) => {
+      if (gone) return;
+      if (r.me) setMe(r.me);
+      else if (!r.error) setMe(undefined);
+      setBootError(r.error);
+      setReady(true);
+    });
+    return () => { gone = true; };
+  }, [bootTry]); // eslint-disable-line react-hooks/exhaustive-deps
+  const retryBoot = useCallback(() => { setBootError(undefined); setReady(false); setBootTry((t) => t + 1); }, []);
   // The server ended the websocket's session (4001): re-check /me until it answers; still in -> resume the socket, a
   // 401 -> sign out (RequireAuth then shows the sign-in page). See api/session.ts.
   const sessionWatch = useRef<SessionWatch>();
@@ -60,7 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshMe = useCallback(async () => { try { setMe(await api.me()); } catch { /* keep what we have */ } }, []);
   // Repair 2026-12-02: /agents has no socket, so it asks for this itself (api/session.ts recheckSession).
   const recheckMe = useCallback(() => recheckSession(api, () => meRef.current, setMe), []);
-  return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe, refreshMe, recheckMe }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, ready, login, signup, logout, updateMe, refreshMe, recheckMe, bootError, retryBoot }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthState {
@@ -73,9 +95,11 @@ export function useAuth(): AuthState {
 export { Ctx as AuthContext };
 
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { me, ready } = useAuth();
+  const { me, ready, bootError, retryBoot } = useAuth();
   const loc = useLocation();
   if (!ready) return <div className="splash pix">LOADING…</div>;
+  // M26: the server didn't say whether I'm signed in: say so and offer to try again, never the sign-in page.
+  if (!me && bootError) return <ErrorPage kind="load" detail={bootError} onRetry={retryBoot} />;
   if (!me) return <Navigate to={`/signin?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
   return <>{children}</>;
 }

@@ -1,6 +1,7 @@
 // What: room delete, restore and purge (PHASE1-SPEC S2 "Room delete", 2026-12-02): one test for every status code the
 // section names, plus what a delete does to everything around the room (the list, unread, invites, notifications,
-// direct messages, agents, sockets, audit rows) and that a restore brings all of it back as it was.
+// direct messages, agents, sockets, audit rows) and that a restore brings all of it back as it was. The purge: one room
+// that fails to go doesn't stop the rooms after it (2026-12-04).
 // Why: Jason made a test room in the live app and had no way to delete it; an owner can't leave their own room.
 // A delete must close every door at once and stay recoverable for ROOM_RESTORE_DAYS days.
 // How to tell it works: `npm test -w apps/api` (in-memory PGlite; sockets are fake ones on a LiveHub sharing the app's
@@ -596,6 +597,54 @@ describe("purge", () => {
     expect(runs.length).toBe(count);
     await close2();
   }, 60_000); // a second in-memory database and app: migrations alone can take seconds under a full parallel run
+
+  it("one room that can't be purged doesn't stop the rooms after it; it is reported, stays, and is tried again next run", async () => {
+    // Its own database: the trigger below must not reach the other tests' rooms.
+    const { db: db3, close: close3 } = await testDb();
+    let now = new Date("2026-12-02T12:00:00.000Z");
+    const runs: number[] = [];
+    const purge3 = new RoomPurge({ now: () => now, onRun: (k) => runs.push(k) });
+    const app3 = buildApp({ db: db3, badKeyLimiter: new LoginLimiter(100_000), roomPurge: purge3 });
+    try {
+      await app3.ready();
+      const o = await person(app3, unique("Purge Owner"));
+      const made: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const name = unique("purge room");
+        const roomId = await roomWith(o, [], name);
+        expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
+        made.push(roomId);
+      }
+      // The purge goes through due rooms by ascending id: the middle one fails (standing in for any one room's failure:
+      // a lock timeout, a bad row, a key a later migration adds), and it would fail first on every run.
+      const order = [...made].sort();
+      await db3.execute(sql.raw(`
+        create function refuse_one_room() returns trigger language plpgsql as $f$
+        begin if old.id = '${order[1]}'::uuid then raise exception 'this room will not go'; end if; return old; end $f$
+      `));
+      await db3.execute(sql.raw("create trigger refuse_one_room before delete on rooms for each row execute function refuse_one_room()"));
+      const left = async (id: string) => (await db3.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, id))).length;
+      now = new Date(now.getTime() + ROOM_RESTORE_DAYS * DAY + 1);
+      const failed: string[] = [];
+      expect(await purgeDeletedRooms(db3, now, { failed: (roomId) => failed.push(roomId) })).toBe(2);
+      expect([await left(order[0]), await left(order[1]), await left(order[2])]).toEqual([0, 1, 0]);
+      expect(failed).toEqual([order[1]]);
+      // The timer's run logs the room and goes on (never throws), and reports what it purged.
+      const logged: unknown[] = [];
+      const log = { error: (o: unknown) => logged.push(o), info: () => undefined } as never;
+      runs.length = 0;
+      await purge3.runOnce(db3, log);
+      expect(runs).toEqual([0]);
+      expect(logged).toEqual([expect.objectContaining({ roomId: order[1] })]);
+      // Once whatever stopped it is gone, the next run takes it.
+      await db3.execute(sql.raw("drop trigger refuse_one_room on rooms"));
+      expect(await purgeDeletedRooms(db3, now)).toBe(1);
+      expect(await left(order[1])).toBe(0);
+    } finally {
+      await app3.close();
+      await close3();
+    }
+  }, 60_000); // a second in-memory database and app
 
   it("the purge at start is the injected clock's (no room purged early); onRun reports 0 when nothing is due", async () => {
     expect(purges.length).toBeGreaterThanOrEqual(1);

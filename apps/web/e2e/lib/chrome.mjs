@@ -15,6 +15,8 @@
 // (and `node tools/chrome-4625-probe.mjs fresh`, the old way, prints 1). One Chrome launch per run; do not loop it.
 // What makes it stale: Chrome renames those two keys, moves them out of Local State, or changes the recheck rule (the
 // probe then prints 1 again); or the checks stop using Google Chrome on Windows.
+// Also here (outside review 2026-12-02, M29): chromePath(), where Chrome is on Windows, macOS or Linux (CHROME_PATH
+// first), which every browser check asks instead of assuming the Windows path; e2e/lib/chrome.test.mjs checks it.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
@@ -38,6 +40,25 @@ export function seedProfile(userDataDir) {
   } catch (e) {
     if (e?.code !== "EEXIST") throw e;
   }
+}
+
+/**
+ * Outside review 2026-12-02, M29: where Chrome is, on any OS. CHROME_PATH when set; else the first that exists of
+ * Chrome's (then Chromium's) usual places on this platform. Every browser check used to fall back to the Windows path
+ * alone, so on Linux or a Mac a check failed at launch unless the person knew to set CHROME_PATH. Throws, saying so,
+ * when none is found. (`env`, `platform` and `exists` are for e2e/lib/chrome.test.mjs.)
+ */
+export function chromePath(env = process.env, platform = process.platform, exists = existsSync) {
+  if (env.CHROME_PATH) return env.CHROME_PATH;
+  const win = (base) => (base ? [`${base}/Google/Chrome/Application/chrome.exe`, `${base}/Chromium/Application/chrome.exe`] : []);
+  const candidates = platform === "win32"
+    ? [...win(env.PROGRAMFILES ?? "C:/Program Files"), ...win(env["PROGRAMFILES(X86)"] ?? "C:/Program Files (x86)"), ...win(env.LOCALAPPDATA)]
+    : platform === "darwin"
+      ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+      : ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"];
+  const found = candidates.find((p) => exists(p));
+  if (found) return found;
+  throw new Error(`No Chrome or Chromium found (looked in: ${candidates.join(", ")}). Set CHROME_PATH to its executable.`);
 }
 
 const launch = puppeteer.launch.bind(puppeteer);

@@ -4,6 +4,9 @@
 // sign-out and a sign-in in the same tab the next account's bell started with the previous account's badge and
 // list (who mentioned them, where, the excerpts). It is now keyed by the signed-in user's id. relativeTime also
 // clamps future timestamps (a browser clock behind the server's) to "just now" instead of "in N minutes".
+// 2026-12-04: a live notification.created for a row the bell already lists replaces it when it changed (the server
+// rewrites a row in place: a card.comment moved to a card.mention, a turn notice brought back unread); before, the bell
+// kept the old copy, so a mention showed as "commented on".
 // Works when: notification-state.test.ts passes. Stale when: a second notification kind arrives, or the bell stops
 // remounting per room (then the cache isn't needed at all).
 import type { NotificationView, NotificationsPage } from "@commons/shared";
@@ -24,9 +27,19 @@ export function reduceBell(s: BellState, a: BellAction): BellState {
       const known = new Set(s.items.map((n) => n.id));
       return { items: [...s.items, ...a.page.notifications.filter((n) => !known.has(n.id))], unread: a.page.unread, hasMore: a.page.hasMore };
     }
-    case "live":
-      if (s.items.some((n) => n.id === a.n.id)) return s; // the list fetch already had it: don't double count
-      return { ...s, items: [a.n, ...s.items], unread: s.unread + (a.n.readAt ? 0 : 1) };
+    case "live": {
+      const had = s.items.find((n) => n.id === a.n.id);
+      if (!had) return { ...s, items: [a.n, ...s.items], unread: s.unread + (a.n.readAt ? 0 : 1) };
+      // A row the bell lists, sent again: unchanged, it is the list fetch's copy (don't double count); changed, the
+      // server rewrote it (a card.comment moved to a card.mention, a turn notice brought back unread), so it replaces
+      // the old one, in its place by time, and the count follows its read state.
+      if (JSON.stringify(had) === JSON.stringify(a.n)) return s;
+      const rest = s.items.filter((n) => n.id !== a.n.id);
+      const at = rest.findIndex((n) => n.createdAt < a.n.createdAt || (n.createdAt === a.n.createdAt && n.id < a.n.id));
+      const items = at < 0 ? [...rest, a.n] : [...rest.slice(0, at), a.n, ...rest.slice(at)];
+      const unread = Math.max(0, s.unread + (had.readAt ? 0 : -1) + (a.n.readAt ? 0 : 1));
+      return { ...s, items, unread };
+    }
     case "read": {
       const hit = (n: NotificationView) => !n.readAt && (a.all || a.ids?.includes(n.id));
       const newlyRead = s.items.filter(hit).length;
@@ -59,7 +72,11 @@ const rtf = typeof Intl !== "undefined" && "RelativeTimeFormat" in Intl ? new In
 const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 export function relativeTime(iso: string, now = Date.now()): string {
   // Clamp the future to now: a browser clock behind the server's must not say "in 1 minute" for a fresh mention.
-  const s = Math.min(0, Math.round((new Date(iso).getTime() - now) / 1000));
+  const t = new Date(iso).getTime();
+  // Outside review 2026-12-02, M24: a time that isn't one says nothing (RelativeTimeFormat and DateTimeFormat both
+  // throw RangeError on it, from inside the bell's render).
+  if (!Number.isFinite(t)) return "";
+  const s = Math.min(0, Math.round((t - now) / 1000));
   const abs = Math.abs(s);
   if (abs < 45) return "just now";
   if (!rtf) return dateFmt.format(new Date(iso));

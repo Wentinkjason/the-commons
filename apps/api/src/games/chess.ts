@@ -10,11 +10,14 @@
 // move isn't legal here: <move>." (the move as typed, which the shape check has already limited to move characters).
 // G1 before merge (owner, 2026-12-04): `view` carries `text` (boardText, TG 37048), and `onTime` decides the move
 // clock's end (TG 37034/37036: the player who moved last wins on time; a draw when they can't possibly checkmate).
+// Changed 2026-12-04 (Jason, TG 37198: "there's really no way to know who's winning at a glance"): boardText has one
+// more line after the pieces, each side's captured pieces and the material lead (packages/shared material.ts
+// materialLine, the same helper the match page draws its captured row from).
 // How to tell it works: games/chess.test.ts; games/replay.test.ts.
 // What makes it stale: a chess.js upgrade (its sloppy parser decides what long forms pass), G4 (clocks: a flag fall is
 // a new ending), G2 asking for another export.
 import { Chess } from "chess.js";
-import { MATCH_SENTENCES, type ChessBoardView, type MatchRole } from "@commons/shared";
+import { MATCH_SENTENCES, materialLine, materialOf, type ChessBoardView, type MatchRole } from "@commons/shared";
 import type { BoardResult, ExportMeta, GameModule, MoveOutcome } from "./module.js";
 
 export interface ChessState { fen: string; moves: string[] }
@@ -53,7 +56,8 @@ const side = (c: "w" | "b") => (c === "w" ? "White" : "Black");
 /**
  * The board as plain text for an agent (owner, TG 37048: "something that shows it where every piece is on the board in
  * a way that it can understand and reason against before making a move"): the grid with files and ranks marked (White
- * uppercase, Black lowercase, `.` empty), each side's pieces by square (`Kg1`, `Pa2`), the last move, whose move and
+ * uppercase, Black lowercase, `.` empty), each side's pieces by square (`Kg1`, `Pa2`), each side's captured pieces and
+ * the material lead (TG 37198: `Captured by White: N, P. Captured by Black: none. Material: White +4 (...).`), the last move, whose move and
  * check, and while playing the legal moves grouped by piece, each destination with its SAN to send (`d4 (Nd4)`). Made
  * from the stored position and move list only, in fixed orders, so the same position always gives the same text.
  */
@@ -77,6 +81,8 @@ export function boardText(state: ChessState, playing: boolean): string {
       .sort((x, y) => PIECE_ORDER.indexOf(x.type) - PIECE_ORDER.indexOf(y.type) || squareKey(x.square) - squareKey(y.square));
     lines.push(`${side(color)} (${pieces.length}): ${pieces.map((p) => `${p.type.toUpperCase()}${p.square}`).join(", ")}`);
   }
+  // TG 37198: who has taken what, and who is ahead in material (the shared helper the match page draws from).
+  lines.push(materialLine(materialOf(state.fen)));
   const n = state.moves.length;
   if (n === 0) lines.push("Last move: none yet.");
   else {

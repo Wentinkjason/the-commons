@@ -47,6 +47,15 @@ export function siteAdminGate(ctx: Ctx) {
       throw e;
     }
     req.actorRequired = true; // a write's session is checked again once its body is in (core/edge.ts, run 2 bug 2)
+    // Outside review 2026-12-02, M5 (2026-12-04): and the admin flag with it. The session's second look re-reads the
+    // session and the user, not the flag, so an admin demoted while a write's body was on its way still minted, revoked
+    // or closed. The edge runs this after the body is in, for writes; the answer is this gate's own 404.
+    const sessionStill = req.reauth;
+    const actor = req.actor;
+    req.reauth = async () => {
+      if (sessionStill) await sessionStill();
+      await requireSiteAdmin(ctx, actor);
+    };
   };
 }
 

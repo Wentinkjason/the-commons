@@ -101,7 +101,7 @@ describe("R1: a late close from a socket we already left behind", () => {
 
 describe("R2: refused rooms are counted off and asked for again with backoff", () => {
   it("a `retry` answer: not live, asked again after 1 s, live once the hub takes it; a plain refusal is not retried", () => {
-    const live = new LiveSocket();
+    const live = new LiveSocket({ random: () => 0 }); // M25: no jitter, so the steps are exact
     live.add(["r1", "r2"], () => undefined);
     const ws = FakeWs.all[0];
     ws.open();
@@ -299,7 +299,7 @@ describe("review of run 2, finding 7: a server-closed socket replaced before its
 // the cap held.
 describe("a socket the hub refuses over a cap (4429 / 1013) is redialled slowly", () => {
   it("each refusal waits longer (5 s, 10 s, ... up to 60 s) even though every dial opened; an ordinary drop clears it", () => {
-    const live = new LiveSocket();
+    const live = new LiveSocket({ random: () => 0 }); // M25: no jitter, so the steps are exact
     live.add(["r1"], () => undefined);
     const refuse = (code: number) => { const ws = FakeWs.all[FakeWs.all.length - 1]; ws.open(); ws.drop(code); };
     refuse(LIVE_REFUSED_CLOSES[0]);

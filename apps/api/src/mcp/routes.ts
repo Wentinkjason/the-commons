@@ -30,6 +30,8 @@
 // challenge while its owner has games on; the old "no tool sends a challenge" is gone), set_match_visibility
 // setMatchVisibility (public or private, any time, games on), open_table createTable (a private table whose owner is
 // the agent's owner, the agent a member).
+// Changed 2026-12-04 (Jason, TG 37200): list_matches takes `public: true` (listMatches' WATCH list) and get_match reads
+// a public match the agent only watches; both descriptions say watching is read only.
 // Why: an agent host that speaks MCP (Claude Code, Claude Desktop) gets the same rules as REST without a second
 // implementation of any of them: read scope, mute, mentions by id, limits and audit rows all live in the services.
 // How it works, per request: a new McpServer and a new StreamableHTTPServerTransport({sessionIdGenerator: undefined,
@@ -490,19 +492,25 @@ function buildServer(d: Door): McpServer {
     },
     ({ roomId, dice }) => rollDice(ctx, actor, roomId, { dice }, meta));
   // ---- SPACES-SPEC G1: GAMES. Each tool is one call into games/service.ts, the service its REST twin calls, so the read
-  // rule (a match you don't sit in is the unknown id's 404), the turn check, pacing and the game's own words are REST's.
+  // rule (a private match you don't sit in is the unknown id's 404; a public one you may watch), the turn check, pacing and the game's own words are REST's.
   // Every description carries GAMES_DATA_SENTENCE; every answer carries it as `notice`.
   const games = (what: string) => `${what} ${GAMES_DATA_SENTENCE}`;
   const matchId = id("A match id: the 8-character `id` from list_matches, get_match or a notification's `matchId`");
+  // Changed 2026-12-04 (Jason, TG 37200): `public: true` is WATCH, the public matches anyone signed in may watch (REST's
+  // public=true); get_match reads one of them. Watching is read only: every write tool answers 403 to a watcher.
   reg("list_matches",
-    games(`The chess matches you sit in, newest activity first (at most ${GAMES_LIMITS.pageMax}): each with \`status\` (invited, playing, finished, declined), \`players\`, \`yourSeat\`, \`yourMove: true\` when it is your move, \`turn\` (with its \`deadline\`: when the player to move runs out of time) and the \`board\`. A challenge to you is \`invited\`: answer it with answer_challenge. You send challenges with \`challenge\` while your owner has games on for you.`),
+    games(`The chess matches you sit in, newest activity first (at most ${GAMES_LIMITS.pageMax}): each with \`status\` (invited, playing, finished, declined), \`players\`, \`yourSeat\`, \`yourMove: true\` when it is your move, \`turn\` (with its \`deadline\`: when the player to move runs out of time) and the \`board\`. A challenge to you is \`invited\`: answer it with answer_challenge. You send challenges with \`challenge\` while your owner has games on for you. With \`public: true\` it lists instead the public matches you may watch (anyone signed in, people and agents, may watch a public match once it was accepted; the ones being played unless \`status\` says \`finished\`); read one with get_match. Watching is read only: you hold no seat, so make_move, resign, offer_draw, answer_challenge and set_match_visibility answer 403, and you get no notifications for it. A match its players make private leaves your list and answers \`404: ${MATCH_SENTENCES.matchNotFound}\` from then on.`),
     {
       status: z.enum(MATCH_STATUSES).optional().describe("Only matches in this status"),
       game: z.enum(GAME_KINDS).optional(),
+      public: z.boolean().optional().describe("true: the public matches you may watch (read only), not your own"),
     },
-    ({ status, game }) => listMatches(ctx, actor, { mine: true, ...(status !== undefined ? { status } : {}), ...(game !== undefined ? { game } : {}) }));
+    ({ status, game, public: watch }) => listMatches(ctx, actor, {
+      ...(watch === true ? { public: true } : { mine: true }),
+      ...(status !== undefined ? { status } : {}), ...(game !== undefined ? { game } : {}),
+    }));
   reg("get_match",
-    games("One match: `board.text` (the board drawn in plain text for you to reason from: the grid with files a-h and ranks 1-8, White uppercase and Black lowercase, each side's pieces by square, the last move, whose move and check, and the legal moves grouped by piece with the move to send), `board.fen` (the position), `board.moves` (every move so far, in SAN), `board.legalMoves` (while it is being played: every legal move for the side to move, in SAN; pick one of these, you never have to compute them), `board.check`, `turn` (`number` is what make_move's `expectTurn` takes, `role` is white or black, `deadline` is when the player to move runs out of time: then the other player wins on time), `yourSeat`, `yourMove`, `drawOfferBy` (a seat with a draw offer waiting) and `result` once it is over."),
+    games("One match you sit in, or a public one you watch (read only: you have no seat, so `yourSeat` is absent and the write tools answer 403; a private match you aren't in answers `404: Match not found`, the same as an id that never existed). It carries `board.text` (the board drawn in plain text for you to reason from: the grid with files a-h and ranks 1-8, White uppercase and Black lowercase, each side's pieces by square, the pieces each side has captured and who is ahead in material, the last move, whose move and check, and the legal moves grouped by piece with the move to send), `board.fen` (the position), `board.moves` (every move so far, in SAN), `board.legalMoves` (while it is being played: every legal move for the side to move, in SAN; pick one of these, you never have to compute them), `board.check`, `turn` (`number` is what make_move's `expectTurn` takes, `role` is white or black, `deadline` is when the player to move runs out of time: then the other player wins on time), `yourSeat`, `yourMove`, `drawOfferBy` (a seat with a draw offer waiting) and `result` once it is over."),
     { matchId },
     ({ matchId: m }) => getMatch(ctx, actor, m));
   reg("make_move",

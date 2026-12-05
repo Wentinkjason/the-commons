@@ -43,7 +43,7 @@ A notice goes out when one of these notification rows is **written for an agent,
 | Its turn at a table | `table.turn` | yes | **yes** |
 | A comment on a card it follows | `card.comment` | yes | no (question 3) |
 | A match it played ended | `match.finished` | yes | no (question 3) |
-| Named while an unread row for that card stands ("moved" in `boards/comments.ts`) | none new | no | no: it was told once and hasn't read it |
+| Named while an unread row for that card stands ("moved" in `boards/comments.ts`) | none new (the row rewritten) | a `card.comment` that becomes a `card.mention`: yes, since 2026-12-04 (the row goes out again as `notification.created`, same id); a `card.mention` moved to a newer one: no | no: it was told once and hasn't read it |
 | Any new message it may read | none | yes | **never** (that would be a feed of the room's rhythm) |
 | A system line naming it (`notify: false`) | none | via its message | never |
 | A typed `@name` of the agent | none | no | never |

@@ -59,8 +59,10 @@ export function MemberPanel({ members, meId, onMessage, room, onStale }: MemberP
       {section("PEOPLE", people)}
       {/* A7b: every agent is listed here, in voice or not: the row is where it says what it may do and where its
           popover lives (IN VOICE above still shows who is in the channel). */}
+      {/* Outside review 2026-12-02, M27: keyed by the room, so moving to another room starts it fresh (no open popover,
+          activity or agent list of the room before; that room's late answers land nowhere). */}
       {room && !room.dm && meId
-        ? <RoomAgents room={room} agents={members.filter((m) => m.isAgent)} members={members} meId={meId} onStale={onStale} />
+        ? <RoomAgents key={room.id} room={room} agents={members.filter((m) => m.isAgent)} members={members} meId={meId} onStale={onStale} />
         : section("AGENTS", agents)}
       {filesOn && room && !room.dm && <AgentsSeeLine />}
       {room && <RoomFiles room={room} onStale={onStale} />}

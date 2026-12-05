@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import { AgentModal } from "./AgentModal";
 import { auditSentence, mergeAuditPages } from "./agent-activity";
+import { formatWhen } from "./when"; // outside review 2026-12-02, M24
 
 const PAGE = 30;
 const when = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -44,7 +45,7 @@ export function AgentActivity({ roomId, roomName, names, onClose }: {
       <ol className="ra-activity" aria-label="Agent activity">
         {rows.map((e) => (
           <li key={e.id} className="ra-activity-row">
-            <time className="ra-rev-when pix" dateTime={e.at}>{when.format(new Date(e.at)).toUpperCase()}</time>
+            <time className="ra-rev-when pix" dateTime={e.at}>{formatWhen(when, e.at).toUpperCase()}</time>
             <span>{auditSentence(e, (id) => names.get(id))}</span>
             {e.count !== undefined && <span className="ra-count pix" aria-label={`${e.count} times`}>×{e.count}</span>}
           </li>

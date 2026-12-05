@@ -13,5 +13,8 @@ const has = (ch: string) => Object.prototype.hasOwnProperty.call(PALETTE, ch);
 
 /** True when at least one cell of `rows` draws a colour. */
 export function hasVisiblePixel(rows: readonly string[] | undefined): boolean {
-  return !!rows?.some((row) => [...row].some((ch) => ch !== TRANSPARENT && has(ch)));
+  // Outside review 2026-12-02, M24: a stored sprite of the wrong shape (rows not a list of strings) is no sprite here,
+  // so Avatar draws its fallback instead of throwing in render (the API also stops handing such a sprite out).
+  if (!Array.isArray(rows)) return false;
+  return rows.some((row) => typeof row === "string" && [...row].some((ch) => ch !== TRANSPARENT && has(ch)));
 }

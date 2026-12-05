@@ -33,7 +33,7 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEve
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { AgentMentionHint } from "./AgentMentionHint"; // test crew run 3: an agent named by hand won't hear it
-import { insertMention as insertAt, matchMembers, mentionQuery, mentionsToSend, remember, track, type Picked } from "./mention-picks";
+import { clampPick, insertMention as insertAt, matchMembers, mentionQuery, mentionsToSend, remember, track, type Picked } from "./mention-picks";
 import { putBack, sendQueue, type Outgoing } from "./composer-sends";
 import { isPicked } from "./composer-draft";
 import { hasPicture, pastedPicture, pictureHandlers } from "./composer-pictures";
@@ -204,6 +204,9 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
   const matches = useMemo(() => (mq ? matchMembers(members, mq.q) : []), [mq?.q, members]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setPick(0); }, [mq?.q]);
+  // Outside review 2026-12-02, M24: the list can shrink under the pick with the query unchanged (someone left the room
+  // while the popup was open), so the pick is read clamped to it: Enter takes the last one there, never `undefined`.
+  const at = clampPick(pick, matches.length);
   useEffect(() => { if (replyTo) ref.current?.focus(); }, [replyTo]);
 
   // Auto-grow; the cap is the CSS max-height (by screen height, UX 12). An empty box stays one line: its placeholder
@@ -257,9 +260,9 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (matches.length > 0) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setPick((p) => (p + 1) % matches.length); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setPick((p) => (p - 1 + matches.length) % matches.length); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertMention(matches[pick]); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); setPick((at + 1) % matches.length); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setPick((at - 1 + matches.length) % matches.length); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); insertMention(matches[at]); return; }
       if (e.key === "Escape") { e.preventDefault(); setDismissed(true); return; }
     }
     // Floating chat (2026-12-04): this Escape is taken (preventDefault), so the floating chat doesn't also shrink on it.
@@ -279,8 +282,8 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
             <li
               key={`${m.type}:${m.id}`}
               role="option"
-              aria-selected={i === pick}
-              className={i === pick ? "on" : ""}
+              aria-selected={i === at}
+              className={i === at ? "on" : ""}
               onMouseDown={(e) => { e.preventDefault(); insertMention(m); }}
               onMouseEnter={() => setPick(i)}
             >

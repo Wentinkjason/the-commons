@@ -12,23 +12,32 @@
 //    move outlined; he taps e7, then e5, and the move waits for the CONFIRM bar ("Move pawn to e5?") until he confirms.
 // 5. Avery's page has e5 live; she types "Nf3" in the typed box (and "Nf6" first, refused with the API's sentence).
 // 6. PGN saves <id>.pgn with the moves; COPY LINK says the link was copied.
-// 6b. (TG 37158, 2026-12-04) Who can watch: Wren watches; Avery's MAKE PRIVATE (beside COPY LINK) puts "Avery made this
-//    match private." on both players' pages and drops it from Wren's WATCH live; Blake's MAKE PUBLIC at 390 (44 px)
-//    brings it back live; Wren's page shows both lines and no switch; private again, Wren's page says "THIS MATCH IS
-//    PRIVATE NOW" live while the players keep the moves and the PGN; public again for the rest.
+// 6b. (TG 37158, 2026-12-04) Who can watch: Wren watches; Avery's MAKE PRIVATE puts "Avery made this match private."
+//    on both players' pages and drops it from Wren's WATCH live; Blake's MAKE PUBLIC at 390 (44 px) brings it back
+//    live; Wren's page shows both lines and no switch; private again, Wren's page says "THIS MATCH IS PRIVATE NOW" live
+//    while the players keep the moves and the PGN; public again for the rest.
 //    Shots games-private-1440.png (Wren), games-visibility-1440.png (Avery's lines).
+//    Changed 2026-12-04 (TG 37198 round): the switch is at the end of the board's tool row (it was beside COPY LINK,
+//    below the board): at 1440 x 900 it is on screen with nothing scrolled, outside the "Board view" group; at 390 it
+//    sits above the board.
+// 6c. (Jason, TG 37198, 2026-12-04: "no way to know who's winning at a glance") Captured pieces: Blake types Qh4 on his
+//    phone, Avery takes it, Nxh4. Avery's line shows Black's queen in the captured strip and "+9", live on Blake's
+//    phone and on Wren's page (a watcher sees it too); Blake's line shows nothing; the API's board.text says "Captured
+//    by White: Q. Captured by Black: none. Material: White +9". Shots games-captured-1440.png (Avery),
+//    games-captured-390.png (Blake).
 // 7. Blake resigns (asked first): "You resigned. Avery won." on his page, "Blake resigned. You won." live on hers.
 // 8. Blake's PLAY tab on Avery's profile lists the match (public, finished).
 // 9. At 344, 390, 768, 1024, 1440 and 1920 px: the lobby and the match page don't scroll sideways; the board is 328 px
 //    at 344 and 374 at 390 (41 and 46 px squares) and 480 at 1024; at 1440 x 900 and 1920 x 1080 it is as big as fits
-//    (games/board-size.ts: over 600 and 800 px) with its tools and both player lines on screen and nothing scrolled; the
+//    (games/board-size.ts: over 600 and 800 px) with its tools (MAKE PUBLIC / MAKE PRIVATE among them, TG 37198 round)
+//    and both player lines on screen and nothing scrolled; the
 //    phone's buttons and fields are 44 px tall. FULL SCREEN at 1440: the board's box is the full-screen element, the
 //    board the biggest square under its tools, its canvas redrawn at that size (drawing buffer = its box x pixel ratio);
 //    Escape leaves and the board is its page size again. Screenshots: games-lobby-{390,1440}.png,
 //    games-match-3d-{390,1440,1920}.png, games-match-fullscreen-1440.png, games-match-flat-{390,1440}.png.
 // 10 (mock, VITE_MOCK on): the lobby holds the seeded matches (YOUR MOVE v Ren, two challenges, the won match, WATCH
-//    Sam v Bolt); the match against Ren shows the Ruy Lopez and "You have 31 h to move"; "Ba4" typed, and the mock agent
-//    Ren answers live; games-mock-390.png.
+//    Sam v Bolt); the match against Ren shows the Ruy Lopez and "You have 31 h to move", its MAKE PUBLIC in the board's
+//    tool row on screen at 390, no captured row yet; "Ba4" typed, and the mock agent Ren answers live; games-mock-390.png.
 // 11 (mock): My agents shows Ren's GAMES setting ("rooms", 44 px on the phone); set to Off, Ren leaves NEW GAME's list.
 // 12 (mock; alone with --drawer): the owner's bug of 2026-12-04, "When I hit the three lines next to Games, the window
 //    darkens and does nothing". A 390 px touch phone with reduced motion OFF, on SwiftShader (a slow GPU, as a phone's
@@ -48,7 +57,7 @@
 // Output: docs/mockups/games-*.png. Prints "GAMES PASS: ..." or "GAMES FAIL: ...".
 // What makes it stale: G3/G4, the classes read here (.games, .match-page, .chess-board[data-mode], .fb-sq[data-square],
 // .confirm-bar, .typed-move, .match-state, .match-clock, .move-san, [data-list], [data-match], .rail-left, .menu-btn,
-// .scrim, .fs-btn), the board's stats (window.__commonsChess.stats(): frames, autoTurn, turning, holds).
+// .scrim, .fs-btn, .board-aside, [data-visibility-switch], .captures[data-captured][data-lead], .material-lead), the board's stats (window.__commonsChess.stats(): frames, autoTurn, turning, holds).
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -56,6 +65,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "./lib/chrome.mjs";
+import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { cutsceneGone, gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 
@@ -64,7 +74,7 @@ const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const apiDir = join(repo, "apps", "api");
 const outDir = join(repo, "docs", "mockups");
 mkdirSync(outDir, { recursive: true });
-const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME = chromePath();
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
@@ -174,6 +184,44 @@ async function tall(page, sel, min, what) {
 }
 const rect = (page, sel) => page.$eval(sel, (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height }; });
 
+/**
+ * TG 37198 round: MAKE PUBLIC / MAKE PRIVATE is in the board's tool row (its `.board-aside`, outside the "Board view"
+ * group) and wholly on screen, below the page's header, with nothing scrolled. Returns its words and box.
+ */
+async function switchOnScreen(page, what) {
+  await page.$eval(".match-body", (e) => { e.scrollTop = 0; });
+  await sleep(100);
+  const s = await page.evaluate(() => {
+    const b = document.querySelector("[data-visibility-switch]");
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return {
+      text: b.textContent.trim(), t: r.top, b: r.bottom, l: r.left, r: r.right, h: r.height, vw: innerWidth, vh: innerHeight,
+      headB: document.querySelector(".match-head").getBoundingClientRect().bottom,
+      inRow: !!b.closest(".board-tools > .board-aside"), inViewGroup: !!b.closest('[aria-label="Board view"]'),
+      scrolled: document.querySelector(".match-body").scrollTop + (document.scrollingElement?.scrollTop ?? 0),
+    };
+  });
+  if (!s) throw new Error(`${what}: no MAKE PUBLIC / MAKE PRIVATE on the page`);
+  if (!s.inRow || s.inViewGroup) throw new Error(`${what}: the switch isn't at the end of the board's tool row: ${JSON.stringify(s)}`);
+  if (s.scrolled !== 0 || s.t < s.headB - 0.5 || s.b > s.vh + 0.5 || s.l < -0.5 || s.r > s.vw + 0.5) {
+    throw new Error(`${what}: the switch isn't on screen with nothing scrolled: ${JSON.stringify(s)}`);
+  }
+  return s;
+}
+
+/** A player line's captured row (TG 37198): its pieces, its lead and its words, or null when it shows nothing. */
+const capturesOn = (page, seat) => page.evaluate((st) => {
+  const c = document.querySelector(`.match-main .player-line[data-seat="${st}"] .captures`);
+  if (!c) return null;
+  const b = c.getBoundingClientRect();
+  return {
+    captured: c.dataset.captured, lead: c.dataset.lead, words: c.getAttribute("aria-label"),
+    sprites: c.querySelectorAll(".captured-tray .piece-sprite").length, leadText: c.querySelector(".material-lead")?.textContent ?? null,
+    h: b.height, line: c.closest(".player-line").getBoundingClientRect().height,
+  };
+}, seat);
+
 /** The match page's state words, clock and moves, read from the page. */
 const pageMatch = (page) => page.evaluate(() => ({
   status: document.querySelector(".match-page")?.getAttribute("data-status"),
@@ -237,7 +285,8 @@ async function measureMatch(page, w, shot) {
       throw new Error(`${w} x ${h}: the board and its controls don't fit on screen (tools ${Math.round(tools.t)}, board ${Math.round(board.t)}-${Math.round(board.b)}, player lines' bottoms ${lines.map(Math.round)}, window ${h})`);
     }
     if (side.l < board.r) throw new Error(`${w} x ${h}: the moves aren't beside the board (${JSON.stringify({ board, side })})`);
-    fit = ` (tools to the bottom player line ${Math.round(tools.t)}-${Math.round(Math.max(...lines))} of ${h})`;
+    const sw = await switchOnScreen(page, `${w} x ${h}`);
+    fit = ` (tools to the bottom player line ${Math.round(tools.t)}-${Math.round(Math.max(...lines))} of ${h}; ${sw.text} at ${Math.round(sw.t)}-${Math.round(sw.b)})`;
   }
   if (board.r > w + 0.5) throw new Error(`${w}px: the board runs off screen ${JSON.stringify(board)}`);
   if (Math.abs(board.w - board.h) > 2) throw new Error(`${w}px: the board isn't square ${JSON.stringify(board)}`);
@@ -481,19 +530,24 @@ async function realFlow(base) {
   const watchRow = `.games [data-list="watch"] [data-match="${mid}"]`;
   await W.page.waitForSelector(watchRow, { timeout: T });
   await W.page.evaluate(() => { window.__noReload = true; });
+  // TG 37198 round: the switch left the actions under the board for the board's tool row, on screen at 1440 x 900.
   const aButtons = await A.page.$$eval(".match-actions button", (bs) => bs.map((b) => b.textContent.trim()));
-  if (aButtons.indexOf("MAKE PRIVATE") !== aButtons.indexOf("COPY LINK") + 1) throw new Error(`Avery's match actions: ${JSON.stringify(aButtons)}`);
+  if (aButtons.some((t) => t.startsWith("MAKE "))) throw new Error(`Avery's match actions still hold the switch: ${JSON.stringify(aButtons)}`);
+  const aSwitch = await switchOnScreen(A.page, "Avery at 1440 x 900");
+  if (aSwitch.text !== "MAKE PRIVATE") throw new Error(`Avery's switch says ${aSwitch.text}`);
   const linesOf = (page) => page.$$eval(".match-lines li", (ls) => ls.map((l) => l.textContent.replace(/\s+/g, " ").trim()));
   const waitLine = (page, text, who) => page.waitForFunction((t) => [...document.querySelectorAll(".match-lines li")].some((l) => l.textContent.includes(t)), { timeout: T }, text)
     .catch(async (e) => { throw new Error(`${who}: waiting for the line "${text}" (${e.message}); lines ${JSON.stringify(await linesOf(page))}`); });
-  await clickText(A.page, ".match-actions button", "MAKE PRIVATE");
+  await clickText(A.page, "[data-visibility-switch]", "MAKE PRIVATE");
   await waitLine(A.page, "Avery made this match private.", "Avery");
   await waitLine(B.page, "Avery made this match private.", "Blake (live)");
   await A.page.waitForFunction(() => [...document.querySelectorAll(".match-facts dd")].some((d) => d.textContent === "Just the players"), { timeout: T });
   await W.page.waitForFunction((sel) => !document.querySelector(sel), { timeout: T }, watchRow)
     .catch((e) => { throw new Error(`Wren's WATCH kept the match after it went private: ${e.message}`); });
   await tall(B.page, "[data-visibility-switch]", 44, "390px MAKE PUBLIC");
-  await clickText(B.page, ".match-actions button", "MAKE PUBLIC");
+  const bSwitch = await switchOnScreen(B.page, "Blake at 390");
+  if (bSwitch.text !== "MAKE PUBLIC" || bSwitch.b > (await rect(B.page, ".chess-board .flat-board")).t) throw new Error(`Blake's switch at 390 isn't above the board: ${JSON.stringify(bSwitch)}`);
+  await clickText(B.page, "[data-visibility-switch]", "MAKE PUBLIC");
   await waitLine(B.page, "Blake made this match public.", "Blake");
   await W.page.waitForSelector(watchRow, { timeout: T }).catch((e) => { throw new Error(`Wren's WATCH never gained the match back live: ${e.message}`); });
   if (!(await W.page.evaluate(() => window.__noReload === true))) throw new Error("Wren's tab reloaded");
@@ -506,7 +560,7 @@ async function realFlow(base) {
   }
   if (await W.page.$("[data-visibility-switch]")) throw new Error("a watcher has the visibility switch");
   await W.page.evaluate(() => { window.__noReload = true; });
-  await clickText(A.page, ".match-actions button", "MAKE PRIVATE");
+  await clickText(A.page, "[data-visibility-switch]", "MAKE PRIVATE");
   await W.page.waitForSelector('[data-went-private="1"]', { timeout: T }).catch(async (e) => {
     throw new Error(`Wren's page never said the match went private (${e.message}): ${await W.page.$eval(".match-page", (p) => p.textContent).catch(() => "no page")}`);
   });
@@ -523,11 +577,47 @@ async function realFlow(base) {
   if (keep.status !== 200 || !/1\. e4 e5 2\. Nf3/.test(keep.text) || (await pageMatch(A.page)).moves.join(" ") !== "e4 e5 Nf3") {
     throw new Error(`the players lost something when it went private: PGN ${keep.status}, Avery's moves ${(await pageMatch(A.page)).moves.join(" ")}`);
   }
-  await clickText(A.page, ".match-actions button", "MAKE PUBLIC");
+  await clickText(A.page, "[data-visibility-switch]", "MAKE PUBLIC");
   await W.page.waitForSelector(".match-page .chess-board", { timeout: T }).catch((e) => { throw new Error(`Wren's page never showed the match again: ${e.message}`); });
   await cutsceneGone(A.page);
   await A.page.screenshot({ path: join(outDir, "games-visibility-1440.png") });
-  log(`6b: Avery's MAKE PRIVATE beside COPY LINK (${aButtons.join(", ")}); the line live on Blake's page; Wren's WATCH lost it live, regained it when Blake made it public at 390 (44 px switch); Wren's lines ${JSON.stringify(wLines.map((l) => l.replace(/ [A-Z][a-z]{2} \d.*$/, "")))}, no switch for a watcher; made private again, Wren's page said "THIS MATCH IS PRIVATE NOW" live (GET 404), the players kept the moves and the PGN; public again, Wren's page showed it`);
+  log(`6b: Avery's MAKE PRIVATE at the end of the board's tool row, on screen at 1440 x 900 with nothing scrolled (${Math.round(aSwitch.t)}-${Math.round(aSwitch.b)} px; the actions under the board are ${aButtons.join(", ")}); Blake's MAKE PUBLIC above his board at 390; the line live on Blake's page; Wren's WATCH lost it live, regained it when Blake made it public at 390 (44 px switch); Wren's lines ${JSON.stringify(wLines.map((l) => l.replace(/ [A-Z][a-z]{2} \d.*$/, "")))}, no switch for a watcher; made private again, Wren's page said "THIS MATCH IS PRIVATE NOW" live (GET 404), the players kept the moves and the PGN; public again, Wren's page showed it`);
+
+  // 6c. Captured pieces and the material lead (Jason, TG 37198): Blake (390, touch) blunders his queen with Qh4, Avery
+  // takes it with Nxh4. Avery's line (seat 0) shows Black's queen in its strip and "+9", on her page, live on Blake's
+  // phone and on Wren's (a watcher: no notification, so her page's 15 s re-read brings it); Blake's line shows nothing.
+  await waitState(B.page, "YOUR MOVE");
+  if (await capturesOn(B.page, 0) || await capturesOn(B.page, 1)) throw new Error("a captured row before any capture");
+  await B.page.type(".typed-move input", "Qh4");
+  await B.page.keyboard.press("Enter");
+  await waitMoves(A.page, 4);
+  await waitState(A.page, "YOUR MOVE");
+  await A.page.type(".typed-move input", "Nxh4");
+  await A.page.keyboard.press("Enter");
+  await waitMoves(A.page, 5);
+  const waitLead = (page, who, ms = T) => page.waitForFunction(() => document.querySelector('.match-main .player-line[data-seat="0"] .captures')?.dataset.lead === "9", { timeout: ms })
+    .catch(async (e) => { throw new Error(`${who}: Avery's line never showed the queen and +9 (${e.message}): ${JSON.stringify(await capturesOn(page, 0))}`); });
+  await waitLead(A.page, "Avery");
+  await waitLead(B.page, "Blake (live)");
+  await waitLead(W.page, "Wren (watching)", 25_000);
+  const want = { captured: "Q", lead: "9", words: "Taken: a queen. Ahead by 9.", sprites: 1, leadText: "+9" };
+  for (const [who, page] of [["Avery", A.page], ["Blake", B.page], ["Wren", W.page]]) {
+    const got = await capturesOn(page, 0);
+    for (const [k, v] of Object.entries(want)) if (got[k] !== v) throw new Error(`${who}: Avery's captured row ${JSON.stringify(got)} (want ${JSON.stringify(want)})`);
+    if (got.line > 32.5) throw new Error(`${who}: Avery's line grew to ${got.line} px with the captured row (the board's size counts 32)`);
+    if (await capturesOn(page, 1)) throw new Error(`${who}: Blake's line shows captures: ${JSON.stringify(await capturesOn(page, 1))}`);
+  }
+  const text = (await api(W.page, "GET", `matches/${mid}`)).body.board.text;
+  if (!text.includes("Captured by White: Q. Captured by Black: none. Material: White +9 (pawn 1, knight 3, bishop 3, rook 5, queen 9).")) {
+    throw new Error(`board.text's material line: ${text.split("\n").find((l) => l.startsWith("Captured")) ?? "(none)"}`);
+  }
+  await A.page.$eval(".match-body", (e) => { e.scrollTop = 0; });
+  await cutsceneGone(A.page);
+  await A.page.screenshot({ path: join(outDir, "games-captured-1440.png") });
+  await B.page.$eval(".match-body", (e) => { e.scrollTop = 0; });
+  await noSideways(B.page, "390 match page with a captured row");
+  await B.page.screenshot({ path: join(outDir, "games-captured-390.png") });
+  log(`6c: Blake's Qh4 taken by Avery's Nxh4: Avery's line shows ${want.words} ("${want.leadText}", one queen sprite) on her page, live on Blake's phone and on Wren's watching page, the line still ${Math.round((await capturesOn(A.page, 0)).line)} px; Blake's line nothing; board.text says "Captured by White: Q. Captured by Black: none. Material: White +9"`);
 
   // 7. Blake resigns.
   await clickText(B.page, ".match-actions button", "RESIGN");
@@ -687,6 +777,9 @@ async function mockFlow(mbase) {
   if (seeded.moves.join(" ") !== "e4 e5 Nf3 Nc6 Bb5 a6" || seeded.clock !== "You have 31 h to move") throw new Error(`the seeded match: ${JSON.stringify(seeded)}`);
   const players = await M.page.$$eval(".player-line", (ls) => ls.map((l) => l.textContent.replace(/\s+/g, " ").trim()));
   if (!players[0].startsWith("Ren") || !players[0].includes("AGENT")) throw new Error(`the players: ${JSON.stringify(players)}`);
+  // TG 37198 round: the switch is above the board on the phone too; the Ruy Lopez to a6 has taken nothing yet.
+  const mSwitch = await switchOnScreen(M.page, "mock 390");
+  if (await M.page.$(".match-main .captures")) throw new Error("the mock's Ruy Lopez shows a captured row (nothing has been taken)");
   await M.page.type(".typed-move input", "Ba4");
   await M.page.keyboard.press("Enter");
   await waitMoves(M.page, 7);
@@ -695,7 +788,7 @@ async function mockFlow(mbase) {
   const after = await pageMatch(M.page);
   await M.page.screenshot({ path: join(outDir, "games-mock-390.png") });
   await noSideways(M.page, "mock match 390");
-  log(`10 (mock): the lobby holds ${JSON.stringify(lobby)}; R3NM4TCH showed the Ruy Lopez and "${seeded.clock}" against ${players[0]}; Ba4 typed, and Ren answered ${after.moves.at(-1)} live (${after.mode} board)`);
+  log(`10 (mock): the lobby holds ${JSON.stringify(lobby)}; R3NM4TCH showed the Ruy Lopez and "${seeded.clock}" against ${players[0]}, ${mSwitch.text} on screen above the board (${Math.round(mSwitch.t)}-${Math.round(mSwitch.b)} px), no captured row; Ba4 typed, and Ren answered ${after.moves.at(-1)} live (${after.mode} board)`);
 
   // 11 (mock): My agents' GAMES setting decides who NEW GAME lists.
   // The mock's state lives in the page: after the first load, move inside the app (a reload would start it afresh).
@@ -729,7 +822,7 @@ try {
     const mbase = await startMock();
     await mockFlow(mbase);
     const ms = await drawerOverBoard(mbase);
-    console.log(`GAMES PASS: GAMES on the spine; NEW GAME (24 h, white, public); the challenge live in Blake's lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the clock live; e2-e4 tapped through the 3D board; FLAT one tap and remembered; tap-tap-CONFIRM at 390 on touch; typed Nf3 (and Nf6 refused); PGN and COPY LINK; resign seen live; the PLAY tab; ${WIDTHS.join(", ")} px with no sideways scroll, the board as big as fits at 1440 x 900 and 1920 x 1080, FULL SCREEN; mock mode's seeded match against Ren with Ren answering, and Ren's GAMES setting on My agents; ☰ over the turning 3D board opened the drawer in ${ms} ms. ${gpuNote}. Shots in ${outDir}`);
+    console.log(`GAMES PASS: GAMES on the spine; NEW GAME (24 h, white, public); the challenge live in Blake's lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the clock live; e2-e4 tapped through the 3D board; FLAT one tap and remembered; tap-tap-CONFIRM at 390 on touch; typed Nf3 (and Nf6 refused); PGN and COPY LINK; MAKE PRIVATE / MAKE PUBLIC in the board's tool row, on screen at 1440 x 900 and above the board at 390; Qh4 taken by Nxh4: the captured queen and +9 on Avery's line (hers, Blake's live, Wren's watching) and in board.text; resign seen live; the PLAY tab; ${WIDTHS.join(", ")} px with no sideways scroll, the board as big as fits at 1440 x 900 and 1920 x 1080, FULL SCREEN; mock mode's seeded match against Ren with Ren answering, and Ren's GAMES setting on My agents; ☰ over the turning 3D board opened the drawer in ${ms} ms. ${gpuNote}. Shots in ${outDir}`);
   }
 } catch (e) {
   failed = true;

@@ -65,6 +65,14 @@ export function matchMembers(members: RoomMember[], q: string): RoomMember[] {
     .slice(0, 6);
 }
 
+/**
+ * The popup's pick as an index into a list of `count` (outside review 2026-12-02, M24): the list can shrink under the
+ * pick while the query stays the same (a member left), so the pick is read clamped; 0 for an empty list.
+ */
+export function clampPick(pick: number, count: number): number {
+  return count > 0 ? Math.min(Math.max(pick, 0), count - 1) : 0;
+}
+
 /** Replace the "@partial" (and the rest of that word) with "@Name " and put the caret after it. */
 export function insertMention(text: string, caret: number, query: { start: number }, m: Pick<RoomMember, "name">): { text: string; caret: number } {
   const after = text.slice(caret);

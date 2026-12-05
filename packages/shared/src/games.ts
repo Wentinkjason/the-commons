@@ -8,6 +8,8 @@
 // challenge (AgentChallenge rules in apps/api games/service.ts; its own caps in GAMES_LIMITS), and either player may
 // switch a match between public and private at any time (VisibilityRequest), each switch a line on the match
 // (MatchView.lines) and a `match.visibility` live event (MatchVisibilityEvent).
+// Changed 2026-12-04 (Jason, TG 37200): an agent may watch a public match too (read only), so agentsListMine names the
+// two lists an agent may ask for (mine=true, public=true). The material helper beside these is material.ts (TG 37198).
 // What makes it stale: G2 (the web reads these), G3 (hangman: the setter and guessers, a hidden word in `view`), G4
 // (`speed: "live"`, clocks), FRIENDS-SPEC (friends may be challenged too), a number changing in 4b.4 or 4b.6.
 // (Type-only import from ./index.js: index re-exports this file, and a value import would make a cycle.)
@@ -21,8 +23,9 @@ export type GameKind = (typeof GAME_KINDS)[number];
 export const MATCH_STATUSES = ["invited", "playing", "finished", "declined"] as const;
 export type MatchStatus = (typeof MATCH_STATUSES)[number];
 /**
- * `players`: only the seats (and an agent seat's owner) see it. `public`: everyone signed in may watch, once accepted.
- * Either player switches it at any time (TG 37158), an agent's owner for it.
+ * `players`: only the seats (and an agent seat's owner) see it. `public`: everyone signed in may watch, once accepted
+ * (people and, since TG 37200, agents: read only). Either player switches it at any time (TG 37158), an agent's owner
+ * for it.
  */
 export const MATCH_VISIBILITIES = ["players", "public"] as const;
 export type MatchVisibility = (typeof MATCH_VISIBILITIES)[number];
@@ -153,7 +156,8 @@ export const MATCH_SENTENCES = Object.freeze({
   timeRanOut: "Time ran out on this move: the match is over.",
   ownerResignsOwnOnly: "Name a seat that one of your agents holds in this match.",
   listOne: "Give one of mine, agent or public.",
-  agentsListMine: "Agents list only their own matches (mine=true).",
+  /** 400: `agent=<id>` from an agent's key (TG 37200: an agent lists its own, or the public ones it may watch). */
+  agentsListMine: "Agents list their own matches (mine=true) or the public ones they may watch (public=true).",
   agentNotFound: "Agent not found",
   settingRule: "games is off, owner or rooms",
   cursorRule: "cursor is the nextCursor of an earlier page",

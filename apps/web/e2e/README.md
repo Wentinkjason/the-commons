@@ -1,7 +1,18 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `webhook.mjs`
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
+when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
+and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
+path; `lib/chrome.test.mjs`). Newest: `games.mjs` steps
+6b, 6c, 9 and 10 (2026-12-04, Jason TG 37198, real API and mock): MAKE PUBLIC / MAKE PRIVATE moved from beside COPY
+LINK to the end of the board's tool row, and `switchOnScreen` asserts it is there (outside the "Board view" group) and
+wholly on screen with nothing scrolled at 1440 x 900 and 1920 x 1080 (3D and flat), above the board at 390 (real and
+mock); new step 6c: Blake types Qh4 on his phone, Avery takes it with Nxh4, and Avery's player line shows Black's queen
+in its captured strip and "+9" (`.captures[data-captured="Q"][data-lead="9"]`, "Taken: a queen. Ahead by 9.") on her
+page, live on Blake's and on Wren's watching page, the line still 32 px, Blake's line nothing, and the API's
+`board.text` says "Captured by White: Q. Captured by Black: none. Material: White +9"; shots
+`games-captured-1440.png`, `games-captured-390.png`. Before them `webhook.mjs`
 (2026-12-04, WEBHOOK-SPEC W2, the WEBHOOK section on My agents, at 344, 390, 768, 1024 and 1440 px. Real API: the
 dev server with a throwaway `WEBHOOK_SEAL_KEY`, one new person and agent per width (the API allows 20 webhook changes an
 hour per person); `http://`, `https://localhost/` and `https://10.0.0.1/` refused under the field in the API's words;

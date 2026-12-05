@@ -39,6 +39,7 @@
 import { isDrawnSystemLine, type Author, type MentionRef, type MessageView, type Room, type RoomMember, type TypingEvent } from "@commons/shared";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
+import { formatWhen } from "./when"; // outside review 2026-12-02, M24: a bad time draws nothing, never throws
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { Composer } from "./Composer";
@@ -80,7 +81,7 @@ function dayLabel(iso: string): string {
   yest.setDate(today.getDate() - 1);
   if (d.toDateString() === today.toDateString()) return "TODAY";
   if (d.toDateString() === yest.toDateString()) return "YESTERDAY";
-  return dayFmt.format(d).toUpperCase();
+  return formatWhen(dayFmt, d).toUpperCase();
 }
 
 /**
@@ -368,7 +369,7 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
                   <div className="msg-head">
                     <NameCardButton who={{ ...m.author, name: shown.name, avatar: shown.avatar }} className="who">{shown.name}</NameCardButton>
                     {m.author.isAgent && <AgentBadge who={m.author} />}
-                    <time className="time" dateTime={m.createdAt}>{timeFmt.format(new Date(m.createdAt))}</time>
+                    <time className="time" dateTime={m.createdAt}>{formatWhen(timeFmt, m.createdAt)}</time>
                     <EditedMark m={m} canSee={modView} members={members} meId={meId} />
                   </div>
                   {editing === m.id && !m.deleted ? (

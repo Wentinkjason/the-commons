@@ -61,6 +61,33 @@ export class LoginLimiter {
     return { allowed: entry.count < this.max, retryAfterSec: Math.ceil((entry.resetAt - t) / 1000) };
   }
 
+  /**
+   * Outside review 2026-12-02, M4: tries under way for `key` that only count once they fail (a bad agent key). peek()
+   * before the work and hit() after a failure let a parallel burst all pass the peek before any of them had failed, so
+   * every one reached the database. reserve() refuses as peek() does, and also when `atOnce` tries for the key are
+   * already under way; settle() ends a try and counts it when it failed. So one burst does at most `atOnce` lookups,
+   * and once they fail the window refuses the rest. A refusal for tries under way says retry in 1 s (the window's end
+   * would be a long wait for keys that may be good); good keys are never counted, only held to `atOnce` at a time.
+   */
+  reserve(key: string, atOnce: number): { allowed: boolean; retryAfterSec: number } {
+    const done = this.peek(key);
+    if (!done.allowed) return done;
+    const under = this.underWay.get(key) ?? 0;
+    if (under >= atOnce) return { allowed: false, retryAfterSec: 1 };
+    this.underWay.set(key, under + 1);
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  /** M4: a reserve()d try is over; `failed` counts it as one hit. Call exactly once per allowed reserve(). */
+  settle(key: string, failed: boolean): void {
+    const under = (this.underWay.get(key) ?? 1) - 1;
+    if (under > 0) this.underWay.set(key, under); else this.underWay.delete(key);
+    if (failed) this.hit(key);
+  }
+
+  /** M4: reserve()d tries not yet settled, per key (empty when none: entries go at zero). */
+  private underWay = new Map<string, number>();
+
   reset(key: string): void {
     this.hits.delete(key);
   }

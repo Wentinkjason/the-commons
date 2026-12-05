@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { gotoReady } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 import { SCENES } from "../src/art/registry.ts";
@@ -40,7 +41,7 @@ const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const mockups = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : undefined;
 const outDir = mkdtempSync(join(tmpdir(), "commons-cutscene-shots-"));
-const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME = chromePath();
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);

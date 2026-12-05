@@ -30,8 +30,12 @@
 //     positions of at most 256 bytes, else dropped. No outgoing frame carries more than 256 KiB (INLINE_MAX).
 //   - No audit row per keystroke (a fold writes doc.edit.live per actor); doc.updated from typing goes out at most once
 //     per doc per 10 s (the first at once, the rest from sweep(), which the app's timer calls).
+//   - Client ids (repair 2026-12-04): a write binds its ids to its sender, and counts the new ones, when it starts, not
+//     when the store answers, so two first writes in flight under one id can't both be stored; a write that stores
+//     nothing gives them back (write(), hold(), letGo()).
 // How to tell it works: docs/socket.test.ts (every test in D2's Tests line by name, with real `ws` sockets and headless
-// Y.Docs), docs/two-typists.timing.test.ts (the measurement D1a left open; runs only with TWO_TYPISTS=1).
+// Y.Docs), docs/socket-writes.test.ts (writes in flight together), docs/two-typists.timing.test.ts (the measurement D1a
+// left open; runs only with TWO_TYPISTS=1).
 // What makes it stale: D3's provider (it speaks these frames; packages/shared holds their types), a second API process
 // (the doc channel must cross processes, live/bus.ts's stub says how; `present` lists only this process's sockets, and
 // client id owners are per process), M2b's person mute (it reaches every update through assertCan with no change here),
@@ -48,7 +52,7 @@ import { limitKey, type Slot } from "../core/limits.js";
 import { HttpError } from "../errors.js";
 import type { BusEvent, DocBusEvent } from "../live/bus.js";
 import type { LiveHub, OpFrame, OpSocket } from "../live/hub.js";
-import { DOC_NOT_FOUND, DOC_RESET, DocBusyError, type DocStore, type StoredChange } from "./store.js";
+import { DOC_NOT_FOUND, DOC_RESET, DocBusyError, type DocStore, type DocWrite, type StoredChange } from "./store.js";
 import { checkUpdate } from "./updates.js";
 import { announceDocUpdated, canEditDoc, docForMember, liveWriteHooks, refuseTextWrite } from "./service.js";
 import { DOC_WRITE_PERSON } from "./limits.js";
@@ -122,6 +126,21 @@ interface Session {
   queue?: unknown[];
 }
 
+/**
+ * Who writes with one Yjs client id in one doc. Bound when a write that uses it starts (before the store's await), so a
+ * second write claiming it for someone else meanwhile is refused; given back when no stored change ever used it.
+ */
+interface ClientOwner {
+  client: number;
+  key: string;
+  /** When it last wrote (an hour unused, it is forgotten); for one never stored, when it was bound and counted. */
+  at: number;
+  /** Writes in flight that use it. */
+  held: number;
+  /** A stored change used it: it stays bound, whatever later writes do. */
+  kept: boolean;
+}
+
 /** One person's socket, from its first doc op until it is gone. */
 interface SockState {
   sock: OpSocket;
@@ -150,7 +169,7 @@ export class DocLive {
   /** Bytes of updates per member and doc, with when (one minute kept). */
   private readonly bytes = new Map<string, { at: number; n: number }[]>();
   /** Who writes with each Yjs client id in each doc, and when it last did (an hour unused, it is forgotten). */
-  private readonly owners = new Map<string, Map<number, { key: string; at: number }>>();
+  private readonly owners = new Map<string, Map<number, ClientOwner>>();
   /** When a member started using a new client id in a doc (one hour kept). */
   private readonly newIds = new Map<string, number[]>();
   /** doc.updated from typing: when it last went out per doc, and the docs owed one. */
@@ -383,6 +402,11 @@ export class DocLive {
   /**
    * One live change, from a socket or POST /docs/:id/updates: the rates, the struct check, client ids, then the store
    * (which asks the sender's rights again under the room lock). Throws HttpError: 400 invalid, 409 epoch or full, 429.
+   * The change's client ids are bound to the sender (and new ones counted) BEFORE the store's await, not after it: two
+   * writes in flight at once (two sockets of a person, a socket and REST, two people) each see the other's claim, so a
+   * second editor's first change under an id still on its way is refused here instead of being stored too (Yjs would
+   * then drop one of the two as already seen), and two writes can't both slip under newClientsPerHour. A write that
+   * stores nothing (refused, or nothing new) gives back the ids it bound, and their count.
    */
   private async write(
     actor: Actor, docId: string, bytes: Uint8Array, opts: { epoch: number; origin?: string },
@@ -397,30 +421,84 @@ export class DocLive {
       if (o && o.key !== key) throw new HttpError(400, OTHER_EDITOR);
       if (!o) fresh.push(c);
     }
-    const spent = this.window(this.bytes, `${key}|${docId}`, now, MINUTE);
+    const counter = `${key}|${docId}`;
+    const spent = this.window(this.bytes, counter, now, MINUTE);
     if (spent.reduce((sum, e) => sum + e.n, 0) + bytes.length > this.limits.bytesPerMinute) throw new HttpError(429, SLOW_DOWN);
-    const started = this.window(this.newIds, `${key}|${docId}`, now, HOUR);
+    const started = this.window(this.newIds, counter, now, HOUR);
     if (started.length + fresh.length > this.limits.newClientsPerHour) throw new HttpError(429, SLOW_DOWN);
     spent.push({ at: now, n: bytes.length });
-    const out = await this.store.applyUpdate(docId, actor, bytes, {
-      epoch: opts.epoch, hooks: liveWriteHooks(this.ctx, actor, docId), ...(opts.origin ? { origin: opts.origin } : {}),
-    });
-    if (out.changed) {
-      this.own(docId, clients, key, now, started);
-      this.typed(docId);
+    const held = this.hold(docId, clients, key, now, started);
+    let out: DocWrite;
+    try {
+      out = await this.store.applyUpdate(docId, actor, bytes, {
+        epoch: opts.epoch, hooks: liveWriteHooks(this.ctx, actor, docId), ...(opts.origin ? { origin: opts.origin } : {}),
+      });
+    } catch (err) {
+      this.letGo(docId, held, false, now);
+      throw err;
     }
+    this.letGo(docId, held, out.changed, now);
+    if (out.changed) this.typed(docId);
     return { version: out.version, epoch: out.epoch };
   }
 
-  /** Bind these client ids to `key` in the doc (new ones counted in `started`), or refresh when they were. */
-  private own(docId: string, clients: number[], key: string, now: number, started?: number[]): void {
+  /**
+   * A write in flight uses these client ids (write() already refused any bound to someone else): each is bound to `key`
+   * now if it wasn't (and counted in `started`, the sender's new ids this hour), and held until letGo. Returns them.
+   */
+  private hold(docId: string, clients: number[], key: string, now: number, started: number[]): ClientOwner[] {
     let owners = this.owners.get(docId);
     if (!owners) this.owners.set(docId, (owners = new Map()));
-    for (const c of clients) {
-      const o = owners.get(c);
-      if (o && o.key !== key) continue;
-      if (!o) started?.push(now);
-      owners.set(c, { key, at: now });
+    const held: ClientOwner[] = [];
+    for (const client of clients) {
+      let o = owners.get(client);
+      if (!o) {
+        o = { client, key, at: now, held: 0, kept: false };
+        owners.set(client, o);
+        started.push(now);
+      }
+      o.held++;
+      held.push(o);
+    }
+    return held;
+  }
+
+  /**
+   * The write that held these ids is over. Stored: they are the sender's for good (and their hour starts again). Not
+   * stored: an id no stored change has used and no other write still holds is free again, and no longer counted.
+   */
+  private letGo(docId: string, held: ClientOwner[], stored: boolean, now: number): void {
+    for (const o of held) {
+      o.held--;
+      if (stored) {
+        o.kept = true;
+        o.at = now;
+        continue;
+      }
+      if (o.kept || o.held > 0) continue;
+      const owners = this.owners.get(docId);
+      if (owners?.get(o.client) !== o) continue; // forgotten meanwhile (sweep)
+      owners.delete(o.client);
+      if (!owners.size) this.owners.delete(docId);
+      const counted = this.newIds.get(`${o.key}|${docId}`);
+      const i = counted?.indexOf(o.at) ?? -1;
+      if (i >= 0) counted!.splice(i, 1);
+    }
+  }
+
+  /** The server's own change (a PUT, a restore): its client ids are the server's, unless an editor holds one already. */
+  private ownForServer(docId: string, clients: number[], now: number): void {
+    let owners = this.owners.get(docId);
+    if (!owners) this.owners.set(docId, (owners = new Map()));
+    for (const client of clients) {
+      const o = owners.get(client);
+      if (o && o.key !== SERVER) continue;
+      if (o) {
+        o.at = now;
+        o.kept = true;
+      } else {
+        owners.set(client, { client, key: SERVER, at: now, held: 0, kept: true });
+      }
     }
   }
 
@@ -538,7 +616,7 @@ export class DocLive {
   private stored(c: StoredChange): void {
     if (!c.origin) {
       try {
-        this.own(c.docId, checkUpdate(c.update).clients, SERVER, msOf(this.ctx));
+        this.ownForServer(c.docId, checkUpdate(c.update).clients, msOf(this.ctx));
       } catch {
         /* the server's own change always passes; if not, nothing is bound */
       }
@@ -643,7 +721,7 @@ export class DocLive {
     for (const [k, list] of this.bytes) if (!list.some((e) => now - e.at < MINUTE)) this.bytes.delete(k);
     for (const [k, list] of this.newIds) if (!list.some((at) => now - at < HOUR)) this.newIds.delete(k);
     for (const [docId, owners] of this.owners) {
-      for (const [c, o] of owners) if (now - o.at >= HOUR) owners.delete(c);
+      for (const [c, o] of owners) if (o.held === 0 && now - o.at >= HOUR) owners.delete(c);
       if (!owners.size) this.owners.delete(docId);
     }
     await Promise.all(due.map((docId) => announceDocUpdated(this.ctx, docId)));

@@ -75,9 +75,15 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
   // The room's standing over every agent (owner and mods): who set what, and the held ones. Re-read when the room's
   // agents change (a join, a leave, a member.updated) and after a settings save.
   const agentKey = agents.map((a) => `${a.id}:${JSON.stringify(a.agent)}`).join("|");
+  // Outside review 2026-12-02, M27: only the newest read's answer is shown. Two reads in flight (a join and a reconnect,
+  // say) could answer out of order and leave the older list on screen. (MemberPanel also mounts this keyed by the room,
+  // so another room's late answer lands in an unmounted component and goes nowhere.)
+  const loads = useRef(0);
+  useEffect(() => () => { loads.current++; }, []);
   const loadStates = useCallback(() => {
+    const mine = ++loads.current;
     if (!mod) { setStates([]); return; }
-    api.listRoomAgents(room.id).then(setStates).catch(() => undefined);
+    api.listRoomAgents(room.id).then((s) => { if (loads.current === mine) setStates(s); }).catch(() => undefined);
   }, [mod, room.id]);
   useEffect(() => { loadStates(); }, [loadStates, agentKey, saved]);
   // A held agent's change (an UNBLOCK in another mod's tab) publishes no live event: re-read after a reconnect and when

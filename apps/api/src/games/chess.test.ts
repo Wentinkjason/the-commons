@@ -2,6 +2,8 @@
 // answers (taken in SAN, the shape refusal that never echoes, the position's refusal that names the move), every board
 // ending chess.js decides (checkmate either way, stalemate, threefold repetition, the fifty-move rule, insufficient
 // material), the view (legal moves only while playing), the PGN (tags escaped), and replay giving the same state.
+// Changed 2026-12-04 (Jason, TG 37198): board.text's material line (captured pieces and the lead), right after the
+// pieces, including Black ahead and a promotion.
 // Why: the server is the referee; this is the referee's rulebook, tested without a database.
 // How to tell it works: `npm test -w apps/api -- games/chess`.
 // What makes it stale: a chess.js upgrade (its parser and its endings), G4 (a flag fall).
@@ -119,6 +121,23 @@ describe("games/chess.ts", () => {
     expect(chess.view(play(["f3", "e5", "g4", "Qh4#"]), false).text).toContain("White is checkmated.");
     expect(chess.view(chess.initial(), false).text).toContain("Last move: none yet.");
     expect(chess.view(play(["e4", "e5", "Nf3", "Nc6"]), false).text).toContain("Last move: 2... Nc6 (Black).");
+  });
+
+  it("board.text's material line (TG 37198): each side's captures and the lead, right after the pieces, in fixed words", () => {
+    const scale = "(pawn 1, knight 3, bishop 3, rook 5, queen 9)";
+    const lineAfterPieces = (s: ChessState) => {
+      const lines = chess.view(s, true).text.split("\n");
+      return lines[lines.findIndex((l) => l.startsWith("Black (")) + 1];
+    };
+    expect(lineAfterPieces(chess.initial())).toBe(`Captured by White: none. Captured by Black: none. Material: even ${scale}.`);
+    expect(lineAfterPieces(play(["e4", "d5", "exd5"]))).toBe(`Captured by White: P. Captured by Black: none. Material: White +1 ${scale}.`);
+    expect(lineAfterPieces(play(["e4", "e5", "Nf3", "Qh4", "Nxh4"]))).toBe(`Captured by White: Q. Captured by Black: none. Material: White +9 ${scale}.`);
+    // Black ahead: 1. e4 d5 2. exd5 Qxd5 3. Nc3 Qxg2 4. Nb5 Qxh1 (a pawn for two pawns and a rook).
+    expect(lineAfterPieces(play(["e4", "d5", "exd5", "Qxd5", "Nc3", "Qxg2", "Nb5", "Qxh1"])))
+      .toBe(`Captured by White: P. Captured by Black: R, P, P. Material: Black +6 ${scale}.`);
+    // A promotion counts as what the pawn became: White took a knight and two pawns and made a queen.
+    expect(lineAfterPieces(play(["h4", "g5", "hxg5", "h6", "gxh6", "Nf6", "h7", "Ng8", "hxg8=Q"])))
+      .toBe(`Captured by White: N, P, P. Captured by Black: none. Material: White +13 ${scale}.`);
   });
 
   it("onTime: the one who moved last wins on time, unless they can't possibly checkmate (then a draw)", () => {

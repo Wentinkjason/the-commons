@@ -58,7 +58,9 @@
 //     it to exactly the agent sockets that may see the card (boards/live.ts commentVisibility, which also cuts
 //     `mentions` to the agent's own id); a delete's event is also addressed to the members it just stopped addressing
 //     (a tombstone with no text: how an agent holding that comment learns it is gone). Then card.updated for a post or
-//     a delete, then notification.created to each notified member's own sockets. No room line.
+//     a delete, then notification.created to each notified member's own sockets: the new rows, and a card.comment
+//     moved to a card.mention again under its own id (since 2026-12-04), so an open bell replaces it and an agent's
+//     wait wakes. No room line.
 //   - The notification's view: open (room, board, card number, title cut to 140, the comment it points at with `by`
 //     and an excerpt of its current text; see commentNoticeViews for which comment and whose name) only while the
 //     reader is a member, the room is not deleted and the card is visible to the reader; otherwise {id, kind,
@@ -314,6 +316,11 @@ const uniqueMembers = (list: readonly Actor[]): Actor[] => [...new Map(list.map(
 /**
  * Of `targets`, the member keys that already hold an unread card.mention or card.comment for this card, each with that
  * row's id and kind (there is at most one per target and card).
+ * The rows are read FOR UPDATE (repair 2026-12-04), so each one found unread stays unread until this comment commits:
+ * a mark-read takes no board lock, and one committing between this read and the commit left a moved mention written
+ * into a row already read (it never showed unread) or a follower with no unread row for the new comment. Under the
+ * lock a mark-read in flight is waited for, and READ COMMITTED reads its row again: read, it is left out here and the
+ * member gets a fresh row. LOCK ORDER (core/common.ts): after the board lock; step 4's rows, taken in id order.
  */
 async function alreadyTold(tx: Tx, cardId: string, targets: readonly Actor[]): Promise<Map<string, { id: string; kind: string }>> {
   const userIds = targets.filter((t) => t.type === "user").map((t) => t.id);
@@ -329,7 +336,9 @@ async function alreadyTold(tx: Tx, cardId: string, targets: readonly Actor[]): P
         ...(userIds.length ? [inArray(notifications.userId, userIds)] : []),
         ...(agentIds.length ? [inArray(notifications.agentId, agentIds)] : []),
       ),
-    ));
+    ))
+    .orderBy(asc(notifications.id))
+    .for("update");
   return new Map(rows.flatMap((r) => {
     const key = r.userId ? `user:${r.userId}` : r.agentId ? `agent:${r.agentId}` : undefined;
     return key ? [[key, { id: r.id, kind: r.kind }] as const] : [];
@@ -477,11 +486,23 @@ export async function createComment(
     // reading "commented on", would otherwise miss that they were asked (review 2026-12-03, B6 decision 3).
     const moved = [...mentioned.keys()].flatMap((k) => {
       const row = told.get(k);
-      return row ? [row.id] : [];
+      return row ? [row] : [];
     });
-    if (moved.length) {
-      await tx.update(notifications).set({ kind: "card.mention", payload }).where(inArray(notifications.id, moved));
-    }
+    // Only a row still unread is moved (alreadyTold's lock keeps them so; this keeps a read row from ever being
+    // rewritten), and a member whose row was not moved gets a fresh one below.
+    const movedRows: NotificationRow[] = moved.length
+      ? await tx.update(notifications).set({ kind: "card.mention", payload })
+          .where(and(inArray(notifications.id, moved.map((r) => r.id)), isNull(notifications.readAt))).returning()
+      : [];
+    const stillUnread = new Set(movedRows.map((r) => r.id));
+    for (const [k, row] of told) if (!stillUnread.has(row.id) && moved.includes(row)) told.delete(k);
+    // A card.comment that became a card.mention is news: the member was told someone commented, never that they were
+    // asked. It goes out after commit like a created row, the same id again, so an open bell replaces it and an agent's
+    // wait wakes (repair 2026-12-04: nothing was published for it, so the mention reached no socket and no wait). A
+    // card.mention moved to a newer mention is not: they were told they were mentioned here and haven't read it (B6's
+    // "only a new notification wakes a wait", chat/wait-notifications.test.ts; WEBHOOK-SPEC's table says the same).
+    const wasComment = new Set(moved.filter((r) => r.kind === "card.comment").map((r) => r.id));
+    const nowMentions = movedRows.filter((r) => wasComment.has(r.id));
     const created: NotificationRow[] = [];
     if (fresh([...mentioned.values()]).length) {
       created.push(...(await addressMembers(tx, ctx, actor, fresh([...mentioned.values()]), { kind: "card.mention", payload })).created);
@@ -492,11 +513,11 @@ export async function createComment(
     const [bumped] = await tx.update(cards).set({ rev: updated.rev }).where(eq(cards.id, c.id)).returning();
     if (!bumped) throw new HttpError(404, CARD_NOT_FOUND);
     await audit(tx, ctx, actor, "comment.create", meta, c.roomId, `comment:${made.id}`);
-    return { comment: made, card: bumped, created };
+    return { comment: made, card: bumped, created, moved: nowMentions };
   }).catch(slot.failed);
   await announceComment(ctx, "comment.created", out.comment, out.card);
   await announce(ctx, "card.updated", out.card).catch(() => undefined);
-  await publishCreated(ctx, out.created);
+  await publishCreated(ctx, [...out.moved, ...out.created]);
   return (await commentViews(ctx.db, actor, [out.comment]))[0];
 }
 

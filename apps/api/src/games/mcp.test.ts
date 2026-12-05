@@ -4,6 +4,8 @@
 // unknown or unreadable match is "404: Match not found"; every games tool's description carries the data sentence.
 // Changed 2026-12-04 (TG 37126 / 37158): `challenge` sends one (its description says whom it reaches), and
 // `set_match_visibility` switches who can watch, each with REST's answers.
+// Changed 2026-12-04 (Jason, TG 37200): an agent watches a public match over MCP (`list_matches(public: true)`,
+// `get_match`), read only (every write tool's 403), never a private one, gone once it is made private.
 // Why: an agent host on MCP gets the same referee as REST: one service, no second implementation.
 // How to tell it works: `npm test -w apps/api -- games/mcp`.
 // What makes it stale: a tool renamed or added in mcp/routes.ts, G3 (hangman's tools), G4 (live speed).
@@ -124,5 +126,53 @@ describe("the MCP games tools (SPACES-SPEC G1)", () => {
     const theirs = await challenge(mate, { type: "user", id: other.id });
     for (const id of [theirs.id, "ZZZZZZZZ"]) expect(await call(bot.key, "get_match", { matchId: id })).toMatchObject({ isError: true, text: "404: Match not found" });
     expect((await call(bot.key, "list_matches", {})).json.matches.map((x: MatchView) => x.id)).toEqual([m.id]);
+  });
+
+  it("TG 37200: an agent watches a public match over MCP (list_matches public, get_match), read only; a private one is the 404", async () => {
+    const { mate, bot } = await scene();
+    const other = await person(app, `Mcp Watch Other ${n}`);
+    await roomWith(mate, [other]);
+    const pub = await challenge(mate, { type: "user", id: other.id }, { visibility: "public", options: { color: "white" } });
+    const priv = await challenge(other, { type: "user", id: mate.id }, {});
+    // Not yet accepted: nothing to watch.
+    expect(await call(bot.key, "get_match", { matchId: pub.id })).toMatchObject({ isError: true, text: `404: ${S.matchNotFound}` });
+    expect((await other.req("POST", `matches/${pub.id}/accept`)).statusCode).toBe(200);
+    expect((await mate.req("POST", `matches/${priv.id}/accept`)).statusCode).toBe(200);
+    await mate.req("POST", `matches/${pub.id}/moves`, { move: "e4", expectTurn: 1 });
+    // The descriptions say an agent may watch, and that watching is read only.
+    const res = await app.inject({
+      method: "POST", url: MCP_PATH,
+      headers: { authorization: `Bearer ${bot.key}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    const tools = res.json().result.tools as { name: string; description: string; inputSchema: { properties: Record<string, unknown> } }[];
+    const lm = tools.find((x) => x.name === "list_matches")!;
+    const gm = tools.find((x) => x.name === "get_match")!;
+    expect(lm.inputSchema.properties).toHaveProperty("public");
+    for (const d of [lm.description, gm.description]) {
+      expect(d).toContain("watch");
+      expect(d).toContain("read only");
+    }
+    // WATCH over MCP: the public match is there, the private one isn't; its own list is still its own.
+    const watch = await call(bot.key, "list_matches", { public: true });
+    expect(watch.json.matches.map((x: MatchView) => x.id)).toContain(pub.id);
+    expect(watch.json.matches.map((x: MatchView) => x.id)).not.toContain(priv.id);
+    expect(watch.json.notice).toBe(GAMES_DATA_SENTENCE);
+    expect((await call(bot.key, "list_matches", {})).json.matches).toEqual([]);
+    const got = await call(bot.key, "get_match", { matchId: pub.id });
+    expect(got.json).toMatchObject({ id: pub.id, visibility: "public", status: "playing", moveCount: 1, notice: GAMES_DATA_SENTENCE });
+    expect(got.json.yourSeat).toBeUndefined();
+    expect(got.json.board.text).toBe(((await other.req("GET", `matches/${pub.id}`)).json() as MatchView).board.text);
+    // Read only: the writes are REST's refusals for someone with no seat.
+    expect(await call(bot.key, "make_move", { matchId: pub.id, move: "e5", expectTurn: 2 })).toMatchObject({ isError: true, text: `403: ${S.notYourMove}` });
+    expect(await call(bot.key, "resign", { matchId: pub.id })).toMatchObject({ isError: true, text: `403: ${S.notAPlayer}` });
+    expect(await call(bot.key, "offer_draw", { matchId: pub.id })).toMatchObject({ isError: true, text: `403: ${S.notAPlayer}` });
+    expect(await call(bot.key, "answer_challenge", { matchId: pub.id, accept: true })).toMatchObject({ isError: true, text: `403: ${S.notChallenged}` });
+    expect(await call(bot.key, "set_match_visibility", { matchId: pub.id, visibility: "players" })).toMatchObject({ isError: true, text: `403: ${S.notAPlayer}` });
+    expect(await call(bot.key, "get_match", { matchId: priv.id })).toMatchObject({ isError: true, text: `404: ${S.matchNotFound}` });
+    // Made private: gone at the next read, as for a person watching.
+    await mate.req("PATCH", `matches/${pub.id}`, { visibility: "players" });
+    expect(await call(bot.key, "get_match", { matchId: pub.id })).toMatchObject({ isError: true, text: `404: ${S.matchNotFound}` });
+    expect((await call(bot.key, "list_matches", { public: true })).json.matches.map((x: MatchView) => x.id)).not.toContain(pub.id);
   });
 });

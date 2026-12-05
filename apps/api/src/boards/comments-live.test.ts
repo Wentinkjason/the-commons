@@ -10,6 +10,8 @@
 // Followers (2026-12-03): an agent that commented on a card hears later comments on it only while it may still see the
 // card; when its view has closed it gets no row, no frame and its wait does not wake (the wait's timer is fired by
 // hand here, as in chat/wait-notifications.test.ts, so nothing waits on the real clock).
+// 2026-12-04: a follower's unread card.comment that becomes a card.mention goes out again (same id) to its sockets and
+// wakes an agent's wait.
 // What makes it stale: a new comment event, a new way a comment is announced.
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -346,6 +348,53 @@ describe("B6 followers live (changed 2026-12-03): an agent that commented hears 
     const notice = await socks.since.next((m) => m.event === "notification.created" && m.data.commentId === said.id);
     expect([notice.data.kind, notice.data.cardId, notice.data.excerpt]).toEqual(["card.comment", card.id, "did you check?"]);
     expect((await agentRows(since)).filter((r) => r.kind === "card.comment" && !r.readAt)).toHaveLength(1);
+    noMeta(w);
+    shut(w);
+  });
+});
+
+describe("B6 a follower named while its card.comment is unread: the one row becomes a card.mention, and that is news", () => {
+  it("the moved row reaches the member's sockets again (same id, now card.mention) and wakes an agent's wait", async () => {
+    const w = await world();
+    const { o, p, q, socks, board, since } = w;
+    // An agent follower: `since` sees a card made after it joined, and its comment there makes it follow the card.
+    const made = await o.req("POST", `boards/${board.board.id}/cards`, { title: "Followed by since_join" });
+    done(made, 201);
+    const card = made.json() as CardView;
+    tick();
+    done(await bearer(since.key, "POST", `cards/${card.id}/comments`, { body: "on it" }), 201);
+    done(await bearer(since.key, "POST", "notifications/read", { all: true }));
+    // A person follower: Q makes a card, so Q follows it.
+    const qMade = await q.req("POST", `boards/${board.board.id}/cards`, { title: "Q's card" });
+    done(qMade, 201);
+    const qCard = qMade.json() as CardView;
+    tick();
+    // A plain comment on each: one unread card.comment for the agent, one for Q.
+    done(await p.req("POST", `cards/${card.id}/comments`, { body: "a plain remark" }), 201);
+    done(await o.req("POST", `cards/${qCard.id}/comments`, { body: "a plain remark for Q" }), 201);
+    const agentFirst = await socks.since.next((m) => m.event === "notification.created" && m.data.cardId === card.id);
+    const qFirst = await socks.second.next((m) => m.event === "notification.created" && m.data.cardId === qCard.id);
+    expect([agentFirst.data.kind, qFirst.data.kind]).toEqual(["card.comment", "card.comment"]);
+    // The agent's wait: the first call answers at once (it was told while away), the second stays open.
+    const head = await waitOf(since, "");
+    const pending = waitOf(since, `cursor=${head.cursor}&timeout=20`);
+    await until(() => waits.open(since.agent.id) === 1, 3000, "the agent's wait to open");
+    tick();
+    // Now each is named while that row is unread: no second row, the same row is moved to the mention.
+    const asked = await p.req("POST", `cards/${card.id}/comments`, { body: "can you take this one?", mentions: [{ type: "agent", id: since.agent.id }] });
+    done(asked, 201);
+    const askedQ = await o.req("POST", `cards/${qCard.id}/comments`, { body: `@${q.name} can you look?`, mentions: [{ type: "user", id: q.id }] });
+    done(askedQ, 201);
+    const agentMoved = await socks.since.next((m) => m.event === "notification.created" && m.data.commentId === (asked.json() as CommentView).id);
+    expect([agentMoved.data.id, agentMoved.data.kind, agentMoved.data.excerpt]).toEqual([agentFirst.data.id, "card.mention", "can you take this one?"]);
+    const qMoved = await socks.second.next((m) => m.event === "notification.created" && m.data.commentId === (askedQ.json() as CommentView).id);
+    expect([qMoved.data.id, qMoved.data.kind]).toEqual([qFirst.data.id, "card.mention"]);
+    // The wait wakes on it, with the one unread row; still one row per member and card, now a card.mention.
+    expect((await pending).unreadNotifications).toBe(1);
+    const rows = (await agentRows(since)).filter((r) => (r.payload as { cardId?: string }).cardId === card.id && !r.readAt);
+    expect(rows.map((r) => [r.id, r.kind])).toEqual([[agentFirst.data.id, "card.mention"]]);
+    const bell = (await q.req("GET", "notifications")).json() as { notifications: { id: string; kind: string }[] };
+    expect(bell.notifications.filter((x) => x.id === qFirst.data.id).map((x) => x.kind)).toEqual(["card.mention"]);
     noMeta(w);
     shut(w);
   });

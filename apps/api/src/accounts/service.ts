@@ -26,7 +26,7 @@ import { burnVerify, hashPassword, PasswordWork, sharedPasswordWork, verifyPassw
 import { createSession, deleteSession, type UserRow } from "./sessions.js";
 import { parseAvatar, serializeAvatar } from "./avatar.js";
 import { HttpError } from "../errors.js";
-import { claimName, type NameGate } from "../core/names.js";
+import { claimName, NAME_INVISIBLE, type NameGate } from "../core/names.js";
 import { recordSiteInviteUse, takeSiteInvite } from "../beta/site-invites.js";
 import { nowOf, stamp, type Clocked } from "../core/clock.js";
 
@@ -70,10 +70,18 @@ export function signupEmail(raw: string): string {
 }
 
 /** A display name as stored: trimmed, then 1..DISPLAY_NAME_MAX UTF-16 units. Character rules are nameCharsProblem's. */
+/**
+ * Sign-up's display name, checked whole before any argon2 work or invite lookup. Outside review 2026-12-02, M3
+ * (2026-12-04): the character rules (core/names.ts claimName's: "@", bidi controls, odd spaces, nothing visible) are
+ * asked here too, with claimName's own words, so a name claimName would refuse costs no hash and takes no code.
+ */
 export function displayNameOf(raw: string): string {
   const name = raw.trim();
   if (!name) throw new AccountError(400, NAME_EMPTY);
   if (name.length > DISPLAY_NAME_MAX) throw new AccountError(400, NAME_LONG);
+  const bad = nameCharsProblem(name);
+  if (bad) throw new AccountError(400, bad);
+  if (!nameKey(name)) throw new AccountError(400, NAME_INVISIBLE);
   return name;
 }
 

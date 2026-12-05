@@ -101,6 +101,12 @@ export const SESSION_ENDED_CLOSE = 4001;
 export const LIVE_REFUSED_CLOSES: readonly number[] = [4429, 1013];
 export const REFUSED_RETRY_MS = 5_000;
 export const REFUSED_RETRY_MAX_MS = 60_000;
+/**
+ * Outside review 2026-12-02, M25: every LiveSocket wait before dialling or asking again is its step plus up to this
+ * share of it, at random (0 to 30% more), so the tabs an API restart dropped all at once don't all dial back in the
+ * same millisecond. A step is never shortened, so "not before N ms" still holds.
+ */
+export const LIVE_JITTER_SHARE = 0.3;
 
 export { ApiRequestError };
 
@@ -258,29 +264,67 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
 
 // ---------------------------------------------------------------- HTTP implementation
 
+/**
+ * Outside review 2026-12-02, M26: how long one API request may take before the web gives up on it (the API cuts any
+ * request at 30 s itself: apps/api core/edge.ts REQUEST_TIMEOUT_MS). Without it a dropped connection left the boot,
+ * a session check or a form waiting for ever.
+ */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** M26: the sentence for a request that ran past REQUEST_TIMEOUT_MS (status 0: no answer came). */
+export const TIMED_OUT = "The server took too long to answer. Try again.";
+/** M26: a proxy's own error page (502, 503, 504 that isn't the API's JSON): the API is down or restarting. */
+export const SERVER_AWAY = "The server isn't answering right now. Try again in a moment.";
+/** M26: any other answer that isn't the API's JSON (an HTML page where JSON should be). */
+export const UNREADABLE = "The server's answer couldn't be read. Try again.";
+
+/** M26: the error for a failed answer whose body isn't the API's JSON (a proxy's HTML page; over HTTP/2 no status text). */
+function notJsonError(status: number): ApiRequestError {
+  const words = status === 502 || status === 503 || status === 504 ? SERVER_AWAY : UNREADABLE;
+  return new ApiRequestError(status, words, words);
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   if (method !== "GET" && method !== "HEAD") headers["X-Commons"] = "1";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(API_BASE + path, {
-    method,
-    headers,
-    credentials: "include",
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    let code = res.statusText || "error";
-    let message: string | undefined;
+  // M26: an AbortController on a plain timer (not AbortSignal.timeout), so the tests' fake timers drive it too.
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    let res: Response;
     try {
-      const j = (await res.json()) as { error?: string; message?: string };
-      code = j.error ?? code;
-      message = j.message;
-    } catch { /* non-JSON error body */ }
-    throw new ApiRequestError(res.status, code, message);
+      res = await fetch(API_BASE + path, {
+        method,
+        headers,
+        credentials: "include",
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: ctl.signal,
+      });
+    } catch (e) {
+      if (ctl.signal.aborted) throw new ApiRequestError(0, TIMED_OUT, TIMED_OUT);
+      throw e; // a network error, as before (a TypeError: callers treat it as "no answer, try again")
+    }
+    const text = await res.text().catch((e: unknown) => {
+      if (ctl.signal.aborted) throw new ApiRequestError(0, TIMED_OUT, TIMED_OUT);
+      throw e;
+    });
+    if (!res.ok) {
+      let j: { error?: unknown; message?: unknown } | null | undefined;
+      try { j = text ? JSON.parse(text) : undefined; } catch { j = undefined; }
+      // A body that isn't the API's { error }: a proxy's page. Its status text, when there is one, says nothing a person
+      // can act on, and over HTTP/2 there is none (the literal "error" used to be shown).
+      if (typeof j?.error !== "string") throw notJsonError(res.status);
+      throw new ApiRequestError(res.status, j.error, typeof j.message === "string" ? j.message : undefined);
+    }
+    if (res.status === 204 || !text) return undefined as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw notJsonError(res.status); // M26: a 200 that isn't JSON (the web app's own page): a sentence, not a SyntaxError
+    }
+  } finally {
+    clearTimeout(timer);
   }
-  if (res.status === 204) return undefined as T;
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 const enc = encodeURIComponent;
@@ -352,6 +396,38 @@ export class LiveSocket {
   private retryRooms = new Set<string>();
   private retryTimer?: ReturnType<typeof setTimeout>;
   private retryTries = 0;
+  /**
+   * Outside review 2026-12-02, M25: the one pending redial. It was a bare setTimeout nobody kept, so each failed dial
+   * (and each room click while offline, which dials at once) started another chain of redials; now a new dial or a new
+   * wait cancels the old one, and the last handler leaving or the page going away cancels it.
+   */
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private readonly random: () => number;
+
+  /** `random` (tests pin it): where in LIVE_JITTER_SHARE each wait lands. */
+  constructor(opts: { random?: () => number } = {}) {
+    this.random = opts.random ?? Math.random;
+  }
+
+  /** M25: `ms` plus 0 to LIVE_JITTER_SHARE of it. */
+  private jittered(ms: number): number {
+    return ms + Math.floor(ms * LIVE_JITTER_SHARE * this.random());
+  }
+
+  private cancelRedial() {
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+  }
+
+  /** M25: a frame on `ws`, or false when the socket refused it (closing, or anything else a browser throws). */
+  private sendOn(ws: WebSocket, frame: unknown): boolean {
+    try {
+      ws.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   private stopRetries() {
     clearTimeout(this.retryTimer);
@@ -364,7 +440,7 @@ export class LiveSocket {
   private scheduleRetry(ws: WebSocket, ids: string[]) {
     ids.forEach((id) => this.retryRooms.add(id));
     if (this.retryTimer || !this.retryRooms.size) return;
-    const delay = SUBSCRIBE_RETRY_DELAYS[Math.min(this.retryTries++, SUBSCRIBE_RETRY_DELAYS.length - 1)];
+    const delay = this.jittered(SUBSCRIBE_RETRY_DELAYS[Math.min(this.retryTries++, SUBSCRIBE_RETRY_DELAYS.length - 1)]);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
@@ -395,13 +471,14 @@ export class LiveSocket {
 
   private sendSubscribe(ws: WebSocket, roomIds: string[]) {
     for (const part of chunks(roomIds)) {
-      part.forEach((r) => this.pending.set(r, (this.pending.get(r) ?? 0) + 1));
-      ws.send(JSON.stringify({ op: "subscribe", roomIds: part }));
+      // M25: counted as waiting only when the frame went out (a refused send leaves nothing to wait for; the socket's
+      // close follows and the next open subscribes everything again).
+      if (this.sendOn(ws, { op: "subscribe", roomIds: part })) part.forEach((r) => this.pending.set(r, (this.pending.get(r) ?? 0) + 1));
     }
   }
 
   private sendUnsubscribe(ws: WebSocket, roomIds: string[]) {
-    for (const part of chunks(roomIds)) ws.send(JSON.stringify({ op: "unsubscribe", roomIds: part }));
+    for (const part of chunks(roomIds)) this.sendOn(ws, { op: "unsubscribe", roomIds: part });
   }
 
   private connect() {
@@ -409,6 +486,7 @@ export class LiveSocket {
     // page went away (pageHidden) and dials again only if it comes back (pageShown).
     if (this.ended || this.hidden || this.handlers.size === 0) return;
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
+    this.cancelRedial(); // M25: this dial replaces any redial still waiting (one chain, never one per failed dial)
     // Replacing a socket that is closing or closed but whose close event hasn't run (the hub or a proxy closed it, and
     // a new subscriber came first): R1 makes that late close a no-op, so the gap is counted here, and the new socket's
     // open runs the reconnect listeners (room list reload, bell re-read). Review of run 2, finding 7. A socket we
@@ -538,6 +616,7 @@ export class LiveSocket {
       }
       if (this.closedByUs || this.handlers.size === 0) return;
       this.dropped = true;
+      this.ws = undefined; // M25: a closed socket is let go (connect, isLiveFor and send all read "no socket")
       if (e?.code === SESSION_ENDED_CLOSE) {
         // Logout (any tab) or an expired session: retrying would only get 401s. Stop, and let the app decide.
         this.ended = true;
@@ -558,7 +637,9 @@ export class LiveSocket {
       const delay = refused
         ? Math.min(REFUSED_RETRY_MAX_MS, REFUSED_RETRY_MS * 2 ** (this.refusals - 1))
         : Math.min(30_000, 500 * 2 ** this.retry++);
-      setTimeout(() => this.connect(), delay);
+      // M25: kept (one pending redial at a time) and spread (LIVE_JITTER_SHARE).
+      this.cancelRedial();
+      this.reconnectTimer = setTimeout(() => { this.reconnectTimer = undefined; this.connect(); }, this.jittered(delay));
     };
   }
 
@@ -582,6 +663,7 @@ export class LiveSocket {
         this.confirmed.clear();
         this.pending.clear();
         this.stopRetries();
+        this.cancelRedial(); // M25: nobody wants live any more, so no redial either
         this.failedDials = 0;
         // Everyone unsubscribed (signed out, or nothing on screen needs live): the next subscriber starts fresh.
         this.ended = false;
@@ -623,8 +705,7 @@ export class LiveSocket {
 
   send(obj: unknown): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(JSON.stringify(obj));
-    return true;
+    return this.sendOn(this.ws, obj); // M25: a send the browser refuses is false, never a throw into the caller
   }
 
   /** D3: hear the close code of each socket that closed without us asking. */
@@ -647,6 +728,7 @@ export class LiveSocket {
   pageHidden() {
     if (this.hidden) return;
     this.hidden = true;
+    this.cancelRedial(); // M25: a hidden page dials nothing, a waiting redial included
     const ws = this.ws;
     if (!ws) return;
     this.ws = undefined; // its close event is a socket we left behind (R1)
@@ -661,10 +743,26 @@ export class LiveSocket {
     }
   }
 
-  /** The page is back (pageshow from the back/forward cache): dial again if anyone still wants live. */
+  /**
+   * The page is back (pageshow, from the back/forward cache or not, or the tab shown again): dial again if anyone still
+   * wants live. M25: any pageshow and a visibilitychange to visible both call this (watchPage), so a pagehide that
+   * wasn't followed by a "persisted" pageshow (a navigation that never happened, a phone that hid the tab) can't leave
+   * the socket down for good.
+   */
   pageShown() {
     if (!this.hidden) return;
     this.hidden = false;
+    this.retry = 0;
+    this.connect();
+  }
+
+  /**
+   * M25: the browser says the network is back (`online`): a redial waiting out its backoff goes now, from the first
+   * step. Nothing happens when the socket is up, dialling, or nobody wants live.
+   */
+  networkBack() {
+    if (!this.reconnectTimer) return;
+    this.cancelRedial();
     this.retry = 0;
     this.connect();
   }
@@ -692,13 +790,26 @@ export class LiveSocket {
   }
 }
 
-const live = new LiveSocket();
-// WHO'S ONLINE repair (2026-12-02): the app's one socket closes when the page goes away and dials again if the
-// back/forward cache brings the page back (LiveSocket.pageHidden / pageShown).
-if (typeof addEventListener === "function") {
-  addEventListener("pagehide", () => live.pageHidden());
-  addEventListener("pageshow", (e) => { if ((e as PageTransitionEvent).persisted) live.pageShown(); });
+/**
+ * WHO'S ONLINE repair (2026-12-02): the app's one socket closes when the page goes away and dials again when the page
+ * comes back (LiveSocket.pageHidden / pageShown). Outside review 2026-12-02, M25: any pageshow (not only one from the
+ * back/forward cache) and the tab becoming visible bring it back, so `hidden` can't stay set for good; and the
+ * browser's `online` sends a redial that is waiting out its backoff at once (LiveSocket.networkBack).
+ * Exported for live-socket.m25.test.ts (a fake window and document).
+ */
+export function watchPage(
+  socket: Pick<LiveSocket, "pageHidden" | "pageShown" | "networkBack">,
+  win: Pick<Window, "addEventListener">,
+  doc?: Pick<Document, "addEventListener" | "visibilityState">,
+): void {
+  win.addEventListener("pagehide", () => socket.pageHidden());
+  win.addEventListener("pageshow", () => socket.pageShown());
+  win.addEventListener("online", () => socket.networkBack());
+  doc?.addEventListener("visibilitychange", () => { if (doc.visibilityState === "visible") socket.pageShown(); });
 }
+
+const live = new LiveSocket();
+if (typeof addEventListener === "function") watchPage(live, globalThis as unknown as Window, typeof document === "undefined" ? undefined : document);
 
 /**
  * UPLOADS-SPEC F1f part 2: whether the web asks the REAL API for its files config. False until F1d (a message can't

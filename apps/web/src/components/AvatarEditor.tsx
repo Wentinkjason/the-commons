@@ -30,6 +30,19 @@ type Grids = string[][]; // grids[0] = rows, grids[i] = frames[i-1]
 
 const N = SPRITE_SIZE;
 const HISTORY_LIMIT = 100;
+
+/**
+ * The board cell under a pointer at (x, y) on a board drawn in `rect`, n cells a side, or null when outside it.
+ * Outside review 2026-12-02, M24: a board measured at zero width or height (hidden, or not laid out yet) gave a NaN
+ * cell that passed every bound check (NaN < 0 and NaN >= n are both false); it is null now, as is anything not finite.
+ */
+export function boardCell(x: number, y: number, rect: { left: number; top: number; width: number; height: number }, n: number): [number, number] | null {
+  if (!(rect.width > 0) || !(rect.height > 0)) return null;
+  const cx = Math.floor(((x - rect.left) / rect.width) * n);
+  const cy = Math.floor(((y - rect.top) / rect.height) * n);
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || cx < 0 || cy < 0 || cx >= n || cy >= n) return null;
+  return [cx, cy];
+}
 const SWATCH_KEYS = PALETTE_KEYS.filter((k) => k !== "e"); // 'e' is the mockup's eye alias of 'k'
 
 /** Frame tabs: index into grids, label, and the unlock that opens it. */
@@ -230,11 +243,7 @@ export function AvatarEditor({ value, unlocked = API_ACCEPTS, hideExtras = false
   const cellAt = (e: ReactPointerEvent): [number, number] | null => {
     const el = boardRef.current;
     if (!el) return null;
-    const r = el.getBoundingClientRect();
-    const x = Math.floor(((e.clientX - r.left) / r.width) * N);
-    const y = Math.floor(((e.clientY - r.top) / r.height) * N);
-    if (x < 0 || y < 0 || x >= N || y >= N) return null;
-    return [x, y];
+    return boardCell(e.clientX, e.clientY, el.getBoundingClientRect(), N);
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {

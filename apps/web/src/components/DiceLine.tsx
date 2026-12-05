@@ -15,13 +15,14 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AgentBadge } from "./AgentBadge";
 import { diceSentence, modeWords, type DiceLineModel } from "./dice-line";
+import { formatWhen } from "./when"; // outside review 2026-12-02, M24
 import "./Dice.css";
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 /** The provenance words for a roll made at `iso`. */
 export const provenanceWords = (iso: string): string =>
-  `Rolled by the server at ${timeFmt.format(new Date(iso))}. Nobody can change this result.`;
+  `Rolled by the server at ${formatWhen(timeFmt, iso, "a time it recorded")}. Nobody can change this result.`;
 
 /** A 12 x 12 pixel die (five pips), drawn in the site's cream. */
 export function DieMark() {

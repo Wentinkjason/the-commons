@@ -12,13 +12,30 @@
 // and goes red when LiveSocket's per-room `pending` count is removed (docs/PHASE1-SPEC.md, round 4).
 // Stale when: HomePage stops subscribing the room list from one effect, or that effect's dependencies change (change
 // them HERE, the page and the model both follow).
+// Outside review 2026-12-02, M27 (2026-12-04): the dependencies are now the list's rooms (membershipKey), not its
+// length and the open room: a room click no longer re-subscribes the list (the walk still drives the re-subscribe a
+// join, a leave or a new DM makes), and a same-length swap does re-subscribe (room-list-m27.test.ts).
 import type { MessageView } from "@commons/shared";
 import type { CommonsApi, LiveHandler } from "../api/client";
 import { countsAsUnread } from "./system-lines";
 
-/** The dependency list of HomePage's room-list subscription effect: any change re-subscribes (cleanup, then setup). */
-export function roomListLiveDeps(rooms: readonly { id: string }[] | undefined, activeId: string | undefined): unknown[] {
-  return [rooms?.length, activeId];
+/**
+ * Which rooms the list holds, as one string (sorted ids; undefined while the list isn't loaded, "" for a loaded empty
+ * list). Outside review 2026-12-02, M27: the subscription keyed on the list's LENGTH, so a same-length swap (one room
+ * gone, another come, in one reload) kept subscribing the old room and never the new one, and every event of the new
+ * room then reloaded the list again (a loop).
+ */
+export function membershipKey(rooms: readonly { id: string }[] | undefined): string | undefined {
+  return rooms ? rooms.map((r) => r.id).sort().join(",") : undefined;
+}
+
+/**
+ * The dependency list of HomePage's room-list subscription effect: any change re-subscribes (cleanup, then setup).
+ * M27: the rooms the list holds, nothing else. The open room (activeId) is no longer in it: each room click used to
+ * unsubscribe and subscribe the whole list again (up to 200 rooms a click); the handler reads the open room from a ref.
+ */
+export function roomListLiveDeps(rooms: readonly { id: string }[] | undefined): unknown[] {
+  return [membershipKey(rooms)];
 }
 
 /**

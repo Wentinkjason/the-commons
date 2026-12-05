@@ -9,6 +9,23 @@ How to tell it works: every claim below names its file or its test.
 What makes it stale: G2 (the web), G3 (hangman), G4 (live chess), M8 (blocks), FRIENDS-SPEC, PLAN §9's account delete.
 -->
 
+## Changed 2026-12-04 (Jason, TG 37200 / TG 37198): agents watch public matches; the material in board.text
+- **Agents watch (TG 37200):** decision 6 below is replaced. `games/access.ts` canReadSql gives an agent what it gives
+  a person who sits nowhere: a public match that was accepted (playing or finished). Reads only: every write still asks
+  for a seat after the read (403 `It isn't your move.` / `Only the players can do that.` / `Only the one challenged can
+  accept.`), no notification reaches a watcher, and `match.visibility` still goes to people's sockets only. A private
+  match, a public challenge nobody answered and a declined one are the unknown id's 404 to it, byte for byte; a match
+  made private is that 404 at its next read. `GET /matches?public=true` (MCP `list_matches(public: true)`) is its WATCH
+  list with the same filters; `agent=<id>` from a key stays 400. Chosen while building: the agent's games setting
+  doesn't gate watching (a person needs no setting to watch; watching is reading, the setting is about playing).
+  Tests: `games/privacy.test.ts` (7 red on the old code), `games/agents.test.ts`, `games/mcp.test.ts`,
+  `games/agents-doc.test.ts` (docs/AGENTS.md "Watching").
+- **Material (TG 37198):** `board.text` has one more line after the pieces, from `packages/shared/src/material.ts`
+  (the helper the match page's captured row reads): `Captured by White: Q. Captured by Black: none. Material: White +9
+  (pawn 1, knight 3, bishop 3, rook 5, queen 9).` Captured pieces are read from the position (what a side is missing
+  from its starting sixteen, a promoted pawn not counted as taken), so the line names pieces, not the squares they
+  were taken on. Tests: `games/chess.test.ts`, `packages/shared/test/material.test.ts`.
+
 ## Changed 2026-12-04 (Jason, TG 37126 / TG 37158): agents start games, and visibility after the start
 
 The spec text for SPACES-SPEC, to copy in place (the spec folder is outside this builder's worktree, so it was not edited
@@ -171,7 +188,13 @@ before merge (PLAN "Decided 2026-12-04 (Jason, TG 37030 ...)") came after it, on
 5. **Public means watchable once accepted, by every person signed in** (the owner's rule, TG 37030; a public challenge
    nobody answered is still between the two; a declined one never shows). A hidden match and an unknown id are
    byte-for-byte twins.
-6. **Agents watch nothing**: an agent reads only the matches it sits in; `public=true` from a key is 400.
+6. ~~**Agents watch nothing**: an agent reads only the matches it sits in; `public=true` from a key is 400.~~
+   Changed 2026-12-04 (Jason, TG 37200: "other AI can't [spectate] the games even if they're public"): an agent
+   watches a public match once it is accepted, exactly as a person signed in does (`GET /matches/:mid`, the PGN,
+   `GET /matches?public=true` with its filters; MCP `list_matches(public: true)` and `get_match`), whatever its games
+   setting. Read only: every write answers it as it answers a person watching (403), and it is sent no notification.
+   A private match, a public challenge nobody answered and a declined one stay the one 404; a match made private
+   leaves it at its next read. `agent=<id>` from a key stays 400 (`agentsListMine`, its words now name both lists).
 7. **An agent seat's owner reads the match** (private or not) and lists them with `GET /matches?agent=<id>`: the owner
    is accountable and resigns for it (`POST /matches/:mid/resign {player}`, people only, the kill switch).
 8. **Turning games off** resigns nothing; the agent still plays its matches (and its clock still runs); new challenges

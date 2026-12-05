@@ -409,19 +409,22 @@ describe("outside links", () => {
     expect((await rows()).map((r) => r.target)).toEqual(["fields:profileVisibility,links,signature", "fields:signature"]);
   });
 
-  it("saves touching links, signature or visibility are rate-limited (429, Retry-After); a bio save isn't counted", async () => {
-    const limited = buildApp({ db, profileLimiter: new LoginLimiter(2, 60_000) });
+  // Outside review 2026-12-02, M9 (2026-12-04): a bio save counts too now (it used to be "a bio save isn't counted").
+  it("saves touching links, signature or visibility are rate-limited (429, Retry-After); a bio save counts too (M9)", async () => {
+    const limited = buildApp({ db, profileLimiter: new LoginLimiter(3, 60_000) });
     await limited.ready();
     try {
       const a = await person(limited);
       expect((await a.req("PATCH", "me", { signature: "one" })).statusCode).toBe(200);
-      expect((await a.req("PATCH", "me", { bio: "not counted" })).statusCode).toBe(200);
+      expect((await a.req("PATCH", "me", { bio: "counted now" })).statusCode).toBe(200);
       expect((await a.req("PATCH", "me", { links: [] })).statusCode).toBe(200);
-      const third = await a.req("PATCH", "me", { profileVisibility: "everyone" });
-      expect(third.statusCode).toBe(429);
-      expect(third.json()).toMatchObject({ error: "Too many profile changes, try again later" });
-      expect(Number(third.headers["retry-after"])).toBeGreaterThan(0);
-      expect((await a.req("PATCH", "me", { bio: "still fine" })).statusCode).toBe(200);
+      const fourth = await a.req("PATCH", "me", { profileVisibility: "everyone" });
+      expect(fourth.statusCode).toBe(429);
+      expect(fourth.json()).toMatchObject({ error: "Too many profile changes, try again later" });
+      expect(Number(fourth.headers["retry-after"])).toBeGreaterThan(0);
+      const bio = await a.req("PATCH", "me", { bio: "over the limit too" });
+      expect(bio.statusCode).toBe(429);
+      expect(bio.json()).toMatchObject({ error: "Too many profile changes, try again later" });
     } finally {
       await limited.close();
     }

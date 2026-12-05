@@ -72,6 +72,7 @@ import { browserStore, missedPublic, readSeen, writeSeen } from "../live/seen-vi
 import { BrowseRooms } from "../components/BrowseRooms";
 import { HomeView } from "../home/HomeView";
 import { ErrorPage } from "../home/ErrorPage";
+import { ErrorBoundary } from "../home/ErrorBoundary"; // outside review 2026-12-02, M24
 import { bootGate } from "../home/load-gate";
 import { usePageLoading } from "../home/cutscene-rules"; // cutscenes (2026-12-04): the picture holds while this page loads
 import { keepLive } from "../home/keep-live";
@@ -349,9 +350,12 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   }, [drawer]);
 
   // Unread counts for rooms you're not looking at; member list for the one you are. The subscription and the deps it
-  // re-runs on live in live/room-list-live.ts, so the random-walk gate drives the same re-subscribe on every room click.
+  // re-runs on live in live/room-list-live.ts, so the random-walk gate drives the same re-subscribe the page does.
+  // Outside review 2026-12-02, M27: it re-runs when the list's rooms change (not its length, not the open room), so the
+  // handler reads the open room and the list as they are now (latest), never as this subscription captured them.
   useEffect(() => {
     return subscribeRoomList(api, rooms, (ev) => {
+      const { rooms, activeId } = latest.current;
       if (!rooms) return;
       // Home page: someone joined or left one of my rooms, so who shares a room with me may have changed.
       if (ev.event === "member.joined" || ev.event === "member.left") setMemberTick((t) => t + 1);
@@ -401,7 +405,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
         onMemberUpdated(m);
       }
     });
-  }, roomListLiveDeps(rooms, activeId)); // eslint-disable-line react-hooks/exhaustive-deps
+  }, roomListLiveDeps(rooms)); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onRead = useCallback((id: string, messageId: string) => {
     setRooms((prev) => prev?.map((r) => (r.id === id ? { ...r, unread: 0, lastReadMessageId: messageId } : r)));
@@ -487,6 +491,9 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
             <button type="button" className="iconbtn" aria-label="Dismiss" onClick={() => setVisNotice(undefined)}>✕</button>
           </div>
         )}
+        {/* Outside review 2026-12-02, M24: a centre that throws while drawing shows a note with TRY AGAIN in its place;
+            the room list, spine and members stay usable. A new address clears it. */}
+        <ErrorBoundary variant="panel" resetKey={loc.key}>
         {library ? (
           // SPACES-SPEC L1b: the Library's pages (library/LibraryView.tsx), with no member panel beside them.
           <LibraryView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
@@ -572,6 +579,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
             )}
           </div>
         )}
+        </ErrorBoundary>
       </main>
       {!library && !games && (
         <aside className="rail-right">

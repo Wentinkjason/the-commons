@@ -61,7 +61,10 @@ export interface AccountsOptions {
   clock?: Clock;
   /** Closed beta gate: the clock invite expiry is read on (tests drive it). Default: the app clock. */
   now?: () => number;
-  /** Profiles (2026-12-02): PATCH /me saves touching links, signature or visibility (PROFILE_SAVES_PER_HOUR per person). */
+  /**
+   * Profiles (2026-12-02): PATCH /me saves touching links, signature or visibility (PROFILE_SAVES_PER_HOUR per person);
+   * outside review M9 (2026-12-04): every other PATCH /me save that went through counts against it too.
+   */
   profileLimiter?: LoginLimiter;
   /** Outside review 2026-12-02, H2: login's per-IP and per-account totals (rate-limit.ts; default 30 and 50 / 15 min). */
   loginTotals?: LoginTotals;
@@ -186,8 +189,12 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
 
   // Closed beta gate (2026-12-02): in invite mode every attempt is counted per IP up front by the login limiter's class
   // (one hit, so a burst of parallel guesses can't slip past a check made before any of them counted), and refunded
-  // when it wasn't a refusal of the code (a sign-up that worked, a form error, a taken name). Ten refusals in 15
-  // minutes from one address, then 429 for every sign-up from it, a good code included. Open mode counts nothing (S1).
+  // when it wasn't a refusal of the code (a sign-up that worked, a form error). Ten refusals in 15 minutes from one
+  // address, then 429 for every sign-up from it, a good code included. Open mode counts nothing (S1).
+  // Outside review 2026-12-02, M3 (2026-12-04): a taken name (409) is no longer refunded. It is reached only past a
+  // good code (taken first, in the transaction), so refunding it told a good code from a bad one (400) for free, with
+  // an argon2 run nobody counted; and a name's characters are checked before any hashing (accounts/service.ts
+  // displayNameOf), so the form errors still refunded cost nothing.
   const gate: SignupGate = { mode: opts.signupMode ?? "open", now: opts.now ?? msClock(clock) };
   app.post<{ Body: { email: string; password: string; displayName: string; inviteCode?: string } }>(
     "/api/v1/auth/signup",
@@ -215,7 +222,8 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         setSessionCookie(reply, session.id);
         return reply.code(201).send(toMe(user));
       } catch (err) {
-        if (gate.mode === "invite" && !(err instanceof HttpError && err.message === INVITE_CODE_INVALID)) limiter.refund(key);
+        const counted = err instanceof HttpError && (err.message === INVITE_CODE_INVALID || err.status === 409); // M3
+        if (gate.mode === "invite" && !counted) limiter.refund(key);
         throw err;
       }
     },
@@ -308,6 +316,17 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         }
       }
       return onePerPerson(req.actor!.id, async () => {
+        // Outside review 2026-12-02, M9 (2026-12-04): every other save (a name, a bio, an avatar) counts against the same
+        // PROFILE_SAVES_PER_HOUR once it went through: checked before, counted after, as the avatar's own limit is. Before,
+        // renames and bios were never counted, and each one wrote an audit row (a same-value save too) and a rename sent
+        // member.updated to every room the person is in. A save refused for its content (400, a taken name) costs none.
+        const counted = touchesProfileFields(req.body); // already counted above, before the save
+        if (!counted) {
+          const gate = profileSaves.peek(req.actor!.id);
+          if (!gate.allowed) {
+            throw new HttpError(429, "Too many profile changes, try again later", { "retry-after": String(gate.retryAfterSec) }, { retryAfter: gate.retryAfterSec });
+          }
+        }
         // Run 3, bug 2: avatar changes are counted (real changes only: a same-value save is a no-op) and the 21st in an
         // hour is 429. Checked before the save and counted after it, one save at a time per person (onePerPerson).
         const avatarKey = `avatar|${req.actor!.id}`;
@@ -318,6 +337,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         // `before` is the row this save replaced (read under its lock), not req.user: a save that committed after this
         // request's head arrived must count (run 2, bug 6).
         const { before, user } = await updateProfileChange(db, names, req.actor!, req.body, { ip: req.ip }, clocked);
+        if (!counted) profileSaves.hit(req.actor!.id); // M9
         if ((before.avatar ?? null) !== (user.avatar ?? null)) avatarLimiter.hit(avatarKey);
         // S7: name/avatar changes go live to every room this person is in (after commit; never fails the PATCH).
         // Phase 2: a rename also re-emits their agents (ownerName changed).

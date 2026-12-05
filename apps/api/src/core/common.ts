@@ -44,7 +44,8 @@
 //      2) after the room and before the board lock, since the notification it then inserts points at the agent and its
 //      foreign key would take the same lock after the board. And boards/release.ts releaseSeat, called last by every
 //      transaction that deletes a member row for good (leaveRoom, removeRoomAgent, updateRoomAgent's block,
-//      updateRoomSettings' policy off, deleteAgent), locks the boards that held the leaver's cards in one statement
+//      updateRoomSettings' policy off, deleteAgent; and restoreRoom, for an agent deleted while its room was parked,
+//      2026-12-04), locks the boards that held the leaver's cards in one statement
 //      ordered by board id: each caller already holds the room FOR UPDATE, so no board write of that room is in
 //      flight, and two releases can't cross.
 //      One exception to step 2 coming first (corrected 2026-12-02, verifier): inserting or upserting a room_agent_state
@@ -83,6 +84,11 @@
 //   4. Last, rows the transaction creates or that nothing else holds: messages, message_mentions, notifications,
 //      reactions, audit_log (implicit FOR KEY SHARE from those inserts' foreign keys lands on rows steps 1-2 already
 //      hold, or on users rows, see below).
+//      Card comments (2026-12-04, boards/comments.ts alreadyTold): a post reads the card's unread card.mention and
+//      card.comment rows FOR UPDATE, in id order, after its board lock and before it writes any notification row. The
+//      other writer of those rows outside the board lock is mark-read (one UPDATE of the reader's own rows, holding
+//      nothing else), so it can wait on a post or a post on it, never in a cycle; a card's posts and deletes queue on
+//      its board lock, and a card's rows are one per member, so two posts never hold each other's.
 //      A4b (2026-12-02): postMessage takes the message-order lock (chat/service.ts takeMessageOrder: one transaction-
 //      scoped advisory lock, MESSAGE_ORDER_LOCK) after steps 1-3 and right before its message insert, and holds it to
 //      commit, so messages.seq order is commit order (the wait's cursor). postSystemLine (PHASE3-SPEC B1) takes it the

@@ -17,13 +17,14 @@
 // SPACES-SPEC G2 (2026-12-04): /games (the lobby), /games/new (a challenge), /games/m/:mid (a match), in the same shell;
 // the profile hub's /u/:id/play and /agent/:id/play (games/PlayTab.tsx).
 // Connect guides (2026-12-04): /agents/connect, public (pages/ConnectGuidePage.tsx); no load screen on its cold load.
+// Outside review 2026-12-02, M24 (2026-12-04): the whole app sits in an error boundary (home/ErrorBoundary.tsx).
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
 import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, RequireAuth } from "./auth";
 import { AuthPage } from "./pages/AuthPage";
 import { HomePage } from "./pages/HomePage";
@@ -43,9 +44,14 @@ import { AdminReportsPage } from "./admin/AdminReportsPage";
 import { AdminNumbersPage } from "./admin/AdminNumbersPage";
 import { AdminFilesPage } from "./admin/AdminFilesPage"; // UPLOADS-SPEC F1g: /admin/files
 import { installDropGuard } from "./components/composer-pictures";
+import { ErrorBoundary } from "./home/ErrorBoundary"; // outside review 2026-12-02, M24: a render error shows the error page
 
 function App() {
+  // M24: a page that throws while drawing shows the error page (TRY AGAIN, GO HOME), not a blank tab; another address
+  // clears it.
+  const loc = useLocation();
   return (
+    <ErrorBoundary resetKey={loc.pathname}>
     <AuthProvider>
       <Routes>
         <Route path="/signin" element={<AuthPage mode="signin" />} />
@@ -106,6 +112,7 @@ function App() {
       {/* Reactions (2026-12-03): one layer for the whole app; a page calls playReaction (src/art/reactions.ts). */}
       <ReactionLayer />
     </AuthProvider>
+    </ErrorBoundary>
   );
 }
 

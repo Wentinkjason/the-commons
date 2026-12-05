@@ -665,6 +665,45 @@ describe("B5: leaving a room releases the seat", () => {
     expect(await revOf(board.board.id)).toBe(rev);
   });
 
+  it("an agent deleted while its room was deleted holds no card once the room is restored", async () => {
+    const { o, a, roomId } = await cast();
+    const name = ok<{ name: string }>(await o.req("GET", `rooms/${roomId}`)).name;
+    const board = await newBoard(o, roomId);
+    const card = await newCard(o, board.board.id, { title: "HIDE-ME parked" });
+    const bot = await agentIn(a, roomId, "mentions", o);
+    ok(await o.req("PUT", assignees(card.id, bot)));
+    await db.insert(unitMentions).values({
+      unitType: "card", unitId: card.id, roomId, memberType: "agent", memberId: bot.agent.id, via: "comment", sourceId: card.id,
+      byType: "user", byId: o.id, at: new Date(t),
+    });
+    const rev = await revOf(board.board.id);
+    t += 1000;
+    // The room is deleted (its members parked), then the agent is deleted while it is parked, then the room comes back.
+    ok(await o.req("DELETE", `rooms/${roomId}`, { confirmName: name }), 204);
+    ok(await a.req("DELETE", `agents/${bot.agent.id}`), 204);
+    t += 1000;
+    ok(await o.req("POST", `rooms/${roomId}/restore`));
+    // The restore leaves the deleted agent out of the room, and lets go of its seat as any other way out does.
+    expect(ok<{ id: string }[]>(await o.req("GET", `rooms/${roomId}/members`)).map((m) => m.id)).not.toContain(bot.agent.id);
+    expect(await db.select().from(cardAssignees).where(eq(cardAssignees.memberId, bot.agent.id))).toEqual([]);
+    expect(await db.select().from(unitMentions).where(eq(unitMentions.memberId, bot.agent.id))).toEqual([]);
+    const back = ok<CardView>(await o.req("GET", `cards/${card.id}`));
+    expect(back.assignees.map((x) => x.id)).not.toContain(bot.agent.id);
+    expect(back.rev).toBe(rev + 1);
+    expect(await revOf(board.board.id)).toBe(rev + 1);
+    expect((await eventsOf(card.id)).at(-1)).toEqual({
+      kind: "card.unassigned", data: { memberType: "agent", memberId: bot.agent.id, cause: "release" }, by: o.id,
+    });
+    // A restore with nobody left out spends no board rev.
+    const kept = await newCard(o, board.board.id);
+    ok(await o.req("PUT", assignees(kept.id, a)));
+    const before = await revOf(board.board.id);
+    ok(await o.req("DELETE", `rooms/${roomId}`, { confirmName: name }), 204);
+    ok(await o.req("POST", `rooms/${roomId}/restore`));
+    expect(await revOf(board.board.id)).toBe(before);
+    expect(namesOn(ok<CardView>(await o.req("GET", `cards/${kept.id}`)))).toEqual([a.id]);
+  });
+
   it("someone still on a card after leaving (an old row) can be taken off it; nobody unknown can", async () => {
     const { o, a, roomId } = await cast();
     const board = await newBoard(o, roomId);

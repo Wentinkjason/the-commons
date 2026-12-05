@@ -61,7 +61,7 @@
 // assertCan on it, so a caller muted, with the verb taken away, narrowed out of sight or removed a moment before is
 // refused with the first check's answer (chat/edit-permission-race.test.ts, chat/reaction-permission-race.test.ts,
 // chat/hide-permission-race.test.ts).
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   HIDDEN_LINE_BODY, MAX_MENTIONS, containsAgentKey, findMentionSpans, type Actor, type MentionRef, type MessagePage,
   type MessageView, type PostMessageRequest, type PostedMessage, type Reaction, type StoredSystemLine,
@@ -632,6 +632,7 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
     // `edit` asked again under the room lock (2026-12-04): a mute, post taken away or a leave that committed after the
     // check above is refused the same way, before any revision or body is written.
+    // (A delete that committed since is saveRevision's 409 below: it reads deleted_at under the row's lock.)
     await messageWriterNow(ctx, tx, actor, msg.id, "edit");
     // A5b: the body this edit replaces goes to message_revisions, read under the row lock so two edits in flight each
     // save the body they actually replaced (GET /messages/:id/history; audit/service.ts).
@@ -658,7 +659,12 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   return { ...(hidden.size ? withoutReplyTo(view) : view), reactions: personalize(tallies.get(msg.id), keyOf(actor)) };
 }
 
-/** Soft delete by the author or an owner/mod. Idempotent: deleting a deleted message is 204 with no new event. */
+/**
+ * Soft delete by the author or an owner/mod. Idempotent: deleting a deleted message is 204 with no new event.
+ * Outside review 2026-12-02, M11 (2026-12-04): the checks are asked again under the room lock (messageForMember on the
+ * transaction: a caller who left is 404; author-or-mod on the role as it is now, so a mod demoted a moment before is
+ * 403), and the update only takes a message not yet deleted: two deletes at once write one audit row and one event.
+ */
 export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, meta: RequestMeta): Promise<void> {
   const { msg, member } = await messageForMember(ctx.db, actor, messageId);
   refuseSystemLine(msg); // B1: the author and a mod alike (a mod hides one instead: chat/system-lines.ts)
@@ -668,7 +674,12 @@ export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, m
   let removedFiles: string[] = [];
   const updated = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
-    const [u] = await tx.update(messages).set({ deletedAt: stamp(ctx) }).where(eq(messages.id, msg.id)).returning();
+    const now = await messageForMember(tx, actor, msg.id); // M11: 404 for a caller no longer in the room
+    if (!mine && !isModerator(now.member.role)) throw new HttpError(403, "Only the author or a mod can delete this");
+    if (now.msg.deletedAt) return null; // M11: another delete got there first: nothing more to write or tell
+    const [u] = await tx.update(messages).set({ deletedAt: stamp(ctx) })
+      .where(and(eq(messages.id, msg.id), isNull(messages.deletedAt))).returning();
+    if (!u) return null;
     // UPLOADS-SPEC F1d: the message's ready files go with it (removed, purge due now, no undo), after the message row.
     removedFiles = await removeWithMessage(tx, ctx, actor, msg.id);
     await runDeleteHooks(tx, ctx, { actor, message: u }); // PHASE3-SPEC C0b: D5a deletes the message's grants here
@@ -676,6 +687,7 @@ export async function deleteMessage(ctx: Ctx, actor: Actor, messageId: string, m
     await audit(tx, ctx, actor, "message.delete", meta, msg.roomId, `message:${msg.id}`);
     return u;
   });
+  if (!updated) return; // M11: already deleted by the time the lock was ours (204, no second row or event)
   await writeGoneMarkers(ctx, ctx.files, removedFiles); // F1d: their g/ markers, after the commit (best-effort)
   const authors = await loadAuthors(ctx.db, [{ type: msg.authorType, id: msg.authorId }]);
   const view = { ...toView(updated, authors.get(keyOf({ type: msg.authorType, id: msg.authorId }))!), reactions: [] };
@@ -705,7 +717,10 @@ export async function setReaction(
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
     // `react` asked again under the room lock (2026-12-04), adding and taking back alike, as the check above: a mute,
     // react taken away, a scope that now hides the message or a leave that committed since is refused the same way.
-    await messageWriterNow(ctx, tx, actor, messageId, "react");
+    const now = await messageWriterNow(ctx, tx, actor, messageId, "react");
+    // Outside review 2026-12-02, M11: a delete that committed since is the check above's 409 (a deleted message carries
+    // no reactions), not a reaction stored on the tombstone.
+    if (now.msg.deletedAt) throw new HttpError(409, "That message was deleted");
     // My rows on this message stored under any spelling of this emoji (a bare "❤" from before run 2, or exactly what
     // was sent): adding when one exists changes nothing; removing takes them all.
     const spellings = (await tx.select({ emoji: reactions.emoji }).from(reactions).where(mineHere))

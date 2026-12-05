@@ -22,6 +22,40 @@ describe("bell cache", () => {
   });
 });
 
+describe("live notifications", () => {
+  const page = (items: NotificationView[], unread: number) =>
+    reduceBell(EMPTY_BELL, { type: "page", page: { notifications: items, unread, hasMore: false }, append: false });
+
+  it("a new row goes on top and counts once; the same row again doesn't count twice", () => {
+    const s = page([n("1", "older")], 1);
+    const fresh = { ...n("2", "newer"), createdAt: "2026-12-01T11:00:00Z" };
+    const once = reduceBell(s, { type: "live", n: fresh });
+    expect(once.items.map((x) => x.id)).toEqual(["2", "1"]);
+    expect(once.unread).toBe(2);
+    expect(reduceBell(once, { type: "live", n: fresh })).toEqual(once);
+  });
+
+  it("a row the bell lists that comes again changed (a card.comment moved to a card.mention) replaces it in place, counted once", () => {
+    const comment: NotificationView = { id: "7", kind: "card.comment", excerpt: "a plain remark", createdAt: "2026-12-01T10:00:00Z" };
+    const s = page([{ ...n("8", "newest"), createdAt: "2026-12-01T10:30:00Z" }, comment, { ...n("6", "oldest"), createdAt: "2026-12-01T09:00:00Z" }], 2);
+    const moved: NotificationView = { ...comment, kind: "card.mention", excerpt: "can you take this one?" };
+    const after = reduceBell(s, { type: "live", n: moved });
+    expect(after.items.map((x) => [x.id, x.kind, x.excerpt])).toEqual([
+      ["8", "mention", "newest"], ["7", "card.mention", "can you take this one?"], ["6", "mention", "oldest"],
+    ]);
+    expect(after.unread).toBe(2);
+  });
+
+  it("a read row brought back unread with a new time (a turn notice) counts again and moves to its place by time", () => {
+    const turn: NotificationView = { id: "5", kind: "match.turn", createdAt: "2026-12-01T09:00:00Z", readAt: "2026-12-01T09:05:00Z" };
+    const s = page([{ ...n("8", "newest"), createdAt: "2026-12-01T10:30:00Z" }, turn], 1);
+    const back: NotificationView = { id: "5", kind: "match.turn", createdAt: "2026-12-01T11:00:00Z" };
+    const after = reduceBell(s, { type: "live", n: back });
+    expect(after.items.map((x) => [x.id, x.readAt ?? null])).toEqual([["5", null], ["8", null]]);
+    expect(after.unread).toBe(2);
+  });
+});
+
 describe("relativeTime", () => {
   const now = Date.parse("2026-12-01T10:00:00Z");
   it("says 'just now' for a time ahead of this clock (never 'in N hours')", () => {

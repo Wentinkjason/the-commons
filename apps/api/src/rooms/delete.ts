@@ -30,6 +30,8 @@ import {
 import { isDm } from "./agents.js";
 import { getRoom } from "./service.js";
 import { stampAt } from "../core/clock.js";
+import { announceReleased, releaseSeat } from "../boards/release.js";
+import { announceDropped, dropMember } from "../tabletop/seats.js";
 
 export const DAY_MS = 86_400_000;
 export const RESTORE_MS = ROOM_RESTORE_DAYS * DAY_MS;
@@ -108,8 +110,9 @@ export async function listDeletedRooms(ctx: Ctx, actor: Actor, now: Date): Promi
  * POST /rooms/:id/restore: the owner at deletion only, inside the window; 404 for everyone and everything else (a live
  * room too: the same-value rule). Room row first (FOR UPDATE), then the parked agents' rows FOR SHARE (step 2: a
  * deleteAgent in flight finishes first, and its tombstone keeps that agent out), then the member rows move back.
- * Agents deleted while the room was gone don't come back; everyone else does, with role, permissions, read marker and
- * join time as they were. Messages, invites and room_agent_state never moved.
+ * Agents deleted while the room was gone don't come back, and give back their seat as they go (boards/release.ts
+ * releaseSeat, then tabletop/seats.ts dropMember, last in the transaction); everyone else comes back with role,
+ * permissions, read marker and join time as they were. Messages, invites and room_agent_state never moved.
  */
 export async function restoreRoom(ctx: Ctx, actor: Actor, roomId: string, meta: RequestMeta, now: Date): Promise<Room> {
   roomId = canonId(roomId);
@@ -145,11 +148,20 @@ export async function restoreRoom(ctx: Ctx, actor: Actor, roomId: string, meta: 
     if (keep.length) await tx.insert(roomMembers).values(keep);
     await tx.delete(parkedRoomMembers).where(eq(parkedRoomMembers.roomId, roomId));
     await tx.update(rooms).set({ deletedAt: null, deletedBy: null }).where(eq(rooms.id, roomId));
+    // An agent deleted while the room was parked never reached deleteAgent's releaseSeat (it reads room_members only,
+    // and the room had none): left out here, it leaves the room now, so it gives back its seat like every other way out
+    // (repair 2026-12-04: its card assignments and unit mentions came back with the room, a board showing an agent
+    // that is gone). The board locks and then the tables come last (LOCK ORDER steps 3b and 3d), as in deleteAgent.
+    const leaving = parked
+      .filter((p) => p.memberType === "agent" && !live.has(p.memberId))
+      .map((p) => ({ roomId, member: { type: "agent" as const, id: p.memberId } }));
+    const released = await releaseSeat(tx, ctx, actor, leaving);
+    const dropped = await dropMember(tx, ctx, actor, leaving);
     await audit(tx, { now: () => now }, actor, "room.restore", meta, roomId, `room:${roomId}`);
     // Member views are read inside the transaction (createRoom's rule: no read after commit can turn a done restore
     // into a 500).
     const views: RoomMember[] = await Promise.all(keep.map((m: MemberRow) => memberView(tx, m)));
-    return { keep, views };
+    return { keep, views, released, dropped };
   });
 
   // Every member learns about the room again the way a new room reaches a person's other sockets (test crew run 2,
@@ -159,6 +171,9 @@ export async function restoreRoom(ctx: Ctx, actor: Actor, roomId: string, meta: 
   const joins = back.keep.map((m) => keyOf({ type: m.memberType, id: m.memberId }));
   for (const view of back.views) await publish(ctx, { event: "member.joined", roomId, data: view, at, joins });
   for (const m of back.keep) if (m.memberType === "agent") await announceAgentAccess(ctx, m.memberId, "membership", m.roomId);
+  // The cards and tables the left-out agents gave back, to the sockets the member.joined above just subscribed.
+  await announceReleased(ctx, back.released);
+  await announceDropped(ctx, back.dropped);
   return getRoom(ctx, actor, roomId);
 }
 
@@ -173,8 +188,14 @@ export async function restoreRoom(ctx: Ctx, actor: Actor, roomId: string, meta: 
  * payload roomId, lowercased (rows from before chat canonicalised ids may hold it uppercased; notifications/service.ts).
  * audit_log has no foreign key either: its rows stay, ids only. One transaction per room, room row locked first and
  * the window checked again (a restore can't commit between the check and the delete). Returns rooms purged.
+ * One room's failure (a lock timeout, a bad row, a key a later migration adds) rolls back that room only: it is handed
+ * to `failed` and the purge goes on to the next (repair 2026-12-04: the loop used to throw there, and since due rooms
+ * are read in id order the same room failed first on every run, so no room after it was ever purged). A room that
+ * failed stays deleted and due, and is tried again on the next run.
  */
-export async function purgeDeletedRooms(db: Db, now: Date): Promise<number> {
+export async function purgeDeletedRooms(
+  db: Db, now: Date, opts: { failed?: (roomId: string, err: unknown) => void } = {},
+): Promise<number> {
   const cutoff = new Date(now.getTime() - RESTORE_MS);
   const due = await db
     .select({ id: rooms.id })
@@ -183,18 +204,24 @@ export async function purgeDeletedRooms(db: Db, now: Date): Promise<number> {
     .orderBy(asc(rooms.id));
   let purged = 0;
   for (const { id } of due) {
-    const done = await db.transaction(async (tx) => {
-      const [locked] = await tx.select().from(rooms).where(eq(rooms.id, id)).for("update");
-      if (!locked?.deletedAt || locked.deletedAt.getTime() > cutoff.getTime()) return false;
-      await tx.delete(rooms).where(eq(rooms.id, id));
-      // LOCK ORDER step 4 (rows nothing else holds while the room is deleted: no member can be mentioned in it).
-      await tx.delete(notifications).where(sql`lower(${notifications.payload}->>'roomId') = ${id}`);
-      // Actor: the owner who deleted it (audit_log.actor_type is user|agent; the purge is the end of their delete).
-      if (locked.deletedBy) {
-        await tx.insert(auditLog).values({ actorType: "user", actorId: locked.deletedBy, action: "room.purge", roomId: id, target: `room:${id}`, at: stampAt(now.getTime()) });
-      }
-      return true;
-    });
+    let done = false;
+    try {
+      done = await db.transaction(async (tx) => {
+        const [locked] = await tx.select().from(rooms).where(eq(rooms.id, id)).for("update");
+        if (!locked?.deletedAt || locked.deletedAt.getTime() > cutoff.getTime()) return false;
+        await tx.delete(rooms).where(eq(rooms.id, id));
+        // LOCK ORDER step 4 (rows nothing else holds while the room is deleted: no member can be mentioned in it).
+        await tx.delete(notifications).where(sql`lower(${notifications.payload}->>'roomId') = ${id}`);
+        // Actor: the owner who deleted it (audit_log.actor_type is user|agent; the purge is the end of their delete).
+        if (locked.deletedBy) {
+          await tx.insert(auditLog).values({ actorType: "user", actorId: locked.deletedBy, action: "room.purge", roomId: id, target: `room:${id}`, at: stampAt(now.getTime()) });
+        }
+        return true;
+      });
+    } catch (err) {
+      opts.failed?.(id, err);
+      continue;
+    }
     if (done) purged++;
   }
   return purged;
@@ -214,12 +241,17 @@ export class RoomPurge {
     this.onRun = opts.onRun;
   }
 
-  /** One purge now; a failure is logged, never thrown (startup must not fail on it, the next run tries again). */
+  /**
+   * One purge now; a failure is logged, never thrown (startup must not fail on it, the next run tries again). A room
+   * that fails is logged with its id and the run goes on to the others.
+   */
   async runOnce(db: Db, log?: FastifyBaseLogger): Promise<void> {
     if (this.running) return this.running; // one at a time
     this.running = (async () => {
       try {
-        const n = await purgeDeletedRooms(db, this.now());
+        const n = await purgeDeletedRooms(db, this.now(), {
+          failed: (roomId, err) => log?.error({ err, roomId }, "room purge failed for one room; the others go on, it is tried again next run"),
+        });
         if (n && log) log.info({ purged: n }, "purged deleted rooms");
         this.onRun?.(n);
       } catch (err) {

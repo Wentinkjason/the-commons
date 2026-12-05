@@ -12,6 +12,7 @@ import { api } from "../api/client";
 import { AgentModal } from "./AgentModal";
 import { AgentBadge } from "./AgentBadge";
 import { mentionSegments } from "./mention-highlight";
+import { formatWhen } from "./when"; // outside review 2026-12-02, M24
 
 const when = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -52,7 +53,7 @@ function HistoryDialog({ messageId, members, meId, onClose }: { messageId: strin
         <ol className="ra-history">
           <li className="ra-rev ra-rev-now">
             <span className="ra-rev-when pix">
-              {h.deleted ? `DELETED ${h.deletedAt ? when.format(new Date(h.deletedAt)).toUpperCase() : ""} · KEPT BODY` : "NOW"}
+              {h.deleted ? `DELETED ${formatWhen(when, h.deletedAt).toUpperCase()} · KEPT BODY` : "NOW"}
             </span>
             <span className="ra-rev-by">
               {h.author.name}{h.author.isAgent && <AgentBadge who={h.author} showOwner={false} focusable={false} />}
@@ -61,7 +62,7 @@ function HistoryDialog({ messageId, members, meId, onClose }: { messageId: strin
           </li>
           {[...h.revisions].reverse().map((r, i) => (
             <li className="ra-rev" key={i}>
-              <span className="ra-rev-when pix">BEFORE {when.format(new Date(r.replacedAt)).toUpperCase()}</span>
+              <span className="ra-rev-when pix">BEFORE {formatWhen(when, r.replacedAt).toUpperCase()}</span>
               <span className="ra-rev-by">
                 replaced by {r.by.name}{r.by.isAgent && <AgentBadge who={r.by} showOwner={false} focusable={false} />}
               </span>
@@ -69,7 +70,7 @@ function HistoryDialog({ messageId, members, meId, onClose }: { messageId: strin
             </li>
           ))}
           {!h.revisions.length && <li className="muted ra-small">No earlier versions.</li>}
-          <li className="muted ra-small">Posted {when.format(new Date(h.createdAt))}.</li>
+          <li className="muted ra-small">Posted {formatWhen(when, h.createdAt)}.</li>
         </ol>
       )}
     </AgentModal>

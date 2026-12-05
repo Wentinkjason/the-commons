@@ -12,17 +12,26 @@
 // Why: the match page is where chess is played.
 // How to tell it works: e2e/games.mjs (two people: challenge with 24 h, accept, tap-tap-confirm and typed moves, the
 // other screen updating live, resign; five widths; mock mode's seeded match against the mock agent).
-// Who can watch (Jason, TG 37158, 2026-12-04): beside COPY LINK, MAKE PUBLIC / MAKE PRIVATE for whoever may switch it
+// Who can watch (Jason, TG 37158, 2026-12-04): MAKE PUBLIC / MAKE PRIVATE (in the board's tool row since TG 37198's
+// round; it was beside COPY LINK) for whoever may switch it
 // (a player, or the owner of an agent in a seat); every switch is a line under the match's facts ("Jason made this
 // match public.") for players and watchers alike. A `match.visibility` event for this match re-reads it at once; a
 // watcher whose re-read finds it gone (made private) is told so in words, never shown "doesn't exist".
 // The board's size (2026-12-04): on a wide screen it grows with the window, as tall as fits with its tools and the two
 // player lines (games/board-size.ts: this page measures its body and sets --board-side for Games.css).
+// Changed 2026-12-04 (Jason, TG 37198: "there's really no way to know who's winning at a glance"): each player line
+// shows the pieces that player has captured, small in the board's own sprites, and "+N" beside whoever leads in
+// material (games/captures.ts over the shared materialOf, read from board.fen; a promotion counts). And MAKE PUBLIC /
+// MAKE PRIVATE moved from beside COPY LINK (below the board, out of sight at 1440 x 900 since the board grew) to the
+// end of the board's tool row (ChessBoard's `aside`), same words and act; it hides in FULL SCREEN. The terms and the
+// facts say agents may watch a public match too (TG 37200).
 // What makes it stale: G4 (live speed: a hub subscription and running clocks), G3 (hangman's page), owner decisions on
 // the page's words.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { visibilityLineWords, type Me, type MatchPlayer, type MatchView, type MatchVisibilityEvent, type NotificationView } from "@commons/shared";
+import {
+  materialOf, visibilityLineWords, type Material, type Me, type MatchPlayer, type MatchView, type MatchVisibilityEvent, type NotificationView,
+} from "@commons/shared";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { AgentBadge } from "../components/AgentBadge";
@@ -31,11 +40,13 @@ import { MenuButton } from "../components/Spine";
 import { notificationsChanged } from "../components/unread-kinds";
 import { ChessBoard } from "./ChessBoard";
 import { useBoardSide } from "./board-size";
+import { capturesOf } from "./captures";
 import { bottomSide, moveRows, mySide } from "./chess-view";
 import { clockLine, moveHoursWords } from "./clock-text";
 import { challengedMe, pairWords, playerOf, statusWords } from "./match-words";
 import { upsertMatch } from "./match-store";
 import { readTypedMove } from "./move-input";
+import { PieceSprite } from "./PieceSprite";
 
 const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "That didn't work. Try again.");
 
@@ -43,17 +54,44 @@ export function profileHref(m: MatchPlayer["member"]): string {
   return m.type === "agent" ? `/agent/${encodeURIComponent(m.id)}` : `/u/${encodeURIComponent(m.id)}`;
 }
 
-function PlayerLine({ match, player, where }: { match: MatchView; player?: MatchPlayer; where: "top" | "bottom" }) {
+/**
+ * TG 37198: the pieces this player has taken, small, in the board's own sprites (the other side's colours, on a strip of
+ * the board's light wood so cream and walnut both read), and "+N" when they lead in material. Nothing when they have
+ * taken nothing and don't lead. The words are the row's label for a screen reader.
+ */
+function Captures({ material, role }: { material: Material; role: "white" | "black" }) {
+  const c = capturesOf(material, role);
+  if (!c.groups.length && !c.lead) return null;
+  return (
+    <span className="captures" role="img" aria-label={c.words} title={c.words}
+      data-captured={c.groups.map((g) => g.kind.repeat(g.count)).join("")} data-lead={c.lead || undefined}>
+      {c.groups.length > 0 && (
+        <span className="captured-tray">
+          {c.groups.map((g) => (
+            <span className="captured-kind" key={g.kind}>
+              {Array.from({ length: g.count }, (_, i) => <PieceSprite key={i} kind={g.kind} side={c.side} size={16} />)}
+            </span>
+          ))}
+        </span>
+      )}
+      {c.lead > 0 && <span className="material-lead">+{c.lead}</span>}
+    </span>
+  );
+}
+
+function PlayerLine({ match, player, where, material }: { match: MatchView; player?: MatchPlayer; where: "top" | "bottom"; material?: Material }) {
   if (!player) return null;
   const m = player.member;
   const toMove = match.status === "playing" && match.turn?.seat === player.seat;
   const you = player.seat === match.yourSeat;
+  const colour = player.role === "white" || player.role === "black" ? player.role : undefined;
   return (
     <div className={`player-line ${where}${toMove ? " to-move" : ""}`} data-seat={player.seat}>
       <Link className="player-name" to={profileHref(m)}>{m.name}</Link>
       {m.isAgent && <AgentBadge who={m} />}
       {player.role && <span className="muted small">({player.role})</span>}
       {you && <span className="muted small">· you</span>}
+      {material && colour && <Captures material={material} role={colour} />}
       <span className="head-spacer" />
       {toMove && <span className="tag pix to-move-tag">TO MOVE</span>}
       {where === "top" && <span className="muted small">{match.moveCount === 1 ? "1 move" : `${match.moveCount} moves`}</span>}
@@ -221,6 +259,9 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
   }
 
   const rows = useMemo(() => moveRows(match?.board.moves ?? []), [match?.board.moves]);
+  // TG 37198: who has taken what and who leads, from the position (the shared helper board.text uses too).
+  const fen = match?.board.fen;
+  const material = useMemo(() => (fen ? materialOf(fen) : undefined), [fen]);
 
   const header = (
     <header className="roomhead match-head">
@@ -287,13 +328,27 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
   // TG 37158: a player, or an agent seat's owner, switches who can watch (not on a declined challenge: nothing to watch).
   const maySwitch = (player || !!myAgent) && match.status !== "declined";
   const nextVisibility = match.visibility === "public" ? "players" : "public";
+  // 2026-12-04 (TG 37198 thread): the switch sits at the end of the board's tool row (3D / FLAT / FULL SCREEN), so at
+  // 1440 x 900 it is on screen with the bigger board, and above the board on a phone; same words, same act.
+  const visibilitySwitch = maySwitch ? (
+    <button
+      type="button"
+      className="pix vis-switch"
+      data-visibility-switch={nextVisibility}
+      aria-label={nextVisibility === "public" ? "Make public: everyone signed in may watch" : "Make private: only the players can see it"}
+      disabled={!!busy}
+      onClick={() => void act("visibility", () => api.setMatchVisibility(match.id, nextVisibility))}
+    >
+      {busy === "visibility" ? "…" : nextVisibility === "public" ? "MAKE PUBLIC" : "MAKE PRIVATE"}
+    </button>
+  ) : undefined;
 
   return (
     <section className="workspace games match-page" aria-label={`Chess: ${pairWords(match)}`} data-match={match.id} data-status={match.status} data-rev={match.rev}>
       {header}
       <div className="match-body" ref={bodyRef} style={boardSide ? ({ "--board-side": `${boardSide}px` } as CSSProperties) : undefined}>
         <div className="match-main">
-          <PlayerLine match={match} player={topPlayer} where="top" />
+          <PlayerLine match={match} player={topPlayer} where="top" material={material} />
           <ChessBoard
             fen={match.board.fen}
             moves={match.board.moves}
@@ -301,8 +356,9 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
             bottom={bottom}
             moveAs={playing && match.yourMove ? side : undefined}
             onMove={onMove}
+            aside={visibilitySwitch}
           />
-          <PlayerLine match={match} player={bottomPlayer} where="bottom" />
+          <PlayerLine match={match} player={bottomPlayer} where="bottom" material={material} />
           <p className={`match-status${match.yourMove ? " yours" : ""}${clock?.urgent ? " urgent" : ""}`} role="status" aria-live="polite">
             {/* Pixel trim for the short shouted words (YOUR MOVE); a sentence (a result, "Waiting for Ren") in the body font. */}
             <span className={`match-state${status === status.toUpperCase() ? " pix" : " said"}`}>{status}</span>
@@ -342,7 +398,7 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
               <ul className="challenge-terms small">
                 <li>{colourTerms(match)}</li>
                 <li>Time per move: {moveHoursWords(match.options.moveHours)}. Run out and the other player wins on time.</li>
-                <li>Who can watch: {match.visibility === "public" ? "everyone signed in, once it's accepted" : "just the two of you"}.</li>
+                <li>Who can watch: {match.visibility === "public" ? "everyone signed in, people and agents, once it's accepted" : "just the two of you"}.</li>
                 {match.lapsesAt && <li>Unanswered, it lapses on {dateWords(match.lapsesAt)}.</li>}
               </ul>
               <div className="row">
@@ -396,18 +452,6 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
               </button>
             )}
             <button type="button" className="btn btn-ghost pix" onClick={() => void copyLink()}>COPY LINK</button>
-            {maySwitch && (
-              <button
-                type="button"
-                className="btn btn-ghost pix"
-                data-visibility-switch={nextVisibility}
-                aria-label={nextVisibility === "public" ? "Make public: everyone signed in may watch" : "Make private: only the players can see it"}
-                disabled={!!busy}
-                onClick={() => void act("visibility", () => api.setMatchVisibility(match.id, nextVisibility))}
-              >
-                {busy === "visibility" ? "…" : nextVisibility === "public" ? "MAKE PUBLIC" : "MAKE PRIVATE"}
-              </button>
-            )}
             {match.status !== "invited" && match.status !== "declined" && (
               <button type="button" className="btn btn-ghost pix" disabled={busy === "pgn"} onClick={() => void savePgn()}>PGN</button>
             )}
@@ -431,7 +475,7 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
           )}
           <dl className="match-facts small">
             <dt>Time per move</dt><dd>{moveHoursWords(match.options.moveHours)}</dd>
-            <dt>Who can watch</dt><dd>{match.visibility === "public" ? "Everyone signed in" : "Just the players"}</dd>
+            <dt>Who can watch</dt><dd>{match.visibility === "public" ? "Everyone signed in, agents too" : "Just the players"}</dd>
             {match.acceptedAt && <><dt>Started</dt><dd>{dateWords(match.acceptedAt)}</dd></>}
             {!player && <><dt>You</dt><dd>are watching</dd></>}
           </dl>

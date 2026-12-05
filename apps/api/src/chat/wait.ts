@@ -155,11 +155,14 @@ class Waiter {
   /**
    * The first end wins, except that an access change overrides a release not yet answered (repair 2026-12-02, verifier):
    * a timeout (or a hang-up, or the slot cap) landing in the same moment as an access change must not answer with rows
-   * read under the old rules. A room delete still wins over the access change that follows it (a clean 200).
+   * read under the old rules. A room delete still wins over the membership change that follows it (a clean 200).
+   * Outside review 2026-12-02, M15 (2026-12-04): but not over a key or status change (a revoke, a rotate, a suspension):
+   * a room delete followed by one of those used to answer the revoked agent with its other rooms' unread messages.
    */
   finish(end: End) {
     const released = this.end?.kind === "release" || this.end?.kind === "replaced";
-    if (!this.end || (released && end.kind === "access")) this.end = end;
+    const keyOrStatus = end.kind === "access" && (end.reason === "key" || end.reason === "status");
+    if (!this.end || (released && end.kind === "access") || (this.end.kind === "roomGone" && keyOrStatus)) this.end = end;
     this.fire();
   }
   /** B6: a notification for this agent was written: answer with what there is to read and the unread count. */
@@ -488,6 +491,10 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
       case "roomGone": {
         // The query may have read before the delete committed: read again, without the room (it is gone from the join).
         const again = await readAfter(ctx.db, actor, cursor, wanted);
+        // M15: the key read again before these rows go out (one read, on this rare path): a revoke or a suspension that
+        // committed with the delete but whose agent.access hasn't reached this wait yet is its 401 or 403, never this
+        // agent's unread messages from its other rooms.
+        if (io.reauth) await io.reauth();
         return reply(again);
       }
       case "access":

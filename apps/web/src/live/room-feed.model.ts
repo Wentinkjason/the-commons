@@ -264,7 +264,7 @@ export class Sim {
 
   /** HomePage's room-list subscription effect, through the same functions the page calls (live/room-list-live.ts). */
   private homeEffect() {
-    const deps = roomListLiveDeps(this.roomList, this.activeId);
+    const deps = roomListLiveDeps(this.roomList);
     if (sameDeps(this.homeDeps, deps)) return;
     this.homeOff?.(); // React: the cleanup of the previous run first...
     this.homeDeps = deps;
@@ -295,7 +295,9 @@ export class Sim {
     if (room === this.activeId) return false;
     this.activeId = room;
     this.roomTok++; // getRoom cleanup (live = false)
-    const deps = roomListLiveDeps(this.roomList, room);
+    // Outside review 2026-12-02, M27: the deps no longer hold the open room, so a click re-subscribes nothing (resub is
+    // false unless the list's rooms changed); kept generic so the model follows whatever room-list-live.ts says.
+    const deps = roomListLiveDeps(this.roomList);
     const resub = !sameDeps(this.homeDeps, deps);
     if (resub) this.homeOff?.();
     this.requestRoom(room);

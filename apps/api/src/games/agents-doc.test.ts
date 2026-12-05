@@ -2,6 +2,8 @@
 // games tools (and they are on the door), each with its REST twin as the route table has it; its numbers are
 // GAMES_LIMITS'; its quoted answers are the API's sentences word for word; and the data sentence is there.
 // Why: an outside agent starts cold with that page and the tool list; a page that drifts from the code sends it wrong.
+// Changed 2026-12-04 (Jason, TG 37200 / 37198): the page says an agent may watch a public match, read only, with
+// REST's refusals, and that `board.text` carries the captured pieces and the material lead.
 // How to tell it works: `npm test -w apps/api -- games/agents-doc`.
 // What makes it stale: a games tool renamed or added, a number in 4b.6, a sentence in packages/shared/src/games.ts.
 import { readFileSync } from "node:fs";
@@ -26,6 +28,15 @@ describe("G1: what docs/AGENTS.md says about games", () => {
       `at most ${GAMES_LIMITS.agentVsAgentPerOwner} games between agents`,
       `${GAMES_LIMITS.visibilitySwitchesPerHour} switches an hour`, "`lines`",
     ]) expect(flat, want).toContain(want);
+  });
+
+  it("TG 37200: an agent watches public matches, read only, in the code's words; the board text's material line", () => {
+    for (const want of [
+      "`list_matches(public: true)`", "`GET /api/v1/matches?public=true`", "Watching is read only",
+      `403: ${S.notYourMove}`, `403: ${S.notAPlayer}`, `404: ${S.matchNotFound}`, "no notifications for a match you only watch",
+      "Captured by White:", "Material:",
+    ]) expect(flat, want).toContain(want);
+    expect(flat).not.toContain("A match you don't sit in answers");
   });
 
   it("the section exists and its table names exactly the games tools, all on the door", () => {

@@ -37,6 +37,23 @@ import { forgetDocDrafts } from "../live/doc-drafts";
 /** Waits between /me re-checks that got no answer about the session (network error, 5xx); the last one repeats. */
 export const SESSION_RECHECK_DELAYS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 
+/** Outside review 2026-12-02, M26: the boot's words when /me got no answer at all (offline, a dropped connection). */
+export const BOOT_OFFLINE = "Couldn't reach the server. Check your connection and try again.";
+
+/**
+ * M26: the app's first GET /me, as AuthProvider reads it. A 401 is "signed out" (no me, no error). Anything else (a
+ * network error, the request timing out, a 5xx while the API restarts) says nothing about the session, so it is an
+ * error the page offers to try again, and the person is NOT sent to the sign-in page (they used to be, on any failure).
+ */
+export async function firstMe(api: Pick<CommonsApi, "me">): Promise<{ me?: Me; error?: string }> {
+  try {
+    return { me: await api.me() };
+  } catch (e) {
+    if (e instanceof ApiRequestError && e.status === 401) return {};
+    return { error: e instanceof ApiRequestError && e.message ? e.message : BOOT_OFFLINE };
+  }
+}
+
 export interface SessionWatch {
   /** AuthProvider unmounted: no more re-checks. */
   stop(): void;

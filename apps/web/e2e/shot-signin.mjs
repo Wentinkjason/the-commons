@@ -9,6 +9,7 @@
 // Stale when: the sign-in page moves, the width list in the crew rules changes, or the scene's id changes.
 // Usage: node apps/web/e2e/shot-signin.mjs <origin> <outDir> [--art=<scene id>]   (reads only; throwaway Chrome profile)
 import puppeteer from "./lib/chrome.mjs"; // puppeteer-core, launching without a failed Windows logon
+import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ const art = process.argv.find((a) => a.startsWith("--art="))?.slice(6) || "frien
 const origin = args[0] || "http://localhost:5180";
 const out = args[1] || join(tmpdir(), "commons-signin-shots");
 mkdirSync(out, { recursive: true });
-const CHROME = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME = chromePath();
 const profile = mkdtempSync(join(tmpdir(), "commons-shot-chrome-"));
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: profile });
 let failed = false;

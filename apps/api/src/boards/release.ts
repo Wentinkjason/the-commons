@@ -15,8 +15,10 @@
 // core/common.ts), which keeps every board write of that room out (they take the room FOR KEY SHARE first), and the
 // board rows come after every agent, standing and member row (step 3b). Boards are locked in one statement, ordered by
 // id, so two releases can't cross. A soft room delete (rooms/delete.ts) is NOT a release: the members are parked and
-// come back with their cards on a restore.
-// How to tell it works: boards/assignees.test.ts "an assignee leaves" and "every way out of a room releases the seat";
+// come back with their cards on a restore. Except an agent deleted while its room was parked (deleteAgent reads
+// room_members only, so it never saw that room): restoreRoom leaves it out and calls this for it (2026-12-04).
+// How to tell it works: boards/assignees.test.ts "an assignee leaves", "every way out of a room releases the seat" and
+// "an agent deleted while its room was deleted holds no card once the room is restored";
 // boards/assignees-live.test.ts (a second socket sees the assignee go with a higher rev); core/lock-order.test.ts.
 // TABLETOP-SPEC T2a (2026-12-04): every caller calls tabletop/seats.ts dropMember right after this, in the same
 // transaction (the leaver's seat, turn entry and GM seat at the room's table; step 3d), and announceDropped after

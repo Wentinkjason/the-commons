@@ -4,7 +4,8 @@
 // the owner's own off agent is a 409 that says what to do), an agent answering and playing by its key, pacing (2 s
 // apart; 429 Slow down with retryAfter), agent against agent set up by a person (3 at once per owner), the owner's kill
 // switch (resign for its seat), turning the setting off (resigns nothing, stops new challenges and the agent's accepts),
-// an agent's lists (its own only), and an agent's turn notice waking its notifications.
+// an agent's lists (its own; since TG 37200, 2026-12-04, also WATCH's public ones: games/privacy.test.ts), and an
+// agent's turn notice waking its notifications.
 // Why: a runaway agent must not start games, nor be pulled into one its owner didn't allow; its owner stays accountable.
 // How to tell it works: `npm test -w apps/api -- games/agents`.
 // What makes it stale: a change to owner decision 3, FRIENDS-SPEC (friends may challenge), G4's pacing for live speed.
@@ -151,9 +152,11 @@ describe("an agent plays", () => {
     // The refused move cost nothing: a bad move after the gap is 400 and refunds its slot; the next good one lands.
     expect((await bearer(bot.key, "POST", `matches/${m.id}/moves`, { move: "Ke3", expectTurn: 3 })).statusCode).toBe(400);
     expect((await bearer(bot.key, "POST", `matches/${m.id}/moves`, { move: "Nf3", expectTurn: 3 })).statusCode).toBe(200);
-    // The agent lists its own matches only; public watching is people's.
+    // The agent lists its own matches with mine=true. Changed 2026-12-04 (TG 37200): public=true is its WATCH list too
+    // (this match is private, so it isn't there); agent=<id> stays its owner's.
     expect((await bearer(bot.key, "GET", "matches?mine=true")).json().matches.map((x: MatchView) => x.id)).toEqual([m.id]);
-    expect((await bearer(bot.key, "GET", "matches?public=true")).json()).toEqual({ error: S.agentsListMine });
+    expect((await bearer(bot.key, "GET", "matches?public=true")).json().matches.map((x: MatchView) => x.id)).not.toContain(m.id);
+    expect((await bearer(bot.key, "GET", `matches?agent=${bot.agent.id}`)).json()).toEqual({ error: S.agentsListMine });
   });
 
   it("the owner's kill switch: resign for the agent's seat (people only; only one's own agent); the owner sees the match", async () => {

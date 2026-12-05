@@ -42,6 +42,10 @@
 // can be watched (playing or finished), else to its people only (live/bus.ts EVERY_PERSON). A watcher of a match made
 // private gets the one 404 at its next read (access.ts reads visibility every time); the players keep the moves and
 // the PGN. 20 switches an hour per member (games.visibility.person|agent).
+// Watching (Changed 2026-12-04, Jason TG 37200): an agent reads a public match that was accepted exactly as a person
+// does (getMatch, matchPgn, listMatches `public=true` with its filters; access.ts canReadSql). Every write still asks
+// for a seat after the read (makeMove 403 notYourMove, resign/draw/visibility 403 notAPlayer, accept/decline 403
+// notChallenged), so watching is read only, and a watcher, person or agent, is sent no notification.
 //   - anyone else (unknown, malformed, an off or suspended or deleted agent, someone the challenger shares nothing with,
 //     a block: canNotify, M8's seam) is 404 "Player not found", one body (4b.4). The challenger's OWN agent that is off is
 //     409 "Turn games on for that agent first (My agents)." (its owner knows it exists and what it is set to).
@@ -262,11 +266,15 @@ export async function matchPgn(ctx: Ctx, viewer: Actor, mid: string): Promise<{ 
 
 export interface ListQuery { mine?: boolean; agent?: string; public?: boolean; status?: string; game?: string; cursor?: string; limit?: number }
 
-/** GET /matches: mine, one of my agents' (owner only), or the public ones I may watch (WATCH). Newest activity first. */
+/**
+ * GET /matches: mine, one of my agents' (owner only), or the public ones I may watch (WATCH). Newest activity first.
+ * Changed 2026-12-04 (Jason, TG 37200): an agent lists WATCH too (`public=true`, the same filters); `agent=` stays a
+ * person's (their own agent's matches), 400 agentsListMine from a key.
+ */
 export async function listMatches(ctx: Ctx, viewer: Actor, q: ListQuery): Promise<MatchesPage> {
   const picked = [q.mine === true, q.agent !== undefined, q.public === true].filter(Boolean).length;
   if (picked !== 1) throw new HttpError(400, S.listOne);
-  if (viewer.type === "agent" && q.mine !== true) throw new HttpError(400, S.agentsListMine);
+  if (viewer.type === "agent" && q.agent !== undefined) throw new HttpError(400, S.agentsListMine);
   if (q.status !== undefined && !isOneOf(MATCH_STATUSES, q.status)) throw new HttpError(400, `status is one of ${MATCH_STATUSES.join(", ")}`);
   if (q.game !== undefined && !isOneOf(GAME_KINDS, q.game)) throw new HttpError(400, S.unknownGame);
   const limit = Math.min(Math.max(q.limit ?? 30, 1), GAMES_LIMITS.pageMax);
