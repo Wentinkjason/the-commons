@@ -17,6 +17,7 @@ import { Link } from "react-router-dom";
 import { profilePath } from "./name-card";
 import { ModButtons } from "./ModControls";
 import "./Dm.css";
+import { slowDownOr } from "./block-words";
 
 export interface MemberMenuProps {
   member: RoomMember;
@@ -66,7 +67,7 @@ export function MemberMenu({ member, onMessage }: MemberMenuProps) {
       if (line) setNote(line);
       else setOpen(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't open that conversation.");
+      setError(slowDownOr(e, "Couldn't open that conversation.")); // refusals ticket (2026-12-05): a bare "Slow down" says how long
     } finally {
       setBusy(false);
     }

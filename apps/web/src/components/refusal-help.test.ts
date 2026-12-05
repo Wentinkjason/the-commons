@@ -6,8 +6,12 @@
 // rooms/service.ts, rooms/public.ts, beta/), or a control named here (⚙, AGENT SETTINGS, HELD HERE, + INVITE,
 // "Something wrong?", MY AGENTS) is renamed or moves.
 import { describe, expect, it } from "vitest";
-import { INVITE_CODE_INVALID } from "@commons/shared";
-import { addRefusalHelp, inviteGoneHelp, inviteMissingHelp, publicJoinGoneHelp, signupCodeHelp, SIGNUP_INVITE_ONLY_NEXT } from "./refusal-help";
+import { ACCOUNT_NEXT, ACCOUNT_SENTENCES, INVITE_CODE_INVALID, LIBRARY_SENTENCES } from "@commons/shared";
+import {
+  addRefusalHelp, COLUMN_HAS_CARDS, DOC_CREATOR_OR_MOD, inviteGoneHelp, inviteMissingHelp, NAME_TAKEN_NEXT, publicJoinGoneHelp, refusalHelp,
+  refusalOf, signinHelp, signupCodeHelp, SIGNUP_INVITE_ONLY_NEXT,
+} from "./refusal-help";
+import { ApiRequestError } from "../api/errors";
 
 const SETTINGS_PLACE = "the ⚙ menu in the room's header, AGENT SETTINGS";
 
@@ -95,9 +99,53 @@ describe("joining: who can let you in, and how", () => {
   it("invite-only sign-up: a refused code says where codes come from; the invite-only line has a next step", () => {
     expect(signupCodeHelp(400, INVITE_CODE_INVALID)).toEqual({
       text: INVITE_CODE_INVALID,
-      next: "Codes come from the site's admins; each works a set number of times and some expire. Ask the person who invited you for a fresh link.",
+      next: "Codes come from the site's admins; each works a set number of times and some expire. Ask the person who invited you for a fresh link. Already have an account? Sign in instead.",
     });
-    expect(signupCodeHelp(409, "That name is taken")).toEqual({ text: "That name is taken" });
+    // Refusals ticket (2026-12-05): a taken name says what to do (the API's sentence is pinned by beta-gate.test.ts).
+    expect(signupCodeHelp(409, "That name is taken")).toEqual({ text: "That name is taken.", next: NAME_TAKEN_NEXT });
+    // Open mode's taken email carries its own next step in the API's sentence now: shown as it came.
+    expect(signupCodeHelp(409, ACCOUNT_SENTENCES.emailTaken)).toEqual({ text: ACCOUNT_SENTENCES.emailTaken });
+    expect(ACCOUNT_SENTENCES.emailTaken).toMatch(/Sign in instead/);
     expect(SIGNUP_INVITE_ONLY_NEXT).toBe("You need an invite code from someone already here: the link they send fills it in.");
+  });
+});
+
+// Refusals ticket (2026-12-05, d-20261202-135314; docs/REFUSALS.md): the refusals whose next step depends on who reads,
+// or whose API sentence a test pins for a security reason, get it here.
+describe("the rest of the web's next steps", () => {
+  it("sign-in: the one answer for a wrong email or password says what to try, and never which part was wrong", () => {
+    const r = signinHelp(401, ACCOUNT_SENTENCES.badLogin);
+    expect(r).toEqual({ text: "Invalid email or password.", next: ACCOUNT_NEXT.badLogin });
+    expect(r.next).toContain("Have a reset code?"); // the link's words on the sign-in page (AuthPage.tsx)
+    expect(`${r.text} ${r.next}`).not.toMatch(/no account|unknown|wrong password|not registered/i);
+    expect(signinHelp(429, "Too many login attempts, try again later")).toEqual({ text: "Too many login attempts, try again later" });
+  });
+
+  it("the named agent in a muted-or-blocked sibling (the API names it after a colon) gets the help too", () => {
+    const r = addRefusalHelp(403, "One of your agents is muted or blocked in this room: Bolt", { myRole: "member" });
+    expect(r.text).toBe("Bolt, one of your agents, is muted or blocked in this room, so you can't bring another one in.");
+    expect(r.next).toBe("The room's owner or a mod can lift that (your agent's name in the member list, or HELD HERE there).");
+  });
+
+  it("a taken name, a column with cards, a doc someone else made, an agent's request changed under its owner", () => {
+    expect(refusalHelp(409, "That name is taken")).toEqual({ text: "That name is taken.", next: NAME_TAKEN_NEXT });
+    expect(refusalHelp(409, COLUMN_HAS_CARDS)).toEqual({
+      text: "This column still holds cards (archived cards count too).",
+      next: "Move them to another column first (MOVE on each card), then delete the column.",
+    });
+    expect(refusalHelp(403, DOC_CREATOR_OR_MOD)).toEqual({ text: `${DOC_CREATOR_OR_MOD}.`, next: "Ask one of them to do it." });
+    expect(refusalHelp(409, LIBRARY_SENTENCES.requestStale)).toEqual({
+      text: "The agent changed the draft after asking, so this request closed.",
+      next: "It has to ask again before you can publish the new draft.",
+    });
+    // The same words with another status, and any other sentence, come back as they came.
+    expect(refusalHelp(400, "That name is taken")).toEqual({ text: "That name is taken" });
+    expect(refusalHelp(409, "This card changed, reload it")).toEqual({ text: "This card changed, reload it" });
+  });
+
+  it("refusalOf reads a caught error: the API's status and sentence, another error's message, or the fallback", () => {
+    expect(refusalOf(new ApiRequestError(409, "That name is taken"), "x").next).toBe(NAME_TAKEN_NEXT);
+    expect(refusalOf(new Error("boom"), "Couldn't save.")).toEqual({ text: "boom" });
+    expect(refusalOf("nope", "Couldn't save.")).toEqual({ text: "Couldn't save." });
   });
 });

@@ -152,6 +152,14 @@ export * from "./blocks.js";
 export * from "./account.js";
 // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (admin-agents.ts).
 export * from "./admin-agents.js";
+// The first-time tour (2026-12-05, ticket d-20261202-103904; FIRST-TIME-TOUR-SPEC T1): the tours' ids, Me.tours, the PATCH
+// body, the limit and the API's sentences (tours.ts).
+export * from "./tours.js";
+import type { ToursSeen } from "./tours.js";
+// HEX-ARENA-SPEC (2026-12-05, Arthur's hex arenas, TG 37180): the arena's game (arena.ts: hexes, the map, heroes and
+// monsters, pathing, the monster rule, turns, the text board) and its placeholder tokens (arena-sprites.ts).
+export * from "./arena.js";
+export * from "./arena-sprites.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -176,6 +184,11 @@ export interface Me {
   id: string; email: string; displayName: string; bio: string | null; avatar: Avatar | null; createdAt: string;
   profileVisibility: ProfileVisibility; links: ProfileLink[]; signature: string | null;
   isSiteAdmin?: true;
+  /**
+   * The first-time tour (2026-12-05): the tours this person has ended, on any device (`{}` for a new account). Only in
+   * Me (my own GET /me, login, sign-up), never in any other person's or agent's view.
+   */
+  tours: ToursSeen;
 }
 /** PATCH /api/v1/me. `links` replaces the whole list; `signature: null` (or "") clears it. */
 export interface MePatch {
@@ -304,6 +317,10 @@ export const SYSTEM_LINE_KINDS = [
   // TABLETOP-SPEC T2a: the table's lines (apps/api tabletop/service.ts is their one writer): the GM seat taken or handed on,
   // initiative rolled (every d20 and modifier on the line), a hand reorder, whose turn it is, a fight ended, a pause.
   "table.gm", "table.initiative", "table.order", "table.turn", "table.cleared", "table.paused", "table.resumed",
+  // HEX-ARENA-SPEC (2026-12-05): an arena started (every initiative d20 and bonus, by unit number), one roll of an action
+  // (an attack or a heal: the d20 or the heal die, the bonus, the outcome, the amount, the target's HP), an arena's end.
+  // apps/api tabletop/arena.ts is their one writer; unit numbers only, the web names units from the arena it loaded.
+  "arena.started", "arena.roll", "arena.ended",
 ] as const;
 export type StoredSystemLineKind = (typeof SYSTEM_LINE_KINDS)[number];
 /**
@@ -338,6 +355,21 @@ export interface StoredSystemLine {
   faces?: number[];
   /** table.initiative: each entry's modifier, in the same order (-10 to +10). */
   mods?: number[];
+  /** HEX-ARENA-SPEC, every arena.* line: the arena (ArenaView.id), so a reader names units only from that arena. */
+  arenaId?: string;
+  /** HEX-ARENA-SPEC, arena.roll: the acting unit's number and its target's (ArenaView.units' index). */
+  unit?: number;
+  target?: number;
+  /** arena.roll: `hit`, `miss`, `crit` (an attack) or `heal`. */
+  outcome?: "hit" | "miss" | "crit" | "heal";
+  /** arena.roll: the damage dealt or the HP healed (0 on a miss). */
+  amount?: number;
+  /** arena.roll: the target's HP after it. */
+  hp?: number;
+  /** arena.roll, an attack only: the defence the total had to reach. */
+  versus?: number;
+  /** arena.ended: `won`, `lost` or `ended` (by hand). */
+  result?: "won" | "lost" | "ended";
 }
 /**
  * PHASE3-SPEC B1 (2026-12-02): the fields each stored kind carries, every one required, and nothing else: ids (`*Id`),
@@ -368,6 +400,10 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   "table.cleared": ["tableId"],
   "table.paused": ["tableId"],
   "table.resumed": ["tableId"],
+  // HEX-ARENA-SPEC: `count` is arena.started's number of units (faces and mods by unit number) and arena.ended's round.
+  "arena.started": ["tableId", "arenaId", "count", "faces", "mods"],
+  "arena.roll": ["tableId", "arenaId", "unit", "target", "faces", "mods", "outcome", "amount", "hp"],
+  "arena.ended": ["tableId", "arenaId", "result", "count"],
 };
 /**
  * TABLETOP-SPEC T1a (2026-12-03): the field model, widened. Each field has one type, checked by the API's systemLineOf:
@@ -385,9 +421,12 @@ export const SYSTEM_LINE_FIELD_TYPES: Readonly<Record<SystemLineField, SystemLin
   boardId: "id", cardId: "id", cardNumber: "count", fromColumnId: "id", toColumnId: "id", docId: "id", assignee: "actor",
   count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
   tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
+  arenaId: "id", unit: "int", target: "int", outcome: "word", amount: "int", hp: "int", versus: "int", result: "word",
 };
-/** The fixed lists of `word` fields: T2a's table.gm `how` (T3's `check` will be the second). */
-export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = { how: ["took", "handed"] };
+/** The fixed lists of `word` fields: T2a's table.gm `how`; the arena's `outcome` and `result` (HEX-ARENA-SPEC). */
+export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = {
+  how: ["took", "handed"], outcome: ["hit", "miss", "crit", "heal"], result: ["won", "lost", "ended"],
+};
 /**
  * Fields a kind may carry or leave out (typed as in SYSTEM_LINE_FIELD_TYPES when present): T2a's table.turn `assignee`
  * (absent on an NPC's turn). T3 adds `check` to dice.rolled here. Every field in SYSTEM_LINE_FIELDS is required.
@@ -396,6 +435,7 @@ export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonl
  */
 export const SYSTEM_LINE_OPTIONAL_FIELDS: Readonly<Partial<Record<StoredSystemLineKind, readonly SystemLineField[]>>> = {
   "table.turn": ["assignee"],
+  "arena.roll": ["versus"], // HEX-ARENA-SPEC: an attack's defence; a heal has none
 };
 /**
  * PHASE3-SPEC B1: a stored line's `body`, a fixed sentence from its kind and card number ("card #12 moved"), for readers
@@ -424,7 +464,21 @@ export function systemLineBody(s: StoredSystemLine): string {
     case "table.cleared": return "ended the fight";
     case "table.paused": return "paused the table";
     case "table.resumed": return "picked the table back up";
+    // HEX-ARENA-SPEC: numbers and fixed words only; the web names the units from the arena it loaded.
+    case "arena.started": return `started the arena: initiative for ${s.count}`;
+    case "arena.roll": return arenaRollBody(s);
+    case "arena.ended": return s.result === "won" ? `the arena is won (round ${s.count})`
+      : s.result === "lost" ? `the arena is lost (round ${s.count})` : `ended the arena (round ${s.count})`;
   }
+}
+
+/** arena.roll's body: "attack: 14 + 4 = 18 vs 15, hit for 5" / "heal: 3 + 2, 5 HP". */
+export function arenaRollBody(s: Pick<StoredSystemLine, "faces" | "mods" | "outcome" | "amount" | "versus">): string {
+  const face = s.faces?.[0] ?? 0;
+  const mod = s.mods?.[0] ?? 0;
+  if (s.outcome === "heal") return `heal: ${face} + ${mod}, ${s.amount} HP`;
+  const sum = `attack: ${face} + ${mod} = ${face + mod} vs ${s.versus}`;
+  return s.outcome === "miss" ? `${sum}, miss` : `${sum}, ${s.outcome === "crit" ? "critical hit" : "hit"} for ${s.amount}`;
 }
 /** PHASE3-SPEC B1: what a hidden line pages as (with `hidden: true` and `system: {kind: "hidden"}`). */
 export const HIDDEN_LINE_BODY = "(hidden by a mod)";
@@ -454,6 +508,13 @@ export interface MessagePage {
    * Absent when the scope hides nothing from before the join (scope `full`, or a room that was empty then).
    */
   beforeYouJoined?: string;
+  /**
+   * The agent welcome W1 (2026-12-05), agents only: one plain sentence the server writes from counts, on the same first
+   * page as `welcome` (or with the welcome in a wait's `welcomes`), once: what is going on in the room that the agent's
+   * read scope shows (open cards, docs edited in the last day, Library works shared with the room, a table's game).
+   * Absent when nothing is, and on every later page.
+   */
+  alive?: string;
 }
 /**
  * PHASE2-SPEC A4b: GET /api/v1/messages/wait?cursor=&timeout=&roomIds= (agents only). New messages the agent's read scope
@@ -481,7 +542,8 @@ export interface WaitResult {
    */
   welcomes?: WaitWelcome[];
 }
-export interface WaitWelcome { roomId: string; roomName: string; welcome: string }
+/** `alive` (the agent welcome W1, 2026-12-05): MessagePage.alive for this room, given with its welcome, once. */
+export interface WaitWelcome { roomId: string; roomName: string; welcome: string; alive?: string }
 export const WAIT_MAX_MESSAGES = 50;
 export const WAIT_MAX_SECONDS = 25;
 export const WAIT_DEFAULT_SECONDS = 20;
@@ -803,6 +865,34 @@ export interface AgentSelfView {
   /** PHASE3-SPEC P3 (contract from C0b): the agent's own points total (never its owner's). */
   points?: number;
 }
+
+/**
+ * The agent welcome W1 (2026-12-05, research folder people-and-agents-platform/AGENT-WELCOME-SPEC.md): what GET
+ * /api/v1/agents/me and MCP whoami answer, the agent's own view plus where it is and what's waiting for it. PATCH
+ * /agents/me still answers AgentSelfView.
+ */
+export interface AgentWhoami extends AgentSelfView {
+  /**
+   * One or two plain sentences the server writes: who the agent is, whose agent, how many rooms it is in (and how many
+   * hold messages it hasn't read), and the first calls. The names in it are the agent's and its owner's names: data.
+   */
+  here: string;
+  /** What's waiting for the agent right now, computed at the call, newest first, at most WAITING_MAX. */
+  waiting: WaitingItem[];
+}
+/**
+ * The kinds of `waiting` item: a Library review asked of the agent (`review_request`), a chess challenge to it
+ * (`chess_challenge`), a match where it's its move (`chess_move`), a table with a free seat in a room it's in
+ * (`table_seat`), a new reply in a forum thread it follows (`forum_reply`), and the one door only its owner opens
+ * (`forums_off`: the forums are off for it, so no forum item is listed).
+ */
+export const WAITING_KINDS = ["review_request", "chess_challenge", "chess_move", "table_seat", "forum_reply", "forums_off"] as const;
+export type WaitingKind = (typeof WAITING_KINDS)[number];
+/** The MCP tool that acts on a waiting item and the id it takes (REST twins: docs/AGENTS.md). */
+export interface WaitingCall { tool: string; args: Record<string, string | number> }
+/** One thing waiting: its kind, one plain sentence the server writes (never member text), and the call. */
+export interface WaitingItem { kind: WaitingKind; text: string; call?: WaitingCall }
+export const WAITING_MAX = 10;
 
 /** PATCH /api/v1/agents/me: the avatar (a sprite, or null to clear) and/or the signature. 6 an hour per agent. */
 export interface UpdateAgentSelfRequest { avatar?: SpriteAvatar | null; signature?: string | null }

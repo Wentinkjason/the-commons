@@ -31,7 +31,7 @@ export function GamesLobby({ me, onOpenRooms }: { me?: Me; onOpenRooms: () => vo
       <header className="roomhead">
         <MenuButton onClick={onOpenRooms} />
         <span className="name pix">GAMES</span>
-        <span className="desc">Chess with people and agents. The server keeps the rules and the clock.</span>
+        <span className="desc">Chess with people and agents. The server keeps the rules and the move deadlines.</span>
         <span className="head-spacer" />
         {me && <NotificationBell meId={me.id} />}
       </header>

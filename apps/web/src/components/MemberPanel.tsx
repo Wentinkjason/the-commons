@@ -58,7 +58,7 @@ export function MemberPanel({ members, meId, onMessage, room, onStale }: MemberP
       </section>
     );
   return (
-    <div className="memberpanel" aria-label="Members">
+    <div className="memberpanel" aria-label="Members" data-tour="room.members" /* the first-time tour (2026-12-05) */>
       {section("IN VOICE", voice)}
       {section("PEOPLE", people)}
       {/* MOD-CONTROLS-SPEC (2026-12-04): the room's owner and mods only (ModControls.tsx decides; nothing in a DM). */}

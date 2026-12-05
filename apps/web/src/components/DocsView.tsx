@@ -32,6 +32,7 @@ import "./Board.css";
 import "./Docs.css";
 import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
 import { PopOutButton } from "./FloatingChat"; // floating chat (2026-12-04): pop this room's chat out over its board or docs
+import { refusalLine } from "./refusal-help"; // the refusals ticket (2026-12-05)
 
 // The editor (yjs and the provider) loads only when a document is opened.
 const DocEditor = lazy(() => import("./DocEditor").then((m) => ({ default: m.DocEditor })));
@@ -51,7 +52,9 @@ export interface DocsViewProps {
 /** What the list page is told after an archive (by the editor, through the navigation's state). */
 export interface ArchivedNote { id: string; title: string }
 
-const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "That didn't work. Try again.");
+// Refusals ticket (2026-12-05): the API's sentence, with the web's next step where it adds one (refusal-help.ts:
+// a doc only its creator, the room owner or a mod may restore or archive says to ask one of them).
+const said = (e: unknown) => refusalLine(e, "That didn't work. Try again.");
 
 export function DocsView({ room, docId, members, meId, onOpenRooms, onOpenMembers }: DocsViewProps) {
   return (

@@ -7,8 +7,10 @@
 //      agent, whatever their read scope: it is stored text, not a message, so a since-join or mentions scope can't hide
 //      it. room_members.welcome_seen_at says whether a member has had it. A person's room reads carry it (`welcome`) until
 //      the page draws it and calls POST /rooms/:id/welcome/seen; an agent gets it in the answer of its first read of the
-//      room's messages or its first wait covering the room (takeWelcomes, from chat/service.ts and chat/wait.ts), and
-//      list_rooms shows it as `welcome` until then.
+//      room's messages (rooms/alive.ts takeStartHere, from chat/service.ts) or its first wait covering the room
+//      (takeWelcomes, from chat/wait.ts), and list_rooms shows it as `welcome` until then. Since the agent welcome W1
+//      (2026-12-05) the same moment carries `alive` (rooms/alive.ts), and an agent's first read marks welcome_seen_at
+//      in a room with no welcome too (it says "has had its start-here"; a first welcome set later marks it anyway).
 //   3. The "before you joined" line (beforeJoinMessagesLine, beforeJoinCardsLine): an agent whose scope hides messages or
 //      cards from before it joined reads one line saying how many, on its message pages and its board reads. A count and
 //      the join time only, never anything about the hidden items.
@@ -42,6 +44,7 @@ import { agentPerms, assertNotMuted, unitVisibleSql, visibleSql } from "../core/
 import { refuseText } from "../core/text.js";
 import { nowOf, stamp, type Clocked } from "../core/clock.js";
 import { isDm } from "./agents.js";
+import { roomAlive } from "./alive.js";
 import { getRoom, ROOM_DESCRIPTION_LONG } from "./service.js";
 import { refuseUnknownKeys } from "./routes.js";
 
@@ -75,12 +78,14 @@ export async function takeWelcomes(db: Db, clock: Clocked, actor: Actor, roomIds
     .where(and(mine, inArray(roomMembers.roomId, waiting.map((w) => w.roomId)), isNull(roomMembers.welcomeSeenAt)))
     .returning({ roomId: roomMembers.roomId });
   const got = new Set(marked.map((m) => m.roomId));
-  return waiting.filter((w) => got.has(w.roomId) && w.welcome).map((w) => ({ roomId: w.roomId, roomName: w.roomName, welcome: w.welcome! }));
-}
-
-/** The welcome of one room for this agent, once (takeWelcomes for a single room), or undefined. */
-export async function takeWelcome(db: Db, clock: Clocked, actor: Actor, roomId: string): Promise<string | undefined> {
-  return (await takeWelcomes(db, clock, actor, [roomId]))[0]?.welcome;
+  const out: WaitWelcome[] = [];
+  for (const w of waiting) {
+    if (!got.has(w.roomId) || !w.welcome) continue;
+    // The agent welcome W1 (2026-12-05, rooms/alive.ts): what is going on in the room rides with its welcome, once.
+    const alive = await roomAlive(db, clock, actor, w.roomId);
+    out.push({ roomId: w.roomId, roomName: w.roomName, welcome: w.welcome, ...(alive ? { alive } : {}) });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- before you joined

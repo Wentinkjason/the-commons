@@ -42,7 +42,7 @@ export function cutText(s: string, max: number): string {
 }
 
 /** refuseText's answer for text shaped like an agent key (Phase 2's key-shape check, worded for any field). */
-export const KEY_IN_TEXT = "Text can't carry an agent key";
+export const KEY_IN_TEXT = "Text can't carry an agent key. Take it out and try again.";
 
 /**
  * PHASE3-SPEC's one text rule for every Phase 3 text field (board and column names, card titles and bodies, comments,

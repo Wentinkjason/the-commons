@@ -13,8 +13,12 @@
 // Everything the chat's own notes said (feed, pictures, edits, mentions, dice at a table) is in RoomChat.tsx now.
 // Start here (2026-12-04): the description moved from the header to a strip under it (RoomAboutStrip), the welcome is
 // pinned under that once (WelcomeNote), and the owner's ⚙ and a mod's ⋯ menus edit both (RoomAboutDialog).
+// The first-time tour (2026-12-05): the room's name and INVITE carry the room tour's marks, and the view tells the tour
+// when this room is drawn (tour/tour-store.ts roomReady).
+// HEX-ARENA-SPEC (2026-12-05): a table's page adds ARENA | STORY under the header (TableSplit): the hex arena
+// (arena/ArenaPanel.tsx) and this chat, side by side from 1280 px while an arena plays, the turn strip on the STORY.
 import type { Invite, Room, RoomMember } from "@commons/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import { DmTitle } from "./DmList";
 import { NotificationBell } from "./NotificationBell";
@@ -31,6 +35,13 @@ import { diceShown } from "./tabletop-rules";
 import { RoomChat } from "./RoomChat";
 import { PopOutButton, PoppedOut, useFloatChat } from "./FloatingChat";
 import { RoomAboutStrip, WelcomeNote } from "./RoomAbout"; // start here (2026-12-04)
+import { slowDownOr } from "./block-words"; // refusals ticket (2026-12-05)
+import { tourStore } from "../tour/tour-store"; // the first-time tour (2026-12-05)
+// HEX-ARENA-SPEC (2026-12-05): the arena on a table's page.
+import { ArenaPanel, playerNames } from "../arena/ArenaPanel";
+import { ArenaContext } from "../arena/ArenaLine";
+import { turnStrip } from "../arena/arena-model";
+import { useTable } from "../arena/use-table";
 
 /** Header button: make an invite link and show it with a copy button. One link per click (default: no expiry, no use cap). */
 function InviteButton({ roomId }: { roomId: string }) {
@@ -60,7 +71,7 @@ function InviteButton({ roomId }: { roomId: string }) {
     try {
       setInvite(await api.createInvite(roomId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't make an invite.");
+      setError(slowDownOr(e, "Couldn't make an invite.")); // refusals ticket (2026-12-05): a bare "Slow down" says how long
     } finally {
       setBusy(false);
     }
@@ -78,7 +89,8 @@ function InviteButton({ roomId }: { roomId: string }) {
     <span className="invite-wrap" ref={wrap}>
       {/* Repair (2026-12-02): on a narrow phone the word goes (the button reads "+", its name stays), so the room's name
           keeps at least 12 characters of the header (PublicRooms.css). */}
-      <button type="button" className="voice invite-btn pix" onClick={() => (open ? setOpen(false) : void make())} aria-expanded={open} aria-label="Invite people" title="Invite people">
+      <button type="button" className="voice invite-btn pix" onClick={() => (open ? setOpen(false) : void make())} aria-expanded={open} aria-label="Invite people" title="Invite people"
+        data-tour="room.invite">
         + <span className="invite-word">INVITE</span>
       </button>
       {open && (
@@ -129,6 +141,15 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
   const inVoice = members.filter((m) => m.inVoice).length;
   const headRef = useRef<HTMLElement>(null);
   const compactTag = useCompactTag(headRef, room.name, room.visibility);
+  // The first-time tour (2026-12-05, tour/TourHost.tsx): this room's header and composer are drawn.
+  useEffect(() => {
+    tourStore.roomReady({ id: room.id, dm: !!room.dm });
+    return () => tourStore.roomReady(null);
+  }, [room.id, room.dm]);
+  // HEX-ARENA-SPEC: a table room's table, live (GET /tables/:tid, then `game.state`); nothing for any other room.
+  const tableRoom = diceShown(room) && !!room.tableId;
+  const t = useTable(tableRoom ? room.tableId : undefined, room.id);
+  const table = tableRoom ? t : undefined;
 
   return (
     <section className={`roomview${drop.over ? " is-dropping" : ""}`} aria-label={`#${room.name}`} {...drop.handlers}>
@@ -139,7 +160,8 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
           // Public rooms: the name and its PUBLIC / PRIVATE tag share one box, stacked on a narrow phone so the tag
           // never squeezes the name out of the header (PublicRooms.css); beside the name, the tag shrinks to an icon
           // before the name would show fewer than 12 characters (compact-tag.ts, repair 2026-12-02).
-          <span className="head-title">
+          // The first-time tour (2026-12-05): the room tour's first step, and where focus goes when it ends (tabIndex -1).
+          <span className="head-title" data-tour="room.title" data-tour-name={`#${room.name}, ${room.visibility === "public" ? "PUBLIC" : "PRIVATE"}`} tabIndex={-1}>
             <span className="name pix" title={diceShown(room) ? room.name : `#${room.name}`}>{room.dm ? "@" : diceShown(room) ? "" : "#"}{room.name.toUpperCase()}</span>
             <VisibilityTag room={room} compact={compactTag} />
           </span>
@@ -168,9 +190,53 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
       {!room.dm && <RoomAboutStrip description={room.description} />}
       <WelcomeNote room={room} />
 
-      {popped ? <PoppedOut roomName={room.dm ? room.dmWith?.name ?? room.name : room.name} dm={room.dm} /> : (
+      {table ? (
+        // HEX-ARENA-SPEC (2026-12-05): a table's page holds the ARENA beside its STORY (TableSplit).
+        <TableSplit room={room} members={members} meId={meId} t={table}>
+          {popped ? <PoppedOut roomName={room.name} /> : <RoomChat room={room} members={members} meId={meId} onRead={onRead} addPictures={addPictures} />}
+        </TableSplit>
+      ) : popped ? <PoppedOut roomName={room.dm ? room.dmWith?.name ?? room.name : room.name} dm={room.dm} /> : (
         <RoomChat room={room} members={members} meId={meId} onRead={onRead} addPictures={addPictures} />
       )}
     </section>
+  );
+}
+
+/**
+ * HEX-ARENA-SPEC (2026-12-05): a table's page below its header. ARENA | STORY: the arena (arena/ArenaPanel.tsx) and the
+ * room's chat with the rolls. Once the table has had an arena they sit side by side from 1280 px; otherwise (and below 1280) one
+ * at a time, the switch choosing, ARENA first while one plays. The STORY carries the turn strip; tapping it opens ARENA.
+ */
+function TableSplit({ room, members, meId, t, children }: {
+  room: Room; members: RoomMember[]; meId: string; t: ReturnType<typeof useTable>; children: ReactNode;
+}) {
+  const playing = t.table?.arena?.status === "playing";
+  // Once a table has had an arena, the ARENA is its first view (the game, or its summary and PLAY AGAIN) and sits beside
+  // the STORY from 1280 px; a table that never had one opens on its STORY, as before.
+  const hasArena = !!t.table?.arena;
+  const [chosen, setChosen] = useState<"arena" | "story">();
+  const view = chosen ?? (hasArena ? "arena" : "story");
+  const player = playerNames(members);
+  return (
+    <ArenaContext.Provider value={t.table?.arena}>
+      <div className={`table-bar${hasArena ? " arena-live" : ""}`}>
+        <div className="table-switch" role="group" aria-label="Show">
+          <button type="button" className="pix" aria-pressed={view === "arena"} onClick={() => setChosen("arena")} data-view="arena">ARENA</button>
+          <button type="button" className="pix" aria-pressed={view === "story"} onClick={() => setChosen("story")} data-view="story">STORY</button>
+        </div>
+        {playing && t.table?.arena && (
+          <button type="button" className={`bar-strip${view === "arena" ? " in-arena" : ""}`} onClick={() => setChosen("arena")} data-strip="story" aria-label={`The arena: ${turnStrip(t.table.arena, player)}. Open the arena.`}>
+            <span className="strip-wide">{turnStrip(t.table.arena, player)}</span>
+            <span className="strip-narrow">{turnStrip(t.table.arena, player, true)}</span>
+          </button>
+        )}
+      </div>
+      <div className={`table-split show-${view}${hasArena ? " arena-live" : ""}`}>
+        <div className="arena-pane" aria-label="The arena">
+          <ArenaPanel room={room} table={t.table} take={t.take} reload={t.reload} meId={meId} members={members} loadError={t.error} />
+        </div>
+        <div className="story-pane" aria-label="The story">{children}</div>
+      </div>
+    </ArenaContext.Provider>
   );
 }

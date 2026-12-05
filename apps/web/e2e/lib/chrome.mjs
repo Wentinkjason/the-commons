@@ -17,6 +17,8 @@
 // probe then prints 1 again); or the checks stop using Google Chrome on Windows.
 // Also here (outside review 2026-12-02, M29): chromePath(), where Chrome is on Windows, macOS or Linux (CHROME_PATH
 // first), which every browser check asks instead of assuming the Windows path; e2e/lib/chrome.test.mjs checks it.
+// And (the first-time tour, 2026-12-05): quietTours(), so the checks' fresh people meet no tour unless a check launches
+// with `commonsTours: true` (e2e/tour.mjs); chrome.test.mjs checks it on a stand-in browser.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
@@ -61,10 +63,39 @@ export function chromePath(env = process.env, platform = process.platform, exist
   throw new Error(`No Chrome or Chromium found (looked in: ${candidates.join(", ")}). Set CHROME_PATH to its executable.`);
 }
 
+/**
+ * The first-time tour (2026-12-05, apps/web/src/tour/): a fresh person meets a tour on Home, on their first room and on
+ * My agents, and while it shows the page behind is inert. The checks sign fresh people up all the time and were written
+ * before the tour, so every page a launched browser opens (browser.newPage, or a context's newPage) sets
+ * `window.__COMMONS_NO_TOURS__ = true` before the app's own script runs, and the app starts no tour there
+ * (src/tour/tour-store.ts toursSwitchedOff). A check that tests the tour launches with `commonsTours: true`
+ * (e2e/tour.mjs). Nothing is written to the server: a person whose tab had the switch has still not seen the tours.
+ */
+export const NO_TOURS_SCRIPT = "window.__COMMONS_NO_TOURS__ = true;";
+export function quietTours(browser) {
+  const wrapContext = (ctx) => {
+    if (!ctx || ctx.__commonsQuiet) return ctx;
+    const newPage = ctx.newPage.bind(ctx);
+    ctx.newPage = async (...args) => {
+      const page = await newPage(...args);
+      await page.evaluateOnNewDocument(NO_TOURS_SCRIPT);
+      return page;
+    };
+    ctx.__commonsQuiet = true;
+    return ctx;
+  };
+  wrapContext(browser.defaultBrowserContext()); // browser.newPage() opens its page through this context
+  const create = browser.createBrowserContext.bind(browser);
+  browser.createBrowserContext = async (...args) => wrapContext(await create(...args));
+  return browser;
+}
+
 const launch = puppeteer.launch.bind(puppeteer);
-puppeteer.launch = (options = {}) => {
-  if (process.platform === "win32" && options.userDataDir) seedProfile(options.userDataDir);
-  return launch(options);
+puppeteer.launch = async (options = {}) => {
+  const { commonsTours, ...rest } = options;
+  if (process.platform === "win32" && rest.userDataDir) seedProfile(rest.userDataDir);
+  const browser = await launch(rest);
+  return commonsTours ? browser : quietTours(browser);
 };
 
 export default puppeteer;

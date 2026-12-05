@@ -63,7 +63,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
   return (
     <span className="roommenu-wrap" ref={wrap}>
       <button type="button" className="iconbtn roommenu-btn" aria-label="Room settings" aria-haspopup="menu" aria-expanded={open}
-        onClick={() => { setSwitchNote(undefined); setOpen(!open); }}>⚙</button>
+        onClick={() => { setSwitchNote(undefined); setOpen(!open); }} data-tour="room.settings" /* the first-time tour (2026-12-05) */>⚙</button>
       {open && (
         <div className="roommenu-pop" role="menu" aria-label="Room settings">
           <span className="pix muted">OWNER</span>

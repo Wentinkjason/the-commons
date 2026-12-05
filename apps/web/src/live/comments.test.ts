@@ -70,6 +70,10 @@ describe("comments (PHASE3-SPEC B6): the words", () => {
     expect(refusalWords(WAITING_FOR_A_PERSON)).toBe(WAITING_WORDS);
     expect(WAITING_WORDS).toMatch(/^Waiting for a person\. /);
     expect(refusalWords("This card is archived")).toBe("This card is archived");
+    // Refusals ticket (2026-12-05): a guest's mention of someone who can't see the card says what to do.
+    expect(refusalWords("That member can't see this card")).toBe(
+      "That member can't see this card, so they can't be mentioned here. Take the mention out (REMOVE beside it), then COMMENT.",
+    );
   });
 });
 

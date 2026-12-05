@@ -29,8 +29,14 @@ import { DocSession, takeLeftBehind, toB64 } from "../live/doc-session";
 import { browserDraftStorage, docDrafts } from "../live/doc-drafts";
 import { kindWords, peersShown } from "../live/doc-peers";
 import { MarkdownView } from "./MarkdownView";
+import { refusalLine } from "./refusal-help";
 
-const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "That didn't work. Try again.");
+// Refusals ticket (2026-12-05): the API's sentence, with the web's next step where it adds one (refusal-help.ts:
+// a doc only its creator, the room owner or a mod may restore or archive says to ask one of them).
+const said = (e: unknown) => refusalLine(e, "That didn't work. Try again.");
+/** A refused change's sentence after "Your last change was not saved:": a bare "Slow down" says what to do. */
+const noticeWords = (error: string) =>
+  error === "Slow down" ? "you're going faster than the site allows. Wait a moment, then make the change again." : error;
 const n = (x: number) => x.toLocaleString("en-US");
 
 export function DocEditor({ room, docId, members, meId }: { room: Room; docId: string; members: RoomMember[]; meId: string }) {
@@ -318,7 +324,7 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
       {s?.notice && (
         <div className="doc-notice" role="alert">
           <p>
-            {s.notice.kind === "rejected" ? `Your last change was not saved: ${s.notice.error}` : s.notice.kind === "rest_failed" ? `Your large change was not saved: ${s.notice.error}` : s.notice.error}
+            {s.notice.kind === "rejected" ? `Your last change was not saved: ${noticeWords(s.notice.error)}` : s.notice.kind === "rest_failed" ? `Your large change was not saved: ${noticeWords(s.notice.error)}` : s.notice.error}
           </p>
           {s.notice.unsent ? (
             <>

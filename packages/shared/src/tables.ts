@@ -17,6 +17,7 @@
 // (Type-only imports from ./index.js and ./play.js: index re-exports both, and a value import would make a cycle.)
 import type { RoomVisibility } from "./index.js";
 import type { SeatMember } from "./play.js";
+import type { ArenaView, HeroKind } from "./arena.js";
 
 /** The kinds a room can be (rooms.kind). Every room made before TT1, every POST /rooms room and every DM is `workspace`. */
 export const ROOM_KINDS = ["workspace", "table"] as const;
@@ -50,6 +51,11 @@ export interface TableView {
   turn?: { entryId: string; number: number };
   rev: number;
   lastPlayedAt: string;
+  /**
+   * HEX-ARENA-SPEC (2026-12-05): the table's newest arena, playing or over (its summary stays until the next one starts).
+   * Absent until the first arena starts. Its units' names are characters' names: member text, data.
+   */
+  arena?: ArenaView;
 }
 
 // ---- TABLETOP-SPEC T2a: seats, the game master's seat, the turn order ----
@@ -60,7 +66,13 @@ export const TURN_ENTRY_KINDS = ["seat", "npc"] as const;
 export type TurnEntryKind = (typeof TURN_ENTRY_KINDS)[number];
 
 /** One seat: who sits there (by type and id, never by name) and their character's name (member text: data). */
-export interface TableSeat { member: SeatMember; characterName: string; seatedAt: string }
+export interface TableSeat {
+  member: SeatMember;
+  characterName: string;
+  seatedAt: string;
+  /** HEX-ARENA-SPEC: the hero this seat plays in an arena (kept between arenas); absent until picked. */
+  hero?: HeroKind;
+}
 
 /**
  * One entry in the turn order: a seat's (`member`) or an NPC's (`label`, member text). `initiative` is the rolled total
@@ -77,9 +89,10 @@ export interface TurnEntry {
 }
 
 /** POST /tables/:tid/seats: take a seat (no `member`), or the GM, the room's owner or a mod seats a member. */
-export interface TakeSeatRequest { characterName: string; member?: SeatMember }
+export interface TakeSeatRequest { characterName: string; member?: SeatMember; /** HEX-ARENA-SPEC: pick a hero as you sit. */ hero?: HeroKind }
 /** PATCH /tables/:tid/seats/me. */
-export interface RenameSeatRequest { characterName: string }
+/** HEX-ARENA-SPEC: hero picks or changes the seat's hero; either field, or both. */
+export interface RenameSeatRequest { characterName?: string; hero?: HeroKind }
 /** PATCH /tables/:tid: pause or pick the table back up (the GM, the room's owner or a mod). */
 export interface UpdateTableRequest { status?: TableStatus; expectRev: number }
 /** PUT /tables/:tid/gm: `{}` takes the empty seat; `{to}` hands it to a member (the GM, the room's owner or a mod). */

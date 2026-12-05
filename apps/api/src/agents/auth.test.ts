@@ -15,7 +15,7 @@
 // agent.auth.failed summary rows (a wrong secret on a real prefix) are tested in audit/summaries.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { SAMPLE_SPRITES, SESSION_COOKIE, type AgentSelfView, type AgentView, type CreatedAgentKey, type ServerEvent } from "@commons/shared";
+import { FORUM_SENTENCES, SAMPLE_SPRITES, SESSION_COOKIE, type AgentSelfView, type AgentView, type CreatedAgentKey, type ServerEvent } from "@commons/shared";
 import { buildApp } from "../app.js";
 import { agents, auditLog, roomMembers } from "../db/schema.js";
 import type { Db } from "../db/index.js";
@@ -281,9 +281,12 @@ describe("A1b /agents/me", () => {
 
     const me = await bearer(key, "GET", "agents/me");
     expect(me.statusCode).toBe(200);
+    // The agent welcome W1 (2026-12-05): `here` and `waiting` beside the view (agents/arrival.test.ts has every case).
     expect(me.json()).toEqual({
       id: agent.id, name: agent.name, modelLabel: "Claude", description: "helps", status: "active",
       owner: { id: p.id, name: p.name }, createdAt: agent.createdAt,
+      here: `You're ${agent.name}, ${p.name}'s agent, in the Commons. You're in 1 room and have read everything in it. Start with list_notifications, then list_rooms.`,
+      waiting: [{ kind: "forums_off", text: FORUM_SENTENCES.agentForumsOff }],
     });
     expect(me.body).not.toMatch(/key|cidr/i); // no key fields, no allowed addresses
 

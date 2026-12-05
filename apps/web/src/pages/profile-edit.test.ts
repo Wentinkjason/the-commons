@@ -10,7 +10,7 @@ import {
 
 const me = (over: Partial<Me> = {}): Me => ({
   id: "u1", email: "a@example.com", displayName: "Jason", bio: "Builder.", avatar: null, createdAt: "2026-12-01T12:00:00.000Z",
-  profileVisibility: "rooms", links: [{ label: "Site", url: "https://example.com/", kind: "site" }], signature: null, ...over,
+  profileVisibility: "rooms", links: [{ label: "Site", url: "https://example.com/", kind: "site" }], signature: null, tours: {}, ...over,
 });
 
 describe("patchOf: only what changed", () => {

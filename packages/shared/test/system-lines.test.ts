@@ -38,6 +38,10 @@ describe("stored system lines (B1)", () => {
       "table.cleared": ["tableId"],
       "table.paused": ["tableId"],
       "table.resumed": ["tableId"],
+      // HEX-ARENA-SPEC (2026-12-05): unit numbers, dice and outcome words only.
+      "arena.started": ["tableId", "arenaId", "count", "faces", "mods"],
+      "arena.roll": ["tableId", "arenaId", "unit", "target", "faces", "mods", "outcome", "amount", "hp"],
+      "arena.ended": ["tableId", "arenaId", "result", "count"],
     });
   });
 

@@ -1,0 +1,43 @@
+/* The first-time tour (tour/TourHost.tsx, TourCard.tsx): the dim with one lit control, and the card.
+   The layer sits at z-index 95: over the drawers (30), modals (40-70) and the reaction layer (90), under the load
+   screen (100), which a tour never starts under. The light is a box with a huge navy shadow (the house's scrim colour)
+   and an accent outline; the page behind is inert, so the layer itself takes any click on the dim and does nothing. */
+.tour-layer { position: fixed; inset: 0; z-index: 95; }
+.tour-layer.is-dim { background: rgba(8, 10, 30, .72); }
+.tour-light {
+  position: fixed; pointer-events: none; border-radius: 2px;
+  box-shadow: 0 0 0 100vmax rgba(8, 10, 30, .72); outline: 3px solid var(--accent); outline-offset: 0;
+  transition: left 180ms ease-out, top 180ms ease-out, width 180ms ease-out, height 180ms ease-out;
+}
+.tour-card {
+  position: fixed; display: flex; flex-direction: column; gap: 8px; max-width: calc(100vw - 16px);
+  background: var(--navy2); border: var(--bar) solid var(--accent); box-shadow: 0 0 0 3px var(--navy), 6px 6px 0 rgba(0, 0, 0, .45);
+  padding: 14px 16px 12px; color: var(--cream); transition: opacity 120ms ease-out;
+}
+.tour-stepline { margin: 0; font-size: 7px; color: var(--dim); }
+.tour-title { margin: 0; font-size: 11px; line-height: 1.6; color: var(--accent); }
+.tour-text { margin: 0; font: 15px/1.5 var(--font-body); }
+.tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.tour-spacer { flex: 1; }
+.tour-actions .btn { min-height: 40px; padding: 8px 12px; }
+.tour-actions .tour-next { min-width: 72px; }
+.tour-card :focus-visible { outline: 2px solid var(--cream); outline-offset: 2px; }
+.tour-card .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* The quiet line when saving "seen" failed: it never blocks (only its own box takes a click). */
+.tour-quiet {
+  position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 96; width: min(520px, calc(100vw - 16px));
+  display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; font-size: 13px; color: var(--cream);
+  background: var(--navy2); border: 2px solid var(--line); box-shadow: 4px 4px 0 var(--navy);
+}
+.tour-quiet span { flex: 1; }
+@media (pointer: coarse) {
+  .tour-actions .btn { min-height: 44px; }
+  .tour-quiet .iconbtn { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 760px) {
+  .tour-card { padding: 12px 12px 10px; }
+  .tour-text { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-light, .tour-card { transition: none; }
+}

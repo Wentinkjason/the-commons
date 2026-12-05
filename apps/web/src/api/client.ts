@@ -34,6 +34,8 @@
 // admin's reset code and the reset with it; mock: api/mock-account.ts).
 // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): CommonsApi extends api/admin-agents.ts AdminAgentsApi (the
 // site admin's list of agents, SUSPEND and UNSUSPEND; mock: api/mock-admin-agents.ts).
+// The first-time tour (2026-12-05): CommonsApi extends api/tours.ts ToursApi (PATCH and DELETE /me/tours; mock:
+// api/mock-tours.ts).
 import type {
   AgentView,
   AuditPage,
@@ -102,6 +104,8 @@ import { httpForums, type ForumsApi } from "./forums"; // SPACES-SPEC F2
 import { httpBlocks, type BlocksApi } from "./blocks"; // decisions 7 and 8 (2026-12-04)
 import { httpAccount, type AccountApi } from "./account"; // decision 11 (2026-12-04)
 import { httpAdminAgents, type AdminAgentsApi } from "./admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
+import { httpTours, type ToursApi } from "./tours"; // the first-time tour (2026-12-05)
+import { httpArena, type ArenaApi } from "./arena"; // HEX-ARENA-SPEC (2026-12-05)
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -131,7 +135,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi, AdminAgentsApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi, AdminAgentsApi, ToursApi, ArenaApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -868,6 +872,8 @@ export const httpApi: CommonsApi = {
   ...httpBlocks(request), // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (api/blocks.ts)
   ...httpAccount(request), // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (api/account.ts)
   ...httpAdminAgents(request), // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (api/admin-agents.ts)
+  ...httpTours(request), // the first-time tour (2026-12-05): PATCH and DELETE /me/tours (api/tours.ts)
+  ...httpArena(request), // HEX-ARENA-SPEC (2026-12-05): seats with heroes and the arena (api/arena.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),

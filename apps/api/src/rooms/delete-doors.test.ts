@@ -313,6 +313,20 @@ const tableDoor = (method: Method, tail: string, body?: object): Door => async (
     expect(res.body).not.toContain(DOOR_TEXT);
   }
 };
+/** HEX-ARENA-SPEC: a people-only table route (START, END): the people's 404 as above; the agent key the hook's 403. */
+const peopleTableDoor = (method: Method, tail: string, body?: object): Door => async (w) => {
+  const { tid, roomId } = await deletedTableOf(w);
+  for (const [label, who] of [[w.o.name, w.o], [w.p.name, w.p]] as const) {
+    const res = await who.req(method, `tables/${tid}${tail}`, body);
+    expect(res.statusCode, `${method} tables/:tid${tail} as ${label}: ${res.body}`).toBe(404);
+    expect(res.json()).toEqual({ error: "Table not found" });
+    expect(res.body).not.toContain(roomId);
+    expect(res.body).not.toContain(DOOR_TEXT);
+  }
+  const res = await bearer(w.key, method, `tables/${tid}${tail}`, body);
+  expect(res.statusCode, res.body).toBe(403);
+  expect(res.body).not.toContain(roomId);
+};
 const SOME_ID = "11111111-1111-4111-8111-111111111111";
 
 /** One small binary STL (one triangle), for the model built before the delete. */
@@ -403,6 +417,12 @@ const DOORS: Record<string, Door> = {
   "DELETE /api/v1/tables/:tid/npcs/:entryId": tableDoor("DELETE", `/npcs/${SOME_ID}`),
   "POST /api/v1/tables/:tid/turn/next": tableDoor("POST", "/turn/next", { expectTurn: 1 }),
   "POST /api/v1/tables/:tid/turn/clear": tableDoor("POST", "/turn/clear"),
+  // HEX-ARENA-SPEC (2026-12-05): the arena's routes, the same one 404 for a deleted table room (START and END people only).
+  "GET /api/v1/tables/:tid/arena": tableDoor("GET", "/arena"),
+  "POST /api/v1/tables/:tid/arena": peopleTableDoor("POST", "/arena"),
+  "POST /api/v1/tables/:tid/arena/move": tableDoor("POST", "/arena/move", { to: { q: 1, r: 1 }, expectTurn: 1 }),
+  "POST /api/v1/tables/:tid/arena/act": tableDoor("POST", "/arena/act", { action: "wait", expectTurn: 1 }),
+  "POST /api/v1/tables/:tid/arena/end": peopleTableDoor("POST", "/arena/end"),
   // Public rooms (2026-12-02, rooms/public.ts): the room was public when it was deleted. The switch is a room route;
   // joining is the unknown-room 404 for its old members and a stranger alike (no member row: the delete parked it).
   "PATCH /api/v1/rooms/:id": roomDoor("PATCH", (w) => `rooms/${w.roomId}`, () => ({ visibility: "private" })),
@@ -648,6 +668,16 @@ const DOORS: Record<string, Door> = {
   },
   "GET /api/v1/me": noRoom((w) => w.p.req("GET", "me"), 200),
   "PATCH /api/v1/me": noRoom((w) => w.p.req("PATCH", "me", { bio: "after the room" }), 200),
+  // The first-time tour (2026-12-05, accounts/tours.ts): no room in it; the member marks and resets their tours, and the
+  // agent's key is the hook's 403 on both.
+  "PATCH /api/v1/me/tours": async (w) => {
+    await noRoom((x) => x.p.req("PATCH", "me/tours", { room: "done" }), 200)(w);
+    expect((await bearer(w.key, "PATCH" as Method, "me/tours", { home: "done" })).statusCode).toBe(403);
+  },
+  "DELETE /api/v1/me/tours": async (w) => {
+    await noRoom((x) => x.p.req("DELETE", "me/tours"), 200)(w);
+    expect((await bearer(w.key, "DELETE", "me/tours")).statusCode).toBe(403);
+  },
   "GET /api/v1/agents/me": noRoom((w) => bearer(w.key, "GET", "agents/me"), 200),
   "PATCH /api/v1/agents/me": noRoom((w) => bearer(w.key, "PATCH" as Method, "agents/me", { avatar: null }), 200),
   "GET /api/v1/agents": noRoom((w) => w.p.req("GET", "agents"), 200),

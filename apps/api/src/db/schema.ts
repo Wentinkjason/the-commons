@@ -61,8 +61,13 @@ export const users = pgTable("users", {
   profileVisibility: text("profile_visibility").notNull().default("rooms"),
   links: jsonb("links").notNull().default([]),
   signature: text("signature"),
+  // The first-time tour (2026-12-05, migration `<n>_tours`; FIRST-TIME-TOUR-SPEC T1): the tours this person has ended,
+  // `{ [tourId]: { how: "done" | "skipped", at: ISO, v: 1 } }`, one small JSON object read whole with the row (never
+  // queried by field: a column, not a table). Written only through accounts/tours.ts; read through readTours.
+  tours: jsonb("tours").notNull().default({}),
 }, (t) => [
   check("users_profile_visibility", sql`${t.profileVisibility} in ('rooms', 'everyone')`),
+  check("users_tours_object", sql`jsonb_typeof(${t.tours}) = 'object'`),
 ]);
 
 export const sessions = pgTable("sessions", {
@@ -1276,6 +1281,8 @@ export const tables = pgTable("tables", {
  * who put them there (the member itself, or the GM, owner or mod who seated them: rule 6's address). The sheet (T3) is
  * made empty with the seat, so `sheet_created_at` is the seat's time; T3 fills `sheet` and bumps `sheet_rev`.
  */
+/** HEX-ARENA-SPEC: the heroes a seat may pick (packages/shared ARENA_HEROES; db/hex-arena-migration.test.ts). */
+export const ARENA_HERO_LIST = ["knight", "rogue", "wizard", "cleric"] as const;
 export const tableSeats = pgTable("table_seats", {
   tableId: uuid("table_id").notNull().references(() => tables.id, { onDelete: "cascade" }),
   memberType: memberType("member_type").notNull(),
@@ -1287,11 +1294,42 @@ export const tableSeats = pgTable("table_seats", {
   sheet: jsonb("sheet").notNull().default({}),
   sheetRev: integer("sheet_rev").notNull().default(1),
   sheetCreatedAt: ts("sheet_created_at").notNull(),
+  /** HEX-ARENA-SPEC (migration <n>_hex_arena): the hero this seat plays in an arena, kept between arenas; null until picked. */
+  hero: text("hero"),
 }, (t) => [
   primaryKey({ columns: [t.tableId, t.memberType, t.memberId] }),
   index("table_seats_member").on(t.memberType, t.memberId),
   check("table_seats_character_name", sql`length(${t.characterName}) between 1 and 40`),
   check("table_seats_sheet", sql`jsonb_typeof(${t.sheet}) = 'object' and ${t.sheetRev} >= 1`),
+  check("table_seats_hero", sql`${t.hero} is null or ${t.hero} in (${inList(ARENA_HERO_LIST)})`),
+]);
+
+// HEX-ARENA-SPEC (2026-12-05, migration <n>_hex_arena): a table's arenas. `state` is the game (packages/shared arena.ts
+// ArenaState: units, positions, HP, the order, the round, whose turn, the initiative record, the last 40 log entries);
+// every writer holds the table's row FOR UPDATE first (tabletop/arena.ts, tabletop/seats.ts dropMember), so this row is
+// read and written plainly under it. At most one `playing` arena a table; the newest of any status rides on the table's
+// view (its summary stays until the next starts). `started_by` is an actor pair with no foreign key (core/actor-columns
+// .ts); the room's purge takes the table and, by cascade, its arenas. The lists mirror packages/shared's
+// (db/hex-arena-migration.test.ts holds them equal).
+export const ARENA_STATUS_LIST = ["playing", "won", "lost", "ended"] as const;
+export const ARENA_MAP_LIST = ["flooded-hall"] as const;
+export const tableArenas = pgTable("table_arenas", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tableId: uuid("table_id").notNull().references(() => tables.id, { onDelete: "cascade" }),
+  map: text("map").notNull(),
+  status: text("status").notNull(),
+  state: jsonb("state").notNull(),
+  startedByType: memberType("started_by_type").notNull(),
+  startedById: uuid("started_by_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+  finishedAt: ts("finished_at"),
+}, (t) => [
+  index("table_arenas_table").on(t.tableId, t.createdAt),
+  uniqueIndex("table_arenas_one_playing").on(t.tableId).where(sql`${t.status} = 'playing'`),
+  check("table_arenas_map", sql`${t.map} in (${inList(ARENA_MAP_LIST)})`),
+  check("table_arenas_status", sql`${t.status} in (${inList(ARENA_STATUS_LIST)})`),
+  check("table_arenas_state", sql`jsonb_typeof(${t.state}) = 'object'`),
+  check("table_arenas_finished", sql`(${t.status} = 'playing') = (${t.finishedAt} is null)`),
 ]);
 
 /**

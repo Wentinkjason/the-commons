@@ -261,7 +261,7 @@ export const MODEL_SENTENCES = {
   personKept: "A person kept this build. Only a person can unkeep or relabel it.",
   otherAgentKept: "Only the agent that kept this build, or a person, can change that.",
   keptMax: "A model keeps up to 20 builds. Unkeep one first.",
-  prunedCantKeep: "That build's files were pruned, so it can't be kept",
+  prunedCantKeep: "That build's files were pruned, so it can't be kept. Keep a build whose files are still here.",
   onlyReadyKept: "Only a ready build can be kept",
   // Not worded in the spec (CAD1a's words; CAD1c may change them here): the label and step rules, step removal.
   labelRule: "label is one line of 1 to 60 characters",

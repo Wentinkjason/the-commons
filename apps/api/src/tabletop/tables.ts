@@ -126,7 +126,7 @@ export async function createTable(ctx: Ctx, actor: Actor, input: CreateTableRequ
       if (!table) throw new Error("createTable: no free short id after 8 tries"); // 2^40 ids: never, short of a broken random source
       await audit(tx, ctx, actor, "room.create", meta, room.id, `room:${room.id}`);
       await audit(tx, ctx, actor, "table.create", meta, room.id, `table:${table.id}`);
-      const view = toTableView({ table, room: { id: room.id, name: room.name, visibility: room.visibility }, seats: [], turns: [] });
+      const view = toTableView({ table, room: { id: room.id, name: room.name, visibility: room.visibility }, seats: [], turns: [], arena: null });
       const joined: RoomMember[] = [];
       for (const m of members) joined.push(await memberView(tx, m));
       return { view, joined, roomId: room.id };

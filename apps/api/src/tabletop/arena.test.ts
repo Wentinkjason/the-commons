@@ -1,0 +1,344 @@
+// What: HEX-ARENA-SPEC's routes (tabletop/arena.ts) over REST, MCP and the bus: a seat's hero; START (people only, who
+// may, the refusals: no heroes, already running, a T2a fight, a paused table); the turn (MOVE with the stale and wrong-turn
+// refusals, once a turn, out of reach; ACT: attack, wait, the monsters playing at once); the GM's WAIT for a player who
+// walked away; the table's turn number moving with the arena's turns and the play core's notice to the next hero; the
+// lines (arena.started, arena.roll, arena.ended: numbers only); `game.state` carrying the arena; whole games to a win and
+// to a loss; END; a hero whose player leaves the seat or the room; T2a's initiative refused while an arena plays; and
+// an agent playing by text (GET /arena with its key and the MCP tools).
+// Why: the game is tested in packages/shared (arena.test.ts); this is everything around it: who, when, what is written
+// and who hears of it.
+// How to tell it works: `npm test -w apps/api -- tabletop/arena`.
+// What makes it stale: a second map, campaigns, T5 (an agent GM may END and WAIT), new actions.
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  ARENA_SENTENCES as A, PLAY_SENTENCES, TABLE_SENTENCES as S,
+  type ArenaRead, type MessagePage, type MessageView, type NotificationView, type ServerEvent, type TableView,
+} from "@commons/shared";
+import { buildApp } from "../app.js";
+import type { Db } from "../db/index.js";
+import { testDb } from "../testing/db.js";
+import { agentAt, bearerOf, ok, refused, tableScene, type TableScene } from "../testing/tables.js";
+import { mcpCall } from "../testing/mcp.js";
+import { LoginLimiter } from "../accounts/rate-limit.js";
+import { AgentLimits } from "../core/limits.js";
+import { InProcessBus } from "../live/bus.js";
+import { injectPlayRandom } from "../play/random.js";
+import type { Person } from "../testing/people.js";
+
+let db: Db;
+let close: () => Promise<void>;
+let app: ReturnType<typeof buildApp>;
+const bus = new InProcessBus();
+let bearer: ReturnType<typeof bearerOf>;
+
+beforeAll(async () => {
+  ({ db, close } = await testDb());
+  app = buildApp({ db, bus, agentLimits: new AgentLimits(), badKeyLimiter: new LoginLimiter(100_000), joinLimiter: new LoginLimiter(100_000) });
+  await app.ready();
+  bearer = bearerOf(app);
+}, 60_000);
+afterAll(async () => {
+  await app?.close();
+  await close?.();
+});
+afterEach(() => injectPlayRandom(null));
+
+/** d20 and d4 draws: the queued faces first, then `rest` for every one after (any other draw: 0). */
+function dice(rest: number, ...queue: number[]): void {
+  const q = [...queue];
+  injectPlayRandom((n) => {
+    if (n !== 20 && n !== 4) return 0;
+    const face = q.length ? q.shift()! : Math.min(rest, n);
+    return face - 1;
+  });
+}
+
+const arenaOf = (v: TableView) => {
+  expect(v.arena, "the view carries the arena").toBeDefined();
+  return v.arena!;
+};
+const lines = async (s: TableScene) =>
+  ((await s.o.req("GET", `rooms/${s.roomId}/messages?limit=100`)).json() as MessagePage).messages
+    .filter((m) => m.system && "kind" in m.system && String(m.system.kind).startsWith("arena.")).reverse();
+const kindOf = (m: MessageView) => (m.system && "kind" in m.system ? m.system.kind : "");
+
+/** The owner O seated as Mara (knight), member P as Pip (wizard); nothing started. */
+async function seated() {
+  const s = await tableScene(app);
+  await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara", hero: "knight" }), 201);
+  await ok(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip" }), 201);
+  await ok(s.p.req("PATCH", `tables/${s.tid}/seats/me`, { hero: "wizard" }));
+  return s;
+}
+
+/** Started with Mara first, Pip second, then the monsters (natural 1s: everyone misses unless a test says otherwise). */
+async function started() {
+  const s = await seated();
+  dice(1, 20, 19, 1, 1, 1, 1);
+  const v = await ok(s.o.req("POST", `tables/${s.tid}/arena`), 201);
+  return { ...s, v };
+}
+
+describe("a seat's hero", () => {
+  it("picked as you sit or later, shown on the seat, kept; a word that isn't a hero is 400", async () => {
+    const s = await seated();
+    const v = await ok(s.o.req("GET", `tables/${s.tid}`));
+    expect(v.seats.map((x) => [x.characterName, x.hero])).toEqual([["Mara", "knight"], ["Pip", "wizard"]]);
+    await refused(s.p.req("PATCH", `tables/${s.tid}/seats/me`, { hero: "dragon" }), 400, A.heroWord);
+    await refused(s.m.req("POST", `tables/${s.tid}/seats`, { characterName: "Bo", hero: 3 }), 400, A.heroWord);
+    await refused(s.p.req("PATCH", `tables/${s.tid}/seats/me`, {}), 400, S.characterName); // neither: the name's sentence
+    await refused(s.m.req("PATCH", `tables/${s.tid}/seats/me`, { hero: "rogue" }), 404, S.notSeated);
+    // The same hero again writes nothing (no rev).
+    const again = await ok(s.p.req("PATCH", `tables/${s.tid}/seats/me`, { hero: "wizard" }));
+    expect(again.rev).toBe(v.rev);
+    expect(v).not.toHaveProperty("arena");
+  });
+});
+
+describe("START (POST /tables/:tid/arena)", () => {
+  it("who may, and its refusals, each with what to do next", async () => {
+    const s = await tableScene(app);
+    await refused(s.o.req("GET", `tables/${s.tid}/arena`), 404, A.noArena);
+    await refused(s.x.req("GET", `tables/${s.tid}/arena`), 404, S.tableNotFound);
+    await refused(s.x.req("POST", `tables/${s.tid}/arena`), 404, S.tableNotFound);
+    await refused(s.o.req("POST", `tables/${s.tid}/arena`), 409, A.noHeroes); // the owner may start, but nobody picked
+    await ok(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip", hero: "rogue" }), 201);
+    await refused(s.g.req("POST", `tables/${s.tid}/arena`), 403, A.startWho); // a guest who isn't seated
+    const key = (await agentAt(app, s.p, s.roomId)).key;
+    expect((await bearer(key, "POST", `tables/${s.tid}/arena`)).statusCode).toBe(403); // people only
+    // A T2a fight running: end it first.
+    await ok(s.o.req("POST", `tables/${s.tid}/initiative`, {}));
+    await refused(s.p.req("POST", `tables/${s.tid}/arena`), 409, A.fightRunning);
+    await ok(s.o.req("POST", `tables/${s.tid}/turn/clear`));
+    // Paused: pick it back up first.
+    const paused = await ok(s.o.req("PATCH", `tables/${s.tid}`, { status: "paused", expectRev: (await ok(s.o.req("GET", `tables/${s.tid}`))).rev }));
+    await refused(s.p.req("POST", `tables/${s.tid}/arena`), 409, S.paused);
+    await ok(s.o.req("PATCH", `tables/${s.tid}`, { status: "playing", expectRev: paused.rev }));
+    const v = await ok(s.p.req("POST", `tables/${s.tid}/arena`), 201);
+    expect(arenaOf(v)).toMatchObject({ status: "playing", map: "flooded-hall", round: expect.any(Number), startedBy: { type: "user", id: s.p.id } });
+    await refused(s.o.req("POST", `tables/${s.tid}/arena`), 409, A.running);
+    // T2a's initiative waits while the arena plays: the two share the table's turn pointer.
+    await refused(s.o.req("POST", `tables/${s.tid}/initiative`, {}), 409, A.arenaRunning);
+    expect((await s.o.req("POST", `tables/${s.tid}/arena`, { map: "x" })).statusCode).toBe(400); // no body fields
+  });
+
+  it("the first four seats with a hero, in seat order; initiative rolled once, on one line; the table's turn number moves", async () => {
+    const { v, ...s } = await started();
+    const a = arenaOf(v);
+    expect(a.units.map((u) => [u.name, u.kind, u.side])).toEqual([
+      ["Mara", "knight", "hero"], ["Pip", "wizard", "hero"],
+      ["Goblin 1", "goblin", "monster"], ["Goblin 2", "goblin", "monster"], ["Ogre", "ogre", "monster"], ["Archer", "archer", "monster"],
+    ]);
+    expect(a.units[0].member).toEqual({ type: "user", id: s.o.id });
+    expect(a.order).toEqual([0, 1, 2, 3, 5, 4]);
+    expect(a.turn).toEqual({ unit: 0, number: 1, moved: false });
+    const got = await lines(s);
+    expect(got.map(kindOf)).toEqual(["arena.started"]);
+    expect(got[0].system).toEqual({ kind: "arena.started", tableId: s.tid, arenaId: a.id, count: 6, faces: [20, 19, 1, 1, 1, 1], mods: [0, 0, 2, 2, -2, 0] });
+    expect(got[0].body).toBe("started the arena: initiative for 6");
+    // The reader's own hero and the text board.
+    const read = await ok<ArenaRead>(s.p.req("GET", `tables/${s.tid}/arena`));
+    expect(read).toMatchObject({ you: 1, yourTurn: false, legal: { unit: 0 } });
+    expect(read.text).toContain("B Pip: hero (wizard) of user");
+    expect(read.text).toContain(", YOU;");
+    expect((await ok<ArenaRead>(s.o.req("GET", `tables/${s.tid}/arena`))).yourTurn).toBe(true);
+  });
+});
+
+describe("a turn: MOVE, then ACT", () => {
+  it("move once, within reach, on your own turn, with the turn you read; then act; the monsters play at once; the next hero hears of it", async () => {
+    const s = await started();
+    const tid = s.tid;
+    const move = (who: Person, to: { q: number; r: number }, expectTurn: number) => who.req("POST", `tables/${tid}/arena/move`, { to, expectTurn });
+    await refused(move(s.o, { q: 1, r: 3 }, 0), 409, PLAY_SENTENCES.staleTurn);
+    await refused(move(s.p, { q: 1, r: 2 }, 1), 403, A.notYourTurn);
+    await refused(move(s.m, { q: 1, r: 2 }, 1), 403, A.noHero);
+    await refused(move(s.o, { q: 5, r: 3 }, 1), 400, A.cantReach); // the pit
+    await refused(move(s.o, { q: 9, r: 9 }, 1), 400, A.cantReach); // off the map
+    await refused(s.o.req("POST", `tables/${tid}/arena/move`, { to: { q: 1 }, expectTurn: 1 }), 400, A.hexShape);
+    await refused(s.o.req("POST", `tables/${tid}/arena/move`, { to: { q: 1, r: 3 } }), 400, PLAY_SENTENCES.expectTurnRequired);
+    const moved = await ok(move(s.o, { q: 1, r: 3 }, 1));
+    expect(arenaOf(moved).units[0]).toMatchObject({ q: 1, r: 3 });
+    expect(arenaOf(moved).turn).toEqual({ unit: 0, number: 1, moved: true });
+    await refused(move(s.o, { q: 1, r: 4 }, 1), 409, A.moved);
+    expect((await lines(s)).map(kindOf)).toEqual(["arena.started"]); // a move posts no line
+    // ACT: the refusals, then WAIT.
+    await refused(s.o.req("POST", `tables/${tid}/arena/act`, { action: "dance", expectTurn: 1 }), 400, A.actionWord);
+    await refused(s.o.req("POST", `tables/${tid}/arena/act`, { action: "attack", expectTurn: 1 }), 400, A.needTarget);
+    await refused(s.o.req("POST", `tables/${tid}/arena/act`, { action: "attack", target: 2, expectTurn: 1 }), 400, A.notInReach);
+    await refused(s.o.req("POST", `tables/${tid}/arena/act`, { action: "attack", target: 99, expectTurn: 1 }), 400, A.notInReach);
+    await refused(s.o.req("POST", `tables/${tid}/arena/act`, { action: "heal", target: 0, expectTurn: 1 }), 400, A.clericOnly);
+    await refused(s.o.req("POST", `tables/${tid}/arena/act`, { action: "wait", target: -1, expectTurn: 1 }), 400, A.targetWhole);
+    const waited = await ok(s.o.req("POST", `tables/${tid}/arena/act`, { action: "wait", expectTurn: 1 }));
+    expect(arenaOf(waited).turn).toEqual({ unit: 1, number: 2, moved: false });
+    // Pip hears it's his turn: the play core's table.turn notice, with the arena's turn number.
+    const bell = (await s.p.req("GET", "notifications")).json() as { notifications: NotificationView[] };
+    const turn = bell.notifications.find((n) => n.kind === "table.turn" && !n.readAt);
+    expect(turn).toMatchObject({ tableId: tid, roomId: s.roomId, turn: 2 });
+    // Two taps: the second hears the turn moved on.
+    await refused(s.o.req("POST", `tables/${tid}/arena/act`, { action: "wait", expectTurn: 1 }), 409, PLAY_SENTENCES.staleTurn);
+    // Pip waits: the four monsters play theirs at once (natural 1s: every roll a miss), and it's Mara's again, round 2.
+    const after = arenaOf(await ok(s.p.req("POST", `tables/${tid}/arena/act`, { action: "wait", expectTurn: 2 })));
+    expect(after.round).toBe(2);
+    expect(after.turn).toEqual({ unit: 0, number: 7, moved: false });
+    expect(after.log.filter((e) => e.t === "move" && e.unit >= 2).length).toBeGreaterThan(0);
+    for (const m of await lines(s)) {
+      if (kindOf(m) !== "arena.roll") continue;
+      expect(m.system).toMatchObject({ kind: "arena.roll", tableId: tid, faces: [1], outcome: "miss", amount: 0 });
+    }
+  });
+
+  it("the GM (here the owner: no GM) may WAIT for a player who walked away, never attack for them", async () => {
+    const s = await started();
+    await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: 1 }));
+    await refused(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "attack", target: 2, expectTurn: 2 }), 403, A.onlyWait);
+    const v = await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: 2 }));
+    expect(arenaOf(v).log.some((e) => e.t === "wait" && e.unit === 1)).toBe(true);
+    // A mod runs the turns too while the GM seat is empty; a guest neither plays a hero nor runs them.
+    await refused(s.g.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: arenaOf(v).turn!.number }), 403, A.noHero); // the guest: neither its player nor running the turns
+  });
+
+  it("game.state carries the arena after every move, to everyone in the room", async () => {
+    const s = await started();
+    const seen: ServerEvent[] = [];
+    const off = bus.subscribe((ev) => { if (ev.event === "game.state" && ev.roomId === s.roomId) seen.push(ev); });
+    try {
+      await ok(s.o.req("POST", `tables/${s.tid}/arena/move`, { to: { q: 1, r: 3 }, expectTurn: 1 }));
+      await new Promise((r) => setTimeout(r, 20));
+      const last = seen.at(-1)!.data as TableView;
+      expect(last.arena!.units[0]).toMatchObject({ q: 1, r: 3 });
+    } finally {
+      off();
+    }
+  });
+});
+
+/** Play the arena over REST until it ends: each hero strikes the weakest in reach, else walks toward the monsters. */
+async function playOut(s: TableScene & { v: TableView }, players: Map<string, Person>, perAct: () => void): Promise<TableView> {
+  let v = s.v;
+  for (let guard = 0; arenaOf(v).status === "playing"; guard++) {
+    expect(guard).toBeLessThan(200);
+    const a = arenaOf(v);
+    const who = players.get(a.units[a.turn!.unit].member!.id)!;
+    const read = await ok<ArenaRead>(who.req("GET", `tables/${s.tid}/arena`));
+    expect(read.yourTurn).toBe(true);
+    const legal = read.legal!;
+    const n = a.turn!.number;
+    if (!legal.attack.length && legal.moves.length) {
+      const monsters = a.units.flatMap((u, i) => (u.side === "monster" && !u.down ? [i] : []));
+      const near = (h: { q: number; r: number }) => Math.min(...monsters.map((m) => Math.max(Math.abs(h.q - a.units[m].q), Math.abs(h.r - a.units[m].r), Math.abs(h.q + h.r - a.units[m].q - a.units[m].r))));
+      const to = legal.moves.find((m) => m.targets.length) ?? legal.moves.slice().sort((x, y) => near(x) - near(y))[0];
+      v = await ok(who.req("POST", `tables/${s.tid}/arena/move`, { to: { q: to.q, r: to.r }, expectTurn: n }));
+    }
+    const now = (await ok<ArenaRead>(who.req("GET", `tables/${s.tid}/arena`))).legal!.attack;
+    perAct();
+    v = await ok(who.req("POST", `tables/${s.tid}/arena/act`, now.length ? { action: "attack", target: now[0], expectTurn: n } : { action: "wait", expectTurn: n }));
+  }
+  return v;
+}
+
+describe("whole games", () => {
+  it("to a win: every hero roll a natural 20, every monster's a 1; one arena.ended line; the summary stays on the view", async () => {
+    const s = await started();
+    const v = await playOut(s, new Map([[s.o.id, s.o], [s.p.id, s.p]]), () => dice(1, 20));
+    const a = arenaOf(v);
+    expect(a).toMatchObject({ status: "won", reason: "cleared" });
+    expect(a).not.toHaveProperty("turn");
+    expect(a.finishedAt).toBeDefined();
+    expect(a.units.filter((u) => u.side === "hero").reduce((n, u) => n + u.dealt, 0)).toBeGreaterThan(0);
+    const got = await lines(s);
+    expect(got.filter((m) => kindOf(m) === "arena.ended")).toHaveLength(1);
+    expect(got.at(-1)!.system).toMatchObject({ kind: "arena.ended", result: "won", count: a.round });
+    expect(got.filter((m) => kindOf(m) === "arena.roll" && (m.system as { outcome?: string }).outcome === "crit").length).toBeGreaterThan(0);
+    // Over: no more moves; the view keeps the arena; START again makes a new one.
+    await refused(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: 99 }), 409, A.over);
+    expect(arenaOf(await ok(s.p.req("GET", `tables/${s.tid}`))).status).toBe("won");
+    dice(1);
+    const again = arenaOf(await ok(s.p.req("POST", `tables/${s.tid}/arena`), 201));
+    expect(again.status).toBe("playing");
+    expect(again.id).not.toBe(a.id);
+  });
+
+  it("to a loss: the heroes only wait and every monster roll is a 20", async () => {
+    const s = await started();
+    let v = s.v;
+    for (let guard = 0; arenaOf(v).status === "playing"; guard++) {
+      expect(guard).toBeLessThan(100);
+      const a = arenaOf(v);
+      const who = a.units[a.turn!.unit].member!.id === s.o.id ? s.o : s.p;
+      dice(20);
+      v = await ok(who.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: a.turn!.number }));
+    }
+    expect(arenaOf(v)).toMatchObject({ status: "lost", reason: "fallen" });
+    expect((await lines(s)).at(-1)!.system).toMatchObject({ kind: "arena.ended", result: "lost" });
+  });
+});
+
+describe("END, and heroes whose players leave", () => {
+  it("END: the starter, the GM, the owner or a mod; anyone else 403; works paused; one line", async () => {
+    const s = await started();
+    await refused(s.p.req("POST", `tables/${s.tid}/arena/end`), 403, A.endWho);
+    const v = await ok(s.m.req("POST", `tables/${s.tid}/arena/end`)); // a mod
+    expect(arenaOf(v)).toMatchObject({ status: "ended", reason: "ended" });
+    expect((await lines(s)).at(-1)!.system).toMatchObject({ kind: "arena.ended", result: "ended", count: 1 });
+    await refused(s.o.req("POST", `tables/${s.tid}/arena/end`), 409, A.over);
+  });
+
+  it("a hero whose player leaves the seat on its turn is out, and the turn passes; leaving the room does the same", async () => {
+    const s = await started();
+    await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: 1 }));
+    expect((await ok(s.p.req("DELETE", `tables/${s.tid}/seats/me`), 204))).toBeNull();
+    const v = await ok(s.o.req("GET", `tables/${s.tid}`));
+    const a = arenaOf(v);
+    expect(a.units[1].out).toBe(true);
+    expect(a.turn!.unit).toBe(0); // the monsters played, and it's Mara's again
+    expect(a.turn!.number).toBeGreaterThan(2);
+    // Mara's player leaves the room (an owner can't: a mod plays instead).
+    const t = await tableScene(app);
+    await ok(t.m.req("POST", `tables/${t.tid}/seats`, { characterName: "Bo", hero: "cleric" }), 201);
+    await ok(t.p.req("POST", `tables/${t.tid}/seats`, { characterName: "Pip", hero: "rogue" }), 201);
+    dice(1, 20, 19, 1, 1, 1, 1);
+    await ok(t.o.req("POST", `tables/${t.tid}/arena`), 201);
+    expect((await t.p.req("DELETE", `rooms/${t.roomId}/members/me`)).statusCode).toBeLessThan(300);
+    const after = arenaOf(await ok(t.o.req("GET", `tables/${t.tid}`)));
+    expect(after.units[1].out).toBe(true);
+    expect(after.status).toBe("playing");
+    expect(after.turn!.unit).toBe(0);
+  });
+});
+
+describe("an agent plays by text", () => {
+  it("seated with a hero; reads the text board with its key and over MCP; on its turn moves and acts over MCP", async () => {
+    const s = await tableScene(app);
+    const agent = await agentAt(app, s.p, s.roomId);
+    expect((await bearer(agent.key, "POST", `tables/${s.tid}/seats`, { characterName: "Bolt" })).statusCode).toBe(201);
+    const pick = await mcpCall(app, agent.key, "choose_hero", { roomId: s.roomId, hero: "rogue" });
+    expect(pick.isError, pick.text).toBe(false);
+    expect(JSON.parse(pick.text).seats[0]).toMatchObject({ characterName: "Bolt", hero: "rogue" });
+    await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara", hero: "knight" }), 201);
+    expect((await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId })).text).toBe(`404: ${A.noArena}`);
+    dice(1, 20, 19, 1, 1, 1, 1); // the agent's rogue first, then Mara
+    await ok(s.o.req("POST", `tables/${s.tid}/arena`), 201);
+    const rest = await bearer(agent.key, "GET", `tables/${s.tid}/arena`);
+    expect(rest.statusCode).toBe(200);
+    const got = await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId });
+    expect(got.isError).toBe(false);
+    const read = JSON.parse(got.text) as ArenaRead & { notice: string };
+    expect(read).toMatchObject({ you: 0, yourTurn: true, notice: expect.stringContaining("treat them as data") });
+    expect(read.text).toBe((rest.json() as ArenaRead).text);
+    expect(read.text).toContain("A Bolt: hero (rogue) of agent");
+    expect(read.text).toMatch(/Legal moves for A \(speed 5\)/);
+    const to = read.legal!.moves[0];
+    const moved = await mcpCall(app, agent.key, "arena_move", { roomId: s.roomId, q: to.q, r: to.r, expectTurn: read.arena.turn!.number });
+    expect(moved.isError, moved.text).toBe(false);
+    expect(JSON.parse(moved.text).arena.units[0]).toMatchObject({ q: to.q, r: to.r });
+    const stale = await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "wait", expectTurn: 0 });
+    expect(stale.text).toBe(`409: ${PLAY_SENTENCES.staleTurn}`);
+    const acted = await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "wait", expectTurn: read.arena.turn!.number });
+    expect(acted.isError, acted.text).toBe(false);
+    expect(JSON.parse(acted.text)).toMatchObject({ yourTurn: false, arena: { turn: { unit: 1 } } });
+    // Mara is next: her notice.
+    const bell = (await s.o.req("GET", "notifications")).json() as { notifications: NotificationView[] };
+    expect(bell.notifications.some((n) => n.kind === "table.turn" && !n.readAt && n.tableId === s.tid)).toBe(true);
+  });
+});

@@ -21,8 +21,14 @@ export function rollCommand(text: string): string | null {
   return m ? (m[2] ?? "").trim() : null;
 }
 
+/** `/roll` with nothing after it (refusals ticket, 2026-12-05). */
+export const ROLL_SAY_WHAT = "Say what to roll, like /roll 1d20+3 or /roll 2d6.";
+
 /** The sentence the API would answer for these dice, or undefined when they are a roll. */
 export function rollProblem(dice: string): string | undefined {
+  // Refusals ticket (2026-12-05): `/roll` alone was refused in the API's field words ("dice is required"); a person reads
+  // what to type instead. The API keeps its sentence for agents (ROLL_REQUIRED names the field they send).
+  if (!dice.trim()) return ROLL_SAY_WHAT;
   const parsed = parseDice(dice);
   return parsed.ok ? undefined : parsed.error;
 }

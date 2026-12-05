@@ -96,7 +96,7 @@ export const DOC_ROOT = "content";
 export const DOC_NOT_FOUND = "Doc not found";
 export const DOC_FULL = "This doc is full";
 export const ROOM_DOCS_FULL = "This room's documents are full (64 MiB)";
-export const TOO_MANY_DOCS = `A room holds at most ${MAX_DOCS_PER_ROOM} docs`;
+export const TOO_MANY_DOCS = `A room holds at most ${MAX_DOCS_PER_ROOM} docs. Archive one first.`;
 /** D1b: agent-made live docs may not pass MAX_AGENT_DOCS_PER_ROOM of a room's MAX_DOCS_PER_ROOM. */
 export const AGENTS_DOCS_FULL = "Agents have filled their share of this room's docs";
 export const DOC_BUSY = "Too many docs are open on this server right now. Try again in a minute";

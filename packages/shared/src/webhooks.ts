@@ -158,5 +158,5 @@ export const WEBHOOK_SENTENCES = Object.freeze({
   tooManyTests: "Too many test pings, try again later",
   tooManyChanges: "Too many webhook changes, try again later",
   /** 503 (W1's addition): the server has no sealing key (WEBHOOK_SEAL_KEY in infra/.env), so it keeps no secret. */
-  off: "Webhooks are off on this server",
+  off: "Webhooks are off on this server. Tell the site's admin.",
 });

@@ -14,7 +14,8 @@
     "db:migrate": "drizzle-kit migrate",
     "make-admin": "tsx src/cli/make-admin.ts",
     "files:check": "tsx src/cli/files-check.ts",
-    "invite": "tsx src/cli/invite.ts"
+    "invite": "tsx src/cli/invite.ts",
+    "tours-backfill": "tsx src/cli/tours-backfill.ts"
   },
   "dependencies": {
     "@commons/shared": "*",

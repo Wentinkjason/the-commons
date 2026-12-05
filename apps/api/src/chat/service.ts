@@ -62,7 +62,8 @@
 // refused with the first check's answer (chat/edit-permission-race.test.ts, chat/reaction-permission-race.test.ts,
 // chat/hide-permission-race.test.ts).
 // Start here (2026-12-04, rooms/about.ts): an agent's message page carries `welcome` (the room's welcome, once) and
-// `beforeYouJoined` (how many messages its scope hides from before it joined) (rooms/start-here.test.ts).
+// `beforeYouJoined` (how many messages its scope hides from before it joined) (rooms/start-here.test.ts). The agent
+// welcome W1 (2026-12-05): the same first page carries `alive` (rooms/alive.ts takeStartHere; agents/arrival.test.ts).
 // Owner decisions 2026-12-04 (TG 37223): item 7, a post, an edit or a new reaction in a DM whose other person blocked
 // the writer is 403 "You can't message this person", asked before and again inside the transaction (refuseBlockedDm;
 // blocks/blocks.test.ts), and a post's `notified` names every member mentioned, so a block doesn't show in it; item 9,
@@ -98,7 +99,8 @@ import {
   assertMayAttach, attachmentIds, hasLiveAttachment, lockAttachments, removeWithMessage, stampAttachments, writeGoneMarkers,
 } from "../files/attach.js";
 import { attachmentsFor, withAttachments } from "../files/views.js";
-import { beforeJoinMessagesLine, takeWelcome } from "../rooms/about.js";
+import { beforeJoinMessagesLine } from "../rooms/about.js";
+import { takeStartHere } from "../rooms/alive.js";
 import { dmBlocked } from "../blocks/pair.js";
 
 /**
@@ -117,7 +119,7 @@ const MESSAGE_NOT_FOUND = "Message not found";
 export const BEFORE_AND_AFTER = "Give before or after, not both";
 export const REPLY_NOT_HERE = "replyTo is not a message in this room";
 export const READ_NOT_HERE = "messageId is not a message in this room";
-export const KEY_IN_BODY = "Messages can't carry an agent key";
+export const KEY_IN_BODY = "Messages can't carry an agent key. Take it out and send again.";
 export const TOO_LONG = `Messages max out at ${MAX_BODY} characters`;
 /** PHASE3-SPEC B1: edit, delete and react (and P1's upvote) on a stored system line, for everyone. */
 export const SYSTEM_LINE_FIXED = "System lines can't be changed";
@@ -345,13 +347,15 @@ export async function listMessages(
   // Start here (2026-12-04, rooms/about.ts): an agent's page also carries the room's welcome, the first time (taken last,
   // once the page is built, so a refused read never uses it up), and the one line on what its scope hides from before it
   // joined. People get neither here: their welcome is the room page's note, and their scope hides nothing.
-  const startHere = actor.type === "agent"
-    ? { welcome: await takeWelcome(ctx.db, ctx, actor, member.roomId), beforeYouJoined: await beforeJoinMessagesLine(ctx.db, member) }
+  // The agent welcome W1 (2026-12-05, rooms/alive.ts): the same first page carries `alive`, what is going on in the room.
+  const startHere: { welcome?: string; alive?: string; beforeYouJoined?: string } = actor.type === "agent"
+    ? { ...(await takeStartHere(ctx.db, ctx, actor, member.roomId)), beforeYouJoined: await beforeJoinMessagesLine(ctx.db, member) }
     : {};
   return {
     messages: views, hasMore, ...(next ? { next } : {}),
     ...(startHere.welcome ? { welcome: startHere.welcome } : {}),
     ...(startHere.beforeYouJoined ? { beforeYouJoined: startHere.beforeYouJoined } : {}),
+    ...(startHere.alive ? { alive: startHere.alive } : {}),
   };
 }
 

@@ -1,0 +1,125 @@
+/* What: HEX-ARENA-SPEC's styles: the table page's ARENA | STORY bar and split (components/RoomView.tsx TableSplit), the
+   arena pane (arena/ArenaPanel.tsx), the hex map (arena/HexMap.tsx) and the arena's lines in the story (ArenaLine.tsx).
+   Why its own file: the slice leaves styles.css and Tabletop.css as they are.
+   Rules: every control 44 px tall (the phone tap rule, kept at every width); the map's hexes never under 45 px across, so
+   on a phone the map pans inside its box (.hexmap-box) and the page never scrolls sideways; NOW and targets are a ring
+   AND a word or a label, never colour alone; reduced motion: no pulse.
+   How to tell it works: e2e/arena.mjs at 344, 390, 768, 1024 and 1440 px.
+   What makes it stale: T2b's table panel sharing the bar, a second map, animation. */
+
+/* ---- the bar under a table's header: ARENA | STORY, and the turn strip */
+.table-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: var(--bar) solid var(--line); background: var(--navy2); min-width: 0; }
+.table-switch { display: inline-flex; flex: none; border: 2px solid var(--line); }
+.table-switch button { min-height: 44px; min-width: 64px; padding: 0 10px; font-size: 8px; background: transparent; color: var(--dim); border: 0; cursor: pointer; }
+.table-switch button[aria-pressed="true"] { background: var(--accent); color: var(--navy); }
+.bar-strip { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; padding: 0 10px; background: var(--panel); color: var(--cream);
+  border: 2px solid var(--line); font-size: 13px; text-align: left; cursor: pointer; }
+.bar-strip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-strip.in-arena { display: none; }
+.strip-narrow { display: none; }
+@media (max-width: 400px) {
+  .strip-wide { display: none; }
+  .strip-narrow { display: inline; }
+}
+
+/* ---- the split */
+.table-split { flex: 1; min-height: 0; display: flex; }
+.table-split > .arena-pane, .table-split > .story-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.table-split.show-story > .arena-pane { display: none; }
+.table-split.show-arena > .story-pane { display: none; }
+.arena-pane { overflow-y: auto; overscroll-behavior: contain; }
+@media (min-width: 1280px) {
+  .table-split.arena-live > .arena-pane, .table-split.arena-live > .story-pane { display: flex; }
+  .table-split.arena-live > .story-pane { flex: 0 0 360px; border-left: var(--bar) solid var(--line); }
+  .table-bar.arena-live { display: none; }
+}
+
+/* ---- the arena pane */
+.arena-pane-body { padding: 12px 14px 20px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.arena-h { margin: 4px 0 0; font-size: 11px; color: var(--accent); }
+.arena-h4 { margin: 6px 0 0; font-size: 8px; color: var(--dim); }
+.arena-blurb { margin: 0; }
+.arena-strip { margin: 0; padding: 10px 12px; border: 2px solid var(--line); background: var(--panel); font-size: 9px; line-height: 1.6; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.arena-strip.mine { border-color: var(--accent); }
+.arena-strip .your-turn { color: var(--navy); background: var(--accent); padding: 4px 6px; font-weight: normal; }
+.arena-error { margin: 0; }
+.arena-hint { margin: 0; flex-basis: 100%; }
+.arena-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.arena-actions .btn, .arena-start .btn, .arena-end .btn, .arena-seat .btn { min-height: 44px; }
+.arena-act.on { border-color: var(--green); color: var(--green); }
+.arena-act.heal { background: var(--green); }
+.arena-start { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.arena-end { margin-top: 4px; }
+.arena-end-ask { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* hero cards: two across on a phone, four from 768 */
+.hero-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 768px) { .hero-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.hero-card { min-height: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; background: var(--panel);
+  border: 3px solid var(--line); color: var(--cream); cursor: pointer; text-align: center; }
+.hero-card.on { background: var(--dialog-top); box-shadow: inset 0 0 0 2px var(--accent); }
+.hero-card .hero-name { font-size: 8px; }
+.hero-card .hero-role { color: var(--cream); line-height: 1.3; }
+.arena-seat { display: flex; flex-direction: column; gap: 4px; max-width: 420px; }
+.arena-seat .row { display: flex; gap: 8px; }
+.arena-seat input { flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; background: var(--navy); color: var(--cream); border: 2px solid var(--line); font: inherit; }
+.arena-seats, .arena-units, .arena-summary ul, .arena-last ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.arena-seats li, .arena-summary li { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.no-hero { width: 24px; height: 24px; border: 2px dashed var(--line); flex: none; }
+.sprite-icon { flex: none; image-rendering: pixelated; }
+
+/* the units, in turn order */
+.arena-units { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+.arena-units li { display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px 4px; border: 2px solid var(--line); font-size: 13px; }
+.arena-units li.monster { border-style: dashed; }
+.arena-units li.now { border-color: var(--accent); }
+.arena-units li.now::after { content: "NOW"; font: 7px var(--font-pix); color: var(--accent); }
+.arena-units li.gone { opacity: .5; text-decoration: line-through; }
+.unit-hp { color: var(--dim); }
+.arena-last ol { gap: 2px; }
+.arena-last li { color: var(--dim); }
+.arena-last li.log-attack, .arena-last li.log-heal { color: var(--cream); }
+
+/* the summary */
+.arena-summary { border: 3px solid var(--line); padding: 12px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
+.arena-summary.won { border-color: var(--green); }
+.arena-summary.lost { border-color: var(--pink); }
+.arena-summary h3 { margin: 0; font-size: 12px; }
+.arena-summary.won h3 { color: var(--green); }
+.arena-summary.lost h3 { color: var(--pink); }
+.arena-summary p { margin: 0; }
+
+/* ---- the map */
+.hexmap-box { max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; background: var(--navy); border: 2px solid var(--line); }
+.hexmap { display: block; margin: 0 auto; }
+.hexmap .tile polygon { stroke: var(--navy); stroke-width: 1; }
+.hexmap .wave { fill: none; stroke: #6cc7e0; stroke-width: 2; opacity: .7; }
+.hexmap .pit-core { fill: #000; }
+.hexmap .wall-top { fill: #2b3474; }
+.hexmap .door-boards { fill: #c9a27e; opacity: .55; }
+.hexmap .lit { fill: rgba(242, 165, 65, .28); stroke: var(--accent); stroke-width: 2; cursor: pointer; }
+.hexmap .lit.lit-reach { fill: rgba(239, 111, 140, .28); }
+.hexmap .lit:hover, .hexmap .lit:focus-visible { fill: rgba(242, 165, 65, .6); outline: none; }
+.hexmap .token-ring { fill: rgba(20, 24, 58, .55); stroke-width: 2; }
+.hexmap .token.now .token-ring { stroke: var(--accent) !important; stroke-width: 4; }
+.hexmap .token.target { cursor: pointer; }
+.hexmap .token-hit { fill: rgba(239, 111, 140, .18); stroke: none; }
+.hexmap .token.target .token-ring { stroke: var(--pink) !important; stroke-width: 4; stroke-dasharray: 5 3; animation: arena-pulse 1s ease-in-out infinite alternate; }
+.hexmap .token.target:focus-visible { outline: none; }
+.hexmap .token.target:focus-visible .token-ring { stroke: var(--cream) !important; }
+.hexmap .hp-back { fill: #0b0e24; }
+.hexmap .hp-bar { fill: var(--green); }
+.hexmap .hp-bar.low { fill: var(--pink); }
+@keyframes arena-pulse { from { stroke-opacity: 1; } to { stroke-opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .hexmap .token.target .token-ring { animation: none; } }
+
+/* ---- the arena's lines in the story */
+.arena-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.arena-line.roll { border-style: solid; }
+.arena-line.roll.miss { opacity: .85; }
+.arena-line.end { color: var(--cream); border-color: var(--accent); }
+.arena-line.end.won { border-color: var(--green); }
+.arena-line.end.lost { border-color: var(--pink); }
+.arena-die { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 3px; background: var(--cream); color: var(--navy); font-size: 8px; }
+.arena-line.crit .arena-die { background: var(--accent); }
+.arena-crit { color: var(--accent); font-size: 7px; }

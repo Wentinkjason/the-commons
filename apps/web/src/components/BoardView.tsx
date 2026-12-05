@@ -63,6 +63,8 @@ import { MyCards } from "./MyCards";
 import { nameAfterPick, nameAfterTyping, type NameState } from "./new-board-form";
 import { doneSwitchText } from "./column-done"; // agent review (2026-12-04): the done switch says what it does
 import { NotificationBell } from "./NotificationBell";
+import { refusalOf, type Refusal } from "./refusal-help"; // a column that still holds cards says how to empty it
+import { RefusalText } from "./RefusalText";
 import { RoomTabs } from "./RoomTabs";
 import "./Board.css";
 import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
@@ -88,7 +90,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
   const [boards, setBoards] = useState<BoardSummary[]>();
   const [board, setBoard] = useState<ShownBoard>();
   const [loadError, setLoadError] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Refusal>(); // refusals ticket (2026-12-05): a sentence and, for some, a next step
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [mineOpen, setMineOpen] = useState(false); // B5: the MY CARDS panel
@@ -182,7 +184,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
       await fn();
       return true;
     } catch (e) {
-      setError(said(e));
+      setError(refusalOf(e, said(e)));
       return false;
     } finally {
       setBusy(false);
@@ -252,7 +254,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
         {creating && (
           <NewBoardForm busy={busy} onSubmit={createBoard} onCancel={() => setCreating(false)} />
         )}
-        {error && <p className="board-error" role="alert">{error}</p>}
+        {error && <p className="board-error" role="alert"><RefusalText r={error} /></p>}
 
         {loadError && !view ? (
           <p className="board-empty muted">{loadError}</p>

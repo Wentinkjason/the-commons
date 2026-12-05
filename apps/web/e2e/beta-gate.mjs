@@ -168,7 +168,9 @@ const errorIs = (page, text) => page.waitForFunction((t, invalid, invalidNext) =
   const main = box.textContent.slice(0, box.textContent.length - next.length).trim();
   return main === t && (t !== invalid || next === invalidNext);
 }, { timeout: T }, text, INVALID, INVALID_NEXT);
-const INVALID_NEXT = "Codes come from the site's admins; each works a set number of times and some expire. Ask the person who invited you for a fresh link.";
+// Refusals ticket (2026-12-05): + "Already have an account? Sign in instead." (invite mode answers a taken email with
+// the code's sentence, so the line is there for that person; it is said to everyone alike).
+const INVALID_NEXT = "Codes come from the site's admins; each works a set number of times and some expire. Ask the person who invited you for a fresh link. Already have an account? Sign in instead.";
 const INVITE_ONLY_NEXT = "You need an invite code from someone already here: the link they send fills it in.";
 
 async function noSidewaysScroll(page, what) {

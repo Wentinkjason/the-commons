@@ -40,7 +40,7 @@ describe("GAMES contract (SPACES-SPEC 4b, G1)", () => {
   it("the spec's sentences, word for word", () => {
     expect(MATCH_SENTENCES.playerNotFound).toBe("Player not found");
     expect(MATCH_SENTENCES.matchNotFound).toBe("Match not found");
-    expect(MATCH_SENTENCES.duplicateChallenge).toBe("You already have a challenge out to them.");
+    expect(MATCH_SENTENCES.duplicateChallenge).toBe("You already have a challenge out to them. Wait for their answer, or take it back.");
     expect(MATCH_SENTENCES.notYourMove).toBe("It isn't your move.");
     expect(MATCH_SENTENCES.illegal("Nf6")).toBe("That move isn't legal here: Nf6.");
     expect(MATCH_SENTENCES.moveShape).toBe("Write a move like e4, Nf3 or O-O.");

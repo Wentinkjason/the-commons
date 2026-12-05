@@ -384,6 +384,19 @@ dc exec postgres psql -U commons -d commons -c "UPDATE sessions SET id = encode(
 Rolling the code back to before this signs everyone out once (the old code looks for the token and finds only hashes);
 they sign in again. Local dumps are still not encrypted on the box (`umask 077` only); the off-box copies are (restic).
 
+**The first-time tour (code of 2026-12-05, migration `<n>_tours`).** The owner decided the tour is not pushed on people
+who already have an account (PLAN.md "Decided 2026-12-03" item 4). The migration writes no row, so on the update that
+brings it, between `db:migrate` and `dc up -d`, run once:
+
+```sh
+dc run --rm api npm run tours-backfill -w apps/api            # marks home, room and My agents skipped for every account that ended none
+dc run --rm api npm run tours-backfill -w apps/api            # a second run says 0 accounts
+```
+
+Anyone can still take it from their profile (TOURS, SHOW ME AROUND AGAIN). `-- --undo` takes back exactly what the
+backfill wrote (every entry it wrote carries one fixed time) and keeps any tour a person ended themselves. UNVERIFIED on
+the box: run on PGlite in `cli/tours-backfill.test.ts` only, not yet against the production Postgres.
+
 ## 14. Roll back
 
 If the new version misbehaves. The order matters (outside review 2026-12-02, M19, rewritten 2026-12-04): the API stops

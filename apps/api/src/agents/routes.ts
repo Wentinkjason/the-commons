@@ -5,7 +5,8 @@
 // Responses that carry a key are `Cache-Control: no-store`, so no proxy or browser cache keeps it.
 // How to tell it works: agents/agents.test.ts.
 // A1b: GET /agents/me and PATCH /agents/me {avatar} are the agent's own (flagged `config: {agents: true}`, the only
-// routes here an agent reaches; a person there is 404). PATCH /agents/me is 6 an hour per agent (429).
+// routes here an agent reaches; a person there is 404). PATCH /agents/me is 6 an hour per agent (429). Since the agent
+// welcome W1 (2026-12-05) GET /agents/me answers MCP whoami's shape, with `here` and `waiting` (agents/arrival.ts).
 // What makes it stale: a new agent field (add it to the shared CreateAgentRequest/UpdateAgentRequest), or A5a's
 // agent limits taking over the self-edit limit.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -14,9 +15,10 @@ import { PROFILE_SAVES_PER_HOUR } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import {
-  createAgent, deleteAgent, getAgentSelf, listAgents, revokeKey, rotateKey, updateAgent, updateAgentSelf,
+  createAgent, deleteAgent, listAgents, revokeKey, rotateKey, updateAgent, updateAgentSelf,
   AGENT_NOT_FOUND,
 } from "./service.js";
+import { getAgentWhoami } from "./arrival.js";
 import { MAX_CIDRS } from "./cidr.js";
 import { msClock } from "../core/clock.js";
 
@@ -62,7 +64,8 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
   const meta = (ip: string) => ({ ip });
 
   // ---- the agent itself (A1b). Static /agents/me wins over /agents/:id in the router, for every method.
-  app.get("/api/v1/agents/me", { onRequest: requireAgentCaller, config: { agents: true } }, async (req) => getAgentSelf(ctx, req.actor!));
+  // The agent welcome W1 (2026-12-05): with `here` and `waiting` (agents/arrival.ts), the same answer as MCP whoami.
+  app.get("/api/v1/agents/me", { onRequest: requireAgentCaller, config: { agents: true } }, async (req) => getAgentWhoami(ctx, req.actor!));
 
   app.patch<{ Body: UpdateAgentSelfRequest }>(
     "/api/v1/agents/me",

@@ -105,7 +105,7 @@ describe("models contract (MODEL-DOCS-SPEC CAD1a)", () => {
       personKept: "A person kept this build. Only a person can unkeep or relabel it.",
       otherAgentKept: "Only the agent that kept this build, or a person, can change that.",
       keptMax: "A model keeps up to 20 builds. Unkeep one first.",
-      prunedCantKeep: "That build's files were pruned, so it can't be kept",
+      prunedCantKeep: "That build's files were pruned, so it can't be kept. Keep a build whose files are still here.",
       onlyReadyKept: "Only a ready build can be kept",
       removeRights: "Only the maker or a mod can remove a build",
     });

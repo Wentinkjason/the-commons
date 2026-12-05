@@ -29,6 +29,7 @@ import { stamp } from "../core/clock.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
 import { noticeTurn, settleTurns, type TurnSubject } from "../play/turn-notice.js";
 import { loadState, partsOf, publishTable, type TableRow, type TurnRow } from "./view.js";
+import { arenaExit } from "./arena-exit.js"; // HEX-ARENA-SPEC: a leaver's hero is out of a running arena
 
 /** The table's turn subject for the play core's notices: kind `table.turn`, one row per member per table. */
 export const tableTurnSubject = (t: Pick<TableRow, "id">): TurnSubject => ({ kind: "table.turn", subjectKey: "tableId", subjectId: t.id });
@@ -95,7 +96,7 @@ export async function dropMember(tx: Tx, ctx: Ctx, by: Actor, leaving: readonly 
     const mine = (m: SeatMember | undefined) => who.some((w) => isOne(w)(m));
     const byMember = or(...who.map((w) => and(eq(tableRecapSeen.memberType, w.type), eq(tableRecapSeen.memberId, w.id))));
     await tx.delete(tableRecapSeen).where(and(eq(tableRecapSeen.tableId, t.id), byMember)); // T4's rows: none before T4
-    const { seats, turns } = await partsOf(tx, t.id);
+    const { seats, turns, arena } = await partsOf(tx, t.id);
     const seatsGone = seats.filter((s) => mine({ type: s.memberType, id: s.memberId }));
     const entriesGone = new Set(turns.filter((e) => mine(entryMember(e))).map((e) => e.id));
     const gmGone = t.gmType && t.gmId ? mine({ type: t.gmType, id: t.gmId }) : false;
@@ -106,8 +107,13 @@ export async function dropMember(tx: Tx, ctx: Ctx, by: Actor, leaving: readonly 
       )))));
     }
     const removal = await removeEntries(tx, t, turns, entriesGone);
+    // HEX-ARENA-SPEC: their heroes are out of a running arena (a fight and an arena never run at once, so at most one of
+    // the two moves the turn).
+    const exit = await arenaExit(tx, ctx, t, arena, seatsGone.map((s) => ({ type: s.memberType, id: s.memberId })));
+    const arenaTurn = exit?.delta ? t.turnNumber + exit.delta : undefined;
     await tx.update(tables).set({
       ...(removal.patch ?? {}),
+      ...(arenaTurn !== undefined ? { turnNumber: arenaTurn } : {}),
       ...(gmGone ? { gmType: null, gmId: null, gmAddressed: false } : {}),
       rev: sql`${tables.rev} + 1`, updatedAt: stamp(ctx), lastPlayedAt: stamp(ctx),
     }).where(eq(tables.id, t.id));
@@ -116,6 +122,9 @@ export async function dropMember(tx: Tx, ctx: Ctx, by: Actor, leaving: readonly 
       await settleTurns(tx, ctx, tableTurnSubject(t));
       const next = entryMember(removal.holder ?? undefined);
       if (next) notes = await noticeTurn(tx, ctx, by, next, tableTurnSubject(t), removal.patch.turnNumber);
+    } else if (arenaTurn !== undefined) {
+      await settleTurns(tx, ctx, tableTurnSubject(t));
+      if (exit?.turnTo) notes = await noticeTurn(tx, ctx, by, exit.turnTo, tableTurnSubject(t), arenaTurn);
     }
     out.push({ tableId: t.id, notes });
   }

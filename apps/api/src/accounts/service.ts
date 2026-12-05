@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
   ACCOUNT_SENTENCES, BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, INVITE_CODE_INVALID, PASSWORD_MAX, PASSWORD_MIN, PROFILE_VISIBILITIES, VISIBILITY_BAD,
-  nameCharsProblem, nameKey, normalizeSignature, validateLinks, type Actor, type Me, type ProfileLink, type ProfileVisibility,
+  nameCharsProblem, nameKey, normalizeSignature, readTours, validateLinks, type Actor, type Me, type ProfileLink, type ProfileVisibility,
   type SignupMode,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
@@ -44,7 +44,7 @@ export function profileChanged(before: Pick<UserRow, "displayName" | "avatar">, 
 
 export class AccountError extends HttpError {}
 
-export const BAD_LOGIN = "Invalid email or password";
+export const BAD_LOGIN = ACCOUNT_SENTENCES.badLogin;
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -104,6 +104,7 @@ export function toMe(u: UserRow): Me {
     links: storedLinks(u.links),
     signature: u.signature,
     ...(u.isSiteAdmin ? { isSiteAdmin: true as const } : {}), // closed beta gate: the web's admin links
+    tours: readTours(u.tours), // the first-time tour (2026-12-05, accounts/tours.ts): only ever in my own Me
   };
 }
 
@@ -140,7 +141,7 @@ async function audit(tx: Tx | Db, clock: Clocked, actor: Actor, action: string, 
  * refused sign-up (a wrong, used-up, expired or revoked code, or an email already used) changes nothing and spends no use.
  */
 export interface SignupGate { mode: SignupMode; now: () => number }
-export const EMAIL_TAKEN = "An account with that email already exists";
+export const EMAIL_TAKEN = ACCOUNT_SENTENCES.emailTaken;
 
 export async function signup(
   db: Db,

@@ -33,6 +33,7 @@ import {
 import { OnlineFollower, type OnlineState } from "./online-sync";
 import "./Home.css";
 import { MenuButton } from "../components/Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
+import { slowDownOr } from "../components/block-words";
 
 export interface HomeViewProps {
   /** The shell's room list (GET /rooms, kept live): the one source of each room's unread count. */
@@ -172,7 +173,7 @@ function NewRoomForm({ onCreate, onCancel }: { onCreate: (name: string) => Promi
     try {
       await onCreate(name.trim());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't create the room.");
+      setError(slowDownOr(err, "Couldn't create the room.")); // refusals ticket (2026-12-05): a bare "Slow down" says how long
       setBusy(false);
     }
   }
@@ -271,13 +272,15 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
         {me && <NotificationBell meId={me.id} />}
       </header>
       <div className="home-body">
-        <section className="home-section" aria-labelledby="home-yours">
-          <h2 id="home-yours" className="pix home-h">YOUR ROOMS</h2>
+        {/* The first-time tour (2026-12-05, tour/tours.ts): YOUR ROOMS, and the empty state's two buttons, are lit; the
+            heading takes the focus when the tour ends (tabIndex -1: not in the Tab order). */}
+        <section className="home-section" aria-labelledby="home-yours" data-tour={empty ? "home.rooms.empty" : "home.rooms"}>
+          <h2 id="home-yours" className="pix home-h" tabIndex={-1}>YOUR ROOMS</h2>
           {!rooms ? <p className="pix muted home-loading">LOADING…</p> : empty ? (
             <EmptyState place="empty-home" title="You're not in any rooms yet. Find a public one, or make your own.">
-              <Link to="/browse" className="btn pix">BROWSE ROOMS</Link>
+              <Link to="/browse" className="btn pix" data-tour="home.browse.here">BROWSE ROOMS</Link>
               {making ? <NewRoomForm onCreate={onCreateRoom} onCancel={() => setMaking(false)} /> : (
-                <button type="button" className="btn btn-ghost pix" onClick={() => setMaking(true)}>+ NEW ROOM</button>
+                <button type="button" className="btn btn-ghost pix" onClick={() => setMaking(true)} data-tour="home.newroom.here">+ NEW ROOM</button>
               )}
             </EmptyState>
           ) : (

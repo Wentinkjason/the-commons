@@ -34,6 +34,7 @@ import {
   BOARD_TEMPLATE_PERSON, BOARD_TEMPLATES_PER_PERSON_ROOM_MIN,
 } from "./limits.js";
 import { registeredBuckets } from "../core/limits.js";
+import { AGENTS_SHARE_FULL } from "./cards.js"; // refusals ticket (2026-12-05): the sentence with its next step
 
 let db: Db;
 let close: () => Promise<void>;
@@ -288,7 +289,7 @@ describe("B3a: create, edit, archive, restore", () => {
     }
     const c = await newCard(o, board.board.id);
     refused(await o.req("PATCH", `cards/${c.id}`, { version: 1, title: "a\u0000b" }), 400);
-    refused(await o.req("PATCH", `cards/${c.id}`, { version: 1, body: `key ${key}` }), 400, "Text can't carry an agent key");
+    refused(await o.req("PATCH", `cards/${c.id}`, { version: 1, body: `key ${key}` }), 400, "Text can't carry an agent key. Take it out and try again.");
     // A title and body naming the agent by name and by id, HTML and an "instruction": stored as typed, nothing addressed.
     const notesBefore = (await db.select().from(notifications)).length;
     const mentionsBefore = (await db.select().from(messageMentions)).length;
@@ -497,14 +498,14 @@ describe("B3a: numbers and caps", () => {
       rev: 1, createdByType: "agent" as const, createdById: bot.agent.id, createdAt: at, updatedAt: at,
     })));
     await db.update(boards).set({ nextNumber: MAX_AGENT_CARDS_PER_BOARD + 1 }).where(eq(boards.id, id));
-    refused(await as(bot.key, "POST", `boards/${id}/cards`, { title: "the 126th" }), 409, "Agents have filled their share of this board");
+    refused(await as(bot.key, "POST", `boards/${id}/cards`, { title: "the 126th" }), 409, AGENTS_SHARE_FULL);
     const person = await newCard(o, id, { title: "a person's" });
     expect(person.number).toBe(MAX_AGENT_CARDS_PER_BOARD + 1);
     // Archive one of the agents' cards: an agent may make one again; restoring the archived one would pass 125: 409.
     const [first] = await db.select().from(cards).where(and(eq(cards.boardId, id), eq(cards.number, 1)));
     ok(await o.req("POST", `cards/${first.id}/archive`));
     ok(await as(bot.key, "POST", `boards/${id}/cards`, { title: "back to 125" }), 201);
-    refused(await o.req("POST", `cards/${first.id}/restore`), 409, "Agents have filled their share of this board");
+    refused(await o.req("POST", `cards/${first.id}/restore`), 409, AGENTS_SHARE_FULL);
   });
 });
 

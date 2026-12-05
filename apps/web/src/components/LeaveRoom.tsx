@@ -38,7 +38,8 @@ export function RoomOptions({ room, onLeft, onAbout }: { room: Room; onLeft: (ro
   }, [open]);
   return (
     <span className="roommenu-wrap" ref={wrap}>
-      <button type="button" className="iconbtn roommenu-btn" aria-label="Room options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
+      <button type="button" className="iconbtn roommenu-btn" aria-label="Room options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
+        data-tour="room.options" /* the first-time tour (2026-12-05) */>⋯</button>
       {open && (
         <div className="roommenu-pop" role="menu" aria-label="Room options">
           {room.myRole === "mod" && <RoomAboutMenuItem onChoose={() => { setOpen(false); setAbout(true); }} />}

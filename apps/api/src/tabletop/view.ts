@@ -6,10 +6,13 @@
 // for every reader in the room (nothing in it depends on who reads), so one event serves people and agents alike.
 // How to tell it works: tabletop/table.test.ts (every answer's shape), tabletop/table-live.test.ts (the event).
 // What makes it stale: T3 (a seat's sheetRev), T4 (the table's docs), T5 (the GM brief), a field added to TableView.
-import { and, asc, eq, isNull } from "drizzle-orm";
-import type { TableSeat, TableStatus, TableView, TurnEntry } from "@commons/shared";
+// HEX-ARENA-SPEC (2026-12-05): a seat's `hero`, and the table's newest arena (`arena`, any status: playing, or over with
+// its summary until the next starts), read with the seats and turns (partsOf) and drawn by packages/shared arenaView with
+// the table's turn number (the arena's turns move the table's own turn pointer: tabletop/arena.ts).
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { arenaView, isHeroKind, type ArenaState, type ArenaView, type TableSeat, type TableStatus, type TableView, type TurnEntry } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { rooms, tables, tableSeats, tableTurns } from "../db/schema.js";
+import { rooms, tableArenas, tables, tableSeats, tableTurns } from "../db/schema.js";
 import { publish, type Ctx, type Tx } from "../core/common.js";
 import type { UnitVisibilityMeta } from "../core/access.js";
 import { nowOf } from "../core/clock.js";
@@ -17,16 +20,27 @@ import { nowOf } from "../core/clock.js";
 export type TableRow = typeof tables.$inferSelect;
 export type SeatRow = typeof tableSeats.$inferSelect;
 export type TurnRow = typeof tableTurns.$inferSelect;
+export type ArenaRow = typeof tableArenas.$inferSelect;
 /** What the view needs of the table's room. */
 export interface TableRoom { id: string; name: string; visibility: string }
-export interface TableState { table: TableRow; room: TableRoom; seats: SeatRow[]; turns: TurnRow[] }
+export interface TableState { table: TableRow; room: TableRoom; seats: SeatRow[]; turns: TurnRow[]; arena: ArenaRow | null }
 
-/** The table's seats (in the order they sat) and its turn entries (first to last). */
-export async function partsOf(db: Db | Tx, tableId: string): Promise<{ seats: SeatRow[]; turns: TurnRow[] }> {
+/** The table's seats (in the order they sat), its turn entries (first to last) and its newest arena. */
+export async function partsOf(db: Db | Tx, tableId: string): Promise<{ seats: SeatRow[]; turns: TurnRow[]; arena: ArenaRow | null }> {
   const seats = await db.select().from(tableSeats).where(eq(tableSeats.tableId, tableId))
     .orderBy(asc(tableSeats.joinedAt), asc(tableSeats.memberType), asc(tableSeats.memberId));
   const turns = await db.select().from(tableTurns).where(eq(tableTurns.tableId, tableId)).orderBy(asc(tableTurns.position), asc(tableTurns.id));
-  return { seats, turns };
+  const [arena] = await db.select().from(tableArenas).where(eq(tableArenas.tableId, tableId))
+    .orderBy(desc(tableArenas.createdAt), desc(tableArenas.id)).limit(1);
+  return { seats, turns, arena: arena ?? null };
+}
+
+/** An arena row as the view shows it, its turn numbered by the table's turn pointer. */
+export function arenaViewOf(row: ArenaRow, turnNumber: number): ArenaView {
+  return arenaView(row.state as ArenaState, {
+    id: row.id, turnNumber, startedBy: { type: row.startedByType, id: row.startedById }, startedAt: row.createdAt.toISOString(),
+    ...(row.finishedAt ? { finishedAt: row.finishedAt.toISOString() } : {}),
+  });
 }
 
 /** The whole state of one table whose room is not deleted, read without locks (after a commit), or null. */
@@ -42,6 +56,7 @@ export async function loadState(db: Db | Tx, tableId: string): Promise<TableStat
 
 const seatView = (s: SeatRow): TableSeat => ({
   member: { type: s.memberType, id: s.memberId }, characterName: s.characterName, seatedAt: s.joinedAt.toISOString(),
+  ...(isHeroKind(s.hero) ? { hero: s.hero } : {}),
 });
 
 const entryView = (e: TurnRow): TurnEntry => ({
@@ -72,6 +87,7 @@ export function toTableView(s: TableState): TableView {
     ...(current ? { turn: { entryId: current.id, number: t.turnNumber } } : {}),
     rev: t.rev,
     lastPlayedAt: (t.lastPlayedAt ?? t.createdAt).toISOString(),
+    ...(s.arena ? { arena: arenaViewOf(s.arena, t.turnNumber) } : {}),
   };
 }
 

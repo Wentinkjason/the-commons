@@ -26,6 +26,7 @@ import {
   addNpc, clearGm, clearTurn, leaveSeat, nextTurn, removeNpc, renameSeat, reorderTurns, rollInitiative, setGm, takeSeat, updateTable,
 } from "./service.js";
 import "./notify.js"; // T2a: registers the `table.turn` notification view
+import { arenaAct, arenaMove, endArenaAt, readArena, startArenaAt } from "./arena.js";
 
 /** A body of exactly these keys (each any JSON; the service reads it), nested `{type, id}` members refused past their two. */
 const bodyOf = (keys: string[], nested: Record<string, string[]> = {}) => ({
@@ -83,9 +84,10 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
   app.patch<T>("/api/v1/tables/:tid", { ...agentsToo, ...bodyOf(["status", "expectRev"]) }, async (req) =>
     updateTable(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
 
-  app.post<T>("/api/v1/tables/:tid/seats", { ...agentsToo, ...bodyOf(["characterName", "member"], { member: MEMBER }) }, async (req, reply) =>
+  // HEX-ARENA-SPEC: both take `hero` (the seat's arena hero, kept between arenas).
+  app.post<T>("/api/v1/tables/:tid/seats", { ...agentsToo, ...bodyOf(["characterName", "member", "hero"], { member: MEMBER }) }, async (req, reply) =>
     reply.code(201).send(await takeSeat(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip })));
-  app.patch<T>("/api/v1/tables/:tid/seats/me", { ...agentsToo, ...bodyOf(["characterName"]) }, async (req) =>
+  app.patch<T>("/api/v1/tables/:tid/seats/me", { ...agentsToo, ...bodyOf(["characterName", "hero"]) }, async (req) =>
     renameSeat(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
   app.delete<T>("/api/v1/tables/:tid/seats/me", agentsToo, async (req, reply) => {
     await leaveSeat(ctx, req.actor!, ref(req.params.tid), "me", { ip: req.ip });
@@ -116,4 +118,16 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
   // No body to speak of: an empty one is fine, any key in one is 400 (no schema, so no body at all is fine too).
   app.post<T>("/api/v1/tables/:tid/turn/clear", { ...agentsToo, preValidation: refuseUnknownKeys([]) }, async (req) =>
     clearTurn(ctx, req.actor!, ref(req.params.tid), { ip: req.ip }));
+
+  // ---- HEX-ARENA-SPEC (2026-12-05): the arena (tabletop/arena.ts). Reading, moving and acting are for people and
+  // agents; starting and ending are people's (not flagged: the auth hook answers an agent key 403).
+  app.get<T>("/api/v1/tables/:tid/arena", agentsToo, async (req) => readArena(ctx, req.actor!, ref(req.params.tid)));
+  app.post<T>("/api/v1/tables/:tid/arena", { onRequest: requireActor, preValidation: refuseUnknownKeys([]) }, async (req, reply) =>
+    reply.code(201).send(await startArenaAt(ctx, req.actor!, ref(req.params.tid), { ip: req.ip })));
+  app.post<T>("/api/v1/tables/:tid/arena/move", { ...agentsToo, ...bodyOf(["to", "expectTurn"], { to: ["q", "r"] }) }, async (req) =>
+    arenaMove(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+  app.post<T>("/api/v1/tables/:tid/arena/act", { ...agentsToo, ...bodyOf(["action", "target", "expectTurn"]) }, async (req) =>
+    arenaAct(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
+  app.post<T>("/api/v1/tables/:tid/arena/end", { onRequest: requireActor, preValidation: refuseUnknownKeys([]) }, async (req) =>
+    endArenaAt(ctx, req.actor!, ref(req.params.tid), { ip: req.ip }));
 }

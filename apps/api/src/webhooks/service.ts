@@ -3,7 +3,7 @@
 // an unknown or malformed id are the one 404 `Agent not found`.
 // Checks, in the spec's order: (the routes: 401, CSRF 403, an agent key 403, Unknown field 400) 404; PUT, rotate and TEST
 // on a suspended agent 403; rotate and TEST with no address 409; (W1's addition) PUT, rotate and TEST with no sealing
-// key 503 `Webhooks are off on this server`; the person's or the agent's bucket 429; then the address rules' 400s.
+// key 503 `Webhooks are off on this server. Tell the site's admin.`; the person's or the agent's bucket 429; then the address rules' 400s.
 // Why the owner only (5.3): the address is where the server makes outbound calls, and keys leak; a key that could set
 // it could aim the server anywhere and send the owner's notices somewhere else. No agent route, MCP tool or agent view
 // mentions a webhook.

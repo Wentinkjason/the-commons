@@ -1,0 +1,143 @@
+// What: HEX-ARENA-SPEC on the web, the arena's map: one SVG of pointy-top hexes in flat 16-bit tiles (floor, door, water,
+// pit, wall), the units as tokens drawn from their 16x16 sprites (packages/shared arena-sprites.ts) with an HP bar, the
+// unit whose turn it is ringed and named NOW, and on my turn the hexes I can reach lit (each a button: tap or Enter to
+// move there) and the units in reach ringed (each a button: tap or Enter to attack, or to heal for a cleric).
+// Why: the owner's word, "a tabletop RPG with hexagonal squares" (TG 37180): the board people play on. Hexes stay at
+// least 45 px across (HEX_MIN) so a thumb can hit one; on a phone the map pans inside its box instead of shrinking.
+// Every lit hex and target is in the tab order with words for screen readers ("Move to q 2, r 3, 1 step").
+// How to tell it works: e2e/arena.mjs (taps a lit hex, taps a target, the tokens move live; 344 to 1440 px).
+// What makes it stale: a second map (the map comes from the view), animation, fog of war, sprites a player draws.
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  ARENA_COLOURS, ARENA_MAPS, ARENA_SPRITES, PALETTE, SPRITE_SIZE, UNIT_STATS, hexKey, isActive, mapHexes,
+  type ArenaLegal, type ArenaView,
+} from "@commons/shared";
+import { HEX_MIN, TILE_FILL, hexCenter, hexCorners, hexSizeFor, mapBox, unitLabel, type PlayerName } from "./arena-model";
+
+/** A sprite's rows as rects (horizontal runs merged), inside a 16x16 box. */
+function SpriteRects({ rows }: { rows: readonly string[] }) {
+  const out: JSX.Element[] = [];
+  rows.forEach((row, y) => {
+    let x = 0;
+    while (x < SPRITE_SIZE) {
+      const ch = row[x];
+      const col = ch && ch !== "." ? PALETTE[ch] : undefined;
+      if (!col) { x++; continue; }
+      let end = x + 1;
+      while (end < SPRITE_SIZE && row[end] === ch) end++;
+      out.push(<rect key={`${x},${y}`} x={x} y={y} width={end - x} height={1} fill={col.hex} />);
+      x = end;
+    }
+  });
+  return <>{out}</>;
+}
+
+export interface HexMapProps {
+  arena: ArenaView;
+  /** My options while it is my turn (lit hexes, targets), else undefined. */
+  legal?: ArenaLegal;
+  player?: PlayerName;
+  busy?: boolean;
+  onMove?: (q: number, r: number) => void;
+  /** A target tapped: attack it (or heal it, when `healing`). */
+  onTarget?: (unit: number) => void;
+  /** HEAL picked: the ringed units are the ones I can heal. */
+  healing?: boolean;
+}
+
+export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing }: HexMapProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const set = () => setWidth(el.clientWidth);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const touch = typeof matchMedia === "function" && (matchMedia("(pointer: coarse)").matches || matchMedia("(max-width: 760px)").matches);
+  const size = width ? hexSizeFor(arena.map, width, touch) : HEX_MIN;
+  const { width: w, height: h, x0, y0 } = mapBox(arena.map, size);
+  const map = ARENA_MAPS[arena.map];
+  const tiles = useMemo(() => mapHexes(map), [map]);
+  const lit = new Map((legal?.moves ?? []).map((m) => [hexKey(m), m]));
+  const targets = new Set(healing ? legal?.heal ?? [] : legal?.attack ?? []);
+  const now = arena.turn?.unit;
+  const at = (q: number, r: number) => { const c = hexCenter({ q, r }, size); return { x: c.x + x0, y: c.y + y0 }; };
+  const key = (fn: () => void) => (e: KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); }
+  };
+
+  // Keep the unit whose turn it is in view when the map pans (a phone).
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || now === undefined || el.scrollWidth <= el.clientWidth) return;
+    const u = arena.units[now];
+    const c = at(u.q, u.r);
+    el.scrollLeft = Math.max(0, c.x - el.clientWidth / 2);
+  }, [now, arena.turn?.number, size]);
+
+  return (
+    <div className="hexmap-box" ref={box} data-hex-size={size}>
+      <svg className="hexmap" width={Math.ceil(w)} height={Math.ceil(h)} viewBox={`0 0 ${w.toFixed(1)} ${h.toFixed(1)}`}
+        role="group" aria-label={`${arena.mapName}: the arena's map`}>
+        <g aria-hidden="true">
+          {tiles.map(({ hex, tile }) => {
+            const c = at(hex.q, hex.r);
+            return (
+              <g key={hexKey(hex)} className={`tile tile-${tile}`}>
+                <polygon points={hexCorners(c.x, c.y, size - 0.5)} fill={TILE_FILL[tile]} />
+                {tile === "water" && <path d={`M${c.x - size * 0.45},${c.y + 2} q${size * 0.22},-5 ${size * 0.45},0 t${size * 0.45},0`} className="wave" />}
+                {tile === "pit" && <polygon points={hexCorners(c.x, c.y, size * 0.55)} className="pit-core" />}
+                {tile === "wall" && <polygon points={hexCorners(c.x, c.y, size * 0.7)} className="wall-top" />}
+                {tile === "door" && <rect x={c.x - size * 0.3} y={c.y - size * 0.45} width={size * 0.6} height={size * 0.9} className="door-boards" />}
+              </g>
+            );
+          })}
+        </g>
+        {/* My reachable hexes: each a button. */}
+        {[...lit.values()].map((m) => {
+          const c = at(m.q, m.r);
+          const label = `Move to q ${m.q}, r ${m.r}, ${m.cost} ${m.cost === 1 ? "step" : "steps"}${m.targets.length ? `, then in reach: ${m.targets.map((t) => unitLabel(arena, t, player, false)).join(", ")}` : ""}`;
+          return (
+            <polygon
+              key={`lit-${hexKey(m)}`} className={`lit${m.targets.length ? " lit-reach" : ""}`} points={hexCorners(c.x, c.y, size - 0.5)}
+              role="button" tabIndex={0} aria-label={label} aria-disabled={busy || undefined}
+              data-hex={hexKey(m)} onClick={() => !busy && onMove?.(m.q, m.r)} onKeyDown={key(() => !busy && onMove?.(m.q, m.r))}
+            />
+          );
+        })}
+        {/* The units. */}
+        {arena.units.map((u, i) => {
+          if (!isActive(u)) return null;
+          const c = at(u.q, u.r);
+          const s = size * 1.25;
+          const max = UNIT_STATS[u.kind].hp;
+          const isTarget = targets.has(i);
+          const label = `${unitLabel(arena, i, player)}, ${UNIT_STATS[u.kind].name.toLowerCase()}, ${u.hp} of ${max} HP${i === now ? ", whose turn it is" : ""}`;
+          const act = () => !busy && onTarget?.(i);
+          return (
+            <g
+              key={`u${i}`} className={`token side-${u.side}${i === now ? " now" : ""}${isTarget ? " target" : ""}`}
+              data-unit={i} data-hex={hexKey(u)}
+              {...(isTarget ? {
+                role: "button", tabIndex: 0, "aria-label": `${healing ? "Heal" : "Attack"} ${label}`, onClick: act, onKeyDown: key(act),
+              } : { role: "img", "aria-label": label })}
+            >
+              {/* The whole hex is the tap target (45 px across at the smallest size), the ring drawn inside it. */}
+              {isTarget && <polygon points={hexCorners(c.x, c.y, size - 0.5)} className="token-hit" />}
+              <polygon points={hexCorners(c.x, c.y, size - 4)} className="token-ring" stroke={PALETTE[ARENA_COLOURS[u.kind]].hex} />
+              <svg x={c.x - s / 2} y={c.y - s / 2 - size * 0.08} width={s} height={s} viewBox="0 0 16 16" shapeRendering="crispEdges">
+                <SpriteRects rows={ARENA_SPRITES[u.kind]} />
+              </svg>
+              <rect x={c.x - size * 0.55} y={c.y + size * 0.55} width={size * 1.1} height={4} className="hp-back" />
+              <rect x={c.x - size * 0.55} y={c.y + size * 0.55} width={(size * 1.1 * u.hp) / max} height={4} className={`hp-bar${u.hp * 3 <= max ? " low" : ""}`} />
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}

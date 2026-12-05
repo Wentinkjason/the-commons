@@ -4,7 +4,30 @@ Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core`
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
 when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
 and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
-path; `lib/chrome.test.mjs`). Newest: `mod-controls.mjs`
+path; `lib/chrome.test.mjs`). **The first-time tour and every other check (2026-12-05):** a fresh person meets a tour on
+Home, their first room and My agents, with the page behind inert, so `lib/chrome.mjs` now gives every page a launched
+browser opens (`browser.newPage()`, a context's `newPage()`) `window.__COMMONS_NO_TOURS__ = true` before the app runs,
+and the app starts no tour there (`src/tour/tour-store.ts`); nothing is written to the server. Only a check launched
+with `commonsTours: true` sees the tours (`tour.mjs` alone; `lib/chrome.test.mjs` says so). Newest: `arena.mjs` (2026-12-05, HEX-ARENA-SPEC, the hex arena at a table, real API on
+the production bundle, then mock; `ARENA_ONLY=real|mock` runs one half): Avery (1440, a mouse) makes a table and
+invites Blake (390, a touch phone); her agent Bolt takes a seat and picks the rogue over MCP; both pick hero cards and
+TAKE A SEAT from ARENA, seeing each other's seats live; START draws the map and turn strip on both pages with no reload;
+at 344, 390, 768, 1024 and 1440 px no sideways scroll, the map inside its box, hexes 45 px across on a phone, every arena
+control 44 px; then the game played out: lit hexes tapped (Blake), clicked and keyboarded (Avery), a move seen live on
+the other page, Bolt reading get_arena's text and moving and acting over MCP, monsters moving between heroes, to a win
+or a loss with the summary on both pages and the arena.roll and arena.ended lines in the STORY. Mock: The Sunken
+Library's ARENA beside Ren's cleric, dice queued through `window.__commonsMockArena`, played to the summary. Shots
+`docs/mockups/arena-*.png`. Before it `tour.mjs`
+(2026-12-05, ticket d-20261202-103904, real API on the production bundle, then mock; `TOUR_ONLY=real|mock` runs one
+half; `--mockups` writes `docs/mockups/tour-*.png`): the home tour on a fresh sign-up at 344, 390, 768, 1024 and 1440
+px, each step's lit control on screen, held by the light and never under the card, the left drawer open on a phone for
+the steps inside it and closed for the rest, the page inert, focus on the main button, the dialog named by its title and
+saying "Pointing at: <the control's name>"; BACK; DONE (focus on YOUR ROOMS); no tour after a reload or in a second
+browser; eight rooms and three DMs at 344 and 390 (ME at the full drawer's foot); Escape skips all three; the keyboard
+alone (Tab and Shift+Tab held in the card past the disabled BACK, Enter, BACK); reduced motion; a failed save (503)
+closes it with the quiet line and lets the person go; SHOW ME AROUND AGAIN; the room tour (owners at 1440 and 390, a
+newcomer by invite with ⋯, a guest without INVITE) and My agents (none, then one) at every width; an agent's key 403;
+mock mode at 390 and 1440. Before it `mod-controls.mjs`
 (2026-12-04, MOD-CONTROLS-SPEC MC-B1 and MC-B2, real API, about 3 minutes with its two 60 second waits: mute from the
 member list and the muted person's box, LIFT with no reload, a 60 s mute and a 60 s suspension running out by themselves,
 SUSPEND from a name on a message going home to the suspension notice and ROOMS YOU ARE OUT OF with the agent gone, BAN

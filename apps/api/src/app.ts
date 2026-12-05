@@ -124,6 +124,8 @@ export interface BuildAppOptions {
   passwordChangeLimiter?: LoginLimiter;
   resetLimiter?: LoginLimiter;
   sessionSweepMs?: number;
+  /** The first-time tour (2026-12-05): PATCH and DELETE /me/tours per person (default TOUR_WRITES_PER_HOUR an hour). */
+  tourLimiter?: LoginLimiter;
   /**
    * The reverse proxy's address(es) or CIDR(s) whose X-Forwarded-For / -Proto are believed. Default: env TRUST_PROXY
    * (comma-separated). Never `true`: that believes any client's X-Forwarded-For, and every IP rule rests on req.ip.
@@ -408,6 +410,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
       clock: now, // C0a: sessions, the limiters made there, row times
       // Decision 11 (2026-12-04): CHANGE PASSWORD's limiter and the sweep of ended sessions and reset codes.
       passwordChangeLimiter: opts.passwordChangeLimiter, sessionSweepMs: opts.sessionSweepMs,
+      tourLimiter: opts.tourLimiter, // the first-time tour (2026-12-05): PATCH and DELETE /me/tours
     });
     // Decision 11: a site admin's reset code for a person, and the reset with it (accounts/reset-routes.ts).
     app.register(accountResetPlugin, { ctx, limiter: opts.resetLimiter, work: opts.passwordWork });

@@ -16,7 +16,7 @@
 // What makes it stale: a new route or MCP tool (the test names it), or a route whose verb changes.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
-import { MOD_SENTENCES as S, type CreatedAgentKey, type MessageView, type WorkView } from "@commons/shared";
+import { ARENA_SENTENCES, MOD_SENTENCES as S, type CreatedAgentKey, type MessageView, type WorkView } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
@@ -121,6 +121,11 @@ const REFUSED: Record<string, Call> = {
   "DELETE /api/v1/tables/:tid/npcs/:entryId": (w) => w.m.req("DELETE", `tables/${w.tid}/npcs/${w.npcId}`),
   "POST /api/v1/tables/:tid/turn/next": (w) => w.m.req("POST", `tables/${w.tid}/turn/next`, { expectTurn: 1 }),
   "POST /api/v1/tables/:tid/turn/clear": (w) => w.m.req("POST", `tables/${w.tid}/turn/clear`),
+  // HEX-ARENA-SPEC (met at ship 34's merge, 2026-12-05): the arena's writes go through writeTable "post", like a seat.
+  "POST /api/v1/tables/:tid/arena": (w) => w.m.req("POST", `tables/${w.tid}/arena`, {}),
+  "POST /api/v1/tables/:tid/arena/move": (w) => w.m.req("POST", `tables/${w.tid}/arena/move`, { to: { q: 0, r: 0 }, expectTurn: 1 }),
+  "POST /api/v1/tables/:tid/arena/act": (w) => w.m.req("POST", `tables/${w.tid}/arena/act`, { action: "wait", expectTurn: 1 }),
+  "POST /api/v1/tables/:tid/arena/end": (w) => w.m.req("POST", `tables/${w.tid}/arena/end`, {}),
 };
 
 /** Routes where a muted MOD meets another check first (still refused, by that check): another's message and agent. */
@@ -170,7 +175,9 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
     "GET /api/v1/rooms/:id/docs", "GET /api/v1/docs/:id", "GET /api/v1/docs/:id/state", "GET /api/v1/rooms/:id/table",
     "GET /api/v1/tables/:tid", "GET /api/v1/messages/wait", "GET /api/v1/notifications", "POST /api/v1/notifications/read",
     "GET /api/v1/rooms/public", "GET /api/v1/rooms/deleted", "GET /api/v1/invites/:code", "GET /api/v1/presence", "GET /ws",
-    "GET /api/v1/me/sanctions"].map((k) => [k, "a read"]),
+    "GET /api/v1/me/sanctions", "GET /api/v1/tables/:tid/arena"].map((k) => [k, "a read"]),
+  // The first-time tour (met at ship 34's merge): a person marks their own tours ended or resets them; no room.
+  ...["PATCH /api/v1/me/tours", "DELETE /api/v1/me/tours"].map((k) => [k, "not a room's write"]),
   // Coming back after a suspension: no member row, no room verb (moderation/suspend-ban.test.ts).
   ...["POST /api/v1/rooms/:id/return", "POST /api/v1/rooms/:id/join"].map((k) => [k, "for a person who is out of the room"]),
   // Not a room's write: the account, the person's agents and their settings, DMs, reports, new rooms and tables.
@@ -250,6 +257,12 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   roll_dice: [{ roomId: w.tableRoom, dice: "1d20" }, `403: ${CANT_POST}`],
   take_seat: [{ roomId: w.tableRoom, characterName: "Bot" }, `403: ${CANT_POST}`],
   end_turn: [{ roomId: w.tableRoom, expectTurn: 1 }, `403: ${CANT_POST}`],
+  // HEX-ARENA-SPEC (met at ship 34's merge): choosing a hero renames the seat; moving and acting are table posts.
+  choose_hero: [{ roomId: w.tableRoom, hero: "knight" }, `403: ${CANT_POST}`],
+  arena_move: [{ roomId: w.tableRoom, q: 0, r: 0, expectTurn: 1 }, `403: ${CANT_POST}`],
+  arena_act: [{ roomId: w.tableRoom, action: "wait", expectTurn: 1 }, `403: ${CANT_POST}`],
+  // A read: it reaches the table and finds no arena in this world (its 404), never the mute.
+  get_arena: [{ roomId: w.tableRoom }, `404: ${ARENA_SENTENCES.noArena}`],
   // Reads, and the take-backs (its own message; leave_room is called last).
   whoami: [{}, null], list_rooms: [{}, null], list_members: [{ roomId: w.roomId }, null], read_messages: [{ roomId: w.roomId }, null],
   mark_read: [{ roomId: w.roomId, messageId: w.bMsg }, null], list_notifications: [{}, null], mark_notifications_read: [{ all: true }, null],

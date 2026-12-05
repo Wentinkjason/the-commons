@@ -387,8 +387,8 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
 
 // ---------------------------------------------------------------- the agent itself (A1b)
 
-/** Agent only; a person asking is 404 (there is no "me" agent for them). */
-async function selfRow(ctx: Ctx, actor: Actor): Promise<{ agent: AgentRow; ownerName: string }> {
+/** Agent only; a person asking is 404 (there is no "me" agent for them). agents/arrival.ts (whoami's here and waiting) reads it too. */
+export async function selfRow(ctx: Ctx, actor: Actor): Promise<{ agent: AgentRow; ownerName: string }> {
   if (actor.type !== "agent") throw new HttpError(404, AGENT_NOT_FOUND);
   const [row] = await ctx.db
     .select({ agent: agents, ownerName: users.displayName })
@@ -400,7 +400,7 @@ async function selfRow(ctx: Ctx, actor: Actor): Promise<{ agent: AgentRow; owner
   return row;
 }
 
-function toSelfView(a: AgentRow, ownerName: string): AgentSelfView {
+export function toSelfView(a: AgentRow, ownerName: string): AgentSelfView {
   const v = toAgentView(a);
   return {
     id: v.id, name: v.name,

@@ -78,7 +78,7 @@ export const BOARD_NOT_FOUND = "Board not found";
 export const COLUMN_NOT_FOUND = "Column not found";
 export const DM_NO_BOARDS = "A direct message has no boards";
 export const TOO_MANY_BOARDS = `A room holds at most ${MAX_BOARDS_PER_ROOM} live boards: archive one first`;
-export const TOO_MANY_COLUMNS = `A board holds at most ${MAX_COLUMNS_PER_BOARD} columns`;
+export const TOO_MANY_COLUMNS = `A board holds at most ${MAX_COLUMNS_PER_BOARD} columns. Delete one to add another.`;
 export const BOARD_ARCHIVED = "This board is archived";
 export const BOARD_RIGHTS = "Only the room owner, a mod or the board's creator can change this board";
 export const BOARD_NAME_EMPTY = "Board name can't be empty";
@@ -89,7 +89,7 @@ export const COLUMN_NAME_LONG = `Column names max out at ${COLUMN_NAME_MAX} char
 export const NOT_A_NEIGHBOUR = "before and after must name other columns on this board, in order";
 export const SAY_WHERE = "Say where the column goes: before or after another column";
 export const COLUMN_HAS_CARDS = "This column holds cards: say where they go (moveTo)";
-export const LAST_COLUMN = "A board keeps at least one column";
+export const LAST_COLUMN = "A board keeps at least one column. Add another before deleting this one.";
 export const BAD_MOVE_TO = "moveTo must name another column on this board";
 
 /**

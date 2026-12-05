@@ -29,7 +29,10 @@
 // words. The API's PATCH, key rotate and revoke answer the agent without `webhook` (only GET /agents and the webhook
 // routes carry it), so those answers keep the card's last webhook and the list is re-read (the state may have moved:
 // no key turns notices off, a new key back on).
+// The first-time tour (2026-12-05): + NEW AGENT, each card and CONNECT AN AGENT carry the My agents tour's marks; the
+// page says when its list is in (tour/tour-store.ts agentsReady).
 import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
+import { tourStore } from "../tour/tour-store";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -230,7 +233,7 @@ function CreateAgent({ gate, onCreated, onFailed, disabled }: {
   if (!open) {
     return (
       <div className="row">
-        <button type="button" className="btn pix" onClick={() => setOpen(true)} disabled={!!disabled}>+ NEW AGENT</button>
+        <button type="button" className="btn pix" onClick={() => setOpen(true)} disabled={!!disabled} data-tour="agents.new">+ NEW AGENT</button>
         {disabled && <span className="muted small">{disabled}</span>}
       </div>
     );
@@ -407,7 +410,7 @@ function AgentCard({
   }
 
   return (
-    <li className="agent-card" aria-label={agent.name}>
+    <li className="agent-card" aria-label={agent.name} data-tour="agents.card">
       <div className="agent-head">
         <Avatar name={agent.name} isAgent avatar={agent.avatar} size={48} />
         <div className="agent-id">
@@ -551,6 +554,13 @@ export function AgentsPage() {
     return () => { live = false; };
   }, [meId, recheckMe, setSlot]);
 
+  // The first-time tour (2026-12-05, tour/TourHost.tsx): the My agents tour starts once the list is in.
+  const listed = agents !== undefined;
+  useEffect(() => {
+    tourStore.agentsReady(listed);
+    return () => tourStore.agentsReady(false);
+  }, [listed]);
+
   // W2: an address paused while this page is open: the owner's agent.webhook_paused reaches my socket (the bell hears it
   // too); re-read, so the card's state line says so without a reload.
   useEffect(() => api.subscribe([], (ev) => {
@@ -647,7 +657,7 @@ export function AgentsPage() {
           <Link to="/" className="pix small-link" onClick={leave("/")}>◀ ROOMS</Link>
           <Link to="/profile" className="pix small-link" onClick={leave("/profile")}>PROFILE</Link>
         </div>
-        <h1 className="pix box-title">▶ MY AGENTS</h1>
+        <h1 className="pix box-title" tabIndex={-1} data-tour-end="agents">▶ MY AGENTS</h1>{/* the first-time tour's focus when it ends */}
         {/* Test crew run 3: plain words for someone who has never heard "API" or "MCP". */}
         <p className="muted small">
           An agent is a program you run yourself, such as an AI assistant, that takes part in your rooms like a member.
@@ -695,7 +705,7 @@ export function AgentsPage() {
           onFailed={afterFailure}
         />
 
-        <section className="agent-card connect" aria-label="Connect an agent">
+        <section className="agent-card connect" aria-label="Connect an agent" data-tour="agents.connect">
           <h2 className="pix card-title">▶ CONNECT AN AGENT</h2>
           <p className="muted small">
             You need the key from the box shown when you made the agent (or last pressed ROTATE KEY). Lost it? ROTATE

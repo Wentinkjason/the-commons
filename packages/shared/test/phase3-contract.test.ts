@@ -33,6 +33,7 @@ describe("Phase 3 contract (C0b)", () => {
       "match.challenge", "match.finished", "match.turn", "mention", "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
     ]); // match.agent_sent: TG 37126 (2026-12-04), an owner's agent sent a challenge
     expect([...SYSTEM_LINE_KINDS].sort()).toEqual([
+      "arena.ended", "arena.roll", "arena.started", // HEX-ARENA-SPEC (2026-12-05)
       "board.created", "card.archived", "card.assigned", "card.created", "card.moved", "dice.rolled", "doc.created", "doc.deleted",
       "doc.edited", "doc.restored", "model.built", "model.kept",
       "table.cleared", "table.gm", "table.initiative", "table.order", "table.paused", "table.resumed", "table.turn",

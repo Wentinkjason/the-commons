@@ -91,8 +91,9 @@ describe("assertCan is always awaited", () => {
     // work in the room it shares a Library work with; TABLETOP-SPEC T2a: tabletop/service.ts asks every table write's
     // verb, post or work, for people and agents; SPACES-SPEC L2: library/notes.ts asks comment of anyone with a member row in
     // a room-stage work's room, before and again inside the write; MOD-CONTROLS-SPEC: moderation/service.ts asks
-    // moderate of the issuer and the lifter, before and again under the room lock).
-    expect(callers).toEqual(["boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "library/notes.ts", "library/service.ts", "live/hub.ts", "models/service.ts", "moderation/service.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
+    // moderate of the issuer and the lifter, before and again under the room lock; the agent welcome W1: agents/arrival.ts
+    // asks post, a seat's floor, before listing a free table seat in whoami's `waiting`, so no invitation leads to a wall).
+    expect(callers).toEqual(["agents/arrival.ts", "boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "library/notes.ts", "library/service.ts", "live/hub.ts", "models/service.ts", "moderation/service.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
     expect(floatingAssertCan(files)).toEqual([]);
   });
 

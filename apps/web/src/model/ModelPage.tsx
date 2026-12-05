@@ -29,8 +29,9 @@ import {
 import { MODEL_TABS, TAB_WORDS, layoutFor, prepareForDraw, webgl2Available, type ModelTab } from "./rules";
 import type { ModelViewer, ViewName } from "./viewer";
 import "./Model.css";
+import { slowDownOr } from "../components/block-words";
 
-const said = (e: unknown) => (e instanceof Error && e.message ? e.message : "That didn't work. Try again.");
+const said = (e: unknown) => slowDownOr(e, "That didn't work. Try again."); // refusals ticket (2026-12-05): a bare "Slow down" says how long
 const TIMELINE_PAGES = 20;
 const PLAY_MS = 1500;
 const SCRUB_STILL_MS = 150;

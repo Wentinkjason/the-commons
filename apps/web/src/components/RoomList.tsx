@@ -8,6 +8,7 @@
 // SPACES-SPEC S1 (2026-12-03): this is WORK's list now, beside the spine (Spine.tsx). The logo became the spine's mark;
 // the rail's head is WORK, a link to /workspace (WORK's landing); PROFILE and My agents moved to the spine's me menu
 // (MeMenu.tsx). NewRoom is exported for /workspace (WorkspaceView.tsx).
+// The first-time tour (2026-12-05): + NEW ROOM and BROWSE ROOMS carry the home tour's marks (tour/tours.ts).
 import { ROOM_NAME_MAX, type Me, type RoomSummary } from "@commons/shared";
 import { useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -19,6 +20,7 @@ import { ReportProblem } from "./ReportProblem";
 // UPLOADS-SPEC F1f part 2 (2026-12-03): a room (or DM) with pictures still going reads "2 pictures uploading" under its
 // name, from the app's one upload queue, so leaving a room mid-upload shows it carrying on.
 import { UploadingLine } from "./AttachTray";
+import { slowDownOr } from "./block-words";
 
 const DOT_COLOURS = ["var(--accent)", "var(--green)", "var(--cyan)", "var(--pink)"];
 
@@ -42,7 +44,7 @@ export function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   if (!open) {
-    return <button type="button" className="newroom-btn pix" onClick={() => setOpen(true)}>+ NEW ROOM</button>;
+    return <button type="button" className="newroom-btn pix" onClick={() => setOpen(true)} data-tour="home.newroom">+ NEW ROOM</button>;
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -54,7 +56,7 @@ export function NewRoom({ onCreate }: { onCreate: (name: string) => Promise<void
       setName("");
       setOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't create the room.");
+      setError(slowDownOr(err, "Couldn't create the room.")); // refusals ticket (2026-12-05): a bare "Slow down" says how long
     } finally {
       setBusy(false);
     }
@@ -100,7 +102,8 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom, browsi
       )}
       <div className="roomgroup">{groups.map(item)}</div>
       {onCreateRoom && <NewRoom onCreate={onCreateRoom} />}
-      <Link to="/browse" className={`browse-link${browsing ? " on" : ""}`} aria-current={browsing ? "page" : undefined} onClick={onNavigate}>
+      <Link to="/browse" className={`browse-link${browsing ? " on" : ""}`} aria-current={browsing ? "page" : undefined} onClick={onNavigate}
+        data-tour="home.browse" data-tour-name="BROWSE ROOMS">
         <span aria-hidden="true">⌕</span>
         <span className="pix">BROWSE ROOMS</span>
       </Link>

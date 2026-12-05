@@ -195,6 +195,9 @@ export function agentsWaiting(list: readonly CommentView[]): boolean {
   return list.slice(-LOOP_GUARD).every((c) => c.author.isAgent);
 }
 
+/** The API's 400 for a guest mentioning someone who can't see the card (boards/comments.ts). */
+export const CANT_SEE_CARD = "That member can't see this card";
+
 /** Said when a member picked to mention left the room before COMMENT was pressed (the API's "Not in this room: <id>"). */
 export const LEFT_THE_ROOM = "That member has left the room, so they can't be mentioned.";
 
@@ -204,6 +207,8 @@ export const LEFT_THE_ROOM = "That member has left the room, so they can't be me
  */
 export function refusalWords(message: string, names?: ReadonlyMap<string, string>): string {
   if (message === WAITING_FOR_A_PERSON) return WAITING_WORDS;
+  // Refusals ticket (2026-12-05): a guest's mention of someone who can't see the card said only that.
+  if (message === CANT_SEE_CARD) return `${CANT_SEE_CARD}, so they can't be mentioned here. Take the mention out (REMOVE beside it), then COMMENT.`;
   const gone = /^Not in this room: (\S+)$/.exec(message);
   if (gone) {
     const name = names?.get(gone[1]);

@@ -13,6 +13,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { EDIT_MENTION_RULE, deleteQuestion, editOutcome } from "./message-actions";
 import "./RoomDelete.css";
 import { deletePicturesLine } from "../attach/feed-rules"; // UPLOADS-SPEC F1g
+import { slowDownOr } from "./block-words"; // refusals ticket (2026-12-05)
 
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
 
@@ -92,7 +93,7 @@ export function MessageEditBox({ m, onSave, onClose }: { m: MessageView; onSave:
       await onSave(out.body);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't save the edit.");
+      setError(slowDownOr(e, "Couldn't save the edit.")); // refusals ticket (2026-12-05): a bare "Slow down" says how long
       setBusy(false);
     }
   }

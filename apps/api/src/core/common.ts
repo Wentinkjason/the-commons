@@ -81,6 +81,9 @@
 //      The exits (tabletop/seats.ts dropMember, right after releaseSeat in each of its callers, who hold the room FOR
 //      UPDATE): the tables rows of those rooms FOR UPDATE in one statement by id, after the board locks (3b), then
 //      their seats and turns, notification rows. A roll (tabletop/dice.ts) takes no table lock: it changes no table row.
+//      HEX-ARENA-SPEC (2026-12-05, tabletop/arena.ts, arena-exit.ts): an arena write is a table write in this same order;
+//      its table_arenas row (the game's state) is read and written plainly under the tables row's lock, like the seats
+//      and turns (every writer of it holds that lock: the arena routes, leaveSeat and dropMember).
 //   3e. SPACES-SPEC L1a (2026-12-03, library/service.ts): WORK rows. A publish to a room takes the room FOR KEY SHARE first
 //      (step 1, shareRoom) and reads the author's member row again (a plain read), then its works row FOR UPDATE; every
 //      other work write (draft save, the owner's decision, withdraw, restore, delete, the admin's removal) takes only its

@@ -606,10 +606,14 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
       number: 4,
       // TABLETOP-SPEC T2a's fields (a table.initiative line of `count` 2: two entries, two d20s, two modifiers).
       tableId: "7KQ2M9AB", how: "took", entries: [B, B.replace(/.$/, "f")], faces: [12, 3], mods: [2, -1],
+      // HEX-ARENA-SPEC's fields (an arena.started line of `count` 2; arena.ended's result).
+      arenaId: B, unit: 0, target: 3, amount: 5, hp: 1, result: "won",
     };
+    // HEX-ARENA-SPEC: an arena.roll carries one die: a heal's d4 (an attack would carry its `versus`, optional here).
+    const arenaRoll: Record<string, unknown> = { ...value, faces: [3], mods: [2], outcome: "heal" };
     for (const kind of SYSTEM_LINE_KINDS.filter((k) => k !== "dice.rolled")) {
       const line: Record<string, unknown> = { kind };
-      for (const f of SYSTEM_LINE_FIELDS[kind]) line[f] = value[f];
+      for (const f of SYSTEM_LINE_FIELDS[kind]) line[f] = (kind === "arena.roll" ? arenaRoll : value)[f];
       expect(systemLineOf(line), kind).toEqual(line);
       for (const f of SYSTEM_LINE_FIELDS[kind]) {
         const { [f]: _, ...missing } = line;
@@ -619,6 +623,22 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
     bad({ kind: "doc.edited", docId: B, count: 0 }); // a count is from 1
     bad({ kind: "doc.edited", docId: B, count: -3 });
     bad({ kind: "board.created", boardId: "1d20" });
+    // HEX-ARENA-SPEC: an attack carries its d20 and its `versus`; a heal its d4 and none; one die, one bonus; no negatives.
+    const attack = { kind: "arena.roll", tableId: "7KQ2M9AB", arenaId: B, unit: 2, target: 0, faces: [14], mods: [3], outcome: "hit", amount: 2, hp: 16, versus: 15 };
+    expect(systemLineOf(attack)).toEqual(attack);
+    bad({ ...attack, versus: undefined });
+    bad({ ...attack, faces: [21] });
+    bad({ ...attack, faces: [14, 2] });
+    bad({ ...attack, outcome: "heal" }); // a heal has no versus
+    bad({ ...attack, outcome: "parry" });
+    bad({ ...attack, hp: -1 });
+    bad({ ...attack, mods: [11] });
+    bad({ kind: "arena.roll", tableId: "7KQ2M9AB", arenaId: B, unit: 0, target: 0, faces: [5], mods: [2], outcome: "heal", amount: 4, hp: 14 }); // a d4 is 1..4
+    const start = { kind: "arena.started", tableId: "7KQ2M9AB", arenaId: B, count: 3, faces: [1, 20, 9], mods: [0, 2, -2] };
+    expect(systemLineOf(start)).toEqual(start);
+    bad({ ...start, count: 2 });
+    bad({ ...start, faces: [0, 20, 9] });
+    bad({ kind: "arena.ended", tableId: "7KQ2M9AB", arenaId: B, result: "draw", count: 3 });
   });
 
   it("postSystemLine refuses a dice.rolled line from any other caller (rollDice is its one writer)", async () => {

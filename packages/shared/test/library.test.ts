@@ -137,7 +137,7 @@ describe("L2: notes, reviews, requests", () => {
     expect([LIBRARY_LIMITS.noteMax, LIBRARY_LIMITS.reviewMax, LIBRARY_LIMITS.agentNotesPerHour, LIBRARY_LIMITS.agentReviewsPerDay]).toEqual([4_000, 20_000, 10, 3]);
     expect(OWN_AGENT_LABEL).toBe("the author's own agent");
     expect(LIBRARY_SENTENCES.ownWork).toBe("You can't review your own work or your agents'.");
-    expect(LIBRARY_SENTENCES.requestAgentCantRead).toBe("That agent can't read this work.");
+    expect(LIBRARY_SENTENCES.requestAgentCantRead).toBe("That agent can't read this work. Ask someone who can, or widen who can read it.");
   });
 
   it("the header's count line: people first, then agents, then the author's own agents; plurals; none", () => {

@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { BLOCK_SENTENCES, REACTION_CAP_SENTENCE, type NotificationView } from "@commons/shared";
 import { ApiRequestError } from "../api/errors";
-import { BLOCK_CONFIRM, blockedLine, refusalWords, sentence } from "./block-words";
+import { BLOCK_CONFIRM, NOT_SIGNED_IN, SIGNED_OUT_WORDS, blockedLine, refusalWords, sentence, slowDownOr } from "./block-words";
 import { dmRequestHref, dmRequestLine } from "./NotificationBell";
 
 describe("block-words", () => {
@@ -48,5 +48,29 @@ describe("the bell's dm.request row", () => {
     expect(dmRequestHref({ ...base, by: quinn, dmRequest: "accepted", roomId: "r1" })).toBe("/r/r1");
     expect(dmRequestHref({ ...base, by: quinn, dmRequest: "declined" })).toBeNull();
     expect(dmRequestHref({ ...base, closed: true })).toBeNull();
+  });
+});
+
+// Refusals ticket (2026-12-05, docs/REFUSALS.md): the error boxes that showed a bare "Slow down", a stale session, and a
+// mention of someone who left the room.
+describe("slowDownOr and the composer's extra refusals", () => {
+  it("a bare Slow down says how long; any other sentence is left exactly as the API said it", () => {
+    expect(slowDownOr(new ApiRequestError(429, "Slow down", undefined, { retryAfter: 40 }), "x"))
+      .toBe("Slow down: you're going faster than the site allows. Try again in 40 seconds.");
+    expect(slowDownOr(new ApiRequestError(400, "Room name can't be empty"), "x")).toBe("Room name can't be empty");
+    expect(slowDownOr("not an error", "Couldn't create the room.")).toBe("Couldn't create the room.");
+  });
+
+  it("a session that ended says to sign in again, in both", () => {
+    expect(slowDownOr(new ApiRequestError(401, NOT_SIGNED_IN), "x")).toBe(SIGNED_OUT_WORDS);
+    expect(refusalWords(new ApiRequestError(401, NOT_SIGNED_IN))).toBe(SIGNED_OUT_WORDS);
+  });
+
+  it("a mention of someone who left says who by the name picked (never the bare id) and what to do", () => {
+    const e = new ApiRequestError(400, "Not in this room: AB12");
+    expect(refusalWords(e, "x", new Map([["ab12", "Wren"]])))
+      .toBe("Wren has left the room, so they can't be mentioned. Take the @mention out and send again.");
+    expect(refusalWords(e)).toBe("Someone you mentioned has left the room, so they can't be mentioned. Take the @mention out and send again.");
+    expect(refusalWords(e)).not.toContain("AB12");
   });
 });

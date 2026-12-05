@@ -96,6 +96,13 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "DELETE", url: "/api/v1/tables/:tid/npcs/:entryId", agents: true, verb: "post" },
   { method: "POST", url: "/api/v1/tables/:tid/turn/next", agents: true, verb: "post" },
   { method: "POST", url: "/api/v1/tables/:tid/turn/clear", agents: true, verb: "post" },
+  // HEX-ARENA-SPEC (2026-12-05, tabletop/arena.ts): the arena. Reading, moving and acting for people and agents; START
+  // and END for people only (an agent key is the hook's 403). Every write asks `post` (playing is talking, as a seat).
+  { method: "GET", url: "/api/v1/tables/:tid/arena", agents: true },
+  { method: "POST", url: "/api/v1/tables/:tid/arena", agents: false, verb: "post" },
+  { method: "POST", url: "/api/v1/tables/:tid/arena/move", agents: true, verb: "post" },
+  { method: "POST", url: "/api/v1/tables/:tid/arena/act", agents: true, verb: "post" },
+  { method: "POST", url: "/api/v1/tables/:tid/arena/end", agents: false, verb: "post" },
   // UPLOADS-SPEC F1a (2026-12-03): every F1 file route (files/routes.ts FILE_ROUTES), registered whether files are on or
   // off. People only (rule 9: an agent key is the hook's 403) but the site admin's, flagged as beta/routes.ts's are so
   // that everyone else, agents included, meets the admin gate's 404. No verb: F1 checks files.who itself (F3 adds
@@ -276,6 +283,10 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's list of agents (admin/agents-list.ts),
   // flagged so an agent key meets siteAdminGate's 404 as on every admin route since the beta gate. A read: no verb.
   { method: "GET", url: "/api/v1/admin/agents", agents: true },
+  // The first-time tour (2026-12-05, ticket d-20261202-103904; accounts/tours.ts): a person marks a tour ended and
+  // resets them all (SHOW ME AROUND AGAIN). People only (an agent key gets the hook's 403); no room, no verb.
+  { method: "PATCH", url: "/api/v1/me/tours", agents: false },
+  { method: "DELETE", url: "/api/v1/me/tours", agents: false },
 ];
 
 /**

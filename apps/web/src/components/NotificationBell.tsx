@@ -284,7 +284,8 @@ export function NotificationBell({ meId }: { meId: string }) {
   const label = unread > 0 ? `Notifications, ${unread} unread` : "Notifications";
   return (
     <span className="nbell" ref={wrap}>
-      <button type="button" className="iconbtn nbell-btn" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog" aria-label={label} title={label}>
+      <button type="button" className="iconbtn nbell-btn" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog" aria-label={label} title={label}
+        data-tour="bell" /* the first-time tour (2026-12-05, tour/tours.ts) */>
         <BellIcon />
         {unread > 0 && <span className="nbell-badge pix" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
       </button>

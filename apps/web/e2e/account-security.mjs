@@ -59,7 +59,9 @@ const S = {
   changed: "Password changed. Every other device is signed out; you're still signed in here.",
   resetDone: "Your new password is set. Every device that was signed in to this account is signed out.",
   outEverywhere: "You're signed out on every device. Sign in again with your password.",
-  badLogin: "Invalid email or password",
+  // Refusals ticket (2026-12-05): the sentence with its period and, below it, what to try (refusal-help.ts signinHelp).
+  badLogin: "Invalid email or password.",
+  badLoginNext: "Check both and try again. Forgotten your password? A site admin can make you a reset code: then use Have a reset code? below.",
 };
 const CODE = /^[0-9A-HJKMNP-TV-Z]{5}(-[0-9A-HJKMNP-TV-Z]{5}){3}$/;
 
@@ -292,7 +294,7 @@ async function realFlow() {
   log(`password changed; this browser still signed in (reload stays on /profile); Blake's phone on the shell signed out ${phoneBy}`);
   const B3 = await browserAt("blake-other", { width: 1024, height: 800 });
   await signIn(B3.page, base, blake, FIRST);
-  await errorIs(B3.page, ".auth-page", S.badLogin);
+  await errorIs(B3.page, ".auth-page", S.badLogin, S.badLoginNext);
   await signIn(B3.page, base, blake, SECOND);
   await inShell(B3.page);
   log("the old password is refused at sign-in; the new one signs in");
@@ -359,7 +361,7 @@ async function realFlow() {
   await resetWith(B5.page, blake, code, `${THIRD}-again`);
   await errorIs(B5.page, ".reset-page", S.resetRefused, S.resetRefusedNext);
   await signIn(B5.page, base, blake, SECOND);
-  await errorIs(B5.page, ".auth-page", S.badLogin);
+  await errorIs(B5.page, ".auth-page", S.badLogin, S.badLoginNext);
   await signIn(B5.page, base, blake, THIRD);
   await inShell(B5.page);
   log("the same code again: refused; the password before the reset: refused; the new one signs in");
@@ -485,7 +487,7 @@ async function mockFlow() {
   await fill(M.page, 'input[type="email"]', "jason@example.com");
   await fill(M.page, 'input[type="password"]', "mock first password");
   await clickText(M.page, "button", "SIGN IN");
-  await errorIs(M.page, ".auth-page", "Email or password is wrong.");
+  await errorIs(M.page, ".auth-page", S.badLogin, S.badLoginNext); // mock mode: the API's words since 2026-12-05
   await fill(M.page, 'input[type="password"]', "mock second password");
   await clickText(M.page, "button", "SIGN IN");
   await inShell(M.page);

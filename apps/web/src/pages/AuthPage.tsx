@@ -20,7 +20,7 @@ import { useAuth } from "../auth";
 import { bootGate, isShellPath } from "../home/load-gate";
 import { authSwitchHref, loadSignupMode, showInviteField, signupCode, type SignupModeState } from "../admin/beta-state";
 import { ApiRequestError } from "../api/errors";
-import { signupCodeHelp, SIGNUP_INVITE_ONLY_NEXT, type Refusal } from "../components/refusal-help";
+import { signinHelp, signupCodeHelp, SIGNUP_INVITE_ONLY_NEXT, type Refusal } from "../components/refusal-help";
 import { RefusalText } from "../components/RefusalText";
 import { useScene } from "../art/picker";
 import { ScenePicture } from "../art/Scene";
@@ -73,8 +73,10 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
       nav(safeNext, { replace: true });
     } catch (err) {
       // Repair (2026-12-02): a refused invite code says where codes come from (refusal-help.ts); the rest as worded.
+      // Refusals ticket (2026-12-05): a refused sign-in says what to try (signinHelp), a taken name what to do.
       const said = err instanceof Error ? err.message : "Something went wrong.";
-      setError(mode === "signup" ? signupCodeHelp(err instanceof ApiRequestError ? err.status : undefined, said) : { text: said });
+      const status = err instanceof ApiRequestError ? err.status : undefined;
+      setError(mode === "signup" ? signupCodeHelp(status, said) : signinHelp(status, said));
     } finally {
       setBusy(false);
     }

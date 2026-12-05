@@ -29,6 +29,7 @@ vi.mock("react-dom/client", async (orig) => {
 vi.mock("./LoadScreen", () => ({ LoadScreen: () => null }));
 vi.mock("./Cutscene", () => ({ Cutscene: () => null }));
 vi.mock("../art/ReactionLayer", () => ({ ReactionLayer: () => null }));
+vi.mock("../tour/TourHost", () => ({ TourHost: () => null })); // the first-time tour (2026-12-05): not this test's
 vi.mock("../pages/AgentsPage", () => ({
   AgentsPage: () => {
     if (h.agentsThrow) throw new Error("a page that can't draw");

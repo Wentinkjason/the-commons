@@ -173,6 +173,27 @@ export function systemLineOf(input: unknown): StoredSystemLine {
       throw new BadLine("system: the entries, faces and modifiers don't fit the count");
     }
   }
+  // HEX-ARENA-SPEC (2026-12-05, tabletop/arena.ts is the one writer): an arena's start carries a d20 (1..20) and a bonus
+  // (-10..+10) for each of its `count` units; a roll carries one die (a d20 for an attack, which has its `versus`; a d4
+  // for a heal, which has none), one bonus, and amounts and unit numbers of 0 or more.
+  if (raw.kind === "arena.started") {
+    const faces = out.faces as number[];
+    const mods = out.mods as number[];
+    if (faces.length !== out.count || mods.length !== out.count || !faces.every((x) => x >= 1 && x <= 20) || !mods.every(isTableModifier)) {
+      throw new BadLine("system: the arena's initiative doesn't fit its units");
+    }
+  }
+  if (raw.kind === "arena.roll") {
+    const faces = out.faces as number[];
+    const mods = out.mods as number[];
+    const heal = out.outcome === "heal";
+    const die = heal ? 4 : 20;
+    const counts = [out.unit, out.target, out.amount, out.hp] as number[];
+    if (faces.length !== 1 || mods.length !== 1 || faces[0] < 1 || faces[0] > die || !isTableModifier(mods[0])
+      || counts.some((x) => x < 0) || heal === (out.versus !== undefined)) {
+      throw new BadLine("system: the arena roll doesn't fit its action");
+    }
+  }
   return out as unknown as StoredSystemLine;
 }
 

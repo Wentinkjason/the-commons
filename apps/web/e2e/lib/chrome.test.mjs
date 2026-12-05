@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { chromePath } from "./chrome.mjs";
+import { chromePath, NO_TOURS_SCRIPT, quietTours } from "./chrome.mjs";
 
 const only = (path) => (p) => p === path;
 
@@ -43,5 +43,40 @@ describe("M29: chromePath", () => {
     expect(windowsOnly).toEqual([]);
     const asking = launching.filter((f) => readFileSync(join(e2e, f), "utf8").includes("chromePath()"));
     expect(asking).toEqual(launching);
+  });
+});
+
+describe("the first-time tour: quietTours", () => {
+  const fakePage = () => ({ scripts: [], async evaluateOnNewDocument(s) { this.scripts.push(s); } });
+  const fakeContext = () => ({ pages: [], async newPage() { const p = fakePage(); this.pages.push(p); return p; } });
+  const fakeBrowser = () => {
+    const main = fakeContext();
+    return {
+      main,
+      defaultBrowserContext: () => main,
+      async newPage() { return main.newPage(); }, // as puppeteer's Browser.newPage: through the default context
+      async createBrowserContext() { return fakeContext(); },
+    };
+  };
+
+  it("every page of the browser and of a new context gets the switch before anything loads", async () => {
+    const b = quietTours(fakeBrowser());
+    expect((await b.newPage()).scripts).toEqual([NO_TOURS_SCRIPT]);
+    const ctx = await b.createBrowserContext();
+    expect((await ctx.newPage()).scripts).toEqual([NO_TOURS_SCRIPT]);
+    quietTours(b); // twice is once
+    expect((await b.newPage()).scripts).toEqual([NO_TOURS_SCRIPT]);
+  });
+
+  it("the app reads the same name (src/tour/tour-store.ts toursSwitchedOff)", () => {
+    const store = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../src/tour/tour-store.ts"), "utf8");
+    expect(NO_TOURS_SCRIPT).toBe("window.__COMMONS_NO_TOURS__ = true;");
+    expect(store).toContain("__COMMONS_NO_TOURS__ === true");
+  });
+
+  it("only tour.mjs launches with the tours on", () => {
+    const e2e = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const on = readdirSync(e2e).filter((f) => f.endsWith(".mjs") && /commonsTours:\s*true/.test(readFileSync(join(e2e, f), "utf8")));
+    expect(on).toEqual(["tour.mjs"]);
   });
 });

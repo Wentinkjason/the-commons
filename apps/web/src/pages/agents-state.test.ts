@@ -124,6 +124,11 @@ describe("the key, once", () => {
     expect(safeErrorText("not an error", "Couldn't save.")).toBe("Couldn't save.");
     expect(safeErrorText(new Error("You can have 5 agents; delete one first"), "x")).toBe("You can have 5 agents; delete one first");
   });
+
+  it("a taken name says what to do (refusals ticket 2026-12-05)", () => {
+    expect(safeErrorText(new ApiRequestError(409, "That name is taken"), "x"))
+      .toBe("That name is taken. Pick another: every person and agent here has a name of their own.");
+  });
 });
 
 describe("one key at a time (repair 2026-12-02)", () => {

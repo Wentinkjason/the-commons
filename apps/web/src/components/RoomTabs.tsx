@@ -18,7 +18,7 @@ export function RoomTabs({ room, current }: { room: Pick<Room, "id" | "dm">; cur
     <Link to={to} className={`room-tab pix${on ? " on" : ""}`} aria-current={on ? "page" : undefined}>{label}</Link>
   );
   return (
-    <nav className="room-tabs" aria-label="Room view">
+    <nav className="room-tabs" aria-label="Room view" data-tour="room.tabs" data-tour-name="CHAT, BOARD, DOCS">{/* the first-time tour (2026-12-05) */}
       {tab(`/r/${room.id}`, "CHAT", current === "chat")}
       <span className="room-tab-sep" aria-hidden="true">|</span>
       {tab(`/r/${room.id}/board`, "BOARD", current === "board")}

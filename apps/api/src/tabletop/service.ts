@@ -48,9 +48,10 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import {
-  NO_TABLE_YET, TABLE_LIMITS, TABLE_SENTENCES as S, TABLE_STATUSES, isBlankText, isTableModifier, normalShortId, sameMember,
-  type Actor, type SeatMember, type TableStatus, type TableView,
+  ARENA_SENTENCES, NO_TABLE_YET, TABLE_LIMITS, TABLE_SENTENCES as S, TABLE_STATUSES, isBlankText, isHeroKind, isTableModifier,
+  normalShortId, sameMember, type Actor, type HeroKind, type SeatMember, type TableStatus, type TableView,
 } from "@commons/shared";
+import { arenaExit } from "./arena-exit.js";
 import type { Db } from "../db/index.js";
 import { agents, roomMembers, rooms, tables, tableSeats, tableTurns } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -71,13 +72,13 @@ import { entryMember, removeEntries, tableTurnSubject, type Removal } from "./se
 import { partsOf, publishTable, toTableView, type SeatRow, type TableRoom, type TableRow, type TableState, type TurnRow } from "./view.js";
 
 const notFound = () => new HttpError(404, S.tableNotFound);
-const tableTarget = (t: Pick<TableRow, "id">) => `table:${t.id}`;
+export const tableTarget = (t: Pick<TableRow, "id">) => `table:${t.id}`;
 const seatTarget = (t: Pick<TableRow, "id">, m: SeatMember) => `table:${t.id}:seat:${m.type}:${m.id}`;
 const memberOfSeat = (s: SeatRow): SeatMember => ({ type: s.memberType, id: s.memberId });
 
 // ---------------------------------------------------------------- finding the table
 
-interface Found { table: TableRow; room: TableRoom; member: MemberRow }
+export interface Found { table: TableRow; room: TableRoom; member: MemberRow }
 
 /**
  * The table a short id names, its live room and the caller's member row, in ONE query whatever the id names (the
@@ -110,7 +111,7 @@ async function byRoom(db: Db, actor: Actor, roomId: string): Promise<Found> {
 /** How a call names its table: REST by its short id, the MCP tools by its room (agents know rooms). */
 export type TableRef = { tid: string } | { roomId: string };
 
-async function resolve(db: Db, actor: Actor, ref: TableRef): Promise<Found> {
+export async function resolve(db: Db, actor: Actor, ref: TableRef): Promise<Found> {
   if ("tid" in ref) {
     const found = await byShortId(db, actor, ref.tid);
     if (!found) throw notFound();
@@ -127,10 +128,10 @@ export async function readTable(ctx: Ctx, actor: Actor, ref: TableRef): Promise<
 
 // ---------------------------------------------------------------- the write machinery
 
-interface LineOut { system: Record<string, unknown>; named: SeatMember[] }
+export interface LineOut { system: Record<string, unknown>; named: SeatMember[] }
 
 /** What one write changed (null from a step: a same-value write, nothing written). */
-interface Change {
+export interface Change {
   /** The tables row's new values; rev, updated_at and last_played_at are set on every change. */
   patch?: Partial<Pick<TableRow, "status" | "gmType" | "gmId" | "gmAddressed" | "round" | "turnEntryId" | "turnNumber">>;
   lines?: LineOut[];
@@ -139,7 +140,7 @@ interface Change {
   audit: { action: string; target: string };
 }
 
-interface Work {
+export interface Work {
   tx: Tx;
   ctx: Ctx;
   s: TableState;
@@ -182,7 +183,7 @@ const dedupe = (list: readonly SeatMember[]): SeatMember[] => [...new Map(list.m
  * transaction in LOCK ORDER (see the header) running `step` on the table as it is under its lock; then, after commit,
  * the lines, the notices and `game.state`. `named(p)`: members the body names (to lock with the line parties).
  */
-async function writeTable<P>(
+export async function writeTable<P>(
   ctx: Ctx, actor: Actor, ref: TableRef, verb: Verb, meta: RequestMeta,
   parse: () => P, step: (w: Work, p: P) => Promise<Change | null>, named: (p: P) => SeatMember[] = () => [],
 ): Promise<TableView> {
@@ -272,15 +273,15 @@ async function runLocked(
 // ---------------------------------------------------------------- shared rules
 
 const holderOf = (t: TableRow): SeatMember | null => (t.gmType && t.gmId ? { type: t.gmType, id: t.gmId } : null);
-const isGm = (t: TableRow, who: Actor) => t.gmType === who.type && t.gmId === who.id;
+export const isGm = (t: TableRow, who: Actor) => t.gmType === who.type && t.gmId === who.id;
 /** The GM, the room's owner or a mod: who changes the table, seats or unseats others and hands the GM seat on. */
-const manages = (w: Work) => isGm(w.s.table, w.actor) || isModerator(w.me.role);
+export const manages = (w: Work) => isGm(w.s.table, w.actor) || isModerator(w.me.role);
 /** Who runs the turns: the GM, or the room's owner and mods while the GM seat is empty. */
-const runsTurns = (w: Work) => isGm(w.s.table, w.actor) || (!w.s.table.gmId && isModerator(w.me.role));
-function assertPlaying(t: TableRow): void {
+export const runsTurns = (w: Work) => isGm(w.s.table, w.actor) || (!w.s.table.gmId && isModerator(w.me.role));
+export function assertPlaying(t: TableRow): void {
   if (t.status === "paused") throw new HttpError(409, S.paused);
 }
-const seatFor = (s: TableState, m: SeatMember) => s.seats.find((x) => x.memberType === m.type && x.memberId === m.id);
+export const seatFor = (s: TableState, m: SeatMember) => s.seats.find((x) => x.memberType === m.type && x.memberId === m.id);
 /** Is this entry `m`'s seat entry. */
 const isEntryOf = (e: TurnRow | undefined, m: SeatMember) => e?.kind === "seat" && e.memberType === m.type && e.memberId === m.id;
 const current = (s: TableState): TurnRow | undefined => (s.table.turnEntryId ? s.turns.find((e) => e.id === s.table.turnEntryId) : undefined);
@@ -361,7 +362,7 @@ export async function updateTable(ctx: Ctx, actor: Actor, ref: TableRef, body: {
  * the room, which addresses the table to it (rule 6). Seated while a fight runs, the seat joins the order last, with no
  * initiative (as an NPC added without a roll); the GM moves it with REORDER or rolls initiative again.
  */
-export async function takeSeat(ctx: Ctx, actor: Actor, ref: TableRef, body: { characterName?: unknown; member?: unknown }, meta: RequestMeta) {
+export async function takeSeat(ctx: Ctx, actor: Actor, ref: TableRef, body: { characterName?: unknown; member?: unknown; hero?: unknown }, meta: RequestMeta) {
   return writeTable(ctx, actor, ref, "post", meta, () => {
     const name = characterNameOf(body.characterName);
     let who: SeatMember | null = null;
@@ -369,7 +370,7 @@ export async function takeSeat(ctx: Ctx, actor: Actor, ref: TableRef, body: { ch
       who = memberRefOf(body.member);
       if (!who) throw new HttpError(400, S.notInRoom);
     }
-    return { name, who };
+    return { name, who, hero: heroOfBody(body.hero) };
   }, async (w, p) => {
     const self = !p.who || sameMember(p.who, w.actor);
     const who: SeatMember = p.who ?? { type: w.actor.type, id: w.actor.id };
@@ -383,7 +384,7 @@ export async function takeSeat(ctx: Ctx, actor: Actor, ref: TableRef, body: { ch
     const t = w.s.table;
     await w.tx.insert(tableSeats).values({
       tableId: t.id, memberType: who.type, memberId: who.id, characterName: p.name, joinedAt: stamp(w.ctx),
-      seatedByType: w.actor.type, seatedById: w.actor.id, sheetCreatedAt: stamp(w.ctx),
+      seatedByType: w.actor.type, seatedById: w.actor.id, sheetCreatedAt: stamp(w.ctx), hero: p.hero ?? null,
     });
     if (t.turnEntryId && w.s.turns.length < TABLE_LIMITS.turns) {
       await w.tx.insert(tableTurns).values({
@@ -394,17 +395,35 @@ export async function takeSeat(ctx: Ctx, actor: Actor, ref: TableRef, body: { ch
   }, (p) => (p.who ? [p.who] : []));
 }
 
-/** PATCH /tables/:tid/seats/me {characterName}: rename my character. */
-export async function renameSeat(ctx: Ctx, actor: Actor, ref: TableRef, body: { characterName?: unknown }, meta: RequestMeta) {
-  return writeTable(ctx, actor, ref, "post", meta, () => characterNameOf(body.characterName), async (w, name) => {
+/**
+ * PATCH /tables/:tid/seats/me {characterName?, hero?}: rename my character, pick my hero (HEX-ARENA-SPEC: kept on the
+ * seat between arenas; an arena already running keeps the hero it started with), or both. Neither: the name's 400.
+ */
+export async function renameSeat(ctx: Ctx, actor: Actor, ref: TableRef, body: { characterName?: unknown; hero?: unknown }, meta: RequestMeta) {
+  return writeTable(ctx, actor, ref, "post", meta, () => {
+    const hero = heroOfBody(body.hero);
+    const name = body.characterName === undefined && hero ? undefined : characterNameOf(body.characterName);
+    return { name, hero };
+  }, async (w, p) => {
     const mine = seatFor(w.s, w.actor);
     if (!mine) throw new HttpError(404, S.notSeated);
-    if (mine.characterName === name) return null;
-    await w.tx.update(tableSeats).set({ characterName: name }).where(and(
+    const set = {
+      ...(p.name !== undefined && mine.characterName !== p.name ? { characterName: p.name } : {}),
+      ...(p.hero !== undefined && mine.hero !== p.hero ? { hero: p.hero } : {}),
+    };
+    if (!Object.keys(set).length) return null;
+    await w.tx.update(tableSeats).set(set).where(and(
       eq(tableSeats.tableId, w.s.table.id), eq(tableSeats.memberType, w.actor.type), eq(tableSeats.memberId, w.actor.id),
     ));
     return { audit: { action: "table.seat", target: seatTarget(w.s.table, w.actor) } };
   });
+}
+
+/** A body's `hero` (HEX-ARENA-SPEC): absent, or one of the four, else 400. */
+function heroOfBody(raw: unknown): HeroKind | undefined {
+  if (raw === undefined) return undefined;
+  if (!isHeroKind(raw)) throw new HttpError(400, ARENA_SENTENCES.heroWord);
+  return raw;
 }
 
 /**
@@ -429,7 +448,14 @@ export async function leaveSeat(ctx: Ctx, actor: Actor, ref: TableRef, who: "me"
     ));
     const gone = new Set(w.s.turns.filter((e) => isEntryOf(e, target)).map((e) => e.id));
     const removal = await removeEntries(w.tx, t, w.s.turns, gone);
-    return { ...afterRemoval(t, removal), audit: { action: "table.unseat", target: seatTarget(t, target) } };
+    // HEX-ARENA-SPEC: the seat's hero is out of a running arena; on its turn the turn passes (no lines: arena-exit.ts).
+    const out = await arenaExit(w.tx, w.ctx, t, w.s.arena, [target]);
+    const moved = afterRemoval(t, removal);
+    return {
+      ...moved,
+      ...(out?.delta ? { patch: { ...(moved.patch ?? {}), turnNumber: t.turnNumber + out.delta }, turnTo: out.turnTo } : {}),
+      audit: { action: "table.unseat", target: seatTarget(t, target) },
+    };
   });
 }
 
@@ -542,6 +568,8 @@ export async function rollInitiative(ctx: Ctx, actor: Actor, ref: TableRef, body
     if (!runsTurns(w)) throw new HttpError(403, S.onlyGm);
     const t = w.s.table;
     assertPlaying(t);
+    // HEX-ARENA-SPEC: the arena's turns move this table's turn pointer, so a fight and an arena never run at once.
+    if (w.s.arena?.status === "playing") throw new HttpError(409, ARENA_SENTENCES.arenaRunning);
     const seated = new Set(w.s.seats.map((s) => keyOf(memberOfSeat(s))));
     for (const key of p.modifiers.keys()) if (!seated.has(key)) throw new HttpError(400, S.modifierSeat);
     const count = w.s.seats.length + p.npcs.length;

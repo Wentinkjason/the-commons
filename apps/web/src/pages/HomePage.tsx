@@ -53,6 +53,7 @@
 // SPACES-SPEC F2 (2026-12-04): /forums... (`forums`) shows the FORUMS space: its list in the rail (forums/ForumsView.tsx
 // ForumsList: the categories, SEARCH) and its pages in the centre (ForumsView), with no right rail (.app.no-right); the
 // spine's FORUMS dot comes from my unread forum.* notices, as GAMES' MOVE does.
+// The first-time tour (2026-12-05): the shell lends tour/TourHost.tsx its drawers and says when Home is drawn.
 import { DM_REQUEST_SENTENCES, ROOM_RESTORE_DAYS, isDmRequested, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
@@ -97,6 +98,7 @@ import { useUnreadKinds } from "../components/unread-kinds";
 import { ModProvider } from "../components/ModControls";
 import { OutOfList, useModHome } from "../components/ModHome";
 import { outRooms } from "../home/home-state";
+import { tourStore } from "../tour/tour-store"; // the first-time tour (2026-12-05)
 
 const GamesCenter = lazy(() => import("../games/GamesCenter"));
 
@@ -349,6 +351,16 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
   // (room-page.mjs). pages/room-cold-load.test.tsx pins it.
   const firstDataIn = !!rooms && !redirectTo && (!activeId || room?.id === activeId || !!error);
   useEffect(() => { if (firstDataIn) bootGate.dataReady(); }, [firstDataIn]);
+
+  // The first-time tour (2026-12-05, tour/TourHost.tsx): the shell lends the tour its drawers (to show a control inside
+  // one on a narrow screen) and says when the home page has drawn YOUR ROOMS (the room tour hears from RoomView).
+  const drawerNow = useRef(drawer);
+  drawerNow.current = drawer;
+  useEffect(() => tourStore.lendDrawer(setDrawer, () => drawerNow.current), []);
+  useEffect(() => {
+    tourStore.homeReady(home && !!rooms);
+    return () => tourStore.homeReady(false);
+  }, [home, !!rooms]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // SPACES-SPEC S1: the space whose list the rail shows: the page's own space (Home shows WORK's). In the phone's drawer
   // a tap on another space's entry switches it (Spine.tsx); closing the drawer puts it back.

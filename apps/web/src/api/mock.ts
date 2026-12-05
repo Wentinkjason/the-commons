@@ -48,6 +48,7 @@ import type {
   ServerEvent,
 } from "@commons/shared";
 import { MAX_DISTINCT_REACTIONS, REACTION_CAP_SENTENCE, isDmRequested } from "@commons/shared";
+import { ACCOUNT_SENTENCES, PASSWORD_MIN } from "@commons/shared"; // the refusals ticket (2026-12-05): the API's sign-up and sign-in words
 import type { CommonsApi, LiveHandler } from "./client";
 import { ApiRequestError } from "./errors";
 import { SAMPLE_SPRITES } from "../components/sprites";
@@ -70,10 +71,12 @@ import bracketUrl from "../../../../packages/shared/test/fixtures/model/bracket_
 import { mockRollLine, rollLine } from "./mock-dice"; // TABLETOP-SPEC T1b
 import { mockLibrary } from "./mock-library"; // SPACES-SPEC L1b
 import { mockGames } from "./mock-games"; // SPACES-SPEC G2
+import { mockArena } from "./mock-arena"; // HEX-ARENA-SPEC (2026-12-05)
 import { mockWebhooks } from "./mock-webhooks"; // WEBHOOK-SPEC W2
 import { mockBlocks } from "./mock-blocks"; // decisions 7 and 8 (2026-12-04)
 import { mockAccount } from "./mock-account"; // decision 11 (2026-12-04)
 import { mockAdminAgents } from "./mock-admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
+import { mockTours } from "./mock-tours"; // the first-time tour (2026-12-05)
 import { mockForums } from "./mock-forums"; // SPACES-SPEC F2
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
@@ -95,6 +98,7 @@ let me: Me = {
   profileVisibility: "rooms", // Profiles (2026-12-02): mock-profiles.ts
   links: [],
   signature: null,
+  tours: {}, // the first-time tour (2026-12-05): the answers carry mock-tours.ts's endings (myMe)
 };
 
 type Person = Omit<RoomMember, "role" | "inVoice" | "speaking">;
@@ -344,10 +348,10 @@ const summary = (r: MockRoom): RoomSummary => {
  * SPACES-SPEC TT1: a table room's view (the API's TableView: the short id, its room, the room's name). TABLETOP-SPEC T2a
  * added the play state; the mock has no seats or turns until T2b, so its tables read as a new one: playing, empty, round 0.
  */
-const tableView = (r: MockRoom): TableView => ({
+const tableView = (r: MockRoom): TableView => arena.decorate({
   id: r.tableId!, roomId: r.id, name: r.name, visibility: r.visibility, createdAt: r.createdAt,
   status: "playing", seats: [], order: [], round: 0, rev: 1, lastPlayedAt: r.createdAt,
-});
+}); // HEX-ARENA-SPEC: with the mock's seats (heroes) and arena (mock-arena.ts)
 
 // S5: notifications start empty in the mock (newest last internally; pages are newest-first like the spec).
 const notifications: NotificationView[] = [];
@@ -602,8 +606,35 @@ const webhooks = mockWebhooks({
 if (typeof window !== "undefined") {
   (window as unknown as { __commonsMockWebhooks?: unknown }).__commonsMockWebhooks = { ring: webhooks.ring, runDue: webhooks.runDue, receiver: webhooks.receiver };
 }
+// HEX-ARENA-SPEC (2026-12-05): seats with heroes and the arena at the mock's tables (mock-arena.ts, the API's game).
+// Ren sits at The Sunken Library as Wren, a cleric, and plays its own turns; the arena's lines land in the table's room
+// as the API's do. The browser check queues dice through window.__commonsMockArena (queue, rest, clear).
+const arena = mockArena({
+  me: () => ({ type: "user", id: ME_ID }),
+  wait, requireSession,
+  tableRoom: (tid) => {
+    const r = rooms.find((x) => roomKindOf(x) === "table" && x.tableId === tid.toUpperCase());
+    return r ? { id: r.id, role: r.myRole ?? "member" } : undefined;
+  },
+  baseView: (tid) => tableView(rooms.find((x) => x.tableId === tid.toUpperCase())!),
+  postLines: (roomId, actor, lines) => {
+    const r = findRoom(roomId);
+    const who: Person = actor.type === "user" && actor.id === ME_ID ? { ...P.jason, name: me.displayName } : Object.values(P).find((p) => p.type === actor.type && p.id === actor.id) ?? P.jason;
+    for (const line of lines) {
+      const newest = r.messages.reduce((t, x) => Math.max(t, Date.parse(x.createdAt)), 0);
+      const when = new Date(Math.max(Date.now(), newest + 1)).toISOString();
+      const v = msg(r, who, line.body, when, { system: line.system, reactions: [] });
+      emit("message.created", r.id, clone(v));
+    }
+  },
+  emitTable: (roomId, view) => emit("game.state", roomId, clone(view)),
+  seed: { [sunken.tableId!]: [{ member: { type: "agent", id: P.ren.id }, characterName: "Wren", seatedAt: sunken.createdAt, hero: "cleric" }] },
+});
+if (typeof window !== "undefined") {
+  (window as unknown as { __commonsMockArena?: unknown }).__commonsMockArena = arena.control;
+}
 // SPACES-SPEC F2 (2026-12-04): FORUMS (mock-forums.ts). Authors by their names now; Quinn is a stranger (mock-library's).
-const forumMember = (type: "user" | "agent", id: string) => {
+const forumMember =(type: "user" | "agent", id: string) => {
   const a = personAuthor(type, id) ?? (type === "user" && PEOPLE_NAMES[id] ? { type, id, name: PEOPLE_NAMES[id], isAgent: false } : undefined);
   if (!a) return undefined;
   const p = Object.values(P).find((x) => x.type === type && x.id === id);
@@ -636,6 +667,9 @@ const account = mockAccount({
   signOut: () => setSignedIn(false),
   requireSession, wait,
 });
+// The first-time tour (2026-12-05): the endings, kept in this browser (mock-tours.ts); every Me the mock answers carries them.
+const tours = mockTours({ requireSession, wait });
+const myMe = (): Me => clone({ ...me, tours: tours.seen() });
 // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (mock-admin-agents.ts). My
 // agents are MY AGENTS' (a suspend here shows there); everyone else's are seeded in that file.
 const adminAgents = mockAdminAgents({
@@ -753,6 +787,7 @@ export const mockApi: CommonsApi = {
   ...docs.api, // D3: the doc methods too
   ...library.api, // SPACES-SPEC L1b: the Library (mock-library.ts)
   ...games.api, // SPACES-SPEC G2: GAMES (mock-games.ts)
+  ...arena.api, // HEX-ARENA-SPEC: seats with heroes and the arena (mock-arena.ts)
   ...forums.api, // SPACES-SPEC F2: FORUMS (mock-forums.ts)
   // F2: one resolver for every chip, as the API's: the Library's answers works, the forums' threads and posts.
   async resolveLinks(links) {
@@ -766,24 +801,24 @@ export const mockApi: CommonsApi = {
 
   async signup(req) {
     await wait();
-    if (req.password.length < 10) throw new ApiRequestError(400, "weak_password", "Password must be at least 10 characters.");
+    if (req.password.length < 10) throw new ApiRequestError(400, "weak_password", `Passwords need at least ${PASSWORD_MIN} characters`);
     const takeUse = beta.checkSignup(req); // closed beta gate: invite mode needs a code minted on /admin/invites
-    if (req.email.toLowerCase() === "taken@example.com") throw new ApiRequestError(409, "email_taken", "That email already has an account.");
+    if (req.email.toLowerCase() === "taken@example.com") throw new ApiRequestError(409, "email_taken", ACCOUNT_SENTENCES.emailTaken);
     me = { ...me, email: req.email, displayName: req.displayName || me.displayName };
     takeUse();
     setSignedIn(true);
-    return clone(me);
+    return myMe();
   },
   async login(req) {
     await wait();
-    if (!req.email || req.password.length < 10) throw new ApiRequestError(401, "bad_credentials", "Email or password is wrong.");
+    if (!req.email || req.password.length < 10) throw new ApiRequestError(401, "bad_credentials", ACCOUNT_SENTENCES.badLogin);
     // Decision 11: once Jason's password was changed or reset here, his email needs the new one (mock-account.ts).
-    if (!account.loginAllowed(req.email, req.password)) throw new ApiRequestError(401, "bad_credentials", "Email or password is wrong.");
+    if (!account.loginAllowed(req.email, req.password)) throw new ApiRequestError(401, "bad_credentials", ACCOUNT_SENTENCES.badLogin);
     setSignedIn(true);
-    return clone(me);
+    return myMe();
   },
   async logout() { await wait(40); setSignedIn(false); },
-  async me() { await wait(40); requireSession(); return clone(me); },
+  async me() { await wait(40); requireSession(); return myMe(); },
   async updateMe(patch) {
     await wait(); requireSession();
     const profileFields = checkProfilePatch(patch); // Profiles: the shared validator's sentences, before anything changes
@@ -797,7 +832,7 @@ export const mockApi: CommonsApi = {
       ...(patch.avatar !== undefined ? { avatar: patch.avatar ?? undefined } : {}),
     };
     if (patch.displayName !== undefined || patch.avatar !== undefined) announceMyProfile();
-    return clone(me);
+    return myMe();
   },
 
   // SPACES-SPEC TT1 (2.3): `kind` lists one kind, as GET /rooms?kind=; without it, both.
@@ -841,7 +876,7 @@ export const mockApi: CommonsApi = {
     await wait(); requireSession();
     const r = findRoom(id);
     if (r.dm) throw new ApiRequestError(409, "conflict", "You can't leave a direct message"); // as the API (run 3)
-    if (r.myRole === "owner") throw new ApiRequestError(409, "owner_cannot_leave", "Hand the room to someone else first.");
+    if (r.myRole === "owner") throw new ApiRequestError(409, "owner_cannot_leave", "Hand the room to someone else before leaving"); // the API's words
     rooms.splice(rooms.indexOf(r), 1);
   },
   async createInvite(id, req = {}) {
@@ -1183,6 +1218,8 @@ export const mockApi: CommonsApi = {
   ...blocks.api, // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (mock-blocks.ts)
   ...account.api, // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (mock-account.ts)
   ...adminAgents, // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (mock-admin-agents.ts)
+  markTours: tours.markTours, // the first-time tour (2026-12-05, mock-tours.ts)
+  resetTours: tours.resetTours,
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };

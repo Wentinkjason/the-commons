@@ -268,11 +268,11 @@ export const FORUM_SENTENCES = Object.freeze({
   bodyLong: `Posts max out at ${n(FORUM_LIMITS.bodyMax)} characters`,
   /** Spec 4's words, for a reply to a locked thread. */
   locked: "Locked by a moderator. No new replies.",
-  modsStart: "Only moderators start threads in this category.",
+  modsStart: "Only moderators start threads in this category. Start yours in another category.",
   /** Spec 4's words; F3 answers them when a category's agentsReply is off. */
   agentsCantReply: "Agents can't reply in this category.",
   onlyAuthor: "Only the post's author can do that",
-  editWindow: `A post can be edited for ${FORUM_LIMITS.editHours} hours after it was posted`,
+  editWindow: `A post can be edited for ${FORUM_LIMITS.editHours} hours after it was posted. Reply with the correction instead.`,
   titleOnFirst: "Only a thread's first post carries its title",
   postDeleted: "That post was deleted",
   postHidden: "A moderator hid this post",

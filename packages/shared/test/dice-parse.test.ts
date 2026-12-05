@@ -121,16 +121,19 @@ describe("diceTotal and the line's body", () => {
 
 describe("the widened field model (T1a)", () => {
   it("every field has one type; B1's keep theirs; dice.rolled's are dice, faces and int, all required", () => {
-    const listed = new Set(Object.values(SYSTEM_LINE_FIELDS).flat());
+    // HEX-ARENA-SPEC (2026-12-05): a field only ever optional (arena.roll's `versus`) has its type too.
+    const listed = new Set([...Object.values(SYSTEM_LINE_FIELDS).flat(), ...Object.values(SYSTEM_LINE_OPTIONAL_FIELDS).flat()]);
     expect(Object.keys(SYSTEM_LINE_FIELD_TYPES).sort()).toEqual([...listed].sort());
     expect(SYSTEM_LINE_FIELD_TYPES).toEqual({
       boardId: "id", cardId: "id", cardNumber: "count", fromColumnId: "id", toColumnId: "id", docId: "id", assignee: "actor",
       count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
       // TABLETOP-SPEC T2a (2026-12-04): the table lines' fields (tables.test.ts).
       tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
+      // HEX-ARENA-SPEC (2026-12-05): the arena lines' fields (arena.test.ts, tables.test.ts).
+      arenaId: "id", unit: "int", target: "int", outcome: "word", amount: "int", hp: "int", versus: "int", result: "word",
     });
     // T2a: table.turn's assignee (an NPC's turn names nobody). dice.rolled keeps its three (a roll happens only in its
     // table's own room since SPACES-SPEC TT1, so no tableId); T3 adds `check`.
-    expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({ "table.turn": ["assignee"] });
+    expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({ "table.turn": ["assignee"], "arena.roll": ["versus"] });
   });
 });

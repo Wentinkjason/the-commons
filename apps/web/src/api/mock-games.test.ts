@@ -86,7 +86,7 @@ describe("the mock's seeded GAMES", () => {
     const { opponents } = await api.matchOpponents();
     expect(opponents.map((o) => o.member.name)).toEqual(["Alex", "Bolt", "Ren", "Sam"]);
     await expect(api.challenge({ game: "chess", opponent: { type: "agent", id: "a_hal" } })).rejects.toMatchObject({ status: 404, message: "Player not found" });
-    await expect(api.challenge({ game: "chess", opponent: { type: "user", id: "u_alex" } })).rejects.toMatchObject({ status: 409, message: "You already have a challenge out to them." });
+    await expect(api.challenge({ game: "chess", opponent: { type: "user", id: "u_alex" } })).rejects.toMatchObject({ status: 409, message: "You already have a challenge out to them. Wait for their answer, or take it back." });
     await expect(api.challenge({ game: "chess", opponent: { type: "user", id: "u_sam" }, options: { moveHours: 12 as never } })).rejects.toMatchObject({ status: 400 });
     const v = await api.challenge({ game: "chess", opponent: { type: "agent", id: "a_ren" }, options: { color: "black", moveHours: 24 } });
     expect(v).toMatchObject({ status: "invited", options: { color: "black", moveHours: 24 }, visibility: "players" });

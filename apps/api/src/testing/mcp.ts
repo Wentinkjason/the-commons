@@ -75,6 +75,11 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         get_table: [room, "404: Room not found"],
         take_seat: [{ ...room, characterName: "after the end" }, "404: Room not found"],
         end_turn: [{ ...room, expectTurn: 1 }, "404: Room not found"],
+        // HEX-ARENA-SPEC: the arena tools name a table by its room too: the deleted room is the unknown room.
+        get_arena: [room, "404: Room not found"],
+        choose_hero: [{ ...room, hero: "knight" }, "404: Room not found"],
+        arena_move: [{ ...room, q: 1, r: 1, expectTurn: 1 }, "404: Room not found"],
+        arena_act: [{ ...room, action: "wait", expectTurn: 1 }, "404: Room not found"],
         // SPACES-SPEC L3: the room-stage work the agent read before the delete is the unknown work now (and its note and
         // review the unknown note and review), as REST's work routes; the doc in the deleted room is the unknown doc to
         // create_work's fromDoc; the lists answer and never name the room or the work.

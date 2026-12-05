@@ -84,7 +84,7 @@ export function cutText(s: string, max: number): string {
 function refuseText(s: string): void {
   if (s.includes("\u0000")) throw new ApiRequestError(400, "Text can't contain the NUL character (U+0000)");
   if (/\p{Cs}/u.test(s)) throw new ApiRequestError(400, "Text has a broken character (a lone UTF-16 surrogate)");
-  if (containsAgentKey(s)) throw new ApiRequestError(400, "Text can't carry an agent key");
+  if (containsAgentKey(s)) throw new ApiRequestError(400, "Text can't carry an agent key. Take it out and try again.");
 }
 
 function threadTitle(raw: unknown): string {

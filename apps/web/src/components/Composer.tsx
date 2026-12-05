@@ -168,7 +168,9 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
       const where = back.text.trim() ? ` ${unsent.length > 1 ? "Your messages are" : "Your message is"} back in the box.` : "";
       // Decisions 7 and 9 (2026-12-04): the refusal in a person's words ("You can't message this person.", "Slow down:
       // ... Try again in 40 seconds."), the API's sentence otherwise (block-words.ts refusalWords).
-      const why = refused ? EXPIRED : refusalWords(e, "Couldn't send.");
+      // Refusals ticket (2026-12-05): a mention of someone who left says who, by the name picked (never a bare id).
+      const names = new Map(back.picked.flatMap((p) => (p.spans[0] ? [[p.id.toLowerCase(), p.spans[0].name] as const] : [])));
+      const why = refused ? EXPIRED : refusalWords(e, "Couldn't send.", names);
       setError(`${why}${where}`);
       const reply = unsent[0].replyTo;
       if (reply && !props.current.replyTo) props.current.onReplyAgain?.(reply);
@@ -297,7 +299,7 @@ export function Composer({ roomName, dm, members, replyTo, onCancelReply, onRepl
           ))}
         </ul>
       )}
-      <div className="compose" onPaste={onPaste} onDrop={onDrop}>
+      <div className="compose" onPaste={onPaste} onDrop={onDrop} data-tour="room.composer" data-tour-name={label} /* the first-time tour (2026-12-05) */>
         {replyTo && (
           <div className="replybar">
             <span className="pix replybar-label">REPLY ▸</span>

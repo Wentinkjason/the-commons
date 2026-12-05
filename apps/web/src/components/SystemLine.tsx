@@ -11,6 +11,7 @@ import { authorShown, memberIndex } from "../live/members";
 import { storedLineWords, type LineNames } from "../live/system-lines";
 import { DiceLine } from "./DiceLine";
 import { diceLineModel } from "./dice-line";
+import { ArenaLine, isArenaLine } from "../arena/ArenaLine"; // HEX-ARENA-SPEC (2026-12-05)
 
 export interface SystemLineProps {
   m: MessageView;
@@ -28,6 +29,7 @@ export function SystemLine({ m, members, names = {} }: SystemLineProps) {
   const who = authorShown(m.author, index).name;
   const dice = m.system?.kind === "dice.rolled" ? diceLineModel(m.system) : null;
   if (dice) return <DiceLine m={m} model={dice} who={who} />;
+  if (isArenaLine(m)) return <ArenaLine m={m} who={who} />; // HEX-ARENA-SPEC: the arena's start, rolls and end
   return (
     <div className="system-line" role="status">
       <b>{who}</b>

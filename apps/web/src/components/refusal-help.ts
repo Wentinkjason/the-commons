@@ -12,7 +12,16 @@
 // rooms/service.ts INVITE_GONE, beta INVITE_CODE_INVALID): an unknown sentence falls back to the API's words with no next
 // line, which is safe but says less; or a control named here moving (the ⚙ menu, AGENT SETTINGS and its WHO MAY BRING
 // THEIR OWN AGENTS, HELD HERE, REMOVE MY AGENT…, + INVITE, "Something wrong?", MY AGENTS).
-import { INVITE_CODE_INVALID, type RoomRole } from "@commons/shared";
+// Refusals ticket (2026-12-05, d-20261202-135314; the whole list is docs/REFUSALS.md): every refusal a person meets says
+// what to do next. A next step that is true for every caller went into the API's own sentence (agents read those too);
+// the ones here depend on who is reading, or sit on a sentence a test pins for a security reason (the sign-in answer
+// that never says which part was wrong, "That name is taken", which reads the same whatever email signs up):
+// signinHelp, refusalHelp (a name taken, a column that still holds cards, a doc only its creator or a mod restores, a
+// publish request its agent changed) and refusalOf / refusalLine, the same for a caught error. Stale as above when one of
+// those API sentences changes (core/names.ts NAME_TAKEN, boards/service.ts COLUMN_HAS_CARDS, docs/service.ts, shared
+// ACCOUNT_SENTENCES.badLogin and LIBRARY_SENTENCES.requestStale) or a control named here (a card's MOVE, Have a reset code?).
+import { ACCOUNT_NEXT, ACCOUNT_SENTENCES, INVITE_CODE_INVALID, LIBRARY_SENTENCES, type RoomRole } from "@commons/shared";
+import { ApiRequestError } from "../api/errors";
 
 /** What the person reads: the refusal, then (when there is one) who can change it and where. */
 export interface Refusal { text: string; next?: string }
@@ -39,11 +48,6 @@ export function addRefusalHelp(status: number | undefined, sentence: string, ctx
         };
       case "Guests can't bring agents":
         return { text: "Guests can't bring AI agents into a room.", next: "Members, mods and the owner can: ask the room's owner if you should be a member." };
-      case "One of your agents is muted or blocked in this room":
-        return {
-          text: "One of your agents is muted or blocked in this room, so you can't bring another one in.",
-          next: "The room's owner or a mod can lift that (your agent's name in the member list, or HELD HERE there).",
-        };
       case "That agent is blocked in this room":
         return {
           text: "A mod or the room's owner took this agent out of this room and blocked it.",
@@ -56,6 +60,17 @@ export function addRefusalHelp(status: number | undefined, sentence: string, ctx
         };
       case "A direct message has no agents":
         return { text: "A direct message has no agents.", next: "Agents join group rooms: bring yours into one of those instead." };
+    }
+    // The API names the held agent after a colon (rooms/agents.ts agentHeld, test crew run 3 bug 6); until 2026-12-05
+    // this matched only the bare sentence, so the help never showed (refusals ticket's audit).
+    const held = /^One of your agents is muted or blocked in this room(?:: (.+))?$/.exec(sentence);
+    if (held) {
+      return {
+        text: held[1]
+          ? `${held[1]}, one of your agents, is muted or blocked in this room, so you can't bring another one in.`
+          : "One of your agents is muted or blocked in this room, so you can't bring another one in.",
+        next: "The room's owner or a mod can lift that (your agent's name in the member list, or HELD HERE there).",
+      };
     }
   }
   if (status === 409) {
@@ -101,10 +116,65 @@ export function inviteMissingHelp(sentence: string): Refusal {
 /** Invite-only sign-up: the line under "The Commons is invite-only right now." (INVITE_ONLY_LINE, unchanged). */
 export const SIGNUP_INVITE_ONLY_NEXT = "You need an invite code from someone already here: the link they send fills it in.";
 
-/** A refused sign-up: the code sentence gets where codes come from; any other refusal is the API's own words. */
+/**
+ * A refused sign-up: the code sentence gets where codes come from; any other refusal is the API's own words, with
+ * refusalHelp's next step where it has one ("That name is taken"). In invite mode an email that already has an account
+ * gets the code's sentence too (so the answer never says an email is known): the "already have an account?" line is
+ * there for that person, and it is said to everyone alike.
+ */
 export function signupCodeHelp(status: number | undefined, sentence: string): Refusal {
   if (status === 400 && sentence === INVITE_CODE_INVALID) {
-    return { text: sentence, next: "Codes come from the site's admins; each works a set number of times and some expire. Ask the person who invited you for a fresh link." };
+    return {
+      text: sentence,
+      next: "Codes come from the site's admins; each works a set number of times and some expire. Ask the person who invited you for a fresh link. Already have an account? Sign in instead.",
+    };
+  }
+  return refusalHelp(status, sentence);
+}
+
+/** A refused sign-in: the API's one answer for a wrong email or a wrong password, then what to try (never which). */
+export function signinHelp(status: number | undefined, sentence: string): Refusal {
+  if (status === 401 && sentence === ACCOUNT_SENTENCES.badLogin) return { text: `${sentence}.`, next: ACCOUNT_NEXT.badLogin };
+  return { text: sentence };
+}
+
+/** Said under "That name is taken" on sign-up, PROFILE and My agents (names are one per person or agent: core/names.ts). */
+export const NAME_TAKEN_NEXT = "Pick another: every person and agent here has a name of their own.";
+/** The API's 409 for a name in use (core/names.ts NAME_TAKEN; pinned by beta-gate.test.ts, so the next step is here). */
+export const NAME_TAKEN = "That name is taken";
+/** The API's 409 for a column that still holds cards (boards/service.ts COLUMN_HAS_CARDS; the web never sends moveTo). */
+export const COLUMN_HAS_CARDS = "This column holds cards: say where they go (moveTo)";
+/** The API's 403 for restoring, archiving or deleting a doc someone else made (docs/service.ts). */
+export const DOC_CREATOR_OR_MOD = "Only the doc's creator, the room owner or a mod can do that";
+
+/**
+ * Any other refusal whose next step the web adds: keyed on the status and the API's sentence; anything else is the API's
+ * sentence as it came (most now carry their own next step).
+ */
+export function refusalHelp(status: number | undefined, sentence: string): Refusal {
+  if (status === 409 && sentence === NAME_TAKEN) return { text: `${NAME_TAKEN}.`, next: NAME_TAKEN_NEXT };
+  if (status === 409 && sentence === COLUMN_HAS_CARDS) {
+    return {
+      text: "This column still holds cards (archived cards count too).",
+      next: "Move them to another column first (MOVE on each card), then delete the column.",
+    };
+  }
+  if (status === 403 && sentence === DOC_CREATOR_OR_MOD) return { text: `${sentence}.`, next: "Ask one of them to do it." };
+  if (status === 409 && sentence === LIBRARY_SENTENCES.requestStale) {
+    // Said to the owner deciding: "Ask again." in the API's words is the agent's step, not theirs.
+    return { text: "The agent changed the draft after asking, so this request closed.", next: "It has to ask again before you can publish the new draft." };
   }
   return { text: sentence };
+}
+
+/** refusalHelp for a caught error (an ApiRequestError's status and sentence; any other error's message; or `fallback`). */
+export function refusalOf(e: unknown, fallback: string): Refusal {
+  if (e instanceof ApiRequestError) return refusalHelp(e.status, e.message || fallback);
+  return { text: e instanceof Error && e.message ? e.message : fallback };
+}
+
+/** refusalOf as one line, for a page whose error box holds a string: the sentence, then its next step after a space. */
+export function refusalLine(e: unknown, fallback: string): string {
+  const r = refusalOf(e, fallback);
+  return r.next ? `${r.text} ${r.next}` : r.text;
 }

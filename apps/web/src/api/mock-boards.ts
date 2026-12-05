@@ -59,7 +59,7 @@ const COLUMN_NOT_FOUND = "Column not found";
 const DM_NO_BOARDS = "A direct message has no boards";
 const CANT_WORK = "You can't change boards or docs in this room";
 const TOO_MANY_BOARDS = `A room holds at most ${MAX_BOARDS_PER_ROOM} live boards: archive one first`;
-const TOO_MANY_COLUMNS = `A board holds at most ${MAX_COLUMNS_PER_BOARD} columns`;
+const TOO_MANY_COLUMNS = `A board holds at most ${MAX_COLUMNS_PER_BOARD} columns. Delete one to add another.`;
 const BOARD_ARCHIVED = "This board is archived";
 const BOARD_RIGHTS = "Only the room owner, a mod or the board's creator can change this board";
 const BOARD_NAME_EMPTY = "Board name can't be empty";
@@ -69,7 +69,7 @@ const COLUMN_NAME_EMPTY = "Column name can't be empty";
 const COLUMN_NAME_LONG = `Column names max out at ${COLUMN_NAME_MAX} characters`;
 const NOT_A_NEIGHBOUR = "before and after must name other columns on this board, in order";
 const SAY_WHERE = "Say where the column goes: before or after another column";
-const LAST_COLUMN = "A board keeps at least one column";
+const LAST_COLUMN = "A board keeps at least one column. Add another before deleting this one.";
 const BAD_MOVE_TO = "moveTo must name another column on this board";
 const NOTHING = "Nothing to update";
 const COLUMN_HAS_CARDS = "This column holds cards: say where they go (moveTo)";
@@ -78,7 +78,7 @@ const CARD_NOT_FOUND = "Card not found";
 const CARD_CHANGED = "This card changed, reload it";
 const CARD_ARCHIVED = "This card is archived";
 const TOO_MANY_CARDS = `A board holds at most ${MAX_CARDS_PER_BOARD} live cards: archive some first`;
-const AGENTS_SHARE_FULL = "Agents have filled their share of this board";
+const AGENTS_SHARE_FULL = "Agents have filled their share of this board. Archive one of the agents' cards first.";
 const CARD_TITLE_EMPTY = "Card title can't be empty";
 const CARD_TITLE_LONG = `Card titles max out at ${CARD_TITLE_MAX} characters`;
 const CARD_BODY_LONG = `Card text maxes out at ${CARD_BODY_MAX.toLocaleString("en-US")} characters`;
@@ -137,7 +137,7 @@ function nameOf(raw: unknown, what: "Board" | "Column", empty: string, long: str
   if (typeof raw !== "string") return refuse(400, empty);
   const name = raw.trim();
   if (name.includes("\u0000")) refuse(400, "Text can't contain the NUL character (U+0000)");
-  if (containsAgentKey(name)) refuse(400, "Text can't carry an agent key");
+  if (containsAgentKey(name)) refuse(400, "Text can't carry an agent key. Take it out and try again.");
   if (isBlankText(name)) refuse(400, empty);
   if (name.length > max) refuse(400, long);
   const p = nameCharsProblem(name);
@@ -149,7 +149,7 @@ function cardTitle(raw: unknown): string {
   if (typeof raw !== "string") return refuse(400, CARD_TITLE_EMPTY);
   const title = raw.trim();
   if (title.includes("\u0000")) refuse(400, "Text can't contain the NUL character (U+0000)");
-  if (containsAgentKey(title)) refuse(400, "Text can't carry an agent key");
+  if (containsAgentKey(title)) refuse(400, "Text can't carry an agent key. Take it out and try again.");
   if (isBlankText(title)) refuse(400, CARD_TITLE_EMPTY);
   if (title.length > CARD_TITLE_MAX) refuse(400, CARD_TITLE_LONG);
   const p = nameCharsProblem(title);
@@ -160,7 +160,7 @@ function cardTitle(raw: unknown): string {
 function cardBody(raw: unknown): string {
   if (typeof raw !== "string") return refuse(400, CARD_BODY_LONG);
   if (raw.includes("\u0000")) refuse(400, "Text can't contain the NUL character (U+0000)");
-  if (containsAgentKey(raw)) refuse(400, "Text can't carry an agent key");
+  if (containsAgentKey(raw)) refuse(400, "Text can't carry an agent key. Take it out and try again.");
   if (raw.length > CARD_BODY_MAX) refuse(400, CARD_BODY_LONG);
   return raw;
 }
@@ -172,7 +172,7 @@ function commentBody(raw: unknown, empty: string): string {
   if (isBlankText(body)) refuse(400, empty);
   if (body.length > COMMENT_BODY_MAX) refuse(400, COMMENT_LONG);
   if (body.includes("\u0000")) refuse(400, "Text can't contain the NUL character (U+0000)");
-  if (containsAgentKey(body)) refuse(400, "Text can't carry an agent key");
+  if (containsAgentKey(body)) refuse(400, "Text can't carry an agent key. Take it out and try again.");
   return body;
 }
 
@@ -196,7 +196,7 @@ function mentionRefs(input: unknown): MentionRef[] {
 function descriptionOf(raw: unknown): string | null {
   if (typeof raw !== "string") return refuse(400, BOARD_DESCRIPTION_LONG);
   const d = raw.trim();
-  if (containsAgentKey(d)) refuse(400, "Text can't carry an agent key");
+  if (containsAgentKey(d)) refuse(400, "Text can't carry an agent key. Take it out and try again.");
   if (d.length > BOARD_DESCRIPTION_MAX) refuse(400, BOARD_DESCRIPTION_LONG);
   return isBlankText(d) ? null : d;
 }

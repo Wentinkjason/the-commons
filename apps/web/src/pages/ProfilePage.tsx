@@ -18,12 +18,13 @@
 // Owner decision 2026-12-04 item 7: BLOCKED PEOPLE (each with UNBLOCK, or "You haven't blocked anyone.") and the way to
 // MESSAGE REQUESTS (item 8), saved at once, not with SAVE.
 // Owner decision 2026-12-04 item 11: PASSWORD AND SIGN-IN (CHANGE PASSWORD, SIGN OUT EVERYWHERE), right under SAVE.
+// The first-time tour (2026-12-05): TOURS, with SHOW ME AROUND AGAIN (Tours below), after PASSWORD AND SIGN-IN.
 import { BIO_MAX, DISPLAY_NAME_MAX, LINKS_MAX, LINK_KINDS, LINK_KIND_LABELS, LINK_LABEL_MAX, PASSWORD_MIN, SIGNATURE_MAX, linkHost, type BlockedPerson, type DeletedRoom, type LinkKind, type Me } from "@commons/shared";
 import { accountRefusal } from "../api/account"; // decision 11 (2026-12-04)
 import { PASSWORD_CHANGED, passwordFormProblem } from "./account-forms";
 import { InlineConfirm } from "../components/AgentModal";
 import { RefusalText } from "../components/RefusalText";
-import type { Refusal } from "../components/refusal-help";
+import { refusalOf, type Refusal } from "../components/refusal-help";
 import "../components/RoomAgents.css"; // InlineConfirm's look
 import { NOBODY_BLOCKED, blockRefusal } from "../components/block-words"; // decision 7 (2026-12-04)
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
@@ -42,6 +43,7 @@ import "../components/RoomDelete.css";
 import "../admin/Admin.css";
 import "../components/Profiles.css";
 import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: FILES among the admin links while files are on
+import { tourStore } from "../tour/tour-store"; // the first-time tour (2026-12-05): SHOW ME AROUND AGAIN
 
 /** A link field a refusal points at: that row's key and field (aria-invalid, the sentence under it). */
 type Invalid = { key: string; field: "label" | "kind" | "url"; text: string };
@@ -100,7 +102,9 @@ export function ProfilePage() {
       // Decision 11: this page has no live socket to hear its session end (SIGN OUT EVERYWHERE elsewhere, a password
       // change or reset): a 401 asks once, and a session that is gone signs out here (RequireAuth goes to sign-in).
       if (err instanceof ApiRequestError && err.status === 401) void recheckMe();
-      refuse(err instanceof Error ? err.message : "Couldn't save.", draft);
+      // Refusals ticket (2026-12-05): with the web's next step where it adds one ("That name is taken. Pick another...").
+      const r = refusalOf(err, "Couldn't save.");
+      refuse(r.next ? `${r.text} ${r.next}` : r.text, draft);
     } finally {
       setBusy(false);
     }
@@ -161,6 +165,7 @@ export function ProfilePage() {
           <button className="btn btn-ghost pix" type="button" onClick={() => void logout().then(() => nav("/signin"))}>SIGN OUT</button>
         </div>
         <PasswordAndSignIn />
+        <Tours dirty={dirty} />
         <Celebrations userId={me.id} />
         <BlockedPeople />
         <DeletedRooms />
@@ -377,6 +382,46 @@ function PasswordAndSignIn() {
         </div>
       )}
       {outError && <div className="form-error" role="alert"><RefusalText r={outError} /></div>}
+    </section>
+  );
+}
+
+/**
+ * The first-time tour (2026-12-05, ticket d-20261202-103904): SHOW ME AROUND AGAIN forgets every tour's ending on the
+ * server (DELETE /me/tours: every device, so it is its own section, not ON THIS DEVICE), then goes home, where the home
+ * tour starts from its first step; the room and My agents tours come back the next time those pages open. A refusal
+ * shows the API's sentence under the button. Unsaved profile changes ask first, as every way off this page does.
+ */
+export function Tours({ dirty }: { dirty: boolean }) {
+  const { me, setTours } = useAuth();
+  const nav = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  async function again() {
+    if (busy || !me) return;
+    if (dirty && !window.confirm("Leave without saving your changes?")) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const tours = await api.resetTours();
+      setTours(me.id, tours);
+      tourStore.clearEnded();
+      nav("/");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't do that. Try again.");
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="profile-tours" aria-labelledby="pe-tours-h">
+      <h2 id="pe-tours-h" className="pix box-title">▶ TOURS</h2>
+      <p className="muted small" id="pe-tours-help">The tour of the home page, a room and My agents.</p>
+      <div className="row">
+        <button type="button" className="btn btn-ghost pix" onClick={() => void again()} disabled={busy} aria-describedby="pe-tours-help">
+          {busy ? "…" : "SHOW ME AROUND AGAIN"}
+        </button>
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   );
 }

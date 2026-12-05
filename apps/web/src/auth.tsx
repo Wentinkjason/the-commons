@@ -6,7 +6,9 @@
 // UPLOADS-SPEC F1f part 2 (2026-12-03): sign-out also cancels the person's picture uploads and forgets their drafts.
 // Outside review 2026-12-02, M26 (2026-12-04): the first GET /me signs out only on a 401; no answer (offline, a timeout,
 // a 5xx) is the error page with TRY AGAIN (bootError, retryBoot).
-import type { LoginRequest, Me, MePatch, SignupRequest } from "@commons/shared";
+// The first-time tour (2026-12-05): setTours keeps the tours a PATCH or DELETE /me/tours answered (tour/TourHost.tsx,
+// SHOW ME AROUND AGAIN on the profile).
+import type { LoginRequest, Me, MePatch, SignupRequest, ToursSeen } from "@commons/shared";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { api } from "./api/client";
@@ -36,6 +38,11 @@ interface AuthState {
    */
   bootError?: string;
   retryBoot?: () => void;
+  /**
+   * The first-time tour (2026-12-05): my tours as the API answered a PATCH or DELETE /me/tours, kept in `me` if I am
+   * still the person `forId` names (a late answer after a sign-out changes nothing).
+   */
+  setTours: (forId: string, tours: ToursSeen) => void;
 }
 
 const Ctx = createContext<AuthState | null>(null);
@@ -91,7 +98,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshMe = useCallback(async () => { try { setMe(await api.me()); } catch { /* keep what we have */ } }, []);
   // Repair 2026-12-02: /agents has no socket, so it asks for this itself (api/session.ts recheckSession).
   const recheckMe = useCallback(() => recheckSession(api, () => meRef.current, setMe), []);
-  return <Ctx.Provider value={{ me, ready, login, signup, logout, logoutEverywhere, updateMe, refreshMe, recheckMe, bootError, retryBoot }}>{children}</Ctx.Provider>;
+  const setTours = useCallback((forId: string, tours: ToursSeen) => {
+    if (meRef.current?.id === forId) setMe({ ...meRef.current, tours });
+  }, [setMe]);
+  return <Ctx.Provider value={{ me, ready, login, signup, logout, logoutEverywhere, updateMe, refreshMe, recheckMe, bootError, retryBoot, setTours }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthState {

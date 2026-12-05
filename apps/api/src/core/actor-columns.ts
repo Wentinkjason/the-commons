@@ -86,6 +86,9 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   keep("table_seats", "seated_by"),
   flip("table_turns", "member"),
   flip("table_recap_seen", "member"),
+  // HEX-ARENA-SPEC (2026-12-05, migration <n>_hex_arena): who started an arena is history ('keep'). The heroes' members
+  // live inside `state` (jsonb), not in a column pair: A8's convert must rewrite them there when it lands.
+  keep("table_arenas", "started_by"),
   // FORUMS (SPACES-SPEC 4, F1; migration <n>_forums). Who started a thread, wrote a post or follows a thread is who they
   // are (flip, as card_comments' author and room_members); a thread's lines name no one.
   flip("forum_threads", "author"),

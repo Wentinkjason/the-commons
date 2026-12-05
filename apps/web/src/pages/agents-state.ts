@@ -18,6 +18,7 @@ import {
 } from "@commons/shared";
 import { ApiRequestError } from "../api/errors";
 import { hasVisiblePixel } from "../components/sprite-pixels";
+import { refusalOf } from "../components/refusal-help"; // the refusals ticket (2026-12-05)
 
 // ---------------------------------------------------------------- limits (mirrors apps/api/src/agents/service.ts)
 
@@ -318,7 +319,9 @@ const KEY_ANYWHERE_G = new RegExp(AGENT_KEY_ANYWHERE.source, "g");
  * key (PHASE2-SPEC A1b), so this is a seatbelt: the page shows error messages and must not be the thing that leaks.
  */
 export function safeErrorText(e: unknown, fallback: string): string {
-  const raw = e instanceof Error && e.message ? e.message : fallback;
+  // Refusals ticket (2026-12-05): with the web's next step where it adds one ("That name is taken. Pick another...").
+  const r = refusalOf(e, fallback);
+  const raw = r.next ? `${r.text} ${r.next}` : r.text;
   return raw.replace(KEY_ANYWHERE_G, "[key withheld]");
 }
 

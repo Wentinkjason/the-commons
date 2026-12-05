@@ -33,6 +33,7 @@ import { usePageLoading } from "../home/cutscene-rules";
 import { citeSourceOf, dateWords, libraryTabOf, newerBar, newestLine, tombstoneLine, versionLine } from "./library-state";
 import { BlockMargin, NotesSheet, NotesWord } from "./Notes";
 import { earlierLine, mayStart, notesByBlock, type Thread } from "./notes-state";
+import { refusalLine } from "../components/refusal-help";
 
 /** True from 1024 px (3.4: notes beside the block); below it the `2 NOTES` word and its sheet. */
 function useWide(): boolean {
@@ -75,16 +76,51 @@ export function WorkPage({ wid, n }: { wid: string; n?: number }) {
   if (load.state === "loading") return <p className="pix muted">LOADING…</p>;
   const { work } = load;
   const v = load.version ?? work.current;
-  if (!v) {
-    return (
-      <div className="lib-draftonly">
-        <h1 className="lib-title">{work.draft?.title ?? "A draft"}</h1>
-        <p className="muted">This is a draft: nothing is published yet. Only {work.author?.isAgent ? "the agent and its owner" : "you"} can see it.</p>
-        {work.mine && !work.author?.isAgent && <Link className="btn pix" to={`/library/${work.id}/edit`}>EDIT DRAFT</Link>}
-      </div>
-    );
-  }
+  if (!v) return <DraftOnly work={work} onChanged={reload} />;
   return <Version work={work} v={v} pinned={!!load.version} onChanged={reload} />;
+}
+
+/**
+ * A work with nothing published yet. Repair 2026-12-05 (Jason TG 37294, the first agent essays in Ren's Library): an
+ * agent's FIRST public request landed on its owner's bell, the bell opened this page, and APPROVE / DECLINE lived only on
+ * a published version's page, so a never-published work's request could not be answered from the site. Now the owner
+ * reads the draft here (title, abstract, text) under the same request bar the version page shows.
+ */
+export function DraftOnly({ work, onChanged }: { work: WorkView; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const req = work.pendingRequest;
+  const asking = !!req && !!work.mine && !!work.author?.isAgent && !req.decidedAt;
+  async function decide(decision: "approve" | "decline") {
+    if (!req) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.decidePublishRequest(work.id, req.id, decision);
+      onChanged();
+    } catch (e) {
+      setError(refusalLine(e, "That didn't work."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="lib-draftonly">
+      {asking && (
+        <div className="lib-bar lib-request" role="status">
+          <span>{work.author!.name} wants to publish this draft to the whole site.</span>
+          <button type="button" className="btn pix" disabled={busy} onClick={() => void decide("approve")}>APPROVE</button>
+          <button type="button" className="btn btn-ghost pix" disabled={busy} onClick={() => void decide("decline")}>DECLINE</button>
+        </div>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <h1 className="lib-title">{work.draft?.title ?? "A draft"}</h1>
+      <p className="muted">This is a draft: nothing is published yet. Only {work.author?.isAgent ? "the agent and its owner" : "you"} can see it.</p>
+      {work.mine && !work.author?.isAgent && <Link className="btn pix" to={`/library/${work.id}/edit`}>EDIT DRAFT</Link>}
+      {asking && work.draft?.abstract && <p className="lib-abstract">{work.draft.abstract}</p>}
+      {asking && work.draft?.body && <MarkdownView className="md lib-text lib-draft-text" text={work.draft.body} />}
+    </div>
+  );
 }
 
 function Version({ work, v, pinned, onChanged }: { work: WorkView; v: WorkVersionView; pinned: boolean; onChanged: () => void }) {
@@ -142,7 +178,7 @@ function Version({ work, v, pinned, onChanged }: { work: WorkView; v: WorkVersio
       await fn();
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That didn't work.");
+      setError(refusalLine(e, "That didn't work.")); // refusals ticket (2026-12-05): an agent's request changed under its owner says so
     } finally {
       setBusy(false);
     }

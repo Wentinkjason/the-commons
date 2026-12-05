@@ -17,7 +17,7 @@ function make(opts: { admin?: boolean; createdAt?: string; blocked?: string[] } 
   let t = Date.parse("2026-12-04T12:00:00Z");
   const me: Me = {
     id: "u_me", email: "me@example.com", displayName: "Jason", bio: "", avatar: null, createdAt: opts.createdAt ?? "2026-11-01T00:00:00.000Z",
-    ...(opts.admin ? { isSiteAdmin: true as const } : {}), profileVisibility: "rooms", links: [], signature: null,
+    ...(opts.admin ? { isSiteAdmin: true as const } : {}), profileVisibility: "rooms", links: [], signature: null, tours: {},
   };
   const people: Record<string, string> = { u_me: "Jason", u_sam: "Sam", u_alex: "Alex", u_quinn: "Quinn" };
   const notices: Omit<NotificationView, "id">[] = [];

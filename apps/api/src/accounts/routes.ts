@@ -14,9 +14,12 @@
 // its browser already had, the cookie never outlives the 90-day cap, and the sweep of ended sessions and expired reset
 // codes (at start, then hourly). Tests: accounts/password-change.test.ts, accounts/session-cap.test.ts. The reset by an
 // admin-made code is accounts/reset-routes.ts.
+// The first-time tour (2026-12-05, ticket d-20261202-103904; FIRST-TIME-TOUR-SPEC T1): PATCH /me/tours (a tour ended:
+// done or skipped, the first ending kept) and DELETE /me/tours (SHOW ME AROUND AGAIN), people only, TOUR_WRITES_PER_HOUR
+// together per person (accounts/tours.ts; tests accounts/tours.test.ts).
 import type { FastifyInstance, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
-import { ACCOUNT_SENTENCES, CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, PROFILE_SAVES_PER_HOUR, SESSION_COOKIE, type Actor, type SignupMode } from "@commons/shared";
+import { ACCOUNT_SENTENCES, CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, PROFILE_SAVES_PER_HOUR, SESSION_COOKIE, TOUR_SENTENCES, TOUR_WRITES_PER_HOUR, checkToursPatch, type Actor, type SignupMode } from "@commons/shared";
 import { SIGNUP_TOO_FAST } from "../beta/config.js";
 import type { Db } from "../db/index.js";
 import type { NameGate } from "../core/names.js";
@@ -24,6 +27,7 @@ import { LoginLimiter, LoginTotals } from "./rate-limit.js";
 import { sharedPasswordWork, type PasswordWork } from "./password.js";
 import { isSessionIdShape, liveSessionUser, resolveSession, SESSION_TTL_MS, sweepSessions, type UserRow } from "./sessions.js";
 import { sweepResetCodes } from "./reset.js";
+import { markTours, resetTours } from "./tours.js";
 import type { EventBus } from "../live/bus.js";
 import {
   EMAIL_LONG, changePassword, login, logout, logoutEverywhere, normalizeEmail, profileChanged, signup, toMe, touchesProfileFields,
@@ -80,6 +84,8 @@ export interface AccountsOptions {
   avatarLimiter?: LoginLimiter;
   /** Decision 11: wrong current passwords on CHANGE PASSWORD, per person (default 10 / 15 min). */
   passwordChangeLimiter?: LoginLimiter;
+  /** The first-time tour: PATCH and DELETE /me/tours together, per person (default TOUR_WRITES_PER_HOUR an hour). */
+  tourLimiter?: LoginLimiter;
   /**
    * Decision 11: how often ended sessions and expired reset codes are swept (default hourly, and once at start); 0 runs
    * no sweep at all (tests that count statements; accounts/session-cap.test.ts calls sweepSessions itself).
@@ -110,6 +116,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   const work = opts.passwordWork ?? sharedPasswordWork; // H2
   const avatarLimiter = opts.avatarLimiter ?? new LoginLimiter(AVATAR_CHANGES_PER_HOUR, 60 * 60 * 1000, msClock(clock));
   const changeLimiter = opts.passwordChangeLimiter ?? new LoginLimiter(PASSWORD_CHANGE_TRIES, 15 * 60 * 1000, msClock(clock));
+  const tourWrites = opts.tourLimiter ?? new LoginLimiter(TOUR_WRITES_PER_HOUR, 60 * 60 * 1000, msClock(clock));
   const secure = opts.secureCookies ?? process.env.NODE_ENV === "production";
 
   // Decision 11: the cookie lives as long as the session (30 days from now, or less near the 90-day cap).
@@ -452,6 +459,31 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       });
     },
   );
+
+  // The first-time tour (FIRST-TIME-TOUR-SPEC T1). People only: an agent key is the hook's 403 (no `agents` flag), and
+  // `tours` is in no agent's view. The body is declared as any object with no `properties`, so the edge never closes it
+  // (core/edge.ts closeBodySchema) and every refusal is worded by packages/shared checkToursPatch: an empty body, an
+  // ending other than done or skipped, and an unknown tour in the edge's own words (`Unknown field: <key>`, as on every
+  // write route: core/edge-run3.test.ts); a body that is not an object at all is the edge's. Refusals in order: the
+  // hook's 403s, 401, the body's 400s, then 429 (a refused body costs no write). Both answer { tours } as stored now.
+  const tooManyTours = (reply: FastifyReply, retryAfterSec: number) =>
+    reply.code(429).header("retry-after", String(retryAfterSec)).send({ error: TOUR_SENTENCES.tooFast, retryAfter: retryAfterSec });
+  app.patch(
+    "/api/v1/me/tours",
+    { onRequest: requireActor, schema: { body: { type: "object", additionalProperties: true } } },
+    async (req, reply) => {
+      const checked = checkToursPatch(req.body);
+      if (!checked.ok) throw new HttpError(400, checked.error);
+      const gate = tourWrites.hit(req.actor!.id);
+      if (!gate.allowed) return tooManyTours(reply, gate.retryAfterSec);
+      return { tours: await markTours(db, req.actor!, checked.value, { ip: req.ip }, clocked) };
+    },
+  );
+  app.delete("/api/v1/me/tours", { onRequest: requireActor }, async (req, reply) => {
+    const gate = tourWrites.hit(req.actor!.id);
+    if (!gate.allowed) return tooManyTours(reply, gate.retryAfterSec);
+    return { tours: await resetTours(db, req.actor!, { ip: req.ip }, clocked) };
+  });
 }
 
 export const accountsPlugin = fp(accounts, { name: "commons-accounts", dependencies: ["@fastify/cookie"] });

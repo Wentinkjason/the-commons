@@ -65,6 +65,7 @@ export function MeMenu({ me, onNavigate }: { me: Me; onNavigate?: () => void }) 
         aria-controls={id}
         aria-label={`Me menu, ${me.displayName}`}
         onClick={() => setOpen((o) => !o)}
+        data-tour="spine.me" // the first-time tour (2026-12-05, tour/tours.ts)
       >
         <Avatar name={me.displayName} isAgent={false} avatar={me.avatar ?? undefined} size={28} />
         <span className="spine-word pix" aria-hidden="true">ME</span>

@@ -631,7 +631,7 @@ describe("mock comments follow the API's B6 rules", () => {
     for (const empty of ["", "   ", "\u200b"]) expect(await said(w.api.postCardComment(k.id, { body: empty }))).toBe("400 Comment is empty");
     expect(await said(w.api.postCardComment(k.id, { body: "x".repeat(4001) }))).toBe("400 Comments max out at 4000 characters");
     expect(await said(w.api.postCardComment(k.id, { body: `  ${"x".repeat(4000)}  ` }))).toBe("ok");
-    expect(await said(w.api.postCardComment(k.id, { body: `cmn_${"0".repeat(12)}_${"a".repeat(43)}` }))).toBe("400 Text can't carry an agent key");
+    expect(await said(w.api.postCardComment(k.id, { body: `cmn_${"0".repeat(12)}_${"a".repeat(43)}` }))).toBe("400 Text can't carry an agent key. Take it out and try again.");
     expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: "all" as never }))).toMatch(/^400 mentions: a list of/);
     expect(await said(w.api.postCardComment(k.id, { body: "x", mentions: [{ type: "user", id: "u_sam", name: "Sam" } as never] }))).toBe("400 Unknown field: mentions[0].name");
     const many = Array.from({ length: 21 }, (_, i) => ({ type: "user" as const, id: `u${i}` }));

@@ -101,6 +101,7 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
               to={s.id === "work" ? workHref : s.root}
               className={`spine-link${inDrawer && listSpace === s.id ? " listed" : ""}`}
               data-space={s.id}
+              data-tour={`spine.${s.id}`} // the first-time tour (2026-12-05): one step per space (tour/tours.ts)
               aria-current={current === s.id ? "page" : undefined}
               aria-label={m?.label ?? s.name}
               onClick={(e) => tap(s.id, e)}
@@ -119,7 +120,7 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
       {chat && (
         // Floating chat (2026-12-04): not a space (no page of its own), so a button, not a link; it opens the chat over
         // whatever page is open, or closes it (the chat's own bar carries its room's unread count).
-        <button type="button" className={`spine-chat${chat.open ? " on" : ""}`} aria-pressed={chat.open} onClick={() => { chat.toggle(); onNavigate?.(); }}
+        <button type="button" className={`spine-chat${chat.open ? " on" : ""}`} aria-pressed={chat.open} onClick={() => { chat.toggle(); onNavigate?.(); }} data-tour="spine.chat"
           aria-label={chat.open ? "Close the floating chat" : "Floating chat"} title={chat.open ? "Close the floating chat" : "Open the floating chat: it floats over any page"}>
           <PixelIcon rows={CHAT_ICON} width={24} />
           <span className="spine-word pix" aria-hidden="true">CHAT</span>

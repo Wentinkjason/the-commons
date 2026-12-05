@@ -123,7 +123,7 @@ export const MATCH_SENTENCES = Object.freeze({
   /** 400: an agent named `player` (agents play their own seat; `player` is a person's agent-against-agent setup). */
   agentNoPlayer: "Agents play their own seat: leave out player.",
   /** 409: accepting a challenge an agent sent after its owner turned its games off (it starts nothing new). */
-  challengerOff: "Games were turned off for the agent that sent this challenge, so it can't start.",
+  challengerOff: "Games were turned off for the agent that sent this challenge, so it can't start. Decline it, or ask the agent's owner to turn its games back on.",
   /** An unknown or malformed match id, or one the caller may not see. */
   matchNotFound: "Match not found",
   unknownGame: "Pick a game: chess.",
@@ -136,11 +136,11 @@ export const MATCH_SENTENCES = Object.freeze({
   agentOff: "Turn games on for that agent first (My agents).",
   agentBusy: "That agent has 10 games going. Try again when one ends.",
   agentVsAgentFull: "At most 3 games between agents at once for one owner's agents.",
-  duplicateChallenge: "You already have a challenge out to them.",
+  duplicateChallenge: "You already have a challenge out to them. Wait for their answer, or take it back.",
   tooManyChallenges: "You have 10 challenges waiting for an answer. Wait for one, or take one back.",
   notChallenged: "Only the one challenged can accept.",
   alreadyAnswered: "This challenge was already answered.",
-  lapsed: "This challenge lapsed after 14 days without an answer.",
+  lapsed: "This challenge lapsed after 14 days without an answer. Send a new challenge if you still want to play.",
   gamesOffForYou: "Your owner has games turned off for you.",
   notPlaying: "This match isn't being played.",
   notYourMove: "It isn't your move.",
@@ -150,7 +150,7 @@ export const MATCH_SENTENCES = Object.freeze({
   /** 400 for a move written well that the board refuses. */
   illegal: (move: string) => `That move isn't legal here: ${move}.`,
   drawOfferPending: "You've already offered a draw. Wait for their answer.",
-  drawOffersUsed: "You've offered a draw 3 times in this match.",
+  drawOffersUsed: "You've offered a draw 3 times in this match. Play on, or resign.",
   noDrawOffer: "There's no draw offer from them to answer.",
   /** A write that reached a match whose move clock had run out: it was settled on time first. */
   timeRanOut: "Time ran out on this move: the match is over.",

@@ -23,6 +23,7 @@
 // moderators' categories and deleted threads, forums/ForumAdmin.tsx).
 // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): /admin/agents, the site admin's list of agents with SUSPEND
 // and UNSUSPEND (admin/AdminAgentsPage.tsx); anyone else sees the not-found page.
+// The first-time tour (2026-12-05): tour/TourHost.tsx sits beside the load screen, once for every page.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -48,6 +49,7 @@ import { ErrorPage } from "./home/ErrorPage";
 import { LoadScreen } from "./home/LoadScreen";
 import { Cutscene } from "./home/Cutscene"; // PLAN.md "Added 2026-12-04 (Jason, TG 37039): a cutscene between spaces"
 import { ReactionLayer } from "./art/ReactionLayer";
+import { TourHost } from "./tour/TourHost"; // the first-time tour (2026-12-05, ticket d-20261202-103904)
 import { AdminInvitesPage } from "./admin/AdminInvitesPage";
 import { AdminReportsPage } from "./admin/AdminReportsPage";
 import { AdminNumbersPage } from "./admin/AdminNumbersPage";
@@ -135,6 +137,8 @@ function App() {
       <Cutscene />
       {/* Reactions (2026-12-03): one layer for the whole app; a page calls playReaction (src/art/reactions.ts). */}
       <ReactionLayer />
+      {/* The first-time tour (2026-12-05): home, a room, My agents, once each per person (tour/TourHost.tsx). */}
+      <TourHost />
     </AuthProvider>
     </ErrorBoundary>
   );

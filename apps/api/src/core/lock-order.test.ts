@@ -42,6 +42,8 @@
 // room KEY SHARE, the seated agents KEY SHARE, their member rows FOR SHARE), then the tables row FOR UPDATE and its
 // UPDATE, nothing of steps 1-3 after; an exit at a table (deleteAgent, leaveRoom) takes the tables rows last, after
 // releaseSeat (tabletop/seats.ts dropMember), one statement in id order.
+// HEX-ARENA-SPEC (2026-12-05): an arena write is a table write (step 3d): lockLineParties, the tables row FOR UPDATE and
+// its UPDATE; the table_arenas row is read and written plainly under the table's lock, after it, and ranks nothing.
 // WEBHOOK-SPEC W1 (2026-12-04): an agent's webhook rows rank as step 5 (ranks 7 and 8): its agent_webhooks row FOR
 // UPDATE (or its delete) after everything else ranked, then its pending notice; a transaction that rings no agent with
 // an address takes none.
@@ -54,6 +56,7 @@
 // Decisions 7, 8 and 10 (2026-12-05, step 3g): a block takes the pair lock (an advisory lock) first, then the pair's DM
 // room FOR UPDATE, then only its own rows; a DM open, a request, an accept and a decline take the pair lock first and no
 // ranked row; a reaction's add takes the message row FOR NO KEY UPDATE after the room's KEY SHARE.
+// The first-time tour (2026-12-05): PATCH and DELETE /me/tours take only the person's own users row FOR NO KEY UPDATE.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -81,6 +84,8 @@ import { mintSiteInvite } from "../beta/site-invites.js";
 import { hideMessage, postSystemLine } from "../chat/system-lines.js";
 import { rollDice } from "../tabletop/dice.js";
 import { nextTurn, rollInitiative, setGm, takeSeat } from "../tabletop/service.js";
+import { arenaAct, startArenaAt } from "../tabletop/arena.js"; // HEX-ARENA-SPEC
+import { injectPlayRandom } from "../play/random.js";
 import {
   createBoard, createColumn, deleteColumn, getBoard, listBoards, moveColumn, updateBoard, updateColumn,
 } from "../boards/service.js";
@@ -308,6 +313,30 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     // The message-order lock and the line come after the table row, as insertSystemLine always does.
     const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
     expect(q.findIndex((s) => s.includes("pg_advisory_xact_lock"))).toBeGreaterThan(q.findIndex((s) => s === got[3].full));
+  });
+
+  it("an arena action (HEX-ARENA-SPEC, step 3d): the room KEY SHARE, the seated agents, their member rows, THEN the tables row; the arena row under it, nothing ranked after", async () => {
+    const { o, p, roomId } = await fixture(true);
+    const agentId = await agentIn(p, roomId);
+    const full = { ...ctx(), names: { ready: true }, limits: new AgentLimits() } as never;
+    const [{ shortId: tid }] = await db.select({ shortId: tables.shortId }).from(tables).where(eq(tables.roomId, roomId));
+    await takeSeat(full, me(p), { tid }, { characterName: "Mara", hero: "knight" }, {});
+    await takeSeat(full, { type: "agent", id: agentId }, { tid }, { characterName: "Bolt", hero: "wizard" }, {});
+    const faces = [20, 19, 1, 1, 1, 1];
+    injectPlayRandom((n) => (n === 20 ? (faces.shift() ?? 1) - 1 : 0));
+    try {
+      const v = await startArenaAt(full, me(o), { tid }, {});
+      // WAIT onto the agent's hero: its turn notice names the agent, so the agent is locked first.
+      const got = await inOrder("arenaAct", () => arenaAct(full, me(p), { tid }, { action: "wait", expectTurn: v.arena!.turn!.number }, {}));
+      expect(got.map((l) => l.rank)).toEqual([0, 1, 3, 6, 6]);
+      expect(got[0].sql).toContain("for key share");
+      expect(got[3].full).toMatch(/from "tables" where "tables"."id" = \$1 for update$/);
+      const q = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+      const tableLock = q.findIndex((s) => s === got[3].full);
+      expect(q.findIndex((s) => s.startsWith(`update "table_arenas"`))).toBeGreaterThan(tableLock);
+    } finally {
+      injectPlayRandom(null);
+    }
   });
 
   it("the exits at a table (TABLETOP-SPEC T2a): deleteAgent of a seated agent and leaveRoom take the tables row last (dropMember after releaseSeat)", async () => {
@@ -1164,5 +1193,33 @@ describe("lock order: passwords and sessions (owner decision 2026-12-04 item 11)
     expect((await admin.req("POST", "auth/logout-all")).statusCode).toBe(204);
     expect(writes()).toEqual(["delete from sessions", "insert into audit_log"]);
     expect(locks(log)).toEqual([]);
+  });
+});
+
+describe("lock order: the first-time tour (2026-12-05)", () => {
+  // Outside the chain (core/common.ts): PATCH and DELETE /me/tours (accounts/tours.ts) take the person's own users row
+  // FOR NO KEY UPDATE, update it, then write the audit row; a write that changes nothing updates nothing. No room, agent,
+  // standing or member row.
+  const tourSteps = () => log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase()).flatMap((q) => {
+    const mode = / for (update|no key update|share|key share)( of "[a-z_]+")?$/.exec(q);
+    const table = /from "([a-z_]+)"/.exec(q)?.[1];
+    if (mode && table) return [`${table} ${mode[1]}`];
+    const w = /^(update|delete from|insert into) "([a-z_]+)"/.exec(q);
+    return w ? [`${w[1]} ${w[2]}`] : [];
+  }).filter((s) => !s.endsWith(" sessions")); // the session's own slide, the auth hook's
+  it("mark, a mark that changes nothing, reset: the own users row FOR NO KEY UPDATE first; no ranked row", async () => {
+    const p = await person(app, unique("Tour Lock"));
+    const steps: [() => ReturnType<Person["req"]>, string[]][] = [
+      [() => p.req("PATCH", "me/tours", { home: "done" }), ["users no key update", "update users", "insert into audit_log"]],
+      [() => p.req("PATCH", "me/tours", { home: "skipped" }), ["users no key update"]],
+      [() => p.req("DELETE", "me/tours"), ["users no key update", "update users", "insert into audit_log"]],
+    ];
+    for (const [run, want] of steps) {
+      log.length = 0;
+      const res = await run();
+      expect(res.statusCode, res.body).toBe(200);
+      expect(locks(log)).toEqual([]);
+      expect(tourSteps()).toEqual(want);
+    }
   });
 });

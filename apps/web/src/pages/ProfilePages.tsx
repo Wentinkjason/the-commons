@@ -33,6 +33,9 @@ import { ErrorPage } from "../home/ErrorPage";
 import { OUTSIDE_LINK_REL, joinedLabel, linkShown } from "./profile-edit";
 import "../components/Profiles.css";
 import { dateWords } from "../library/library-state";
+import { joinPublicRoom } from "../live/join-room"; // refusals ticket (2026-12-05): JOIN says who can let you in
+import { RefusalText } from "../components/RefusalText";
+import type { Refusal } from "../components/refusal-help";
 
 type Load<T> = { state: "loading" } | { state: "ok"; page: T } | { state: "notfound" } | { state: "error"; detail: string };
 
@@ -154,17 +157,16 @@ export function PersonPage() {
 function PersonRooms({ page }: { page: PersonProfile }) {
   const nav = useNavigate();
   const [busy, setBusy] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Refusal>();
   async function join(r: ProfileRoom) {
     setBusy(r.id);
     setError(undefined);
-    try {
-      await api.joinRoom(r.id);
-      nav(`/r/${encodeURIComponent(r.id)}`);
-    } catch (e) {
-      setError(e instanceof Error ? `#${r.name}: ${e.message}` : "Couldn't join that room.");
-      setBusy(undefined);
-    }
+    // Refusals ticket (2026-12-05): the same JOIN as BROWSE ROOMS (live/join-room.ts), so a room that isn't open any more
+    // says who can still let you in, instead of "#name: Room not found".
+    const out = await joinPublicRoom(api, r);
+    if (out.ok) { nav(`/r/${encodeURIComponent(r.id)}`); return; }
+    setError(out.gone ? { text: out.message, next: out.next } : { text: `#${r.name}: ${out.message}` });
+    setBusy(undefined);
   }
   const tag = (r: ProfileRoom) => (page.me ? (r.visibility === "public" ? "PUBLIC" : "PRIVATE") : r.shared ? "SHARED" : "PUBLIC");
   return (
@@ -191,7 +193,7 @@ function PersonRooms({ page }: { page: PersonProfile }) {
         </ul>
       )}
       {page.roomsMore > 0 && <p className="muted small">and {page.roomsMore} more</p>}
-      {error && <p className="form-error" role="alert">{error}</p>}
+      {error && <p className="form-error" role="alert"><RefusalText r={error} /></p>}
     </section>
   );
 }

@@ -27,6 +27,8 @@ vi.mock("./LoadScreen", () => ({ LoadScreen: () => null }));
 vi.mock("./Cutscene", () => ({ Cutscene: () => null })); // cutscenes (2026-12-04): like the load screen, not routing
 // The reaction layer (2026-12-03) is a portal into <body>, beside the routes like the load screen: no part of routing.
 vi.mock("../art/ReactionLayer", () => ({ ReactionLayer: () => null }));
+// The first-time tour (2026-12-05) is a portal into <body> too, beside the routes: no part of routing.
+vi.mock("../tour/TourHost", () => ({ TourHost: () => null }));
 vi.mock("../pages/HomePage", async () => {
   const { useParams } = await import("react-router-dom");
   return {

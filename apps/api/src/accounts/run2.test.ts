@@ -16,7 +16,7 @@ import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
 import { person, roomWith } from "../testing/people.js";
 import { InProcessBus, type BusEvent } from "../live/bus.js";
-import { EMAIL_BAD, NAME_EMPTY, NAME_LONG, PASSWORD_SHORT } from "./service.js";
+import { EMAIL_BAD, EMAIL_TAKEN, NAME_EMPTY, NAME_LONG, PASSWORD_SHORT } from "./service.js";
 import { ROOM_DESCRIPTION_LONG, ROOM_NAME_EMPTY, ROOM_NAME_LONG } from "../rooms/service.js";
 
 let db: Db;
@@ -127,8 +127,8 @@ describe("bug 11: sign-up trims the email, as login does", () => {
   it("padded duplicate is 409, padded new address is 201 and stored trimmed", async () => {
     const email = `pad.${++n}@example.test`;
     expect((await signup({ email, password: "correct horse 1", displayName: unique("Pad One") })).statusCode).toBe(201);
-    expectError(await signup({ email: `${email} `, password: "correct horse 1", displayName: unique("Pad Two") }), 409, "An account with that email already exists");
-    expectError(await signup({ email: `\t${email.toUpperCase()}\n`, password: "correct horse 1", displayName: unique("Pad Three") }), 409, "An account with that email already exists");
+    expectError(await signup({ email: `${email} `, password: "correct horse 1", displayName: unique("Pad Two") }), 409, EMAIL_TAKEN);
+    expectError(await signup({ email: `\t${email.toUpperCase()}\n`, password: "correct horse 1", displayName: unique("Pad Three") }), 409, EMAIL_TAKEN);
     const other = `pad.new.${++n}@example.test`;
     const made = await signup({ email: `  ${other} `, password: "correct horse 1", displayName: unique("Pad Four") });
     expect(made.statusCode).toBe(201);

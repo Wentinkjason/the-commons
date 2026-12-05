@@ -48,6 +48,13 @@ export const ACCOUNT_SENTENCES = Object.freeze({
   resetTooFast: "Too many tries from here. Wait 15 minutes and try again",
   /** 404 make a code (site admins only): nobody has that email. */
   noAccount: "No account has that email address",
+  /**
+   * 401 sign-in: the ONE answer for an unknown email and a wrong password (accounts.test.ts pins that they match), so it
+   * never says which. The web adds ACCOUNT_NEXT.badLogin below it.
+   */
+  badLogin: "Invalid email or password",
+  /** 409 sign-up in open mode (invite mode answers the code's 400 instead, so it never says an email has an account). */
+  emailTaken: "An account with that email already exists. Sign in instead; if you've forgotten the password, a site admin can make you a reset code.",
 });
 
 /** The web's next step under each refusal (components/RefusalText.tsx shows it below the API's sentence). */
@@ -58,4 +65,6 @@ export const ACCOUNT_NEXT = Object.freeze({
     `Check the email and the code (dashes and spaces don't matter). A code works once, for ${RESET_CODE_HOURS} hours: if yours is used or old, ask a site admin for a new one.`,
   tooFast: "Nothing is wrong with your account; the wait keeps people from guessing.",
   noAccount: "Check the spelling, or ask the person which email they signed up with.",
+  /** Under the sign-in refusal (refusals ticket 2026-12-05): it says what to try without saying which part was wrong. */
+  badLogin: "Check both and try again. Forgotten your password? A site admin can make you a reset code: then use Have a reset code? below.",
 });

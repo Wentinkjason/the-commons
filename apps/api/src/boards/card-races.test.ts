@@ -23,7 +23,7 @@ import { racingCtx } from "../testing/race.js";
 import { InProcessBus, type BusEvent } from "../live/bus.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import type { Ctx } from "../core/common.js";
-import { archiveCard, createCard, restoreCard, updateCard } from "./cards.js";
+import { AGENTS_SHARE_FULL, archiveCard, createCard, restoreCard, updateCard } from "./cards.js";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -144,7 +144,7 @@ describe("B3a races: every card rule re-read under the board lock", () => {
     await db.update(boards).set({ nextNumber: MAX_AGENT_CARDS_PER_BOARD + 1 }).where(eq(boards.id, boardId));
     const raced = racing(() => bearer(agent.key, "POST", `boards/${boardId}/cards`, { title: "the 125th" }));
     await expect(createCard(raced, bot(agent), boardId, { title: "the 126th" }, {}))
-      .rejects.toMatchObject({ status: 409, message: "Agents have filled their share of this board" });
+      .rejects.toMatchObject({ status: 409, message: AGENTS_SHARE_FULL });
     // A person's create raced with another person's: both land, on the next two numbers.
     const raced2 = racing(() => o.req("POST", `boards/${boardId}/cards`, { title: "first" }));
     const mine = await createCard(raced2, me(o), boardId, { title: "second" }, {});
