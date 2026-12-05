@@ -13,6 +13,8 @@
 // request to the owner answer their one 404 to the owner (and the agent) until the restore.
 // MOD-CONTROLS-SPEC (2026-12-04): a member the owner muted before the delete, and a line for each of the five sanction
 // routes (the stored room name in that person's own list, never the id).
+// PHASE3-SPEC M1 (2026-12-05): the invite list and REVOKE are the unknown room, and the code a refused revoke named is
+// still active after the restore.
 // What makes it stale: a new route (add its line to DOORS: the test says which one is missing), or a route removed
 // (its line then fails as unknown).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -343,6 +345,10 @@ const DOORS: Record<string, Door> = {
   "GET /api/v1/rooms/:id": roomDoor("GET", (w) => `rooms/${w.roomId}`, undefined, true),
   "GET /api/v1/rooms/:id/members": roomDoor("GET", (w) => `rooms/${w.roomId}/members`, undefined, true),
   "POST /api/v1/rooms/:id/invites": roomDoor("POST", (w) => `rooms/${w.roomId}/invites`, () => ({})),
+  // PHASE3-SPEC M1 (2026-12-05): the room's codes and REVOKE are the unknown room (requireMember, then shareRoom); the
+  // code the owner made before the delete is still active after the restore (checked at the end).
+  "GET /api/v1/rooms/:id/invites": roomDoor("GET", (w) => `rooms/${w.roomId}/invites`),
+  "POST /api/v1/rooms/:id/invites/:code/revoke": roomDoor("POST", (w) => `rooms/${w.roomId}/invites/${w.code}/revoke`, () => ({})),
   "DELETE /api/v1/rooms/:id/members/me": roomDoor("DELETE", (w) => `rooms/${w.roomId}/members/me`, undefined, true),
   "PATCH /api/v1/rooms/:id/members/:type/:memberId": roomDoor("PATCH", (w) => `rooms/${w.roomId}/members/user/${w.m.id}`, () => ({ role: "member" })),
   "PATCH /api/v1/rooms/:id/settings": roomDoor("PATCH", (w) => `rooms/${w.roomId}/settings`, () => ({ agents: { policy: "members" } })),
@@ -429,6 +435,9 @@ const DOORS: Record<string, Door> = {
   // Start here (2026-12-04, rooms/about.ts): the description and welcome, and a person's "seen": requireMember first.
   "PATCH /api/v1/rooms/:id/about": roomDoor("PATCH", (w) => `rooms/${w.roomId}/about`, () => ({ description: "after the end" })),
   "POST /api/v1/rooms/:id/welcome/seen": roomDoor("POST", (w) => `rooms/${w.roomId}/welcome/seen`),
+  // Every message rings (2026-12-05, rooms/notify.ts): a member's bell setting, and their agent's: requireMember first.
+  "PUT /api/v1/rooms/:id/notify": roomDoor("PUT", (w) => `rooms/${w.roomId}/notify`, () => ({ notify: "mentions" })),
+  "PUT /api/v1/rooms/:id/agents/:agentId/notify": roomDoor("PUT", (w) => `rooms/${w.roomId}/agents/${w.agentId}/notify`, () => ({ notify: "mentions" })),
   "POST /api/v1/rooms/:id/join": async (w) => {
     await roomDoor("POST", (x) => `rooms/${x.roomId}/join`)(w);
     const res = await (await person(app)).req("POST", `rooms/${w.roomId}/join`);
@@ -497,6 +506,7 @@ const DOORS: Record<string, Door> = {
   "GET /api/v1/docs/:id": cardDoor("GET", (w) => `docs/${w.docId}`, "Doc not found"),
   "GET /api/v1/docs/:id/state": cardDoor("GET", (w) => `docs/${w.docId}/state`, "Doc not found", undefined, false),
   "PUT /api/v1/docs/:id/text": cardDoor("PUT", (w) => `docs/${w.docId}/text`, "Doc not found", () => ({ text: "after the end", baseVersion: 1 })),
+  "POST /api/v1/docs/:id/edits": cardDoor("POST", (w) => `docs/${w.docId}/edits`, "Doc not found", () => ({ edits: [{ append: "after the end" }] })), // D4b
   "PATCH /api/v1/docs/:id": cardDoor("PATCH", (w) => `docs/${w.docId}`, "Doc not found", () => ({ title: "after the end" }), false),
   "DELETE /api/v1/docs/:id": cardDoor("DELETE", (w) => `docs/${w.docId}`, "Doc not found", undefined, false),
   "POST /api/v1/docs/:id/restore": cardDoor("POST", (w) => `docs/${w.docId}/restore`, "Doc not found", undefined, false),
@@ -583,9 +593,9 @@ const DOORS: Record<string, Door> = {
   },
   "GET /api/v1/notifications": async (w) => {
     const page = (await w.p.req("GET", "notifications")).json() as NotificationsPage;
-    // Still listed, as any notification of a room I can't open: the mention, (B5) the card.assigned row and (B6) the
-    // card.comment row of an assignee.
-    expect(page.notifications.map((x) => x.kind).sort()).toEqual(["card.assigned", "card.comment", "mention"]);
+    // Still listed, as any notification of a room I can't open: the mention, (B5) the card.assigned row, (B6) the
+    // card.comment row of an assignee and (2026-12-05, every message rings) the room's `message` line.
+    expect(page.notifications.map((x) => x.kind).sort()).toEqual(["card.assigned", "card.comment", "mention", "message"]);
     for (const x of page.notifications) expect(x.closed).toBe(true);
     expect(JSON.stringify(page)).not.toContain(w.cardId);
     expect(JSON.stringify(page)).not.toContain(w.roomId);
@@ -594,7 +604,9 @@ const DOORS: Record<string, Door> = {
     // A4b: the agent the message named by id lists its row the same way: there, with nothing of the room in it.
     const res = await bearer(w.key, "GET", "notifications");
     expect(res.statusCode).toBe(200);
-    expect((res.json() as NotificationsPage).notifications.map((x) => x.kind).sort()).toEqual(["card.assigned", "card.mention", "mention"]);
+    const agentRows = (res.json() as NotificationsPage).notifications;
+    expect(agentRows.map((x) => x.kind).sort()).toEqual(["card.assigned", "card.mention", "mention", "message"]);
+    for (const x of agentRows) expect(x.closed).toBe(true);
     for (const secret of [w.roomId, w.msgId, w.name, w.cardId, w.boardId, w.commentId, DOOR_TEXT]) expect(res.body).not.toContain(secret);
   },
   "POST /api/v1/notifications/read": async (w) => {
@@ -751,6 +763,36 @@ const DOORS: Record<string, Door> = {
       await db.update(users).set({ isSiteAdmin: false }).where(eq(users.id, w.m.id));
     }
   },
+  // Operations (2026-12-05, ops/routes.ts): aggregate only. 404 to a member and to the agent's key; a site admin's answer
+  // never names the deleted room nor carries its id (ops/operations.test.ts has the privacy scan and the counts). The
+  // operator grant names no room (404 to a member and the key; an admin's list and grant answer as ever); POST /visits
+  // counts a signed-out page load (204) and mentions no room.
+  "GET /api/v1/admin/operations": async (w) => {
+    await noRoom((x) => x.p.req("GET", "admin/operations"), 404)(w);
+    expect((await bearer(w.key, "GET", "admin/operations")).statusCode).toBe(404);
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, w.m.id));
+    try {
+      let body = "";
+      await noRoom(async (x) => { const r = await x.m.req("GET", "admin/operations"); body = r.body; return r; }, 200)(w);
+      expect(body).not.toContain(w.name);
+      expect(body).not.toContain(w.roomId);
+    } finally {
+      await db.update(users).set({ isSiteAdmin: false }).where(eq(users.id, w.m.id));
+    }
+  },
+  "GET /api/v1/admin/operators": async (w) => {
+    await noRoom((x) => x.p.req("GET", "admin/operators"), 404)(w);
+    expect((await bearer(w.key, "GET", "admin/operators")).statusCode).toBe(404);
+  },
+  "POST /api/v1/admin/operators": async (w) => {
+    await noRoom((x) => x.p.req("POST", "admin/operators", { email: "nobody@example.com" }), 404)(w);
+    expect((await bearer(w.key, "POST", "admin/operators", { email: "nobody@example.com" })).statusCode).toBe(404);
+  },
+  "DELETE /api/v1/admin/operators/:id": async (w) => {
+    await noRoom((x) => x.p.req("DELETE", `admin/operators/${x.o.id}`), 404)(w);
+    expect((await bearer(w.key, "DELETE", `admin/operators/${w.o.id}`)).statusCode).toBe(404);
+  },
+  "POST /api/v1/visits": noRoom(() => app.inject({ method: "POST", url: "/api/v1/visits", headers: { "x-commons": "1" }, payload: { page: "signin" } }), 204),
   // The socket: a subscribe to the deleted room is refused (no membership); room.deleted itself is in delete.test.ts.
   "GET /ws": async (w) => {
     const res = await w.p.req("GET", "/ws"); // a plain GET, no upgrade: the hub's own 404
@@ -867,6 +909,15 @@ const DOORS: Record<string, Door> = {
   "GET /api/v1/matches/opponents": async (w) => {
     await noRoom((x) => x.o.req("GET", "matches/opponents"), 200)(w);
     expect((await w.o.req("GET", "matches/opponents")).body).not.toContain(w.p.id);
+  },
+  // The players' leaderboard (2026-12-05): no room in it; the owner, the member and the agent read it (both periods)
+  // and nothing in it names the deleted room.
+  "GET /api/v1/games/leaderboard": async (w) => {
+    for (const q of ["", "?game=chess&period=week"]) {
+      await noRoom((x) => x.o.req("GET", `games/leaderboard${q}`), 200)(w);
+      await noRoom((x) => x.p.req("GET", `games/leaderboard${q}`), 200)(w);
+      await noRoom((x) => bearer(x.key, "GET", `games/leaderboard${q}`), 200)(w);
+    }
   },
   // PATCH /matches/:mid (TG 37158, the visibility switch): the same one 404 for a match nobody can see.
   ...Object.fromEntries(([
@@ -1104,5 +1155,8 @@ describe("a deleted room, through every door the app has", () => {
     // SPACES-SPEC L2: and its notes and the request to the owner with it.
     expect((await o.req("GET", `works/${workId}/versions/1/notes`)).body).toContain(w.noteId);
     expect((await o.req("GET", `works/${workId}/review-requests`)).body).toContain(w.requestId);
+    // PHASE3-SPEC M1: the revoke tried while the room was deleted wrote nothing; restored, the code lists as active again.
+    const codes = (await o.req("GET", `rooms/${roomId}/invites`)).json() as { code: string; status: string }[];
+    expect(codes.find((c) => c.code === code)).toMatchObject({ code, status: "active" });
   }, 60_000); // every door of the app, one after another (about 9 s alone since CAD1c part 2; 5 s was too tight)
 });

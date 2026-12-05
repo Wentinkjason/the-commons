@@ -90,9 +90,10 @@ export interface Phase3Api {
   appealSanction(sanctionId: string, text: string): Promise<MySanction>;
   /** Back into a room once a suspension has ended or been lifted. */
   returnToRoom(roomId: string): Promise<Room>;
-  /** Owner and mods: every code; a member: their own. */
+  /** Owner and mods: every code; anyone else in the room: their own (M1, 2026-12-05: GET /rooms/:id/invites). */
   listInvites(roomId: string): Promise<Invite[]>;
-  revokeInvite(code: string): Promise<void>;
+  /** M1: POST /rooms/:id/invites/:code/revoke, answering the code as the list now shows it. */
+  revokeInvite(roomId: string, code: string): Promise<Invite>;
   /** System lines only (B1). */
   hideMessage(messageId: string, reason: string): Promise<MessageView>;
   // ---- Upvotes and points (P1, P3)
@@ -148,13 +149,18 @@ export const DOC_METHODS: readonly (keyof Phase3Api)[] = [
  * it on every load) and keeps the stub for the rest: the buttons are hidden in mock mode.
  */
 export const MOD_METHODS: readonly (keyof Phase3Api)[] = ["createSanction", "listSanctions", "liftSanction", "mySanctions", "returnToRoom"];
-export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, ...MOD_METHODS]; // B1, B2a, B3a, B4a, B5, B6, D1b, D2, MC
+/**
+ * PHASE3-SPEC M1 (2026-12-05, the owner's decision 5 of 2026-12-04): a room's invite codes and REVOKE. Built on both: the
+ * HTTP client calls the routes, the mock keeps a seeded list with the API's rules (api/mock.ts).
+ */
+export const INVITE_METHODS: readonly (keyof Phase3Api)[] = ["listInvites", "revokeInvite"];
+export const PHASE3_BUILT: readonly (keyof Phase3Api)[] = ["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, ...MOD_METHODS, ...INVITE_METHODS]; // B1, B2a, B3a, B4a, B5, B6, D1b, D2, MC, M1
 /**
  * The methods the mock implements with the API's rules (B2b, 2026-12-02: the build brief asked for a working board in
  * mock mode, api/mock-boards.ts; B3b, 2026-12-03: the cards too; B4b: moveCard with them; B5: the assignee calls and
  * myCards; B6: the comment calls); every other one keeps its stub there.
  */
-export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, "mySanctions"]; // D3: mock-docs.ts; MC: an empty list
+export const PHASE3_MOCKED: readonly (keyof Phase3Api)[] = [...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, "mySanctions", ...INVITE_METHODS]; // D3: mock-docs.ts; MC: an empty list; M1: mock.ts' codes
 
 /** What a Phase 3 stub rejects with: the method has no route behind it yet. */
 export class NotBuiltError extends Error {

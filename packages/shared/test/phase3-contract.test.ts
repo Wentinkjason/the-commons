@@ -30,11 +30,16 @@ describe("Phase 3 contract (C0b)", () => {
       "forum.mention", "forum.reply", // SPACES-SPEC F1 (2026-12-04): the forums' two kinds (forums.test.ts)
       "library.note", "library.publish_request", "library.reply", "library.review", "library.review_request", // SPACES-SPEC L2 (2026-12-04)
       "match.agent_challenge", "match.agent_sent",
-      "match.challenge", "match.finished", "match.turn", "mention", "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
+      "match.challenge", "match.finished", "match.turn", "mention",
+      "message", // every message rings (2026-12-05, the owner): someone else talked in my room (webhooks.test.ts)
+      "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
     ]); // match.agent_sent: TG 37126 (2026-12-04), an owner's agent sent a challenge
     expect([...SYSTEM_LINE_KINDS].sort()).toEqual([
+      "agents.waiting", // the room's brakes (2026-12-05)
       "arena.ended", "arena.roll", "arena.started", // HEX-ARENA-SPEC (2026-12-05)
-      "board.created", "card.archived", "card.assigned", "card.created", "card.moved", "dice.rolled", "doc.created", "doc.deleted",
+      "board.created", "card.archived", "card.assigned", "card.created", "card.moved",
+      "card.waiting", // the room's brakes (2026-12-05)
+      "dice.rolled", "doc.created", "doc.deleted",
       "doc.edited", "doc.restored", "model.built", "model.kept",
       "table.cleared", "table.gm", "table.initiative", "table.order", "table.paused", "table.resumed", "table.turn",
     ]); // model.*: MODEL-DOCS-SPEC CAD1c // dice.rolled: TABLETOP-SPEC T1a (2026-12-03) // table.*: T2a (2026-12-04)

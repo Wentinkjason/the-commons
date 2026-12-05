@@ -46,7 +46,7 @@ export interface WebhookSenderOptions {
   dial?: Dialer;
   /** Tests only: a CA to trust instead of the system's. */
   ca?: string | string[];
-  /** Tests only: the TCP port dialed (default 443). */
+  /** Tests only: the TCP port dialed instead of the URL's (default: the URL's, 443, 8443 or 10000). */
   port?: number;
   /** The DNS and attempt deadlines (default setTimeout); tests fire them by hand. */
   setTimer?: SetTimer;

@@ -35,6 +35,7 @@ import type { Socket } from "node:net";
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
 import AjvCompiler from "@fastify/ajv-compiler";
 import { HttpError } from "../errors.js";
+import { markRefusedBy } from "./refusals.js";
 import { unstorable } from "./text.js";
 
 declare module "fastify" {
@@ -444,6 +445,8 @@ export function installEdge(app: FastifyInstance) {
   // (bad JSON, 413). A 5xx never shows its message (driver errors carry SQL state and text).
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError) {
+      // Operations (2026-12-05): a named rate-limit bucket's 429 is counted under that name (core/refusals.ts).
+      if (err.status === 429) markRefusedBy(_req, (err as { bucket?: string }).bucket);
       if (err.headers) reply.headers(err.headers);
       if (err.body) return reply.code(err.status).send({ error: err.message, ...err.body }); // A5a: 429's retryAfter
       return reply.code(err.status).send({ error: err.message });

@@ -59,6 +59,10 @@
 /* Tabletop series (2026-12-04): a landscape scene (the TABLETOP landing with no tables, a table with nothing said yet)
    is drawn up to 420 px wide, the whole width on a phone, still at most 300 px or 42% of the screen tall. */
 .empty-art-wide { width: min(420px, 100%, calc(min(300px, 42vh) * var(--ar, 1))); }
+/* The arena (2026-12-05, "empty-fight"): a fight in a table's story fills its column: the troll beside the arena from
+   1280 px (a 360 px column), the near-square dragon the whole width of a phone (about 358 x 403 at 390 x 844); at most
+   420 px wide and 440 px or 48% of the screen tall, so the sentence under it stays on the first screen. */
+.empty-art-fight { width: min(420px, 100%, calc(min(440px, 48vh) * var(--ar, 1))); }
 /* The scene's <picture> spans the empty state and centres its picture under the sentence (2026-12-04: as a
    shrink-wrapped flex item it left the picture at its left edge, plainly so for the wide Tabletop ones; the square
    and tall ones keep their size, the 240 px cap binds before 70% of the full width does). */

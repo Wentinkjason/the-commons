@@ -47,6 +47,9 @@
 // MODEL-DOCS-SPEC CAD1c (2026-12-03): the one per-kind hook. For kind `model`, createDoc and write() call
 // models/text-hashes.ts recordModelText inside their transaction (after the insert, after the seq update), so every
 // stored change to a model's text leaves its (doc_id, seq, sha256) row whichever door wrote it (models/source-state.test.ts).
+// PHASE3-SPEC D4b (2026-12-05): replaceText takes a function of the current text too (find-and-replace edits, applied on
+// the chain to the text as it stands), and hear() adds ears beside the listener on every stored change (docs/limits.ts
+// DocRuns: a person's change ends agents' "in a row" run on that doc, whichever door it came by, typing included).
 // What makes it stale: a second API process (each would keep its own Y.Doc; the seq and epoch checks drop a copy that
 // another writer moved, and D2's fan-out rides the bus's doc channel, which only InProcessBus carries today), the canvas (K1a keeps elements in their own table), a new cap in
 // the spec's "Rate limits and caps".
@@ -284,6 +287,13 @@ export class DocStore {
     this.listener = listener;
   }
 
+  /** PHASE3-SPEC D4b: more ears on every stored change, beside the listener (docs/limits.ts DocRuns: a person's change). */
+  private readonly hearers: ((change: StoredChange) => void)[] = [];
+  /** Hear every stored change from now on, as the listener does (on the doc's chain; must not throw or wait). */
+  hear(fn: (change: StoredChange) => void): void {
+    this.hearers.push(fn);
+  }
+
   // ------------------------------------------------ what tests and D2 look at
 
   /** How many docs are loaded in this process (never over limits.maxLoaded). */
@@ -411,15 +421,22 @@ export class DocStore {
    * Make the doc's text `text` through the bounded diff (docs/diff.ts), as one change. The same text is a no-op (no row,
    * no new version). 400 over the kind's cap or for text that can't be stored; 409 on a stale `baseVersion`, when the
    * room is full, or when the text itself is over the state cap; 404 for an unknown or deleted doc or room.
+   * PHASE3-SPEC D4b (2026-12-05): `text` may be a function of the doc's current text (find-and-replace edits): it runs
+   * on the doc's chain, after the baseVersion check, against the text as it stands when the change is applied (again on
+   * a fresh load if this copy turns out behind), and throws to refuse with nothing changed.
    */
-  replaceText(docId: string, by: Actor, text: string, opts: { baseVersion?: number; hooks?: WriteHooks; origin?: string } = {}): Promise<DocWrite> {
+  replaceText(
+    docId: string, by: Actor, text: string | ((current: string) => string),
+    opts: { baseVersion?: number; hooks?: WriteHooks; origin?: string } = {},
+  ): Promise<DocWrite> {
     let tries = 0;
     return this.run(docId, "keep", async (e) => {
       if (e.deleted) throw new HttpError(404, DOC_NOT_FOUND);
       if (opts.baseVersion !== undefined && opts.baseVersion !== e.seq) throw new HttpError(409, staleVersion(opts.baseVersion));
-      this.checkText(e.kind, text);
+      const next = typeof text === "function" ? text(text$(e.doc!).toString()) : text;
+      this.checkText(e.kind, next);
       let diff: TextDiff | undefined;
-      const change = (doc: Y.Doc) => capture(doc, () => { diff = replaceYText(text$(doc), text); });
+      const change = (doc: Y.Doc) => capture(doc, () => { diff = replaceYText(text$(doc), next); });
       try {
         // The diff was taken against this copy's text, so the database must still be at this copy's seq and epoch.
         const out = await this.write(e, by, change, true, false, opts.hooks, true, opts.origin);
@@ -767,6 +784,13 @@ export class DocStore {
       this.listener.onWrite?.(change);
     } catch {
       /* relaying is best-effort: an editor that missed it meets the version gap on its next open */
+    }
+    for (const hear of this.hearers) {
+      try {
+        hear(change);
+      } catch {
+        /* the same: the change has committed */
+      }
     }
   }
 

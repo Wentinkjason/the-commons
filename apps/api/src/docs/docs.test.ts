@@ -27,6 +27,9 @@ import { LoginLimiter } from "../accounts/rate-limit.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
 import { registeredBuckets } from "../core/limits.js";
 import { ROUTE_TABLE } from "../core/route-table.js";
+import { DOC_TEXT_PER_CALL, READ_DOC_LINES } from "../mcp/routes.js";
+import { DOC_AGENT_WRITES_IN_A_ROW } from "./limits.js";
+import { editNotFound } from "./service.js";
 import { isModelRoute } from "../models/routes.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -679,20 +682,30 @@ describe("D1b: rights asked again inside the write (another write commits betwee
 });
 
 describe("D1b: what docs/AGENTS.md says about docs today", () => {
-  it("its Docs over REST section matches the routes, the words and the numbers", () => {
+  // D4b (2026-12-05): the section is "Working with docs" now, with the doc tools beside their REST twins.
+  it("its Working with docs section matches the routes, the words and the numbers", () => {
     const guide = readFileSync(fileURLToPath(new URL("../../../../docs/AGENTS.md", import.meta.url)), "utf8").replace(/\s+/g, " ");
-    const section = guide.slice(guide.indexOf("## Docs over REST"));
+    const section = guide.slice(guide.indexOf("## Working with docs"));
     expect(section.length).toBeGreaterThan(200);
     // The four agent doors are the table's agent-flagged doc rows, and nothing else of docs is.
     // MODEL-DOCS-SPEC CAD1a: the model routes under /docs/:id aren't built yet (CAD1e writes "Working on a model").
     const agentDocRows = ROUTE_TABLE.filter((r) => /\/docs\b/.test(r.url) && r.agents && !isModelRoute(r.method, r.url)).map((r) => `${r.method} ${r.url}`).sort();
-    expect(agentDocRows).toEqual(["GET /api/v1/docs/:id", "GET /api/v1/rooms/:id/docs", "POST /api/v1/rooms/:id/docs", "PUT /api/v1/docs/:id/text"]);
+    expect(agentDocRows).toEqual([
+      "GET /api/v1/docs/:id", "GET /api/v1/rooms/:id/docs", "POST /api/v1/docs/:id/edits", "POST /api/v1/rooms/:id/docs", "PUT /api/v1/docs/:id/text",
+    ]);
     for (const row of agentDocRows) expect(section).toContain(`\`${row}\``);
     expect(section).toContain(`404 ${DOC_NOT_FOUND}`);
     expect(section).toContain(staleVersion(Number.NaN).replace("NaN", "N"));
     expect(section).toContain(`at most ${MAX_AGENT_DOCS_PER_ROOM} of a room's ${MAX_DOCS_PER_ROOM} docs`);
     expect(section).toContain("You cannot rename, delete or restore a doc");
-    expect(section).toContain("There is no MCP tool for docs yet");
+    for (const tool of [
+      "list_docs(roomId, kind?)", "read_doc(docId, startLine?, endLine?)", "create_doc(roomId, kind, title, text?)",
+      "edit_doc(docId, edits, baseVersion?)", "replace_doc(docId, text, baseVersion)",
+    ]) expect(section).toContain(`\`${tool}\``);
+    expect(section).toContain(`at most ${READ_DOC_LINES} lines a call`);
+    expect(section).toContain(`\`400: ${DOC_TEXT_PER_CALL}\``);
+    expect(section).toContain(`${DOC_AGENT_WRITES_IN_A_ROW} agent changes in a row`);
+    expect(section).toContain(`\`409: ${editNotFound(2)}\``);
   });
 });
 

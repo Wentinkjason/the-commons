@@ -3,7 +3,9 @@
 // with no use taken, return refused early and allowed after the clock, the saved seat (a guest comes back a guest, a mod
 // a member, the read marker kept, the row deleted once used), a change replacing a suspension, their agents out (the
 // wait ended, no re-add while out, re-added with old settings after), the owner's bell row for a mod's suspension; a
-// ban's cancelled codes, banning someone already out, a ban closing nothing, and what a lift of each leaves.
+// ban's cancelled codes, banning someone already out, a ban closing nothing, and what a lift of each leaves (a lifted
+// ban over a suspension leaves the suspension to run out and return to work; one that took the seat leaves return 404:
+// review card #1, Juno 1).
 // Why: a suspension or ban that one door forgets is no suspension; and the owner's decisions of 2026-12-04 (TG 37223:
 // a suspension ends by itself; only the owner bans) must hold.
 // How to tell it works: `npm test -w apps/api -- moderation/suspend-ban` (in-memory PGlite, app.inject, a fake clock).
@@ -243,6 +245,37 @@ describe("ban (MC-A2; only the room's owner bans: TG 37223 item 1)", () => {
     expect((await w.a.req("POST", `invites/${code}/accept`)).statusCode).toBe(200);
     expect(err(await w.a.req("POST", `rooms/${w.roomId}/messages`, { body: "back" }))).toEqual([403, S.muted]);
     expect(((await w.a.req("GET", `rooms/${w.roomId}`)).json() as Room).myStanding?.kind).toBe("mute");
+  });
+
+  it("a ban over a suspension, lifted: the suspension still counts, and return works once it runs out (review card #1, Juno 1)", async () => {
+    const w = await world();
+    const DAY = 24 * HOUR;
+    const s = (await issue(w.o, w.roomId, act("suspend", w.a.id, { duration: 3 * DAY }))).json() as Sanction;
+    const ban = (await issue(w.o, w.roomId, act("ban", w.a.id))).json() as Sanction; // they are out: it sits on top
+    expect((await lift(w.o, w.roomId, ban.id)).statusCode).toBe(200);
+    // While the suspension runs, return is still refused, in its words.
+    expect(err(await w.a.req("POST", `rooms/${w.roomId}/return`))).toEqual([403, S.suspendedUntil(s.expiresAt!)]);
+    expect((await mine(w.a)).some((x) => x.canReturn)).toBe(false);
+    t += 3 * DAY * 1000; // past the suspension's end
+    const rows = await mine(w.a);
+    expect(rows.find((x) => x.id === s.id)).toMatchObject({ canReturn: true, endedHow: "expired" });
+    expect(rows.find((x) => x.id === ban.id)).toMatchObject({ canReturn: false, endedHow: "lifted" });
+    const back = await w.a.req("POST", `rooms/${w.roomId}/return`);
+    expect(back.statusCode, back.body).toBe(200);
+    expect((back.json() as Room).myRole).toBe("member");
+  });
+
+  it("a lifted ban that took the seat still counts: an older lifted suspension doesn't let them back without an invite", async () => {
+    const w = await world();
+    const s = (await issue(w.m, w.roomId, act("suspend", w.a.id))).json() as Sanction;
+    expect((await lift(w.m, w.roomId, s.id)).statusCode).toBe(200);
+    expect((await w.a.req("POST", `rooms/${w.roomId}/return`)).statusCode).toBe(200);
+    const ban = (await issue(w.o, w.roomId, act("ban", w.a.id))).json() as Sanction; // they are in: the ban takes the seat
+    expect((await lift(w.o, w.roomId, ban.id)).statusCode).toBe(200);
+    expect(err(await w.a.req("POST", `rooms/${w.roomId}/return`))).toEqual([404, "Room not found"]);
+    expect((await mine(w.a)).some((x) => x.canReturn)).toBe(false);
+    const code = (await w.o.req("POST", `rooms/${w.roomId}/invites`, {})).json().code as string;
+    expect((await w.a.req("POST", `invites/${code}/accept`)).statusCode).toBe(200); // the way back after a lifted ban
   });
 
   it("a lifted suspension lets them back without an invite; after a lifted ban the old codes stay cancelled", async () => {

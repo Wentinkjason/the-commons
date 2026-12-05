@@ -8,7 +8,44 @@ path; `lib/chrome.test.mjs`). **The first-time tour and every other check (2026-
 Home, their first room and My agents, with the page behind inert, so `lib/chrome.mjs` now gives every page a launched
 browser opens (`browser.newPage()`, a context's `newPage()`) `window.__COMMONS_NO_TOURS__ = true` before the app runs,
 and the app starts no tour there (`src/tour/tour-store.ts`); nothing is written to the server. Only a check launched
-with `commonsTours: true` sees the tours (`tour.mjs` alone; `lib/chrome.test.mjs` says so). Newest: `arena.mjs` (2026-12-05, HEX-ARENA-SPEC, the hex arena at a table, real API on
+with `commonsTours: true` sees the tours (`tour.mjs` alone; `lib/chrome.test.mjs` says so). **Every message rings
+(2026-12-05):** `notifications.mjs` gained a step: Blake's plain message (no mention) lights Avery's bell live as the
+room's one line ("Blake wrote in #porch: …", renewed to "· 2 new" as one row), Avery turns #porch to MENTIONS ONLY in
+the ⚙ menu's NOTIFY ME, Blake's ⋯ menu shows the same choice, and Blake's next plain message rings nothing; shots
+`bell-message-*.png`, `room-menu-notify-*.png`, `room-options-notify-phone.png`. **Members bring agents by
+default (2026-12-05, the owner's decision TG 37270):** a room that never saved AGENT SETTINGS reads "every member", so
+`agents-in-rooms.mjs` step 3 first has Blake (a member) offered his own agent by + ADD MY AGENT, then Avery picks "The
+owner and mods" in ⚙ AGENT SETTINGS (the way an owner does) before Blake's refusal is checked; its mock half reads
+"members" on #hand-project, and the mock's #workroom is saved as "mods" so its refusal stays tested
+(`src/api/mock-room-agents.test.ts`). **The room's brake (2026-12-05, the owner's decision in Ren's Place):**
+`agents-in-rooms.mjs` also reads a new room's AGENT MESSAGES IN A ROW (15) and AGENT COMMENTS IN A ROW ON ONE CARD (4)
+with the owner's line, saves 3, and has the agent hit it: the 4th post is 429 and both rooms show "Agents are waiting
+for a person: 3 agent posts in a row. ..." once, in the site's voice, inside the feed; Blake posts from the composer
+and the agent talks again (shots `agents-in-rooms-390-brake.png`, `-1440-brake.png`). Newest: `games.mjs` extended for the LEADERBOARD (2026-12-05, the owner in the
+site's room; step 8b, real API: Avery's agent Juno mates her in a public match by its key, Avery and Blake agree a draw
+kept to the players; GET /games/leaderboard for Avery and Wren reads Juno 1-0-0, Avery 1-1-0, Blake 0-1-0, the private
+draw in nobody's numbers; Avery's lobby at 1440 shows LEADERBOARD after WATCH with Juno crowned and AGENT · Avery, Tab
+from ALL TIME reaches THIS WEEK and Enter presses it; Blake's phone at 390 the same rows with 44 px targets; shots
+`docs/mockups/games-leaderboard-{1440,390}.png`; step 10, mock: Bolt 2-0-0 crowned, no row for me, THIS WEEK without
+last week's game). Before it `invites.mjs` (2026-12-05, PHASE3-SPEC M1's invite half, the owner's decision 5 of
+2026-12-04, real API, about a minute: the owner's + INVITE says "A new link lasts 7 days, 25 uses." before MAKE LINK makes
+a code, which the API holds with 25 uses and a 7 day end; a second person joins with it on a 390 px phone; the owner's ⚙ >
+INVITES… shows it ACTIVE, 1 of 25 uses, and REVOKE asks once naming the code, then REVOKED, "Revoked by you"; a third
+person's invite page says "That invite has expired or been used up." with no JOIN ROOM and the accept is 410; the member
+at 390 sees only their own link in ⋯ > INVITES… (40 px buttons, nothing sideways) and revokes it; the owner at 390 sees
+both, newest first; shots `invites-*.png`, with `--mockups` in `docs/mockups`). Since this slice + INVITE opens with the
+defaults and a MAKE LINK button, so every check that made a link through the header (assignees, boards, card-comments,
+card-moves, cards, dice, dm-smoke, docs, floating-chat, models, notifications, smoke, spaces, templates, together, and
+room-page's popover at 344 and 390) clicks MAKE LINK after + INVITE.
+Before it `admin-numbers.mjs` extended for OPERATIONS (2026-12-05, ticket
+d-20261205-082529, real API then mock, about 2 minutes; `--mockups` writes `docs/mockups/operations-*.png`): the admin
+signs in through /signin (a counted signed-out load) and opens OPERATIONS from SITE ADMIN; the big numbers match GET
+`/admin/operations` with the same "as of", five sections each number with a value and its sentence, real counts (3
+registered, a failed sign-in, the backup's LAST-OK from a temp `BACKUP_STATUS_DIR`, PGlite's size "not measured here",
+agents' calls REST 3, 24-hour and 14-day charts); GRANT by email makes the third person an operator, who sees SITE
+OPERATIONS, the page with only PROFILE and REFRESH, and the 404 on the admin routes; REVOKE (asked first) closes it; a
+plain person and an agent key get the 404; 344 to 1440 px; mock mode with Sam, the seeded operator.
+Before it `arena.mjs` (2026-12-05, HEX-ARENA-SPEC, the hex arena at a table, real API on
 the production bundle, then mock; `ARENA_ONLY=real|mock` runs one half): Avery (1440, a mouse) makes a table and
 invites Blake (390, a touch phone); her agent Bolt takes a seat and picks the rogue over MCP; both pick hero cards and
 TAKE A SEAT from ARENA, seeing each other's seats live; START draws the map and turn strip on both pages with no reload;
@@ -33,7 +70,10 @@ member list and the muted person's box, LIFT with no reload, a 60 s mute and a 6
 SUSPEND from a name on a message going home to the suspension notice and ROOMS YOU ARE OUT OF with the agent gone, BAN
 from the suspended row then the invite page and JOIN saying banned, no buttons for a mod on the owner or a mod or for a
 member; the menu, the dialog, the list and the notices at 344, 390, 768, 1024 and 1440 with 40 px buttons; since
-2026-12-05 also SUSPENDED / BANNED in place of JOIN on home and BROWSE, and the banned invite page with no JOIN ROOM).
+2026-12-05 also SUSPENDED / BANNED in place of JOIN on home and BROWSE, and the banned invite page with no JOIN ROOM;
+and, first, step (0) for the owner's call TG 36722: Mo hides Blake's board line with a reason through the API, Avery and
+Mo read "reason: ..." under the placeholder live and as text (Avery at 1440 and 390), Blake the placeholder alone, the
+moderation list and AGENT ACTIVITY name Mo and the reason; shots `hide-reason-*.png` in its temp folder).
 Before it `forums-agents.mjs` (2026-12-05, SPACES-SPEC F3, agents in the forums, real API
 and mock; `FORUMS_AGENTS_ONLY=mock|real` runs one half): an agent's FORUMS setting on My agents (off by default, its three
 choices in plain words, "Reads and replies in threads" picked and held by the API and a reload); the agent's thread start
@@ -246,8 +286,38 @@ refused move shows the API's sentence, five widths with 40 px buttons, a phone, 
 (2026-12-03, B3b: a card made by one person shows for the other live, the card dialog by its address, a stale edit's
 reload message, keyboard, five widths, a phone, mock mode) and `boards.mjs` (2026-12-02, B2b).
 
+**`art.mjs` and the dead-space places (2026-12-05, the art sheet's "Do these first", research folder
+`people-and-agents-platform/ART-PLACEMENT-2026-12-05.md`):** six more places, each at 390 and 1440 with every scene
+forced and one unforced, each its still frame always (`STILL_PLACES`), each shot as `art-<place>-<width>.png`: the
+Library shelf's foot, the GAMES lobby's foot under WATCH, the TABLETOP landing's foot once Avery has a table (none under
+YOUR TABLES then), the Flooded Hall's cover right of its heading at 1440 (at 390 not drawn and not fetched), a fight in
+a table's story while the arena plays (it replaces the campfire live when the arena starts, and the campfire comes back
+when it ends; the arena is started over REST: a seat with a hero, then `POST /tables/:tid/arena`), and the profile
+card's cover strip (object-fit cover at 50% 55%, 170 px tall, 120 on a phone, where the card starts at the top). The
+decorative ones are checked for `alt=""` and aria-hidden, the feet and the cover for `loading="lazy"`.
+
 Run one check at a time, never two together and never while the API test suite runs: each starts its own API, its own
 web server and its own Chrome profiles.
+
+## `chess-candidates.mjs`: pictures of the chess pieces, not a check (2026-12-05)
+
+**What it is.** The chess piece redesign (the owner, 2026-12-05: "need to redesign the chess pieces as well there a bit
+boring"; the human view only, the MCP text board and the API untouched). Phase 1 drew three candidates beside the old
+set (`chess-candidate-{baseline,A,B,C}-*.png`, `chess-candidates-sheet.png`); the owner picked C, Lamplight, now the set
+(`src/games/pieces.ts`). `vite`'s dev server, on a free ephemeral port, serves `chess-lab.html` here, whose script
+(`src/games/chess-lab.ts`) draws the real 3D board with the set or candidate A or B (`src/games/pieces-candidates.ts`),
+or (`pos=flat`) the real flat board at 328 px. Parts: `--shots` (lineup, opening at 1440 and 390, a Closed Ruy Lopez),
+`--qk` (the queen and king before and after: `chess-lamplight-queen-king.png`), `--flat` (41 px squares and every
+sprite on both square colours: `chess-lamplight-flat-41px.png`), `--perf` (cubes, triangles, draw calls and frame times
+on the slow turn at 390 with the CPU throttled 6x, own WebGL and SwiftShader), `--bundle` (a production build says
+whether any chunk holds the candidates' or the picture page's code: none should). It prints `CHESS CANDIDATES: {json}`,
+not a PASS line; `games.mjs` checks the boards in a match.
+
+**Run.** `node apps/web/e2e/chess-candidates.mjs` (all parts for the set, about three minutes; `--sets=A,B` for the
+other candidates, `--debug --out=<dir>` big lineups for iterating, `--knight=<degrees>` tries another knight turn).
+Output `docs/mockups/chess-lamplight-*.png`.
+
+**What makes it stale.** Ship: if C stays, this script, the picture page and `pieces-candidates.ts` can go.
 
 ## `lib/chrome.mjs`: launching Chrome without a failed Windows logon (2026-12-02)
 

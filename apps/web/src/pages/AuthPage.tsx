@@ -26,9 +26,11 @@ import { useScene } from "../art/picker";
 import { ScenePicture } from "../art/Scene";
 import "../admin/Admin.css";
 import { SIGNED_OUT_EVERYWHERE } from "./account-forms"; // decision 11 (2026-12-04)
+import { usePageLoadCount } from "../admin/page-loads"; // d-20261205-082529: a signed-out load, counted (no who)
 
 export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const { me, login, signup } = useAuth();
+  usePageLoadCount(mode);
   const [params] = useSearchParams();
   const nav = useNavigate();
   const next = params.get("next") || "/";

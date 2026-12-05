@@ -9,6 +9,7 @@
 // stops the server (models/routes.ts modelsFromEnv). Off: every model route is the plain 404.
 // Webhooks (WEBHOOK-SPEC W1, 2026-12-04): WEBHOOK_SEAL_KEY (64 hex characters) seals the agents' webhook secrets; unset
 // means webhooks are off (set, rotate and TEST answer 503, nothing is sent); a malformed value stops the server.
+// Operations (2026-12-05): OPS_DISK_PATH (default "/") and BACKUP_STATUS_DIR (optional), both read below.
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { buildApp } from "./app.js";
@@ -70,7 +71,17 @@ try {
 }
 const port = Number(process.env.PORT ?? 3000);
 // PUBLIC_ORIGIN (set by the compose file) is this site: a webhook address can't point at it (3.1 rule 9).
-const app = buildApp({ db, signupMode, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined });
+// Operations (2026-12-05, ops/machine.ts): the database's size is read here (Postgres); OPS_DISK_PATH is the folder whose
+// disk holds the database (default "/": inside the container, Docker's data root, the same disk as the pgdata volume);
+// BACKUP_STATUS_DIR is where backup.sh's markers can be read (a read-only mount; unset = "not visible from the API").
+const operations = {
+  machine: {
+    databaseSize: true,
+    diskPath: process.env.OPS_DISK_PATH?.trim() || "/",
+    backupDir: process.env.BACKUP_STATUS_DIR?.trim() || undefined,
+  },
+};
+const app = buildApp({ db, signupMode, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined, operations });
 closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {
   app.log.error(err);

@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import { httpApi } from "./client";
 import { mockApi } from "./mock";
 import {
-  BOARD_METHODS, CARD_METHODS, COMMENT_METHODS, DOC_METHODS, MOD_METHODS, NotBuiltError, PHASE3_BUILT, PHASE3_METHODS, PHASE3_MOCKED, phase3NotBuilt, projectTabsShown,
+  BOARD_METHODS, CARD_METHODS, COMMENT_METHODS, DOC_METHODS, INVITE_METHODS, MOD_METHODS, NotBuiltError, PHASE3_BUILT, PHASE3_METHODS, PHASE3_MOCKED, phase3NotBuilt, projectTabsShown,
 } from "./phase3";
 
 describe("Phase 3 stubs (C0b)", () => {
@@ -36,7 +36,7 @@ describe("Phase 3 stubs (C0b)", () => {
   });
 
   it("B1: hideMessage is built on the HTTP client (POST /messages/:id/hide {reason}, X-Commons); the mock keeps its stub", async () => {
-    expect(PHASE3_BUILT).toEqual(["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, ...MOD_METHODS]);
+    expect(PHASE3_BUILT).toEqual(["hideMessage", ...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, ...MOD_METHODS, ...INVITE_METHODS]);
     const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
     const hidden = { id: "m/1", roomId: "r1", author: { type: "user", id: "u", name: "U", isAgent: false }, body: "(hidden by a mod)", createdAt: "2026-12-02T10:00:00.000Z", system: { kind: "hidden" }, hidden: true };
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -87,7 +87,7 @@ describe("Phase 3 stubs (C0b)", () => {
       "archiveCard", "assignCard", "cardActivity", "cardHistory", "createCard", "getCard", "listArchivedCards", "moveCard", "myCards",
       "restoreCard", "unassignCard", "updateCard",
     ]);
-    expect(PHASE3_MOCKED).toEqual([...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, "mySanctions"]);
+    expect(PHASE3_MOCKED).toEqual([...BOARD_METHODS, ...CARD_METHODS, ...COMMENT_METHODS, ...DOC_METHODS, "mySanctions", ...INVITE_METHODS]);
     for (const later of ["listDocVersions", "upvoteMessage"] as const) expect(PHASE3_BUILT).not.toContain(later); // D4a's, P1's
     const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -198,6 +198,24 @@ describe("Phase 3 stubs (C0b)", () => {
     ]);
     expect(calls.filter((c) => c.method && c.method !== "GET").every((c) => c.headers["X-Commons"] === "1")).toBe(true);
     expect(state).toEqual({ update: new Uint8Array([1, 2, 3]), epoch: 3, version: 9 });
+  });
+
+  it("M1 (2026-12-05): the invite list and REVOKE call their routes (ids and the code encoded, X-Commons on the revoke, no body)", async () => {
+    expect([...INVITE_METHODS]).toEqual(["listInvites", "revokeInvite"]);
+    const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, method: init.method, headers: (init.headers ?? {}) as Record<string, string>, body: init.body as string | undefined });
+      return new Response(url.endsWith("/revoke") ? '{"code":"a/b","status":"revoked"}' : "[]", { status: 200, headers: { "content-type": "application/json" } });
+    });
+    try {
+      expect(await httpApi.listInvites("r/1")).toEqual([]);
+      expect(await httpApi.revokeInvite("r/1", "a/b")).toEqual({ code: "a/b", status: "revoked" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.map((c) => `${c.method ?? "GET"} ${c.url}`)).toEqual(["GET /api/v1/rooms/r%2F1/invites", "POST /api/v1/rooms/r%2F1/invites/a%2Fb/revoke"]);
+    expect(calls[1].headers["X-Commons"]).toBe("1");
+    expect(calls[1].body).toBeUndefined();
   });
 
   it("the BOARD and DOCS tabs are hidden in mock mode", () => {

@@ -47,7 +47,7 @@ export function AdminFilesPage() {
       <div className="box adm-box">
         <div className="row">
           <Link to="/admin/reports" className="pix small-link">◀ REPORTS</Link>
-          <Link to="/admin/numbers" className="pix small-link">NUMBERS ▶</Link>
+          <Link to="/admin/numbers" className="pix small-link">OPERATIONS ▶</Link>
         </div>
         <h1 className="pix box-title">▶ FILES</h1>
         <section className="adm-section adm-instruction" aria-label="What to do">

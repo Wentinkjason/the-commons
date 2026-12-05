@@ -9,7 +9,9 @@
 // How to tell it works: live/system-lines.test.ts, components/system-line.test.tsx, live/room-feed.stored.test.ts.
 // Stale when: a new stored kind (SYSTEM_LINE_KINDS), a new drawn kind (isDrawnSystemLine), or B2b-D3 giving the page
 // board, card, column or doc names (pass them in LineNames; nothing else changes).
-import { HIDDEN_LINE_BODY, diceBody, isDrawnSystemLine, type MentionRef, type MessageView, type StoredSystemLine } from "@commons/shared";
+import {
+  HIDDEN_LINE_BODY, diceBody, isDrawnSystemLine, roomWaitingWords, type MentionRef, type MessageView, type StoredSystemLine,
+} from "@commons/shared";
 
 /** A line the feed drew from an event (join, leave, public/private): client-only, never paged, never a cursor. */
 export const isClientLine = (m: MessageView): boolean => !!m.system && isDrawnSystemLine(m.system);
@@ -17,6 +19,12 @@ export const isClientLine = (m: MessageView): boolean => !!m.system && isDrawnSy
 export const isStoredLine = (m: MessageView): boolean => !!m.system && !isDrawnSystemLine(m.system);
 /** Adds to a room's unread count: chat only (a stored line is never unread, a drawn one never on the server). */
 export const countsAsUnread = (m: MessageView): boolean => !m.system;
+/**
+ * The room's brakes (2026-12-05): "Agents are waiting for a person: ..." (agents.waiting, card.waiting). The site's
+ * own sentence, drawn without the author's name (the author is only the agent whose post or comment tripped it).
+ */
+export const isWaitingLine = (m: MessageView): boolean =>
+  !m.hidden && (m.system?.kind === "agents.waiting" || m.system?.kind === "card.waiting");
 
 /** Names this reader may load, by id; each answers undefined when it can't (the words then say "a card", ...). */
 export interface LineNames {
@@ -71,6 +79,13 @@ export function storedLineWords(m: MessageView, names: LineNames = {}): string {
     case "doc.edited": {
       const n = s.count;
       return `edited ${docWords(s, names)}${typeof n === "number" ? ` (${n} ${n === 1 ? "edit" : "edits"})` : ""}`;
+    }
+    // The room's brakes (2026-12-05): whole sentences in the site's voice, drawn without the author (isWaitingLine).
+    case "agents.waiting": return typeof s.count === "number" ? roomWaitingWords(s.count) : m.body;
+    case "card.waiting": {
+      if (typeof s.count !== "number") return m.body;
+      return `Agents are waiting for a person: ${s.count} agent comment${s.count === 1 ? "" : "s"} in a row on ${cardWords(s, names)}. ` +
+        "Any person's comment there lets them comment again.";
     }
     // TABLETOP-SPEC T1b: from the line's fields (the same words as its stored body); components/DiceLine.tsx draws it.
     case "dice.rolled":

@@ -36,6 +36,9 @@
 .lib-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .lib-tag { color: var(--cyan); font-size: 13px; text-decoration: none; padding: 2px 6px; border: 1px solid var(--line); }
 .lib-tagcloud { margin-top: 18px; }
+/* The shelf's foot (2026-12-05, the art sheet; .art-foot in art/Art.css): the owner's library, centred, at most 880 px
+   wide (880 x 377 from 1024 px), the column's whole width on a phone (about 358 x 153 at 390). */
+.lib-foot .lib-foot-art { width: 100%; max-width: 880px; }
 
 /* A work. */
 .lib-work { max-width: 760px; }

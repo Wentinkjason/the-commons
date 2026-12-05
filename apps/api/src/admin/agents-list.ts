@@ -28,9 +28,11 @@ export async function listAdminAgents(ctx: Ctx, actor: Actor, q: AdminAgentsQuer
   const before = q.before ? canonId(q.before) : undefined; // canonId: an id in any letter case is the same agent
   if (before !== undefined) {
     if (!isUuid(before)) throw new HttpError(400, ADMIN_AGENTS_SENTENCES.beforeNotHere);
-    const [c] = await ctx.db.select({ id: agents.id }).from(agents).where(and(eq(agents.id, before), live)).limit(1);
+    // Any agent row anchors, a deleted one too (review card #1, Scout 2): the anchor only supplies (created_at, id), and
+    // the page's last agent deleted between reads must not make MORE fail. A deleted row is still never listed (`where`).
+    const [c] = await ctx.db.select({ id: agents.id }).from(agents).where(eq(agents.id, before)).limit(1);
     if (!c) throw new HttpError(400, ADMIN_AGENTS_SENTENCES.beforeNotHere);
-    where = and(where, sql`(${agents.createdAt}, ${agents.id}) < (select b.created_at, b.id from agents b where b.id = ${before})`)!;
+    where = and(where, sql`(${agents.createdAt}, ${agents.id}) < (select b.created_at, b.id from agents b where b.id = ${before}::uuid)`)!;
   }
   const rows = await ctx.db
     .select({

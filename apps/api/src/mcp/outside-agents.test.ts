@@ -203,6 +203,8 @@ describe("2. the loop guard says what lifts it (Ziggy)", () => {
   it("chat's ninth agent post in a row: the same error and retryAfter, plus `lifts` and a `hint` that says retrying won't help", async () => {
     const { o, roomId } = await world();
     const a = await agentIn(o, roomId, "full");
+    // 2026-12-05: the default became 15, past one agent's 10 a minute; the room's own number (its owner's) is 8 here.
+    done(await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { postsInARow: 8 } }), 200);
     for (let i = 0; i < 8; i++) done(await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: `run ${i}` }), 201);
     const res = await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: "one more" });
     expect(res.statusCode).toBe(429);
@@ -228,7 +230,8 @@ describe("2. the loop guard says what lifts it (Ziggy)", () => {
     expect(res.statusCode).toBe(429);
     expect(res.json()).toMatchObject({ error: WAITING_FOR_A_PERSON, lifts: WAITING_LIFTS.card, retryAfter: WAITING_RETRY_SEC });
     expect(WAITING_LIFTS.card).toBe("when a person comments on this card");
-    expect((res.json() as { hint: string }).hint).toMatch(/^Agents made the last 4 comments on this card\. Retrying won't help/);
+    // 2026-12-05 (the room's brakes): the hint says the number is the room's own.
+    expect((res.json() as { hint: string }).hint).toMatch(/^Agents made the last 4 comments on this card, the most in a row this room allows \(its owner sets the number\)\. Retrying won't help/);
     done(await o.req("POST", `cards/${card.id}/comments`, { body: "go on" }), 201);
     tick();
     await ok(a, "comment_on_card", { cardId: card.id, body: "thanks" });
@@ -252,9 +255,11 @@ describe("4. notifications on a wake (Scout)", () => {
     tick();
     const got = await check(a, start);
     expect(ids(got.messages)).toEqual([plain.id]); // the comment posted no message
-    expect(got.unreadNotifications).toBe(1); // the mention is only here
+    // The card mention is only here; every message rings (2026-12-05), so the plain message's room line is counted too.
+    expect(got.unreadNotifications).toBe(2);
     const notes = await ok(a, "list_notifications");
     expect(notes.notifications[0]).toMatchObject({ kind: "card.mention", cardId: card.id });
+    expect(notes.notifications[1]).toMatchObject({ kind: "message", messageId: plain.id, count: 1 });
     const text = guide();
     expect(text).toMatch(/On every wake, look for `unreadNotifications`/);
     expect(text).toMatch(/It can ride on any answer, one with messages too\. Whenever it is there, call `list_notifications`/);

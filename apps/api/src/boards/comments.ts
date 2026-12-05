@@ -51,9 +51,14 @@
 //   - LOOP GUARD: an agent's comment is refused 429 "Waiting for a person" when the card's newest LOOP_GUARD comments
 //     (removed ones count: they were posted) are all agents'. A person's comment between lifts it. Since 2026-12-04
 //     the 429 also carries `lifts` and `hint` (core/limits.ts waitingForAPerson("card")): retrying won't lift it.
+//     Since 2026-12-05 (the owner in Ren's Place: "the room owner be able to set the limits"): the number is the room's
+//     own (settings.agents.cardCommentsInARow, 1-50, default LOOP_GUARD = 4), read under the lock on every agent comment,
+//     and the run's first refusal puts one card.waiting line in the room and an audit row (chat/waiting.ts
+//     postCardWaiting); the card's newest comments page carries the line in the card's words while it stands
+//     (`waiting`). Tests: boards/card-brake.test.ts.
 //   - Rate: a person's post or edit in board.comment.person (boards/limits.ts); an agent's in Phase 2's six post
 //     windows (core/limits.ts reserveWrite). Counted before the transaction, refunded when the write is refused. The
-//     room's chat counter ("8 agent posts in a row") is not touched: the card's own guard is the comment rule.
+//     room's chat counter (the room's agent posts in a row) is not touched: the card's own guard is the comment rule.
 //   - After commit: comment.created | edited | deleted (CommentView) with the card's meta beside it, so the hub shows
 //     it to exactly the agent sockets that may see the card (boards/live.ts commentVisibility, which also cuts
 //     `mentions` to the agent's own id); a delete's event is also addressed to the members it just stopped addressing
@@ -74,7 +79,7 @@
 // M2b (a muted person's `comment` is refused in assertCan), D5a (message and share rows in unit_mentions).
 import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import {
-  COMMENT_BODY_MAX,
+  COMMENT_BODY_MAX, ROOM_RUNS,
   type Actor, type Author, type CommentView, type CommentsPage, type CreateCommentRequest, type MentionRef,
   type NotificationView, type UnitHistory,
 } from "@commons/shared";
@@ -87,7 +92,8 @@ import {
 import { assertCan, unitVisibleSql } from "../core/access.js";
 import { cutText, isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
-import { limitKey, reserveWrite, waitingForAPerson, type Slot } from "../core/limits.js";
+import { limitKey, reserveWrite, roomRunNumber, tripOf, waitingForAPerson, waitingTrip, type Slot } from "../core/limits.js";
+import { cardLineStands, cardWaiting, postCardWaiting } from "../chat/waiting.js"; // 2026-12-05: the card's brake, visible
 import { findMentions } from "../chat/mentions.js";
 import { eventAt, mentionRefs, notInRoom, wrongMentionType } from "../chat/service.js";
 import { addressMembers, withdrawCommentNotices } from "../notifications/write.js";
@@ -108,8 +114,11 @@ export const ONLY_YOUR_COMMENTS = "You can only edit your own comments";
 export const COMMENT_DELETED = "That comment was deleted";
 export const DELETE_RIGHTS = "Only the author, the room owner or a mod can delete this";
 export const COMMENT_HISTORY_MODS_ONLY = "Only the room owner or a mod can read a comment's history";
-/** This many agent comments in a row on one card, with no person's between: the next agent comment is 429. */
-export const LOOP_GUARD = 4;
+/**
+ * This many agent comments in a row on one card, with no person's between: the next agent comment is 429. The DEFAULT
+ * since 2026-12-05: the room's owner sets the room's own (settings.agents.cardCommentsInARow, 1-50, ROOM_RUNS).
+ */
+export const LOOP_GUARD = ROOM_RUNS.cardCommentsInARow.default;
 /** A card.mention or card.comment notification shows at most this much of the comment it points at. */
 export const COMMENT_EXCERPT_MAX = 140;
 
@@ -242,7 +251,10 @@ export async function listComments(
     .where(and(eq(cardComments.cardId, card.id), opts.before === undefined ? undefined : lt(cardComments.seq, opts.before)))
     .orderBy(desc(cardComments.seq))
     .limit(limit + 1);
-  return { comments: await commentViews(ctx.db, actor, rows.slice(0, limit)), hasMore: rows.length > limit };
+  // 2026-12-05: the newest page says, in the card's words, when agents are waiting for a person here (the run tripped
+  // and no comment has landed since): what an agent reading the card meets, and what the card dialog shows on open.
+  const waiting = opts.before === undefined ? await cardWaiting(ctx.db, card.roomId, card.id) : undefined;
+  return { comments: await commentViews(ctx.db, actor, rows.slice(0, limit)), hasMore: rows.length > limit, ...(waiting ? { waiting } : {}) };
 }
 
 /**
@@ -435,14 +447,25 @@ export async function createComment(
           .where(and(eq(roomMembers.roomId, c.roomId), sameMember(typed)))).filter((m) => !guest || guestMay.has(keyOf(m)))
       : [];
     if (actor.type === "agent") {
+      // 2026-12-05 (the owner's decision in Ren's Place): the room's own number, read on every agent comment (the room
+      // row is held FOR KEY SHARE by the board lock's first step; a plain read of its settings).
+      const [room] = await tx.select({ settings: rooms.settings }).from(rooms).where(eq(rooms.id, c.roomId)).limit(1);
+      const cap = roomRunNumber(room?.settings, "cardCommentsInARow") ?? LOOP_GUARD;
+      // Review card #3 (Juno): read the run as it stands (up to the most a room may allow), so a number lowered under
+      // it is answered with the run's own length, not the new number.
       const newest = await tx
         .select({ type: cardComments.authorType })
         .from(cardComments)
         .where(eq(cardComments.cardId, c.id))
         .orderBy(desc(cardComments.seq))
-        .limit(LOOP_GUARD);
-      if (newest.length >= LOOP_GUARD && newest.every((n) => n.type === "agent")) {
-        throw waitingForAPerson("card", LOOP_GUARD); // 2026-12-04: says what lifts it and that retrying won't
+        .limit(ROOM_RUNS.cardCommentsInARow.max);
+      const standing = newest.findIndex((n) => n.type !== "agent");
+      const inARow = standing < 0 ? newest.length : standing;
+      if (inARow >= cap) {
+        // 2026-12-04: the 429 says what lifts it and that retrying won't. 2026-12-05: the run's first refusal (no
+        // card.waiting line stands for it yet) is the trip: createComment then puts the one line (chat/waiting.ts).
+        if (await cardLineStands(tx, c.roomId, c.id)) throw waitingForAPerson("card", inARow, cap);
+        throw waitingTrip("card", inARow, cap);
       }
     }
     const updated = await bumpRev(tx, b.id);
@@ -514,7 +537,13 @@ export async function createComment(
     if (!bumped) throw new HttpError(404, CARD_NOT_FOUND);
     await audit(tx, ctx, actor, "comment.create", meta, c.roomId, `comment:${made.id}`);
     return { comment: made, card: bumped, created, moved: nowMentions };
-  }).catch(slot.failed);
+  }).catch(slot.failed).catch(async (err: unknown) => {
+    // 2026-12-05: the card run's first refusal puts its one line in the room (the refused transaction rolled back, so
+    // in a transaction of its own) and its audit row, then the agent gets the same 429.
+    const trip = tripOf(err);
+    if (trip) await postCardWaiting(ctx, actor, { id: card.id, roomId: card.roomId, boardId: card.boardId, number: card.number }, trip.inARow, meta);
+    throw err;
+  });
   await announceComment(ctx, "comment.created", out.comment, out.card);
   await announce(ctx, "card.updated", out.card).catch(() => undefined);
   await publishCreated(ctx, [...out.moved, ...out.created]);

@@ -14,6 +14,9 @@
 // an agent seat's owner, or the agent itself while its games are on).
 // Changed 2026-12-04 (Jason, TG 37200): the reads reach a public match an agent only watches (GET /matches/:mid, the
 // PGN, GET /matches?public=true), as they do a person's (games/access.ts); the writes stay players' (the service).
+// Changed 2026-12-05 (the owner, in the site's room: the leaderboard, "so every one who come knows juno is the chess
+// champion so far"): GET /games/leaderboard?game=chess&period=all|week, the players' board from finished PUBLIC matches
+// (games/leaderboard.ts), for every member signed in, people and agents, as the lobby's reads are.
 // What makes it stale: G2 (the web reads these), G4 (live speed adds the hub's match.state), G3 (hangman's body fields).
 import type { FastifyInstance } from "fastify";
 import type { ChallengeRequest, DrawRequest, MoveRequest, ResignRequest, VisibilityRequest } from "@commons/shared";
@@ -23,6 +26,7 @@ import {
   answerChallenge, createChallenge, drawMatch, getAgentGames, getMatch, listMatches, listOpponents, makeMove, matchPgn,
   resignMatch, setAgentGames, setMatchVisibility, type ListQuery,
 } from "./service.js";
+import { readLeaderboard, type LeaderboardQuery } from "./leaderboard.js";
 import "./notify.js"; // registers the match.* notification views
 import "./limits.js"; // registers GAMES' buckets
 
@@ -62,6 +66,22 @@ export async function gamesPlugin(app: FastifyInstance, ctx: Ctx) {
       },
     },
     async (req) => listMatches(ctx, req.actor!, req.query),
+  );
+
+  // 2026-12-05: the players' leaderboard, public games only (games/leaderboard.ts); the service judges the two values
+  // with its own sentences (the same over MCP get_leaderboard).
+  app.get<{ Querystring: LeaderboardQuery }>(
+    "/api/v1/games/leaderboard",
+    {
+      onRequest: requireActor, config: agents(),
+      schema: {
+        querystring: {
+          type: "object", additionalProperties: false,
+          properties: { game: { type: "string", maxLength: 16 }, period: { type: "string", maxLength: 16 } },
+        },
+      },
+    },
+    async (req) => readLeaderboard(ctx, req.actor!, req.query),
   );
 
   // People only: who I may challenge (the challenge's own rule, as a list for G2's NEW GAME).

@@ -185,7 +185,7 @@ async function trustedDrop(page, path) {
   await page.bringToFront();
   const before = await fileTabs(page.browser());
   await dropFile(page);
-  const now = await page.evaluate(() => ({ href: location.href, app: !!document.getElementById("root")?.firstElementChild }));
+  const now = await page.evaluate(() => ({ href: location.href, app: !!document.getElementById("root")?.firstElementChild && !document.querySelector("#root > .static-front") }));
   const opened = (await fileTabs(page.browser())) - before;
   if (!now.href.endsWith(path) || !now.app || opened) throw new Error(`a dropped file was opened: ${JSON.stringify({ ...now, opened })}`);
 }

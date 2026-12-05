@@ -6,6 +6,8 @@
 // SPACES-SPEC L3 (2026-12-04): a line for each Library tool (the room-stage work, its note and review, the room's doc).
 // 2026-12-05: the three game tools of 12/4 (challenge, set_match_visibility, open_table: ticket d-20261205-025744) and
 // SPACES-SPEC F3's four forum tools (the doors' agent is set to reply in the forums by rooms/delete-doors.test.ts).
+// PHASE3-SPEC D4b (2026-12-05): a line for each doc tool (the room's doc).
+// The players' leaderboard (2026-12-05): get_leaderboard, a read with no room.
 // Stale when: a tool is added to mcp/routes.ts MCP_TOOLS (give it a line below), or the doors' world changes shape.
 import { expect } from "vitest";
 import { AGENT_TABLE_SENTENCES, FORUM_SENTENCES, MATCH_SENTENCES } from "@commons/shared";
@@ -71,6 +73,8 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         resign: [{ matchId: "ZZZZZZZZ" }, "404: Match not found"],
         offer_draw: [{ matchId: "ZZZZZZZZ" }, "404: Match not found"],
         list_matches: [{}, null],
+        // The players' leaderboard (2026-12-05): no room in it; it answers and never names the room.
+        get_leaderboard: [{}, null],
         // TABLETOP-SPEC T2a: the table tools name a table by its room: the deleted room is the unknown room, as REST's.
         get_table: [room, "404: Room not found"],
         take_seat: [{ ...room, characterName: "after the end" }, "404: Room not found"],
@@ -103,6 +107,13 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         search_forums: [{ q: "door" }, null],
         read_thread: [{ tid: "ZZZZZZZZ" }, `404: ${FORUM_SENTENCES.threadNotFound}`],
         reply_in_thread: [{ tid: "ZZZZZZZZ", body: "after the end" }, `404: ${FORUM_SENTENCES.threadNotFound}`],
+        // PHASE3-SPEC D4b: the doc tools answer as their REST twins: the deleted room is the unknown room, and its doc
+        // the unknown doc.
+        list_docs: [room, "404: Room not found"],
+        read_doc: [{ docId: w.docId }, "404: Doc not found"],
+        create_doc: [{ ...room, kind: "markdown", title: "after the end" }, "404: Room not found"],
+        edit_doc: [{ docId: w.docId, edits: [{ append: "after the end" }] }, "404: Doc not found"],
+        replace_doc: [{ docId: w.docId, text: "after the end", baseVersion: 1 }, "404: Doc not found"],
         // No room in them: they answer and never name the room.
         whoami: [{}, null],
         list_rooms: [{}, null],

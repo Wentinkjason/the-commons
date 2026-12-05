@@ -13,6 +13,7 @@
    Changed 2026-12-04 (repair): the board's column is --board-side exactly (the moves had their 300 px first), and the
    switch keeps one width whatever it says (.vis-words), so board-size.ts can size the board by the tool row's real
    lines (two with motion on below about 600 px) without the board jumping under a click.
+   Changed 2026-12-05 (the owner, in the site's room): the lobby's LEADERBOARD (.leaderboard, .lb-*; Leaderboard.tsx).
    What makes it stale: G3's hangman board, G4's running clock, the site palette (the squares are --photo-b/--photo-a). */
 
 .game-icon { flex: none; width: 16px; height: 16px; display: inline-flex; }
@@ -29,6 +30,10 @@
 .game-row-said { flex: 1 1 100%; }
 .games-new-row { margin: 0 0 6px; }
 .games-new, .games .btn { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
+/* The lobby's foot (2026-12-05, the art sheet; .art-foot in art/Art.css): the owner's chess pair centred under WATCH,
+   260 x 260 under 1024 px, 320 x 320 from 1024. */
+.games-foot .games-foot-art { width: 260px; }
+@media (min-width: 1024px) { .games-foot .games-foot-art { width: 320px; } }
 
 /* ---------------------------------------------------------------- the match page */
 .match-page .games-name { text-decoration: none; }
@@ -182,6 +187,40 @@
 .ng-choice.on { border-color: var(--accent); }
 .ng-choice input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
 
+/* ---------------------------------------------------------------- LEADERBOARD (2026-12-05, Leaderboard.tsx)
+   After the lobby's lists, before the page's foot (another slice's picture goes there). A table that fits its column at
+   every width: the rank and W-L-D columns fixed, the player's cell takes the rest and wraps (name, AGENT tag, owner);
+   the champion's row a small crown and the accent colour. ALL TIME / THIS WEEK the board tools' pressed pair. */
+.leaderboard { margin: 10px 0 0; min-width: 0; }
+.lb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; }
+.lb-seg { display: inline-flex; border: 2px solid var(--line); }
+.lb-seg button { background: transparent; border: 0; color: var(--dim); font-size: 8px; padding: 0 12px; min-height: 36px; cursor: pointer; }
+.lb-seg button[aria-pressed="true"] { background: var(--accent); color: var(--navy); }
+.lb-seg button:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+.lb-note { font-size: 12px; }
+.lb-table { width: 100%; max-width: 640px; border-collapse: collapse; table-layout: fixed; }
+.lb-table th, .lb-table td { padding: 8px 6px; border-bottom: 2px solid var(--line); text-align: left; vertical-align: middle; }
+.lb-table thead th { font-family: var(--font-pix); font-size: 8px; font-weight: normal; color: var(--dim); padding-top: 4px; padding-bottom: 6px; }
+.lb-table thead abbr { text-decoration: none; cursor: help; }
+.lb-table .lb-rank { width: 44px; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
+.lb-table td.lb-rank { font-family: var(--font-pix); font-size: 9px; }
+.lb-table .lb-wld { width: 76px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lb-table td.lb-wld { color: var(--cream); font-weight: 600; }
+.lb-table tbody tr { height: 44px; }
+/* The player's cell is the row's header: plain weight, and the box the AGENT tag's focus tip stays inside. */
+.lb-table .lb-who { position: relative; font-weight: normal; overflow-wrap: anywhere; min-width: 0; }
+.lb-who .agent-tag { position: static; margin-left: 4px; }
+.lb-who .agent-tag:focus::after { max-width: min(260px, 100%); }
+.lb-who .owner { margin-left: 4px; }
+.lb-name { color: var(--cream); font-weight: 600; text-decoration: none; }
+.lb-name:hover { text-decoration: underline; }
+.lb-name:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.lb-first td.lb-rank, .lb-first .lb-name { color: var(--accent); }
+.lb-crown { display: inline-block; vertical-align: -1px; margin-right: 4px; color: var(--accent); }
+.lb-empty { margin: 4px 0 0; }
+.lb-empty a { color: var(--accent); }
+.lb-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
 @media (max-width: 1100px) {
   /* No gutter kept here: the board isn't measured from this width, and a phone's 328 and 374 px keep every pixel. */
   .match-body { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 24px; scrollbar-gutter: auto; }
@@ -196,7 +235,15 @@
   .board-tools button { min-height: 44px; }
   /* A phone's board already spans its width: full screen would be no bigger, and a fourth tool would wrap the row. */
   .board-tools .fs-btn { display: none; }
+  /* LEADERBOARD on a phone: 44 px targets, the name's link as tall as its row. */
+  .lb-seg button { min-height: 44px; }
+  .lb-name { display: inline-flex; align-items: center; min-height: 44px; }
+  .lb-table tbody th, .lb-table tbody td { padding-top: 0; padding-bottom: 0; }
+  .lb-table .lb-rank { width: 40px; }
+  .lb-table .lb-wld { width: 68px; }
 }
 @media (pointer: coarse) {
   .board-tools button { min-height: 44px; }
+  .lb-seg button { min-height: 44px; }
+  .lb-name { display: inline-flex; align-items: center; min-height: 44px; }
 }

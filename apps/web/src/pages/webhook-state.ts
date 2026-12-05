@@ -179,6 +179,7 @@ const KIND_WORDS: Record<WebhookKind, string> = {
   "match.challenge": "challenge",
   "match.turn": "its move",
   "table.turn": "its turn at a table",
+  message: "room message", // every message rings (2026-12-05): its room talked ("room message ×9")
 };
 export const kindWords = (k: string): string => KIND_WORDS[k as WebhookKind] ?? k;
 

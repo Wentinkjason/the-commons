@@ -45,6 +45,8 @@
 // Webhooks (WEBHOOK-SPEC W1, 2026-12-04): webhooks/routes.ts (the owner's five routes) and one WebhookSender
 // (BuildAppOptions.webhooks; app.webhookSender for tests), started at onReady and closed at preClose (its sends in flight
 // cut and recorded first); BuildAppOptions.publicOrigin for the address rule "That address is this site".
+// Operations (2026-12-05, ops/): GET /admin/operations (site admins and operators), the operator grant, POST /visits, the
+// ring buffer's onResponse hook and the visit counter on presence (BuildAppOptions.operations; app.ops for tests).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -88,6 +90,7 @@ import { registerDocsLive } from "./docs/live.js";
 import { DOC_SWEEP_MS, DocStore } from "./docs/store.js";
 import { DOC_LIVE_SWEEP_MS, DocLive, type DocLiveOptions } from "./docs/socket.js";
 import { numbersPlugin, type SiteNumbersCache } from "./beta/numbers.js";
+import { operationsPlugin, opsHooks, opsParts, type OperationsOptions } from "./ops/routes.js";
 import { msClock, realClock, type Clock } from "./core/clock.js";
 import { recordRoutes } from "./core/route-table.js";
 import { expectedMigrations, notReady, READY_URL } from "./core/ready.js";
@@ -251,6 +254,12 @@ export interface BuildAppOptions {
   webhooks?: WebhookSenderOptions;
   /** WEBHOOK-SPEC 3.1 rule 9: this site's address (PUBLIC_ORIGIN; server.ts passes it). A webhook can't point here. */
   publicOrigin?: string;
+  /**
+   * Operations (2026-12-05, ops/routes.ts): `machine` (the database size switch, the disk path, the backup folder:
+   * server.ts and dev-server.ts read OPS_DISK_PATH and BACKUP_STATUS_DIR; buildApp never reads the environment), and for
+   * tests the answer cache, the ring buffer, the visit counter and the flush timer (`flushEveryMs: 0`, none).
+   */
+  operations?: OperationsOptions;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -531,9 +540,15 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(webhooksPlugin, { ctx, sender: webhookSender, publicOrigin: opts.publicOrigin });
     app.addHook("onReady", async () => webhookSender.start(app.log));
     app.addHook("preClose", async () => webhookSender.close());
-    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore, publicOrigin: opts.publicOrigin }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc; F3: the site's origin for a forum reply's links (as forumsPlugin's)
+    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore, publicOrigin: opts.publicOrigin, models: modelsOn }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc; F3: the site's origin for a forum reply's links (as forumsPlugin's); D4b: the doc tools on the same store, models on or off as the docs plugin
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)
+    // Operations (2026-12-05, ops/): GET /admin/operations (site admins and operators), the operator grant, POST /visits;
+    // the ring buffer's onResponse hook and the visit counter on presence (opsHooks, on every route).
+    const ops = opsParts(ctx, presence, opts.operations);
+    app.decorate("ops", ops); // tests read the ring and the visit counter
+    app.register(opsHooks, { ctx, presence, parts: ops, flushEveryMs: opts.operations?.flushEveryMs });
+    app.register(operationsPlugin, { ctx, presence, parts: ops, machine: opts.operations?.machine });
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).
     app.register(adminPlugin, ctx);
     app.register(auditPlugin, ctx);

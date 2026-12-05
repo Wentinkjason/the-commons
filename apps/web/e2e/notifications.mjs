@@ -5,7 +5,11 @@
 // Unlike smoke.mjs it binds NO fixed ports: the API (dev-server.ts on a temp PGlite dir) and `vite preview`
 // (inline config, its own proxy) take free ephemeral ports, so it can run while 3000/5180 serve a live room.
 // Run:   node apps/web/e2e/notifications.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output (a temp folder; with --mockups, docs/mockups): bell-desktop.png, bell-phone.png, bell-mock.png. Prints "BELL PASS" or "BELL FAIL".
+// Every message rings (2026-12-05): B's plain message lights A's bell live as the room's one line (renewed, "· 2 new"); A
+// turns #porch to MENTIONS ONLY in the ⚙ menu and B's next plain message rings nothing; B's ⋯ menu carries the same choice.
+// Output (a temp folder; with --mockups, docs/mockups): bell-desktop.png, bell-phone.png, bell-mock.png, and since
+// 2026-12-05 bell-message-desktop.png, bell-message-phone.png, room-menu-notify-desktop.png, room-menu-notify-phone.png,
+// room-options-notify-phone.png. Prints "BELL PASS" or "BELL FAIL".
 // Works when: it prints BELL PASS. Stale when: the bell's labels/classes change (selectors are .nbell-*).
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
@@ -149,6 +153,7 @@ async function realFlow(base) {
   const roomId = A.page.url().split("/r/")[1];
   if (await A.page.$(".mock-tag")) throw new Error("web app is on the MOCK api");
   await clickText(A.page, "button", "+ INVITE");
+  await clickText(A.page, "button", "MAKE LINK"); // M1 (2026-12-05): the popover says the 7 day / 25 use defaults first
   await A.page.waitForSelector(".invite-link");
   const link = await A.page.$eval(".invite-link", (el) => el.value);
   await A.page.click('button[aria-label="Close"]');
@@ -231,6 +236,80 @@ async function realFlow(base) {
   if (aList.notifications.length !== 0) throw new Error(`A got notifications: ${JSON.stringify(aList)}`);
   log("two more live, MARK ALL READ -> 0; A has none");
 
+  // Every message rings (2026-12-05, the owner: "these chats should ping every member everytime some one talks"): B says
+  // something plain (no mention) and A's bell lights live with the room's line; then A turns #porch down to MENTIONS ONLY
+  // in the room's ⚙ menu, B says something plain again, and A's bell stays quiet.
+  await A.page.setViewport({ width: 1440, height: 900 });
+  await B.page.setViewport({ width: 1440, height: 900 });
+  const bBox = 'textarea[aria-label="Message #porch"]';
+  const bSays = async (t) => {
+    await B.page.waitForSelector(bBox);
+    await B.page.type(bBox, t);
+    await B.page.keyboard.press("Enter");
+    await B.page.waitForFunction((sel, text) => document.querySelector(".feed")?.textContent?.includes(text) && document.querySelector(sel)?.value === "",
+      { timeout: T }, bBox, t);
+  };
+  const framesA = () => A.page.evaluate(() => window.__ws.filter((f) => f.event === "notification.created").length);
+  await bSays("plain words for the porch, nobody named");
+  await waitBadge(A.page, "1");
+  await A.page.click(".nbell-btn");
+  await A.page.waitForSelector(".nbell-item.unread");
+  const aLine = await A.page.$eval(".nbell-item", (el) => el.textContent);
+  if (!aLine.includes("Blake wrote in #porch:") || !aLine.includes("plain words for the porch, nobody named")) throw new Error(`A's line: ${aLine}`);
+  await A.page.screenshot({ path: join(outDir, "bell-message-desktop.png") });
+  // A second plain message renews the same line (one row, "· 2 new"), never a second row.
+  await bSays("and a second one");
+  await A.page.waitForFunction(() => document.querySelector(".nbell-item")?.textContent?.includes("· 2 new"), { timeout: T });
+  if ((await A.page.$$(".nbell-item")).length !== 1) throw new Error("a renewed room line became two rows");
+  await waitBadge(A.page, "1");
+  await A.page.setViewport({ width: 390, height: 844 });
+  await new Promise((r) => setTimeout(r, 300));
+  const aFit = await A.page.evaluate(() => {
+    const p = document.querySelector(".nbell-panel")?.getBoundingClientRect();
+    return p && { left: p.left, right: p.right, w: innerWidth };
+  });
+  if (!aFit || aFit.left < 0 || aFit.right > aFit.w) throw new Error(`A's panel off-screen at 390: ${JSON.stringify(aFit)}`);
+  await A.page.screenshot({ path: join(outDir, "bell-message-phone.png") });
+  log("B's plain message lit A's bell live: 'Blake wrote in #porch: …', renewed to '· 2 new' as one row; bell-message-desktop.png, bell-message-phone.png");
+  // The line opens the room and is read.
+  await A.page.click(".nbell-item");
+  await A.page.waitForFunction(() => !document.querySelector(".nbell-badge"), { timeout: T });
+  // A's ⚙ menu: NOTIFY ME, EVERY MESSAGE checked; MENTIONS ONLY. Looked at at 390 and 1440.
+  await A.page.click('button[aria-label="Room settings"]');
+  await A.page.waitForSelector('[role=menuitemradio][data-notify="all"][aria-checked="true"]');
+  const menuFit = await A.page.evaluate(() => {
+    const p = document.querySelector(".roommenu-pop")?.getBoundingClientRect();
+    return p && { left: p.left, right: p.right, bottom: p.bottom, w: innerWidth, h: innerHeight };
+  });
+  if (!menuFit || menuFit.left < 0 || menuFit.right > menuFit.w) throw new Error(`room menu off-screen at 390: ${JSON.stringify(menuFit)}`);
+  await A.page.screenshot({ path: join(outDir, "room-menu-notify-phone.png") });
+  await A.page.click('[role=menuitemradio][data-notify="mentions"]');
+  await A.page.waitForSelector('[role=menuitemradio][data-notify="mentions"][aria-checked="true"]');
+  await A.page.setViewport({ width: 1440, height: 900 });
+  await new Promise((r) => setTimeout(r, 300));
+  await A.page.screenshot({ path: join(outDir, "room-menu-notify-desktop.png") });
+  const setting = await A.page.evaluate(async (id) => (await fetch(`/api/v1/rooms/${id}`)).json(), roomId);
+  if (setting.myNotify !== "mentions") throw new Error(`A's room after MENTIONS ONLY: ${JSON.stringify(setting)}`);
+  await A.page.keyboard.press("Escape");
+  log("A's ⚙ menu: NOTIFY ME, EVERY MESSAGE -> MENTIONS ONLY (saved: myNotify mentions); room-menu-notify-phone.png, room-menu-notify-desktop.png");
+  // B's own menu (⋯) carries the same group, at every message.
+  await B.page.click('button[aria-label="Room options"]');
+  await B.page.waitForSelector('[role=menuitemradio][data-notify="all"][aria-checked="true"]');
+  await B.page.setViewport({ width: 390, height: 844 });
+  await new Promise((r) => setTimeout(r, 300));
+  await B.page.screenshot({ path: join(outDir, "room-options-notify-phone.png") });
+  await B.page.keyboard.press("Escape");
+  await B.page.setViewport({ width: 1440, height: 900 });
+  // B speaks again: A's bell stays quiet (no frame, no badge, the server's row still read).
+  const before = await framesA();
+  await bSays("plain again, after A chose mentions only");
+  await new Promise((r) => setTimeout(r, 1500));
+  if ((await framesA()) !== before) throw new Error("A got a notification.created after MENTIONS ONLY");
+  if ((await badge(A.page)) !== null) throw new Error("A's badge lit after MENTIONS ONLY");
+  const quiet = await A.page.evaluate(async () => (await fetch("/api/v1/notifications")).json());
+  if (quiet.unread !== 0 || quiet.notifications.filter((n) => n.kind === "message").length !== 1) throw new Error(`A's bell after MENTIONS ONLY: ${JSON.stringify(quiet)}`);
+  log("A at MENTIONS ONLY: B's next plain message rang nothing (no frame, no badge, unread 0)");
+
   const errs = [...A.errors.map((e) => `A ${e}`), ...B.errors.map((e) => `B ${e}`)].filter((e) => !/401 \(Unauthorized\)/.test(e));
   if (errs.length) throw new Error(`browser errors:\n${errs.join("\n")}`);
 }
@@ -263,7 +342,7 @@ let failed = false;
 try {
   await realFlow(await startReal());
   await mockFlow();
-  console.log("BELL PASS: live badge, panel text-not-HTML, phone width, click->room+read, mark all read, mock mode");
+  console.log("BELL PASS: live badge, panel text-not-HTML, phone width, click->room+read, mark all read, every message rings + MENTIONS ONLY, mock mode");
 } catch (e) {
   failed = true;
   console.error("BELL FAIL:", e instanceof Error ? e.stack : e);

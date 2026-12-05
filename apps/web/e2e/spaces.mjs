@@ -292,6 +292,7 @@ async function realFlow(base) {
 
   // 2. Blake joins and posts three while Avery is on Home: WORK reads "Work, 3 unread"; WORK goes back to the room.
   await clickText(A.page, "button", "+ INVITE");
+  await clickText(A.page, "button", "MAKE LINK"); // M1 (2026-12-05): the popover says the 7 day / 25 use defaults first
   await A.page.waitForSelector(".invite-link");
   const link = await A.page.$eval(".invite-link", (el) => el.value);
   await A.page.click('button[aria-label="Close"]');

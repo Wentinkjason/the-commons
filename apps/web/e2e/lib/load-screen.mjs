@@ -15,10 +15,18 @@ import "./chrome.mjs";
 /** Default wait: the gate's own cap is 4 s (LOAD_CAP_MS) plus a 450 ms fade; 15 s covers a slow first build. */
 const WAIT_MS = 15_000;
 
-/** Wait until the app has drawn something and the load screen is not in the page (left, or never shown). */
+/**
+ * Wait until the app has drawn something and the load screen is not in the page (left, or never shown).
+ * "Drawn" means #root's first child is the APP's, not index.html's plain lines for no-script readers (`.static-front`,
+ * 2026-12-05 09facca): those sit in #root until createRoot replaces them, so "#root has a child" alone passed before the
+ * app mounted, and art.mjs clicked a switch that wasn't there yet (ship 35's walk, 16:1x; found by a probe).
+ */
 export async function loadScreenGone(page, timeout = WAIT_MS) {
   await page.waitForFunction(
-    () => !!document.getElementById("root")?.firstElementChild && !document.querySelector(".loadscreen"),
+    () => {
+      const first = document.getElementById("root")?.firstElementChild;
+      return !!first && !first.classList.contains("static-front") && !document.querySelector(".loadscreen");
+    },
     { timeout },
   );
 }

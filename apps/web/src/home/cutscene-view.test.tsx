@@ -95,7 +95,7 @@ describe("the cutscene between spaces", () => {
     expect(curtain()).toBeNull();
   });
 
-  it("WORK to LIBRARY by a link: LIBRARY's picture in the load screen's parts, then the page; under a second", async () => {
+  it("WORK to LIBRARY by a link: LIBRARY's picture in the load screen's parts, then the page; under two seconds", async () => {
     mount("/r/abc");
     await move("/library");
     const c = curtain();
@@ -116,7 +116,7 @@ describe("the cutscene between spaces", () => {
     expect(curtain()?.classList.contains("leaving")).toBe(true); // the load screen's fade
     tick(FADE_MS);
     expect(curtain()).toBeNull();
-    expect(CUT_MIN_MS + FADE_MS).toBeLessThan(1000);
+    expect(CUT_MIN_MS + FADE_MS).toBeLessThan(2000);
   });
 
   it("moving within a space, back and forward, and a replaced address show none", async () => {

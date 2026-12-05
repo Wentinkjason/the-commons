@@ -1,0 +1,33 @@
+/* What: the room's INVITES dialog (RoomInvites.tsx, PHASE3-SPEC M1, 2026-12-05) and the + INVITE popover's defaults line
+   (RoomView.tsx). The site's look: the shared .modal (RoomDelete.css) with an accent border, the pixel font for labels and
+   status tags only, the body font for the code and the words, a 2 px line between rows. Why its own file: the slice stays
+   merge-free of styles.css. How to tell it works: e2e/invites.mjs at 390 and 1440 (no sideways scroll, 40 px buttons on a
+   phone). What makes it stale: styles.css renaming its tokens, .modal or .btn. */
+.modal.room-invites { border-color: var(--accent); max-width: 560px; }
+.room-invites .modal-title { color: var(--accent); }
+.invite-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.invite-row { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 2px solid var(--line); min-width: 0; }
+.invite-row:last-child { border-bottom: 2px solid var(--line); }
+.invite-row-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.invite-code { flex: 1; min-width: 0; font: 15px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--cream); overflow-wrap: anywhere; }
+.invite-row:not(.is-active) .invite-code { color: var(--dim); text-decoration: line-through; text-decoration-color: rgba(169, 166, 196, .5); }
+.invite-status { flex: none; font-size: 7px; line-height: 1; padding: 4px 5px; border: 2px solid currentColor; }
+.invite-status.is-active { color: var(--green); }
+.invite-status.is-used_up, .invite-status.is-expired { color: var(--dim); }
+.invite-status.is-revoked { color: var(--pink); }
+.invite-meta { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+.invite-revoke { align-self: flex-start; padding: 8px 12px; font-size: 8px; min-height: 36px; border-color: var(--pink); color: var(--pink); }
+.invite-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin-top: 4px; border: 2px solid var(--pink); background: rgba(239, 111, 140, .08); }
+.invite-confirm p { font-size: 14px; color: var(--cream); }
+.invite-confirm-btns { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.invite-confirm-btns .btn { padding: 8px 12px; font-size: 8px; min-height: 36px; }
+.invite-empty { font-size: 14px; }
+
+/* The + INVITE popover: what a new link will be, said before it is made. */
+.invite-defaults { margin: 0; font-size: 13px; color: var(--cream); line-height: 1.4; }
+.invite-made { margin: 0; font-size: 12px; color: var(--dim); line-height: 1.4; }
+
+@media (max-width: 760px) {
+  .invite-revoke, .invite-confirm-btns .btn { min-height: 44px; }
+  .modal.room-invites { padding: 14px; }
+}

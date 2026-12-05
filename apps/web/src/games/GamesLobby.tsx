@@ -2,7 +2,12 @@
 // CHALLENGES (to me, each with its terms on its page; from me, waiting), MY MATCHES (being played, then the last ten
 // finished), and WATCH (public matches being played that I'm not in). Rows are MatchRow; empty sections say so.
 // Why: a phone gets the whole lobby without opening the drawer; the rail's list is the same matches in short.
-// How to tell it works: e2e/games.mjs (a challenge lands under CHALLENGES live; WATCH in mock mode).
+// Changed 2026-12-05 (the owner, in the site's room): LEADERBOARD after the lists (games/Leaderboard.tsx), the players'
+// board from finished public games, above the page's foot.
+// Art (2026-12-05, the art sheet): at the foot, under WATCH and the LEADERBOARD, the owner's chess pair (the
+// registry's "games-foot").
+// How to tell it works: e2e/games.mjs (a challenge lands under CHALLENGES live; WATCH and the LEADERBOARD in mock mode;
+// the LEADERBOARD above the foot's picture).
 // What makes it stale: G3 (a game picker: `/games/chess`), the PLAY tab's matches growing a page of their own.
 import { useEffect } from "react";
 import type { Me } from "@commons/shared";
@@ -12,9 +17,11 @@ import { MenuButton } from "../components/Spine";
 import { lobbySections } from "./match-words";
 import { useMatches } from "./match-store";
 import { MatchRow } from "./MatchRow";
+import { Leaderboard } from "./Leaderboard";
+import { Scene } from "../art/Scene"; // the lobby's foot (2026-12-05, the art sheet)
 
 export function GamesLobby({ me, onOpenRooms }: { me?: Me; onOpenRooms: () => void }) {
-  const { mine, watch, error } = useMatches(me?.id);
+  const { mine, watch, error, at } = useMatches(me?.id);
   const s = lobbySections(mine ?? [], watch ?? []);
   const { hash } = useLocation();
   useEffect(() => {
@@ -50,6 +57,11 @@ export function GamesLobby({ me, onOpenRooms }: { me?: Me; onOpenRooms: () => vo
         ) : (
           <div className="ws-list" data-list="watch">{s.watch.map((m) => <MatchRow key={m.id} m={m} />)}</div>
         )}
+        <Leaderboard refresh={at} />
+        {/* The art sheet (2026-12-05, "Do these first" 2): the owner's robot and kid reaching for one king, centred under
+            WATCH and the LEADERBOARD once both lists are in (so it never jumps down under them). Decoration; one picture
+            on the page (the chess game is the cutscene into a match, so it is not used here). */}
+        {mine && watch && <div className="art-foot games-foot"><Scene place="games-foot" className="games-foot-art" lazy /></div>}
       </div>
     </section>
   );

@@ -6,14 +6,17 @@
 //   2. A send ignores proxy variables: a child process started with HTTPS_PROXY pointing at a counting listener and
 //      NODE_USE_ENV_PROXY=1 (which makes Node's GLOBAL https agent use the proxy on Node 24) still posts straight to
 //      the stub through send.ts attempt(), and the proxy hears nothing.
+//   3. (2026-12-05, question 4) The URL's port: attempt() dials 443, 8443 or 10000 as the URL says and writes Host as
+//      `name:port` off 443 (the bare name on it), while the TLS name stays the bare host.
 // Why: if either were wrong, pinning would be a no-op (a second DNS answer decides) or a notice would go through
 // whatever proxy the environment names. Neither can be seen from the code alone.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import net from "node:net";
+import tls from "node:tls";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { HOOKS_CA, HOOKS_CERT, HOOKS_KEY, loopbackListener, StubReceiver } from "../testing/hooks.js";
-import { pinnedLookup, realDial } from "./send.js";
+import { attempt, pinnedLookup, realDial } from "./send.js";
 
 let stub: StubReceiver;
 beforeAll(async () => { stub = await new StubReceiver().start(); });
@@ -54,6 +57,60 @@ describe("the pinned lookup (3.3 step 4), on this Node", () => {
     } finally {
       net.setDefaultAutoSelectFamily(before);
     }
+  });
+});
+
+describe("the URL's port (question 4, 2026-12-05: 443, 8443 or 10000)", () => {
+  it("dials the URL's port (443 when it names none); Host is `name:port` off 443 and the bare name on it; SNI and the certificate stay the name", async () => {
+    for (const [url, port, host] of [
+      ["https://hooks.test:8443/x?token=T", 8443, "hooks.test:8443"],
+      ["https://hooks.test:10000/x", 10000, "hooks.test:10000"],
+      ["https://hooks.test/x", 443, "hooks.test"],
+      ["https://hooks.test:443/x", 443, "hooks.test"],
+    ] as const) {
+      const before = stub.received.length;
+      const targets: { host: string; port: number; address: string }[] = [];
+      const r = await attempt({
+        url, body: "{}", headers: { "content-type": "application/json" },
+        resolve: async () => [{ address: "1.1.1.1", family: 4 }],
+        // A dialer that records what it was asked for and connects the stub: TLS to the stub's port on loopback with the
+        // target's NAME as SNI (the stub's certificate is for hooks.test, so a wrong servername fails the handshake).
+        dial: (t, o) => {
+          targets.push({ host: t.host, port: t.port, address: t.address });
+          const s = tls.connect({ host: "127.0.0.1", port: stub.port, servername: t.host, ca: o.ca, ALPNProtocols: ["http/1.1"] });
+          Object.defineProperty(s, "remoteAddress", { get: () => t.address, configurable: true });
+          return s;
+        },
+        setTimer: (fn, ms) => { const x = setTimeout(fn, ms); return () => clearTimeout(x); },
+        now: Date.now, ca: HOOKS_CA,
+      });
+      expect(r, url).toMatchObject({ status: 200 });
+      expect(targets, url).toEqual([{ host: "hooks.test", port, address: "1.1.1.1" }]);
+      const got = stub.received.slice(before);
+      expect(got, url).toHaveLength(1);
+      expect(got[0].headers.host, url).toBe(host);
+      expect(got[0].url, url).toBe(new URL(url).pathname + new URL(url).search);
+    }
+  });
+
+  it("a test's `port` changes only the TCP port dialed: Host still says the URL's", async () => {
+    const before = stub.received.length;
+    const ports: number[] = [];
+    const r = await attempt({
+      url: "https://hooks.test:8443/y", body: "{}", headers: {}, port: stub.port,
+      resolve: async () => [{ address: "1.1.1.1", family: 4 }],
+      dial: (t, o) => {
+        ports.push(t.port);
+        const s = tls.connect({ host: "127.0.0.1", port: t.port, servername: t.host, ca: o.ca });
+        Object.defineProperty(s, "remoteAddress", { get: () => t.address, configurable: true });
+        return s;
+      },
+      setTimer: (fn, ms) => { const x = setTimeout(fn, ms); return () => clearTimeout(x); },
+      now: Date.now, ca: HOOKS_CA,
+    });
+    expect(r).toMatchObject({ status: 200 });
+    expect(ports).toEqual([stub.port]);
+    expect(stub.received.slice(before)[0].headers.host).toBe("hooks.test:8443");
   });
 });
 

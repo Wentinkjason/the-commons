@@ -85,6 +85,7 @@ function App() {
         <Route path="/u/:id/library" element={<RequireAuth><PersonLibraryPage /></RequireAuth>} />
         <Route path="/agent/:id/library" element={<RequireAuth><AgentLibraryPage /></RequireAuth>} />
         <Route path="/admin/numbers" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />
+        <Route path="/admin/operations" element={<RequireAuth><AdminNumbersPage /></RequireAuth>} />{/* d-20261205-082529: OPERATIONS */}
         <Route path="/admin/files" element={<RequireAuth><AdminFilesPage /></RequireAuth>} />
         <Route path="/admin/agents" element={<RequireAuth><AdminAgentsPage /></RequireAuth>} />
         <Route path="/admin/forums" element={<RequireAuth><ForumAdminPage /></RequireAuth>} />

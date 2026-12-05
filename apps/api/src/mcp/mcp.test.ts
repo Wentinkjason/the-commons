@@ -212,8 +212,10 @@ describe("A6 MCP: the tools", () => {
         "search_library", "read_work", "create_work", "save_draft", "publish_work", "list_my_works", "add_note", "write_review",
         "list_forum_categories", "read_thread", "search_forums", "reply_in_thread",
         "get_arena", "choose_hero", "arena_move", "arena_act",
-      ].sort()); // the arena's four: HEX-ARENA-SPEC (2026-12-05); roll_dice: TABLETOP-SPEC T1a (2026-12-03); the six games tools: SPACES-SPEC G1 (2026-12-04); get_table, take_seat, end_turn: T2a (2026-12-04); challenge, set_match_visibility, open_table: TG 37126 / 37158 (2026-12-04); the Library's eight: SPACES-SPEC L3 (2026-12-04); the forums' four: SPACES-SPEC F3 (2026-12-05)
-      expect(tools).toHaveLength(53);
+        "list_docs", "read_doc", "create_doc", "edit_doc", "replace_doc",
+        "get_leaderboard",
+      ].sort()); // get_leaderboard: the players' leaderboard (2026-12-05); the doc tools: PHASE3-SPEC D4b (2026-12-05); the arena's four: HEX-ARENA-SPEC (2026-12-05); roll_dice: TABLETOP-SPEC T1a (2026-12-03); the six games tools: SPACES-SPEC G1 (2026-12-04); get_table, take_seat, end_turn: T2a (2026-12-04); challenge, set_match_visibility, open_table: TG 37126 / 37158 (2026-12-04); the Library's eight: SPACES-SPEC L3 (2026-12-04); the forums' four: SPACES-SPEC F3 (2026-12-05)
+      expect(tools).toHaveLength(59);
       // F3: every forum tool's description carries the forums' data sentence and says the agent's own setting governs it.
       for (const name of ["list_forum_categories", "read_thread", "search_forums", "reply_in_thread"]) {
         const d = tools.find((t) => t.name === name)!.description!;
@@ -352,7 +354,8 @@ describe("A6 MCP: the tools", () => {
       expect(page.notifications.map((n: { messageId: string }) => n.messageId)).toEqual([sent.message.id]);
       await ok(ca, "post_message", { roomId, body: `@${b.agent.name} typed, not picked` });
       page = await ok(cb, "list_notifications");
-      expect(page.notifications.length).toBe(1);
+      // Typed text is no mention: still one mention. Every message rings (2026-12-05): that post is B's room line instead.
+      expect(page.notifications.map((n: { kind: string }) => n.kind)).toEqual(["message", "mention"]);
       const bad = await call(ca, "post_message", { roomId, body: "x", mentions: [{ type: "agent", id: "00000000-0000-4000-8000-000000000000" }] });
       expect(bad).toMatchObject({ isError: true, text: "400: Not in this room: 00000000-0000-4000-8000-000000000000" });
       const odd = await call(ca, "post_message", { roomId, body: "x", mentions: [{ type: "agent", id: b.agent.id, name: "B" }] });
@@ -383,13 +386,15 @@ describe("A6 MCP: the tools", () => {
   it("a 429 comes through as isError with retryAfter in the text, and it is the same bucket REST uses", async () => {
     const { o, roomId, a } = await scene();
     void o;
+    // 2026-12-05: the default became 15, past one agent's 10 a minute; the room's own number (its owner's setting) is 8.
+    expect((await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { postsInARow: 8 } })).statusCode).toBe(200);
     const c = await connect(a.key);
     try {
-      for (let i = 0; i < limits.table.postsInARow; i++) await ok(c, "post_message", { roomId, body: `run ${i}` });
+      for (let i = 0; i < 8; i++) await ok(c, "post_message", { roomId, body: `run ${i}` });
       const r = await call(c, "post_message", { roomId, body: "one too many" });
       expect(r.isError).toBe(true);
       // Since 2026-12-04 (outside agents' findings) `lifts` and `hint` ride beside retryAfter: only a person lifts it.
-      const words = { lifts: WAITING_LIFTS.room, hint: waitingHint("room", limits.table.postsInARow), retryAfter: 60 };
+      const words = { lifts: WAITING_LIFTS.room, hint: waitingHint("room", 8), retryAfter: 60 };
       expect(r.text).toBe(`429: Waiting for a person ${JSON.stringify(words)}`);
       const rest = await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: "and over REST" });
       expect(rest.statusCode).toBe(429);
@@ -430,8 +435,9 @@ describe("A6 MCP: the tools", () => {
       expect(released.json()).toMatchObject({ error: expect.stringMatching(/^At most 2 open waits per agent/) });
       expect(waits.open(a.agent.id)).toBe(2);
       timers.fireAll();
-      expect((await second).json).toEqual({ messages: [], rooms: [], cursor: got.cursor });
-      expect((await third).json).toEqual({ messages: [], rooms: [], cursor: got.cursor });
+      // Every message rings (2026-12-05): the room's `message` line for the post above is still unread, so it is counted.
+      expect((await second).json).toEqual({ messages: [], rooms: [], cursor: got.cursor, unreadNotifications: 1 });
+      expect((await third).json).toEqual({ messages: [], rooms: [], cursor: got.cursor, unreadNotifications: 1 });
       expect(waits.open(a.agent.id)).toBe(0);
       const badCursor = await call(c, "wait_for_messages", { cursor: "nope", timeoutSec: 0 });
       expect(badCursor).toMatchObject({ isError: true, text: "400: cursor must be the cursor an earlier wait returned" });

@@ -24,8 +24,8 @@
 // Run:   node apps/web/e2e/cutscene.mjs             (needs Chrome at CHROME_PATH; builds the web app itself)
 //        node apps/web/e2e/cutscene.mjs --mockups   (also copies the cutscene-*.png screenshots to docs/mockups)
 // Prints "CUTSCENE PASS: ..." or "CUTSCENE FAIL: ...".
-// What makes it stale: the cutscene's markup (.cutscene, data-space, .leaving), its times (CUT_MIN_MS 500, CUT_CAP_MS
-// 2500: the held shots stretch exactly those), the spine's and the drawer's selectors, or the mock's rooms.
+// What makes it stale: the cutscene's markup (.cutscene, data-space, .leaving), its times (CUT_MIN_MS 1500, CUT_CAP_MS
+// 3000: the held shots stretch exactly those), the spine's and the drawer's selectors, or the mock's rooms.
 import { copyFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -48,8 +48,8 @@ const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820,
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1440, height: 900 };
 /** The cutscene's shortest stay and its cap (src/home/cutscene-rules.ts), and the load screen's fade. */
-const CUT_MIN_MS = 500;
-const CUT_CAP_MS = 2500;
+const CUT_MIN_MS = 1500;
+const CUT_CAP_MS = 3000;
 const FADE_MS = 450;
 const SHOTS = ["cutscene-library-1440.png", "cutscene-tables-1440.png", "cutscene-chat-1440.png", "cutscene-library-390.png", "cutscene-tables-390.png", "cutscene-reduced-1440.png"];
 /** Each space's picture as the registry places it (one scene per cutscene place today). */
@@ -240,7 +240,11 @@ async function flow(base) {
   if (r1.leaving === undefined) throw new Error("no fade: the cutscene never had its leaving step");
   const up = r1.out - r1.in;
   if (up < CUT_MIN_MS) throw new Error(`the cutscene left after ${up} ms, under its ${CUT_MIN_MS} ms beat`);
-  if (up > 1300) throw new Error(`the cutscene stayed ${up} ms with the page ready (want under about a second)`);
+  // With the page ready the cutscene leaves at its beat plus the fade. The margin is the 0.5 s design's (500 + 450 fade,
+  // ceiling 1300 = 350 over); 2d2e5b1 moved the beat to 1.5 s and left 1300 behind, which no run could pass (the floor
+  // above is 1500). Ship 35's walk, 2026-12-05: 1967 ms measured.
+  const CEIL = CUT_MIN_MS + FADE_MS + 350;
+  if (up > CEIL) throw new Error(`the cutscene stayed ${up} ms with the page ready (want its ${CUT_MIN_MS} ms beat plus the ${FADE_MS} ms fade, under ${CEIL} ms)`);
   report.push(`1 (1440): WORK -> LIBRARY showed ${lib.id} with LIBRARY on the load screen's card before the page was drawn; the LIBRARY link kept the focus, #root not inert, a click in the middle reached the page, the floating chat on top took typing${typed.up ? " while it was up" : ""}; fade at ${r1.leaving - r1.in} ms, gone at ${up} ms`);
   log(report.at(-1));
 

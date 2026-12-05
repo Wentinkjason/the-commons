@@ -137,8 +137,11 @@ describe("files on, then off, then on again (one database)", () => {
       expect(byId.get(withPics.id)!.attachments).toHaveLength(2);
       expect(byId.get(picsOnly.id)!.attachments).toHaveLength(1);
       expect(byId.get(withStub.id)!.attachments![0]).toHaveProperty("removed");
-      expect(((await m.req("GET", "notifications")).json() as NotificationsPage).notifications[0]).toMatchObject({ kind: "mention", pictures: 2 });
-      expect(((await bearer(app, agent.key, "GET", "notifications")).json() as NotificationsPage).notifications[0]).toMatchObject({ kind: "mention", pictures: 2 });
+      // Every message rings (2026-12-05): the newest row is now the room's `message` line (the later posts renewed it); the
+      // mention is found by its kind.
+      const mention = (p: NotificationsPage) => p.notifications.find((n) => n.kind === "mention");
+      expect(mention((await m.req("GET", "notifications")).json() as NotificationsPage)).toMatchObject({ kind: "mention", pictures: 2 });
+      expect(mention((await bearer(app, agent.key, "GET", "notifications")).json() as NotificationsPage)).toMatchObject({ kind: "mention", pictures: 2 });
       rowsBefore = await snapshot();
     } finally {
       await app.close();
@@ -183,10 +186,12 @@ describe("files on, then off, then on again (one database)", () => {
       noFiles("MCP read_messages", read.text);
       // The bell: the person's and the agent's mention of the message with two pictures.
       const bell = (await M.req("GET", "notifications")).json() as NotificationsPage;
-      expect(bell.notifications[0]).toMatchObject({ kind: "mention", messageId: withPics.id });
+      expect(bell.notifications.find((n) => n.kind === "mention")).toMatchObject({ kind: "mention", messageId: withPics.id });
       noFiles("the person's bell", bell);
       const agentBell = (await bearer(app, agent.key, "GET", "notifications")).json() as NotificationsPage;
-      expect(agentBell.notifications[0]).toMatchObject({ kind: "mention", messageId: withPics.id });
+      expect(agentBell.notifications.find((n) => n.kind === "mention")).toMatchObject({ kind: "mention", messageId: withPics.id });
+      // The room line, with files off, carries no `pictures` either (noFiles above read the whole bell).
+      expect(bell.notifications.find((n) => n.kind === "message")).toBeDefined();
       noFiles("the agent's bell", agentBell);
       // Edits: the no-op answer, then a changed body (answer and message.edited on the bus and both sockets).
       const same = await O.req("PATCH", `messages/${withPics.id}`, { body: withPics.body });

@@ -190,6 +190,27 @@
       "when": 1796483834836,
       "tag": "0026_hex_arena",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796484365052,
+      "tag": "0027_site_operator",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796485799303,
+      "tag": "0028_hide_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796493302791,
+      "tag": "0029_room_notify",
+      "breakpoints": true
     }
   ]
 }

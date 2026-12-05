@@ -37,8 +37,30 @@
 .num-measures dt { color: var(--cream); font-weight: 600; }
 .num-measures dd { margin: 0; color: var(--dim); overflow-wrap: anywhere; }
 
+/* OPERATIONS (ticket d-20261205-082529): the five sections' numbers, each with its sentence; the 24-hour charts, the
+   tables of things made and of trouble; OPERATORS (site admins). e2e/admin-numbers.mjs checks 344-1440 px. */
+.ops-who { margin: 0; }
+.ops-stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ops-stat { display: flex; flex-direction: column; gap: 4px; border: 2px solid var(--line); padding: 10px; min-width: 0; background: var(--navy); }
+.ops-label { font-size: 7px; color: var(--dim); }
+.ops-value { font: 600 18px/1.25 var(--font-body); color: var(--accent); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ops-sub-line { color: var(--cream); overflow-wrap: anywhere; }
+.ops-what { margin: 0; overflow-wrap: anywhere; }
+.ops-sub { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ops-sub h3 { font-size: 8px; color: var(--cream); margin: 4px 0 0; }
+.num-table th.ops-num { text-align: right; white-space: nowrap; overflow-wrap: normal; width: 1%; padding: 6px 0 6px 12px; }
+.ops-made td, .ops-named td { width: 1%; padding-left: 12px; }
+.ops-named th { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.ops-grant { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.ops-grant .field { min-width: 0; }
+.ops-grant .field input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 40px; }
+.ops-operators .btn { min-height: 40px; }
+.ops-confirm p { margin: 4px 0 8px; overflow-wrap: anywhere; }
+.ops-none { margin: 0; }
+
 @media (max-width: 900px) {
   .num-big { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ops-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   .num-big { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -50,4 +72,7 @@
   .num-row .num-track { grid-area: track; }
   .num-chart { gap: 8px; }
   .num-value { font-size: 18px; }
+  .ops-stats { grid-template-columns: minmax(0, 1fr); }
+  .ops-grant { grid-template-columns: minmax(0, 1fr); }
+  .ops-operators .ops-grant-btn, .ops-operators .ops-revoke { min-height: 44px; } /* beats .ops-operators .btn's 40 */
 }

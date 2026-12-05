@@ -11,7 +11,7 @@ import type {
   AgentPermissions, AgentScope, AgentView, AuditEntry, AuditPage, Author, MessageHistory, MessageRevisionView, MessageView,
   RoomAgentSettings, RoomAgentState, RoomMember, RoomRole, RoomSettingsView, ServerEvent, UpdateRoomAgentRequest,
 } from "@commons/shared";
-import { isDrawnSystemLine } from "@commons/shared";
+import { ROOM_RUNS, isDrawnSystemLine, roomRunOk } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 
 export interface MockRoomLike { id: string; dm?: boolean; myRole: RoomRole; members: RoomMember[]; messages: MessageView[] }
@@ -29,7 +29,12 @@ export interface RoomAgentsDeps {
   requireSession: () => void;
 }
 
-const DEFAULTS: RoomAgentSettings = { policy: "mods", max: 5, maxPerOwner: 2 };
+// The API's AGENT_SETTINGS_DEFAULTS: `members` since the owner's decision of 2026-12-05 (it was `mods`).
+// 2026-12-05: and the room's brakes, ROOM_RUNS' defaults (15 agent posts in a row, 4 agent comments in a row on a card).
+const DEFAULTS: RoomAgentSettings = {
+  policy: "members", max: 5, maxPerOwner: 2,
+  postsInARow: ROOM_RUNS.postsInARow.default, cardCommentsInARow: ROOM_RUNS.cardCommentsInARow.default,
+};
 const DEFAULT_PERMS: AgentPermissions = { post: true, react: true, work: true, scope: "since_join", muted: false }; // C0b: work
 const RANK: Record<AgentScope, number> = { mentions: 0, since_join: 1, full: 2 };
 const isMod = (r: RoomRole) => r === "owner" || r === "mod";
@@ -138,6 +143,9 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
     }
   }
   seed();
+  // #workroom (Sam's room, where I'm a member) is set to "the owner and mods" as its owner chose, so mock mode still
+  // shows a member's + ADD MY AGENT refused with its help (the default lets every member bring one since 2026-12-05).
+  if (d.rooms().some((r) => r.id === "r_work")) settings.set("r_work", { ...DEFAULTS, policy: "mods" });
 
   async function updateRoomSettings(roomId: string, patch: Partial<RoomAgentSettings>): Promise<RoomSettingsView> {
     await d.wait(); d.requireSession();
@@ -148,6 +156,10 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
     for (const k of ["max", "maxPerOwner"] as const) {
       const v = patch[k];
       if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 20)) throw no(400, `agents.${k} must be at most 20`);
+    }
+    for (const k of ["postsInARow", "cardCommentsInARow"] as const) { // the brakes (2026-12-05), as the API's schema
+      const v = patch[k];
+      if (v !== undefined && !roomRunOk(k, v)) throw no(400, `agents.${k} must be from ${ROOM_RUNS[k].min} to ${ROOM_RUNS[k].max}`);
     }
     const next = { ...settingsOf(room.id), ...patch };
     settings.set(room.id, next);
@@ -317,6 +329,7 @@ export function roomAgentsMock(d: RoomAgentsDeps) {
         messageId: msg.id, roomId: room.id, author: clone(msg.author), body: msg.body, createdAt: msg.createdAt, revisions: [],
         ...(msg.agentMentions?.length && !msg.hidden ? { agentMentions: [...msg.agentMentions] } : {}),
         system: clone(msg.system), ...(msg.hidden ? { hidden: true as const } : {}),
+        ...(msg.hidden && msg.hiddenReason ? { hiddenReason: msg.hiddenReason } : {}), // 2026-12-05: mods only read this
       };
     }
     return {

@@ -22,6 +22,9 @@
 // while the row is open to its reader, and nothing else about a file (files/attach.test.ts). Files off after on (owner's
 // decision 2026-12-03, item 6): toViews takes NotificationViewOpts ({files}, from ctx via viewOptsOf) for every builder,
 // and a mention carries no `pictures` while files are off (files/off-views.test.ts).
+// Every message rings (2026-12-05, the owner): kind `message` (notifications/write.ts renewRoomMessageNotices), one row a
+// member a room renewed in place; messageViews below opens it while the reader is in the room and shows the newest
+// message's current text only while the reader may read it (notifications/room-messages.test.ts).
 // Works when: notifications.test.ts and notifications/agents.test.ts pass. Stale when: a new read scope (visibleSql
 // changes with it), or the payload shape written in chat/service.ts changes without this reader changing with it.
 import { and, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
@@ -232,6 +235,86 @@ async function mentionViews(db: Db, rows: NotificationRow[], opts: NotificationV
 }
 
 registerNotificationView("mention", mentionViews);
+
+/**
+ * Every message rings (2026-12-05): `message` rows -> views. A row is OPEN while its reader is still a member of the room
+ * and the room isn't deleted: then `roomId`, `roomName` and `count`, and, from the newest message the row names while
+ * that message is there undeleted and the reader may read it (visibleSql), `messageId`, `by` (current name) and
+ * `excerpt` (its current text; `pictures` beside it as a mention's, while files are on). Otherwise the row is
+ * `closed: true` with nothing else: no text of a room the reader left is ever shown (none is stored either). A row is
+ * never a DM's (postMessage writes none there).
+ */
+async function messageViews(db: Db, rows: NotificationRow[], opts: NotificationViewOpts): Promise<NotificationView[]> {
+  if (!rows.length) return [];
+  const parsed = rows.map((r) => {
+    const p = parsePayload(r.payload);
+    const c = (r.payload as { count?: unknown } | null)?.count;
+    return { ...p, count: typeof c === "number" && Number.isInteger(c) && c > 0 ? c : 1 };
+  });
+  const recipients = rows.map(recipientOf);
+  const userIds = [...new Set(recipients.flatMap((r) => (r?.type === "user" ? [r.id] : [])))];
+  const agentIds = [...new Set(recipients.flatMap((r) => (r?.type === "agent" ? [r.id] : [])))];
+  const roomIds = [...new Set(parsed.flatMap((p) => (p.roomId ? [p.roomId] : [])))];
+  const messageIds = [...new Set(parsed.flatMap((p) => (p.messageId ? [p.messageId] : [])))];
+  const who: SQL[] = [];
+  if (userIds.length) who.push(and(eq(roomMembers.memberType, "user"), inArray(roomMembers.memberId, userIds))!);
+  if (agentIds.length) who.push(and(eq(roomMembers.memberType, "agent"), inArray(roomMembers.memberId, agentIds))!);
+  // `${roomId}:${memberKey}` -> the room's name, where the reader is a member of a room that isn't deleted.
+  const inRoom = new Map<string, string>();
+  if (roomIds.length && who.length) {
+    const rs = await db
+      .select({ roomId: rooms.id, name: rooms.name, memberType: roomMembers.memberType, memberId: roomMembers.memberId })
+      .from(roomMembers)
+      .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt)))
+      .where(and(inArray(roomMembers.roomId, roomIds), or(...who)));
+    for (const r of rs) inRoom.set(`${r.roomId}:${keyOf({ type: r.memberType, id: r.memberId })}`, r.name);
+  }
+  // `${messageId}:${memberKey}` -> the message's current body, where the reader may read it there now.
+  const readable = new Map<string, string>();
+  if (messageIds.length && who.length && inRoom.size) {
+    const ms = await db
+      .select({ id: messages.id, body: messages.body, memberType: roomMembers.memberType, memberId: roomMembers.memberId })
+      .from(messages)
+      .innerJoin(roomMembers, eq(roomMembers.roomId, messages.roomId))
+      .where(and(inArray(messages.id, messageIds), isNull(messages.deletedAt), or(...who), visibleSql("messages", "room_members")));
+    for (const m of ms) readable.set(`${m.id}:${keyOf({ type: m.memberType, id: m.memberId })}`, m.body);
+  }
+  const pictures = new Map<string, number>();
+  if (readable.size && opts.files) {
+    const counts = await db
+      .select({ messageId: files.unitId, n: sql<number>`count(*)::int`.mapWith(Number) })
+      .from(files)
+      .where(and(eq(files.unitType, "message"), inArray(files.unitId, messageIds), eq(files.state, "ready"), isNull(files.heldAt)))
+      .groupBy(files.unitId);
+    for (const c of counts) if (c.messageId && c.n > 0) pictures.set(c.messageId, c.n);
+  }
+  const bodyOf = (i: number) => {
+    const p = parsed[i];
+    const r = recipients[i];
+    return r && p.messageId ? readable.get(`${p.messageId}:${keyOf(r)}`) : undefined;
+  };
+  const authors = await loadAuthors(db, parsed.flatMap((p, i) => (p.by && bodyOf(i) !== undefined ? [p.by] : [])));
+  return rows.map((r, i) => {
+    const p = parsed[i];
+    const reader = recipients[i];
+    const base = baseView(r);
+    const room = reader && p.roomId ? inRoom.get(`${p.roomId}:${keyOf(reader)}`) : undefined;
+    if (room === undefined) return { ...base, closed: true as const };
+    const body = bodyOf(i);
+    const by: Author | undefined = body !== undefined && p.by ? authors.get(keyOf(p.by)) : undefined;
+    return {
+      ...base,
+      roomId: p.roomId,
+      roomName: room,
+      count: p.count,
+      ...(body !== undefined ? { messageId: p.messageId, excerpt: excerptOf(body) } : {}),
+      ...(by ? { by } : {}),
+      ...(body !== undefined && pictures.has(p.messageId!) ? { pictures: pictures.get(p.messageId!)! } : {}),
+    };
+  });
+}
+
+registerNotificationView("message", messageViews);
 
 /** How many of `actor`'s notifications are unread (the bell's number; B6: chat/wait.ts answers it to a waiting agent). */
 export async function unreadCount(db: Db, actor: Actor): Promise<number> {

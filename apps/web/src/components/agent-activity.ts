@@ -43,11 +43,16 @@ export function auditSentence(e: AuditEntry, nameOf: (agentId: string) => string
     case "message.post": return `${who} posted a message`;
     case "message.edit": return `${who} edited a message`;
     case "message.delete": return `${who} deleted a message`;
+    // 2026-12-05 (owner's call TG 36722): a mod hiding a line, with the reason it stored (owner and mods read this list).
+    case "message.hide": return e.reason ? `${who} hid a line: ${e.reason}` : `${who} hid a line`;
     case "member.leave": return `${who} left the room`;
     case "agent.read": return `${who} read the room ${times(e.count)} in these ten minutes`;
     case "agent.denied": return `${who} was refused ${times(e.count)}${status} in these ten minutes`;
-    // Test crew run 3: one code covers every budget, "Waiting for a person" (8 agent posts in a row) included.
-    case "agent.rate_limited": return `${who} hit a limit ${times(e.count)}${status} in these ten minutes (too fast, or waiting for a person to post after 8 agent posts in a row)`;
+    // Test crew run 3: one code covers every budget, "Waiting for a person" (the room's agent posts in a row) included.
+    case "agent.rate_limited": return `${who} hit a limit ${times(e.count)}${status} in these ten minutes (too fast, or waiting for a person to post after the room's number of agent posts in a row)`;
+    // The room's brakes (2026-12-05): the first refusal of a run, `count` the room's number then.
+    case "room.waiting": return `${who} was held: agents are waiting for a person after ${e.count ?? "the room's number of"} agent posts in a row`;
+    case "card.waiting": return `${who} was held on a card: agents are waiting for a person after ${e.count ?? "the room's number of"} agent comments in a row there`;
     default: return `${who}: ${e.action}`;
   }
 }

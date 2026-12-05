@@ -252,23 +252,30 @@ describe("what a delete closes", () => {
     const text = (who: Person) => `@${who.name} the door code is PLATYPUS77`;
     for (const who of [m, p, g]) await post(o, roomId, text(who));
     await post(m, roomId, text(o));
+    // Every message rings (2026-12-05): beside its mention, each member but O has the room's `message` line (the posts
+    // that didn't mention them; the newest is M's); O was mentioned by the only post that wasn't its own.
+    const kinds = (page: NotificationsPage, kind: string) => page.notifications.find((n) => n.kind === kind);
     const open = (await p.req("GET", "notifications")).json() as NotificationsPage;
-    expect(open.notifications[0].roomId).toBe(roomId);
-    expect(open.notifications[0].excerpt).toBe(text(p));
+    expect(kinds(open, "mention")!.roomId).toBe(roomId);
+    expect(kinds(open, "mention")!.excerpt).toBe(text(p));
+    expect(kinds(open, "message")).toMatchObject({ roomId, roomName: name, excerpt: text(o) });
     expect((await del(o, roomId, name)).statusCode).toBe(204);
     for (const who of [o, m, p, g]) {
       const closed = (await who.req("GET", "notifications")).json() as NotificationsPage;
-      expect(closed.notifications.length, who.name).toBe(1); // still listed, as one in a room I can't open
-      expect(closed.notifications[0].roomId).toBeUndefined();
-      expect(closed.notifications[0].excerpt).toBeUndefined();
+      expect(closed.notifications.length, who.name).toBe(who === o ? 1 : 2); // still listed, as rows in a room I can't open
+      for (const n of closed.notifications) {
+        expect(n.roomId, `${who.name} ${n.kind}`).toBeUndefined();
+        expect(n.excerpt, `${who.name} ${n.kind}`).toBeUndefined();
+      }
       expect(JSON.stringify(closed)).not.toContain(name);
       expect(JSON.stringify(closed)).not.toContain("PLATYPUS77");
     }
     expect((await o.req("POST", `rooms/${roomId}/restore`)).statusCode).toBe(200);
     const reopened = (await p.req("GET", "notifications")).json() as NotificationsPage;
-    expect(reopened.notifications[0].roomId).toBe(roomId);
-    expect(reopened.notifications[0].roomName).toBe(name);
-    expect(reopened.notifications[0].excerpt).toBe(text(p));
+    expect(kinds(reopened, "mention")!.roomId).toBe(roomId);
+    expect(kinds(reopened, "mention")!.roomName).toBe(name);
+    expect(kinds(reopened, "mention")!.excerpt).toBe(text(p));
+    expect(kinds(reopened, "message")).toMatchObject({ roomId, roomName: name, excerpt: text(o) });
   });
 
   it("a mention I got in a room I had already left shows no text once that room is deleted, and its text again after a restore", async () => {

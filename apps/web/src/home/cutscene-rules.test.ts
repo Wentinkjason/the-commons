@@ -2,7 +2,7 @@
 // change by a followed link only: never the first page, never under the load screen, never back/forward or a replaced
 // address, never into Home or an unbuilt space, never within a space; Home counts as WORK; a space's room with its own
 // picture, GAMES' chess room, shows its own when entered from outside it, its lobby included), how long it stays (the
-// load gate with the cutscene's times: under a second when the page is ready, held while it loads, a cap, the still
+// load gate with the cutscene's times: under two seconds when the page is ready (under one until 2026-12-05), held while it loads, a cap, the still
 // under reduced motion held the same and cut with no fade), and the count of pages still loading.
 // Why: the owner's cutscenes (TG 37039) must show exactly on a space change and never trap anyone behind a picture.
 // How to tell it works: `npm test -w apps/web`. Stale when: a space goes live (the live cases below read the registry),
@@ -148,8 +148,8 @@ describe("when a cutscene never shows: the first load, the load screen, back and
 });
 
 describe("how long it stays (the load gate with the cutscene's times)", () => {
-  it("with the page ready, it leaves after CUT_MIN_MS and is gone under a second", () => {
-    expect(CUT_MIN_MS + FADE_MS).toBeLessThan(1000);
+  it("with the page ready, it leaves after CUT_MIN_MS and is gone under two seconds", () => {
+    expect(CUT_MIN_MS + FADE_MS).toBeLessThan(2000);
     const c = clock();
     const g = createCutGate({ setTimer: c.setTimer, reducedMotion: () => false });
     g.start(true);

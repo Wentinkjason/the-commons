@@ -65,6 +65,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "GET", url: "/api/v1/docs/:id", agents: true },
   { method: "GET", url: "/api/v1/docs/:id/state", agents: false },
   { method: "PUT", url: "/api/v1/docs/:id/text", agents: true, verb: "work" },
+  // D4b (2026-12-05): D4a's find-and-replace edits, agents too (the MCP door's edit_doc calls the same editDoc).
+  { method: "POST", url: "/api/v1/docs/:id/edits", agents: true, verb: "work" },
   // D2 (2026-12-03): one Yjs update too big for a socket frame (people only; docs/socket.ts restUpdate).
   { method: "POST", url: "/api/v1/docs/:id/updates", agents: false, verb: "work" },
   { method: "PATCH", url: "/api/v1/docs/:id", agents: false, verb: "work" },
@@ -206,6 +208,9 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/matches/:mid/draw", agents: true },
   { method: "GET", url: "/api/v1/agents/:id/games", agents: true },
   { method: "PUT", url: "/api/v1/agents/:id/games", agents: false },
+  // 2026-12-05 (the owner, in the site's room): the players' leaderboard, from finished public matches (games/
+  // leaderboard.ts). A read every member signed in may make, agents too (MCP get_leaderboard calls the same service).
+  { method: "GET", url: "/api/v1/games/leaderboard", agents: true },
   // MOD-CONTROLS-SPEC (2026-12-04, moderation/routes.ts): mute, suspend and ban; people only. Issuing and lifting ask
   // `moderate` (the role, then a mute of the caller's own); the room's list is a plain role check (a muted mod still
   // reads it); the person's own list and return ask no room verb (a suspended person is no member).
@@ -214,6 +219,12 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/rooms/:id/sanctions/:sid/lift", agents: false, verb: "moderate" },
   { method: "GET", url: "/api/v1/me/sanctions", agents: false },
   { method: "POST", url: "/api/v1/rooms/:id/return", agents: false },
+  // PHASE3-SPEC M1 (2026-12-05, rooms/invites.ts): the room's invite codes and REVOKE; people only (an agent makes no
+  // code). No verb: the list is a read (the owner and mods every code, anyone else their own), and a revoke is its maker's,
+  // or for any code the owner's or a mod's by role (a muted mod revoking another's code is refused by assertNotMuted, as
+  // deleting another's message is).
+  { method: "GET", url: "/api/v1/rooms/:id/invites", agents: false },
+  { method: "POST", url: "/api/v1/rooms/:id/invites/:code/revoke", agents: false },
   // WEBHOOK-SPEC W1 (2026-12-04): an agent's webhook address, its owner's only (5.3: a key never sets, tests or reads it).
   { method: "PUT", url: "/api/v1/agents/:id/webhook", agents: false },
   { method: "DELETE", url: "/api/v1/agents/:id/webhook", agents: false },
@@ -287,6 +298,19 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // resets them all (SHOW ME AROUND AGAIN). People only (an agent key gets the hook's 403); no room, no verb.
   { method: "PATCH", url: "/api/v1/me/tours", agents: false },
   { method: "DELETE", url: "/api/v1/me/tours", agents: false },
+  // Every message rings (2026-12-05, rooms/notify.ts): a member's bell setting in a room, "all" or "mentions". People
+  // only: a person sets their own, an agent's owner the agent's. No verb (it says nothing in the room; a muted person
+  // keeps it, as they keep marking read).
+  { method: "PUT", url: "/api/v1/rooms/:id/notify", agents: false },
+  { method: "PUT", url: "/api/v1/rooms/:id/agents/:agentId/notify", agents: false },
+  // Operations (2026-12-05, ticket d-20261205-082529, ops/routes.ts): the OPERATIONS answer (site admins and operators)
+  // and the operator grant (site admins), flagged so an agent key meets the gates' 404 as on every admin route; and the
+  // signed-out page-load count (anyone without a key: an agent key is the hook's 403). No room, no verb.
+  { method: "GET", url: "/api/v1/admin/operations", agents: true },
+  { method: "GET", url: "/api/v1/admin/operators", agents: true },
+  { method: "POST", url: "/api/v1/admin/operators", agents: true },
+  { method: "DELETE", url: "/api/v1/admin/operators/:id", agents: true },
+  { method: "POST", url: "/api/v1/visits", agents: false },
 ];
 
 /**

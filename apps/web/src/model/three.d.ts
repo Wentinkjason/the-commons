@@ -14,6 +14,9 @@
 // (PCFSoftShadowMap is removed in 0.187: three warns and uses PCF), and OrbitControls' auto-turn and polar limits.
 // 2026-12-04 (render on demand, games/frame-scheduler.ts): Vector3.applyAxisAngle (the board turns its own camera now)
 // and the shadow's mapSize.x (the shadow map follows the board's size, full screen included).
+// 2026-12-05 (the Lamplight pieces, merged): BufferAttribute, BufferGeometry's constructor, setAttribute and setIndex,
+// MeshLambertMaterial's vertexColors, Object3D.frustumCulled, Quaternion.setFromAxisAngle, InstancedMesh.getMatrixAt
+// and the renderer's info.render (calls and triangles), each checked against node_modules/three/src 0.187.
 declare module "three" {
   export const PCFShadowMap: number;
   export class Vector2 {
@@ -37,7 +40,10 @@ declare module "three" {
     project(camera: Camera): this;
     toArray(): [number, number, number];
   }
-  export class Quaternion { constructor(x?: number, y?: number, z?: number, w?: number); }
+  export class Quaternion {
+    constructor(x?: number, y?: number, z?: number, w?: number);
+    setFromAxisAngle(axis: Vector3, angle: number): this;
+  }
   export class Matrix4 {
     constructor();
     makeTranslation(x: number, y: number, z: number): this;
@@ -67,6 +73,7 @@ declare module "three" {
     rotation: { x: number; y: number; z: number };
     scale: Vector3;
     visible: boolean;
+    frustumCulled: boolean;
     castShadow: boolean;
     receiveShadow: boolean;
     userData: Record<string, unknown>;
@@ -95,7 +102,13 @@ declare module "three" {
       bias: number;
     };
   }
+  export class BufferAttribute {
+    constructor(array: Float32Array | Uint32Array | Uint16Array, itemSize: number, normalized?: boolean);
+  }
   export class BufferGeometry {
+    constructor();
+    setAttribute(name: string, attribute: BufferAttribute): this;
+    setIndex(index: BufferAttribute | null): this;
     computeBoundingBox(): void;
     computeVertexNormals(): void;
     dispose(): void;
@@ -111,7 +124,7 @@ declare module "three" {
   export class MeshStandardMaterial extends Material {
     constructor(p?: { color?: number; roughness?: number; metalness?: number; flatShading?: boolean });
   }
-  export class MeshLambertMaterial extends Material { constructor(p?: { color?: number }); }
+  export class MeshLambertMaterial extends Material { constructor(p?: { color?: number; vertexColors?: boolean }); }
   export class MeshBasicMaterial extends Material {
     constructor(p?: { color?: number; transparent?: boolean; opacity?: number; depthWrite?: boolean });
   }
@@ -126,6 +139,7 @@ declare module "three" {
     instanceMatrix: { needsUpdate: boolean };
     instanceColor: { needsUpdate: boolean } | null;
     setMatrixAt(i: number, m: Matrix4): void;
+    getMatrixAt(i: number, m: Matrix4): void;
     setColorAt(i: number, c: Color): void;
     computeBoundingSphere(): void;
     dispose(): this;
@@ -145,6 +159,7 @@ declare module "three" {
     constructor(p?: { canvas?: HTMLCanvasElement; antialias?: boolean; powerPreference?: string; alpha?: boolean; failIfMajorPerformanceCaveat?: boolean });
     domElement: HTMLCanvasElement;
     shadowMap: { enabled: boolean; type: number };
+    info: { render: { calls: number; triangles: number } };
     setPixelRatio(r: number): void;
     setSize(w: number, h: number, updateStyle?: boolean): void;
     setClearColor(c: number, alpha?: number): void;

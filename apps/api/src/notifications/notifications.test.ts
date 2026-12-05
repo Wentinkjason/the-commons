@@ -113,7 +113,8 @@ describe("S5 notifications (REST)", () => {
 
     expect((await list(a)).notifications).toEqual([]);
     expect((await list(a)).unread).toBe(0);
-    expect((await list(c)).notifications).toEqual([]);
+    // Every message rings (2026-12-05): the bystander has no mention, only the room's `message` line.
+    expect((await list(c)).notifications.map((x) => x.kind)).toEqual(["message"]);
   });
 
   it("GET returns only mine, newest first, and pages without duplicates (identical timestamps included)", async () => {
@@ -121,6 +122,8 @@ describe("S5 notifications (REST)", () => {
     const b = await person(app, "Paged Person");
     const c = await person(app, "Other Person");
     const roomId = await roomWith(a, [b, c]);
+    // Every message rings (2026-12-05): b and c hear only mentions here, so b's list is the mentions this test pages.
+    for (const p of [b, c]) expect((await p.req("PUT", `rooms/${roomId}/notify`, { notify: "mentions" })).statusCode).toBe(200);
     for (let i = 0; i < 7; i++) await post(a, roomId, `@Paged Person n${i}`);
     for (let i = 0; i < 3; i++) await post(a, roomId, `@Other Person o${i}`);
     // 5 more for b sharing one created_at: only the id tie-break keeps the pages apart.
@@ -346,7 +349,9 @@ describe("S5 notification.created (websocket user channel)", () => {
     await cs.next((x) => x.event === "message.created" && x.data.id === m.id, 500);
     await as.next((x) => x.event === "message.created" && x.data.id === m.id, 500);
     await sleep(150);
-    expect(cs.received.filter(isNotification)).toEqual([]);
+    // Every message rings (2026-12-05): the watcher gets its OWN `message` notice for the room, never b's mention.
+    expect(cs.received.filter(isNotification).map((x) => x.data.kind)).toEqual(["message"]);
+    expect(cs.received.filter(isNotification).some((x) => x.data.id === e1.data.id)).toBe(false);
     expect(as.received.filter(isNotification)).toEqual([]);
     // b's sockets got nothing room-scoped (they subscribed to no rooms), and exactly one notification each.
     expect(b1.received.filter((x) => x.event === "message.created")).toEqual([]);
@@ -370,15 +375,21 @@ describe("S5 notification.created (websocket user channel)", () => {
     bs.close();
   });
 
-  it("a post with no mentions sends no notification.created", async () => {
+  it("a post with no mentions sends no mention; once the room is at mentions only, no notification.created at all", async () => {
     const a = await person(app, "Quiet A");
     const b = await person(app, "Quiet B");
     const roomId = await roomWith(a, [b]);
     const bs = await connect(b);
+    // Every message rings (2026-12-05): b's room `message` line, live, and no mention.
     await post(a, roomId, "nobody in particular, Quiet B");
+    const ev = await bs.next(isNotification, 500);
+    expect(ev.data).toMatchObject({ kind: "message", roomId, count: 1 });
+    expect((await list(b)).notifications.map((x) => x.kind)).toEqual(["message"]);
+    // b turns the room down to mentions only: the next plain post rings nothing.
+    expect((await b.req("PUT", `rooms/${roomId}/notify`, { notify: "mentions" })).statusCode).toBe(200);
+    await post(a, roomId, "still nobody in particular");
     await sleep(150);
-    expect(bs.received.filter(isNotification)).toEqual([]);
-    expect((await list(b)).notifications).toEqual([]);
+    expect(bs.received.filter(isNotification)).toHaveLength(1);
     bs.close();
   });
 });

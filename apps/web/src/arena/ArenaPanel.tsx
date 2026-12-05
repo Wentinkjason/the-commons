@@ -5,7 +5,10 @@
 // summary (victory or defeat, each hero's tally) and PLAY AGAIN. Every refusal shows the API's sentence.
 // Why: Arthur's hex arenas (PLAN, TG 37180): one arena played start to finish at a table, the server checking every
 // move and rolling every die; everyone at the table sees each move live (arena/use-table.ts, `game.state`).
-// How to tell it works: e2e/arena.mjs (real API and mock, 344 to 1440 px, 44 px controls on a phone, keyboard alone).
+// Art (2026-12-05, the art sheet's "Do these first" 3): before an arena, THE FLOODED HALL carries the owner's ogre fight
+// as its cover from 1024 px (the registry's "arena-cover"; under 1024 it is not in the page, so a phone never fetches it).
+// How to tell it works: e2e/arena.mjs (real API and mock, 344 to 1440 px, 44 px controls on a phone, keyboard alone);
+// e2e/art.mjs (the cover at 1440, none at 390).
 // What makes it stale: a second map or a level shelf, campaigns, T2b's table panel (seats and the GM seat), T5.
 import { useState } from "react";
 import {
@@ -15,6 +18,7 @@ import {
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { HexMap } from "./HexMap";
+import { Scene } from "../art/Scene"; // the Flooded Hall's cover (2026-12-05)
 import {
   HERO_CARDS, canEnd, canStart, lastWords, myOptions, myUnit, summaryOf, turnStrip, unitLabel, type PlayerName,
 } from "./arena-model";
@@ -196,8 +200,13 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
           </ul>
         </section>
       )}
-      <h3 className="pix arena-h">THE FLOODED HALL</h3>
-      <p className="small muted arena-blurb">1 to 4 heroes against goblins, an ogre and archers in a flooded hall. A turn: move, then attack, heal or wait. The server rolls every die. About twenty minutes.</p>
+      {/* The art sheet (2026-12-05, "Do these first" 3): the Flooded Hall's cover, the owner's ogre fight, floated right
+          of the heading and its words like a module's cover from 1024 px; not drawn under (Arena.css). Decoration. */}
+      <div className="arena-intro">
+        <Scene place="arena-cover" className="arena-cover" media="(min-width: 1024px)" />
+        <h3 className="pix arena-h">THE FLOODED HALL</h3>
+        <p className="small muted arena-blurb">1 to 4 heroes against goblins, an ogre and archers in a flooded hall. A turn: move, then attack, heal or wait. The server rolls every die. About twenty minutes.</p>
+      </div>
       <h4 className="pix arena-h4">{mySeat ? "YOUR HERO" : "PICK A HERO"}</h4>
       <div className="hero-cards" role="group" aria-label="Heroes">
         {HERO_CARDS.map((c) => (

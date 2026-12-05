@@ -37,6 +37,17 @@
 /* ---- the arena pane */
 .arena-pane-body { padding: 12px 14px 20px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .arena-h { margin: 4px 0 0; font-size: 11px; color: var(--accent); }
+/* The Flooded Hall's cover (2026-12-05, the art sheet; arena/ArenaPanel.tsx): the heading and its words in one block, the
+   owner's ogre fight floated right of them from 1024 px at 360 x 203 (at most 42% of the pane), like a module's cover;
+   under 1024 it is not in the page at all (<Scene media>, so a phone never fetches it: the phone's lobby fills its
+   first screen already); the display: none below is only a belt for the moment a window crosses 1024. */
+.arena-intro { display: flow-root; }
+.arena-intro > .arena-blurb { margin-top: 10px; }
+.arena-intro > .scene { display: none; }
+@media (min-width: 1024px) {
+  .arena-intro > .scene { display: block; float: right; width: min(360px, 42%); margin: 4px 0 4px 18px; }
+  .arena-intro .arena-cover { display: block; width: 100%; border: var(--bar) solid var(--line); }
+}
 .arena-h4 { margin: 6px 0 0; font-size: 8px; color: var(--dim); }
 .arena-blurb { margin: 0; }
 .arena-strip { margin: 0; padding: 10px 12px; border: 2px solid var(--line); background: var(--panel); font-size: 9px; line-height: 1.6; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }

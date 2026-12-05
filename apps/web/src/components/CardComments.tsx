@@ -12,6 +12,8 @@
 // comment.edited and comment.deleted from the room's subscription (live/comments.ts applyCommentEvent), so another
 // person's comment arrives without a reload. My own post goes in from its answer; its event is the same comment.
 // When agents wrote the last four comments it says so: they are waiting for a person (the API refuses a fifth).
+// Since 2026-12-05 (the room's brakes) that line is the server's: at the room's own number, shown once an agent's comment
+// was refused (the newest page's `waiting`, then the room's card.waiting line live), gone when any comment lands.
 // Review fixes (2026-12-03): the thread is a Thread (live/comments.ts threadEvent, threadPage): the newer copy of a
 // comment always wins, so a page read before an edit or a delete, or edits arriving out of order, can't put old text
 // back; an edit or a delete for a comment not loaded yet is held until a page brings it; SHOW OLDER follows the first
@@ -27,15 +29,16 @@
 // What makes it stale: the API's rules for who may mention, edit or delete (boards/comments.ts), a rendered Markdown
 // body if ever wanted (a decision, then a sanitiser, not innerHTML).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { COMMENT_BODY_MAX, type CardView, type CommentView, type MentionRef, type RoomMember } from "@commons/shared";
+import { COMMENT_BODY_MAX, type CardView, type CommentView, type CommentsWaiting, type MentionRef, type RoomMember } from "@commons/shared";
 import { api } from "../api/client";
 import { InlineConfirm } from "./AgentModal";
 import { loadDraft, saveDraft } from "./composer-draft";
 import { relativeTime } from "./notification-state";
 import {
-  MENTION_SCOPE_SENTENCE, REACH_WORDS, REMOVED_WORDS, TOO_MANY_MENTIONS, WAITING_WORDS,
-  agentsWaiting, authorKind, commentDraftKey, emptyThread, goneWords, leftWords, mayDelete, mayEdit, mentionChoices, mentionWords,
-  pickedMention, refusalWords, sendRefusal, sendable, stillMentionable, threadEvent, threadPage, toldWords, type MentionChoice, type Thread,
+  MENTION_SCOPE_SENTENCE, REACH_WORDS, REMOVED_WORDS, TOO_MANY_MENTIONS,
+  authorKind, commentDraftKey, emptyThread, goneWords, leftWords, mayDelete, mayEdit, mentionChoices, mentionWords,
+  pickedMention, refusalWords, sendRefusal, sendable, stillMentionable, threadEvent, threadPage, toldWords, waitingOnCard,
+  type MentionChoice, type Thread,
 } from "../live/comments";
 
 export interface CardCommentsProps {
@@ -61,6 +64,8 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
   const [thread, setThread] = useState<Thread>(emptyThread);
   const { list, hasMore } = thread;
   const [loaded, setLoaded] = useState(false);
+  // 2026-12-05 (the room's brakes): the server's "Agents are waiting for a person" line while it stands on this card.
+  const [waiting, setWaiting] = useState<CommentsWaiting>();
   const [loadError, setLoadError] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -86,6 +91,7 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
       // The first page says whether older ones exist (whatever arrived by socket before it); an older page says
       // whether still older ones do; edits and deletes that came in while it was read are put over it (threadPage).
       setThread((t) => threadPage(t, page, older));
+      if (!older) setWaiting(page.waiting); // only the newest page says whether agents wait here now
       setLoadError(undefined);
     } catch (e) {
       setLoadError(said(e));
@@ -94,9 +100,12 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
     }
   }, [cardId]);
 
-  useEffect(() => { setThread(emptyThread); setLoaded(false); void load(); }, [load]);
+  useEffect(() => { setThread(emptyThread); setWaiting(undefined); setLoaded(false); void load(); }, [load]);
   useEffect(() => api.subscribe([roomId], (ev) => {
-    if (ev.roomId !== roomId || !ev.event.startsWith("comment.")) return;
+    if (ev.roomId !== roomId) return;
+    // The room's card.waiting line for this card brings the line; a comment landing here ends it (waitingOnCard).
+    if (ev.event === "message.created" || ev.event === "comment.created") setWaiting((w) => waitingOnCard(w, cardId, ev));
+    if (!ev.event.startsWith("comment.")) return;
     setThread((t) => threadEvent(t, cardId, ev));
   }), [roomId, cardId]);
   // Events sent while the socket was down are gone: read the newest page again when it comes back.
@@ -115,7 +124,6 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
   const pickedNames = new Map(picked.map((p) => [p.id, p.name]));
   const choices = mentionChoices(members, meId, role, card, refs);
   const chosen = pickedMention(choices, pick);
-  const waiting = agentsWaiting(list);
 
   function addMention() {
     if (!chosen || choices.full) return;
@@ -136,6 +144,7 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
     try {
       const made = await api.postCardComment(cardId, { body: text, ...(refs.length ? { mentions: refs } : {}) });
       setThread((t) => threadEvent(t, cardId, { event: "comment.created", data: made }));
+      setWaiting(undefined); // my comment lifts it
       setText("");
       setPicked([]);
       setPick("");
@@ -239,7 +248,7 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
           </ol>
         </>
       )}
-      {waiting && <p className="comment-waiting" role="note">{WAITING_WORDS}</p>}
+      {waiting && <p className="comment-waiting" role="note">{waiting.line}</p>}
       {error && <p className="board-error" role="alert">{error}</p>}
       {open ? (
         <form className="comment-form" onSubmit={(e) => void send(e)}>

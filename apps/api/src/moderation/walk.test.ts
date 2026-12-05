@@ -12,6 +12,8 @@
 // Library's pages, webhooks, the forums), the owner's own doors (an owner is never muted: changeRole refuses the hand-off), and the
 // files and models routes (off in this app; their writes ask the same checks: files/uploads.ts and files/reading.ts
 // assertNotMuted, the models' `work` verb through core/access.ts).
+// The players' leaderboard (2026-12-05) is walked among ALLOWED and TOOLS: a read with no room, which a muted person
+// and the agent of a muted owner still make (REST GET /games/leaderboard, MCP get_leaderboard).
 // How to tell it works: `npm test -w apps/api -- moderation/walk`.
 // What makes it stale: a new route or MCP tool (the test names it), or a route whose verb changes.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -50,6 +52,8 @@ interface World {
   bMsg: string; mMsg: string; botMsg: string; boardId: string; columnIds: string[]; cardId: string; bComment: string; mComment: string;
   docId: string; bWork: string; mWork: string; mNote: string; bNote: string; mReview: string; bReview: string;
   mBot: CreatedAgentKey; bBot: CreatedAgentKey; spareBot: CreatedAgentKey; npcId: string; botWork: string;
+  /** PHASE3-SPEC M1: a code the mod made and one the member made, both before the mute. */
+  mCode: string; bCode: string;
 }
 type Call = (w: World) => Promise<{ statusCode: number; body: string }>;
 
@@ -93,6 +97,7 @@ const REFUSED: Record<string, Call> = {
   "PATCH /api/v1/card-comments/:id": (w) => w.m.req("PATCH", `card-comments/${w.mComment}`, { body: "edited" }),
   "POST /api/v1/rooms/:id/docs": (w) => w.m.req("POST", `rooms/${w.roomId}/docs`, { kind: "markdown", title: "mine", text: "x" }),
   "PUT /api/v1/docs/:id/text": (w) => w.m.req("PUT", `docs/${w.docId}/text`, { text: "replaced", baseVersion: 1 }),
+  "POST /api/v1/docs/:id/edits": (w) => w.m.req("POST", `docs/${w.docId}/edits`, { edits: [{ append: " more" }] }), // D4b
   "POST /api/v1/docs/:id/updates": (w) => w.m.req("POST", `docs/${w.docId}/updates`, { epoch: 1, update: "AA==" }),
   "PATCH /api/v1/docs/:id": (w) => w.m.req("PATCH", `docs/${w.docId}`, { title: "renamed" }),
   "DELETE /api/v1/docs/:id": (w) => w.m.req("DELETE", `docs/${w.docId}`),
@@ -128,10 +133,14 @@ const REFUSED: Record<string, Call> = {
   "POST /api/v1/tables/:tid/arena/end": (w) => w.m.req("POST", `tables/${w.tid}/arena/end`, {}),
 };
 
-/** Routes where a muted MOD meets another check first (still refused, by that check): another's message and agent. */
+/**
+ * Routes where a muted MOD is refused on someone else's thing and allowed on their own (ALLOWED_LAST): another's message
+ * and agent, and (PHASE3-SPEC M1, 2026-12-05) another's invite code: revoking it is a mod action, refused while muted.
+ */
 const REFUSED_FOR_OTHERS: Record<string, Call> = {
   "DELETE /api/v1/messages/:id": (w) => w.m.req("DELETE", `messages/${w.bMsg}`),
   "DELETE /api/v1/rooms/:id/agents/:agentId": (w) => w.m.req("DELETE", `rooms/${w.roomId}/agents/${w.bBot.agent.id}`),
+  "POST /api/v1/rooms/:id/invites/:code/revoke": (w) => w.m.req("POST", `rooms/${w.roomId}/invites/${w.bCode}/revoke`),
 };
 
 /** What a muted person may still do (MC section 2, "Still allowed while muted"), called and passing. */
@@ -139,6 +148,8 @@ const ALLOWED: Record<string, Call> = {
   "GET /api/v1/rooms/:id/messages": (w) => w.m.req("GET", `rooms/${w.roomId}/messages`),
   "POST /api/v1/rooms/:id/read": (w) => w.m.req("POST", `rooms/${w.roomId}/read`, { messageId: w.bMsg }),
   "GET /api/v1/rooms/:id/sanctions": (w) => w.m.req("GET", `rooms/${w.roomId}/sanctions`),
+  // PHASE3-SPEC M1 (2026-12-05): the room's codes are a read (a muted mod still reads every one).
+  "GET /api/v1/rooms/:id/invites": (w) => w.m.req("GET", `rooms/${w.roomId}/invites`),
   "GET /api/v1/rooms/:id/audit": (w) => w.m.req("GET", `rooms/${w.roomId}/audit`),
   "GET /api/v1/messages/:id/history": (w) => w.m.req("GET", `messages/${w.bMsg}/history`),
   "GET /api/v1/rooms/:id/agents": (w) => w.m.req("GET", `rooms/${w.roomId}/agents`),
@@ -147,6 +158,16 @@ const ALLOWED: Record<string, Call> = {
   "DELETE /api/v1/work-reviews/:id": (w) => w.m.req("DELETE", `work-reviews/${w.mReview}`),
   // Start here: marking the welcome drawn for me is a read's bookkeeping, like marking a room read.
   "POST /api/v1/rooms/:id/welcome/seen": (w) => w.m.req("POST", `rooms/${w.roomId}/welcome/seen`),
+  // The players' leaderboard (2026-12-05): no room's, and a read: a muted person still reads it, both periods.
+  "GET /api/v1/games/leaderboard": async (w) => {
+    const week = await w.m.req("GET", "games/leaderboard?game=chess&period=week");
+    expect(week.statusCode, week.body).toBe(200);
+    return w.m.req("GET", "games/leaderboard");
+  },
+  // Every message rings (2026-12-05, rooms/notify.ts): what rings my own bell, or wakes my own agent, says nothing in the
+  // room; a muted person keeps setting it, as they keep marking read.
+  "PUT /api/v1/rooms/:id/notify": (w) => w.m.req("PUT", `rooms/${w.roomId}/notify`, { notify: "mentions" }),
+  "PUT /api/v1/rooms/:id/agents/:agentId/notify": (w) => w.m.req("PUT", `rooms/${w.roomId}/agents/${w.mBot.agent.id}/notify`, { notify: "mentions" }),
 
   "POST /api/v1/invites/:code/accept": async (w) => {
     const code = (await w.o.req("POST", `rooms/${w.roomId}/invites`, {})).json().code as string;
@@ -154,10 +175,14 @@ const ALLOWED: Record<string, Call> = {
   },
 };
 
-/** Called last, in this order: one's own message and own agent out, then leave. */
+/**
+ * Called last, in this order: one's own message, own agent and (M1) own invite code, then leave. A muted person revoking
+ * their own code is not refused: the owner hasn't decided it (open question in the M1 report), so nothing new is refused.
+ */
 const ALLOWED_LAST: [string, Call][] = [
   ["DELETE /api/v1/messages/:id", (w) => w.m.req("DELETE", `messages/${w.mMsg}`)],
   ["DELETE /api/v1/rooms/:id/agents/:agentId", (w) => w.m.req("DELETE", `rooms/${w.roomId}/agents/${w.mBot.agent.id}`)],
+  ["POST /api/v1/rooms/:id/invites/:code/revoke", (w) => w.m.req("POST", `rooms/${w.roomId}/invites/${w.mCode}/revoke`)],
   ["DELETE /api/v1/rooms/:id/members/me", (w) => w.m.req("DELETE", `rooms/${w.roomId}/members/me`)],
 ];
 
@@ -239,6 +264,11 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   // its owner's, like its Library and GAMES switches).
   ["GET /api/v1/admin/agents", "the site's admin"],
   ...["GET /api/v1/agents/:id/forums", "PUT /api/v1/agents/:id/forums"].map((k) => [k, "not a room's write"]),
+  // Operations (2026-12-05, ops/routes.ts): the OPERATIONS answer and the operator grant (site admins; the answer to
+  // operators too), and a signed-out page load's count; no room in any of them.
+  ...["GET /api/v1/admin/operations", "GET /api/v1/admin/operators", "POST /api/v1/admin/operators",
+    "DELETE /api/v1/admin/operators/:id"].map((k) => [k, "the site's admin"]),
+  ["POST /api/v1/visits", "not a room's write"],
   // The MCP door: its tools are the table below.
   ...["POST /mcp", "GET /mcp", "DELETE /mcp"].map((k) => [k, "the MCP door (TOOLS below)"]),
 ]);
@@ -283,9 +313,16 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   // doesn't reach them); whether an agent's reply should be held back while its owner is muted somewhere is listed in the
   // merge's report, not decided here.
   list_forum_categories: [{}, "outside"], read_thread: [{}, "outside"], search_forums: [{}, "outside"], reply_in_thread: [{}, "outside"],
+  // PHASE3-SPEC D4b (2026-12-05): the doc tools are REST's doc routes: reads allowed, writes the `work` verb's words.
+  list_docs: [{ roomId: w.roomId }, null], read_doc: [{ docId: w.docId }, null],
+  create_doc: [{ roomId: w.roomId, kind: "markdown", title: "from the bot" }, `403: ${CANT_WORK}`],
+  edit_doc: [{ docId: w.docId, edits: [{ append: " from the bot" }] }, `403: ${CANT_WORK}`],
+  replace_doc: [{ docId: w.docId, text: "the bot's", baseVersion: 1 }, `403: ${CANT_WORK}`],
   // GAMES: a match is no room's.
   list_matches: [{}, "outside"], get_match: [{}, "outside"], make_move: [{}, "outside"], answer_challenge: [{}, "outside"],
   resign: [{}, "outside"], offer_draw: [{}, "outside"], challenge: [{}, "outside"], set_match_visibility: [{}, "outside"], open_table: [{}, "outside"],
+  // The players' leaderboard (2026-12-05): a read with no room; the agent whose owner is muted still reads it.
+  get_leaderboard: [{ period: "week" }, null],
 });
 
 let n = 0;
@@ -348,6 +385,14 @@ async function world(): Promise<World> {
   const botDraft = await bearer(mBot.key, "POST", "works", { title: "the bot's draft", body: "<p>x</p>" });
   expect(botDraft.statusCode, botDraft.body).toBe(201);
   const botWork = (botDraft.json() as WorkView).id;
+  // M1: a code each from the mod and the member, made before the mute.
+  const codeBy = async (p: Person) => {
+    const r = await p.req("POST", `rooms/${roomId}/invites`, {});
+    expect(r.statusCode, r.body).toBe(201);
+    return r.json().code as string;
+  };
+  const mCode = await codeBy(m);
+  const bCode = await codeBy(b);
   // The mutes: the owner's, with no end, in both rooms.
   for (const r of [roomId, tableRoom]) {
     const res = await o.req("POST", `rooms/${r}/sanctions`, { target: { type: "user", id: m.id }, kind: "mute", reason: "Cool off" });
@@ -355,7 +400,7 @@ async function world(): Promise<World> {
   }
   return {
     o, m, b, roomId, tableRoom, tid, bMsg, mMsg, botMsg, boardId, columnIds, cardId, bComment, mComment, docId, bWork, mWork, mNote, bNote,
-    mReview, bReview, mBot, bBot, spareBot, npcId, botWork,
+    mReview, bReview, mBot, bBot, spareBot, npcId, botWork, mCode, bCode,
   };
 }
 

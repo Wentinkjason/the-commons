@@ -9,13 +9,16 @@
 // tavern GAMES' own, the notice board FORUMS'; every space of the shared SPACES list (and every room of one) has a
 // cutscene place with a picture; the owner's Tabletop series is where its places say,
 // and the four registered with no place yet are named here, so placing one (or forgetting one) is a choice.
+// 2026-12-05 (the art sheet's "Do these first"): those four and three of the owner's first drawings have places now (the
+// shelf's, the lobby's and the TABLETOP landing's feet, a fight in a table's story, the Flooded Hall's cover, the profile
+// card's cover strip), all still places (STILL_PLACES), so no scene is left without one.
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { SPACES } from "@commons/shared";
 import { LOAD_MIN_MS } from "../home/load-gate";
 import { createPicker, eligible, parseForced, pickScene, shapesAt } from "./picker";
-import { CUT_ROOMS, CUT_SPACES, PLACE_RULES, REACTIONS, SCENES, cutPlace, type Place } from "./registry";
+import { CROP_PLACES, CUT_ROOMS, CUT_SPACES, PLACE_RULES, REACTIONS, SCENES, STILL_PLACES, cropped, cutPlace, stillOnly, type Place } from "./registry";
 
 const PLACES = Object.keys(PLACE_RULES) as Place[];
 const publicFile = (p: string) => fileURLToPath(new URL(`../../public${p}`, import.meta.url));
@@ -126,10 +129,9 @@ describe("the owner's calls (2026-12-04)", () => {
     for (const w of [390, 1440]) expect(pickScene("empty-table", w, Math.random)!.id).toBe("tabletop-campfire");
   });
 
-  it("registered with no place yet: the ruins adventure and the three fights, nothing else", () => {
-    expect(SCENES.filter((s) => s.places.length === 0).map((s) => s.id).sort()).toEqual(
-      ["tabletop-dragon-battle", "tabletop-ogre-battle", "tabletop-ruins-adventure", "tabletop-troll-battle"],
-    );
+  // 2026-12-05: the ruins adventure and the three fights, registered with no place since 12-04, have theirs (below).
+  it("every scene has a place: none is registered and left unshown", () => {
+    expect(SCENES.filter((s) => s.places.length === 0).map((s) => s.id)).toEqual([]);
   });
 
   it("an animation has a still of its own that does not move; a drawing that does not move names one file for both", () => {
@@ -142,6 +144,69 @@ describe("the owner's calls (2026-12-04)", () => {
         expect(s.still, s.id).toBe(s.file);
       }
     }
+  });
+});
+
+// The art sheet's "Do these first" (2026-12-05, research folder ART-PLACEMENT-2026-12-05.md): six places for the dead
+// space, one picture each, every one a still.
+describe("the dead-space places (2026-12-05)", () => {
+  const WIDTHS = [344, 390, 600, 601, 768, 1024, 1440];
+  const RS = [0, 0.5, 0.99];
+  const always = (place: Place, id: string) => { for (const w of WIDTHS) for (const r of RS) expect(pickScene(place, w, () => r)!.id, `${place} at ${w}`).toBe(id); };
+
+  it("the Library shelf's foot is the library cover, at every width", () => always("library-foot", "cover-library"));
+  it("the GAMES lobby's foot is the robot and the kid reaching for one king (never the chess cutscene's picture)", () => {
+    always("games-foot", "commons-chess-pair");
+    expect(SCENES.find((s) => s.id === "chess-night")!.places).not.toContain("games-foot");
+  });
+  it("the TABLETOP landing's foot (a person with tables) is the ruins adventure", () => always("tables-foot", "tabletop-ruins-adventure"));
+  it("the Flooded Hall's cover is the ogre fight", () => always("arena-cover", "tabletop-ogre-battle"));
+  it("the profile card's cover is the person and robot at the window, a square cropped to the strip", () => {
+    always("profile-cover", "commons-window");
+    expect(shapesAt("profile-cover", 390)).not.toContain("tall");
+    expect(shapesAt("profile-cover", 1440)).not.toContain("tall");
+  });
+
+  it("a fight in a table's story: the dragon (near-square) on a phone, the troll wider; never the campfire", () => {
+    for (const r of RS) {
+      expect(pickScene("empty-fight", 344, () => r)!.id).toBe("tabletop-dragon-battle");
+      expect(pickScene("empty-fight", 390, () => r)!.id).toBe("tabletop-dragon-battle");
+      expect(pickScene("empty-fight", 600, () => r)!.id).toBe("tabletop-dragon-battle");
+      expect(pickScene("empty-fight", 601, () => r)!.id).toBe("tabletop-troll-battle");
+      expect(pickScene("empty-fight", 1440, () => r)!.id).toBe("tabletop-troll-battle");
+    }
+    expect(shapesAt("empty-fight", 390)).toEqual(["square", "tall"]);
+    expect(shapesAt("empty-fight", 1440)).toEqual(["landscape"]);
+    expect(SCENES.find((s) => s.id === "tabletop-campfire")!.places).toEqual(["empty-table"]);
+  });
+
+  it("all six are still places, and only the profile cover crops", () => {
+    expect([...STILL_PLACES].sort()).toEqual(["arena-cover", "empty-fight", "games-foot", "library-foot", "profile-cover", "tables-foot"]);
+    expect(CROP_PLACES).toEqual(["profile-cover"]);
+    expect(stillOnly("empty-fight")).toBe(true);
+    expect(stillOnly("empty-table")).toBe(false);
+    expect(stillOnly("load")).toBe(false);
+    expect(cropped("profile-cover")).toBe(true);
+    expect(cropped("library-foot")).toBe(false);
+  });
+
+  it("what a still place shows never moves: every scene it lists has a still frame of 0 ms (the troll fight shows its still)", () => {
+    for (const place of STILL_PLACES) {
+      for (const s of SCENES.filter((x) => x.places.includes(place))) {
+        expect(webpLoopMs(readFileSync(publicFile(s.still))), `${place}: ${s.still}`).toBe(0);
+      }
+    }
+    expect(webpLoopMs(readFileSync(publicFile("/art/tabletop-troll-battle.webp")))).toBeGreaterThan(0); // the animation...
+    expect(SCENES.find((s) => s.id === "tabletop-troll-battle")!.still).toBe("/art/tabletop-troll-battle-still.webp"); // ...not shown
+  });
+
+  it("one picture per page: no scene is in two of the six, and none of the six shares a scene with the place it sits beside", () => {
+    const six: Place[] = ["library-foot", "games-foot", "tables-foot", "empty-fight", "arena-cover", "profile-cover"];
+    const ids = six.flatMap((p) => SCENES.filter((s) => s.places.includes(p)).map((s) => s.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    // The TABLETOP landing shows "empty-tables" with no tables and "tables-foot" with some, never both; different pictures.
+    const tablesFoot = SCENES.filter((s) => s.places.includes("tables-foot")).map((s) => s.id);
+    for (const id of tablesFoot) expect(SCENES.find((s) => s.id === id)!.places).not.toContain("empty-tables");
   });
 });
 

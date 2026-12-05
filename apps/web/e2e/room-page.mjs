@@ -697,6 +697,13 @@ async function smallerItems(A, B, base, roomId, stamp) {
       await page.setViewport({ width: w, height: h, isMobile: true, hasTouch: true });
       await gotoReady(page, `${base}/r/${roomId}`);
       await page.tap('button[aria-label="Invite people"]');
+      // M1 (2026-12-05): the popover says the defaults first, on screen too; MAKE LINK makes the link (once: the second
+      // width reopens the same room's popover, which still holds the first link, so MAKE LINK only when it is there).
+      await page.waitForSelector(".invite-pop .invite-defaults, .invite-pop .invite-link");
+      if (await page.$(".invite-pop .invite-make")) {
+        if (!(await inViewport(page, ".invite-pop, .invite-pop button, .invite-pop .invite-defaults"))) throw new Error(`${w}: the invite popover's defaults run off screen`);
+        await page.tap(".invite-pop .invite-make");
+      }
       await page.waitForSelector(".invite-pop .invite-link");
       if (!(await inViewport(page, ".invite-pop, .invite-pop button, .invite-pop input"))) throw new Error(`${w}: the invite popover runs off screen`);
       await page.keyboard.press("Escape");

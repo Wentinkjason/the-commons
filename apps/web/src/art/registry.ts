@@ -9,7 +9,7 @@
 // TO ADD A SCENE: drop two files in apps/web/public/art (the animation and its still frame; scripts/prepare-art.py
 // makes both from a GIF) and add one entry to SCENES with its places. Nothing else changes: the picker and e2e/art.mjs
 // both read this file (art.mjs loads it in plain Node, so it holds data, types and the width rule, and imports nothing).
-// One limit: a scene for "load" must loop within LOAD_MIN_MS (home/load-gate.ts, 2.16 s now), the load screen's
+// One limit: a scene for "load" must loop within LOAD_MIN_MS (home/load-gate.ts, 2.7 s now), the load screen's
 // shortest stay; picker.test.ts reads each load scene's frames and fails with the words "raise LOAD_MIN_MS" if not.
 // TO TAKE ONE OUT: delete its entry. e2e/home.mjs, e2e/art.mjs and e2e/shot-signin.mjs force some scenes by id
 // (cozy-office, robot-chess-alone, robot-wave, friends-laughing); taking out one of those means changing them too.
@@ -35,13 +35,22 @@
 // The owner's art calls (TG 37057, 37060): Cozy Office is the load screen at every width; the chess game is the chess
 // room's cutscene; his series of 2026-12-04 gives TABLES the party marching through a castle hall, FORUMS the party at
 // the town notice board, and the GAMES lobby the party at the tavern table rolling a 20. Placeholders until his art
-// comes: WORK the workshop cover, LIBRARY the robot waving in a reading room. FORUMS and GAMES are not built yet: their
-// slots are ready and light up when the space goes live (packages/shared SPACES `live`).
+// comes: WORK the workshop cover, LIBRARY the robot waving in a reading room. All five spaces are live (packages/shared
+// SPACES `live`, FORUMS and GAMES since 2026-12-04), so every one of these cutscenes shows.
 // THE TABLETOP SERIES (2026-12-04): the party march is TABLES' cutscene; the TABLETOP landing with no tables
 // ("empty-tables") shows the party over the map and the crystal, and on a phone the caped robot at its pedestal (there
 // is no game-master place in the web yet); a table where nothing is said yet ("empty-table") shows the camp at night.
-// Registered with no place yet (places: []), ready for the slices that bring their spot: the ruins adventure (a
-// public-tables header, if one comes) and the three fights (T2b's table page, while a fight is on: initiative rolled).
+//
+// THE DEAD SPACE (2026-12-05, research folder people-and-agents-platform/ART-PLACEMENT-2026-12-05.md, "Do these first";
+// the owner: "We got a lot of dead space and blank blue canvas that doesn't really do much. I don't want it to look
+// crowded but I don't want it to look bare either."). Six places, one picture per page, every one a still (STILL_PLACES:
+// where people read or play, nothing moves): the foot of the Library shelf ("library-foot", the library cover), the
+// foot of the GAMES lobby under WATCH ("games-foot", the robot and the kid reaching for one king), the foot of the
+// TABLETOP landing for a person with tables ("tables-foot", the ruins adventure), a table's story while an arena fight is
+// on ("empty-fight", in place of the campfire: the troll fight wider than 600 px, the dragon on a phone), the Flooded
+// Hall's cover in the arena lobby ("arena-cover", the ogre fight; drawn from 1024 px, hidden under), and a cover strip
+// across the top of the profile card ("profile-cover", a person and their robot at a window, cropped, not fitted:
+// CROP_PLACES). Every picture the registry holds now has a place.
 
 /** The picture's outline: tall (portrait), wide (a strip, about 3 to 1), square, landscape (about 4 to 3 or 16 to 9). */
 export type Shape = "tall" | "wide" | "square" | "landscape";
@@ -57,8 +66,17 @@ export const cutPlace = (space: CutSpace): CutPlace => `cut-${space}`;
 export type CutRoomPlace = "cut-games-chess";
 
 /** Where a scene can be shown. "empty-tables": the TABLETOP landing with no tables; "empty-table": a table's story with
- *  nothing said yet (both 2026-12-04, the owner's Tabletop series). */
-export type Place = "load" | "signin" | "empty-home" | "empty-room" | "empty-tables" | "empty-table" | CutPlace | CutRoomPlace;
+ *  nothing said yet (both 2026-12-04, the owner's Tabletop series). The dead-space places (2026-12-05, the header):
+ *  "library-foot", "games-foot", "tables-foot", "empty-fight", "arena-cover", "profile-cover". */
+export type Place =
+  | "load" | "signin" | "empty-home" | "empty-room" | "empty-tables" | "empty-table" | CutPlace | CutRoomPlace
+  | "library-foot" | "games-foot" | "tables-foot" | "empty-fight" | "arena-cover" | "profile-cover";
+
+/** Places that always show a scene's still frame, motion or not: where people read or play (the art sheet's rule,
+ *  2026-12-05). An animation listed here shows its still; under reduced motion nothing changes. */
+export const STILL_PLACES: readonly Place[] = ["library-foot", "games-foot", "tables-foot", "empty-fight", "arena-cover", "profile-cover"];
+/** Places that crop their picture to a box of another shape (object-fit: cover) instead of fitting it whole. */
+export const CROP_PLACES: readonly Place[] = ["profile-cover"];
 
 /** A part of a space with its own cutscene (src/home/cutscene-rules.ts says when it shows). */
 export interface CutRoom {
@@ -149,7 +167,7 @@ export const SCENES: SceneEntry[] = [
     alt: "A busy workshop: workbenches, a wall of tools, small robots building things.",
     places: ["cut-work"],
   },
-  // The owner's FORUMS and GAMES pictures (2026-12-04, the same series): ready for when those spaces go live.
+  // The owner's FORUMS and GAMES pictures (2026-12-04, the same series): their spaces' cutscenes (both live).
   {
     id: "forums-quest-board", file: "/art/forums-quest-board.webp", still: "/art/forums-quest-board-still.webp", width: 439, height: 389, shape: "landscape",
     alt: "Adventurers and a small robot at a town notice board, the robot pinning up a note.",
@@ -181,26 +199,47 @@ export const SCENES: SceneEntry[] = [
     alt: "The adventurers and the robot camped for the night in a ruin round a campfire, a tent and a map beside them.",
     places: ["empty-table"],
   },
-  // Registered, not placed yet: no spot for them in today's web (see the header).
+  // The dead-space places (2026-12-05, the header). Each looked over at zoom for logos and text before it went in: none
+  // (the dragon's banner is a plain d20 over crossed swords, kept in 12-04's check; the ogre's is the repainted star).
+  // The ruins adventure: the TABLETOP landing's foot, for a person with tables ("find a table and go").
   {
     id: "tabletop-ruins-adventure", file: "/art/tabletop-ruins-adventure.webp", still: "/art/tabletop-ruins-adventure.webp", width: 960, height: 720, shape: "landscape",
     alt: "The adventurers exploring an overgrown ruin by lantern light, the robot reaching for a glowing butterfly.",
-    places: [],
+    places: ["tables-foot"],
   },
+  // The fights: a table's story while an arena is on (its still: the board is where the motion belongs), the troll wider
+  // than 600 px and the dragon (near-square) on a phone; the ogre is the Flooded Hall's cover in the arena lobby.
   {
     id: "tabletop-troll-battle", file: "/art/tabletop-troll-battle.webp", still: "/art/tabletop-troll-battle-still.webp", width: 437, height: 388, shape: "landscape",
     alt: "The adventurers and the robot fighting a club-swinging troll in a moonlit ruin, arrows and spells flying.",
-    places: [],
+    places: ["empty-fight"],
   },
   {
     id: "tabletop-dragon-battle", file: "/art/tabletop-dragon-battle.webp", still: "/art/tabletop-dragon-battle.webp", width: 960, height: 1080, shape: "square",
     alt: "The adventurers and the robot with a lantern facing a red dragon breathing fire over a ruined castle.",
-    places: [],
+    places: ["empty-fight"],
   },
   {
     id: "tabletop-ogre-battle", file: "/art/tabletop-ogre-battle.webp", still: "/art/tabletop-ogre-battle.webp", width: 960, height: 540, shape: "landscape",
     alt: "The adventurers and the robot reading a spell book, facing a huge roaring ogre with a spiked club.",
-    places: [],
+    places: ["arena-cover"],
+  },
+  // The owner's first drawings (2026-12-02; Telegram-compressed JPGs: swap in the originals if he still has them).
+  // The library: also one of the three room-card covers (src/home/covers.ts reads the file itself, not this entry).
+  {
+    id: "cover-library", file: "/art/cover-library.jpg", still: "/art/cover-library.jpg", width: 1280, height: 548, shape: "wide",
+    alt: "A two-storey library at night: shelves to the ceiling, a small robot reading in an armchair, another up a ladder.",
+    places: ["library-foot"],
+  },
+  {
+    id: "commons-chess-pair", file: "/art/commons-chess-pair.jpg", still: "/art/commons-chess-pair.jpg", width: 1254, height: 1254, shape: "square",
+    alt: "A small robot and a kid reaching for the same gold king over a chess board.",
+    places: ["games-foot"],
+  },
+  {
+    id: "commons-window", file: "/art/commons-window.jpg", still: "/art/commons-window.jpg", width: 1254, height: 1254, shape: "square",
+    alt: "A person and a small robot at a window table with two mugs and a laptop, the city at dusk outside.",
+    places: ["profile-cover"],
   },
 ];
 
@@ -235,6 +274,22 @@ export const PLACE_RULES: Record<Place, PlaceRule[]> = {
   "cut-tables": [{ shapes: ANY_SHAPE }],
   "cut-games": [{ shapes: ANY_SHAPE }],
   "cut-games-chess": [{ shapes: ANY_SHAPE }],
+  // The dead-space places (2026-12-05). The Library shelf's foot: a strip or a landscape scene, centred, up to 880 px
+  // wide (the shelf's column on a phone).
+  "library-foot": [{ shapes: ["wide", "landscape"] }],
+  // Under WATCH in the GAMES lobby: square, 320 px from 1024, 260 under.
+  "games-foot": [{ shapes: ["square"] }],
+  // Under PUBLIC TABLES on the TABLETOP landing (a person with tables): landscape, up to 480 px, the column on a phone.
+  "tables-foot": [{ shapes: ["landscape"] }],
+  // A table's story while an arena fight is on, in place of "empty-table": square or tall on a phone (the story is the
+  // whole screen there), landscape wider (beside the arena it is a 360 px column).
+  "empty-fight": [{ maxWidth: 600, shapes: ["square", "tall"] }, { shapes: ["landscape"] }],
+  // The Flooded Hall's cover, floated right of its heading: landscape. Under 1024 px it is not drawn at all (CSS), but
+  // the rule names a shape at every width so a forced pick and the checks behave the same everywhere.
+  "arena-cover": [{ shapes: ["landscape"] }],
+  // The profile card's cover strip (CROP_PLACES: about 3.8 to 1 at 1440, 3 to 1 on a phone, cropped): a square or a
+  // landscape picture, never a tall one (the strip would show a sliver of it).
+  "profile-cover": [{ shapes: ["square", "landscape"] }],
 };
 
 /** The shapes a place accepts at this width (the first rule whose maxWidth covers it). */
@@ -248,6 +303,11 @@ export function eligible(place: Place, width: number, scenes: SceneEntry[] = SCE
   const shapes = shapesAt(place, width);
   return scenes.filter((s) => s.places.includes(place) && shapes.includes(s.shape));
 }
+
+/** Whether a place always shows the still frame (STILL_PLACES). */
+export const stillOnly = (place: Place): boolean => STILL_PLACES.includes(place);
+/** Whether a place crops its picture to its box (CROP_PLACES). */
+export const cropped = (place: Place): boolean => CROP_PLACES.includes(place);
 
 /** The names a page can play. Each slot without a sheet yet is a moment the owner named; it plays nothing until filled. */
 export type ReactionName = "card-done" | "assigned-to-you" | "comment-answered" | "made-room" | "made-board";

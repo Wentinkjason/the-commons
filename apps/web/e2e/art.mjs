@@ -9,6 +9,15 @@
 // came with his Tabletop series: the TABLETOP landing with no tables (the robot at its pedestal on a phone, the party
 // over the crystal wider, between START A TABLE and PUBLIC TABLES) and a table with nothing said yet (the camp at
 // night), each photographed at 1440 and 390. The cutscenes' places are e2e/cutscene.mjs's.
+// The dead-space places (2026-12-05, the art sheet's "Do these first"; registry STILL_PLACES, CROP_PLACES), each at 390
+// and 1440 like the rest, each showing its still frame always (never the animation), each photographed at both widths
+// (art-<place>-<width>.png): the Library shelf's foot (under "Nothing published yet"), the GAMES lobby's foot (under
+// WATCH), the TABLETOP landing's foot once Avery has a table (with no picture under YOUR TABLES), the Flooded Hall's
+// cover in the arena lobby (right of its heading and words at 1440; at 390 not drawn and never fetched), a fight in the
+// table's story while the arena plays (the troll's still at 1440, the dragon at 390; it replaces the campfire live when
+// the arena starts with the story open, and the campfire comes back when the arena ends), and the profile card's cover
+// strip (cropped with object-fit cover at 50% 55%, the card's whole width, 170 px tall at 1440 and 120 at 390, where
+// the card starts at the top of the page).
 // Reactions: on a board, the thumbs-up robot plays when I move a card into the Done column with MOVE: once (its CSS
 // animation runs one time and stops on the last frame), in the bottom right corner inside the screen, never on the
 // bell, never taking focus or clicks, with the polite words "Card N moved to Done"; it is gone about two seconds later
@@ -26,7 +35,9 @@
 //        node apps/web/e2e/art.mjs --mockups    (also copies the art-*.png screenshots to docs/mockups)
 // Output: art-load-phone.png, art-load-desktop.png, art-signin.png, art-empty-home.png, art-empty-room.png,
 // art-reaction.png, art-empty-tables-1440.png, art-empty-tables-390.png, art-empty-table-1440.png and
-// art-empty-table-390.png in a temp folder whose path is printed (kept). Prints "ART PASS: ..." or "ART FAIL: ...".
+// art-empty-table-390.png, and (2026-12-05) art-<place>-1440.png and art-<place>-390.png for library-foot, games-foot,
+// tables-foot, arena-cover, empty-fight and profile-cover, in a temp folder whose path is printed (kept). Prints
+// "ART PASS: ..." or "ART FAIL: ...".
 // Review fixes (2026-12-03): what each place may show is read from src/art/registry.ts itself (no hand copy); the load
 // screen is also checked 56 px shorter than 100vh (a phone's browser bar showing) and must still fit unstretched; and
 // a card someone else moved into Done while my edit was open is "In Done" after CANCEL, with no move into Done offered.
@@ -42,7 +53,7 @@ import puppeteer from "puppeteer-core";
 import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
 import { gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
-import { eligible, PLACE_RULES, SCENES } from "../src/art/registry.ts";
+import { CROP_PLACES, eligible, PLACE_RULES, SCENES, STILL_PLACES } from "../src/art/registry.ts";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -59,7 +70,11 @@ const SHOTS = [
   "art-load-phone.png", "art-load-desktop.png", "art-signin.png", "art-empty-home.png", "art-empty-room.png", "art-reaction.png",
   // The owner's Tabletop series (2026-12-04): the TABLETOP landing with no tables, and a table with nothing said yet.
   "art-empty-tables-1440.png", "art-empty-tables-390.png", "art-empty-table-1440.png", "art-empty-table-390.png",
+  // The dead-space places (2026-12-05): each at both widths.
+  ...["library-foot", "games-foot", "tables-foot", "arena-cover", "empty-fight", "profile-cover"].flatMap((p) => [`art-${p}-1440.png`, `art-${p}-390.png`]),
 ];
+/** The screenshots of a place at both widths (2026-12-05's naming, art-<place>-<width>.png). */
+const shotsOf = (place) => ({ 1440: `art-${place}-1440.png`, 390: `art-${place}-390.png` });
 
 /**
  * What each place may show at a phone's width and at a desktop's, read from the registry itself (review 2026-12-03:
@@ -81,6 +96,18 @@ const WHERE = {
   "empty-room": { img: ".feed .empty-state .scene img", box: ".feed" },
   "empty-tables": { img: ".tabletop .empty-state .scene img", box: ".tabletop .ws-body" },
   "empty-table": { img: ".feed .empty-state .scene img", box: ".feed" },
+  // The dead-space places (2026-12-05). reveal: scrolled into view (nearest) before its screenshot, the feet sitting
+  // under lists that may run past the first screen; hiddenBelow: not in the page (and never fetched) under that width,
+  // `holder` the block it would sit in; crop:
+  // object-fit cover at that position, so the drawn box may have another shape than the file; decorative: alt="" and
+  // aria-hidden on its <picture>; lazy: loading="lazy" (the feet may sit below the first screen).
+  "library-foot": { img: ".library .lib-foot .scene img", box: ".lib-body", reveal: true, decorative: true, lazy: true },
+  "games-foot": { img: ".games .games-foot .scene img", box: ".games .ws-body", reveal: true, decorative: true, lazy: true },
+  "tables-foot": { img: ".tabletop .tables-foot .scene img", box: ".tabletop .ws-body", reveal: true, decorative: true, lazy: true },
+  "arena-cover": { img: ".arena-pane .arena-intro .scene img", box: ".arena-pane-body", hiddenBelow: 1024, holder: ".arena-pane .arena-intro", decorative: true },
+  // The fight is the empty state's picture, as the campfire it replaces: its words are the registry's alt.
+  "empty-fight": { img: '.story-pane .feed .empty-state[data-place="empty-fight"] .scene img', box: ".story-pane .feed", reveal: true },
+  "profile-cover": { img: ".profile-cover .scene img", box: ".profile-box", crop: "50% 55%", decorative: true },
 };
 /** The thumbs-up: 9 frames of 140 ms, then REST_MS 600 and LEAVE_MS 260 (src/art/ReactionLayer.tsx). */
 const PLAY_MS = 9 * 140;
@@ -220,9 +247,23 @@ const api = (page, method, path, body) => page.evaluate(async (m, p, b) => {
   return { status: res.status, body: await res.json().catch(() => null) };
 }, method, path, body);
 
-/** Wait for the place's picture to be loaded, then measure it. */
+/** Wait for the place's picture to be loaded, then measure it. A place not drawn at this width (hiddenBelow): wait for
+ *  the block that would hold it, give a fetch time to start, then say whether a picture is drawn and whether any file
+ *  of the place's scenes was fetched. */
 async function measure(page, place) {
-  const { img, box } = WHERE[place];
+  const { img, box, hiddenBelow, holder } = WHERE[place];
+  if (hiddenBelow && page.viewport().width < hiddenBelow) {
+    await page.waitForSelector(holder, { timeout: T });
+    await sleep(1200);
+    const files = SCENES.filter((s) => s.places.includes(place)).flatMap((s) => [s.file, s.still]);
+    return page.evaluate((s, fs) => {
+      const i = document.querySelector(s);
+      return {
+        hidden: true, id: i?.closest("picture")?.getAttribute("data-scene"), inPage: !!i, drawn: !!i && i.getClientRects().length > 0 && i.getBoundingClientRect().width > 0,
+        fetched: performance.getEntriesByType("resource").map((e) => new URL(e.name).pathname).filter((p) => fs.includes(p)), vw: innerWidth, sw: document.documentElement.scrollWidth,
+      };
+    }, img, files);
+  }
   await page.waitForFunction((s) => { const i = document.querySelector(s); return i && i.complete && i.naturalWidth > 0; }, { timeout: T }, img)
     .catch(async () => { throw new Error(`${place}: no loaded picture at ${img} (${await page.evaluate((s) => document.querySelector(s)?.outerHTML ?? "none", img)})`); });
   return page.evaluate((imgSel, boxSel) => {
@@ -234,7 +275,8 @@ async function measure(page, place) {
     const bh = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
     return {
       id: i.closest("picture")?.getAttribute("data-scene"), src: new URL(i.currentSrc).pathname, nw: i.naturalWidth, nh: i.naturalHeight,
-      wAttr: i.getAttribute("width"), hAttr: i.getAttribute("height"), rendering: cs.imageRendering,
+      wAttr: i.getAttribute("width"), hAttr: i.getAttribute("height"), rendering: cs.imageRendering, fit: cs.objectFit, pos: cs.objectPosition,
+      lazy: i.getAttribute("loading"), alt: i.getAttribute("alt"), hiddenFromReaders: i.closest("picture")?.getAttribute("aria-hidden") === "true",
       l: r.left, r: r.right, t: r.top, b: r.bottom, cw: r.width - bw, ch: r.height - bh,
       box: b ? { l: b.left, r: b.right, t: b.top, b: b.bottom } : null, vw: innerWidth, vh: innerHeight, sw: document.documentElement.scrollWidth,
     };
@@ -244,12 +286,28 @@ async function measure(page, place) {
 /** Every rule a placed picture must keep. */
 function checkFit(m, place, w, want) {
   const at = `${place} at ${w} (${want ?? m.id})`;
+  if (m.hidden) {
+    // Not drawn at this width (2026-12-05: the Flooded Hall's cover under 1024 px): not in the page, nothing on the
+    // screen, nothing downloaded (a lazy picture under display: none was fetched by Chrome, so it is left out).
+    if (m.inPage || m.drawn) throw new Error(`${at}: in the page under ${WHERE[place].hiddenBelow} px (${JSON.stringify(m)})`);
+    if (m.fetched.length) throw new Error(`${at}: not drawn, yet fetched ${m.fetched.join(", ")}`);
+    if (m.sw > m.vw) throw new Error(`${at}: the page scrolls sideways (${m.sw} > ${m.vw})`);
+    return `none (not in the page under ${WHERE[place].hiddenBelow} px, nothing fetched)`;
+  }
   if (want && m.id !== want) throw new Error(`${at}: shows ${m.id}`);
   if (!m.wAttr || !m.hAttr) throw new Error(`${at}: no width and height set`);
   if (m.rendering !== "pixelated") throw new Error(`${at}: image-rendering is ${m.rendering}`);
+  // A still place (2026-12-05: where people read or play) shows the still frame at every motion setting.
+  if (STILL_PLACES.includes(place) && m.src !== STILLS[m.id]) throw new Error(`${at}: shows ${m.src}, not its still ${STILLS[m.id]} (a still place)`);
+  if (WHERE[place].decorative && (m.alt !== "" || !m.hiddenFromReaders)) throw new Error(`${at}: decoration a screen reader can reach (alt "${m.alt}", aria-hidden ${m.hiddenFromReaders})`);
+  if (WHERE[place].lazy && m.lazy !== "lazy") throw new Error(`${at}: loading is ${m.lazy}, not lazy`);
   const shape = m.nw / m.nh;
   const drawn = m.cw / m.ch;
-  if (Math.abs(drawn - shape) / shape > 0.02) throw new Error(`${at}: stretched (drawn ${m.cw.toFixed(1)}x${m.ch.toFixed(1)}, file ${m.nw}x${m.nh})`);
+  if (CROP_PLACES.includes(place)) {
+    // Cropped to its box, never stretched: object-fit cover keeps the file's shape and cuts what overflows.
+    if (m.fit !== "cover") throw new Error(`${at}: a cropped place drawn with object-fit ${m.fit}`);
+    if (WHERE[place].crop && m.pos !== WHERE[place].crop) throw new Error(`${at}: object-position ${m.pos}, not ${WHERE[place].crop}`);
+  } else if (Math.abs(drawn - shape) / shape > 0.02) throw new Error(`${at}: stretched (drawn ${m.cw.toFixed(1)}x${m.ch.toFixed(1)}, file ${m.nw}x${m.nh})`);
   if (m.l < -0.5 || m.r > m.vw + 0.5) throw new Error(`${at}: runs past the screen's sides ${JSON.stringify(m)}`);
   if (m.box && (m.l < m.box.l - 0.5 || m.r > m.box.r + 0.5)) throw new Error(`${at}: wider than its box ${JSON.stringify(m)}`);
   if (WHERE[place].vertical && (m.t < m.box.t - 0.5 || m.b > m.box.b + 0.5 || m.t < -0.5 || m.b > m.vh + 0.5)) throw new Error(`${at}: taller than its box ${JSON.stringify(m)}`);
@@ -262,7 +320,7 @@ async function showPlace(who, place, w, id, open) {
   await who.page.setViewport(w === 390 ? PHONE : DESKTOP);
   const m = await open(id ? `art=${place}:${id}` : "art=random");
   const got = checkFit(m, place, w, id);
-  if (!id && !SETS[place][w].includes(m.id)) throw new Error(`${place} at ${w}, unforced: picked ${m.id}, not one of ${SETS[place][w]}`);
+  if (!id && !m.hidden && !SETS[place][w].includes(m.id)) throw new Error(`${place} at ${w}, unforced: picked ${m.id}, not one of ${SETS[place][w]}`);
   return got;
 }
 
@@ -281,7 +339,11 @@ async function everyScene(who, place, open, shotFile) {
   }
   for (const shot of shots) {
     await who.page.setViewport(shot.w === 390 ? PHONE : DESKTOP);
-    await open(`art=${place}:${moving(place, shot.w)}`, async () => who.page.screenshot({ path: join(outDir, shot.file) }));
+    await open(`art=${place}:${moving(place, shot.w)}`, async () => {
+      // A foot under lists that may run past the first screen: brought into view (nearest: no move when it is in view).
+      if (WHERE[place].reveal) await who.page.evaluate((s) => document.querySelector(s)?.closest("picture")?.scrollIntoView({ block: "nearest" }), WHERE[place].img);
+      await who.page.screenshot({ path: join(outDir, shot.file) });
+    });
   }
   await who.page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   await who.page.setViewport(DESKTOP);
@@ -401,6 +463,50 @@ async function realFlow({ base }) {
   report.push(`load screen with a 56 px browser bar showing (the screen shorter than 100vh): ${bar.join("; ")}`);
   log(report.at(-1));
 
+  // 3a (2026-12-05, the art sheet's "Do these first"). The Library shelf's foot: a fresh site has nothing published, so
+  // the picture sits right under "Nothing published yet", centred, nothing under it.
+  const centred = (m) => Math.abs((m.l + m.r) / 2 - (m.box.l + m.box.r) / 2) <= 24; // the box's padding and a scrollbar
+  await everyScene(A, "library-foot", async (q, shoot) => {
+    await gotoReady(A.page, `${base}/library?${q}`);
+    await A.page.waitForSelector(".library .lib-foot");
+    const m = await measure(A.page, "library-foot");
+    const empty = await A.page.$eval(".library .lib-empty", (e) => e.getBoundingClientRect().bottom);
+    if (!(m.t >= empty)) throw new Error(`the Library's picture is not under "Nothing published yet" (${m.t} < ${empty})`);
+    if (!centred(m)) throw new Error(`the Library's picture is not centred: ${JSON.stringify(m)}`);
+    if (shoot) await shoot();
+    return m;
+  }, shotsOf("library-foot"));
+
+  // 3a. The GAMES lobby's foot, under WATCH once every list is in.
+  await everyScene(A, "games-foot", async (q, shoot) => {
+    await gotoReady(A.page, `${base}/games?${q}`);
+    await A.page.waitForSelector(".games .games-foot");
+    const m = await measure(A.page, "games-foot");
+    const watch = await A.page.evaluate(() => { const h = document.getElementById("watch"); const after = h?.nextElementSibling; return Math.max(h?.getBoundingClientRect().bottom ?? NaN, after?.getBoundingClientRect().bottom ?? NaN); });
+    if (!(m.t > watch)) throw new Error(`the GAMES picture is not under WATCH (${m.t} <= ${watch})`);
+    if (!centred(m)) throw new Error(`the GAMES picture is not centred: ${JSON.stringify(m)}`);
+    const want = m.vw >= 1024 ? 320 : 260;
+    if (Math.abs(m.r - m.l - want) > 8) throw new Error(`the GAMES picture is ${Math.round(m.r - m.l)} px wide at ${m.vw}, not about ${want}`);
+    if (shoot) await shoot();
+    return m;
+  }, shotsOf("games-foot"));
+
+  // 3a. The profile card's cover strip (Avery's own page): the card's whole width, cropped at 50% 55%, 170 px tall at
+  // 1440 and 120 at 390, at the card's very top; on the phone the card starts at the top of the page.
+  const meA = await api(A.page, "GET", "me");
+  if (meA.status !== 200) throw new Error(`GET /me: ${JSON.stringify(meA)}`);
+  await everyScene(A, "profile-cover", async (q, shoot) => {
+    await gotoReady(A.page, `${base}/u/${meA.body.id}?${q}`);
+    await A.page.waitForSelector(".profile-page .profile-name");
+    const m = await measure(A.page, "profile-cover");
+    const tall = m.vw <= 760 ? 120 : 170;
+    if (Math.abs(m.ch - tall) > 1) throw new Error(`the profile cover is ${m.ch} px tall at ${m.vw}, not ${tall}`);
+    if (m.l > m.box.l + 4 || m.r < m.box.r - 4 || m.t > m.box.t + 4) throw new Error(`the profile cover does not span the card's top: ${JSON.stringify(m)}`);
+    if (m.vw <= 760 && m.box.t > 30) throw new Error(`on a phone the profile card does not start at the top (its top at ${m.box.t})`);
+    if (shoot) await shoot();
+    return m;
+  }, shotsOf("profile-cover"));
+
   // 3b (2026-12-04, the owner's Tabletop series). The TABLETOP landing with no tables (Avery has none yet): under YOUR
   // TABLES, the robot at its pedestal on a phone, the party over the crystal wider; START A TABLE stays above it.
   await everyScene(A, "empty-tables", async (q, shoot) => {
@@ -426,6 +532,94 @@ async function realFlow({ base }) {
     if (shoot) await shoot();
     return m;
   }, { 1440: "art-empty-table-1440.png", 390: "art-empty-table-390.png" });
+
+  // 3d (2026-12-05). The TABLETOP landing's foot, now that Avery has a table: under PUBLIC TABLES, and no picture under
+  // YOUR TABLES (one per page).
+  const tid = table.body.id;
+  await everyScene(A, "tables-foot", async (q, shoot) => {
+    await gotoReady(A.page, `${base}/tabletop?${q}`);
+    await A.page.waitForSelector(".tabletop .tables-foot");
+    if (await A.page.$(".tabletop .empty-state")) throw new Error("the TABLETOP landing shows the no-tables picture beside its foot");
+    const m = await measure(A.page, "tables-foot");
+    const pub = await A.page.evaluate(() => { const h = document.getElementById("public-tables"); return Math.max(...[h, h?.nextElementSibling].map((e) => e?.getBoundingClientRect().bottom ?? NaN)); });
+    if (!(m.t > pub)) throw new Error(`the TABLETOP foot is not under PUBLIC TABLES (${m.t} <= ${pub})`);
+    if (!centred(m)) throw new Error(`the TABLETOP foot is not centred: ${JSON.stringify(m)}`);
+    if (m.r - m.l > 481) throw new Error(`the TABLETOP foot is ${m.r - m.l} px wide (at most 480)`);
+    if (shoot) await shoot();
+    return m;
+  }, shotsOf("tables-foot"));
+
+  // 3e. The Flooded Hall's cover in the arena lobby (no arena yet: ARENA from the switch). At 1440 right of the heading
+  // and its words, both to its left; at 390 not drawn and not fetched.
+  const arenaView = async () => {
+    // The switch arrives with the table's view, which can land after the app is drawn (ship 35's walk, 2026-12-05: under
+    // load it came ~1.5 s after gotoReady, and a one-instant look skipped the click and waited 15 s on a STORY page).
+    // Wait for the page to decide (the switch, or the arena pane already showing), then click if it's the switch.
+    await A.page.waitForFunction(() => {
+      const sw = document.querySelector('.table-switch button[data-view="arena"]');
+      const intro = document.querySelector(".arena-pane .arena-intro");
+      return (sw && sw.getClientRects().length) || (intro && intro.getClientRects().length);
+    }, { timeout: T });
+    const sw = await A.page.$('.table-switch button[data-view="arena"]');
+    if (sw && (await sw.isVisible()) && (await sw.evaluate((b) => b.getAttribute("aria-pressed") !== "true"))) await sw.click();
+    await A.page.waitForSelector(".arena-pane .arena-intro", { visible: true });
+  };
+  await everyScene(A, "arena-cover", async (q, shoot) => {
+    await gotoReady(A.page, `${base}/tabletop/${tid}?${q}`);
+    await arenaView();
+    const m = await measure(A.page, "arena-cover");
+    if (!m.hidden) {
+      // The text itself (a Range over it): a block beside a float spans the float too; its lines are what wrap.
+      const words = await A.page.evaluate(() => [".arena-intro .arena-h", ".arena-intro .arena-blurb"].map((s) => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector(s));
+        const r = range.getBoundingClientRect();
+        return { t: r.top, r: r.right };
+      }));
+      for (const x of words) if (x.r > m.l + 0.5) throw new Error(`the Flooded Hall's words run under its cover: ${JSON.stringify({ words, cover: m })}`);
+      if (Math.abs(words[0].t - m.t) > 12) throw new Error(`the cover does not start beside the heading: ${JSON.stringify({ words, cover: m })}`);
+      if (m.box && m.r < m.box.r - 20) throw new Error(`the cover is not at the pane's right: ${JSON.stringify(m)}`);
+    }
+    if (shoot) await shoot();
+    return m;
+  }, shotsOf("arena-cover"));
+
+  // 3f. A fight in the story. With the story open at 1440 and the campfire showing, the arena starts (a seat with a
+  // hero, then START, over the API): the fight replaces the campfire live, with no reload.
+  await A.page.setViewport(DESKTOP);
+  await gotoReady(A.page, `${base}/tabletop/${tid}?art=random`);
+  await A.page.waitForSelector('.story-pane .feed .empty-state[data-place="empty-table"] .scene img');
+  const seat = await api(A.page, "POST", `tables/${tid}/seats`, { characterName: "Mara", hero: "knight" });
+  if (seat.status !== 200 && seat.status !== 201) throw new Error(`take a seat: ${JSON.stringify(seat)}`);
+  const started = await api(A.page, "POST", `tables/${tid}/arena`, {});
+  if (started.status !== 200 && started.status !== 201) throw new Error(`start the arena: ${JSON.stringify(started)}`);
+  await A.page.waitForFunction(() => {
+    const i = document.querySelector('.story-pane .feed .empty-state[data-place="empty-fight"] .scene img');
+    return i && i.complete && i.naturalWidth > 0 && !document.querySelector('.story-pane [data-place="empty-table"]');
+  }, { timeout: T }).catch(async () => { throw new Error(`the arena started and the story still shows ${await A.page.evaluate(() => document.querySelector(".story-pane .feed .empty-state")?.outerHTML.slice(0, 300) ?? "no empty state")}`); });
+  const live = await measure(A.page, "empty-fight");
+  checkFit(live, "empty-fight", 1440, "tabletop-troll-battle");
+  report.push(`a fight starting with the story open: the campfire gave way to ${live.id} (${live.src}) live, no reload`);
+  log(report.at(-1));
+  await everyScene(A, "empty-fight", async (q, shoot) => {
+    await gotoReady(A.page, `${base}/tabletop/${tid}?${q}`);
+    // While an arena plays, a phone opens on ARENA: STORY (from 1280 px the two sit side by side, the switch hidden).
+    const sw = await A.page.$('.table-switch button[data-view="story"]');
+    if (sw && (await sw.isVisible())) await sw.click();
+    await A.page.waitForFunction(() => document.querySelector('.story-pane .feed .empty-state[data-place="empty-fight"]')?.textContent?.includes("Say hi"), { timeout: T });
+    const m = await measure(A.page, "empty-fight");
+    if (shoot) await shoot();
+    return m;
+  }, shotsOf("empty-fight"));
+
+  // 3g. The arena over: the camp at night again.
+  const ended = await api(A.page, "POST", `tables/${tid}/arena/end`, {});
+  if (ended.status !== 200 && ended.status !== 201) throw new Error(`end the arena: ${JSON.stringify(ended)}`);
+  await gotoReady(A.page, `${base}/tabletop/${tid}?art=random`);
+  await A.page.waitForSelector('.story-pane .feed .empty-state[data-place="empty-table"] picture[data-scene="tabletop-campfire"]', { timeout: T });
+  if (await A.page.$('.story-pane [data-place="empty-fight"]')) throw new Error("the arena ended and the story still shows a fight");
+  report.push("the arena ended: the story shows the campfire again");
+  log(report.at(-1));
 
   // 4. A room with no messages (a public one, so Blake can join it later).
   const made = await api(A.page, "POST", "rooms", { name: `art room ${stamp.slice(-4)}`, visibility: "public" });

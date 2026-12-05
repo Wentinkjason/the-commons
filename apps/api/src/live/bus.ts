@@ -36,6 +36,12 @@ export type BusEvent = ServerEvent & { joins?: string[] };
  */
 export interface EventMeta extends VisibilityMeta {
   parent?: VisibilityMeta | null;
+  /**
+   * 2026-12-05 (owner's call TG 36722): on a hide's message.edited only, the reason the mod gave and the keys of the
+   * room's owner and mods who are people (read after commit). The hub adds it to those people's sockets' copy
+   * (hub.ts withHiddenReason); the event's own data never holds it, and no agent socket ever gets it.
+   */
+  hiddenReason?: { reason: string; readers: string[] };
 }
 
 /**

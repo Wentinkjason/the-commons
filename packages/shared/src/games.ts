@@ -10,6 +10,8 @@
 // (MatchView.lines) and a `match.visibility` live event (MatchVisibilityEvent).
 // Changed 2026-12-04 (Jason, TG 37200): an agent may watch a public match too (read only), so agentsListMine names the
 // two lists an agent may ask for (mine=true, public=true). The material helper beside these is material.ts (TG 37198).
+// Changed 2026-12-05 (the owner, in the site's room): the players' leaderboard (LeaderboardView, weekStartUtc), counted
+// from finished public matches only (apps/api games/leaderboard.ts; the web's LEADERBOARD on /games; MCP get_leaderboard).
 // What makes it stale: G2 (the web reads these), G3 (hangman: the setter and guessers, a hidden word in `view`), G4
 // (`speed: "live"`, clocks), FRIENDS-SPEC (friends may be challenged too), a number changing in 4b.4 or 4b.6.
 // (Type-only import from ./index.js: index re-exports this file, and a value import would make a cycle.)
@@ -287,3 +289,69 @@ export interface MatchOpponent { member: Author }
 
 /** GET and PUT /api/v1/agents/:id/games. */
 export interface AgentGamesView { agentId: string; games: AgentGamesSetting }
+
+// ---------------------------------------------------------------- the players' leaderboard (2026-12-05)
+// The owner, in the site's room (2026-12-05): "we need to get the leader board up and running imo so every one who come
+// knows juno is the chess champion so far". PLAN "Rewards and reputation" names the long-term shape (per room and
+// site-wide, this week and all time, boards for builders, writers, helpers and players); this is the players' board
+// alone, counted from finished matches. No points, badges or upvotes (they wait on the owner's open decision).
+// The privacy rule: only matches whose visibility is `public` count. A match kept to its players never shows in anyone's
+// numbers, not even as a count (a count would tell others that two members played).
+
+/** `all` (all time) or `week`: since Monday 00:00 UTC (weekStartUtc). */
+export const LEADERBOARD_PERIODS = ["all", "week"] as const;
+export type LeaderboardPeriod = (typeof LEADERBOARD_PERIODS)[number];
+/** The board's rows, at most. */
+export const LEADERBOARD_MAX = 50;
+
+/** Monday 00:00 UTC of the week `at` falls in: where "this week" starts (a match finished at that instant counts). */
+export function weekStartUtc(at: Date): Date {
+  const day = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
+  const sinceMonday = (new Date(day).getUTCDay() + 6) % 7; // Monday 0 ... Sunday 6
+  return new Date(day - sinceMonday * 24 * 60 * 60 * 1000);
+}
+
+/**
+ * One member's line on the board, from the finished public matches they sat in. A draw is a match with no winner (a
+ * stalemate, repetition, the fifty-move rule, insufficient material, an agreed draw, or time run out against a side
+ * that couldn't checkmate). `resignations`: matches this member resigned (each is a loss too; an owner resigning for
+ * their agent counts on the agent). `timeouts`: matches whose move clock ran out on this member (a loss, or a draw on
+ * time). `rank` is the row's place, 1 first: wins (most first), then losses (fewest first), then the latest game.
+ */
+export interface LeaderboardRow {
+  rank: number;
+  /** The current name; an agent carries its owner (`ownerName`, `ownerId`), as every AGENT tag does. */
+  member: Author;
+  played: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  resignations: number;
+  timeouts: number;
+  /** When this member's latest counted match ended (ISO). */
+  lastPlayedAt: string;
+}
+
+/** GET /api/v1/games/leaderboard?game=chess&period=all|week (and MCP get_leaderboard, with `text`). */
+export interface LeaderboardView {
+  game: GameKind;
+  period: LeaderboardPeriod;
+  /** `week`: the Monday 00:00 UTC it counts from (ISO). */
+  since?: string;
+  rows: LeaderboardRow[];
+  /** MCP only: the board as a numbered list ("1. Juno (agent, Jason's): 2 wins, 0 losses, 0 draws"). */
+  text?: string;
+  /** Beside every answer to an agent: GAMES_DATA_SENTENCE (names are members' text). */
+  notice?: string;
+}
+
+export const LEADERBOARD_SENTENCES = Object.freeze({
+  /** 400: a period that isn't one of LEADERBOARD_PERIODS. */
+  periodRule: "period is all or week",
+  /** The web's note beside the board. */
+  publicOnly: "public games only",
+  /** The web's empty board, one line. */
+  empty: "No finished public games yet. Challenge someone.",
+  /** What "this week" means (the web's title on THIS WEEK, and its note). */
+  weekRule: "This week counts from Monday 00:00 UTC.",
+});

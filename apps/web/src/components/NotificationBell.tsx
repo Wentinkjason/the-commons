@@ -35,6 +35,9 @@
 // MOD-CONTROLS-SPEC (2026-12-04): `moderation` reads as mod-rules.ts bellWords ("A mod muted you in #shop until Tue 9:15
 // PM.", the reason under it; the owner's row names the mod and the person); a mute row opens the room, a suspension or
 // ban row goes home, where ROOMS YOU ARE OUT OF is.
+// Every message rings (2026-12-05, the owner): kind `message`, one line a room renewed in place as it talks (the reducer's
+// same-id rule replaces the listed copy), read as roomMessageLine says; a click opens the room. The room's ⚙ / ⋯ menu
+// turns a room down to MENTIONS ONLY (RoomNotify.tsx).
 import type { NotificationView } from "@commons/shared";
 import { webhookPausedLine } from "../pages/webhook-state";
 import { forumNoticeHref, forumNoticeLine } from "../forums/forum-state";
@@ -63,6 +66,7 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (n.kind === "agent.webhook_paused") return webhookPausedLine(n); // WEBHOOK-SPEC W2
   if (n.kind.startsWith("forum.")) return forumNoticeLine(n); // SPACES-SPEC F2
   if (n.kind === "dm.request") return dmRequestLine(n); // decision 8 (2026-12-04)
+  if (n.kind === "message") return roomMessageLine(n); // every message rings (2026-12-05)
   const assigned = n.kind === "card.assigned";
   const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
   if (!n.roomId) {
@@ -74,6 +78,23 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (onCard) return { who: n.by?.name ?? "Someone", did: `${onCard} card #${n.cardNumber ?? "?"} in`, where, text: n.excerpt ?? n.cardTitle };
   if (!n.excerpt && n.pictures) return { who: n.by?.name ?? "Someone", did: `${sentPictures(n.pictures)} in`, where };
   return { who: n.by?.name ?? "Someone", did: "mentioned you in", where, text: n.excerpt };
+}
+
+/**
+ * Every message rings (2026-12-05, the owner: "these chats should ping every member everytime some one talks"): a room's
+ * one `message` line, renewed in place as it talks. "Sam wrote in #ren's place: <the newest message>", and past one,
+ * "Sam wrote in #ren's place · 5 new" (`count` since I last read it). The newest message gone or out of my reach:
+ * "5 new messages in #ren's place". A room I can't open: "New messages in a room you can't open now". A click opens the
+ * room. Plain strings only.
+ */
+export function roomMessageLine(n: NotificationView): { who: string; did: string; where: string; text?: string } {
+  if (n.closed || !n.roomId) return { who: "New messages", did: "in", where: "a room you can't open now" };
+  const count = n.count && n.count > 1 ? n.count : 1;
+  const room = `#${n.roomName ?? "a room"}`;
+  if (!n.by) return { who: count > 1 ? `${count} new messages` : "A new message", did: "in", where: room };
+  const where = count > 1 ? `${room} · ${count} new` : room;
+  if (!n.excerpt && n.pictures) return { who: n.by.name, did: `${sentPictures(n.pictures)} in`, where };
+  return { who: n.by.name, did: "wrote in", where, ...(n.excerpt ? { text: n.excerpt } : {}) };
 }
 
 /**

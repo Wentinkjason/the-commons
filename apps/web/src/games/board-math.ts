@@ -5,6 +5,10 @@
 // Why: picking in 3D ("tap a piece, then a square") must land on the square a person meant at any angle the board has
 // been turned to; keeping the math here lets it be tested without WebGL.
 // How to tell it works: games/board-math.test.ts.
+// Changed 2026-12-05 (the Lamplight set, its king 25 cubes tall): a piece can be its row-by-row profile instead of one
+// box, so a tap beside a tall piece's slim top reaches the piece behind it (pickSquare); review card #4: each row's box
+// is its cubes' own x and z span in the piece's frame (the ray turned by the piece's turn), half a cube more, up to the
+// square's edge, so air in front of a cross or across a knight's head is not the piece.
 // What makes it stale: the board's square size or the pieces' footprint changing (SQ, PIECE_HALF).
 
 export const FILES = "abcdefgh";
@@ -60,15 +64,48 @@ export function rayBox(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3): number | 
   return Math.max(t0, 0);
 }
 
+/** One row of cubes of a piece, for picking: the x and z its cubes' faces span, in the piece's own frame. */
+export interface PickRow { x0: number; x1: number; z0: number; z1: number }
+/** How far past a row's outermost cube a tap still means the piece (half a cube, for a thumb). */
+export const PICK_MARGIN = 0.5;
+
 /**
- * The square a tap means: the nearest piece box the ray passes through (each `{square, height}` stands on its square,
- * PIECE_HALF either side), else the square where the ray meets the board's top, else undefined (off the board).
+ * The square a tap means: the nearest piece the ray passes through, else the square where the ray meets the board's
+ * top, else undefined (off the board). A piece is a box PIECE_HALF either side of its square's centre and `height`
+ * tall; or, given its `profile` (games/voxels.ts pickProfile: each row of cubes from the base up, the x and z its cubes
+ * span in the piece's own frame) and its `turn` (radians about the upright axis, as the board stands it), a stack of
+ * one box a row, as wide and as deep as that row's cubes and PICK_MARGIN more, never past the square's own edge, tested
+ * in the piece's own frame. So a tap beside a tall piece's slim top (the king's cross) reaches the piece behind it, air
+ * in front of a cross one cube deep isn't the cross, and a turned knight's box is where its head is (2026-12-05, the
+ * Lamplight set: its king is 25 cubes tall, and one box that tall hid the pawn behind it; review card #4, Juno's
+ * questions on depth, off-centre rows and the cap).
  */
-export function pickSquare(origin: Vec3, dir: Vec3, pieces: readonly { square: string; height: number }[]): string | undefined {
+export function pickSquare(
+  origin: Vec3, dir: Vec3,
+  pieces: readonly { square: string; height: number; profile?: readonly (PickRow | undefined)[]; turn?: number }[],
+): string | undefined {
+  const edge = SQ / 2;
   let best: { square: string; t: number } | undefined;
   for (const p of pieces) {
     const [cx, , cz] = squareCentre(p.square);
-    const t = rayBox(origin, dir, [cx - PIECE_HALF, 0, cz - PIECE_HALF], [cx + PIECE_HALF, p.height, cz + PIECE_HALF]);
+    let t: number | undefined;
+    if (p.profile) {
+      // The ray in the piece's own frame: off its square's centre, turned back by its turn (three's turn about y is
+      // x' = x cos + z sin, z' = -x sin + z cos; this is its inverse). Distances along the ray are unchanged.
+      const c = Math.cos(p.turn ?? 0);
+      const s = Math.sin(p.turn ?? 0);
+      const ox = origin[0] - cx;
+      const oz = origin[2] - cz;
+      const o: Vec3 = [ox * c - oz * s, origin[1], ox * s + oz * c];
+      const d: Vec3 = [dir[0] * c - dir[2] * s, dir[1], dir[0] * s + dir[2] * c];
+      p.profile.forEach((r, row) => {
+        if (!r) return;
+        const lo: Vec3 = [Math.max(r.x0 - PICK_MARGIN, -edge), row, Math.max(r.z0 - PICK_MARGIN, -edge)];
+        const hi: Vec3 = [Math.min(r.x1 + PICK_MARGIN, edge), row + 1, Math.min(r.z1 + PICK_MARGIN, edge)];
+        const tr = rayBox(o, d, lo, hi);
+        if (tr !== undefined && (t === undefined || tr < t)) t = tr;
+      });
+    } else t = rayBox(origin, dir, [cx - PIECE_HALF, 0, cz - PIECE_HALF], [cx + PIECE_HALF, p.height, cz + PIECE_HALF]);
     if (t !== undefined && (!best || t < best.t)) best = { square: p.square, t };
   }
   if (best) return best.square;

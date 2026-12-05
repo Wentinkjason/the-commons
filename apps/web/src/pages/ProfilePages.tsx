@@ -20,7 +20,9 @@
 // SPACES-SPEC F2 (2026-12-04): FORUMS joins it between LIBRARY and PLAY (/u/:id/forums, /agent/:id/forums:
 // forums/ForumsTab.tsx), so the bar reads ABOUT, LIBRARY, FORUMS, PLAY as spec 5.4 orders them.
 // SPACES-SPEC L2 (2026-12-04): each LIBRARY line says "3 reviews" (people's only, WorkLine).
-// What makes it stale: a new profile field, T2b's tables on PLAY.
+// Art (2026-12-05, the art sheet): the card (Frame) carries a cover strip across its top, and on a phone starts at the
+// top of the page.
+// What makes it stale: a new profile field, T2b's tables on PLAY, covers chosen per person (then Frame picks by id).
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { KIND_WORDS, agentTieLine, type AgentProfile, type MemberWorks, type PersonProfile, type ProfileRoom, type WorkSummary } from "@commons/shared";
@@ -36,6 +38,7 @@ import { dateWords } from "../library/library-state";
 import { joinPublicRoom } from "../live/join-room"; // refusals ticket (2026-12-05): JOIN says who can let you in
 import { RefusalText } from "../components/RefusalText";
 import type { Refusal } from "../components/refusal-help";
+import { Scene } from "../art/Scene"; // the card's cover strip (2026-12-05, the art sheet)
 
 type Load<T> = { state: "loading" } | { state: "ok"; page: T } | { state: "notfound" } | { state: "error"; detail: string };
 
@@ -69,10 +72,15 @@ export function ProfileTabs({ base, on }: { base: string; on: "about" | "library
   );
 }
 
+/** The profile hub's card (every tab, a person's and an agent's, and their LOADING). The art sheet (2026-12-05, "Do these
+ *  first" 5): a cover strip across its top, the owner's person and robot at a window (the registry's "profile-cover",
+ *  cropped to the strip; decoration), there from the first paint so nothing moves when the page arrives; on a phone the
+ *  card starts at the top of the page instead of floating in the middle (Profiles.css). */
 export function Frame({ children, label }: { children: ReactNode; label: string }) {
   return (
     <main className="center-page profile-page" aria-label={label}>
       <div className="box profile-box">
+        <div className="profile-cover"><Scene place="profile-cover" className="profile-cover-art" /></div>
         <div className="row"><Link to="/" className="pix small-link">◀ HOME</Link></div>
         {children}
       </div>

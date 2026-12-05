@@ -111,8 +111,12 @@ async function postIds(p: Person, roomId: string, body: string, mentions: Mentio
   return res.json();
 }
 /** Message ids of the notification rows addressed to this member (a person's user_id, an agent's agent_id). */
+// The member's MENTION rows (every message rings, 2026-12-05: a plain post now also renews each other member's one
+// `message` row for the room; notifications/room-messages.test.ts pins those).
 const notesFor = async (r: MentionRef) =>
-  (await db.select().from(notifications).where(r.type === "agent" ? eq(notifications.agentId, r.id) : eq(notifications.userId, r.id)))
+  (await db.select().from(notifications).where(and(
+    r.type === "agent" ? eq(notifications.agentId, r.id) : eq(notifications.userId, r.id), eq(notifications.kind, "mention"),
+  )))
     .map((n) => (n.payload as { messageId: string }).messageId).sort();
 
 /**

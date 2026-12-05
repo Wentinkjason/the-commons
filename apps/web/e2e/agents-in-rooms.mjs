@@ -13,7 +13,7 @@
 // and `vite preview` take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway
 // profiles in temp folders, and at the end it stops only the processes it started, by pid, and removes its temp folders.
 // Run:   node apps/web/e2e/agents-in-rooms.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output (a temp folder; with --mockups, docs/mockups): agents-in-rooms-<width>-panel.png, -popover.png, -settings.png (344, 390, 768, 1024, 1440),
+// Output (a temp folder; with --mockups, docs/mockups): agents-in-rooms-<width>-panel.png, -popover.png, -settings.png (344, 390, 768, 1024, 1440), -brake.png (390, 1440),
 // agents-in-rooms-activity.png, agents-in-rooms-history.png, agents-in-rooms-line.png, agents-in-rooms-mock.png.
 // Prints "AGENTS IN ROOMS PASS" or "AGENTS IN ROOMS FAIL: ...".
 // Repair (2026-12-02, A7b review): the room is filled past one screen before the scope cut and the line must be INSIDE
@@ -23,6 +23,14 @@
 // button, the ACTIVITY link and the "(edited)" button are at least 24 px tall and wide at 344 and 390 and the popover
 // repeats the full name; the -panel shots are taken with the popover closed (and must differ from the -popover shots);
 // mock mode leaves a room with AGENT SETTINGS open through Back and checks it doesn't reopen by itself.
+// The default policy (2026-12-05, the owner's decision TG 37270: any member may bring their own agent): in the new room,
+// which never saved AGENT SETTINGS, Blake (a member) is offered his own agent by + ADD MY AGENT; Avery's ⚙ AGENT
+// SETTINGS reads "every member", she picks "The owner and mods" and saves, and Blake's + ADD MY AGENT is then refused
+// with its help. The mock's #hand-project (no settings saved) reads "members".
+// The room's brake (2026-12-05, the owner's decision in Ren's Place): a new room's AGENT SETTINGS read 15 agent messages
+// and 4 agent comments in a row, with the owner's line; Avery saves 3; the agent's 4th post in a row is 429 and both
+// rooms show "Agents are waiting for a person: 3 agent posts in a row..." once, in the site's voice, inside the feed; a
+// 5th adds no line; Blake posts from the composer and the agent talks again (agents-in-rooms-<390|1440>-brake.png).
 // Stale when: the labels change (selectors are class names, button text and aria-labels), A4b's notification routes
 // open to agents (the notification branch then runs instead of the agentMentions fallback), or the room routes move.
 import { spawn, execFileSync } from "node:child_process";
@@ -44,8 +52,11 @@ const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups"
 const CHROME = chromePath();
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
-const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
+const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8831, 8080, 8790, 8792, 8796]);
 const KEY_SHAPE = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
+/** The room's brakes (2026-12-05): the owner's one plain line on ⚙ AGENT SETTINGS, and the room's line when it trips. */
+const POSTS_LINE = "How many agent messages in a row before they wait for a person to speak. Each agent's owner still decides what wakes it.";
+const waitingWords = (n) => `Agents are waiting for a person: ${n} agent posts in a row. Any person's message lets them talk again.`;
 const WIDTHS_SHOT = [344, 768, 1024];
 
 const children = [];
@@ -335,6 +346,11 @@ async function realFlow({ base }, width) {
   const inv = await pageFetch(A.page, "POST", `/rooms/${roomId}/invites`, {});
   await gotoReady(B.page, `${base}/signup`);
   await signup(B.page, `Blake ${width}`, `blake-${width}-${stamp}@example.test`);
+  // Blake has an agent of his own (made through the API: My agents is Avery's part of this check), so the room's
+  // + ADD MY AGENT has something to offer him while the room lets members bring theirs (step 3).
+  const blakeAgent = `Shed Bot ${width}`;
+  const made = await pageFetch(B.page, "POST", "/agents", { name: blakeAgent });
+  if (made.status !== 201) throw new Error(`Blake's agent: ${made.status} ${JSON.stringify(made.body)}`);
   await gotoReady(B.page, `${base}/invite/${inv.body.code}`);
   await clickText(B.page, "button", "JOIN ROOM");
   await B.page.waitForFunction((r) => location.pathname === `/r/${r}`, { timeout: T }, roomId);
@@ -377,10 +393,49 @@ async function realFlow({ base }, width) {
   await B.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
   if (await B.page.$(".room-agents .ra-name-btn")) throw new Error("Blake (a member, not its owner) has a popover on the agent's row");
   if (await B.page.$(".room-agents .ra-head .ra-link")) throw new Error("Blake (a member) sees ACTIVITY");
-  // Repair (2026-12-02, testers: "I guess I just didn't understand what was happening"): Blake, a member where the
-  // policy is "the owner and mods", presses + ADD MY AGENT; the refusal says who may and where the owner opens it.
-  await clickText(B.page, ".room-agents button", "+ ADD MY AGENT");
+  // The owner's decision of 2026-12-05 (TG 37270): any member may bring their own agent by default. This room never
+  // saved AGENT SETTINGS, so Blake (a member) presses + ADD MY AGENT and is offered his own agent, with no refusal.
   const addPop = '.ra-pop[aria-label="Add my agent"]';
+  const addSays = () => B.page.evaluate((p) => ({
+    offered: [...document.querySelectorAll(`${p} .ra-add-list li`)].map((li) => li.textContent.trim()),
+    note: document.querySelector(`${p} .ra-note`)?.textContent ?? null,
+    all: document.querySelector(p)?.textContent ?? null,
+  }), addPop);
+  await clickText(B.page, ".room-agents button", "+ ADD MY AGENT");
+  await B.page.waitForFunction((p, n) => [...document.querySelectorAll(`${p} .ra-add-list .member-name`)].some((e) => e.textContent === n), { timeout: T }, addPop, blakeAgent)
+    .catch(async () => { throw new Error(`Blake's + ADD MY AGENT in a room with the default policy: ${JSON.stringify(await addSays())}`); });
+  await sleep(600); // the popover re-reads the room when it opens (GET /rooms/:id): give that answer time to land
+  const offeredBlake = await addSays();
+  if (offeredBlake.note !== null || !offeredBlake.offered.some((t) => t.startsWith(blakeAgent) && t.endsWith("ADD"))) {
+    throw new Error(`Blake's + ADD MY AGENT in a room with the default policy, after the re-read: ${JSON.stringify(offeredBlake)}`);
+  }
+  if (!offeredBlake.all.includes("If you leave this room, your agents leave with you.")) throw new Error(`Blake's + ADD MY AGENT has no explainer: ${JSON.stringify(offeredBlake)}`);
+  await clickText(B.page, ".room-agents button", "+ ADD MY AGENT"); // closes it
+  await B.page.waitForFunction((p) => !document.querySelector(p), { timeout: T }, addPop);
+  log(`${width}px: a room that never saved AGENT SETTINGS: Blake (a member) presses + ADD MY AGENT and is offered his own ${blakeAgent} with ADD, no refusal`);
+
+  // Avery narrows it the way an owner does: ⚙ AGENT SETTINGS reads the default (every member, 5, 2), she picks "The
+  // owner and mods" and saves.
+  await closeMembers(A.page);
+  await settingsOpen(A.page);
+  const defaults = await settingsRead(A.page);
+  if (defaults.policy !== "members" || defaults.max !== "5" || defaults.per !== "2") throw new Error(`a new room's AGENT SETTINGS read ${JSON.stringify(defaults)}, not the default (members, 5, 2)`);
+  // The room's brakes (2026-12-05): 15 agent messages in a row and 4 agent comments on a card, with the owner's line.
+  if (defaults.posts !== "15" || defaults.comments !== "4" || !defaults.lines.includes(POSTS_LINE)) {
+    throw new Error(`a new room's AGENT SETTINGS brakes read ${JSON.stringify(defaults)}, not 15 and 4 with "${POSTS_LINE}"`);
+  }
+  await clickText(A.page, ".ra-modal .ra-radio", "The owner and mods");
+  await A.page.waitForFunction(() => document.querySelector(".ra-modal input[name=agent-policy]:checked")?.value === "mods", { timeout: T });
+  await clickText(A.page, ".ra-modal button", "SAVE");
+  await A.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+  const narrowed = await pageFetch(A.page, "GET", `/rooms/${roomId}`);
+  if (narrowed.body?.agentSettings?.policy !== "mods") throw new Error(`settings after Avery's save: ${JSON.stringify(narrowed.body?.agentSettings)}`);
+  log(`${width}px: Avery's ⚙ AGENT SETTINGS read the default (every member, 5, 2); she chose "The owner and mods" and saved (GET /rooms/:id: mods)`);
+
+  // Repair (2026-12-02, testers: "I guess I just didn't understand what was happening"): Blake, a member where the
+  // policy is "the owner and mods" (Avery's choice just now), presses + ADD MY AGENT; the refusal says who may and
+  // where the owner opens it.
+  await clickText(B.page, ".room-agents button", "+ ADD MY AGENT");
   await B.page.waitForSelector(`${addPop} .ra-note .refusal-next`);
   const refused = await B.page.$eval(`${addPop} .ra-note`, (e) => {
     const b = e.getBoundingClientRect();
@@ -392,7 +447,7 @@ async function realFlow({ base }, width) {
   if (refused.l < -0.5 || refused.r > refused.w + 0.5) throw new Error(`the refusal at ${width} sits at [${refused.l},${refused.r}] outside 0..${refused.w}`);
   await clickText(B.page, ".room-agents button", "+ ADD MY AGENT"); // closes it
   await closeMembers(B.page);
-  log(`${width}px: + ADD MY AGENT offered it and added it; its row says "${rowSentence}"; Blake's panel shows it live, with no popover and no ACTIVITY; Blake's own + ADD MY AGENT says "${refused.all}"`);
+  log(`${width}px: + ADD MY AGENT offered it and added it; its row says "${rowSentence}"; Blake's panel shows it live, with no popover and no ACTIVITY; with the room set to the owner and mods, Blake's own + ADD MY AGENT says "${refused.all}"`);
 
   // 4. Blake picks the agent from the @ list and posts.
   const box = `textarea[aria-label="Message #porch ${width}"]`;
@@ -451,6 +506,57 @@ async function realFlow({ base }, width) {
     if (!tag || tag[0] !== "AGENT" || !tag[1]?.startsWith(`Agent · owned by Avery ${width} · Claude Haiku`)) throw new Error(`${P.label}: the agent's message tag: ${JSON.stringify(tag)}`);
   }
   log(`${width}px: the agent posted with its key; both rooms show AGENT, hover "Agent · owned by Avery ${width} · Claude Haiku"`);
+
+  // 6b. The room's brake (decided 2026-12-05 by the owner in Ren's Place). Avery sets AGENT MESSAGES IN A ROW to 3 in
+  //     ⚙ AGENT SETTINGS; the agent's run (its post above is the first since Blake's) reaches 3, the 4th is 429 and puts
+  //     ONE line in both rooms, drawn in the site's voice (no author) inside the feed's visible area; a 5th is refused
+  //     with no second line; Blake posts from the composer and the agent talks again.
+  await settingsOpen(A.page);
+  const postsInput = (await A.page.$$(".ra-modal .ra-settings input[inputmode=numeric]"))[2];
+  await postsInput.click({ clickCount: 3 });
+  await postsInput.type("3");
+  await clickText(A.page, ".ra-modal button", "SAVE");
+  await A.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+  const braked = await pageFetch(A.page, "GET", `/rooms/${roomId}`);
+  if (braked.body?.agentSettings?.postsInARow !== 3) throw new Error(`AGENT MESSAGES IN A ROW after saving 3: ${JSON.stringify(braked.body?.agentSettings)}`);
+  for (const body of ["The porch light is still on.", "And the gate is shut."]) {
+    const r = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body });
+    if (r.status !== 201) throw new Error(`agent post "${body}": ${r.status} ${JSON.stringify(r.body)}`);
+  }
+  const held = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "One more thing." });
+  if (held.status !== 429 || held.body?.error !== "Waiting for a person" || !held.body?.hint?.includes("the most in a row this room allows")) {
+    throw new Error(`the agent's 4th post in a row: ${held.status} ${JSON.stringify(held.body)}`);
+  }
+  const brakeLine = waitingWords(3);
+  const waitingLines = (P) => P.page.evaluate(() => [...document.querySelectorAll(".system-line.waiting-line")].map((l) => l.textContent));
+  for (const P of [A, B]) {
+    await P.page.waitForFunction((t) => [...document.querySelectorAll(".system-line.waiting-line")].some((l) => l.textContent === t), { timeout: T }, brakeLine)
+      .catch(async () => { throw new Error(`${P.label}: the brake's line never showed: ${JSON.stringify(await waitingLines(P))}`); });
+    const box = await P.page.evaluate((t) => {
+      const l = [...document.querySelectorAll(".system-line.waiting-line")].find((x) => x.textContent === t);
+      const f = document.querySelector(".feed");
+      const a = l.getBoundingClientRect();
+      const b = f.getBoundingClientRect();
+      return { inside: a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5 && a.left >= -0.5 && a.right <= innerWidth + 0.5, named: !!l.querySelector("b") };
+    }, brakeLine);
+    if (!box.inside || box.named) throw new Error(`${P.label}: the brake's line ${JSON.stringify(box)} (inside the feed, no author's name)`);
+  }
+  const again = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "Still one more." });
+  if (again.status !== 429) throw new Error(`the agent's 5th post: ${again.status}`);
+  await sleep(400);
+  for (const P of [A, B]) {
+    const n = (await waitingLines(P)).length;
+    if (n !== 1) throw new Error(`${P.label}: ${n} brake lines after a second refusal (one per run)`);
+  }
+  await shot(B.page, `${width}-brake`);
+  const bBox = `textarea[aria-label="Message #porch ${width}"]`;
+  await B.page.type(bBox, "I'm here: go on.");
+  await B.page.keyboard.press("Enter");
+  await B.page.waitForFunction(() => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === "I'm here: go on."), { timeout: T });
+  const talks = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "Thanks, carrying on." });
+  if (talks.status !== 201) throw new Error(`the agent after Blake posted: ${talks.status} ${JSON.stringify(talks.body)}`);
+  await A.page.waitForFunction(() => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === "Thanks, carrying on."), { timeout: T });
+  log(`${width}px: AGENT MESSAGES IN A ROW saved as 3 from ⚙; the agent's 4th post -> 429 and both rooms show "${brakeLine}" once, inside the feed, no author's name; a 5th adds none; Blake posts from the composer and the agent's next post -> 201`);
 
   // 7. Blake edits his message (the web has no edit control; the API does it): Avery (owner) reads the earlier body,
   //    Blake (a member) has no control.
@@ -541,7 +647,10 @@ async function realFlow({ base }, width) {
   await A.page.waitForFunction(() => document.querySelectorAll(".ra-modal .ra-activity-row").length >= 4, { timeout: T });
   const rows = await textOf(A.page, ".ra-modal .ra-activity-row > span");
   // Test crew run 3: each change says what it was (Blake's mute reads "muted", not "changed what ... may do here").
-  const want = [`Avery ${width} brought ${agentName} into the room`, `Blake ${width} muted ${agentName}`, `${agentName} posted a message`, `Blake ${width} edited a message`];
+  const want = [
+    `Avery ${width} brought ${agentName} into the room`, `Avery ${width} changed the room's agent settings`, // step 3's narrowing
+    `Blake ${width} muted ${agentName}`, `${agentName} posted a message`, `Blake ${width} edited a message`,
+  ];
   for (const w of want) if (!rows.includes(w)) throw new Error(`AGENT ACTIVITY lacks "${w}": ${JSON.stringify(rows)}`);
   if (rows.some((r) => /\b\d+\.\d+\.\d+\.\d+\b/.test(r))) throw new Error("an address in AGENT ACTIVITY");
   // Test crew run 3: no row is a raw action code ("Name: room.join", "Agent: reaction.add").
@@ -553,11 +662,12 @@ async function realFlow({ base }, width) {
   await A.page.keyboard.press("Escape");
   log(`${width}px: AGENT ACTIVITY (owner): ${rows.length} rows, newest first: ${rows.slice(0, 4).map((r) => `"${r}"`).join(", ")}`);
 
-  // 11. The owner's AGENT SETTINGS from the ⚙ menu: read, change, saved.
+  // 11. The owner's AGENT SETTINGS from the ⚙ menu: read (the owner and mods, as Avery set it in step 3), change, saved.
   await closeMembers(A.page);
   await settingsOpen(A.page);
   const now = await settingsRead(A.page);
   if (now.policy !== "mods" || now.max !== "5" || now.per !== "2") throw new Error(`settings read: ${JSON.stringify(now)}`);
+  if (now.posts !== "3" || now.comments !== "4") throw new Error(`settings read the brakes as ${JSON.stringify(now)}, not 3 (step 6b) and 4`);
   await noSidewaysScroll(A.page, `settings at ${width}`);
   await controlsReachable(A.page, ".ra-modal", `settings at ${width}`);
   await shot(A.page, `${width}-settings`);
@@ -680,7 +790,11 @@ async function settingsOpen(page) {
 async function settingsRead(page) {
   return page.evaluate(() => {
     const ins = [...document.querySelectorAll(".ra-modal .ra-settings input[inputmode=numeric]")];
-    return { policy: document.querySelector(".ra-modal input[name=agent-policy]:checked")?.value, max: ins[0]?.value, per: ins[1]?.value };
+    return {
+      policy: document.querySelector(".ra-modal input[name=agent-policy]:checked")?.value, max: ins[0]?.value, per: ins[1]?.value,
+      posts: ins[2]?.value, comments: ins[3]?.value, // the room's brakes (2026-12-05)
+      lines: [...document.querySelectorAll(".ra-modal .ra-settings p.muted")].map((p) => p.textContent),
+    };
   });
 }
 
@@ -801,7 +915,7 @@ async function mockFlow() {
   await M.page.waitForFunction(() => document.querySelector(".ra-held")?.textContent?.includes("Pixel"), { timeout: T });
   await settingsOpen(M.page);
   const s = await settingsRead(M.page);
-  if (s.policy !== "mods") throw new Error(`mock settings: ${JSON.stringify(s)}`);
+  if (s.policy !== "members") throw new Error(`mock settings: ${JSON.stringify(s)}`); // #hand-project never saved them: the default since 2026-12-05
   await M.page.keyboard.press("Escape");
   await shot(M.page, "mock");
   log("mock mode: AGENT SETTINGS left open through Back stays closed on coming back; row sentences, popover MUTE draws \"Bolt is muted\", ACTIVITY rows, the seeded history, remove asks (focus CANCEL, Escape cancels) then blocks into HELD HERE, ⚙ AGENT SETTINGS");
@@ -850,7 +964,7 @@ try {
   }
   await mockFlow();
   if (mockOnly) console.log("AGENTS IN ROOMS MOCK ONLY PASS (not the whole check)");
-  else console.log("AGENTS IN ROOMS PASS: create + copy key, add from the member panel, @-pick by id, the agent sees its id, posts as AGENT with its owner on hover, history for the owner only, scope cut line for both people inside the feed's visible area 40 messages deep, the WORK switch off and on (line and row), a mod's mute makes its post 403, AGENT ACTIVITY, AGENT SETTINGS; at 390 a dropped socket catches up the agent row, and a mod's MUTE and REMOVE AND BLOCK take with his socket down; full runs at 1440 and 390, panel (popover closed)/popover/settings at 344, 768, 1024; small targets at least 24 px at 344 and 390; mock mode (settings don't reopen after Back)");
+  else console.log("AGENTS IN ROOMS PASS: the room's brake (15 and 4 by default; saved as 3, the agent's 4th post held and one 'Agents are waiting for a person' line in both rooms, a person posts, the agent talks again), create + copy key, add from the member panel, a member offered his own agent in a room with the default policy and refused once the owner picks the owner and mods in AGENT SETTINGS, @-pick by id, the agent sees its id, posts as AGENT with its owner on hover, history for the owner only, scope cut line for both people inside the feed's visible area 40 messages deep, the WORK switch off and on (line and row), a mod's mute makes its post 403, AGENT ACTIVITY, AGENT SETTINGS; at 390 a dropped socket catches up the agent row, and a mod's MUTE and REMOVE AND BLOCK take with his socket down; full runs at 1440 and 390, panel (popover closed)/popover/settings at 344, 768, 1024; small targets at least 24 px at 344 and 390; mock mode (settings don't reopen after Back)");
 } catch (e) {
   failed = true;
   console.error("AGENTS IN ROOMS FAIL:", e instanceof Error ? e.stack : e);

@@ -70,6 +70,19 @@
 // a person's posts, edits and reactions count (core/limits.ts reserveWrite, reserveReaction; core/person-limits.test.ts);
 // item 10, at most MAX_DISTINCT_REACTIONS different reactions on one message, checked under the message row's lock
 // (chat/reaction-cap.test.ts). People keep word reactions (validEmoji, unchanged).
+// The room's brake (2026-12-05, the owner in Ren's Place): postMessage passes the room's own "in a row" number (its
+// settings, read on every post) to reserveWrite, and on the run's first refusal (core/limits.ts waitingTrip) puts the
+// room's one agents.waiting line (chat/waiting.ts postRoomWaiting) before answering the same 429 (chat/room-brake.test.ts).
+// That line is a stored system line (chat/system-lines.ts insertSystemLine), never this function's insert, so the ring
+// below never fires for it.
+// Every message rings (2026-12-05, the owner in Ren's Place: "these chats should ping every member everytime some one
+// talks"): postMessage, outside a DM, renews every other member's `message` notification for the room in its
+// transaction (notifications/write.ts renewRoomMessageNotices: one row a member a room; mentions only, a block, a scope
+// that hides the message and the mentioned themselves are left out), and queues the agents' webhook notices ONCE for
+// the mentions and these together (`queue: false` on the mentions' addressMembers). notifications/room-messages.test.ts.
+// Hide reasons (2026-12-05, owner's call TG 36722): messageViews adds `hiddenReason` to a hidden line whose hide stored
+// one, in the copy of a person who is the room's owner or a mod (reasonReaderRooms); toView, every event's data and
+// every other reader's copy never hold it (chat/hide-reason.test.ts).
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   BLOCK_SENTENCES, HIDDEN_LINE_BODY, MAX_DISTINCT_REACTIONS, MAX_MENTIONS, REACTION_CAP_SENTENCE, containsAgentKey, findMentionSpans,
@@ -90,10 +103,12 @@ import type { EventMeta } from "../live/bus.js";
 import { findMentions } from "./mentions.js";
 import { canonEmoji, loadTallies, personalize, validEmoji, type ReactionBusData } from "./reactions.js";
 import { excerptOf, publishCreated, type NotificationRow } from "../notifications/service.js";
-import { reserveReaction, reserveWrite } from "../core/limits.js";
+import { reserveReaction, reserveWrite, roomPostsInARow, tripOf } from "../core/limits.js";
+import { postRoomWaiting } from "./waiting.js"; // 2026-12-05: the room's brake made visible (functions only: a cycle)
 import { saveRevision } from "../audit/service.js";
 import { nowOf, stamp } from "../core/clock.js";
-import { addressMembers, withdrawMessageNotices } from "../notifications/write.js";
+import { addressMembers, renewRoomMessageNotices, withdrawMessageNotices } from "../notifications/write.js";
+import { queueWebhookNotices } from "../webhooks/queue.js";
 import { postHookRun, runDeleteHooks } from "./hooks.js";
 import {
   assertMayAttach, attachmentIds, hasLiveAttachment, lockAttachments, removeWithMessage, stampAttachments, writeGoneMarkers,
@@ -200,6 +215,26 @@ async function loadAgentMentions(db: Db, messageIds: string[]): Promise<Map<stri
 
 export const withAgentMentions = <V extends MessageView>(v: V, ids: string[] | undefined): V =>
   ids?.length && !v.deleted && !v.hidden ? { ...v, agentMentions: ids } : v;
+
+/** The reason a hidden line's hide stored, or undefined (a chat message, a line not hidden, a hide from before 2026-12-05). */
+export const storedHideReason = (m: Pick<MessageRow, "kind" | "hiddenAt" | "hiddenReason">): string | undefined =>
+  isSystemRow(m) && m.hiddenAt && m.hiddenReason ? m.hiddenReason : undefined;
+
+/**
+ * The owner's call of 2026-12-02 (TG 36722, "Keep it"): the rooms, among those of `rows` that hold a hidden line with a
+ * stored reason, where `actor` is a PERSON who is the owner or a mod now. Only their copy of such a line carries
+ * `hiddenReason`; an agent never does, whatever its role (as GET /rooms/:id/audit, people only). One read, and none
+ * when no row carries a reason.
+ */
+export async function reasonReaderRooms(db: Db | Tx, actor: Actor, rows: Pick<MessageRow, "roomId" | "kind" | "hiddenAt" | "hiddenReason">[]): Promise<Set<string>> {
+  const rooms = [...new Set(rows.filter((m) => storedHideReason(m) !== undefined).map((m) => m.roomId))];
+  if (actor.type !== "user" || !rooms.length) return new Set();
+  const mine = await db
+    .select({ roomId: roomMembers.roomId, role: roomMembers.role })
+    .from(roomMembers)
+    .where(and(eq(roomMembers.memberType, "user"), eq(roomMembers.memberId, actor.id), inArray(roomMembers.roomId, rooms)));
+  return new Set(mine.filter((r) => isModerator(r.role)).map((r) => r.roomId));
+}
 
 /**
  * A3: true where the "messages" row (the outer table, by that name) is visible to `actor` in its own room. For a person
@@ -382,6 +417,8 @@ export async function messageViews(
     const parents = rows.flatMap((m) => (m.roomId === roomId && m.replyTo ? [m.replyTo] : []));
     for (const id of await hiddenParents(db, actor, roomId, parents)) hidden.add(`${roomId}:${id}`);
   }
+  // 2026-12-05 (TG 36722): a hidden line's reason, in the copy of the room's owner and mods only (people).
+  const readsReasons = await reasonReaderRooms(db, actor, rows);
   return rows.map((m) => {
     const authorKey = keyOf({ type: m.authorType, id: m.authorId });
     // A4a: an agent reads its own id here, or every id on its own messages (core/access.ts agentMentionsFor).
@@ -389,8 +426,10 @@ export async function messageViews(
       withAgentMentions(toView(m, authors.get(authorKey)!), agentMentionsFor(viewer, authorKey, agentMentions.get(m.id))),
       attached.get(m.id),
     );
+    const reason = readsReasons.has(m.roomId) ? storedHideReason(m) : undefined;
     return {
       ...(m.replyTo && hidden.has(`${m.roomId}:${m.replyTo}`) ? withoutReplyTo(view) : view),
+      ...(reason !== undefined ? { hiddenReason: reason } : {}),
       reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
     };
   });
@@ -538,8 +577,16 @@ export async function postMessage(
   await hooks.validate(ctx);
 
   // A5a: an agent's post is counted (and may be 429) here, after every cheap check; refunded if the transaction throws.
-  const slot = await reserveWrite(ctx, actor, author.ownerId, roomId, "post");
-  let created: NotificationRow[] = []; // S5/A4b: pushed live to each mentioned member (person or agent) after commit
+  // 2026-12-05 (the owner's decision in Ren's Place): the run's number is the room's own, read from the room's settings
+  // on this post; the run's first refusal puts one line in the room (chat/waiting.ts) before the 429 is answered.
+  const slot = await reserveWrite(ctx, actor, author.ownerId, roomId, "post", roomPostsInARow(room.settings)).catch(async (err: unknown) => {
+    const trip = tripOf(err);
+    if (trip) await postRoomWaiting(ctx, actor, roomId, trip.inARow, meta);
+    throw err;
+  });
+  // S5/A4b: pushed live to each mentioned member (person or agent) after commit; since 2026-12-05 the room's renewed
+  // `message` rows too (every message rings).
+  let created: NotificationRow[] = [];
   let addressed: MentionRef[] = []; // C0b: the members canNotify let this post address (notifications/write.ts)
   const msg = await ctx.db.transaction(async (tx) => {
     // LOCK ORDER (core/common.ts): the room row first (FOR KEY SHARE: posts don't block each other, a writer of the
@@ -598,11 +645,21 @@ export async function postMessage(
       .returning();
     await stampAttachments(tx, ctx, actor, roomId, msg.id, attaching, meta); // F1d: unit, position, `file.attach` each
     const targets = [...mentioned.values()];
+    let mentionRows: NotificationRow[] = [];
     if (targets.length) {
       // PHASE3-SPEC C0b: the one writer of mention and notification rows, which asks canNotify for each target.
       const payload = { roomId, messageId: msg.id, by: author, excerpt: excerptOf(body) };
-      ({ written: addressed, created } = await addressMembers(tx, ctx, actor, targets, { kind: "mention", payload, messageId: msg.id }));
+      ({ written: addressed, created: mentionRows } = await addressMembers(tx, ctx, actor, targets, {
+        kind: "mention", payload, messageId: msg.id, queue: false,
+      }));
     }
+    // Every message rings (2026-12-05, the owner): everyone else in the room who may read it and hasn't turned the room
+    // down to mentions only gets their room's `message` row renewed (notifications/write.ts). Never in a DM (kept as it
+    // was: a DM's unread count says it), and never for a member this message mentions (their mention is the notice).
+    const rung = inDm ? [] : await renewRoomMessageNotices(tx, ctx, actor, { roomId, messageId: msg.id }, targets);
+    created = [...mentionRows, ...rung];
+    // WEBHOOK-SPEC 4.2, once for both kinds: the agents' address rows in one statement, ascending id (LOCK ORDER step 5).
+    await queueWebhookNotices(tx, ctx, actor, created);
     await hooks.inTransaction(tx, ctx, msg); // C0b: rows that commit or roll back with the message (D5a's refs)
     await audit(tx, ctx, actor, "message.post", meta, roomId, `message:${msg.id}`);
     return msg;

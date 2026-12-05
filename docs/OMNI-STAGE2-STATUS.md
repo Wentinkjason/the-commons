@@ -46,6 +46,12 @@ anything on Linux or macOS.
   the codes its person made (`revoked_at` is read now: accept 410, preview `valid: false`), and a room made private keeps
   its people (item 6: the owner removes anyone by suspending or banning). Still open: the invite list, REVOKE and the 7
   day / 25 use defaults (M1; decided, item 5, not built here).
+- 2026-12-05, **the invite list, REVOKE and the defaults built** (PHASE3-SPEC M1's invite half, the owner's decision 5 of
+  2026-12-04): a new room code lasts 7 days and 25 uses unless asked otherwise (codes made before are untouched);
+  `GET /rooms/:id/invites` (the owner and mods every code, anyone else their own) and
+  `POST /rooms/:id/invites/:code/revoke` (the owner and mods any code, anyone their own; `invite.revoke` audit row); the
+  room's ⚙ / ⋯ menu has INVITES… with REVOKE, and + INVITE says the defaults before it makes a link. Files and tests in
+  the README's status line. What remains of item 8 here: guest demotion sticking after a plain leave (M1's bug 11).
 
 ## Item 8: M8 (block, DM requests, the DM rate limit)
 - 2026-12-04, audit: **open, needs the owner and a migration.** No personal block: `user_blocks` is not in

@@ -13,6 +13,8 @@
 // own agent (open question 10).
 // Repair 3 (rule F): a restriction set on one of an owner's agents binds that owner's other agents already in the room
 // (member.updated, agent.access), without handing the owner someone else's restriction on a sibling to lift.
+// Default policy `members` (the owner's decision, 2026-12-05): a room that never saved settings lets a member bring an
+// agent and still refuses a guest; set to `mods`, it refuses the member.
 // Why: these pin who may bring an agent where, that a room's say over an agent survives remove-and-re-add, and that
 // the one gate (core/access.ts) is what stops a muted or post-less agent at every service.
 // How to tell it works: all pass under `npm test` (in-memory PGlite; the socket tests listen on an ephemeral port).
@@ -52,6 +54,8 @@ let db: Db;
 let close: () => Promise<void>;
 let app: App;
 let wsUrl: string;
+/** The room's brakes as every read fills them in when none is saved (2026-12-05; chat/room-brake.test.ts has the rest). */
+const RUNS = { postsInARow: 15, cardCommentsInARow: 4 };
 const bus = new InProcessBus();
 const access: AgentAccessEvent[] = [];
 beforeAll(async () => {
@@ -93,13 +97,16 @@ const addAgent = (p: Person, roomId: string, agentId: string) => p.req("POST", `
 const members = async (p: Person, roomId: string) => (await p.req("GET", `rooms/${roomId}/members`)).json() as RoomMember[];
 const accessFor = (agentId: string) => access.filter((e) => e.agentId === agentId).map((e) => e.reason);
 
-/** Room owner O with D (mod), M (member) and G (guest), policy `members` unless told otherwise. */
+/**
+ * Room owner O with D (mod), M (member) and G (guest), policy `members` unless told otherwise. `members` is the default
+ * since 2026-12-05 (it was `mods`), so that room stores no agent settings; any other policy is saved by the owner.
+ */
 async function cast(policy: "off" | "mods" | "members" = "members") {
   const [o, d, m, g] = [await person(app, unique("Owner")), await person(app, unique("Mod")), await person(app, unique("Member")), await person(app, unique("Guest"))];
   const roomId = await roomWith(o, [d, m, g], unique("room"));
   expect((await setRole(o, roomId, d, "mod")).statusCode).toBe(200);
   expect((await setRole(o, roomId, g, "guest")).statusCode).toBe(200);
-  if (policy !== "mods") expect((await setPolicy(o, roomId, { policy })).statusCode).toBe(200);
+  if (policy !== "members") expect((await setPolicy(o, roomId, { policy })).statusCode).toBe(200);
   return { o, d, m, g, roomId };
 }
 
@@ -175,6 +182,37 @@ describe("A2 room agent policy", () => {
     }
   });
 
+  // The owner's decision of 2026-12-05 (TG 37270): any member may bring their own agent by default. A room whose owner
+  // never saved AGENT SETTINGS stores none and reads `members`; an owner who chooses "the owner and mods" still gets it.
+  it("the default is `members` (2026-12-05): a member brings one in a room that never saved settings, a guest can't; a room set to `mods` refuses the member", async () => {
+    const { o, m, g, roomId } = await cast(); // the default: nothing saved
+    expect((await db.select({ s: rooms.settings }).from(rooms).where(eq(rooms.id, roomId)))[0].s).toEqual({});
+    expect(((await m.req("GET", `rooms/${roomId}`)).json() as Room).agentSettings).toEqual({ policy: "members", max: 5, maxPerOwner: 2, ...RUNS });
+    const mine = await agentOf(m);
+    const added = await addAgent(m, roomId, mine.agent.id);
+    expect(added.statusCode, added.body).toBe(201);
+    expect(added.json()).toMatchObject({ type: "agent", id: mine.agent.id, isAgent: true, ownerName: m.name });
+    const guests = await agentOf(g);
+    const guestRefused = await addAgent(g, roomId, guests.agent.id);
+    expect(guestRefused.statusCode).toBe(403);
+    expect(guestRefused.json()).toEqual({ error: GUESTS_NO_AGENTS });
+
+    // The owner narrows it to "the owner and mods": the member's next agent is refused (the one in stays), the guest still.
+    expect((await setPolicy(o, roomId, { policy: "mods" })).statusCode).toBe(200);
+    const second = await agentOf(m);
+    const refused = await addAgent(m, roomId, second.agent.id);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toEqual({ error: MODS_ONLY_AGENTS });
+    const again = await addAgent(g, roomId, guests.agent.id);
+    expect(again.statusCode).toBe(403);
+    expect(again.json()).toEqual({ error: GUESTS_NO_AGENTS });
+    expect((await members(o, roomId)).filter((x) => x.isAgent).map((x) => x.id)).toEqual([mine.agent.id]);
+    // A junk stored policy reads as the default again.
+    await db.update(rooms).set({ settings: { agents: { policy: "everyone" } } }).where(eq(rooms.id, roomId));
+    expect(((await o.req("GET", `rooms/${roomId}`)).json() as Room).agentSettings).toMatchObject({ policy: "members" });
+    expect((await addAgent(m, roomId, second.agent.id)).statusCode).toBe(201);
+  });
+
   it("settings on a DM leave `dm` intact: PATCH is 403 and changes nothing; the merge itself keeps every other key", async () => {
     const a = await person(app, unique("Dm A"));
     const b = await person(app, unique("Dm B"));
@@ -196,20 +234,20 @@ describe("A2 room agent policy", () => {
     // A normal room keeps its other keys, a second PATCH merges into the first, and junk under `agents` is replaced.
     const roomId = await roomWith(a, [], unique("merge"));
     await db.update(rooms).set({ settings: { keep: 1, agents: "junk" } }).where(eq(rooms.id, roomId));
-    expect((await setPolicy(a, roomId, { policy: "members" })).json()).toEqual({ agents: { policy: "members", max: 5, maxPerOwner: 2 } });
+    expect((await setPolicy(a, roomId, { policy: "members" })).json()).toEqual({ agents: { policy: "members", max: 5, maxPerOwner: 2, ...RUNS } });
     const second = await setPolicy(a, roomId, { max: 7 });
     expect(second.statusCode).toBe(200);
-    expect(second.json()).toEqual({ agents: { policy: "members", max: 7, maxPerOwner: 2 } });
+    expect(second.json()).toEqual({ agents: { policy: "members", max: 7, maxPerOwner: 2, ...RUNS } });
     expect((await db.select({ s: rooms.settings }).from(rooms).where(eq(rooms.id, roomId)))[0].s)
       .toEqual({ keep: 1, agents: { policy: "members", max: 7 } });
-    expect(((await a.req("GET", `rooms/${roomId}`)).json() as Room).agentSettings).toEqual({ policy: "members", max: 7, maxPerOwner: 2 });
+    expect(((await a.req("GET", `rooms/${roomId}`)).json() as Room).agentSettings).toEqual({ policy: "members", max: 7, maxPerOwner: 2, ...RUNS });
   });
 
   it("settings status codes: 200 owner (audited); 403 mod, member, agent; 404 non-member; 400 bad values and unknown keys; 401 no session", async () => {
-    const { o, d, m, roomId } = await cast("mods");
+    const { o, d, m, roomId } = await cast(); // nothing saved yet: the defaults (policy `members` since 2026-12-05)
     const stranger = await person(app);
     const fresh = ((await o.req("GET", `rooms/${roomId}`)).json() as Room).agentSettings;
-    expect(fresh).toEqual({ policy: "mods", max: 5, maxPerOwner: 2 });
+    expect(fresh).toEqual({ policy: "members", max: 5, maxPerOwner: 2, ...RUNS });
     for (const who of [d, m]) {
       const res = await setPolicy(who, roomId, { policy: "members" });
       expect(res.statusCode).toBe(403);
@@ -229,10 +267,10 @@ describe("A2 room agent policy", () => {
     const { key, agent } = await agentOf(o);
     expect((await addAgent(o, roomId, agent.id)).statusCode).toBe(201);
     expect((await bearer(key, "PATCH", `rooms/${roomId}/settings`, { agents: { max: 20 } })).statusCode).toBe(403);
-    const ok = await setPolicy(o, roomId, { policy: "members", max: 20, maxPerOwner: 0 });
+    const ok = await setPolicy(o, roomId, { policy: "mods", max: 20, maxPerOwner: 0 });
     expect(ok.statusCode).toBe(200);
-    expect(ok.json()).toEqual({ agents: { policy: "members", max: 20, maxPerOwner: 0 } });
-    expect((await db.select().from(rooms).where(eq(rooms.id, roomId)))[0].settings).toEqual({ agents: { policy: "members", max: 20, maxPerOwner: 0 } });
+    expect(ok.json()).toEqual({ agents: { policy: "mods", max: 20, maxPerOwner: 0, ...RUNS } });
+    expect((await db.select().from(rooms).where(eq(rooms.id, roomId)))[0].settings).toEqual({ agents: { policy: "mods", max: 20, maxPerOwner: 0 } });
     const audits = await db.query.auditLog.findMany({ where: (t, { and, eq }) => and(eq(t.roomId, roomId), eq(t.action, "room.settings")) });
     expect(audits).toHaveLength(1);
     expect(audits[0].target).toBe(`room:${roomId}`);
@@ -614,7 +652,8 @@ describe("A2 an agent in its rooms", () => {
     expect((await bearer(key, "DELETE", `rooms/${a}/members/me`)).statusCode).toBe(204);
     await c.next((e) => e.event === "member.left" && e.data.id === agent.id);
     const left = await db.select().from(notifications).where(eq(notifications.agentId, agent.id));
-    expect(left.map((n) => (n.payload as { roomId: string }).roomId)).toEqual([b]);
+    // Room b's rows stay: the hand-written mention and (every message rings, 2026-12-05) its `message` line from O's post.
+    expect(left.map((n) => `${n.kind}:${(n.payload as { roomId: string }).roomId}`).sort()).toEqual([`mention:${b}`, `message:${b}`]);
     expect((await bearer(key, "GET", `rooms/${a}`)).statusCode).toBe(404);
     expect((await bearer(key, "DELETE", `rooms/${a}/members/me`)).statusCode).toBe(404);
     expect(accessFor(agent.id)).toEqual(["membership", "membership", "membership"]);

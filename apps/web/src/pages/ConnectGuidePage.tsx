@@ -11,11 +11,13 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../auth";
 import { publicOrigin } from "./agents-state";
 import { GuidePicker } from "./ConnectGuides";
+import { usePageLoadCount } from "../admin/page-loads"; // d-20261205-082529: a signed-out load, counted (no who)
 import "./Agents.css";
 
 export function ConnectGuidePage() {
   // Until the session check answers, neither set of links: a signed-in visitor would see SIGN IN flash first.
   const { me, ready } = useAuth();
+  usePageLoadCount("connect");
   const origin = publicOrigin(import.meta.env, window.location);
   return (
     <main className="agents-page connect-page">

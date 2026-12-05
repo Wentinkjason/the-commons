@@ -106,8 +106,10 @@ describe("assertCan is always awaited", () => {
     // bring an agent, change one's settings and remove someone else's (rooms/agents.ts), delete another's message; and
     // three writes the room sees that the spec (written before them) didn't list: adding a file and describing a
     // picture (files/uploads.ts, files/reading.ts), sharing a Library work with the room (library/service.ts).
+    // PHASE3-SPEC M1 (2026-12-05): a mod revoking someone else's invite code (rooms/invites.ts), before and under the lock.
     expect(callers).toEqual([
-      "chat/service.ts", "core/access.ts", "files/reading.ts", "files/uploads.ts", "library/service.ts", "rooms/about.ts", "rooms/agents.ts", "rooms/service.ts",
+      "chat/service.ts", "core/access.ts", "files/reading.ts", "files/uploads.ts", "library/service.ts", "rooms/about.ts", "rooms/agents.ts",
+      "rooms/invites.ts", "rooms/service.ts",
     ]);
     expect(floatingAssertCan(files, "assertNotMuted")).toEqual([]);
     // Decided at the merge (2026-12-05): a review request to a member of a room I'm muted in (library/notes.ts), by the

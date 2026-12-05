@@ -8,6 +8,13 @@
 /* A scene keeps its own shape (height follows width through the width and height attributes) and square pixels. */
 .scene-art { image-rendering: pixelated; height: auto; max-width: 100%; }
 
+/* The feet (2026-12-05, the art sheet: "library-foot", "games-foot", "tables-foot"): a still picture centred at the foot
+   of a landing's lists, framed like the empty states' pictures; it moves down as the lists grow. Each page sets its
+   picture's width beside its other styles (Library.css, Games.css, Tabletop.css). */
+.art-foot { margin: 28px 0 8px; }
+.art-foot > .scene { display: flex; justify-content: center; }
+.art-foot .scene-art { display: block; border: var(--bar) solid var(--line); }
+
 /* ------------------------------------------------------------------ the reaction layer */
 .reaction { position: fixed; z-index: 90; pointer-events: none; transition: transform 260ms ease-in, opacity 260ms ease-in; }
 .reaction.leaving { transform: translateY(35%); opacity: 0; }

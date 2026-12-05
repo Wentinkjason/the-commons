@@ -34,7 +34,7 @@ import {
   type Actor, type AgentScope, type Room, type UpdateRoomAboutRequest, type WaitWelcome,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { cards, messages, roomMembers, rooms } from "../db/schema.js";
+import { cards, docs, messages, roomMembers, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import {
   audit, canonId, isModerator, lockRoom, requireActor, requireMember, ROOM_NOT_FOUND,
@@ -132,7 +132,36 @@ async function hiddenEarlierCards(db: Db, member: MemberRow, boardId: string): P
   return row?.n ?? 0;
 }
 
+/**
+ * PHASE3-SPEC D4b (2026-12-05): the same for a room's live docs (of `kind` when given), by unitVisibleSql's rule with unit
+ * `doc`. The arrival run found it: an agent with the default scope met a welcome naming a doc made before it joined, and
+ * list_docs answered an empty list with no word on why.
+ */
+async function hiddenEarlierDocs(db: Db, member: MemberRow, kind?: string): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int`.mapWith(Number) })
+    .from(docs)
+    .innerJoin(roomMembers, and(
+      eq(roomMembers.roomId, docs.roomId), eq(roomMembers.memberType, member.memberType), eq(roomMembers.memberId, member.memberId),
+    ))
+    .where(and(
+      eq(docs.roomId, member.roomId), isNull(docs.deletedAt), kind ? eq(docs.kind, kind) : undefined,
+      sql`date_trunc('milliseconds', ${docs.createdAt}) < date_trunc('milliseconds', ${roomMembers.joinedAt})`,
+      sql`not ${unitVisibleSql("doc", "docs", "room_members")}`,
+    ));
+  return row?.n ?? 0;
+}
+
 const scopeWords = (scope: AgentScope) => `your read scope (${scope})`;
+
+/** D4b: a doc list's "before you joined" line for this member, or undefined (people, `full`, no such doc hidden). */
+export async function beforeJoinDocsLine(db: Db, member: MemberRow, kind?: string): Promise<string | undefined> {
+  if (!hidesEarlier(member)) return undefined;
+  const n = await hiddenEarlierDocs(db, member, kind);
+  if (!n) return undefined;
+  return `${n} ${plural(n, "doc", "docs")} in this room ${plural(n, "was", "were")} made before you joined `
+    + `(${member.joinedAt.toISOString()}); ${scopeWords(agentPerms(member).scope)} hides ${plural(n, "it", "them")}.`;
+}
 
 /** A message page's "before you joined" line for this member, or undefined (people, `full`, nothing hidden). */
 export async function beforeJoinMessagesLine(db: Db, member: MemberRow): Promise<string | undefined> {

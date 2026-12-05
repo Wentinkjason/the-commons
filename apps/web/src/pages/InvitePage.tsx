@@ -13,6 +13,7 @@ import { useAuth } from "../auth";
 import { inviteGoneHelp, inviteMissingHelp, type Refusal } from "../components/refusal-help";
 import { RefusalText } from "../components/RefusalText";
 import { modRefusalHelp } from "../components/mod-rules";
+import { usePageLoadCount } from "../admin/page-loads"; // d-20261205-082529: a signed-out load, counted (no who)
 
 /**
  * MOD-CONTROLS (2026-12-05, from the merge's screenshots): my own suspension or ban in force for this invite's room, as
@@ -38,6 +39,7 @@ function inviteRefusal(e: unknown, fallback: string): Refusal {
 export function InvitePage() {
   const { code = "" } = useParams();
   const { me, ready } = useAuth();
+  usePageLoadCount("invite");
   const nav = useNavigate();
   const [invite, setInvite] = useState<InvitePreview>();
   const [error, setError] = useState<Refusal>();

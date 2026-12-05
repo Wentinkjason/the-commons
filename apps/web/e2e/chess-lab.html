@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- The chess piece redesign's picture page (phase 1, 2026-12-05): src/games/chess-lab.ts draws the real 3D board with
+     the current set or a candidate. Served by vite from apps/web; e2e/chess-candidates.mjs shoots it. Not in the build. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chess pieces: candidates</title>
+  <style>
+    html, body { margin: 0; background: #14183a; color: #f3e9d2; font: 600 13px/1.3 Inter, system-ui, sans-serif; }
+    .lab { padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .cap { margin: 0; letter-spacing: .02em; }
+    .box { position: relative; border: 2px solid #3b4489; background: #10142f; overflow: hidden; box-sizing: content-box; }
+    .box canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .cap-in { position: absolute; z-index: 1; padding: 4px 8px; background: rgba(20, 24, 58, .82); border: 1px solid #3b4489; font-size: 15px; }
+    .flat-lab { align-items: flex-start; padding: 12px 16px; }
+    .sq41 { display: grid; grid-template-columns: repeat(6, 41px); margin-top: 14px; }
+    .sq16 { display: flex; gap: 6px; padding: 6px 8px; background: #232a5e; width: max-content; }
+  </style>
+</head>
+<body>
+  <script type="module" src="/src/games/chess-lab.ts"></script>
+</body>
+</html>

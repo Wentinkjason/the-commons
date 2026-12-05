@@ -147,6 +147,7 @@ async function main() {
     log(`A created room ${roomId}`);
     if (A.page.url().includes("MOCK") || (await A.page.$(".mock-tag"))) throw new Error("web app is on the MOCK api");
     await clickText(A.page, "button", "+ INVITE");
+    await clickText(A.page, "button", "MAKE LINK"); // M1 (2026-12-05): the popover says the 7 day / 25 use defaults first
     await A.page.waitForSelector(".invite-link");
     const link = await A.page.$eval(".invite-link", (el) => el.value);
     if (!/\/invite\/[\w-]{12}$/.test(link)) throw new Error(`bad invite link ${link}`);

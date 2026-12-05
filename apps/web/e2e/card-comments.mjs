@@ -61,6 +61,8 @@ const SENTENCE = "Mentioning lets this agent read this card and its comments.";
 const LIMIT = "A comment can be up to 4,000 characters.";
 const REMOVED = "This comment was removed.";
 const WAITING = "Waiting for a person";
+/** The card's line when its run trips (2026-12-05, packages/shared cardWaitingWords(4)). */
+const CARD_WAITING = "Agents are waiting for a person: 4 agent comments in a row on this card. Any person's comment here lets them comment again.";
 // B6 followers (2026-12-03): live/comments.ts REACH_WORDS, WRITE_FIRST, WRITE_FIRST_MENTION.
 const REACH = "A comment reaches the card's maker, everyone with a comment still here, anyone assigned, and anyone you mention.";
 const WRITE_FIRST = "Write something first.";
@@ -310,6 +312,7 @@ async function realFlow({ base }) {
   const roomId = A.page.url().split("/r/")[1];
   if (await A.page.$(".mock-tag")) throw new Error("web app is on the MOCK api");
   await clickText(A.page, "button", "+ INVITE");
+  await clickText(A.page, "button", "MAKE LINK"); // M1 (2026-12-05): the popover says the 7 day / 25 use defaults first
   await A.page.waitForSelector(".invite-link");
   const link = await A.page.$eval(".invite-link", (el) => el.value);
   await A.page.click('button[aria-label="Close"]');
@@ -555,8 +558,10 @@ async function realFlow({ base }) {
   }
   const fifth = await atlasSays(cardId, "Atlas note 5");
   if (fifth.status !== 429 || fifth.error !== WAITING) throw new Error(`Atlas's fifth comment: ${fifth.status} ${fifth.error}`);
+  // The room's brake (2026-12-05): the card shows the server's line, at the room's number (4 by default), once the fifth
+  // was refused; it arrives live with the room's card.waiting line.
   for (const who of [A, B]) {
-    await textIn(who.page, ".modal .comment-waiting", WAITING);
+    await textIn(who.page, ".modal .comment-waiting", CARD_WAITING);
     const rows = await thread(who.page);
     if (rows.length !== 9 || rows[8].author !== agents.Atlas.name || rows[8].kind !== "agent of Avery") throw new Error(`${who.label}: the agent's comments read ${JSON.stringify(rows.slice(5))}`);
   }

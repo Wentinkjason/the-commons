@@ -20,11 +20,12 @@ const refuse = (p: Promise<unknown>) => p.then(() => { throw new Error("expected
 describe("mock API: agents in rooms (A7b)", () => {
   it("rooms carry their agent settings; a DM has none; only the owner changes them; `off` removes every agent", async () => {
     const api = await fresh();
-    expect((await api.getRoom("r_hand")).agentSettings).toEqual({ policy: "mods", max: 5, maxPerOwner: 2 });
+    // The default since 2026-12-05 is `members` (the API's AGENT_SETTINGS_DEFAULTS).
+    expect((await api.getRoom("r_hand")).agentSettings).toEqual({ policy: "members", max: 5, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 });
     expect((await api.getRoom("r_dm_sam")).agentSettings).toBeUndefined();
     expect(await refuse(api.updateRoomSettings("r_work", { policy: "members" }))).toMatchObject({ status: 403, message: "Only the room owner changes room settings" });
     expect(await refuse(api.updateRoomSettings("r_dm_sam", { max: 3 }))).toMatchObject({ status: 403, message: "A direct message has no room settings" });
-    expect(await api.updateRoomSettings("r_hand", { max: 9 })).toEqual({ agents: { policy: "mods", max: 9, maxPerOwner: 2 } });
+    expect(await api.updateRoomSettings("r_hand", { max: 9 })).toEqual({ agents: { policy: "members", max: 9, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 } });
     const seen: LiveEvent[] = [];
     const stop = api.subscribe(["r_hand"], (ev) => seen.push(ev));
     await api.updateRoomSettings("r_hand", { policy: "off" });
@@ -37,6 +38,7 @@ describe("mock API: agents in rooms (A7b)", () => {
   it("add: my own agent only, under the policy for my role and the caps, in the API's words", async () => {
     const api = await fresh();
     expect(await refuse(api.addRoomAgent("r_hand", "a_nora"))).toMatchObject({ status: 404, message: "Agent not found" }); // Sam's
+    // A member: refused where the owner chose "the owner and mods" (#workroom), let in where the room has the default.
     expect(await refuse(api.addRoomAgent("r_work", "a_bench"))).toMatchObject({ status: 403, message: "Only the owner and mods can bring agents here" });
     expect(await refuse(api.addRoomAgent("r_dm_sam", "a_bench"))).toMatchObject({ status: 403, message: "A direct message has no agents" });
     // r_hand holds Ren already: maxPerOwner 2 lets Bench Bot in, and the answer is its member row.
@@ -52,6 +54,18 @@ describe("mock API: agents in rooms (A7b)", () => {
     await api.updateRoomSettings("r_hand", { max: 10 });
     await api.updateRoomAgent("r_hand", "a_bench", { muted: true });
     expect(await refuse(api.addRoomAgent("r_hand", third.agent.id))).toMatchObject({ status: 403, message: expect.stringMatching(/^One of your agents is muted or blocked in this room: /) }); // run 3: names the agent
+  });
+
+  // The owner's decision of 2026-12-05 (TG 37270): any member may bring their own agent by default.
+  it("the default lets a member bring their own agent: #arcade (Alex's, where I'm a member, settings never saved) takes Bench Bot", async () => {
+    const api = await fresh();
+    const arcade = await api.getRoom("r_arcade");
+    expect(arcade.myRole).toBe("member");
+    expect(arcade.agentSettings).toEqual({ policy: "members", max: 5, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 });
+    expect(await api.addRoomAgent("r_arcade", "a_bench")).toMatchObject({ type: "agent", id: "a_bench", isAgent: true, ownerName: "Jason" });
+    expect((await api.listMembers("r_arcade")).some((m) => m.id === "a_bench")).toBe(true);
+    // #workroom's owner chose "the owner and mods": there I'm refused (the add test above).
+    expect((await api.getRoom("r_work")).agentSettings).toEqual({ policy: "mods", max: 5, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 });
   });
 
   it("permissions: owner and mods; full is the owner's; a change sends member.updated with the new standing", async () => {

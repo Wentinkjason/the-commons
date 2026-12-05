@@ -99,6 +99,7 @@ import { ModProvider } from "../components/ModControls";
 import { OutOfList, useModHome } from "../components/ModHome";
 import { outRooms } from "../home/home-state";
 import { tourStore } from "../tour/tour-store"; // the first-time tour (2026-12-05)
+import { withNotify } from "../components/RoomNotify"; // every message rings (2026-12-05)
 
 const GamesCenter = lazy(() => import("../games/GamesCenter"));
 
@@ -491,6 +492,12 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
     setRooms((prev) => prev?.map((x) => (x.id === r.id ? { ...x, description: r.description } : x)));
     setRoom((prev) => (prev && prev.id === r.id ? { ...prev, description: r.description, welcomeText: r.welcomeText } : prev));
   }, []);
+  // Every message rings (2026-12-05): my NOTIFY ME choice answered the Room; the open room and its list row take it (only
+  // my own tabs care; there is no live event for it).
+  const onNotify = useCallback((r: Room) => {
+    setRooms((prev) => prev?.map((x) => (x.id === r.id ? withNotify(x, r.myNotify) : x)));
+    setRoom((prev) => (prev && prev.id === r.id ? withNotify(prev, r.myNotify) : prev));
+  }, []);
 
   if (loadFailed && !rooms) {
     return <ErrorPage kind="load" detail={error} onRetry={() => { setLoadFailed(false); setError(undefined); setTries((t) => t + 1); }} />;
@@ -615,6 +622,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
             onVisibility={onVisibility}
             onLeft={(id) => roomLeft(id, room.name)}
             onAbout={onAbout}
+            onNotify={onNotify}
           />
         ) : (
           <div className="empty">

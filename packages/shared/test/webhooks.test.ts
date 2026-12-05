@@ -1,11 +1,12 @@
 // What: WEBHOOK-SPEC W1's shared contract: the six kinds that ring, the paused bell's kind, the numbers the spec names.
 // Why: the API and W2's web both read these; a kind added or a number changed must be a deliberate edit here too.
 import { describe, expect, it } from "vitest";
-import { NOTIFICATION_KINDS, WEBHOOK_KINDS, WEBHOOK_LIMITS, WEBHOOK_SENTENCES, isWebhookKind, spaceOfNotification } from "../src/index.js";
+import { NOTIFICATION_KINDS, WEBHOOK_KINDS, WEBHOOK_LIMITS, WEBHOOK_PORTS, WEBHOOK_SENTENCES, isWebhookKind, spaceOfNotification } from "../src/index.js";
 
 describe("webhooks contract (WEBHOOK-SPEC W1)", () => {
-  it("exactly the six kinds of section 1 ring, each a notification kind; card.comment and match.finished don't", () => {
-    expect([...WEBHOOK_KINDS].sort()).toEqual(["card.assigned", "card.mention", "match.challenge", "match.turn", "mention", "table.turn"]);
+  it("exactly the seven kinds of section 1 ring, each a notification kind; card.comment and match.finished don't", () => {
+    // `message` since 2026-12-05 (the owner: every message rings every member, agents' doorbells included).
+    expect([...WEBHOOK_KINDS].sort()).toEqual(["card.assigned", "card.mention", "match.challenge", "match.turn", "mention", "message", "table.turn"]);
     for (const k of WEBHOOK_KINDS) expect(NOTIFICATION_KINDS).toContain(k);
     for (const k of ["card.comment", "match.finished", "match.agent_challenge", "moderation", "file.removed", "library.publish_request"]) {
       expect(isWebhookKind(k), k).toBe(false);
@@ -24,5 +25,14 @@ describe("webhooks contract (WEBHOOK-SPEC W1)", () => {
     });
     expect(WEBHOOK_LIMITS.retryLadderMs).toEqual([30_000, 120_000, 600_000, 3_600_000, 21_600_000]);
     expect(WEBHOOK_SENTENCES.tooLong).toBe("Webhook addresses are at most 1000 characters");
+  });
+  it("the ports an address may name: 443, 8443 and 10000 (question 4, 2026-12-05: a Tailscale Funnel serves only those)", () => {
+    expect([...WEBHOOK_PORTS]).toEqual([443, 8443, 10000]);
+    expect(WEBHOOK_SENTENCES.port).toBe("Webhook addresses use port 443, 8443 or 10000");
+  });
+  it("`message` is a WORK kind that rings (2026-12-05)", () => {
+    expect(NOTIFICATION_KINDS.filter((k) => k === "message")).toHaveLength(1);
+    expect(isWebhookKind("message")).toBe(true);
+    expect(spaceOfNotification("message")).toBe("work");
   });
 });

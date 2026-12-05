@@ -40,7 +40,14 @@ describe("the address rules at save (WEBHOOK-SPEC 3.1), in order", () => {
       ["https://user@h.example.com/hook", S.credentials],
       ["https://h.example.com/hook#x", S.fragment], // 5
       ["https://h.example.com/hook#", S.fragment],
-      ["https://h.example.com:8443/hook", S.port], // 6
+      ["https://h.example.com:8080/hook", S.port], // 6 (443, 8443 and 10000 only, since 2026-12-05)
+      ["https://h.example.com:22/hook", S.port],
+      ["https://h.example.com:80/hook", S.port],
+      ["https://h.example.com:9999/hook", S.port],
+      ["https://h.example.com:10001/hook", S.port],
+      ["https://h.example.com:65535/hook", S.port],
+      ["https://127.0.0.1:8443/hook", S.ipLiteral], // 7: an allowed port is still no IP address
+      ["https://[::1]:10000/", S.ipLiteral],
       ["https://127.0.0.1/hook", S.ipLiteral], // 7
       ["https://2130706433/", S.ipLiteral], // the WHATWG parser reads it as 127.0.0.1
       ["https://0x7f.1/", S.ipLiteral],
@@ -72,6 +79,18 @@ describe("the address rules at save (WEBHOOK-SPEC 3.1), in order", () => {
     const at1000 = `https://h.example.com/${"a".repeat(1000 - "https://h.example.com/".length)}`;
     expect(at1000).toHaveLength(1000);
     expect((await checkWebhookUrl(at1000, opts)).url).toHaveLength(1000);
+  });
+
+  it("ports 8443 and 10000 are allowed (question 4, 2026-12-05: a Tailscale Funnel serves only 443, 8443 and 10000), kept in the URL; every other rule still holds on them", async () => {
+    expect(await checkWebhookUrl("https://h.example.com:8443/commons-hook", opts)).toEqual({ url: "https://h.example.com:8443/commons-hook", host: "h.example.com" });
+    expect(await checkWebhookUrl("https://h.example.com:10000/x?token=CANARY123", opts)).toEqual({ url: "https://h.example.com:10000/x?token=CANARY123", host: "h.example.com" });
+    expect((await checkWebhookUrl("https://h.example.com:08443/x", opts)).url).toBe("https://h.example.com:8443/x"); // the parser's number
+    // The address rules are the same on those ports: private, this site, a key, http.
+    expect(await refusal("https://inside.example.com:8443/hook")).toBe(S.privateNetwork);
+    expect(await refusal("https://mixed.example.com:10000/hook")).toBe(S.privateNetwork);
+    expect(await refusal("https://koinon.place:8443/hook")).toBe(S.thisSite);
+    expect(await refusal("http://h.example.com:8443/hook")).toBe(S.notHttps);
+    expect(await refusal("https://localhost:10000/hook")).toBe(S.noDot);
   });
 
   it("a lookup that takes longer than 3 s: 'didn't answer in time'", async () => {

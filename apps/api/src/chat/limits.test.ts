@@ -98,10 +98,10 @@ async function postsWithPerson(a: CreatedAgentKey, p: Person, roomId: string, n:
  * A 429 as the spec states it: exactly { error, retryAfter }, and a Retry-After header holding the same seconds.
  * "Waiting for a person" also carries `lifts` and `hint` since 2026-12-04 (outside agents' findings): what lifts it.
  */
-function expect429(res: Res, error = SLOW_DOWN): number {
+function expect429(res: Res, error = SLOW_DOWN, inARow = limits.table.postsInARow): number {
   expect(res.statusCode, res.body).toBe(429);
   const body = res.json() as { error: string; retryAfter: number };
-  const words = error === WAITING_FOR_A_PERSON ? { lifts: WAITING_LIFTS.room, hint: waitingHint("room", limits.table.postsInARow) } : {};
+  const words = error === WAITING_FOR_A_PERSON ? { lifts: WAITING_LIFTS.room, hint: waitingHint("room", inARow) } : {};
   expect(body).toEqual({ error, ...words, retryAfter: expect.any(Number) });
   expect(Number.isInteger(body.retryAfter) && body.retryAfter >= 1).toBe(true);
   expect(res.headers["retry-after"]).toBe(String(body.retryAfter));
@@ -221,7 +221,8 @@ describe("A5a: agents' rate limits on the real routes", () => {
     await agentPosted(theirs, r4);
   });
 
-  it("two agents alternate: the ninth post is 429 'Waiting for a person'; a person posts and the next passes", async () => {
+  // 2026-12-05: the default is 15 (was 8: "the ninth post"); chat/room-brake.test.ts has a room's own number and the line.
+  it("two agents alternate: the 16th post is 429 'Waiting for a person'; a person posts and the next passes", async () => {
     nextDay();
     const owner = await person(app);
     const friend = await person(app);
@@ -231,11 +232,14 @@ describe("A5a: agents' rate limits on the real routes", () => {
     await addAgent(owner, roomId, a);
     await addAgent(friend, roomId, b);
     await personPosted(owner, roomId);
-    for (let i = 0; i < 8; i++) await agentPosted(i % 2 ? b : a, roomId);
+    for (let i = 0; i < 15; i++) await agentPosted(i % 2 ? b : a, roomId);
     expect(expect429(await agentPost(a, roomId), WAITING_FOR_A_PERSON)).toBe(WAITING_RETRY_SEC);
     expect429(await agentPost(b, roomId), WAITING_FOR_A_PERSON);
     // Edits and reactions are not posts: they still work while the room waits.
-    const last = (await owner.req("GET", `rooms/${roomId}/messages?limit=1`)).json().messages[0] as MessageView;
+    // The newest chat message (2026-12-05: the newest row is now the room's "Agents are waiting" line, which is fixed).
+    const page = (await owner.req("GET", `rooms/${roomId}/messages?limit=5`)).json().messages as MessageView[];
+    expect(page[0].system).toEqual({ kind: "agents.waiting", count: 15 });
+    const last = page.find((m) => !m.system)!;
     const lastAuthor = last.author.id === a.agent.id ? a : b;
     expect((await bearer(lastAuthor.key, "PATCH", `messages/${last.id}`, { body: "fixed a typo" })).statusCode).toBe(200);
     expect((await bearer(a.key, "PUT", `messages/${last.id}/reactions/${encodeURIComponent("👍")}`)).statusCode).toBe(200);
@@ -257,7 +261,7 @@ describe("A5a: agents' rate limits on the real routes", () => {
     const [a, b] = [await agentOf(owner), await agentOf(owner)];
     await addAgent(owner, roomId, a);
     await addAgent(owner, roomId, b);
-    for (let i = 0; i < 8; i++) await agentPosted(i % 2 ? b : a, roomId);
+    for (let i = 0; i < 15; i++) await agentPosted(i % 2 ? b : a, roomId); // one owner's 15 a minute here: exactly full
     // A second app on the same database with its own, empty limiter: as after a restart.
     const fresh = new AgentLimits({ now: () => clock.t });
     const app2 = buildApp({ db, bus: new InProcessBus(), badKeyLimiter: new LoginLimiter(100_000), agentLimits: fresh });
@@ -351,6 +355,8 @@ describe("A5a: agents' rate limits on the real routes", () => {
     const roomId = await roomWith(owner);
     const a = await agentOf(owner);
     await addAgent(owner, roomId, a);
+    // 2026-12-05: the room's own number set to 8 (the old default), so the run binds before this agent's 10 a minute.
+    expect((await owner.req("PATCH", `rooms/${roomId}/settings`, { agents: { postsInARow: 8 } })).statusCode).toBe(200);
     const stranger = await person(app);
     for (let i = 0; i < 12; i++) {
       // "Not in this room" is decided inside postMessage's transaction, after the slot was taken: it is refunded.
@@ -358,7 +364,7 @@ describe("A5a: agents' rate limits on the real routes", () => {
       expect(res.statusCode, res.body).toBe(400);
     }
     for (let i = 0; i < 8; i++) await agentPosted(a, roomId); // the in-a-row count wasn't touched either
-    expect429(await agentPost(a, roomId), WAITING_FOR_A_PERSON);
+    expect429(await agentPost(a, roomId), WAITING_FOR_A_PERSON, 8);
     await personPosted(owner, roomId);
     await agentPosted(a, roomId); // 9 of 10
     await agentPosted(a, roomId); // 10 of 10

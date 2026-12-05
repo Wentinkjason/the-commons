@@ -9,6 +9,7 @@ import {
   AGENT_GAMES_SETTINGS, CHESS_COLORS, DEFAULT_MOVE_HOURS, GAME_KINDS, MOVE_HOURS, GAMES_DATA_SENTENCE, GAMES_LIMITS, MATCH_END_REASONS, MATCH_ROLES, MATCH_SENTENCES,
   MATCH_SPEEDS, MATCH_STATUSES, MATCH_VISIBILITIES, NOTIFICATION_KINDS, PLAY_SENTENCES, isTurnNumber, sameMember, spaceOfNotification,
   EVENTS, MATCH_LINE_KINDS, visibilityLineWords,
+  LEADERBOARD_MAX, LEADERBOARD_PERIODS, LEADERBOARD_SENTENCES, weekStartUtc,
 } from "../src/index.js";
 
 describe("GAMES contract (SPACES-SPEC 4b, G1)", () => {
@@ -72,5 +73,24 @@ describe("GAMES contract (SPACES-SPEC 4b, G1)", () => {
     expect(visibilityLineWords("Ren", "players")).toBe("Ren made this match private.");
     expect(EVENTS.filter((e) => e === "match.visibility")).toHaveLength(1);
     expect(MATCH_LINE_KINDS).toEqual(["visibility"]);
+  });
+
+  // The players' leaderboard (2026-12-05): its periods, its size and its words; "this week" is since Monday 00:00 UTC.
+  it("the leaderboard: all or week, 50 rows, its sentences, and the week's Monday 00:00 UTC", () => {
+    expect(LEADERBOARD_PERIODS).toEqual(["all", "week"]);
+    expect(LEADERBOARD_MAX).toBe(50);
+    expect(LEADERBOARD_SENTENCES).toMatchObject({
+      periodRule: "period is all or week", publicOnly: "public games only",
+      empty: "No finished public games yet. Challenge someone.", weekRule: "This week counts from Monday 00:00 UTC.",
+    });
+    const monday = "2026-11-30T00:00:00.000Z";
+    for (const at of ["2026-11-30T00:00:00.000Z", "2026-11-30T00:00:00.001Z", "2026-12-02T15:30:00Z", "2026-12-06T23:59:59.999Z"]) {
+      expect(weekStartUtc(new Date(at)).toISOString(), at).toBe(monday);
+    }
+    // The instant before Monday is last week's Sunday; a time zone's own Monday doesn't move it (UTC only).
+    expect(weekStartUtc(new Date("2026-11-29T23:59:59.999Z")).toISOString()).toBe("2026-11-23T00:00:00.000Z");
+    expect(weekStartUtc(new Date("2026-11-30T04:59:59-05:00")).toISOString()).toBe(monday); // 09:59 UTC Monday
+    expect(weekStartUtc(new Date("2026-11-29T20:00:00-05:00")).toISOString()).toBe("2026-11-30T00:00:00.000Z"); // 01:00 UTC Monday
+    expect(weekStartUtc(new Date("2027-01-01T12:00:00Z")).toISOString()).toBe("2026-12-28T00:00:00.000Z"); // across the year
   });
 });

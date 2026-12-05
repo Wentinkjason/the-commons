@@ -27,6 +27,15 @@
 //    games-captured-390.png (Blake).
 // 7. Blake resigns (asked first): "You resigned. Avery won." on his page, "Blake resigned. You won." live on hers.
 // 8. Blake's PLAY tab on Avery's profile lists the match (public, finished).
+// 8b. (2026-12-05, the owner in the site's room: the leaderboard) Avery's agent Juno plays her in public and mates her
+//    (Fool's mate, Juno's moves by its key); Avery and Blake agree a draw in a match kept to the players. GET
+//    /games/leaderboard (Avery's and Wren's, all time and the week): Juno 1-0-0, Avery 1-1-0, Blake 0-1-0 with his
+//    resignation, no draws (the private one never counts). Avery's lobby at 1440: LEADERBOARD after WATCH, three rows,
+//    Juno crowned with AGENT · Avery, names to profiles, "public games only"; Tab from ALL TIME reaches THIS WEEK, Enter
+//    presses it (titled "This week counts from Monday 00:00 UTC."), Tab again reaches Juno's name. Blake's phone (390):
+//    the same rows, the period buttons and names 44 px tall, nothing sideways. Since the art merge (2026-12-05) the
+//    lobby's foot picture ("games-foot") sits under the board, at every width in step 9 and in mock mode too; the shots
+//    show the board with the picture below it. Shots games-leaderboard-{1440,390}.png.
 // 9. At 344, 390, 768, 1024, 1440 and 1920 px: the lobby and the match page don't scroll sideways; the board is 328 px
 //    at 344 and 374 at 390 (41 and 46 px squares) and 480 at 1024; at 1440 x 900 and 1920 x 1080 it is as big as fits
 //    (games/board-size.ts: over 600 and 800 px) with its tools (MAKE PUBLIC / MAKE PRIVATE among them, TG 37198 round)
@@ -41,7 +50,8 @@
 //    repair 1250 x 800 with motion on put the bottom line's foot at 824 px. Shot games-match-3d-1180x800.png.
 // 10b (mock, the same repair): the seeded match against Ren at the LAPTOP sizes, motion on and reduced (bottomLineFits).
 // 10 (mock, VITE_MOCK on): the lobby holds the seeded matches (YOUR MOVE v Ren, two challenges, the won match, WATCH
-//    Sam v Bolt); the match against Ren shows the Ruy Lopez and "You have 31 h to move", its MAKE PUBLIC in the board's
+//    Sam v Bolt); its LEADERBOARD (2026-12-05) reads Bolt 2-0-0 crowned (AGENT · Sam), Alex 1-0-1, Pixel 0-1-1, Sam
+//    0-2-0, no row for me (my won match is kept to its players), THIS WEEK without last week's game; the match against Ren shows the Ruy Lopez and "You have 31 h to move", its MAKE PUBLIC in the board's
 //    tool row on screen at 390, no captured row yet; "Ba4" typed, and the mock agent Ren answers live; games-mock-390.png.
 // 11 (mock): My agents shows Ren's GAMES setting ("rooms", 44 px on the phone); set to Off, Ren leaves NEW GAME's list.
 // 12 (mock; alone with --drawer): the owner's bug of 2026-12-04, "When I hit the three lines next to Games, the window
@@ -175,6 +185,57 @@ const api = (page, method, path, body) => page.evaluate(async (m, p, b) => {
   const res = await fetch(`/api/v1/${p}`, { method: m, headers: { "content-type": "application/json", "x-commons": "1" }, ...(b ? { body: JSON.stringify(b) } : {}) });
   return { status: res.status, body: await res.json().catch(() => null) };
 }, method, path, body);
+
+/** An agent's REST call from here (the key in a header, no cookie), through the preview's proxy. */
+const bearerApi = async (base, key, method, path, body) => {
+  const res = await fetch(`${base}/api/v1/${path}`, {
+    method, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+};
+
+/** The lobby's LEADERBOARD as the page shows it: the pressed period, the note, and each row's words. */
+const boardOnPage = (page) => page.evaluate(() => {
+  const s = document.querySelector("section.leaderboard");
+  if (!s) return null;
+  return {
+    period: s.getAttribute("data-leaderboard"),
+    pressed: [...s.querySelectorAll(".lb-seg button")].map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`),
+    note: s.querySelector(".lb-note")?.textContent ?? null,
+    empty: s.querySelector(".lb-empty")?.textContent ?? null,
+    rows: [...s.querySelectorAll(".lb-table tbody tr")].map((r) => ({
+      rank: r.querySelector(".lb-rank").textContent, name: r.querySelector(".lb-name").textContent,
+      href: r.querySelector(".lb-name").getAttribute("href"), tag: r.querySelector(".agent-tag")?.textContent ?? null,
+      owner: r.querySelector(".owner")?.textContent ?? null, wld: r.querySelector(".lb-wld [aria-hidden='true']").textContent,
+      crown: !!r.querySelector(".lb-crown"), first: r.classList.contains("lb-first"), header: r.querySelector("th")?.getAttribute("scope") ?? null,
+    })),
+  };
+});
+
+/**
+ * The LEADERBOARD sits above the lobby's foot picture (the art sheet's "games-foot", merged 2026-12-05): the picture
+ * comes after the board in the page and starts below the board's bottom. Returns the two boxes.
+ */
+async function boardAboveFoot(page, what) {
+  await page.waitForSelector(".games .games-foot", { timeout: T }).catch((e) => { throw new Error(`${what}: no foot picture on the lobby (${e.message})`); });
+  const r = await page.evaluate(() => {
+    const lb = document.querySelector(".games .leaderboard");
+    const foot = document.querySelector(".games .games-foot");
+    const a = lb.getBoundingClientRect();
+    const b = foot.getBoundingClientRect();
+    return { follows: !!(lb.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING), lbBottom: a.bottom, footTop: b.top, footH: b.height };
+  });
+  if (!r.follows || r.lbBottom > r.footTop + 0.5) throw new Error(`${what}: the LEADERBOARD isn't above the foot picture ${JSON.stringify(r)}`);
+  return r;
+}
+
+/** Scroll the lobby so the LEADERBOARD's heading is at the top, and wait for the foot's (lazy) picture to be drawn. */
+async function showBoardAndFoot(page) {
+  await page.$eval("#leaderboard", (h) => h.scrollIntoView({ block: "start" }));
+  await page.waitForFunction(() => { const i = document.querySelector(".games .games-foot img"); return !!i && i.complete && i.naturalWidth > 0; }, { timeout: T })
+    .catch((e) => { throw new Error(`the foot picture never drew under the LEADERBOARD (${e.message})`); });
+  await sleep(200);
+}
 
 const noSideways = (page, what) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth || document.body.scrollWidth > innerWidth)
   .then((s) => { if (s) throw new Error(`${what}: the page scrolls sideways`); });
@@ -408,8 +469,13 @@ async function measureLobby(page, base, w, shot) {
   await page.setViewport({ width: w, height: heightAt(w) });
   await gotoReady(page, `${base}/games`);
   await page.waitForSelector(".games .ws-body [data-list], .games .ws-empty");
+  await page.waitForSelector(".games .lb-table, .games .lb-empty"); // the LEADERBOARD drawn too (2026-12-05)
   await sleep(200);
   await noSideways(page, `${w} lobby`);
+  // The LEADERBOARD's table inside the window at every width (its player cell wraps; nothing runs off).
+  const lbBox = await page.$eval(".games .leaderboard", (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right }; });
+  if (lbBox.r > w + 0.5 || lbBox.l < -0.5) throw new Error(`${w}px: the LEADERBOARD runs off screen ${JSON.stringify(lbBox)}`);
+  await boardAboveFoot(page, `${w}px lobby`); // the foot's picture under the board at every width (the art merge)
   if (w <= 760) await tall(page, ".games .games-new, .games .game-row", 44, `${w}px lobby`);
   if (shot) await page.screenshot({ path: join(outDir, shot) });
 }
@@ -704,6 +770,102 @@ async function realFlow(base) {
   await B.page.screenshot({ path: join(outDir, "games-play-tab-390.png") });
   log(`8: Blake's PLAY tab on Avery's page lists the match under FINISHED (tabs ${tabs.join(", ")})`);
 
+  // 8b. The LEADERBOARD (2026-12-05): a second public match, Avery against her agent Juno (Fool's mate: Juno mates),
+  // and a private one (Avery and Blake agree a draw, kept to the players). The board counts the two public ones only:
+  // Juno 1-0-0 (the champion, crowned, AGENT · Avery), Avery 1-1-0, Blake 0-1-0 (he resigned); nobody has a draw.
+  const made = await api(A.page, "POST", "agents", { name: "Juno" });
+  if (made.status !== 201) throw new Error(`Juno: ${JSON.stringify(made)}`);
+  const juno = made.body.agent;
+  const junoKey = made.body.key;
+  if ((await api(A.page, "PUT", `agents/${juno.id}/games`, { games: "owner" })).status !== 200) throw new Error("Juno's games setting");
+  const jm = await api(A.page, "POST", "matches", { game: "chess", opponent: { type: "agent", id: juno.id }, options: { color: "white" }, visibility: "public" });
+  if (jm.status !== 201) throw new Error(`Avery's challenge to Juno: ${JSON.stringify(jm)}`);
+  const jmid = jm.body.id;
+  if ((await bearerApi(base, junoKey, "POST", `matches/${jmid}/accept`, {})).status !== 200) throw new Error("Juno's accept");
+  let turn = 1;
+  for (const [who, move] of [["avery", "f3"], ["juno", "e5"], ["avery", "g4"], ["juno", "Qh4#"]]) {
+    if (move === "Qh4#") await sleep(2200); // an agent's moves at least 2 s apart (GAMES_LIMITS.agentMoveGapSec)
+    const res = who === "avery" ? await api(A.page, "POST", `matches/${jmid}/moves`, { move, expectTurn: turn })
+      : await bearerApi(base, junoKey, "POST", `matches/${jmid}/moves`, { move, expectTurn: turn });
+    if (res.status !== 200) throw new Error(`${who} ${move}: ${JSON.stringify(res)}`);
+    turn = res.body.turn?.number ?? turn + 1;
+  }
+  const jEnd = (await api(A.page, "GET", `matches/${jmid}`)).body;
+  if (jEnd.status !== "finished" || jEnd.result?.reason !== "checkmate" || jEnd.result?.winner !== "black") throw new Error(`Juno's match: ${JSON.stringify(jEnd.result)}`);
+  const pm = await api(A.page, "POST", "matches", { game: "chess", opponent: { type: "user", id: blake.id }, visibility: "players" });
+  if (pm.status !== 201 || (await api(B.page, "POST", `matches/${pm.body.id}/accept`, {})).status !== 200) throw new Error(`the private match: ${JSON.stringify(pm)}`);
+  await api(A.page, "POST", `matches/${pm.body.id}/draw`, { action: "offer" });
+  const drawn2 = await api(B.page, "POST", `matches/${pm.body.id}/draw`, { action: "accept" });
+  if (drawn2.body?.status !== "finished" || drawn2.body?.visibility !== "players") throw new Error(`the private draw: ${JSON.stringify(drawn2.body?.result)}`);
+  // The API first: three rows, the private draw in nobody's numbers; Wren (who never played) reads the same board.
+  const lbA = (await api(A.page, "GET", "games/leaderboard?game=chess")).body;
+  const lbW = (await api(W.page, "GET", "games/leaderboard")).body;
+  const boardSaid = (lb) => lb.rows.map((r) => `${r.rank}. ${r.member.name} ${r.wins}-${r.losses}-${r.draws} p${r.played} r${r.resignations}`);
+  const wantApi = ["1. Juno 1-0-0 p1 r0", "2. Avery 1-1-0 p2 r0", "3. Blake 0-1-0 p1 r1"];
+  if (JSON.stringify(boardSaid(lbA)) !== JSON.stringify(wantApi) || JSON.stringify(boardSaid(lbW)) !== JSON.stringify(wantApi)) {
+    throw new Error(`the API's board: Avery ${JSON.stringify(boardSaid(lbA))}, Wren ${JSON.stringify(boardSaid(lbW))} (want ${JSON.stringify(wantApi)})`);
+  }
+  const lbWeek = (await api(A.page, "GET", "games/leaderboard?period=week")).body;
+  if (JSON.stringify(boardSaid(lbWeek)) !== JSON.stringify(wantApi) || !lbWeek.since?.endsWith("T00:00:00.000Z")) throw new Error(`the week's board: ${JSON.stringify(lbWeek)}`);
+  // The page: Avery's lobby at 1440.
+  await A.page.setViewport({ width: 1440, height: 900 });
+  await gotoReady(A.page, `${base}/games`);
+  await A.page.waitForFunction(() => document.querySelectorAll(".lb-table tbody tr").length === 3, { timeout: T })
+    .catch(async (e) => { throw new Error(`the LEADERBOARD never showed three rows (${e.message}): ${JSON.stringify(await boardOnPage(A.page))}`); });
+  const lb = await boardOnPage(A.page);
+  const wantRows = [
+    { rank: "1", name: "Juno", href: `/agent/${juno.id}`, tag: "AGENT", owner: "· Avery", wld: "1-0-0", crown: true, first: true, header: "row" },
+    { rank: "2", name: "Avery", href: `/u/${avery.id}`, tag: null, owner: null, wld: "1-1-0", crown: false, first: false, header: "row" },
+    { rank: "3", name: "Blake", href: `/u/${blake.id}`, tag: null, owner: null, wld: "0-1-0", crown: false, first: false, header: "row" },
+  ];
+  if (JSON.stringify(lb.rows) !== JSON.stringify(wantRows) || lb.note !== "public games only" || lb.pressed.join() !== "ALL TIME:true,THIS WEEK:false") {
+    throw new Error(`Avery's LEADERBOARD: ${JSON.stringify(lb)}`);
+  }
+  // Below the lists: the section comes after WATCH in the page.
+  const order = await A.page.evaluate(() => {
+    const ids = [...document.querySelectorAll(".games .ws-body h2")].map((h) => h.id);
+    return ids;
+  });
+  if (order.join() !== "your-move,challenges,my-matches,watch,leaderboard") throw new Error(`the lobby's sections: ${order}`);
+  // Keyboard: ALL TIME, Tab to THIS WEEK, Enter presses it; Tab again reaches the champion's name.
+  await A.page.focus('.lb-seg [data-period="all"]');
+  await A.page.keyboard.press("Tab");
+  const onWeek = await A.page.evaluate(() => document.activeElement?.getAttribute("data-period"));
+  await A.page.keyboard.press("Enter");
+  await A.page.waitForFunction(() => document.querySelector("section.leaderboard")?.getAttribute("data-leaderboard") === "week"
+    && document.querySelectorAll(".lb-table tbody tr").length === 3, { timeout: T });
+  const lbWeekPage = await boardOnPage(A.page);
+  const weekTitle = await A.page.$eval('.lb-seg [data-period="week"]', (b) => b.title);
+  await A.page.keyboard.press("Tab");
+  const tabbed = await A.page.evaluate(() => document.activeElement?.textContent);
+  if (onWeek !== "week" || lbWeekPage.pressed.join() !== "ALL TIME:false,THIS WEEK:true" || weekTitle !== "This week counts from Monday 00:00 UTC."
+    || lbWeekPage.note !== "public games only; since Monday 00:00 UTC" || lbWeekPage.rows.map((r) => r.wld).join() !== "1-0-0,1-1-0,0-1-0" || tabbed !== "Juno") {
+    throw new Error(`the keyboard and THIS WEEK: ${JSON.stringify({ onWeek, lbWeekPage, weekTitle, tabbed })}`);
+  }
+  await clickText(A.page, ".lb-seg button", "ALL TIME");
+  await A.page.waitForFunction(() => document.querySelector("section.leaderboard")?.getAttribute("data-leaderboard") === "all");
+  await cutsceneGone(A.page);
+  await showBoardAndFoot(A.page);
+  const foot1440 = await boardAboveFoot(A.page, "1440 lobby");
+  await noSideways(A.page, "1440 lobby with the LEADERBOARD");
+  await A.page.screenshot({ path: join(outDir, "games-leaderboard-1440.png") });
+  // Blake's phone (390, touch): the same board, 44 px targets, nothing sideways.
+  await gotoReady(B.page, `${base}/games`);
+  await B.page.waitForFunction(() => document.querySelectorAll(".lb-table tbody tr").length === 3, { timeout: T });
+  const lbB = await boardOnPage(B.page);
+  if (JSON.stringify(lbB.rows) !== JSON.stringify(wantRows)) throw new Error(`Blake's LEADERBOARD: ${JSON.stringify(lbB)}`);
+  await cutsceneGone(B.page);
+  await showBoardAndFoot(B.page);
+  const foot390 = await boardAboveFoot(B.page, "390 lobby");
+  await noSideways(B.page, "390 lobby with the LEADERBOARD");
+  const segs = await tall(B.page, ".games .lb-seg button", 44, "390 LEADERBOARD's ALL TIME / THIS WEEK");
+  const nameHs = await B.page.$$eval(".games .lb-name", (as) => as.map((a) => Math.round(a.getBoundingClientRect().height)));
+  if (nameHs.some((h) => h < 44)) throw new Error(`390: the LEADERBOARD's names are ${nameHs} px tall (want 44)`);
+  const table390 = await rect(B.page, ".lb-table");
+  if (table390.r > 390 + 0.5) throw new Error(`390: the LEADERBOARD's table runs off screen ${JSON.stringify(table390)}`);
+  await B.page.screenshot({ path: join(outDir, "games-leaderboard-390.png") });
+  log(`8b: the LEADERBOARD after WATCH: ${wantApi.join(", ")} (API, Avery and Wren alike; the private agreed draw in nobody's numbers, the week the same since ${lbWeek.since}); the page: Juno crowned, AGENT · Avery, W-L-D 1-0-0 / 1-1-0 / 0-1-0, "public games only"; Tab from ALL TIME to THIS WEEK, Enter pressed it (titled "${weekTitle}"), Tab on to "${tabbed}"; Blake at 390: the same rows, ${segs} period buttons and the names (${nameHs.join(", ")} px) 44 px tall, the table ${Math.round(table390.w)} px wide, nothing sideways; the foot's picture below the board (1440: board ends ${Math.round(foot1440.lbBottom)}, picture starts ${Math.round(foot1440.footTop)}; 390: ${Math.round(foot390.lbBottom)} / ${Math.round(foot390.footTop)}); shots games-leaderboard-1440.png, games-leaderboard-390.png`);
+
   // 9. Widths: the lobby and the match page; 3D and flat shots.
   const said = [];
   for (const w of WIDTHS) {
@@ -840,6 +1002,22 @@ async function mockFlow(mbase) {
     throw new Error(`the mock lobby: ${JSON.stringify(lobby)}`);
   }
   await noSideways(M.page, "mock lobby 390");
+  // 10 (mock, 2026-12-05): the LEADERBOARD from the mock's seeded public games; my won match against Alex is kept to its
+  // players, so I have no row. THIS WEEK leaves out Alex's win over Sam (last week).
+  await M.page.waitForFunction(() => document.querySelectorAll(".lb-table tbody tr").length === 4, { timeout: T })
+    .catch(async (e) => { throw new Error(`the mock LEADERBOARD (${e.message}): ${JSON.stringify(await boardOnPage(M.page))}`); });
+  const mlb = await boardOnPage(M.page);
+  const mWant = "1 Bolt AGENT · Sam 2-0-0 crown,2 Alex 1-0-1,3 Pixel AGENT · Alex 0-1-1,4 Sam 0-2-0";
+  const mSaid = (b) => b.rows.map((r) => [r.rank, r.name, r.tag, r.owner, r.wld, r.crown ? "crown" : null].filter(Boolean).join(" ")).join();
+  if (mSaid(mlb) !== mWant || mlb.rows.some((r) => r.name === "Jason")) throw new Error(`the mock LEADERBOARD: ${JSON.stringify(mlb)}`);
+  await clickText(M.page, ".lb-seg button", "THIS WEEK");
+  await M.page.waitForFunction(() => document.querySelector("section.leaderboard")?.getAttribute("data-leaderboard") === "week"
+    && document.querySelectorAll(".lb-table tbody tr").length === 4, { timeout: T });
+  const mWeek = await boardOnPage(M.page);
+  if (mWeek.rows.map((r) => `${r.name} ${r.wld}`).join() !== "Bolt 2-0-0,Alex 0-0-1,Pixel 0-1-1,Sam 0-1-0") throw new Error(`the mock's THIS WEEK: ${JSON.stringify(mWeek)}`);
+  await noSideways(M.page, "mock lobby 390 with the LEADERBOARD");
+  await boardAboveFoot(M.page, "mock 390");
+  log(`10 (mock): the LEADERBOARD reads ${mWant}; THIS WEEK ${mWeek.rows.map((r) => `${r.name} ${r.wld}`).join(", ")}; no row for me (my win is kept to its players)`);
   await gotoReady(M.page, `${mbase}/games/m/R3NM4TCH`);
   await waitState(M.page, "YOUR MOVE");
   const seeded = await pageMatch(M.page);
@@ -901,7 +1079,7 @@ try {
     await mockFlow(mbase);
     await laptopMock(mbase);
     const ms = await drawerOverBoard(mbase);
-    console.log(`GAMES PASS: GAMES on the spine; NEW GAME (24 h, white, public); the challenge live in Blake's lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the clock live; e2-e4 tapped through the 3D board; FLAT one tap and remembered; tap-tap-CONFIRM at 390 on touch; typed Nf3 (and Nf6 refused); PGN and COPY LINK; MAKE PRIVATE / MAKE PUBLIC in the board's tool row, on screen at 1440 x 900 and above the board at 390; Qh4 taken by Nxh4: the captured queen and +9 on Avery's line (hers, Blake's live, Wren's watching) and in board.text; resign seen live; the PLAY tab; ${WIDTHS.join(", ")} px with no sideways scroll, the board as big as fits at 1440 x 900 and 1920 x 1080, the bottom player line on screen unscrolled at ${LAPTOP.map(([w, h]) => `${w} x ${h}`).join(", ")} in 3D with motion on and reduced (real and mock), FULL SCREEN; mock mode's seeded match against Ren with Ren answering, and Ren's GAMES setting on My agents; ☰ over the turning 3D board opened the drawer in ${ms} ms. ${gpuNote}. Shots in ${outDir}`);
+    console.log(`GAMES PASS: GAMES on the spine; NEW GAME (24 h, white, public); the challenge live in Blake's lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the clock live; e2-e4 tapped through the 3D board; FLAT one tap and remembered; tap-tap-CONFIRM at 390 on touch; typed Nf3 (and Nf6 refused); PGN and COPY LINK; MAKE PRIVATE / MAKE PUBLIC in the board's tool row, on screen at 1440 x 900 and above the board at 390; Qh4 taken by Nxh4: the captured queen and +9 on Avery's line (hers, Blake's live, Wren's watching) and in board.text; resign seen live; the PLAY tab; the LEADERBOARD (two public games counted, the private draw not; Juno crowned; THIS WEEK by keyboard; real and mock); ${WIDTHS.join(", ")} px with no sideways scroll, the board as big as fits at 1440 x 900 and 1920 x 1080, the bottom player line on screen unscrolled at ${LAPTOP.map(([w, h]) => `${w} x ${h}`).join(", ")} in 3D with motion on and reduced (real and mock), FULL SCREEN; mock mode's seeded match against Ren with Ren answering, and Ren's GAMES setting on My agents; ☰ over the turning 3D board opened the drawer in ${ms} ms. ${gpuNote}. Shots in ${outDir}`);
   }
 } catch (e) {
   failed = true;

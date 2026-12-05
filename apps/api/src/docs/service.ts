@@ -41,14 +41,20 @@
 // MODEL-DOCS-SPEC CAD1c (2026-12-03): with models on, kind `model` is created with `lang` (MODEL_STARTERS when no text),
 // its model_docs row written in the doc's transaction (`after`) and its first text hash by the store; `lang` on another
 // kind is 400, and with models off still the edge's "Unknown field: lang". listDocs fills DocSummary.model from rows.
-// What makes it stale: D4a's edits and versions (they write through the same rights and buckets), D5a's grants (a
+// PHASE3-SPEC D4b (2026-12-05): editDoc, D4a's find-and-replace edits (POST /docs/:id/edits and the MCP door's edit_doc):
+// 1 to 20 changes applied in order to the text as it stands when the write is made (on the store's chain), all or none,
+// through the same bounded diff, rights, hooks, audit row (doc.edit) and buckets as PUT. Each `find` must occur exactly
+// once (409 "edit 2: text not found" / "edit 2: text appears 3 times, include more context"); `append` adds at the end.
+// An agent's text write (PUT or edits) also counts in the doc's run (docs/limits.ts DocRuns: the 31st agent change in a
+// row with no person's change between is 429 "Waiting for a person"), given back when it changes nothing.
+// What makes it stale: D4a's versions (they write through the same rights and buckets), D5a's grants (a
 // unit_mentions row with via 'message' or 'share' widens the predicate and joins the unit meta here on its own), D7's
 // checkChart (create and PUT call it for a chart), a new doc field or route.
 import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   DOC_TITLE_MAX, MODEL_LANGS, MODEL_SENTENCES, MODEL_STARTERS, NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_RESTORE_DAYS, nameCharsProblem,
-  type Actor, type Author, type CreateDocRequest, type Doc, type DocEvent, type DocKind, type DocSummary, type DocsPage,
-  type ModelDocSummary, type ModelLang, type PutDocTextRequest, type StoredSystemLine, type UpdateDocRequest,
+  type Actor, type Author, type CreateDocRequest, type Doc, type DocEditsRequest, type DocEvent, type DocKind, type DocSummary,
+  type DocsPage, type ModelDocSummary, type ModelLang, type PutDocTextRequest, type StoredSystemLine, type UpdateDocRequest,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, docs, modelBuilds, modelDocs, roomMembers, rooms, unitMentions } from "../db/schema.js";
@@ -65,10 +71,11 @@ import { isDm } from "../rooms/agents.js";
 import { eventAt } from "../chat/service.js";
 import { postSystemLine, type LineLog } from "../chat/system-lines.js";
 import { memberOn } from "../boards/service.js";
+import { beforeJoinDocsLine } from "../rooms/about.js";
 import { DOC_NOT_FOUND, NO_CANVAS_YET, roomForOneMoreDoc, textCapOf, tooLong, type DocStore, type WriteHooks } from "./store.js";
 import {
-  DOC_CREATE_AGENT, DOC_CREATE_OWNER, DOC_CREATE_PERSON, DOC_CREATE_ROOM, DOC_LINES_ROOM, DOC_WRITE_AGENT,
-  DOC_WRITE_AGENT_DOC, DOC_WRITE_DOC, DOC_WRITE_OWNER, DOC_WRITE_PERSON, DOC_WRITE_ROOM,
+  DOC_AGENT_WRITES_IN_A_ROW, DOC_CREATE_AGENT, DOC_CREATE_OWNER, DOC_CREATE_PERSON, DOC_CREATE_ROOM, DOC_LINES_ROOM, DOC_WRITE_AGENT,
+  DOC_WRITE_AGENT_DOC, DOC_WRITE_DOC, DOC_WRITE_OWNER, DOC_WRITE_PERSON, DOC_WRITE_ROOM, docRunsOf, trailingAgentDocWrites,
 } from "./limits.js";
 
 export const DM_NO_DOCS = "A direct message has no docs";
@@ -81,6 +88,13 @@ export const DOC_DELETE_RIGHTS = "Only the doc's creator, the room owner or a mo
 export const NOTHING_TO_UPDATE = "Nothing to update (title, agentsWrite)";
 export const BAD_RANGE = "startLine can't be after endLine";
 export const BAD_STATE_VECTOR = "sv must be a base64 state vector";
+/** D4b: how many changes one edits call may carry (PHASE3-SPEC D4a: 1..20). */
+export const MAX_DOC_EDITS = 20;
+export const EDITS_RULE = `edits: 1 to ${MAX_DOC_EDITS} changes, each {find, replace} or {append}`;
+export const editShape = (i: number) => `edit ${i}: send {find, replace} or {append}`;
+export const editEmptyFind = (i: number) => `edit ${i}: find can't be empty`;
+export const editNotFound = (i: number) => `edit ${i}: text not found`;
+export const editAppearsMore = (i: number, times: number) => `edit ${i}: text appears ${times} times, include more context`;
 
 /** A deleted doc may be restored for this long (the same window as a room's). */
 export const DOC_RESTORE_MS = ROOM_RESTORE_DAYS * 86_400_000;
@@ -256,6 +270,65 @@ function docText(kind: DocKind, raw: unknown): string {
   return raw;
 }
 
+/** D4b: one change of an edits call, checked: a find and its replacement, or text to add at the end. */
+type CheckedEdit = { find: string; replace: string } | { append: string };
+
+/**
+ * D4b: the edits of one call, checked before anything is counted (400 in the service's words, the same on REST and
+ * MCP): 1 to MAX_DOC_EDITS, each exactly {find, replace} (find not empty) or {append}, every string storable and not
+ * key-shaped (refuseText, its words after "edit N: "). Whether each find occurs once is judged when the edits are
+ * applied (applyEdits), against the text as it is then.
+ */
+function docEdits(raw: unknown): CheckedEdit[] {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_DOC_EDITS) throw new HttpError(400, EDITS_RULE);
+  return raw.map((e: unknown, k) => {
+    const i = k + 1;
+    const keys = e && typeof e === "object" && !Array.isArray(e) ? Object.keys(e).sort().join(",") : "";
+    const o = e as Record<string, unknown>;
+    let edit: CheckedEdit;
+    if (keys === "find,replace" && typeof o.find === "string" && typeof o.replace === "string") {
+      if (o.find === "") throw new HttpError(400, editEmptyFind(i));
+      edit = { find: o.find, replace: o.replace };
+    } else if (keys === "append" && typeof o.append === "string") {
+      edit = { append: o.append };
+    } else {
+      throw new HttpError(400, editShape(i));
+    }
+    for (const s of Object.values(edit)) {
+      try {
+        refuseText(s);
+      } catch (err) {
+        if (err instanceof HttpError) throw new HttpError(err.status, `edit ${i}: ${err.message}`);
+        throw err;
+      }
+    }
+    return edit;
+  });
+}
+
+/**
+ * D4b: the text after `edits`, applied in order to `text` (all or none: the first edit that can't apply throws, and
+ * nothing is changed). A `find` must occur exactly once in the text as the edits before it left it, overlapping
+ * occurrences counted ("aa" occurs twice in "aaa"): 409 "edit N: text not found" or "edit N: text appears K times,
+ * include more context". An `append` is added at the end exactly as sent.
+ */
+export function applyEdits(text: string, edits: readonly CheckedEdit[]): string {
+  let out = text;
+  edits.forEach((e, k) => {
+    if ("append" in e) {
+      out += e.append;
+      return;
+    }
+    const at = out.indexOf(e.find);
+    if (at < 0) throw new HttpError(409, editNotFound(k + 1));
+    let times = 1;
+    for (let from = out.indexOf(e.find, at + 1); from >= 0; from = out.indexOf(e.find, from + 1)) times++;
+    if (times > 1) throw new HttpError(409, editAppearsMore(k + 1, times));
+    out = out.slice(0, at) + e.replace + out.slice(at + e.find.length);
+  });
+  return out;
+}
+
 // ---------------------------------------------------------------- views
 
 /**
@@ -385,25 +458,38 @@ export async function postDocLine(ctx: Ctx, line: { roomId: string; actor: Actor
  * One doc write or create, counted before it runs and refunded if it is refused (docs/limits.ts). A person: per doc
  * (a write) or per room (a create). An agent: its own, its owner's and every agent's buckets together, every one checked
  * before any is counted. A Ctx built by hand without limits counts nothing.
+ * D4b: a text write (`at.run`, the store: PUT and edits) by an agent also counts in the doc's run, checked after the
+ * buckets (as chat's run: "Slow down" first, then "Waiting for a person") and given back when the write is refused or
+ * `unchanged` says it changed nothing.
  */
 async function counted<T>(
-  ctx: Ctx, actor: Actor, at: { roomId: string; docId?: string }, fn: () => Promise<T>,
+  ctx: Ctx, actor: Actor, at: { roomId: string; docId?: string; run?: DocStore }, fn: () => Promise<T>,
+  unchanged?: (out: T) => boolean,
 ): Promise<T> {
-  const slot = await reserve(ctx, actor, at);
+  const held = await reserve(ctx, actor, at);
   try {
-    return await fn();
+    const out = await fn();
+    if (unchanged?.(out)) held?.giveBack();
+    return out;
   } catch (err) {
-    if (slot) slot.failed(err);
+    held?.giveBack();
+    if (held?.slot) held.slot.failed(err);
     throw err;
   }
 }
 
-async function reserve(ctx: Ctx, actor: Actor, at: { roomId: string; docId?: string }): Promise<Slot | undefined> {
+async function reserve(
+  ctx: Ctx, actor: Actor, at: { roomId: string; docId?: string; run?: DocStore },
+): Promise<{ slot: Slot; giveBack: () => void } | undefined> {
+  const none = () => {};
   if (!ctx.limits) return undefined;
   if (actor.type !== "agent") {
-    return at.docId
-      ? ctx.limits.hit(DOC_WRITE_PERSON, limitKey({ person: actor.id, doc: at.docId }))
-      : ctx.limits.hit(DOC_CREATE_PERSON, limitKey({ person: actor.id, room: at.roomId }));
+    return {
+      slot: at.docId
+        ? ctx.limits.hit(DOC_WRITE_PERSON, limitKey({ person: actor.id, doc: at.docId }))
+        : ctx.limits.hit(DOC_CREATE_PERSON, limitKey({ person: actor.id, room: at.roomId })),
+      giveBack: none,
+    };
   }
   const [row] = await ctx.db.select({ ownerId: agents.ownerUserId }).from(agents).where(eq(agents.id, actor.id)).limit(1);
   const ownerId = row?.ownerId ?? actor.id; // a missing row can't write (membership), but never share a bucket by accident
@@ -420,7 +506,19 @@ async function reserve(ctx: Ctx, actor: Actor, at: { roomId: string; docId?: str
       { bucket: DOC_CREATE_OWNER, key: limitKey({ owner: ownerId }) },
       { bucket: DOC_CREATE_ROOM, key: limitKey({ room: at.roomId }) },
     ];
-  return ctx.limits.take(hits);
+  if (!at.run || !at.docId) return { slot: ctx.limits.take(hits), giveBack: none };
+  // D4b: the doc's run. Seeded from the rows when this process holds no counter for the doc (before the buckets, so a
+  // refusal below costs nothing in them).
+  const docId = at.docId;
+  const runs = docRunsOf(at.run, () => msOf(ctx));
+  if (runs.needsSeed(docId)) runs.seed(docId, await trailingAgentDocWrites(ctx.db, docId, DOC_AGENT_WRITES_IN_A_ROW));
+  const slot = ctx.limits.take(hits);
+  try {
+    runs.check(docId);
+  } catch (err) {
+    slot.failed(err); // refunds the buckets and throws the run's 429
+  }
+  return { slot, giveBack: runs.count(docId) };
 }
 
 // ---------------------------------------------------------------- reads
@@ -434,7 +532,7 @@ export async function listDocs(
   ctx: Ctx, actor: Actor, roomId: string, opts: { kind?: string; models?: boolean } = {},
 ): Promise<DocsPage> {
   const id = canonId(roomId);
-  await requireMember(ctx.db, id, actor);
+  const { member } = await requireMember(ctx.db, id, actor);
   const kind = opts.kind === undefined ? undefined : (["markdown", "mermaid", "chart", "canvas", "model"].includes(opts.kind) ? opts.kind : null);
   if (kind === null) throw new HttpError(400, DOC_KIND_RULE);
   // MODEL-DOCS-SPEC CAD1c: DocSummary.model from rows (the model's lang and its latest ready build), one left join each,
@@ -452,7 +550,11 @@ export async function listDocs(
     .orderBy(desc(docs.updatedAt), desc(docs.id));
   const list = rows.map((r) => r.doc);
   const authors = await loadAuthors(ctx.db, list.flatMap((d) => [creatorOf(d), editorOf(d)]));
+  // D4b (2026-12-05): an agent whose scope hides docs made before it joined is told how many, as read_messages and
+  // get_board tell it of messages and cards (rooms/about.ts): a count, never a title or an id.
+  const beforeYouJoined = await beforeJoinDocsLine(ctx.db, member, kind ?? undefined);
   return {
+    ...(beforeYouJoined ? { beforeYouJoined } : {}),
     docs: rows.map((r) => {
       const s = summaryOf(r.doc, authors);
       if (r.doc.kind !== "model" || !r.lang || opts.models !== true) return s;
@@ -558,8 +660,39 @@ export async function putDocText(
     },
     after: async (tx, id) => audit(tx, ctx, actor, "doc.edit", meta, doc.roomId, `doc:${id}`),
   };
-  const out = await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id }, () =>
-    store.replaceText(doc.id, actor, text, { baseVersion: input.baseVersion, hooks }));
+  const out = await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id, run: store }, () =>
+    store.replaceText(doc.id, actor, text, { baseVersion: input.baseVersion, hooks }), (w) => !w.changed);
+  const row = out.changed ? await rowOf(ctx.db, doc.id) : doc;
+  if (out.changed) await announce(ctx, "doc.updated", row);
+  return docView(ctx, store, row, member);
+}
+
+/**
+ * POST /docs/:id/edits {edits, baseVersion?} and the MCP door's edit_doc (PHASE3-SPEC D4a's first half, built with D4b)
+ * → 200 Doc. 1 to 20 changes, each {find, replace} or {append}, applied in order to the doc's text as it stands when
+ * the write is made (on the store's chain), all or none, as one change through the bounded diff, so people typing
+ * elsewhere in the doc keep their place. The rights, hooks, audit row (doc.edit), event and buckets are PUT's. Refusals
+ * in PUT's order: 404 a doc I can't see; 403 no `work`, an agent when agentsWrite is off; 400 the edits' shape or text
+ * (EDITS_RULE, editShape, editEmptyFind, refuseText's words), over the kind's cap; 429; 409 a stale `baseVersion` when
+ * one is sent, a find not found or found more than once (nothing changed), a full doc or room. Edits that leave the
+ * text as it was write nothing.
+ */
+export async function editDoc(
+  ctx: Ctx, store: DocStore, actor: Actor, docId: string, input: DocEditsRequest, meta: RequestMeta,
+): Promise<Doc> {
+  const { doc, member } = await docForMember(ctx.db, actor, docId);
+  await refuseTextWrite(ctx.db, ctx, member, doc);
+  const edits = docEdits(input.edits);
+  const hooks: WriteHooks = {
+    // As PUT's: under the room's KEY SHARE, the member row and the doc as they are now, the docs row FOR UPDATE.
+    guard: async (tx) => {
+      const now = await underDocLock(ctx, tx, actor, doc.id);
+      await refuseTextWrite(tx, ctx, now.member, now.doc);
+    },
+    after: async (tx, id) => audit(tx, ctx, actor, "doc.edit", meta, doc.roomId, `doc:${id}`),
+  };
+  const out = await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id, run: store }, () =>
+    store.replaceText(doc.id, actor, (current) => applyEdits(current, edits), { baseVersion: input.baseVersion, hooks }), (w) => !w.changed);
   const row = out.changed ? await rowOf(ctx.db, doc.id) : doc;
   if (out.changed) await announce(ctx, "doc.updated", row);
   return docView(ctx, store, row, member);

@@ -12,7 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { and, eq, inArray } from "drizzle-orm";
 import type { AgentView, NotificationsPage, WebhookNoticesPage, WebhookTestResult } from "@commons/shared";
 import { agentWebhookNotices, agentWebhooks, auditLog, notifications, users } from "../db/schema.js";
-import { bearerIn, HOOKS_HOST, hookScene, hookWorld, mentionIn, verifyNotice, type HookScene, type HookWorld } from "../testing/hooks.js";
+import { bearerIn, HOOKS_HOST, hookScene, hookWorld, mentionIn, stubDial, verifyNotice, type HookScene, type HookWorld } from "../testing/hooks.js";
 import { person } from "../testing/people.js";
 import { postSystemLine } from "../chat/system-lines.js";
 import { injectPlayRandom } from "../play/random.js";
@@ -171,6 +171,10 @@ describe("which events ring (section 1)", () => {
 
   it("none for: a typed @name, card.comment, match.finished, a plain message, a system line naming it, the moved card row, a second assignment in the collapse window, an owner's notification", async () => {
     const s = await hookScene(w);
+    // Every message rings (2026-12-05): a plain message (a typed @name's too) rings an agent left at every message, with
+    // kind `message` ("every message rings the doorbell" below). Here its owner turned the room down to mentions only,
+    // so those two ring nothing at all: no mention, no message.
+    expect((await s.o.req("PUT", `rooms/${s.roomId}/agents/${s.a.agent.id}/notify`, { notify: "mentions" })).statusCode).toBe(200);
     const quiet = async (what: string) => {
       const rows = (await rowsOf(s)).length;
       const before = w.stub.received.length;
@@ -477,6 +481,127 @@ describe("the unread rule and the limits", () => {
     await w.sender.runOnce();
     expect(sent(s, before)).toHaveLength(1);
     expect(bodyOf(s, before).data.count).toBe(3);
+  });
+});
+
+// ---------------------------------------------------------------- every message rings (2026-12-05)
+
+describe("every message rings the doorbell (kind `message`, 2026-12-05)", () => {
+  /** M (or O) says something plain in the scene's room. */
+  const say = async (s: HookScene, who: "m" | "o", body: string, extra: Record<string, unknown> = {}) => {
+    const res = await s[who].req("POST", `rooms/${s.roomId}/messages`, { body, ...extra });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json() as { id: string };
+  };
+
+  it("a plain message rings an agent at its default: one POST, kinds [message], count 1, nothing from the room in it", async () => {
+    const s = await hookScene(w);
+    const before = w.stub.received.length;
+    const m = await say(s, "m", "the gate code is 9902, anyone?");
+    await deliver();
+    expect(sent(s, before)).toHaveLength(1);
+    const got = sent(s, before)[0];
+    expect(verifyNotice(s.secret, got.headers, got.body, w.clock.t / 1000)).toBe(true);
+    const body = JSON.parse(got.body);
+    expect(Object.keys(body.data)).toEqual(["eventId", "agentId", "kinds", "count"]);
+    expect(body).toMatchObject({ type: "message", data: { agentId: s.a.agent.id, kinds: ["message"], count: 1 } });
+    for (const secretish of [s.roomId, m.id, "hook room", s.m.name, "gate code", "9902", s.m.id]) expect(got.body, secretish).not.toContain(secretish);
+  });
+
+  it("a burst shares one notice (section 1 rule 2): the first held, 9 more messages -> exactly 2 POSTs, the second count 9; a mention among them adds its kind in arrival order", async () => {
+    const s = await hookScene(w);
+    const before = w.stub.received.length;
+    await say(s, "m", "one");
+    const release = w.stub.hold();
+    const first = w.sender.runOnce();
+    await w.stub.waitFor(before + 1);
+    for (let i = 0; i < 8; i++) await say(s, i % 2 ? "m" : "o", `chatter ${i}`);
+    await mentionIn(s, "and you, specifically");
+    release();
+    await first;
+    await deliver();
+    await deliver();
+    expect(sent(s, before)).toHaveLength(2);
+    expect(bodyOf(s, before).data).toMatchObject({ kinds: ["message"], count: 1 });
+    expect(bodyOf(s, before, 1)).toMatchObject({ type: "message", data: { kinds: ["message", "mention"], count: 9 } });
+    // The agent's own bell: one `message` row (renewed in place: count 9, the nine plain messages, none read) and the
+    // mention (the message that mentions it renews no `message` row).
+    const rows = await w.db.select().from(notifications).where(eq(notifications.agentId, s.a.agent.id));
+    expect(rows.map((r) => r.kind).sort()).toEqual(["mention", "message"]);
+    expect(rows.find((r) => r.kind === "message")!.payload).toMatchObject({ count: 9 });
+  });
+
+  it("none for: the agent's own message, a room it turned down to mentions only, a message its `mentions` scope hides (a reply to its own does ring), a DM", async () => {
+    const s = await hookScene(w);
+    const quiet = async (what: string) => {
+      const before = w.stub.received.length;
+      await deliver();
+      expect(sent(s, before), what).toHaveLength(0);
+    };
+    // Its own post (rule 3) rings nobody's doorbell of its own.
+    expect((await bearer(s.a.key, "POST", `rooms/${s.roomId}/messages`, { body: "mine" })).statusCode).toBe(201);
+    await quiet("its own message");
+    // Mentions only: the owner's switch.
+    expect((await s.o.req("PUT", `rooms/${s.roomId}/agents/${s.a.agent.id}/notify`, { notify: "mentions" })).statusCode).toBe(200);
+    await say(s, "m", "plain, at mentions only");
+    await quiet("mentions only");
+    expect((await s.o.req("PUT", `rooms/${s.roomId}/agents/${s.a.agent.id}/notify`, { notify: "all" })).statusCode).toBe(200);
+    // Scope `mentions` (the room's say): a plain message is hidden from it, so it isn't rung by it.
+    expect((await s.o.req("PATCH", `rooms/${s.roomId}/agents/${s.a.agent.id}`, { scope: "mentions" })).statusCode).toBe(200);
+    const ownMsg = (await bearer(s.a.key, "POST", `rooms/${s.roomId}/messages`, { body: "a question from the agent" })).json() as { id: string };
+    await deliver();
+    await say(s, "m", "plain, hidden from it");
+    await quiet("scope mentions");
+    // A reply to its own message is one it may read: that rings.
+    const before = w.stub.received.length;
+    await say(s, "m", "an answer to you", { replyTo: ownMsg.id });
+    await deliver();
+    expect(sent(s, before).map((r) => JSON.parse(r.body).data.kinds)).toEqual([["message"]]);
+  });
+
+  it("an address on port 8443: the notice is dialed there, Host says hooks.test:8443, and it verifies (the stub receiver, question 4)", async () => {
+    const ports: number[] = [];
+    const v = await hookWorld({ dial: (stub) => stubDial(stub, { ports }) });
+    try {
+      for (const [port, host] of [[8443, `${HOOKS_HOST}:8443`], [10000, `${HOOKS_HOST}:10000`]] as const) {
+        const s = await hookScene(v, `https://${HOOKS_HOST}:${port}/commons-hook?token=CANARY123`);
+        expect(((await s.o.req("GET", "agents")).json() as AgentView[]).find((a) => a.id === s.a.agent.id)!.webhook)
+          .toMatchObject({ url: `https://${HOOKS_HOST}:${port}/commons-hook?token=CANARY123`, host: HOOKS_HOST });
+        const before = v.stub.received.length;
+        ports.length = 0;
+        await mentionIn(s);
+        v.clock.t += 11_000;
+        await v.sender.runOnce();
+        expect(ports, String(port)).toEqual([port]);
+        const got = v.stub.forAgent(s.a.agent.id, before);
+        expect(got, String(port)).toHaveLength(1);
+        expect(got[0].headers.host).toBe(host);
+        expect(got[0].url).toBe("/commons-hook?token=CANARY123");
+        expect(verifyNotice(s.secret, got[0].headers, got[0].body, v.clock.t / 1000)).toBe(true);
+        // TEST goes to the same port.
+        ports.length = 0;
+        const t = await s.o.req("POST", `agents/${s.a.agent.id}/webhook/test`);
+        expect(t.json()).toMatchObject({ ok: true, status: 200 });
+        expect(ports).toEqual([port]);
+      }
+      // 443 (named or not): the bare name, as before.
+      const s = await hookScene(v, `https://${HOOKS_HOST}:443/commons-hook`);
+      const before = v.stub.received.length;
+      ports.length = 0;
+      await mentionIn(s);
+      v.clock.t += 11_000;
+      await v.sender.runOnce();
+      expect(ports).toEqual([443]);
+      expect(v.stub.forAgent(s.a.agent.id, before)[0].headers.host).toBe(HOOKS_HOST);
+      // 8080 and 22 are refused at save, and the address stays as it was.
+      for (const bad of [8080, 22]) {
+        const res = await s.o.req("PUT", `agents/${s.a.agent.id}/webhook`, { url: `https://${HOOKS_HOST}:${bad}/commons-hook` });
+        expect(res.statusCode, String(bad)).toBe(400);
+        expect(res.json()).toEqual({ error: "Webhook addresses use port 443, 8443 or 10000" });
+      }
+    } finally {
+      await v.close();
+    }
   });
 });
 

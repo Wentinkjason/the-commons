@@ -37,7 +37,8 @@
 // floating chat); the feed's own rules: live/room-feed*.test.ts. Stale when: a second view of a room's chat needs a
 // different feed (then it gets props here, not a copy).
 import { isDrawnSystemLine, type Author, type MentionRef, type MessageView, type Room, type RoomMember, type TypingEvent } from "@commons/shared";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArenaContext } from "../arena/ArenaLine"; // the arena (2026-12-05): a fight's picture in an empty story
 import { api } from "../api/client";
 import { formatWhen } from "./when"; // outside review 2026-12-02, M24: a bad time draws nothing, never throws
 import { Avatar } from "./Avatar";
@@ -156,6 +157,8 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
   const feed = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ mode: "bottom" } | { mode: "keep"; height: number; top: number } | null>(null);
   const ctl = useRef<RoomFeed>();
+  // The arena (2026-12-05): an arena playing at this table (the table page provides it; undefined in the floating chat).
+  const fighting = useContext(ArenaContext)?.status === "playing";
   // The feed my sends go through, kept after the room closes: a message queued in the composer still reaches this room
   // (a stopped feed posts and ignores the answer) instead of going nowhere.
   const sendFeed = useRef<RoomFeed>();
@@ -349,8 +352,10 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
         </div>
         {/* Home page (2026-12-02). PHASE3-SPEC B1 (decided 2026-12-02, checker's question): a stored line is not "something
             said" (it is never unread either), so a room with only "X made a board" still shows the empty state. */}
-        {/* The owner's Tabletop art (2026-12-04): a table (diceShown: a table room) shows the camp at night instead. */}
-        {!loading && !hasMore && messages.every((m) => m.system) && <EmptyState place={diceShown(room) ? "empty-table" : "empty-room"} title="Nothing said here yet. Say hi!" />}
+        {/* The owner's Tabletop art (2026-12-04): a table (diceShown: a table room) shows the camp at night instead.
+            The arena (2026-12-05): while a fight is on (the table page's ArenaContext, initiative rolled) a fight instead
+            of the camp; the floating chat has no arena, so it keeps the camp. */}
+        {!loading && !hasMore && messages.every((m) => m.system) && <EmptyState place={diceShown(room) ? (fighting ? "empty-fight" : "empty-table") : "empty-room"} title="Nothing said here yet. Say hi!" />}
 
         {/* Repair (2026-12-04): nothing is drawn under LOADING… until the first page is in. A message that arrived live
             (or my own post's answer) before it was drawn alone at the top, then pushed down when the page landed above

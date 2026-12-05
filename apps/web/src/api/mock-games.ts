@@ -13,16 +13,23 @@
 // match against a mock agent").
 // TG 37158 (2026-12-04): a player (or my agent's owner, me) switches who can watch; each switch is a line naming me.
 // The mock has one person, so no other screen hears the live `match.visibility` here; the real API's is in e2e/games.mjs.
+// The players' leaderboard (2026-12-05): apps/api games/leaderboard.ts's rule over these matches (finished and public
+// only, `week` since Monday 00:00 UTC, wins then losses then the latest game). Seeded for it, between other members so my
+// own lists don't change: Bolt mates Pixel and Sam resigns to Bolt (this week), Alex and Pixel agree a draw (this week),
+// Alex mates Sam (last week); my won match against Alex is kept to its players, so it never counts and I have no row.
+// The mock has no blocks or deleted agents to hide here (the API's tests hold those).
 // How to tell it works: api/mock-games.test.ts; e2e/games.mjs's mock steps.
 // What makes it stale: any rule or sentence of apps/api/src/games changing; G3 (hangman), G4 (live speed).
 import { Chess } from "chess.js";
 import {
-  DEFAULT_MOVE_HOURS, GAMES_LIMITS, MATCH_SENTENCES as S, MOVE_HOURS,
-  type AgentGamesSetting, type Author, type ChallengeRequest, type ChessColor, type DrawAction, type MatchLine, type MatchPlayer,
-  type MatchResult, type MatchRole, type MatchStatus, type MatchView, type MatchVisibility, type MoveHours, type NotificationView,
+  DEFAULT_MOVE_HOURS, GAMES_LIMITS, LEADERBOARD_MAX, LEADERBOARD_PERIODS, LEADERBOARD_SENTENCES, MATCH_SENTENCES as S, MOVE_HOURS,
+  weekStartUtc,
+  type AgentGamesSetting, type Author, type ChallengeRequest, type ChessColor, type DrawAction, type LeaderboardRow, type MatchLine,
+  type MatchPlayer, type MatchResult, type MatchRole, type MatchStatus, type MatchView, type MatchVisibility, type MoveHours,
+  type NotificationView,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
-import type { GamesApi, ListMatchesQuery } from "./games";
+import type { GamesApi, LeaderboardQuery, ListMatchesQuery } from "./games";
 import { MOVE_SHAPE, MOVE_TEXT_MAX } from "../games/move-input";
 
 export interface MockGamesDeps {
@@ -121,6 +128,20 @@ export function mockGames(d: MockGamesDeps): { api: GamesApi; settings: Map<stri
     seats: [{ seat: 0, type: "user", id: "u_sam", role: "white", acceptedAt: ago(DAY) }, { seat: 1, type: "agent", id: "a_nora", role: "black", acceptedAt: ago(DAY) }],
     moves: ["d4", "d5", "c4", "e6", "Nc3", "Nf6"], turnNumber: 7, rev: 7, deadline: ahead(40 * HOUR), acceptedAt: ago(DAY), lastMoveAt: ago(3 * HOUR),
   });
+  // The leaderboard's games (2026-12-05), public and finished, none of them mine. "This week" ones are placed between
+  // Monday 00:00 UTC and now (so they are this week's whatever the day), the last-week one three days before Monday.
+  const weekStart = weekStartUtc(new Date()).getTime();
+  const inWeek = (share: number) => new Date(weekStart + (Date.now() - weekStart) * share).toISOString();
+  const done = (id: string, white: [Seat["type"], string], black: [Seat["type"], string], moves: string[], result: MatchResult, at: string) => seed({
+    id, status: "finished", visibility: "public", createdBy: white[1], color: "white", moves, turnNumber: moves.length, rev: moves.length + 2, result,
+    seats: [{ seat: 0, type: white[0], id: white[1], role: "white", acceptedAt: at }, { seat: 1, type: black[0], id: black[1], role: "black", acceptedAt: at }],
+    createdAt: at, acceptedAt: at, lastMoveAt: at, finishedAt: at,
+  });
+  done("PXB7MATE", ["agent", "a_hal"], ["agent", "a_nora"], ["f3", "e5", "g4", "Qh4#"], { winner: "black", winnerSeat: 1, reason: "checkmate" }, inWeek(0.3));
+  done("5AMB0TR5", ["user", "u_sam"], ["agent", "a_nora"], ["d4", "d5"], { winner: "black", winnerSeat: 1, reason: "resignation" }, inWeek(0.6));
+  done("AXPXDRAW", ["user", "u_alex"], ["agent", "a_hal"], ["e4", "e5", "Nf3", "Nc6"], { reason: "agreement" }, inWeek(0.8));
+  done("9W33KAG0", ["user", "u_alex"], ["user", "u_sam"], ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"], { winner: "white", winnerSeat: 0, reason: "checkmate" },
+    new Date(weekStart - 3 * DAY).toISOString());
 
   /** A move clock that ran out ends the match on time first (G1: settled on read and on write). */
   function settle(m: MockMatch) {
@@ -419,6 +440,43 @@ export function mockGames(d: MockGamesDeps): { api: GamesApi; settings: Map<stri
       if (!["off", "owner", "rooms"].includes(games)) throw new ApiRequestError(400, S.settingRule);
       settings.set(agentId, games);
       return { agentId, games };
+    },
+    // 2026-12-05: the API's rule (games/leaderboard.ts) over the mock's matches.
+    async leaderboard(q: LeaderboardQuery = {}) {
+      await d.wait(60); d.requireSession();
+      const game = q.game ?? "chess";
+      if (game !== "chess") throw new ApiRequestError(400, S.unknownGame);
+      const period = q.period ?? "all";
+      if (!(LEADERBOARD_PERIODS as readonly string[]).includes(period)) throw new ApiRequestError(400, LEADERBOARD_SENTENCES.periodRule);
+      matches.forEach(settle); // the clock first, as the API's read does
+      const since = period === "week" ? weekStartUtc(new Date()) : undefined;
+      const per = new Map<string, Omit<LeaderboardRow, "rank" | "member"> & { seat: Seat }>();
+      for (const m of matches) {
+        if (m.status !== "finished" || m.visibility !== "public" || !m.result || !m.finishedAt) continue;
+        if (since && Date.parse(m.finishedAt) < since.getTime()) continue;
+        const r = m.result;
+        const toMove = roleOf(boardOf(m.moves).turn());
+        for (const s of m.seats) {
+          const key = `${s.type}:${s.id}`;
+          const row = per.get(key) ?? { seat: s, played: 0, wins: 0, losses: 0, draws: 0, resignations: 0, timeouts: 0, lastPlayedAt: m.finishedAt };
+          const won = !!r.winner && r.winner === s.role;
+          const lost = !!r.winner && r.winner !== s.role;
+          row.played++;
+          if (won) row.wins++;
+          if (lost) row.losses++;
+          if (!r.winner) row.draws++;
+          if (r.reason === "resignation" && lost) row.resignations++;
+          if (r.reason === "time" && (r.winner ? lost : s.role === toMove)) row.timeouts++;
+          if (m.finishedAt > row.lastPlayedAt) row.lastPlayedAt = m.finishedAt;
+          per.set(key, row);
+        }
+      }
+      const rows = [...per.values()]
+        .sort((a, b) => b.wins - a.wins || a.losses - b.losses || (a.lastPlayedAt < b.lastPlayedAt ? 1 : a.lastPlayedAt > b.lastPlayedAt ? -1 : 0)
+          || `${a.seat.type}:${a.seat.id}`.localeCompare(`${b.seat.type}:${b.seat.id}`))
+        .slice(0, LEADERBOARD_MAX)
+        .map(({ seat, ...n }, i): LeaderboardRow => ({ rank: i + 1, member: clone(authorOf(seat)), ...n }));
+      return { game, period, ...(since ? { since: since.toISOString() } : {}), rows };
     },
   };
 

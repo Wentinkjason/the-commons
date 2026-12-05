@@ -54,6 +54,9 @@ export const users = pgTable("users", {
   bio: text("bio"),
   // Phase 2 (A5b): site admins may suspend agents. Only the `make-admin <email>` CLI sets it.
   isSiteAdmin: boolean("is_site_admin").notNull().default(false),
+  // Operations (2026-12-05, migration `<n>_site_operator`, ops/operators.ts): a site admin's read-only grant of the
+  // OPERATIONS page (GET /admin/operations and nothing else); null = not an operator, else when it was granted.
+  siteOperatorSince: timestamp("site_operator_since", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   // Profiles (2026-12-02, PHASE1-SPEC "Profiles and signatures"): who may open my page ('rooms': people I share a group
   // room with, the default; 'everyone': everyone signed in), my outside links as one ordered JSON list (at most 8, always
@@ -180,9 +183,15 @@ export const roomMembers = pgTable("room_members", {
   // NULL = not yet: a room with a welcome shows it to a member whose value is NULL, once. Setting a welcome where there
   // was none marks every member already in the room (it is for people who arrive after it), so NULL on an old row is right.
   welcomeSeenAt: timestamp("welcome_seen_at", { withTimezone: true }),
+  // Every message rings (2026-12-05, migration `<n>_room_notify`): what rings this member's bell (a person's) or wakes it
+  // (an agent's) here: 'all' (the default, the owner's word: every message anyone else posts) or 'mentions' (a mention
+  // only). A person sets their own, an agent's owner sets the agent's (rooms/notify.ts); read by
+  // notifications/write.ts renewRoomMessageNotices. Leaving the room forgets it, as the row goes.
+  notify: text("notify").notNull().default("all"),
 }, (t) => [
   primaryKey({ columns: [t.roomId, t.memberType, t.memberId] }),
   index("room_members_member").on(t.memberType, t.memberId), // GET /rooms ("mine") looks up by member, not room
+  check("room_members_notify", sql`${t.notify} in ('all', 'mentions')`),
   // Phase 2: agents hold member or guest only (A2 also answers 403 before it gets here).
   check("room_members_agent_role", sql`${t.memberType} <> 'agent' or ${t.role} in ('member', 'guest')`),
   // Owner decision 2026-12-04 item 15 (outside review H5's follow-up; migration `<n>_accounts_owner_guard`): at most one
@@ -204,6 +213,8 @@ export const parkedRoomMembers = pgTable("parked_room_members", {
   joinedAt: timestamp("joined_at", { withTimezone: true }).notNull(),
   // Start here (2026-12-04): room_members.welcome_seen_at, parked and brought back with the rest of the row.
   welcomeSeenAt: timestamp("welcome_seen_at", { withTimezone: true }),
+  // Every message rings (2026-12-05): room_members.notify, parked and brought back with the rest of the row.
+  notify: text("notify").notNull().default("all"),
 }, (t) => [primaryKey({ columns: [t.roomId, t.memberType, t.memberId] })]);
 
 // Phase 2 (A2): a room's say over one agent. Outlives membership, so removing and re-adding can't undo a mod.
@@ -263,6 +274,10 @@ export const messages = pgTable("messages", {
   hiddenAt: timestamp("hidden_at", { withTimezone: true }),
   hiddenByType: memberType("hidden_by_type"),
   hiddenById: uuid("hidden_by_id"),
+  // The owner's call of 2026-12-02 (TG 36722, "Keep it"; migration `<n>_hide_reason`): the reason the mod typed when
+  // hiding the line (trimmed, chat/system-lines.ts hideMessage), read by the room's owner and mods only (pages, the hide's
+  // event to their sockets, history, the room's audit). NULL on every row hidden before it and on every line not hidden.
+  hiddenReason: text("hidden_reason"),
 }, (t) => [
   index("messages_room_time").on(t.roomId, t.createdAt),
   uniqueIndex("messages_seq").on(t.seq),
@@ -270,6 +285,9 @@ export const messages = pgTable("messages", {
   // C0b repair (checker finding 4): a JSON null or a non-object `system` is refused too (`IS NOT NULL` is true for one).
   check("messages_system", sql`(${t.kind} = 'system') = (${t.system} is not null) and (${t.system} is null or jsonb_typeof(${t.system}) = 'object')`),
   check("messages_hidden_by", sql`(${t.hiddenByType} is null) = (${t.hiddenById} is null) and (${t.hiddenAt} is null) = (${t.hiddenById} is null)`),
+  // A reason only on a hidden line, never empty and never past the rule's 500 (the rule counts UTF-16 units, at most as
+  // many as code points here, so a reason the rule passed always fits).
+  check("messages_hidden_reason", sql`${t.hiddenReason} is null or (${t.hiddenAt} is not null and char_length(${t.hiddenReason}) between 1 and 500)`),
   // TABLETOP-SPEC "Data model" (T2a's migration, used from T3): a table's roll history. The spec keyed it on the line's
   // `tableId`; since SPACES-SPEC TT1 a roll is made only in a table's own room, so the room names the table and the
   // index is the room's roll lines in order.
@@ -1806,6 +1824,23 @@ export const passwordResets = pgTable("password_resets", {
   index("password_resets_user").on(t.userId),
   index("password_resets_expires").on(t.expiresAt),
   check("password_resets_life", sql`${t.expiresAt} > ${t.createdAt}`),
+]);
+
+/**
+ * Operations (2026-12-05, migration `<n>_site_operator`, ops/visits.ts): the site's DAILY TOTALS and nothing else. One
+ * row a UTC day and counter name (visits, their seconds and how many ended, the distinct people seen, a public page's
+ * signed-out loads): numbers only, so no person, address or id can land here. The CHECK holds the name to lowercase
+ * letters, `_` and `:` (a uuid, an email or an address can't pass it); the counters' names are fixed in ops/visits.ts.
+ */
+export const siteDayCounts = pgTable("site_day_counts", {
+  day: text("day").notNull(),
+  name: text("name").notNull(),
+  count: bigint("count", { mode: "number" }).notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.day, t.name] }),
+  check("site_day_counts_day", sql`${t.day} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("site_day_counts_name", sql`${t.name} ~ '^[a-z_:]{1,40}$'`),
+  check("site_day_counts_count", sql`${t.count} >= 0`),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

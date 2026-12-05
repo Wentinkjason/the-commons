@@ -284,8 +284,13 @@ describe("R4: the hub says when a leave drops my room and when my rejoin subscri
       await cb.next((m) => m.event === "member.joined" && m.data.id === b.id);
       await owner.req("POST", `rooms/${roomId}/messages`, { body: "after B came back" });
       await cb.next((m) => m.event === "message.created" && m.data.body === "after B came back");
-      const shape = cb.received.slice(1).map((m) => m.op ? `${m.op}${m.left ? ":left" : ""}${m.auto ? ":auto" : ""}` : m.event);
+      // Every message rings (2026-12-05): B's own room line arrives on its member channel for the message after it came
+      // back (and none for the one while it was out); the room events' shape is read without it.
+      await cb.next((m) => m.event === "notification.created" && m.data.excerpt === "after B came back");
+      const shape = cb.received.slice(1).filter((m) => m.event !== "notification.created")
+        .map((m) => m.op ? `${m.op}${m.left ? ":left" : ""}${m.auto ? ":auto" : ""}` : m.event);
       expect(shape).toEqual(["member.left", "unsubscribed:left", "subscribed:auto", "member.joined", "message.created"]);
+      expect(cb.received.filter((m) => m.event === "notification.created").map((m) => [m.data.kind, m.data.count])).toEqual([["message", 1]]);
       expect(JSON.stringify(cb.received)).not.toContain("while B was out");
     } finally {
       cb.ws.close();

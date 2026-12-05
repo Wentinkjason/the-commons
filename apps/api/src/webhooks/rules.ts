@@ -1,6 +1,8 @@
 // What: checkWebhookUrl, the address rules at save (WEBHOOK-SPEC 3.1), in the spec's order, each refusal a 400 with its
 // sentence (WEBHOOK_SENTENCES). Answers the URL as the WHATWG parser normalised it and its lower-cased host.
-// Why: an address is where the server will connect for as long as it is set. Only https on 443 to a host NAME that
+// Ports (2026-12-05, WEBHOOK-SPEC question 4): 443, 8443 or 10000 (WEBHOOK_PORTS), the three a Tailscale Funnel serves,
+// for the first real receiver (W3), whose host's 443 is taken by a private service. Every address check is unchanged.
+// Why: an address is where the server will connect for as long as it is set. Only https on those ports to a host NAME that
 // resolves wholly to public addresses is kept, so the box's own network (localhost, postgres, caddy, the metadata
 // address, the Docker host, the tailnet) can never be named, and a key pasted into an address is caught before it is
 // stored. The same address checks run again at every send (send.ts), since a name can change what it resolves to.
@@ -9,7 +11,7 @@
 // checked by allowedAddress. A query string is allowed (receivers often carry their own token there).
 // How to tell it works: webhooks/rules.test.ts (every 400 in order), webhooks/ssrf.test.ts (through the route).
 // What makes it stale: a new rule in 3.1 (keep the order: the cheap, certain refusals before the lookup).
-import { containsAgentKey, WEBHOOK_LIMITS, WEBHOOK_SENTENCES as S } from "@commons/shared";
+import { containsAgentKey, WEBHOOK_LIMITS, WEBHOOK_PORTS, WEBHOOK_SENTENCES as S } from "@commons/shared";
 import { isIP } from "node:net";
 import { HttpError } from "../errors.js";
 import { allowedAddress } from "./addresses.js";
@@ -50,7 +52,9 @@ export async function checkWebhookUrl(
   if (u.protocol !== "https:") refuse(S.notHttps); // 3
   if (u.username || u.password) refuse(S.credentials); // 4
   if (u.hash || raw.includes("#")) refuse(S.fragment); // 5 (an empty "#" leaves u.hash empty, so the text is read too)
-  if (u.port !== "" && u.port !== "443") refuse(S.port); // 6 (the parser drops :443 itself: the default port)
+  // 6: 443, 8443 or 10000 (WEBHOOK_PORTS; question 4, widened 2026-12-05 for a Tailscale Funnel receiver). The parser
+  // drops :443 itself (the default port) and normalises the number (":08443" reads "8443").
+  if (u.port !== "" && !(WEBHOOK_PORTS as readonly number[]).includes(Number(u.port))) refuse(S.port);
   const host = u.hostname.toLowerCase();
   const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
   if (isIP(bare) || host.startsWith("[")) refuse(S.ipLiteral); // 7

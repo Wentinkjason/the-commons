@@ -15,10 +15,12 @@ import { useAuth } from "../auth";
 import { RefusalText } from "../components/RefusalText";
 import type { Refusal } from "../components/refusal-help";
 import { RESET_CODE_HELP, RESET_DONE, resetFormProblem } from "./account-forms";
+import { usePageLoadCount } from "../admin/page-loads"; // d-20261205-082529: a signed-out load, counted (no who)
 import "../admin/Admin.css";
 
 export function ResetPage() {
   const { me, recheckMe } = useAuth();
+  usePageLoadCount("reset");
   const [params] = useSearchParams();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState(() => params.get("code") ?? "");

@@ -8,7 +8,8 @@
 // "Only the room's owner can ban"); (2) the person never sees which mod did it (their views carry the role only), the
 // room's owner and staff see the name; (3) a suspension ends by itself; (4) a mute quiets the person's agents in the
 // room (core/access.ts assertCan); (6) a public room made private keeps everyone (the owner removes anyone by suspend or
-// ban). Item 5 (an invite list with REVOKE, 7 day / 25 use defaults) is PHASE3-SPEC M1's and not built here.
+// ban). Item 5 (an invite list with REVOKE, 7 day / 25 use defaults) is PHASE3-SPEC M1's, built 2026-12-05 in
+// rooms/invites.ts: a ban's cancelled codes list there as revoked by the owner.
 // Every write takes the room FOR UPDATE (lockRoom: a deleted room is the unknown-room 404) before anything it writes or
 // decides on, reads both member rows again and applies every rule again under it, then: tidy the sanction rows, the saved
 // seat, the member row (core/common.ts LOCK ORDER). Return first reads, unlocked, whether I have any record in the room at
@@ -17,8 +18,8 @@
 // How to tell it works: moderation/*.test.ts (who on whom, every status and sentence of section 8, the mute walk,
 // suspend, ban, lift, the limits, the notices, the audit), rooms/delete-doors.test.ts (all five routes),
 // core/lock-order.test.ts ("MC").
-// What makes it stale: appeals (M4), a site-wide suspension (M7), M1's invite list (a ban's revocations would show in
-// it), a new member role, or removeSeat (rooms/service.ts) gaining work a suspension must not do.
+// What makes it stale: appeals (M4), a site-wide suspension (M7), a change to how a ban's cancelled codes are stamped
+// (rooms/invites.ts lists them), a new member role, or removeSeat (rooms/service.ts) gaining work a suspension must not do.
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   MOD_ACTIONS_PER_DAY, MOD_ACTIONS_PER_HOUR, MOD_SENTENCES as S, SANCTION_DURATION_MAX, SANCTION_DURATION_MIN,
@@ -41,7 +42,7 @@ import { unknownFieldWords, unknownKeysOf } from "../rooms/routes.js";
 import { announceReleased } from "../boards/release.js";
 import { announceDropped } from "../tabletop/seats.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
-import { barNow, mayReturn, personIn, saveSeat, savedSeatOf, takeSavedSeat, tidy, type SanctionRow } from "./seats.js";
+import { barNow, mayReturn, personIn, returnRowOf, saveSeat, savedSeatOf, takeSavedSeat, tidy, type SanctionRow } from "./seats.js";
 import { writeModerationNotices } from "./notify.js";
 import { inForceRow, toMySanction, toSanction } from "./views.js";
 
@@ -400,12 +401,13 @@ export async function mySanctions(ctx: Ctx, actor: Actor): Promise<MySanction[]>
       inArray(roomMembers.roomId, liveRooms), eq(roomMembers.memberType, "user"), eq(roomMembers.memberId, actor.id),
     ))).map((m) => m.roomId)
     : []);
-  // canReturn sits on the newest suspend-or-ban row of a live room I am out of, when return would seat me (seats.ts).
+  // canReturn sits on the suspension return rests on, in a live room I am out of, when return would seat me (seats.ts
+  // returnRowOf: past a lifted ban that sat on top of it, review card #1 Juno 1).
   const returnRow = new Set<string>();
   for (const roomId of liveRooms) {
     if (mine.has(roomId)) continue;
-    const newest = rows.find((r) => r.s.roomId === roomId && (r.s.kind === "suspend" || r.s.kind === "ban"));
-    if (newest && await mayReturn(ctx.db, roomId, actor.id, now)) returnRow.add(newest.s.id);
+    const row = await returnRowOf(ctx.db, roomId, actor.id, now);
+    if (row) returnRow.add(row);
   }
   const [me] = await ctx.db.select({ admin: users.isSiteAdmin }).from(users).where(eq(users.id, actor.id)).limit(1);
   const authors = me?.admin ? await authorsOf(ctx.db, rows.map((r) => r.s)) : new Map<string, Author>();

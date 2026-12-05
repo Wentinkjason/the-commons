@@ -16,7 +16,7 @@
 //      it, its own space's lobby included; going back out of it to the space's main part shows none.
 // Leaving (the load gate's machinery, home/load-gate.ts, with its own times): it stays at least CUT_MIN_MS, then
 // leaves with the load screen's 450 ms fade as soon as the page under it has nothing loading (usePageLoading below);
-// so with the page ready it is up 0.95 s in all. It holds only while the page is still loading, and CUT_CAP_MS at
+// so with the page ready it is up 1.95 s in all (0.95 s until 2026-12-05, Jason TG 37308). It holds only while the page is still loading, and CUT_CAP_MS at
 // most. Under prefers-reduced-motion it shows the picture's still and holds CUT_MIN_MS too (a still that holds a beat
 // and then cuts, no fade, instead of one that flashes for a frame), with the same cap.
 // Why: the owner (TG 37039): "when you transition from different pages ... there should be a transitionary load screen
@@ -32,10 +32,10 @@ import { SPACES, spaceOfPath, type Space, type SpaceId } from "@commons/shared";
 import { CUT_ROOMS, cutPlace, type CutRoom, type Place } from "../art/registry";
 import { createLoadGate, type GateTimer } from "./load-gate";
 
-/** The shortest stay: a beat to see the picture; with the 450 ms fade, under a second when the page is ready. */
-export const CUT_MIN_MS = 500;
+/** The shortest stay: long enough to see the picture (Jason TG 37306/37308, 2026-12-05, "all the transitions page to page as well"); with the 450 ms fade, under two seconds when the page is ready. */
+export const CUT_MIN_MS = 1500;
 /** The longest it holds for a page still loading; then the page's own LOADING… shows. */
-export const CUT_CAP_MS = 2500;
+export const CUT_CAP_MS = 3000;
 
 export type NavKind = "PUSH" | "REPLACE" | "POP";
 

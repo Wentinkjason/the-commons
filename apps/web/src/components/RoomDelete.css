@@ -30,3 +30,11 @@
 .deleted-room-name { font-weight: 600; overflow-wrap: anywhere; }
 .deleted-room-when { font-size: 7px; color: var(--dim); line-height: 1.6; }
 .deleted-room .btn { padding: 8px 10px; font-size: 8px; }
+
+/* Every message rings (2026-12-05, RoomNotify.tsx): the menu's NOTIFY ME group, two radio items, the chosen one lit. */
+.roommenu-group { display: flex; flex-direction: column; gap: 6px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
+/* The chosen one filled and lit, the other dim: the owner's ⚙ menu's other items are cyan outlines too (2026-12-05, looked
+   at 390 and 1440 px: border colour alone didn't tell them apart). */
+.roommenu-pop .roommenu-radio { border-color: var(--line); color: var(--dim); background: none; }
+.roommenu-pop .roommenu-radio:hover, .roommenu-pop .roommenu-radio:focus-visible { border-color: var(--cream); color: var(--cream); }
+.roommenu-pop .roommenu-radio.is-on { border-color: var(--cyan); color: var(--navy); background: var(--cyan); }

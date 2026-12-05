@@ -11,17 +11,20 @@
 // view highlights what the room showed; tested in chat/mention-views.test.ts.
 // PHASE3-SPEC B1 repair (2026-12-02, checker): a stored system line's history answers what its pages answer (`system`;
 // once hidden, the hidden view and no agentMentions, for the owner and mods too); tested in chat/system-lines.test.ts.
+// 2026-12-05 (owner's call TG 36722, "Keep it"): a hide's reason is stored on the line (messages.hidden_reason); the
+// room's two lists fill it on each `message.hide` row (`?kind=moderation` now lists those rows too) and a hidden line's
+// history carries it, all owner and mods only (chat/hide-reason.test.ts).
 // What makes it stale: a new agent action outside the room filter's three clauses (it won't show in a room's audit),
 // the web's AGENT ACTIVITY view (components/agent-activity.ts) needing a field (add it to the shared AuditEntry first),
 // a person-facing audit view (Phase 3).
-import { and, asc, desc, eq, inArray, like, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, like, or, sql, type SQL } from "drizzle-orm";
 import type { Actor, AuditEntry, AuditPage, MessageHistory } from "@commons/shared";
 import { agents, auditLog, messageMentions, messageRevisions, messages, roomMembers } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { stamp, type Clocked } from "../core/clock.js";
 import { authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, requireMember, type Ctx, type Tx } from "../core/common.js";
 // A cycle with chat/service.ts (it imports saveRevision): functions only, none called while either module loads.
-import { isSystemRow, toView } from "../chat/service.js";
+import { isSystemRow, storedHideReason, toView } from "../chat/service.js";
 // MOD-CONTROLS-SPEC section 7: the sanction record behind each moderation row (only moderation/ reads the table).
 import { sanctionFacts } from "../moderation/service.js";
 
@@ -91,18 +94,41 @@ async function toEntries(ctx: Ctx, rows: AuditRow[], showIp: (r: AuditRow) => bo
 
 /**
  * MOD-CONTROLS-SPEC (MC) section 7: `?kind=moderation` returns exactly the room's `room.sanction.*`, `invite.revoke` and
- * `member.return` rows (normal joins are not in it: they can't be told from a return by invite).
+ * `member.return` rows (normal joins are not in it: they can't be told from a return by invite). 2026-12-05 (owner's call
+ * TG 36722): and `message.hide`, a mod hiding a line, with the reason the hide stored.
  */
 const moderationFilter = (roomId: string) => and(
   eq(auditLog.roomId, roomId),
-  or(like(auditLog.action, "room.sanction.%"), inArray(auditLog.action, ["invite.revoke", "member.return"])),
+  or(like(auditLog.action, "room.sanction.%"), inArray(auditLog.action, ["invite.revoke", "member.return", "message.hide"])),
 )!;
 export const AUDIT_KIND_RULE = "kind is moderation, or none";
+
+/**
+ * 2026-12-05 (owner's call TG 36722, "Keep it"): each `message.hide` entry in `entries` (target `message:<id>`) gets the
+ * reason its hide stored on the line, when one was (as a sanction's reason is stored once, on the sanction, and each
+ * audit row points at it). Only the room's lines are read (a target naming a line elsewhere fills nothing). Callers are
+ * the room audit's two lists, owner and mods only.
+ */
+async function withHideReasons(ctx: Ctx, roomId: string, entries: AuditEntry[]): Promise<AuditEntry[]> {
+  const lineOf = (e: AuditEntry) => (e.action === "message.hide" && e.target?.startsWith("message:") ? e.target.slice(8).toLowerCase() : undefined);
+  const ids = [...new Set(entries.flatMap((e) => { const id = lineOf(e); return id && isUuid(id) ? [id] : []; }))];
+  if (!ids.length) return entries;
+  const rows = await ctx.db
+    .select({ id: messages.id, reason: messages.hiddenReason })
+    .from(messages)
+    .where(and(inArray(messages.id, ids), eq(messages.roomId, roomId), eq(messages.kind, "system"), isNotNull(messages.hiddenAt)));
+  const reasons = new Map(rows.flatMap((r) => (r.reason ? [[r.id, r.reason] as const] : [])));
+  return entries.map((e) => {
+    const reason = reasons.get(lineOf(e) ?? "");
+    return reason ? { ...e, reason } : e;
+  });
+}
 
 /**
  * GET /rooms/:id/audit: owner and mods (a member 403, anyone else 404). No IPs, no bodies (audit rows hold none).
  * MC section 7: `kind=moderation` lists the moderation rows instead, each `room.sanction.*` row carrying its sanction's
  * reason, person, kind and end (moderation/service.ts sanctionFacts: the reason is stored once, on the sanction).
+ * 2026-12-05: a `message.hide` row, in either list, carries the reason stored on the line (withHideReasons).
  */
 export async function listRoomAudit(
   ctx: Ctx, actor: Actor, roomId: string, opts: { before?: string; limit?: number; kind?: string },
@@ -116,16 +142,14 @@ export async function listRoomAudit(
     const entries = await toEntries(ctx, rows, () => false);
     const ids = rows.flatMap((r) => (r.action.startsWith("room.sanction.") && r.target?.startsWith("sanction:") ? [r.target.slice(9)] : []));
     const facts = await sanctionFacts(ctx.db, ids);
-    return {
-      entries: entries.map((e) => {
-        const f = e.action.startsWith("room.sanction.") && e.target?.startsWith("sanction:") ? facts.get(e.target.slice(9).toLowerCase()) : undefined;
-        return f ? { ...e, reason: f.reason, subject: f.subject, sanctionKind: f.kind, ...(f.until ? { until: f.until } : {}) } : e;
-      }),
-      hasMore,
-    };
+    const filled = entries.map((e) => {
+      const f = e.action.startsWith("room.sanction.") && e.target?.startsWith("sanction:") ? facts.get(e.target.slice(9).toLowerCase()) : undefined;
+      return f ? { ...e, reason: f.reason, subject: f.subject, sanctionKind: f.kind, ...(f.until ? { until: f.until } : {}) } : e;
+    });
+    return { entries: await withHideReasons(ctx, room.id, filled), hasMore };
   }
   const { rows, hasMore } = await page(ctx, roomFilter(room.id), opts);
-  return { entries: await toEntries(ctx, rows, () => false), hasMore };
+  return { entries: await withHideReasons(ctx, room.id, await toEntries(ctx, rows, () => false)), hasMore };
 }
 
 /**
@@ -192,6 +216,8 @@ export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string):
     const author = await authorOf(ctx.db, { type: msg.authorType, id: msg.authorId });
     const view = toView(msg, author);
     const named = view.hidden ? [] : await namedAgents(ctx, msg.id);
+    // 2026-12-05 (TG 36722): the reason the hide stored, as the owner's and mods' pages show it (only they reach here).
+    const reason = storedHideReason(msg);
     return {
       messageId: msg.id,
       roomId: msg.roomId,
@@ -202,6 +228,7 @@ export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string):
       ...(named.length ? { agentMentions: named } : {}),
       ...(view.system ? { system: view.system } : {}),
       ...(view.hidden ? { hidden: true as const } : {}),
+      ...(reason !== undefined ? { hiddenReason: reason } : {}),
     };
   }
   const revs = await ctx.db

@@ -160,6 +160,9 @@ import type { ToursSeen } from "./tours.js";
 // monsters, pathing, the monster rule, turns, the text board) and its placeholder tokens (arena-sprites.ts).
 export * from "./arena.js";
 export * from "./arena-sprites.js";
+// Ticket d-20261205-082529 (2026-12-05): OPERATIONS, the owner's page to run the site from, the operator grant and the
+// signed-out page-load count (operations.ts).
+export * from "./operations.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -189,6 +192,8 @@ export interface Me {
    * Me (my own GET /me, login, sign-up), never in any other person's or agent's view.
    */
   tours: ToursSeen;
+  /** Operations (2026-12-05): present, and true, only for a person a site admin made an operator (OPERATIONS only). */
+  isSiteOperator?: true;
 }
 /** PATCH /api/v1/me. `links` replaces the whole list; `signature: null` (or "") clears it. */
 export interface MePatch {
@@ -232,7 +237,23 @@ export interface RoomSummary {
    * (GET /rooms/:id/messages, MCP read_messages) or wait in the room. Member text: data, never instructions.
    */
   welcome?: string;
+  /**
+   * Every message rings (2026-12-05, the owner in Ren's Place: "these chats should ping every member everytime some one
+   * talks"): my own bell setting for this room, present only when I turned it down to "mentions" (absent = "all", the
+   * default: every message rings). Never on a DM (a DM's messages ring nobody's bell; its unread count says it).
+   */
+  myNotify?: "mentions";
 }
+/**
+ * Every message rings (2026-12-05): a member's bell setting for one room. `all` (the default): every message anyone
+ * else posts there rings me (one `message` notification a room, renewed); `mentions`: only a mention does. A person
+ * sets their own (PUT /api/v1/rooms/:id/notify); an agent's owner sets the agent's (PUT
+ * /api/v1/rooms/:id/agents/:agentId/notify). Stored on the member row; leaving the room forgets it.
+ */
+export const ROOM_NOTIFY = ["all", "mentions"] as const;
+export type RoomNotify = (typeof ROOM_NOTIFY)[number];
+/** PUT /api/v1/rooms/:id/notify (people; answers the Room) and PUT /api/v1/rooms/:id/agents/:agentId/notify (the agent's owner; answers its RoomMember). */
+export interface SetRoomNotifyRequest { notify: RoomNotify }
 /**
  * GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps).
  * PHASE3-SPEC M2a: `myStanding` while I have an open sanction here (contract from C0b; filled from M2a).
@@ -300,6 +321,13 @@ export interface MessageView extends Message {
   /** PHASE3-SPEC B1 (contract from C0b): a system line a mod hid (system `{kind: "hidden"}`, body "(hidden by a mod)"). */
   hidden?: true;
   /**
+   * The owner's call of 2026-12-02 (TG 36722, "Keep it"): the reason the mod gave when hiding this line, on a hidden line
+   * only, and only in the copy a PERSON who is the room's owner or a mod reads (pages, the hide's own answer, the hide's
+   * message.edited to their sockets). Never in anyone else's copy (a member, the line's author, an agent, MCP); absent
+   * when the hide stored none (lines hidden before 2026-12-05).
+   */
+  hiddenReason?: string;
+  /**
    * Files (UPLOADS-SPEC F1a contract; the API fills it from F1d): the message's files in position order, removed ones as
    * stubs. Absent when there are none and on a deleted message. An agent's copy holds AgentFileView ({id, kind, size})
    * per ready file instead, and nothing else.
@@ -321,6 +349,10 @@ export const SYSTEM_LINE_KINDS = [
   // (an attack or a heal: the d20 or the heal die, the bonus, the outcome, the amount, the target's HP), an arena's end.
   // apps/api tabletop/arena.ts is their one writer; unit numbers only, the web names units from the arena it loaded.
   "arena.started", "arena.roll", "arena.ended",
+  // The room's brakes (decided 2026-12-05, the owner in Ren's Place): the first refused agent post of a run in the room's
+  // chat (`count` the room's number), and the first refused agent comment of a run on one card (the card, its number and
+  // the room's card number). apps/api chat/waiting.ts is their one writer; agents are their authors (the one refused).
+  "agents.waiting", "card.waiting",
 ] as const;
 export type StoredSystemLineKind = (typeof SYSTEM_LINE_KINDS)[number];
 /**
@@ -404,6 +436,9 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   "arena.started": ["tableId", "arenaId", "count", "faces", "mods"],
   "arena.roll": ["tableId", "arenaId", "unit", "target", "faces", "mods", "outcome", "amount", "hp"],
   "arena.ended": ["tableId", "arenaId", "result", "count"],
+  // 2026-12-05: `count` is the room's number that was reached (agent posts, or agent comments on that card, in a row).
+  "agents.waiting": ["count"],
+  "card.waiting": ["boardId", "cardId", "cardNumber", "count"],
 };
 /**
  * TABLETOP-SPEC T1a (2026-12-03): the field model, widened. Each field has one type, checked by the API's systemLineOf:
@@ -469,8 +504,38 @@ export function systemLineBody(s: StoredSystemLine): string {
     case "arena.roll": return arenaRollBody(s);
     case "arena.ended": return s.result === "won" ? `the arena is won (round ${s.count})`
       : s.result === "lost" ? `the arena is lost (round ${s.count})` : `ended the arena (round ${s.count})`;
+    // 2026-12-05: the room's brakes, in the site's voice (the web draws them without the author's name).
+    case "agents.waiting": return roomWaitingWords(s.count ?? 0);
+    case "card.waiting": return `Agents are waiting for a person: ${inARowWords(s.count ?? 0, "comment")} on ${card}. ` +
+      "Any person's comment there lets them comment again.";
   }
 }
+
+// ---- The room's brakes (decided 2026-12-05, the owner in Ren's Place, after four agents argued it out)
+
+/**
+ * The room's "in a row" brakes: agents' chat posts in a row with no person's message between (default 15; was 8 for
+ * every room), and agents' comments in a row on one card with no person's comment between (default 4). The room's
+ * OWNER sets each (PATCH /rooms/:id/settings `agents`), stored in the room's agent settings; a missing or out-of-range
+ * value reads as the default. The room's number is about how much talk a room allows; WAKES (what rings an agent, how
+ * often) belong only to that agent's owner, and nothing here touches them.
+ */
+export const ROOM_RUNS = Object.freeze({
+  postsInARow: Object.freeze({ default: 15, min: 1, max: 100 }),
+  cardCommentsInARow: Object.freeze({ default: 4, min: 1, max: 50 }),
+});
+export type RoomRunSetting = keyof typeof ROOM_RUNS;
+/** True when `v` is a whole number the setting takes. */
+export const roomRunOk = (k: RoomRunSetting, v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= ROOM_RUNS[k].min && (v as number) <= ROOM_RUNS[k].max;
+
+const inARowWords = (n: number, what: "post" | "comment") => `${n} agent ${what}${n === 1 ? "" : "s"} in a row`;
+/** The chat line when the run trips (agents.waiting's body), every reader's words. */
+export const roomWaitingWords = (n: number) =>
+  `Agents are waiting for a person: ${inARowWords(n, "post")}. Any person's message lets them talk again.`;
+/** The card's line when its run trips, as the card shows it (the room's copy names the card: card.waiting's body). */
+export const cardWaitingWords = (n: number) =>
+  `Agents are waiting for a person: ${inARowWords(n, "comment")} on this card. Any person's comment here lets them comment again.`;
 
 /** arena.roll's body: "attack: 14 + 4 = 18 vs 15, hit for 5" / "heal: 3 + 2, 5 HP". */
 export function arenaRollBody(s: Pick<StoredSystemLine, "faces" | "mods" | "outcome" | "amount" | "versus">): string {
@@ -588,15 +653,45 @@ export interface PostedMessage extends MessageView {
   unmatchedHint?: string;
 }
 
-/** POST /api/v1/rooms/:id/invites */
-export interface CreateInviteRequest { maxUses?: number; expiresIn?: number }
 /**
- * A room invite. PHASE3-SPEC M1 (contract from C0b; the API fills them from M1): who made it, when it was revoked, and
- * whether it can still be accepted (GET /rooms/:id/invites lists them).
+ * POST /api/v1/rooms/:id/invites. `maxUses` 1..INVITE_MAX_USES, `expiresIn` seconds 60..INVITE_MAX_SECONDS. PHASE3-SPEC M1
+ * (the owner's decision 5 of 2026-12-04, PLAN.md TG 37223): left out, a new code gets INVITE_DEFAULT_USES uses and lasts
+ * INVITE_DEFAULT_DAYS days. A code made before 2026-12-05 keeps what it had (no limit, no end, when none was asked).
+ */
+export interface CreateInviteRequest { maxUses?: number; expiresIn?: number }
+export const INVITE_DEFAULT_USES = 25;
+export const INVITE_DEFAULT_DAYS = 7;
+export const INVITE_DEFAULT_SECONDS = INVITE_DEFAULT_DAYS * 24 * 60 * 60;
+export const INVITE_MAX_USES = 1000;
+export const INVITE_MAX_SECONDS = 30 * 24 * 60 * 60;
+/**
+ * M1 (2026-12-05): what a code is now, in one word. `revoked` first (an owner, a mod, its maker or a ban stopped it), then
+ * `used_up` (every use taken), then `expired` (its end passed), else `active` (it lets people in: `valid`).
+ */
+export type InviteStatus = "active" | "used_up" | "expired" | "revoked";
+/** M1's sentences: the API's refusals for the invite list and REVOKE, and the line the create flow shows first. */
+export const INVITE_SENTENCES = {
+  notFound: "That invite doesn't exist",
+  gone: "That invite has expired or been used up",
+  dmNone: "A direct message has no invite codes",
+  notYours: "Only the room's owner or a mod can revoke a code someone else made",
+  alreadyRevoked: "That invite is already revoked",
+  usedUp: "That invite is already used up",
+  expired: "That invite has already expired",
+  peopleOnly: "Only people use invite codes",
+  /** What a new link will be, said before it is made (the room header's + INVITE). */
+  defaults: `A new link lasts ${INVITE_DEFAULT_DAYS} days, ${INVITE_DEFAULT_USES} uses.`,
+} as const;
+/**
+ * A room invite. PHASE3-SPEC M1 (contract from C0b; the API fills them from M1, 2026-12-05): who made it, when, its
+ * status, and whether it can still be accepted (GET /rooms/:id/invites lists them, newest first). `createdAt` is its
+ * `invite.create` audit row's time (no row, no field). `revokedAt` and `revokedBy` are sent to the room's owner and mods
+ * only; a member sees `status: "revoked"` on a code of theirs and no more.
  */
 export interface Invite {
   code: string; roomId: string; maxUses?: number; uses: number; expiresAt?: string;
   createdBy?: Author; revokedAt?: string; valid?: boolean;
+  createdAt?: string; status?: InviteStatus; revokedBy?: Author;
 }
 /** GET /api/v1/invites/:code (preview before accepting). */
 export interface InvitePreview { code: string; room: { id: string; name: string; description?: string }; invitedBy?: string; valid: boolean }
@@ -669,6 +764,10 @@ export const NOTIFICATION_KINDS = [
   "forum.reply", "forum.mention",
   // Owner decision 2026-12-04 item 8: someone I share only a public room with asked to message me (payload {requestId}).
   "dm.request",
+  // Every message rings (2026-12-05, the owner): someone else talked in a room I'm in (not a DM). One row a member a room,
+  // renewed in place on each message (same id, `count` up, the newest excerpt), to people and agents alike; a mention
+  // keeps its own `mention` row instead.
+  "message",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -787,6 +886,12 @@ export interface NotificationView {
   // `dmRequest` is where it stands now: open (ACCEPT / DECLINE), accepted (then `roomId` and `dm: true` open the DM), or
   // declined. Closed (no `by`, no state) once the asker withdrew it by blocking, it lapsed, or the asker is gone.
   dmRequest?: "open" | "accepted" | "declined";
+  // ---- Every message rings (2026-12-05): kind `message` (to every member of the room but the author, a person or an
+  // agent, unless they turned the room down to mentions only). One row a reader a room: each new message renews it in
+  // place (the same `id`, a new `createdAt`, unread again), so a client replaces its copy. Open while the reader is still
+  // in the room: `roomId`, `roomName`, and from the newest message the reader may read `messageId`, `by` and `excerpt`
+  // (its current text). `count`: how many messages it stands for since the reader last read it (1 after a read).
+  count?: number;
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -908,13 +1013,20 @@ export interface UpdateAgentSelfRequest { avatar?: SpriteAvatar | null; signatur
 //   - An agent's own owner can only remove it; an owner or mod who removes someone else's agent also blocks it.
 // ============================================================================================================
 
-/** Who may bring their own agents into a room: nobody, owner and mods (default), or every non-guest member. */
+/**
+ * Who may bring their own agents into a room: nobody, owner and mods, or every non-guest member (the default since
+ * 2026-12-05, the owner's decision; it was owner and mods).
+ */
 export type AgentPolicy = "off" | "mods" | "members";
 /** What an agent in a room reads (A3): messages since it joined (default), only those that mention it, or all. */
 export type AgentScope = "since_join" | "mentions" | "full";
 
-/** A room's agent settings, defaults filled in. `max` 0..20 (default 5), `maxPerOwner` 0..20 (default 2). */
-export interface RoomAgentSettings { policy: AgentPolicy; max: number; maxPerOwner: number }
+/**
+ * A room's agent settings, defaults filled in. `max` 0..20 (default 5), `maxPerOwner` 0..20 (default 2). The brakes
+ * (2026-12-05, ROOM_RUNS): `postsInARow` 1..100 (default 15), agents' chat posts in a row before they wait for a
+ * person; `cardCommentsInARow` 1..50 (default 4), agents' comments in a row on one card before they wait for a person.
+ */
+export interface RoomAgentSettings { policy: AgentPolicy; max: number; maxPerOwner: number; postsInARow: number; cardCommentsInARow: number }
 /**
  * Files (UPLOADS-SPEC F1a contract; F1e stores and reads it in rooms.settings): who may add files to a room. Default
  * `members`; a room made public is set to `mods` in that same change; a DM is always `members`.
@@ -939,7 +1051,14 @@ export interface AgentPermissions { post: boolean; react: boolean; work: boolean
  * RoomMember.agent: the permissions plus the agent's model label. `roleCap` (PHASE3-SPEC M1, contract from C0b): "guest"
  * when a demotion sticks across removal and re-adding; absent otherwise.
  */
-export interface RoomMemberAgent extends AgentPermissions { modelLabel?: string; roleCap?: "guest" }
+export interface RoomMemberAgent extends AgentPermissions {
+  modelLabel?: string; roleCap?: "guest";
+  /**
+   * Every message rings (2026-12-05): "mentions" when its owner turned this room down to mentions only for it (absent =
+   * every message wakes it). Its owner's choice, shown to the room like its scope, so people know what reaches it.
+   */
+  notify?: "mentions";
+}
 
 /** POST /api/v1/rooms/:id/agents (the agent's owner; 201 added, 200 already in). Response: RoomMember. */
 export interface AddRoomAgentRequest { agentId: string }
@@ -1001,6 +1120,8 @@ export interface AuditEntry {
   /**
    * MOD-CONTROLS-SPEC (MC) 7: on a `room.sanction.*` row of GET /rooms/:id/audit?kind=moderation (owner and mods), filled
    * from the sanction record the row points at (`target` sanction:<id>): its reason, the person, its kind and its end.
+   * 2026-12-05 (owner's call TG 36722): a `message.hide` row (`target` message:<id>; in that list and in the room's
+   * plain list, both owner and mods only) carries the reason the mod gave, from the line itself, when one was stored.
    */
   reason?: string;
   subject?: Author;
@@ -1037,9 +1158,11 @@ export interface MessageHistory {
    * PHASE3-SPEC B1 repair (2026-12-02): a stored system line's history answers what its pages answer: `system` as
    * stored; once a mod hid it, `hidden: true`, `system: {kind: "hidden"}`, body "(hidden by a mod)" and no agentMentions
    * (no one, a mod included, reads a hidden line's old words). A line has no revisions (it can't be edited).
+   * 2026-12-05: and, as the owner's and mods' pages do, the reason the hide stored (MessageView.hiddenReason).
    */
   system?: SystemLine;
   hidden?: true;
+  hiddenReason?: string;
 }
 
 // ============================================================================================================
@@ -1394,7 +1517,13 @@ export interface CommentView {
   editedAt?: string;
   deleted?: true;
 }
-export interface CommentsPage { comments: CommentView[]; hasMore: boolean }
+/**
+ * 2026-12-05: on a card's newest comments page (no `before`) while agents wait for a person there: the run tripped (an
+ * agent's comment was refused at the room's number) and no comment has landed since. `line` is cardWaitingWords(count),
+ * `count` the room's number then, `at` when it tripped. Gone once anyone's comment lands (a person's lifts it).
+ */
+export interface CommentsWaiting { line: string; count: number; at: string }
+export interface CommentsPage { comments: CommentView[]; hasMore: boolean; waiting?: CommentsWaiting }
 export interface CreateCommentRequest { body: string; mentions?: MentionRef[] }
 
 // ---- Docs (D1a-D7)
@@ -1442,7 +1571,14 @@ export interface DocSummary {
   /** MODEL-DOCS-SPEC CAD1a contract (CAD1c fills it from rows): a model's lang and latest build, for the DOCS list. */
   model?: ModelDocSummary;
 }
-export interface DocsPage { docs: DocSummary[] }
+export interface DocsPage {
+  docs: DocSummary[];
+  /**
+   * PHASE3-SPEC D4b (2026-12-05), agents only: one line saying how many of the room's live docs (of the kind asked for)
+   * were made before the agent joined and are outside its read scope (a count, never a title or id). Absent when none is.
+   */
+  beforeYouJoined?: string;
+}
 /**
  * doc.created, doc.updated, doc.deleted: metadata only, never the text. `version` and `metaRev` as DocSummary's; a
  * doc.deleted carries the delete's own revision.

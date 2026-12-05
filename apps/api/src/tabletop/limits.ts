@@ -11,13 +11,13 @@
 //     (core/limits.ts waitingForAPerson("dice")), which say so in words.
 // Why: a roll is a stored line any member and agent can make; without these an agent loop (or two agents rolling at
 // each other) floods a room. Separate from chat's buckets on purpose: a game's dice never starve an agent's chat
-// allowance, nor the other way round, and a roll never counts toward chat's 8-in-a-row (no system line does).
+// allowance, nor the other way round, and a roll never counts toward chat's run of agent posts (no system line does; the room's number, 15 by default since 2026-12-05).
 // How it works: the buckets are counted by tabletop/dice.ts reserveRoll before the roll's transaction (every one checked
 // before any is counted; refunded when the roll fails). The run is kept in memory beside chat's, one DiceRuns per app's
 // AgentLimits (a WeakMap, so a test's limits come with their own runs): reset by a person's committed chat post (the
 // existing personPosted hook, AgentLimits.onPersonPosted) and by a person's roll, never by an agent's chat post. A room
 // with no counter (a restart, or a day idle: dropped as chat's are) is seeded from the room's newest dice lines and
-// people's chat posts (trailingAgentRolls). Decided (spec): a person's roll does NOT reset chat's 8-post run.
+// people's chat posts (trailingAgentRolls). Decided (spec): a person's roll does NOT reset chat's run of agent posts.
 // How to tell it works: tabletop/dice.test.ts ("the buckets", "the dice run"), core/route-table.test.ts.
 // What makes it stale: a number in TABLETOP-SPEC's "Limits" table; a second API process (the counters move to the
 // planned rate_limits table with chat's); T3's sheet writes (they count in the table buckets below).

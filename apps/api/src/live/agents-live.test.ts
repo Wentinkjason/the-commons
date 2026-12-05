@@ -230,8 +230,15 @@ describe("A4a: what an agent socket sees, under each scope", () => {
       // The room-channel notification.created published by hand above is not addressed to it and never arrives. Since A4b
       // its own do, on its member channel: one per message that named it by id (m2, m6, end), under every scope.
       expect(events.some((e) => e.event === "notification.created" && JSON.stringify(e.data).includes("secret"))).toBe(false);
-      expect(events.filter((e) => e.event === "notification.created").map((e) => e.data.excerpt))
+      expect(events.filter((e) => e.event === "notification.created" && e.data.kind === "mention").map((e) => e.data.excerpt))
         .toEqual(["m2 names the agent", "m6 names both agents", "end"]);
+      // Every message rings (2026-12-05): each message it may read and that doesn't mention it renews its room line, one
+      // frame per message with the newest text; under `mentions` only the reply to its own message.
+      const lines = events.filter((e) => e.event === "notification.created" && e.data.kind === "message");
+      expect(lines.map((e) => e.data.excerpt)).toEqual(scope === "mentions"
+        ? ["m3 replies to the agent"]
+        : ["m1 plain", "m3 replies to the agent", "m4 names the other agent", "m5 replies to m0"]);
+      expect(new Set(lines.map((e) => e.data.id)).size).toBe(1); // one row, renewed
       expect(events.some((e) => JSON.stringify(e).includes("never"))).toBe(false);
 
       const all = ["m1 plain", "m2 names the agent", "m3 replies to the agent", "m4 names the other agent", "m5 replies to m0", "m6 names both agents", "end"];

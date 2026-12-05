@@ -28,6 +28,8 @@ describe("httpGames", () => {
     await g.setMatchVisibility("R3NM4TCH", "public"); // TG 37158
     await g.getAgentGames("a1");
     await g.setAgentGames("a1", "rooms");
+    await g.leaderboard(); // 2026-12-05: the players' leaderboard
+    await g.leaderboard({ game: "chess", period: "week" });
     expect(calls).toEqual([
       ["POST", "/matches", { game: "chess", opponent: { type: "user", id: "u2" }, options: { color: "white", moveHours: 24 }, visibility: "public" }],
       ["GET", "/matches?mine=true&limit=50"],
@@ -42,6 +44,8 @@ describe("httpGames", () => {
       ["PATCH", "/matches/R3NM4TCH", { visibility: "public" }],
       ["GET", "/agents/a1/games"],
       ["PUT", "/agents/a1/games", { games: "rooms" }],
+      ["GET", "/games/leaderboard"],
+      ["GET", "/games/leaderboard?game=chess&period=week"],
     ]);
   });
 

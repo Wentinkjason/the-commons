@@ -292,8 +292,29 @@ good run; written to `~/commons-BACKUP-FAILED` when the backup folder itself is 
   17 3 * * * /home/commons/commons/infra/backup.sh >> /home/commons/backup.log 2>&1 || cat /var/backups/commons/BACKUP-FAILED ~/commons-BACKUP-FAILED 2>/dev/null
   ```
 
-- **One line that says whether last night worked**, for a login message, a check from your own computer, or later the
-  admin page (not built: the API would need read access to the backup folder's two marker files):
+- **The OPERATIONS page** (2026-12-05, ticket d-20261205-082529) shows LAST BACKUP (when, and whether it was copied off
+  the box; a failure's time and reason) once the API can read the two markers. Until then it says "not visible from the
+  API". The API runs as `node` (uid 1000) in its container; the markers are `commons`'s, mode 600. Check `id -u commons`
+  says 1000 (else the page keeps saying "not visible"), then give the api service a read-only mount and the setting, in
+  `infra/docker-compose.prod.yml` under `api:` (the folder must exist first: step 12's first line made it):
+
+  ```yaml
+      environment:
+        BACKUP_STATUS_DIR: /backups            # add beside the others
+      volumes:
+        - type: bind                           # add beside the files mount
+          source: /var/backups/commons
+          target: /backups
+          read_only: true
+          bind:
+            create_host_path: false
+  ```
+
+  then `dc up -d api`. The API reads only `LAST-OK`, `BACKUP-FAILED` and the dumps' file times there (never a dump's
+  bytes). `OPS_DISK_PATH` (default `/`, the container's root: Docker's data disk, the same as pgdata) is where DISK FREE
+  is read; leave it unset on this box.
+
+- **One line that says whether last night worked**, for a login message or a check from your own computer:
 
   ```sh
   test ! -e /var/backups/commons/BACKUP-FAILED && test ! -e ~/commons-BACKUP-FAILED && find /var/backups/commons -name LAST-OK -mmin -1560 | grep -q . && echo "backup ok: $(cat /var/backups/commons/LAST-OK)" || echo "BACKUP PROBLEM: $(cat /var/backups/commons/BACKUP-FAILED ~/commons-BACKUP-FAILED 2>/dev/null || echo 'no good backup in the last 26 hours')"

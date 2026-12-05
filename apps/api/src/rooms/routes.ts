@@ -5,11 +5,14 @@
 // (`config: {agents: true}`); the agent routes below (settings, add, permissions, remove, list) are people only.
 // Tests: rooms.test.ts, rooms/agents.test.ts.
 // UPLOADS-SPEC F1e (2026-12-03): PATCH /rooms/:id/settings takes `files: {who}` while files are on (files/remove.test.ts).
+// The brakes (2026-12-05): `agents` also takes postsInARow (1-100) and cardCommentsInARow (1-50), validated like `max`
+// (chat/room-brake.test.ts).
+// Every message rings (2026-12-05): PUT /rooms/:id/notify and PUT /rooms/:id/agents/:agentId/notify (rooms/notify.ts).
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
-  ROOM_KINDS,
+  ROOM_KINDS, ROOM_NOTIFY, ROOM_RUNS,
   type AddRoomAgentRequest, type CreateInviteRequest, type CreateRoomRequest, type MemberType, type RoomKind, type RoomRole,
-  type UpdateRoomAgentRequest, type UpdateRoomSettingsRequest,
+  type SetRoomNotifyRequest, type UpdateRoomAgentRequest, type UpdateRoomSettingsRequest,
 } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import {
@@ -18,8 +21,12 @@ import {
 import {
   AGENT_MAX_LIMIT, addAgentToRoom, listRoomAgents, removeRoomAgent, updateRoomAgent, updateRoomSettings,
 } from "./agents.js";
+import { setAgentRoomNotify, setMyRoomNotify } from "./notify.js"; // every message rings (2026-12-05)
+import { listInvites, revokeInvite } from "./invites.js"; // PHASE3-SPEC M1 (2026-12-05): the invite list and REVOKE
+import { INVITE_MAX_SECONDS, INVITE_MAX_USES } from "@commons/shared";
 
-const MAX_INVITE_SECONDS = 30 * 24 * 60 * 60;
+/** The room's agent settings a PATCH may carry (the brakes since 2026-12-05). */
+const AGENT_SETTING_KEYS = ["policy", "max", "maxPerOwner", "postsInARow", "cardCommentsInARow"];
 
 export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   const meta = (ip: string) => ({ ip });
@@ -71,7 +78,8 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
     async (req) => listMembers(ctx, req.actor!, req.params.id),
   );
 
-  // Body is optional: the web client sends {} by default; an empty POST is treated the same.
+  // Body is optional: the web client sends {} by default; an empty POST is treated the same. PHASE3-SPEC M1 (2026-12-05):
+  // left out, maxUses is 25 and expiresIn 7 days (createInvite).
   app.post<{ Params: { id: string }; Body: CreateInviteRequest | undefined }>(
     "/api/v1/rooms/:id/invites",
     {
@@ -81,13 +89,23 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
           type: ["object", "null"],
           additionalProperties: false,
           properties: {
-            maxUses: { type: "integer", minimum: 1, maximum: 1000 },
-            expiresIn: { type: "integer", minimum: 60, maximum: MAX_INVITE_SECONDS }, // seconds
+            maxUses: { type: "integer", minimum: 1, maximum: INVITE_MAX_USES },
+            expiresIn: { type: "integer", minimum: 60, maximum: INVITE_MAX_SECONDS }, // seconds
           },
         },
       },
     },
     async (req, reply) => reply.code(201).send(await createInvite(ctx, req.actor!, req.params.id, req.body ?? {}, meta(req.ip))),
+  );
+
+  // PHASE3-SPEC M1 (2026-12-05, rooms/invites.ts), people only: the room's codes (the owner and mods every one, anyone
+  // else theirs) and REVOKE. A revoke is a POST to a verb under the code, as a sanction's lift is (the row is kept, so
+  // not a DELETE); it takes no body (core/edge.ts closes it: any key is 400).
+  app.get<{ Params: { id: string } }>("/api/v1/rooms/:id/invites", { onRequest: requireActor }, async (req) =>
+    listInvites(ctx, req.actor!, req.params.id),
+  );
+  app.post<{ Params: { id: string; code: string } }>("/api/v1/rooms/:id/invites/:code/revoke", { onRequest: requireActor }, async (req) =>
+    revokeInvite(ctx, req.actor!, req.params.id, req.params.code, meta(req.ip)),
   );
 
   // No session needed: the code itself is the secret that reveals the room's name.
@@ -141,8 +159,8 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
     {
       onRequest: requireActor,
       preValidation: filesOn
-        ? refuseUnknownKeys(["agents", "files"], { agents: ["policy", "max", "maxPerOwner"], files: ["who"] })
-        : refuseUnknownKeys(["agents"], { agents: ["policy", "max", "maxPerOwner"] }),
+        ? refuseUnknownKeys(["agents", "files"], { agents: AGENT_SETTING_KEYS, files: ["who"] })
+        : refuseUnknownKeys(["agents"], { agents: AGENT_SETTING_KEYS }),
       schema: {
         body: {
           type: "object",
@@ -158,6 +176,9 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
                 policy: { type: "string", enum: ["off", "mods", "members"] },
                 max: { type: "integer", minimum: 0, maximum: AGENT_MAX_LIMIT },
                 maxPerOwner: { type: "integer", minimum: 0, maximum: AGENT_MAX_LIMIT },
+                // The brakes (2026-12-05, the owner's decision in Ren's Place): validated like `max`.
+                postsInARow: { type: "integer", minimum: ROOM_RUNS.postsInARow.min, maximum: ROOM_RUNS.postsInARow.max },
+                cardCommentsInARow: { type: "integer", minimum: ROOM_RUNS.cardCommentsInARow.min, maximum: ROOM_RUNS.cardCommentsInARow.max },
               },
             },
           },
@@ -222,6 +243,24 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
       await removeRoomAgent(ctx, req.actor!, req.params.id, req.params.agentId, meta(req.ip));
       return reply.code(204).send();
     },
+  );
+
+  // ---------------------------------------------------------------- every message rings (2026-12-05, rooms/notify.ts)
+  // What rings a member's bell here: "all" (every message, the default) or "mentions". People only, both routes: a person
+  // sets their own; an agent's owner sets the agent's.
+  const notifyBody = {
+    type: "object", required: ["notify"], additionalProperties: false,
+    properties: { notify: { type: "string", enum: [...ROOM_NOTIFY] } },
+  } as const;
+  app.put<{ Params: { id: string }; Body: SetRoomNotifyRequest }>(
+    "/api/v1/rooms/:id/notify",
+    { onRequest: requireActor, preValidation: refuseUnknownKeys(["notify"]), schema: { body: notifyBody } },
+    async (req) => setMyRoomNotify(ctx, req.actor!, req.params.id, req.body),
+  );
+  app.put<{ Params: { id: string; agentId: string }; Body: SetRoomNotifyRequest }>(
+    "/api/v1/rooms/:id/agents/:agentId/notify",
+    { onRequest: requireActor, preValidation: refuseUnknownKeys(["notify"]), schema: { body: notifyBody } },
+    async (req) => setAgentRoomNotify(ctx, req.actor!, req.params.id, req.params.agentId, req.body),
   );
 }
 

@@ -198,10 +198,14 @@ describe("stored system lines (PHASE3-SPEC B1)", () => {
 
     const hidden = { ...v, body: "(hidden by a mod)", system: { kind: "hidden" }, hidden: true };
     delete (hidden as Partial<MessageView>).agentMentions;
+    // 2026-12-05 (owner's call TG 36722): the reason is stored; the owner's and mods' copies carry it, no one else's
+    // (chat/hide-reason.test.ts has the whole rule).
+    const withReason = { ...hidden, hiddenReason: "spam line" };
     const res = await m.req("POST", `messages/${v.id}/hide`, { reason: "spam line" });
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json()).toEqual(hidden);
-    for (const who of [o, m, p]) expect((await page(who, roomId)).messages.find((x) => x.id === v.id), who.name).toEqual(hidden);
+    expect(res.json()).toEqual(withReason);
+    for (const who of [o, m]) expect((await page(who, roomId)).messages.find((x) => x.id === v.id), who.name).toEqual(withReason);
+    expect((await page(p, roomId)).messages.find((x) => x.id === v.id)).toEqual(hidden);
     const agentPage = (await bearer(a.key, "GET", `rooms/${roomId}/messages?limit=100`)).json() as MessagePage;
     expect(agentPage.messages.find((x) => x.id === v.id)).toEqual(hidden);
     expect(JSON.stringify(agentPage)).not.toContain("card #12");
@@ -212,10 +216,10 @@ describe("stored system lines (PHASE3-SPEC B1)", () => {
     const hides = await db.select().from(auditLog).where(and(eq(auditLog.action, "message.hide"), eq(auditLog.target, `message:${v.id}`)));
     expect(hides).toHaveLength(1);
     expect(hides[0]).toMatchObject({ actorType: "user", actorId: m.id, roomId });
-    // The audit row's own fields hold ids only: the reason is nowhere in it.
+    // The audit row's own fields hold ids only: the reason is nowhere in it (it is stored once, on the line).
     expect(JSON.stringify(hides[0])).not.toContain("spam");
     const again = await o.req("POST", `messages/${v.id}/hide`, { reason: "spam line again" });
-    expect([again.statusCode, again.json()]).toEqual([200, hidden]);
+    expect([again.statusCode, again.json()]).toEqual([200, withReason]); // a repeat: the first reason stays
     expect(await db.select().from(auditLog).where(and(eq(auditLog.action, "message.hide"), eq(auditLog.target, `message:${v.id}`)))).toHaveLength(1);
     // The owner and mods see the hide in the room's audit log.
     const log = (await o.req("GET", `rooms/${roomId}/audit`)).json() as AuditPage;
@@ -271,7 +275,10 @@ describe("stored system lines (PHASE3-SPEC B1)", () => {
     expect(res.statusCode).toBe(200);
     await m.req("POST", `messages/${v.id}/hide`, { reason: "wrong board" });
     const edited = events.filter((e) => e.event === "message.edited");
-    expect(edited.map((e) => e.data)).toEqual([res.json()]);
+    // 2026-12-05 (TG 36722): the mod's answer carries the reason; the room's event never does (chat/hide-reason.test.ts).
+    const { hiddenReason, ...shared } = res.json() as MessageView;
+    expect(hiddenReason).toBe("wrong board");
+    expect(edited.map((e) => e.data)).toEqual([shared]);
     expect(res.json()).toMatchObject({ hidden: true, system: { kind: "hidden" }, body: "(hidden by a mod)" });
   });
 
@@ -362,6 +369,8 @@ describe("stored system lines (PHASE3-SPEC B1)", () => {
   it("left out of agents' post buckets and of the 8-in-a-row count; a person's line doesn't reset it", async () => {
     const { o, roomId } = await scene();
     const a = await agentIn(o, roomId, "full");
+    // 2026-12-05: the default became 15; the room's own number set to 8 keeps this one agent under its 10 a minute.
+    expect((await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { postsInARow: 8 } })).statusCode).toBe(200);
     const agent = { type: "agent" as const, id: a.agent.id };
     // Twelve lines by the agent: past its 10-a-minute room bucket, had they counted.
     for (let i = 0; i < 12; i++) await line(roomId, agent, { kind: "card.created", ...card, cardNumber: i + 1 });

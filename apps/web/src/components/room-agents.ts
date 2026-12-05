@@ -13,6 +13,7 @@
 import type {
   AgentPermissions, AgentScope, AgentView, Room, RoomAgentSettings, RoomAgentState, RoomMember, RoomRole, UpdateRoomAgentRequest,
 } from "@commons/shared";
+import { ROOM_RUNS } from "@commons/shared";
 
 /** The three scopes in words, lower case (a row capitalises the first). */
 export function scopeWords(scope: AgentScope): string {
@@ -123,8 +124,15 @@ export function loosenLock(state: RoomAgentState | undefined, me: { myRole: Room
   return restricted ? OWN_AGENT_HELD : null;
 }
 
-/** API defaults (rooms/agents.ts AGENT_SETTINGS_DEFAULTS), for a room whose answer carried none. */
-export const AGENT_SETTINGS_DEFAULTS: RoomAgentSettings = { policy: "mods", max: 5, maxPerOwner: 2 };
+/**
+ * API defaults (rooms/agents.ts AGENT_SETTINGS_DEFAULTS), for a room whose answer carried none. Policy `members` since
+ * the owner's decision of 2026-12-05 (any member may bring their own agent; it was `mods`).
+ */
+export const AGENT_SETTINGS_DEFAULTS: RoomAgentSettings = {
+  policy: "members", max: 5, maxPerOwner: 2,
+  // The room's brakes (decided 2026-12-05, the owner in Ren's Place): packages/shared ROOM_RUNS' defaults, 15 and 4.
+  postsInARow: ROOM_RUNS.postsInARow.default, cardCommentsInARow: ROOM_RUNS.cardCommentsInARow.default,
+};
 
 /**
  * Why my role may not bring one of my agents here, in the API's words (rooms/agents.ts policyRefusal), or null. The

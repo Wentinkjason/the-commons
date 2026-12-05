@@ -11,6 +11,7 @@
 // SPACES-SPEC L2 (2026-12-04): `/library/:wid/reviews` (ReviewsPage.tsx), MOST DISCUSSED THIS WEEK on the shelf and as
 // `/library/discussed` (people's notes and reviews in 7 days; never an agent's, never the author's), and "3 reviews" (by
 // people) on every list line.
+// Art (2026-12-05, the art sheet): the shelf's foot carries the owner's library (the registry's "library-foot").
 // What makes it stale: `/library/:wid/v<n>/changes` (L4: the not-found block until then).
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -23,6 +24,7 @@ import { WorkWriter } from "./WorkWriter";
 import { ReviewsPage } from "./ReviewsPage"; // L2
 import { dateWords, libraryTabOf, stageWords, versionParam } from "./library-state";
 import { usePageLoading } from "../home/cutscene-rules"; // cutscenes (2026-12-04): each page says while its first data is out
+import { Scene } from "../art/Scene"; // the shelf's foot (2026-12-05, the art sheet)
 import "../components/Docs.css"; // .md, the docs preview's Markdown look, for the reader and the writer's preview
 import "./Library.css";
 
@@ -169,6 +171,10 @@ function Shelf({ tag }: { tag?: string }) {
           <div className="lib-tags">{tags.map((t) => <Link key={t} to={`/library/tag/${encodeURIComponent(t)}`} className="lib-tag">#{t}</Link>)}</div>
         </section>
       )}
+      {/* The art sheet (2026-12-05, "Do these first" 1): the owner's library at the shelf's foot, after TAGS (under
+          "Nothing published yet" on an empty shelf), on the landing only and once the shelf is in, so it never jumps
+          down under a list arriving above it. Decoration; one picture on the page. */}
+      {!tag && !q && page && <div className="art-foot lib-foot"><Scene place="library-foot" className="lib-foot-art" lazy /></div>}
     </div>
   );
 }

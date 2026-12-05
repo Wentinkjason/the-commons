@@ -1,8 +1,10 @@
 // What: SPACES-SPEC G2, the 3D chess board (the owner's approved look, TG 37052 "dead sexy, especially if you can rotate
 // it"): the voxel pieces of chess3d.html on wood squares (#c9a27e / #8a6d55) on a navy frame and a dark table, under a
 // warm lamp with soft shadows. Loaded by import() only on a match page in 3D, so three 0.187.0 (the copy the model viewer
-// already uses; never a CDN) stays out of the shell's first load. One InstancedMesh per piece on the board (its cubes
-// from games/voxels.ts, one shared cube and material), one for the 64 squares. Orbit to turn (OrbitControls), pinch or
+// already uses; never a CDN) stays out of the shell's first load. The pieces (since 2026-12-05 the Lamplight set,
+// games/pieces.ts): one merged mesh per piece kind and side (games/voxels.ts mergedMesh: only the faces no other cube
+// covers, colours baked in), drawn as one InstancedMesh with an instance per piece on the board, so at most 12 draws a
+// pass; one InstancedMesh for the 64 squares. Knights face their opponent, turned toward the middle. Orbit to turn (OrbitControls), pinch or
 // scroll to zoom, a slow turn by itself until the first touch (never under reduced motion), FROM ABOVE and back. A tap
 // (a press that didn't drag) is turned into a square by board-math.ts pickSquare (piece boxes first, then the board's
 // top) and handed to the page; the page decides what it means. Marks: the last move's two squares outlined in amber,
@@ -21,16 +23,20 @@
 // step 12: the ☰ drawer opens over the turning board, the turn held while it is open, no frames when nothing moves);
 // model/chunks.test.ts (no three in the main chunk). The pure parts are tested in voxels.test.ts, board-math.test.ts,
 // frame-scheduler.test.ts and board-holds.test.ts.
+// Changed 2026-12-05 (the piece redesign, phase 2): the Lamplight set, and the merge (the 32-piece opening drew 67 calls
+// and 285,132 triangles a frame, shadow pass included, as one instanced cube per voxel; merged, 27 calls and 146,220;
+// at 390 with the CPU throttled 6x a frame went from 25.9 ms to 12.8 ms median, e2e/chess-candidates.mjs --perf).
+// stats() also says the pieces' triangles and the last frame's draw calls and triangles.
 // What makes it stale: three upgrades (model/three.d.ts lists what this touches), an earnable set (PIECE_SETS: data),
-// G4's live clocks (nothing here), a camera the owner prefers.
+// G4's live clocks (nothing here), a camera the owner prefers, more than ten pieces of one kind and side (CAPACITY).
 import {
-  BoxGeometry, Color, CylinderGeometry, DirectionalLight, Fog, Group, HemisphereLight, InstancedMesh, Matrix4, Mesh,
-  MeshBasicMaterial, MeshLambertMaterial, PCFShadowMap, PerspectiveCamera, Quaternion, Raycaster, Scene, Vector2, Vector3,
-  WebGLRenderer, type Material,
+  BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DirectionalLight, Fog, Group, HemisphereLight,
+  InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, PCFShadowMap, PerspectiveCamera, Quaternion,
+  Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Material,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { BOARD_COLOURS, type PieceKind, type PieceSet, type Side } from "./pieces";
-import { buildVoxels, hash01, pieceHeight, type Voxel } from "./voxels";
+import { BOARD_COLOURS, PIECE_SET, type PieceKind, type Side, type SolidSet } from "./pieces";
+import { buildModel, cubeColour, hash01, mergedMesh, pickProfile, pieceHeight, pieceTurn, type ModelCube } from "./voxels";
 import { FILES, SQ, pickSquare, squareCentre } from "./board-math";
 import type { Position } from "./chess-view";
 import { createFrameScheduler, type Hold } from "./frame-scheduler";
@@ -46,7 +52,8 @@ export interface Board3DScene {
   cursor?: string;
 }
 export interface Board3DOptions {
-  set: PieceSet;
+  /** The pieces' 3D half (games/pieces.ts): the app's PIECE_SET unless a page says otherwise. */
+  set?: SolidSet;
   reducedMotion: boolean;
   /** A tap on the board: the square it meant. */
   onPick: (square: string) => void;
@@ -63,7 +70,13 @@ export interface Board3D {
   /** Where a square is on screen (client px): on a piece, its upper half, so a tap there means that piece. */
   screenPoint(square: string): { x: number; y: number } | undefined;
   /** autoTurn: the slow turn is wanted; turning: it is turning now (nothing holds it); frames: frames drawn. */
-  stats(): { pieces: number; cubes: number; autoTurn: boolean; turning: boolean; holds: Hold[]; frames: number; reducedMotion: boolean };
+  stats(): {
+    pieces: number; cubes: number; autoTurn: boolean; turning: boolean; holds: Hold[]; frames: number; reducedMotion: boolean;
+    /** The pieces' triangles (merged meshes, one pass). */
+    triangles: number;
+    /** The last frame's draw calls and triangles (renderer.info, the shadow pass included). */
+    drawCalls: number; frameTriangles: number;
+  };
   dispose(): void;
 }
 
@@ -78,8 +91,12 @@ const TAP_MS = 650;
 /** The slow turn: OrbitControls' autoRotateSpeed 0.6 as it was (2 pi / 60 x 0.6 radians a second, about 3.6 degrees). */
 const TURN_RAD_PER_S = ((2 * Math.PI) / 60) * 0.6;
 const UP = new Vector3(0, 1, 0);
+/** Instances a kind-and-side mesh holds: ten covers every promotion (nine queens, ten rooks, bishops or knights). */
+const CAPACITY = 10;
 
-interface PieceMesh { mesh: InstancedMesh; kind: PieceKind; side: Side }
+/** One piece kind and side: its merged mesh, instanced, and which square each instance stands on. */
+interface KindMesh { mesh: InstancedMesh; squares: string[]; cubes: number; triangles: number }
+interface Placed { kind: PieceKind; side: Side; key: string }
 
 export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): Board3D {
   // Throws when WebGL can't start; the page falls back to the flat board.
@@ -117,7 +134,6 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
   const owned: { dispose(): void }[] = [];
   const own = <T extends { dispose(): void }>(x: T): T => { owned.push(x); return x; };
   const cube = own(new BoxGeometry(1, 1, 1));
-  const solid = own(new MeshLambertMaterial());
   const m4 = new Matrix4();
 
   // The board: 64 squares as one InstancedMesh, the navy frame, the table.
@@ -148,39 +164,82 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
   }
 
   // ---------------------------------------------------------------- pieces
-  const voxelCache = new Map<PieceKind, Voxel[]>();
-  const voxelsOf = (k: PieceKind) => voxelCache.get(k) ?? (voxelCache.set(k, buildVoxels(k, opts.set)), voxelCache.get(k)!);
-  const meshes = new Map<string, PieceMesh>();
+  // One merged mesh per kind and side (made the first time one stands on the board), instanced: an instance per piece.
+  const set = opts.set ?? PIECE_SET;
+  const pieceMat = own(new MeshLambertMaterial({ vertexColors: true }));
+  const cubesOf = new Map<PieceKind, ModelCube[]>();
+  const modelOf = (k: PieceKind) => cubesOf.get(k) ?? (cubesOf.set(k, buildModel(k, set.models[k])), cubesOf.get(k)!);
+  const kinds = new Map<string, KindMesh>();
+  const placed = new Map<string, Placed>();
   let cubes = 0;
+  let triangles = 0;
+  const heightOf = (k: PieceKind) => pieceHeight(k, set);
+  const profiles = new Map<PieceKind, ReturnType<typeof pickProfile>>();
+  const profileOf = (k: PieceKind) => profiles.get(k) ?? (profiles.set(k, pickProfile(modelOf(k))), profiles.get(k)!);
 
-  function makePiece(kind: PieceKind, side: Side): InstancedMesh {
-    const vs = voxelsOf(kind);
-    const mesh = new InstancedMesh(cube, solid, vs.length);
-    const { body, accent } = opts.set.solid[side];
-    vs.forEach((v, i) => {
-      mesh.setMatrixAt(i, m4.makeTranslation(v.x, v.y, v.z));
-      mesh.setColorAt(i, new Color(v.accent ? accent : body).multiplyScalar(v.shade));
-    });
+  function kindMesh(kind: PieceKind, side: Side): KindMesh {
+    const key = `${kind}${side}`;
+    let km = kinds.get(key);
+    if (km) return km;
+    const model = modelOf(kind);
+    const merged = mergedMesh(model, (c) => cubeColour(set, side, c));
+    const g = own(new BufferGeometry());
+    g.setAttribute("position", new BufferAttribute(merged.positions, 3));
+    g.setAttribute("normal", new BufferAttribute(merged.normals, 3));
+    g.setAttribute("color", new BufferAttribute(merged.colours, 3));
+    g.setIndex(new BufferAttribute(merged.index, 1));
+    const mesh = new InstancedMesh(g, pieceMat, CAPACITY);
+    mesh.count = 0;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    mesh.computeBoundingSphere();
-    cubes += vs.length;
-    return mesh;
+    mesh.frustumCulled = false; // its instances stand all over the board; the board is always in view
+    owned.push(mesh);
+    scene.add(mesh);
+    km = { mesh, squares: [], cubes: model.length, triangles: merged.triangles };
+    kinds.set(key, km);
+    return km;
   }
-  function place(pm: PieceMesh, square: string) {
+  const turnQ = new Quaternion();
+  const one = new Vector3(1, 1, 1);
+  /** Stand the piece on `square` at `pos` (a hop's point on the way; its square's centre otherwise). */
+  function setAt(square: string, pos: Vector3) {
+    const p = placed.get(square);
+    if (!p) return;
+    const km = kinds.get(p.key)!;
+    const i = km.squares.indexOf(square);
+    turnQ.setFromAxisAngle(UP, pieceTurn(p.kind, p.side, square, set.knightAngle));
+    km.mesh.setMatrixAt(i, m4.compose(pos, turnQ, one));
+    km.mesh.instanceMatrix.needsUpdate = true;
+  }
+  function add(square: string, kind: PieceKind, side: Side) {
+    const km = kindMesh(kind, side);
+    if (km.squares.length >= CAPACITY) return; // more than ten of a kind can't happen in chess
+    km.squares.push(square);
+    km.mesh.count = km.squares.length;
+    placed.set(square, { kind, side, key: `${kind}${side}` });
     const [x, , z] = squareCentre(square);
-    pm.mesh.position.set(x, 0, z);
-    // The knight's head is a flat profile facing left: turn it to face the board's middle, so both players see it
-    // side on (chess3d.html faceIn).
-    pm.mesh.rotation.y = pm.kind === "N" && "abcd".includes(square[0]) ? Math.PI : 0;
+    setAt(square, new Vector3(x, 0, z));
+    cubes += km.cubes;
+    triangles += km.triangles;
   }
   function drop(square: string) {
-    const pm = meshes.get(square);
-    if (!pm) return;
-    scene.remove(pm.mesh);
-    cubes -= pm.mesh.count;
-    pm.mesh.dispose();
-    meshes.delete(square);
+    const p = placed.get(square);
+    if (!p) return;
+    const km = kinds.get(p.key)!;
+    const i = km.squares.indexOf(square);
+    const last = km.squares.length - 1;
+    if (i !== last) { // the last instance takes the dropped one's place
+      km.mesh.getMatrixAt(last, m4);
+      km.mesh.setMatrixAt(i, m4);
+      km.squares[i] = km.squares[last];
+    }
+    km.squares.pop();
+    km.mesh.count = km.squares.length;
+    km.mesh.instanceMatrix.needsUpdate = true;
+    placed.delete(square);
+    cubes -= km.cubes;
+    triangles -= km.triangles;
+    if (hop?.square === square) hop = undefined;
   }
 
   // ---------------------------------------------------------------- marks
@@ -251,12 +310,14 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
   }
 
   // ---------------------------------------------------------------- drawing (on demand: frame-scheduler.ts)
-  let hop: { pm: PieceMesh; from: Vector3; to: Vector3; t0: number } | undefined;
+  let hop: { square: string; from: Vector3; to: Vector3; t0: number } | undefined;
+  const hopAt = new Vector3();
   /** The slow turn is wanted (never under reduced motion; the first touch, FROM ABOVE or SLOW TURN stop it). */
   let turnWanted = !opts.reducedMotion;
   /** True inside a frame: the camera's "change" there is this frame's own, not a reason for another. */
   let drawing = false;
   const offset = new Vector3();
+  let lastFrame = { calls: 0, triangles: 0 };
   const sched = createFrameScheduler({
     clock: { request: (cb) => requestAnimationFrame(cb), cancel: (id) => cancelAnimationFrame(id) },
     draw({ now, turn }) {
@@ -265,9 +326,9 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
         // max(0): a frame's time can be a hair before the performance.now() the hop started at.
         const k = Math.min(1, Math.max(0, (now - hop.t0) / HOP_MS));
         const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-        hop.pm.mesh.position.lerpVectors(hop.from, hop.to, e);
-        hop.pm.mesh.position.y = Math.sin(Math.PI * k) * 12;
-        if (k >= 1) { hop.pm.mesh.position.copy(hop.to); hop = undefined; } else more = true;
+        hopAt.lerpVectors(hop.from, hop.to, e);
+        hopAt.y = Math.sin(Math.PI * k) * 12;
+        if (k >= 1) { setAt(hop.square, hop.to); hop = undefined; } else { setAt(hop.square, hopAt); more = true; }
       }
       if (turn > 0) {
         // Turn the camera about the table's upright axis through the target (as autoRotate did: the same way round).
@@ -278,6 +339,8 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
       const moved = controls.update(); // easing after a drag; picks up the turned camera
       drawing = false;
       renderer.render(scene, camera);
+      // What the last frame cost the GPU (the shadow pass included): stats() reports it.
+      lastFrame = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
       // Easing keeps frames coming until it settles. A turn frame always "moved": the turn's own pace carries it.
       return more || (controls.enableDamping && moved && turn === 0);
     },
@@ -341,7 +404,9 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
     raycaster.setFromCamera(new Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
     const o = raycaster.ray.origin;
     const dir = raycaster.ray.direction;
-    const occupied = Object.entries(current.pieces).map(([square, p]) => ({ square, height: pieceHeight(p.kind, opts.set) }));
+    const occupied = Object.entries(current.pieces).map(([square, p]) => ({
+      square, height: heightOf(p.kind), profile: profileOf(p.kind), turn: pieceTurn(p.kind, p.side, square, set.knightAngle),
+    }));
     return pickSquare([o.x, o.y, o.z], [dir.x, dir.y, dir.z], occupied);
   }
 
@@ -353,26 +418,23 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
       goTo(viewName === "top" ? topView() : playerView());
     }
     // Keep the pieces that stayed; drop what changed; make what's new.
-    for (const [sq, pm] of [...meshes]) {
+    for (const [sq, pm] of [...placed]) {
       const p = s.pieces[sq];
       if (!p || p.kind !== pm.kind || p.side !== pm.side) drop(sq);
     }
-    let made: { sq: string; pm: PieceMesh } | undefined;
+    let made: string | undefined;
     for (const [sq, p] of Object.entries(s.pieces)) {
-      if (meshes.has(sq)) continue;
-      const pm: PieceMesh = { mesh: makePiece(p.kind, p.side), kind: p.kind, side: p.side };
-      place(pm, sq);
-      scene.add(pm.mesh);
-      meshes.set(sq, pm);
-      if (s.lastMove?.to === sq) made = { sq, pm };
+      if (placed.has(sq)) continue;
+      add(sq, p.kind, p.side);
+      if (s.lastMove?.to === sq) made = sq;
     }
     // A new last move hops its piece from where it was (never under reduced motion, never on the first draw).
     const fresh = s.lastMove && (s.lastMove.from !== prev.lastMove?.from || s.lastMove.to !== prev.lastMove?.to);
-    if (fresh && made && !opts.reducedMotion && Object.keys(prev.pieces).length && prev.pieces[s.lastMove!.from]) {
+    if (fresh && made && placed.has(made) && !opts.reducedMotion && Object.keys(prev.pieces).length && prev.pieces[s.lastMove!.from]) {
       const [fx, , fz] = squareCentre(s.lastMove!.from);
-      const to = made.pm.mesh.position.clone();
-      hop = { pm: made.pm, from: new Vector3(fx, 0, fz), to, t0: performance.now() };
-      made.pm.mesh.position.set(fx, 0, fz);
+      const [tx, , tz] = squareCentre(made);
+      hop = { square: made, from: new Vector3(fx, 0, fz), to: new Vector3(tx, 0, tz), t0: performance.now() };
+      setAt(made, hop.from);
     }
     drawMarks(s);
     request();
@@ -397,12 +459,12 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
       const r = canvas.getBoundingClientRect();
       const p = current.pieces[square];
       const [x, , z] = squareCentre(square);
-      const v = new Vector3(x, p ? pieceHeight(p.kind, opts.set) * 0.6 : 0, z).project(camera);
+      const v = new Vector3(x, p ? heightOf(p.kind) * 0.6 : 0, z).project(camera);
       return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
     },
     stats: () => ({
-      pieces: meshes.size, cubes, autoTurn: turnWanted, turning: sched.turning(), holds: sched.holds(), frames: sched.frames(),
-      reducedMotion: opts.reducedMotion,
+      pieces: placed.size, cubes, autoTurn: turnWanted, turning: sched.turning(), holds: sched.holds(), frames: sched.frames(),
+      reducedMotion: opts.reducedMotion, triangles, drawCalls: lastFrame.calls, frameTriangles: lastFrame.triangles,
     }),
     dispose() {
       sched.dispose();
@@ -413,7 +475,7 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
       canvas.removeEventListener("webglcontextlost", lost);
       controls.removeEventListener("change", onChange);
       controls.dispose();
-      for (const sq of [...meshes.keys()]) drop(sq);
+      for (const sq of [...placed.keys()]) drop(sq);
       for (const o of owned) o.dispose();
       renderer.dispose();
     },

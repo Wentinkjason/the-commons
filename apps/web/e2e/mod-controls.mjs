@@ -13,6 +13,8 @@
 // the dialog, the MUTED AND BANNED list and the notices lie across the screen with no sideways scroll, and every mod
 // button is at least 40 px tall. The two 60 second waits run once, not per width.
 // Owner's decisions of 2026-12-04 (PLAN.md TG 37223): only the owner bans; the person reads "a mod" or "the room's owner".
+// 2026-12-05 (owner's call TG 36722, step (0), hideWithReason): Mo hides Blake's board line with a reason; Avery and Mo
+// read "reason: ..." under the placeholder (Avery at 1440 and 390), Blake (the author) the placeholder alone.
 // How: as cards.mjs: no fixed port (the API on a fresh temp PGLITE_DIR, `vite preview` on free ephemeral ports, never a
 // protected one); Chrome headless on throwaway profiles, launched only through lib/chrome.mjs (loaded by
 // lib/load-screen.mjs); at the end it stops only the processes it started, by pid, and removes its temp folders.
@@ -204,6 +206,84 @@ async function startReal() {
   return { base };
 }
 
+/**
+ * (0) 2026-12-05, the owner's call of 2026-12-02 (TG 36722, "Keep it"): a hide keeps its reason for the room's owner and
+ * mods. Blake makes a board (the room's "made a board" line is his); Mo (a mod) hides that line with a reason through the
+ * API from his own page (the page has no HIDE button yet). With no reload, Avery's page (the owner) and Mo's show
+ * "reason: ..." under the placeholder, as text (the reason holds "<b>" and no element comes of it), at 1440 and, for
+ * Avery, at 390 too; Blake's page (the line's author, 390) shows the placeholder alone and his own read of the room never
+ * holds the reason. The moderation audit list gives Avery the hide with Mo's name and the reason (Blake: 403), and AGENT
+ * ACTIVITY reads "Mo hid a line: <reason>". Shots: hide-reason-owner-1440.png, hide-reason-owner-390.png,
+ * hide-reason-author-390.png, hide-reason-activity-1440.png.
+ */
+async function hideWithReason({ A, B, M, roomId }) {
+  const REASON = "Wrong board <b>again</b>, use #planning";
+  const LEAK = "Wrong board";
+  const made = await call(B.page, "POST", `rooms/${roomId}/boards`, { name: "Blake's board" });
+  if (made.status !== 201) throw new Error(`Blake's board: ${JSON.stringify(made)}`);
+  for (const p of [A, B, M]) await textIn(p.page, ".system-line", "made a board"); // live on every page first
+  const read = await call(M.page, "GET", `rooms/${roomId}/messages?limit=50`);
+  const line = read.json?.messages?.find((m) => m.system?.kind === "board.created");
+  if (!line) throw new Error(`no board line in the room: ${JSON.stringify(read)}`);
+  for (const p of [A, B, M]) await p.page.evaluate(() => { window.__noReloadHide = true; });
+  const hid = await call(M.page, "POST", `messages/${line.id}/hide`, { reason: `  ${REASON}\n` });
+  if (hid.status !== 200 || hid.json?.hiddenReason !== REASON) throw new Error(`Mo's hide: ${JSON.stringify(hid)}`);
+  const reasonShown = (p) => p.page.waitForFunction((want) => document.querySelector(".system-line.hidden .system-line-reason")?.textContent === want,
+    { timeout: T }, `reason: ${REASON}`).catch(async () => {
+    const got = await p.page.$$eval(".system-line.hidden", (els) => els.map((e) => e.textContent));
+    throw new Error(`${p.label}: no "reason: ${REASON}" under the placeholder: ${JSON.stringify(got)}`);
+  });
+  for (const p of [A, M]) {
+    await reasonShown(p);
+    // Text, never markup: the reason's "<b>" made no element.
+    if (await p.page.$eval(".system-line.hidden .system-line-reason", (el) => el.children.length)) throw new Error(`${p.label}: the reason became markup`);
+  }
+  // Blake, whose line it was: the placeholder alone (the same message.edited carried it), and the reason nowhere.
+  await B.page.waitForSelector(".system-line.hidden");
+  await textIn(B.page, ".system-line.hidden", "(hidden by a mod)");
+  if (await B.page.$(".system-line-reason")) throw new Error("Blake sees a reason under his hidden line");
+  if ((await B.page.evaluate(() => document.body.innerText)).includes(LEAK)) throw new Error("the reason is on Blake's page");
+  const blakeRead = await call(B.page, "GET", `rooms/${roomId}/messages?limit=50`);
+  if (blakeRead.status !== 200 || JSON.stringify(blakeRead.json).includes(LEAK)) throw new Error(`Blake's read of the room: ${JSON.stringify(blakeRead).slice(0, 400)}`);
+  for (const p of [A, B, M]) if (!(await p.page.evaluate(() => window.__noReloadHide === true))) throw new Error(`${p.label}'s page reloaded`);
+  // The moderation audit list: the owner reads who hid it and why; the author is 403.
+  const modLog = await call(A.page, "GET", `rooms/${roomId}/audit?kind=moderation`);
+  const row = modLog.json?.entries?.find((e) => e.action === "message.hide" && e.target === `message:${line.id}`);
+  if (!row || row.actor?.name !== "Mo" || row.reason !== REASON) throw new Error(`the moderation list: ${JSON.stringify(modLog)}`);
+  const blakeLog = await call(B.page, "GET", `rooms/${roomId}/audit?kind=moderation`);
+  if (blakeLog.status !== 403 || JSON.stringify(blakeLog.json).includes(LEAK)) throw new Error(`Blake's audit read: ${JSON.stringify(blakeLog)}`);
+  // Shots: the owner at 1440 and at 390, the author at 390.
+  const centre = (p) => p.page.$eval(".system-line.hidden", (el) => el.scrollIntoView({ block: "center" }));
+  await centre(A);
+  await across(A.page, ".system-line.hidden .system-line-reason", "the reason at 1440");
+  await shot(A.page, "hide-reason-owner-1440.png");
+  await A.page.setViewport({ width: 390, height: 844 });
+  await sleep(300);
+  await reasonShown(A);
+  await centre(A);
+  await across(A.page, ".system-line.hidden .system-line-reason", "the reason at 390");
+  await noSidewaysScroll(A.page, "the owner with the reason at 390");
+  await shot(A.page, "hide-reason-owner-390.png");
+  await A.page.setViewport({ width: 1440, height: 900 });
+  await sleep(300);
+  await centre(B);
+  await noSidewaysScroll(B.page, "the author at 390");
+  await shot(B.page, "hide-reason-author-390.png");
+  // AGENT ACTIVITY (the room's audit, owner and mods): the hide reads as a sentence with the reason.
+  await openMembers(A.page);
+  await clickText(A.page, ".room-agents .ra-head button", "ACTIVITY");
+  await A.page.waitForFunction((want) => [...document.querySelectorAll(".ra-modal .ra-activity-row > span")].some((s) => s.textContent === want),
+    { timeout: T }, `Mo hid a line: ${REASON}`).catch(async () => {
+    const rows = await A.page.$$eval(".ra-modal .ra-activity-row > span", (els) => els.map((e) => e.textContent));
+    throw new Error(`AGENT ACTIVITY lacks the hide: ${JSON.stringify(rows)}`);
+  });
+  await shot(A.page, "hide-reason-activity-1440.png");
+  await A.page.keyboard.press("Escape");
+  await A.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
+  await closeMembers(A.page);
+  log("(0) Mo hid Blake's line with a reason: Avery and Mo read \"reason: ...\" under the placeholder live, as text, at 1440 and (Avery) 390; Blake reads the placeholder alone and his read of the room holds no reason; the moderation list and AGENT ACTIVITY name Mo and the reason; Blake's audit read is 403");
+}
+
 async function flow({ base }) {
   const stamp = Date.now();
   const roomName = `mods ${String(stamp).slice(-4)}`;
@@ -231,6 +311,8 @@ async function flow({ base }) {
   for (const p of [A, B, M]) await gotoReady(p.page, `${base}/r/${roomId}`);
   await B.page.waitForSelector(".composer textarea, textarea", { visible: true });
   log(`#${roomName}: Avery owns it, Blake (390 px, touch) is a member with an agent, Mo is a mod`);
+
+  await hideWithReason({ A, B, M, roomId });
 
   // (7) first: Mo sees no buttons on the owner; Blake none at all.
   await memberMenu(M.page, "Avery");
@@ -395,7 +477,7 @@ let failed = false;
 try {
   log(`screenshots go to ${outDir}`);
   await flow(await startReal());
-  console.log(`MOD CONTROLS PASS: mute from the member list with the box and the API's 403; lift with no reload; a 60 s mute ran out by itself; suspend from a name on a message went home to the notice and ROOMS YOU ARE OUT OF, the agent gone; a 60 s suspension let Blake back by itself; BAN from the suspended row, then the invite page and JOIN said banned; no buttons for a mod on the owner or a mod, none for a member; five widths, 40 px buttons, no sideways scroll. Screenshots in ${outDir}`);
+  console.log(`MOD CONTROLS PASS: a mod's hide with a reason read by the owner and the mod under the placeholder (1440 and 390), never by the line's author, in the moderation list and AGENT ACTIVITY; mute from the member list with the box and the API's 403; lift with no reload; a 60 s mute ran out by itself; suspend from a name on a message went home to the notice and ROOMS YOU ARE OUT OF, the agent gone; a 60 s suspension let Blake back by itself; BAN from the suspended row, then the invite page and JOIN said banned; no buttons for a mod on the owner or a mod, none for a member; five widths, 40 px buttons, no sideways scroll. Screenshots in ${outDir}`);
 } catch (e) {
   failed = true;
   console.error("MOD CONTROLS FAIL:", e instanceof Error ? e.stack : e);

@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentView, RoomAgentState, RoomMember } from "@commons/shared";
 import {
-  ADD_EXPLAINER, OWN_AGENT_HELD, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
+  ADD_EXPLAINER, AGENT_SETTINGS_DEFAULTS, OWN_AGENT_HELD, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
   permissionLine, rowActions, scopeMeaning, scopeWords, siblingNote, toggles,
 } from "./room-agents";
 
@@ -95,7 +95,7 @@ describe("loosenLock: the API's no-self-loosening rule, said before anyone press
 });
 
 describe("addRefusal: who may bring their own agent, in the API's words", () => {
-  const s = (policy: "off" | "mods" | "members") => ({ policy, max: 5, maxPerOwner: 2 });
+  const s = (policy: "off" | "mods" | "members") => ({ policy, max: 5, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 });
   it("matches the API's policy x role matrix", () => {
     for (const role of ["owner", "mod", "member", "guest"] as const) expect(addRefusal(s("off"), role)).toBe("This room doesn't allow agents");
     expect(addRefusal(s("mods"), "owner")).toBeNull();
@@ -105,10 +105,23 @@ describe("addRefusal: who may bring their own agent, in the API's words", () => 
     expect(addRefusal(s("members"), "member")).toBeNull();
     expect(addRefusal(s("members"), "guest")).toBe("Guests can't bring agents");
   });
-  it("a DM has no agents; unknown settings read as the API's default (mods)", () => {
+  // The owner's decision of 2026-12-05 (TG 37270): any member may bring their own agent by default (it was mods).
+  it("a DM has no agents; unknown settings read as the API's default (members since 2026-12-05)", () => {
+    expect(AGENT_SETTINGS_DEFAULTS).toEqual({ policy: "members", max: 5, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 }); // the brakes: 2026-12-05
     expect(addRefusal(s("members"), "member", true)).toBe("A direct message has no agents");
-    expect(addRefusal(undefined, "member")).toBe("Only the owner and mods can bring agents here");
+    expect(addRefusal(undefined, "member")).toBeNull();
     expect(addRefusal(undefined, "mod")).toBeNull();
+    expect(addRefusal(undefined, "owner")).toBeNull();
+    expect(addRefusal(undefined, "guest")).toBe("Guests can't bring agents");
+    // A room whose owner chose "the owner and mods" still refuses a member, and a guest either way.
+    expect(addRefusal(s("mods"), "member")).toBe("Only the owner and mods can bring agents here");
+    expect(addRefusal(s("mods"), "guest")).toBe("Guests can't bring agents");
+  });
+  it("+ ADD MY AGENT in a room with no settings on the page lets a member through, and a fresh read of `mods` refuses", () => {
+    const page = { myRole: "member" as const, dm: false };
+    expect(addPanelRefusal(page)).toBeNull();
+    expect(addPanelRefusal(page, { ...page, agentSettings: s("mods") })).toBe("Only the owner and mods can bring agents here");
+    expect(addPanelRefusal({ ...page, myRole: "guest" })).toBe("Guests can't bring agents");
   });
 });
 
@@ -202,7 +215,7 @@ describe("A7b review: the held list and + ADD MY AGENT's refusal", () => {
     expect(ADD_EXPLAINER.join(" ")).toContain("If you leave this room, your agents leave with you.");
   });
   it("addPanelRefusal judges by the re-read room's role as well as its settings", () => {
-    const mods = { policy: "mods" as const, max: 5, maxPerOwner: 2 };
+    const mods = { policy: "mods" as const, max: 5, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 };
     const page = { agentSettings: mods, myRole: "member" as const, dm: false };
     expect(addPanelRefusal(page)).toBe("Only the owner and mods can bring agents here");
     // Made a mod since the page loaded: the fresh read says so, and the panel offers the list.

@@ -5,10 +5,11 @@
 // Why: one interface for both halves, as every slice does (client.ts). The PGN is read as text so the page can save it
 // with its file name in both modes (the API answers it as an attachment).
 // How to tell it works: api/games.test.ts (paths, the query, bodies); e2e/games.mjs against the real API.
+// Changed 2026-12-05 (the owner, in the site's room): the players' leaderboard, GET /games/leaderboard (leaderboard).
 // What makes it stale: G3 (hangman's fields), G4 (live speed), a route of G1's changing.
 import type {
-  AgentGamesSetting, AgentGamesView, ChallengeRequest, DrawAction, MatchOpponent, MatchStatus, MatchView, MatchVisibility,
-  MatchesPage,
+  AgentGamesSetting, AgentGamesView, ChallengeRequest, DrawAction, GameKind, LeaderboardPeriod, LeaderboardView, MatchOpponent,
+  MatchStatus, MatchView, MatchVisibility, MatchesPage,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 
@@ -38,6 +39,19 @@ export interface GamesApi {
   setMatchVisibility(mid: string, visibility: MatchVisibility): Promise<MatchView>;
   getAgentGames(agentId: string): Promise<AgentGamesView>;
   setAgentGames(agentId: string, games: AgentGamesSetting): Promise<AgentGamesView>;
+  /** 2026-12-05: the players' leaderboard from finished public matches; `week` is since Monday 00:00 UTC. */
+  leaderboard(q?: LeaderboardQuery): Promise<LeaderboardView>;
+}
+
+export interface LeaderboardQuery { game?: GameKind; period?: LeaderboardPeriod }
+
+/** The leaderboard's query string (only what was asked). */
+export function leaderboardQuery(q: LeaderboardQuery = {}): string {
+  const s = new URLSearchParams();
+  if (q.game) s.set("game", q.game);
+  if (q.period) s.set("period", q.period);
+  const qs = s.toString();
+  return qs ? `?${qs}` : "";
 }
 
 const enc = encodeURIComponent;
@@ -82,5 +96,6 @@ export function httpGames(base: string, request: Requester): GamesApi {
     setMatchVisibility: (mid, visibility) => request("PATCH", `/matches/${enc(mid)}`, { visibility }),
     getAgentGames: (id) => request("GET", `/agents/${enc(id)}/games`),
     setAgentGames: (id, games) => request("PUT", `/agents/${enc(id)}/games`, { games }),
+    leaderboard: (q) => request("GET", `/games/leaderboard${leaderboardQuery(q)}`),
   };
 }

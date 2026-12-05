@@ -105,6 +105,7 @@ export function toMe(u: UserRow): Me {
     signature: u.signature,
     ...(u.isSiteAdmin ? { isSiteAdmin: true as const } : {}), // closed beta gate: the web's admin links
     tours: readTours(u.tours), // the first-time tour (2026-12-05, accounts/tours.ts): only ever in my own Me
+    ...(u.siteOperatorSince ? { isSiteOperator: true as const } : {}), // Operations (2026-12-05): the OPERATIONS link
   };
 }
 

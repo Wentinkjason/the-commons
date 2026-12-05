@@ -257,6 +257,7 @@ async function realFlow({ base }) {
   const roomId = A.page.url().split("/r/")[1];
   if (await A.page.$(".mock-tag")) throw new Error("web app is on the MOCK api");
   await clickText(A.page, "button", "+ INVITE");
+  await clickText(A.page, "button", "MAKE LINK"); // M1 (2026-12-05): the popover says the 7 day / 25 use defaults first
   await A.page.waitForSelector(".invite-link");
   const link = await A.page.$eval(".invite-link", (el) => el.value);
   await A.page.click('button[aria-label="Close"]');

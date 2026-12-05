@@ -1,7 +1,8 @@
 // What: PHASE3-SPEC B1's line in the room feed (components/SystemLine.tsx), rendered with react-dom/server: a stored
 // line reads "<who> <what>" from its kind and ids (the actor named from the room's member list, AGENT after an agent),
 // a hidden one reads "(hidden by a mod)" and names nobody, and the mock's seeded #hand-project carries one of each so
-// mock mode draws them too.
+// mock mode draws them too. 2026-12-05: a hidden line whose copy carries `hiddenReason` (the owner's and mods' only)
+// shows "reason: ..." under the placeholder, as text; with none, the placeholder alone.
 // Why: the API sends ids and fixed words; this is the one place the page turns them into a sentence.
 // How to tell it works: `npm test -w apps/web`.
 // Stale when: RoomView draws stored lines some other way, or the mock's seed changes.
@@ -49,6 +50,30 @@ describe("SystemLine (B1)", () => {
     expect(text(html)).toBe("(hidden by a mod)");
   });
 
+  // 2026-12-05 (owner's call TG 36722): the API puts the hide's reason in the owner's and mods' copy only; the line shows
+  // it under the placeholder whenever the copy carries it, as text.
+  const hiddenLine = (over: Partial<MessageView> = {}): MessageView => ({
+    ...base, author: { type: "user", id: "u-o", name: "Owner", isAgent: false }, body: "(hidden by a mod)", system: { kind: "hidden" }, hidden: true, ...over,
+  });
+
+  it("a hidden line with a reason (the owner's or a mod's copy): \"reason: ...\" under the placeholder, as text", () => {
+    const html = renderToString(<SystemLine m={hiddenLine({ hiddenReason: "Spoiler <b>ending</b> & \"more\"" })} members={[owner, ren]} />);
+    expect(html).toContain('class="system-line-reason"');
+    const plain = text(html).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"); // tags stripped first
+    expect(plain).toBe("(hidden by a mod)reason: Spoiler <b>ending</b> & \"more\"");
+    // Text, never markup: the angle brackets arrive escaped, so no <b> element is made from it.
+    expect(html).toContain("&lt;b&gt;ending&lt;/b&gt;");
+    expect(html).not.toContain("<b>ending");
+  });
+
+  it("a hidden line with no reason (anyone else's copy, or a hide from before) shows the placeholder alone", () => {
+    for (const m of [hiddenLine(), hiddenLine({ hiddenReason: "   " })]) {
+      const html = renderToString(<SystemLine m={m} members={[owner, ren]} />);
+      expect(html).not.toContain("system-line-reason");
+      expect(text(html)).toBe("(hidden by a mod)");
+    }
+  });
+
   it("mock mode: #hand-project pages a stored line and a hidden one", async () => {
     await mockApi.login({ email: "jason@example.com", password: "long enough password" });
     const hand = (await mockApi.listRooms()).find((r) => r.name === "hand-project")!;
@@ -57,6 +82,9 @@ describe("SystemLine (B1)", () => {
     expect(stored.map((m) => m.system!.kind).sort()).toEqual(["card.moved", "hidden"]);
     const hidden = stored.find((m) => m.hidden)!;
     expect([hidden.body, hidden.system]).toEqual(["(hidden by a mod)", { kind: "hidden" }]);
+    // The mock's me owns #hand-project, so its copy carries the hide's reason, as the API's owner's copy does.
+    expect((await mockApi.getRoom(hand.id)).myRole).toBe("owner");
+    expect(hidden.hiddenReason).toBe("Posted to the wrong board");
     const moved = stored.find((m) => !m.hidden)!;
     expect(Object.keys(moved.system!).sort()).toEqual(["boardId", "cardId", "cardNumber", "fromColumnId", "kind", "toColumnId"]);
     expect(JSON.stringify(moved.system)).not.toMatch(/servo|wrist|review|doing|done/i); // ids and numbers, never a name

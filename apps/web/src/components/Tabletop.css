@@ -10,6 +10,9 @@
 .start-table { max-width: 420px; }
 .start-table input:not([type="checkbox"]), .start-table .send, .start-table .iconbtn { min-height: 44px; }
 .tabletop .start-table { margin: 0 0 6px; }
+/* The landing's foot for a person with tables (2026-12-05, the art sheet; .art-foot in art/Art.css): the owner's ruins
+   adventure centred under PUBLIC TABLES, at most 480 x 360, the column's width on a phone (about 358 x 268 at 390). */
+.tables-foot .tables-foot-art { width: 100%; max-width: 480px; }
 .tt-public { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--dim); min-height: 44px; padding: 4px 0; cursor: pointer; }
 .tt-public input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
 .tabletop .browse-list { margin: 0; }

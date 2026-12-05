@@ -1,164 +1,387 @@
-// What: SPACES-SPEC G2, the chess piece set as DATA: the six 16x16 pixel sprites (K Q R B N P) drawn as text maps, the
-// two sides' palettes for the flat board (cream and walnut in the site palette, the amber accent on the king's cross,
-// the queen's and bishop's jewel and the knight's eye), the 3D colours, and the voxel rules the 3D board's lathe reads
-// (which rows are cut out flat instead of spun, which rows are notched). Plus the board's own colours.
-// Why: the owner approved this look (TG 37036 "attractive... keeps with the motif"; TG 37052 "that's dead sexy" for the
-// 3D board) and wants earnable sets later (TG 37054): a new set is a new entry in PIECE_SETS, never new code. The maps
-// are copied from the research folder's `art/chess-pieces/draw.py` (draft 2, the one Jason saw) and the voxel rules
-// from `art/chess-pieces/chess3d.html`; from G2 on this file is the source of truth (that README says so).
-// How to tell it works: games/pieces.test.ts (every map 16 x 16, every letter in the palette); the flat board and the
-// 3D board draw from nothing else (games/FlatBoard.tsx, games/voxels.ts).
-// What makes it stale: an earnable set (add one entry), the knight and rook getting more shape (PLAN: "Knights and rooks
-// still want more shape"), or the site palette changing (styles.css --navy, --cream, --accent, --photo-a/b).
+// What: SPACES-SPEC G2, the chess piece set as DATA: since 2026-12-05 "Lamplight" (the owner's pick of three, Telegram
+// 14:49 "Yah thats better"): slender turned pieces in vellum (White) and ink-navy (Black), raised gilt bands like a
+// book's spine, and lamplight inside: the rook's tower windows, the bishop's slit and the king's cross glow amber; the
+// queen's orb is plain amber, so the king's cross is the one lit thing on the two royal pieces. Two halves:
+//   the 3D models (`models`): each piece a side view, top row first, 16 columns, spun round its axis like a lathe, with
+//     carved rows (the knight's head with ears and a crest, the cross), battlements, the bishop's slit and windows;
+//     games/voxels.ts builds the cubes and the merged mesh the 3D board draws (board3d.ts);
+//   the flat board's 16 x 16 sprites (`sprites`), drawn from those side views, and their colours (`flat`).
+// Plus the board's own colours and the sprite-to-SVG helper the flat board uses (PieceSprite.tsx).
+// Why: the owner, 2026-12-05: "need to redesign the chess pieces as well there a bit boring", "yah it just a human side
+// change": the MCP text board, the API and the rules are untouched. Earnable sets later (TG 37054) stay data: a new
+// set is a new entry in PIECE_SETS, never new code. The other two candidates (A Tournament, B Storybook) are 3D data in
+// games/pieces-candidates.ts, kept for the picture page; nothing in the app imports them.
+// How to tell it works: games/pieces.test.ts (sprites 16 x 16, every letter coloured on both sides, the twelve sprites
+// tellable apart, the models well formed and in Staunton order); games/voxels.test.ts (the cubes and the merged mesh);
+// e2e/games.mjs (both boards in a match); e2e/chess-candidates.mjs --flat (the twelve on 41 px squares).
+// What makes it stale: an earnable set (add one entry), the owner switching to A or B before ship (their models move
+// here and need flat sprites), the site palette changing (styles.css --navy, --cream, --accent, --photo-a/b).
 
 export type PieceKind = "K" | "Q" | "R" | "B" | "N" | "P";
 export type Side = "white" | "black";
-/** A sprite letter: o outline, b body, h highlight, s shade, a amber accent, d the soft shadow under the base. */
-export type Tone = "o" | "b" | "h" | "s" | "a" | "d";
 export const PIECE_KINDS: readonly PieceKind[] = ["K", "Q", "R", "B", "N", "P"];
 export const PIECE_NAMES: Record<PieceKind, string> = { K: "king", Q: "queen", R: "rook", B: "bishop", N: "knight", P: "pawn" };
 
-/** Rules the voxel lathe reads (games/voxels.ts): rows cut out flat and how thick, rows with notches. */
-export interface VoxelRules {
-  /** Rows (inclusive) drawn as a flat cut-out instead of spun: the knight's head, the king's cross. */
-  flat: Partial<Record<PieceKind, { from: number; to: number; layers: number; narrowLayers?: number; narrowColMax?: number; narrowRowMax?: number }>>;
-  /** Rows whose outer ring is cut into `n` notches: the rook's battlements, the queen's crown points. */
-  notch: Partial<Record<PieceKind, { rows: readonly number[]; n: number }>>;
+/**
+ * A flat sprite letter: o outline, b body, h highlight, s shade, t gilt trim, a amber, g lamplight, k dark, d the soft
+ * shadow under the base.
+ */
+export type Tone = "o" | "b" | "h" | "s" | "t" | "a" | "g" | "k" | "d";
+export const TONES: readonly Tone[] = ["o", "b", "h", "s", "t", "a", "g", "k", "d"];
+/** A 3D model letter: b body, t trim, a amber, k dark (a cup's floor, a door), w light (an eye's white), g lamplight. */
+export type ModelTone = "b" | "t" | "a" | "k" | "w" | "g";
+export const MODEL_TONES: readonly ModelTone[] = ["b", "t", "a", "k", "w", "g"];
+export type Face = "+z" | "-z" | "+x" | "-x";
+
+/** One piece in 3D, as games/voxels.ts buildModel reads it. */
+export interface PieceModel {
+  /** The side view, top row first, 16 columns (x = column - 7.5). Spun unless carved. */
+  rows: readonly string[];
+  /**
+   * Rows `from`..`to` cut out instead of spun: the side view through the depth, where `front` (one 16-column row of z
+   * per carved row; z = column - 7.5) and `top` (16 rows of z by 16 columns of x, when given) also have a cube. Where
+   * the front view says `b`, the side view's trim is body there (so a mane is a crest only as wide as the front view's
+   * `t`). The knight's muzzle points to -x (column 0); the board turns it to face the opponent.
+   */
+  carve?: { from: number; to: number; front: readonly string[]; top?: readonly string[] };
+  /**
+   * Battlements and crown points: in rows `from`..`to`, cubes farther than `minR` from the axis are cut. `axes`: gaps
+   * `gap` cubes wide along the x and z axes (four square merlons on the diagonals); `wedges`: `n` teeth round the ring,
+   * `keep` of each turn left standing.
+   */
+  notch?: readonly (
+    | { from: number; to: number; minR: number; style: "axes"; gap: number }
+    | { from: number; to: number; minR: number; style: "wedges"; n: number; keep: number; phase?: number }
+  )[];
+  /**
+   * A line in the side view, (column, row) to (column, row), `width` wide, through the whole depth: cut out, its walls
+   * (the cubes within a cube of the cut) painted `wall`; or, with `tone`, painted instead of cut (a lit slit).
+   */
+  slot?: readonly { a: readonly [number, number]; b: readonly [number, number]; width: number; tone?: ModelTone; wall?: ModelTone }[];
+  /** Windows and doors: rows `from`..`to`, |x| (or |z|) <= `half`, on each face's outermost cube, sunk `recess`, painted. */
+  paint?: readonly { from: number; to: number; half: number; tone: ModelTone; faces: readonly Face[]; recess: number }[];
 }
 
-export interface PieceSet {
+/** The 3D half of a set: what the 3D board draws (board3d.ts). */
+export interface SolidSet {
   id: string;
   name: string;
+  models: Record<PieceKind, PieceModel>;
+  /** 3D colours per side and letter (hex numbers, as three takes them). */
+  palette: Record<Side, Record<ModelTone, number>>;
+  /** How much brighter than lamplit a `g` cube draws (three clamps at white). */
+  glow: number;
+  /** Degrees a knight turns from facing its opponent toward the board's middle (0: straight at the opponent). */
+  knightAngle: number;
+}
+
+/** A whole set: the 3D half and the flat board's sprites and colours. */
+export interface PieceSet extends SolidSet {
+  /** 16 x 16 sprites, letters from Tone; row 15 is the shadow. */
   sprites: Record<PieceKind, readonly string[]>;
   /** Flat board colours per side and letter (CSS colours; `d` carries its own alpha). */
   flat: Record<Side, Record<Tone, string>>;
-  /** 3D colours per side: the body and the accent (hex numbers for three). */
-  solid: Record<Side, { body: number; accent: number }>;
-  voxel: VoxelRules;
 }
 
-/** Draft 2 of draw.py, verbatim (rows 0-15; row 15 is the shadow, which the 3D board leaves to its lamp). */
-const CLASSIC_SPRITES: Record<PieceKind, readonly string[]> = {
+const CROSS_FRONT = (n: number) => Array.from({ length: n }, () => ".......bb.......");
+
+const LAMPLIGHT_MODELS: Record<PieceKind, PieceModel> = {
+  P: {
+    rows: [
+      "......bbbb......",
+      ".....bbbbbb.....",
+      ".....bbbbbb.....",
+      "......bbbb......",
+      ".......bb.......",
+      ".....tttttt.....",
+      "......bbbb......",
+      "......bbbb......",
+      "......bbbb......",
+      ".....bbbbbb.....",
+      "....tttttttt....",
+      "....bbbbbbbb....",
+      "...bbbbbbbbbb...",
+      "...bbbbbbbbbb...",
+    ],
+  },
+  R: {
+    rows: [
+      "...bbb....bbb...",
+      "...bbb....bbb...",
+      "...tttkkkkttt...",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      "....tttttttt....",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      "...bbbbbbbbbb...",
+      "...tttttttttt...",
+      "..bbbbbbbbbbbb..",
+      "..bbbbbbbbbbbb..",
+    ],
+    notch: [{ from: 0, to: 1, minR: 1.9, style: "axes", gap: 2 }],
+    paint: [{ from: 4, to: 6, half: 0.5, tone: "g", faces: ["+z", "-z", "+x", "-x"], recess: 0 }],
+  },
+  N: {
+    rows: [
+      "......b.........",
+      ".....bbt........",
+      "....bbbbt.......",
+      "...bbabbtt......",
+      "..bbbbbbbtt.....",
+      ".bbbbbbbbbtt....",
+      ".bbbbbbbbbbt....",
+      "..bb..bbbbbtt...",
+      "......bbbbbbt...",
+      "......bbbbbbt...",
+      ".....bbbbbbbbt..",
+      ".....bbbbbbbbt..",
+      "....bbbbbbbbbb..",
+      ".....tttttt.....",
+      "......bbbb......",
+      ".....bbbbbb.....",
+      "....tttttttt....",
+      "...bbbbbbbbbb...",
+      "...bbbbbbbbbb...",
+    ],
+    carve: {
+      from: 0,
+      to: 12,
+      front: [
+        "......b..b......",
+        "......bttb......",
+        "......bttb......",
+        "......bttb......",
+        "......bttb......",
+        "......bttb......",
+        "......bttb......",
+        "......bttb......",
+        "......bttb......",
+        "......bttb......",
+        ".....bbttbb.....",
+        ".....bbttbb.....",
+        ".....bbttbb.....",
+      ],
+    },
+  },
+  B: {
+    rows: [
+      ".......bb.......",
+      ".......bb.......",
+      "......bbbb......",
+      ".....bbbbbb.....",
+      ".....bbbbbb.....",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      "....bbbbbbbb....",
+      ".....bbbbbb.....",
+      "......bbbb......",
+      ".....tttttt.....",
+      "......bbbb......",
+      "......bbbb......",
+      "......bbbb......",
+      ".....tttttt.....",
+      "......bbbb......",
+      ".....bbbbbb.....",
+      "....tttttttt....",
+      "....bbbbbbbb....",
+      "...bbbbbbbbbb...",
+      "...bbbbbbbbbb...",
+    ],
+    slot: [{ a: [11.0, 3.0], b: [6.8, 7.6], width: 1.4, tone: "g" }],
+  },
+  Q: {
+    // 2026-12-05 (the coordinator's look and mine at 390): the orb is plain amber now, lit by the lamp alone, so the
+    // king's cross is the only glowing top on the board.
+    rows: [
+      ".......aa.......",
+      "......aaaa......",
+      "...t..aaaa..t...",
+      "...tt..bb..tt...",
+      "...tttttttttt...",
+      "....bbbbbbbb....",
+      ".....bbbbbb.....",
+      "......bbbb......",
+      ".....tttttt.....",
+      "......bbbb......",
+      "......bbbb......",
+      "......bbbb......",
+      ".....tttttt.....",
+      "......bbbb......",
+      ".....bbbbbb.....",
+      ".....bbbbbb.....",
+      "....bbbbbbbb....",
+      "....tttttttt....",
+      "...bbbbbbbbbb...",
+      "...bbbbbbbbbb...",
+      "...bbbbbbbbbb...",
+    ],
+    notch: [{ from: 2, to: 2, minR: 3.6, style: "wedges", n: 8, keep: 0.5 }],
+  },
+  K: {
+    rows: [
+      ".......gg.......",
+      ".......gg.......",
+      ".....gggggg.....",
+      ".....gggggg.....",
+      ".......gg.......",
+      ".......gg.......",
+      ".......bb.......",
+      "....tttttttt....",
+      "....bbbbbbbb....",
+      ".....bbbbbb.....",
+      "......bbbb......",
+      ".....tttttt.....",
+      "......bbbb......",
+      "......bbbb......",
+      "......bbbb......",
+      ".....tttttt.....",
+      "......bbbb......",
+      "......bbbb......",
+      ".....bbbbbb.....",
+      ".....bbbbbb.....",
+      "....bbbbbbbb....",
+      "....tttttttt....",
+      "...bbbbbbbbbb...",
+      "...bbbbbbbbbb...",
+      "...bbbbbbbbbb...",
+    ],
+    carve: { from: 0, to: 5, front: CROSS_FRONT(6) },
+  },
+};
+
+/**
+ * The flat board's sprites, drawn from the models' side views at 16 x 16: the same silhouettes (the pawn's ball, the
+ * rook's battlements and lit window, the horse's head with ear, amber eye and gilt crest, the mitre's lit slit, the
+ * queen's points round her amber orb, the king's lit cross), gilt bands where the models have them.
+ */
+const LAMPLIGHT_SPRITES: Record<PieceKind, readonly string[]> = {
   P: ["................",
-      "................",
       "................",
       "......oooo......",
       ".....obhbbo.....",
       ".....obbbso.....",
       "......obso......",
-      ".....oobboo.....",
+      ".....otttto.....",
+      "......obso......",
       "......obso......",
       "......obso......",
       ".....obbbso.....",
-      "....obbbbbso....",
-      "...obbbbbbbso...",
-      "..obhbbbbbbbso..",
-      "..oooooooooooo..",
-      "...dddddddddd..."],
+      "....otttttto....",
+      "....obhbbbso....",
+      "...obbbbbbbbo...",
+      "...oooooooooo...",
+      "....dddddddd...."],
   R: ["................",
-      "................",
       "..ooo.oooo.ooo..",
       "..obo.obbo.oso..",
       "..obbobbbbobso..",
+      "..otttttttttto..",
+      "....obhbbbso....",
+      "....obhggbso....",
+      "....obhggbso....",
+      "....obhbbbso....",
+      "....otttttto....",
+      "....obhbbbso....",
       "...obbbbbbbso...",
-      "....obhbbbso....",
-      "....obhbbbso....",
-      "....obhbbbso....",
-      "....obhbbbso....",
-      "....obhbbbso....",
-      "...obbbbbbbso...",
-      "...obbbbbbbso...",
+      "..otttttttttto..",
       "..obhbbbbbbbso..",
       "..oooooooooooo..",
       "...dddddddddd..."],
-  N: ["................",
-      "......oooo......",
-      ".....obbbbo.....",
-      "....obhbbbbo....",
-      "...obbbabbbso...",
-      "..obbbbbbbbso...",
-      ".obbbbbbbbbso...",
-      ".oooobbbbbbso...",
-      ".....obbbbbso...",
-      ".....obbbbso....",
-      "....obbbbbso....",
-      "....obbbbbso....",
-      "...obbbbbbbso...",
+  N: ["......oo........",
+      ".....obbo.......",
+      "....obbbtto.....",
+      "...obabbbtto....",
+      "..obbbbbbbbto...",
+      ".obbbbbbbbbbto..",
+      ".okbbbbbbbbbto..",
+      ".oooobbbbbbbto..",
+      ".....obbbbbbto..",
+      ".....obbbbbbto..",
+      "....obhbbbbbso..",
+      "....otttttto....",
+      "...obhbbbbbso...",
       "..obhbbbbbbbso..",
       "..oooooooooooo..",
       "...dddddddddd..."],
-  B: ["................",
-      ".......oo.......",
-      "......oaao......",
-      ".......oo.......",
+  B: [".......oo.......",
       "......obbo......",
-      ".....obbbbo.....",
-      "....obbbobso....",
-      "....obhobbso....",
-      "....obbbbbso....",
+      "......obbo......",
+      ".....obhbgo.....",
+      ".....obhgbo.....",
+      "....obhgbbso....",
+      "....obgbbbso....",
+      "....obhbbbso....",
       ".....obbbso.....",
       "......obso......",
-      ".....obbbso.....",
-      "...obbbbbbbso...",
-      "..obhbbbbbbbso..",
-      "..oooooooooooo..",
-      "...dddddddddd..."],
-  Q: ["................",
-      "...o...oo...o...",
-      "...oo.oaao.oo...",
-      "...obobbbbobo...",
-      "...obbbbbbbso...",
+      ".....otttto.....",
+      "......obso......",
       "....obhbbbso....",
+      "...otttttttto...",
+      "...oooooooooo...",
+      "....dddddddd...."],
+  Q: ["..o....oo....o..",
+      "..oo..oaao..oo..",
+      "..oto.oaao.oto..",
+      "..otttttttttto..",
+      "...obhbbbbbso...",
+      "....obhbbbso....",
+      ".....obhbso.....",
+      ".....otttto.....",
+      "......obso......",
+      "......obso......",
       ".....obbbso.....",
+      "....otttttto....",
+      "....obhbbbso....",
+      "...obbbbbbbso...",
+      "...oooooooooo...",
+      "....dddddddd...."],
+  K: ["......oggo......",
+      ".....oggggo.....",
+      "......oggo......",
+      "......oggo......",
+      "....otttttto....",
+      "....obhbbbso....",
       ".....obhbso.....",
       "......obso......",
-      "......obso......",
-      ".....obbbso.....",
-      "....obbbbbso....",
-      "...obbbbbbbso...",
-      "..obhbbbbbbbso..",
-      "..oooooooooooo..",
-      "...dddddddddd..."],
-  K: ["......oaao......",
-      ".....oaaaao.....",
-      "......oaao......",
-      "....oooooooo....",
-      "....obhbbbso....",
-      "...obbbbbbbso...",
-      "....obbbbbso....",
-      ".....obbbso.....",
+      ".....otttto.....",
       "......obso......",
       "......obso......",
       ".....obbbso.....",
-      "....obbbbbso....",
-      "...obbbbbbbso...",
-      "..obhbbbbbbbso..",
-      "..oooooooooooo..",
-      "...dddddddddd..."],
+      "....otttttto....",
+      "...obhbbbbbso...",
+      "...oooooooooo...",
+      "....dddddddd...."],
 };
 
-/** The set every match uses today (cream for White, walnut for Black). */
-export const CLASSIC_SET: PieceSet = {
-  id: "classic",
-  name: "Cream and walnut",
-  sprites: CLASSIC_SPRITES,
+/** The set every match uses: Lamplight, vellum for White and ink-navy for Black. */
+export const LAMPLIGHT_SET: PieceSet = {
+  id: "lamplight",
+  name: "Lamplight",
+  models: LAMPLIGHT_MODELS,
+  palette: {
+    white: { b: 0xefe2c4, t: 0xc8913a, a: 0xf2a541, k: 0x3b4489, w: 0xfffaf0, g: 0xffb54d },
+    black: { b: 0x2d3778, t: 0xd8a24c, a: 0xf2a541, k: 0x10132e, w: 0xf3e9d2, g: 0xffb54d },
+  },
+  glow: 2.3,
+  knightAngle: 50,
+  sprites: LAMPLIGHT_SPRITES,
   flat: {
-    white: { o: "#14183a", b: "#f3e9d2", h: "#fffaf0", s: "#cdb791", a: "#f2a541", d: "#14183a6e" },
-    black: { o: "#0d0f24", b: "#5f3a22", h: "#9a6338", s: "#3d2414", a: "#f2a541", d: "#14183a6e" },
-  },
-  solid: {
-    white: { body: 0xf3e9d2, accent: 0xf2a541 },
-    black: { body: 0x6a4127, accent: 0xf2a541 },
-  },
-  voxel: {
-    // chess3d.html FLAT and the knight's depth: thick at the neck (5 layers), 3 at the muzzle and the ears.
-    flat: { N: { from: 0, to: 8, layers: 5, narrowLayers: 3, narrowColMax: 4, narrowRowMax: 1 }, K: { from: 0, to: 2, layers: 2 } },
-    notch: { R: { rows: [2, 3], n: 4 }, Q: { rows: [1, 2], n: 8 } },
+    white: { o: "#14183a", b: "#efe2c4", h: "#fffaf0", s: "#c9b48a", t: "#c8913a", a: "#f2a541", g: "#ffd27a", k: "#3b4489", d: "#14183a6e" },
+    black: { o: "#070918", b: "#2d3778", h: "#4655a6", s: "#1b2152", t: "#d8a24c", a: "#f2a541", g: "#ffd27a", k: "#10132e", d: "#14183a6e" },
   },
 };
+
+/** The set the boards draw (ChessBoard, PieceSprite and the 3D board's default). */
+export const PIECE_SET: PieceSet = LAMPLIGHT_SET;
 
 /** Every set by id (earnable sets join here: TG 37054). */
-export const PIECE_SETS: Readonly<Record<string, PieceSet>> = { classic: CLASSIC_SET };
+export const PIECE_SETS: Readonly<Record<string, PieceSet>> = { lamplight: LAMPLIGHT_SET };
 
 /** The board: wood squares on a navy frame (styles.css --photo-b / --photo-a, --navy, --line, --panel). */
 export const BOARD_COLOURS = {

@@ -145,7 +145,8 @@ describe("RECENT rows: time, kinds, count, state, status, ms", () => {
 
   it("every kind that rings has words", () => {
     const words = WEBHOOK_KINDS.map(kindWords);
-    expect(words).toEqual(["mention", "card mention", "card assigned", "challenge", "its move", "its turn at a table"]);
+    // `message` since 2026-12-05 (every message rings): "room message ×9" in RECENT.
+    expect(words).toEqual(["mention", "card mention", "card assigned", "challenge", "its move", "its turn at a table", "room message"]);
   });
 });
 

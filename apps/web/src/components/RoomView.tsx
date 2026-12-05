@@ -17,9 +17,10 @@
 // when this room is drawn (tour/tour-store.ts roomReady).
 // HEX-ARENA-SPEC (2026-12-05): a table's page adds ARENA | STORY under the header (TableSplit): the hex arena
 // (arena/ArenaPanel.tsx) and this chat, side by side from 1280 px while an arena plays, the turn strip on the STORY.
-import type { Invite, Room, RoomMember } from "@commons/shared";
+// PHASE3-SPEC M1 (2026-12-05): + INVITE moved to InviteButton.tsx and says what a new link will be (7 days, 25 uses)
+// before MAKE LINK makes it; the ⚙ / ⋯ menus hold INVITES… (RoomInvites.tsx: the room's links with REVOKE).
+import type { Room, RoomMember } from "@commons/shared";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api } from "../api/client";
 import { DmTitle } from "./DmList";
 import { NotificationBell } from "./NotificationBell";
 import { RoomMenu } from "./RoomDelete";
@@ -35,83 +36,13 @@ import { diceShown } from "./tabletop-rules";
 import { RoomChat } from "./RoomChat";
 import { PopOutButton, PoppedOut, useFloatChat } from "./FloatingChat";
 import { RoomAboutStrip, WelcomeNote } from "./RoomAbout"; // start here (2026-12-04)
-import { slowDownOr } from "./block-words"; // refusals ticket (2026-12-05)
 import { tourStore } from "../tour/tour-store"; // the first-time tour (2026-12-05)
 // HEX-ARENA-SPEC (2026-12-05): the arena on a table's page.
 import { ArenaPanel, playerNames } from "../arena/ArenaPanel";
 import { ArenaContext } from "../arena/ArenaLine";
 import { turnStrip } from "../arena/arena-model";
 import { useTable } from "../arena/use-table";
-
-/** Header button: make an invite link and show it with a copy button. One link per click (default: no expiry, no use cap). */
-function InviteButton({ roomId }: { roomId: string }) {
-  const [invite, setInvite] = useState<Invite>();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const [copied, setCopied] = useState(false);
-  const link = invite ? `${location.origin}/invite/${invite.code}` : "";
-  const wrap = useRef<HTMLSpanElement>(null);
-  // Test crew run 3 (UX 51): Escape and a click or tap outside close it, as the bell and the ⚙ menu do.
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("mousedown", away);
-    document.addEventListener("touchstart", away);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("touchstart", away); document.removeEventListener("keydown", esc); };
-  }, [open]);
-
-  async function make() {
-    setOpen(true);
-    if (invite) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      setInvite(await api.createInvite(roomId));
-    } catch (e) {
-      setError(slowDownOr(e, "Couldn't make an invite.")); // refusals ticket (2026-12-05): a bare "Slow down" says how long
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* clipboard blocked: the link is selectable */ }
-  }
-
-  return (
-    <span className="invite-wrap" ref={wrap}>
-      {/* Repair (2026-12-02): on a narrow phone the word goes (the button reads "+", its name stays), so the room's name
-          keeps at least 12 characters of the header (PublicRooms.css). */}
-      <button type="button" className="voice invite-btn pix" onClick={() => (open ? setOpen(false) : void make())} aria-expanded={open} aria-label="Invite people" title="Invite people"
-        data-tour="room.invite">
-        + <span className="invite-word">INVITE</span>
-      </button>
-      {open && (
-        <div className="invite-pop" role="dialog" aria-label="Invite link">
-          {busy && <span className="pix muted">MAKING LINK…</span>}
-          {error && <span className="compose-error" role="alert">{error}</span>}
-          {invite && (
-            <>
-              <span className="pix muted">SEND THIS LINK</span>
-              <input className="invite-link" readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
-              <div className="row">
-                <button type="button" className="send pix" onClick={() => void copy()}>{copied ? "COPIED" : "COPY"}</button>
-                <button type="button" className="iconbtn" onClick={() => setOpen(false)} aria-label="Close">✕</button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-    </span>
-  );
-}
+import { InviteButton } from "./InviteButton"; // PHASE3-SPEC M1 (2026-12-05): its own file
 
 export interface RoomViewProps {
   room: Room;
@@ -129,9 +60,11 @@ export interface RoomViewProps {
   onLeft?: (roomId: string) => void;
   /** Start here (2026-12-04): the owner's or a mod's ABOUT & WELCOME save answered this Room (the page takes its text). */
   onAbout?: (room: Room) => void;
+  /** Every message rings (2026-12-05): my NOTIFY ME choice answered this Room (the page takes its `myNotify`). */
+  onNotify?: (room: Room) => void;
 }
 
-export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility, onLeft, onAbout }: RoomViewProps) {
+export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility, onLeft, onAbout, onNotify }: RoomViewProps) {
   const files = useAppFiles();
   const addPictures = useRef<((list: ArrayLike<File>) => void) | undefined>();
   // Floating chat: while this room's chat is in the floating chat, the page shows a note in its place (no composer here,
@@ -176,9 +109,10 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
         )}
         {!room.dm && room.myRole !== "guest" && <InviteButton roomId={room.id} />}
         {!room.dm && room.myRole === "owner" && onDeleted && (
-          <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} visibility={room.visibility} onVisibility={onVisibility} onAbout={onAbout} />
+          <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} visibility={room.visibility} onVisibility={onVisibility} onAbout={onAbout} meId={meId}
+            notify={room.myNotify ?? "all"} onNotify={onNotify} />
         )}
-        {!room.dm && room.myRole !== "owner" && onLeft && <RoomOptions room={room} onLeft={onLeft} onAbout={onAbout} />}
+        {!room.dm && room.myRole !== "owner" && onLeft && <RoomOptions room={room} onLeft={onLeft} onAbout={onAbout} meId={meId} onNotify={onNotify} />}
         <PopOutButton roomId={room.id} />
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{members.length}</span> ☺

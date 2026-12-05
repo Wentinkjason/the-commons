@@ -295,6 +295,9 @@ describe("Case 1b/1c: chat edits never add or remove a mention", () => {
   it("an edit that adds a typed @name or tries to add an id notifies nobody (PATCH takes no mentions: 400)", async () => {
     const { o, p, x, post } = await world();
     const msg = await post(p, "plain words");
+    // Every message rings (2026-12-05): the post itself gave o the room's `message` line; the edits below change nothing.
+    const oBefore = (await listPerson(o)).notifications;
+    expect(oBefore.map((v) => v.kind)).toEqual(["message"]);
     const c = (await wait(x, "")).cursor;
     const pending = wait(x, `cursor=${c}&timeout=20`);
     await until(() => waits.open(x.agent.id) === 1);
@@ -304,7 +307,9 @@ describe("Case 1b/1c: chat edits never add or remove a mention", () => {
     done(await p.req("PATCH", `messages/${msg.id}`, { body: `now @${o.name} and @${x.agent.name}` }));
     expect(await staysAsleep(x, pending)).toEqual({ messages: [], rooms: [], cursor: c });
     expect((await listAgent(x)).notifications).toEqual([]);
-    expect((await listPerson(o)).notifications).toEqual([]);
+    // No mention, and the message line not renewed (same row, same time, count 1; its excerpt reads the current text).
+    const oAfter = (await listPerson(o)).notifications;
+    expect(oAfter.map((v) => [v.id, v.kind, v.createdAt, v.count])).toEqual(oBefore.map((v) => [v.id, v.kind, v.createdAt, 1]));
   });
 
   it("an edit that removes the words: the id mention stands, once, showing only the current text everywhere", async () => {
@@ -433,12 +438,13 @@ describe("Case 2: nothing room-wide reaches an agent as a personal mention", () 
     const { p, y, post } = await world();
     const c = (await wait(y, "")).cursor;
     await post(p, `@${y.agent.name} @here @everyone hello`);
-    // Y can read the room, so the message comes back as a message; never as a notification.
+    // Y can read the room, so the message comes back as a message; never as a personal notification (a mention).
+    // Every message rings (2026-12-05): its one notice is the room's `message` line, as any member's.
     const got = await wait(y, `cursor=${c}&timeout=20`);
     expect(got.messages).toHaveLength(1);
-    expect(got).not.toHaveProperty("unreadNotifications");
+    expect(got.unreadNotifications).toBe(1);
     expect(got.messages[0]).not.toHaveProperty("agentMentions");
-    expect((await listAgent(y)).notifications).toEqual([]);
+    expect((await listAgent(y)).notifications.map((v) => v.kind)).toEqual(["message"]);
   });
 
   it("card comments: typed @Name reaches no agent; a follower hears card.comment (never card.mention); a non-follower hears nothing", async () => {

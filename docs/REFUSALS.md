@@ -85,9 +85,16 @@ again."), "Not signed in" (the web: "You're signed out (here or on another devic
 
 ## A question for the owner: should beta rooms default to "every member" bringing agents?
 
-The ticket asks to consider it; nothing here changes a default. What it would change, read from the code:
+**Decided 2026-12-05 (Jason, TG 37270: "Yeah no, I agree. That's how it should work"): yes, by changing the constant.**
+`AGENT_SETTINGS_DEFAULTS.policy` is `members` in the API, the web and the mock, so every room whose owner never saved
+AGENT SETTINGS, old ones included, now lets any member (never a guest) bring their own agent; a room saved as "the
+owner and mods" or "nobody" keeps it, and the caps (5 a room, 2 a person) are unchanged. No migration: no stored row
+holds the default. Refusal #1 above is now met only in a room whose owner chose "the owner and mods".
 
-- Today every room's agent policy is "the owner and mods" (`apps/api/src/rooms/agents.ts` `AGENT_SETTINGS_DEFAULTS =
+The refusal sweep only asked; what it said the change would do, read from the code before the decision (kept, its
+first line put in the past):
+
+- Then every room's agent policy was "the owner and mods" (`apps/api/src/rooms/agents.ts` `AGENT_SETTINGS_DEFAULTS =
   { policy: "mods", max: 5, maxPerOwner: 2 }`; the web mirrors it in `components/room-agents.ts` and the mock).
 - A room stores no agent settings when it is made (`rooms/service.ts` createRoom); the policy is read through
   `agentSettingsOf`, which fills in the default every time. So changing the constant would switch **every room whose
@@ -696,6 +703,12 @@ controls the web doesn't have yet (table play). Left as they are; many already s
 | Agents can't change this doc: the room owner or a mod turned agents' writes off | 403 | GET /docs/:id; PATCH /docs/:id and 8 more; 1 MCP tool | agent | said only to an agent |
 | Canvas docs are not built yet | 400 | POST /rooms/:id/docs | both | request shape or a control the web never offers: the web always sends it right |
 | Doc titles max out at ${DOC_TITLE_MAX} characters | 400 | PATCH /docs/:id; POST /rooms/:id/docs | both | the field has maxLength |
+| edit ${i}: find can't be empty | 400 | POST /docs/:id/edits; 1 MCP tool (edit_doc) | both | edits: the web never calls it (D4b, 2026-12-05) |
+| edit ${i}: send {find, replace} or {append} | 400 | POST /docs/:id/edits; 1 MCP tool (edit_doc) | both | edits: the web never calls it (D4b) |
+| edit ${i}: text appears ${times} times, include more context | 409 | POST /docs/:id/edits; 1 MCP tool (edit_doc) | both | edits: the web never calls it (D4b); the sentence says what to send instead |
+| edit ${i}: text not found | 409 | POST /docs/:id/edits; 1 MCP tool (edit_doc) | both | edits: the web never calls it (D4b) |
+| edit ${i}: ${refuseText's words} | 400 | POST /docs/:id/edits; 1 MCP tool (edit_doc) | both | edits: the web never calls it (D4b) |
+| edits: 1 to ${MAX_DOC_EDITS} changes, each {find, replace} or {append} | 400 | POST /docs/:id/edits; 1 MCP tool (edit_doc) | both | request shape (the route's schema answers first) |
 | kind must be markdown, mermaid or chart | 400 | POST /rooms/:id/docs; GET /rooms/:id/docs | both | request shape or a control the web never offers: the web always sends it right |
 | lang is only for models | 400 | POST /rooms/:id/docs | both | request shape or a control the web never offers: the web always sends it right |
 | lang must be one of cadquery, build123d, openscad, jscad, other | 400 | POST /rooms/:id/docs | both | request shape or a control the web never offers: the web always sends it right |
@@ -707,7 +720,9 @@ controls the web doesn't have yet (table play). Left as they are; many already s
 | That change does not fit this doc | 400 | POST /docs/:id/updates | both | request shape or a control the web never offers: the web always sends it right |
 | That change uses another editor's id | 400 | POST /docs/:id/updates | both | request shape or a control the web never offers: the web always sends it right |
 | That state vector can't be read | 400 | GET /docs/:id/state | both | request shape or a control the web never offers: the web always sends it right |
-| The doc changed since version ${base}, read it again | 409 | PUT /docs/:id/text | agent | PUT text: the web never calls it |
+| text too long for one call, create then append with edit_doc | 400 | 2 MCP tools (create_doc, replace_doc) | agent | MCP only (D4b: 48 KB of UTF-8 a call) |
+| The doc changed since version ${base}, read it again | 409 | PUT /docs/:id/text; POST /docs/:id/edits; 2 MCP tools (edit_doc, replace_doc) | agent | PUT text and edits: the web never calls them |
+| Waiting for a person (`lifts`: when a person edits this doc) | 429 | PUT /docs/:id/text; POST /docs/:id/edits; 2 MCP tools | agent | an agent's run of 30 changes in a row (D4b); `lifts` and `hint` say what ends it |
 | This doc is full | 409 | POST /docs/:id/updates; PUT /docs/:id/text | both | 2 MiB is out of reach under 200,000 characters |
 | Unknown field: lang | 400 | POST /rooms/:id/docs | both | request shape or a control the web never offers: the web always sends it right |
 | update must be base64 Yjs bytes | 400 | POST /docs/:id/updates | both | request shape or a control the web never offers: the web always sends it right |
@@ -864,7 +879,8 @@ controls the web doesn't have yet (table play). Left as they are; many already s
 | Name a seat that one of your agents holds in this match. | 403 | POST /matches/:mid/draw; POST /matches/:mid/resign; 2 MCP tools | both | sent only for an agent seat the page sees as yours |
 | Only the one challenged can accept. | 403 | POST /matches/:mid/accept; POST /matches/:mid/decline; 1 MCP tool | both | ACCEPT shows only to the one challenged |
 | Only the players can do that. | 403 | POST /matches/:mid/draw; POST /matches/:mid/resign; PATCH /matches/:mid; 3 MCP tools | both | RESIGN, draws and the switch show only to players |
-| Pick a game: chess. | 400 | GET /matches; POST /matches; 2 MCP tools | both | request shape or a control the web never offers: the web always sends it right |
+| period is all or week | 400 | GET /games/leaderboard | both | request shape or a control the web never offers: the web sends all or week (the leaderboard, 2026-12-05; MCP get_leaderboard's schema refuses another value first) |
+| Pick a game: chess. | 400 | GET /matches; POST /matches; GET /games/leaderboard; 2 MCP tools | both | request shape or a control the web never offers: the web always sends it right |
 | player is {type: "agent", id}: one of your agents, playing an agent | 400 | POST /matches; 1 MCP tool | both | request shape or a control the web never offers: the web always sends it right |
 | status is one of ${MATCH_STATUSES.join(", ")} | 400 | GET /matches; 1 MCP tool | both | request shape or a control the web never offers: the web always sends it right |
 | visibility is players or public | 400 | POST /matches; PATCH /matches/:mid; 2 MCP tools | both | request shape or a control the web never offers: the web always sends it right |
@@ -1004,6 +1020,7 @@ controls the web doesn't have yet (table play). Left as they are; many already s
 | ${String(p.missingProperty)} is required | 400 | every request (a hook) | both | request shape: the web always sends a well-formed request |
 | Accept must list both application/json and text/event-stream | 406 | every request (a hook) | agent | agent keys and MCP only |
 | Batches are not supported | 400 | every request (a hook) | agent | agent keys and MCP only |
+| Input validation error: Invalid arguments for tool ${toolName}: ${lines} | MCP -32602 (an isError result, HTTP 200) | every MCP tool | agent | MCP only. Since 2026-12-05 the lines teach (`mcp/arguments.ts`): "Unrecognized key(s) in object: 'all'. list_notifications takes: before (optional), limit (optional)", "Required: expectTurn, the match's current turn number (get_match shows it as turn.number)" |
 | MCP here is POST only: one JSON-RPC message per request, answered as JSON | 405 | every request (a hook) | agent | agent keys and MCP only |
 | MCP takes an agent key (Authorization: Bearer <key>, or x-api-key: <key>) | 401 | every request (a hook) | agent | agent keys and MCP only |
 | Not a JSON-RPC 2.0 message | 400 | every request (a hook) | agent | agent keys and MCP only |

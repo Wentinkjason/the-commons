@@ -23,6 +23,9 @@
 //      answer 404 for a room deleted since the caller's membership check. Room delete repair (2026-12-02, verifier):
 //      editMessage, deleteMessage, setReaction and createInvite take shareRoom (FOR KEY SHARE) first too, and nothing
 //      else ranked, so a delete committing after their membership check stops them instead of being written past.
+//      PHASE3-SPEC M1 (2026-12-05, rooms/invites.ts): revokeInvite likewise: shareRoom first (a mute, a role change and a
+//      ban hold the room FOR UPDATE, so none commits mid-revoke), the caller's member row read again plainly, then one
+//      UPDATE of its invites row (a single row, outside the chain, as a ban's cancelled codes), then the audit row.
 //      PHASE3-SPEC B1 (2026-12-02, chat/system-lines.ts): hideMessage takes shareRoom (FOR KEY SHARE) first and nothing
 //      else ranked, as editMessage; postSystemLine takes shareRoom first, as postMessage, then steps 2-3 below.
 //      Public rooms (2026-12-02, rooms/public.ts): setRoomVisibility locks the room FOR UPDATE (lockRoom), and
@@ -147,7 +150,9 @@
 //   5. WEBHOOK-SPEC W1 (2026-12-04, webhooks/queue.ts): an agent's webhook rows come after everything, step-4 rows
 //      included. A transaction whose notification rows ring (addressMembers' created rows, renewTurnNotice's new turn
 //      row among them) ends with queueWebhookNotices: its agent_webhooks rows FOR UPDATE in one statement by ascending agent id
-//      (the agents row joined, not locked), then each one's pending agent_webhook_notices row. Every writer of an
+//      (the agents row joined, not locked), then each one's pending agent_webhook_notices row. ONE call a transaction:
+//      postMessage (every message rings, 2026-12-05) writes its mentions with `queue: false` and its `message` rows, then
+//      queues all of them at once, so two agents are never held in two statements (core/lock-order.test.ts). Every writer of an
 //      agent's pending notice holds its agent_webhooks row first: the queue, the sender's claim (FOR UPDATE SKIP LOCKED,
 //      so it never waits) and its record (that one row FOR UPDATE, then notices, then the owner's paused notification
 //      and audit rows), the stale-send sweep (SKIP LOCKED), the owner's routes (the agent row FOR KEY SHARE, step 2,
@@ -195,7 +200,10 @@
 // rows only; a reset by code takes its password_resets row first (the conditional UPDATE), then the person's users row,
 // then their sessions rows; making a code deletes and inserts password_resets rows. Each then writes only audit rows.
 // Nothing holding a users or sessions row waits on a password_resets row, and none of them touches a step 1-3 row
-// (core/lock-order.test.ts "passwords and sessions"). A new
+// (core/lock-order.test.ts "passwords and sessions"). Operations (2026-12-05, ops/operators.ts): an operator's grant
+// and revoke are one conditional UPDATE of the person's users row, then its audit row; the visit counter's daily totals
+// (ops/visits.ts) are one INSERT ... ON CONFLICT on site_day_counts in no transaction, a table nothing else touches
+// (core/lock-order.test.ts "an operator's grant and revoke"). A new
 // transaction that touches member, agent-standing or agent rows joins the chain here and gets a line in
 // core/lock-order.test.ts.
 import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";
@@ -386,7 +394,11 @@ export function toRoomMember(m: MemberRow, profile: Profile): RoomMember {
     ...(profile.author.ownerId !== undefined ? { ownerId: profile.author.ownerId } : {}), // run 3, UX 38
     ...(avatar ? { avatar } : {}),
     ...(m.memberType === "agent"
-      ? { agent: { ...(profile.author.modelLabel ? { modelLabel: profile.author.modelLabel } : {}), ...agentPerms(m) } }
+      ? { agent: {
+        ...(profile.author.modelLabel ? { modelLabel: profile.author.modelLabel } : {}), ...agentPerms(m),
+        // Every message rings (2026-12-05, rooms/notify.ts): its owner turned this room down to mentions only for it.
+        ...(m.notify === "mentions" ? { notify: "mentions" as const } : {}),
+      } }
       : {}),
   };
 }

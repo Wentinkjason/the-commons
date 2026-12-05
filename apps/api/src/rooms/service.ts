@@ -27,9 +27,13 @@
 // never made owner (409 `Lift their mute first`); acceptInvite reads the bar after its room read (a suspended or banned
 // person is 403, no use taken), refuses a revoked code (410) and seats from the saved seat; getRoom fills a person's
 // myStanding (moderation/*.test.ts).
+// PHASE3-SPEC M1, invites (2026-12-05, the owner's decision 5 of 2026-12-04, TG 37223): createInvite gives a code with no
+// maxUses 25 uses and with no expiresIn 7 days; the list and REVOKE are rooms/invites.ts, whose inviteStatus is the one
+// rule inviteValid reads (rooms/invites.test.ts).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
+  INVITE_DEFAULT_SECONDS, INVITE_DEFAULT_USES, INVITE_SENTENCES,
   MOD_SENTENCES, NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_DESCRIPTION_MAX, ROOM_NAME_MAX, nameCharsProblem,
   type Actor, type AgentScope, type MyAgentGrant, type Invite, type InvitePreview, type Room, type RoomKind, type RoomMember, type RoomRole, type RoomSummary, type RoomVisibility,
 } from "@commons/shared";
@@ -48,6 +52,7 @@ import { announceReleased, releaseSeat } from "../boards/release.js";
 import { announceDropped, dropMember } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 import { agentPerms, assertNotMuted, openMute, visibleSql } from "../core/access.js";
 import { barFor, standingOf, takeSavedSeat } from "../moderation/seats.js";
+import { inviteStatus } from "./invites.js"; // M1 (2026-12-05): the invite list's one status rule
 import { nowOf, stamp } from "../core/clock.js";
 import { reservePersonWrite } from "../core/limits.js";
 
@@ -63,8 +68,8 @@ export function roomNameProblem(name: string): string | null {
   const p = nameCharsProblem(name);
   return p === NAME_BAD_CHARS || p === NAME_BLANK_CHARS ? `Room ${p[0].toLowerCase()}${p.slice(1)}` : null;
 }
-export const INVITE_GONE = "That invite has expired or been used up";
-const INVITE_NOT_FOUND = "That invite doesn't exist";
+export const INVITE_GONE = INVITE_SENTENCES.gone;
+const INVITE_NOT_FOUND = INVITE_SENTENCES.notFound;
 
 // Messages after my read marker, not mine, not deleted. Row comparison on (created_at, id) matches the
 // message-page order exactly, so "read up to X" and "page before X" agree even when timestamps tie.
@@ -149,6 +154,8 @@ function toSummary(room: RoomRow, member: MemberRow, unread: number, tableId?: s
     ...(member.lastReadMessageId ? { lastReadMessageId: member.lastReadMessageId } : {}),
     ...(grant ? { myGrant: grant } : {}),
     ...(welcome ? { welcome } : {}),
+    // Every message rings (2026-12-05, rooms/notify.ts): my own bell setting, only when turned down (never in a DM).
+    ...(member.notify === "mentions" && !isDm(room) ? { myNotify: "mentions" as const } : {}),
   };
 }
 
@@ -250,18 +257,33 @@ export async function listMembers(ctx: Ctx, actor: Actor, roomId: string): Promi
 
 // ---------------------------------------------------------------- invites
 
-const toInvite = (i: typeof invites.$inferSelect): Invite => ({
-  code: i.code,
-  roomId: i.roomId,
-  ...(i.maxUses != null ? { maxUses: i.maxUses } : {}),
-  uses: i.uses,
-  ...(i.expiresAt ? { expiresAt: i.expiresAt.toISOString() } : {}),
-});
+/** A code just made: active, valid, made now (M1 2026-12-05: `createdAt`, `status`, `valid` beside the limits). */
+function toInvite(i: typeof invites.$inferSelect, now: Date): Invite {
+  const status = inviteStatus(i, now);
+  return {
+    code: i.code,
+    roomId: i.roomId,
+    ...(i.maxUses != null ? { maxUses: i.maxUses } : {}),
+    uses: i.uses,
+    ...(i.expiresAt ? { expiresAt: i.expiresAt.toISOString() } : {}),
+    createdAt: now.toISOString(),
+    status,
+    valid: status === "active",
+  };
+}
 
-/** MC-A2: a revoked code (a ban cancels the codes its person made) reads as used up: accept 410, preview valid: false. */
-const inviteValid = (i: typeof invites.$inferSelect, now: Date) =>
-  i.revokedAt == null && (i.expiresAt == null || i.expiresAt.getTime() > now.getTime()) && (i.maxUses == null || i.uses < i.maxUses);
+/**
+ * MC-A2: a revoked code (a ban cancels the codes its person made) reads as used up: accept 410, preview valid: false.
+ * M1 (2026-12-05): one rule with the invite list's status (rooms/invites.ts inviteStatus), and REVOKE revokes too.
+ */
+const inviteValid = (i: typeof invites.$inferSelect, now: Date) => inviteStatus(i, now) === "active";
 
+/**
+ * POST /rooms/:id/invites. PHASE3-SPEC M1, the owner's decision 5 of 2026-12-04 (PLAN.md TG 37223): a code made without
+ * `maxUses` gets INVITE_DEFAULT_USES (25), without `expiresIn` INVITE_DEFAULT_SECONDS (7 days). Explicit values inside the
+ * route's limits (1..1000 uses, 60 s..30 days) are kept as asked. Codes already in the database are left as they are.
+ * This is the only writer of room codes (no MCP tool, cli or template makes one; cli/invite.ts makes site invites).
+ */
 export async function createInvite(
   ctx: Ctx, actor: Actor, roomId: string, input: { maxUses?: number; expiresIn?: number }, meta: RequestMeta,
 ): Promise<Invite> {
@@ -272,7 +294,9 @@ export async function createInvite(
   if (isDm(room)) throw new HttpError(403, "A direct message can't have more people");
   if (actor.type !== "user") throw new HttpError(403, "Only people can create invites for now"); // invites.created_by -> users
   const code = randomBytes(9).toString("base64url"); // 12 chars, 72 bits
-  const expiresAt = input.expiresIn ? new Date(nowOf(ctx).getTime() + input.expiresIn * 1000) : null;
+  const made = nowOf(ctx);
+  const expiresAt = new Date(made.getTime() + (input.expiresIn ?? INVITE_DEFAULT_SECONDS) * 1000); // M1: 7 days unless asked
+  const maxUses = input.maxUses ?? INVITE_DEFAULT_USES; // M1: 25 uses unless asked
   const slot = reservePersonWrite(ctx, actor, "invites"); // decision 9 (2026-12-04): PERSON_LIMITS.invitesPerHour
   const inv = await ctx.db.transaction(async (tx) => {
     // Room delete repair (2026-12-02, verifier): the room FOR KEY SHARE first (LOCK ORDER step 1; the invite's foreign
@@ -284,12 +308,12 @@ export async function createInvite(
     await assertNotMuted(tx, roomId, actor, nowOf(ctx));
     const [inv] = await tx
       .insert(invites)
-      .values({ code, roomId, createdBy: actor.id, maxUses: input.maxUses ?? null, expiresAt })
+      .values({ code, roomId, createdBy: actor.id, maxUses, expiresAt })
       .returning();
     await audit(tx, ctx, actor, "invite.create", meta, roomId, `invite:${code}`);
     return inv;
   }).catch(slot.failed);
-  return toInvite(inv);
+  return toInvite(inv, made);
 }
 
 /** Public preview (no session needed): holding the code is what lets you see the room's name. */

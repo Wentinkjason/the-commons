@@ -25,7 +25,7 @@ import type { Board3D } from "./board3d";
 import { isLightSquare, squaresInOrder, stepSquare } from "./board-math";
 import { checkSquare, lastMoveOf, piecesOf, squareWords } from "./chess-view";
 import { confirmWords, movesBetween, promotionWord, targetsFrom } from "./move-input";
-import { CLASSIC_SET, type PieceSet, type Side } from "./pieces";
+import { PIECE_SET, type PieceSet, type Side } from "./pieces";
 import { PieceSprite } from "./PieceSprite";
 import { browserStore, readBoardMode, writeBoardMode, type BoardMode } from "./view-pref";
 import { enterFullscreen, exitFullscreen, fullscreenAvailable, fullscreenElement, onFullscreenChange } from "./fullscreen";
@@ -70,7 +70,7 @@ function useMedia(query: string): boolean {
   return v;
 }
 
-export function ChessBoard({ fen, moves, check, bottom, moveAs, onMove, set = CLASSIC_SET, aside }: ChessBoardProps) {
+export function ChessBoard({ fen, moves, check, bottom, moveAs, onMove, set = PIECE_SET, aside }: ChessBoardProps) {
   const webgl = useMemo(() => (typeof document === "undefined" ? false : webgl2Available()), []);
   const [mode, setMode] = useState<BoardMode>(() => readBoardMode(browserStore(), webgl));
   const reduced = useMedia("(prefers-reduced-motion: reduce)");

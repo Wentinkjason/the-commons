@@ -9,8 +9,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
-  AGENT_LIMITS, AgentLimits, RateLimitError, RUN_IDLE_MS, SLOW_DOWN, WAITING_FOR_A_PERSON, WAITING_RETRY_SEC,
-  trailingAgentPosts,
+  AGENT_LIMITS, AgentLimits, RateLimitError, RUN_IDLE_MS, SLOW_DOWN, WAITING_FOR_A_PERSON, WAITING_LIFTS, WAITING_RETRY_SEC,
+  trailingAgentPosts, tripOf, waitingHint,
 } from "./limits.js";
 import { HttpError } from "../errors.js";
 import { testDb } from "../testing/db.js";
@@ -43,7 +43,7 @@ describe("core/limits.ts: the Rate limits table", () => {
   it("registers every number in the spec's table, the two A4a/A4b enforce included", () => {
     expect(AGENT_LIMITS).toEqual({
       writesPerAgentRoomPerMin: 10, writesPerAgentRoomPerDay: 500, writesPerAgentPerMin: 30,
-      writesPerOwnerRoomPerMin: 15, writesPerOwnerPerMin: 45, writesPerRoomPerMin: 30, postsInARow: 8,
+      writesPerOwnerRoomPerMin: 15, writesPerOwnerPerMin: 45, writesPerRoomPerMin: 30, postsInARow: 15, // 8 before 2026-12-05
       reactionsPerAgentPerMin: 30, callsPerAgentPerMin: 300, waitsPerAgent: 2, socketsPerAgent: 3,
     });
     expect(Object.isFrozen(AGENT_LIMITS)).toBe(true);
@@ -133,12 +133,13 @@ describe("core/limits.ts: the Rate limits table", () => {
     limits.write({ agentId: randomUUID(), ownerId: randomUUID(), roomId: randomUUID(), kind: "edit" });
   });
 
-  it("agent posts in a row: 8, then 429 'Waiting for a person' until a person posts; edits don't count", () => {
+  // 2026-12-05 (the owner in Ren's Place): the default is 15 (was 8); a room's own number comes in as `inARow`.
+  it("agent posts in a row: 15 by default, then 429 'Waiting for a person' until a person posts; edits don't count", () => {
     const { clock, limits } = clocked();
     const roomId = randomUUID();
     const one = { agentId: randomUUID(), ownerId: randomUUID(), roomId };
     const two = { agentId: randomUUID(), ownerId: randomUUID(), roomId };
-    for (let i = 0; i < 8; i++) limits.write({ ...(i % 2 ? two : one), kind: "post" });
+    for (let i = 0; i < 15; i++) limits.write({ ...(i % 2 ? two : one), kind: "post" });
     limits.write({ ...one, kind: "edit" }); // an edit is not a post
     const e = refusal(() => limits.write({ ...one, kind: "post" }));
     expect(e.message).toBe(WAITING_FOR_A_PERSON);
@@ -152,14 +153,57 @@ describe("core/limits.ts: the Rate limits table", () => {
     for (let i = 0; i < 8; i++) limits.write({ ...one, roomId: randomUUID(), kind: "post" });
   });
 
+  it("the room's own number (2026-12-05): `inARow` wins over the table; the run's first refusal is the trip, once", () => {
+    const { limits } = clocked();
+    const roomId = randomUUID();
+    const agent = () => ({ agentId: randomUUID(), ownerId: randomUUID(), roomId });
+    for (let i = 0; i < 3; i++) limits.write({ ...agent(), kind: "post", inARow: 3 });
+    const first = refusal(() => limits.write({ ...agent(), kind: "post", inARow: 3 }));
+    expect(first.message).toBe(WAITING_FOR_A_PERSON);
+    expect(tripOf(first)).toEqual({ run: "room", inARow: 3 });
+    expect(first.body).toEqual({ lifts: WAITING_LIFTS.room, hint: waitingHint("room", 3), retryAfter: WAITING_RETRY_SEC });
+    expect(JSON.stringify(first.body)).not.toContain("trip"); // never in an answer
+    const again = refusal(() => limits.write({ ...agent(), kind: "post", inARow: 3 }));
+    expect(tripOf(again)).toBeUndefined(); // the same run: no second line
+    expect(again.body).toEqual(first.body);
+    // The room's number raised: posts land again, and reaching the new number is a new trip.
+    for (let i = 0; i < 2; i++) limits.write({ ...agent(), kind: "post", inARow: 5 });
+    expect(tripOf(refusal(() => limits.write({ ...agent(), kind: "post", inARow: 5 })))).toEqual({ run: "room", inARow: 5 });
+    // A person's post lifts it; the next run trips again.
+    limits.personPosted(roomId);
+    for (let i = 0; i < 5; i++) limits.write({ ...agent(), kind: "post", inARow: 5 });
+    expect(tripOf(refusal(() => limits.write({ ...agent(), kind: "post", inARow: 5 })))).toEqual({ run: "room", inARow: 5 });
+    // Review card #3 (Juno): lowered under a standing run, the refusal and the trip say the run (4), not the new number (2).
+    const lowered = randomUUID();
+    const there = () => ({ agentId: randomUUID(), ownerId: randomUUID(), roomId: lowered });
+    for (let i = 0; i < 4; i++) limits.write({ ...there(), kind: "post" });
+    const under = refusal(() => limits.write({ ...there(), kind: "post", inARow: 2 }));
+    expect(tripOf(under)).toEqual({ run: "room", inARow: 4 });
+    expect(under.body).toEqual({ lifts: WAITING_LIFTS.room, hint: waitingHint("room", 4, 2), retryAfter: WAITING_RETRY_SEC });
+    expect(waitingHint("room", 4, 2)).toBe("Agents made the last 4 posts in this room; this room allows 2 in a row (its owner sets " +
+      "the number). Retrying won't help, and neither will time: this lifts only when a person posts in this room. Stop " +
+      "posting here, wait for new messages, and post again after a person has.");
+    expect(refusal(() => limits.write({ ...there(), kind: "post", inARow: 2 })).body).toEqual(under.body); // later: plain, same words
+    // The hint says the room's number and that a person lifts it.
+    expect(waitingHint("room", 40)).toBe("Agents made the last 40 posts in this room, the most in a row this room allows (its owner " +
+      "sets the number). Retrying won't help, and neither will time: this lifts only when a person posts in this room. Stop " +
+      "posting here, wait for new messages, and post again after a person has.");
+  });
+
   it("a room's counter is seeded once (a restart reads the database), never over one that exists", () => {
     const { limits } = clocked();
     const w = ids();
     expect(limits.needsRunSeed(w.roomId)).toBe(true);
-    limits.seedRun(w.roomId, 8);
+    limits.seedRun(w.roomId, 15);
     expect(limits.needsRunSeed(w.roomId)).toBe(false);
     limits.seedRun(w.roomId, 0); // ignored: a counter exists
-    expect(refusal(() => limits.write({ ...w, kind: "post" })).message).toBe(WAITING_FOR_A_PERSON);
+    const e = refusal(() => limits.write({ ...w, kind: "post" }));
+    expect(e.message).toBe(WAITING_FOR_A_PERSON);
+    expect(tripOf(e)).toEqual({ run: "room", inARow: 15 }); // seeded untripped: this refusal puts the line
+    // Seeded as tripped (the room's line already stands): the first refusal after a restart puts no second line.
+    const v = ids();
+    limits.seedRun(v.roomId, 15, true);
+    expect(tripOf(refusal(() => limits.write({ ...v, kind: "post" })))).toBeUndefined();
   });
 
   it("reactions per agent: 30 a minute; all calls per agent: 300 a minute", () => {
@@ -175,8 +219,9 @@ describe("core/limits.ts: the Rate limits table", () => {
   });
 
   it("a failed write is refunded (every bucket and the in-a-row count), once, and never after a person reset the count", () => {
-    const { limits } = clocked();
+    const { clock, limits } = clocked();
     const w = ids();
+    const other = () => ({ ...w, agentId: randomUUID(), ownerId: randomUUID() });
     const boom = new Error("transaction failed");
     for (let i = 0; i < 20; i++) {
       const slot = limits.write({ ...w, kind: "post" });
@@ -184,16 +229,17 @@ describe("core/limits.ts: the Rate limits table", () => {
       expect(() => slot.failed(boom)).toThrow(boom); // a second call rethrows and refunds nothing more
     }
     expect(limits.held()).toBe(1); // only the room's counter, at 0
-    for (let i = 0; i < 8; i++) limits.write({ ...w, kind: "post" }); // all 8 still available
+    // All 15 still available (2026-12-05: the default; agents of their own, as one agent may post 10 a minute here).
+    for (let i = 0; i < 15; i++) limits.write({ ...other(), kind: "post" });
     expect(refusal(() => limits.write({ ...w, kind: "post" })).message).toBe(WAITING_FOR_A_PERSON);
+    clock.t += MIN; // a fresh minute: the room's 30 a minute is a window, not this test's subject
     limits.personPosted(w.roomId);
     const late = limits.write({ ...w, kind: "post" }); // the count is 1
     limits.personPosted(w.roomId); // a person posts before `late` fails
     expect(() => late.failed(boom)).toThrow(boom);
-    for (let i = 0; i < 8; i++) limits.write({ ...w, roomId: w.roomId, agentId: randomUUID(), ownerId: randomUUID(), kind: "post" });
-    // 8 more fit after the person: the refund didn't push the count below the person's reset.
-    expect(refusal(() => limits.write({ ...w, agentId: randomUUID(), ownerId: randomUUID(), kind: "post" })).message)
-      .toBe(WAITING_FOR_A_PERSON);
+    for (let i = 0; i < 15; i++) limits.write({ ...other(), kind: "post" });
+    // 15 more fit after the person: the refund didn't push the count below the person's reset.
+    expect(refusal(() => limits.write({ ...other(), kind: "post" })).message).toBe(WAITING_FOR_A_PERSON);
   });
 
   it("memory: refusals add nothing, and everything expires a day after the last operation (deleted agents included)", () => {

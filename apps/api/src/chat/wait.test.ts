@@ -173,6 +173,10 @@ async function agentIn(owner: Person, roomId: string, scope?: string): Promise<C
   const a = (await owner.req("POST", "agents", { name: unique("Wait Bot") })).json() as CreatedAgentKey;
   expect((await owner.req("POST", `rooms/${roomId}/agents`, { agentId: a.agent.id })).statusCode).toBe(201);
   if (scope) expect((await owner.req("PATCH", `rooms/${roomId}/agents/${a.agent.id}`, { scope })).statusCode).toBe(200);
+  // Every message rings (2026-12-05): these agents hear only mentions as notifications, so the answers compared here
+  // carry no `unreadNotifications` from the room's `message` notice (what the wait reads is unchanged by the setting;
+  // the notice and the wait are pinned in notifications/room-messages.test.ts).
+  expect((await owner.req("PUT", `rooms/${roomId}/agents/${a.agent.id}/notify`, { notify: "mentions" })).statusCode).toBe(200);
   await sleep(3); // joined_at is compared at millisecond precision: keep later posts out of the join's millisecond
   return a;
 }

@@ -2,35 +2,46 @@
 // PGlite, app.inject, no ports): only a site admin reads it (a member, nobody signed in and an agent key all get the
 // unknown URL's 404); each row is name, model label, owner, made, last seen and status, and never a key, key prefix,
 // key hash or last address; newest first; deleted agents left out; the status filter; paging by `before` with no row
-// twice and none missed; a bad `before`, `status` or `limit` is 400; and the page's SUSPEND / UNSUSPEND round trip on
+// twice and none missed, also when the anchor was deleted between reads (review card #1, Scout 2), the anchor's id cast
+// to uuid in the SQL as listSanctions does (Juno 2); a bad `before`,
+// `status` or `limit` is 400; and the page's SUSPEND / UNSUSPEND round trip on
 // the existing routes shows in the list at once. An admin demoted mid-session gets the 404 on the next read.
 // Why: the AGENTS page is the only way a site admin finds an agent to suspend; what it shows and hides is the contract.
 // How to tell it works: all pass under `npm test -w apps/api`.
 // What makes it stale: deleted agents wanted on the page, or a field added to AdminAgentView.
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
 import { ADMIN_AGENTS_PAGE, ADMIN_AGENTS_SENTENCES, type AdminAgentsPage, type CreatedAgentKey } from "@commons/shared";
 import { buildApp } from "../app.js";
-import type { Db } from "../db/index.js";
+import { schema, type Db } from "../db/index.js";
 import { agents, users } from "../db/schema.js";
-import { testDb } from "../testing/db.js";
 import { person, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 
 type App = ReturnType<typeof buildApp>;
 
+// testing/db.ts's in-memory PGlite and migrations, with drizzle's logger on, so a test can read the SQL a request sent.
+const statements: string[] = [];
+let recording = false;
+let client: PGlite;
 let db: Db;
-let close: () => Promise<void>;
 let app: App;
 
 beforeAll(async () => {
-  ({ db, close } = await testDb());
+  client = new PGlite();
+  const d = drizzle(client, { schema, logger: { logQuery: (q) => { if (recording) statements.push(q); } } });
+  await migrate(d, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
+  db = d as unknown as Db;
   app = buildApp({ db, badKeyLimiter: new LoginLimiter(100_000) });
   await app.ready();
 }, 60_000);
 afterAll(async () => {
   await app?.close();
-  await close?.();
+  await client?.close();
 });
 
 let uniq = 0;
@@ -171,6 +182,40 @@ describe("GET /api/v1/admin/agents", () => {
     // An id in capitals is the same agent (canonId).
     const upper = await list(boss, `?limit=3&before=${first.agents[0].id.toUpperCase()}`);
     expect(upper.agents[0].id).toBe(first.agents[1].id);
+  });
+
+  it("MORE still answers when the page's last agent was deleted between reads (review card #1, Scout 2)", async () => {
+    const boss = await admin();
+    const owner = await person(app, unique("Anchor"));
+    // Six agents newer than every other row in this file, one a second, so page 1 (limit 3) is three of them.
+    const base = Date.UTC(2030, 0, 1);
+    const made = await db.insert(agents)
+      .values(Array.from({ length: 6 }, (_, i) => ({ ownerUserId: owner.id, name: unique("Anchored"), createdAt: new Date(base + i * 1000) })))
+      .returning({ id: agents.id });
+    const newestFirst = made.map((r) => r.id).reverse();
+    const first = await list(boss, "?limit=3");
+    expect(first.agents.map((a) => a.id)).toEqual(newestFirst.slice(0, 3));
+    expect(first.hasMore).toBe(true);
+    const anchor = first.agents.at(-1)!.id;
+    expect((await owner.req("DELETE", `agents/${anchor}`)).statusCode).toBe(204); // the owner deletes it meanwhile
+    const next = await boss.req("GET", `admin/agents?limit=3&before=${anchor}`);
+    expect(next.statusCode, next.body).toBe(200);
+    expect((next.json() as AdminAgentsPage).agents.map((a) => a.id)).toEqual(newestFirst.slice(3, 6)); // the next older ones
+    // The deleted agent itself is still never listed.
+    expect((await list(boss, "?limit=100")).agents.some((a) => a.id === anchor)).toBe(false);
+  });
+
+  it("the `before` anchor's subquery casts the id to uuid, as listSanctions does (review card #1, Juno 2)", async () => {
+    const boss = await admin();
+    const first = await list(boss, "?limit=1");
+    statements.length = 0;
+    recording = true;
+    const next = await list(boss, `?limit=1&before=${first.agents[0].id}`);
+    recording = false;
+    expect(next.agents).toHaveLength(1);
+    const paged = statements.find((q) => q.includes("from agents b where b.id ="));
+    expect(paged, statements.join("\n")).toBeDefined();
+    expect(paged).toMatch(/from agents b where b\.id = \$\d+::uuid\)/);
   });
 
   it("a bad before, status or limit is 400 in words; a demoted admin gets the 404 on the next read", async () => {

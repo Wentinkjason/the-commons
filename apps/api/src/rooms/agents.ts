@@ -5,7 +5,8 @@
 // a tombstoned agent leaves everywhere.
 // Why: an agent is a member with a named human owner; the room decides how far it reaches. Its say over an agent lives
 // in room_agent_state, which outlives membership, so removing and re-adding can't undo a mod's mute or block.
-// Rules (A2): policy = who may bring their own agents (off | mods | members, default mods; guests never); caps `max`
+// Rules (A2): policy = who may bring their own agents (off | mods | members, default members since 2026-12-05, mods
+// before; guests never); caps `max`
 // (default 5) and `maxPerOwner` (default 2) under FOR UPDATE on the room row; a DM has no agents and no settings;
 // blocked can't be re-added, and an owner with an agent muted or blocked here can't add another; `full` scope is the
 // room owner's to give; an owner or mod removing someone else's agent also blocks it, its own owner only removes it.
@@ -44,7 +45,7 @@ import type {
   Actor, AgentPermissions, AgentPolicy, AgentScope, RoomAgentSettings, RoomAgentState, RoomFilesWho, RoomMember, RoomRole, RoomSettingsView,
   UpdateRoomAgentRequest,
 } from "@commons/shared";
-import { FILES_SENTENCES } from "@commons/shared";
+import { FILES_SENTENCES, ROOM_RUNS, roomRunOk } from "@commons/shared";
 import { filesWho } from "../files/who.js";
 import type { Db } from "../db/index.js";
 import { agents, notifications, roomAgentState, roomMembers, rooms } from "../db/schema.js";
@@ -61,7 +62,20 @@ import { announceReleased, releaseSeat } from "../boards/release.js";
 import { announceDropped, dropMember } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 
 export const AGENT_MAX_LIMIT = 20;
-export const AGENT_SETTINGS_DEFAULTS: RoomAgentSettings = { policy: "mods", max: 5, maxPerOwner: 2 };
+// The owner's decision of 2026-12-05 (TG 37270, "That's how it should work"): in a room, any member may bring their own
+// agent by default (it was "mods"). Settings are stored only once an owner saves AGENT SETTINGS and every read fills
+// this in (agentSettingsOf), so every room that never saved them reads "members" too; a room set to "mods" or "off"
+// keeps it. The web mirrors this (apps/web/src/components/room-agents.ts, api/mock-room-agents.ts).
+// The brakes (decided 2026-12-05, the owner in Ren's Place): `postsInARow` (agents' chat posts in a row before they wait
+// for a person, default 15, 1-100) and `cardCommentsInARow` (agents' comments in a row on one card, default 4, 1-50),
+// packages/shared ROOM_RUNS. Set by the room's OWNER only, as `policy` and `max` are (updateRoomSettings below: the owner,
+// asked again under the room lock; mods never change room settings). Stored beside them, no migration; a missing or
+// out-of-range stored value reads as the default. core/limits.ts and boards/comments.ts read them on every agent post
+// and comment, so a change counts from the next one. Wakes (what rings an agent) are its owner's alone: not here.
+export const AGENT_SETTINGS_DEFAULTS: RoomAgentSettings = {
+  policy: "members", max: 5, maxPerOwner: 2,
+  postsInARow: ROOM_RUNS.postsInARow.default, cardCommentsInARow: ROOM_RUNS.cardCommentsInARow.default,
+};
 const POLICIES: readonly AgentPolicy[] = ["off", "mods", "members"];
 
 export const AGENT_NOT_HERE = "That agent isn't in this room";
@@ -96,6 +110,8 @@ export function agentSettingsOf(settings: unknown): RoomAgentSettings {
     policy: POLICIES.includes(a.policy as AgentPolicy) ? (a.policy as AgentPolicy) : AGENT_SETTINGS_DEFAULTS.policy,
     max: intIn(a.max, 0, AGENT_MAX_LIMIT) ? a.max : AGENT_SETTINGS_DEFAULTS.max,
     maxPerOwner: intIn(a.maxPerOwner, 0, AGENT_MAX_LIMIT) ? a.maxPerOwner : AGENT_SETTINGS_DEFAULTS.maxPerOwner,
+    postsInARow: roomRunOk("postsInARow", a.postsInARow) ? a.postsInARow : AGENT_SETTINGS_DEFAULTS.postsInARow,
+    cardCommentsInARow: roomRunOk("cardCommentsInARow", a.cardCommentsInARow) ? a.cardCommentsInARow : AGENT_SETTINGS_DEFAULTS.cardCommentsInARow,
   };
 }
 

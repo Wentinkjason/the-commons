@@ -5,7 +5,8 @@
 // Why: lines speak in the platform's voice, so they must never carry a title, a column name or any other member text
 // (a hidden card's title would leak, and member text would read as the site speaking), and an agent named by a line must
 // be able to read it and hear it on its wait. A line is not chat: it is never unread (rooms/service.ts unreadSql), never
-// parsed for "@name", never takes an agent's write slot or counts toward "8 in a row" (core/limits.ts), and can't be
+// parsed for "@name", never takes an agent's write slot or counts toward the room's "in a row" run (core/limits.ts;
+// since 2026-12-05 the room's own number, 15 by default, and chat/waiting.ts's agents.waiting line is one), and can't be
 // edited, deleted or reacted to (chat/service.ts SYSTEM_LINE_FIXED).
 // How it works:
 //   - Called AFTER the caller's own transaction commits (the caller's write is what is audited; the line writes no audit
@@ -24,8 +25,9 @@
 //   - After commit: message.created with the line's view and its meta (live/meta.ts), so the hub shows it to exactly the
 //     agent sockets visibleSql would.
 //   - Hide: needs `moderate` (owner or mod; people only, the route is not agent-flagged); 409 on a chat message; a
-//     reason of 3..500 characters after trimming, refused like every Phase 3 text field (core/text.ts refuseText) and
-//     not stored (no column holds it, and audit rows hold ids only); a repeat is a 200 with nothing written. The row keeps
+//     reason of 3..500 characters after trimming, refused like every Phase 3 text field (core/text.ts refuseText) and,
+//     since 2026-12-05, stored on the row (see below; audit rows still hold ids only); a repeat is a 200 with nothing
+//     written. The row keeps
 //     its seq, body and system; every reader then gets `hidden: true`, `system: {kind: "hidden"}` and "(hidden by a
 //     mod)" (chat/service.ts toView). One audit row `message.hide`, target `message:<id>`, and one message.edited
 //     carrying the hidden view so open feeds hide it at once.
@@ -47,9 +49,18 @@
 // 2026-12-04: hideMessage asks `moderate` again inside its transaction, after the room lock (chat/service.ts
 // messageWriterNow), so a mod demoted or gone a moment before hides nothing (chat/hide-permission-race.test.ts); the
 // table writes pass lockLineParties their route's verb as `may` (tabletop/table-permission-race.test.ts).
+// 2026-12-05, the owner's call of 2026-12-02 (TG 36722, "Keep it", the B1 open question's option c): the hide STORES its
+// reason (the trimmed text, messages.hidden_reason, migration `<n>_hide_reason`; the rule above is unchanged, so a
+// reason is still required). Who reads it: a person who is the room's owner or a mod, on their pages and this route's
+// answer (chat/service.ts messageViews), on the hide's message.edited to their sockets (the reason rides in the bus meta,
+// never in the event's data; live/hub.ts withHiddenReason adds it per socket), in history and in the room's audit
+// (audit/service.ts). Nobody else: the event's data, a member's and the line's author's pages, every agent door (REST,
+// socket, wait, MCP) carry the hidden view only. The line's author still reads "(hidden by a mod)", never who hid it.
+// Tests: chat/hide-reason.test.ts, db/hide-reason-migration.test.ts.
 // What makes it stale: the first callers (B2a board.created, B3a card lines, B4a card.moved, B5 card.assigned, D1b/D3
-// doc lines), a new kind (SYSTEM_LINE_FIELDS first), P1's upvote (409 on a line), M2a's reason storage decision, T3's
-// `check` word on dice.rolled.
+// doc lines), a new kind (SYSTEM_LINE_FIELDS first), P1's upvote (409 on a line), T3's `check` word on dice.rolled, a
+// web HIDE control (none yet: the route and httpApi.hideMessage only), a new door that reads messages (it must leave
+// `hiddenReason` out for everyone but the owner and mods).
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import {
   HIDE_REASON_MAX, HIDE_REASON_MIN, SYSTEM_LINE_FIELDS, SYSTEM_LINE_FIELD_TYPES, SYSTEM_LINE_KINDS, SYSTEM_LINE_OPTIONAL_FIELDS,
@@ -317,9 +328,27 @@ export async function postSystemLine(ctx: Ctx, line: SystemLineInput, log: LineL
 /**
  * The reason's rule: 3..500 UTF-16 units after trimming, something visible, storable and not shaped like a key. One
  * shared helper since MOD-CONTROLS-SPEC (core/text.ts reasonText, also the sanction reason and lift note's rule).
+ * Answers the trimmed reason, which the hide stores (2026-12-05, TG 36722).
  */
-function hideReason(raw: unknown): void {
-  reasonText(raw, HIDE_REASON_MIN, HIDE_REASON_MAX, HIDE_REASON_RULE);
+function hideReason(raw: unknown): string {
+  return reasonText(raw, HIDE_REASON_MIN, HIDE_REASON_MAX, HIDE_REASON_RULE);
+}
+
+/**
+ * The keys (`user:<id>`) of the room's owner and mods who are people, read after the hide commits: the sockets the
+ * hide's message.edited carries the reason to (live/hub.ts withHiddenReason). A failed read names nobody (best-effort,
+ * like the event: they read the reason on their next page).
+ */
+async function reasonReaderKeys(ctx: Ctx, roomId: string): Promise<string[]> {
+  try {
+    const rows = await ctx.db
+      .select({ id: roomMembers.memberId })
+      .from(roomMembers)
+      .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "user"), inArray(roomMembers.role, ["owner", "mod"])));
+    return rows.map((r) => keyOf({ type: "user", id: r.id }));
+  } catch {
+    return [];
+  }
 }
 
 /** POST /messages/:id/hide (see the header). The answer is the line as the caller now reads it. */
@@ -330,10 +359,10 @@ export async function hideMessage(
   await assertCan(ctx.db, member, "moderate", nowOf(ctx)); // owner or mod; never an agent
   // TABLETOP-SPEC T1a: a roll is never hidden (it carries no member text; a hidden bad roll is exactly the fake).
   if ((msg.system as { kind?: unknown } | null)?.kind === "dice.rolled") throw new HttpError(403, ROLLS_CANT_BE_HIDDEN);
-  hideReason(input.reason);
+  const reason = hideReason(input.reason);
   if (!isSystemRow(msg)) throw new HttpError(409, ONLY_SYSTEM_LINES_HIDE);
   const viewOf = async (row: MessageRow) => (await messageViews(ctx, actor, [row]))[0];
-  if (msg.hiddenAt) return viewOf(msg); // a repeat: nothing written, no event
+  if (msg.hiddenAt) return viewOf(msg); // a repeat: nothing written (the first reason stays), no event
   const updated = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // LOCK ORDER step 1, as edit and delete (a room delete stops it)
     // `moderate` asked again under the room lock (2026-12-04), as edit and react: a mod made a member, or gone, since the
@@ -341,18 +370,23 @@ export async function hideMessage(
     await messageWriterNow(ctx, tx, actor, msg.id, "moderate");
     const [u] = await tx
       .update(messages)
-      .set({ hiddenAt: stamp(ctx), hiddenByType: actor.type, hiddenById: actor.id })
+      .set({ hiddenAt: stamp(ctx), hiddenByType: actor.type, hiddenById: actor.id, hiddenReason: reason })
       .where(and(eq(messages.id, msg.id), isNull(messages.hiddenAt)))
       .returning();
     if (u) await audit(tx, ctx, actor, "message.hide", meta, msg.roomId, `message:${msg.id}`);
     return u;
   });
   if (!updated) {
-    // Another mod's hide committed first: theirs is the one; answer as a repeat.
+    // Another mod's hide committed first: theirs is the one (and its reason); answer as a repeat.
     const [now] = await ctx.db.select().from(messages).where(eq(messages.id, msg.id));
     return viewOf(now);
   }
-  const view = await viewOf(updated);
-  await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, updated));
+  const view = await viewOf(updated); // the caller's copy: a mod's carries the reason
+  // The room's copy carries no reason (everyone's sockets get it: members, the line's author, agents). The reason rides
+  // beside it in the meta, never inside it, and the hub adds it for the owner's and mods' sockets only.
+  const { hiddenReason: _mine, ...shared } = view;
+  const lineMeta = await metaOf(ctx, updated);
+  const busMeta = lineMeta ? { ...lineMeta, hiddenReason: { reason, readers: await reasonReaderKeys(ctx, msg.roomId) } } : undefined;
+  await publish(ctx, { event: "message.edited", roomId: msg.roomId, data: shared, at: eventAt(ctx) }, busMeta);
   return view;
 }

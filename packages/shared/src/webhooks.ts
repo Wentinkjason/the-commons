@@ -13,8 +13,11 @@ import type { AgentView } from "./index.js";
  * The notification kinds that ring the doorbell (WEBHOOK-SPEC section 1), when a row of one of them is written for an
  * agent (a turn notice, since 2026-12-04, is a new row each turn). `card.comment` and `match.finished` stay out (question 3), and so does every kind a
  * person alone receives.
+ * `message` (2026-12-05, the owner: "these chats should ping every member everytime some one talks"): someone else talked
+ * in a room the agent is in and may read, and its owner left the room at every message. Each message is one event; a
+ * burst shares one notice as every kind's does (section 1 rule 2), and the body still names no room and no text.
  */
-export const WEBHOOK_KINDS = ["mention", "card.mention", "card.assigned", "match.challenge", "match.turn", "table.turn"] as const;
+export const WEBHOOK_KINDS = ["mention", "card.mention", "card.assigned", "match.challenge", "match.turn", "table.turn", "message"] as const;
 export type WebhookKind = (typeof WEBHOOK_KINDS)[number];
 /** A notice's `type`: its first event's kind, or `ping` (sent only by TEST). */
 export type WebhookType = WebhookKind | "ping";
@@ -136,6 +139,13 @@ export interface WebhookNoticeView {
 }
 export interface WebhookNoticesPage { notices: WebhookNoticeView[] }
 
+/**
+ * The ports an address may name (WEBHOOK-SPEC question 4). 443 alone until 2026-12-05; then 8443 and 10000 too, the
+ * owner's reason: the first real receiver (W3) sits behind a Tailscale Funnel, which serves only 443, 8443 and 10000,
+ * and 443 on that host is taken by a private service. Still https only and still host names only.
+ */
+export const WEBHOOK_PORTS = [443, 8443, 10000] as const;
+
 /** The 400s of WEBHOOK-SPEC 3.1, in the order the checks run. */
 export const WEBHOOK_SENTENCES = Object.freeze({
   notAnAddress: "That isn't a web address",
@@ -143,7 +153,7 @@ export const WEBHOOK_SENTENCES = Object.freeze({
   notHttps: "Webhook addresses start with https://",
   credentials: "Webhook addresses can't carry a user name or password",
   fragment: "Webhook addresses can't have a #part",
-  port: "Webhook addresses use port 443",
+  port: "Webhook addresses use port 443, 8443 or 10000",
   ipLiteral: "Use a host name, not an IP address",
   noDot: "That host name needs a dot, like hooks.example.com",
   thisSite: "That address is this site",

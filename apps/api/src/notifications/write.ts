@@ -32,12 +32,16 @@
 // itself; webhooks/delivery.test.ts).
 // SPACES-SPEC F1 (2026-12-04): renewSubjectNotices (forum.reply's "one unread per thread", batched) and
 // withdrawForumNotices (a deleted or hidden post, a deleted thread). Tests: forums/notify.test.ts.
+// Every message rings (2026-12-05, the owner): renewRoomMessageNotices, one `message` row a member a room, renewed in place
+// on each new message by someone else (below); addressMembers' `queue: false` lets postMessage queue its webhook notices
+// once for the mentions and these together. Tests: notifications/room-messages.test.ts.
 // What makes it stale: a new kind of addressing row (add its option here, never a second writer), or a notification
 // kind that points at something deletable (give it a withdraw rule here).
 import type { Actor, NotificationKind } from "@commons/shared";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { messageMentions, notifications, unitMentions } from "../db/schema.js";
+import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { agents, messageMentions, messages, notifications, roomMembers, unitMentions } from "../db/schema.js";
 import { keyOf, type Tx } from "../core/common.js";
+import { visibleSql } from "../core/access.js";
 import { stamp, type Clocked } from "../core/clock.js";
 import { canNotify } from "./can-notify.js";
 import type { NotificationRow } from "./service.js";
@@ -62,6 +66,13 @@ export interface AddressOptions {
    * source is left as it is.
    */
   unit?: { unitType: "card" | "doc"; unitId: string; roomId: string; via: "comment" | "message" | "share"; sourceId: string };
+  /**
+   * Every message rings (2026-12-05): `false` leaves the webhook queue to the caller, which queues every row its
+   * transaction wrote in ONE queueWebhookNotices call (webhooks/queue.ts LOCK ORDER: the agent_webhooks rows in one
+   * statement, ascending agent id; two calls could hold two agents' rows in opposite orders). postMessage writes a
+   * message's mentions and its `message` notices, so it queues once, after both.
+   */
+  queue?: false;
 }
 
 export async function addressMembers(
@@ -102,8 +113,88 @@ export async function addressMembers(
     })),
   ).returning();
   // WEBHOOK-SPEC 4.2: an agent's row of a kind that rings queues its notice in this same transaction (last locks).
-  await queueWebhookNotices(tx, clock, from, created);
+  if (opts.queue !== false) await queueWebhookNotices(tx, clock, from, created);
   return { written, created };
+}
+
+/**
+ * Every message rings (2026-12-05, the owner in Ren's Place: "these chats should ping every member everytime some one
+ * talks" and "that way we can have real conversations here before we move to the boards"). Called by postMessage in its
+ * transaction, after the message's insert and its mentions, for a room that is not a DM (a DM's messages ring no bell:
+ * kept as it was). Who is rung: every member of the room now, person or agent, but
+ *   - the author (`from`), and every member in `skip` (the message mentions them: their `mention` row is the stronger
+ *     notice and stays exactly as before, so one message is one bell line for them, never two);
+ *   - a member who turned this room down to mentions only (room_members.notify = 'mentions');
+ *   - a member who may not read the message (core/access.ts visibleSql on the inserted row: an agent at `mentions` scope
+ *     is rung only by what it can read, a reply to its own message);
+ *   - an agent that isn't active (suspended or deleted: it can't read);
+ *   - anyone canNotify refuses (a block: a blocked person's message never rings the blocker or the blocker's agents).
+ * A suspended or banned person, someone who left, and a deleted room's members have no member row, so nothing reaches
+ * them. A mute stops speaking, not reading: a muted person or agent is still rung (and a muted author can't post).
+ * One row a member a room (kind `message`, payload {roomId, messageId, by: {type, id}, count}; no text: the view reads
+ * the newest message's current text while the reader may), RENEWED in place: the same id, unread again, the new time,
+ * the newest message, and `count` up by one while it was unread (back to 1 once it was read). So a busy room is one bell
+ * line, not fifty, and the bell's same-id rule (a live row it lists, sent again changed, replaces its copy) applies.
+ * New rows go through addressMembers. Posts are one at a time from the message-order lock to commit (chat/service.ts
+ * takeMessageOrder), so two posts never race over one member's row. The rows are NOT queued here: the caller queues
+ * them once with the mentions' (`queue: false` above). Returns the renewed and new rows (to queue, then publish).
+ */
+export async function renewRoomMessageNotices(
+  tx: Tx, clock: Clocked, from: Actor, at: { roomId: string; messageId: string }, skip: readonly Actor[],
+): Promise<NotificationRow[]> {
+  const { roomId, messageId } = at;
+  const skipped = new Set([keyOf(from), ...skip.map(keyOf)]);
+  const members = await tx
+    .select({ type: roomMembers.memberType, id: roomMembers.memberId })
+    .from(roomMembers)
+    .innerJoin(messages, eq(messages.id, messageId))
+    .leftJoin(agents, and(eq(roomMembers.memberType, "agent"), eq(agents.id, roomMembers.memberId)))
+    .where(and(
+      eq(roomMembers.roomId, roomId), eq(messages.roomId, roomId), eq(roomMembers.notify, "all"),
+      or(eq(roomMembers.memberType, "user"), eq(agents.status, "active")),
+      visibleSql("messages", "room_members"),
+    ))
+    .orderBy(asc(roomMembers.memberType), asc(roomMembers.memberId));
+  const allowed: Actor[] = [];
+  for (const m of members) {
+    const to: Actor = { type: m.type, id: m.id };
+    if (skipped.has(keyOf(to))) continue;
+    if (await canNotify(tx, from, to, "message")) allowed.push(to);
+  }
+  if (!allowed.length) return [];
+  const userIds = allowed.filter((a) => a.type === "user").map((a) => a.id);
+  const agentIds = allowed.filter((a) => a.type === "agent").map((a) => a.id);
+  const ids = (list: string[]) => sql`${`{${list.join(",")}}`}::uuid[]`;
+  const had = await tx.select({ id: notifications.id, userId: notifications.userId, agentId: notifications.agentId, createdAt: notifications.createdAt })
+    .from(notifications)
+    .where(and(
+      eq(notifications.kind, "message"), sql`lower(${notifications.payload}->>'roomId') = ${roomId.toLowerCase()}`,
+      sql`(${notifications.userId} = any(${ids(userIds)}) or ${notifications.agentId} = any(${ids(agentIds)}))`,
+    ))
+    .orderBy(desc(notifications.createdAt), desc(notifications.id));
+  const payload = { roomId, messageId, by: { type: from.type, id: from.id } };
+  const renew: string[] = [];
+  const fresh: Actor[] = [];
+  for (const to of allowed) {
+    // The newest row of theirs for this room (there is only ever one: posts are one at a time).
+    const old = had.find((r) => (to.type === "user" ? r.userId === to.id : r.agentId === to.id));
+    if (old) renew.push(old.id);
+    else fresh.push(to);
+  }
+  const out: NotificationRow[] = [];
+  if (renew.length) {
+    // One UPDATE: every SET reads the row as it was, so `count` goes up from an unread row's count, or starts at 1 again
+    // on a row that was read.
+    out.push(...(await tx.update(notifications).set({
+      readAt: null, createdAt: stamp(clock),
+      payload: sql`${JSON.stringify(payload)}::jsonb || jsonb_build_object('count',
+        case when ${notifications.readAt} is null then coalesce((${notifications.payload}->>'count')::int, 1) + 1 else 1 end)`,
+    }).where(sql`${notifications.id} = any(${ids(renew)})`).returning()));
+  }
+  if (fresh.length) {
+    out.push(...(await addressMembers(tx, clock, from, fresh, { kind: "message", payload: { ...payload, count: 1 }, queue: false })).created);
+  }
+  return out;
 }
 
 /**

@@ -14,6 +14,14 @@ const names = new Map([["a1", "Ren"], ["a2", "Bolt"]]);
 const nameOf = (id: string) => names.get(id);
 
 describe("auditSentence", () => {
+  // 2026-12-05 (owner's call TG 36722): a mod's hide reads as a sentence with the reason the API filled in (it printed as
+  // "Name: message.hide"); a hide with no stored reason (before that day) says only that a line was hidden.
+  it("a hide: who hid a line, and the reason when the row carries one", () => {
+    expect(auditSentence(e({ action: "message.hide", target: "message:m1", reason: "Posted to the wrong board" }), nameOf))
+      .toBe("Jason hid a line: Posted to the wrong board");
+    expect(auditSentence(e({ action: "message.hide", target: "message:m1" }), nameOf)).toBe("Jason hid a line");
+  });
+
   it("what was done to an agent, naming it from the target id", () => {
     expect(auditSentence(e({ action: "room.agent.add", target: "agent:a1" }), nameOf)).toBe("Jason brought Ren into the room");
     expect(auditSentence(e({ action: "room.agent.remove", target: "agent:a2" }), nameOf)).toBe("Jason removed Bolt from the room");
@@ -53,7 +61,11 @@ describe("auditSentence", () => {
     expect(auditSentence(e({ action: "agent.read", actor: ren, count: 12 }), nameOf)).toBe("Ren read the room 12 times in these ten minutes");
     expect(auditSentence(e({ action: "agent.read", actor: ren, count: 1 }), nameOf)).toBe("Ren read the room once in these ten minutes");
     expect(auditSentence(e({ action: "agent.denied", actor: ren, count: 3, status: 403 }), nameOf)).toBe("Ren was refused 3 times (403) in these ten minutes");
-    expect(auditSentence(e({ action: "agent.rate_limited", actor: ren, count: 2, status: 429 }), nameOf)).toBe("Ren hit a limit 2 times (429) in these ten minutes (too fast, or waiting for a person to post after 8 agent posts in a row)");
+    expect(auditSentence(e({ action: "agent.rate_limited", actor: ren, count: 2, status: 429 }), nameOf)).toBe("Ren hit a limit 2 times (429) in these ten minutes (too fast, or waiting for a person to post after the room's number of agent posts in a row)");
+  });
+  it("the room's brakes (2026-12-05): a trip's row says the room's number then", () => {
+    expect(auditSentence(e({ action: "room.waiting", actor: ren, count: 15 }), nameOf)).toBe("Ren was held: agents are waiting for a person after 15 agent posts in a row");
+    expect(auditSentence(e({ action: "card.waiting", actor: ren, count: 4 }), nameOf)).toBe("Ren was held on a card: agents are waiting for a person after 4 agent comments in a row there");
   });
   it("an action it has no words for still reads, and an IP never shows", () => {
     expect(auditSentence(e({ action: "agent.key.new_ip", actor: ren, ip: "10.9.9.9" }), nameOf)).toBe("Ren: agent.key.new_ip");

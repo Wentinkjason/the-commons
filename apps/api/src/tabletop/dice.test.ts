@@ -480,6 +480,8 @@ describe("dice buckets and the dice run (TABLETOP-SPEC T1a)", () => {
   it("ten agent rolls don't touch chat's Waiting for a person; a person's roll doesn't lift it, a person's post does", async () => {
     const { o, roomId } = await scene();
     const a = await agentIn(o, roomId, { scope: "full" });
+    // 2026-12-05: the default became 15, past one agent's 10 a minute; the room's own number (its owner's) is 8 here.
+    expect((await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { postsInARow: 8 } })).statusCode).toBe(200);
     const post = (body: string) => bearer(a.key, "POST", `rooms/${roomId}/messages`, { body });
     for (let i = 0; i < 4; i++) expect((await post(`before ${i}`)).statusCode).toBe(201);
     for (let i = 0; i < 10; i++) await agentRoll(a, roomId);
@@ -679,8 +681,10 @@ describe("the only writer of a roll (TABLETOP-SPEC T1a rule 3)", () => {
     expect(rollers).toEqual(["play/random.ts", "tabletop/dice.ts"]);
     // And the callers of insertSystemLine outside postSystemLine are rollDice and (T2a, 2026-12-04) the table writes,
     // which build only table.* lines (tabletop/turns.test.ts holds that); no dice.rolled builder there (above).
+    // 2026-12-05 (the room's brakes): chat/waiting.ts too, which builds only agents.waiting and card.waiting lines (its
+    // check that the line still stands must sit under the same message-order lock as the insert).
     const inserters = files.filter((f) => /\binsertSystemLine\(/.test(readFileSync(f, "utf8"))).map(rel).sort();
-    expect(inserters).toEqual(["chat/system-lines.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
+    expect(inserters).toEqual(["chat/system-lines.ts", "chat/waiting.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
   });
 
   it("docs/AGENTS.md's Rolling dice section matches the route, the tool and the numbers", async () => {

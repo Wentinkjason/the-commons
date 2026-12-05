@@ -76,13 +76,16 @@ describe("closed beta gate migration 0007", () => {
       await expect(client.exec("insert into site_invites (code_hash, max_uses, uses) values ('h', 1, 2)")).rejects.toThrow();
 
       // 0008_profiles and 0009_phase3 on top (the app below reads their columns): the users rows are as they were, plus
-      // the three profile columns at their defaults. In every other table each column the rows had before reads the same;
-      // columns 0009 added (PHASE3-SPEC C0b: messages' kind, system and hidden_*) are left out of the comparison
-      // (db/phase3-migration.test.ts checks them).
+      // the three profile columns at their defaults (and, since <n>_site_operator 2026-12-05, no operator grant). In every
+      // other table each column the rows had before reads the same; columns 0009 added (PHASE3-SPEC C0b: messages' kind,
+      // system and hidden_*) are left out of the comparison (db/phase3-migration.test.ts checks them).
       await migrate(drizzle(client, { schema }), { migrationsFolder: full });
       const after = (await snapshot()) as Record<string, Record<string, unknown>[]>;
-      // The first-time tour's migration (2026-12-05, `<n>_tours`) adds `tours` at its default, {} (db/tours-migration.test.ts).
-      expect(after.users).toEqual((before.users as Record<string, unknown>[]).map((u) => ({ ...u, profile_visibility: "rooms", links: [], signature: null, tours: {} })));
+      // The first-time tour's migration (2026-12-05, `<n>_tours`) adds `tours` at its default, {} (db/tours-migration.test.ts);
+      // the operations migration (`<n>_site_operator`) adds `site_operator_since`, null.
+      expect(after.users).toEqual((before.users as Record<string, unknown>[]).map((u) => ({
+        ...u, profile_visibility: "rooms", links: [], signature: null, tours: {}, site_operator_since: null,
+      })));
       for (const [tbl, rows] of Object.entries(before as Record<string, Record<string, unknown>[]>)) {
         if (tbl === "users") continue;
         const cols = rows.length ? Object.keys(rows[0]) : [];

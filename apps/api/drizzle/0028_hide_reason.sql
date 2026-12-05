@@ -1,0 +1,2 @@
+ALTER TABLE "messages" ADD COLUMN "hidden_reason" text;--> statement-breakpoint
+ALTER TABLE "messages" ADD CONSTRAINT "messages_hidden_reason" CHECK ("messages"."hidden_reason" is null or ("messages"."hidden_at" is not null and char_length("messages"."hidden_reason") between 1 and 500));

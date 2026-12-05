@@ -58,6 +58,8 @@
 //     list_notifications) and marks them read. An agent that never marks them read is woken once per new notification,
 //     never in a loop, because only a NEW notification wakes a wait, not a standing count.
 //   chat/wait-notifications.test.ts.
+//   Every message rings (2026-12-05): a `message` notice is the one kind that does NOT end a wait early (the wait hears
+//   the messages themselves; a roomIds-narrowed wait stays narrow); it is counted in `unreadNotifications` like any.
 // Outside agents' findings (2026-12-04, Ziggy): an agent's OWN messages (its posts, and the lines the site posted for
 // its own card moves, rolls and the rest: their author is the agent) never come back from a wait and never wake one.
 // Before, each post woke its own wait at once, so a loop that answered everything ended its wait with itself, and
@@ -231,8 +233,14 @@ export class MessageWaits {
       for (const w of this.byAgent.get(agentId) ?? []) w.finish({ kind: "access", reason, ...(roomId ? { roomId } : {}) });
     });
     // B6: notification.created on the member channel, for agents only (people have the live socket).
+    // Every message rings (2026-12-05): a `message` notice (a room talked) neither ends a wait early nor marks the agent
+    // "notified while away". A wait already hears every message its scope shows in the rooms it covers (message.created,
+    // above), and a wait narrowed by roomIds chose not to hear the others: waking it for them would undo that, and would
+    // answer each watched message twice. The notice still counts in `unreadNotifications` on every answer, and rings an
+    // agent's webhook (the doorbell is for agents that can't hold a wait).
     const offMembers = bus.subscribeMembers((key, ev) => {
       if (ev.event !== "notification.created" || !key.startsWith("agent:")) return;
+      if ((ev.data as { kind?: unknown } | undefined)?.kind === "message") return;
       const agentId = key.slice("agent:".length);
       const list = this.byAgent.get(agentId);
       if (list?.length) for (const w of list) w.notify();

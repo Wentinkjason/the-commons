@@ -27,6 +27,8 @@
 // SPACES-SPEC F2 (2026-12-04): FORUMS (mock-forums.ts): F1's rules and sentences, seeded threads, my two forum notices
 // (read), REPORT into the beta mock's reports, thread and post chips through the one resolver, and a test hook
 // (window.__commonsMockForums.postAs) for someone else's reply arriving.
+// PHASE3-SPEC M1 (2026-12-05): room invite codes (mock-invites.ts): 7 days and 25 uses by default, the list and REVOKE
+// with the API's rules; #hand-project is seeded with a code of each status.
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import { ROOM_DESCRIPTION_MAX, ROOM_WELCOME_MAX } from "@commons/shared"; // start here (2026-12-04): updateRoomAbout's caps
 import { DICE_AT_A_TABLE, NO_TABLE_YET, ROOM_NAME_MAX, TABLE_NAME_PROBLEM, TABLE_NOT_FOUND, normalShortId, roomKindOf, type TableView } from "@commons/shared";
@@ -77,7 +79,9 @@ import { mockBlocks } from "./mock-blocks"; // decisions 7 and 8 (2026-12-04)
 import { mockAccount } from "./mock-account"; // decision 11 (2026-12-04)
 import { mockAdminAgents } from "./mock-admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
 import { mockTours } from "./mock-tours"; // the first-time tour (2026-12-05)
+import { mockOperations } from "./mock-operations"; // d-20261205-082529 (2026-12-05): OPERATIONS
 import { mockForums } from "./mock-forums"; // SPACES-SPEC F2
+import { mockInviteStatus, mockInviteView, mockListInvites, mockNewInvite, mockRevokeInvite, type MockInvite } from "./mock-invites"; // PHASE3-SPEC M1
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -242,12 +246,13 @@ hist.forEach(([p, body], i) => msg(hand, p, body, at(-1, 9 + Math.floor(i / 6), 
 msg(hand, P.bolt, "", at(0, 20, 1), { system: { kind: "member.joined", actor: author(P.bolt) } });
 const samPush = msg(hand, P.sam, "Pushed the wrist mount v2. Servo pockets are 0.4 mm wider.", at(0, 20, 2));
 // PHASE3-SPEC B1: two stored system lines, as the API pages them (kind and ids only, a fixed body; the feed names what
-// it can), one of them hidden by a mod.
+// it can), one of them hidden by a mod. 2026-12-05 (owner's call TG 36722): the hide kept its reason, which the owner and
+// mods read (listMessages leaves it out for anyone else, as the API).
 msg(hand, P.ren, "card #7 moved", at(0, 20, 3), {
   system: { kind: "card.moved", boardId: "b_hand_1", cardId: "c_hand_7", cardNumber: 7, fromColumnId: "col_hand_2", toColumnId: "col_hand_3" },
   reactions: [],
 });
-msg(hand, P.bolt, "(hidden by a mod)", at(0, 20, 3), { system: { kind: "hidden" }, hidden: true, reactions: [] });
+msg(hand, P.bolt, "(hidden by a mod)", at(0, 20, 3), { system: { kind: "hidden" }, hidden: true, hiddenReason: "Posted to the wrong board", reactions: [] });
 msg(hand, P.ren, "Checked it against the spec. Fits the 7.4 V servos; the 5 V supply is still the open item. Moved the card to Review.", at(0, 20, 4), {
   replyTo: samPush.id,
   reactions: [{ emoji: "👍", count: 2, mine: true }, { emoji: "🔧", count: 1, mine: false }],
@@ -284,10 +289,20 @@ const DAY_MS = 86_400_000;
 
 // ---------------------------------------------------------------- invites
 
-const invites: (Invite & { invitedBy: string })[] = [
-  { code: "hand-2026", roomId: hand.id, uses: 1, maxUses: 10, invitedBy: "Sam" },
-  { code: "arcade-open", roomId: arcade.id, uses: 3, invitedBy: "Alex" },
-  { code: "expired", roomId: work.id, uses: 5, maxUses: 5, invitedBy: "Sam" },
+// PHASE3-SPEC M1 (2026-12-05, mock-invites.ts): #hand-project (Jason owns it) holds one code of each status, so ⚙ >
+// INVITES… shows active, used up, expired and revoked rows and one made before the 7 day / 25 use defaults.
+const INV_NOW = Date.now();
+const HOUR_MS = 3_600_000;
+const invAt = (ms: number) => new Date(INV_NOW + ms).toISOString();
+const invites: MockInvite[] = [
+  { code: "hK3vX9pQ", roomId: hand.id, uses: 2, maxUses: 25, createdAt: invAt(-2 * HOUR_MS), expiresAt: invAt(7 * DAY_MS - 2 * HOUR_MS), createdBy: author(P.jason), invitedBy: "Jason" },
+  { code: "hand-2026", roomId: hand.id, uses: 1, maxUses: 10, createdAt: invAt(-DAY_MS), expiresAt: invAt(6 * DAY_MS), createdBy: author(P.sam), invitedBy: "Sam" },
+  { code: "Zr8mWq2T", roomId: hand.id, uses: 5, maxUses: 5, createdAt: invAt(-2 * DAY_MS), expiresAt: invAt(5 * DAY_MS), createdBy: author(P.sam), invitedBy: "Sam" },
+  { code: "aT5nLc7Y", roomId: hand.id, uses: 0, maxUses: 25, createdAt: invAt(-3 * DAY_MS), expiresAt: invAt(4 * DAY_MS), createdBy: author(P.alex), invitedBy: "Alex",
+    revokedAt: invAt(-DAY_MS), revokedBy: author(P.jason) },
+  { code: "Bq9dEw4K", roomId: hand.id, uses: 3, maxUses: 25, createdAt: invAt(-9 * DAY_MS), expiresAt: invAt(-2 * DAY_MS), createdBy: author(P.jason), invitedBy: "Jason" },
+  { code: "arcade-open", roomId: arcade.id, uses: 3, invitedBy: "Alex", createdBy: author(P.alex) },
+  { code: "expired", roomId: work.id, uses: 5, maxUses: 5, invitedBy: "Sam", createdBy: author(P.sam) },
 ];
 
 // ---------------------------------------------------------------- live events
@@ -342,6 +357,7 @@ const summary = (r: MockRoom): RoomSummary => {
     ...(dmWith ? { dmWith: clone(dmWith) } : {}),
     kind: roomKindOf(r), ...(r.tableId ? { tableId: r.tableId } : {}), // SPACES-SPEC TT1
     ...(r.welcomeStored && !r.welcomeSeen ? { welcome: r.welcomeStored } : {}), // start here: while it waits for me
+    ...(r.myNotify === "mentions" && !r.dm ? { myNotify: "mentions" as const } : {}), // every message rings (2026-12-05)
   };
 };
 /**
@@ -379,7 +395,27 @@ function maybeAgentReply(room: MockRoom, mentions: MentionRef[], replyTo: string
   setTimeout(() => {
     const reply = msg(room, agent, `On it. (Mock reply from ${agent.name}; the real agent arrives in Phase 2.)`, new Date().toISOString(), { replyTo });
     emit("message.created", room.id, clone(reply));
+    ringMe(room, reply); // every message rings (2026-12-05): my bell's line for the room, as the API renews it
   }, 1800);
+}
+
+/**
+ * Every message rings (2026-12-05), as the API's renewRoomMessageNotices does for me: someone else's message in a room
+ * (never a DM, never while I turned the room down to mentions only) renews my one `message` row for that room in place
+ * (same id, unread, the new time, `count` up while it was unread, back to 1 after a read) and tells my sockets.
+ */
+function ringMe(room: MockRoom, message: MessageView) {
+  if (room.dm || room.myNotify === "mentions" || message.author.id === ME_ID) return;
+  const at = new Date().toISOString();
+  const had = notifications.find((n) => n.kind === "message" && n.roomId === room.id);
+  const row: NotificationView = {
+    id: had?.id ?? nextId("n"), kind: "message", roomId: room.id, roomName: room.name, messageId: message.id,
+    by: clone(message.author), excerpt: message.body, count: had && !had.readAt ? (had.count ?? 1) + 1 : 1, createdAt: at,
+  };
+  if (had) notifications.splice(notifications.indexOf(had), 1);
+  notifications.push(row);
+  const ev = { event: "notification.created", roomId: room.id, data: clone(row), at };
+  listeners.forEach((l) => l.fn(ev as unknown as ServerEvent<unknown>));
 }
 
 // ---------------------------------------------------------------- my agents (PHASE2-SPEC A7a)
@@ -670,6 +706,13 @@ const account = mockAccount({
 // The first-time tour (2026-12-05): the endings, kept in this browser (mock-tours.ts); every Me the mock answers carries them.
 const tours = mockTours({ requireSession, wait });
 const myMe = (): Me => clone({ ...me, tours: tours.seen() });
+// Ticket d-20261205-082529 (2026-12-05): OPERATIONS (mock-operations.ts): seeded sections; the grant over the people
+// known by email (account's Sam and Alex).
+const operations = mockOperations({
+  me: () => me,
+  people: () => [{ id: "u_sam", name: "Sam", email: "sam@example.com" }, { id: "u_alex", name: "Alex", email: "alex@example.com" }, { id: ME_ID, name: me.displayName, email: me.email.toLowerCase() }],
+  requireSession, wait,
+});
 // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (mock-admin-agents.ts). My
 // agents are MY AGENTS' (a suspend here shows there); everyone else's are seeded in that file.
 const adminAgents = mockAdminAgents({
@@ -881,23 +924,33 @@ export const mockApi: CommonsApi = {
   },
   async createInvite(id, req = {}) {
     await wait(); requireSession();
-    const inv = { code: Math.random().toString(36).slice(2, 10), roomId: findRoom(id).id, uses: 0, maxUses: req.maxUses, invitedBy: me.displayName };
+    // M1 (2026-12-05): 25 uses and 7 days unless asked (mock-invites.ts, the API's defaults).
+    const inv = mockNewInvite(findRoom(id).id, req, author(meNow()), Date.now());
     invites.push(inv);
-    return { code: inv.code, roomId: inv.roomId, uses: 0, maxUses: inv.maxUses };
+    return mockInviteView(inv, "owner", Date.now());
+  },
+  // M1 (2026-12-05): the room's codes and REVOKE, with the API's rules (mock-invites.ts).
+  async listInvites(id) {
+    await wait(60); requireSession();
+    return mockListInvites(invites, findRoom(id), ME_ID, Date.now());
+  },
+  async revokeInvite(id, code) {
+    await wait(); requireSession();
+    return mockRevokeInvite(invites, findRoom(id), code, author(meNow()), Date.now());
   },
   async previewInvite(code): Promise<InvitePreview> {
     await wait();
     const inv = invites.find((i) => i.code === code);
     if (!inv) throw new ApiRequestError(404, "not_found", "That invite doesn't exist.");
     const r = findRoom(inv.roomId);
-    const valid = inv.maxUses === undefined || inv.uses < inv.maxUses;
+    const valid = mockInviteStatus(inv, Date.now()) === "active";
     return { code, room: { id: r.id, name: r.name, description: r.description }, invitedBy: inv.invitedBy, valid };
   },
   async acceptInvite(code) {
     await wait(); requireSession();
     const inv = invites.find((i) => i.code === code);
     if (!inv) throw new ApiRequestError(404, "not_found", "That invite doesn't exist.");
-    if (inv.maxUses !== undefined && inv.uses >= inv.maxUses) throw new ApiRequestError(410, "invite_gone", "That invite has expired or been used up.");
+    if (mockInviteStatus(inv, Date.now()) !== "active") throw new ApiRequestError(410, "invite_gone", "That invite has expired or been used up.");
     inv.uses++;
     const r = findRoom(inv.roomId);
     if (!r.members.some((x) => x.id === ME_ID)) r.members.push(m(meNow(), "member"));
@@ -1007,6 +1060,30 @@ export const mockApi: CommonsApi = {
     await wait(); requireSession();
     findRoom(id).welcomeSeen = true;
   },
+  // Every message rings (2026-12-05): the API's rules (rooms/notify.ts): my own setting, never in a DM (409); an agent's
+  // only by its owner (403), and the room's tabs hear the agent's row change (member.updated).
+  async setRoomNotify(id, notify) {
+    await wait(); requireSession();
+    const r = findRoom(id);
+    if (r.dm) throw new ApiRequestError(409, "conflict", "A direct message has no bell setting: its messages show in its unread count");
+    if (notify === "mentions") r.myNotify = "mentions";
+    else delete r.myNotify;
+    return roomView(r);
+  },
+  async setAgentRoomNotify(id, agentId, notify) {
+    await wait(); requireSession();
+    const r = findRoom(id);
+    if (r.dm) throw new ApiRequestError(409, "conflict", "A direct message has no bell setting: its messages show in its unread count");
+    const row = r.members.find((x) => x.type === "agent" && x.id === agentId);
+    if (!row) throw new ApiRequestError(404, "not_found", "That agent isn't in this room");
+    if (!myAgents.some((a) => a.view.id === agentId)) throw new ApiRequestError(403, "forbidden", "Only the agent's owner sets what wakes it");
+    const agent = { ...(row.agent ?? { post: true, react: true, work: true, scope: "since_join" as const, muted: false }) };
+    if (notify === "mentions") agent.notify = "mentions";
+    else delete agent.notify;
+    row.agent = agent;
+    emit("member.updated", r.id, clone(row));
+    return clone(row);
+  },
 
   async listMessages(id, opts = {}) {
     await wait(opts.before ? 450 : 90); requireSession();
@@ -1019,7 +1096,10 @@ export const mockApi: CommonsApi = {
     }
     const start = Math.max(0, end - limit);
     const page = all.slice(start, end).reverse(); // newest-first, like the spec
-    return { messages: clone(page.map(withFiles)), hasMore: start > 0 };
+    // As the API (2026-12-05, TG 36722): a hide's reason is in the owner's and mods' copy only.
+    const mod = findRoom(id).myRole === "owner" || findRoom(id).myRole === "mod";
+    const shown = page.map(withFiles).map(({ hiddenReason, ...m }) => (mod && hiddenReason ? { ...m, hiddenReason } : m));
+    return { messages: clone(shown), hasMore: start > 0 };
   },
   async postMessage(id, req) {
     await wait(60); requireSession();
@@ -1220,6 +1300,7 @@ export const mockApi: CommonsApi = {
   ...adminAgents, // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (mock-admin-agents.ts)
   markTours: tours.markTours, // the first-time tour (2026-12-05, mock-tours.ts)
   resetTours: tours.resetTours,
+  ...operations, // d-20261205-082529 (2026-12-05): OPERATIONS and the operator grant (mock-operations.ts)
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };

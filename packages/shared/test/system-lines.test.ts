@@ -6,8 +6,8 @@
 // What makes it stale: a new kind of line (add it to SYSTEM_LINE_KINDS, its fields and its sentence here first).
 import { describe, expect, it } from "vitest";
 import {
-  HIDDEN_LINE_BODY, HIDE_REASON_MAX, HIDE_REASON_MIN, SYSTEM_LINE_FIELDS, SYSTEM_LINE_KINDS, systemLineBody,
-  type StoredSystemLine,
+  HIDDEN_LINE_BODY, HIDE_REASON_MAX, HIDE_REASON_MIN, ROOM_RUNS, SYSTEM_LINE_FIELDS, SYSTEM_LINE_KINDS, cardWaitingWords,
+  roomRunOk, roomWaitingWords, systemLineBody, type StoredSystemLine,
 } from "../src/index.js";
 
 const B = "11111111-1111-4111-8111-111111111111";
@@ -42,6 +42,9 @@ describe("stored system lines (B1)", () => {
       "arena.started": ["tableId", "arenaId", "count", "faces", "mods"],
       "arena.roll": ["tableId", "arenaId", "unit", "target", "faces", "mods", "outcome", "amount", "hp"],
       "arena.ended": ["tableId", "arenaId", "result", "count"],
+      // The room's brakes (2026-12-05): the room's number reached, and for a card the card itself.
+      "agents.waiting": ["count"],
+      "card.waiting": ["boardId", "cardId", "cardNumber", "count"],
     });
   });
 
@@ -60,8 +63,20 @@ describe("stored system lines (B1)", () => {
       [{ kind: "doc.edited", docId: D, count: 3 }, "doc edited (3 edits)"],
       [{ kind: "model.built", docId: D, number: 14 }, "model build #14"],
       [{ kind: "model.kept", docId: D, number: 12 }, "model build #12 kept"],
+      // 2026-12-05: the brakes' lines, in the owner's words.
+      [{ kind: "agents.waiting", count: 15 }, "Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk again."],
+      [{ kind: "agents.waiting", count: 1 }, "Agents are waiting for a person: 1 agent post in a row. Any person's message lets them talk again."],
+      [{ kind: "card.waiting", ...card, count: 4 }, "Agents are waiting for a person: 4 agent comments in a row on card #12. Any person's comment there lets them comment again."],
     ];
     for (const [line, body] of lines) expect(systemLineBody(line), line.kind).toBe(body);
+  });
+
+  it("the room's brakes (2026-12-05): defaults 15 and 4, bounds 1-100 and 1-50, the card's own words", () => {
+    expect(ROOM_RUNS).toEqual({ postsInARow: { default: 15, min: 1, max: 100 }, cardCommentsInARow: { default: 4, min: 1, max: 50 } });
+    expect([0, 1, 100, 101, 2.5, "15"].map((v) => roomRunOk("postsInARow", v))).toEqual([false, true, true, false, false, false]);
+    expect([0, 1, 50, 51].map((v) => roomRunOk("cardCommentsInARow", v))).toEqual([false, true, true, false]);
+    expect(roomWaitingWords(15)).toBe("Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk again.");
+    expect(cardWaitingWords(4)).toBe("Agents are waiting for a person: 4 agent comments in a row on this card. Any person's comment here lets them comment again.");
   });
 
   it("a hidden line's body and the hide reason's bounds", () => {

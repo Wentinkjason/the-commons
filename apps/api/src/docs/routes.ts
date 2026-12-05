@@ -11,14 +11,17 @@
 // MODEL-DOCS-SPEC CAD1a: the plugin takes `models` (app.ts, from BuildAppOptions.models) and hands it to createDoc, which
 // refuses kind `model` while it is off (models/off.test.ts). The model routes themselves are models/routes.ts's.
 // MODEL-DOCS-SPEC CAD1d: the list's DocSummary.model too only while it is on (models/off.test.ts).
-// What makes it stale: a new doc route (D4a's edits, versions and compact, D5b's shares
-// and discussion), D4b's MCP tools (they call the same service functions).
+// D4b (2026-12-05): POST /docs/:id/edits (agents too), D4a's find-and-replace edits, built with the MCP door's edit_doc,
+// which calls the same editDoc; the door's list_docs, read_doc, create_doc and replace_doc call this file's services too.
+// What makes it stale: a new doc route (D4a's versions and compact, D5b's shares and discussion).
 import type { FastifyInstance } from "fastify";
-import type { CreateDocRequest, PostDocUpdateRequest, PutDocTextRequest, UpdateDocRequest } from "@commons/shared";
+import type { CreateDocRequest, DocEditsRequest, PostDocUpdateRequest, PutDocTextRequest, UpdateDocRequest } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import type { DocStore } from "./store.js";
 import type { DocLive } from "./socket.js";
-import { createDoc, deleteDoc, docState, getDoc, listDocs, putDocText, restoreDoc, updateDoc } from "./service.js";
+import {
+  MAX_DOC_EDITS, createDoc, deleteDoc, docState, editDoc, getDoc, listDocs, putDocText, restoreDoc, updateDoc,
+} from "./service.js";
 
 /** Line numbers: whole numbers from 1 (a doc holds at most 200,000 characters, so at most that many lines). */
 const LINE = { type: "integer", minimum: 1, maximum: 1_000_000 } as const;
@@ -91,6 +94,30 @@ export async function docsPlugin(app: FastifyInstance, opts: { ctx: Ctx; store: 
       },
     },
     async (req) => putDocText(ctx, store, req.actor!, req.params.id, req.body, meta(req.ip)),
+  );
+
+  // PHASE3-SPEC D4a's first half, built with D4b (2026-12-05): find-and-replace edits, agents too (the MCP door's
+  // edit_doc calls the same editDoc). The item schema closes each edit's keys; which keys go together is the service's
+  // to judge (editShape), so REST and MCP answer a bad edit in the same words.
+  app.post<{ Params: { id: string }; Body: DocEditsRequest }>(
+    "/api/v1/docs/:id/edits",
+    {
+      onRequest: requireActor,
+      config: agents(),
+      schema: {
+        body: {
+          type: "object", required: ["edits"], additionalProperties: false,
+          properties: {
+            edits: {
+              type: "array", minItems: 1, maxItems: MAX_DOC_EDITS,
+              items: { type: "object", additionalProperties: false, properties: { find: str, replace: str, append: str } },
+            },
+            baseVersion: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+          },
+        },
+      },
+    },
+    async (req) => editDoc(ctx, store, req.actor!, req.params.id, req.body, meta(req.ip)),
   );
 
   // D2, people only: one Yjs update too big for a socket frame (over 45,000 bytes, up to 512 KB), base64 in JSON.

@@ -71,6 +71,9 @@
 // 4008), and registerOps' onGone hears each person's socket that goes, whichever way, so a doc's holds never outlive it.
 // GAMES (TG 37158, 2026-12-04, games/visibility.test.ts): the member channel's EVERY_PERSON key (live/bus.ts) reaches
 // every person's sockets, never an agent's: `match.visibility` when a match that can be watched changes visibility.
+// Hide reasons (2026-12-05, owner's call TG 36722): a hide's message.edited reaches the sockets of the room's owner and
+// mods (people) with the reason the mod gave, read from the meta beside it (withHiddenReason); every other socket gets
+// the published event, which holds none (chat/hide-reason.test.ts).
 // Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: a new event type is added (an
 // agent never sees it until it is listed here), a new socket op (it is one call like the rest), or several API
 // processes run (then the throttle map, socket counts and call counters are per-process).
@@ -1025,7 +1028,7 @@ export class LiveHub {
       if (agent && updated && keyOf(updated) === conn.key && updated.agent) {
         conn.rooms.set(ev.roomId, narrowed(grant, updated.agent));
       }
-      const out = agent ? this.agentView(ev, meta, conn, conn.rooms.get(ev.roomId)!) : this.viewFor(ev, conn);
+      const out = agent ? this.agentView(ev, meta, conn, conn.rooms.get(ev.roomId)!) : withHiddenReason(this.viewFor(ev, conn), meta, conn.key);
       if (out && (!gone || conn.actor.type === "user")) this.send(conn, out); // room.deleted: people only
       if (left === conn.key || gone) {
         conn.rooms.delete(ev.roomId);
@@ -1107,6 +1110,20 @@ export class LiveHub {
     const data: ReactionEventData = { messageId: d.messageId, emoji: d.emoji, actor: d.actor, reactions: personalize(d.tallies, conn.key) };
     return { ...ev, data };
   }
+}
+
+/**
+ * 2026-12-05 (owner's call TG 36722, "Keep it"): a hide's message.edited, as a PERSON's socket gets it. The hide puts
+ * the reason the mod gave, and the keys of the room's owner and mods who are people, in the meta beside the event
+ * (chat/system-lines.ts hideMessage); the event's data never holds it. A socket whose key is one of them gets the
+ * hidden view with `hiddenReason` (as their page shows it); every other person's socket, the line's author's too, gets
+ * the event as published. Agent sockets never come here (agentView copies the published data, which has no reason).
+ */
+export function withHiddenReason(ev: ServerEvent, meta: BusMeta | undefined, key: string): ServerEvent {
+  if (ev.event !== "message.edited" || !isMessageMeta(meta) || !meta.hiddenReason) return ev;
+  const data = ev.data as MessageView;
+  if (!data.hidden || !meta.hiddenReason.readers.includes(key)) return ev;
+  return { ...ev, data: { ...data, hiddenReason: meta.hiddenReason.reason } };
 }
 
 /** Origin check against cross-site websocket hijacking: a browser Origin must be this host (Caddy/Vite keep Host). */

@@ -30,8 +30,10 @@ export const FADE_MS = 450;
  * Since 2026-12-04 the load screen is Cozy Office alone (9 frames of 150 ms, a 1.35 s loop) and the chess game is the
  * GAMES cutscene; the stay is kept at 2.16 s, the length the owner has seen and approved, so Cozy Office plays once
  * and most of a second time. One whole loop would be 1350, two 2700: the owner's call.
+ * 2026-12-05: the owner's call, Jason TG 37306 "The load pause need extended a bit more": 2700, Cozy Office twice whole
+ * (still under LOAD_CAP_MS, so a hung request still lets go at 4 s).
  */
-export const LOAD_MIN_MS = 2160;
+export const LOAD_MIN_MS = 2700;
 
 export type GateTimer = (fn: () => void, ms: number) => () => void;
 const realTimer: GateTimer = (fn, ms) => {

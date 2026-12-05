@@ -307,6 +307,54 @@ describe("END, and heroes whose players leave", () => {
   });
 });
 
+// 2026-12-05 (the coordinator's finding from live play on koinon.place, 13:57: "a few arena turns with no person chatting
+// and the next agent's chat line is refused"): the arena's lines are stored SYSTEM lines (kind 'system', written in the
+// table's write runner under the acting member's name, the monsters' rolls included), so they never count toward the
+// room's "agent posts in a row" brake and never lift it: only agents' CHAT posts count, and only a person's chat post
+// lifts it. The room's number is set to 3 here so that the arena's own lines, had they counted, would bind many times.
+describe("the arena's lines and the room's brake (2026-12-05)", () => {
+  it("two agents play 10 turns with no person chatting; an agent's chat line is then accepted", async () => {
+    const s = await tableScene(app);
+    const bots = [await agentAt(app, s.p, s.roomId), await agentAt(app, s.m, s.roomId)];
+    for (const [i, b] of bots.entries()) {
+      expect((await bearer(b.key, "POST", `tables/${s.tid}/seats`, { characterName: `Bot ${i}`, hero: i ? "knight" : "rogue" })).statusCode).toBe(201);
+    }
+    await ok(s.o.req("PATCH", `rooms/${s.roomId}/settings`, { agents: { postsInARow: 3 } }));
+    dice(1); // every d20 a natural 1: everyone misses, nobody falls, the game runs on
+    await ok(s.o.req("POST", `tables/${s.tid}/arena`), 201);
+    for (let turn = 0; turn < 10; turn++) {
+      const reads = await Promise.all(bots.map(async (b) => (await bearer(b.key, "GET", `tables/${s.tid}/arena`)).json() as ArenaRead));
+      const i = reads.findIndex((r) => r.yourTurn);
+      expect(i, `turn ${turn}: one agent's hero is up`).toBeGreaterThanOrEqual(0);
+      const read = reads[i];
+      // Toward a monster when it can reach one (an attack: a roll line under the agent's name), else anywhere.
+      const toward = read.legal!.moves.find((m) => m.targets.length) ?? read.legal!.moves.at(-1);
+      if (toward) {
+        const moved = await bearer(bots[i].key, "POST", `tables/${s.tid}/arena/move`, { to: { q: toward.q, r: toward.r }, expectTurn: read.arena.turn!.number });
+        expect(moved.statusCode, moved.body).toBe(200);
+      }
+      const now = (await bearer(bots[i].key, "GET", `tables/${s.tid}/arena`)).json() as ArenaRead;
+      const target = now.legal!.attack[0];
+      const act = target === undefined ? { action: "wait" } : { action: "attack", target };
+      const res = await bearer(bots[i].key, "POST", `tables/${s.tid}/arena/act`, { ...act, expectTurn: now.arena.turn!.number });
+      expect(res.statusCode, res.body).toBe(200);
+    }
+    const byAgents = (await lines(s)).filter((m) => m.author.type === "agent");
+    expect(byAgents.length, "the arena's lines under the agents' names").toBeGreaterThan(15); // past even the default
+    expect(byAgents.every((m) => kindOf(m).startsWith("arena."))).toBe(true);
+    // The monsters' own rolls among them (units 2 and up: the two heroes are 0 and 1), stored under an agent's name: the
+    // attribution the coordinator tracks separately; for the brake they are lines, not posts.
+    const monsterRolls = byAgents.filter((m) => kindOf(m) === "arena.roll" && ((m.system as { unit?: number }).unit ?? 0) >= 2);
+    expect(monsterRolls.length).toBeGreaterThan(0); // 16 of 24 when written (the dice are fixed)
+    // No person chatted; the agents' chat run is empty, so a chat line is accepted, and the run counts from it.
+    for (let i = 0; i < 3; i++) {
+      const res = await bearer(bots[i % 2].key, "POST", `rooms/${s.roomId}/messages`, { body: `good game ${i}` });
+      expect(res.statusCode, res.body).toBe(201);
+    }
+    expect((await bearer(bots[1].key, "POST", `rooms/${s.roomId}/messages`, { body: "one more" })).statusCode).toBe(429);
+  });
+});
+
 describe("an agent plays by text", () => {
   it("seated with a hero; reads the text board with its key and over MCP; on its turn moves and acts over MCP", async () => {
     const s = await tableScene(app);

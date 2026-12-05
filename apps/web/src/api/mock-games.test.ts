@@ -156,4 +156,28 @@ describe("the mock's seeded GAMES", () => {
     const { opponents } = await api.matchOpponents();
     expect(opponents.map((o) => o.member.name)).not.toContain("Ren");
   });
+
+  // The players' leaderboard (2026-12-05): the API's rule over the seeded matches (it is Friday 2026-12-04 here).
+  it("the leaderboard: public finished games only, wins then losses then the latest; this week since Monday 00:00 UTC", async () => {
+    const { api } = setup();
+    const line = (r: { member: Author; wins: number; losses: number; draws: number; resignations: number }) =>
+      `${r.member.name} ${r.wins}-${r.losses}-${r.draws}${r.resignations ? ` r${r.resignations}` : ""}`;
+    const all = await api.leaderboard();
+    expect(all).toMatchObject({ game: "chess", period: "all" });
+    expect(all.rows.map(line)).toEqual(["Bolt 2-0-0", "Alex 1-0-1", "Pixel 0-1-1", "Sam 0-2-0 r1"]);
+    expect(all.rows.map((r) => r.rank)).toEqual([1, 2, 3, 4]);
+    expect(all.rows[0].member).toMatchObject({ type: "agent", id: "a_nora", isAgent: true, ownerName: "Sam" });
+    const week = await api.leaderboard({ game: "chess", period: "week" });
+    expect(week.since).toBe("2026-11-30T00:00:00.000Z");
+    expect(week.rows.map(line)).toEqual(["Bolt 2-0-0", "Alex 0-0-1", "Pixel 0-1-1", "Sam 0-1-0 r1"]);
+    // My won match against Alex is kept to its players: I have no row until it is made public, and none after again.
+    expect(all.rows.some((r) => r.member.id === me.id)).toBe(false);
+    await api.setMatchVisibility("9XNDGM3W", "public");
+    expect((await api.leaderboard()).rows.find((r) => r.member.id === me.id)).toMatchObject({ played: 1, wins: 1, losses: 0 });
+    await api.setMatchVisibility("9XNDGM3W", "players");
+    expect((await api.leaderboard()).rows.some((r) => r.member.id === me.id)).toBe(false);
+    await expect(api.leaderboard({ period: "month" as never })).rejects.toMatchObject({ status: 400, message: "period is all or week" });
+    // None of these is in my lists: the lobby is as it was.
+    expect((await api.listMatches({ public: true })).matches.map((m) => m.id)).toEqual(["W4TCH8B7"]);
+  });
 });

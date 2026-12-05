@@ -14,7 +14,7 @@ import { COMMENT_BODY_MAX, MAX_COMMENT_MENTIONS, type Author, type CommentView, 
 import {
   COMMENT_LIMIT_WORDS, LOOP_GUARD, MENTION_SCOPE_SENTENCE, REMOVED_WORDS, TOO_MANY_MENTIONS, WAITING_FOR_A_PERSON, WAITING_WORDS,
   LEFT_THE_ROOM,
-  agentsWaiting, applyCommentEvent, commentCountWords, commentDraftKey, emptyThread, goneWords, leftWords, mayDelete, mayEdit,
+  waitingOnCard, applyCommentEvent, commentCountWords, commentDraftKey, emptyThread, goneWords, leftWords, mayDelete, mayEdit,
   mentionChoices, mentionWords, mergeComments, newerCopy, pickedMention, refusalWords, sendable, stillMentionable, threadEvent,
   threadPage, REACH_WORDS, TOO_LONG, WRITE_FIRST, WRITE_FIRST_MENTION, sendRefusal, toldWords,
 } from "./comments";
@@ -120,14 +120,22 @@ describe("comments: the thread", () => {
     expect(list[3].body).toBe("edited while away");
   });
 
-  it("agents are waiting when the newest four comments are all agents', removed ones included; a person's comment ends it", () => {
-    const four = [comment(1, avery), comment(2, scout), comment(3, atlas), comment(4, scout), comment(5, atlas)];
-    expect(agentsWaiting(four)).toBe(true);
-    expect(agentsWaiting(four.slice(0, 4))).toBe(false); // a person's is among the newest four
-    expect(agentsWaiting(four.slice(1, 4))).toBe(false); // three agent comments in all
-    expect(agentsWaiting([...four.slice(0, 4), gone(four[4])])).toBe(true); // a removed one was still posted
-    expect(agentsWaiting([...four, comment(6, blake)])).toBe(false);
-    expect(agentsWaiting([])).toBe(false);
+  // 2026-12-05 (the room's brakes): the card's line is the server's, at the room's own number, once an agent was refused.
+  it("agents are waiting once the room's card.waiting line for this card arrives; any comment landing here ends it", () => {
+    const line = (cardId: string, count: number, hidden = false) => ({
+      event: "message.created" as const, data: {
+        id: `m-${cardId}`, roomId: "r1", author: author(scout), body: "x", createdAt: "2026-12-05T12:00:00.000Z",
+        system: { kind: "card.waiting", boardId: "b1", cardId, cardNumber: 7, count }, ...(hidden ? { hidden: true } : {}),
+      },
+    });
+    const w = waitingOnCard(undefined, "k1", line("k1", 6));
+    expect(w).toEqual({ line: "Agents are waiting for a person: 6 agent comments in a row on this card. Any person's comment here lets them comment again.", count: 6, at: "2026-12-05T12:00:00.000Z" });
+    expect(waitingOnCard(undefined, "k1", line("k2", 4))).toBeUndefined(); // another card's
+    expect(waitingOnCard(undefined, "k1", line("k1", 4, true))).toBeUndefined(); // hidden by a mod
+    expect(waitingOnCard(w, "k1", { event: "message.created", data: { ...line("k1", 4).data, system: undefined } })).toBe(w); // chat
+    expect(waitingOnCard(w, "k1", { event: "comment.created", data: { ...comment(9, blake), cardId: "k2" } })).toBe(w);
+    expect(waitingOnCard(w, "k1", { event: "comment.created", data: { ...comment(9, blake), cardId: "k1" } })).toBeUndefined();
+    expect(waitingOnCard(w, "k1", { event: "comment.edited", data: { ...comment(9, blake), cardId: "k1" } })).toBe(w);
   });
 });
 

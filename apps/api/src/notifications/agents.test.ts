@@ -93,6 +93,10 @@ const personPage = async (p: Person) => (await p.req("GET", "notifications")).js
 describe("A4b: an agent's notifications", () => {
   it("an id mention gives the agent one row, listed with room, message, author and excerpt, and pushed to its socket; typed @name gives none; the owner isn't pinged", async () => {
     const { o, m, roomId, a } = await scene();
+    // Every message rings (2026-12-05): the agent and its owner hear only mentions here, so what this test counts is
+    // mentions alone (a plain post's `message` notice is notifications/room-messages.test.ts's).
+    expect((await o.req("PUT", `rooms/${roomId}/agents/${a.agent.id}/notify`, { notify: "mentions" })).statusCode).toBe(200);
+    expect((await o.req("PUT", `rooms/${roomId}/notify`, { notify: "mentions" })).statusCode).toBe(200);
     const sock = await dial({ authorization: `Bearer ${a.key}` });
     const ownerSock = await dial({ cookie: `${SESSION_COOKIE}=${o.sid}` });
     // Typed text never reaches an agent (A3 mentions by id): no row, nothing pushed.
@@ -127,6 +131,10 @@ describe("A4b: an agent's notifications", () => {
     const b = (await m.req("POST", "agents", { name: unique("Other Bot") })).json() as CreatedAgentKey;
     expect((await m.req("POST", `rooms/${roomId}/agents`, { agentId: b.agent.id })).statusCode).toBe(201);
     await sleep(3);
+    // Every message rings (2026-12-05): both agents hear only mentions here (each set by its own owner), so the rows
+    // counted below are the mentions.
+    expect((await o.req("PUT", `rooms/${roomId}/agents/${a.agent.id}/notify`, { notify: "mentions" })).statusCode).toBe(200);
+    expect((await m.req("PUT", `rooms/${roomId}/agents/${b.agent.id}/notify`, { notify: "mentions" })).statusCode).toBe(200);
     // One message names the agent A, the person M and the agent B by id; another names only M.
     const both = await o.req("POST", `rooms/${roomId}/messages`, {
       body: "all three of you", mentions: [{ type: "agent", id: a.agent.id }, { type: "user", id: m.id }, { type: "agent", id: b.agent.id }],

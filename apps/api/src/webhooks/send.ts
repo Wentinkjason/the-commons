@@ -18,6 +18,8 @@
 //     not (they went direct); without NODE_USE_ENV_PROXY nothing reads the proxy variables. The API never sets it.
 //   - TLS on Node's defaults (certificate and name checked, TLS 1.2 or later), no client certificate. `ca` replaces the
 //     trusted roots in tests only (a constructor option of the sender; no environment variable reaches it).
+//   - Ports (2026-12-05, WEBHOOK-SPEC question 4): the URL's port is dialed (443, 8443 or 10000, rules.ts), and the
+//     Host header is `name:port` on 8443 and 10000, the bare name on 443; SNI and the certificate check stay the name.
 // How to tell it works: webhooks/delivery.test.ts and webhooks/ssrf.test.ts (a stub receiver over real HTTPS).
 // What makes it stale: Node changing lookup's calling forms or making request() read proxy variables without an agent
 // (re-run the two checks above), HTTP/2 (not offered: ALPN http/1.1 only).
@@ -101,7 +103,10 @@ export interface AttemptOptions {
   now: () => number;
   /** Tests only: a CA to trust instead of the system's. */
   ca?: string | string[];
-  /** Tests only: the TCP port dialed (the URL's, 443, otherwise). Host header and certificate still use the URL. */
+  /**
+   * Tests only: the TCP port dialed instead of the URL's (a stub receiver on an ephemeral port). Without it the URL's
+   * port is dialed (443, 8443 or 10000: rules.ts). The Host header and the certificate still use the URL.
+   */
   port?: number;
   /** Aborted by the sender's stop(); the attempt ends at once with `aborted`. */
   signal?: AbortSignal;
@@ -114,6 +119,9 @@ export interface AttemptOptions {
 export interface AttemptResult { status?: number; error?: WebhookError | "aborted"; ms: number; address?: string; retryAfter?: string }
 
 const stripMapped = (a: string | undefined) => (a ?? "").replace(/^::ffff:/i, "");
+
+/** An https URL's port as a number: the parser leaves the default (443) out, so empty reads 443. */
+export const urlPort = (url: URL): number => (url.port ? Number(url.port) : 443);
 
 export async function attempt(o: AttemptOptions): Promise<AttemptResult> {
   const start = o.now();
@@ -128,7 +136,8 @@ export async function attempt(o: AttemptOptions): Promise<AttemptResult> {
   if (!r.answers.every((a) => allowedAddress(a.address))) return { error: "private_address", ms: took() };
   // 3.3 step 2: IPv4 first, at most two addresses, each one checked above.
   const ordered = [...r.answers.filter((a) => a.family === 4), ...r.answers.filter((a) => a.family === 6)].slice(0, 2);
-  const port = o.port ?? 443;
+  // The URL's port (2026-12-05: 443, 8443 or 10000, rules.ts); the parser leaves 443 out, so empty is 443.
+  const port = o.port ?? urlPort(url);
 
   const deadline = new AbortController();
   const cancel = o.setTimer(() => deadline.abort("timeout"), WEBHOOK_LIMITS.attemptTimeoutMs);
@@ -208,9 +217,12 @@ function post(o: AttemptOptions, url: URL, socket: TLSSocket, signal: AbortSigna
     signal.addEventListener("abort", onAbort);
     const req = https.request({
       host: url.hostname,
-      // With no agent, Node's default port is 80 and the Host header would say hooks.example.com:80; the address is
-      // always 443 (rules.ts), so Host carries the bare name.
-      port: 443,
+      // With no agent, Node's default port is 80 and the Host header would say hooks.example.com:80. `defaultPort` 443
+      // and the URL's own port (2026-12-05: 443, 8443 or 10000, rules.ts) make Node write Host as the bare name on 443
+      // and `name:port` on the others (RFC 9110 7.2: the port goes in Host when it isn't the scheme's default). Only the
+      // Host header reads this: the socket is the checked one below (dialed to the URL's port, or a test's), and TLS
+      // SNI is the bare name (realDial's servername).
+      port: urlPort(url),
       defaultPort: 443,
       path: `${url.pathname}${url.search}`,
       method: "POST",

@@ -53,6 +53,8 @@
 // MOD-CONTROLS-SPEC (2026-12-04): a sanction's issue, lift and return take the room FOR UPDATE first; inside them, and in
 // invite accept and public join after their room read, the sanction rows (rank 2.3), then the saved seat (2.6), then
 // the member rows (3).
+// PHASE3-SPEC M1 (2026-12-05, rooms/invites.ts): REVOKE takes the room FOR KEY SHARE first and nothing else ranked (its
+// invites row's UPDATE after it, then the audit row), beside createInvite.
 // Decisions 7, 8 and 10 (2026-12-05, step 3g): a block takes the pair lock (an advisory lock) first, then the pair's DM
 // room FOR UPDATE, then only its own rows; a DM open, a request, an accept and a decline take the pair lock first and no
 // ranked row; a reaction's add takes the message row FOR NO KEY UPDATE after the room's KEY SHARE.
@@ -74,6 +76,7 @@ import { deleteMessage, postMessage, setReaction, editMessage } from "../chat/se
 import { deleteAgent } from "../agents/service.js";
 import { addAgentToRoom, removeRoomAgent, updateRoomAgent, updateRoomSettings } from "../rooms/agents.js";
 import { acceptInvite, changeRole, createInvite, leaveRoom } from "../rooms/service.js";
+import { revokeInvite } from "../rooms/invites.js";
 import { issueSanction, liftSanction, listSanctions, returnToRoom } from "../moderation/service.js";
 import { createWork, publishWork } from "../library/service.js";
 import { askForReview } from "../library/notes.js";
@@ -93,7 +96,7 @@ import { archiveCard, createCard, listCards, moveCard, restoreCard, updateCard }
 import { assignCard, unassignCard } from "../boards/assignees.js";
 import { createComment, deleteComment, editComment } from "../boards/comments.js";
 import { DocStore } from "../docs/store.js";
-import { createDoc, deleteDoc, putDocText, restoreDoc, updateDoc } from "../docs/service.js";
+import { createDoc, deleteDoc, editDoc, putDocText, restoreDoc, updateDoc } from "../docs/service.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,7 +106,7 @@ import { FilesRuntime, HALF_USED_DISK } from "../files/runtime.js";
 import { LocalDiskStore } from "../files/local-store.js";
 import { startUpload } from "../files/uploads.js";
 import { restoreFile } from "../files/remove.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { MODEL_BYTES_LOCK, postBuild, storeFile } from "../models/service.js";
 import { ModelsRuntime } from "../models/runtime.js";
 import { sha256, stl } from "../testing/models.js";
@@ -376,7 +379,17 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     // The notices: one per agent, written after the one statement that held both address rows.
     const inserts = got.filter((l) => l.rank === 8);
     expect(inserts.every((l) => l.full.startsWith(`insert into "agent_webhook_notices"`))).toBe(true);
-    // A post that rings nobody with an address takes no webhook lock at all (the plain read finds none).
+    // Every message rings (2026-12-05): a post that mentions one agent and rings the other with its `message` notice
+    // still holds both address rows in ONE statement by agent id (postMessage queues once for both kinds), then the
+    // notices: never two webhook statements that could lock two agents in opposite orders.
+    const mixed = await inOrder("postMessage mentioning one agent and ringing the other", () =>
+      postMessage(ctx(), me(o), roomId, { body: "one named, one rung", mentions: [{ type: "agent", id: a2 }] }, {}));
+    expect(mixed.map((l) => l.rank)).toEqual([0, 1, 3, 7, 8, 8]);
+    expect(mixed.filter((l) => l.rank === 7)).toHaveLength(1);
+    expect(mixed.find((l) => l.rank === 7)!.full).toContain(`order by "agent_webhooks"."agent_id" asc for update of "agent_webhooks"`);
+    // A post that rings nobody with an address takes no webhook lock at all (the plain read finds none). The two agents
+    // with addresses hear only mentions here (their owners' setting), so the post rings only the quiet one.
+    await db.update(roomMembers).set({ notify: "mentions" }).where(and(eq(roomMembers.roomId, roomId), inArray(roomMembers.memberId, [a1, a2])));
     const quiet = await agentIn(p, roomId);
     const none = await inOrder("postMessage ringing an agent with no address", () =>
       postMessage(ctx(), me(o), roomId, { body: "quiet", mentions: [{ type: "agent", id: quiet }] }, {}));
@@ -467,16 +480,32 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     const { o, roomId } = await fixture();
     const msg = await postMessage(ctx(), me(o), roomId, { body: "hi" }, {});
     const full = () => ({ ...ctx(), names: { ready: true }, limits: new AgentLimits() }) as never;
+    const code = (await createInvite(full(), me(o), roomId, {}, {})).code;
     for (const [name, call] of [
       ["editMessage", () => editMessage(ctx(), me(o), msg.id, { body: "hi there" }, {})],
       ["setReaction", () => setReaction(ctx(), me(o), msg.id, "👍", true, {})],
       ["deleteMessage", () => deleteMessage(full(), me(o), msg.id, {})],
       ["createInvite", () => createInvite(full(), me(o), roomId, {}, {})],
+      // PHASE3-SPEC M1 (2026-12-05, rooms/invites.ts): REVOKE takes the room FOR KEY SHARE, reads my row again (plainly),
+      // then updates its one invites row (unranked), the audit row last.
+      ["revokeInvite", () => revokeInvite(full(), me(o), roomId, code, {})],
     ] as const) {
       const got = await inOrder(name, call);
       expect(got.map((l) => l.rank), name).toEqual([0]);
       expect(got[0].sql, name).toContain("for key share");
     }
+    // The revoke's own statements: the room's KEY SHARE before the invites row's UPDATE, and that UPDATE before the audit row.
+    log.length = 0;
+    const other = (await createInvite(full(), me(o), roomId, {}, {})).code;
+    log.length = 0;
+    await revokeInvite(full(), me(o), roomId, other, {});
+    const flat = log.map((q) => q.replace(/\s+/g, " ").toLowerCase());
+    const share = flat.findIndex((q) => /from "rooms"/.test(q) && / for key share\b/.test(q));
+    const upd = flat.findIndex((q) => /^update "invites"/.test(q));
+    const aud = flat.findIndex((q) => /^insert into "audit_log"/.test(q));
+    expect(share).toBeGreaterThanOrEqual(0);
+    expect(upd).toBeGreaterThan(share);
+    expect(aud).toBeGreaterThan(upd);
   });
 
   it("board writes (PHASE3-SPEC B2a): the room first, then the board row FOR UPDATE, then nothing ranked but its rev", async () => {
@@ -689,6 +718,9 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     for (const [name, call] of [
       ["putDocText (person)", () => putDocText(quiet(), store, me(o), doc.id, { text: "one", baseVersion: 1 }, {})],
       ["putDocText (agent)", () => putDocText(quiet(), store, bot, doc.id, { text: "two", baseVersion: 2 }, {})],
+      // D4b (2026-12-05): find-and-replace edits take the same locks as PUT (the agent's run is read before, unlocked).
+      ["editDoc (person)", () => editDoc(quiet(), store, me(o), doc.id, { edits: [{ find: "two", replace: "three" }] }, {})],
+      ["editDoc (agent)", () => editDoc(quiet(), store, bot, doc.id, { edits: [{ append: "!" }], baseVersion: 4 }, {})],
       ["updateDoc", () => updateDoc(quiet(), store, me(o), doc.id, { title: unique("Renamed"), agentsWrite: false }, {})],
     ] as const) {
       const got = await inOrder(name, call);
@@ -1192,6 +1224,26 @@ describe("lock order: passwords and sessions (owner decision 2026-12-04 item 11)
     log.length = 0;
     expect((await admin.req("POST", "auth/logout-all")).statusCode).toBe(204);
     expect(writes()).toEqual(["delete from sessions", "insert into audit_log"]);
+    expect(locks(log)).toEqual([]);
+  });
+
+  // Operations (2026-12-05, ops/operators.ts): a grant and a revoke are one conditional UPDATE of the person's users row
+  // and their audit row, outside the chain like a site invite's revoke; the same value again writes nothing.
+  it("an operator's grant and revoke: the users row, then the audit row; no ranked row", async () => {
+    const admin = await person(app, unique("Ops Lock Admin"));
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, admin.id));
+    const helper = await person(app, unique("Ops Lock Helper"));
+    const [{ email }] = await db.select({ email: users.email }).from(users).where(eq(users.id, helper.id));
+    log.length = 0;
+    expect((await admin.req("POST", "admin/operators", { email })).statusCode).toBe(201);
+    expect(writes()).toEqual(["update users", "insert into audit_log"]);
+    expect(locks(log)).toEqual([]);
+    log.length = 0;
+    expect((await admin.req("POST", "admin/operators", { email })).statusCode).toBe(200);
+    expect(writes()).toEqual(["update users"]); // the guarded UPDATE matches no row: nothing changes
+    log.length = 0;
+    expect((await admin.req("DELETE", `admin/operators/${helper.id}`)).statusCode).toBe(204);
+    expect(writes()).toEqual(["update users", "insert into audit_log"]);
     expect(locks(log)).toEqual([]);
   });
 });

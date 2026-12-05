@@ -6,7 +6,8 @@
 // the API answers them (404). Keys never reach this page: the API's answer has none.
 // Why: suspend and unsuspend were routes only; finding an agent's id meant reading the database.
 // How to tell it works: e2e/admin-agents.mjs (real API: the list matches GET /admin/agents, SUSPEND and UNSUSPEND through
-// the page change what the agent's key can do, MORE pages, a non-admin's not-found; five widths, 40 px controls; mock).
+// the page change what the agent's key can do, MORE pages, a non-admin's not-found; five widths, 40 px controls; mock);
+// admin/admin-agents-race.test.tsx (a change's answer and a tab switch in either order: the current tab is read again).
 // What makes it stale: a search box, deleted agents on the page, or a second admin power over agents.
 import type { AdminAgentView, AdminAgentsFilter } from "@commons/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -39,9 +40,11 @@ export function AdminAgentsPage() {
   const [busyId, setBusyId] = useState<string>();
   const [rowError, setRowError] = useState<{ id: string; r: Refusal }>();
   const asked = useRef(0); // the newest list request: an older answer that lands later is dropped
+  const askedFor = useRef<AdminAgentsFilter>("all"); // the tab the newest list request was for (the tab on screen)
 
   const load = useCallback(async (which: AdminAgentsFilter, before?: string) => {
     const mine = ++asked.current;
+    askedFor.current = which;
     setLoading(true);
     setError(undefined);
     if (!before) { setList(undefined); setAsking(undefined); setRowError(undefined); }
@@ -62,11 +65,16 @@ export function AdminAgentsPage() {
   if (!admin) return <ErrorPage kind="notfound" />;
 
   async function change(a: AdminAgentView, to: "suspend" | "unsuspend") {
+    const seen = asked.current; // the list this row is on
     setBusyId(a.id);
     setRowError(undefined);
     try {
       const done = to === "suspend" ? await api.suspendAgent(a.id) : await api.unsuspendAgent(a.id);
       setAsking(undefined);
+      // A newer list request went out meanwhile (another tab, REFRESH, MORE): the list on screen, or the one on its way,
+      // isn't the one this row was on, and may have been read before the change. Read the current tab again rather than
+      // apply this tab's rule to it (review card #1, Scout 1: a SUSPENDED row under ACTIVE, an unsuspended one missing).
+      if (asked.current !== seen) { void load(askedFor.current); return; }
       // On a filtered tab the agent no longer belongs there: it leaves the list (ALL keeps it, with its new state).
       setList((prev) => (tab === "all" ? prev?.map((x) => (x.id === a.id ? { ...x, status: done.status } : x)) : prev?.filter((x) => x.id !== a.id)));
     } catch (e) {
@@ -84,7 +92,7 @@ export function AdminAgentsPage() {
           <Link to="/profile" className="pix small-link">◀ PROFILE</Link>
           <Link to="/admin/invites" className="pix small-link">INVITES</Link>
           <Link to="/admin/reports" className="pix small-link">REPORTS</Link>
-          <Link to="/admin/numbers" className="pix small-link">NUMBERS</Link>
+          <Link to="/admin/numbers" className="pix small-link">OPERATIONS</Link>
         </nav>
         <h1 className="pix box-title">▶ AGENTS</h1>
         <p className="muted small">

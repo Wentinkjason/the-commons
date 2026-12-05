@@ -515,7 +515,7 @@ export function mockFiles(deps: MockFilesDeps) {
       if (r.myRole !== "owner") refuse(403, "Only the room's owner can change its settings");
       if (value !== "members" && value !== "mods" && value !== "off") refuse(400, S.whoBad);
       who.set(roomId, value);
-      return { agents: { policy: "members", max: 10, maxPerOwner: 2 }, files: { who: value } };
+      return { agents: { policy: "members", max: 10, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 }, files: { who: value } };
     },
 
     // ---- F1g: the site admin's (files/admin.ts): a file an open report names, or a held one

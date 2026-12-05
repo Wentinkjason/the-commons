@@ -7,7 +7,8 @@
 // room is always the same: tidy the sanction rows, then the saved seat, then the member row (core/common.ts LOCK ORDER,
 // core/lock-order.test.ts "MC").
 // How to tell it works: moderation/suspend-ban.test.ts (accept and JOIN refused with the use count unchanged, a guest
-// returns a guest, a read marker kept, the saved seat deleted once used), moderation/mute.test.ts (myStanding).
+// returns a guest, a read marker kept, the saved seat deleted once used, a lifted ban over a suspension passed over and
+// one that took the seat not), moderation/mute.test.ts (myStanding).
 // What makes it stale: M1's sticky guest demotion on a plain leave (then leaveRoom saves a seat too), a second kind of
 // bar (a site suspension: M7), or room_member_state gaining a column a return must restore.
 import { and, desc, eq, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
@@ -96,19 +97,33 @@ export async function savedSeatOf(db: Db | Tx, roomId: string, userId: string) {
 /**
  * MC section 4, "When return works": the newest suspend-or-ban record of this person here is a suspension that was
  * lifted or has run out (by the clock, tidied or not), no ban is in force, and the saved seat has `left_at`. The caller
- * checks the rest (no member row, the room not deleted).
+ * checks the rest (no member row, the room not deleted). Returns that suspension's id (GET /me/sanctions puts
+ * `canReturn` on it), or null.
+ *
+ * A lifted ban issued while the person was already out (after their saved seat was written) sat on top of what took them
+ * out and closes nothing (service.ts issueSanction), so the newest is looked for past it (review card #1, Juno 1:
+ * suspend, ban, lift the ban, and return was 404 forever once the suspension ran out). A lifted ban that took their seat
+ * still counts: return stays 404 and a fresh invite is the way back. Compared in SQL: row stamps are microseconds
+ * (core/clock.ts), and a ban that takes a seat writes the seat a microsecond after its own row; a Date holds milliseconds.
  */
-export async function mayReturn(db: Db | Tx, roomId: string, userId: string, now: Date): Promise<boolean> {
+export async function returnRowOf(db: Db | Tx, roomId: string, userId: string, now: Date): Promise<string | null> {
   const seat = await savedSeatOf(db, roomId, userId);
-  if (!seat?.leftAt) return false;
+  if (!seat?.leftAt) return null;
+  const seatLeft = sql`(select s.left_at from room_member_state s where s.room_id = ${roomId}::uuid and s.user_id = ${userId}::uuid)`;
+  const liftedOnTop = sql`coalesce(${roomSanctions.kind} = 'ban' and ${roomSanctions.endedHow} = 'lifted' and ${roomSanctions.createdAt} > ${seatLeft}, false)`;
   const [newest] = await db.select().from(roomSanctions)
-    .where(and(personIn(roomId, userId), inArray(roomSanctions.kind, ["suspend", "ban"])))
+    .where(and(personIn(roomId, userId), inArray(roomSanctions.kind, ["suspend", "ban"]), sql`not ${liftedOnTop}`))
     .orderBy(desc(roomSanctions.createdAt), desc(roomSanctions.id)).limit(1);
-  if (!newest || newest.kind !== "suspend") return false;
+  if (!newest || newest.kind !== "suspend") return null;
   const over = newest.endedHow === "lifted" || newest.endedHow === "expired"
     || (newest.endedAt === null && newest.expiresAt !== null && newest.expiresAt.getTime() <= now.getTime());
-  if (!over) return false;
-  return (await barOf(db, roomId, userId, now)) === null;
+  if (!over) return null;
+  return (await barOf(db, roomId, userId, now)) === null ? newest.id : null;
+}
+
+/** Whether return would seat this person (returnRowOf found the record it rests on). */
+export async function mayReturn(db: Db | Tx, roomId: string, userId: string, now: Date): Promise<boolean> {
+  return (await returnRowOf(db, roomId, userId, now)) !== null;
 }
 
 /**

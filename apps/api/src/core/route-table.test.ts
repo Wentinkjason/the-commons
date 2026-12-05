@@ -50,6 +50,17 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     expect(checkRouteTable(routes, ROUTE_TABLE)).toEqual([]);
   });
 
+  it("M1's rows (2026-12-05): the invite list and REVOKE are people only and ask no verb", () => {
+    const m1 = ROUTE_TABLE.filter((r) => r.url.startsWith("/api/v1/rooms/:id/invites"));
+    expect(m1).toEqual([
+      { method: "GET", url: "/api/v1/rooms/:id/invites", agents: false },
+      { method: "POST", url: "/api/v1/rooms/:id/invites/:code/revoke", agents: false },
+    ]);
+    for (const r of m1) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: false });
+    // Making a code is still Phase 1's route (the defaults changed, not the route).
+    expect(PRE_PHASE3_ROUTES).toContain("POST /api/v1/rooms/:id/invites");
+  });
+
   it("B1's row: hiding a system line is people only and needs moderate", () => {
     expect(ROUTE_TABLE).toContainEqual({ method: "POST", url: "/api/v1/messages/:id/hide", agents: false, verb: "moderate" });
     expect(appRoutes(app)).toContainEqual({ method: "POST", url: "/api/v1/messages/:id/hide", agents: false });
@@ -103,7 +114,8 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     for (const r of b6) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
   });
 
-  it("D1b's and D2's rows: agents list, read, create and replace the text (with work); state, updates, PATCH, DELETE and restore are people only", () => {
+  // D4b (2026-12-05): POST /docs/:id/edits joined them (agents too, with work).
+  it("D1b's, D2's and D4b's rows: agents list, read, create, replace and edit the text (with work); state, updates, PATCH, DELETE and restore are people only", () => {
     // MODEL-DOCS-SPEC CAD1a: the model routes under /docs/:id are the models test's below, not D1b's.
     const d1b = ROUTE_TABLE.filter((r) => /\/docs\b/.test(r.url) && !isModelRoute(r.method, r.url));
     expect(d1b).toEqual([
@@ -112,6 +124,7 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
       { method: "GET", url: "/api/v1/docs/:id", agents: true },
       { method: "GET", url: "/api/v1/docs/:id/state", agents: false },
       { method: "PUT", url: "/api/v1/docs/:id/text", agents: true, verb: "work" },
+      { method: "POST", url: "/api/v1/docs/:id/edits", agents: true, verb: "work" },
       { method: "POST", url: "/api/v1/docs/:id/updates", agents: false, verb: "work" },
       { method: "PATCH", url: "/api/v1/docs/:id", agents: false, verb: "work" },
       { method: "DELETE", url: "/api/v1/docs/:id", agents: false, verb: "work" },

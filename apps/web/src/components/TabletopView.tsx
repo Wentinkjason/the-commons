@@ -7,6 +7,7 @@
 // How to tell it works: e2e/tabletop.mjs (start a table here at 390 and 1440, it lists under YOUR TABLES; mock mode).
 // What makes it stale: T2a/T2b (YOUR TURN, the table panel), a public table's join rules changing (rooms/public.ts).
 // Art (2026-12-04): with no tables, YOUR TABLES shows the owner's Tabletop picture (src/art/registry.ts "empty-tables").
+// With tables (2026-12-05, the art sheet), the ruins adventure at the landing's foot instead ("tables-foot").
 import { useCallback, useEffect, useState } from "react";
 import { badgeText, roomsOfKind, tableHref, type Me, type PublicRoom, type Room, type RoomSummary } from "@commons/shared";
 import { Link } from "react-router-dom";
@@ -19,6 +20,7 @@ import { NotificationBell } from "./NotificationBell";
 import { MenuButton } from "./Spine";
 import { StartTable } from "./TablesList";
 import { EmptyState } from "../home/EmptyState"; // the owner's Tabletop art when there are no tables (2026-12-04)
+import { Scene } from "../art/Scene"; // the landing's foot for a person with tables (2026-12-05, the art sheet)
 import "./PublicRooms.css";
 import "./Tabletop.css";
 
@@ -112,6 +114,10 @@ export function TabletopView({ rooms, me, onOpenRooms, onStart, onJoined }: {
             ))}
           </ul>
         )}
+        {/* The art sheet (2026-12-05, "Do these first" 4): the owner's ruins adventure at the landing's foot, only for a
+            person with tables (with none, YOUR TABLES already shows its picture: one per page), once PUBLIC TABLES is
+            in, so it never jumps down under the list. Decoration. */}
+        {!!tables?.length && (open || error) && <div className="art-foot tables-foot"><Scene place="tables-foot" className="tables-foot-art" lazy /></div>}
       </div>
     </section>
   );

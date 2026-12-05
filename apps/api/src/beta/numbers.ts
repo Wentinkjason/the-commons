@@ -42,19 +42,19 @@ export function seriesDays(now: number): string[] {
  * Holds the last answer for `ttlMs` on its own clock (tests pass one). `counts` says how many times it actually counted
  * (each count is one set of queries). A failed count is not kept; a clock that went back counts again.
  */
-export class SiteNumbersCache {
+export class AnswerCache<T> {
   readonly now: () => number;
   readonly ttlMs: number;
   counts = 0;
-  private held?: { at: number; value: SiteNumbers };
-  private running?: Promise<SiteNumbers>;
+  private held?: { at: number; value: T };
+  private running?: Promise<T>;
 
   constructor(opts: { now?: () => number; ttlMs?: number } = {}) {
     this.now = opts.now ?? Date.now;
     this.ttlMs = opts.ttlMs ?? SITE_NUMBERS_CACHE_MS;
   }
 
-  get(count: (now: number) => Promise<SiteNumbers>): Promise<SiteNumbers> {
+  get(count: (now: number) => Promise<T>): Promise<T> {
     const t = this.now();
     if (this.held && t >= this.held.at && t - this.held.at < this.ttlMs) return Promise.resolve(this.held.value);
     if (this.running) return this.running;
@@ -66,6 +66,9 @@ export class SiteNumbersCache {
     return run;
   }
 }
+
+/** The site numbers' cache (Operations, 2026-12-05: the class became AnswerCache<T>, shared with ops/routes.ts). */
+export class SiteNumbersCache extends AnswerCache<SiteNumbers> {}
 
 const int = (expr: SQL) => sql<number>`(${expr})::int`;
 const isDm = sql`coalesce(${rooms.settings}->'dm' = 'true'::jsonb, false)`;

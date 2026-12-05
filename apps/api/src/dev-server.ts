@@ -98,8 +98,14 @@ try {
   releaseLock();
   process.exit(1);
 }
+// Operations (2026-12-05): PGlite has no database size to read; the disk is the PGlite folder's (or OPS_DISK_PATH's);
+// BACKUP_STATUS_DIR as on the box (unset here: the page says the backup is not visible from the API).
+const operations = {
+  machine: { diskPath: process.env.OPS_DISK_PATH?.trim() || dataDir, backupDir: process.env.BACKUP_STATUS_DIR?.trim() || undefined },
+};
 const app = buildApp({
   db: pg as unknown as Db, signupMode, clock, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined,
+  operations,
 });
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";

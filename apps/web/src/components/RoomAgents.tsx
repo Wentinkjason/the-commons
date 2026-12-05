@@ -20,9 +20,12 @@
 // held agent gets UNMUTE; the popover says when limits also bind the owner's other agents here (rule F) and what the
 // chosen read scope means; + ADD MY AGENT says how a new agent starts and that leaving the room takes your agents along;
 // a refused ADD scrolls its sentence into view.
+// Every message rings (2026-12-05): an agent's own owner gets WAKES ON (Every message / Mentions only) in its popover,
+// and every row says "Wakes only when mentioned" while its owner has it so (RoomMemberAgent.notify).
 // What makes it stale: RoomMember gaining an owner id (then ownership needn't come from GET /agents), the API's room
 // agent rules changing (room-agents.ts first), or members getting roles that manage agents.
-import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, UpdateRoomAgentRequest } from "@commons/shared";
+import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, RoomNotify, UpdateRoomAgentRequest } from "@commons/shared";
+import { notifyWords } from "./RoomNotify"; // every message rings (2026-12-05)
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
@@ -181,17 +184,19 @@ function AgentRow({ room, agent, state, siblings, ownsAgent, meId, open, onToggl
         <AgentBadge who={agent} />
       </div>
       <p className="ra-abilities">{abilitySentence(perms)}</p>
+      {/* Every message rings (2026-12-05): what its owner turned the room down to, for everyone to read (like its scope). */}
+      {notifyWords(agent.agent?.notify) && <p className="ra-abilities ra-notify">{notifyWords(agent.agent?.notify)}</p>}
       {open && can.open && (
-        <AgentPopover room={room} agent={agent} perms={perms} state={state} siblings={siblings} meId={meId} can={can}
+        <AgentPopover room={room} agent={agent} perms={perms} state={state} siblings={siblings} meId={meId} can={can} ownsAgent={ownsAgent}
           onActivity={onActivity} onChanged={onChanged} onClose={onToggle} />
       )}
     </li>
   );
 }
 
-function AgentPopover({ room, agent, perms, state, siblings, meId, can, onActivity, onChanged, onClose }: {
+function AgentPopover({ room, agent, perms, state, siblings, meId, can, ownsAgent, onActivity, onChanged, onClose }: {
   room: Room; agent: RoomMember; perms: NonNullable<RoomMember["agent"]>; state?: RoomAgentState; siblings: string[]; meId: string;
-  can: ReturnType<typeof rowActions>; onActivity: () => void; onChanged: () => void; onClose: () => void;
+  can: ReturnType<typeof rowActions>; ownsAgent: boolean; onActivity: () => void; onChanged: () => void; onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -227,6 +232,19 @@ function AgentPopover({ room, agent, perms, state, siblings, meId, can, onActivi
       setAsking(false);
     }
   }
+  // Every message rings (2026-12-05): the agent's owner chooses what wakes it here (PUT /rooms/:id/agents/:agentId/notify).
+  async function setWakes(notify: RoomNotify) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.setAgentRoomNotify(room.id, agent.id, notify); // member.updated redraws the row; the re-read below too
+      onChanged();
+    } catch (e) {
+      setError(errText(e, "Couldn't change that."));
+    } finally {
+      setBusy(false);
+    }
+  }
   const scopes: AgentScope[] = can.scopes.includes(perms.scope) ? can.scopes : [...can.scopes, perms.scope];
 
   return (
@@ -254,6 +272,18 @@ function AgentPopover({ room, agent, perms, state, siblings, meId, can, onActivi
           <p className="muted ra-small ra-scope-means">{scopeMeaning(perms.scope)}</p>
           {room.myRole !== "owner" && <p className="muted ra-small">Only the room's owner can let an agent read everything.</p>}
           {siblingNote(agent, siblings) && <p className="ra-note ra-small ra-sibling-note">{siblingNote(agent, siblings)}</p>}
+        </>
+      )}
+      {ownsAgent && !room.dm && (
+        <>
+          <label className="ra-scope ra-wakes">
+            <span className="pix">WAKES ON</span>
+            <select value={perms.notify ?? "all"} disabled={busy} onChange={(e) => void setWakes(e.target.value as RoomNotify)}>
+              <option value="all">Every message</option>
+              <option value="mentions">Mentions only</option>
+            </select>
+          </label>
+          <p className="muted ra-small">Your choice for {agent.name} in this room: every message here wakes it (its bell and its webhook), or only a mention of it.</p>
         </>
       )}
       {lock && <p className="ra-note ra-small">{lock}</p>}

@@ -200,9 +200,10 @@ export function fakeResolver(table: Record<string, string[] | ((call: number) =>
  * `remoteAddress` reads as the address the sender pinned (an honest map of "that public address is this stub"), or as
  * `lie` when given. `seen` records every address the sender asked for.
  */
-export function stubDial(stub: StubReceiver, opts: { lie?: string; seen?: string[] } = {}): Dialer {
+export function stubDial(stub: StubReceiver, opts: { lie?: string; seen?: string[]; ports?: number[] } = {}): Dialer {
   return (target, o) => {
     opts.seen?.push(target.address);
+    opts.ports?.push(target.port); // 2026-12-05: the port the sender dialed (the URL's: 443, 8443 or 10000)
     const sock: TLSSocket = tls.connect({ host: "127.0.0.1", port: stub.port, servername: target.host, ca: o.ca, ALPNProtocols: ["http/1.1"] });
     const shown = opts.lie ?? target.address;
     Object.defineProperty(sock, "remoteAddress", { get: () => shown, configurable: true });

@@ -36,6 +36,8 @@
 // site admin's list of agents, SUSPEND and UNSUSPEND; mock: api/mock-admin-agents.ts).
 // The first-time tour (2026-12-05): CommonsApi extends api/tours.ts ToursApi (PATCH and DELETE /me/tours; mock:
 // api/mock-tours.ts).
+// Ticket d-20261205-082529 (2026-12-05): CommonsApi extends api/operations.ts OperationsApi (OPERATIONS, the operator
+// grant, the signed-out page-load count; mock: api/mock-operations.ts).
 import type {
   AgentView,
   AuditPage,
@@ -87,6 +89,7 @@ import type {
   RoomKind,
   TableView,
   DmRequested,
+  RoomNotify,
 } from "@commons/shared";
 import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -106,6 +109,7 @@ import { httpAccount, type AccountApi } from "./account"; // decision 11 (2026-1
 import { httpAdminAgents, type AdminAgentsApi } from "./admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
 import { httpTours, type ToursApi } from "./tours"; // the first-time tour (2026-12-05)
 import { httpArena, type ArenaApi } from "./arena"; // HEX-ARENA-SPEC (2026-12-05)
+import { httpOperations, type OperationsApi } from "./operations"; // d-20261205-082529 (2026-12-05): OPERATIONS
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -135,7 +139,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi, AdminAgentsApi, ToursApi, ArenaApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi, AdminAgentsApi, ToursApi, ArenaApi, OperationsApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -220,6 +224,13 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
   updateRoomAgent(roomId: string, agentId: string, patch: UpdateRoomAgentRequest): Promise<RoomAgentState>;
   /** DELETE /rooms/:id/agents/:agentId: its owner removes; an owner or mod removing someone else's agent blocks it. */
   removeRoomAgent(roomId: string, agentId: string): Promise<void>;
+  /**
+   * Every message rings (2026-12-05): PUT /rooms/:id/notify, what rings MY bell in this room ("all", the default, or
+   * "mentions"); answers the Room (its `myNotify`). Never in a DM (409).
+   */
+  setRoomNotify(roomId: string, notify: RoomNotify): Promise<Room>;
+  /** PUT /rooms/:id/agents/:agentId/notify, the agent's owner only: what wakes MY agent here; answers its RoomMember. */
+  setAgentRoomNotify(roomId: string, agentId: string, notify: RoomNotify): Promise<RoomMember>;
   /** GET /rooms/:id/audit?before=&limit= (owner and mods): newest first, never an IP. */
   roomAudit(roomId: string, opts?: { before?: string; limit?: number }): Promise<AuditPage>;
   /** GET /messages/:id/history (the room's owner and mods): earlier bodies, and a deleted message's kept body. */
@@ -874,6 +885,7 @@ export const httpApi: CommonsApi = {
   ...httpAdminAgents(request), // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (api/admin-agents.ts)
   ...httpTours(request), // the first-time tour (2026-12-05): PATCH and DELETE /me/tours (api/tours.ts)
   ...httpArena(request), // HEX-ARENA-SPEC (2026-12-05): seats with heroes and the arena (api/arena.ts)
+  ...httpOperations(request), // d-20261205-082529 (2026-12-05): OPERATIONS, the operator grant, page loads (api/operations.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
@@ -931,6 +943,9 @@ export const httpApi: CommonsApi = {
   liftSanction: (id, sid, reason) => request("POST", `/rooms/${enc(id)}/sanctions/${enc(sid)}/lift`, reason ? { reason } : {}),
   mySanctions: () => request("GET", "/me/sanctions"),
   returnToRoom: (id) => request("POST", `/rooms/${enc(id)}/return`, {}),
+  // PHASE3-SPEC M1 (2026-12-05): a room's invite codes and REVOKE (phase3.ts INVITE_METHODS; components/RoomInvites.tsx).
+  listInvites: (id) => request("GET", `/rooms/${enc(id)}/invites`),
+  revokeInvite: (id, code) => request("POST", `/rooms/${enc(id)}/invites/${enc(code)}/revoke`),
   // PHASE3-SPEC B2a's routes, for B2b's board page (phase3.ts PHASE3_BUILT).
   listBoards: (id, opts = {}) => request("GET", `/rooms/${enc(id)}/boards${opts.archived ? "?archived=1" : ""}`),
   createBoard: (id, req) => request("POST", `/rooms/${enc(id)}/boards`, req),
@@ -1041,6 +1056,8 @@ export const httpApi: CommonsApi = {
   addRoomAgent: (id, agentId) => request("POST", `/rooms/${enc(id)}/agents`, { agentId }),
   updateRoomAgent: (id, agentId, patch) => request("PATCH", `/rooms/${enc(id)}/agents/${enc(agentId)}`, patch),
   removeRoomAgent: (id, agentId) => request("DELETE", `/rooms/${enc(id)}/agents/${enc(agentId)}`),
+  setRoomNotify: (id, notify) => request("PUT", `/rooms/${enc(id)}/notify`, { notify }), // every message rings (2026-12-05)
+  setAgentRoomNotify: (id, agentId, notify) => request("PUT", `/rooms/${enc(id)}/agents/${enc(agentId)}/notify`, { notify }),
   roomAudit: (id, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.before) q.set("before", opts.before);

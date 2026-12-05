@@ -12,6 +12,9 @@ import type { Room } from "@commons/shared";
 import { api } from "../api/client";
 import "./RoomDelete.css";
 import { RoomAboutDialog, RoomAboutMenuItem } from "./RoomAbout"; // start here (2026-12-04): a mod's ABOUT & WELCOME…
+import { RoomNotifyItems } from "./RoomNotify"; // every message rings (2026-12-05): NOTIFY ME
+import { InvitesDialog, InvitesMenuItem } from "./RoomInvites"; // PHASE3-SPEC M1 (2026-12-05): a mod's or member's INVITES…
+import { invitesShown } from "./invite-rules";
 
 export function leaveText(room: Pick<Room, "name" | "visibility">): string {
   const back = room.visibility === "public" ? "a new invite, or JOIN from BROWSE while the room is public" : "a new invite";
@@ -21,11 +24,18 @@ export function leaveText(room: Pick<Room, "name" | "visibility">): string {
 export const OWNER_LEAVE_TEXT =
   "You own this room. The Commons asks an owner to hand the room to someone else before leaving, and handing it over isn't on this page yet. To close the room for everyone, DELETE ROOM is in this menu.";
 
-/** The header's ⋯ menu for everyone but the owner (the owner's is ⚙, RoomDelete.tsx). Never in a DM. */
-export function RoomOptions({ room, onLeft, onAbout }: { room: Room; onLeft: (roomId: string) => void; onAbout?: (room: Room) => void }) {
+/**
+ * The header's ⋯ menu for everyone but the owner (the owner's is ⚙, RoomDelete.tsx). Never in a DM. Every message rings
+ * (2026-12-05): its first group is NOTIFY ME, EVERY MESSAGE or MENTIONS ONLY (RoomNotify.tsx). M1 (2026-12-05):
+ * INVITES… for a mod (every code in the room) and a member (their own codes); a guest makes none, so a guest has no line.
+ */
+export function RoomOptions({ room, onLeft, onAbout, meId, onNotify }: {
+  room: Room; onLeft: (roomId: string) => void; onAbout?: (room: Room) => void; meId?: string; onNotify?: (room: Room) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
   const [about, setAbout] = useState(false); // start here (2026-12-04): a mod edits the description and welcome too
+  const [inviteList, setInviteList] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -42,11 +52,14 @@ export function RoomOptions({ room, onLeft, onAbout }: { room: Room; onLeft: (ro
         data-tour="room.options" /* the first-time tour (2026-12-05) */>⋯</button>
       {open && (
         <div className="roommenu-pop" role="menu" aria-label="Room options">
+          <RoomNotifyItems roomId={room.id} notify={room.myNotify ?? "all"} onSaved={onNotify} />
           {room.myRole === "mod" && <RoomAboutMenuItem onChoose={() => { setOpen(false); setAbout(true); }} />}
+          {invitesShown(room) && <InvitesMenuItem onChoose={() => { setOpen(false); setInviteList(true); }} />}
           <button type="button" role="menuitem" className="roommenu-danger pix" onClick={() => { setOpen(false); setAsking(true); }}>LEAVE ROOM…</button>
         </div>
       )}
       {about && <RoomAboutDialog roomId={room.id} roomName={room.name} onClose={() => setAbout(false)} onSaved={onAbout} />}
+      {inviteList && <InvitesDialog room={room} meId={meId ?? ""} onClose={() => setInviteList(false)} />}
       {asking && <LeaveRoomDialog room={room} owner={false} onClose={() => setAsking(false)} onLeft={() => { setAsking(false); onLeft(room.id); }} />}
     </span>
   );

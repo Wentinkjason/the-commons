@@ -252,12 +252,15 @@ describe("test crew run 1: uppercase-id repros (bugs 1-4)", () => {
       const res = await a.req("POST", `rooms/${UP(shared)}/messages`, { body: "author hears it" });
       expect(res.statusCode).toBe(201);
       expect((await ca.next((x) => x.event === "message.created")).roomId).toBe(shared);
+      // Every message rings (2026-12-05): B's room line carries the stored (lower-case) room id too.
+      const line = await cb.next((x) => x.event === "notification.created" && x.data.kind === "message");
+      expect([line.roomId, line.data.roomId]).toEqual([shared, shared]);
 
       const dm = await a.req("POST", "dms", { userId: b.id });
       const dmId = dm.json().id as string;
       const post = await a.req("POST", `rooms/${UP(dmId)}/messages`, { body: "hello @Upper Reader" });
       expect(post.statusCode).toBe(201);
-      const bell = await cb.next((x) => x.event === "notification.created");
+      const bell = await cb.next((x) => x.event === "notification.created" && x.data.kind === "mention");
       expect(bell.roomId).toBe(dmId);
       expect(bell.data).toMatchObject({ roomId: dmId, messageId: post.json().id, by: { id: a.id }, excerpt: "hello @Upper Reader", dm: true });
       const list = (await b.req("GET", "notifications")).json();

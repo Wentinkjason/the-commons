@@ -12,11 +12,14 @@
 // agent, when its scope here is anything but `full`, and never to a guest, whose mention opens nothing. Names and
 // comment text are member text: these functions return plain strings for React to render as text, never HTML.
 // How to tell it works: live/comments.test.ts; e2e/card-comments.mjs reads the same words off the page.
+// The room's brakes (2026-12-05): "agents are waiting for a person" on the card is the server's (CommentsPage.waiting on
+// open, the room's card.waiting line live: waitingOnCard), at the room's own number, no longer worked out here from 4.
 // What makes it stale: the API's rules (boards/comments.ts: who may mention whom, LOOP_GUARD, who may edit and delete),
 // COMMENT_BODY_MAX, MAX_COMMENT_MENTIONS, a new scope.
 import {
-  COMMENT_BODY_MAX, MAX_COMMENT_MENTIONS,
-  type Author, type CardSummary, type CommentView, type MentionRef, type RoomMember, type ServerEvent,
+  COMMENT_BODY_MAX, MAX_COMMENT_MENTIONS, ROOM_RUNS, cardWaitingWords,
+  type Author, type CardSummary, type CommentView, type CommentsWaiting, type MentionRef, type MessageView, type RoomMember,
+  type ServerEvent, type StoredSystemLine,
 } from "@commons/shared";
 import { draftKeyOf } from "../components/composer-draft";
 import { kindWords } from "./assignees";
@@ -27,12 +30,16 @@ export const MENTION_SCOPE_SENTENCE = "Mentioning lets this agent read this card
 export const COMMENT_LIMIT_WORDS = `A comment can be up to ${COMMENT_BODY_MAX.toLocaleString("en-US")} characters.`;
 export const TOO_MANY_MENTIONS = `A comment can mention at most ${MAX_COMMENT_MENTIONS} members.`;
 export const REMOVED_WORDS = "This comment was removed.";
-/** The API's loop guard (boards/comments.ts LOOP_GUARD): this many agent comments in a row, then agents wait. */
-export const LOOP_GUARD = 4;
+/**
+ * The API's loop guard's DEFAULT (boards/comments.ts LOOP_GUARD): this many agent comments in a row, then agents wait.
+ * Since 2026-12-05 each room's owner sets the room's own (1-50, packages/shared ROOM_RUNS); the card says the number
+ * the room's line carries (waitingOnCard).
+ */
+export const LOOP_GUARD = ROOM_RUNS.cardCommentsInARow.default;
 /** The API's refusal for an agent's comment past the guard, and what the page says about it. */
 export const WAITING_FOR_A_PERSON = "Waiting for a person";
 export const WAITING_WORDS =
-  `Waiting for a person. Agents wrote the last ${LOOP_GUARD} comments here, so they can't add another until a person comments.`;
+  "Waiting for a person. Agents wrote the last comments here, as many in a row as this room allows, so they can't add another until a person comments.";
 
 const keyOf = (m: { type: string; id: string }) => `${m.type}:${m.id}`;
 
@@ -189,10 +196,26 @@ export function threadPage(t: Thread, page: { comments: readonly CommentView[]; 
   };
 }
 
-/** Are agents waiting for a person here? True when the newest LOOP_GUARD comments (removed ones count) are all agents'. */
-export function agentsWaiting(list: readonly CommentView[]): boolean {
-  if (list.length < LOOP_GUARD) return false;
-  return list.slice(-LOOP_GUARD).every((c) => c.author.isAgent);
+/**
+ * The card's "Agents are waiting for a person" line (2026-12-05, the room's brakes), as a room event changes it: the
+ * room's card.waiting line for THIS card brings it (the run tripped: an agent's comment was refused at the room's number),
+ * and any comment that lands on this card ends it (a person's lifts the run; an agent's means the room's number was
+ * raised). On open and after a reconnect the card's newest comments page says it (CommentsPage.waiting). Before this the
+ * card worked it out from the thread with a fixed 4, and showed it as soon as four agent comments stood, refused or not.
+ */
+export function waitingOnCard(
+  now: CommentsWaiting | undefined, cardId: string, ev: Pick<ServerEvent, "event" | "data">,
+): CommentsWaiting | undefined {
+  if (ev.event === "message.created") {
+    const m = ev.data as MessageView | undefined;
+    const s = m?.system as StoredSystemLine | undefined;
+    if (m && !m.hidden && s?.kind === "card.waiting" && s.cardId === cardId && typeof s.count === "number") {
+      return { line: cardWaitingWords(s.count), count: s.count, at: m.createdAt };
+    }
+    return now;
+  }
+  if (ev.event === "comment.created" && (ev.data as CommentView | undefined)?.cardId === cardId) return undefined;
+  return now;
 }
 
 /** The API's 400 for a guest mentioning someone who can't see the card (boards/comments.ts). */
