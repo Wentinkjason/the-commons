@@ -9,7 +9,7 @@
 // or `-` (the first may carry a sign); a term is `NdS`, `dS` (N = 1) or a whole number; `d%` is `d100`; an optional
 // ending `adv` or `dis`. Checks in this order, the first that fails answers: length, shape, sides, kinds of dice,
 // number of dice, the constant's sum, advantage. Dice terms keep the order typed (never merged); the constants are
-// summed into `modifier`.
+// summed exactly (BigInt, however many digits were typed) into `modifier`.
 // How to tell it works: packages/shared/test/dice-parse.test.ts; apps/api/src/tabletop/dice.test.ts (the route and
 // systemLineOf through it).
 // What makes it stale: T3's `check` rolls (the body gains its word), a new limit in the spec's "Limits" table, or a
@@ -52,13 +52,15 @@ export function parseDice(input: string): DiceParse {
   if (s.endsWith("adv")) { mode = "adv"; s = s.slice(0, -3); }
   else if (s.endsWith("dis")) { mode = "dis"; s = s.slice(0, -3); }
   const terms: DiceTerm[] = [];
-  const constants: number[] = [];
+  // As BigInt: a constant of up to ~55 digits fits in 60 characters, and summed as doubles two of them can round to a
+  // sum inside (or outside) the limit that isn't what was typed.
+  const constants: bigint[] = [];
   let first = true;
   while (s.length) {
     const m = TERM.exec(s);
     if (!m || (!first && !m[1])) return no(ROLL_NOT_DICE); // after the first term, every term needs its + or -
     const sign: 1 | -1 = m[1] === "-" ? -1 : 1;
-    if (m[4] !== undefined) constants.push(sign * Number(m[4]));
+    if (m[4] !== undefined) constants.push(sign < 0 ? -BigInt(m[4]) : BigInt(m[4]));
     else {
       const count = m[2] === "" ? 1 : Number(m[2]);
       const sides = m[3] === "%" ? 100 : Number(m[3]);
@@ -72,8 +74,10 @@ export function parseDice(input: string): DiceParse {
   if (terms.some((t) => t.sides < DICE_SIDES_MIN || t.sides > DICE_SIDES_MAX)) return no(ROLL_SIDES);
   if (terms.length > DICE_MAX_TERMS) return no(ROLL_TOO_MANY_TERMS);
   if (terms.reduce((n, t) => n + t.count, 0) > DICE_MAX_DICE) return no(ROLL_TOO_MANY);
-  const modifier = constants.reduce((a, b) => a + b, 0);
-  if (!Number.isSafeInteger(modifier) || Math.abs(modifier) > DICE_MODIFIER_MAX) return no(ROLL_MODIFIER);
+  const sum = constants.reduce((a, b) => a + b, 0n);
+  const most = BigInt(DICE_MODIFIER_MAX);
+  if (sum > most || sum < -most) return no(ROLL_MODIFIER);
+  const modifier = Number(sum); // exact: within ±DICE_MODIFIER_MAX
   if (mode !== "plain" && !(terms.length === 1 && terms[0].count === 1 && terms[0].sides === 20 && terms[0].sign === 1)) {
     return no(ROLL_ADV);
   }

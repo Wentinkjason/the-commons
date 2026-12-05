@@ -1220,12 +1220,20 @@ export interface DocSummary {
   createdBy: Author;
   updatedBy: Author;
   updatedAt: string;
+  /**
+   * The doc's metadata revision: one more with each rename, agentsWrite switch, delete and restore (text changes move
+   * `version`). A list orders a late event against its row by both: one lower in either is older than the row.
+   */
+  metaRev: number;
   /** MODEL-DOCS-SPEC CAD1a contract (CAD1c fills it from rows): a model's lang and latest build, for the DOCS list. */
   model?: ModelDocSummary;
 }
 export interface DocsPage { docs: DocSummary[] }
-/** doc.created, doc.updated, doc.deleted: metadata only, never the text. */
-export interface DocEvent { id: string; kind: DocKind; title: string; version: number; updatedBy: Author; updatedAt: string }
+/**
+ * doc.created, doc.updated, doc.deleted: metadata only, never the text. `version` and `metaRev` as DocSummary's; a
+ * doc.deleted carries the delete's own revision.
+ */
+export interface DocEvent { id: string; kind: DocKind; title: string; version: number; updatedBy: Author; updatedAt: string; metaRev: number }
 /** `lang`: MODEL-DOCS-SPEC CAD1a contract, kind `model` only; refused as an unknown field until CAD1c takes it. */
 export interface CreateDocRequest { kind: DocKind; title: string; text?: string; lang?: ModelLang }
 export interface PutDocTextRequest { text: string; baseVersion: number }

@@ -1,9 +1,11 @@
 // What: the doc page's Markdown preview (PHASE3-SPEC D3), as a tree of plain nodes that MarkdownView.tsx turns into
 // React elements one for one: headings, paragraphs, lists (task boxes as ☐ and ☑), quotes, rules, fenced and inline
-// code, strong, emphasis, strikethrough, links and bare web addresses. Nothing in a document is ever HTML: raw tags show
-// as the characters typed (markdown-it's html:false), an image is never an <img> but a link that says "Image: <alt>",
-// and only http, https and mailto addresses are live links (anything else, javascript: included, stays text). Fenced
-// `mermaid` and `vega-lite` blocks show as code with a line saying drawings come later (D6b, D7).
+// code, strong, emphasis, strikethrough, links and bare web addresses (one longer than 2,100 characters stays text,
+// whole, rather than linking its first part; nothing in a link's label is a link, so no link holds another). Nothing in
+// a document is ever HTML: raw tags show as the characters typed (markdown-it's html:false), an image is never an <img>
+// but a link that says "Image: <alt>", and only http, https and mailto addresses are live links (anything else,
+// javascript: included, stays text). Fenced `mermaid` and `vega-lite` blocks show as code with a line saying drawings
+// come later (D6b, D7).
 // Why: the spec names markdown-it 15.0.3 for this; this slice may not add it (the build brief allows one new web
 // package, yjs, and lists markdown-it as a decision for the owner). A tree of plain nodes, built here and drawn by
 // React, can't carry an attribute or a tag that isn't in MD_TAGS, so the preview is safe by construction rather than by
@@ -157,9 +159,17 @@ function unwrapSingleParagraph(nodes: MdNode[]): MdNode[] {
 
 const ESCAPABLE = /[\\`*_{}[\]()#+\-.!~|<>"']/;
 const BARE_URL = /^(?:https?:\/\/|mailto:)[^\s<>"]+/i;
+/** A character BARE_URL takes into an address. */
+const URL_CHAR = /[^\s<>"]/;
+/** The most characters an address (bare or in <>) is looked for in; a longer one is never a link (see inline). */
+const URL_WINDOW = 2100;
 
-/** Inline Markdown in one run of text. `none` remembers delimiters with no closer left, so hostile runs stay linear. */
-function inline(src: string, depth: number): MdNode[] {
+/**
+ * Inline Markdown in one run of text. `none` remembers delimiters with no closer left, so hostile runs stay linear.
+ * `links` false (a link's label, and everything nested in it) makes no link of any kind: a bare address, an <address>
+ * or a [label](target) inside a label is text, so a link never holds another link (an <a> inside an <a>).
+ */
+function inline(src: string, depth: number, links = true): MdNode[] {
   const out: MdNode[] = [];
   let buf = "";
   const none = new Set<string>();
@@ -196,7 +206,7 @@ function inline(src: string, depth: number): MdNode[] {
       i += n;
       continue;
     }
-    if ((c === "!" && src[i + 1] === "[") || c === "[") {
+    if (links && ((c === "!" && src[i + 1] === "[") || c === "[")) {
       const img = c === "!";
       const open = i + (img ? 2 : 1);
       const close = closer("]", open);
@@ -210,7 +220,7 @@ function inline(src: string, depth: number): MdNode[] {
             const words = `Image: ${label.trim() || "no description"}`;
             push(href ? el("a", [words], { href, className: "md-image-link" }) : el("span", [words], { className: "md-image-link" }));
           } else {
-            const kids = depth >= MAX_DEPTH ? [label] : inline(label, depth + 1);
+            const kids = depth >= MAX_DEPTH ? [label] : inline(label, depth + 1, false);
             push(href ? el("a", kids, { href }) : el("span", kids));
           }
           i = end + 1;
@@ -221,16 +231,25 @@ function inline(src: string, depth: number): MdNode[] {
       i = open;
       continue;
     }
-    if (c === "<") {
-      const m = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(src.slice(i, i + 2100));
+    if (links && c === "<") {
+      const m = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(src.slice(i, i + URL_WINDOW));
       const href = m && liveHref(m[1]);
       if (m && href) { push(el("a", [m[1]], { href })); i += m[0].length; continue; }
       buf += c;
       i++;
       continue;
     }
-    if ((c === "h" || c === "H" || c === "m" || c === "M") && (i === 0 || /[\s(*_~]/.test(src[i - 1]))) {
-      const m = BARE_URL.exec(src.slice(i, i + 2100));
+    if (links && (c === "h" || c === "H" || c === "m" || c === "M") && (i === 0 || /[\s(*_~]/.test(src[i - 1]))) {
+      const m = BARE_URL.exec(src.slice(i, i + URL_WINDOW));
+      if (m && URL_CHAR.test(src[i + m[0].length] ?? "")) {
+        // The match stopped only because the window ended: the address goes on past it. Linking the window's part would
+        // send a click somewhere else than the text says, so the whole run stays text, as typed.
+        let end = i + m[0].length;
+        while (end < src.length && URL_CHAR.test(src[end])) end++;
+        buf += src.slice(i, end);
+        i = end;
+        continue;
+      }
       if (m) {
         let url = m[0];
         while (/[.,;:!?)'*_~]$/.test(url)) url = url.slice(0, -1);
@@ -252,7 +271,7 @@ function inline(src: string, depth: number): MdNode[] {
         if (j >= 0 && !/\s/.test(src[j - 1])) {
           const tag: MdTag = c === "~" ? "del" : dbl ? "strong" : "em";
           const inner = src.slice(from, j);
-          push(el(tag, depth >= MAX_DEPTH ? [inner] : inline(inner, depth + 1)));
+          push(el(tag, depth >= MAX_DEPTH ? [inner] : inline(inner, depth + 1, links)));
           i = j + delim.length;
           continue;
         }

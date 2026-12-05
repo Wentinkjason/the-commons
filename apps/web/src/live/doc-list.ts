@@ -4,7 +4,13 @@
 // Why: two people on the same room see a new, renamed or archived document without a reload; a doc.created for one the
 // list doesn't hold (made or restored elsewhere) asks for a re-read, because the event has no creator in it.
 // MODEL-DOCS-SPEC CAD1d: a model's row also follows the room's model.build events (its latest build number and time).
-// How to tell it works: live/doc-list.test.ts. What makes it stale: the events gaining or losing fields (packages/shared
+// 2026-12-04: a read's answer gets the events that arrived while it was in flight (applyDocEvents), so a rename made
+// during a reconnect's re-read is not undone by the older answer (components/DocsView.tsx keeps them and uses only the
+// newest read's answer). An event from an older version than the row changes nothing, its title included (it used to
+// put an old title back over a rename read since: late events come from that re-read and from typing's announces).
+// Nor does one from an older metadata revision (DocSummary.metaRev, docs.meta_rev): a late doc.deleted from before a
+// restore used to remove the restored doc, since a delete and a restore change neither the version nor the time.
+// How to tell it works: live/doc-list.test.ts, components/docs-list-reads.test.tsx. What makes it stale: the events gaining or losing fields (packages/shared
 // DocEvent), D5b's discussion counts, paging (a room holds at most 200 docs, so the list is read whole).
 import type { DocEvent, DocSummary, ModelBuildEvent } from "@commons/shared";
 import type { LiveEvent } from "../api/client";
@@ -38,6 +44,28 @@ function applyModelBuild(list: DocSummary[] | undefined, ev: LiveEvent): DocList
   return { list: copy, reread: false };
 }
 
+/** True for the room events applyDocEvent reads (a doc's, or a model's build): the ones a read in flight must keep. */
+export function touchesDocList(roomId: string, ev: LiveEvent): boolean {
+  return ev.roomId === roomId && (ev.event.startsWith("doc.") || ev.event === "model.build");
+}
+
+/**
+ * A read's answer with the room's events that arrived while it was in flight applied to it, in the order they came: the
+ * read may have been taken before some of them (a rename that lands while a reconnect's re-read is on its way must not
+ * be undone by that read's answer). `reread` when one of them names a doc the answer lacks.
+ */
+export function applyDocEvents(list: DocSummary[], roomId: string, events: LiveEvent[]): DocListStep {
+  let out: DocListStep = { list, reread: false };
+  for (const ev of events) {
+    const step = applyDocEvent(out.list, roomId, ev);
+    out = { list: step.list, reread: out.reread || step.reread };
+  }
+  return out;
+}
+
+/** A row's or an event's metadata revision (0 from a server that sends none). */
+const rev = (x: { metaRev?: number }) => (typeof x.metaRev === "number" ? x.metaRev : 0);
+
 /** One room event on the list (anything not a doc event, or for another room, changes nothing). */
 export function applyDocEvent(list: DocSummary[] | undefined, roomId: string, ev: LiveEvent): DocListStep {
   if (ev.roomId === roomId && ev.event === "model.build") return applyModelBuild(list, ev);
@@ -46,13 +74,18 @@ export function applyDocEvent(list: DocSummary[] | undefined, roomId: string, ev
   if (!d || typeof d.id !== "string") return { list, reread: false };
   if (!list) return { list, reread: ev.event === "doc.created" };
   const at = list.findIndex((x) => x.id === d.id);
+  // An event older than the row the list holds changes nothing, not even the title (a rename made since would be taken
+  // back) and never removes it (a late delete from before a restore). Text moves `version`; a rename, a switch, a
+  // delete and a restore move `metaRev`: lower in either, the event is older. Equal in both applies (a doc.updated and
+  // the list read the same row).
+  if (at >= 0 && (d.version < list[at].version || rev(d) < rev(list[at]))) return { list, reread: false };
   if (ev.event === "doc.deleted") return { list: at < 0 ? list : list.filter((x) => x.id !== d.id), reread: false };
+  // A doc the list doesn't hold: read again (a late event for one deleted meanwhile finds it gone there).
   if (at < 0) return { list, reread: ev.event === "doc.created" || ev.event === "doc.updated" };
   const had = list[at];
-  // An older text change never takes back a newer one; a rename keeps the version and always applies.
-  const next: DocSummary = d.version < had.version
-    ? { ...had, title: d.title }
-    : { ...had, title: d.title, kind: d.kind, version: d.version, updatedBy: d.updatedBy, updatedAt: d.updatedAt };
+  const next: DocSummary = {
+    ...had, title: d.title, kind: d.kind, version: d.version, updatedBy: d.updatedBy, updatedAt: d.updatedAt, metaRev: rev(d),
+  };
   const copy = [...list];
   copy[at] = next;
   return { list: sortDocs(copy), reread: false };

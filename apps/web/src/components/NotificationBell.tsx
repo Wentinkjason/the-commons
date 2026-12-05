@@ -21,6 +21,9 @@
 // "sent 3 pictures" (attach/feed-rules.ts).
 // SPACES-SPEC G2 (2026-12-04): the match.* kinds read as matchLine says and open the match; marking read tells the shell
 // (unread-kinds.ts notificationsChanged) so the spine's MOVE mark follows.
+// 2026-12-04: reads and live notifications racing. A first page read before a live notification keeps it (the reducer's
+// firstPage), only the newest first-page read's answer is used, and a mark-read's count is not taken when a
+// notification came live while the mark was out (the list is read again right after). Test: notification-bell.test.tsx.
 // WEBHOOK-SPEC W2 (2026-12-04): agent.webhook_paused reads "{agent}'s webhook paused: {reason}" (webhook-state.ts
 // webhookPausedLine) and opens My agents, where the card's state line says what to do.
 import type { NotificationView } from "@commons/shared";
@@ -102,12 +105,18 @@ export function NotificationBell({ meId }: { meId: string }) {
 
   useEffect(() => { rememberBell(meId, state); }, [meId, state]);
 
+  // First-page reads are numbered: only the newest one's answer replaces the list (an older one landing last would
+  // bring back a list from before it). Live notifications are counted, so a mark-read can tell one came meanwhile.
+  const firstReads = useRef(0);
+  const liveSeen = useRef(0);
+
   const load = useCallback(async (before?: string) => {
+    const mine = before ? 0 : ++firstReads.current;
     setLoading(true);
     setError(undefined);
     try {
       const page = await api.listNotifications(before ? { before, limit: PAGE } : { limit: PAGE });
-      dispatch({ type: "page", page, append: !!before });
+      if (mine === 0 || mine === firstReads.current) dispatch({ type: "page", page, append: !!before });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't load notifications.");
     } finally {
@@ -118,7 +127,9 @@ export function NotificationBell({ meId }: { meId: string }) {
   // First page (and the unread count) on mount; live events after that.
   useEffect(() => { void load(); }, [load]);
   useEffect(() => api.subscribe([], (ev) => {
-    if (ev.event === "notification.created") dispatch({ type: "live", n: ev.data as NotificationView });
+    if (ev.event !== "notification.created") return;
+    liveSeen.current++;
+    dispatch({ type: "live", n: ev.data as NotificationView });
   }), []);
   // Events sent while the socket was down are gone: re-read the count (and list) when it comes back.
   useEffect(() => api.onReconnect(() => void load()), [load]);
@@ -149,10 +160,14 @@ export function NotificationBell({ meId }: { meId: string }) {
 
   async function markRead(ids: string[] | "all") {
     const at = new Date().toISOString();
+    const seen = liveSeen.current;
     dispatch(ids === "all" ? { type: "read", all: true, at } : { type: "read", ids, at });
     try {
       const { unread } = await api.markNotificationsRead(ids === "all" ? { all: true } : { ids });
-      dispatch({ type: "unread", unread });
+      // A notification that came live while the mark was out may or may not be in this count (it depends on when it
+      // was written), so the count stays as the list shows it until the read below (notificationsChanged reaches this
+      // bell's own listener, which reads the list and the count again).
+      if (liveSeen.current === seen) dispatch({ type: "unread", unread });
       notificationsChanged(); // G2: the spine's word marks read them again
     } catch { /* the next open re-syncs from the server */ }
   }

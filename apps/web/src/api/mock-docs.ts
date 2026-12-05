@@ -2,7 +2,7 @@
 // (live docs, newest text change first, `kind` checked), create (the kind, the title rule, the starters, the caps, a DM
 // and a guest refused), read, PUT text with its version check, rename and the agents' switch (owner and mods), archive
 // (delete) and restore within 30 days (the creator, the owner or a mod), the large-change and large-state routes, and
-// doc.created | updated | deleted to the room. Its "socket" answers doc.open, doc.update, doc.presence and doc.close
+// doc.created | updated | deleted to the room (with the API's metadata revision, metaRev, since 2026-12-04). Its "socket" answers doc.open, doc.update, doc.presence and doc.close
 // as the hub does (state for a vector, ack and no echo, refusals that close the doc, doc.closed on delete), so the doc
 // page runs the same provider (live/doc-session.ts) here as against the API.
 // Why: "the mock follows the same rules": the page is clicked through against the mock as against the API.
@@ -108,6 +108,8 @@ interface MockDoc {
   epoch: number;
   agentsWrite: boolean;
   deletedAt?: number;
+  /** docs.meta_rev: one more with each rename, switch, archive and restore, as the API counts it. */
+  metaRev: number;
   ydoc: YDoc;
 }
 
@@ -184,11 +186,13 @@ export function mockDocs(deps: MockDocsDeps) {
     const model = d.kind === "model" ? deps.modelOf?.(d.id) : undefined;
     return {
       id: d.id, roomId: d.roomId, kind: d.kind, title: d.title, version: d.version,
-      createdBy: { ...d.createdBy }, updatedBy: { ...d.updatedBy }, updatedAt: d.updatedAt, ...(model ? { model } : {}),
+      createdBy: { ...d.createdBy }, updatedBy: { ...d.updatedBy }, updatedAt: d.updatedAt, metaRev: d.metaRev, ...(model ? { model } : {}),
     };
   };
   const seedFirst = () => deps.before?.() ?? Promise.resolve();
-  const eventOf = (d: MockDoc): DocEvent => ({ id: d.id, kind: d.kind, title: d.title, version: d.version, updatedBy: { ...d.updatedBy }, updatedAt: d.updatedAt });
+  const eventOf = (d: MockDoc): DocEvent => ({
+    id: d.id, kind: d.kind, title: d.title, version: d.version, updatedBy: { ...d.updatedBy }, updatedAt: d.updatedAt, metaRev: d.metaRev,
+  });
   function viewOf(d: MockDoc, role: RoomRole, range: { startLine?: number; endLine?: number } = {}): Doc {
     const text = textOf(d);
     const lines = text === "" ? [] : text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
@@ -270,7 +274,7 @@ export function mockDocs(deps: MockDocsDeps) {
       const me = deps.me();
       const d: MockDoc = {
         id: `doc_${now().toString(36)}_${++seq}`, roomId, kind, title, createdBy: me, updatedBy: me, updatedAt: iso(), version: 1, epoch: 1,
-        agentsWrite: true, ydoc,
+        agentsWrite: true, metaRev: 0, ydoc,
       };
       docs.push(d);
       deps.emit("doc.created", roomId, eventOf(d));
@@ -320,6 +324,7 @@ export function mockDocs(deps: MockDocsDeps) {
       if (sameTitle && sameSwitch) return viewOf(d, role);
       if (title !== undefined) d.title = title;
       if (patch.agentsWrite !== undefined) d.agentsWrite = patch.agentsWrite;
+      d.metaRev++;
       // A rename or a switch changes neither the version nor who changed the text last (D1b decision 3).
       deps.emit("doc.updated", d.roomId, eventOf(d));
       return viewOf(d, role);
@@ -330,6 +335,7 @@ export function mockDocs(deps: MockDocsDeps) {
       mayWork(role);
       mayDelete(d, role);
       d.deletedAt = now();
+      d.metaRev++;
       deps.emit("doc.deleted", d.roomId, eventOf(d));
       if (open.has(d.id)) { open.delete(d.id); tell({ op: "doc.closed", docId: d.id, reason: "deleted" }); }
     },
@@ -342,6 +348,7 @@ export function mockDocs(deps: MockDocsDeps) {
       if (d.deletedAt === undefined) return viewOf(d, role);
       if (docs.filter((x) => x.roomId === d.roomId && x.deletedAt === undefined).length >= MAX_DOCS_PER_ROOM) refuse(409, TOO_MANY_DOCS);
       d.deletedAt = undefined;
+      d.metaRev++;
       deps.emit("doc.created", d.roomId, eventOf(d));
       return viewOf(d, role);
     },
@@ -422,7 +429,7 @@ export function mockDocs(deps: MockDocsDeps) {
     if (text) ydoc.getText("content").insert(0, text);
     docs.push({
       id: s.id, roomId: s.roomId, kind: s.kind, title: s.title, createdBy: s.createdBy, updatedBy: s.updatedBy, updatedAt: s.updatedAt,
-      version: Math.max(1, s.texts.length), epoch: 1, agentsWrite: true, ydoc,
+      version: Math.max(1, s.texts.length), epoch: 1, agentsWrite: true, metaRev: 0, ydoc,
     });
   }
   /** CAD1d: a doc as the store holds it (for the models mock's hashes and checks), or undefined. */

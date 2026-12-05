@@ -238,7 +238,7 @@ async function runLocked(
           if (who.type === "agent" && !locked.has(keyOf(who))) throw new NeedLock(who);
         }
         const [updated] = await tx.update(tables)
-          .set({ ...(change.patch ?? {}), rev: sql`${tables.rev} + 1`, updatedAt: stamp(ctx), lastPlayedAt: stamp(ctx) })
+          .set((() => { const at = stamp(ctx); return { ...(change.patch ?? {}), rev: sql`${tables.rev} + 1`, updatedAt: at, lastPlayedAt: at }; })()) // one stamp, as tables.ts (2026-12-04)
           .where(eq(tables.id, table.id))
           .returning();
         const after: TableState = { table: updated, room: f.room, ...(await partsOf(tx, table.id)) };

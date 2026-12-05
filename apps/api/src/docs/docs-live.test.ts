@@ -117,7 +117,7 @@ describe("D1b live events", () => {
     expect(Date.now() - sent).toBeLessThan(500 + 200);
     expect(ev.roomId).toBe(roomId);
     expect(ev.data as DocEvent).toEqual({
-      id: after.id, kind: "mermaid", title: "made after", version: 1, updatedBy: after.updatedBy, updatedAt: after.updatedAt,
+      id: after.id, kind: "mermaid", title: "made after", version: 1, updatedBy: after.updatedBy, updatedAt: after.updatedAt, metaRev: 0,
     });
     // Edits: the doc made before the agents joined, and the one after.
     expect((await o.req("PUT", `docs/${before.id}/text`, { text: `${TEXT} before, edited`, baseVersion: 1 })).statusCode).toBe(200);
@@ -147,7 +147,7 @@ describe("D1b live events", () => {
     for (const s of Object.values(socks)) {
       expect(s.raw.some((r) => r.includes('"meta"'))).toBe(false);
       expect(s.raw.some((r) => r.includes(TEXT))).toBe(false);
-      for (const m of s.received.filter((x) => x.event?.startsWith("doc."))) expect(Object.keys(m.data).sort()).toEqual(["id", "kind", "title", "updatedAt", "updatedBy", "version"]);
+      for (const m of s.received.filter((x) => x.event?.startsWith("doc."))) expect(Object.keys(m.data).sort()).toEqual(["id", "kind", "metaRev", "title", "updatedAt", "updatedBy", "version"]);
     }
     // The hidden doc's id never reaches the agents that can't see it, through any frame (its lines carry it: see the
     // D1b Status, decision on lines).
@@ -186,5 +186,40 @@ describe("D1b live events", () => {
     expect(docEvents(sw, doc.id)).toEqual([]);
     so.ws.close();
     sw.ws.close();
+  });
+
+  it("metaRev: a rename, the switch, an archive and a restore each raise it by one, text never; events and the list carry it", async () => {
+    const o = await person(app, unique("Owner"));
+    const roomId = await roomWith(o, [], unique("revisions"));
+    const doc = await made(o.req("POST", `rooms/${roomId}/docs`, { kind: "markdown", title: "Budget", text: "one" }));
+    const so = await personSock(o);
+    await subscribe(so, roomId);
+    const listed = async () => ((await o.req("GET", `rooms/${roomId}/docs`)).json().docs as { id: string; metaRev: number; version: number }[]).find((d) => d.id === doc.id);
+    expect(await listed()).toMatchObject({ version: 1, metaRev: 0 });
+    tick();
+    const put = await o.req("PUT", `docs/${doc.id}/text`, { text: "two", baseVersion: 1 });
+    expect(put.statusCode).toBe(200);
+    const edited = (put.json() as Doc).updatedAt;
+    for (const step of [
+      () => o.req("PATCH", `docs/${doc.id}`, { title: "Budget 2027" }),
+      () => o.req("PATCH", `docs/${doc.id}`, { agentsWrite: false }),
+      () => o.req("PATCH", `docs/${doc.id}`, { title: "Budget 2027" }), // the same title: nothing written, no event
+      () => o.req("DELETE", `docs/${doc.id}`),
+      () => o.req("POST", `docs/${doc.id}/restore`),
+    ]) {
+      tick();
+      expect((await step()).statusCode).toBeLessThan(300);
+    }
+    await so.next((m) => m.event === "doc.created" && m.data.id === doc.id && m.data.metaRev === 4);
+    // Only the text moved the version and the time; the archive and the restore change neither: only metaRev orders them.
+    expect(so.received.filter((m) => m.event?.startsWith("doc.") && m.data.id === doc.id).map((m) => [m.event, m.data.version, m.data.metaRev, m.data.updatedAt === edited])).toEqual([
+      ["doc.updated", 2, 0, true],
+      ["doc.updated", 2, 1, true],
+      ["doc.updated", 2, 2, true],
+      ["doc.deleted", 2, 3, true],
+      ["doc.created", 2, 4, true],
+    ]);
+    expect(await listed()).toMatchObject({ version: 2, metaRev: 4, title: "Budget 2027" });
+    so.ws.close();
   });
 });

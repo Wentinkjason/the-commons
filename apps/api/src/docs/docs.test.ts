@@ -153,7 +153,7 @@ describe("D1b: create and read", () => {
     expect(list.docs.map((d) => d.id)).toEqual([made.id]);
     expect(list.docs[0]).toEqual({
       id: made.id, roomId, kind: "markdown", title: "Plan", version: 1, createdBy: made.createdBy, updatedBy: made.updatedBy,
-      updatedAt: made.updatedAt,
+      updatedAt: made.updatedAt, metaRev: 0,
     });
   });
 

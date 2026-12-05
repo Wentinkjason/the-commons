@@ -752,26 +752,40 @@ tables with everything in them. The egress rule can stay: nothing before W1 call
 Things that have **only ever run on PGlite** (the in-memory WebAssembly build of Postgres the tests and `dev:local`
 use) or not at all, and must be run on this box's Postgres first:
 
-1. **The migrations.** `0000` to `0009`: `0000` to `0008_profiles`, and Phase 3's `0009_phase3` (it was `0008_phase3` on
-   its branch and was regenerated as `0009` when it joined main, 2026-12-02; PHASE3-SPEC C0b), have been applied only to PGlite. Step 8 is their first run on a real Postgres
-   server: read its output, run it twice, and look at the tables (`dc exec postgres psql -U commons commons -c '\dt'`).
-2. **The whole API test suite.** It has run only on PGlite, and **the harness can't point at Postgres today**:
-   `apps/api/src/testing/db.ts` always makes a fresh in-memory PGlite, and eleven test files open PGlite themselves
-   (`core/lock-order.test.ts`, the migration tests, the CLI tests' on-disk stores and others). What it would take:
-   - `testDb()` reading a `TEST_DATABASE_URL`: connect to it with postgres-js as an admin, `CREATE DATABASE` a fresh
-     one per test file (a random name), run the migrations into it, hand back a drizzle postgres-js database, and
-     `DROP DATABASE` it on close. Point it at a throwaway Postgres (a second container), never the live one.
-   - Leave the tests whose subject is PGlite on PGlite (the on-disk store and its lock, `cli/*.test.ts`), and give the
-     lock-order and migration tests a Postgres variant.
-   - Expect a few failures that are the point of the exercise: on PGlite one transaction runs at a time, so every race
-     test so far (two sign-ups for one invite code, two people opening one DM, a join racing a switch to private, the
-     hub's leave-during-subscribe fix, the lock order itself) has been checked by SQL order or a forced interleaving,
-     never by two real transactions at once. The spec marks several of these UNVERIFIED.
-   - The CI workflow (`.github/workflows/ci.yml`) already starts a Postgres 16 service on port 5433 that no test uses
-     yet: with `TEST_DATABASE_URL` set there, every push would run the suite on real Postgres too.
-   - Run it on the box with the API image:
-     `dc run --rm -e TEST_DATABASE_URL=postgres://... api npm test -w apps/api` (needs the devDependencies, which the
-     image has).
+1. **The migrations.** Every file in `apps/api/drizzle` (`0000_init` to `0017_agent_webhooks` as this is written; the
+   order is `apps/api/drizzle/meta/_journal.json`'s). The tests apply all of them to PGlite on every run, and, with
+   `PG_TEST_URL` set, to a real Postgres too (item 2). On the box, step 8 (a first install) and step 13 (every
+   update) apply the ones it doesn't have yet: read the output, run it twice (the second changes nothing), look at the
+   tables (`dc exec postgres psql -U commons commons -c '\dt'`), and ask `curl -fsS https://<domain>/api/v1/ready`:
+   `{"ok":true,...}`, or 503 "missing migrations" while any migration in the journal isn't applied.
+2. **The API tests on a real Postgres.** `npm test -w apps/api` runs on PGlite (`apps/api/src/testing/db.ts`: a fresh
+   in-memory database each time), where one transaction runs at a time, so a race there is checked by SQL order or a
+   forced interleaving, never by two real transactions at once. The tests that need a real server use
+   `apps/api/src/testing/pg.ts` instead, and only when **`PG_TEST_URL`** is set: it names a server and a database to
+   connect to (the maintenance database `postgres`, never `commons`), with a role that may `CREATE DATABASE`; each
+   suite makes a fresh `commons_t_<random>` there, applies the real migrations through the postgres-js migrator, and
+   drops it when done. Without `PG_TEST_URL` they are skipped, and the run says skipped, never passed.
+   - Which tests: every file that imports `testing/pg.ts` (`grep -rl "testing/pg" apps/api/src`). Today:
+     `boards/card-moves.test.ts`, `boards/comments-pg.test.ts`, `core/drivers.test.ts`, `db/models-migration.test.ts`,
+     `db/phase3-migration.test.ts`, `docs/store.test.ts` and `files/pg-races.test.ts`. Everything else stays on
+     PGlite whatever is set; a race with no test here has never met two real transactions.
+   - The CI workflow (`.github/workflows/ci.yml`) starts a `postgres:16-alpine` service on port 5433 and sets
+     `PG_TEST_URL` to it for `npm test`. It lives only in the private history (the published snapshot leaves out
+     `.github/`), and nothing here shows that it has run.
+   - On the box, with the API image (it has the devDependencies), the way `docs/FILES-GATE.md` step 7 runs one file;
+     drop the file name for all of them:
+
+     ```sh
+     PG_TEST_URL="postgres://commons:$(grep -E '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)@postgres:5432/postgres"
+     export PG_TEST_URL
+     dc run --rm --user root -e PG_TEST_URL -e NODE_ENV=test api npm test -w apps/api 2>&1 | tee ~/pg-tests.txt
+     unset PG_TEST_URL
+     dc exec postgres psql -U commons -d postgres -Atc "select datname from pg_database where datname like 'commons_t_%'"   # nothing left
+     ```
+
+     Done when the files above show every test passed and none skipped (skipped means the URL didn't reach them). A
+     second, throwaway Postgres container is safer still than the live server: the tests only create and drop their
+     own `commons_t_` databases, but they load it while they run.
    Until then, at least click through every page with two real people on the box before the friends arrive.
 3. **server.ts on postgres-js** (a connection pool, several queries in flight at once) has never answered a request;
    `dev-server.ts` on PGlite is what every browser check used.
@@ -790,6 +804,6 @@ use) or not at all, and must be run on this box's Postgres first:
 6. **No email.** There is no password reset and no email verification (no mail provider chosen yet). A friend who
    forgets their password can't get back in without someone editing the database; say so when you send invites.
 
-Done means: the migrations ran clean on this Postgres, the test suite has passed against a throwaway Postgres (or you
-decided to go without and said so), you restored a backup once, and two of you used every page over HTTPS. (The rollback across a
+Done means: the migrations ran clean on this Postgres, the PostgreSQL tests (item 2) have passed with `PG_TEST_URL`
+set and none skipped (or you decided to go without and said so), you restored a backup once, and two of you used every page over HTTPS. (The rollback across a
 migration, step 15, is practised at the latest on the first update that adds one, before that update meets people.)

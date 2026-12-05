@@ -26,6 +26,9 @@
 //     doc.restored: the doc's id and fixed words) through postDocLine.
 //   - A same-value write (the same text, the same title, the same switch, a restore of a live doc) writes nothing:
 //     no version, no row, no event, no line.
+//   - docs.meta_rev (migration 0018, 2026-12-04): one more with each rename, switch, delete and restore, in DocSummary
+//     and DocEvent beside `version` (the seq, which text moves), so a list can tell a late event from its newer row: a
+//     delete and a restore change neither seq nor updated_at. A delete's event carries the row its own UPDATE returned.
 // How to tell it works: docs/docs.test.ts (every test in D1b's Tests line, the hidden-doc 404 on every route, rights,
 // audit and event bodies), docs/docs-live.test.ts (real sockets), rooms/delete-doors.test.ts, core/route-table.test.ts,
 // core/lock-order.test.ts.
@@ -41,7 +44,7 @@
 // What makes it stale: D4a's edits and versions (they write through the same rights and buckets), D5a's grants (a
 // unit_mentions row with via 'message' or 'share' widens the predicate and joins the unit meta here on its own), D7's
 // checkChart (create and PUT call it for a chart), a new doc field or route.
-import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   DOC_TITLE_MAX, MODEL_LANGS, MODEL_SENTENCES, MODEL_STARTERS, NAME_BAD_CHARS, NAME_BLANK_CHARS, ROOM_RESTORE_DAYS, nameCharsProblem,
   type Actor, type Author, type CreateDocRequest, type Doc, type DocEvent, type DocKind, type DocSummary, type DocsPage,
@@ -99,8 +102,10 @@ const DOC_COLUMNS = {
   id: docs.id, roomId: docs.roomId, kind: docs.kind, title: docs.title,
   createdByType: docs.createdByType, createdById: docs.createdById, createdAt: docs.createdAt,
   updatedByType: docs.updatedByType, updatedById: docs.updatedById, updatedAt: docs.updatedAt,
-  seq: docs.seq, epoch: docs.epoch, agentsWrite: docs.agentsWrite, deletedAt: docs.deletedAt,
+  seq: docs.seq, epoch: docs.epoch, agentsWrite: docs.agentsWrite, deletedAt: docs.deletedAt, metaRev: docs.metaRev,
 };
+/** A rename, a switch, a delete or a restore: the doc's metadata revision one more (DocEvent.metaRev). */
+const NEXT_META_REV = sql`${docs.metaRev} + 1`;
 type DocRow = { [K in keyof typeof DOC_COLUMNS]: (typeof docs.$inferSelect)[K] };
 
 const creatorOf = (d: Pick<DocRow, "createdByType" | "createdById">): Actor => ({ type: d.createdByType, id: d.createdById });
@@ -312,6 +317,7 @@ const summaryOf = (d: DocRow, authors: Map<string, Author>): DocSummary => ({
   createdBy: authors.get(keyOf(creatorOf(d)))!,
   updatedBy: authors.get(keyOf(editorOf(d)))!,
   updatedAt: d.updatedAt.toISOString(),
+  metaRev: d.metaRev,
 });
 
 /** The doc row as it is now (after a write committed), for the answer and the event. */
@@ -343,6 +349,7 @@ async function announce(ctx: Ctx, event: "doc.created" | "doc.updated" | "doc.de
     const data: DocEvent = {
       id: doc.id, kind: doc.kind as DocKind, title: doc.title, version: doc.seq,
       updatedBy: (await loadAuthors(ctx.db, [editor])).get(keyOf(editor))!, updatedAt: doc.updatedAt.toISOString(),
+      metaRev: doc.metaRev,
     };
     await publish(ctx, { event, roomId: doc.roomId, data, at: eventAt(ctx) }, await docMeta(ctx.db, doc));
   } catch {
@@ -578,7 +585,9 @@ export async function updateDoc(
     const renamed = title !== undefined && title !== now.doc.title;
     const switched = input.agentsWrite !== undefined && input.agentsWrite !== now.doc.agentsWrite;
     if (!renamed && !switched) return { wrote: false };
-    await tx.update(docs).set({ ...(renamed ? { title } : {}), ...(switched ? { agentsWrite: input.agentsWrite } : {}) }).where(eq(docs.id, now.doc.id));
+    await tx.update(docs).set({
+      ...(renamed ? { title } : {}), ...(switched ? { agentsWrite: input.agentsWrite } : {}), metaRev: NEXT_META_REV,
+    }).where(eq(docs.id, now.doc.id));
     if (renamed) await audit(tx, ctx, actor, "doc.rename", meta, now.doc.roomId, `doc:${now.doc.id}`);
     if (switched) await audit(tx, ctx, actor, "doc.settings", meta, now.doc.roomId, `doc:${now.doc.id}`);
     return { wrote: true };
@@ -598,16 +607,22 @@ export async function deleteDoc(
   const { doc, member } = await docForMember(ctx.db, actor, docId);
   await assertCan(ctx.db, member, "work", nowOf(ctx));
   if (!canDeleteDoc(actor, member, doc)) throw new HttpError(403, DOC_DELETE_RIGHTS);
-  await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id }, () => ctx.db.transaction(async (tx) => {
+  const gone = await counted(ctx, actor, { roomId: doc.roomId, docId: doc.id }, () => ctx.db.transaction(async (tx) => {
     await shareRoom(tx, doc.roomId); // LOCK ORDER step 1
     const now = await underDocLock(ctx, tx, actor, doc.id);
     await assertCan(tx, now.member, "work", nowOf(ctx));
     if (!canDeleteDoc(actor, now.member, now.doc)) throw new HttpError(403, DOC_DELETE_RIGHTS);
-    await tx.update(docs).set({ deletedAt: stamp(ctx), deletedByType: actor.type, deletedById: actor.id }).where(eq(docs.id, now.doc.id));
+    const [row] = await tx.update(docs)
+      .set({ deletedAt: stamp(ctx), deletedByType: actor.type, deletedById: actor.id, metaRev: NEXT_META_REV })
+      .where(eq(docs.id, now.doc.id)).returning(DOC_COLUMNS);
+    if (!row) throw new HttpError(404, DOC_NOT_FOUND);
     await audit(tx, ctx, actor, "doc.delete", meta, now.doc.roomId, `doc:${now.doc.id}`);
+    return row;
   }));
   await store.forget(doc.id);
-  await announce(ctx, "doc.deleted", await rowOf(ctx.db, doc.id));
+  // The row as this delete left it, not as it is by now: a restore committed meanwhile must not lend the event its
+  // newer revision (a list holding the restored doc would then take this late delete as current).
+  await announce(ctx, "doc.deleted", gone);
   await postDocLine(ctx, { roomId: doc.roomId, actor, system: { kind: "doc.deleted", docId: doc.id } }, log);
 }
 
@@ -636,7 +651,7 @@ export async function restoreDoc(
     if (!canDeleteDoc(actor, now.member, now.doc)) throw new HttpError(403, DOC_DELETE_RIGHTS);
     if (!now.doc.deletedAt) return { wrote: false };
     await roomForOneMoreDoc(tx, now.doc.roomId, now.doc.createdByType === "agent");
-    await tx.update(docs).set({ deletedAt: null, deletedByType: null, deletedById: null })
+    await tx.update(docs).set({ deletedAt: null, deletedByType: null, deletedById: null, metaRev: NEXT_META_REV })
       .where(and(eq(docs.id, now.doc.id), gt(docs.deletedAt, new Date(msOf(ctx) - DOC_RESTORE_MS))));
     await audit(tx, ctx, actor, "doc.restore", meta, now.doc.roomId, `doc:${now.doc.id}`);
     return { wrote: true };

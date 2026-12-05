@@ -1,11 +1,12 @@
 // Unit tests for the bell's pure state (notification-state.ts): the per-account mount cache and relative time.
 // WHY: both defects were invisible in a single-account, clock-in-sync browser check. The cache once carried one
 // account's notifications into the next account's bell after a sign-out/sign-in in the same tab, and a timestamp
-// ahead of the browser clock read "in 9 hours" (the mock's seeded mention did this every morning).
+// ahead of the browser clock read "in 9 hours" (the mock's seeded mention did this every morning). Since 2026-12-04
+// also a first page read while notifications came live (it used to drop them from the list and the count).
 // Works when: `npm test -w apps/web` passes. Stale when: notification-state.ts changes shape.
 import { describe, expect, it } from "vitest";
 import type { NotificationView } from "@commons/shared";
-import { EMPTY_BELL, bellSeed, reduceBell, relativeTime, rememberBell } from "./notification-state";
+import { EMPTY_BELL, bellSeed, reduceBell, relativeTime, rememberBell, type BellState } from "./notification-state";
 
 const n = (id: string, excerpt: string): NotificationView => ({ id, kind: "mention", excerpt, createdAt: "2026-12-01T10:00:00Z" });
 
@@ -53,6 +54,58 @@ describe("live notifications", () => {
     const after = reduceBell(s, { type: "live", n: back });
     expect(after.items.map((x) => [x.id, x.readAt ?? null])).toEqual([["5", null], ["8", null]]);
     expect(after.unread).toBe(2);
+  });
+});
+
+describe("a first page read while notifications come live", () => {
+  const at = (id: string, createdAt: string, readAt?: string): NotificationView => ({ id, kind: "mention", createdAt, ...(readAt ? { readAt } : {}) });
+  const first = (s: BellState, items: NotificationView[], unread: number, hasMore = false) =>
+    reduceBell(s, { type: "page", page: { notifications: items, unread, hasMore }, append: false });
+
+  it("a page read before a live mention keeps that mention in the list and the count", () => {
+    let s = first(EMPTY_BELL, [at("n0", "2026-12-04T09:00:00Z")], 1);
+    s = reduceBell(s, { type: "live", n: at("n1", "2026-12-04T09:05:00Z") });
+    expect(s.unread).toBe(2);
+    // The bell read its first page again (a reconnect, the panel opening); the answer was read before n1 was written.
+    s = first(s, [at("n0", "2026-12-04T09:00:00Z")], 1);
+    expect(s.items.map((n) => n.id)).toEqual(["n1", "n0"]);
+    expect(s.unread).toBe(2);
+  });
+
+  it("a page that lists the live row is taken as it is, counted once, and the row is the page's from then on", () => {
+    let s = first(EMPTY_BELL, [at("n0", "2026-12-04T09:00:00Z")], 1);
+    s = reduceBell(s, { type: "live", n: at("n1", "2026-12-04T09:05:00Z") });
+    s = first(s, [at("n1", "2026-12-04T09:05:00Z"), at("n0", "2026-12-04T09:00:00Z")], 2);
+    expect(s).toEqual({ items: [at("n1", "2026-12-04T09:05:00Z"), at("n0", "2026-12-04T09:00:00Z")], unread: 2, hasMore: false });
+    // Read elsewhere since: the next page says so, and nothing live holds it any more.
+    s = first(s, [at("n1", "2026-12-04T09:05:00Z", "2026-12-04T09:06:00Z"), at("n0", "2026-12-04T09:00:00Z")], 1);
+    expect(s.unread).toBe(1);
+  });
+
+  it("a row committed a moment out of time order (older than the page's newest, inside its span) still stays", () => {
+    let s = first(EMPTY_BELL, [at("n0", "2026-12-04T09:00:00Z")], 1);
+    s = reduceBell(s, { type: "live", n: at("n1", "2026-12-04T09:04:00Z") });
+    s = first(s, [at("n2", "2026-12-04T09:05:00Z"), at("n0", "2026-12-04T09:00:00Z")], 2, true);
+    expect(s.items.map((n) => n.id)).toEqual(["n2", "n1", "n0"]);
+    expect(s.unread).toBe(3);
+  });
+
+  it("a live row older than everything on a full page is left to a later page", () => {
+    let s = first(EMPTY_BELL, [at("n5", "2026-12-04T09:00:00Z")], 1, true);
+    s = reduceBell(s, { type: "live", n: at("old", "2026-12-04T08:00:00Z") });
+    s = first(s, [at("n5", "2026-12-04T09:00:00Z")], 2, true);
+    expect(s.items.map((n) => n.id)).toEqual(["n5"]);
+    expect(s.unread).toBe(2);
+  });
+
+  it("a turn notice brought back unread with a new time keeps its live copy over a page read before it", () => {
+    const turn = (createdAt: string, readAt?: string): NotificationView => ({ id: "t1", kind: "match.turn", createdAt, ...(readAt ? { readAt } : {}) });
+    let s = first(EMPTY_BELL, [turn("2026-12-04T09:00:00Z", "2026-12-04T09:01:00Z")], 0);
+    s = reduceBell(s, { type: "live", n: turn("2026-12-04T10:00:00Z") });
+    expect(s.unread).toBe(1);
+    s = first(s, [turn("2026-12-04T09:00:00Z", "2026-12-04T09:01:00Z")], 0);
+    expect(s.items).toEqual([turn("2026-12-04T10:00:00Z")]);
+    expect(s.unread).toBe(1);
   });
 });
 

@@ -18,6 +18,11 @@
 //   - Answers come in the order opens were sent: an answer to an open that a newer open replaced is stale and ignored.
 //     Changes that arrive while an open is unanswered are kept and applied after its state.
 //   - A doc.state with `stateUrl` (a large doc): fetch the bytes with this vector, apply, then open again for the gap.
+//     A failed fetch there stops with TRY AGAIN and tries again by itself after RETRY_BUSY_MS, as a busy refusal does.
+//   - Another editor's change too large for a frame (doc.update with `stateUrl`): fetch what this vector lacks. A failed
+//     fetch is tried again after 1, 2 and 4 s (STATE_RETRY_MS), then the doc is opened again with its vector so the hub
+//     sends the gap (2026-12-04: one failure used to be dropped, and the page showed the old text until the socket
+//     happened to drop).
 //   - One change over DOC_SOCKET_UPDATE_MAX bytes (a big paste) goes by REST (POST /docs/:id/updates) instead.
 //   - Close 4008 (DOC_SOCKETS_CLOSE: this person opened docs on a ninth connection): the session stops and does not open
 //     again by itself, so two tabs never keep closing each other (D2 decision 1); the page offers OPEN HERE AGAIN.
@@ -32,7 +37,8 @@
 //     all (offline, opening again, stopped) is unchanged: words in the copy box, never sent by itself.
 // How to tell it works: live/doc-session.test.ts (a fake socket and a fake server Y.Doc: reconnect with unsent edits
 // converges, a lost ack is resent without doubling, a refusal surfaces the local text and is never resent, a stale
-// doc.state is ignored, a stateUrl open fetches then re-opens, presence and the 4008 stop, a copy box that survives a
+// doc.state is ignored, a stateUrl open fetches then re-opens, a large change's failed fetch is tried again and then
+// re-opened, presence and the 4008 stop, a copy box that survives a
 // reset and a refusal, typing left behind on leaving offline comes back in the copy box), live/doc-session-leave.test.ts
 // (a paste left before its ack, every send failing, comes back exactly once; delivered, the draft goes; two editors
 // converge), e2e/docs.mjs (the leave steps).
@@ -57,6 +63,11 @@ export const REOPEN_WINDOW_MS = 30_000;
 /** A refused open for `busy` or `slow` is tried again by itself after this long. */
 export const RETRY_BUSY_MS = 15_000;
 export const RETRY_SLOW_MS = 2_000;
+/**
+ * Another editor's change too large for a frame comes as a stateUrl to fetch: a failed fetch is tried again after each
+ * of these waits, and after the last the doc is opened again with its vector (the hub then sends the gap itself).
+ */
+export const STATE_RETRY_MS = [1_000, 2_000, 4_000];
 /** Changes handed over when the page is left: POSTed this many times at most, waiting LEAVE_RETRY_MS between tries. */
 export const LEAVE_TRIES = 3;
 export const LEAVE_RETRY_MS = [2_000, 8_000];
@@ -218,6 +229,10 @@ export class DocSession {
   private reopens: number[] = [];
   /** A fetch for stateUrl is running (its re-open waits for it). */
   private fetching = false;
+  /** Another editor's large change: failed fetches of its state in a row, the retry waiting, the highest version owed. */
+  private stateFails = 0;
+  private stateTimer?: unknown;
+  private stateOwed = 0;
   private destroyed = false;
 
   constructor(private readonly d: DocSessionDeps) {
@@ -277,6 +292,7 @@ export class DocSession {
     this.opens = 0;
     this.early = [];
     this.fetching = false;
+    this.dropCatchUp(); // the re-open when the room is live again brings the gap
     this.peers.clear();
     if (this.inflight?.via === "socket") {
       // Its ack may be lost: put it back in front of what is pending, so the catch-up after the re-open covers it.
@@ -318,7 +334,7 @@ export class DocSession {
     const words = joinWords(this.notice?.lost ? this.notice.unsent : "", unsent);
     if (words) leftBehind.set(this.d.docId, joinWords(leftBehind.get(this.d.docId) ?? "", words));
     this.destroyed = true;
-    for (const h of [this.mergeTimer, this.retryTimer, this.cursorTimer]) this.untimer(h);
+    for (const h of [this.mergeTimer, this.retryTimer, this.cursorTimer, this.stateTimer]) this.untimer(h);
     if (!lose && this.pending.length && this.epoch !== undefined) {
       const update = merged(this.pending);
       if (update.length <= DOC_SOCKET_UPDATE_MAX) this.d.send({ op: "doc.update", docId: this.d.docId, epoch: this.epoch, update: toB64(update) });
@@ -492,6 +508,7 @@ export class DocSession {
   private reopenFresh(notice: Omit<DocNotice, "unsent" | "lost">) {
     this.keepUnsent(notice);
     this.early = [];
+    this.dropCatchUp();
     this.held = this.held ? [] : null;
     this.peers.clear();
     this.doc.destroy();
@@ -550,6 +567,7 @@ export class DocSession {
     this.applyRemote(update);
     for (const e of this.early.splice(0)) if (e.epoch === epoch) this.applyRemote(e.update);
     this.phase = "open";
+    this.dropCatchUp(); // this state holds whatever a large change's failed fetch was owed
     // Drafts an earlier page left: replayed once the server's state is in (not while an IME holds it back: hold(false)).
     if (!this.restoreDone && !this.held) this.restore(epoch);
     // What the server lacks (the catch-up after a reconnect, a lost ack, a replayed draft): only when something was unsent.
@@ -575,7 +593,9 @@ export class DocSession {
     } catch {
       this.fetching = false;
       if (this.destroyed) return;
-      return this.halt({ kind: "refused", reason: "busy", error: "The document is large and could not be loaded. Try again." });
+      this.halt({ kind: "refused", reason: "busy", error: "The document is large and could not be loaded. Try again." });
+      // As a busy refusal: TRY AGAIN, and by itself after RETRY_BUSY_MS (the stop box says so).
+      return this.retryLater(RETRY_BUSY_MS);
     }
     if (this.destroyed || !this.fetching) return; // the socket dropped meanwhile: the next live() opens again
     this.fetching = false;
@@ -592,9 +612,13 @@ export class DocSession {
     const error = typeof f.error === "string" ? f.error : "The document could not be opened.";
     this.halt({ kind: "refused", reason, error });
     // Busy and slow pass by themselves: try again later without the person (the page still offers TRY AGAIN).
-    if (reason === "busy" || reason === "slow") {
-      this.retryTimer = this.timer(() => { this.retryTimer = undefined; if (this.phase === "stopped" && this.stop?.kind === "refused") this.retry(); }, reason === "busy" ? RETRY_BUSY_MS : RETRY_SLOW_MS);
-    }
+    if (reason === "busy" || reason === "slow") this.retryLater(reason === "busy" ? RETRY_BUSY_MS : RETRY_SLOW_MS);
+  }
+
+  /** Stopped on a refusal that passes by itself: retry() after `ms`, unless the person did or something else stopped it. */
+  private retryLater(ms: number) {
+    this.untimer(this.retryTimer);
+    this.retryTimer = this.timer(() => { this.retryTimer = undefined; if (this.phase === "stopped" && this.stop?.kind === "refused") this.retry(); }, ms);
   }
 
   private onUpdate(f: Record<string, unknown>) {
@@ -602,12 +626,8 @@ export class DocSession {
     if (typeof f.stateUrl === "string" && !f.update) {
       // A change too large for a frame: fetch what this vector lacks.
       if (this.phase !== "open" || epoch !== this.epoch) return;
-      void this.d.fetchState(f.stateUrl, Y.encodeStateVector(this.doc)).then((got) => {
-        if (this.destroyed || got.epoch !== this.epoch) return;
-        this.applyRemote(got.update);
-        if (typeof f.version === "number" && f.version > this.version) this.version = f.version;
-        this.d.onChange();
-      }, () => undefined);
+      if (typeof f.version === "number" && f.version > this.stateOwed) this.stateOwed = f.version;
+      this.catchUp(f.stateUrl);
       return;
     }
     const update = typeof f.update === "string" ? fromB64(f.update) : undefined;
@@ -619,6 +639,48 @@ export class DocSession {
     const by = f.by as { type?: unknown; id?: unknown } | undefined;
     if (by && (by.type === "user" || by.type === "agent") && typeof by.id === "string") this.lastBy = { type: by.type, id: by.id, at: this.now() };
     this.d.onChange();
+  }
+
+  /**
+   * Fetch what this vector lacks after another editor's large change. A failed fetch is not dropped (the page would
+   * show the old text until the socket happened to drop): it is tried again after 1, 2 and 4 s, then the doc is opened
+   * again with its vector, so the hub sends the gap (inline, or as a stateUrl that fetchThenReopen fetches and, failing
+   * that, stops on with TRY AGAIN, trying again by itself). One waiting retry covers every large change meanwhile: it
+   * fetches everything the vector lacks then.
+   */
+  private catchUp(url: string) {
+    if (this.stateTimer !== undefined) return;
+    const epoch = this.epoch;
+    const owed = this.stateOwed;
+    void this.d.fetchState(url, Y.encodeStateVector(this.doc)).then((got) => {
+      if (this.destroyed || got.epoch !== this.epoch) return;
+      this.stateFails = 0;
+      this.untimer(this.stateTimer); // a fetch taken after the failed one's change already holds it
+      this.stateTimer = undefined;
+      this.applyRemote(got.update);
+      if (owed > this.version) this.version = owed;
+      this.d.onChange();
+    }, () => {
+      // Opened again since (a reconnect, a reset) or a retry already waiting: that brings the gap.
+      if (this.destroyed || this.phase !== "open" || this.epoch !== epoch || this.stateTimer !== undefined) return;
+      const wait = STATE_RETRY_MS[this.stateFails++];
+      if (wait === undefined) {
+        this.stateFails = 0;
+        this.sendOpen(true);
+        return;
+      }
+      this.stateTimer = this.timer(() => {
+        this.stateTimer = undefined;
+        if (!this.destroyed && this.phase === "open" && this.epoch === epoch) this.catchUp(url);
+      }, wait);
+    });
+  }
+
+  /** A large change's catch-up is over (an open brings the whole gap, or the session closes or starts again). */
+  private dropCatchUp() {
+    this.untimer(this.stateTimer);
+    this.stateTimer = undefined;
+    this.stateFails = 0;
   }
 
   private onAck(f: Record<string, unknown>) {

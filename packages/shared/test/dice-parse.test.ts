@@ -74,6 +74,18 @@ describe("parseDice (TABLETOP-SPEC T1a)", () => {
     expect(sixty).toHaveLength(60);
     expect(parseDice(sixty).ok).toBe(true);
   });
+
+  it("sums the constants exactly: one too big for a JavaScript number never rounds the sum into range or out of it", () => {
+    const d20 = (modifier: number) => ({ ok: true, dice: { terms: [{ count: 1, sides: 20, sign: 1 }], modifier, mode: "plain" } });
+    // 10^20 - 99999999999999999950 is 50 (as a double the second constant rounds to 10^20, and the sum read 0).
+    expect(parseDice("1d20+100000000000000000000-99999999999999999950")).toEqual(d20(50));
+    expect(normalDice(expr("1d20+100000000000000000000-99999999999999999950"))).toBe("1d20+50");
+    expect(parseDice("1d20+9007199254740993-9007199254740992")).toEqual(d20(1)); // both read 2^53 as doubles
+    expect(parseDice("1d20+100000000000000000000-99999999999999999949")).toEqual({ ok: false, error: ROLL_MODIFIER }); // 51
+    expect(parseDice("1d20-100000000000000000000+99999999999999999949")).toEqual({ ok: false, error: ROLL_MODIFIER }); // -51
+    expect(parseDice("1d20+100000000000000000000-100000000000000000000")).toEqual(d20(0));
+    expect(parseDice("1d20+99999999999999999999999999999999999999999")).toEqual({ ok: false, error: ROLL_MODIFIER });
+  });
 });
 
 describe("diceTotal and the line's body", () => {

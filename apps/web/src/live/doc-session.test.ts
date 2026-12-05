@@ -342,6 +342,106 @@ describe("DocSession (PHASE3-SPEC D3 provider)", () => {
     expect(a.session.shown).toBe(">> big document body");
   });
 
+  describe("another editor's change too large for a frame, whose state fetch fails", () => {
+    const URL = `/api/v1/docs/${DOC}/state`;
+    /** A change made on the server that reaches `a` as a stateUrl only, as the hub sends one over the frame limit. */
+    const largeChange = (s: FakeServer, a: FakeClient, text: string) => {
+      s.doc.getText("content").insert(s.doc.getText("content").length, text);
+      s.version++;
+      a.session.handle({ op: "doc.update", docId: DOC, epoch: s.epoch, version: s.version, by: { type: "user", id: "u2" }, stateUrl: URL });
+    };
+    const settled = async () => { for (let i = 0; i < 3; i++) await Promise.resolve(); };
+
+    it("one failure is tried again after 1 s, and the editor gets the change", async () => {
+      const s = new FakeServer();
+      let fails = 1;
+      let fetches = 0;
+      const a = new FakeClient(s, {
+        fetchState: async (url, sv) => {
+          expect(url).toBe(URL);
+          fetches++;
+          if (fails-- > 0) throw new Error("503 Service Unavailable");
+          return { update: Y.encodeStateAsUpdate(s.doc, sv), epoch: s.epoch };
+        },
+      });
+      open(a);
+      largeChange(s, a, "a long paste from someone else");
+      await settled();
+      expect(fetches).toBe(1);
+      expect(a.session.shown).toBe("");
+      a.tick(999); await settled();
+      expect(fetches).toBe(1);
+      a.tick(1); await settled();
+      expect(fetches).toBe(2);
+      expect(a.session.shown).toBe("a long paste from someone else");
+      expect(a.session.version).toBe(s.version);
+      expect(a.session.phase).toBe("open");
+    });
+
+    it("every try failing: again after 1, 2 and 4 s, then the doc is opened again with its vector and the gap arrives", async () => {
+      const s = new FakeServer();
+      let fetches = 0;
+      const a = new FakeClient(s, { fetchState: async () => { fetches++; throw new Error("network down"); } });
+      open(a);
+      a.type(0, "mine "); settle(a);
+      const opens = () => a.sent.filter((f) => f.op === "doc.open").length;
+      expect(opens()).toBe(1);
+      largeChange(s, a, "theirs, large");
+      await settled();
+      // A second large change while a retry waits: covered by that retry, not a fetch of its own.
+      largeChange(s, a, " and more");
+      await settled();
+      expect(fetches).toBe(1);
+      for (const [ms, total] of [[1_000, 2], [2_000, 3], [4_000, 4]] as const) {
+        a.tick(ms); await settled();
+        expect(fetches).toBe(total);
+      }
+      expect(opens()).toBe(2); // after the last: opened again, with the vector
+      expect(typeof a.sent.filter((f) => f.op === "doc.open")[1].sv).toBe("string");
+      a.flush();
+      expect(a.session.phase).toBe("open");
+      expect(a.session.shown).toBe("mine theirs, large and more");
+      a.tick(60_000); await settled();
+      expect(fetches).toBe(4); // nothing more scheduled
+      expect(opens()).toBe(2);
+    });
+
+    it("the socket dropping meanwhile cancels the retry: the open after the reconnect brings the gap", async () => {
+      const s = new FakeServer();
+      let fetches = 0;
+      const a = new FakeClient(s, { fetchState: async () => { fetches++; throw new Error("network down"); } });
+      open(a);
+      largeChange(s, a, "theirs");
+      await settled();
+      a.drop();
+      a.tick(10_000); await settled();
+      expect(fetches).toBe(1);
+      a.back(); a.flush();
+      expect(a.session.shown).toBe("theirs");
+    });
+
+    it("an open whose own large state can't be fetched stops with TRY AGAIN and tries again by itself after 15 s", async () => {
+      const s = new FakeServer();
+      s.doc.getText("content").insert(0, "big document body");
+      let fails = 1;
+      const a = new FakeClient(s, {
+        fetchState: async (_url, sv) => {
+          if (fails-- > 0) throw new Error("503 Service Unavailable");
+          return { update: Y.encodeStateAsUpdate(s.doc, sv), epoch: s.epoch };
+        },
+      });
+      a.session.start();
+      a.inbox = [{ op: "doc.state", docId: DOC, epoch: 1, version: 1, canEdit: true, sv: toB64(Y.encodeStateVector(s.doc)), present: [], stateUrl: URL }];
+      a.flush();
+      await settled();
+      expect(a.session.phase).toBe("stopped");
+      expect(a.session.stop).toMatchObject({ kind: "refused", reason: "busy" });
+      a.tick(15_000); a.flush();
+      expect(a.session.phase).toBe("open");
+      expect(a.session.shown).toBe("big document body");
+    });
+  });
+
   it("an agent's REST write arrives live like anyone's", () => {
     const s = new FakeServer();
     const a = new FakeClient(s);

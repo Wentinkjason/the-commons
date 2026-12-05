@@ -626,6 +626,9 @@ export const docs = pgTable("docs", {
   deletedAt: ts("deleted_at"),
   deletedByType: memberType("deleted_by_type"),
   deletedById: uuid("deleted_by_id"),
+  // Rises by one with each rename, agentsWrite switch, delete and restore (text changes move `seq`), so a late doc
+  // event can be told from a newer list row: a delete and a restore change neither seq nor updated_at (DocEvent.metaRev).
+  metaRev: integer("meta_rev").notNull().default(0),
 }, (t) => [
   // MODEL-DOCS-SPEC CAD1a widens it with 'model' (the API refuses it while models are off).
   check("docs_kind", sql`${t.kind} in ('markdown', 'mermaid', 'chart', 'canvas', 'model')`),

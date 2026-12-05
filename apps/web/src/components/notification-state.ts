@@ -7,11 +7,20 @@
 // 2026-12-04: a live notification.created for a row the bell already lists replaces it when it changed (the server
 // rewrites a row in place: a card.comment moved to a card.mention, a turn notice brought back unread); before, the bell
 // kept the old copy, so a mention showed as "commented on".
+// 2026-12-04: a first page no longer drops a notification that came live while it was being read (it replaced the
+// list and the count as read, so the new mention vanished from both until the next read): rows that came live and that
+// the page can't have known are kept on it, and counted (firstPage).
 // Works when: notification-state.test.ts passes. Stale when: a second notification kind arrives, or the bell stops
 // remounting per room (then the cache isn't needed at all).
 import type { NotificationView, NotificationsPage } from "@commons/shared";
 
-export interface BellState { items: NotificationView[]; unread: number; hasMore: boolean }
+export interface BellState {
+  items: NotificationView[];
+  unread: number;
+  hasMore: boolean;
+  /** Ids of rows that came live and no first page has listed since: a first page read before them must not drop them. */
+  liveOnly?: string[];
+}
 export type BellAction =
   | { type: "page"; page: NotificationsPage; append: boolean }
   | { type: "live"; n: NotificationView }
@@ -20,16 +29,51 @@ export type BellAction =
 
 export const EMPTY_BELL: BellState = { items: [], unread: 0, hasMore: false };
 
+/** The server's order, newest first: by time, then by id. */
+const newer = (a: NotificationView, b: NotificationView) => a.createdAt > b.createdAt || (a.createdAt === b.createdAt && a.id > b.id);
+
+/**
+ * A first page replaces the list, but it was read at one moment and the socket kept talking meanwhile. A row that came
+ * live and that the page lacks, though the page covers its time (newer than the page's oldest row, or the page is the
+ * whole list), wasn't there when the page was read: it stays, and counts. A row that came live again with a newer time
+ * than the page's copy (a turn notice brought back unread) was rewritten after the read: its live copy stays. Anything
+ * else is the page's (a live row older than a full page belongs to a later page).
+ */
+function firstPage(s: BellState, page: NotificationsPage): BellState {
+  const live = new Map(s.items.filter((n) => s.liveOnly?.includes(n.id)).map((n) => [n.id, n]));
+  if (!live.size) return { items: page.notifications, unread: page.unread, hasMore: page.hasMore };
+  const oldest = page.notifications.reduce<NotificationView | undefined>((m, n) => (!m || newer(m, n) ? n : m), undefined);
+  let unread = page.unread;
+  const still: string[] = [];
+  const items = page.notifications.map((n) => {
+    const l = live.get(n.id);
+    live.delete(n.id);
+    if (!l || l.createdAt <= n.createdAt) return n;
+    still.push(l.id);
+    unread += (l.readAt ? 0 : 1) - (n.readAt ? 0 : 1);
+    return l;
+  });
+  for (const l of live.values()) {
+    if (page.hasMore && oldest && !newer(l, oldest)) continue;
+    still.push(l.id);
+    items.push(l);
+    if (!l.readAt) unread++;
+  }
+  items.sort((a, b) => (newer(a, b) ? -1 : newer(b, a) ? 1 : 0));
+  return { items, unread: Math.max(0, unread), hasMore: page.hasMore, ...(still.length ? { liveOnly: still } : {}) };
+}
+
 export function reduceBell(s: BellState, a: BellAction): BellState {
   switch (a.type) {
     case "page": {
-      if (!a.append) return { items: a.page.notifications, unread: a.page.unread, hasMore: a.page.hasMore };
+      if (!a.append) return firstPage(s, a.page);
       const known = new Set(s.items.map((n) => n.id));
-      return { items: [...s.items, ...a.page.notifications.filter((n) => !known.has(n.id))], unread: a.page.unread, hasMore: a.page.hasMore };
+      return { ...s, items: [...s.items, ...a.page.notifications.filter((n) => !known.has(n.id))], unread: a.page.unread, hasMore: a.page.hasMore };
     }
     case "live": {
       const had = s.items.find((n) => n.id === a.n.id);
-      if (!had) return { ...s, items: [a.n, ...s.items], unread: s.unread + (a.n.readAt ? 0 : 1) };
+      const liveOnly = s.liveOnly?.includes(a.n.id) ? s.liveOnly : [...(s.liveOnly ?? []), a.n.id];
+      if (!had) return { ...s, items: [a.n, ...s.items], unread: s.unread + (a.n.readAt ? 0 : 1), liveOnly };
       // A row the bell lists, sent again: unchanged, it is the list fetch's copy (don't double count); changed, the
       // server rewrote it (a card.comment moved to a card.mention, a turn notice brought back unread), so it replaces
       // the old one, in its place by time, and the count follows its read state.
@@ -38,7 +82,7 @@ export function reduceBell(s: BellState, a: BellAction): BellState {
       const at = rest.findIndex((n) => n.createdAt < a.n.createdAt || (n.createdAt === a.n.createdAt && n.id < a.n.id));
       const items = at < 0 ? [...rest, a.n] : [...rest.slice(0, at), a.n, ...rest.slice(at)];
       const unread = Math.max(0, s.unread + (had.readAt ? 0 : -1) + (a.n.readAt ? 0 : 1));
-      return { ...s, items, unread };
+      return { ...s, items, unread, liveOnly };
     }
     case "read": {
       const hit = (n: NotificationView) => !n.readAt && (a.all || a.ids?.includes(n.id));

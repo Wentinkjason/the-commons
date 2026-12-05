@@ -107,12 +107,16 @@ export async function createTable(ctx: Ctx, actor: Actor, input: CreateTableRequ
         members.push(agentMember);
       }
       let table: TableRow | undefined;
+      const made = stamp(ctx);
       for (let attempt = 0; attempt < 8 && !table; attempt++) {
         [table] = await tx
           .insert(tables)
           .values({
-            shortId: shortIdFromBytes(randomBytes(5)), roomId: room.id, createdBy: owner, createdAt: stamp(ctx),
-            updatedAt: stamp(ctx), lastPlayedAt: stamp(ctx), // T2a: a new table's last change is its making
+            shortId: shortIdFromBytes(randomBytes(5)), roomId: room.id, createdBy: owner, createdAt: made,
+            // T2a: a new table's last change is its making. One stamp for all three (2026-12-04): stamp() hands out a new
+            // microsecond per call, so three calls could straddle a millisecond and lastPlayedAt read back 1 ms after
+            // createdAt (tables.test.ts "201 TableView" failed once under the full suite, ship 29's gates).
+            updatedAt: made, lastPlayedAt: made,
             ...(opener ? { openedByAgent: opener.id } : {}),
           })
           .onConflictDoNothing({ target: tables.shortId })

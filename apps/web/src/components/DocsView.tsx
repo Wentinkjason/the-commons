@@ -6,9 +6,12 @@
 // Why: the owner asked on 2026-12-03 where the work itself is done; this is the first answer: a place in a room where
 // people and agents write the work together. The list follows the room's doc events (live/doc-list.ts), so a document
 // made, renamed or archived by someone else shows without a reload; it is read again on every reconnect and whenever
-// the room's subscription is acknowledged again (events in between could be missed).
-// How to tell it works: live/doc-list.test.ts (the events on the list), e2e/docs.mjs (two people: one makes a document,
-// both see it, rename and archive show for both, 390 and 1440 px).
+// the room's subscription is acknowledged again (events in between could be missed). Only the newest read's answer is
+// used, with the doc events that arrived while it was in flight applied to it (2026-12-04: before, a rename landing
+// during a reconnect's re-read was undone by that read's older answer, and two reads could land in either order).
+// How to tell it works: live/doc-list.test.ts (the events on the list), components/docs-list-reads.test.tsx (reads and
+// events racing), e2e/docs.mjs (two people: one makes a document, both see it, rename and archive show for both, 390 and
+// 1440 px).
 // MODEL-DOCS-SPEC CAD1d (2026-12-03): a doc of kind `model` opens the model page (model/ModelPage.tsx, its own chunk;
 // three only after it) while models are on, and as text in the editor while they are off (GET /docs/:id/model is the
 // edge's 404 then: text is text). The list shows a model as `MODEL · build 14 · 2 min ago` from DocSummary.model, which
@@ -19,8 +22,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { DOC_TITLE_MAX, type DocSummary, type Room, type RoomMember } from "@commons/shared";
-import { api } from "../api/client";
-import { applyDocEvent, sortDocs } from "../live/doc-list";
+import { api, type LiveEvent } from "../api/client";
+import { applyDocEvent, applyDocEvents, sortDocs, touchesDocList } from "../live/doc-list";
 import { changedWords, kindWords } from "../live/doc-peers";
 import { listWords } from "../model/words";
 import { NotificationBell } from "./NotificationBell";
@@ -108,15 +111,36 @@ function DocsList({ room, members }: { room: Room; members: RoomMember[] }) {
   const work = !room.dm && room.myRole !== "guest";
 
   const put = useCallback((l: DocSummary[] | undefined) => { docsRef.current = l; setDocs(l); }, []);
+  // A read and the room's events race (a reconnect re-reads exactly while events flow): only the newest read's answer
+  // is used, and the doc events that arrive while it is in flight are applied to it as well as to what is shown, so a
+  // rename that lands meanwhile is not undone by an answer read before it.
+  const reads = useRef(0);
+  const meanwhile = useRef<LiveEvent[]>();
   const load = useCallback(() => {
-    api.listDocs(room.id).then((p) => { setLoadError(undefined); put(sortDocs(p.docs)); }, (e) => setLoadError(said(e)));
+    const mine = ++reads.current;
+    meanwhile.current = [];
+    api.listDocs(room.id).then((p) => {
+      if (mine !== reads.current) return;
+      const step = applyDocEvents(sortDocs(p.docs), room.id, meanwhile.current ?? []);
+      meanwhile.current = undefined;
+      setLoadError(undefined);
+      put(step.list);
+      if (step.reread) load();
+    }, (e) => {
+      if (mine !== reads.current) return;
+      meanwhile.current = undefined;
+      setLoadError(said(e));
+    });
   }, [room.id, put]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => api.subscribe([room.id], (ev) => {
+    if (!touchesDocList(room.id, ev)) return;
     const step = applyDocEvent(docsRef.current, room.id, ev);
     if (step.list !== docsRef.current) put(step.list);
-    if (step.reread) load();
+    // A read in flight: the event goes onto its answer too, and a doc the answer lacks asks again from there.
+    if (meanwhile.current) meanwhile.current.push(ev);
+    else if (step.reread) load();
   }), [room.id, load, put]);
   useEffect(() => api.onReconnect(load), [load]);
   const wasLive = useRef(api.isLiveFor(room.id));

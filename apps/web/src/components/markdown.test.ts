@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MD_TAGS, parseMarkdown, type MdNode } from "./markdown";
+import { MD_TAGS, parseMarkdown, type MdElement, type MdNode } from "./markdown";
 import { MarkdownView } from "./MarkdownView";
 
 const Q = '"';
@@ -93,6 +93,51 @@ describe("the doc preview's Markdown", () => {
     const html = renderToStaticMarkup(createElement(MarkdownView, { text: "```mermaid\nflowchart TD\n```" }));
     expect(html).toContain("A Mermaid diagram&#x27;s source. Drawings come in a later update.");
     expect(html).toContain('<pre><code class="lang-mermaid">flowchart TD</code></pre>');
+  });
+
+  it("a bare address longer than the 2,100-character window stays whole text, never a link to its first part", () => {
+    const long = `https://long.example/${"a".repeat(2_200)}`;
+    const nodes = parseMarkdown(`see ${long} here`);
+    const seen = { tags: new Set<string>(), attrs: new Set<string>(), hrefs: [] as string[] };
+    walk(nodes, seen);
+    expect(seen.hrefs).toEqual([]);
+    expect(nodes).toEqual([{ tag: "p", children: [`see ${long} here`] }]);
+    // One that ends exactly at the window's edge (2,100 characters) is still a link, whole, at the end of the text or
+    // before a space.
+    const edge = `https://edge.example/${"b".repeat(2_100 - "https://edge.example/".length)}`;
+    expect(edge).toHaveLength(2_100);
+    for (const src of [edge, `${edge} after`]) {
+      const p = parseMarkdown(src)[0] as MdElement;
+      expect(p.children[0], src.slice(-6)).toEqual({ tag: "a", attrs: { href: edge }, children: [edge] });
+    }
+  });
+
+  it("a link's label never holds another link: a bare address or an <address> in it is text", () => {
+    expect(parseMarkdown("[see https://a.example/x](https://b.example)")).toEqual([
+      { tag: "p", children: [{ tag: "a", attrs: { href: "https://b.example/" }, children: ["see https://a.example/x"] }] },
+    ]);
+    expect(parseMarkdown("[mail mailto:me@example.test now](https://b.example)")).toEqual([
+      { tag: "p", children: [{ tag: "a", attrs: { href: "https://b.example/" }, children: ["mail mailto:me@example.test now"] }] },
+    ]);
+    expect(parseMarkdown("[go <https://a.example> now](https://b.example)")).toEqual([
+      { tag: "p", children: [{ tag: "a", attrs: { href: "https://b.example/" }, children: ["go <https://a.example> now"] }] },
+    ]);
+    // Emphasis in a label still works, and an address inside it stays text too.
+    expect(parseMarkdown("[**https://a.example/x** docs](https://b.example)")).toEqual([
+      { tag: "p", children: [{ tag: "a", attrs: { href: "https://b.example/" }, children: [{ tag: "strong", children: ["https://a.example/x"] }, " docs"] }] },
+    ]);
+    // A label whose target isn't live is a span; an address in it is text there too (one rule for every label).
+    expect(parseMarkdown("[see https://a.example/x](javascript:alert(1))")).toEqual([
+      { tag: "p", children: [{ tag: "span", children: ["see https://a.example/x"] }, ")"] },
+    ]);
+    // In the rendered markup: one <a>, never one inside another.
+    const html = renderToStaticMarkup(createElement(MarkdownView, { text: "[see https://a.example/x and <https://c.example>](https://b.example)" }));
+    expect(html.match(/<a /g)).toHaveLength(1);
+    // Outside a label, both still link.
+    const outside = parseMarkdown("https://a.example/x and <https://c.example>");
+    const seen = { tags: new Set<string>(), attrs: new Set<string>(), hrefs: [] as string[] };
+    walk(outside, seen);
+    expect(seen.hrefs).toEqual(["https://a.example/x", "https://c.example/"]);
   });
 
   it("pathological inputs end quickly (no stack overflow, no quadratic scan)", () => {

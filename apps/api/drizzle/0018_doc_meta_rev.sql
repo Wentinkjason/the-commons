@@ -1,0 +1,1 @@
+ALTER TABLE "docs" ADD COLUMN "meta_rev" integer DEFAULT 0 NOT NULL;
