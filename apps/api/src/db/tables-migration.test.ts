@@ -115,6 +115,10 @@ describe("the tables migration (SPACES-SPEC TT1)", () => {
         .map((r) => r.conname).filter((c) => !checksBefore.has(c)).sort();
       expect(added).toEqual(ADDED_CHECKS);
 
+      // The lists below are read with today's code, which selects today's columns (<n>_start_here added rooms.welcome
+      // and room_members.welcome_seen_at): the migrations after this one are applied first. None of them moves a room
+      // between kinds, so what the lists show is still this migration's doing.
+      await migrate(drz, { migrationsFolder: FOLDER });
       // The default keeps every existing room where it was.
       for (const [uid, want] of Object.entries(expectWork)) {
         const actor = { type: "user" as const, id: uid };

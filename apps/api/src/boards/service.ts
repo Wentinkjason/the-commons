@@ -72,6 +72,7 @@ import {
 } from "./limits.js";
 import { postBoardLine } from "./lines.js";
 import { placeCards } from "./card-keys.js";
+import { beforeJoinCardsLine } from "../rooms/about.js";
 
 export const BOARD_NOT_FOUND = "Board not found";
 export const COLUMN_NOT_FOUND = "Column not found";
@@ -205,10 +206,14 @@ export async function getBoard(ctx: Ctx, actor: Actor, boardId: string): Promise
     .innerJoin(roomMembers, memberOn(cards.roomId, actor))
     .where(and(eq(cards.boardId, board.id), isNull(cards.archivedAt), unitVisibleSql("card", "cards", "room_members")))
     .orderBy(asc(cards.position), asc(cards.id));
+  // Start here (2026-12-04, rooms/about.ts): an agent whose scope hides cards made before it joined is told how many, in
+  // one line, so the gaps in the card numbers aren't a puzzle (Juno's card #9). People: never (they see every card).
+  const beforeYouJoined = await beforeJoinCardsLine(ctx.db, member, board.id);
   return {
     board: await summaryOf(ctx.db, board, seesDescription(member)),
     columns: columns.map(toColumn),
     cards: await cardSummaries(ctx.db, rows.map((r) => r.card)),
+    ...(beforeYouJoined ? { beforeYouJoined } : {}),
   };
 }
 

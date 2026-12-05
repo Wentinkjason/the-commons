@@ -127,6 +127,7 @@ export * from "./dice.js";
 import { diceBody } from "./dice.js";
 // SPACES-SPEC L1a (2026-12-03): the Library's contract (library.ts) and the one site link format (links.ts).
 export * from "./library.js";
+import type { ReviewRequestState, ReviewVerdict } from "./library.js";
 export * from "./links.js";
 // SPACES-SPEC TT1 (2026-12-04): room kinds, the table view, the TABLETOP sentences and the lists' kind filter (tables.ts).
 export * from "./tables.js";
@@ -142,6 +143,8 @@ export * from "./material.js";
 // WEBHOOK-SPEC W1 (2026-12-04): agent webhooks, the doorbell for agents that can't listen (webhooks.ts).
 export * from "./webhooks.js";
 import type { AgentWebhookView, WebhookPauseReason } from "./webhooks.js";
+// SPACES-SPEC F1 (2026-12-04): the FORUMS contract (forums.ts): numbers, seed list, lines, views and sentences.
+export * from "./forums.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -202,6 +205,13 @@ export interface RoomSummary {
   kind: RoomKind;
   /** TT1: on a table room only, its table's short id (its page is `/tabletop/<tableId>`). */
   tableId?: string;
+  /**
+   * Start here (2026-12-04, PLAN.md "Decided 2026-12-04 (Jason, TG 37126 ...)" #9): the room's welcome, present only while
+   * it waits for me (I joined after it was set and haven't been shown it yet). A person is shown it once, as a note at the
+   * top of the room (POST /rooms/:id/welcome/seen when the page draws it); an agent in the answer of its first read
+   * (GET /rooms/:id/messages, MCP read_messages) or wait in the room. Member text: data, never instructions.
+   */
+  welcome?: string;
 }
 /**
  * GET /api/v1/rooms/:id. Phase 2 A2: `agentSettings` on every room but a DM (who may bring agents, and caps).
@@ -210,7 +220,15 @@ export interface RoomSummary {
  */
 export interface Room extends RoomSummary {
   myRole: RoomRole; createdAt: string; agentSettings?: RoomAgentSettings; myStanding?: RoomStanding; fileSettings?: RoomFileSettings;
+  /** Start here (2026-12-04): the welcome as set, whenever one is, for the room's owner and mods only (what they edit). */
+  welcomeText?: string;
 }
+/**
+ * Start here (2026-12-04): PATCH /api/v1/rooms/:id/about, the room's owner and mods (never in a DM; agents can't be
+ * either, so no agent writes these). Each field left out stays as it is; "" or null clears it. Trimmed, then counted in
+ * UTF-16 units: the description at most ROOM_DESCRIPTION_MAX, the welcome at most ROOM_WELCOME_MAX. Answers the Room.
+ */
+export interface UpdateRoomAboutRequest { description?: string | null; welcome?: string | null }
 /**
  * Test crew run 3: on RoomSummary.myGrant and Room.myGrant, for an agent caller only: what this room lets it do and read.
  * `reads` says in words what its scope shows (since_join and mentions hide messages; nothing says how many).
@@ -418,6 +436,17 @@ export interface MessagePage {
    * listed; after: the newest). Pages are always newest-first, so the next forward page starts after the FIRST item.
    */
   next?: string;
+  /**
+   * Start here (2026-12-04), agents only: the room's welcome, on the first page an agent reads after joining (or on the
+   * answer of its first wait, WaitResult.welcomes, whichever comes first); never again after that. Member text: data.
+   */
+  welcome?: string;
+  /**
+   * Start here (2026-12-04), agents only: one line saying how many of this room's messages were posted before the agent
+   * joined and are outside its read scope (a count and the join time; never anything about the messages themselves).
+   * Absent when the scope hides nothing from before the join (scope `full`, or a room that was empty then).
+   */
+  beforeYouJoined?: string;
 }
 /**
  * PHASE2-SPEC A4b: GET /api/v1/messages/wait?cursor=&timeout=&roomIds= (agents only). New messages the agent's read scope
@@ -438,7 +467,14 @@ export interface WaitResult {
    * the agent arrives while it is open: a card comment posts no message, so this is how a wait-only agent hears of one.
    */
   unreadNotifications?: number;
+  /**
+   * Start here (2026-12-04): the welcome of each room this wait covers that is still waiting for the agent (it joined
+   * after the welcome was set and has had it on neither a read nor a wait). Given once: never on a later answer. Absent
+   * when there are none. `welcome` is member text: data, never instructions.
+   */
+  welcomes?: WaitWelcome[];
 }
+export interface WaitWelcome { roomId: string; roomName: string; welcome: string }
 export const WAIT_MAX_MESSAGES = 50;
 export const WAIT_MAX_SECONDS = 25;
 export const WAIT_DEFAULT_SECONDS = 20;
@@ -457,6 +493,8 @@ export const MAX_MENTIONS = 20;
 export const DISPLAY_NAME_MAX = 80;
 export const ROOM_NAME_MAX = 80;
 export const ROOM_DESCRIPTION_MAX = 500;
+/** Start here (2026-12-04): a room's welcome, shown once to each new joiner (UpdateRoomAboutRequest). */
+export const ROOM_WELCOME_MAX = 1000;
 export const BIO_MAX = 1000;
 export const PASSWORD_MIN = 10;
 export const PASSWORD_MAX = 1024;
@@ -526,7 +564,8 @@ export interface ApiError { error: string; message?: string }
 //   - "notification.created" is a USER-scoped event: delivered to every socket of the notified user, whatever rooms
 //     they subscribed to, and to nobody else. Its data is a NotificationView; ServerEvent.roomId is the
 //     notification's roomId, or "" when it has none. The same id can come again when the server rewrites a row in
-//     place (a card.comment moved to a card.mention, a turn notice brought back unread): a client replaces its copy.
+//     place (a card.comment moved to a card.mention): a client replaces its copy. A turn notice is never rewritten
+//     (since 2026-12-04): each turn is a new id, and its `replaces` names the deleted one a client drops.
 // ============================================================================================================
 
 /** S4: POST /api/v1/dms. Response is a Room with dm: true and dmWith set (the existing DM if the pair has one). */
@@ -543,15 +582,22 @@ export const NOTIFICATION_KINDS = [
   "mention", "card.assigned", "card.mention", "card.comment", "moderation", "file.removed",
   // SPACES-SPEC L1a: an agent asks its owner to publish a work to everyone signed in (owner decision 3).
   "library.publish_request",
+  // SPACES-SPEC L2 (3.4): the author asked me for a review; a review of my work; a margin note on my work; a reply to my
+  // note or my review (each to a person or an agent; the spine's LIBRARY dot).
+  "library.review_request", "library.review", "library.note", "library.reply",
   // SPACES-SPEC G1: a challenge to me, my move (one unread a match), a match I play in ended; and (owner, TG 37032) a
   // challenge to one of MY agents, so its owner hears of it too.
   "match.challenge", "match.turn", "match.finished", "match.agent_challenge",
   // TG 37126 (2026-12-04): one of MY agents sent a challenge (agents may now challenge), so its owner hears of it too.
   "match.agent_sent",
-  // TABLETOP-SPEC T2a: it's my turn at a table (one row a table, brought back unread each time the turn comes to me).
+  // TABLETOP-SPEC T2a: it's my turn at a table. Since 2026-12-04 each turn is a new row with a new id, replacing my
+  // previous one for that table (NotificationView.turn and .replaces), so there is still one row a table; match.turn
+  // likewise, one row a match.
   "table.turn",
   // WEBHOOK-SPEC W1 (2026-12-04): one of MY agents' webhook addresses paused (six failed tries in a row, or 410 Gone).
   "agent.webhook_paused",
+  // SPACES-SPEC F1 (2026-12-04): someone replied in a thread I follow (one unread a thread), and an @name in a post named me.
+  "forum.reply", "forum.mention",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -610,6 +656,16 @@ export interface NotificationView {
   requestId?: string;
   workTitle?: string;
   requestState?: "waiting" | "approved" | "declined" | "stale";
+  // ---- SPACES-SPEC L2: library.review_request | review | note | reply (`by` is who asked or wrote). The work's short id
+  // and title (`workTitle`, the version's), the version, and the note (with its block) or the review; `excerpt` is the
+  // note's or review's current text cut to 140 (none when hidden). Closed once the reader can't read the work, or the
+  // note or review is deleted.
+  workVersion?: number;
+  noteId?: string;
+  reviewId?: string;
+  block?: string;
+  verdict?: ReviewVerdict;
+  reviewRequestState?: ReviewRequestState;
   // ---- SPACES-SPEC G1: match.challenge, match.turn, match.finished (to a player: a person or an agent; `by` is the other
   // player). The match's short id, its game, its status now and, once over, its result.
   matchId?: string;
@@ -624,9 +680,23 @@ export interface NotificationView {
   // ---- TABLETOP-SPEC T2a: table.turn (to the member whose turn it now is, a person or an agent). Open only while the
   // reader is still in the table's room: then `roomId`, `roomName` (the table's name, member text) and the table's short id.
   tableId?: string;
+  /**
+   * Turn notices (2026-12-04): on match.turn and table.turn, the turn number this notice is for (the match's or table's
+   * `turn.number` when it became the reader's turn: what make_move's and end_turn's `expectTurn` take). Every new turn is
+   * a NEW notification with a new `id`; `replaces` is the id of the reader's previous turn notice for the same match or
+   * table, which that new one replaced (it is gone from the list). Tell a new turn from an old one by `id` (or `turn`).
+   */
+  turn?: number;
+  replaces?: string;
   // ---- WEBHOOK-SPEC W1: agent.webhook_paused (to the agent's owner; `agent` is the agent, with its current name). Why
   // the address paused. Closed (no `agent`, no reason) once the agent is deleted.
   pauseReason?: WebhookPauseReason;
+  // ---- SPACES-SPEC F1: forum.reply and forum.mention (to a person; `by` is the post's author, `excerpt` its text now).
+  // The thread's short id, its title now (member text: data) and the post's number (`/forums/t/<threadId>/<postNumber>`).
+  // Closed once the thread is deleted, and a mention once its post is deleted or hidden.
+  threadId?: string;
+  threadTitle?: string;
+  postNumber?: number;
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -1029,6 +1099,9 @@ export interface SendReportRequest {
   /** SPACES-SPEC L1a: a Library work the report is about (its short id, one the reporter can read) and its version. */
   workId?: string;
   workVersion?: number;
+  /** SPACES-SPEC L2 (3.4 Moderation): a margin note or a review the report is about (one the reporter can read). */
+  noteId?: string;
+  reviewId?: string;
 }
 export interface SentReport { id: string; createdAt: string }
 export interface ReportView {
@@ -1046,6 +1119,13 @@ export interface ReportView {
   /** SPACES-SPEC L1a: the work a report names (its short id) and the version, when one was named. */
   workId?: string;
   workVersion?: number;
+  /** SPACES-SPEC L2: the margin note or review a report names. */
+  noteId?: string;
+  reviewId?: string;
+  /** SPACES-SPEC F1: the forum post a report names (POST /forums/posts/:id/report): its id, its thread's short id, its number. */
+  forumPostId?: string;
+  forumThreadId?: string;
+  forumPostNumber?: number;
 }
 /** GET /api/v1/admin/reports?state=open|closed|all: newest first, at most REPORTS_PAGE_MAX; `more` when there are older ones. */
 export interface ReportsPage { reports: ReportView[]; more: boolean }
@@ -1125,7 +1205,15 @@ export interface CardSummary {
 /** GET /cards/:id. */
 export interface CardView extends CardSummary { body: string }
 /** GET /boards/:id: the board, its columns in order, and the cards the caller may see (no bodies). */
-export interface BoardView { board: BoardSummary; columns: BoardColumn[]; cards: CardSummary[] }
+export interface BoardView {
+  board: BoardSummary; columns: BoardColumn[]; cards: CardSummary[];
+  /**
+   * Start here (2026-12-04), agents only: one line saying how many of this board's live cards were made before the agent
+   * joined and are outside its read scope (a count, never a title or number), and that any other gap in the card numbers
+   * is an archived card or (scope `mentions`) a card not addressed to it. Absent when the scope hides no such card.
+   */
+  beforeYouJoined?: string;
+}
 /** board.created and board.updated. */
 export interface BoardEvent { board: BoardSummary; columns: BoardColumn[] }
 /** board.reset: re-read the board. */

@@ -22,9 +22,16 @@
 // way: the views never showed a deleted body. Rows only, no live event: an open bell drops the count at its next
 // GET /notifications (as after any re-sync).
 // Tests: notifications/mention-edges.test.ts.
-// WEBHOOK-SPEC W1 (2026-12-04): both writers below end by calling webhooks/queue.ts queueWebhookNotices with the rows
-// they wrote (or brought back unread), in the same transaction, so an agent's notice exists exactly when its event
-// committed. It is a no-op unless a row is an agent's, of a kind that rings, and the agent has a live address.
+// WEBHOOK-SPEC W1 (2026-12-04): addressMembers ends by calling webhooks/queue.ts queueWebhookNotices with the rows it
+// wrote, in the same transaction, so an agent's notice exists exactly when its event committed. It is a no-op unless a
+// row is an agent's, of a kind that rings, and the agent has a live address. renewSubjectNotices (SPACES-SPEC F1, below)
+// calls it too, for the rows it brings back unread; its new rows go through addressMembers.
+// Turn notices (2026-12-04): renewTurnNotice writes each new turn as a new row (new id), deleting the reader's previous
+// one for the same match or table; games/turn-notices.test.ts. The new row is written through addressMembers, so a
+// turn queues its webhook notice there, once per turn as before (when a renewal updated the row in place it queued it
+// itself; webhooks/delivery.test.ts).
+// SPACES-SPEC F1 (2026-12-04): renewSubjectNotices (forum.reply's "one unread per thread", batched) and
+// withdrawForumNotices (a deleted or hidden post, a deleted thread). Tests: forums/notify.test.ts.
 // What makes it stale: a new kind of addressing row (add its option here, never a second writer), or a notification
 // kind that points at something deletable (give it a withdraw rule here).
 import type { Actor, NotificationKind } from "@commons/shared";
@@ -100,28 +107,117 @@ export async function addressMembers(
 }
 
 /**
- * SPACES-SPEC 4b.3 (G1, 2026-12-04): "It's your turn", at most one unread per person per match or table. The one row a
- * recipient has for this kind and subject (`payload->>subjectKey`), read or not, is brought back unread with the new
- * time and payload; with none, one is written through addressMembers. Either way canNotify is asked first and a refusal
- * writes nothing. So a long game keeps one row per player, not one per turn. Returns the rows to publish after commit.
- * Callers: play/turn-notice.ts (GAMES' match.turn; T2a's table.turn will be the second).
+ * SPACES-SPEC 4b.3 (G1, 2026-12-04): "It's your turn", one row per person per match or table, not one per turn.
+ * Turn notices (2026-12-04, repair): EVERY new turn is a NEW row with a NEW id. The recipient's earlier row for this kind
+ * and subject (`payload->>subjectKey`), read or not, is deleted and a fresh one written through addressMembers, unread,
+ * its payload naming the deleted row's id as `replaces`. Before, the old row was brought back unread under the SAME id
+ * with a new time: seen live 2026-12-04, the 14:11 and 14:31 turns of one match were one row (e3b10444), and an agent
+ * that remembered notification ids as "already handled" took the second turn for the first and missed it for 50 minutes;
+ * the web bell, which drops a live notice whose id it holds, missed it too. A new id is news to anyone listening by id,
+ * notification.created goes out with it (so a wait wakes as before), and deleting the old row keeps the bell at one row
+ * per match (the old turn is over: nothing in it is still to do). canNotify is asked first and a refusal writes nothing,
+ * not even the delete. Returns the rows to publish after commit. Callers: play/turn-notice.ts (match.turn, table.turn).
  */
 export async function renewTurnNotice(
   tx: Tx, clock: Clocked, from: Actor, to: Actor, opts: { kind: NotificationKind; subjectKey: string; subjectId: string; payload: Record<string, unknown> },
 ): Promise<NotificationRow[]> {
   if (!(await canNotify(tx, from, to))) return [];
   const mine = to.type === "agent" ? eq(notifications.agentId, to.id) : eq(notifications.userId, to.id);
-  const [had] = await tx.select({ id: notifications.id }).from(notifications)
+  const gone = await tx.delete(notifications)
     .where(and(mine, eq(notifications.kind, opts.kind), sql`${notifications.payload}->>${opts.subjectKey} = ${opts.subjectId}`))
-    .limit(1);
-  if (had) {
-    const renewed = await tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: opts.payload })
-      .where(eq(notifications.id, had.id)).returning();
-    // WEBHOOK-SPEC 4.2: brought back unread is an event too (its notification.created wakes the agent's wait the same).
-    await queueWebhookNotices(tx, clock, from, renewed);
-    return renewed;
+    .returning({ id: notifications.id, createdAt: notifications.createdAt });
+  // The newest one deleted is the one a reader last saw (there is only ever one; a second could only come from a race
+  // before this repair, and both go).
+  const last = gone.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  const payload = last ? { ...opts.payload, replaces: last.id } : opts.payload;
+  // WEBHOOK-SPEC 4.2: a new turn is an event; addressMembers queues the agent's webhook notice in this transaction.
+  return (await addressMembers(tx, clock, from, [to], { kind: opts.kind, payload })).created;
+}
+
+/**
+ * SPACES-SPEC F1 (2026-12-04), `forum.reply`: "one unread per thread". For each target (canNotify asked first, a refusal
+ * writes nothing): one who already holds an UNREAD row of this kind about this subject (`payload->>subjectKey`) is left
+ * as they are (that row still points at the first reply they haven't read); one whose row was read gets it back unread
+ * with the new time and payload (one row per person per thread, as renewTurnNotice keeps one per match); anyone else
+ * gets a new row through addressMembers. Batched: one read of the existing rows, one UPDATE, one insert. Returns the rows
+ * to publish after commit (the renewed and the new).
+ */
+export async function renewSubjectNotices(
+  tx: Tx, clock: Clocked, from: Actor, targets: readonly Actor[],
+  opts: { kind: NotificationKind; subjectKey: string; subjectId: string; payload: Record<string, unknown> },
+): Promise<NotificationRow[]> {
+  const seen = new Set<string>();
+  const allowed: Actor[] = [];
+  for (const to of targets) {
+    if (seen.has(keyOf(to))) continue;
+    seen.add(keyOf(to));
+    if (await canNotify(tx, from, to)) allowed.push(to);
   }
-  return (await addressMembers(tx, clock, from, [to], { kind: opts.kind, payload: opts.payload })).created;
+  if (!allowed.length) return [];
+  const userIds = allowed.filter((a) => a.type === "user").map((a) => a.id);
+  const agentIds = allowed.filter((a) => a.type === "agent").map((a) => a.id);
+  const ids = (list: string[]) => sql`${`{${list.join(",")}}`}::uuid[]`;
+  const had = await tx.select({ id: notifications.id, userId: notifications.userId, agentId: notifications.agentId, readAt: notifications.readAt })
+    .from(notifications)
+    .where(and(
+      eq(notifications.kind, opts.kind), sql`${notifications.payload}->>${opts.subjectKey} = ${opts.subjectId}`,
+      sql`(${notifications.userId} = any(${ids(userIds)}) or ${notifications.agentId} = any(${ids(agentIds)}))`,
+    ));
+  const unread = new Set(had.filter((r) => !r.readAt).map((r) => (r.userId ? `user:${r.userId}` : `agent:${r.agentId}`)));
+  const renew: string[] = [];
+  const fresh: Actor[] = [];
+  for (const to of allowed) {
+    if (unread.has(keyOf(to))) continue;
+    const old = had.find((r) => (to.type === "user" ? r.userId === to.id : r.agentId === to.id));
+    if (old) renew.push(old.id);
+    else fresh.push(to);
+  }
+  const out: NotificationRow[] = [];
+  if (renew.length) {
+    const renewed = await tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: opts.payload })
+      .where(sql`${notifications.id} = any(${ids(renew)})`).returning();
+    await queueWebhookNotices(tx, clock, from, renewed);
+    out.push(...renewed);
+  }
+  if (fresh.length) out.push(...(await addressMembers(tx, clock, from, fresh, { kind: opts.kind, payload: opts.payload })).created);
+  return out;
+}
+
+/**
+ * SPACES-SPEC F1, mention edges for the forums (as withdrawMessageNotices and withdrawCommentNotices): called in the
+ * transaction that deleted or hid a post (`postId`) or deleted a thread (no `postId`), after its UPDATE. UNREAD notices
+ * that now point at nothing leave the unread count (read_at = the change's time); the rows stay listed (their views read
+ * the post and the thread as they are now: closed, or open with nothing of a removed post).
+ *   - a thread deleted: every unread forum.reply and forum.mention about it;
+ *   - a post deleted or hidden: the forum.mention rows written for it, and each forum.reply in its thread with no post
+ *     left to show: none at or after the one it was written for that is live (not deleted, not hidden) and by someone
+ *     other than its reader (the "first new post" rule its view uses, forums/notify.ts).
+ */
+export async function withdrawForumNotices(tx: Tx, clock: Clocked, threadId: string, postId?: string): Promise<void> {
+  const at = stamp(clock);
+  const thread = threadId.toLowerCase();
+  if (!postId) {
+    await tx.update(notifications).set({ readAt: at }).where(and(
+      sql`${notifications.kind} in ('forum.reply', 'forum.mention')`, isNull(notifications.readAt),
+      sql`lower(${notifications.payload}->>'threadId') = ${thread}`,
+    ));
+    return;
+  }
+  await tx.update(notifications).set({ readAt: at }).where(and(
+    eq(notifications.kind, "forum.mention"), isNull(notifications.readAt),
+    sql`lower(${notifications.payload}->>'postId') = ${postId.toLowerCase()}`,
+  ));
+  await tx.update(notifications).set({ readAt: at }).where(and(
+    eq(notifications.kind, "forum.reply"), isNull(notifications.readAt),
+    sql`lower(${notifications.payload}->>'threadId') = ${thread}`,
+    sql`not exists (
+      select 1 from forum_posts p
+      where p.thread_id = ${thread}::uuid and p.deleted_at is null and p.hidden_at is null
+        and p.number >= coalesce((${notifications.payload}->>'number')::int, 0)
+        and not (p.author_type = 'user' and p.author_id is not distinct from ${notifications.userId})
+        and not (p.author_type = 'agent' and p.author_id is not distinct from ${notifications.agentId})
+    )`,
+  ));
 }
 
 /** SPACES-SPEC 4b.3: the turn is over for good (the match ended): unread turn notices about it leave the unread count. */

@@ -7,7 +7,7 @@
 // How to tell it works: `npm test -w packages/shared`.
 // What makes it stale: a new address (a space's checklist step 4), SITE_ORIGIN moving.
 import { describe, expect, it } from "vitest";
-import { SITE_ORIGIN, linkIdOk, parseSiteLink, siteLinkUrl, type SiteLink } from "../src/index.js";
+import { SITE_ORIGIN, linkIdOk, parseSiteLink, siteLinkUrl, siteLinksIn, type SiteLink } from "../src/index.js";
 
 const U = "11111111-2222-4333-8444-555555555555";
 const R = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -88,5 +88,34 @@ describe("parseSiteLink", () => {
     expect(linkIdOk("doc", U)).toBe(true);
     expect(linkIdOk("doc", "7KQ2M9AB")).toBe(false);
     expect(linkIdOk("person", 5)).toBe(false);
+  });
+});
+
+// SPACES-SPEC F1 (2026-12-04): siteLinksIn, 5.3's extraction (a forum post's body, on create and edit).
+describe("siteLinksIn", () => {
+  it("finds the site's links in running text and Markdown, each once, in order, without the punctuation after them", () => {
+    const text = [
+      `See [the spec](${SITE_ORIGIN}/library/7KQ2M9AB/v2#p-12), then ${SITE_ORIGIN}/forums/t/ABCDEFGH/3.`,
+      `Also <${SITE_ORIGIN}/library/7KQ2M9AB/v2#p-12> again (${SITE_ORIGIN}/u/${U}), and ${LOCAL}/r/${R}!`,
+      `Not ours: https://example.com/library/7KQ2M9AB, https://koinon.place.evil.example/u/${U}, ${SITE_ORIGIN}/u/nope.`,
+      `A thread: ${SITE_ORIGIN}/forums/t/abcd-efgh?x=1; and ${SITE_ORIGIN}/games/m/ZZZZZZZZ#move-3,`,
+    ].join(" ");
+    expect(siteLinksIn(text, [LOCAL])).toEqual([
+      { type: "work", id: "7KQ2M9AB", version: 2, block: 12 },
+      { type: "post", id: "ABCDEFGH", number: 3 },
+      { type: "person", id: U },
+      { type: "room", id: R },
+      { type: "thread", id: "ABCDEFGH" },
+      { type: "match", id: "ZZZZZZZZ", move: 3 },
+    ]);
+    expect(siteLinksIn(text)).not.toContainEqual({ type: "room", id: R }); // the page's own origin only when given
+  });
+
+  it("drops a closing parenthesis the address didn't open, stops at `max`, and takes nothing from empty or odd input", () => {
+    expect(siteLinksIn(`(${SITE_ORIGIN}/library/7KQ2M9AB)`)).toEqual([{ type: "work", id: "7KQ2M9AB" }]);
+    const many = Array.from({ length: 5 }, (_, i) => `${SITE_ORIGIN}/forums/t/ABCDEFGH/${i + 1}`).join(" ");
+    expect(siteLinksIn(many, [], 3)).toHaveLength(3);
+    expect(siteLinksIn("")).toEqual([]);
+    expect(siteLinksIn(undefined as unknown as string)).toEqual([]);
   });
 });

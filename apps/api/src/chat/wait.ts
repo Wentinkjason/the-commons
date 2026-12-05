@@ -67,6 +67,8 @@
 // before it is passed over and one after it stays excluded by the same filter on every later read; it can never come
 // back as new. Replaying from "0" leaves them out too (read_messages is the history). The socket is unchanged.
 // mcp/outside-agents.test.ts.
+// Start here (2026-12-04, rooms/about.ts): every 200 answer (the head answer included: it is an agent's first wait)
+// carries `welcomes`, the welcome of each covered room that still waits for the agent, taken once (rooms/start-here.test.ts).
 // How to tell it works: chat/wait.test.ts (every rule above, timeouts driven by an injected timer), chat/cursor.test.ts,
 // chat/scope.test.ts
 // (the twin: wait returns exactly what visibleSql and isVisible show), rooms/delete-doors.test.ts.
@@ -94,6 +96,7 @@ import { withDmPeers } from "../rooms/service.js";
 import { notCounted } from "../audit/summaries.js";
 import { messageViews, type MessageRow } from "./service.js";
 import { unreadCount } from "../notifications/service.js";
+import { takeWelcomes } from "../rooms/about.js";
 
 // Home page (2026-12-02): MessageWaits.watch tells live/presence.ts when an agent's open waits change (an agent with
 // an open wait is online, as with a socket).
@@ -415,6 +418,16 @@ async function withUnread(db: Db, waits: MessageWaits, actor: Actor, result: Wai
   return unread > 0 ? { ...result, unreadNotifications: unread } : result;
 }
 
+/**
+ * Start here (2026-12-04, rooms/about.ts): the welcomes still waiting for this agent in the rooms the wait covers, taken
+ * (marked seen) here, on an answer that is going out. Only ever called on the answer itself, never on a probe that may be
+ * dropped (the notification check in the loop), so a welcome is never used up by an answer nobody receives.
+ */
+async function withWelcomes(ctx: Ctx, actor: Actor, roomIds: ReadonlySet<string>, result: WaitResult): Promise<WaitResult> {
+  const welcomes = await takeWelcomes(ctx.db, ctx, actor, [...roomIds]);
+  return welcomes.length ? { ...result, welcomes } : result;
+}
+
 /** The answer for these rows: each as its page shows it, one WaitRoom per room (a DM named for the other member). */
 async function answer(ctx: Ctx, actor: Actor, rows: MessageRow[], cursor: string, seal: (seq: number) => string): Promise<WaitResult> {
   if (!rows.length) return { messages: [], rooms: [], cursor };
@@ -452,15 +465,20 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   const seconds = parseTimeout(rawTimeout);
   const watched = await myRooms(ctx.db, actor, wanted);
   // Run 3, UX 20: the head answer says what it is (it looked like a timeout, so a loop that never kept the cursor never waited).
+  // Start here: it is an agent's first wait, so it carries the welcomes waiting for it (withWelcomes).
   if (cursor === undefined) {
-    return withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)), head: true, hint: HEAD_HINT });
+    const head = await withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: seal(await headSeq(ctx.db, actor, wanted)), head: true, hint: HEAD_HINT });
+    return withWelcomes(ctx, actor, watched, head);
   }
 
   // The cursor passed in comes back unchanged on an empty answer (as given: "0" stays "0").
   const given = rawCursor!;
-  // B6: every 200 answer goes out through withUnread (the count, and the "notified while away" flag cleared).
-  const empty = (): Promise<WaitResult> => withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: given });
-  const reply = async (rows: MessageRow[]) => withUnread(ctx.db, waits, actor, await answer(ctx, actor, rows, given, seal));
+  // B6: every 200 answer goes out through withUnread (the count, and the "notified while away" flag cleared); start here:
+  // and through withWelcomes, except the loop's notification probe, which takes them only when it is the answer.
+  const probe = (): Promise<WaitResult> => withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: given });
+  const empty = async (): Promise<WaitResult> => withWelcomes(ctx, actor, watched, await probe());
+  const reply = async (rows: MessageRow[]) =>
+    withWelcomes(ctx, actor, watched, await withUnread(ctx.db, waits, actor, await answer(ctx, actor, rows, given, seal)));
 
   if (seconds === 0) {
     // A check, not a wait (A4b repair): no registry, so it holds none of the agent's slots and releases none of its
@@ -524,8 +542,8 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
       if (w.notified) {
         // B6: a notification for this agent. Answer now if anything is unread; one already read is no news.
         w.notified = false;
-        const told = await empty();
-        if (told.unreadNotifications) return told;
+        const told = await probe();
+        if (told.unreadNotifications) return withWelcomes(ctx, actor, watched, told);
         if (w.end) return await settle(w.end, []);
       }
       await w.next();

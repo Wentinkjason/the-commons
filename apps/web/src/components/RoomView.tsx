@@ -11,6 +11,8 @@
 // so the floating chat (FloatingChat.tsx) draws the same ones. ⧉ in the header (from 761 px) pops this room's chat out;
 // while it is out, this page keeps its header and shows a note (PoppedOut) in place of a second copy of the chat.
 // Everything the chat's own notes said (feed, pictures, edits, mentions, dice at a table) is in RoomChat.tsx now.
+// Start here (2026-12-04): the description moved from the header to a strip under it (RoomAboutStrip), the welcome is
+// pinned under that once (WelcomeNote), and the owner's ⚙ and a mod's ⋯ menus edit both (RoomAboutDialog).
 import type { Invite, Room, RoomMember } from "@commons/shared";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
@@ -28,6 +30,7 @@ import { MenuButton } from "./Spine"; // SPACES-SPEC S1: the ☰ carries a dot w
 import { diceShown } from "./tabletop-rules";
 import { RoomChat } from "./RoomChat";
 import { PopOutButton, PoppedOut, useFloatChat } from "./FloatingChat";
+import { RoomAboutStrip, WelcomeNote } from "./RoomAbout"; // start here (2026-12-04)
 
 /** Header button: make an invite link and show it with a copy button. One link per click (default: no expiry, no use cap). */
 function InviteButton({ roomId }: { roomId: string }) {
@@ -112,9 +115,11 @@ export interface RoomViewProps {
   onVisibility?: (room: Room) => void;
   /** Test crew run 3: my LEAVE ROOM went through (204); the page drops the room. Everyone but the owner, never a DM. */
   onLeft?: (roomId: string) => void;
+  /** Start here (2026-12-04): the owner's or a mod's ABOUT & WELCOME save answered this Room (the page takes its text). */
+  onAbout?: (room: Room) => void;
 }
 
-export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility, onLeft }: RoomViewProps) {
+export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRead, onDeleted, onVisibility, onLeft, onAbout }: RoomViewProps) {
   const files = useAppFiles();
   const addPictures = useRef<((list: ArrayLike<File>) => void) | undefined>();
   // Floating chat: while this room's chat is in the floating chat, the page shows a note in its place (no composer here,
@@ -143,22 +148,25 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
             TT1: never at a table (a table's page is its STORY; boards and docs are the workspace's). */}
         {!diceShown(room) && <RoomTabs room={room} current="chat" />}
         {diceShown(room) && <span className="table-tag pix" aria-label="A TABLETOP table">STORY</span>}
-        {room.description && <span className="desc">{room.description}</span>}
         <span className="head-spacer" />
         {inVoice > 0 && (
           <button type="button" className="voice pix" title="Voice arrives in a later phase">▶ VOICE · {inVoice} IN</button>
         )}
         {!room.dm && room.myRole !== "guest" && <InviteButton roomId={room.id} />}
         {!room.dm && room.myRole === "owner" && onDeleted && (
-          <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} visibility={room.visibility} onVisibility={onVisibility} />
+          <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} visibility={room.visibility} onVisibility={onVisibility} onAbout={onAbout} />
         )}
-        {!room.dm && room.myRole !== "owner" && onLeft && <RoomOptions room={room} onLeft={onLeft} />}
+        {!room.dm && room.myRole !== "owner" && onLeft && <RoomOptions room={room} onLeft={onLeft} onAbout={onAbout} />}
         <PopOutButton roomId={room.id} />
         <button type="button" className="iconbtn only-narrow members-btn" onClick={onOpenMembers} aria-label="Show members">
           <span className="pix">{members.length}</span> ☺
         </button>
         <NotificationBell meId={meId} />
       </header>
+      {/* Start here (2026-12-04, RoomAbout.tsx): what the room is for, in full (it was one cut line in the header, hidden
+          on a phone), and the welcome the first time a new member opens the room. */}
+      {!room.dm && <RoomAboutStrip description={room.description} />}
+      <WelcomeNote room={room} />
 
       {popped ? <PoppedOut roomName={room.dm ? room.dmWith?.name ?? room.name : room.name} dm={room.dm} /> : (
         <RoomChat room={room} members={members} meId={meId} onRead={onRead} addPictures={addPictures} />

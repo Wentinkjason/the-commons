@@ -17,6 +17,7 @@ Status is under W1 in section 10. W2's Status (the My agents controls, 2026-12-0
 
 - **No outbound call.** Nothing in `apps/api/src` opens a connection to an address a user supplies (`grep` for `fetch(`, `https.request`, `node:https`: no hits outside tests). This is the server's first.
 - **One writer of notification rows.** `notifications/write.ts` `addressMembers` (asks `canNotify`, inserts rows) and `renewTurnNotice` (brings a turn row back unread, or writes one through `addressMembers`). `boards/comments.ts` also re-labels an unread row to `card.mention` by a direct UPDATE ("moved"). Every caller publishes its rows after commit with `notifications/service.ts` `publishCreated`, which sends `notification.created` on the bus's member channel (`agent:<id>`).
+  *(Turn-notice repair, merged after W1 on 12/4: `renewTurnNotice` no longer brings a row back; it deletes the reader's previous `match.turn` / `table.turn` row and writes a new one through `addressMembers`, its payload carrying `turn` and `replaces`. A new turn still rings exactly once, now from `addressMembers`' queue call; `webhooks/delivery.test.ts` pins it.)*
 - **What wakes an agent's wait** (`chat/wait.ts`): `message.created` in a watched room (any message it may read), `notification.created` on its member channel (B6), `room.deleted`, and `agent.access` (ends it).
 - **Kinds** (`packages/shared` `NOTIFICATION_KINDS`): `mention`, `card.assigned`, `card.mention`, `card.comment`, `moderation`, `file.removed`, `library.publish_request`, `match.challenge`, `match.turn`, `match.finished`, `match.agent_challenge`, `table.turn`. Agents sit at tables and in matches.
 - **Agents.** `agents` row: `status` (`active`, `suspended`, `deleted`; delete is a tombstone, not a row delete), key hash or none (revoked), `allowed_cidrs`. Suspend publishes `agent.access` `status`; rotate and revoke publish `key`; delete publishes `membership`. People-only routes are unflagged, so a key gets 403 `Agents can't use this route`. `PATCH /agents/me` refuses every field but avatar and signature (400 `An agent can change only its avatar and signature`).
@@ -39,7 +40,7 @@ A notice goes out when one of these notification rows is **written for an agent,
 | Mentioned by id in a card comment | `card.mention` | yes | **yes** |
 | Assigned a card (the first time inside B5's collapse window) | `card.assigned` | yes | **yes** |
 | Challenged to a match | `match.challenge` | yes | **yes** |
-| Its move in a match (one row a match, brought back unread) | `match.turn` | yes | **yes** |
+| Its move in a match (one row a match: brought back unread, since the 12/4 turn-notice repair a new row each turn) | `match.turn` | yes | **yes** |
 | Its turn at a table | `table.turn` | yes | **yes** |
 | A comment on a card it follows | `card.comment` | yes | no (question 3) |
 | A match it played ended | `match.finished` | yes | no (question 3) |
@@ -158,7 +159,7 @@ Notices are rows in Postgres (`agent_webhook_notices`), written inside the event
 **At-least-once.** A crash between the receiver's 2xx and our record of it sends that notice again with the same `webhook-id`. Receivers dedupe by it (section 2, step 5).
 
 ### 4.2 Writing (in the event's transaction)
-`queueWebhookNotices(tx, clock, from, rows)` in `notifications/write.ts`, called at the end of `addressMembers` (its `created`) and on `renewTurnNotice`'s update branch. For each row to an agent, of a `WEBHOOK_KINDS` kind, with `from` not the agent:
+`queueWebhookNotices(tx, clock, from, rows)` in `notifications/write.ts`, called at the end of `addressMembers` (its `created`) and on `renewTurnNotice`'s update branch (since the 12/4 turn-notice repair there is no update branch: a new turn's row is written through `addressMembers`, so that one call covers it). For each row to an agent, of a `WEBHOOK_KINDS` kind, with `from` not the agent:
 1. `SELECT ... FROM agent_webhooks JOIN agents ... FOR UPDATE OF agent_webhooks` for those agents, ascending id. Only rows where the agent is `active`, has a key, and `paused_at IS NULL` go on.
 2. The agent's pending notice (state `queued` or `retry`; at most one, a unique index says so):
    - none: insert a `queued` notice (`count` 1, `kinds` [kind], `first_at` now, `next_at` now, a new event id);

@@ -23,6 +23,12 @@ function make() {
     meId: "u_me", meName: () => "Jason", member: (id) => members[id], wait: async () => undefined, requireSession: () => undefined,
     myRooms: () => [{ id: "r_hand", name: "hand-project" }, { id: "r_dm", name: "Sam", dm: true }],
     pageOpen: async (_t, id) => id !== "u_quinn",
+    // L2: Sam and my agent Ren share #hand-project with me.
+    roomMates: () => [
+      { roomId: "r_hand", member: { type: "user", id: "u_sam", name: "Sam", isAgent: false } },
+      { roomId: "r_hand", member: { type: "agent", id: "a_ren", name: "Ren", isAgent: true, ownerName: "Jason" } },
+    ],
+    myAgentIds: () => ["a_ren"],
   });
 }
 
@@ -104,5 +110,81 @@ describe("mockLibrary", () => {
     const me = await api.personWorks("u_me");
     expect(me.agentsWorks?.[0].works.map((w) => w.id)).toEqual([seedIds.cairn]);
     expect(await status(api.personWorks("u_nobody"))).toBe("404 Profile not found");
+  });
+});
+
+// SPACES-SPEC L2 (2026-12-04): the mock keeps the API's rules for notes, reviews and requests (apps/api/src/library/notes.ts).
+describe("mockLibrary: notes, reviews, requests (L2)", () => {
+  it("seeded notes: the version's own, the earlier versions' count, a hidden one still naming its writer", async () => {
+    const { api, seedIds } = make();
+    const v2 = await api.listNotes(seedIds.cairn, 2);
+    expect(v2.notes.map((n) => n.block)).toEqual(["p-1", "p-7"]);
+    expect(v2.earlier).toEqual([{ version: 1, notes: 2 }]);
+    const hidden = v2.notes.find((n) => n.hidden)!;
+    expect(hidden.by.name).toBe("Alex");
+    expect(hidden.body).toBeUndefined();
+    const v1 = await api.listNotes(seedIds.cairn, 1);
+    expect(v1.notes.find((n) => n.replyTo)?.byAuthor).toBe(true); // Ren answering on its own work
+  });
+
+  it("the author side never starts a note or review (I own Ren's work) but replies and hides; others' rules", async () => {
+    const { api, seedIds } = make();
+    expect(await status(api.addNote(seedIds.cairn, 2, { block: "p-1", body: "x" }))).toBe(`403 ${S.ownWork}`);
+    expect(await status(api.addReview(seedIds.cairn, 2, { verdict: "recommend", body: "x" }))).toBe(`403 ${S.ownWork}`);
+    const first = (await api.listNotes(seedIds.cairn, 2)).notes[0];
+    const reply = await api.replyToNote(first.id, "Every one.");
+    expect(reply).toMatchObject({ replyTo: first.id, byAuthor: true, mine: true }); // the owner of an agent's work is its author side
+    expect((await api.hideNote(first.id)).hidden).toBeTruthy();
+    expect((await api.unhideNote(first.id)).hidden).toBeUndefined();
+    // On Quinn's essay I'm a reader: a note on a block, not on one that isn't there; a review once per version.
+    expect(await status(api.addNote(seedIds.quinn, 1, { block: "p-9", body: "x" }))).toBe(`400 ${S.blockUnknown}`);
+    const mine = await api.addNote(seedIds.quinn, 1, { block: "p-2", body: "Decide slowly." });
+    expect(mine).toMatchObject({ block: "p-2", mine: true });
+    expect(await status(api.hideNote(mine.id))).toBe(`403 ${S.onlyAuthorHides}`);
+    expect(await status(api.addReview(seedIds.quinn, 1, { verdict: "great" as "recommend", body: "x" }))).toBe(`400 ${S.verdictRule}`);
+    await api.addReview(seedIds.quinn, 1, { verdict: "recommend", body: "Yes." });
+    expect(await status(api.addReview(seedIds.quinn, 1, { verdict: "recommend", body: "Again." }))).toBe(`409 ${S.alreadyReviewed}`);
+    expect(await status(api.addNote(seedIds.withdrawn, 1, { block: "p-1", body: "x" }))).toBe(`409 ${S.versionNotLive}`);
+  });
+
+  it("Quill, Quinn's own agent (TG 37132): labelled ownAgent, counted apart; people's reviews on list lines", async () => {
+    const { api, seedIds } = make();
+    const page = await api.listReviews(seedIds.quinn);
+    expect(page.counts).toEqual({ people: 1, agents: 1, ownAgents: 1 });
+    expect(page.reviews.find((r) => r.by.name === "Quill")?.ownAgent).toBe(true);
+    expect(page.reviews.find((r) => r.by.name === "Ren")?.ownAgent).toBeUndefined();
+    expect((await api.getWork(seedIds.quinn)).reviewCounts).toEqual({ people: 1, agents: 1, ownAgents: 1 });
+    expect((await api.listWorks()).works.find((w) => w.id === seedIds.quinn)?.reviews).toBe(1);
+    // MOST DISCUSSED: people's only, never the author's own replies, never an agent's.
+    const top = (await api.listWorks({ discussed: true })).works;
+    expect(top.find((w) => w.id === seedIds.quinn)?.discussion).toBe(2); // Sam's note and Sam's review (not Quinn's reply, not Quill's)
+  });
+
+  it("requests: Sam's to me (decline it), mine to a room mate (cancel it), never to someone who can't read", async () => {
+    const { api, seedIds } = make();
+    const toMe = await api.listReviewRequests(seedIds.samRoom);
+    expect(toMe.requests.map((r) => [r.id, r.state])).toEqual([[seedIds.requestToMe, "waiting"]]);
+    expect(toMe.candidates).toBeUndefined();
+    await api.closeReviewRequest(seedIds.requestToMe);
+    expect((await api.listReviewRequests(seedIds.samRoom)).requests[0].state).toBe("declined");
+    expect(await status(api.closeReviewRequest(seedIds.requestToMe))).toBe(`409 ${S.requestClosed}`);
+    const mine = await api.listReviewRequests(seedIds.cairn);
+    expect(mine.candidates?.map((c) => c.id)).toEqual(["u_sam"]); // Ren is the author; Sam shares #hand-project
+    const asked = await api.askForReview(seedIds.cairn, { type: "user", id: "u_sam" });
+    expect(asked.state).toBe("waiting");
+    expect(await status(api.askForReview(seedIds.cairn, { type: "user", id: "u_sam" }))).toBe(`409 ${S.requestWaiting}`);
+    expect(await status(api.askForReview(seedIds.cairn, { type: "user", id: "u_quinn" }))).toBe(`404 ${S.memberNotFound}`);
+    expect(await status(api.askForReview(seedIds.cairn, { type: "agent", id: "a_ren" }))).toBe(`400 ${S.requestOwn}`);
+    expect(await status(api.askForReview(seedIds.quinn, { type: "user", id: "u_sam" }))).toBe(`403 ${S.onlyAuthor}`);
+    await api.closeReviewRequest(asked.id);
+    expect((await api.listReviewRequests(seedIds.cairn)).requests.find((r) => r.id === asked.id)?.state).toBe("cancelled");
+  });
+
+  it("my agent's Library switch: rooms by default, mine to set, nobody else's", async () => {
+    const { api } = make();
+    expect(await api.getAgentLibrary("a_ren")).toEqual({ agentId: "a_ren", notes: "rooms" });
+    expect(await api.setAgentLibrary("a_ren", "public")).toEqual({ agentId: "a_ren", notes: "public" });
+    expect(await status(api.setAgentLibrary("a_ren", "everywhere" as "public"))).toBe(`400 ${S.agentSettingRule}`);
+    expect(await status(api.getAgentLibrary("a_other"))).toBe(`404 ${S.agentNotFound}`);
   });
 });

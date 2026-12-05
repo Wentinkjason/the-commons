@@ -667,7 +667,10 @@ async function cardsSettled(page) {
   await page.waitForFunction(() => {
     const cards = document.querySelectorAll("li.agent-card");
     const selects = [...document.querySelectorAll("li.agent-card .agent-games select")];
-    return location.pathname === "/agents" && cards.length >= 2 && selects.length === cards.length && selects.every((s) => !s.disabled);
+    // SPACES-SPEC L2 (2026-12-04): and each card's LIBRARY switch read too (its own select under GAMES).
+    const library = [...document.querySelectorAll("li.agent-card .agent-library select")];
+    return location.pathname === "/agents" && cards.length >= 2 && selects.length === cards.length && selects.every((s) => !s.disabled)
+      && library.length === cards.length && library.every((s) => !s.disabled);
   }, { timeout: T });
 }
 

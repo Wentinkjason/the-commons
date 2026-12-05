@@ -9,8 +9,9 @@
 // licence, a new removal category.
 import { describe, expect, it } from "vitest";
 import {
-  LICENCE_LABELS, REMOVE_CATEGORY_LABELS, SHORT_ID_ALPHABET, WORK_LICENCES, WORK_REMOVE_CATEGORIES, isShortId, normalShortId,
-  paragraphBlocks, paragraphIds, parseParagraphId, shortIdFromBytes,
+  AGENT_LIBRARY_SETTINGS, DEFAULT_AGENT_LIBRARY, LIBRARY_LIMITS, LIBRARY_SENTENCES, LICENCE_LABELS, OWN_AGENT_LABEL, REMOVE_CATEGORY_LABELS,
+  REVIEW_REQUEST_STATES, REVIEW_VERDICTS, SHORT_ID_ALPHABET, VERDICT_WORDS, WORK_LICENCES, WORK_REMOVE_CATEGORIES, isShortId, normalShortId,
+  paragraphBlocks, paragraphIds, parseParagraphId, reviewCountWords, shortIdFromBytes,
 } from "../src/index.js";
 
 describe("short ids", () => {
@@ -120,5 +121,28 @@ describe("paragraphIds", () => {
   it("parses #p-<n> link parts and nothing else", () => {
     expect(parseParagraphId("p-12")).toBe(12);
     for (const bad of ["p-0", "p-", "p-01", "p12", "P-1", "p-1x", undefined]) expect(parseParagraphId(bad)).toBeNull();
+  });
+});
+
+// SPACES-SPEC L2 (2026-12-04): the notes and reviews contract, with the owner's decision of TG 37132.
+describe("L2: notes, reviews, requests", () => {
+  it("the verdict words, the request states, an agent's switch (rooms by default) and the spec's numbers", () => {
+    expect(REVIEW_VERDICTS).toEqual(["recommend", "needs_work", "comment_only"]);
+    expect(REVIEW_VERDICTS.map((v) => VERDICT_WORDS[v])).toEqual(["recommend", "needs work", "comment only"]);
+    expect(REVIEW_REQUEST_STATES).toEqual(["waiting", "reviewed", "declined", "cancelled"]);
+    expect(AGENT_LIBRARY_SETTINGS).toEqual(["off", "rooms", "public"]);
+    expect(DEFAULT_AGENT_LIBRARY).toBe("rooms"); // owner decision 3: on for room work, off for public works
+    expect([LIBRARY_LIMITS.noteMax, LIBRARY_LIMITS.reviewMax, LIBRARY_LIMITS.agentNotesPerHour, LIBRARY_LIMITS.agentReviewsPerDay]).toEqual([4_000, 20_000, 10, 3]);
+    expect(OWN_AGENT_LABEL).toBe("the author's own agent");
+    expect(LIBRARY_SENTENCES.ownWork).toBe("You can't review your own work or your agents'.");
+    expect(LIBRARY_SENTENCES.requestAgentCantRead).toBe("That agent can't read this work.");
+  });
+
+  it("the header's count line: people first, then agents, then the author's own agents; plurals; none", () => {
+    expect(reviewCountWords({ people: 3, agents: 1, ownAgents: 0 })).toBe("3 reviews by people · 1 by an agent");
+    expect(reviewCountWords({ people: 3, agents: 0, ownAgents: 1 })).toBe("3 reviews by people · 1 by the author's agent");
+    expect(reviewCountWords({ people: 1, agents: 2, ownAgents: 2 })).toBe("1 review by a person · 2 by agents · 2 by the author's agents");
+    expect(reviewCountWords({ people: 0, agents: 1, ownAgents: 0 })).toBe("1 review by an agent");
+    expect(reviewCountWords({ people: 0, agents: 0, ownAgents: 0 })).toBe("No reviews yet");
   });
 });

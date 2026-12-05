@@ -75,7 +75,8 @@ export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
       // UPLOADS-SPEC F1e: `fileId` (any string; the service answers 404 for one that isn't a file the reporter can see,
       // and the unknown-field 400 while files are off).
       // SPACES-SPEC L1a: `workId` (a short id) and `workVersion` (library/service.ts answers for them).
-      preValidation: refuseUnknownKeys(["body", "page", "appVersion", "fileId", "workId", "workVersion"]),
+      // SPACES-SPEC L2: `noteId` or `reviewId` (a margin note or a review the reporter can read: library/notes.ts).
+      preValidation: refuseUnknownKeys(["body", "page", "appVersion", "fileId", "workId", "workVersion", "noteId", "reviewId"]),
       schema: {
         body: {
           type: "object",
@@ -83,7 +84,7 @@ export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
           additionalProperties: false,
           properties: {
             body: { type: "string" }, page: { type: "string" }, appVersion: { type: "string" }, fileId: { type: "string" },
-            workId: { type: "string" }, workVersion: { type: "integer" },
+            workId: { type: "string" }, workVersion: { type: "integer" }, noteId: { type: "string" }, reviewId: { type: "string" },
           },
         },
       },

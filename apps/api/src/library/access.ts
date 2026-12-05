@@ -118,6 +118,10 @@ export async function workForReader(db: Db | Tx, viewer: Actor, rawId: unknown, 
  */
 const NIL_ROOM = "00000000-0000-0000-0000-000000000000";
 
+function rowsOf<R>(res: unknown): R[] {
+  return ((res as { rows?: R[] }).rows ?? (res as R[])) as R[];
+}
+
 export async function workGateForReader(
   db: Db | Tx, viewer: Actor, rawId: unknown,
 ): Promise<{ work: Pick<WorkRow, "authorType" | "authorId" | "ownerUserId" | "stage" | "roomId" | "sharedAt">; member: Pick<MemberRow, "memberType" | "permissions" | "joinedAt"> | null } | null> {
@@ -126,14 +130,22 @@ export async function workGateForReader(
   // Two fixed reads for every id, in this order (the profile read's rule). 1: the work by its short id, access columns
   // only, no joins. 2: the viewer's membership in the work's room through a live room, ALWAYS run: for an unknown id it
   // asks about the nil room, which matches nothing, exactly as it matches nothing for a stranger to a hidden work.
-  const [w] = await db
-    .select({
-      authorType: works.authorType, authorId: works.authorId, ownerUserId: works.ownerUserId,
-      stage: works.stage, roomId: works.roomId, sharedAt: works.sharedAt,
-    })
-    .from(works)
-    .where(eq(works.shortId, shortId))
-    .limit(1);
+  // Read 1 fetches ONE row for every id (2026-12-04, L2's paired timing on a quiet box: an index hit, a heap fetch and its
+  // decoded values cost about 40 us more than an index miss, a 0.91 share for this read alone): the first work AT OR
+  // AFTER the short id in the index (else the first of all), so an unknown id reads a neighbour exactly as a hidden one
+  // reads itself; whether it is the one asked for is decided here, and a neighbour's columns never leave this function.
+  const [row] = rowsOf<{ short_id: string; author_type: "user" | "agent"; author_id: string; owner_user_id: string; stage: string; room_id: string | null; shared_at: string | Date | null }>(
+    await db.execute(sql`
+      (select short_id, author_type, author_id, owner_user_id, stage, room_id, shared_at from works where short_id >= ${shortId} order by short_id limit 1)
+      union all
+      (select short_id, author_type, author_id, owner_user_id, stage, room_id, shared_at from works order by short_id limit 1)
+      limit 1`));
+  const w = row && row.short_id === shortId
+    ? {
+      authorType: row.author_type, authorId: row.author_id, ownerUserId: row.owner_user_id, stage: row.stage, roomId: row.room_id,
+      sharedAt: row.shared_at ? new Date(row.shared_at) : null,
+    }
+    : undefined;
   const [m] = await db
     .select({ memberType: roomMembers.memberType, permissions: roomMembers.permissions, joinedAt: roomMembers.joinedAt })
     .from(roomMembers)

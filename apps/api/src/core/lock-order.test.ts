@@ -45,6 +45,8 @@
 // WEBHOOK-SPEC W1 (2026-12-04): an agent's webhook rows rank as step 5 (ranks 7 and 8): its agent_webhooks row FOR
 // UPDATE (or its delete) after everything else ranked, then its pending notice; a transaction that rings no agent with
 // an address takes none.
+// SPACES-SPEC F1 (2026-12-04): the forums sit outside the room chain (step 3f): a new account's users row FOR NO KEY
+// UPDATE, category rows, the thread row, a post row, each after the one before; never a ranked row.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -81,7 +83,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILES_QUOTA_LOCK, MESSAGE_ORDER_LOCK } from "../chat/service.js";
-import { agentWebhooks, files, tableSeats, tables } from "../db/schema.js";
+import { agentWebhooks, files, tableSeats, tables, users } from "../db/schema.js";
 import { FilesRuntime, HALF_USED_DISK } from "../files/runtime.js";
 import { LocalDiskStore } from "../files/local-store.js";
 import { startUpload } from "../files/uploads.js";
@@ -892,5 +894,38 @@ describe("lock order: an invite-mode sign-up (closed beta gate, 2026-12-02)", ()
     } finally {
       await gate.close();
     }
+  });
+});
+
+describe("lock order: the forums (SPACES-SPEC F1, step 3f)", () => {
+  // Outside the room chain (core/common.ts step 3f): a new account's own users row FOR NO KEY UPDATE, then category rows
+  // FOR UPDATE (ascending id), then the thread row FOR UPDATE, then a post row FOR NO KEY UPDATE; never a room, agent,
+  // standing, member, board, doc or table row.
+  const forumLocks = () => log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase()).flatMap((q) => {
+    const mode = / for (update|no key update|share|key share)( of "[a-z_]+")?$/.exec(q);
+    const table = /from "([a-z_]+)"/.exec(q)?.[1];
+    return mode && table ? [`${table} ${mode[1]}`] : [];
+  });
+  const call = async (p: Person, method: "POST" | "PATCH", url: string, payload: object) => {
+    log.length = 0;
+    const res = await p.req(method, url, payload);
+    expect(res.statusCode, res.body).toBeLessThan(300);
+    expect(locks(log), `${method} ${url}: a ranked room-chain row`).toEqual([]);
+    return { res, got: forumLocks() };
+  };
+
+  it("start, reply, edit, hide, pin with a move, a category's change: each in the order", async () => {
+    const a = await person(app, unique("Forum A"));
+    const b = await person(app, unique("Forum B"));
+    const mod = await person(app, unique("Forum Mod"));
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, mod.id));
+    const started = await call(a, "POST", "forums/c/general/threads", { title: "Lock order", body: "first" });
+    expect(started.got).toEqual(["users no key update"]); // a new account's first-day count; the thread is new
+    const th = started.res.json() as { id: string; posts: { id: string }[] };
+    expect((await call(b, "POST", `forums/t/${th.id}/posts`, { body: "second" })).got).toEqual(["users no key update", "forum_threads update"]);
+    expect((await call(a, "PATCH", `forums/posts/${th.posts[0].id}`, { body: "first, edited" })).got).toEqual(["forum_threads update", "forum_posts no key update"]);
+    expect((await call(mod, "POST", `admin/forums/posts/${th.posts[0].id}/hide`, { reason: "test" })).got).toEqual(["forum_threads update", "forum_posts no key update"]);
+    expect((await call(mod, "PATCH", `admin/forums/t/${th.id}`, { category: "help-and-feedback", pinned: true })).got).toEqual(["forum_categories update", "forum_threads update"]);
+    expect((await call(mod, "PATCH", "admin/forums/categories/general", { position: 3 })).got).toEqual(["forum_categories update"]);
   });
 });

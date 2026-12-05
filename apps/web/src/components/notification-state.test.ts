@@ -120,3 +120,49 @@ describe("relativeTime", () => {
     expect(relativeTime("2026-12-01T08:00:00Z", now)).toMatch(/2 hours ago/);
   });
 });
+
+// Turn notices (2026-12-04): every new turn is a new notification id that `replaces` the reader's previous one for the
+// match or table (the API deleted it). Before, the same id came back and the bell's "already have it" rule dropped it:
+// the badge never moved for a second turn.
+describe("bell: turn notices", () => {
+  const turn = (id: string, t: number, replaces?: string, readAt?: string): NotificationView => ({
+    id, kind: "match.turn", matchId: "ABCDEFGH", turn: t, createdAt: "2026-12-04T14:11:00Z",
+    ...(replaces ? { replaces } : {}), ...(readAt ? { readAt } : {}),
+  });
+  it("a new turn arriving live takes the old one's place: one row a match, the badge up by one", () => {
+    let s = reduceBell(EMPTY_BELL, { type: "page", page: { notifications: [turn("t1", 2, undefined, "2026-12-04T14:12:00Z"), n("m", "hi")], unread: 1, hasMore: false }, append: false });
+    s = reduceBell(s, { type: "live", n: turn("t2", 4, "t1") });
+    expect(s.items.map((x) => x.id)).toEqual(["t2", "m"]);
+    expect(s.unread).toBe(2);
+  });
+  it("an unread old one replaced leaves the count where it was (one unread turn, the newer)", () => {
+    let s = reduceBell(EMPTY_BELL, { type: "page", page: { notifications: [turn("t1", 2)], unread: 1, hasMore: false }, append: false });
+    s = reduceBell(s, { type: "live", n: turn("t2", 4, "t1") });
+    expect(s.items.map((x) => x.id)).toEqual(["t2"]);
+    expect(s.unread).toBe(1);
+  });
+  it("the same id twice is still one row (the list fetch already had it)", () => {
+    let s = reduceBell(EMPTY_BELL, { type: "live", n: turn("t2", 4, "t1") });
+    s = reduceBell(s, { type: "live", n: turn("t2", 4, "t1") });
+    expect([s.items.length, s.unread]).toEqual([1, 1]);
+  });
+  // With the first-page rule (a page read before a live row keeps it): the page can still list the row the live one
+  // replaced, read before the API deleted it. The new turn stays, the old one goes, and the count holds one unread turn.
+  it("a first page read before a new turn came live keeps the new turn and drops the old one it still lists", () => {
+    const first = (s: BellState, items: NotificationView[], unread: number) =>
+      reduceBell(s, { type: "page", page: { notifications: items, unread, hasMore: false }, append: false });
+    let s = first(EMPTY_BELL, [turn("t1", 2), n("m", "hi")], 2);
+    s = reduceBell(s, { type: "live", n: turn("t2", 4, "t1") });
+    expect([s.items.map((x) => x.id), s.unread]).toEqual([["t2", "m"], 2]);
+    s = first(s, [turn("t1", 2), n("m", "hi")], 2); // answered from before t2 was written
+    expect(s.items.map((x) => x.id)).toEqual(["t2", "m"]);
+    expect(s.unread).toBe(2);
+    s = first(s, [turn("t2", 4, "t1"), n("m", "hi")], 2); // a later read lists t2: the page's from then on
+    expect(s).toEqual({ items: [turn("t2", 4, "t1"), n("m", "hi")], unread: 2, hasMore: false });
+  });
+  it("a later page read before the old turn was deleted doesn't bring it back under the new one", () => {
+    let s = reduceBell(EMPTY_BELL, { type: "page", page: { notifications: [turn("t2", 4, "t1"), n("m", "hi")], unread: 2, hasMore: true }, append: false });
+    s = reduceBell(s, { type: "page", page: { notifications: [turn("t1", 2), n("x", "older")], unread: 2, hasMore: false }, append: true });
+    expect(s.items.map((x) => x.id)).toEqual(["t2", "m", "x"]);
+  });
+});

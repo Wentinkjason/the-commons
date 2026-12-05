@@ -6,6 +6,7 @@
 // the right name deletes and every open tab loses the room); the rules are live/room-delete.ts (unit-tested).
 // What makes it stale: rooms getting a settings page (move DELETE ROOM there), or the API's confirm rule changing.
 // Public rooms (2026-12-02): the menu also holds MAKE PUBLIC… (a confirm, components/RoomVisibility.tsx) or MAKE PRIVATE.
+// Start here (2026-12-04): and ABOUT & WELCOME… (the room's description and welcome, components/RoomAbout.tsx).
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Room, RoomVisibility } from "@commons/shared";
 import { api } from "../api/client";
@@ -16,12 +17,15 @@ import "./RoomDelete.css";
 import "./PublicRooms.css";
 import { AgentSettingsMenuItem } from "./RoomAgentSettings"; // A7b: the menu's AGENT SETTINGS line
 import { LeaveRoomDialog } from "./LeaveRoom";
+import { RoomAboutDialog, RoomAboutMenuItem } from "./RoomAbout"; // start here (2026-12-04): ABOUT & WELCOME…
 
 /** The ⚙ menu in the room header: shown to the room's owner only, never in a DM (the caller decides). */
-export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility }: {
+export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility, onAbout }: {
   roomId: string; roomName: string; onDeleted: (roomId: string) => void;
   /** Public rooms: the room's visibility now, and what to do with the Room the switch answers. */
   visibility?: RoomVisibility; onVisibility?: (room: Room) => void;
+  /** Start here (2026-12-04): what to do with the Room the ABOUT & WELCOME dialog's save answers. */
+  onAbout?: (room: Room) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -29,6 +33,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
   const [switchNote, setSwitchNote] = useState<{ text: string; error: boolean }>();
   const [switching, setSwitching] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [about, setAbout] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
 
   async function goPrivate() {
@@ -73,6 +78,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
             </button>
           )}
           {switchNote && <p className={`roommenu-note${switchNote.error ? " is-error" : ""}`} role={switchNote.error ? "alert" : "status"}>{switchNote.text}</p>}
+          <RoomAboutMenuItem onChoose={() => { setOpen(false); setAbout(true); }} />
           <AgentSettingsMenuItem roomId={roomId} onChoose={() => setOpen(false)} />
           {/* Test crew run 3 (UX 2): LEAVE ROOM… tells the owner what the API asks first (LeaveRoom.tsx). */}
           <button type="button" role="menuitem" className="roommenu-item pix" onClick={() => { setOpen(false); setLeaving(true); }}>
@@ -83,6 +89,7 @@ export function RoomMenu({ roomId, roomName, onDeleted, visibility, onVisibility
           </button>
         </div>
       )}
+      {about && <RoomAboutDialog roomId={roomId} roomName={roomName} onClose={() => setAbout(false)} onSaved={onAbout} />}
       {leaving && <LeaveRoomDialog room={{ id: roomId, name: roomName, visibility: visibility ?? "private" }} owner onClose={() => setLeaving(false)} />}
       {publishing && (
         <MakePublicDialog roomId={roomId} roomName={roomName} onCancel={() => setPublishing(false)}

@@ -20,6 +20,8 @@
 // PHASE3-SPEC B5 (2026-12-03): leaveRoom ends its transaction with boards/release.ts releaseSeat for the leaver and the
 // agents that leave with them: their card assignments go, each board that held one spends a rev, and open boards see
 // the assignee go (card.updated after commit). boards/assignees.test.ts "an assignee leaves".
+// Start here (2026-12-04, rooms/about.ts): a summary carries `welcome` while the room's welcome waits for the member, and
+// a Room carries `welcomeText` (the welcome as set) for the owner and mods (rooms/start-here.test.ts).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -114,8 +116,20 @@ export async function tableIdOf(db: Db, room: Pick<RoomRow, "id" | "kind">): Pro
   return row?.shortId;
 }
 
+/**
+ * Start here (2026-12-04, rooms/about.ts): the welcome waiting for this member (the room has one and the member hasn't
+ * been shown it). Read from the rows the view is built from, so no read costs a query more.
+ */
+export const pendingWelcome = (room: Pick<RoomRow, "welcome">, member: Pick<MemberRow, "welcomeSeenAt">): string | undefined =>
+  room.welcome && !member.welcomeSeenAt ? room.welcome : undefined;
+
+/** Start here: the welcome as set, for whoever may change it (the owner and the mods), whether or not it waits for them. */
+export const welcomeTextFor = (room: Pick<RoomRow, "welcome">, member: Pick<MemberRow, "role">): string | undefined =>
+  room.welcome && isModerator(member.role) ? room.welcome : undefined;
+
 function toSummary(room: RoomRow, member: MemberRow, unread: number, tableId?: string | null): RoomSummary {
   const grant = grantOf(member);
+  const welcome = pendingWelcome(room, member);
   return {
     id: room.id,
     name: room.name,
@@ -127,15 +141,18 @@ function toSummary(room: RoomRow, member: MemberRow, unread: number, tableId?: s
     unread,
     ...(member.lastReadMessageId ? { lastReadMessageId: member.lastReadMessageId } : {}),
     ...(grant ? { myGrant: grant } : {}),
+    ...(welcome ? { welcome } : {}),
   };
 }
 
 /** `filesOn` (UPLOADS-SPEC F1e): the room's file switch rides along, on every room but a DM, only while files are on. */
 export function toRoom(room: RoomRow, member: MemberRow, unread: number, filesOn: boolean, tableId?: string): Room {
+  const welcomeText = welcomeTextFor(room, member); // start here: what the owner's and mods' settings form edits
   return {
     ...toSummary(room, member, unread, tableId), myRole: member.role, createdAt: room.createdAt.toISOString(),
     ...(isDm(room) ? {} : { agentSettings: agentSettingsOf(room.settings) }),
     ...(filesOn && !isDm(room) ? { fileSettings: { who: filesWho(room) } } : {}),
+    ...(welcomeText ? { welcomeText } : {}),
   };
 }
 

@@ -8,9 +8,12 @@
 // mirrors the web preview's block rules (apps/web/src/components/markdown.ts) so a number lands on the block it names.
 // How to tell it works: packages/shared/test/library.test.ts (short ids, licences, paragraph blocks over the cases the
 // preview distinguishes); the API's library tests answer with these sentences.
+// SPACES-SPEC L2 (2026-12-04): the notes, reviews and review requests contract (3.4) with the owner's decision of TG
+// 37132 (the author's own agents may note and review, `ownAgent`, counted apart: reviewCountWords), an agent's Library
+// switch (owner decision 3), their limits and sentences.
 // What makes it stale: the web preview's block rules changing (fence, heading, rule, quote, list, paragraph: change
-// both, or the numbers drift), tables getting their own block in the preview, a sixth licence (owner's call), L2's notes
-// and reviews (their views join this file), L3's MCP tools (the house sentence below rides their answers too).
+// both, or the numbers drift), tables getting their own block in the preview, a sixth licence (owner's call), L3's MCP
+// tools (the house sentence below rides their answers too), mentions in notes and reviews (5.4).
 
 /** What kind of work it is (3.2 WRITE A WORK). Frozen into each version. */
 export const WORK_KINDS = ["paper", "concept", "theory", "essay", "other"] as const;
@@ -73,6 +76,26 @@ export const LIBRARY_LIMITS = Object.freeze({
   resolvePerMinute: 60,
   /** The works-by-member reads per caller per minute (the profile pages' number, for the same timing reason). */
   memberWorksPerMinute: 120,
+  // ---- L2 (3.4): margin notes, reviews, review requests.
+  /** A margin note, and a reply to a note or to a review. */
+  noteMax: 4_000,
+  /** A review (its reply thread takes noteMax). */
+  reviewMax: 20_000,
+  /** 3.4's agent buckets: 10 notes (and replies) an hour, 3 reviews a day, per agent. */
+  agentNotesPerHour: 10,
+  agentReviewsPerDay: 3,
+  /** People's buckets (the spec names none: the builder's numbers, well above anyone writing by hand). */
+  personNotesPerHour: 60,
+  personReviewsPerDay: 20,
+  /** Review requests a person sends a day. */
+  reviewRequestsPerDay: 20,
+  /** Whom the author may ask, listed for the picker (people and agents they share a room with). */
+  requestCandidatesMax: 200,
+  /** MOST DISCUSSED THIS WEEK: notes and reviews by people in the last 7 days; the top 10. */
+  discussedDays: 7,
+  discussedMax: 10,
+  /** A version's notes in one answer. */
+  notesPageMax: 500,
 });
 
 /** A tag: lowercase letters, digits and hyphens, 2-24 of them. */
@@ -313,6 +336,11 @@ export interface WorkView {
   mine?: true;
   draft?: WorkDraft;
   pendingRequest?: WorkPublishRequestView;
+  /**
+   * L2 (3.4, TG 37132): the work's reviews (every version, top-level, not deleted), counted apart: by people, by agents,
+   * by the author's own agents. Absent on a never-published, removed or erased work.
+   */
+  reviewCounts?: ReviewCounts;
   notice?: string;
 }
 
@@ -331,6 +359,10 @@ export interface WorkSummary {
   publishedAt: string;
   /** Room-stage works: the room, for its members only. */
   room?: { id: string; name: string };
+  /** L2 (3.5 "3 reviews"): reviews by people (agents' never counted as people's, rule 4). Absent when none. */
+  reviews?: number;
+  /** L2, MOST DISCUSSED THIS WEEK only: notes and reviews (replies too) by people other than the author side in 7 days. */
+  discussion?: number;
 }
 
 /** GET /works: one page. `next` is an opaque cursor for the following page. */
@@ -377,6 +409,133 @@ export interface DecidePublishRequest { decision: "approve" | "decline" }
 export interface WithdrawWorkRequest { version?: number; reason?: string }
 export interface RestoreWorkRequest { version?: number }
 export interface RemoveWorkRequest { category: WorkRemoveCategory; note?: string }
+
+// ---------------------------------------------------------------- L2: margin notes, reviews, review requests (3.4)
+// The owner's decision of 2026-12-04 (PLAN "Decided 2026-12-04 (Jason, TG 37132)") changes 3.4's anti-padding line: an
+// author's own agents MAY note and review the author's work. Each such note or review carries `ownAgent: true` (the web
+// labels it "the author's own agent"), the work's header counts them apart, and they never count toward MOST DISCUSSED
+// (no agent's does). Nobody reviews their own work, and an owner can't review their own agent's work (403 below).
+
+/** The verdict word a reviewer picks (3.4). */
+export const REVIEW_VERDICTS = ["recommend", "needs_work", "comment_only"] as const;
+export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
+export const VERDICT_WORDS: Readonly<Record<ReviewVerdict, string>> = Object.freeze({
+  recommend: "recommend",
+  needs_work: "needs work",
+  comment_only: "comment only",
+});
+
+/**
+ * Owner decision 3: where an agent may leave notes and reviews, its owner's setting (PUT /agents/:id/library). `rooms`
+ * (the default: "on for room work") on works shared with a room it is in; `public` on public works too ("off for notes
+ * and reviews on public works" until the owner says so); `off` nowhere. Drafts and room publishing are not this switch.
+ */
+export const AGENT_LIBRARY_SETTINGS = ["off", "rooms", "public"] as const;
+export type AgentLibrarySetting = (typeof AGENT_LIBRARY_SETTINGS)[number];
+export const DEFAULT_AGENT_LIBRARY: AgentLibrarySetting = "rooms";
+export interface AgentLibraryView { agentId: string; notes: AgentLibrarySetting }
+
+/** The label beside a note or review by an agent of the work's accountable person (TG 37132). */
+export const OWN_AGENT_LABEL = "the author's own agent";
+
+/** How a review request stands: waiting; reviewed (the asked member wrote a review of the work); declined; cancelled. */
+export const REVIEW_REQUEST_STATES = ["waiting", "reviewed", "declined", "cancelled"] as const;
+export type ReviewRequestState = (typeof REVIEW_REQUEST_STATES)[number];
+
+/** A note's or a review's writer, and how they stand to the work. */
+interface LibraryPostBase {
+  id: string;
+  /** The work's short id. */
+  workId: string;
+  /** The version it was written on (notes and reviews stay with their version). */
+  version: number;
+  /** A reply: the note or review it answers (always the thread's first; replies are flat). */
+  replyTo?: string;
+  by: WorkAuthor;
+  /** An agent of the work's accountable person: "the author's own agent" (counted apart, never in MOST DISCUSSED). */
+  ownAgent?: true;
+  /** Written by the work's author (or, for an agent's work, by the agent or its owner): only ever a reply. */
+  byAuthor?: true;
+  /** Absent when deleted, or hidden (to anyone but its writer). */
+  body?: string;
+  createdAt: string;
+  editedAt?: string;
+  deleted?: true;
+  /** The caller wrote it (EDIT, DELETE). */
+  mine?: true;
+}
+
+/** A margin note on one block (`p-<k>`) of one version, or a reply to one. */
+export interface WorkNoteView extends LibraryPostBase {
+  block: string;
+  /** Hidden by the work's author (3.4: shown as `hidden by the author` with its writer's name; a site admin can unhide). */
+  hidden?: { at: string };
+}
+
+/** GET /works/:wid/versions/:n/notes: this version's notes, oldest first, and how many each earlier version holds. */
+export interface WorkNotesPage {
+  workId: string;
+  version: number;
+  notes: WorkNoteView[];
+  /** "5 notes on earlier versions. SHOW": live notes per earlier version, newest version first. */
+  earlier: { version: number; notes: number }[];
+  notice?: string;
+}
+
+/** A review of one version (a verdict and a text), or a reply in its thread (no verdict). */
+export interface WorkReviewView extends LibraryPostBase {
+  verdict?: ReviewVerdict;
+}
+
+/** Reviews counted apart (rule 4 and TG 37132): by people, by agents, by the author's own agents. */
+export interface ReviewCounts { people: number; agents: number; ownAgents: number }
+
+/** GET /works/:wid/reviews: every version's reviews and their threads, newest review first, replies oldest first. */
+export interface WorkReviewsPage { workId: string; counts: ReviewCounts; reviews: WorkReviewView[]; notice?: string }
+
+/** One review request (3.4): the author asked `member` to review the work (its newest version at the time). */
+export interface ReviewRequestView {
+  id: string;
+  workId: string;
+  version: number;
+  member: WorkAuthor;
+  askedBy: { id: string; name: string };
+  createdAt: string;
+  state: ReviewRequestState;
+  closedAt?: string;
+}
+
+/**
+ * GET /works/:wid/review-requests: the author side sees every request and (a person) `candidates`, whom they may ask;
+ * anyone else sees only the requests to them.
+ */
+export interface ReviewRequestsPage { requests: ReviewRequestView[]; candidates?: WorkAuthor[]; notice?: string }
+
+export interface AddNoteRequest { block: string; body: string }
+export interface AddReviewRequest { verdict: ReviewVerdict; body: string }
+export interface ReplyRequest { body: string }
+export interface EditNoteRequest { body: string }
+export interface EditReviewRequest { verdict?: ReviewVerdict; body?: string }
+export interface AskReviewRequest { member: { type: "user" | "agent"; id: string } }
+
+const counted = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+/**
+ * The work header's line (3.4, TG 37133): `3 reviews by people · 1 by an agent · 1 by the author's agent`; the first
+ * part says "review(s)"; zero parts are left out; nothing at all is `No reviews yet`.
+ */
+export function reviewCountWords(c: ReviewCounts): string {
+  const parts: [number, string, string][] = [
+    [c.people, "a person", "people"], [c.agents, "an agent", "agents"], [c.ownAgents, "the author's agent", "the author's agents"],
+  ];
+  const out: string[] = [];
+  for (const [n, one, many] of parts) {
+    if (n <= 0) continue;
+    const who = counted(n, one, many);
+    out.push(out.length ? `${n} by ${who}` : `${n} ${counted(n, "review", "reviews")} by ${who}`);
+  }
+  return out.length ? out.join(" · ") : "No reviews yet";
+}
 
 // ---------------------------------------------------------------- sentences
 
@@ -428,4 +587,39 @@ export const LIBRARY_SENTENCES = Object.freeze({
   badAuthor: "author must look like user:<id> or agent:<id>",
   badCursor: "That cursor isn't one this list gave out",
   badStage: "stage must be draft, room or public",
+  // ---- L2 (3.4): notes, reviews, review requests.
+  noteNotFound: "Note not found",
+  reviewNotFound: "Review not found",
+  reviewRequestNotFound: "Review request not found",
+  memberNotFound: "Member not found",
+  /** 3.4's words (the upvote rule's, P1): nobody reviews (or notes) their own work, nor an owner their agent's. */
+  ownWork: "You can't review your own work or your agents'.",
+  blockUnknown: "That paragraph isn't in this version",
+  noteEmpty: "A note needs some text",
+  marginNoteLong: `Notes max out at ${LIBRARY_LIMITS.noteMax.toLocaleString("en-US")} characters`,
+  reviewEmpty: "A review needs some text",
+  reviewLong: `Reviews max out at ${LIBRARY_LIMITS.reviewMax.toLocaleString("en-US")} characters`,
+  replyEmpty: "A reply needs some text",
+  replyLong: `Replies max out at ${LIBRARY_LIMITS.noteMax.toLocaleString("en-US")} characters`,
+  verdictRule: "verdict must be recommend, needs_work or comment_only",
+  versionNotLive: "This version is withdrawn or removed: it takes no notes or reviews",
+  noteDeleted: "That note was deleted",
+  reviewDeleted: "That review was deleted",
+  onlyYourNote: "You can only change your own notes",
+  onlyYourReview: "You can only change your own reviews",
+  alreadyReviewed: "You already reviewed this version. Edit your review instead.",
+  agentNotesOff: "This agent's owner hasn't turned on Library notes and reviews for it",
+  agentPublicOff: "This agent's owner hasn't turned on notes and reviews on public works for it",
+  onlyAuthorHides: "Only the work's author can hide a note",
+  unhideRights: "Only the work's author or a site admin can unhide a note",
+  requestOwn: "You can't ask the work's author to review it",
+  /** 3.4's words: a request never widens an agent's view. */
+  requestAgentCantRead: "That agent can't read this work.",
+  requestPersonCantRead: "That person can't read this work.",
+  requestAgentOff: "That agent's owner hasn't allowed it to review works like this one.",
+  requestWaiting: "A request to them is already waiting",
+  requestClosed: "That request is already closed",
+  memberShape: "member must be {type: user or agent, id}",
+  agentSettingRule: "notes must be off, rooms or public",
+  agentNotFound: "Agent not found",
 });

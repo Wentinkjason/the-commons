@@ -35,6 +35,11 @@
 //    board the biggest square under its tools, its canvas redrawn at that size (drawing buffer = its box x pixel ratio);
 //    Escape leaves and the board is its page size again. Screenshots: games-lobby-{390,1440}.png,
 //    games-match-3d-{390,1440,1920}.png, games-match-fullscreen-1440.png, games-match-flat-{390,1440}.png.
+//    Changed 2026-12-04 (repair): at 1101 x 800, 1180 x 800 and 1250 x 800 (LAPTOP), 3D with motion on (SLOW TURN in
+//    the row: it wraps to two lines there) and reduced, with nothing scrolled the bottom player line is wholly on screen,
+//    the tools below the header and MAKE PUBLIC / MAKE PRIVATE on screen at the row's end (bottomLineFits). Before the
+//    repair 1250 x 800 with motion on put the bottom line's foot at 824 px. Shot games-match-3d-1180x800.png.
+// 10b (mock, the same repair): the seeded match against Ren at the LAPTOP sizes, motion on and reduced (bottomLineFits).
 // 10 (mock, VITE_MOCK on): the lobby holds the seeded matches (YOUR MOVE v Ren, two challenges, the won match, WATCH
 //    Sam v Bolt); the match against Ren shows the Ruy Lopez and "You have 31 h to move", its MAKE PUBLIC in the board's
 //    tool row on screen at 390, no captured row yet; "Ba4" typed, and the mock agent Ren answers live; games-mock-390.png.
@@ -294,6 +299,69 @@ async function measureMatch(page, w, shot) {
   if (w <= 760) n = await tall(page, ".match-actions .btn, .typed-move input, .typed-move .send, .board-tools button", 44, `${w}px match page`);
   if (shot) await page.screenshot({ path: join(outDir, shot) });
   return `${w}: board ${Math.round(board.w)} px${fit}${n ? `, ${n} controls 44 px` : ""}`;
+}
+
+/**
+ * 2026-12-04 repair: a laptop-sized window, 3D, motion on or reduced. With motion on the tool row holds 3D | FLAT, SLOW
+ * TURN, FROM ABOVE, FULL SCREEN and MAKE PUBLIC / MAKE PRIVATE (about 600 px) and wraps to two lines on a narrower
+ * board; the board's size must leave room for the lines it really takes (games/board-size.ts toolsAt). Checks, with
+ * nothing scrolled: the bottom player line wholly on screen, the tools below the header, the switch on screen at the
+ * row's end, the board square. (Before the repair, 1250 x 800 with motion on put the bottom line's foot at 824 px.)
+ */
+async function bottomLineFits(page, w, h, motion) {
+  await page.setViewport({ width: w, height: h });
+  await sleep(400);
+  await page.waitForFunction(() => window.__commonsChess?.view3d === "ready", { timeout: 30_000 });
+  if (motion) {
+    await page.waitForFunction(() => [...document.querySelectorAll(".board-tools .tool")].some((b) => b.textContent === "SLOW TURN"), { timeout: T })
+      .catch(() => { throw new Error(`${w} x ${h}, motion on: no SLOW TURN in the tool row (the row isn't the one this check is about)`); });
+  }
+  await sleep(300); // the board-size observers settle (a ResizeObserver frame, then React's render)
+  await page.$eval(".match-body", (e) => { e.scrollTop = 0; });
+  await sleep(100);
+  const m = await page.evaluate(() => {
+    const r = (el) => { const b = el.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right, w: b.width, h: b.height }; };
+    const tools = document.querySelector(".chess-board .board-tools");
+    const tops = new Set([...tools.querySelectorAll("button")].filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().top)));
+    const lines = [...document.querySelectorAll(".match-main .player-line")];
+    return {
+      vh: innerHeight, head: r(document.querySelector(".match-head")), tools: r(tools), toolLines: tops.size,
+      board: r(document.querySelector(".chess-board .board3d")), top: r(lines[0]), bottom: r(lines[lines.length - 1]),
+      scrolled: document.querySelector(".match-body").scrollTop + (document.scrollingElement?.scrollTop ?? 0),
+      mode: window.__commonsChess.mode,
+    };
+  });
+  const what = `${w} x ${h}, 3D, motion ${motion ? "on" : "reduced"}`;
+  if (m.mode !== "3d") throw new Error(`${what}: the board is ${m.mode}`);
+  if (m.scrolled !== 0) throw new Error(`${what}: the page is scrolled (${m.scrolled})`);
+  if (m.tools.t < m.head.b - 0.5) throw new Error(`${what}: the tool row is under the header ${JSON.stringify(m)}`);
+  if (m.bottom.b > m.vh + 0.5 || m.bottom.t < m.head.b - 0.5) {
+    throw new Error(`${what}: the bottom player line isn't wholly on screen: ${Math.round(m.bottom.t)}-${Math.round(m.bottom.b)} in a ${m.vh} px window (tool row ${m.toolLines} line(s), ${Math.round(m.tools.h)} px; board ${Math.round(m.board.w)} px)`);
+  }
+  if (Math.abs(m.board.w - m.board.h) > 2) throw new Error(`${what}: the board isn't square ${JSON.stringify(m.board)}`);
+  const sw = await switchOnScreen(page, what);
+  return `${w} x ${h} motion ${motion ? "on" : "reduced"}: board ${Math.round(m.board.w)} px, tool row ${m.toolLines} line(s) ${Math.round(m.tools.h)} px, bottom line ${Math.round(m.bottom.t)}-${Math.round(m.bottom.b)} of ${m.vh}, ${sw.text} at ${Math.round(sw.t)}-${Math.round(sw.b)}`;
+}
+
+/** The laptop sizes bottomLineFits checks (1180 x 800 is the one the repair was asked for; 1101 and 1250 its edges). */
+const LAPTOP = [[1101, 800], [1180, 800], [1250, 800]];
+
+/**
+ * bottomLineFits at the LAPTOP sizes, motion on then reduced; the page left reduced, as the other steps want it. `shot`:
+ * a screenshot at 1180 x 800 with motion on (the row on two lines).
+ */
+async function laptopSizes(page, url, shot) {
+  const said = [];
+  for (const motion of [true, false]) {
+    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: motion ? "no-preference" : "reduce" }]);
+    await page.setViewport({ width: LAPTOP[0][0], height: LAPTOP[0][1] });
+    await gotoReady(page, url);
+    for (const [w, h] of LAPTOP) {
+      said.push(await bottomLineFits(page, w, h, motion));
+      if (shot && motion && w === 1180) await page.screenshot({ path: join(outDir, shot) });
+    }
+  }
+  return said;
 }
 
 /**
@@ -645,6 +713,7 @@ async function realFlow(base) {
     if ((await pageMatch(A.page)).mode === "3d") await board3dDrawn(A.page, `${w}px 3D`);
     said.push(await measureMatch(A.page, w, w === 390 || w === 1920 ? `games-match-3d-${w}.png` : undefined));
   }
+  said.push(...await laptopSizes(A.page, `${base}/games/m/${mid}`, "games-match-3d-1180x800.png"));
   said.push(await fullScreen(A.page));
   await A.page.setViewport({ width: 1440, height: 900 });
   await clickText(A.page, ".board-tools .seg button", "FLAT");
@@ -811,6 +880,15 @@ async function mockFlow(mbase) {
   if (M.errors.length) throw new Error(`mock browser errors:\n${M.errors.join("\n")}`);
 }
 
+/** 10b (mock, 2026-12-04 repair): the seeded match against Ren at the LAPTOP sizes, 3D, motion on and reduced. */
+async function laptopMock(mbase) {
+  const L = await browserAt("laptop", { width: LAPTOP[0][0], height: LAPTOP[0][1] }, { reduce: false });
+  const said = await laptopSizes(L.page, `${mbase}/games/m/R3NM4TCH`);
+  if (L.errors.length) throw new Error(`10b: browser errors:\n${L.errors.join("\n")}`);
+  await L.browser.close();
+  log(`10b (mock): with nothing scrolled the bottom player line is wholly on screen: ${said.join("; ")}`);
+}
+
 let failed = false;
 try {
   if (process.argv.includes("--drawer")) {
@@ -821,8 +899,9 @@ try {
     await realFlow(await startReal());
     const mbase = await startMock();
     await mockFlow(mbase);
+    await laptopMock(mbase);
     const ms = await drawerOverBoard(mbase);
-    console.log(`GAMES PASS: GAMES on the spine; NEW GAME (24 h, white, public); the challenge live in Blake's lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the clock live; e2-e4 tapped through the 3D board; FLAT one tap and remembered; tap-tap-CONFIRM at 390 on touch; typed Nf3 (and Nf6 refused); PGN and COPY LINK; MAKE PRIVATE / MAKE PUBLIC in the board's tool row, on screen at 1440 x 900 and above the board at 390; Qh4 taken by Nxh4: the captured queen and +9 on Avery's line (hers, Blake's live, Wren's watching) and in board.text; resign seen live; the PLAY tab; ${WIDTHS.join(", ")} px with no sideways scroll, the board as big as fits at 1440 x 900 and 1920 x 1080, FULL SCREEN; mock mode's seeded match against Ren with Ren answering, and Ren's GAMES setting on My agents; ☰ over the turning 3D board opened the drawer in ${ms} ms. ${gpuNote}. Shots in ${outDir}`);
+    console.log(`GAMES PASS: GAMES on the spine; NEW GAME (24 h, white, public); the challenge live in Blake's lobby with the spine's MOVE; ACCEPT; YOUR MOVE and the clock live; e2-e4 tapped through the 3D board; FLAT one tap and remembered; tap-tap-CONFIRM at 390 on touch; typed Nf3 (and Nf6 refused); PGN and COPY LINK; MAKE PRIVATE / MAKE PUBLIC in the board's tool row, on screen at 1440 x 900 and above the board at 390; Qh4 taken by Nxh4: the captured queen and +9 on Avery's line (hers, Blake's live, Wren's watching) and in board.text; resign seen live; the PLAY tab; ${WIDTHS.join(", ")} px with no sideways scroll, the board as big as fits at 1440 x 900 and 1920 x 1080, the bottom player line on screen unscrolled at ${LAPTOP.map(([w, h]) => `${w} x ${h}`).join(", ")} in 3D with motion on and reduced (real and mock), FULL SCREEN; mock mode's seeded match against Ren with Ren answering, and Ren's GAMES setting on My agents; ☰ over the turning 3D board opened the drawer in ${ms} ms. ${gpuNote}. Shots in ${outDir}`);
   }
 } catch (e) {
   failed = true;

@@ -11,7 +11,7 @@ import type { AgentView } from "./index.js";
 
 /**
  * The notification kinds that ring the doorbell (WEBHOOK-SPEC section 1), when a row of one of them is written for an
- * agent, or brought back unread. `card.comment` and `match.finished` stay out (question 3), and so does every kind a
+ * agent (a turn notice, since 2026-12-04, is a new row each turn). `card.comment` and `match.finished` stay out (question 3), and so does every kind a
  * person alone receives.
  */
 export const WEBHOOK_KINDS = ["mention", "card.mention", "card.assigned", "match.challenge", "match.turn", "table.turn"] as const;

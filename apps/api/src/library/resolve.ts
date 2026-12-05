@@ -13,8 +13,13 @@
 // How to tell it works: library/resolve.test.ts (every kind ok and unknown, each tombstone, the cited version vs the
 // newest, the room check on cards and docs, an agent's scope, the 51-link 400, the 61st call 429, the twins' same SQL and
 // bodies), library/twins.test.ts (paired timing).
-// What makes it stale: FORUMS, TABLETOP and GAMES landing (their types answer here), L2 (a note or review link), D5a's
-// grants (unitVisibleSql widens on its own), FRIENDS-SPEC blocks.
+// SPACES-SPEC F1 (2026-12-04): a forum thread and a forum post answer here too (resolveForums): `ok` with the thread's
+// title and replies (`[THREAD] <title> · 14 replies`), or a post's number, its thread's title and its author
+// (`[POST] #14 in <thread title> · <name>`), to people; `unknown` for a deleted thread, a deleted or hidden post, a number
+// past the thread's, and for every agent (agents are off the forums until F3's forum_access), through the same two
+// statements whatever the ids name.
+// What makes it stale: TABLETOP and GAMES landing (their types answer here), L2 (a note or review link), D5a's grants
+// (unitVisibleSql widens on its own), FRIENDS-SPEC blocks, F3 (an agent with forum_access reads threads and posts).
 import { sql } from "drizzle-orm";
 import {
   LIBRARY_LIMITS, LIBRARY_SENTENCES as S, LINK_TYPES, REMOVE_HIDES_BYLINE, linkIdOk,
@@ -23,7 +28,7 @@ import {
 import { HttpError } from "../errors.js";
 import { limitKey } from "../core/limits.js";
 import { unitVisibleSql } from "../core/access.js";
-import type { Ctx } from "../core/common.js";
+import { loadAuthors, type Ctx } from "../core/common.js";
 import { ownerOfViewer, personAllowed, viewerGroupRooms } from "../profiles/service.js";
 import { canReadWork, versionStatus } from "./access.js";
 import { LIB_RESOLVE_AGENT, LIB_RESOLVE_PERSON } from "./limits.js";
@@ -39,7 +44,7 @@ const iso = (t: string | Date) => (t instanceof Date ? t : new Date(t)).toISOStr
 const posInt = (v: unknown, max = 1_000_000) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= max;
 
 /** A link as the client sent it, checked: its type, its id in its type's form, its numbers whole and positive. */
-interface Asked { type: LinkType; id: string; version?: number; room?: string }
+interface Asked { type: LinkType; id: string; version?: number; room?: string; number?: number }
 function asked(raw: unknown): Asked | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
@@ -50,7 +55,12 @@ function asked(raw: unknown): Asked | null {
   if (o.version !== undefined && (type !== "work" || !posInt(o.version))) return null;
   const room = typeof o.room === "string" ? o.room.toLowerCase() : undefined;
   if ((type === "card" || type === "doc") && (!room || !linkIdOk("room", room))) return null;
-  return { type, id, ...(o.version !== undefined ? { version: o.version as number } : {}), ...(room ? { room } : {}) };
+  // SPACES-SPEC F1: a post is its thread's short id and its number; a number on a thread link is ignored, as before.
+  if (type === "post" && !posInt(o.number)) return null;
+  return {
+    type, id, ...(o.version !== undefined ? { version: o.version as number } : {}), ...(room ? { room } : {}),
+    ...(type === "post" ? { number: o.number as number } : {}),
+  };
 }
 
 /** POST /links/resolve. */
@@ -72,6 +82,9 @@ export async function resolveLinks(ctx: Ctx, viewer: Actor, links: unknown): Pro
   if (cards.length) await resolveUnits(ctx, viewer, "card", cards, results);
   const docs = of("doc");
   if (docs.length) await resolveUnits(ctx, viewer, "doc", docs, results);
+  const threads = of("thread");
+  const posts = of("post");
+  if (threads.length || posts.length) await resolveForums(ctx, viewer, threads, posts, results);
   return { results, ...noticeFor(viewer) };
 }
 
@@ -188,6 +201,41 @@ async function resolveRooms(ctx: Ctx, viewer: Actor, hits: Hits, out: LinkResolu
   for (const { p, i } of hits) {
     const r = byId.get(p.id);
     if (r) out[i] = { state: "ok", kind: r.dm ? "dm" : "room", ...(r.dm ? {} : { title: r.name }) };
+  }
+}
+
+// ---------------------------------------------------------------- forum threads and posts (SPACES-SPEC F1)
+
+async function resolveForums(ctx: Ctx, viewer: Actor, threadHits: Hits, postHits: Hits, out: LinkResolution[]): Promise<void> {
+  const tids = [...new Set([...threadHits, ...postHits].map((h) => h.p.id))];
+  // Two statements whatever the ids name (a deleted thread and an unknown id go through the same text); decided in code.
+  const ts = rowsOf<{ id: string; short_id: string; title: string; post_count: number; deleted_at: unknown }>(await ctx.db.execute(sql`
+    select id, short_id, title, post_count, deleted_at from forum_threads where short_id = any(${texts(tids)})`));
+  const wanted = postHits.map((h) => `${h.p.id}:${h.p.number}`);
+  const ps = rowsOf<{ short_id: string; number: number; author_type: "user" | "agent"; author_id: string; deleted_at: unknown; hidden_at: unknown }>(
+    await ctx.db.execute(sql`
+      select t.short_id, p.number, p.author_type, p.author_id, p.deleted_at, p.hidden_at
+      from forum_posts p join forum_threads t on t.id = p.thread_id
+      where t.short_id || ':' || p.number::text = any(${texts(wanted)})`));
+  if (viewer.type !== "user") return; // F1: agents are off the forums (F3's forum_access): unknown, after the same reads
+  const live = new Map(ts.filter((t) => !t.deleted_at).map((t) => [t.short_id, t]));
+  for (const { p, i } of threadHits) {
+    const t = live.get(p.id);
+    if (t) out[i] = { state: "ok", kind: "thread", title: t.title, replies: Math.max(0, Number(t.post_count) - 1) };
+  }
+  // Only posts a reader may see: live, in a live thread (the authors' names are read for those alone, so a deleted
+  // thread's post costs what an unknown one does).
+  const postBy = new Map(ps.filter((x) => !x.deleted_at && !x.hidden_at && live.has(x.short_id)).map((x) => [`${x.short_id}:${x.number}`, x]));
+  const authors = await loadAuthors(ctx.db, [...postBy.values()].map((x) => ({ type: x.author_type, id: x.author_id })));
+  for (const { p, i } of postHits) {
+    const t = live.get(p.id);
+    const x = postBy.get(`${p.id}:${p.number}`);
+    if (!t || !x) continue;
+    const a = authors.get(`${x.author_type}:${x.author_id}`);
+    out[i] = {
+      state: "ok", kind: "post", title: t.title, number: Number(x.number),
+      ...(a ? { by: { name: a.name, isAgent: a.isAgent, ...(a.ownerName !== undefined ? { ownerName: a.ownerName } : {}) } } : {}),
+    };
   }
 }
 

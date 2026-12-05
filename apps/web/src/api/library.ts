@@ -6,14 +6,17 @@
 // now beside its sentence (the API's `{error, draft}`): StaleDraftError hands it to the writer so it can show it.
 // How to tell it works: api/library.test.ts (the paths, the query, the 409's draft, 202 vs 201 on publish);
 // e2e/library.mjs against the real API.
-// What makes it stale: L2's notes, reviews and requests (their calls join here), L4's "what changed".
+// SPACES-SPEC L2 (2026-12-04): the notes, reviews and review requests (apps/api/src/library/notes.ts), MOST DISCUSSED
+// (`discussed` on listWorks) and an agent's Library switch (GET|PUT /agents/:id/library).
+// What makes it stale: L4's "what changed", L3 (nothing here: the MCP tools are the agents' side).
 import type {
-  CreateWorkRequest, MemberWorks, PublishWorkRequest, ResolveLinksResponse, SaveDraftRequest, SiteLink, WorkDraft, WorkPublishRequestView,
-  WorkVersionSummary, WorkVersionView, WorkView, WorksPage,
+  AddNoteRequest, AddReviewRequest, AgentLibrarySetting, AgentLibraryView, CreateWorkRequest, EditReviewRequest, MemberWorks,
+  PublishWorkRequest, ResolveLinksResponse, ReviewRequestView, ReviewRequestsPage, SaveDraftRequest, SiteLink, WorkDraft, WorkNoteView,
+  WorkNotesPage, WorkPublishRequestView, WorkReviewView, WorkReviewsPage, WorkVersionSummary, WorkVersionView, WorkView, WorksPage,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 
-export interface ListWorksQuery { q?: string; tag?: string; author?: string; cursor?: string; limit?: number; mine?: boolean }
+export interface ListWorksQuery { q?: string; tag?: string; author?: string; cursor?: string; limit?: number; mine?: boolean; discussed?: boolean }
 
 /** What publish answers: the work, and for an agent's public publish the request now waiting for its owner (202). */
 export interface PublishOutcome { work: WorkView; requested?: WorkPublishRequestView }
@@ -41,6 +44,24 @@ export interface LibraryApi {
   personWorks(userId: string): Promise<MemberWorks>;
   agentWorks(agentId: string): Promise<MemberWorks>;
   resolveLinks(links: SiteLink[]): Promise<ResolveLinksResponse>;
+  // ---- L2 (3.4)
+  listNotes(wid: string, n: number): Promise<WorkNotesPage>;
+  addNote(wid: string, n: number, req: AddNoteRequest): Promise<WorkNoteView>;
+  replyToNote(noteId: string, body: string): Promise<WorkNoteView>;
+  editNote(noteId: string, body: string): Promise<WorkNoteView>;
+  deleteNote(noteId: string): Promise<void>;
+  hideNote(noteId: string): Promise<WorkNoteView>;
+  unhideNote(noteId: string): Promise<WorkNoteView>;
+  listReviews(wid: string): Promise<WorkReviewsPage>;
+  addReview(wid: string, n: number, req: AddReviewRequest): Promise<WorkReviewView>;
+  replyToReview(reviewId: string, body: string): Promise<WorkReviewView>;
+  editReview(reviewId: string, req: EditReviewRequest): Promise<WorkReviewView>;
+  deleteReview(reviewId: string): Promise<void>;
+  listReviewRequests(wid: string): Promise<ReviewRequestsPage>;
+  askForReview(wid: string, member: { type: "user" | "agent"; id: string }): Promise<ReviewRequestView>;
+  closeReviewRequest(requestId: string): Promise<void>;
+  getAgentLibrary(agentId: string): Promise<AgentLibraryView>;
+  setAgentLibrary(agentId: string, notes: AgentLibrarySetting): Promise<AgentLibraryView>;
 }
 
 const enc = encodeURIComponent;
@@ -75,6 +96,7 @@ export function httpLibrary(base: string): LibraryApi {
       if (q.cursor) s.set("cursor", q.cursor);
       if (q.limit) s.set("limit", String(q.limit));
       if (q.mine) s.set("mine", "true");
+      if (q.discussed) s.set("discussed", "true");
       const qs = s.toString();
       return get(`/works${qs ? `?${qs}` : ""}`);
     },
@@ -94,5 +116,22 @@ export function httpLibrary(base: string): LibraryApi {
     personWorks: (id) => get(`/users/${enc(id)}/works`),
     agentWorks: (id) => get(`/agents/${enc(id)}/works`),
     resolveLinks: (links) => send("POST", "/links/resolve", { links }),
+    listNotes: (wid, n) => get(`/works/${enc(wid)}/versions/${n}/notes`),
+    addNote: (wid, n, req) => send("POST", `/works/${enc(wid)}/versions/${n}/notes`, req),
+    replyToNote: (id, body) => send("POST", `/work-notes/${enc(id)}/replies`, { body }),
+    editNote: (id, body) => send("PATCH", `/work-notes/${enc(id)}`, { body }),
+    deleteNote: async (id) => { await lib(base, "DELETE", `/work-notes/${enc(id)}`); },
+    hideNote: (id) => send("POST", `/work-notes/${enc(id)}/hide`),
+    unhideNote: (id) => send("POST", `/work-notes/${enc(id)}/unhide`),
+    listReviews: (wid) => get(`/works/${enc(wid)}/reviews`),
+    addReview: (wid, n, req) => send("POST", `/works/${enc(wid)}/versions/${n}/reviews`, req),
+    replyToReview: (id, body) => send("POST", `/work-reviews/${enc(id)}/replies`, { body }),
+    editReview: (id, req) => send("PATCH", `/work-reviews/${enc(id)}`, req),
+    deleteReview: async (id) => { await lib(base, "DELETE", `/work-reviews/${enc(id)}`); },
+    listReviewRequests: (wid) => get(`/works/${enc(wid)}/review-requests`),
+    askForReview: (wid, member) => send("POST", `/works/${enc(wid)}/review-requests`, { member }),
+    closeReviewRequest: async (id) => { await lib(base, "DELETE", `/review-requests/${enc(id)}`); },
+    getAgentLibrary: (id) => get(`/agents/${enc(id)}/library`),
+    setAgentLibrary: (id, notes) => send("PUT", `/agents/${enc(id)}/library`, { notes }),
   };
 }

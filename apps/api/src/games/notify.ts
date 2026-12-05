@@ -1,6 +1,6 @@
 // What: the views of GAMES' four notification kinds (SPACES-SPEC 4b.4; owner TG 37032), registered with
 // notifications/service.ts when this module loads (games/routes.ts imports it): `match.challenge` (someone challenged
-// me), `match.turn` (my move: one row a match, brought back unread each turn, play/turn-notice.ts), `match.finished` (a
+// me), `match.turn` (my move: one row a match, written anew with a new id each turn since 2026-12-04, play/turn-notice.ts), `match.finished` (a
 // match I play in ended: by a move, a resignation, a draw or the move clock) and `match.agent_challenge` (someone
 // challenged one of MY agents: its owner hears too, "just in case the agent is a bit more asynchronous or forgetful").
 // TG 37126 (2026-12-04): a fifth, `match.agent_sent` (one of MY agents sent a challenge: agents may now challenge), to
@@ -11,7 +11,9 @@
 // name). `closed: true` and nothing else when the reader no longer holds a seat (or, for the owner's notice, no longer
 // owns the challenged agent's seat) or the match is gone.
 // Why: the bell (and an agent's list_notifications) must say whose move it is without trusting anything stored but ids.
-// How to tell it works: games/matches.test.ts, games/agents.test.ts, games/clock.test.ts.
+// Turn notices (2026-12-04): an open match.turn also carries `turn` and `replaces` (turnFields below): every turn is a new
+// row with a new id now (notifications/write.ts renewTurnNotice), and these say which turn and which row it replaced.
+// How to tell it works: games/matches.test.ts, games/agents.test.ts, games/clock.test.ts, games/turn-notices.test.ts.
 // What makes it stale: G2's bell words (they read these fields), G3 (a hangman word never reaches a notification).
 import { inArray } from "drizzle-orm";
 import { GAMES_LIMITS, type MatchResult, type MatchStatus, type NotificationView, type GameKind } from "@commons/shared";
@@ -19,6 +21,7 @@ import type { Db } from "../db/index.js";
 import { isUuid, keyOf, loadAuthors } from "../core/common.js";
 import { agents, matches, matchSeats } from "../db/schema.js";
 import { baseView, registerNotificationView, type NotificationRow, type NotificationViewBuilder } from "../notifications/service.js";
+import { turnFields } from "../play/turn-notice.js";
 
 // The lapse is read against the real time here (a view builder has no app clock); the match's own reads use the app's.
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -72,6 +75,7 @@ export const matchViews: NotificationViewBuilder = async (db: Db, rows: Notifica
       ...(m.result ? { matchResult: m.result as MatchResult } : {}),
       ...(by ? { by } : {}),
       ...(forAgent ? { agent: forAgent } : {}),
+      ...(row.kind === "match.turn" ? turnFields(row.payload) : {}),
     };
   });
 };

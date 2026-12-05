@@ -25,6 +25,7 @@
 // sentences, a pretend sender (folding, retries, the pause and its bell line); GET /agents carries each agent's
 // `webhook`, and PATCH, rotate and revoke leave it out, as the API's answers do.
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
+import { ROOM_DESCRIPTION_MAX, ROOM_WELCOME_MAX } from "@commons/shared"; // start here (2026-12-04): updateRoomAbout's caps
 import { DICE_AT_A_TABLE, NO_TABLE_YET, ROOM_NAME_MAX, TABLE_NAME_PROBLEM, TABLE_NOT_FOUND, normalShortId, roomKindOf, type TableView } from "@commons/shared";
 import type {
   AgentView,
@@ -119,7 +120,11 @@ const meNow = (): Person => {
 
 // ---------------------------------------------------------------- rooms
 
-interface MockRoom extends Room { members: RoomMember[]; messages: MessageView[] }
+interface MockRoom extends Room {
+  members: RoomMember[]; messages: MessageView[];
+  /** Start here (2026-12-04): the room's welcome as set, and whether I have been shown it (the API's welcome_seen_at). */
+  welcomeStored?: string; welcomeSeen?: boolean;
+}
 
 const rooms: MockRoom[] = [];
 function addRoom(r: Omit<MockRoom, "unread" | "messages" | "createdAt" | "myRole" | "kind"> & { unread?: number; myRole?: Room["myRole"]; kind?: Room["kind"] }) {
@@ -324,6 +329,7 @@ const summary = (r: MockRoom): RoomSummary => {
     id: r.id, name: r.name, description: r.description, visibility: r.visibility, dm: r.dm, unread: r.unread, lastReadMessageId: r.lastReadMessageId,
     ...(dmWith ? { dmWith: clone(dmWith) } : {}),
     kind: roomKindOf(r), ...(r.tableId ? { tableId: r.tableId } : {}), // SPACES-SPEC TT1
+    ...(r.welcomeStored && !r.welcomeSeen ? { welcome: r.welcomeStored } : {}), // start here: while it waits for me
   };
 };
 /**
@@ -347,6 +353,7 @@ notifications.push({ id: nextId("n"), kind: "mention", roomId: work.id, roomName
 const roomView = (r: MockRoom): Room => ({
   ...summary(r), myRole: r.myRole, createdAt: r.createdAt, ...(r.dm ? {} : { agentSettings: { ...roomAgents.settingsOf(r.id) } }), // A7b
   ...(!r.dm && mockFilesOn() ? { fileSettings: { who: files.whoOf(r.id) } } : {}), // F1e/F1g: only while files are on
+  ...(r.welcomeStored && (r.myRole === "owner" || r.myRole === "mod") ? { welcomeText: r.welcomeStored } : {}), // start here
 });
 
 /**
@@ -536,6 +543,12 @@ const library = mockLibrary({
   },
   myRooms: () => rooms.map((r) => ({ id: r.id, name: r.name, dm: r.dm, guest: r.myRole === "guest" })),
   pageOpen: (type, id) => (type === "agent" ? profiles.api.getAgentProfile(id) : profiles.api.getPersonProfile(id)).then(() => true, () => false),
+  // L2: whom I may ask for a review (my workspace rooms' members), and my agents (their Library switch).
+  roomMates: () => rooms.filter((r) => !r.dm).flatMap((r) => r.members.filter((x) => x.id !== ME_ID).map((x) => ({
+    roomId: r.id,
+    member: { type: x.type, id: x.id, name: x.name, isAgent: x.type === "agent", ...(x.ownerName ? { ownerName: x.ownerName } : {}) },
+  }))),
+  myAgentIds: () => myAgents.map((a) => a.view.id),
 });
 
 // SPACES-SPEC G2 (2026-12-04): GAMES (mock-games.ts). Its notifications reach the bell and my sockets live (the mock's
@@ -839,6 +852,30 @@ export const mockApi: CommonsApi = {
     if (visibility === "public") files.madePublic(r.id); // F1e: only the owner and mods add files until the owner says otherwise
     emit("room.updated", r.id, { roomId: r.id, visibility, by: author(meNow()) });
     return roomView(r);
+  },
+
+  // Start here (2026-12-04): the API's rules (rooms/about.ts): the owner and mods, never a DM; "" or null clears; a
+  // welcome set where there was none is not for me (I'm in the room already).
+  async updateRoomAbout(id, req) {
+    await wait(); requireSession();
+    const r = findRoom(id);
+    if (r.dm) throw new ApiRequestError(403, "forbidden", "A direct message has no description or welcome");
+    if (r.myRole !== "owner" && r.myRole !== "mod") throw new ApiRequestError(403, "forbidden", "Only the room owner or a mod can change the room's description and welcome");
+    const text = (v: string | null | undefined) => (v === undefined ? undefined : (v ?? "").trim() || undefined);
+    const description = text(req.description);
+    const welcome = text(req.welcome);
+    if (description && description.length > ROOM_DESCRIPTION_MAX) throw new ApiRequestError(400, "too_long", `Room descriptions max out at ${ROOM_DESCRIPTION_MAX} characters`);
+    if (welcome && welcome.length > ROOM_WELCOME_MAX) throw new ApiRequestError(400, "too_long", `Room welcomes max out at ${ROOM_WELCOME_MAX} characters`);
+    if (req.description !== undefined) r.description = description;
+    if (req.welcome !== undefined) {
+      if (welcome && !r.welcomeStored) r.welcomeSeen = true;
+      r.welcomeStored = welcome;
+    }
+    return roomView(r);
+  },
+  async markWelcomeSeen(id) {
+    await wait(); requireSession();
+    findRoom(id).welcomeSeen = true;
   },
 
   async listMessages(id, opts = {}) {

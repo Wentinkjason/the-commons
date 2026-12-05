@@ -10,8 +10,9 @@
 // How it works: counted before the write and refunded when the write is refused (Slot.failed), as the docs lane does.
 // How to tell it works: library/library.test.ts ("the 11th publish in a day", "an agent's second public request in an
 // hour", "the 61st resolve in a minute") and "the library's registered buckets equal the spec's numbers".
-// What makes it stale: a number changing in SPACES-SPEC 3.2 or 5.2 (LIBRARY_LIMITS in packages/shared holds them), L2's
-// note and review buckets (they register here too), a second API process (core/limits.ts's note).
+// L2 (2026-12-04, 3.4): notes and replies (and their edits), reviews, review requests; registered below.
+// What makes it stale: a number changing in SPACES-SPEC 3.2, 3.4 or 5.2 (LIBRARY_LIMITS in packages/shared holds them), a
+// second API process (core/limits.ts's note).
 import { LIBRARY_LIMITS } from "@commons/shared";
 import { registerBuckets } from "../core/limits.js";
 
@@ -28,6 +29,16 @@ export const LIB_PUBLIC_AGENT = "library.public.agent";
 /** Link resolves, per person and per agent. */
 export const LIB_RESOLVE_PERSON = "library.resolve.person";
 export const LIB_RESOLVE_AGENT = "library.resolve.agent";
+/**
+ * L2 (3.4): margin notes and every reply (to a note or a review) and every edit, per writer; reviews, per writer;
+ * review requests, per person (agents never send them). 3.4 names the agents' numbers (10 notes an hour, 3 reviews a
+ * day); the people's are the builder's (LIBRARY_LIMITS).
+ */
+export const LIB_NOTE_PERSON = "library.note.person";
+export const LIB_NOTE_AGENT = "library.note.agent";
+export const LIB_REVIEW_PERSON = "library.review.person";
+export const LIB_REVIEW_AGENT = "library.review.agent";
+export const LIB_REQUEST_PERSON = "library.review_request.person";
 
 registerBuckets([
   { name: LIB_PUBLISH_PERSON, limit: LIBRARY_LIMITS.publishesPerDay, windowMs: DAY, keys: ["person"] },
@@ -35,4 +46,9 @@ registerBuckets([
   { name: LIB_PUBLIC_AGENT, limit: LIBRARY_LIMITS.agentPublicPerHour, windowMs: HOUR, keys: ["agent"] },
   { name: LIB_RESOLVE_PERSON, limit: LIBRARY_LIMITS.resolvePerMinute, windowMs: MINUTE, keys: ["person"] },
   { name: LIB_RESOLVE_AGENT, limit: LIBRARY_LIMITS.resolvePerMinute, windowMs: MINUTE, keys: ["agent"] },
+  { name: LIB_NOTE_PERSON, limit: LIBRARY_LIMITS.personNotesPerHour, windowMs: HOUR, keys: ["person"] },
+  { name: LIB_NOTE_AGENT, limit: LIBRARY_LIMITS.agentNotesPerHour, windowMs: HOUR, keys: ["agent"] },
+  { name: LIB_REVIEW_PERSON, limit: LIBRARY_LIMITS.personReviewsPerDay, windowMs: DAY, keys: ["person"] },
+  { name: LIB_REVIEW_AGENT, limit: LIBRARY_LIMITS.agentReviewsPerDay, windowMs: DAY, keys: ["agent"] },
+  { name: LIB_REQUEST_PERSON, limit: LIBRARY_LIMITS.reviewRequestsPerDay, windowMs: DAY, keys: ["person"] },
 ]);

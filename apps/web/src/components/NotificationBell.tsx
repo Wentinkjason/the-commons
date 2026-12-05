@@ -21,6 +21,8 @@
 // "sent 3 pictures" (attach/feed-rules.ts).
 // SPACES-SPEC G2 (2026-12-04): the match.* kinds read as matchLine says and open the match; marking read tells the shell
 // (unread-kinds.ts notificationsChanged) so the spine's MOVE mark follows.
+// SPACES-SPEC L2 (2026-12-04): library.note | review | reply | review_request read as libraryLine says; a note opens its
+// paragraph on its version, the others the work's reviews page (libraryHref).
 // 2026-12-04: reads and live notifications racing. A first page read before a live notification keeps it (the reducer's
 // firstPage), only the newest first-page read's answer is used, and a mark-read's count is not taken when a
 // notification came live while the mark was out (the list is read again right after). Test: notification-bell.test.tsx.
@@ -43,6 +45,7 @@ const PAGE = 30;
 function line(n: NotificationView): { who: string; did: string; where: string; text?: string } {
   if (n.kind === "file.removed") return fileRemovedLine(n);
   if (n.kind === "library.publish_request") return publishRequestLine(n); // SPACES-SPEC L1b
+  if (n.kind.startsWith("library.")) return libraryLine(n); // SPACES-SPEC L2
   if (n.kind.startsWith("match.")) return matchLine(n); // SPACES-SPEC G2
   if (n.kind === "agent.webhook_paused") return webhookPausedLine(n); // WEBHOOK-SPEC W2
   const assigned = n.kind === "card.assigned";
@@ -66,6 +69,30 @@ function publishRequestLine(n: NotificationView): { who: string; did: string; wh
   if (n.closed || !n.workId) return { who: "An agent", did: "asked to publish a work that", where: "is gone now" };
   const state = n.requestState && n.requestState !== "waiting" ? ` (${n.requestState})` : "";
   return { who: n.by?.name ?? "Your agent", did: "wants to publish", where: `“${n.workTitle ?? "a work"}” to the whole site${state}` };
+}
+
+/**
+ * SPACES-SPEC L2 (3.4): "Sam noted ¶2 of “The CAIRN memory spec”: <the note>", "Sam reviewed “…” (needs work)", "Sam
+ * replied in “…”: <the reply>", "Sam asked you to review “…”". A click opens the paragraph (a note) or the reviews page.
+ */
+export function libraryLine(n: NotificationView): { who: string; did: string; where: string; text?: string } {
+  if (n.closed || !n.workId) return { who: "A Library work", did: "you", where: "can't open now" };
+  const who = n.by?.name ?? "Someone";
+  const title = `“${n.workTitle ?? "a work"}”`;
+  if (n.kind === "library.review_request") {
+    const state = n.reviewRequestState && n.reviewRequestState !== "waiting" ? ` (${n.reviewRequestState})` : "";
+    return { who, did: "asked you to review", where: `${title}${state}` };
+  }
+  if (n.kind === "library.review") return { who, did: "reviewed", where: `${title}${n.verdict ? ` (${n.verdict.replace("_", " ")})` : ""}`, text: n.excerpt };
+  if (n.kind === "library.note") return { who, did: `noted ¶${n.block?.slice(2) ?? "?"} of`, where: title, text: n.excerpt };
+  return { who, did: "replied in", where: title, text: n.excerpt };
+}
+
+/** Where a Library notice opens: a note's paragraph on its version, else the reviews page. */
+export function libraryHref(n: NotificationView): string | null {
+  if (n.closed || !n.workId) return null;
+  if (n.noteId && n.workVersion && n.block) return `/library/${n.workId}/v${n.workVersion}#${n.block}`;
+  return `/library/${n.workId}/reviews`;
 }
 
 /**
@@ -178,6 +205,11 @@ export function NotificationBell({ meId }: { meId: string }) {
     if (n.kind === "library.publish_request" && n.workId && !n.closed) {
       setOpen(false);
       nav(`/library/${n.workId}`); // L1b: APPROVE / DECLINE on the work's page
+      return;
+    }
+    if (n.kind.startsWith("library.") && libraryHref(n)) {
+      setOpen(false);
+      nav(libraryHref(n)!); // L2: the paragraph, or the reviews page
       return;
     }
     if (n.kind.startsWith("match.") && n.matchId && !n.closed) {

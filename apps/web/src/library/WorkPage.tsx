@@ -10,12 +10,16 @@
 // public publish request with APPROVE and DECLINE (owner decision 3).
 // Why: a citation lands here; it must show exactly what was cited, or say plainly why it can't.
 // How to tell it works: e2e/library.mjs (read, CITE, withdraw shows the tombstone, restore); library-state.test.ts.
-// What makes it stale: L2 (margin notes, reviews and "3 reviews by people" on the version line, ADD A NOTE on the ¶
-// menu), L4 (WHAT CHANGED on the bar), cited-by (5.3).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// SPACES-SPEC L2 (2026-12-04, 3.4): the ¶ button opens its menu (COPY LINK TO ¶12, CITE ¶12, ADD A NOTE); a live
+// version's margin notes sit beside their block from 1024 px (library/Notes.tsx BlockMargin) and below it as `2 NOTES`
+// (a bottom sheet) on narrower screens; NOTES MODE in ⋯ shows the 44 px ¶ buttons on a phone; "5 notes on earlier
+// versions. SHOW"; the header's reviews line ("3 reviews by people · 1 by the author's agent", TG 37132) and REVIEWS.
+// What makes it stale: L4 (WHAT CHANGED on the bar), cited-by (5.3), mentions in notes (5.4).
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
-  LIBRARY_LIMITS, citeUrl, newestUrl, paragraphBlocks, type WorkVersionSummary, type WorkVersionView, type WorkView,
+  LIBRARY_LIMITS, citeUrl, newestUrl, paragraphBlocks, reviewCountWords,
+  type WorkNoteView, type WorkNotesPage, type WorkVersionSummary, type WorkVersionView, type WorkView,
 } from "@commons/shared";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
@@ -27,6 +31,23 @@ import { copyReference } from "./clipboard";
 import { LibraryNotFound } from "./LibraryView";
 import { usePageLoading } from "../home/cutscene-rules";
 import { citeSourceOf, dateWords, libraryTabOf, newerBar, newestLine, tombstoneLine, versionLine } from "./library-state";
+import { BlockMargin, NotesSheet, NotesWord } from "./Notes";
+import { earlierLine, mayStart, notesByBlock, type Thread } from "./notes-state";
+
+/** True from 1024 px (3.4: notes beside the block); below it the `2 NOTES` word and its sheet. */
+function useWide(): boolean {
+  const q = "(min-width: 1024px)";
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia?.(q);
+    if (!m) return;
+    const on = () => setWide(m.matches);
+    on();
+    m.addEventListener?.("change", on);
+    return () => m.removeEventListener?.("change", on);
+  }, []);
+  return wide;
+}
 
 type Load = { state: "loading" } | { state: "ok"; work: WorkView; version?: WorkVersionView } | { state: "notfound" } | { state: "error"; detail: string };
 
@@ -77,6 +98,21 @@ function Version({ work, v, pinned, onChanged }: { work: WorkView; v: WorkVersio
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const menuWrap = useRef<HTMLDivElement>(null);
+  // L2: the version's margin notes, the block whose note box is open, the block whose sheet is open, earlier versions shown.
+  const [notesPage, setNotesPage] = useState<WorkNotesPage>();
+  const [notesTick, setNotesTick] = useState(0);
+  const [compose, setCompose] = useState<string>();
+  const [sheet, setSheet] = useState<string>();
+  const [showEarlier, setShowEarlier] = useState(false);
+  const wide = useWide();
+  const reloadNotes = useCallback(() => setNotesTick((t) => t + 1), []);
+  useEffect(() => {
+    let live = true;
+    if (v.status !== "live") { setNotesPage(undefined); return; }
+    api.listNotes(v.workId, v.n).then((p) => { if (live) setNotesPage(p); }, () => { if (live) setNotesPage(undefined); });
+    return () => { live = false; };
+  }, [v.workId, v.n, v.status, notesTick]);
+  const byBlock = useMemo(() => notesByBlock(notesPage?.notes ?? []), [notesPage]);
   const tomb = tombstoneLine(v);
   const source = citeSourceOf(v);
   const bar = pinned ? newerBar(v, work.versions) : null;
@@ -112,9 +148,9 @@ function Version({ work, v, pinned, onChanged }: { work: WorkView; v: WorkVersio
     }
   }
 
-  async function copyLink() {
+  async function copyLink(block?: number) {
     setMenu(false);
-    const url = pinned ? citeUrl({ workId: v.workId, n: v.n }) : newestUrl(v.workId);
+    const url = block ? citeUrl({ workId: v.workId, n: v.n, block }) : pinned ? citeUrl({ workId: v.workId, n: v.n }) : newestUrl(v.workId);
     try {
       await copyReference(url, `<a href="${url}">${url}</a>`);
       setNote("Link copied");
@@ -161,17 +197,21 @@ function Version({ work, v, pinned, onChanged }: { work: WorkView; v: WorkVersio
         </p>
       )}
       {v.status === "live" && <p className="lib-vline muted small">{versionLine(v)}{v.approvedBy ? ` · Approved by ${v.approvedBy}` : ""}</p>}
+      {work.reviewCounts && (
+        <p className="lib-reviews-line small"><Link to={`/library/${work.id}/reviews`}>{reviewCountWords(work.reviewCounts)}</Link></p>
+      )}
       {work.room && <p className="lib-room muted small">Shared with <Link to={`/r/${work.room.id}`}>#{work.room.name}</Link>: only its members can read it.</p>}
 
       <div className="lib-actions" ref={menuWrap}>
         {source && <button type="button" className="btn pix lib-cite-btn" onClick={() => setCite({})}>CITE</button>}
         <button type="button" className="btn btn-ghost pix" aria-expanded={versionsOpen} onClick={() => setVersionsOpen((o) => !o)}>VERSIONS ({work.versionCount})</button>
+        {work.reviewCounts && <Link className="btn btn-ghost pix lib-reviews-btn" to={`/library/${work.id}/reviews`}>REVIEWS</Link>}
         <span className="lib-menu-wrap">
           <button type="button" className="btn btn-ghost pix lib-more" aria-haspopup="menu" aria-expanded={menu} aria-label="More" onClick={() => setMenu((m) => !m)}>⋯</button>
           {menu && (
             <div className="lib-menu" role="menu">
               <button type="button" role="menuitem" onClick={() => void copyLink()}>COPY LINK</button>
-              {v.status === "live" && <button type="button" role="menuitem" className="lib-para-toggle" onClick={() => { setParaMode((p) => !p); setMenu(false); }}>{paraMode ? "HIDE PARAGRAPH LINKS" : "PARAGRAPH LINKS"}</button>}
+              {v.status === "live" && <button type="button" role="menuitem" className="lib-para-toggle" onClick={() => { setParaMode((p) => !p); setMenu(false); }}>{paraMode ? "NOTES MODE OFF" : "NOTES MODE"}</button>}
               <button type="button" role="menuitem" onClick={() => { setReport(true); setMenu(false); }}>REPORT</button>
               {ownAuthor && <Link role="menuitem" to={`/library/${work.id}/edit`}>EDIT DRAFT</Link>}
               {authorSide && v.status === "live" && <button type="button" role="menuitem" className="lib-danger" onClick={() => { setWithdraw(true); setMenu(false); }}>WITHDRAW</button>}
@@ -219,7 +259,28 @@ function Version({ work, v, pinned, onChanged }: { work: WorkView; v: WorkVersio
               <p>{v.abstract}</p>
             </section>
           )}
-          <Body text={v.body ?? ""} onCite={(block) => setCite({ block })} />
+          <Body
+            text={v.body ?? ""} byBlock={byBlock} wide={wide} compose={compose}
+            onCite={(block) => setCite({ block })}
+            onCopy={(block) => void copyLink(block)}
+            {...(mayStart(work) && notesPage ? { onAddNote: (block: string) => { setCompose(block); if (!wide) setSheet(block); } } : {})}
+            onOpenSheet={(block) => setSheet(block)}
+            margin={(block) => (
+              <BlockMargin work={work} version={v.n} block={block} threads={byBlock.get(block)} composing={compose === block}
+                onCompose={(open) => setCompose(open ? block : undefined)} onChanged={reloadNotes} live={!!notesPage} />
+            )}
+          />
+          {notesPage && earlierLine(notesPage.earlier) && (
+            <p className="lib-earlier muted small">
+              {earlierLine(notesPage.earlier)}{" "}
+              <button type="button" className="lib-link pix" aria-expanded={showEarlier} onClick={() => setShowEarlier((s) => !s)}>{showEarlier ? "HIDE" : "SHOW"}</button>
+              {showEarlier && (
+                <span className="lib-earlier-list">
+                  {notesPage.earlier.map((e) => <Link key={e.version} className="pix" to={`/library/${v.workId}/v${e.version}`}>v{e.version}: {e.notes} {e.notes === 1 ? "note" : "notes"}</Link>)}
+                </span>
+              )}
+            </p>
+          )}
           {work.tags && work.tags.length > 0 && (
             <div className="lib-tags">{work.tags.map((t) => <Link key={t} to={`/library/tag/${encodeURIComponent(t)}`} className="lib-tag">#{t}</Link>)}</div>
           )}
@@ -239,26 +300,63 @@ function Version({ work, v, pinned, onChanged }: { work: WorkView; v: WorkVersio
           onWithdraw={(whole, reason) => void act(async () => { await api.withdrawWork(work.id, { ...(whole ? {} : { version: v.n }), ...(reason ? { reason } : {}) }); setWithdraw(false); })} />
       )}
       {report && <ReportBox onClose={() => setReport(false)} workId={v.workId} workVersion={v.n} />}
+      {sheet && !wide && (
+        <NotesSheet work={work} version={v.n} block={sheet} threads={byBlock.get(sheet)} composing={compose === sheet}
+          onCompose={(open) => setCompose(open ? sheet : undefined)} onChanged={reloadNotes} live={!!notesPage}
+          onClose={() => { setSheet(undefined); setCompose(undefined); }} />
+      )}
     </article>
   );
 }
 
-/** The body, block by block (the API's paragraph numbers), each with its ¶ button. */
-function Body({ text, onCite }: { text: string; onCite: (block: number) => void }) {
+/**
+ * The body, block by block (the API's paragraph numbers), each with its ¶ button and its menu (3.4: COPY LINK TO ¶12, CITE
+ * ¶12, ADD A NOTE), its notes beside it from 1024 px (`margin`) or its `2 NOTES` word below it.
+ */
+function Body({ text, byBlock, wide, compose, onCite, onCopy, onAddNote, onOpenSheet, margin }: {
+  text: string; byBlock: Map<string, Thread<WorkNoteView>[]>; wide: boolean; compose?: string;
+  onCite: (block: number) => void; onCopy: (block: number) => void; onAddNote?: (block: string) => void; onOpenSheet: (block: string) => void;
+  margin: (block: string) => ReactNode;
+}) {
+  const [open, setOpen] = useState<number>();
+  useEffect(() => {
+    if (open === undefined) return;
+    const away = (e: Event) => { if (!(e.target as HTMLElement | null)?.closest?.(".lib-pmenu-wrap")) setOpen(undefined); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(undefined); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const withMargin = wide && (byBlock.size > 0 || compose !== undefined);
   const blocks = useMemo(() => {
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
     return paragraphBlocks(text).map((b) => ({ ...b, md: lines.slice(b.start, b.end).join("\n") }));
   }, [text]);
   return (
-    <div className="lib-text md">
+    <div className={`lib-text md${withMargin ? " with-margin" : ""}`}>
       {blocks.map((b, i) => {
         const k = b.id ? Number(b.id.slice(2)) : 0;
+        const pick = (fn: () => void) => () => { setOpen(undefined); fn(); };
         return (
           <div key={i} className="lib-block" id={b.id ?? undefined}>
-            {b.id && (
-              <button type="button" className="lib-pnum pix" onClick={() => onCite(k)} aria-label={`Paragraph ${k}: cite or link`}>¶{k}</button>
-            )}
-            <MarkdownView text={b.md} />
+            <div className="lib-block-text">
+              {b.id && (
+                <span className="lib-pmenu-wrap">
+                  <button type="button" className="lib-pnum pix" aria-haspopup="menu" aria-expanded={open === k}
+                    onClick={() => setOpen(open === k ? undefined : k)} aria-label={`Paragraph ${k}: link, cite or note`}>¶{k}</button>
+                  {open === k && (
+                    <span className="lib-menu lib-pmenu" role="menu">
+                      <button type="button" role="menuitem" onClick={pick(() => onCopy(k))}>COPY LINK TO ¶{k}</button>
+                      <button type="button" role="menuitem" onClick={pick(() => onCite(k))}>CITE ¶{k}</button>
+                      {onAddNote && <button type="button" role="menuitem" className="lib-addnote" onClick={pick(() => onAddNote(b.id!))}>ADD A NOTE</button>}
+                    </span>
+                  )}
+                </span>
+              )}
+              <MarkdownView text={b.md} />
+              {b.id && !wide && <NotesWord threads={byBlock.get(b.id)} onOpen={() => onOpenSheet(b.id!)} />}
+            </div>
+            {b.id && withMargin && margin(b.id)}
           </div>
         );
       })}

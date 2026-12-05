@@ -67,6 +67,11 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   // refuses any change to it anyway).
   flip("works", "author"),
   keep("work_versions", "published_by"),
+  // SPACES-SPEC L2 (migration <n>_library_notes): a note's or a review's writer is who wrote it (flip, as card_comments'
+  // author); the member a review request asks is who they are (flip, as match_seats' member).
+  flip("work_notes", "author"),
+  flip("work_reviews", "author"),
+  flip("work_review_requests", "member"),
   // GAMES (SPACES-SPEC 4b.4, G1; migration <n>_games). Who made the challenge and who sits in a seat are who they are
   // (flip, as room_members); a move names its seat by number, never a member, so match_moves has no pair.
   flip("matches", "created_by"),
@@ -81,4 +86,9 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   keep("table_seats", "seated_by"),
   flip("table_turns", "member"),
   flip("table_recap_seen", "member"),
+  // FORUMS (SPACES-SPEC 4, F1; migration <n>_forums). Who started a thread, wrote a post or follows a thread is who they
+  // are (flip, as card_comments' author and room_members); a thread's lines name no one.
+  flip("forum_threads", "author"),
+  flip("forum_posts", "author"),
+  flip("forum_follows", "member"),
 ];

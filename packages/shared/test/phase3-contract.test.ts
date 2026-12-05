@@ -24,7 +24,10 @@ describe("Phase 3 contract (C0b)", () => {
     // match.*: SPACES-SPEC G1 (games-contract in games.test.ts).
     expect([...NOTIFICATION_KINDS].sort()).toEqual([
       "agent.webhook_paused", // WEBHOOK-SPEC W1 (2026-12-04): an owner's agent's webhook paused
-      "card.assigned", "card.comment", "card.mention", "file.removed", "library.publish_request", "match.agent_challenge", "match.agent_sent",
+      "card.assigned", "card.comment", "card.mention", "file.removed",
+      "forum.mention", "forum.reply", // SPACES-SPEC F1 (2026-12-04): the forums' two kinds (forums.test.ts)
+      "library.note", "library.publish_request", "library.reply", "library.review", "library.review_request", // SPACES-SPEC L2 (2026-12-04)
+      "match.agent_challenge", "match.agent_sent",
       "match.challenge", "match.finished", "match.turn", "mention", "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
     ]); // match.agent_sent: TG 37126 (2026-12-04), an owner's agent sent a challenge
     expect([...SYSTEM_LINE_KINDS].sort()).toEqual([

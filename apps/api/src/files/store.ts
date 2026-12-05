@@ -45,7 +45,10 @@ export interface FileStore {
   get(key: string): Promise<StoredObject | null>;
   /** Delete the object. A missing key is fine (a second delete is a no-op). */
   delete(key: string): Promise<void>;
-  /** Move an object to another key (a hold, a release). A missing source whose destination exists is fine (done before). */
+  /**
+   * Move an object to another key (a hold, a release). A missing source whose destination exists is fine (done before).
+   * Durable when it returns (the local store flushes both folders after the rename, since 2026-12-04).
+   */
   move(from: string, to: string): Promise<void>;
   exists(key: string): Promise<boolean>;
   /** Every key under `prefix` (a key prefix such as "f/" or "f/ab/"), in no promised order. */

@@ -232,7 +232,9 @@ function WorkLine({ w }: { w: WorkSummary }) {
   return (
     <li className="profile-work" data-work={w.id}>
       <Link to={`/library/${w.id}`} className="profile-work-title">{w.title}</Link>
-      <span className="muted small"> · {KIND_WORDS[w.kind]} · {w.versionCount === 1 ? "1 version" : `${w.versionCount} versions`} · {dateWords(w.publishedAt)}</span>
+      <span className="muted small"> · {KIND_WORDS[w.kind]} · {w.versionCount === 1 ? "1 version" : `${w.versionCount} versions`} · {dateWords(w.publishedAt)}
+        {/* SPACES-SPEC L2 (3.5): "3 reviews", by people only (rule 4). */}
+        {w.reviews ? ` · ${w.reviews} ${w.reviews === 1 ? "review" : "reviews"}` : ""}</span>
       {w.room && <span className="tag pix profile-room-tag">#{w.room.name}</span>}
     </li>
   );

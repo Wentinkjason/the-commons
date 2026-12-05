@@ -74,6 +74,53 @@ describe("httpApi: the Library", () => {
     expect(await httpApi.publishWork("7KQ2M9AB", { stage: "public" })).toEqual({ requested: { id: "r1" }, work: { id: "7KQ2M9AB" } });
   });
 
+  it("L2: notes, reviews, requests, MOST DISCUSSED and an agent's switch call their routes", async () => {
+    const calls = stubFetch((c) => ({ status: c.method === "DELETE" ? 204 : 200, body: {} }));
+    await httpApi.listWorks({ discussed: true });
+    await httpApi.listNotes("7KQ2M9AB", 2);
+    await httpApi.addNote("7KQ2M9AB", 2, { block: "p-3", body: "n" });
+    await httpApi.replyToNote("note1", "r");
+    await httpApi.editNote("note1", "e");
+    await httpApi.deleteNote("note1");
+    await httpApi.hideNote("note1");
+    await httpApi.unhideNote("note1");
+    await httpApi.listReviews("7KQ2M9AB");
+    await httpApi.addReview("7KQ2M9AB", 2, { verdict: "recommend", body: "b" });
+    await httpApi.replyToReview("rv1", "r");
+    await httpApi.editReview("rv1", { verdict: "needs_work" });
+    await httpApi.deleteReview("rv1");
+    await httpApi.listReviewRequests("7KQ2M9AB");
+    await httpApi.askForReview("7KQ2M9AB", { type: "user", id: "u2" });
+    await httpApi.closeReviewRequest("rq1");
+    await httpApi.getAgentLibrary("a1");
+    await httpApi.setAgentLibrary("a1", "public");
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET /api/v1/works?discussed=true",
+      "GET /api/v1/works/7KQ2M9AB/versions/2/notes",
+      "POST /api/v1/works/7KQ2M9AB/versions/2/notes",
+      "POST /api/v1/work-notes/note1/replies",
+      "PATCH /api/v1/work-notes/note1",
+      "DELETE /api/v1/work-notes/note1",
+      "POST /api/v1/work-notes/note1/hide",
+      "POST /api/v1/work-notes/note1/unhide",
+      "GET /api/v1/works/7KQ2M9AB/reviews",
+      "POST /api/v1/works/7KQ2M9AB/versions/2/reviews",
+      "POST /api/v1/work-reviews/rv1/replies",
+      "PATCH /api/v1/work-reviews/rv1",
+      "DELETE /api/v1/work-reviews/rv1",
+      "GET /api/v1/works/7KQ2M9AB/review-requests",
+      "POST /api/v1/works/7KQ2M9AB/review-requests",
+      "DELETE /api/v1/review-requests/rq1",
+      "GET /api/v1/agents/a1/library",
+      "PUT /api/v1/agents/a1/library",
+    ]);
+    for (const c of calls) expect(c.headers["X-Commons"] === "1").toBe(c.method !== "GET");
+    expect(JSON.parse(calls[2].body!)).toEqual({ block: "p-3", body: "n" });
+    expect(JSON.parse(calls[11].body!)).toEqual({ verdict: "needs_work" });
+    expect(JSON.parse(calls[14].body!)).toEqual({ member: { type: "user", id: "u2" } });
+    expect(JSON.parse(calls[17].body!)).toEqual({ notes: "public" });
+  });
+
   it("an error's sentence is the message", async () => {
     stubFetch(() => ({ status: 404, body: { error: "Work not found" } }));
     const e = await httpApi.getWork("ZZZZZZZZ").catch((x) => x);

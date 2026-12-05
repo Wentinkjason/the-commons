@@ -16,7 +16,9 @@
 // (published_at in microseconds, work id), base64url; an unknown cursor is 400.
 // How to tell it works: library/lists.test.ts (shelf, room works only to members with the room's name, search by word,
 // stem, author name and tag, cursor pages, mine, member pages for restricted profiles, the 404 twins with the same SQL).
-// What makes it stale: MOST DISCUSSED (L2's notes and reviews), a new stage or status, the profile rule changing
+// SPACES-SPEC L2 (2026-12-04): every line carries `reviews` (by people), and `discussed=1` is MOST DISCUSSED THIS WEEK
+// (discussedJoin below: people's notes and reviews in 7 days, never an agent's, never the author side's).
+// What makes it stale: a new stage or status, the profile rule changing
 // (profiles/service.ts personAllowed and agentProfile's rule are mirrored here), FRIENDS-SPEC's "friends" sharing.
 import { sql, type SQL } from "drizzle-orm";
 import {
@@ -25,6 +27,7 @@ import {
 } from "@commons/shared";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, keyOf, loadAuthors, type Ctx } from "../core/common.js";
+import { nowOf } from "../core/clock.js";
 import { parseAvatar } from "../accounts/avatar.js";
 import { PROFILE_NOT_FOUND, inAnyRoom, ownerOfViewer, personAllowed, viewerGroupRooms } from "../profiles/service.js";
 import { workVisibleSql } from "./access.js";
@@ -39,15 +42,37 @@ interface ListRow {
   latest_version: number; room_id: string | null; room_name: string | null; member_id: string | null;
   n: number; title: string; published_at: string | Date; pub_us: string | number;
   deleted_at: unknown; removed_at: unknown; withdrawn_at: unknown;
+  /** L2: reviews by people (top-level, not deleted); MOST DISCUSSED's count. */
+  reviews?: number | string; discussion?: number | string;
 }
 
+/** L2 (3.5 "3 reviews"): a work's reviews by people, as a column of every list (rule 4: agents' never counted as people's). */
+const REVIEWS_COLUMN = sql`(select count(*)::int from work_reviews rv
+  where rv.work_id = w.id and rv.reply_to is null and rv.deleted_at is null and rv.author_type = 'user') as reviews`;
+
+/**
+ * L2, MOST DISCUSSED THIS WEEK (3.3): notes and reviews, replies too, written since `since` by PEOPLE who aren't the work's
+ * accountable person (the author, or an agent author's owner), not deleted, notes not hidden. No agent's count (3.3), the
+ * author's own agents' included (TG 37132). A LATERAL count per listed work; a work with none isn't listed.
+ */
+const discussedJoin = (since: string) => sql`
+    join lateral (
+      select count(*)::int as n from (
+        select author_type, author_owner_id from work_notes
+          where work_id = w.id and created_at >= ${since}::timestamptz and deleted_at is null and hidden_at is null
+        union all
+        select author_type, author_owner_id from work_reviews
+          where work_id = w.id and created_at >= ${since}::timestamptz and deleted_at is null
+      ) x where x.author_type = 'user' and x.author_owner_id <> w.owner_user_id
+    ) d on d.n > 0`;
+
 /** The SELECT every list shares; `where` adds its filters, `order` and `limit` close it. */
-function listSql(viewer: Actor, where: SQL, limit: number, cursor?: { us: bigint; id: string }): SQL {
+function listSql(viewer: Actor, where: SQL, limit: number, cursor?: { us: bigint; id: string }, discussedSince?: string): SQL {
   return sql`
     select w.id, w.short_id, w.stage, w.kind, w.tags, w.author_type, w.author_id, w.latest_version, w.room_id,
       r.name as room_name, rm.member_id, v.n, v.title, v.published_at,
       (extract(epoch from v.published_at) * 1000000)::bigint as pub_us,
-      w.deleted_at, w.removed_at, w.withdrawn_at
+      w.deleted_at, w.removed_at, w.withdrawn_at, ${REVIEWS_COLUMN}${discussedSince ? sql`, d.n as discussion` : sql``}
     from works w
     left join rooms r on r.id = w.room_id and r.deleted_at is null
     left join room_members rm on rm.room_id = r.id and rm.member_type = ${viewer.type} and rm.member_id = ${viewer.id}
@@ -56,11 +81,12 @@ function listSql(viewer: Actor, where: SQL, limit: number, cursor?: { us: bigint
       where v.work_id = w.id and v.withdrawn_at is null and v.erased_at is null
       order by v.n desc limit 1
     ) v on true
+    ${discussedSince ? discussedJoin(discussedSince) : sql``}
     where w.deleted_at is null and w.removed_at is null and w.withdrawn_at is null
       and ${workVisibleSql("w", "rm", viewer)}
       ${where}
       ${cursor ? sql`and ((extract(epoch from v.published_at) * 1000000)::bigint, w.id) < (${cursor.us.toString()}::bigint, ${cursor.id}::uuid)` : sql``}
-    order by v.published_at desc, w.id desc
+    order by ${discussedSince ? sql`d.n desc, ` : sql``}v.published_at desc, w.id desc
     limit ${limit}`;
 }
 
@@ -79,6 +105,8 @@ async function summaries(ctx: Ctx, rows: ListRow[], viewer: Actor): Promise<Work
     return {
       id: r.short_id, stage: r.stage as WorkStage, status: "live" as WorkStatus, kind: r.kind as WorkKind, title: r.title, author,
       tags: r.tags, versionCount: Number(r.latest_version), version: Number(r.n), publishedAt: iso(r.published_at), ...(room ? { room } : {}),
+      ...(Number(r.reviews ?? 0) > 0 ? { reviews: Number(r.reviews) } : {}),
+      ...(r.discussion !== undefined && r.discussion !== null ? { discussion: Number(r.discussion) } : {}),
     };
   });
 }
@@ -92,13 +120,19 @@ function decodeCursor(raw: string): { us: bigint; id: string } {
 
 const STAGES = ["draft", "room", "public"] as const;
 
-export interface ListQuery { q?: string; tag?: string; author?: string; stage?: string; cursor?: string; limit?: number; mine?: boolean }
+export interface ListQuery { q?: string; tag?: string; author?: string; stage?: string; cursor?: string; limit?: number; mine?: boolean; discussed?: boolean }
 
 /** GET /works. */
 export async function listWorks(ctx: Ctx, viewer: Actor, query: ListQuery): Promise<WorksPage> {
   const limit = Math.min(query.limit ?? LIBRARY_LIMITS.pageDefault, LIBRARY_LIMITS.pageMax);
   if (query.stage !== undefined && !(STAGES as readonly string[]).includes(query.stage)) throw new HttpError(400, S.badStage);
   if (query.mine || query.stage === "draft") return mineList(ctx, viewer, query.stage);
+  if (query.discussed) {
+    // L2: MOST DISCUSSED THIS WEEK, one page of the top few, no cursor (the other filters don't apply).
+    const since = new Date(nowOf(ctx).getTime() - LIBRARY_LIMITS.discussedDays * 86_400_000).toISOString();
+    const rows = rowsOf<ListRow>(await ctx.db.execute(listSql(viewer, sql``, LIBRARY_LIMITS.discussedMax, undefined, since)));
+    return { works: await summaries(ctx, rows, viewer), ...noticeFor(viewer) };
+  }
   const filters: SQL[] = [];
   if (query.stage) filters.push(sql`and w.stage = ${query.stage}`);
   if (query.tag !== undefined) filters.push(sql`and ${query.tag.toLowerCase()} = any(w.tags)`);
@@ -130,7 +164,7 @@ async function mineList(ctx: Ctx, viewer: Actor, stage?: string): Promise<WorksP
   const rows = rowsOf<ListRow & { draft_title: string }>(await ctx.db.execute(sql`
     select w.id, w.short_id, w.stage, w.kind, w.tags, w.author_type, w.author_id, w.latest_version, w.room_id, w.draft_title,
       r.name as room_name, ${viewer.id}::uuid as member_id, v.n, v.title, coalesce(v.published_at, w.updated_at) as published_at,
-      0 as pub_us, w.deleted_at, w.removed_at, w.withdrawn_at
+      0 as pub_us, w.deleted_at, w.removed_at, w.withdrawn_at, ${REVIEWS_COLUMN}
     from works w
     left join rooms r on r.id = w.room_id and r.deleted_at is null
     left join lateral (

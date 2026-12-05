@@ -271,6 +271,25 @@ describe("every timestamp column a write fills comes from the app clock", () => 
     tick();
     const fromTemplate = ok(await owner.req("POST", `rooms/${roomId}/boards`, { name: "Clock Build", template: "plan-a-build" }), 201).json() as BoardView;
     expect(fromTemplate.cards.map((c) => Date.parse(c.createdAt))).toEqual(Array(6).fill(t));
+    // SPACES-SPEC F1 (2026-12-04): the forums. The seed categories (written at start), a thread naming someone with a
+    // site link (its post, a mention, link_refs), replies (their follows), an edit (its revision), a delete, a moderator's
+    // hide, lock and pin (their lines), a category made, and a second thread deleted (the owner is a site admin by now).
+    tick();
+    const thread = ok(await owner.req("POST", "forums/c/general/threads", {
+      title: "Clock thread", body: `on the clock, @${friend.name}: https://koinon.place/forums/t/ABCDEFGH`,
+    }), 201).json() as { id: string; posts: { id: string }[] };
+    tick();
+    const goneReply = ok(await friend.req("POST", `forums/t/${thread.id}/posts`, { body: "soon deleted", quote: 1 }), 201).json() as { id: string };
+    t += 11_000; // a person's posts in one thread are 10 seconds apart
+    const hiddenPost = ok(await friend.req("POST", `forums/t/${thread.id}/posts`, { body: "soon hidden" }), 201).json() as { id: string };
+    ok(await owner.req("PATCH", `forums/posts/${thread.posts[0].id}`, { body: "on the clock, edited: https://koinon.place/forums/t/ABCDEFGH" }));
+    ok(await friend.req("DELETE", `forums/posts/${goneReply.id}`), 204);
+    tick();
+    ok(await owner.req("POST", `admin/forums/posts/${hiddenPost.id}/hide`, { reason: "on the clock" }));
+    ok(await owner.req("PATCH", `admin/forums/t/${thread.id}`, { locked: true, pinned: true }));
+    ok(await owner.req("POST", "admin/forums/categories", { slug: "clock-talk", name: "CLOCK TALK" }), 201);
+    const doomedThread = ok(await friend.req("POST", "forums/c/general/threads", { title: "Clock thread, deleted", body: "gone" }), 201).json() as { id: string };
+    ok(await owner.req("DELETE", `admin/forums/t/${doomedThread.id}`), 204);
     // A room deleted (parked members), an agent deleted (its name held 30 days), a login and a logout.
     tick();
     const doomed = ok(await owner.req("POST", "rooms", { name: "Doomed Clock Room" }), 201).json();
@@ -314,7 +333,13 @@ describe("every timestamp column a write fills comes from the app clock", () => 
       "card_comments.created_at", "card_comments.deleted_at", "card_comments.edited_at",
       "card_events.at", "cards.archived_at", "cards.created_at",
       "cards.updated_at",
+      // SPACES-SPEC F1 (2026-12-04): the forums' columns, the seed categories' included.
+      "forum_categories.created_at", "forum_categories.updated_at", "forum_follows.at", "forum_post_revisions.replaced_at",
+      "forum_posts.created_at", "forum_posts.deleted_at", "forum_posts.edited_at", "forum_posts.hidden_at", "forum_thread_lines.at",
+      "forum_threads.created_at", "forum_threads.deleted_at", "forum_threads.last_post_at", "forum_threads.locked_at",
+      "forum_threads.pinned_at",
       "invites.expires_at",
+      "link_refs.created_at", // SPACES-SPEC F1: a forum post's site links
       "message_revisions.replaced_at",
       "messages.created_at", "messages.deleted_at", "messages.edited_at",
       "name_keys.free_at",

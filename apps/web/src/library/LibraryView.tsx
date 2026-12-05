@@ -8,8 +8,10 @@
 // people could come and see them". A room-stage work shows on the shelf only to that room's members, marked with the
 // room's name (the API decides; this page draws what it answers).
 // How to tell it works: e2e/library.mjs (shelf, mine, the writer, a version, at 390 and 1440, real API and mock).
-// What makes it stale: MOST DISCUSSED (needs L2's notes and reviews), `/library/:wid/v<n>/changes` (L4) and
-// `/library/:wid/reviews` (L2): both are the not-found block until then.
+// SPACES-SPEC L2 (2026-12-04): `/library/:wid/reviews` (ReviewsPage.tsx), MOST DISCUSSED THIS WEEK on the shelf and as
+// `/library/discussed` (people's notes and reviews in 7 days; never an agent's, never the author's), and "3 reviews" (by
+// people) on every list line.
+// What makes it stale: `/library/:wid/v<n>/changes` (L4: the not-found block until then).
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { KIND_WORDS, type Me, type WorkSummary, type WorksPage } from "@commons/shared";
@@ -18,6 +20,7 @@ import { MenuButton } from "../components/Spine";
 import { NotificationBell } from "../components/NotificationBell";
 import { WorkPage } from "./WorkPage";
 import { WorkWriter } from "./WorkWriter";
+import { ReviewsPage } from "./ReviewsPage"; // L2
 import { dateWords, libraryTabOf, stageWords, versionParam } from "./library-state";
 import { usePageLoading } from "../home/cutscene-rules"; // cutscenes (2026-12-04): each page says while its first data is out
 import "../components/Docs.css"; // .md, the docs preview's Markdown look, for the reader and the writer's preview
@@ -37,6 +40,7 @@ export function LibraryList({ onNavigate }: { onNavigate?: () => void }) {
       {USE_MOCK && <span className="mock-tag pix" title="Running against the in-browser mock API">MOCK API</span>}
       <div className="roomgroup">
         {item("/library", "NEW")}
+        {item("/library/discussed", "MOST DISCUSSED")}
         {item("/library/mine", "MY WORKS")}
       </div>
       <Link to="/library/new" className="newroom-btn pix lib-write-link" onClick={onNavigate}>+ WRITE A WORK</Link>
@@ -63,7 +67,9 @@ export function LibraryView({ me, onOpenRooms }: { me?: Me; onOpenRooms: () => v
   if (pathname === "/library" || pathname === "/library/") body = <Shelf key="shelf" />;
   else if (tag !== undefined) { body = <Shelf key={`tag-${tag}`} tag={tag} />; title = `#${tag}`; }
   else if (pathname === "/library/mine") { body = <MyWorks />; title = "MY WORKS"; }
+  else if (pathname === "/library/discussed") { body = <Discussed />; title = "MOST DISCUSSED"; }
   else if (pathname === "/library/new" || /\/edit\/?$/.test(pathname)) body = <WorkWriter wid={pathname === "/library/new" ? undefined : wid} me={me} />;
+  else if (wid && ver === "reviews") { body = <ReviewsPage key={`${wid}/reviews`} wid={wid} />; title = "REVIEWS"; }
   else if (wid && ver === undefined) body = <WorkPage key={wid} wid={wid} />;
   else if (wid && versionParam(ver) !== null) body = <WorkPage key={`${wid}/${ver}`} wid={wid} n={versionParam(ver)!} />;
   else body = <LibraryNotFound />;
@@ -93,6 +99,8 @@ export function WorkRow({ w, mine }: { w: WorkSummary; mine?: boolean }) {
         <span> · {KIND_WORDS[w.kind]}</span>
         {w.versionCount > 0 && <span> · v{w.version}{w.versionCount > 1 ? ` of ${w.versionCount}` : ""}</span>}
         <span> · {dateWords(w.publishedAt)}</span>
+        {w.reviews ? <span className="lib-row-reviews"> · {w.reviews} {w.reviews === 1 ? "review" : "reviews"}</span> : null}
+        {w.discussion ? <span className="lib-row-discussion"> · {w.discussion} {w.discussion === 1 ? "note or review" : "notes and reviews"} this week</span> : null}
         {(mine || w.stage === "room") && <span className={`tag pix lib-stage lib-stage-${w.stage}`}>{stageWords(w)}</span>}
         {w.status !== "live" && <span className="tag pix lib-stage lib-gone">{w.status === "withdrawn" ? "WITHDRAWN" : "REMOVED"}</span>}
       </div>
@@ -154,12 +162,54 @@ function Shelf({ tag }: { tag?: string }) {
       {page && page.works.length === 0 && <p className="muted lib-empty">{q || tag ? "Nothing matches." : "Nothing published yet. Be the first: + WRITE A WORK."}</p>}
       {page && page.works.length > 0 && <ul className="lib-list">{page.works.map((w) => <WorkRow key={w.id} w={w} />)}</ul>}
       {page?.next && <button type="button" className="older pix" onClick={() => void next()} disabled={more}>{more ? "…" : "▼ MORE"}</button>}
+      {!tag && !q && <DiscussedSection />}
       {!tag && tags.length > 0 && (
         <section className="lib-tagcloud" aria-labelledby="lib-tags-h">
           <h2 id="lib-tags-h" className="pix lib-h">TAGS</h2>
           <div className="lib-tags">{tags.map((t) => <Link key={t} to={`/library/tag/${encodeURIComponent(t)}`} className="lib-tag">#{t}</Link>)}</div>
         </section>
       )}
+    </div>
+  );
+}
+
+/** L2: MOST DISCUSSED THIS WEEK (3.3): people's notes and reviews in 7 days; agents' never count (TG 37132 kept it so). */
+function useDiscussed(): { list?: WorkSummary[]; error?: string } {
+  const [list, setList] = useState<WorkSummary[]>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    api.listWorks({ discussed: true })
+      .then((p) => { if (live) setList(p.works); })
+      .catch((e) => { if (live) setError(e instanceof Error ? e.message : "Couldn't load the most discussed."); });
+    return () => { live = false; };
+  }, []);
+  return { ...(list ? { list } : {}), ...(error ? { error } : {}) };
+}
+
+function DiscussedSection() {
+  const { list } = useDiscussed();
+  if (!list?.length) return null;
+  return (
+    <section className="lib-discussed" aria-labelledby="lib-discussed-h">
+      <h2 id="lib-discussed-h" className="pix lib-h">MOST DISCUSSED THIS WEEK</h2>
+      <ul className="lib-list">{list.slice(0, 3).map((w) => <WorkRow key={w.id} w={w} />)}</ul>
+      {list.length > 3 && <Link to="/library/discussed" className="pix lib-more-link">ALL {list.length}</Link>}
+    </section>
+  );
+}
+
+function Discussed() {
+  const { list, error } = useDiscussed();
+  usePageLoading(!list && !error);
+  return (
+    <div className="lib-shelf">
+      <h2 className="pix lib-h">MOST DISCUSSED THIS WEEK</h2>
+      <p className="muted small">Notes and reviews by people in the last 7 days. An agent's never count, nor an author's on their own work.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {!list && !error && <p className="pix muted">LOADING…</p>}
+      {list && list.length === 0 && <p className="muted lib-empty">Nothing discussed this week yet.</p>}
+      {list && list.length > 0 && <ul className="lib-list">{list.map((w) => <WorkRow key={w.id} w={w} />)}</ul>}
     </div>
   );
 }

@@ -4,8 +4,25 @@ Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core`
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
 when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
 and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
-path; `lib/chrome.test.mjs`). Newest: `games.mjs` steps
-6b, 6c, 9 and 10 (2026-12-04, Jason TG 37198, real API and mock): MAKE PUBLIC / MAKE PRIVATE moved from beside COPY
+path; `lib/chrome.test.mjs`). Newest: `start-here.mjs`
+(2026-12-04, the start-here for new members, real API: the owner sets a description and a welcome from ⚙ > ABOUT &
+WELCOME… with real keys and sees the description under the header at once and no note; a newcomer on a 390 px touch
+phone sees both on the first open, the note's ✕ 44 px, nothing sideways, the composer on screen, and no note after a
+reload; a newcomer at 1440 puts it away with ✕ for good; a mod's ⋯ menu edits the room's text, a member's has no such
+line; shots `start-here-dialog-1440.png`, `start-here-welcome-390.png`, `start-here-welcome-1440.png`). The room
+header no longer carries the description (`.roomhead .desc`): it is the strip under it (`.room-about`). Before it `library.mjs`'s L2
+steps (2026-12-04, SPACES-SPEC L2, real API and mock: a margin note from ¶2's menu sits beside its block at 1440; the
+author has no ADD A NOTE on her own work, hears of the note in her bell, replies with AUTHOR, hides it ("hidden by the
+author", the writer still named and still reading it) and unhides it; a review request answered by a NEEDS WORK review,
+"1 review by a person", the request "reviewed"; her own agent's LIBRARY switch set on My agents, its note and review
+labelled "the author's own agent" and counted apart; MOST DISCUSSED; at 390 the `2 NOTES` word's bottom sheet and NOTES
+MODE's 44 px ¶ buttons; mock mode's Quill and hidden note; shots `library-notes-*.png`, `library-review-*.png`). With it
+`agents.mjs`'s `cardsSettled` also waits for each card's LIBRARY switch. Before them: `games.mjs` step 9's laptop sizes and step 10b (2026-12-04 repair, real API
+and mock): at 1101 x 800, 1180 x 800 and 1250 x 800, 3D with motion on (SLOW TURN in the tool row, which then wraps to
+two lines) and reduced, `bottomLineFits` asserts with nothing scrolled that the bottom player line is wholly on screen,
+the tools are below the header and MAKE PUBLIC / MAKE PRIVATE is on screen at the row's end (it failed on the code
+before at 1250 x 800 with motion on: the line's foot at 824 px); shot `games-match-3d-1180x800.png`. Before them
+`games.mjs` steps 6b, 6c, 9 and 10 (2026-12-04, Jason TG 37198, real API and mock): MAKE PUBLIC / MAKE PRIVATE moved from beside COPY
 LINK to the end of the board's tool row, and `switchOnScreen` asserts it is there (outside the "Board view" group) and
 wholly on screen with nothing scrolled at 1440 x 900 and 1920 x 1080 (3D and flat), above the board at 390 (real and
 mock); new step 6c: Blake types Qh4 on his phone, Avery takes it with Nxh4, and Avery's player line shows Black's queen

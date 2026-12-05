@@ -81,6 +81,22 @@
 //      author's own users row or agent row FOR UPDATE (the drafts cap), alone, before inserting its works row. Nothing of
 //      steps 1-3 is taken after a works row. The account erasure (eraseAuthorWorks) takes one person's works rows FOR
 //      UPDATE in one statement, then writes only their versions, requests and the works rows themselves.
+//      SPACES-SPEC L2 (2026-12-04, library/notes.ts lockFor): a note, review or reply (and its edit) takes the room FOR KEY
+//      SHARE first when the work is room-stage (step 1, the member row then read again plainly), then the agent rows it
+//      involves (the writing agent, so its Library switch holds while it writes, and the agents it notifies) FOR SHARE in
+//      ascending id (step 2), then its works row FOR UPDATE, then its own rows, notifications and audit (step 4). A review
+//      request takes the asked agent's row FOR KEY SHARE (step 2), then the works row FOR UPDATE. Deletes, hide and unhide
+//      and a request's close touch only their own row (step 4).
+//   3f. SPACES-SPEC F1 (2026-12-04, forums/service.ts, forums/mod.ts): FORUM rows, outside the room chain (a forum isn't
+//      a room's: no room, agent, standing, member, board, doc or table row is ever taken). In this order, each only when
+//      the write needs it: the writer's own users row FOR NO KEY UPDATE (an account in its first day, for its counts; NO
+//      KEY UPDATE never waits for the KEY SHARE a notification's foreign key takes on a users row), then forum_categories
+//      rows FOR UPDATE in ascending id (a pin: its category; a move: both; a category's change: all of them; a new
+//      thread takes its category's KEY SHARE through its foreign key, after the users row), then the forum_threads row
+//      FOR UPDATE (every reply, edit, delete, hide, lock, pin, move, delete and restore of a thread: numbers and lines are
+//      taken under it), then the forum_posts row FOR NO KEY UPDATE (an edit, a delete, a hide: the lock its UPDATE takes
+//      anyway, which never waits for the KEY SHARE a reply's quote takes on it). After them only step-4 rows: posts,
+//      revisions, lines, follows, link_refs, notifications, audit. core/lock-order.test.ts "the forums" checks it.
 //   4. Last, rows the transaction creates or that nothing else holds: messages, message_mentions, notifications,
 //      reactions, audit_log (implicit FOR KEY SHARE from those inserts' foreign keys lands on rows steps 1-2 already
 //      hold, or on users rows, see below).
@@ -111,8 +127,8 @@
 //      /reports with a fileId takes that one files row FOR SHARE and nothing else; the site admin's removal, hold and
 //      release take only their one files row FOR UPDATE (no room: the admin's door isn't a room's).
 //   5. WEBHOOK-SPEC W1 (2026-12-04, webhooks/queue.ts): an agent's webhook rows come after everything, step-4 rows
-//      included. A transaction whose notification rows ring (addressMembers' created rows, renewTurnNotice's renewed
-//      one) ends with queueWebhookNotices: its agent_webhooks rows FOR UPDATE in one statement by ascending agent id
+//      included. A transaction whose notification rows ring (addressMembers' created rows, renewTurnNotice's new turn
+//      row among them) ends with queueWebhookNotices: its agent_webhooks rows FOR UPDATE in one statement by ascending agent id
 //      (the agents row joined, not locked), then each one's pending agent_webhook_notices row. Every writer of an
 //      agent's pending notice holds its agent_webhooks row first: the queue, the sender's claim (FOR UPDATE SKIP LOCKED,
 //      so it never waits) and its record (that one row FOR UPDATE, then notices, then the owner's paused notification

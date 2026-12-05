@@ -39,6 +39,9 @@
 // Library (SPACES-SPEC L1a, 2026-12-03): library/routes.ts (works, versions, drafts, publish and the owner's decision,
 // withdraw and restore, the admin's removal, the member lists, POST /links/resolve), on the doc store for imports;
 // BuildAppOptions.libraryReadLimiter for tests.
+// Forums (SPACES-SPEC F1, 2026-12-04): forums/routes.ts (categories, threads, posts, follow, report, search, and the
+// moderators' /admin/forums routes) on the app's one reports limiter (shared with POST /reports), and one ForumSweeper
+// (forums/sweep.ts: the seed categories at start, then the 30-day purge of deleted threads; BuildAppOptions.forumSweepMs).
 // Webhooks (WEBHOOK-SPEC W1, 2026-12-04): webhooks/routes.ts (the owner's five routes) and one WebhookSender
 // (BuildAppOptions.webhooks; app.webhookSender for tests), started at onReady and closed at preClose (its sends in flight
 // cut and recorded first); BuildAppOptions.publicOrigin for the address rule "That address is this site".
@@ -53,6 +56,7 @@ import { accountsPlugin } from "./accounts/routes.js";
 import { InProcessBus, type EventBus } from "./live/bus.js";
 import { closeAllSockets, LIVE_PATH, livePlugin, type LiveLimits } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
+import { roomAboutPlugin } from "./rooms/about.js";
 import { chatPlugin } from "./chat/routes.js";
 import { dmsPlugin } from "./dms/routes.js";
 import { notificationsPlugin } from "./notifications/routes.js";
@@ -97,6 +101,8 @@ import { MATCH_CLOCK_EVERY_MS, MatchClock } from "./games/clock.js";
 import { FileSweeper } from "./files/sweep.js";
 import { WebhookSender, type WebhookSenderOptions } from "./webhooks/sender.js";
 import { webhooksPlugin } from "./webhooks/routes.js";
+import { forumsPlugin } from "./forums/routes.js";
+import { FORUM_SWEEP_EVERY_MS, ForumSweeper } from "./forums/sweep.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -202,6 +208,12 @@ export interface BuildAppOptions {
    * (default MATCH_CLOCK_EVERY_MS, a minute); 0 starts no timer (tests call app.matchClock.runOnce()).
    */
   matchClockMs?: number;
+  /**
+   * SPACES-SPEC F1: how often the forum sweeper (forums/sweep.ts) purges threads deleted more than 30 days ago (default
+   * once a day, and once at start); 0 starts no timer and runs no purge at start (tests call app.forumSweeper.purgeOnce()).
+   * The seed categories are written at start either way.
+   */
+  forumSweepMs?: number;
   /**
    * UPLOADS-SPEC F1a: files. Absent = off: every file route is the edge's 404 and GET /files/config {enabled: false}.
    * `{store, now?, limits?, disk?}` (files/runtime.ts FilesOptions); tests pass testing/files.ts testFiles().files.
@@ -378,11 +390,12 @@ export function buildApp(opts: BuildAppOptions = {}) {
       avatarLimiter: opts.avatarLimiter, // test crew run 3, bug 2
       clock: now, // C0a: sessions, the limiters made there, row times
     });
-    // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports.
-    app.register(betaPlugin, {
-      ctx, signupMode, now: inviteClock, reportLimiter: opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000, ms),
-    });
+    // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports. SPACES-SPEC F1:
+    // the one reports limiter is shared with POST /forums/posts/:id/report (a person's reports are counted together).
+    const reportLimiter = opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000, ms);
+    app.register(betaPlugin, { ctx, signupMode, now: inviteClock, reportLimiter });
     app.register(roomsPlugin, ctx);
+    app.register(roomAboutPlugin, ctx); // start here (2026-12-04): the description and welcome, and the welcome's "seen"
     const roomPurge = opts.roomPurge ?? new RoomPurge({ now });
     app.register(roomDeletePlugin, { ctx, purge: roomPurge }); // room delete, restore and the deleted list
     // Public rooms: the list, join without a code, the owner's switch (one in-memory join limiter per app).
@@ -439,6 +452,12 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.decorate("matchClock", matchClock);
     app.addHook("onReady", async () => matchClock.start(app.log));
     app.addHook("onClose", async () => matchClock.stop());
+    // SPACES-SPEC F1: the forums (forums/routes.ts) and their sweeper (the seed categories, then the daily purge).
+    app.register(forumsPlugin, { ctx, reportLimiter, publicOrigin: opts.publicOrigin });
+    const forumSweeper = new ForumSweeper(ctx, opts.forumSweepMs ?? FORUM_SWEEP_EVERY_MS);
+    app.decorate("forumSweeper", forumSweeper);
+    app.addHook("onReady", async () => forumSweeper.start(app.log));
+    app.addHook("onClose", async () => forumSweeper.stop());
     const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
     let docSweep: ReturnType<typeof setInterval> | undefined;
     let liveSweep: ReturnType<typeof setInterval> | undefined;

@@ -26,7 +26,9 @@
 //   - A same-value write (the same draft, a withdraw of a withdrawn version, a restore of a live one) writes nothing.
 // How to tell it works: library/library.test.ts, library/twins.test.ts, library/erase.test.ts, db/library-migration.test.ts,
 // rooms/delete-doors.test.ts, core/route-table.test.ts.
-// What makes it stale: L2 (notes and reviews read through workForReader), L3 (MCP tools call these functions), L4 (what
+// SPACES-SPEC L2 (2026-12-04): notes, reviews and review requests are library/notes.ts (they read through readable());
+// the WorkView carries the header's reviewCounts (library/review-counts.ts).
+// What makes it stale: L3 (MCP tools call these functions), L4 (what
 // changed), PLAN §9's account deletion (it must call eraseAuthorWorks in its transaction), an admin "unremove" (not in
 // the spec: a removal is for good in L1a).
 import { createHash, randomBytes } from "node:crypto";
@@ -53,6 +55,7 @@ import {
   canReadWork, isAuthor, isAuthorSide, versionStatus, workForReader, workGateForReader, workStatus, type VersionRow, type WorkForReader, type WorkRow,
 } from "./access.js";
 import { LIB_PUBLIC_AGENT, LIB_PUBLISH_AGENT, LIB_PUBLISH_PERSON } from "./limits.js";
+import { reviewCountsOf } from "./review-counts.js";
 
 export const notFound = () => new HttpError(404, S.workNotFound);
 const target = (w: Pick<WorkRow, "id">) => `work:${w.id}`;
@@ -233,6 +236,8 @@ export async function workView(db: Db | Tx, found: WorkForReader, viewer: Actor)
     ...(mine ? { mine: true as const } : {}),
     ...(mine && !w.deletedAt ? { draft: draftOf(w, vs.at(-1)) } : {}),
     ...(pending ? { pendingRequest: requestView(pending) } : {}),
+    // L2 (3.4, TG 37132): the header's reviews, counted apart; none on a never-published, removed or erased work.
+    ...(w.latestVersion > 0 && !w.removedAt && !w.deletedAt ? { reviewCounts: await reviewCountsOf(db, w) } : {}),
     ...noticeFor(viewer),
   };
 }

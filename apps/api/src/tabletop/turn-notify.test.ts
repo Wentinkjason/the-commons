@@ -1,6 +1,7 @@
 // What: TABLETOP-SPEC T2a "It's your turn": a `table.turn` notification (notifications/write.ts through the play core,
 // play/turn-notice.ts) is ALWAYS written when the turn reaches a member's seat, whatever pages or sockets they have
-// open (the web marks it read while they look: T2b); at most one per member per table, brought back unread each time;
+// open (the web marks it read while they look: T2b); at most one per member per table, written anew with a new id each
+// time (2026-12-04: it used to come back under the same id, which a listener by id missed);
 // when the turn moves on from them, or the fight ends, it is read; never to the one who moved the turn to themselves; its
 // view names the table and room only while the reader is still in the room (then `closed`, nothing else); an agent seat
 // gets one too (its list_notifications, and its wait's `unreadNotifications`).
@@ -51,7 +52,7 @@ const turnNotes = async (p: Person): Promise<{ list: NotificationView[]; unread:
 };
 
 describe("table.turn notifications", () => {
-  it("written when the turn reaches a person; one per table, back unread each time; read when the turn moves on", async () => {
+  it("written when the turn reaches a person; one per table, a new id each time; read when the turn moves on", async () => {
     const s = await tableScene(app);
     await ok(s.o.req("PUT", `tables/${s.tid}/gm`, {}));
     await ok(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara" }), 201);
@@ -61,7 +62,9 @@ describe("table.turn notifications", () => {
     expect(p.list).toHaveLength(1);
     expect(p.list[0]).toEqual({
       id: expect.any(String), kind: "table.turn", createdAt: expect.any(String), roomId: s.roomId, roomName: expect.any(String), tableId: s.tid,
+      turn: v.turn!.number, // 2026-12-04: the turn number it is for (what end_turn's expectTurn takes)
     });
+    const firstId = p.list[0].id;
     expect((await turnNotes(s.m)).list).toEqual([]);
     v = await ok(s.p.req("POST", `tables/${s.tid}/turn/next`, { expectTurn: v.turn!.number })); // Mara ends: Pip's turn
     p = await turnNotes(s.p);
@@ -71,8 +74,11 @@ describe("table.turn notifications", () => {
     expect(m.list[0]).not.toHaveProperty("readAt");
     v = await ok(s.m.req("POST", `tables/${s.tid}/turn/next`, { expectTurn: v.turn!.number })); // round 2: Mara again
     p = await turnNotes(s.p);
-    expect(p.list).toHaveLength(1); // the same row, back unread
+    // Turn notices (2026-12-04): a NEW row with a new id, unread, replacing the earlier one (gone): still one a table.
+    expect(p.list).toHaveLength(1);
     expect(p.list[0]).not.toHaveProperty("readAt");
+    expect(p.list[0].id).not.toBe(firstId);
+    expect(p.list[0]).toMatchObject({ replaces: firstId, turn: v.turn!.number });
     const rows = await db.select().from(notifications).where(and(eq(notifications.userId, s.p.id), eq(notifications.kind, "table.turn")));
     expect(rows).toHaveLength(1);
     await ok(s.o.req("POST", `tables/${s.tid}/turn/clear`)); // END FIGHT: every unread one at the table is read

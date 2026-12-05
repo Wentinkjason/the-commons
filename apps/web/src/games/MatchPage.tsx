@@ -18,7 +18,9 @@
 // match public.") for players and watchers alike. A `match.visibility` event for this match re-reads it at once; a
 // watcher whose re-read finds it gone (made private) is told so in words, never shown "doesn't exist".
 // The board's size (2026-12-04): on a wide screen it grows with the window, as tall as fits with its tools and the two
-// player lines (games/board-size.ts: this page measures its body and sets --board-side for Games.css).
+// player lines (games/board-size.ts: this page measures its body and sets --board-side for Games.css). Changed
+// 2026-12-04 (repair): the tools as they really lay out (two lines when they wrap), and the switch's words in one width
+// whatever they say (.vis-words), so a click never re-wraps the row.
 // Changed 2026-12-04 (Jason, TG 37198: "there's really no way to know who's winning at a glance"): each player line
 // shows the pieces that player has captured, small in the board's own sprites, and "+N" beside whoever leads in
 // material (games/captures.ts over the shared materialOf, read from board.fen; a promotion counts). And MAKE PUBLIC /
@@ -339,7 +341,8 @@ export function MatchPage({ mid, me, onOpenRooms }: { mid: string; me?: Me; onOp
       disabled={!!busy}
       onClick={() => void act("visibility", () => api.setMatchVisibility(match.id, nextVisibility))}
     >
-      {busy === "visibility" ? "…" : nextVisibility === "public" ? "MAKE PUBLIC" : "MAKE PRIVATE"}
+      {/* One width whatever it says (Games.css .vis-words): a click never re-wraps the tool row, so the board never jumps. */}
+      <span className="vis-words"><span>{busy === "visibility" ? "…" : nextVisibility === "public" ? "MAKE PUBLIC" : "MAKE PRIVATE"}</span></span>
     </button>
   ) : undefined;
 

@@ -1,5 +1,6 @@
 // What: queueWebhookNotices (WEBHOOK-SPEC 4.2), called by notifications/write.ts in the event's own transaction: at the
-// end of addressMembers (the rows it created) and on renewTurnNotice's update branch (a turn row brought back unread).
+// end of addressMembers (the rows it created; since the turn-notice repair of 2026-12-04 a new turn is a new row
+// written through it too, renewTurnNotice deleting the previous one, so there is no second call site).
 // For each row to an agent, of one of WEBHOOK_KINDS, not from the agent itself, while the agent is active, holds a key
 // and has an address that isn't paused: the agent's pending notice gains the event.
 //   - none pending: a new `queued` notice (count 1, kinds [kind], a new event id), due now;

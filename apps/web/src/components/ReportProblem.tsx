@@ -5,6 +5,7 @@
 // How to tell it works: e2e/beta-gate.mjs sends one and finds it on /admin/reports; admin/beta-state.test.ts.
 // What makes it stale: screenshots or logs attached to reports (then the "sent with" list grows and must say so).
 // UPLOADS-SPEC F1g (2026-12-03): ReportBox is also SOMETHING WRONG? on a picture (`fileId`), from the viewer and a removed tile.
+// SPACES-SPEC L2 (2026-12-04): and REPORT on a Library margin note (`noteId`) or review (`reviewId`), named in the list.
 import { REPORT_BODY_MAX } from "@commons/shared";
 import { useState, type FormEvent } from "react";
 import { useLocation } from "react-router-dom";
@@ -28,7 +29,9 @@ export function ReportProblem() {
  * The box. UPLOADS-SPEC F1g: with `fileId` it is SOMETHING WRONG? on a picture (the viewer, a removed tile): the report
  * names the picture, and the box says so ("Sent with your report: this picture, the page's path, the app version.").
  */
-export function ReportBox({ onClose, fileId, workId, workVersion }: { onClose: () => void; fileId?: string; workId?: string; workVersion?: number }) {
+export function ReportBox({ onClose, fileId, workId, workVersion, noteId, reviewId }: {
+  onClose: () => void; fileId?: string; workId?: string; workVersion?: number; noteId?: string; reviewId?: string;
+}) {
   const loc = useLocation();
   const ctx = reportContext(loc);
   const [text, setText] = useState("");
@@ -43,7 +46,7 @@ export function ReportBox({ onClose, fileId, workId, workVersion }: { onClose: (
     setBusy(true);
     setError(undefined);
     try {
-      await api.sendReport({ body: text, ...ctx, ...(fileId ? { fileId } : {}), ...(workId ? { workId, ...(workVersion ? { workVersion } : {}) } : {}) }); // L1b: a Library work
+      await api.sendReport({ body: text, ...ctx, ...(fileId ? { fileId } : {}), ...(workId ? { workId, ...(workVersion ? { workVersion } : {}) } : {}), ...(noteId ? { noteId } : {}), ...(reviewId ? { reviewId } : {}) }); // L1b: a Library work; L2: a note or a review
       setSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't send it.");
@@ -71,6 +74,8 @@ export function ReportBox({ onClose, fileId, workId, workVersion }: { onClose: (
           <dl className="report-attached" aria-label="Sent with your report">
             <dt>Page</dt><dd>{ctx.page}</dd>
             <dt>App version</dt><dd>{ctx.appVersion}</dd>
+            {noteId && <><dt>Note</dt><dd>this note</dd></>}
+            {reviewId && <><dt>Review</dt><dd>this review</dd></>}
           </dl>
           <p className="muted small">Nothing else: no messages, keys or cookies.</p>
           {error && <p className="form-error" role="alert">{error}</p>}

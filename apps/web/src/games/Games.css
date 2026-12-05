@@ -10,6 +10,9 @@
    (.chess-board:fullscreen): the tools and the board fill the screen, the board the biggest square that fits.
    Changed 2026-12-04 (Jason, TG 37198): the captured row and the material lead in the player lines (.captures), and the
    page's MAKE PUBLIC / MAKE PRIVATE at the end of the board's tool row (.board-aside), hidden in FULL SCREEN.
+   Changed 2026-12-04 (repair): the board's column is --board-side exactly (the moves had their 300 px first), and the
+   switch keeps one width whatever it says (.vis-words), so board-size.ts can size the board by the tool row's real
+   lines (two with motion on below about 600 px) without the board jumping under a click.
    What makes it stale: G3's hangman board, G4's running clock, the site palette (the squares are --photo-b/--photo-a). */
 
 .game-icon { flex: none; width: 16px; height: 16px; display: inline-flex; }
@@ -30,10 +33,13 @@
 /* ---------------------------------------------------------------- the match page */
 .match-page .games-name { text-decoration: none; }
 /* The scrollbar's gutter is kept (stable) so the width the board's size is measured from never changes when the column
-   grows taller than the window. */
+   grows taller than the window. The board's column is --board-side exactly (2026-12-04 repair: it was
+   minmax(0, side), and the grid grew the moves to their 300 px before the board, so from 1101 to about 1330 px the
+   board was up to 80 px narrower than board-size.ts sized it, 431 px at 1101, and its tool row wrapped there); the
+   moves take what is left, 200 to 300 px (board-size.ts leaves them 220). */
 .match-body {
   flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 20px 28px; padding: 16px 24px 32px;
-  grid-template-columns: minmax(0, var(--board-side, 480px)) minmax(200px, 300px); align-content: start; justify-content: start;
+  grid-template-columns: min(var(--board-side, 480px), calc(100% - 228px)) minmax(200px, 300px); align-content: start; justify-content: start;
   scrollbar-gutter: stable;
 }
 .match-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -89,6 +95,13 @@
 .board-view { display: inline-flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
 .board-aside { margin-left: auto; display: inline-flex; }
 .board-tools .vis-switch { border: 2px solid var(--line); color: var(--cream); }
+/* 2026-12-04 repair: the switch is as wide as its longest words whatever it says (MAKE PUBLIC, MAKE PRIVATE, or … while
+   it works): board-size.ts sizes the board by the tool row's real lines, so a click that changed the row's width could
+   re-wrap it and make the board jump under the pointer. The hidden copy of the longest words (here, not in the page's
+   text) holds the width. */
+.vis-words { display: inline-grid; justify-items: center; }
+.vis-words > span, .vis-words::after { grid-area: 1 / 1; }
+.vis-words::after { content: "MAKE PRIVATE"; visibility: hidden; }
 .board-tools .vis-switch:hover:not(:disabled) { border-color: var(--accent); }
 .board-tools .seg { display: inline-flex; border: 2px solid var(--line); }
 .board-tools button { background: transparent; border: 0; color: var(--dim); font-size: 8px; padding: 0 12px; min-height: 36px; cursor: pointer; }

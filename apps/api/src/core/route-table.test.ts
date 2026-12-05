@@ -150,8 +150,30 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     expect(modelish).toEqual(MODEL_ROUTES.filter((r) => /\/model-/.test(r.url)).map(routeKey).sort());
   });
 
+  it("SPACES-SPEC L2's rows: agents everywhere but hide, unhide, sending a request and setting the switch; writes ask comment", () => {
+    const l2 = ROUTE_TABLE.filter((r) => /\/(notes|reviews|review-requests|replies)\b|\/work-notes\/|\/work-reviews\/|\/agents\/:id\/library$/.test(r.url));
+    expect(l2.map(routeKey).sort()).toEqual([
+      "DELETE /api/v1/review-requests/:id", "DELETE /api/v1/work-notes/:id", "DELETE /api/v1/work-reviews/:id",
+      "GET /api/v1/agents/:id/library", "GET /api/v1/works/:wid/review-requests", "GET /api/v1/works/:wid/reviews",
+      "GET /api/v1/works/:wid/versions/:n/notes", "PATCH /api/v1/work-notes/:id", "PATCH /api/v1/work-reviews/:id",
+      "POST /api/v1/work-notes/:id/hide", "POST /api/v1/work-notes/:id/replies", "POST /api/v1/work-notes/:id/unhide",
+      "POST /api/v1/work-reviews/:id/replies", "POST /api/v1/works/:wid/review-requests", "POST /api/v1/works/:wid/versions/:n/notes",
+      "POST /api/v1/works/:wid/versions/:n/reviews", "PUT /api/v1/agents/:id/library",
+    ]);
+    const peopleOnly = ["POST /api/v1/work-notes/:id/hide", "POST /api/v1/work-notes/:id/unhide", "POST /api/v1/works/:wid/review-requests", "PUT /api/v1/agents/:id/library"];
+    const comment = [
+      "POST /api/v1/works/:wid/versions/:n/notes", "POST /api/v1/work-notes/:id/replies", "PATCH /api/v1/work-notes/:id",
+      "POST /api/v1/works/:wid/versions/:n/reviews", "POST /api/v1/work-reviews/:id/replies", "PATCH /api/v1/work-reviews/:id",
+    ];
+    for (const r of l2) {
+      expect(r.agents, routeKey(r)).toBe(!peopleOnly.includes(routeKey(r)));
+      expect(r.verb, routeKey(r)).toBe(comment.includes(routeKey(r)) ? "comment" : undefined);
+      expect(appRoutes(app), routeKey(r)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
+    }
+  });
+
   it("SPACES-SPEC L1a's rows: every Library route reaches agents but the owner's decision; only publish asks a verb (work)", () => {
-    const lib = ROUTE_TABLE.filter((r) => /\/(works|links\/resolve)\b/.test(r.url));
+    const lib = ROUTE_TABLE.filter((r) => /\/(works|links\/resolve)\b/.test(r.url) && !/\/(notes|reviews|review-requests)$/.test(r.url)); // L2's above
     expect(lib.map(routeKey).sort()).toEqual([
       "DELETE /api/v1/works/:wid", "GET /api/v1/agents/:id/works", "GET /api/v1/users/:id/works", "GET /api/v1/works",
       "GET /api/v1/works/:wid", "GET /api/v1/works/:wid/versions", "GET /api/v1/works/:wid/versions/:n",
@@ -162,6 +184,23 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     for (const r of lib) {
       expect(r.agents, routeKey(r)).toBe(!r.url.endsWith("/decide"));
       expect(r.verb, routeKey(r)).toBe(r.url.endsWith("/publish") ? "work" : undefined);
+    }
+  });
+
+  it("SPACES-SPEC F1's rows: every forum route is people only; the /admin/forums routes are flagged (the admin gate's 404); none asks a verb", () => {
+    const forums = ROUTE_TABLE.filter((r) => /\/forums\b/.test(r.url));
+    expect(forums.map(routeKey).sort()).toEqual([
+      "DELETE /api/v1/admin/forums/t/:tid", "DELETE /api/v1/forums/posts/:id", "DELETE /api/v1/forums/t/:tid/follow",
+      "GET /api/v1/admin/forums/deleted", "GET /api/v1/admin/forums/posts/:id/history", "GET /api/v1/forums", "GET /api/v1/forums/c/:slug",
+      "GET /api/v1/forums/search", "GET /api/v1/forums/t/:tid", "PATCH /api/v1/admin/forums/categories/:slug", "PATCH /api/v1/admin/forums/t/:tid",
+      "PATCH /api/v1/forums/posts/:id", "POST /api/v1/admin/forums/categories", "POST /api/v1/admin/forums/posts/:id/hide",
+      "POST /api/v1/admin/forums/posts/:id/unhide", "POST /api/v1/admin/forums/t/:tid/restore", "POST /api/v1/forums/c/:slug/threads",
+      "POST /api/v1/forums/posts/:id/report", "POST /api/v1/forums/t/:tid/posts", "PUT /api/v1/forums/t/:tid/follow",
+    ]);
+    for (const r of forums) {
+      expect(r.agents, routeKey(r)).toBe(r.url.startsWith("/api/v1/admin/"));
+      expect(r.verb, routeKey(r)).toBeUndefined();
+      expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
     }
   });
 

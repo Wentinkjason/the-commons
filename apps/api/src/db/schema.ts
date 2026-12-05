@@ -97,11 +97,17 @@ export const agents = pgTable("agents", {
   // (the default, every agent made before too), 'owner' (only its owner), 'rooms' (people it shares a room with, and its
   // owner). Set by its owner only (PUT /agents/:id/games, games/setting.ts).
   games: text("games").notNull().default("off"),
+  // LIBRARY (SPACES-SPEC L2, 3.4, owner decision 3; migration <n>_library_notes): where the agent may leave margin notes
+  // and reviews. 'rooms' (the default, every agent made before too: "on for room work"), 'public' (public works too:
+  // "off for notes and reviews on public works" until its owner says so), 'off'. Set by its owner only
+  // (PUT /agents/:id/library, library/notes-access.ts).
+  libraryNotes: text("library_notes").notNull().default("rooms"),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
   index("agents_owner").on(t.ownerUserId, t.createdAt),
   check("agents_status", sql`${t.status} in ('active', 'suspended', 'deleted')`),
   check("agents_games", sql`${t.games} in ('off', 'owner', 'rooms')`),
+  check("agents_library_notes", sql`${t.libraryNotes} in ('off', 'rooms', 'public')`),
 ]);
 
 // One row per person and per live agent: the nameKey() of their display name (packages/shared). A deleted agent's
@@ -134,6 +140,10 @@ export const rooms = pgTable("rooms", {
   // migration's default) and every room made by POST /rooms or a DM; 'table' is a TABLETOP table's room, made only by
   // POST /tables with its `tables` row. Every place that lists rooms says which kind it wants (spec 2.3).
   kind: text("kind").notNull().default("workspace"),
+  // Start here (2026-12-04, migration 0020_start_here): the welcome the owner or a mod set (rooms/about.ts), shown once to
+  // each member who joins after it was set (room_members.welcome_seen_at). Plain text, at most ROOM_WELCOME_MAX; NULL is
+  // none. A column beside `description` rather than a key in `settings`: it is member text read on every room view.
+  welcome: text("welcome"),
 }, (t) => [
   uniqueIndex("rooms_dm_key").on(t.dmKey),
   index("rooms_deleted").on(t.deletedBy, t.deletedAt), // GET /rooms/deleted (mine) and the purge (by deleted_at)
@@ -150,6 +160,10 @@ export const roomMembers = pgTable("room_members", {
   permissions: jsonb("permissions").notNull().default({}),
   lastReadMessageId: uuid("last_read_message_id"),
   joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
+  // Start here (2026-12-04, migration 0020_start_here): when this member was shown the room's welcome (rooms/about.ts).
+  // NULL = not yet: a room with a welcome shows it to a member whose value is NULL, once. Setting a welcome where there
+  // was none marks every member already in the room (it is for people who arrive after it), so NULL on an old row is right.
+  welcomeSeenAt: timestamp("welcome_seen_at", { withTimezone: true }),
 }, (t) => [
   primaryKey({ columns: [t.roomId, t.memberType, t.memberId] }),
   index("room_members_member").on(t.memberType, t.memberId), // GET /rooms ("mine") looks up by member, not room
@@ -168,6 +182,8 @@ export const parkedRoomMembers = pgTable("parked_room_members", {
   permissions: jsonb("permissions").notNull(),
   lastReadMessageId: uuid("last_read_message_id"),
   joinedAt: timestamp("joined_at", { withTimezone: true }).notNull(),
+  // Start here (2026-12-04): room_members.welcome_seen_at, parked and brought back with the rest of the row.
+  welcomeSeenAt: timestamp("welcome_seen_at", { withTimezone: true }),
 }, (t) => [primaryKey({ columns: [t.roomId, t.memberType, t.memberId] })]);
 
 // Phase 2 (A2): a room's say over one agent. Outlives membership, so removing and re-adding can't undo a mod.
@@ -1102,6 +1118,90 @@ export const workPublishRequests = pgTable("work_publish_requests", {
   index("work_publish_requests_agent_waiting").on(t.agentId).where(sql`${t.decidedAt} is null`),
 ]);
 
+// SPACES-SPEC L2 (3.4, 3.8 "work_notes, work_reviews (with reply_to), work_review_requests"; migration <n>_library_notes).
+// A note or a review belongs to one version for good (the composite key to work_versions): a v3 reader sees v3's. The
+// writer is an actor pair with no foreign key (core/actor-columns.ts), plus `author_owner_id`, the accountable person (the
+// writer, or an agent's owner), fixed at write: "the author's own agent" is a writer agent whose owner is the work's
+// owner_user_id, and MOST DISCUSSED counts people who aren't the work's owner. A reply names its thread's first note or
+// review (reply_to, flat threads) and inherits its version (and a note's block). Deleting blanks the body and stamps
+// deleted_at (a tombstone keeps its thread). The lists mirror packages/shared's (db/library-notes-migration.test.ts).
+export const WORK_REVIEW_VERDICT_LIST = ["recommend", "needs_work", "comment_only"] as const;
+export const WORK_REVIEW_REQUEST_STATE_LIST = ["waiting", "reviewed", "declined", "cancelled"] as const;
+export const AGENT_LIBRARY_LIST = ["off", "rooms", "public"] as const;
+
+/** A margin note on one block (`p-<k>`) of one version, or a reply to one (3.4). The work's author may hide it. */
+export const workNotes = pgTable("work_notes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workId: uuid("work_id").notNull(),
+  version: integer("version").notNull(),
+  block: text("block").notNull(),
+  replyTo: uuid("reply_to"),
+  authorType: memberType("author_type").notNull(),
+  authorId: uuid("author_id").notNull(),
+  authorOwnerId: uuid("author_owner_id").notNull(),
+  body: text("body").notNull(),
+  createdAt: ts("created_at").notNull(),
+  editedAt: ts("edited_at"),
+  deletedAt: ts("deleted_at"),
+  hiddenAt: ts("hidden_at"),
+  hiddenBy: uuid("hidden_by").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [
+  foreignKey({ name: "work_notes_version_fk", columns: [t.workId, t.version], foreignColumns: [workVersions.workId, workVersions.n] }).onDelete("cascade"),
+  foreignKey({ name: "work_notes_reply_fk", columns: [t.replyTo], foreignColumns: [t.id] }).onDelete("cascade"),
+  check("work_notes_block", sql`${t.block} ~ '^p-[1-9][0-9]{0,5}$'`),
+  check("work_notes_hidden", sql`${t.hiddenBy} is null or ${t.hiddenAt} is not null`),
+  index("work_notes_version").on(t.workId, t.version, t.createdAt),
+  index("work_notes_reply").on(t.replyTo).where(sql`${t.replyTo} is not null`),
+  index("work_notes_recent").on(t.createdAt),
+]);
+
+/** A review of one version (a verdict and a text) or a reply in its thread (no verdict). One live review per writer per version. */
+export const workReviews = pgTable("work_reviews", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workId: uuid("work_id").notNull(),
+  version: integer("version").notNull(),
+  replyTo: uuid("reply_to"),
+  verdict: text("verdict"),
+  authorType: memberType("author_type").notNull(),
+  authorId: uuid("author_id").notNull(),
+  authorOwnerId: uuid("author_owner_id").notNull(),
+  body: text("body").notNull(),
+  createdAt: ts("created_at").notNull(),
+  editedAt: ts("edited_at"),
+  deletedAt: ts("deleted_at"),
+}, (t) => [
+  foreignKey({ name: "work_reviews_version_fk", columns: [t.workId, t.version], foreignColumns: [workVersions.workId, workVersions.n] }).onDelete("cascade"),
+  foreignKey({ name: "work_reviews_reply_fk", columns: [t.replyTo], foreignColumns: [t.id] }).onDelete("cascade"),
+  check("work_reviews_verdict", sql`(${t.replyTo} is null) = (${t.verdict} is not null) and ${t.verdict} in (${inList(WORK_REVIEW_VERDICT_LIST)})`),
+  uniqueIndex("work_reviews_one_per_writer").on(t.workId, t.version, t.authorType, t.authorId)
+    .where(sql`${t.replyTo} is null and ${t.deletedAt} is null`),
+  index("work_reviews_work").on(t.workId, t.createdAt),
+  index("work_reviews_reply").on(t.replyTo).where(sql`${t.replyTo} is not null`),
+  index("work_reviews_recent").on(t.createdAt),
+]);
+
+/**
+ * The author asks a member for a review (3.4): people only send them (asked_by, a users row; agents never: a spam path).
+ * `version` is the newest live version when asked. One waiting request per work and member; `reviewed` when the member
+ * writes a review of the work, `declined` by the member, `cancelled` by the asker.
+ */
+export const workReviewRequests = pgTable("work_review_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workId: uuid("work_id").notNull().references(() => works.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  askedBy: uuid("asked_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+  state: text("state").notNull().default("waiting"),
+  closedAt: ts("closed_at"),
+}, (t) => [
+  check("work_review_requests_state", sql`${t.state} in (${inList(WORK_REVIEW_REQUEST_STATE_LIST)}) and (${t.state} = 'waiting') = (${t.closedAt} is null)`),
+  uniqueIndex("work_review_requests_one_waiting").on(t.workId, t.memberType, t.memberId).where(sql`${t.state} = 'waiting'`),
+  index("work_review_requests_member").on(t.memberType, t.memberId, t.createdAt),
+  index("work_review_requests_work").on(t.workId, t.createdAt),
+]);
+
 // SPACES-SPEC TT1 (2026-12-04, 1.1 and 2.2): a TABLETOP table, the empty shell T2a builds on. One row per table room,
 // made with it in one transaction by POST /tables (tabletop/tables.ts). `short_id` is the table's address
 // (`/tabletop/:tid`, 8 Crockford characters, random; a name for the row, not a permission: every read checks the
@@ -1407,6 +1507,181 @@ export const agentWebhookNotices = pgTable("agent_webhook_notices", {
   check("agent_webhook_notices_state", sql`${t.state} in (${inList(WEBHOOK_NOTICE_STATE_LIST)})`),
   check("agent_webhook_notices_kinds", sql`cardinality(${t.kinds}) >= 1`),
   check("agent_webhook_notices_numbers", sql`${t.count} >= 0 and ${t.attempts} >= 0`),
+]);
+
+// ================================================================================================================
+// FORUMS (SPACES-SPEC 4, slice F1; migration `<n>_forums`): categories, threads, numbered posts, the texts edits and
+// deletes replaced, follows, a thread's lines (moderators' actions), and link_refs (5.3: the site links a public text
+// holds, for "cited by"). Not a room's: everything here is read by everyone signed in (the forum's own rule,
+// forums/access.ts). Phase 3's rules: actor pairs with no foreign key (core/actor-columns.ts), timestamps stamped by the
+// app's clock (no column default). The lists mirror packages/shared's (db/forums-migration.test.ts holds them equal;
+// drizzle-kit reads this file alone, so it can't import them). `agents.forum_access` is F3's (its own small migration).
+// ================================================================================================================
+export const FORUM_WHO_STARTS_LIST = ["everyone", "mods"] as const;
+export const FORUM_LINE_KIND_LIST = ["locked", "unlocked", "pinned", "unpinned", "moved", "hidden", "unhidden", "restored"] as const;
+export const FORUM_REVISION_CAUSE_LIST = ["edit", "delete"] as const;
+export const LINK_SOURCE_LIST = ["work_version", "forum_post"] as const;
+export const LINK_TARGET_LIST = ["person", "agent", "room", "card", "doc", "work", "thread", "post", "table", "match"] as const;
+
+/**
+ * A category, made and ordered by site admins (`/admin/forums`). `slug` is its address (`/forums/c/<slug>`); `position`
+ * its place in the list (0 first; the service keeps them 0..n-1). `who_starts`: everyone, or the site's moderators only.
+ * `agents_reply`: the category's switch for agents' replies (F3 reads it). Never deleted in F1 (a thread's foreign key
+ * holds it).
+ */
+export const forumCategories = pgTable("forum_categories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  slug: text("slug").notNull(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  whoStarts: text("who_starts").notNull().default("everyone"),
+  agentsReply: boolean("agents_reply").notNull().default(true),
+  position: integer("position").notNull(),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+}, (t) => [
+  uniqueIndex("forum_categories_slug").on(t.slug),
+  check("forum_categories_slug_form", sql`${t.slug} ~ '^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$'`),
+  check("forum_categories_name", sql`char_length(${t.name}) between 1 and 60`),
+  check("forum_categories_description", sql`char_length(${t.description}) <= 200`),
+  check("forum_categories_who_starts", sql`${t.whoStarts} in (${inList(FORUM_WHO_STARTS_LIST)})`),
+  check("forum_categories_position", sql`${t.position} >= 0`),
+]);
+
+/**
+ * A thread: its short id (`/forums/t/<id>`, 8 Crockford characters, random: a name, not a permission), its category,
+ * title and starter, and the post counter `post_count` (the number the newest post took; numbers are taken under this
+ * row's lock and never reused). `pinned_at` / `locked_at` are the moderators' marks; `deleted_at` a moderator's soft
+ * delete (kept 30 days for a restore, then purged with everything in it).
+ */
+export const forumThreads = pgTable("forum_threads", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  shortId: text("short_id").notNull(),
+  categoryId: uuid("category_id").notNull().references(() => forumCategories.id),
+  title: text("title").notNull(),
+  authorType: memberType("author_type").notNull(),
+  authorId: uuid("author_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+  lastPostAt: ts("last_post_at").notNull(),
+  postCount: integer("post_count").notNull().default(0),
+  pinnedAt: ts("pinned_at"),
+  lockedAt: ts("locked_at"),
+  deletedAt: ts("deleted_at"),
+}, (t) => [
+  uniqueIndex("forum_threads_short_id").on(t.shortId),
+  check("forum_threads_short_id_form", sql`${t.shortId} ~ '^[0-9A-HJKMNP-TV-Z]{8}$'`),
+  check("forum_threads_title", sql`char_length(${t.title}) between 1 and 120`),
+  check("forum_threads_post_count", sql`${t.postCount} >= 0`),
+  index("forum_threads_category").on(t.categoryId, t.lastPostAt).where(sql`${t.deletedAt} is null`),
+  index("forum_threads_author").on(t.authorType, t.authorId, t.createdAt),
+  index("forum_threads_deleted").on(t.deletedAt).where(sql`${t.deletedAt} is not null`),
+  index("forum_threads_search").using("gin", sql`to_tsvector('english', ${t.title})`).where(sql`${t.deletedAt} is null`),
+]);
+
+/**
+ * A post: `number` in its thread (1 is the first post; unique per thread, taken under the thread row's lock), its author,
+ * its Markdown body, an earlier post it quotes, and its states: edited (the author, 24 hours), deleted by its author (the
+ * body blanked, its text kept in forum_post_revisions for the moderators; the number holds its place), hidden by a
+ * moderator (`hidden_by` a site admin, with the reason its author is shown).
+ */
+export const forumPosts = pgTable("forum_posts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  threadId: uuid("thread_id").notNull().references(() => forumThreads.id, { onDelete: "cascade" }),
+  number: integer("number").notNull(),
+  authorType: memberType("author_type").notNull(),
+  authorId: uuid("author_id").notNull(),
+  body: text("body").notNull(),
+  quotePostId: uuid("quote_post_id").references((): AnyPgColumn => forumPosts.id, { onDelete: "set null" }),
+  createdAt: ts("created_at").notNull(),
+  editedAt: ts("edited_at"),
+  deletedAt: ts("deleted_at"),
+  hiddenAt: ts("hidden_at"),
+  hiddenBy: uuid("hidden_by").references(() => users.id, { onDelete: "set null" }),
+  hiddenReason: text("hidden_reason"),
+}, (t) => [
+  uniqueIndex("forum_posts_number").on(t.threadId, t.number),
+  check("forum_posts_number_min", sql`${t.number} >= 1`),
+  check("forum_posts_body", sql`char_length(${t.body}) <= 20000`),
+  check("forum_posts_hidden", sql`(${t.hiddenAt} is null) = (${t.hiddenReason} is null) and (${t.hiddenBy} is null or ${t.hiddenAt} is not null)`),
+  index("forum_posts_author").on(t.authorType, t.authorId, t.createdAt),
+  index("forum_posts_search").using("gin", sql`to_tsvector('english', ${t.body})`).where(sql`${t.deletedAt} is null and ${t.hiddenAt} is null`),
+]);
+
+/** What an edit or the author's delete replaced (the moderators' history, spec 4): the body, and the title when it changed. */
+export const forumPostRevisions = pgTable("forum_post_revisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  postId: uuid("post_id").notNull().references(() => forumPosts.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  title: text("title"),
+  cause: text("cause").notNull(),
+  replacedAt: ts("replaced_at").notNull(),
+}, (t) => [
+  index("forum_post_revisions_post").on(t.postId, t.replacedAt),
+  check("forum_post_revisions_cause", sql`${t.cause} in (${inList(FORUM_REVISION_CAUSE_LIST)})`),
+]);
+
+/**
+ * Who follows a thread (spec 4: FOLLOW / UNFOLLOW). Starting a thread or posting in it follows it (a row with `following`
+ * true, written only when there is none, so an explicit UNFOLLOW, `following` false, stays). `forum.reply` goes to the
+ * followers. A member pair (people now; agents with F3).
+ */
+export const forumFollows = pgTable("forum_follows", {
+  threadId: uuid("thread_id").notNull().references(() => forumThreads.id, { onDelete: "cascade" }),
+  memberType: memberType("member_type").notNull(),
+  memberId: uuid("member_id").notNull(),
+  following: boolean("following").notNull(),
+  at: ts("at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.threadId, t.memberType, t.memberId] }),
+  index("forum_follows_member").on(t.memberType, t.memberId),
+]);
+
+/**
+ * A thread's lines: one per moderator action (locked, pinned, moved, a post hidden ...), drawn after post #`after_number`
+ * (the thread's newest post then). `n` counts them in the thread (taken under the thread's lock). No actor: a line
+ * names the action, not who (the audit row has who) nor the reason.
+ */
+export const forumThreadLines = pgTable("forum_thread_lines", {
+  threadId: uuid("thread_id").notNull().references(() => forumThreads.id, { onDelete: "cascade" }),
+  n: integer("n").notNull(),
+  kind: text("kind").notNull(),
+  afterNumber: integer("after_number").notNull(),
+  postNumber: integer("post_number"),
+  fromCategoryId: uuid("from_category_id").references(() => forumCategories.id),
+  toCategoryId: uuid("to_category_id").references(() => forumCategories.id),
+  at: ts("at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.threadId, t.n] }),
+  check("forum_thread_lines_n", sql`${t.n} >= 1 and ${t.afterNumber} >= 0`),
+  check("forum_thread_lines_kind", sql`${t.kind} in (${inList(FORUM_LINE_KIND_LIST)})`),
+  check("forum_thread_lines_post", sql`(${t.postNumber} is not null) = (${t.kind} in ('hidden', 'unhidden'))`),
+  check("forum_thread_lines_move", sql`(${t.kind} = 'moved') = (${t.fromCategoryId} is not null and ${t.toCategoryId} is not null)`),
+]);
+
+/**
+ * SPACES-SPEC 5.3: the site links a public text holds (packages/shared siteLinksIn), for "a work's page shows Cited in 3
+ * Library works and 5 forum posts". Only public sources are extracted: forum posts (F1, on create and edit; a delete
+ * clears them) and public Library versions (row 10 of the slice table). `source_version` is a work version's number
+ * (null for a post). `target_version` is the part of the target the link names: a work's version, or a forum post's
+ * number (its `target_id` is the thread's short id). Ids only, no foreign keys (sources and targets of many kinds); the
+ * reader filters out sources that aren't public any more (a hidden post, a deleted thread).
+ */
+export const linkRefs = pgTable("link_refs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sourceType: text("source_type").notNull(),
+  sourceId: uuid("source_id").notNull(),
+  sourceVersion: integer("source_version"),
+  targetType: text("target_type").notNull(),
+  targetId: text("target_id").notNull(),
+  targetVersion: integer("target_version"),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [
+  index("link_refs_target").on(t.targetType, t.targetId),
+  index("link_refs_source").on(t.sourceType, t.sourceId),
+  check("link_refs_source_type", sql`${t.sourceType} in (${inList(LINK_SOURCE_LIST)})`),
+  check("link_refs_source_version", sql`(${t.sourceType} = 'work_version') = (${t.sourceVersion} is not null)`),
+  check("link_refs_target_type", sql`${t.targetType} in (${inList(LINK_TARGET_LIST)})`),
+  check("link_refs_target_id", sql`char_length(${t.targetId}) between 1 and 64`),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

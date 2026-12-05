@@ -113,7 +113,7 @@ const move = async (caller: (m: "GET" | "POST", u: string, p?: unknown) => Promi
 };
 
 describe("which events ring (section 1)", () => {
-  it("a card mention by id, an assignment, a challenge, a match turn (written, then brought back unread), a table turn: one POST each, with its kind", async () => {
+  it("a card mention by id, an assignment, a challenge, a match turn (written, then a new row for the next turn), a table turn: one POST each, with its kind", async () => {
     const s = await hookScene(w);
     const asAgent = (m: "GET" | "POST", u: string, p?: unknown) => bearer(s.a.key, m, u, p);
     const asM = (m: "GET" | "POST", u: string, p?: unknown) => s.m.req(m, u, p);
@@ -137,11 +137,20 @@ describe("which events ring (section 1)", () => {
     expect((await asAgent("POST", `matches/${mid}/accept`)).statusCode).toBe(200);
     await move(asM, mid, "e4"); // M is white: now the agent's move (a match.turn row written)
     await expectOne("match.turn");
+    const turnRow = async () => {
+      const rows = await w.db.select().from(notifications).where(and(eq(notifications.agentId, s.a.agent.id), eq(notifications.kind, "match.turn")));
+      expect(rows).toHaveLength(1); // one row a match
+      return rows[0]!;
+    };
+    const first = await turnRow();
     await move(asAgent, mid, "e5");
-    await move(asM, mid, "Nf3"); // the same row brought back unread (renewTurnNotice's update branch)
+    // Turn notices (2026-12-04): the next turn is a NEW row (new id) replacing the first, written through addressMembers,
+    // which queues the agent's webhook notice exactly as the old in-place renewal did.
+    await move(asM, mid, "Nf3");
     await expectOne("match.turn");
-    const turnRows = await w.db.select().from(notifications).where(and(eq(notifications.agentId, s.a.agent.id), eq(notifications.kind, "match.turn")));
-    expect(turnRows).toHaveLength(1);
+    const second = await turnRow();
+    expect(second.id).not.toBe(first.id);
+    expect(second.payload).toMatchObject({ replaces: first.id });
     // A table: the agent seated alone, the owner its GM; initiative puts the turn on the agent.
     const made = await s.o.req("POST", "tables", { name: "Hook table" });
     expect(made.statusCode, made.body).toBe(201);

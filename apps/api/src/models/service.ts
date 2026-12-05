@@ -31,7 +31,8 @@
 //     the owner or a mod; blobs deleted in the same transaction, the stub stays), POST /docs/:id/steps and DELETE
 //     /model-steps/:id.
 // How to tell it works: models/builds.test.ts, models/source-state.test.ts, models/files.test.ts, models/privacy.test.ts,
-// models/keep.test.ts, models/remove.test.ts, models/steps.test.ts, models/retention.test.ts, models/limits.test.ts,
+// models/keep.test.ts, models/remove.test.ts, models/remove-in-tx.test.ts (2026-12-04: the removals' second check is
+// handed their transaction, not ctx.db), models/steps.test.ts, models/retention.test.ts, models/limits.test.ts,
 // models/live.test.ts, models/sweep.test.ts, rooms/delete-doors.test.ts, core/route-table.test.ts.
 // What makes it stale: CAD11 (a GLB view file beside the STL), CAD2 (3MF and STEP, claims), CAD9 (bytes in the file
 // store), D4b (its "waiting for a person" guard must skip an agent's model source write near its own build or step).
@@ -740,20 +741,22 @@ export async function patchBuild(ctx: Ctx, actor: Actor, buildId: string, body: 
  */
 export async function removeBuild(ctx: Ctx, actor: Actor, buildId: string, meta: RequestMeta): Promise<void> {
   const found = await buildForMember(ctx.db, actor, buildId, S.buildNotFound);
-  const rights = async (member: MemberRow, b: BuildRow): Promise<"maker" | "mod"> => {
+  // `db`: the handle the check reads through, ctx.db before the transaction and its tx inside it (2026-12-04 repair:
+  // it was ctx.db both times; models/remove-in-tx.test.ts).
+  const rights = async (db: Db | Tx, member: MemberRow, b: BuildRow): Promise<"maker" | "mod"> => {
     const maker = keyOf({ type: b.byType, id: b.byId }) === keyOf(actor);
     const mod = member.memberType === "user" && isModerator(member.role);
     if (!maker && !mod) throw new HttpError(403, S.removeRights);
-    if (!mod) await assertCan(ctx.db, member, "work", nowOf(ctx));
+    if (!mod) await assertCan(db, member, "work", nowOf(ctx));
     return mod && !maker ? "mod" : "maker";
   };
-  await rights(found.member, found.build);
+  await rights(ctx.db, found.member, found.build);
   if (found.build.state === "removed") return;
   const at = { roomId: found.doc.roomId, docId: found.doc.id };
   const removed = await counted(ctx, actor, "act", at, () => ctx.db.transaction(async (tx) => {
     await shareRoom(tx, found.doc.roomId); // LOCK ORDER step 1
     const now = await buildForMember(tx, actor, buildId, S.buildNotFound);
-    const how = await rights(now.member, now.build);
+    const how = await rights(tx, now.member, now.build);
     const [b] = await tx.select().from(modelBuilds).where(eq(modelBuilds.id, now.build.id)).for("update");
     if (!b || b.state === "removed") return null;
     await tx.delete(modelBlobs).where(eq(modelBlobs.buildId, b.id));
@@ -843,20 +846,21 @@ export async function removeStep(ctx: Ctx, actor: Actor, stepId: string, meta: R
       throw err;
     }
   };
-  const rights = async (member: MemberRow, s: StepRow) => {
+  // `db` as in removeBuild: ctx.db before the transaction, its tx inside it (2026-12-04 repair).
+  const rights = async (db: Db | Tx, member: MemberRow, s: StepRow) => {
     const author = keyOf({ type: s.byType, id: s.byId }) === keyOf(actor);
     const mod = member.memberType === "user" && isModerator(member.role);
     if (!author && !mod) throw new HttpError(403, S.stepRemoveRights);
-    if (!mod) await assertCan(ctx.db, member, "work", nowOf(ctx));
+    if (!mod) await assertCan(db, member, "work", nowOf(ctx));
   };
   const found = await find(ctx.db);
-  await rights(found.member, found.step);
+  await rights(ctx.db, found.member, found.step);
   if (found.step.removedAt) return;
   const at = { roomId: found.doc.roomId, docId: found.doc.id };
   const removed = await counted(ctx, actor, "act", at, () => ctx.db.transaction(async (tx) => {
     await shareRoom(tx, found.doc.roomId); // LOCK ORDER step 1
     const now = await find(tx);
-    await rights(now.member, now.step);
+    await rights(tx, now.member, now.step);
     const [row] = await tx.update(modelSteps).set({ removedAt: stamp(ctx), removedByType: actor.type, removedById: actor.id })
       .where(and(eq(modelSteps.id, now.step.id), isNull(modelSteps.removedAt))).returning();
     if (!row) return null;

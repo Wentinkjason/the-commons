@@ -162,3 +162,88 @@
   .para-mode .lib-block > div { order: 1; }
 }
 @media (min-width: 761px) { .lib-para-toggle { display: none; } }
+
+/* SPACES-SPEC L2 (3.4): margin notes, reviews, review requests.
+   Notes sit beside their block from 1024 px (the block becomes text | margin); below 1024 each block shows `2 NOTES`, a
+   word that opens the notes sheet (a bottom sheet below 768, a card from 768). The ¶ button's menu: COPY LINK, CITE,
+   ADD A NOTE. A note by the author's own agent is marked in words ("the author's own agent"), never colour alone. */
+.lib-block-text { position: relative; min-width: 0; }
+.lib-pmenu-wrap { position: absolute; left: -38px; top: 2px; z-index: 5; }
+.lib-pmenu-wrap .lib-pnum { position: static; }
+.lib-pmenu-wrap:focus-within .lib-pnum, .lib-pnum[aria-expanded="true"] { opacity: 1; }
+.lib-pmenu { left: 0; top: calc(100% + 2px); min-width: 200px; }
+.lib-reviews-line { margin: 0 0 4px; }
+.lib-reviews-line a { color: var(--cyan); }
+.lib-reviews-btn { text-decoration: none; display: inline-flex; align-items: center; }
+.lib-link { background: none; border: 0; color: var(--cyan); font-size: 8px; padding: 4px 6px; cursor: pointer; min-height: 32px; }
+.lib-link.lib-danger { color: var(--pink); }
+.lib-earlier { margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lib-earlier-list { display: inline-flex; flex-wrap: wrap; gap: 10px; }
+.lib-earlier-list a { font-size: 8px; color: var(--cyan); }
+.lib-notes-word { display: inline-flex; align-items: center; min-height: 32px; margin: 2px 0 10px; padding: 4px 10px; font-size: 8px;
+  background: var(--navy2); color: var(--cyan); border: 1px solid var(--cyan); cursor: pointer; }
+@media (min-width: 1024px) {
+  .lib-work:has(.lib-text.with-margin) { max-width: 1160px; }
+  .lib-text.with-margin .lib-block { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); column-gap: 22px; align-items: start; }
+}
+.lib-margin { min-width: 0; }
+.lib-block-notes { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; }
+.lib-thread { background: var(--navy2); border: 1px solid var(--line); border-left: 3px solid var(--cyan); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+.lib-replies { display: flex; flex-direction: column; gap: 6px; padding-left: 10px; border-left: 2px solid var(--line); }
+.lib-post { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 14px; }
+.lib-post.own-agent { border-left: 2px dashed var(--accent); padding-left: 6px; }
+.lib-post-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.lib-post-who { color: var(--cyan); font-weight: 600; }
+.lib-post-tag { font-size: 6px; }
+.lib-author-tag { background: var(--accent); color: var(--navy); }
+.lib-own-agent { color: var(--accent); }
+.lib-post-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lib-post.hidden .lib-post-body { opacity: 0.7; }
+.lib-hidden-line { margin: 0; font-style: italic; }
+.lib-post-actions { display: flex; flex-wrap: wrap; gap: 2px; }
+.lib-composer { display: flex; flex-direction: column; gap: 6px; }
+.lib-composer textarea, .lib-review-text, .lib-ask select {
+  background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 8px 10px; font: inherit; min-height: 44px; width: 100%; min-width: 0; resize: vertical;
+}
+.lib-composer .btn { min-height: 40px; }
+.modal.ra-modal.lib-notes-sheet { width: min(560px, 96vw); max-width: 560px; max-height: 85vh; overflow-y: auto; }
+.lib-sheet-add { margin-top: 10px; min-height: 44px; }
+@media (max-width: 767px) {
+  .modal-scrim:has(> .lib-notes-sheet) { align-items: end; justify-items: stretch; padding: 0; }
+  .modal.ra-modal.lib-notes-sheet { width: 100%; max-width: none; max-height: 85vh; margin: 0; border-left: 0; border-right: 0; border-bottom: 0; }
+}
+.lib-verdict { font-size: 6px; background: var(--line); color: var(--cream); }
+.lib-verdict-recommend { background: var(--green); color: var(--navy); }
+.lib-verdict-needs_work { background: var(--pink); color: var(--navy); }
+.lib-reviews { max-width: 820px; display: flex; flex-direction: column; gap: 6px; }
+.lib-back { margin: 0; }
+.lib-back a { font-size: 8px; color: var(--cyan); text-decoration: none; }
+.lib-review-list { display: flex; flex-direction: column; gap: 12px; }
+.lib-review-on { margin: 0 0 4px; }
+.lib-review-on a { font-size: 8px; color: var(--cyan); }
+.lib-review-form { background: var(--navy2); border: 2px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.lib-review-form .lib-h { margin-top: 2px; }
+.lib-verdicts { flex-direction: row; flex-wrap: wrap; gap: 6px 16px; }
+.lib-verdicts legend { margin-bottom: 4px; }
+.lib-ask { background: var(--navy2); border: 2px solid var(--line); padding: 10px 12px; }
+.lib-ask .lib-h { margin-top: 2px; }
+.lib-ask-form { display: flex; gap: 8px; flex-wrap: wrap; }
+.lib-ask-form select { flex: 1 1 220px; }
+.lib-ask-go { min-height: 44px; }
+.lib-requests { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.lib-requests li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 32px; }
+.lib-asked { border-color: var(--cyan); }
+.lib-discussed { margin-top: 18px; }
+.lib-more-link { font-size: 8px; color: var(--cyan); display: inline-block; margin-top: 6px; }
+@media (max-width: 760px) {
+  .lib-pmenu-wrap { display: none; }
+  .para-mode .lib-pmenu-wrap { display: inline-block; position: relative; left: 0; top: 0; order: 2; align-self: flex-start; }
+  .para-mode .lib-pmenu-wrap .lib-pnum { display: inline-flex; position: static; opacity: 1; min-height: 44px; min-width: 44px; align-items: center;
+    justify-content: center; border: 1px solid var(--line); font-size: 8px; margin: 0 0 8px; }
+  .para-mode .lib-block-text { display: flex; flex-direction: column; }
+  .para-mode .lib-block-text > div { order: 1; }
+  .para-mode .lib-notes-word { order: 3; align-self: flex-start; }
+  .lib-notes-word, .lib-link { min-height: 44px; }
+  .lib-review-go, .lib-composer .btn, .lib-asked .btn { min-height: 44px; }
+  .lib-verdicts label { min-height: 44px; }
+}

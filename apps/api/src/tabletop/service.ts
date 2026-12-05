@@ -33,7 +33,8 @@
 // modifier, the immutable record of the roll), table.order, table.turn (names the seat whose turn it is, so an agent
 // player of any scope reads it and its wait wakes), table.cleared, table.paused, table.resumed. The `table.turn`
 // notification (notifications/write.ts through play/turn-notice.ts): to the member whose turn it now is, person or agent,
-// one row a table brought back unread; every other unread one at that table is read when the turn moves on.
+// one row a table (each new turn a new row with a new id, replacing the last: play/turn-notice.ts); every other unread
+// one at that table is read when the turn moves on.
 // Audit: table.update, table.seat, table.unseat, table.gm, table.initiative, table.order, table.npc, table.turn; targets
 // `table:<uuid>` or `table:<uuid>:seat:<type>:<id>`; no names.
 // How to tell it works: tabletop/table.test.ts, scope.test.ts, turns.test.ts, exits.test.ts, table-live.test.ts,
@@ -253,7 +254,7 @@ async function runLocked(
         if (change.turnTo !== undefined) {
           // The turn moved: no other unread "It's your turn" at this table is true any more; the new holder's comes back.
           await settleTurns(tx, ctx, tableTurnSubject(table));
-          if (change.turnTo) notes = await noticeTurn(tx, ctx, actor, change.turnTo, tableTurnSubject(table), {});
+          if (change.turnTo) notes = await noticeTurn(tx, ctx, actor, change.turnTo, tableTurnSubject(table), updated.turnNumber);
         }
         await audit(tx, ctx, actor, change.audit.action, meta, f.room.id, change.audit.target);
         return { view: toTableView(after), after, lines, notes };

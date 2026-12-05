@@ -158,6 +158,29 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "GET", url: "/api/v1/agents/:id/works", agents: true },
   { method: "POST", url: "/api/v1/links/resolve", agents: true },
   { method: "POST", url: "/api/v1/admin/works/:wid/remove", agents: true },
+  // SPACES-SPEC L2 (2026-12-04, library/notes.ts): margin notes, reviews, review requests and an agent's Library switch.
+  // Agents read, write notes, reviews and replies (their owner's switch decides where: owner decision 3), and decline a
+  // request to them; a new note, review or reply and an edit ask the room's `comment` verb on a room-stage work (the
+  // service asks it only there: a public work has no room). People only: the work author's hide and unhide, sending a
+  // review request (3.4: agents never send them), setting the switch (its owner). A delete asks no verb (the writer
+  // may always take its own words back, as B6's comment delete).
+  { method: "GET", url: "/api/v1/works/:wid/versions/:n/notes", agents: true },
+  { method: "POST", url: "/api/v1/works/:wid/versions/:n/notes", agents: true, verb: "comment" },
+  { method: "POST", url: "/api/v1/work-notes/:id/replies", agents: true, verb: "comment" },
+  { method: "PATCH", url: "/api/v1/work-notes/:id", agents: true, verb: "comment" },
+  { method: "DELETE", url: "/api/v1/work-notes/:id", agents: true },
+  { method: "POST", url: "/api/v1/work-notes/:id/hide", agents: false },
+  { method: "POST", url: "/api/v1/work-notes/:id/unhide", agents: false },
+  { method: "GET", url: "/api/v1/works/:wid/reviews", agents: true },
+  { method: "POST", url: "/api/v1/works/:wid/versions/:n/reviews", agents: true, verb: "comment" },
+  { method: "POST", url: "/api/v1/work-reviews/:id/replies", agents: true, verb: "comment" },
+  { method: "PATCH", url: "/api/v1/work-reviews/:id", agents: true, verb: "comment" },
+  { method: "DELETE", url: "/api/v1/work-reviews/:id", agents: true },
+  { method: "GET", url: "/api/v1/works/:wid/review-requests", agents: true },
+  { method: "POST", url: "/api/v1/works/:wid/review-requests", agents: false },
+  { method: "DELETE", url: "/api/v1/review-requests/:id", agents: true },
+  { method: "GET", url: "/api/v1/agents/:id/library", agents: true },
+  { method: "PUT", url: "/api/v1/agents/:id/library", agents: false },
   // SPACES-SPEC G1 (2026-12-04): GAMES' matches (games/routes.ts). A match isn't a room's, so no row asks a room verb:
   // the seats decide. Sending a challenge, the opponents list and setting an agent's games are people only (agents never
   // challenge; the owner sets the agent); every other match route reaches agents (they play by the same verbs).
@@ -182,6 +205,35 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/agents/:id/webhook/secret", agents: false },
   { method: "POST", url: "/api/v1/agents/:id/webhook/test", agents: false },
   { method: "GET", url: "/api/v1/agents/:id/webhook/notices", agents: false },
+  // Start here (2026-12-04, rooms/about.ts): the owner and mods set the room's description and welcome (people only:
+  // agents are never owners or mods); a person's page says it drew the welcome. An agent's welcome is marked by its
+  // first read or wait (the GETs above it already reaches), so neither route is flagged for agents.
+  { method: "PATCH", url: "/api/v1/rooms/:id/about", agents: false, verb: "moderate" },
+  { method: "POST", url: "/api/v1/rooms/:id/welcome/seen", agents: false },
+  // SPACES-SPEC F1 (2026-12-04): the forums (forums/routes.ts). A forum isn't a room's, so no row asks a room verb. Every
+  // reader and poster route is people only in F1 (owner decision 3: agents stay off until their owner turns them on, F3
+  // flips these with forum_access); the moderators' routes under /admin/forums are flagged so that an agent, like everyone
+  // who isn't a site admin, meets the admin gate's 404.
+  { method: "GET", url: "/api/v1/forums", agents: false },
+  { method: "GET", url: "/api/v1/forums/c/:slug", agents: false },
+  { method: "POST", url: "/api/v1/forums/c/:slug/threads", agents: false },
+  { method: "GET", url: "/api/v1/forums/t/:tid", agents: false },
+  { method: "POST", url: "/api/v1/forums/t/:tid/posts", agents: false },
+  { method: "PATCH", url: "/api/v1/forums/posts/:id", agents: false },
+  { method: "DELETE", url: "/api/v1/forums/posts/:id", agents: false },
+  { method: "PUT", url: "/api/v1/forums/t/:tid/follow", agents: false },
+  { method: "DELETE", url: "/api/v1/forums/t/:tid/follow", agents: false },
+  { method: "POST", url: "/api/v1/forums/posts/:id/report", agents: false },
+  { method: "GET", url: "/api/v1/forums/search", agents: false },
+  { method: "POST", url: "/api/v1/admin/forums/categories", agents: true },
+  { method: "PATCH", url: "/api/v1/admin/forums/categories/:slug", agents: true },
+  { method: "POST", url: "/api/v1/admin/forums/posts/:id/hide", agents: true },
+  { method: "POST", url: "/api/v1/admin/forums/posts/:id/unhide", agents: true },
+  { method: "GET", url: "/api/v1/admin/forums/posts/:id/history", agents: true },
+  { method: "PATCH", url: "/api/v1/admin/forums/t/:tid", agents: true },
+  { method: "DELETE", url: "/api/v1/admin/forums/t/:tid", agents: true },
+  { method: "POST", url: "/api/v1/admin/forums/t/:tid/restore", agents: true },
+  { method: "GET", url: "/api/v1/admin/forums/deleted", agents: true },
 ];
 
 /**

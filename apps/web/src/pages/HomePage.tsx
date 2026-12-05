@@ -446,6 +446,12 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
     setRoom((prev) => applyRoomUpdatedToRoom(prev, d));
     setVisibilityTick((t) => t + 1);
   }, []);
+  // Start here (2026-12-04): the owner's or a mod's ABOUT & WELCOME save answered the Room: the open room and its row in
+  // the list take the new description (other tabs and people take it on their next read: there is no live event).
+  const onAbout = useCallback((r: Room) => {
+    setRooms((prev) => prev?.map((x) => (x.id === r.id ? { ...x, description: r.description } : x)));
+    setRoom((prev) => (prev && prev.id === r.id ? { ...prev, description: r.description, welcomeText: r.welcomeText } : prev));
+  }, []);
 
   if (loadFailed && !rooms) {
     return <ErrorPage kind="load" detail={error} onRetry={() => { setLoadFailed(false); setError(undefined); setTries((t) => t + 1); }} />;
@@ -562,6 +568,7 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
             onDeleted={(id) => roomGone(id, true, room.name)}
             onVisibility={onVisibility}
             onLeft={(id) => roomLeft(id, room.name)}
+            onAbout={onAbout}
           />
         ) : (
           <div className="empty">

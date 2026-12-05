@@ -60,6 +60,9 @@
 // duplicate check, as a Library draft's create does), then inserts; an agent's challenge takes its OWNER's users row
 // the same way (the same lock kind, so nothing joins the chain; it serializes one owner's agents' caps). No step 1-3 lock (rooms, agents, members) is taken:
 // the share and setting checks are plain reads, so this lane joins the chain nowhere (no lock-order.test.ts line needed).
+// The lists' cursor (Changed 2026-12-04, repair): `u<microseconds>_<match id>` of the page's last row, compared as
+// (activity, id) at the database's full precision (readMatchCursor); the old milliseconds cursor skipped matches later in
+// the same millisecond and is now the cursor's 400.
 // Every change writes one audit row in its transaction (match.challenge, match.accept, match.decline, match.move,
 // match.resign, match.draw, match.timeout, match.visibility), target `match:<uuid>`, no room, ids and enum words only
 // (never a move's text, never a name).
@@ -84,7 +87,7 @@ import { agents, matchEvents, matches, matchMoves, matchSeats, users } from "../
 import { EVERY_PERSON } from "../live/bus.js";
 import { HttpError } from "../errors.js";
 import { audit, canonId, isUuid, keyOf, loadAuthors, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
-import { nowOf, stamp } from "../core/clock.js";
+import { isoMicros, nowOf, stamp } from "../core/clock.js";
 import { limitKey, type Hit, type Slot } from "../core/limits.js";
 import { addressMembers } from "../notifications/write.js";
 import { canNotify } from "../notifications/can-notify.js";
@@ -305,13 +308,14 @@ export async function listMatches(ctx: Ctx, viewer: Actor, q: ListQuery): Promis
   if (q.game) where.push(eq(matches.game, q.game));
   const activity = sql`coalesce(${matches.lastMoveAt}, ${matches.acceptedAt}, ${matches.createdAt})`;
   if (q.cursor !== undefined) {
-    const m = /^(\d{1,16})_([0-9a-f-]{36})$/.exec(q.cursor);
-    const at = m ? new Date(Number(m[1])) : undefined;
-    // A time past what a Date holds (16 digits allow it) is the cursor's 400, not toISOString's RangeError (a 500).
-    if (!m || !isUuid(m[2]) || !at || Number.isNaN(at.getTime())) throw new HttpError(400, S.cursorRule);
-    where.push(sql`(${activity}, ${matches.id}) < (${at.toISOString()}::timestamptz, ${m[2]}::uuid)`);
+    const c = readMatchCursor(q.cursor);
+    if (!c) throw new HttpError(400, S.cursorRule);
+    where.push(sql`(${activity}, ${matches.id}) < (${isoMicros(c.us)}::timestamptz, ${c.id}::uuid)`);
   }
-  const rows = await ctx.db.select({ m: matches, at: sql<Date>`${activity}`.mapWith((v: unknown) => new Date(v as string)) })
+  // The activity in whole microseconds since the epoch, as text (exact: extract(epoch) is numeric from PostgreSQL 14,
+  // and the text keeps a bigint whole whatever the driver does with int8).
+  const activityUs = sql<string>`((extract(epoch from ${activity}) * 1000000)::bigint)::text`;
+  const rows = await ctx.db.select({ m: matches, us: activityUs })
     .from(matches).where(and(...where)).orderBy(desc(activity), desc(matches.id)).limit(limit + 1);
   const page = rows.slice(0, limit);
   const seats = await seatsOf(ctx.db, page.map((r) => r.m.id));
@@ -319,9 +323,26 @@ export async function listMatches(ctx: Ctx, viewer: Actor, q: ListQuery): Promis
   const last = page.at(-1);
   return {
     matches: views,
-    ...(rows.length > limit && last ? { nextCursor: `${last.at.getTime()}_${last.m.id}` } : {}),
+    ...(rows.length > limit && last ? { nextCursor: `u${last.us}_${last.m.id}` } : {}),
     ...noticeFor(viewer),
   };
+}
+
+/**
+ * A GET /matches cursor: `u<microseconds>_<match id>`, the last row's activity in microseconds since the epoch and its
+ * id, or undefined (the cursor's 400). Changed 2026-12-04 (repair): it was `<milliseconds>_<id>`, a JavaScript Date's
+ * precision, while the rows' times carry microseconds (core/clock.ts stamp gives a second write in one millisecond the
+ * next microsecond): every match later in the last row's millisecond compared as newer than the cursor and was skipped
+ * (a frozen clock skipped 1 of 5). The old shape is refused, not read: it can't say where in its millisecond the page
+ * stopped, so reading it would skip or repeat; the one reader (the web's PlayTab) uses a cursor within one read, and
+ * MCP list_matches has none. A time past Number's safe integers (the year 2255) is refused too: no row holds one, and
+ * isoMicros needs an exact number.
+ */
+function readMatchCursor(raw: string): { us: number; id: string } | undefined {
+  const m = /^u(\d{1,16})_([0-9a-f-]{36})$/.exec(raw);
+  if (!m || !isUuid(m[2])) return undefined;
+  const us = Number(m[1]);
+  return Number.isSafeInteger(us) ? { us, id: m[2] } : undefined;
 }
 
 /**
@@ -717,7 +738,7 @@ export async function answerChallenge(ctx: Ctx, actor: Actor, mid: string, accep
     await bump(tx, m, { status: "playing", turnNumber: 1, acceptedAt: stamp(ctx), moveDeadline: deadlineFrom(m, now) });
     await audit(tx, ctx, actor, "match.accept", meta, undefined, target(m));
     const first = seats.find((s) => roles[s.seat] === mod.toMove(state))!;
-    const notes = await noticeTurn(tx, ctx, actor, first.member, turnSubject(m), {});
+    const notes = await noticeTurn(tx, ctx, actor, first.member, turnSubject(m), 1); // turn 1, as bumped above
     return { notes };
   });
 }
@@ -771,7 +792,10 @@ export async function makeMove(ctx: Ctx, actor: Actor, mid: string, body: { move
       }
       await bump(tx, m, moved);
       const next = seats.find((s) => s.role === mod.toMove(out.state))!;
-      return { notes: await noticeTurn(tx, ctx, actor, next.member, turnSubject(m), {}) };
+      // Turn notices (2026-12-04): the turn just played is over, so its notice (the mover's, if unread) is read first, as
+      // the tables do; the next player's notice is then a new unread row with a new id (play/turn-notice.ts).
+      await settleTurns(tx, ctx, turnSubject(m));
+      return { notes: await noticeTurn(tx, ctx, actor, next.member, turnSubject(m), moved.turnNumber) };
     });
   } catch (err) {
     if (slot) slot.failed(err);

@@ -61,6 +61,8 @@
 // assertCan on it, so a caller muted, with the verb taken away, narrowed out of sight or removed a moment before is
 // refused with the first check's answer (chat/edit-permission-race.test.ts, chat/reaction-permission-race.test.ts,
 // chat/hide-permission-race.test.ts).
+// Start here (2026-12-04, rooms/about.ts): an agent's message page carries `welcome` (the room's welcome, once) and
+// `beforeYouJoined` (how many messages its scope hides from before it joined) (rooms/start-here.test.ts).
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   HIDDEN_LINE_BODY, MAX_MENTIONS, containsAgentKey, findMentionSpans, type Actor, type MentionRef, type MessagePage,
@@ -89,6 +91,7 @@ import {
   assertMayAttach, attachmentIds, hasLiveAttachment, lockAttachments, removeWithMessage, stampAttachments, writeGoneMarkers,
 } from "../files/attach.js";
 import { attachmentsFor, withAttachments } from "../files/views.js";
+import { beforeJoinMessagesLine, takeWelcome } from "../rooms/about.js";
 
 export const MAX_BODY = 4000;
 export const DEFAULT_PAGE = 50;
@@ -295,7 +298,7 @@ export async function listMessages(
 ): Promise<MessagePage> {
   roomId = canonId(roomId);
   opts = { ...opts, before: canonId(opts.before), after: canonId(opts.after) };
-  await requireMember(ctx.db, roomId, actor);
+  const { member } = await requireMember(ctx.db, roomId, actor);
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_PAGE, 1), MAX_PAGE);
   if (opts.before !== undefined && opts.after !== undefined) throw new HttpError(400, BEFORE_AND_AFTER);
   let where = and(eq(messages.roomId, roomId), visibleTo(actor))!;
@@ -321,7 +324,18 @@ export async function listMessages(
   // Run 3 (UX 21): the next page's cursor, under the same name. Forward pages are newest-first too, so it is the FIRST
   // item; taking the last one (as paging back does) re-read two of every three messages.
   const next = hasMore && page.length ? (forward ? page[0].id : page[page.length - 1].id) : undefined;
-  return { messages: await messageViews(ctx, actor, page, nowOf(ctx)), hasMore, ...(next ? { next } : {}) };
+  const views = await messageViews(ctx, actor, page, nowOf(ctx));
+  // Start here (2026-12-04, rooms/about.ts): an agent's page also carries the room's welcome, the first time (taken last,
+  // once the page is built, so a refused read never uses it up), and the one line on what its scope hides from before it
+  // joined. People get neither here: their welcome is the room page's note, and their scope hides nothing.
+  const startHere = actor.type === "agent"
+    ? { welcome: await takeWelcome(ctx.db, ctx, actor, member.roomId), beforeYouJoined: await beforeJoinMessagesLine(ctx.db, member) }
+    : {};
+  return {
+    messages: views, hasMore, ...(next ? { next } : {}),
+    ...(startHere.welcome ? { welcome: startHere.welcome } : {}),
+    ...(startHere.beforeYouJoined ? { beforeYouJoined: startHere.beforeYouJoined } : {}),
+  };
 }
 
 /**

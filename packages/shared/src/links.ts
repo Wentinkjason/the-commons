@@ -6,9 +6,12 @@
 // what CITE puts in its line are the same address. The web's linkify, the API (resolve, later the cited-by extraction)
 // and the MCP descriptions must read it the same way, so one parser lives here. Anything it doesn't read stays a plain
 // outside link.
+// SPACES-SPEC F1 (2026-12-04): siteLinksIn(text, origins), the site links a text holds (5.3's extraction, used on a
+// forum post's body when it is posted or edited: apps/api forums/links.ts), and a thread's `replies` on its resolution.
 // How to tell it works: packages/shared/test/links.test.ts (every kind, both origins, case and hyphens in short ids,
-// trailing slashes, queries ignored, look-alike hosts, other schemes, bad ids and paths refused);
-// apps/api/src/library/resolve.test.ts (the resolver over it).
+// trailing slashes, queries ignored, look-alike hosts, other schemes, bad ids and paths refused; siteLinksIn over
+// Markdown links, angle brackets, trailing punctuation and repeats); apps/api/src/library/resolve.test.ts (the resolver
+// over it).
 // What makes it stale: a new space or address (add its type here and in LinkType; a space's checklist step 4), the site's
 // origin moving, forums/tabletop/games being built (their resolve answers are `unknown` until then).
 import { isShortId, normalShortId, parseParagraphId } from "./library.js";
@@ -119,6 +122,41 @@ function withRoom(type: "card" | "doc", id: string | null, room: string): SiteLi
   return id ? { type, id, room } : null;
 }
 
+/** A web address in running text (Markdown's `[label](url)` and `<url>` included): up to the first space or bracket. */
+const URL_IN_TEXT = /https?:\/\/[^\s<>"'`[\]{}|\\^]+/gi;
+
+/** An address as found in text, without what reads as punctuation after it: a full stop, a comma, an unmatched ")". */
+function trimTail(url: string): string {
+  let u = url;
+  for (;;) {
+    const last = u.at(-1);
+    if (last && ".,;:!?*_~".includes(last)) u = u.slice(0, -1);
+    else if (last === ")" && (u.match(/\(/g)?.length ?? 0) < (u.match(/\)/g)?.length ?? 0)) u = u.slice(0, -1);
+    else return u;
+  }
+}
+
+/**
+ * SPACES-SPEC 5.3: the site links in a text, in the order first found, each once (the same type, id, room, version,
+ * paragraph, number and move), at most `max`. Anything parseSiteLink doesn't read (another site, a page that isn't a
+ * linkable thing) is left out. Used on a forum post's body when it is posted or edited (the cited-by extraction).
+ */
+export function siteLinksIn(text: string, origins: readonly string[] = [], max = 100): SiteLink[] {
+  if (typeof text !== "string" || !text) return [];
+  const out: SiteLink[] = [];
+  const seen = new Set<string>();
+  for (const m of text.matchAll(URL_IN_TEXT)) {
+    const link = parseSiteLink(trimTail(m[0]), origins);
+    if (!link) continue;
+    const key = JSON.stringify([link.type, link.id, link.room, link.version, link.block, link.number, link.move]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(link);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /** The canonical address of a SiteLink (the inverse of parseSiteLink, on `origin`). */
 export function siteLinkUrl(link: SiteLink, origin: string = SITE_ORIGIN): string {
   switch (link.type) {
@@ -161,8 +199,10 @@ export type LinkResolution =
     version?: number;
     newest?: number;
     date?: string;
-    /** A card's number on its board. */
+    /** A card's number on its board; a forum post's number in its thread. */
     number?: number;
+    /** A forum thread: its replies (posts after the first, deleted ones included: they keep their numbers). */
+    replies?: number;
   }
   | { state: "unknown" };
 

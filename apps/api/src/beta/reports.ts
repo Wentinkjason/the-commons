@@ -11,6 +11,14 @@
 // one the reporter may read (library/service.ts readable: else "Work not found") and a version it has (else "Version
 // not found"). Stored as reports.work_id (the uuid) and work_version; the admin's list shows the short id. Tested in
 // library/library.test.ts.
+// SPACES-SPEC L2 (2026-12-04, 3.4 Moderation): a report may name a margin note (`noteId`) or a review (`reviewId`, one
+// of them, without workId): one the reporter can read (library/notes.ts reportablePost, else "Note not found" / "Review
+// not found"). Stored as reports.note_id or review_id with its work's work_id and version; the admin's list carries the
+// ids and the work's short id. Tested in library/notes.test.ts.
+// SPACES-SPEC F1 (2026-12-04): a report may name a forum post, through its own route POST /forums/posts/:id/report
+// (forums/service.ts reportPost checks the post first and passes `forumPostId`); stored as reports.forum_post_id, the
+// same per-person count as every report; the admin's list shows the post's id, its thread's short id and its number.
+// Tested in forums/forums.test.ts.
 // What makes it stale: replies, attachments, reports from agents, or paging past REPORTS_PAGE_MAX.
 // Nothing is attached by the server: no message bodies, keys, cookies, IP or user agent in the report itself (the
 // audit row keeps the IP as every audit row does). A page given with a query or #part is cut to its path, so a code in
@@ -21,8 +29,9 @@ import {
   type ReportView, type ReportsPage, type SendReportRequest, type SentReport,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
-import { auditLog, files, reports, users, works } from "../db/schema.js";
+import { auditLog, files, forumPosts, forumThreads, reports, users, works } from "../db/schema.js";
 import { readable } from "../library/service.js";
+import { reportablePost } from "../library/notes.js";
 import { fileForActor } from "../files/access.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, type RequestMeta } from "../core/common.js";
@@ -53,7 +62,8 @@ export function reportPage(raw: string | undefined): string | null {
  * 429 with retryAfter. Audited `report.create`, target `report:<id>` (ids only, never the text).
  */
 export async function sendReport(
-  db: Db, actor: Actor, req: SendReportRequest, limiter: LoginLimiter, meta: RequestMeta, now: number, opts: { filesOn?: boolean } = {},
+  db: Db, actor: Actor, req: SendReportRequest, limiter: LoginLimiter, meta: RequestMeta, now: number,
+  opts: { filesOn?: boolean; forumPostId?: string } = {},
 ): Promise<SentReport> {
   if (req.fileId !== undefined && !opts.filesOn) throw new HttpError(400, "Unknown field: fileId"); // files off: as before F1e
   const body = req.body.trim();
@@ -67,7 +77,13 @@ export async function sendReport(
   // SPACES-SPEC L1a: the work it names, as the reporter may read it (the one "Work not found" otherwise), and a version
   // that was published (else the version's 404). Its tombstones may be reported too.
   if (req.workVersion !== undefined && req.workId === undefined) throw new HttpError(400, "workVersion goes with workId");
-  const work = req.workId !== undefined ? await reportableWork(db, actor, req.workId, req.workVersion) : null;
+  const named = [req.workId, req.noteId, req.reviewId].filter((x) => x !== undefined).length;
+  if (named > 1) throw new HttpError(400, "Name one of workId, noteId or reviewId");
+  let work = req.workId !== undefined ? await reportableWork(db, actor, req.workId, req.workVersion) : null;
+  // SPACES-SPEC L2: a note or a review, and its work and version with it.
+  const post = req.noteId !== undefined ? await reportablePost(db, actor, "note", req.noteId)
+    : req.reviewId !== undefined ? await reportablePost(db, actor, "review", req.reviewId) : null;
+  if (post) work = { id: post.workId, version: post.version };
   const gate = limiter.hit(`report|${actor.type}:${actor.id}`);
   if (!gate.allowed) {
     const s = gate.retryAfterSec;
@@ -84,6 +100,9 @@ export async function sendReport(
     const [row] = await tx.insert(reports).values({
       userId: actor.id, body, page, appVersion: version, createdAt: at, ...(file ? { fileId: file.id, roomId: file.roomId } : {}),
       ...(work ? { workId: work.id, workVersion: work.version } : {}),
+      ...(post && req.noteId !== undefined ? { noteId: post.id } : {}),
+      ...(post && req.reviewId !== undefined ? { reviewId: post.id } : {}),
+      ...(opts.forumPostId ? { forumPostId: opts.forumPostId } : {}),
     }).returning();
     await tx.insert(auditLog).values({ actorType: actor.type, actorId: actor.id, action: "report.create", target: `report:${row.id}`, ip: meta.ip, at });
     return { id: row.id, createdAt: row.createdAt.toISOString() };
@@ -120,6 +139,13 @@ async function views(db: Db, rows: ReportRow[]): Promise<ReportView[]> {
   const shortIds = new Map(
     workIds.length ? (await db.select({ id: works.id, shortId: works.shortId }).from(works).where(inArray(works.id, workIds))).map((w) => [w.id, w.shortId]) : [],
   );
+  const postIds = [...new Set(rows.flatMap((r) => (r.forumPostId ? [r.forumPostId] : [])))];
+  const posts = new Map(
+    postIds.length
+      ? (await db.select({ id: forumPosts.id, number: forumPosts.number, threadId: forumThreads.shortId }).from(forumPosts)
+        .innerJoin(forumThreads, eq(forumThreads.id, forumPosts.threadId)).where(inArray(forumPosts.id, postIds))).map((p) => [p.id, p])
+      : [],
+  );
   const who = (id: string) => ({ id, name: names.get(id) ?? "(gone)" });
   return rows.map((r) => ({
     id: r.id,
@@ -133,6 +159,12 @@ async function views(db: Db, rows: ReportRow[]): Promise<ReportView[]> {
     ...(r.fileId ? { fileId: r.fileId } : {}),
     ...(r.roomId ? { roomId: r.roomId } : {}),
     ...(r.workId && shortIds.has(r.workId) ? { workId: shortIds.get(r.workId)!, ...(r.workVersion ? { workVersion: r.workVersion } : {}) } : {}),
+    ...(r.noteId ? { noteId: r.noteId } : {}),
+    ...(r.reviewId ? { reviewId: r.reviewId } : {}),
+    ...(r.forumPostId ? {
+      forumPostId: r.forumPostId,
+      ...(posts.has(r.forumPostId) ? { forumThreadId: posts.get(r.forumPostId)!.threadId, forumPostNumber: posts.get(r.forumPostId)!.number } : {}),
+    } : {}),
   }));
 }
 

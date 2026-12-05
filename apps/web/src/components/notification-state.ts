@@ -5,11 +5,14 @@
 // list (who mentioned them, where, the excerpts). It is now keyed by the signed-in user's id. relativeTime also
 // clamps future timestamps (a browser clock behind the server's) to "just now" instead of "in N minutes".
 // 2026-12-04: a live notification.created for a row the bell already lists replaces it when it changed (the server
-// rewrites a row in place: a card.comment moved to a card.mention, a turn notice brought back unread); before, the bell
-// kept the old copy, so a mention showed as "commented on".
+// rewrites a row in place: a card.comment moved to a card.mention); before, the bell kept the old copy, so a mention
+// showed as "commented on".
 // 2026-12-04: a first page no longer drops a notification that came live while it was being read (it replaced the
 // list and the count as read, so the new mention vanished from both until the next read): rows that came live and that
 // the page can't have known are kept on it, and counted (firstPage).
+// Turn notices (2026-12-04): a turn notice is no longer brought back under its old id; each new turn is a new id whose
+// `replaces` names the old one, which the API deleted. The bell drops the replaced row and its unread mark, whether it
+// was listed already (live), still on a first page read before the new one (firstPage), or on a later page (append).
 // Works when: notification-state.test.ts passes. Stale when: a second notification kind arrives, or the bell stops
 // remounting per room (then the cache isn't needed at all).
 import type { NotificationView, NotificationsPage } from "@commons/shared";
@@ -36,7 +39,8 @@ const newer = (a: NotificationView, b: NotificationView) => a.createdAt > b.crea
  * A first page replaces the list, but it was read at one moment and the socket kept talking meanwhile. A row that came
  * live and that the page lacks, though the page covers its time (newer than the page's oldest row, or the page is the
  * whole list), wasn't there when the page was read: it stays, and counts. A row that came live again with a newer time
- * than the page's copy (a turn notice brought back unread) was rewritten after the read: its live copy stays. Anything
+ * than the page's copy (rewritten in place: a card.comment moved to a card.mention) was rewritten after the read: its live
+ * copy stays. Anything
  * else is the page's (a live row older than a full page belongs to a later page).
  */
 function firstPage(s: BellState, page: NotificationsPage): BellState {
@@ -59,8 +63,22 @@ function firstPage(s: BellState, page: NotificationsPage): BellState {
     items.push(l);
     if (!l.readAt) unread++;
   }
-  items.sort((a, b) => (newer(a, b) ? -1 : newer(b, a) ? 1 : 0));
-  return { items, unread: Math.max(0, unread), hasMore: page.hasMore, ...(still.length ? { liveOnly: still } : {}) };
+  // A turn notice kept here may replace a row the page, read before it was written, still lists: that row is gone.
+  const kept = dropReplaced(items, unread, items.filter((n) => still.includes(n.id)));
+  kept.items.sort((a, b) => (newer(a, b) ? -1 : newer(b, a) ? 1 : 0));
+  return { items: kept.items, unread: Math.max(0, kept.unread), hasMore: page.hasMore, ...(still.length ? { liveOnly: still } : {}) };
+}
+
+/**
+ * Turn notices (2026-12-04): a notification carrying `replaces` took the place of that id, which the API deleted, so a
+ * listed row with that id leaves the list, and leaves the count if it was unread.
+ */
+function dropReplaced(items: NotificationView[], unread: number, by: readonly NotificationView[]): { items: NotificationView[]; unread: number } {
+  const ids = new Set(by.flatMap((n) => (n.replaces ? [n.replaces] : [])));
+  if (!ids.size) return { items, unread };
+  const gone = items.filter((n) => ids.has(n.id));
+  if (!gone.length) return { items, unread };
+  return { items: items.filter((n) => !ids.has(n.id)), unread: unread - gone.filter((n) => !n.readAt).length };
 }
 
 export function reduceBell(s: BellState, a: BellAction): BellState {
@@ -68,15 +86,24 @@ export function reduceBell(s: BellState, a: BellAction): BellState {
     case "page": {
       if (!a.append) return firstPage(s, a.page);
       const known = new Set(s.items.map((n) => n.id));
-      return { ...s, items: [...s.items, ...a.page.notifications.filter((n) => !known.has(n.id))], unread: a.page.unread, hasMore: a.page.hasMore };
+      // A later page read before a turn notice's replacement was deleted can still hold it: the newer one listed wins.
+      const replaced = new Set(s.items.flatMap((n) => (n.replaces ? [n.replaces] : [])));
+      const more = a.page.notifications.filter((n) => !known.has(n.id) && !replaced.has(n.id));
+      return { ...s, items: [...s.items, ...more], unread: a.page.unread, hasMore: a.page.hasMore };
     }
     case "live": {
       const had = s.items.find((n) => n.id === a.n.id);
       const liveOnly = s.liveOnly?.includes(a.n.id) ? s.liveOnly : [...(s.liveOnly ?? []), a.n.id];
-      if (!had) return { ...s, items: [a.n, ...s.items], unread: s.unread + (a.n.readAt ? 0 : 1), liveOnly };
+      if (!had) {
+        // Turn notices (2026-12-04): each new turn is a new id that `replaces` my previous one for the match or table
+        // (the API deleted it): it leaves the list, and its unread mark with it, so the bell keeps one row per match.
+        const { items, unread } = dropReplaced(s.items, s.unread, [a.n]);
+        const kept = liveOnly.filter((id) => id !== a.n.replaces);
+        return { ...s, items: [a.n, ...items], unread: Math.max(0, unread + (a.n.readAt ? 0 : 1)), liveOnly: kept };
+      }
       // A row the bell lists, sent again: unchanged, it is the list fetch's copy (don't double count); changed, the
-      // server rewrote it (a card.comment moved to a card.mention, a turn notice brought back unread), so it replaces
-      // the old one, in its place by time, and the count follows its read state.
+      // server rewrote it (a card.comment moved to a card.mention), so it replaces the old one, in its place by time,
+      // and the count follows its read state.
       if (JSON.stringify(had) === JSON.stringify(a.n)) return s;
       const rest = s.items.filter((n) => n.id !== a.n.id);
       const at = rest.findIndex((n) => n.createdAt < a.n.createdAt || (n.createdAt === a.n.createdAt && n.id < a.n.id));

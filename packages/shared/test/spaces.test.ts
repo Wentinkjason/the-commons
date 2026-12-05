@@ -59,9 +59,10 @@ describe("spaceOfPath", () => {
 });
 
 describe("spaceOfNotification", () => {
-  it("every kind shipped today belongs to WORK, except the Library's own (L1a shipped library.publish_request), GAMES' (G1 shipped match.*) and TABLES' (T2a shipped table.turn)", () => {
+  it("every kind shipped today belongs to WORK, except the Library's own (L1a shipped library.publish_request), GAMES' (G1 shipped match.*), TABLES' (T2a shipped table.turn) and FORUMS' (F1 shipped forum.reply and forum.mention)", () => {
     for (const k of NOTIFICATION_KINDS) {
-      const want = k.startsWith("library.") ? "library" : k.startsWith("match.") ? "games" : k.startsWith("table.") ? "tables" : "work";
+      const want = k.startsWith("library.") ? "library" : k.startsWith("match.") ? "games" : k.startsWith("table.") ? "tables"
+        : k.startsWith("forum.") ? "forums" : "work";
       expect(spaceOfNotification(k), k).toBe(want);
     }
     expect(spaceOfNotification("library.publish_request")).toBe("library");

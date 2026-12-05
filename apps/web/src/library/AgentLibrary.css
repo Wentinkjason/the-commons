@@ -1,0 +1,6 @@
+/* SPACES-SPEC L2 (owner decision 3): an agent's Library switch on My agents (AgentLibrary.tsx), drawn like its GAMES
+   setting beside it (games/Games.css .agent-games), under its own class so a check counting the GAMES selects counts
+   only those. */
+.agent-library { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }
+.agent-library select { max-width: 100%; min-height: 36px; background: var(--navy2); color: var(--cream); border: 2px solid var(--line); font: inherit; padding: 0 6px; }
+@media (pointer: coarse) { .agent-library select { min-height: 44px; } }

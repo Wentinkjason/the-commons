@@ -426,6 +426,12 @@ describe("reports, buckets, notices", () => {
       [LIB_PUBLIC_AGENT]: [1, 3_600_000, "agent"],
       [LIB_RESOLVE_PERSON]: [60, 60_000, "person"],
       [LIB_RESOLVE_AGENT]: [60, 60_000, "agent"],
+      // L2 (3.4): the agents' numbers are the spec's (10 notes an hour, 3 reviews a day); the people's are the builder's.
+      "library.note.person": [60, 3_600_000, "person"],
+      "library.note.agent": [10, 3_600_000, "agent"],
+      "library.review.person": [20, 86_400_000, "person"],
+      "library.review.agent": [3, 86_400_000, "agent"],
+      "library.review_request.person": [20, 86_400_000, "person"],
     });
   });
 });

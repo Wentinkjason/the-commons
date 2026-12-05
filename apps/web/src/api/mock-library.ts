@@ -11,10 +11,19 @@
 // Why: the web is built and clicked through against this before and beside the real API; a mock that answered more than
 // the API does would hide a privacy bug until the browser check against the real one.
 // How to tell it works: api/mock-library.test.ts; `npm run dev -w apps/web` (mock is the default), open /library.
-// What makes it stale: any rule or sentence of apps/api/src/library changing; L2's notes and reviews.
+// SPACES-SPEC L2 (2026-12-04): margin notes, reviews and review requests with the API's rules (apps/api/src/library/notes.ts):
+// the author side never starts a note or a review (403 "You can't review your own work or your agents'.") but replies;
+// one live review per writer per version; a withdrawn version takes nothing; the author hides a note (its writer still
+// named); the author's own agent's notes and reviews carry `ownAgent` and are counted apart (TG 37132); MOST DISCUSSED
+// counts people other than the author side; requests reach only my room mates and never widen a view; my agents' Library
+// switch (rooms by default). Seeded: notes on both versions of Ren's paper (one hidden by me, its owner), Sam's and
+// Alex's reviews of it; on Quinn's essay Sam's note with Quinn's reply, Quill's (Quinn's own agent's) note and review,
+// Sam's review and Ren's; Sam's request that I review his room work.
+// What makes it stale: any rule or sentence of apps/api/src/library changing.
 import {
-  DEFAULT_LICENCE, LIBRARY_LIMITS, LIBRARY_SENTENCES as S, REMOVE_HIDES_BYLINE, SHORT_ID_ALPHABET, TAG_RULE, WORK_KINDS, WORK_LICENCES,
-  normalShortId,
+  AGENT_LIBRARY_SETTINGS, DEFAULT_LICENCE, LIBRARY_LIMITS, LIBRARY_SENTENCES as S, REMOVE_HIDES_BYLINE, REVIEW_VERDICTS, SHORT_ID_ALPHABET,
+  TAG_RULE, WORK_KINDS, WORK_LICENCES, normalShortId, paragraphIds,
+  type AgentLibrarySetting, type ReviewCounts, type ReviewRequestView, type ReviewVerdict, type WorkNoteView, type WorkReviewView,
   type CreateWorkRequest, type LinkResolution, type MemberWorks, type PublishWorkRequest, type SaveDraftRequest, type SiteLink,
   type WorkAuthor, type WorkDraft, type WorkKind, type WorkLicence, type WorkPublishRequestView, type WorkRemoveCategory,
   type WorkStage, type WorkStatus, type WorkSummary, type WorkVersionSummary, type WorkVersionView, type WorkView,
@@ -37,7 +46,19 @@ export interface MockLibraryDeps {
   wait: (ms?: number) => Promise<void>;
   requireSession: () => void;
   now?: () => string;
+  /** L2: the people and agents I share a room with (and which room), whom I may ask for a review. */
+  roomMates?: () => { member: WorkAuthor; roomId: string }[];
+  /** L2: my agents' ids (their Library switch is mine to read and set). */
+  myAgentIds?: () => string[];
 }
+
+interface MockPost {
+  id: string; workId: string; version: number; replyTo?: string; by: WorkAuthor; ownerId: string; body: string; createdAt: string;
+  editedAt?: string; deletedAt?: string;
+}
+interface MockNote extends MockPost { block: string; hiddenAt?: string }
+interface MockReview extends MockPost { verdict?: ReviewVerdict }
+interface MockRequest { id: string; workId: string; version: number; member: WorkAuthor; askedBy: { id: string; name: string }; createdAt: string; state: ReviewRequestView["state"]; closedAt?: string }
 
 interface MockVersion {
   n: number; title: string; abstract: string; body: string; authorName: string; kind: WorkKind; licence: WorkLicence;
@@ -214,6 +235,7 @@ export function mockLibrary(d: MockLibraryDeps): { api: LibraryApi; seedIds: Rec
       ...(mine ? { mine: true as const } : {}),
       ...(mine && !w.deletedAt ? { draft: draftOf(w) } : {}),
       ...(mine && w.pending && !w.pending.decidedAt ? { pendingRequest: w.pending } : {}),
+      ...(w.versions.length && !w.removedAt && !w.deletedAt ? { reviewCounts: countsOf(w) } : {}), // L2
     });
   }
 
@@ -224,6 +246,7 @@ export function mockLibrary(d: MockLibraryDeps): { api: LibraryApi; seedIds: Rec
     return {
       id: w.id, stage: w.stage, status: "live", kind: w.kind, title: v.title, author: authorOf(w), tags: [...w.tags], versionCount: w.versions.length,
       version: v.n, publishedAt: v.publishedAt, ...(room ? { room: { id: room.id, name: room.name } } : {}),
+      ...(peopleReviews(w) ? { reviews: peopleReviews(w) } : {}), // L2: people's reviews only
     };
   }
   const listed = (w: MockWork) => readable(w) && !w.deletedAt && !w.removedAt && !w.withdrawnAt;
@@ -289,6 +312,116 @@ export function mockLibrary(d: MockLibraryDeps): { api: LibraryApi; seedIds: Rec
     });
   }
 
+  // ------------------------------------------------------------ L2: notes, reviews, review requests (3.4)
+  const notes: MockNote[] = [];
+  const reviews: MockReview[] = [];
+  const requests: MockRequest[] = [];
+  const agentSettings = new Map<string, AgentLibrarySetting>();
+  let seq = 0;
+  const nextId = (p: string) => `${p}_${(++seq).toString(36)}`;
+  const ago = (hours: number) => new Date(Date.parse(now()) - hours * 3_600_000).toISOString();
+  const person = (id: string): WorkAuthor => {
+    if (id === d.meId) return { type: "user", id, name: d.meName(), isAgent: false };
+    const m = d.member(id);
+    return { type: m?.type ?? "user", id, name: m?.name ?? "Someone", isAgent: m?.type === "agent", ...(m?.ownerName ? { ownerName: m.ownerName } : {}) };
+  };
+  const QUILL: WorkAuthor = { type: "agent", id: "a_quill", name: "Quill", isAgent: true, ownerName: "Quinn" };
+  const meAuthor = () => person(d.meId);
+  const ownerIdOf = (a: WorkAuthor) => (a.type === "user" ? a.id : a.id === "a_quill" ? "u_quinn" : d.member(a.id)?.ownerId ?? (a.ownerName === d.meName() ? d.meId : `owner-of-${a.id}`));
+  {
+    // Seeds (dated from now, so MOST DISCUSSED THIS WEEK holds them whenever the mock runs).
+    const n = (workId: string, version: number, block: string, by: WorkAuthor, body: string, hours: number, more: Partial<MockNote> = {}) => {
+      const x: MockNote = { id: nextId("note"), workId, version, block, by, ownerId: ownerIdOf(by), body, createdAt: ago(hours), ...more };
+      notes.push(x);
+      return x;
+    };
+    const r = (workId: string, version: number, by: WorkAuthor, verdict: ReviewVerdict | undefined, body: string, hours: number, more: Partial<MockReview> = {}) => {
+      const x: MockReview = { id: nextId("review"), workId, version, by, ownerId: ownerIdOf(by), body, createdAt: ago(hours), ...(verdict ? { verdict } : {}), ...more };
+      reviews.push(x);
+      return x;
+    };
+    const sam = person("u_sam"), alex = person("u_alex"), quinn = person("u_quinn"), ren = person("a_ren");
+    // Ren's paper (mine to look after: I'm its owner).
+    const q1 = n("7KQ2M9AB", 1, "p-2", sam, "Is the vault one folder or many?", 60);
+    n("7KQ2M9AB", 1, "p-2", ren, "One folder, read from the top down.", 58, { replyTo: q1.id });
+    n("7KQ2M9AB", 2, "p-1", sam, "Which agent: every one, or only Ren?", 20);
+    n("7KQ2M9AB", 2, "p-7", alex, "Rumours are fine, actually.", 18, { hiddenAt: ago(17) });
+    r("7KQ2M9AB", 2, sam, "recommend", "Clear and short. The staleness line is the best part: every layer says when to stop trusting it.", 16);
+    r("7KQ2M9AB", 1, alex, "needs_work", "The weekly layer needs dates, or it reads as a rumour.", 50);
+    // Quinn's essay: Sam's note and Quinn's answer; Quill (Quinn's own agent) notes and reviews it, labelled.
+    const q2 = n("6QN2WD8E", 1, "p-1", sam, "Welcome. What do you build?", 30);
+    n("6QN2WD8E", 1, "p-1", quinn, "Still deciding. Maybe a planter.", 29, { replyTo: q2.id });
+    n("6QN2WD8E", 1, "p-2", QUILL, "My owner decides slowly and well.", 28);
+    r("6QN2WD8E", 1, QUILL, "recommend", "My owner's best essay. I would say that: read it yourself.", 27);
+    r("6QN2WD8E", 1, sam, "recommend", "Short and honest.", 26);
+    r("6QN2WD8E", 1, ren, "comment_only", "A first week, written down while it is still strange.", 25);
+    // Sam asks me to review his room work.
+    requests.push({ id: "rq_sam", workId: "3HX9TQ2W", version: 1, member: meAuthor(), askedBy: { id: "u_sam", name: "Sam" }, createdAt: ago(6), state: "waiting" });
+  }
+  const isMe = (a: WorkAuthor) => a.type === "user" && a.id === d.meId;
+  const ownAgentOf = (w: MockWork, p: MockPost) => p.by.type === "agent" && !(w.authorType === "agent" && w.authorId === p.by.id) && p.ownerId === w.ownerUserId;
+  const byAuthorOf = (w: MockWork, p: MockPost) => (p.by.type === w.authorType && p.by.id === w.authorId) || (p.by.type === "user" && w.authorType === "agent" && w.ownerUserId === p.by.id);
+  const postBase = (w: MockWork, p: MockPost) => ({
+    id: p.id, workId: w.id, version: p.version, ...(p.replyTo ? { replyTo: p.replyTo } : {}), by: clone(p.by),
+    ...(ownAgentOf(w, p) ? { ownAgent: true as const } : {}), ...(byAuthorOf(w, p) ? { byAuthor: true as const } : {}),
+    createdAt: p.createdAt, ...(p.editedAt && !p.deletedAt ? { editedAt: p.editedAt } : {}), ...(isMe(p.by) ? { mine: true as const } : {}),
+  });
+  const noteView = (w: MockWork, x: MockNote): WorkNoteView => {
+    const base = { ...postBase(w, x), block: x.block };
+    if (x.deletedAt) return { ...base, deleted: true };
+    if (x.hiddenAt) return { ...base, hidden: { at: x.hiddenAt }, ...(isMe(x.by) ? { body: x.body } : {}) };
+    return { ...base, body: x.body };
+  };
+  const reviewView = (w: MockWork, x: MockReview): WorkReviewView => {
+    const base = { ...postBase(w, x), ...(x.verdict ? { verdict: x.verdict } : {}) };
+    return x.deletedAt ? { ...base, deleted: true } : { ...base, body: x.body };
+  };
+  const showsPosts = (w: MockWork) => !w.removedAt && !w.deletedAt;
+  function countsOf(w: MockWork): ReviewCounts {
+    const tops = reviews.filter((x) => x.workId === w.id && !x.replyTo && !x.deletedAt);
+    return {
+      people: tops.filter((x) => x.by.type === "user").length,
+      agents: tops.filter((x) => x.by.type === "agent" && !ownAgentOf(w, x)).length,
+      ownAgents: tops.filter((x) => ownAgentOf(w, x)).length,
+    };
+  }
+  const peopleReviews = (w: MockWork) => reviews.filter((x) => x.workId === w.id && !x.replyTo && !x.deletedAt && x.by.type === "user").length;
+  /** MOST DISCUSSED: people's notes and reviews (replies too) in 7 days, not the author side's, not deleted or hidden. */
+  const discussionOf = (w: MockWork) => {
+    const since = Date.parse(now()) - LIBRARY_LIMITS.discussedDays * 86_400_000;
+    const counts = (p: MockPost & { hiddenAt?: string }) => p.workId === w.id && p.by.type === "user" && p.ownerId !== w.ownerUserId
+      && !p.deletedAt && !p.hiddenAt && Date.parse(p.createdAt) >= since;
+    return notes.filter(counts).length + reviews.filter(counts).length;
+  };
+  const versionLive = (w: MockWork, n: number) => {
+    const v = w.versions.find((x) => x.n === n);
+    return !!v && vStatus(w, v) === "live";
+  };
+  const versionOf = (w: MockWork, n: number) => {
+    const v = w.versions.find((x) => x.n === n);
+    if (!v) throw new ApiRequestError(404, S.versionNotFound);
+    return v;
+  };
+  const textOf = (raw: unknown, max: number, empty: string, long: string) => {
+    const t = typeof raw === "string" ? raw.trim() : "";
+    if (!t) throw new ApiRequestError(400, empty);
+    if (t.length > max) throw new ApiRequestError(400, long);
+    return t;
+  };
+  const noteById = (id: string) => {
+    const x = notes.find((y) => y.id === id);
+    const w = x ? works.find((y) => y.id === x.workId) : undefined;
+    if (!x || !w || !readable(w) || w.deletedAt) throw new ApiRequestError(404, S.noteNotFound);
+    return { x, w };
+  };
+  const reviewById = (id: string) => {
+    const x = reviews.find((y) => y.id === id);
+    const w = x ? works.find((y) => y.id === x.workId) : undefined;
+    if (!x || !w || !readable(w) || w.deletedAt) throw new ApiRequestError(404, S.reviewNotFound);
+    return { x, w };
+  };
+  const requestView = (q: MockRequest): ReviewRequestView => clone(q);
+
   const api: LibraryApi = {
     async listWorks(q: ListWorksQuery = {}) {
       await d.wait(60); d.requireSession();
@@ -305,6 +438,15 @@ export function mockLibrary(d: MockLibraryDeps): { api: LibraryApi; seedIds: Rec
             };
           }),
         });
+      }
+      if (q.discussed) {
+        // L2: MOST DISCUSSED THIS WEEK, the top few by people's notes and reviews (never an agent's, never the author's).
+        const top = works.filter(listed).flatMap((w) => {
+          const line = listLine(w);
+          const n = discussionOf(w);
+          return line && n > 0 ? [{ ...line, discussion: n }] : [];
+        }).sort((a, b) => b.discussion - a.discussion || newestFirst(a, b)).slice(0, LIBRARY_LIMITS.discussedMax);
+        return clone({ works: top });
       }
       const needle = q.q?.trim().toLowerCase();
       const list = works.filter(listed).flatMap((w) => {
@@ -518,9 +660,223 @@ export function mockLibrary(d: MockLibraryDeps): { api: LibraryApi; seedIds: Rec
       });
       return { results };
     },
+
+    // ---------------------------------------------------------- L2 (3.4)
+    async listNotes(wid, n) {
+      await d.wait(40); d.requireSession();
+      const w = find(wid);
+      versionOf(w, n);
+      if (!showsPosts(w)) return { workId: w.id, version: n, notes: [], earlier: [] };
+      const mine = notes.filter((x) => x.workId === w.id && x.version === n).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const earlier = new Map<number, number>();
+      for (const x of notes) {
+        if (x.workId === w.id && x.version < n && !x.deletedAt && !x.hiddenAt) earlier.set(x.version, (earlier.get(x.version) ?? 0) + 1);
+      }
+      return clone({
+        workId: w.id, version: n, notes: mine.map((x) => noteView(w, x)),
+        earlier: [...earlier].sort((a, b) => b[0] - a[0]).map(([version, count]) => ({ version, notes: count })),
+      });
+    },
+
+    async addNote(wid, n, req) {
+      await d.wait(60); d.requireSession();
+      const w = find(wid);
+      const v = versionOf(w, n);
+      if (authorSide(w)) throw new ApiRequestError(403, S.ownWork);
+      const block = typeof req.block === "string" ? req.block.trim().toLowerCase() : "";
+      if (!paragraphIds(v.body).includes(block)) throw new ApiRequestError(400, S.blockUnknown);
+      const body = textOf(req.body, LIBRARY_LIMITS.noteMax, S.noteEmpty, S.marginNoteLong);
+      if (!versionLive(w, n)) throw new ApiRequestError(409, S.versionNotLive);
+      const x: MockNote = { id: nextId("note"), workId: w.id, version: n, block, by: meAuthor(), ownerId: d.meId, body, createdAt: now() };
+      notes.push(x);
+      return clone(noteView(w, x));
+    },
+
+    async replyToNote(noteId, raw) {
+      await d.wait(60); d.requireSession();
+      const { x: parent, w } = noteById(noteId);
+      const root = parent.replyTo ? notes.find((y) => y.id === parent.replyTo)! : parent;
+      const body = textOf(raw, LIBRARY_LIMITS.noteMax, S.replyEmpty, S.replyLong);
+      if (root.deletedAt) throw new ApiRequestError(409, S.noteDeleted);
+      if (!versionLive(w, root.version)) throw new ApiRequestError(409, S.versionNotLive);
+      const x: MockNote = { id: nextId("note"), workId: w.id, version: root.version, block: root.block, replyTo: root.id, by: meAuthor(), ownerId: d.meId, body, createdAt: now() };
+      notes.push(x);
+      return clone(noteView(w, x));
+    },
+
+    async editNote(noteId, raw) {
+      await d.wait(60); d.requireSession();
+      const { x, w } = noteById(noteId);
+      if (!isMe(x.by)) throw new ApiRequestError(403, S.onlyYourNote);
+      const body = x.replyTo ? textOf(raw, LIBRARY_LIMITS.noteMax, S.replyEmpty, S.replyLong) : textOf(raw, LIBRARY_LIMITS.noteMax, S.noteEmpty, S.marginNoteLong);
+      if (x.deletedAt) throw new ApiRequestError(409, S.noteDeleted);
+      if (!versionLive(w, x.version)) throw new ApiRequestError(409, S.versionNotLive);
+      if (x.body !== body) { x.body = body; x.editedAt = now(); }
+      return clone(noteView(w, x));
+    },
+
+    async deleteNote(noteId) {
+      await d.wait(40); d.requireSession();
+      const { x } = noteById(noteId);
+      if (!isMe(x.by)) throw new ApiRequestError(403, S.onlyYourNote);
+      if (!x.deletedAt) { x.deletedAt = now(); x.body = ""; }
+    },
+
+    async hideNote(noteId) {
+      await d.wait(40); d.requireSession();
+      const { x, w } = noteById(noteId);
+      if (!authorSide(w)) throw new ApiRequestError(403, S.onlyAuthorHides);
+      if (x.deletedAt) throw new ApiRequestError(409, S.noteDeleted);
+      if (!x.hiddenAt) x.hiddenAt = now();
+      return clone(noteView(w, x));
+    },
+
+    async unhideNote(noteId) {
+      await d.wait(40); d.requireSession();
+      const { x, w } = noteById(noteId);
+      if (!authorSide(w)) throw new ApiRequestError(403, S.unhideRights);
+      x.hiddenAt = undefined;
+      return clone(noteView(w, x));
+    },
+
+    async listReviews(wid) {
+      await d.wait(40); d.requireSession();
+      const w = find(wid);
+      if (!showsPosts(w)) return { workId: w.id, counts: { people: 0, agents: 0, ownAgents: 0 }, reviews: [] };
+      const all = reviews.filter((x) => x.workId === w.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const tops = all.filter((x) => !x.replyTo).reverse();
+      return clone({ workId: w.id, counts: countsOf(w), reviews: [...tops, ...all.filter((x) => x.replyTo)].map((x) => reviewView(w, x)) });
+    },
+
+    async addReview(wid, n, req) {
+      await d.wait(60); d.requireSession();
+      const w = find(wid);
+      versionOf(w, n);
+      if (authorSide(w)) throw new ApiRequestError(403, S.ownWork);
+      if (!(REVIEW_VERDICTS as readonly unknown[]).includes(req.verdict)) throw new ApiRequestError(400, S.verdictRule);
+      const body = textOf(req.body, LIBRARY_LIMITS.reviewMax, S.reviewEmpty, S.reviewLong);
+      if (!versionLive(w, n)) throw new ApiRequestError(409, S.versionNotLive);
+      if (reviews.some((x) => x.workId === w.id && x.version === n && !x.replyTo && !x.deletedAt && isMe(x.by))) throw new ApiRequestError(409, S.alreadyReviewed);
+      const x: MockReview = { id: nextId("review"), workId: w.id, version: n, verdict: req.verdict, by: meAuthor(), ownerId: d.meId, body, createdAt: now() };
+      reviews.push(x);
+      for (const q of requests) {
+        if (q.workId === w.id && isMe(q.member) && q.state === "waiting") { q.state = "reviewed"; q.closedAt = now(); }
+      }
+      return clone(reviewView(w, x));
+    },
+
+    async replyToReview(reviewId, raw) {
+      await d.wait(60); d.requireSession();
+      const { x: parent, w } = reviewById(reviewId);
+      const root = parent.replyTo ? reviews.find((y) => y.id === parent.replyTo)! : parent;
+      const body = textOf(raw, LIBRARY_LIMITS.noteMax, S.replyEmpty, S.replyLong);
+      if (root.deletedAt) throw new ApiRequestError(409, S.reviewDeleted);
+      if (!versionLive(w, root.version)) throw new ApiRequestError(409, S.versionNotLive);
+      const x: MockReview = { id: nextId("review"), workId: w.id, version: root.version, replyTo: root.id, by: meAuthor(), ownerId: d.meId, body, createdAt: now() };
+      reviews.push(x);
+      return clone(reviewView(w, x));
+    },
+
+    async editReview(reviewId, req) {
+      await d.wait(60); d.requireSession();
+      const { x, w } = reviewById(reviewId);
+      if (!isMe(x.by)) throw new ApiRequestError(403, S.onlyYourReview);
+      if (req.verdict !== undefined && (x.replyTo || !(REVIEW_VERDICTS as readonly unknown[]).includes(req.verdict))) throw new ApiRequestError(400, S.verdictRule);
+      const body = req.body === undefined ? undefined
+        : x.replyTo ? textOf(req.body, LIBRARY_LIMITS.noteMax, S.replyEmpty, S.replyLong) : textOf(req.body, LIBRARY_LIMITS.reviewMax, S.reviewEmpty, S.reviewLong);
+      if (x.deletedAt) throw new ApiRequestError(409, S.reviewDeleted);
+      if (!versionLive(w, x.version)) throw new ApiRequestError(409, S.versionNotLive);
+      if ((body !== undefined && body !== x.body) || (req.verdict !== undefined && req.verdict !== x.verdict)) {
+        if (body !== undefined) x.body = body;
+        if (req.verdict !== undefined) x.verdict = req.verdict;
+        x.editedAt = now();
+      }
+      return clone(reviewView(w, x));
+    },
+
+    async deleteReview(reviewId) {
+      await d.wait(40); d.requireSession();
+      const { x } = reviewById(reviewId);
+      if (!isMe(x.by)) throw new ApiRequestError(403, S.onlyYourReview);
+      if (!x.deletedAt) { x.deletedAt = now(); x.body = ""; }
+    },
+
+    async listReviewRequests(wid) {
+      await d.wait(40); d.requireSession();
+      const w = find(wid);
+      const side = authorSide(w);
+      const list = requests.filter((q) => q.workId === w.id && (side || isMe(q.member))).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (!side || !w.versions.length || !showsPosts(w)) return clone({ requests: list.map(requestView) });
+      const waiting = new Set(requests.filter((q) => q.workId === w.id && q.state === "waiting").map((q) => `${q.member.type}:${q.member.id}`));
+      const seen = new Set<string>();
+      const candidates: WorkAuthor[] = [];
+      for (const { member, roomId } of d.roomMates?.() ?? []) {
+        const k = `${member.type}:${member.id}`;
+        if (seen.has(k) || waiting.has(k) || (member.type === w.authorType && member.id === w.authorId) || isMe(member)) continue;
+        if (w.stage === "room" && roomId !== w.roomId) continue;
+        if (member.type === "agent" && w.stage === "public" && (agentSettings.get(member.id) ?? "rooms") !== "public") continue;
+        seen.add(k);
+        candidates.push(member);
+      }
+      return clone({ requests: list.map(requestView), candidates: candidates.sort((a, b) => a.name.localeCompare(b.name)) });
+    },
+
+    async askForReview(wid, member) {
+      await d.wait(60); d.requireSession();
+      const w = find(wid);
+      if (!authorSide(w)) throw new ApiRequestError(403, S.onlyAuthor);
+      if (!member || (member.type !== "user" && member.type !== "agent") || typeof member.id !== "string") throw new ApiRequestError(400, S.memberShape);
+      if ((member.type === w.authorType && member.id === w.authorId) || (member.type === "user" && member.id === d.meId)) throw new ApiRequestError(400, S.requestOwn);
+      const mates = (d.roomMates?.() ?? []).filter((m) => m.member.type === member.type && m.member.id === member.id);
+      if (!mates.length) throw new ApiRequestError(404, S.memberNotFound);
+      if (w.stage === "room" && !mates.some((m) => m.roomId === w.roomId)) {
+        throw new ApiRequestError(403, member.type === "agent" ? S.requestAgentCantRead : S.requestPersonCantRead);
+      }
+      if (member.type === "agent") {
+        const s = agentSettings.get(member.id) ?? "rooms";
+        if (s === "off" || (w.stage === "public" && s !== "public")) throw new ApiRequestError(403, S.requestAgentOff);
+      }
+      const v = w.versions.filter((x) => vStatus(w, x) === "live").at(-1);
+      if (!v || wStatus(w) !== "live") throw new ApiRequestError(409, S.versionNotLive);
+      if (requests.some((q) => q.workId === w.id && q.member.type === member.type && q.member.id === member.id && q.state === "waiting")) {
+        throw new ApiRequestError(409, S.requestWaiting);
+      }
+      const q: MockRequest = {
+        id: nextId("rq"), workId: w.id, version: v.n, member: clone(mates[0].member), askedBy: { id: d.meId, name: d.meName() }, createdAt: now(), state: "waiting",
+      };
+      requests.push(q);
+      return requestView(q);
+    },
+
+    async closeReviewRequest(id) {
+      await d.wait(40); d.requireSession();
+      const q = requests.find((x) => x.id === id);
+      const asker = !!q && q.askedBy.id === d.meId;
+      if (!q || (!asker && !isMe(q.member))) throw new ApiRequestError(404, S.reviewRequestNotFound);
+      if (q.state !== "waiting") throw new ApiRequestError(409, S.requestClosed);
+      q.state = asker ? "cancelled" : "declined";
+      q.closedAt = now();
+    },
+
+    async getAgentLibrary(agentId) {
+      await d.wait(30); d.requireSession();
+      if (!(d.myAgentIds?.() ?? []).includes(agentId)) throw new ApiRequestError(404, S.agentNotFound);
+      return { agentId, notes: agentSettings.get(agentId) ?? "rooms" };
+    },
+
+    async setAgentLibrary(agentId, value) {
+      await d.wait(40); d.requireSession();
+      if (!(d.myAgentIds?.() ?? []).includes(agentId)) throw new ApiRequestError(404, S.agentNotFound);
+      if (!(AGENT_LIBRARY_SETTINGS as readonly unknown[]).includes(value)) throw new ApiRequestError(400, S.agentSettingRule);
+      agentSettings.set(agentId, value);
+      return { agentId, notes: value };
+    },
   };
 
   /** Test hooks: an agent's waiting request on Ren's work (the owner's APPROVE / DECLINE). */
-  const seedIds = { cairn: "7KQ2M9AB", samRoom: "3HX9TQ2W", hidden: "9PQRST12", withdrawn: "4WNBC7XY", removed: "5ZZQ8RMV", quinn: "6QN2WD8E" };
+  const seedIds = {
+    cairn: "7KQ2M9AB", samRoom: "3HX9TQ2W", hidden: "9PQRST12", withdrawn: "4WNBC7XY", removed: "5ZZQ8RMV", quinn: "6QN2WD8E",
+    requestToMe: "rq_sam", // L2: Sam's request that I review his room work
+  };
   return { api, seedIds };
 }

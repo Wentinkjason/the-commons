@@ -26,6 +26,7 @@
 // SPACES-SPEC G2 (2026-12-04): CommonsApi extends api/games.ts GamesApi (G1's routes; mock: api/mock-games.ts).
 // WEBHOOK-SPEC W2 (2026-12-04): CommonsApi extends api/webhooks.ts WebhooksApi (W1's five owner routes; mock:
 // api/mock-webhooks.ts).
+// Start here (2026-12-04): updateRoomAbout (the owner's and mods' description and welcome) and markWelcomeSeen.
 import type {
   AgentView,
   AuditPage,
@@ -56,6 +57,7 @@ import type {
   RoomMember,
   RoomSummary,
   RoomVisibility,
+  UpdateRoomAboutRequest,
   ServerEvent,
   SignupRequest,
   PresenceEvent,
@@ -154,6 +156,13 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
   listPublicRooms(opts?: { before?: string; limit?: number; sort?: PublicRoomsSort; kind?: RoomKind }): Promise<PublicRoomsPage>;
   joinRoom(roomId: string): Promise<Room>;
   setRoomVisibility(roomId: string, visibility: RoomVisibility, confirm?: boolean): Promise<Room>;
+  /**
+   * Start here (2026-12-04): PATCH /rooms/:id/about, the owner and mods set the room's description and welcome ("" or
+   * null clears; a field left out stays); answers the Room (its `welcomeText` is the welcome as set).
+   */
+  updateRoomAbout(roomId: string, req: UpdateRoomAboutRequest): Promise<Room>;
+  /** Start here: POST /rooms/:id/welcome/seen, once the room page has drawn the welcome (204; never shown again). */
+  markWelcomeSeen(roomId: string): Promise<void>;
   // S3 chat
   listMessages(roomId: string, opts?: { before?: string; limit?: number }): Promise<MessagePage>;
   /** PHASE2-SPEC "A3 mentions by id": `req.mentions` ids are the only way to mention an agent (the composer sends picks). */
@@ -867,6 +876,8 @@ export const httpApi: CommonsApi = {
   joinRoom: (id) => request("POST", `/rooms/${enc(id)}/join`),
   setRoomVisibility: (id, visibility, confirm) =>
     request("PATCH", `/rooms/${enc(id)}`, visibility === "public" ? { visibility, confirm: confirm === true } : { visibility }),
+  updateRoomAbout: (id, req) => request("PATCH", `/rooms/${enc(id)}/about`, req),
+  markWelcomeSeen: (id) => request("POST", `/rooms/${enc(id)}/welcome/seen`),
 
   listMessages: (id, opts = {}) => {
     const q = new URLSearchParams();

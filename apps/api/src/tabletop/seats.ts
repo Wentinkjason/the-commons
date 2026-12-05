@@ -115,7 +115,7 @@ export async function dropMember(tx: Tx, ctx: Ctx, by: Actor, leaving: readonly 
     if (removal.patch) {
       await settleTurns(tx, ctx, tableTurnSubject(t));
       const next = entryMember(removal.holder ?? undefined);
-      if (next) notes = await noticeTurn(tx, ctx, by, next, tableTurnSubject(t), {});
+      if (next) notes = await noticeTurn(tx, ctx, by, next, tableTurnSubject(t), removal.patch.turnNumber);
     }
     out.push({ tableId: t.id, notes });
   }

@@ -21,6 +21,19 @@
 //    CITE's COPY buttons 44 px. Screenshots docs/mockups/library-<page>-<width>.png.
 // 9 (mock, VITE_MOCK on): the spine shows the live spaces (LIBRARY among them); the shelf lists the seeded works; Ren's paper reads with its
 //    CITE; Alex's withdrawn work is its tombstone; library-mock-390.png.
+// SPACES-SPEC L2 (2026-12-04, 3.4, notesAndReviews1440 / 390, after 7b and 8):
+// L2a. Blake opens ¶2's menu (COPY LINK TO ¶2 | CITE ¶2 | ADD A NOTE) and notes it; the note sits beside the block at 1440.
+// L2b. Avery (the author) has no ADD A NOTE on her own work; her bell says "Blake noted ¶2 of ..."; she replies (AUTHOR),
+//      hides the note ("hidden by the author", Blake still named and still reading his own text), unhides it.
+// L2c. She asks Blake for a review (the picker lists him); he sees "Avery asked you to review this work (version 2)." and
+//      reviews v2 NEEDS WORK; the header reads "1 review by a person"; her request list "Blake: reviewed"; she replies.
+// L2d. Her own agent Scribe (its LIBRARY switch set to public on My agents) notes and reviews through its key: "owned by
+//      Avery · the author's own agent", counted apart ("1 review by a person · 1 by the author's agent", TG 37132).
+// L2e. MOST DISCUSSED THIS WEEK lists the work with "2 notes and reviews this week" (Blake's only).
+// L2f. 390: "2 NOTES" under ¶2 (44 px) opens a bottom sheet; NOTES MODE's ¶ buttons are 44 px and ADD A NOTE opens the
+//      sheet's box; the reviews page. Shots library-notes-1440/390, library-review-1440/390.
+// 10 (mock): Quill (Quinn's own agent) labelled in the sheet and counted apart on the reviews page; at 1440 Ren's paper with
+//      notes beside their blocks, Alex's hidden note with UNHIDE, "2 notes on earlier versions."; library-notes-mock-1440.png.
 // Why: L1b's "done" is used in a browser against the real API (the words are unit-tested: library-state.test.ts,
 // cite.test.ts, link-resolver.test.ts, mock-library.test.ts).
 // How: like spaces.mjs it binds NO fixed port: the API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite preview`
@@ -28,7 +41,7 @@
 // at the end it stops only the processes it started, by pid.
 // Run:   node apps/web/e2e/library.mjs        (needs Chrome at CHROME_PATH; builds the web app itself)
 // Output: "LIBRARY PASS: ..." or "LIBRARY FAIL: ...".
-// What makes it stale: L2 (notes and reviews), the Library's classes (.lib-*, .cite-*), the CITE formats (cite.ts).
+// What makes it stale: the Library's classes (.lib-*, .cite-*), the CITE formats (cite.ts), L3 (agents through MCP).
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -377,6 +390,9 @@ async function realFlow(base) {
   if (imported !== "Co-written notes") throw new Error(`the imported title: ${imported}`);
   log("7b: IMPORT FROM A DOC copied the room doc's text into a new draft (title from the doc)");
 
+  // L2 (3.4): notes in the margin, the author's reply and hide, reviews, a review request, the author's own agent.
+  await notesAndReviews1440(base, A, B, wid, title);
+
   // 8. 390 px.
   await A.page.setViewport({ width: 390, height: 844 });
   await gotoReady(A.page, `${base}/library`);
@@ -411,8 +427,168 @@ async function realFlow(base) {
   await shoot(B.page, "chip", 390);
   log("8: 390 px: shelf, writer (WRITE | PREVIEW tabs), version page, CITE as a bottom sheet with 44 px COPY, the profile tab, the chat chip on one line; no sideways scroll; shots in docs/mockups");
 
+  // L2 at 390: the note under its block as a word, its bottom sheet, NOTES MODE's 44 px ¶ buttons, the reviews page.
+  await notesAndReviews390(base, B, wid);
+
   const errs = [...A.errors, ...B.errors].filter((e) => !/401 \(Unauthorized\)|404 \(Not Found\)/.test(e));
   if (errs.length) throw new Error(`browser errors:\n${errs.join("\n")}`);
+}
+
+/** Click the first visible element under `selector` whose text is exactly `text` (clickText matches a part: HIDE in UNHIDE). */
+async function clickExact(page, selector, text) {
+  const h = await page.waitForFunction(
+    (sel, t) => [...document.querySelectorAll(sel)].find((el) => el.textContent?.trim() === t && el.getClientRects().length),
+    { timeout: T }, selector, text,
+  );
+  await h.asElement().click();
+}
+
+/**
+ * L2 (3.4) at 1440, real API: Blake notes ¶2 from its menu and the note sits beside the block; Avery (the author) has no
+ * ADD A NOTE on her own work, hears of the note in her bell, replies (AUTHOR), hides it ("hidden by the author", Blake
+ * still named, Blake still reads his text) and unhides it; she asks Blake for a review, he sees the request and reviews
+ * v2 (NEEDS WORK), the request reads "reviewed", the header counts "1 review by a person", she replies in the thread; her
+ * own agent (its Library switch set to public on My agents) notes and reviews her work and both say "the author's own
+ * agent", counted apart ("1 review by a person · 1 by the author's agent"); MOST DISCUSSED counts Blake's two posts only.
+ */
+async function notesAndReviews1440(base, A, B, wid, title) {
+  const blake = (await api(B.page, "GET", "me")).body;
+  // a. Blake: ¶2's menu, ADD A NOTE, the note in the margin.
+  await gotoReady(B.page, `${base}/library/${wid}/v2`);
+  await B.page.waitForSelector("#p-2 .lib-pnum");
+  await B.page.hover("#p-2");
+  await B.page.click("#p-2 .lib-pnum");
+  await B.page.waitForSelector("#p-2 .lib-pmenu");
+  const items = await B.page.$$eval("#p-2 .lib-pmenu button", (bs) => bs.map((b) => b.textContent.trim()));
+  if (items.join("|") !== "COPY LINK TO ¶2|CITE ¶2|ADD A NOTE") throw new Error(`¶2's menu: ${items}`);
+  await B.page.click("#p-2 .lib-addnote");
+  const box = '#p-2 .lib-margin textarea[aria-label="Note on paragraph 2"]';
+  await B.page.waitForSelector(box);
+  await B.page.type(box, "Which memory: the session's or the agent's?");
+  await B.page.click("#p-2 .lib-margin .lib-composer-go");
+  await waitText(B.page, "#p-2 .lib-margin .lib-post .lib-post-body", "Which memory");
+  const beside = await B.page.evaluate(() => {
+    const t = document.querySelector("#p-2 .lib-block-text").getBoundingClientRect();
+    const m = document.querySelector("#p-2 .lib-margin").getBoundingClientRect();
+    return { ok: m.left >= t.right - 1 && Math.abs(m.top - t.top) < 40, t: [t.left, t.right, t.top], m: [m.left, m.right, m.top] };
+  });
+  if (!beside.ok) throw new Error(`the note isn't beside its block: ${JSON.stringify(beside)}`);
+  log("L2a: Blake's ¶2 menu read COPY LINK TO ¶2 | CITE ¶2 | ADD A NOTE; his note sits in the margin beside ¶2 at 1440");
+
+  // b. Avery: no ADD A NOTE on her own work; the bell; reply (AUTHOR); hide and unhide.
+  await gotoReady(A.page, `${base}/library/${wid}/v2`);
+  await A.page.waitForSelector("#p-2 .lib-margin .lib-post");
+  await A.page.hover("#p-2");
+  await A.page.click("#p-2 .lib-pnum");
+  await A.page.waitForSelector("#p-2 .lib-pmenu");
+  if (await A.page.$("#p-2 .lib-addnote")) throw new Error("the author is offered ADD A NOTE on her own work");
+  await A.page.keyboard.press("Escape");
+  await A.page.click(".nbell-btn");
+  await A.page.waitForFunction(() => [...document.querySelectorAll(".nbell-line")].some((l) => l.textContent.includes("Blake") && l.textContent.includes("noted ¶2 of")), { timeout: T });
+  await A.page.click('button[aria-label="Close notifications"]');
+  await clickExact(A.page, "#p-2 .lib-margin .lib-post-actions button", "REPLY");
+  await A.page.waitForSelector('#p-2 .lib-margin textarea[aria-label="Reply"]');
+  await A.page.type('#p-2 .lib-margin textarea[aria-label="Reply"]', "The agent's: it wakes with none.");
+  await A.page.click("#p-2 .lib-margin .lib-thread > .lib-composer .lib-composer-go");
+  await A.page.waitForSelector("#p-2 .lib-margin .lib-replies .lib-post .lib-author-tag");
+  await clickExact(A.page, "#p-2 .lib-margin .lib-thread > .lib-post .lib-post-actions button", "HIDE");
+  await waitText(A.page, "#p-2 .lib-margin .lib-thread > .lib-post", "hidden by the author");
+  const hiddenWho = await text(A.page, "#p-2 .lib-margin .lib-thread > .lib-post .lib-post-who");
+  if (hiddenWho !== "Blake" || await A.page.$("#p-2 .lib-margin .lib-thread > .lib-post .lib-post-body")) throw new Error("a hidden note must name its writer and show no text");
+  await gotoReady(B.page, `${base}/library/${wid}/v2`);
+  await waitText(B.page, "#p-2 .lib-margin .lib-thread > .lib-post", "hidden by the author");
+  await waitText(B.page, "#p-2 .lib-margin .lib-thread > .lib-post .lib-post-body", "Which memory"); // its writer still reads it
+  await clickExact(A.page, "#p-2 .lib-margin .lib-thread > .lib-post .lib-post-actions button", "UNHIDE");
+  await waitText(A.page, "#p-2 .lib-margin .lib-thread > .lib-post .lib-post-body", "Which memory");
+  log("L2b: Avery had no ADD A NOTE on her own work; her bell said Blake noted ¶2; she replied (AUTHOR), hid it (\"hidden by the author\", Blake named, Blake still reading his text) and unhid it");
+
+  // c. A review request, Blake's review, the counts, the author's reply.
+  await gotoReady(A.page, `${base}/library/${wid}/reviews`);
+  await A.page.waitForSelector(`.lib-ask select[aria-label="Ask whom"] option[value="user:${blake.id}"]`);
+  await A.page.select('.lib-ask select[aria-label="Ask whom"]', `user:${blake.id}`);
+  await A.page.click(".lib-ask-go");
+  await waitText(A.page, '.lib-requests li[data-state="waiting"]', "Blake: asked, waiting");
+  await gotoReady(B.page, `${base}/library/${wid}/reviews`);
+  await waitText(B.page, ".lib-asked", "Avery asked you to review this work (version 2).");
+  await B.page.click('input[name="verdict"][value="needs_work"]');
+  await B.page.type('textarea[aria-label="Review"]', "The idea is right; **the weekly layer** needs dates.");
+  await B.page.click(".lib-review-go");
+  await B.page.waitForSelector(".lib-review .lib-verdict-needs_work");
+  await waitText(B.page, ".lib-reviews-line", "1 review by a person");
+  if (await B.page.$(".lib-asked")) throw new Error("the request bar stayed after the review");
+  await gotoReady(A.page, `${base}/library/${wid}/v2`);
+  await waitText(A.page, ".lib-work > .lib-reviews-line", "1 review by a person");
+  await gotoReady(A.page, `${base}/library/${wid}/reviews`);
+  await waitText(A.page, '.lib-requests li[data-state="reviewed"]', "Blake: reviewed");
+  await clickExact(A.page, ".lib-review .lib-post-actions button", "REPLY");
+  await A.page.type('.lib-review textarea[aria-label="Reply"]', "Dates added in v3.");
+  await A.page.click(".lib-review .lib-composer-go");
+  await A.page.waitForSelector(".lib-review .lib-replies .lib-author-tag");
+  log("L2c: Avery asked Blake; he saw the request, reviewed v2 NEEDS WORK; it reads \"1 review by a person\" and the request \"reviewed\"; she replied in the thread");
+
+  // d. Her own agent: the switch on My agents, then a note and a review through its key, labelled and counted apart.
+  const made = await api(A.page, "POST", "agents", { name: "Scribe" });
+  if (made.status !== 201) throw new Error(`the agent: ${JSON.stringify(made)}`);
+  await gotoReady(A.page, `${base}/agents`);
+  const sel = 'select[aria-label="Library notes for Scribe"]';
+  await A.page.waitForSelector(`${sel}:not([disabled])`);
+  await A.page.select(sel, "public");
+  await A.page.waitForFunction((s) => document.querySelector(s)?.value === "public" && !document.querySelector(s)?.disabled, { timeout: T }, sel);
+  const asAgent = (path, body) => fetch(`${base}/api/v1/${path}`, {
+    method: "POST", headers: { authorization: `Bearer ${made.body.key}`, "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const n1 = await asAgent(`works/${wid}/versions/2/notes`, { block: "p-4", body: "My owner keeps both layers on one page." });
+  const r1 = await asAgent(`works/${wid}/versions/2/reviews`, { verdict: "recommend", body: "Biased, as its own agent: yes." });
+  if (n1.status !== 201 || r1.status !== 201) throw new Error(`the agent's note ${n1.status} and review ${r1.status}`);
+  await gotoReady(A.page, `${base}/library/${wid}/reviews`);
+  await waitText(A.page, ".lib-reviews .lib-reviews-line", "1 review by a person · 1 by the author's agent");
+  await waitText(A.page, ".lib-review .lib-own-agent", "owned by Avery · the author's own agent");
+  await shoot(A.page, "review", 1440);
+  await gotoReady(B.page, `${base}/library/${wid}/v2`);
+  await waitText(B.page, "#p-4 .lib-margin .lib-own-agent", "the author's own agent");
+  await B.page.hover("#p-2");
+  await shoot(B.page, "notes", 1440);
+  log("L2d: Avery set Scribe's Library switch to public on My agents; Scribe's note and review read \"owned by Avery · the author's own agent\"; the header counts \"1 review by a person · 1 by the author's agent\"");
+
+  // e. MOST DISCUSSED THIS WEEK: Blake's note and review count; Avery's replies and Scribe's don't.
+  await gotoReady(A.page, `${base}/library/discussed`);
+  await waitText(A.page, `.lib-row[data-work="${wid}"] .lib-row-discussion`, "2 notes and reviews this week");
+  await gotoReady(A.page, `${base}/library`);
+  await A.page.waitForSelector(`.lib-discussed .lib-row[data-work="${wid}"]`);
+  log("L2e: MOST DISCUSSED THIS WEEK lists the work with \"2 notes and reviews this week\" (Blake's; not the author's replies, not her agent's)");
+  void title;
+}
+
+/** L2 at 390 (Blake): `2 NOTES` under ¶2 opens a bottom sheet with the thread; NOTES MODE's ¶ buttons are 44 px; the reviews page. */
+async function notesAndReviews390(base, B, wid) {
+  await gotoReady(B.page, `${base}/library/${wid}/v2`);
+  await waitText(B.page, "#p-2 .lib-notes-word", "2 NOTES");
+  if (await B.page.$(".lib-margin")) throw new Error("390: a margin column is drawn");
+  await tall(B.page, "#p-2 .lib-notes-word", 44, "390 notes word");
+  await B.page.click("#p-2 .lib-notes-word");
+  await B.page.waitForSelector(".lib-notes-sheet .lib-post");
+  const sheet = await B.page.$eval(".lib-notes-sheet", (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, b: b.bottom }; });
+  if (sheet.l < -0.5 || sheet.r > 390.5 || Math.abs(sheet.b - 844) > 1.5) throw new Error(`390: the notes sheet isn't a bottom sheet ${JSON.stringify(sheet)}`);
+  const posts = await B.page.$$eval(".lib-notes-sheet .lib-post", (els) => els.length);
+  if (posts !== 2) throw new Error(`390: the sheet holds ${posts} posts`);
+  await tall(B.page, ".lib-notes-sheet .lib-link", 44, "390 sheet actions");
+  await shoot(B.page, "notes", 390);
+  await B.page.keyboard.press("Escape");
+  await B.page.waitForFunction(() => !document.querySelector(".lib-notes-sheet"));
+  await B.page.click(".lib-more");
+  await clickExact(B.page, ".lib-menu button", "NOTES MODE");
+  await B.page.waitForSelector(".para-mode #p-2 .lib-pnum");
+  await tall(B.page, ".para-mode .lib-pnum", 44, "390 NOTES MODE");
+  await B.page.click("#p-2 .lib-pnum");
+  await B.page.waitForSelector("#p-2 .lib-pmenu .lib-addnote");
+  await B.page.click("#p-2 .lib-addnote");
+  await B.page.waitForSelector('.lib-notes-sheet textarea[aria-label="Note on paragraph 2"]');
+  await B.page.keyboard.press("Escape");
+  await gotoReady(B.page, `${base}/library/${wid}/reviews`);
+  await B.page.waitForSelector(".lib-review .lib-post");
+  await tall(B.page, ".lib-review .lib-link", 44, "390 reviews");
+  await shoot(B.page, "review", 390);
+  log("L2f: 390 px: \"2 NOTES\" under ¶2 (44 px) opened a bottom sheet with the thread; NOTES MODE's ¶ buttons 44 px, ADD A NOTE opens the sheet's box; the reviews page; no sideways scroll; shots library-notes-390, library-review-390");
 }
 
 async function mockFlow() {
@@ -440,6 +616,28 @@ async function mockFlow() {
   await gotoReady(M.page, `${mbase}/library/4WNBC7XY`);
   await waitText(M.page, ".lib-tomb-line", "Withdrawn by the author on Dec 3, 2026.");
   log("9 (mock): the live spaces on the spine, LIBRARY among them; the shelf lists Ren's paper and not the hidden or withdrawn ones; the paper reads as v2 with CITE; Alex's withdrawn work is its tombstone");
+
+  // 10 (mock, L2): Quinn's essay: Quill (Quinn's own agent) labelled in the sheet and on the reviews page, counted apart;
+  // at 1440 Ren's paper (mine to look after): notes beside their blocks, Alex's hidden note with UNHIDE, the earlier line.
+  await gotoReady(M.page, `${mbase}/library/6QN2WD8E/v1`);
+  await waitText(M.page, "#p-2 .lib-notes-word", "1 NOTE");
+  await M.page.click("#p-2 .lib-notes-word");
+  await waitText(M.page, ".lib-notes-sheet .lib-own-agent", "owned by Quinn · the author's own agent");
+  await M.page.keyboard.press("Escape");
+  await gotoReady(M.page, `${mbase}/library/6QN2WD8E/reviews`);
+  await waitText(M.page, ".lib-reviews .lib-reviews-line", "1 review by a person · 1 by an agent · 1 by the author's agent");
+  await M.page.waitForSelector(".lib-review-form");
+  await noSideways(M.page, "mock reviews 390");
+  await M.page.setViewport({ width: 1440, height: 900 });
+  await gotoReady(M.page, `${mbase}/library/7KQ2M9AB/v2`);
+  await waitText(M.page, "#p-1 .lib-margin .lib-post-body", "Which agent");
+  await waitText(M.page, "#p-7 .lib-margin .lib-hidden-line", "hidden by the author");
+  await waitText(M.page, "#p-7 .lib-margin .lib-post-actions", "UNHIDE");
+  await waitText(M.page, ".lib-earlier", "2 notes on earlier versions.");
+  await cutsceneGone(M.page);
+  await noSideways(M.page, "mock notes 1440");
+  await M.page.screenshot({ path: join(shots, "library-notes-mock-1440.png") });
+  log("10 (mock): Quill's note says \"the author's own agent\"; Quinn's reviews read \"1 review by a person · 1 by an agent · 1 by the author's agent\"; Ren's paper shows its notes beside their blocks, Alex's hidden note (UNHIDE for me, its owner's person) and \"2 notes on earlier versions.\"");
   if (M.errors.length) throw new Error(`mock browser errors:\n${M.errors.join("\n")}`);
 }
 
@@ -447,7 +645,7 @@ let failed = false;
 try {
   await realFlow(await startReal());
   await mockFlow();
-  console.log("LIBRARY PASS: write, autosave, preview; publish to a room, then to everyone; read; CITE copies PLAIN, APA, BibTeX; a chip in chat; withdraw shows the tombstone and the chip says WITHDRAWN, restore; the profile LIBRARY tab and the name card line; 390 and 1440 px; mock mode (shots in docs/mockups/library-*.png)");
+  console.log("LIBRARY PASS: write, autosave, preview; publish to a room, then to everyone; read; CITE copies PLAIN, APA, BibTeX; a chip in chat; withdraw shows the tombstone and the chip says WITHDRAWN, restore; the profile LIBRARY tab and the name card line; L2: a margin note beside its block, the author's reply, hide and unhide, a review request answered by a review, the author's own agent labelled and counted apart, MOST DISCUSSED, the notes sheet and NOTES MODE at 390; 390 and 1440 px; mock mode (shots in docs/mockups/library-*.png)");
 } catch (e) {
   failed = true;
   console.error("LIBRARY FAIL:", e instanceof Error ? e.stack : e);

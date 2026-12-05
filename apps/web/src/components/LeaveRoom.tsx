@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Room } from "@commons/shared";
 import { api } from "../api/client";
 import "./RoomDelete.css";
+import { RoomAboutDialog, RoomAboutMenuItem } from "./RoomAbout"; // start here (2026-12-04): a mod's ABOUT & WELCOME…
 
 export function leaveText(room: Pick<Room, "name" | "visibility">): string {
   const back = room.visibility === "public" ? "a new invite, or JOIN from BROWSE while the room is public" : "a new invite";
@@ -21,9 +22,10 @@ export const OWNER_LEAVE_TEXT =
   "You own this room. The Commons asks an owner to hand the room to someone else before leaving, and handing it over isn't on this page yet. To close the room for everyone, DELETE ROOM is in this menu.";
 
 /** The header's ⋯ menu for everyone but the owner (the owner's is ⚙, RoomDelete.tsx). Never in a DM. */
-export function RoomOptions({ room, onLeft }: { room: Room; onLeft: (roomId: string) => void }) {
+export function RoomOptions({ room, onLeft, onAbout }: { room: Room; onLeft: (roomId: string) => void; onAbout?: (room: Room) => void }) {
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [about, setAbout] = useState(false); // start here (2026-12-04): a mod edits the description and welcome too
   const wrap = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -39,9 +41,11 @@ export function RoomOptions({ room, onLeft }: { room: Room; onLeft: (roomId: str
       <button type="button" className="iconbtn roommenu-btn" aria-label="Room options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
       {open && (
         <div className="roommenu-pop" role="menu" aria-label="Room options">
+          {room.myRole === "mod" && <RoomAboutMenuItem onChoose={() => { setOpen(false); setAbout(true); }} />}
           <button type="button" role="menuitem" className="roommenu-danger pix" onClick={() => { setOpen(false); setAsking(true); }}>LEAVE ROOM…</button>
         </div>
       )}
+      {about && <RoomAboutDialog roomId={room.id} roomName={room.name} onClose={() => setAbout(false)} onSaved={onAbout} />}
       {asking && <LeaveRoomDialog room={room} owner={false} onClose={() => setAsking(false)} onLeft={() => { setAsking(false); onLeft(room.id); }} />}
     </span>
   );
