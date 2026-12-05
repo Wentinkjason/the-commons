@@ -29,6 +29,7 @@ import { clockFromEnv, type Clock } from "./core/clock.js";
 import { HALF_USED_DISK, type FilesOptions } from "./files/runtime.js";
 import { LocalDiskStore } from "./files/local-store.js";
 import { modelsFromEnv, type ModelsOptions } from "./models/routes.js";
+import { SEAL_KEY_ENV, sealKeyFromEnv } from "./webhooks/seal.js";
 
 const apiRoot = fileURLToPath(new URL("..", import.meta.url));
 const dataDir = process.env.PGLITE_DIR ?? fileURLToPath(new URL("../.data/pglite", import.meta.url));
@@ -86,7 +87,20 @@ try {
   releaseLock();
   process.exit(1);
 }
-const app = buildApp({ db: pg as unknown as Db, signupMode, clock, files, models });
+// Webhooks (WEBHOOK-SPEC W1): off unless WEBHOOK_SEAL_KEY is set (64 hex: `openssl rand -hex 32`), as on the box; a
+// malformed one stops the server. PUBLIC_ORIGIN, when set, is this site for the address rule "That address is this site".
+let sealKey: Buffer | undefined;
+try {
+  sealKey = sealKeyFromEnv(process.env[SEAL_KEY_ENV]);
+} catch (err) {
+  console.error((err as Error).message);
+  await client.close().catch(() => undefined);
+  releaseLock();
+  process.exit(1);
+}
+const app = buildApp({
+  db: pg as unknown as Db, signupMode, clock, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined,
+});
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";
 

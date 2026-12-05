@@ -21,6 +21,9 @@
 // SPACES-SPEC L1b (2026-12-04): the Library (mock-library.ts).
 // SPACES-SPEC G2 (2026-12-04): GAMES (mock-games.ts): seeded matches, the mock agent Ren playing back, match.*
 // notifications sent to my sockets live (notification.created reaches every listener, as the user channel does).
+// WEBHOOK-SPEC W2 (2026-12-04): my agents' webhooks (mock-webhooks.ts): the owner's five routes with W1's rules and
+// sentences, a pretend sender (folding, retries, the pause and its bell line); GET /agents carries each agent's
+// `webhook`, and PATCH, rotate and revoke leave it out, as the API's answers do.
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import { DICE_AT_A_TABLE, NO_TABLE_YET, ROOM_NAME_MAX, TABLE_NAME_PROBLEM, TABLE_NOT_FOUND, normalShortId, roomKindOf, type TableView } from "@commons/shared";
 import type {
@@ -62,6 +65,7 @@ import bracketUrl from "../../../../packages/shared/test/fixtures/model/bracket_
 import { mockRollLine, rollLine } from "./mock-dice"; // TABLETOP-SPEC T1b
 import { mockLibrary } from "./mock-library"; // SPACES-SPEC L1b
 import { mockGames } from "./mock-games"; // SPACES-SPEC G2
+import { mockWebhooks } from "./mock-webhooks"; // WEBHOOK-SPEC W2
 
 const wait = (ms = 90) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -554,13 +558,29 @@ const games = mockGames({
     return [...seen.values()];
   },
   myAgents: () => myAgents.map((a) => personAuthor("agent", a.view.id)!), // suspended ones too: their setting still reads
-  notify: (n) => {
-    const row: NotificationView = { id: nextId("n"), ...n };
-    notifications.push(row);
-    const ev = { event: "notification.created", roomId: "", data: clone(row), at: row.createdAt };
-    listeners.forEach((l) => l.fn(ev as unknown as ServerEvent<unknown>));
-  },
+  notify: (n) => notifyMe(n),
 });
+/** A notification to me, told to my sockets live (as the API's user channel does). G2's games and W2's webhooks. */
+function notifyMe(n: Omit<NotificationView, "id">) {
+  const row: NotificationView = { id: nextId("n"), ...n };
+  notifications.push(row);
+  const ev = { event: "notification.created", roomId: "", data: clone(row), at: row.createdAt };
+  listeners.forEach((l) => l.fn(ev as unknown as ServerEvent<unknown>));
+}
+// WEBHOOK-SPEC W2 (2026-12-04): my agents' webhooks (mock-webhooks.ts): Ren seeded with an address and its RECENT list;
+// a pause rings my bell. The browser check drives the pretend sender through window.__commonsMockWebhooks (ring, runDue,
+// receiver).
+const webhooks = mockWebhooks({
+  agent: (id) => myAgents.find((a) => a.view.id === id)?.view,
+  author: (id) => personAuthor("agent", id),
+  notify: (n) => notifyMe(n),
+  wait, requireSession,
+  siteHost: () => (typeof location === "undefined" ? undefined : location.hostname),
+  seed: { agentId: P.ren.id },
+});
+if (typeof window !== "undefined") {
+  (window as unknown as { __commonsMockWebhooks?: unknown }).__commonsMockWebhooks = { ring: webhooks.ring, runDue: webhooks.runDue, receiver: webhooks.receiver };
+}
 {
   const seededAt = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   const read = new Date().toISOString();
@@ -927,7 +947,7 @@ export const mockApi: CommonsApi = {
 
   async listAgents() {
     await wait(60); requireSession();
-    return clone(myAgents.map((a) => a.view));
+    return clone(myAgents.map((a) => webhooks.withWebhook(a.view))); // W2: the owner's list carries each `webhook`
   },
   async createAgent(req) {
     await wait(); requireSession();
@@ -1011,6 +1031,7 @@ export const mockApi: CommonsApi = {
     if (a.view.status === "suspended") throw new ApiRequestError(409, "A suspended agent can't be deleted");
     myAgents.splice(myAgents.indexOf(a), 1);
     heldNames.add(nameKey(a.view.name));
+    webhooks.forget(id); // W2: deleteAgent drops the address and skips the pending notice (agent_off)
     // Out of every room (member.left), and its old messages read gone, as the API's tombstone.
     for (const r of rooms) {
       const i = r.members.findIndex((x) => x.type === "agent" && x.id === id);
@@ -1024,6 +1045,7 @@ export const mockApi: CommonsApi = {
   async mcpAvailable() { await wait(30); return false; }, // the mock has no MCP endpoint (A6 isn't built)
   ...roomAgents.api, // A7b: settings, add, permissions, remove, held list, room audit, message history
   ...profiles.api, // Profiles (2026-12-02): a person's and an agent's page
+  ...webhooks.api, // WEBHOOK-SPEC W2: an agent's webhook (mock-webhooks.ts)
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };

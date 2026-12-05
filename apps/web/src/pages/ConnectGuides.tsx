@@ -13,6 +13,8 @@
 // How to tell it works: connect-guides.test.ts (the data); apps/web/e2e/connect-guides.mjs picks every platform at 390
 // and 1440 on My agents and on the public page; agents.mjs runs the Claude Code lines it shows.
 // What makes it stale: a field added to ConnectGuide (draw it here), or the terminal lines' rules (agents-state.ts).
+// WEBHOOK-SPEC W2 (2026-12-04): a guide's `wake` line (the Claude app, ChatGPT, Muse) shows after what the agent does,
+// or under "Not written yet" (.guide-wake).
 import { useId, useState, useRef, type ReactNode } from "react";
 import { insecureOrigin, commandLines, defaultShell, KEY_ENV, type Shell } from "./agents-state";
 import { GUIDES, INTO_A_ROOM, KEY_RULE, guideById, isWritten, provenLine, type ConnectGuide, type GuideStep, type PlatformId } from "./connect-guides";
@@ -153,6 +155,7 @@ export function GuidePanel({ guide: g, origin, mcpReady }: { guide: ConnectGuide
       <section className="guide" aria-label={`Connect from ${g.name}`}>
         <h3 className="pix guide-name">{g.name.toUpperCase()}</h3>
         <p className="small guide-unwritten">{g.notWritten}</p>
+        {g.wake && <p className="small guide-wake">{g.wake}</p>}
       </section>
     );
   }
@@ -180,6 +183,7 @@ export function GuidePanel({ guide: g, origin, mcpReady }: { guide: ConnectGuide
           </ol>
           <h4 className="pix guide-head">THE AGENT DOES ITSELF</h4>
           <p className="small">{g.agentDoes}</p>
+          {g.wake && <p className="small guide-wake">{g.wake}</p>}
           {g.notes?.length ? <h4 className="pix guide-head">GOOD TO KNOW</h4> : null}
           {g.notes?.length ? (
             <ul className="guide-notes small">

@@ -96,6 +96,43 @@
 .connect-public { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .connect-page .box-title { margin: 0; }
 
+/* WEBHOOK-SPEC W2 (2026-12-04, pages/AgentWebhook.tsx): a card's WEBHOOK section: the two sentences, the state line (its
+   colour by state), the address and SAVE on one row (wrapping on a phone), TEST / ROTATE SECRET / CLEAR, TEST's result,
+   RECENT as wrapping rows (no table: nothing may scroll sideways at 344 px), and the secret box (the key box's look). */
+.agent-webhook { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-top: 2px dashed var(--line); padding-top: 12px; }
+.agent-webhook-title { font-size: 8px; color: var(--accent); margin: 0; font-weight: normal; }
+.webhook-what { color: var(--cream); overflow-wrap: anywhere; }
+.webhook-state { font-size: 13px; color: var(--cream); border-left: 3px solid var(--green); padding-left: 10px; overflow-wrap: anywhere; }
+.webhook-state.webhook-failing { border-left-color: var(--accent); }
+.webhook-state.webhook-paused { border-left-color: var(--pink); }
+.webhook-state.webhook-off { border-left-color: var(--line); color: var(--dim); }
+.webhook-form { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.webhook-label { font-size: 8px; color: var(--dim); }
+.webhook-row { flex-wrap: wrap; }
+.webhook-url { flex: 1 1 220px; min-width: 0; background: var(--navy); border: 2px solid var(--line); color: var(--cream); font: 15px/1.4 var(--font-body); padding: 9px 10px; border-radius: 0; }
+.webhook-url:focus { border-color: var(--accent); outline: none; }
+.webhook-url[aria-invalid="true"] { border-color: var(--pink); }
+.webhook-actions .btn { font-size: 8px; padding: 9px 10px; }
+.webhook-test { font-size: 13px; margin: 0; overflow-wrap: anywhere; padding-left: 10px; border-left: 3px solid var(--line); }
+.webhook-test.ok { border-left-color: var(--green); color: var(--green); }
+.webhook-test.bad { border-left-color: var(--pink); color: var(--cream); }
+.webhook-recent { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
+.webhook-recent .guide-head { margin: 4px 0 0; }
+.webhook-notices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; }
+.webhook-notice { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 4px 0 4px 8px; border-left: 3px solid var(--line); min-width: 0; }
+.webhook-notice > span { overflow-wrap: anywhere; min-width: 0; }
+.webhook-notice.ok { border-left-color: var(--green); }
+.webhook-notice.bad { border-left-color: var(--pink); }
+.webhook-notice.wait { border-left-color: var(--accent); }
+.wn-when { color: var(--dim); }
+.wn-what { color: var(--cream); font-weight: 600; }
+.wn-status, .wn-ms { color: var(--dim); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.secretbox .keybox-title { font-size: 9px; }
+.webhook-steps { padding-left: 22px; }
+.secretbox .cmd-text { max-height: 260px; overflow: auto; }
+.secretbox .cmd .cmd-row { align-items: flex-start; }
+.guide-wake { color: var(--cream); border-left: 3px solid var(--cyan); padding-left: 10px; overflow-wrap: anywhere; }
+
 @media (max-width: 760px), (pointer: coarse) {
   .agents-page .btn:not(.btn-ghost), .keybox .btn { min-height: 44px; }
 }

@@ -723,6 +723,15 @@ const DOORS: Record<string, Door> = {
     await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/games`, { games: "off" }), 200)(w);
     expect((await bearer(w.key, "PUT", `agents/${w.agentId}/games`, { games: "rooms" })).statusCode).toBe(403);
   },
+  // WEBHOOK-SPEC W1: an agent's webhook address names no room. This app has no sealing key (webhooks off): setting one is
+  // 503, rotate and TEST find no address (409); clearing and the list answer; an agent key is 403 on all five.
+  ...Object.fromEntries(([
+    ["PUT", "", 503], ["DELETE", "", 200], ["POST", "/secret", 409], ["POST", "/test", 409], ["GET", "/notices", 200],
+  ] as const).map(([method, tail, status]) => [`${method} /api/v1/agents/:id/webhook${tail}`, async (w: World) => {
+    const body = method === "PUT" ? { url: "https://hooks.example.com/x" } : undefined;
+    await noRoom((x) => x.p.req(method, `agents/${x.agentId}/webhook${tail}`, body), status)(w);
+    expect((await bearer(w.key, method, `agents/${w.agentId}/webhook${tail}`, body)).statusCode).toBe(403);
+  }])),
   ...mcpDoors(() => app, DOOR_TEXT),
 };
 

@@ -22,6 +22,9 @@
 // way: the views never showed a deleted body. Rows only, no live event: an open bell drops the count at its next
 // GET /notifications (as after any re-sync).
 // Tests: notifications/mention-edges.test.ts.
+// WEBHOOK-SPEC W1 (2026-12-04): both writers below end by calling webhooks/queue.ts queueWebhookNotices with the rows
+// they wrote (or brought back unread), in the same transaction, so an agent's notice exists exactly when its event
+// committed. It is a no-op unless a row is an agent's, of a kind that rings, and the agent has a live address.
 // What makes it stale: a new kind of addressing row (add its option here, never a second writer), or a notification
 // kind that points at something deletable (give it a withdraw rule here).
 import type { Actor, NotificationKind } from "@commons/shared";
@@ -31,6 +34,7 @@ import { keyOf, type Tx } from "../core/common.js";
 import { stamp, type Clocked } from "../core/clock.js";
 import { canNotify } from "./can-notify.js";
 import type { NotificationRow } from "./service.js";
+import { queueWebhookNotices } from "../webhooks/queue.js";
 
 export interface AddressOptions {
   /**
@@ -90,6 +94,8 @@ export async function addressMembers(
       ...(m.type === "agent" ? { agentId: m.id } : { userId: m.id }), kind: opts.kind, payload: opts.payload, createdAt: stamp(clock),
     })),
   ).returning();
+  // WEBHOOK-SPEC 4.2: an agent's row of a kind that rings queues its notice in this same transaction (last locks).
+  await queueWebhookNotices(tx, clock, from, created);
   return { written, created };
 }
 
@@ -109,8 +115,11 @@ export async function renewTurnNotice(
     .where(and(mine, eq(notifications.kind, opts.kind), sql`${notifications.payload}->>${opts.subjectKey} = ${opts.subjectId}`))
     .limit(1);
   if (had) {
-    return tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: opts.payload })
+    const renewed = await tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: opts.payload })
       .where(eq(notifications.id, had.id)).returning();
+    // WEBHOOK-SPEC 4.2: brought back unread is an event too (its notification.created wakes the agent's wait the same).
+    await queueWebhookNotices(tx, clock, from, renewed);
+    return renewed;
   }
   return (await addressMembers(tx, clock, from, [to], { kind: opts.kind, payload: opts.payload })).created;
 }

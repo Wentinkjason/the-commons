@@ -41,6 +41,9 @@
 // room KEY SHARE, the seated agents KEY SHARE, their member rows FOR SHARE), then the tables row FOR UPDATE and its
 // UPDATE, nothing of steps 1-3 after; an exit at a table (deleteAgent, leaveRoom) takes the tables rows last, after
 // releaseSeat (tabletop/seats.ts dropMember), one statement in id order.
+// WEBHOOK-SPEC W1 (2026-12-04): an agent's webhook rows rank as step 5 (ranks 7 and 8): its agent_webhooks row FOR
+// UPDATE (or its delete) after everything else ranked, then its pending notice; a transaction that rings no agent with
+// an address takes none.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -77,7 +80,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILES_QUOTA_LOCK, MESSAGE_ORDER_LOCK } from "../chat/service.js";
-import { files, tables } from "../db/schema.js";
+import { agentWebhooks, files, tables } from "../db/schema.js";
 import { FilesRuntime, HALF_USED_DISK } from "../files/runtime.js";
 import { LocalDiskStore } from "../files/local-store.js";
 import { startUpload } from "../files/uploads.js";
@@ -126,6 +129,9 @@ function locks(statements: string[]): Lock[] {
     else if ((locking && /from "docs"/.test(q)) || /^update "docs"/.test(q)) rank = 5;
     // TABLETOP-SPEC T2a: step 3d, a tables row (FOR UPDATE, and its UPDATE).
     else if ((locking && /from "tables"/.test(q)) || /^update "tables"/.test(q)) rank = 6;
+    // WEBHOOK-SPEC W1: step 5, an agent's webhook rows (its address FOR UPDATE, its delete) and its pending notices.
+    else if ((locking && /from "agent_webhooks"/.test(q)) || /^(update|delete from) "agent_webhooks"/.test(q)) rank = 7;
+    else if (/^(update|insert into) "agent_webhook_notices"/.test(q)) rank = 8;
     if (rank >= 0) out.push({ rank, sql: q.slice(0, 120), full: q });
   }
   return out;
@@ -161,7 +167,21 @@ async function inOrder(name: string, f: () => Promise<unknown>) {
     const late = got.slice(firstTable).find((l) => l.rank < 4);
     expect(late, `${name}: a room, agent or member row locked after a tables row: ${late?.sql}`).toBeUndefined();
   }
+  // W1: the webhook rows (step 5) come after everything ranked, and the pending notices after their address rows.
+  const firstHook = got.findIndex((l) => l.rank >= 7);
+  if (firstHook >= 0) {
+    const late = got.slice(firstHook).find((l) => l.rank < 7);
+    expect(late, `${name}: a ranked row locked after an agent_webhooks row: ${late?.sql}`).toBeUndefined();
+    expect(got[firstHook].rank, `${name}: a pending notice written before its address row was held`).toBe(7);
+  }
   return got;
+}
+
+/** An address row for `agentId`, written straight to the table (the queue only needs it to exist). */
+async function hookOn(agentId: string) {
+  await db.insert(agentWebhooks).values({
+    agentId, url: "https://hooks.example.com/x", host: "hooks.example.com", secretSealed: "v1.unused", secretCreatedAt: new Date(),
+  });
 }
 
 let n = 0;
@@ -290,6 +310,31 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     const after = await db.select().from(tables).where(eq(tables.roomId, roomId));
     expect(after[0].gmId).toBeNull();
     // (A workspace room's exits take no table lock at all: the release case below still ends on its board lock.)
+  });
+
+  it("webhooks (WEBHOOK-SPEC W1, step 5): a post that rings two agents locks their address rows last, in one statement by agent id, then their notices; deleteAgent drops its address after the tables and before holdName", async () => {
+    const { o, p, roomId } = await fixture();
+    const a1 = await agentIn(p, roomId);
+    const a2 = await agentIn(o, roomId);
+    await hookOn(a1);
+    await hookOn(a2);
+    const got = await inOrder("postMessage ringing two agents", () =>
+      postMessage(ctx(), me(o), roomId, { body: "ring", mentions: [{ type: "agent", id: a2 }, { type: "agent", id: a1 }, { type: "user", id: p.id }] }, {}));
+    expect(got.map((l) => l.rank)).toEqual([0, 1, 3, 7, 8, 8]);
+    const hookLock = got.find((l) => l.rank === 7)!;
+    expect(hookLock.full).toContain(`order by "agent_webhooks"."agent_id" asc for update of "agent_webhooks"`);
+    // The notices: one per agent, written after the one statement that held both address rows.
+    const inserts = got.filter((l) => l.rank === 8);
+    expect(inserts.every((l) => l.full.startsWith(`insert into "agent_webhook_notices"`))).toBe(true);
+    // A post that rings nobody with an address takes no webhook lock at all (the plain read finds none).
+    const quiet = await agentIn(p, roomId);
+    const none = await inOrder("postMessage ringing an agent with no address", () =>
+      postMessage(ctx(), me(o), roomId, { body: "quiet", mentions: [{ type: "agent", id: quiet }] }, {}));
+    expect(none.map((l) => l.rank)).toEqual([0, 1, 3]);
+    // deleteAgent of an agent with an address: its delete is ranked last (after the board and table locks).
+    const del = await inOrder("deleteAgent with an address", () => deleteAgent(ctx(), me(p), a1, {}));
+    expect(del.at(-1)!.full).toMatch(/^update "agent_webhook_notices"/);
+    expect(del.filter((l) => l.rank === 7).map((l) => l.full.slice(0, 32))).toEqual([`delete from "agent_webhooks" whe`]);
   });
 
   it("hideMessage takes only the room FOR KEY SHARE, first (PHASE3-SPEC B1)", async () => {

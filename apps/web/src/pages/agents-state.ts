@@ -11,6 +11,8 @@
 // plain-HTTP origin that isn't loopback, a PowerShell set beside bash/zsh, a 5xx or 429 from /mcp is not "built",
 // and a failed create or rotate with no answer says it may have gone through.
 // Agent review (2026-12-04): a sprite with no visible pixel is sent as none (drawnSprite).
+// WEBHOOK-SPEC W2 (2026-12-04): the key slot also holds a webhook's secret (ShownSecret, endSecret, forgetSecret), so the
+// page shows one once-only box at a time; the WEBHOOK section's own words are in webhook-state.ts.
 import {
   agentNameProblem, AGENT_KEY_ANYWHERE, type AgentView, type CreatedAgentKey, type SpriteAvatar, type UpdateAgentRequest,
 } from "@commons/shared";
@@ -216,31 +218,59 @@ export function shownKey(res: CreatedAgentKey, why: ShownKey["why"]): ShownKey {
 }
 
 /**
+ * WEBHOOK-SPEC W2 (2026-12-04): a webhook's signing secret on screen, under the key box's rules (5.4: "A7a's key-box
+ * rules": shown once, COPY, I'VE SAVED IT · CLOSE, one box at a time, leaving asks, never stored, gone once closed).
+ * `why`: "set" (the agent's first address made it), "rotated" (ROTATE SECRET; the old one stopped at once).
+ */
+export interface ShownSecret { agentId: string; agentName: string; secret: string; why: "set" | "rotated" }
+
+/**
  * One key at a time (repair 2026-12-02, verifier: a create form or rotate confirm already open could overwrite a key
  * not yet copied). The page holds one KeySlot; a create or rotate must `beginKey` BEFORE its request and is refused
  * while a key is on screen or another key request is in flight; `endKey` puts the answer (or nothing, on failure) on
  * screen. Checked at the moment of the request, not only on the buttons that open a form, so no path can replace a
  * key: two requests can't both be in flight, and none can start while a box is open.
+ * WEBHOOK-SPEC W2: the same slot holds a webhook secret (`secret`), so the page shows one once-only box at a time, key
+ * or secret. A webhook SAVE (it may make a secret) and ROTATE SECRET begin with `beginKey(s, "secret")` and end with
+ * `endSecret`; while a secret is on screen no key request may start, and the other way round.
  */
-export interface KeySlot { shown: ShownKey | null; pending: boolean }
+export interface KeySlot {
+  shown: ShownKey | null;
+  pending: boolean;
+  /** W2: a webhook secret on screen (absent when none). */
+  secret?: ShownSecret;
+  /** W2: the request in flight may bring a secret, not a key (only the waiting words differ). */
+  waiting?: "secret";
+}
 export const NO_KEY: KeySlot = { shown: null, pending: false };
 
-/** Why a new key can't be asked for right now, or null when it can. */
+/** Why a new key (or webhook secret) can't be asked for right now, or null when it can. */
 export function keyBlocked(s: KeySlot): string | null {
   if (s.shown) return "Close the key box first.";
-  if (s.pending) return "Wait: another key is on its way.";
+  if (s.secret) return "Close the secret box first.";
+  if (s.pending) return s.waiting === "secret" ? "Wait: a webhook secret is on its way." : "Wait: another key is on its way.";
   return null;
 }
 
-/** The slot with a key request started, or null when one may not start (keyBlocked says why). */
-export function beginKey(s: KeySlot): KeySlot | null {
-  return keyBlocked(s) ? null : { shown: null, pending: true };
+/** The slot with a key request (or, `what` "secret", a webhook save or rotate) started; null when one may not start. */
+export function beginKey(s: KeySlot, what?: "secret"): KeySlot | null {
+  if (keyBlocked(s)) return null;
+  return what ? { shown: null, pending: true, waiting: what } : { shown: null, pending: true };
 }
 
-/** A key request answered: its key goes on screen (null: it failed, nothing to show). Never replaces a shown key. */
+/** A key request answered: its key goes on screen (null: it failed, nothing to show). Never replaces a shown box. */
 export function endKey(s: KeySlot, key: ShownKey | null): KeySlot {
-  if (s.shown) return s;
+  if (s.shown || s.secret) return s;
   return { shown: key, pending: false };
+}
+
+/**
+ * W2: a webhook save or rotate answered: its secret goes on screen, or nothing (a failure, or a save that changed an
+ * address the agent already had: the API sends no secret then). Never replaces a box on screen.
+ */
+export function endSecret(s: KeySlot, secret: ShownSecret | null): KeySlot {
+  if (s.shown || s.secret) return s;
+  return secret ? { shown: null, pending: false, secret } : NO_KEY;
 }
 
 /**
@@ -250,6 +280,11 @@ export function endKey(s: KeySlot, key: ShownKey | null): KeySlot {
  */
 export function forgetKey(s: KeySlot, agentId: string): KeySlot {
   return s.shown?.agentId === agentId ? NO_KEY : s;
+}
+
+/** W2: the agent's webhook was cleared or the agent deleted: its secret box closes (the secret is dead). */
+export function forgetSecret(s: KeySlot, agentId: string): KeySlot {
+  return s.secret?.agentId === agentId ? NO_KEY : s;
 }
 
 // ---------------------------------------------------------------- errors after a request that may have gone through

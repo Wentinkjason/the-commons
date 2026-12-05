@@ -104,6 +104,18 @@
 //      the message row FOR SHARE, then its files row FOR UPDATE (deleteMessage's order: message, then file); POST
 //      /reports with a fileId takes that one files row FOR SHARE and nothing else; the site admin's removal, hold and
 //      release take only their one files row FOR UPDATE (no room: the admin's door isn't a room's).
+//   5. WEBHOOK-SPEC W1 (2026-12-04, webhooks/queue.ts): an agent's webhook rows come after everything, step-4 rows
+//      included. A transaction whose notification rows ring (addressMembers' created rows, renewTurnNotice's renewed
+//      one) ends with queueWebhookNotices: its agent_webhooks rows FOR UPDATE in one statement by ascending agent id
+//      (the agents row joined, not locked), then each one's pending agent_webhook_notices row. Every writer of an
+//      agent's pending notice holds its agent_webhooks row first: the queue, the sender's claim (FOR UPDATE SKIP LOCKED,
+//      so it never waits) and its record (that one row FOR UPDATE, then notices, then the owner's paused notification
+//      and audit rows), the stale-send sweep (SKIP LOCKED), the owner's routes (the agent row FOR KEY SHARE, step 2,
+//      then the address row, webhooks/service.ts), and deleteAgent (its delete of the address row, right before
+//      holdName). Nothing of steps 1-3 is taken after an agent_webhooks row (a later notification insert's foreign key
+//      lands on agent rows the transaction already holds, as step 4 says; boards/comments.ts locks every agent it may
+//      notify first). A transaction queues once: two calls that ring different agents would have to come in ascending
+//      agent order (today no transaction rings twice: a comment's second call writes card.comment, which doesn't ring).
 // name_keys rows are NOT step-4 rows (corrected 2026-12-02): claimName (signup, updateProfile, createAgent,
 // updateAgent) locks other members' rows too (the key it wants, whoever holds it) as well as its own. It locks all of
 // them in one SELECT ... ORDER BY key FOR UPDATE before deleting or inserting any, so two renames onto each other's

@@ -24,6 +24,11 @@
 // CONNECT) and CONNECT AN AGENT ask "Where does this agent live?" and show that platform's steps (ConnectGuides.tsx,
 // data in connect-guides.ts); the Claude Code lines are one of those guides now. The copy line and the terminal lines
 // moved to ConnectGuides.tsx so the public /agents/connect page draws the same guides.
+// WEBHOOK-SPEC W2 (2026-12-04): each card has a WEBHOOK section (AgentWebhook.tsx, 5.4). Its secret box shares the key
+// box's one slot (KeySlot.secret): one once-only box at a time, and leaving with either open asks first, in its own
+// words. The API's PATCH, key rotate and revoke answer the agent without `webhook` (only GET /agents and the webhook
+// routes carry it), so those answers keep the card's last webhook and the list is re-read (the state may have moved:
+// no key turns notices off, a new key back on).
 import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -36,11 +41,12 @@ import { AvatarEditor } from "../components/AvatarEditor";
 import { relativeTime } from "../components/notification-state";
 import {
   AGENT_LIVE_CAP, DESCRIPTION_MAX, NO_KEY,
-  actionErrorText, addressNote, beginKey, capsLine, createBody, dangerText, editPatch, endKey, fieldErrors, forgetKey,
-  keyBlocked, lastUsedLine, parseCidrText, publicOrigin, safeErrorText, shownKey,
+  actionErrorText, addressNote, beginKey, capsLine, createBody, dangerText, editPatch, endKey, endSecret, fieldErrors, forgetKey,
+  forgetSecret, keyBlocked, lastUsedLine, parseCidrText, publicOrigin, safeErrorText, shownKey,
   type AgentAction, type AgentFields, type Danger, type KeySlot, type ShownKey,
 } from "./agents-state";
 import { GuidePicker, copyRefused, copyText } from "./ConnectGuides";
+import { AgentWebhook, type SecretGate } from "./AgentWebhook"; // WEBHOOK-SPEC W2
 import "./Agents.css";
 import { EmptyState } from "../home/EmptyState"; // Home page (2026-12-02): the empty list's art
 import { SIGNATURE_MAX, normalizeSignature } from "@commons/shared"; // Profiles (2026-12-02): the agent's signature
@@ -196,6 +202,8 @@ interface KeyGate {
   end: (key: ShownKey | null) => void;
   /** This agent's key died (revoked) or the agent is gone: its box closes (forgetKey; test crew run 3). */
   forget: (agentId: string) => void;
+  /** W2: the same slot as each card's WEBHOOK section sees it (a save or rotate may bring a secret). */
+  secret: SecretGate;
 }
 
 /** After a failed create, rotate, revoke or delete: re-read the list, and re-check the session on a 401. */
@@ -339,14 +347,18 @@ function Confirm({ kind, agent, busy, blocked, onGo, onCancel }: {
 }
 
 function AgentCard({
-  agent, ownerName, gate, origin, mcpReady, onChanged, onDeleted, onFailed,
+  agent, ownerName, gate, origin, mcpReady, onChanged, onWebhookChanged, onReread, onDeleted, onFailed,
 }: {
   agent: AgentView;
   ownerName: string;
   gate: KeyGate;
   origin: string;
   mcpReady: boolean | undefined;
+  /** An answer from PATCH, key rotate or revoke (no `webhook` in it: the card keeps its own and the list is re-read). */
   onChanged: (a: AgentView) => void;
+  /** W2: an answer from a webhook route (authoritative: no `webhook` means no address). */
+  onWebhookChanged: (a: AgentView) => void;
+  onReread: () => void;
   onDeleted: (id: string) => void;
   onFailed: AfterFailure;
 }) {
@@ -377,6 +389,7 @@ function AgentCard({
       } else {
         await api.deleteAgent(agent.id);
         gate.forget(agent.id);
+        gate.secret.forget(agent.id); // W2: its webhook went with it
         onDeleted(agent.id);
         return;
       }
@@ -435,6 +448,8 @@ function AgentCard({
           </div>
         )}
       </div>
+      {/* WEBHOOK-SPEC W2 (5.4): the agent's doorbell. */}
+      <AgentWebhook agent={agent} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />
       {error && <div className="form-error" role="alert">{error}</div>}
       {editing ? (
         <EditAgent agent={agent} onCancel={() => setEditing(false)} onSaved={(a) => { onChanged(a); setEditing(false); }} />
@@ -455,6 +470,9 @@ function AgentCard({
 }
 
 const LEAVE_ASK = "The key box is still open. Leaving this page removes the key, and it can't be shown again. Leave anyway?";
+/** W2: the same question with the webhook secret's box open. */
+const LEAVE_ASK_SECRET = "The secret box is still open. Leaving this page removes the webhook secret, and it can't be shown again. Leave anyway?";
+const leaveAsk = (s: KeySlot) => (s.secret ? LEAVE_ASK_SECRET : LEAVE_ASK);
 /** The history-state mark on the extra entry the Back guard pushes while a key is on screen (test crew run 3). */
 const KEY_GUARD = "commonsKeyGuard";
 
@@ -485,6 +503,20 @@ export function AgentsPage() {
     },
     end: (key) => setSlot(endKey(slotRef.current, key)),
     forget: (agentId) => setSlot(forgetKey(slotRef.current, agentId)),
+    // W2: the same slot for a webhook secret.
+    secret: {
+      blocked: keyBlocked(slot),
+      begin: () => {
+        const next = beginKey(slotRef.current, "secret");
+        if (!next) return false;
+        setSlot(next);
+        return true;
+      },
+      end: (secret) => setSlot(endSecret(slotRef.current, secret)),
+      shown: slot.secret ?? null,
+      close: () => setSlot(NO_KEY),
+      forget: (agentId) => setSlot(forgetSecret(slotRef.current, agentId)),
+    },
   };
 
   const reload = useCallback(() => {
@@ -510,6 +542,19 @@ export function AgentsPage() {
     return () => { live = false; };
   }, [meId, recheckMe, setSlot]);
 
+  // W2: an address paused while this page is open: the owner's agent.webhook_paused reaches my socket (the bell hears it
+  // too); re-read, so the card's state line says so without a reload.
+  useEffect(() => api.subscribe([], (ev) => {
+    if (ev.event === "notification.created" && (ev.data as { kind?: string } | undefined)?.kind === "agent.webhook_paused") reload();
+  }), [reload]);
+  // W2: while an address is failing its next try may come any moment: re-read every 30 s (one GET, only then).
+  const failingNow = !!agents?.some((a) => a.webhook?.state === "failing");
+  useEffect(() => {
+    if (!failingNow) return;
+    const t = setInterval(reload, 30_000);
+    return () => clearInterval(t);
+  }, [failingNow, reload]);
+
   // No socket on this page hears a 4001: when the tab comes back into view, re-check the session (a sign-out
   // elsewhere signs out here too) and re-read the list.
   useEffect(() => {
@@ -518,20 +563,21 @@ export function AgentsPage() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [recheckMe, reload]);
 
-  // While a key is on screen, a reload or closing the tab asks first (in the browser's own words).
+  // While a key (W2: or a webhook secret) is on screen, a reload or closing the tab asks first (in the browser's own words).
+  const boxOpen = !!(shown || slot.secret);
   useEffect(() => {
-    if (!shown) return;
+    if (!boxOpen) return;
     const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", ask);
     return () => window.removeEventListener("beforeunload", ask);
-  }, [shown]);
+  }, [boxOpen]);
 
   // Test crew run 3 (bug "Browser Back with the agent key box open leaves the page without asking"): the router here is
   // a plain BrowserRouter (no blocker), so while a key is on screen the page puts one extra history entry for this same
   // address on top (KEY_GUARD). Back (or a phone's back gesture) then lands on this page's own earlier entry, which is
   // the moment to ask: OK leaves for real (one more step back), Cancel puts the guard back. When the box closes on its
   // own, the guard entry is taken off again so Back is a single press.
-  const hasKey = !!shown;
+  const hasKey = boxOpen; // W2: a secret box guards Back the same way
   useEffect(() => {
     if (!hasKey) return;
     const guard = { ...(window.history.state ?? {}), [KEY_GUARD]: true };
@@ -539,8 +585,8 @@ export function AgentsPage() {
     let leaving = false;
     const onPop = () => {
       if (leaving || (window.history.state as Record<string, unknown> | null)?.[KEY_GUARD]) return;
-      if (!slotRef.current.shown) return;
-      if (window.confirm(LEAVE_ASK)) {
+      if (!slotRef.current.shown && !slotRef.current.secret) return;
+      if (window.confirm(leaveAsk(slotRef.current))) {
         leaving = true;
         setSlot(NO_KEY);
         window.history.back();
@@ -557,7 +603,17 @@ export function AgentsPage() {
 
   if (!me) return null;
   const list = agents ?? [];
+  /** W2: an answer from a webhook route (or the list): as it is, `webhook` and all. */
   const replace = (a: AgentView) => setAgents((prev) => prev?.map((x) => (x.id === a.id ? a : x)));
+  /**
+   * W2: an answer from PATCH, key rotate or revoke, which leaves `webhook` out (absent there doesn't mean none): the card
+   * keeps its webhook, and the list is re-read when it had one (a revoke turns notices off, a new key back on).
+   */
+  const replaceKeepingWebhook = (a: AgentView) => {
+    const had = agents?.find((x) => x.id === a.id)?.webhook;
+    setAgents((prev) => prev?.map((x) => (x.id === a.id ? (a.webhook || !x.webhook ? a : { ...a, webhook: x.webhook }) : x)));
+    if (had) reload();
+  };
   const createBlocked = gate.blocked ?? (list.length >= AGENT_LIVE_CAP ? `You have ${AGENT_LIVE_CAP} agents; delete one to make another.` : null);
   const afterFailure: AfterFailure = (_kind, err) => {
     if (err instanceof ApiRequestError && err.status === 401) void recheckMe();
@@ -565,9 +621,9 @@ export function AgentsPage() {
   };
   /** The page's own links ask first while a key is on screen. */
   const leave = (to: string) => (e: MouseEvent<HTMLAnchorElement>) => {
-    if (!slotRef.current.shown) return;
+    if (!slotRef.current.shown && !slotRef.current.secret) return;
     e.preventDefault();
-    if (window.confirm(LEAVE_ASK)) {
+    if (window.confirm(leaveAsk(slotRef.current))) {
       // The Back guard's extra entry (above) is replaced, not left behind in the history.
       const onGuard = !!(window.history.state as Record<string, unknown> | null)?.[KEY_GUARD];
       setSlot(NO_KEY);
@@ -613,7 +669,9 @@ export function AgentsPage() {
                 gate={gate}
                 origin={origin}
                 mcpReady={mcpReady}
-                onChanged={replace}
+                onChanged={replaceKeepingWebhook}
+                onWebhookChanged={replace}
+                onReread={reload}
                 onDeleted={(id) => setAgents((prev) => prev?.filter((x) => x.id !== id))}
                 onFailed={afterFailure}
               />

@@ -7,6 +7,8 @@
 // on) and FILES_SITE_MAX_BYTES (optional); a value that can't be read stops the server (files/runtime.ts filesFromEnv).
 // Models (MODEL-DOCS-SPEC CAD1a): MODELS_ENABLED, default off here (1 or true turns it on); a value that can't be read
 // stops the server (models/routes.ts modelsFromEnv). Off: every model route is the plain 404.
+// Webhooks (WEBHOOK-SPEC W1, 2026-12-04): WEBHOOK_SEAL_KEY (64 hex characters) seals the agents' webhook secrets; unset
+// means webhooks are off (set, rotate and TEST answer 503, nothing is sent); a malformed value stops the server.
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { buildApp } from "./app.js";
@@ -16,6 +18,7 @@ import { signupModeFromEnv } from "./beta/config.js";
 import type { SignupMode } from "@commons/shared";
 import { filesFromEnv, type FilesOptions } from "./files/runtime.js";
 import { modelsFromEnv, type ModelsOptions } from "./models/routes.js";
+import { SEAL_KEY_ENV, sealKeyFromEnv } from "./webhooks/seal.js";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -56,8 +59,18 @@ try {
   console.error((err as Error).message);
   process.exit(1);
 }
+// Webhooks (WEBHOOK-SPEC W1, the 12/4 correction): the sealing key comes from infra/.env (WEBHOOK_SEAL_KEY, 64 hex). Unset
+// = webhooks off, failing closed (no address can be set, nothing is sent); a value that can't be read stops the server.
+let sealKey: Buffer | undefined;
+try {
+  sealKey = sealKeyFromEnv(process.env[SEAL_KEY_ENV]);
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
 const port = Number(process.env.PORT ?? 3000);
-const app = buildApp({ db, signupMode, files, models });
+// PUBLIC_ORIGIN (set by the compose file) is this site: a webhook address can't point at it (3.1 rule 9).
+const app = buildApp({ db, signupMode, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined });
 closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {
   app.log.error(err);

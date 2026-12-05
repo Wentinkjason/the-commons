@@ -38,6 +38,9 @@
 // `table:<uuid>` or `table:<uuid>:seat:<type>:<id>`; no names.
 // How to tell it works: tabletop/table.test.ts, scope.test.ts, turns.test.ts, exits.test.ts, table-live.test.ts,
 // turn-notify.test.ts, table-mcp.test.ts; core/lock-order.test.ts; core/route-table.test.ts; rooms/delete-doors.test.ts.
+// 2026-12-04: the verb is asked twice, before the transaction (the cheap refusal) and again inside it on the member row
+// lockLineParties reads under the room lock (runLocked passes `may`), so a caller muted, held to no-post or made a guest
+// a moment before the write's transaction began is refused the same way (tabletop/table-permission-race.test.ts).
 // What makes it stale: T3 (sheets; the DEX modifier for initiative), T4 (the GM agent's doc rows, the recap), T5 (the
 // room's agentGm switch: TABLE_SENTENCES.agentsNoGm stops being every agent's answer; the GM tools on MCP), M1 and M3
 // (their exits call dropMember), M2b (a muted person).
@@ -188,7 +191,7 @@ async function writeTable<P>(
   const slot = await reserveTableWrite(ctx, actor, f.room.id);
   let out: Awaited<ReturnType<typeof runLocked>>;
   try {
-    out = await runLocked(ctx, actor, f, meta, (w) => step(w, p), named(p));
+    out = await runLocked(ctx, actor, f, verb, meta, (w) => step(w, p), named(p));
   } catch (err) {
     slot.failed(err);
     throw err;
@@ -201,7 +204,7 @@ async function writeTable<P>(
 }
 
 async function runLocked(
-  ctx: Ctx, actor: Actor, f: Found, meta: RequestMeta, step: (w: Work) => Promise<Change | null>, bodyNamed: SeatMember[],
+  ctx: Ctx, actor: Actor, f: Found, verb: Verb, meta: RequestMeta, step: (w: Work) => Promise<Change | null>, bodyNamed: SeatMember[],
 ) {
   const extra: SeatMember[] = [];
   for (let attempt = 0; ; attempt++) {
@@ -213,8 +216,10 @@ async function runLocked(
         const [gm] = await tx.select({ type: tables.gmType, id: tables.gmId }).from(tables).where(eq(tables.id, f.table.id));
         const gmAgent: SeatMember[] = gm?.type === "agent" && gm.id ? [{ type: "agent", id: gm.id }] : [];
         const parties = dedupe([...seated, ...gmAgent, ...bodyNamed, ...extra]).filter((m) => keyOf(m) !== keyOf(actor));
-        // LOCK ORDER steps 1-3, then 3d: the table row.
-        const found = await lockLineParties(tx, f.room.id, actor, parties, notFound);
+        // LOCK ORDER steps 1-3, then 3d: the table row. The route's verb is asked again here (2026-12-04), on the caller's
+        // member row as read under the room lock: a mute, a permission or role taken away that committed after
+        // writeTable's first check is refused with that check's own 403 and words, before the table row and any seat rule.
+        const found = await lockLineParties(tx, f.room.id, actor, parties, notFound, { verb, now: nowOf(ctx) });
         const [table] = await tx.select().from(tables).where(eq(tables.id, f.table.id)).for("update");
         if (!table) throw notFound();
         const s: TableState = { table, room: f.room, ...(await partsOf(tx, table.id)) };

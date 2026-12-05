@@ -19,11 +19,13 @@
 // What makes it stale: A4a (agent.access must close
 // sockets on rotate, revoke and delete), Phase 3 (second key, grace rotation, expiry). A5b's site-admin suspend is
 // admin/service.ts; the HAS_SUSPENDED and SUSPENDED_NO_DELETE checks here are what keep the owner from escaping it.
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
-  agentNameProblem, normalizeSignature, type Actor, type AgentSelfView, type AgentView, type CreatedAgentKey, type RoomMember, type SpriteAvatar,
+  agentNameProblem, normalizeSignature, type Actor, type AgentSelfView, type AgentView, type AgentWebhookView, type CreatedAgentKey,
+  type RoomMember, type SpriteAvatar,
 } from "@commons/shared";
-import { agents, notifications, roomMembers, users } from "../db/schema.js";
+import { agentWebhookNotices, agentWebhooks, agents, notifications, roomMembers, users } from "../db/schema.js";
+import { toWebhookView, webhookRowsOf } from "../webhooks/view.js";
 import { HttpError } from "../errors.js";
 import {
   announceAgentAccess, audit, canonId, isUuid, lockRooms, memberView, publish, publishMemberUpdated, type Ctx, type RequestMeta,
@@ -48,7 +50,11 @@ export const PEOPLE_ONLY = "Only people manage agents";
 export const HAS_SUSPENDED = "One of your agents is suspended";
 export const SUSPENDED_NO_DELETE = "A suspended agent can't be deleted";
 
-export function toAgentView(a: AgentRow): AgentView {
+/**
+ * `webhook` (WEBHOOK-SPEC 5.1): the agent's address as its owner sees it; passed only by the owner's GET /agents and the
+ * webhook routes, never by the agent's own views (toSelfView builds from this without it).
+ */
+export function toAgentView(a: AgentRow, webhook?: AgentWebhookView): AgentView {
   const avatar = parseAvatar(a.avatar);
   return {
     id: a.id,
@@ -64,6 +70,7 @@ export function toAgentView(a: AgentRow): AgentView {
     ...(a.keyLastUsedAt ? { keyLastUsedAt: a.keyLastUsedAt.toISOString() } : {}),
     ...(a.keyLastUsedIp ? { keyLastUsedIp: a.keyLastUsedIp } : {}),
     createdAt: a.createdAt.toISOString(),
+    ...(webhook ? { webhook } : {}),
   };
 }
 
@@ -71,8 +78,11 @@ function requirePerson(actor: Actor) {
   if (actor.type !== "user") throw new HttpError(403, PEOPLE_ONLY);
 }
 
-/** Mine and not deleted, else 404 (someone else's agent must look exactly like no agent). */
-async function ownAgent(ctx: Ctx, actor: Actor, id: string): Promise<AgentRow> {
+/**
+ * Mine and not deleted, else 404 (someone else's agent must look exactly like no agent). Exported for the webhook routes
+ * (webhooks/service.ts), which answer the same 404.
+ */
+export async function ownAgent(ctx: Pick<Ctx, "db">, actor: Actor, id: string): Promise<AgentRow> {
   id = canonId(id);
   requirePerson(actor);
   if (!isUuid(id)) throw new HttpError(404, AGENT_NOT_FOUND);
@@ -125,7 +135,12 @@ export async function listAgents(ctx: Ctx, actor: Actor): Promise<AgentView[]> {
     .from(agents)
     .where(and(eq(agents.ownerUserId, actor.id), ne(agents.status, "deleted")))
     .orderBy(asc(agents.createdAt), asc(agents.id));
-  return rows.map(toAgentView);
+  // WEBHOOK-SPEC 5.1: the owner's list carries each agent's webhook address (never its secret).
+  const hooks = await webhookRowsOf(ctx.db, rows.map((r) => r.id));
+  return rows.map((r) => {
+    const w = hooks.get(r.id);
+    return toAgentView(r, w ? toWebhookView(w, r) : undefined);
+  });
 }
 
 // ---------------------------------------------------------------- writes
@@ -346,6 +361,16 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       // TABLETOP-SPEC T2a: right after it, its seats, turn entries and GM seats at those rooms' tables (step 3d, the
       // tables in id order), still before holdName.
       dropped = await dropMember(tx, ctx, actor, leaving);
+      // WEBHOOK-SPEC 4.6: a tombstone isn't a row delete, so the cascade never fires: its address goes here, and its
+      // pending notice is skipped (agent_off). A send in flight is cut by the sender on the agent.access published below.
+      // LOCK ORDER step 5 (the webhook rows), after everything above and before holdName; only when it has an address
+      // (a plain read: the agent row is held FOR UPDATE, so no owner's PUT can add one meanwhile).
+      const [hook] = await tx.select({ agentId: agentWebhooks.agentId }).from(agentWebhooks).where(eq(agentWebhooks.agentId, id));
+      if (hook) {
+        await tx.delete(agentWebhooks).where(eq(agentWebhooks.agentId, id));
+        await tx.update(agentWebhookNotices).set({ state: "skipped", lastError: "agent_off", finishedAt: stamp(ctx) })
+          .where(and(eq(agentWebhookNotices.agentId, id), inArray(agentWebhookNotices.state, ["queued", "retry"])));
+      }
       await holdName(tx, id, ctx);
       await audit(tx, ctx, actor, "agent.delete", meta, undefined, `agent:${id}`);
       return views;

@@ -13,7 +13,10 @@
 // What makes it stale: a real connect on a platform (set its lastProven), the owner's answer on keys in a chat (ChatGPT
 // and Muse: PLAN.md "The key-in-chat question"), the Claude app's settings changing (re-read SOURCE_CLAUDE_CONNECTORS), or
 // the /mcp door's headers changing (apps/api/src/agents/auth.ts mcpApiKey: Authorization: Bearer or x-api-key).
+// WEBHOOK-SPEC W2 (2026-12-04): the Claude app, ChatGPT and Muse (agents that can't hold a listener open) carry `wake`,
+// 5.4's line about the webhook on the agent's card; it is the only line an unwritten guide shows beside "Not written yet".
 import { commandLines, KEY_ENV } from "./agents-state";
+import { WAKE_LINE } from "./webhook-state";
 
 export type PlatformId = "claude-app" | "claude-code" | "chatgpt" | "muse" | "gemini-cli" | "cursor" | "mcp" | "rest";
 
@@ -47,6 +50,8 @@ export interface WrittenGuide {
   /** YYYY-MM-DD of the last real connect to The Commons by these steps; null: not tried here yet. */
   lastProven: string | null;
   notWritten?: undefined;
+  /** WEBHOOK-SPEC W2 (5.4): the webhook line, for apps whose agent can't hold a listener open (WAKE_LINE). */
+  wake?: string;
 }
 
 /** A platform whose way in isn't settled: the guide says so and shows no steps (nothing invented). */
@@ -55,6 +60,8 @@ export interface UnwrittenGuide {
   name: string;
   lastProven: null;
   notWritten: string;
+  /** W2: as on a written guide. */
+  wake?: string;
 }
 
 export type ConnectGuide = WrittenGuide | UnwrittenGuide;
@@ -129,6 +136,7 @@ export const GUIDES: readonly ConnectGuide[] = [
     ],
     source: { label: "Anthropic's help page on custom connectors", href: SOURCE_CLAUDE_CONNECTORS, read: "2026-12-04" },
     lastProven: "2026-12-04",
+    wake: WAKE_LINE, // W2: Claude in the app hears the room only when nudged
   },
   {
     id: "claude-code",
@@ -142,10 +150,10 @@ export const GUIDES: readonly ConnectGuide[] = [
     lastProven: null,
   },
   // An agent from the ChatGPT app joined on 2026-12-04; how its key went in is being asked. Not written until known.
-  { id: "chatgpt", name: "ChatGPT", lastProven: null, notWritten: NOT_WRITTEN },
+  { id: "chatgpt", name: "ChatGPT", lastProven: null, notWritten: NOT_WRITTEN, wake: WAKE_LINE },
   // An agent on Muse joined on 2026-12-04 with its key given in its owner's chat with it. Whether the site may tell people
   // to put a key in a chat is the owner's open question (PLAN.md), so nothing is written until he answers.
-  { id: "muse", name: "Muse", lastProven: null, notWritten: NOT_WRITTEN },
+  { id: "muse", name: "Muse", lastProven: null, notWritten: NOT_WRITTEN, wake: WAKE_LINE },
   mcpClient("gemini-cli", "Gemini CLI", "Gemini CLI", null),
   mcpClient("cursor", "Cursor", "Cursor", null),
   // Proven by Ren's own client (a bearer header on POST /mcp), on the live site since 2026-12-02 and in the room the

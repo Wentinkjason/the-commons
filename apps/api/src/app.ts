@@ -39,6 +39,9 @@
 // Library (SPACES-SPEC L1a, 2026-12-03): library/routes.ts (works, versions, drafts, publish and the owner's decision,
 // withdraw and restore, the admin's removal, the member lists, POST /links/resolve), on the doc store for imports;
 // BuildAppOptions.libraryReadLimiter for tests.
+// Webhooks (WEBHOOK-SPEC W1, 2026-12-04): webhooks/routes.ts (the owner's five routes) and one WebhookSender
+// (BuildAppOptions.webhooks; app.webhookSender for tests), started at onReady and closed at preClose (its sends in flight
+// cut and recorded first); BuildAppOptions.publicOrigin for the address rule "That address is this site".
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
@@ -92,6 +95,8 @@ import { libraryPlugin } from "./library/routes.js";
 import { gamesPlugin } from "./games/routes.js";
 import { MATCH_CLOCK_EVERY_MS, MatchClock } from "./games/clock.js";
 import { FileSweeper } from "./files/sweep.js";
+import { WebhookSender, type WebhookSenderOptions } from "./webhooks/sender.js";
+import { webhooksPlugin } from "./webhooks/routes.js";
 
 export interface BuildAppOptions {
   db?: Db;
@@ -211,6 +216,14 @@ export interface BuildAppOptions {
   docLive?: DocLiveOptions;
   /** SPACES-SPEC L1a: the member works lists' reads per caller (default 120 a minute, library/routes.ts). */
   libraryReadLimiter?: LoginLimiter;
+  /**
+   * WEBHOOK-SPEC W1: the webhook sender's options (webhooks/sender.ts): `sealKey` (WEBHOOK_SEAL_KEY; absent = webhooks
+   * off: nothing sent, set/rotate/TEST 503), and for tests only the resolver, dialer, CA, port, timer, jitter and
+   * `everyMs: 0` (no timer: tests call app.webhookSender.runOnce()). buildApp never reads the environment for it.
+   */
+  webhooks?: WebhookSenderOptions;
+  /** WEBHOOK-SPEC 3.1 rule 9: this site's address (PUBLIC_ORIGIN; server.ts passes it). A webhook can't point here. */
+  publicOrigin?: string;
 }
 
 /** Review of run 2, finding 8: an Upgrade to anything but a websocket (h2c) on an HTTP route. */
@@ -465,6 +478,13 @@ export function buildApp(opts: BuildAppOptions = {}) {
         await filesRuntime.stop();
       });
     }
+    // WEBHOOK-SPEC W1: one sender per app (claims, sends, records, sweeps; webhooks/sender.ts) and the owner's five routes.
+    // Started at onReady; a stop cuts its sends in flight and records them (back to retry) before the database goes.
+    const webhookSender = new WebhookSender(ctx, opts.webhooks);
+    app.decorate("webhookSender", webhookSender);
+    app.register(webhooksPlugin, { ctx, sender: webhookSender, publicOrigin: opts.publicOrigin });
+    app.addHook("onReady", async () => webhookSender.start(app.log));
+    app.addHook("preClose", async () => webhookSender.close());
     app.register(mcpPlugin, { ctx, waits, summaries }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)

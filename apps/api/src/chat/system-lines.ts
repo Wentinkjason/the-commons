@@ -44,6 +44,9 @@
 // kinds; a table.initiative line is checked whole (one entry, d20 and modifier each, `count` of them, d20s 1..20,
 // modifiers -10..+10). The table writes (tabletop/service.ts) call lockLineParties, then take the table row, then call
 // insertSystemLine, inside their own transaction (LOCK ORDER step 3d); they never go through postSystemLine.
+// 2026-12-04: hideMessage asks `moderate` again inside its transaction, after the room lock (chat/service.ts
+// messageWriterNow), so a mod demoted or gone a moment before hides nothing (chat/hide-permission-race.test.ts); the
+// table writes pass lockLineParties their route's verb as `may` (tabletop/table-permission-race.test.ts).
 // What makes it stale: the first callers (B2a board.created, B3a card lines, B4a card.moved, B5 card.assigned, D1b/D3
 // doc lines), a new kind (SYSTEM_LINE_FIELDS first), P1's upvote (409 on a line), M2a's reason storage decision, T3's
 // `check` word on dice.rolled.
@@ -61,8 +64,8 @@ import { isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { addressMembers } from "../notifications/write.js";
 import {
-  SYSTEM_LINE_FIXED, eventAt, isSystemRow, messageForMember, messageViews, metaOf, shareMessageRoom, takeMessageOrder, toView,
-  withAgentMentions, type MessageRow,
+  SYSTEM_LINE_FIXED, eventAt, isSystemRow, messageForMember, messageViews, messageWriterNow, metaOf, shareMessageRoom,
+  takeMessageOrder, toView, withAgentMentions, type MessageRow,
 } from "./service.js";
 
 export { SYSTEM_LINE_FIXED };
@@ -183,10 +186,11 @@ export interface CheckedLine { roomId: string; actor: Actor; system: StoredSyste
  * is simply not there). The actor must be one of them; when not, `notMember()` is thrown (BadLine by default: a caller's
  * bug; rollDice answers the unknown-room 404, as for a member who left meanwhile).
  * `may` (2026-12-04): a verb to ask assertCan again on the actor's member row as read here, under the room lock, for a
- * write that is the actor's own act (rollDice asks `post`). The caller's first check ran before its transaction, so a
- * mute or a permission taken away that committed in between would otherwise go unseen; under the room's KEY SHARE no
- * writer of a member's standing can commit until this transaction ends (they take the room FOR UPDATE first), and the
- * row's FOR SHARE holds it besides. The refusal is assertCan's own (403, the same words).
+ * write that is the actor's own act (rollDice asks `post`; the table writes their route's verb, tabletop/service.ts
+ * runLocked). The caller's first check ran before its transaction, so a mute or a permission taken away that
+ * committed in between would otherwise go unseen; under the room's KEY SHARE no writer of a member's standing can
+ * commit until this transaction ends (they take the room FOR UPDATE first), and the row's FOR SHARE holds it besides.
+ * The refusal is assertCan's own (403, the same words).
  */
 export async function lockLineParties(
   tx: Tx, roomId: string, actor: Actor, named: readonly Actor[],
@@ -311,6 +315,9 @@ export async function hideMessage(
   if (msg.hiddenAt) return viewOf(msg); // a repeat: nothing written, no event
   const updated = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // LOCK ORDER step 1, as edit and delete (a room delete stops it)
+    // `moderate` asked again under the room lock (2026-12-04), as edit and react: a mod made a member, or gone, since the
+    // check above is refused the same way (403 its words, 404 Message not found) before anything is hidden.
+    await messageWriterNow(ctx, tx, actor, msg.id, "moderate");
     const [u] = await tx
       .update(messages)
       .set({ hiddenAt: stamp(ctx), hiddenByType: actor.type, hiddenById: actor.id })

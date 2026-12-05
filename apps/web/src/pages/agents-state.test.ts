@@ -6,14 +6,15 @@
 // rules (then agents-state.ts and this file together).
 // Repair 2026-12-02: one key at a time (KeySlot), errors when no answer came, the PowerShell set, the insecure-origin
 // flag and the /mcp probe ignoring 5xx and 429.
+// WEBHOOK-SPEC W2 (2026-12-04): the webhook secret's once-only rule in the same slot (one box at a time, key or secret).
 import { isIP } from "node:net";
 import { AGENT_KEY_ANYWHERE, type AgentView } from "@commons/shared";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "../api/errors";
 import {
   NO_KEY, actionErrorText, addressNote, beginKey, capsLine, commandLines, createBody, dangerText, defaultShell, drawnSprite, editPatch, endKey,
-  fieldErrors, forgetKey, insecureOrigin, ipFamily, ipInList, keyBlocked, lastUsedLine, mcpAnswered, normalizeCidrs, parseCidrText,
-  publicOrigin, safeErrorText, shownKey,
+  endSecret, fieldErrors, forgetKey, forgetSecret, insecureOrigin, ipFamily, ipInList, keyBlocked, lastUsedLine, mcpAnswered, normalizeCidrs,
+  parseCidrText, publicOrigin, safeErrorText, shownKey, type ShownSecret,
 } from "./agents-state";
 
 const KEY = "cmn_0123456789ab_" + "A".repeat(20) + "-_" + "b".repeat(21);
@@ -147,6 +148,47 @@ describe("one key at a time (repair 2026-12-02)", () => {
     const showing = endKey(beginKey(NO_KEY)!, k1);
     expect(endKey(showing, k2)).toBe(showing);
     expect(endKey(beginKey(NO_KEY)!, null)).toEqual(NO_KEY);
+  });
+});
+
+describe("the webhook secret, once (WEBHOOK-SPEC W2: A7a's key-box rules, one box at a time)", () => {
+  const SECRET = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
+  const s1: ShownSecret = { agentId: "a1", agentName: "Juno", secret: SECRET, why: "set" };
+  const s2: ShownSecret = { agentId: "a2", agentName: "Scout", secret: SECRET.replace("B", "C"), why: "rotated" };
+  const k1 = shownKey({ agent: agent(), key: KEY }, "rotated");
+
+  it("a save or rotate starts only with no box shown and nothing on its way, and says what it waits for", () => {
+    const started = beginKey(NO_KEY, "secret");
+    expect(started).toEqual({ shown: null, pending: true, waiting: "secret" });
+    expect(keyBlocked(started!)).toBe("Wait: a webhook secret is on its way.");
+    expect(beginKey(started!, "secret")).toBeNull(); // a second SAVE or ROTATE SECRET
+    expect(beginKey(started!)).toBeNull(); // a key create or rotate meanwhile
+    const showing = endSecret(started!, s1);
+    expect(showing).toEqual({ shown: null, pending: false, secret: s1 });
+    expect(keyBlocked(showing)).toBe("Close the secret box first.");
+    expect(beginKey(showing)).toBeNull();
+    expect(beginKey(showing, "secret")).toBeNull();
+  });
+
+  it("one box at a time: a secret never replaces a key on screen, a key never replaces a secret, nor a secret another", () => {
+    const keyShown = endKey(beginKey(NO_KEY)!, k1);
+    expect(endSecret(keyShown, s1)).toBe(keyShown);
+    const secretShown = endSecret(beginKey(NO_KEY, "secret")!, s1);
+    expect(endKey(secretShown, k1)).toBe(secretShown);
+    expect(endSecret(secretShown, s2)).toBe(secretShown);
+  });
+
+  it("no secret in the answer (a failure, or a changed address the agent already had): the slot is free again", () => {
+    expect(endSecret(beginKey(NO_KEY, "secret")!, null)).toEqual(NO_KEY);
+  });
+
+  it("CLEAR or a delete closes that agent's secret box only; a revoke (forgetKey) leaves it (the secret still works)", () => {
+    const shown = endSecret(beginKey(NO_KEY, "secret")!, s1);
+    expect(forgetSecret(shown, "a1")).toEqual(NO_KEY);
+    expect(forgetSecret(shown, "a2")).toBe(shown);
+    expect(forgetKey(shown, "a1")).toBe(shown);
+    const keyShown = endKey(beginKey(NO_KEY)!, k1);
+    expect(forgetSecret(keyShown, k1.agentId)).toBe(keyShown);
   });
 });
 

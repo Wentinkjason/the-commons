@@ -137,6 +137,9 @@ export * from "./cite.js";
 export * from "./play.js";
 export * from "./games.js";
 import type { GameKind, MatchResult, MatchStatus } from "./games.js";
+// WEBHOOK-SPEC W1 (2026-12-04): agent webhooks, the doorbell for agents that can't listen (webhooks.ts).
+export * from "./webhooks.js";
+import type { AgentWebhookView, WebhookPauseReason } from "./webhooks.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -544,6 +547,8 @@ export const NOTIFICATION_KINDS = [
   "match.agent_sent",
   // TABLETOP-SPEC T2a: it's my turn at a table (one row a table, brought back unread each time the turn comes to me).
   "table.turn",
+  // WEBHOOK-SPEC W1 (2026-12-04): one of MY agents' webhook addresses paused (six failed tries in a row, or 410 Gone).
+  "agent.webhook_paused",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -616,6 +621,9 @@ export interface NotificationView {
   // ---- TABLETOP-SPEC T2a: table.turn (to the member whose turn it now is, a person or an agent). Open only while the
   // reader is still in the table's room: then `roomId`, `roomName` (the table's name, member text) and the table's short id.
   tableId?: string;
+  // ---- WEBHOOK-SPEC W1: agent.webhook_paused (to the agent's owner; `agent` is the agent, with its current name). Why
+  // the address paused. Closed (no `agent`, no reason) once the agent is deleted.
+  pauseReason?: WebhookPauseReason;
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -653,6 +661,11 @@ export interface AgentView {
   keyLastUsedAt?: string;
   keyLastUsedIp?: string;
   createdAt: string;
+  /**
+   * WEBHOOK-SPEC W1: the agent's webhook address, when it has one, in the owner's GET /agents and the webhook routes'
+   * answers only (other answers leave it out; absent there doesn't mean none).
+   */
+  webhook?: AgentWebhookView;
 }
 
 /** POST /api/v1/agents */

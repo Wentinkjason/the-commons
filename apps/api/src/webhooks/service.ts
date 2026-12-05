@@ -1,0 +1,204 @@
+// What: the owner's webhook controls (WEBHOOK-SPEC 5.1-5.3): set or change the address, clear it, rotate its secret,
+// TEST it, and read its recent results. People only, and only the agent's owner: someone else's agent, a deleted one,
+// an unknown or malformed id are the one 404 `Agent not found`.
+// Checks, in the spec's order: (the routes: 401, CSRF 403, an agent key 403, Unknown field 400) 404; PUT, rotate and TEST
+// on a suspended agent 403; rotate and TEST with no address 409; (W1's addition) PUT, rotate and TEST with no sealing
+// key 503 `Webhooks are off on this server`; the person's or the agent's bucket 429; then the address rules' 400s.
+// Why the owner only (5.3): the address is where the server makes outbound calls, and keys leak; a key that could set
+// it could aim the server anywhere and send the owner's notices somewhere else. No agent route, MCP tool or agent view
+// mentions a webhook.
+// Lock order (core/common.ts step 5): the agent row FOR KEY SHARE (its status read under it, so a delete committing
+// meanwhile is seen), then the address row FOR UPDATE, then its notices; audit rows last.
+// How to tell it works: webhooks/owner.test.ts, webhooks/delivery.test.ts, webhooks/ssrf.test.ts.
+// What makes it stale: W2's controls needing another field (packages/shared first), a second address per agent.
+import { and, desc, eq, inArray } from "drizzle-orm";
+import {
+  WEBHOOK_SENTENCES as S, type Actor, type AgentView, type RotateWebhookSecretResult, type SetWebhookResult, type WebhookNoticesPage,
+  type WebhookTestResult,
+} from "@commons/shared";
+import { agentWebhookNotices, agentWebhooks, agents } from "../db/schema.js";
+import { HttpError } from "../errors.js";
+import { audit, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
+import { nowOf, stamp } from "../core/clock.js";
+import { limitKey, RateLimitError } from "../core/limits.js";
+import { AGENT_NOT_FOUND, ownAgent, toAgentView } from "../agents/service.js";
+import type { AgentRow } from "../agents/keys.js";
+import { checkWebhookUrl } from "./rules.js";
+import { seal, unseal } from "./seal.js";
+import { newEventId, newSecret, noticeBody, noticeHeaders } from "./sign.js";
+import { failureOf, type WebhookSender } from "./sender.js";
+import { toNoticeView, toWebhookView, type WebhookRow } from "./view.js";
+import { WEBHOOK_SAVE_PERSON, WEBHOOK_TEST_AGENT } from "./limits.js";
+
+export interface WebhookDeps { ctx: Ctx; sender: WebhookSender; publicOrigin?: string }
+
+const view = (a: AgentRow, w: WebhookRow | undefined): AgentView => toAgentView(a, w ? toWebhookView(w, a) : undefined);
+
+/** A bucket's refusal in the route's own words (429 {error, retryAfter} and Retry-After). */
+function hitOr429(ctx: Ctx, bucket: string, key: string, sentence: string): void {
+  try {
+    ctx.limits.hit(bucket, key);
+  } catch (err) {
+    if (err instanceof RateLimitError) throw new RateLimitError(err.retryAfter, sentence);
+    throw err;
+  }
+}
+
+const sealKeyOr503 = (deps: WebhookDeps): Buffer => {
+  const key = deps.sender.sealKey;
+  if (!key) throw new HttpError(503, S.off); // fail closed: no key, no secret kept, nothing sent
+  return key;
+};
+
+/** The agent row under FOR KEY SHARE (its status as committed now), mine and not deleted, else 404. */
+async function lockMine(tx: Tx, actor: Actor, id: string): Promise<AgentRow> {
+  const [a] = await tx.select().from(agents).where(and(eq(agents.id, id), eq(agents.ownerUserId, actor.id))).for("key share");
+  if (!a || a.status === "deleted") throw new HttpError(404, AGENT_NOT_FOUND);
+  return a;
+}
+
+async function addressOf(db: Ctx["db"] | Tx, id: string): Promise<WebhookRow | undefined> {
+  const [w] = await db.select().from(agentWebhooks).where(eq(agentWebhooks.agentId, id));
+  return w;
+}
+
+/** PUT /agents/:id/webhook {url}. */
+export async function setWebhook(deps: WebhookDeps, actor: Actor, id: string, rawUrl: unknown, meta: RequestMeta): Promise<SetWebhookResult> {
+  const { ctx } = deps;
+  const a0 = await ownAgent(ctx, actor, id);
+  if (a0.status === "suspended") throw new HttpError(403, S.suspended);
+  const key = sealKeyOr503(deps);
+  hitOr429(ctx, WEBHOOK_SAVE_PERSON, limitKey({ person: actor.id }), S.tooManyChanges);
+  const checked = await checkWebhookUrl(rawUrl, { publicOrigin: deps.publicOrigin, ...deps.sender.seams });
+  const out = await ctx.db.transaction(async (tx) => {
+    const a = await lockMine(tx, actor, a0.id);
+    if (a.status === "suspended") throw new HttpError(403, S.suspended);
+    const [had] = await tx.select().from(agentWebhooks).where(eq(agentWebhooks.agentId, a.id)).for("update");
+    if (had && had.url === checked.url) return { a, w: had, moved: false }; // the same address: nothing changes, no audit
+    const at = stamp(ctx);
+    if (!had) {
+      const secret = newSecret();
+      const [w] = await tx.insert(agentWebhooks).values({
+        agentId: a.id, url: checked.url, host: checked.host, secretSealed: seal(key, a.id, secret), secretCreatedAt: at,
+        createdAt: at, updatedAt: at,
+      }).returning();
+      await audit(tx, ctx, actor, "agent.webhook.set", meta, undefined, `agent:${a.id}`);
+      return { a, w, secret, moved: false };
+    }
+    // A new address: failures forgotten, a pause lifted, the secret kept, the pending notice kept (it goes there now).
+    const [w] = await tx.update(agentWebhooks).set({
+      url: checked.url, host: checked.host, failCount: 0, retryAt: null, pausedAt: null, pauseReason: null, lastStatus: null,
+      lastError: null, updatedAt: at,
+    }).where(eq(agentWebhooks.agentId, a.id)).returning();
+    await audit(tx, ctx, actor, "agent.webhook.set", meta, undefined, `agent:${a.id}`);
+    return { a, w, moved: true };
+  });
+  if (out.moved) await deps.sender.stop(out.a.id); // a send in flight was going to the old address: it goes again
+  return { agent: view(out.a, out.w), ...(out.secret ? { secret: out.secret } : {}) };
+}
+
+/** DELETE /agents/:id/webhook. Idempotent; audited only when there was an address. Works while suspended. */
+export async function clearWebhook(deps: WebhookDeps, actor: Actor, id: string, meta: RequestMeta): Promise<AgentView> {
+  const { ctx } = deps;
+  const a0 = await ownAgent(ctx, actor, id);
+  hitOr429(ctx, WEBHOOK_SAVE_PERSON, limitKey({ person: actor.id }), S.tooManyChanges);
+  const a = await ctx.db.transaction(async (tx) => {
+    const a = await lockMine(tx, actor, a0.id);
+    const gone = await tx.delete(agentWebhooks).where(eq(agentWebhooks.agentId, a.id)).returning({ agentId: agentWebhooks.agentId });
+    if (gone.length) {
+      await tx.update(agentWebhookNotices).set({ state: "skipped", lastError: "no_address", finishedAt: stamp(ctx) })
+        .where(and(eq(agentWebhookNotices.agentId, a.id), inArray(agentWebhookNotices.state, ["queued", "retry"])));
+      await audit(tx, ctx, actor, "agent.webhook.clear", meta, undefined, `agent:${a.id}`);
+    }
+    return a;
+  });
+  await deps.sender.stop(a.id); // notices stop at once: a send in flight is cut
+  return view(a, undefined);
+}
+
+/** POST /agents/:id/webhook/secret: a new secret, shown once; the old one stops at once (question 6). */
+export async function rotateWebhookSecret(deps: WebhookDeps, actor: Actor, id: string, meta: RequestMeta): Promise<RotateWebhookSecretResult> {
+  const { ctx } = deps;
+  const a0 = await ownAgent(ctx, actor, id);
+  if (a0.status === "suspended") throw new HttpError(403, S.suspended);
+  if (!(await addressOf(ctx.db, a0.id))) throw new HttpError(409, S.noAddress);
+  const key = sealKeyOr503(deps);
+  hitOr429(ctx, WEBHOOK_SAVE_PERSON, limitKey({ person: actor.id }), S.tooManyChanges);
+  const secret = newSecret();
+  const out = await ctx.db.transaction(async (tx) => {
+    const a = await lockMine(tx, actor, a0.id);
+    if (a.status === "suspended") throw new HttpError(403, S.suspended);
+    const [w] = await tx.update(agentWebhooks)
+      .set({ secretSealed: seal(key, a.id, secret), secretCreatedAt: stamp(ctx), updatedAt: stamp(ctx) })
+      .where(eq(agentWebhooks.agentId, a.id)).returning();
+    if (!w) throw new HttpError(409, S.noAddress); // cleared meanwhile
+    await audit(tx, ctx, actor, "agent.webhook.rotate", meta, undefined, `agent:${a.id}`);
+    return { a, w };
+  });
+  return { agent: view(out.a, out.w), secret };
+}
+
+/**
+ * POST /agents/:id/webhook/test (5.2): one attempt now, type `ping`, count 0, recorded as a notice (delivered or failed),
+ * never retried. Allowed with no key (setting the receiver up first) and while paused (that is how to resume); refused
+ * while suspended. No unread check: the owner asked. A failed TEST doesn't count toward the pause; a delivered one empties
+ * the failures and lifts a pause (`resumed`, audit agent.webhook.resume).
+ */
+export async function testWebhook(deps: WebhookDeps, actor: Actor, id: string, meta: RequestMeta): Promise<WebhookTestResult> {
+  const { ctx, sender } = deps;
+  const a0 = await ownAgent(ctx, actor, id);
+  if (a0.status === "suspended") throw new HttpError(403, S.suspended);
+  const w0 = await addressOf(ctx.db, a0.id);
+  if (!w0) throw new HttpError(409, S.noAddress);
+  const key = sealKeyOr503(deps);
+  hitOr429(ctx, WEBHOOK_TEST_AGENT, limitKey({ agent: a0.id }), S.tooManyTests);
+  const eventId = newEventId();
+  const at = nowOf(ctx);
+  let secret: string | undefined;
+  try {
+    secret = unseal(key, a0.id, w0.secretSealed);
+  } catch {
+    secret = undefined;
+  }
+  const r = secret === undefined
+    ? { error: "secret" as const, ms: 0 }
+    : await (() => {
+      const body = noticeBody({ type: "ping", timestamp: at.toISOString(), eventId, agentId: a0.id, kinds: [], count: 0 });
+      return sender.attempt({ url: w0.url, body, headers: noticeHeaders(secret, eventId, Math.floor(at.getTime() / 1000), body) });
+    })();
+  const ok = r.status !== undefined && r.status >= 200 && r.status < 300;
+  const error = ok ? undefined : (failureOf(r) ?? (r.error === "aborted" ? "connect" : undefined));
+  const resumed = await ctx.db.transaction(async (tx) => {
+    await lockMine(tx, actor, a0.id);
+    const [w] = await tx.select().from(agentWebhooks).where(eq(agentWebhooks.agentId, a0.id)).for("update");
+    const now = stamp(ctx);
+    await tx.insert(agentWebhookNotices).values({
+      eventId, agentId: a0.id, kinds: ["ping"], count: 0, firstAt: at, state: ok ? "delivered" : "failed", attempts: 1, nextAt: at,
+      lastStatus: r.status ?? null, lastError: error ?? null, lastMs: r.ms, createdAt: now, finishedAt: now,
+    });
+    let lifted = false;
+    if (ok && w && w.url === w0.url) {
+      lifted = !!w.pausedAt;
+      await tx.update(agentWebhooks).set({
+        failCount: 0, retryAt: null, lastSuccessAt: now, lastStatus: r.status, lastError: null, pausedAt: null, pauseReason: null,
+        updatedAt: now,
+      }).where(eq(agentWebhooks.agentId, a0.id));
+      if (lifted) await audit(tx, ctx, actor, "agent.webhook.resume", meta, undefined, `agent:${a0.id}`);
+    }
+    await audit(tx, ctx, actor, "agent.webhook.test", meta, undefined, `agent:${a0.id}`);
+    return lifted;
+  });
+  sender.logTest({ agentId: a0.id, eventId, host: w0.host, ok, status: r.status, error, ms: r.ms });
+  if (ok) sender.poke(); // a pending notice is due now (retry_at emptied, pause lifted)
+  return { ok, eventId, ms: r.ms, ...(r.status !== undefined ? { status: r.status } : {}), ...(error ? { error } : {}), ...(resumed ? { resumed: true as const } : {}) };
+}
+
+/** GET /agents/:id/webhook/notices: newest first, at most 20. Works while suspended. */
+export async function listWebhookNotices(deps: WebhookDeps, actor: Actor, id: string): Promise<WebhookNoticesPage> {
+  const a = await ownAgent(deps.ctx, actor, id);
+  const rows = await deps.ctx.db.select().from(agentWebhookNotices)
+    .where(eq(agentWebhookNotices.agentId, a.id))
+    .orderBy(desc(agentWebhookNotices.createdAt), desc(agentWebhookNotices.id))
+    .limit(20);
+  return { notices: rows.map(toNoticeView) };
+}

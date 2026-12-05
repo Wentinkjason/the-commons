@@ -252,6 +252,9 @@ describe("A1b refusals", () => {
       ["PATCH", `agents/${agent.id}`, { name: "Jason" }], ["POST", `agents/${agent.id}/key`],
       ["DELETE", `agents/${agent.id}/key`], ["DELETE", `agents/${agent.id}`],
       ["POST", "dms", { userId: p.id }], ["POST", "auth/logout"], // A4b flagged GET /notifications and its read
+      // WEBHOOK-SPEC W1 (5.3): an agent never sets, clears, rotates, tests or reads its own webhook address.
+      ["PUT", `agents/${agent.id}/webhook`, { url: "https://hooks.example.com/x" }], ["DELETE", `agents/${agent.id}/webhook`],
+      ["POST", `agents/${agent.id}/webhook/secret`], ["POST", `agents/${agent.id}/webhook/test`], ["GET", `agents/${agent.id}/webhook/notices`],
       ["GET", "nowhere"], // A4a flagged /ws (an agent's plain GET there is now the hub's 404; its upgrade: agents-live.test.ts)
     ];
     for (const [method, u, payload] of routes) {

@@ -176,6 +176,12 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/matches/:mid/draw", agents: true },
   { method: "GET", url: "/api/v1/agents/:id/games", agents: true },
   { method: "PUT", url: "/api/v1/agents/:id/games", agents: false },
+  // WEBHOOK-SPEC W1 (2026-12-04): an agent's webhook address, its owner's only (5.3: a key never sets, tests or reads it).
+  { method: "PUT", url: "/api/v1/agents/:id/webhook", agents: false },
+  { method: "DELETE", url: "/api/v1/agents/:id/webhook", agents: false },
+  { method: "POST", url: "/api/v1/agents/:id/webhook/secret", agents: false },
+  { method: "POST", url: "/api/v1/agents/:id/webhook/test", agents: false },
+  { method: "GET", url: "/api/v1/agents/:id/webhook/notices", agents: false },
 ];
 
 /**

@@ -1,7 +1,18 @@
 # Browser checks (`apps/web/e2e`)
 
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
-check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `games.mjs` step 12
+check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `webhook.mjs`
+(2026-12-04, WEBHOOK-SPEC W2, the WEBHOOK section on My agents, at 344, 390, 768, 1024 and 1440 px. Real API: the
+dev server with a throwaway `WEBHOOK_SEAL_KEY`, one new person and agent per width (the API allows 20 webhook changes an
+hour per person); `http://`, `https://localhost/` and `https://10.0.0.1/` refused under the field in the API's words;
+`https://example.com/commons-hook` saved (real DNS only; no event fires and TEST is never pressed, so nothing is posted)
+opens the secret box: its shape, COPY SECRET, in no storage, URL, title, command line, console line or API log line,
+ROTATE KEY waiting while it is open, leaving asking; gone once closed and never in GET /agents; ROTATE SECRET's confirm
+and new box; CLEAR's "Notices stop at once." and an empty section. Mock mode, through `window.__commonsMockWebhooks`
+(`ring`, `runDue`, `receiver`): seeded RECENT and SHOW 20, TEST delivered and failed, the failing line, the pause shown
+live, the bell's "Ren's webhook paused: 6 tries in a row failed" opening My agents, TEST resuming, 410's line, three
+events folded into one notice, a keyless agent's "Off" line, control sizes and no sideways scroll with the box open and
+closed. `WEBHOOK_ONLY=mock|real` runs one half; `--mockups` writes `docs/mockups/webhook-*.png`). Before it `games.mjs` step 12
 and `floating-chat.mjs` step 3 (2026-12-04, the ☰ drawer that wouldn't open over the turning 3D board, the bigger board
 and the floating chat's resize). `games.mjs` step 12 (mock; `node apps/web/e2e/games.mjs --drawer` runs it alone in about
 a minute) launches its browser on SwiftShader whatever the machine's GPU, at 390 px touch with reduced motion OFF, and

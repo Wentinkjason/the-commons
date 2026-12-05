@@ -24,6 +24,8 @@
 // onSocketClose so the doc page can tell close 4008 (docs opened on a ninth connection) from a plain drop.
 // SPACES-SPEC L1b (2026-12-04): CommonsApi extends api/library.ts LibraryApi (the L1a routes; mock: api/mock-library.ts).
 // SPACES-SPEC G2 (2026-12-04): CommonsApi extends api/games.ts GamesApi (G1's routes; mock: api/mock-games.ts).
+// WEBHOOK-SPEC W2 (2026-12-04): CommonsApi extends api/webhooks.ts WebhooksApi (W1's five owner routes; mock:
+// api/mock-webhooks.ts).
 import type {
   AgentView,
   AuditPage,
@@ -85,6 +87,7 @@ import { httpFiles } from "./files-http";
 import { httpModels } from "./models-http";
 import { httpLibrary, type LibraryApi } from "./library"; // SPACES-SPEC L1b
 import { httpGames, type GamesApi } from "./games"; // SPACES-SPEC G2
+import { httpWebhooks, type WebhooksApi } from "./webhooks"; // WEBHOOK-SPEC W2
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -108,7 +111,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -719,6 +722,7 @@ export const httpApi: CommonsApi = {
   filesConfig: () => (HTTP_FILES_READY ? httpFiles.filesConfig() : Promise.resolve({ enabled: false })),
   ...httpLibrary(API_BASE), // SPACES-SPEC L1b: the L1a routes (api/library.ts)
   ...httpGames(API_BASE, request), // SPACES-SPEC G2: G1's routes (api/games.ts)
+  ...httpWebhooks(request), // WEBHOOK-SPEC W2: W1's owner routes (api/webhooks.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),

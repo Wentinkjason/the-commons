@@ -21,7 +21,10 @@
 // "sent 3 pictures" (attach/feed-rules.ts).
 // SPACES-SPEC G2 (2026-12-04): the match.* kinds read as matchLine says and open the match; marking read tells the shell
 // (unread-kinds.ts notificationsChanged) so the spine's MOVE mark follows.
+// WEBHOOK-SPEC W2 (2026-12-04): agent.webhook_paused reads "{agent}'s webhook paused: {reason}" (webhook-state.ts
+// webhookPausedLine) and opens My agents, where the card's state line says what to do.
 import type { NotificationView } from "@commons/shared";
+import { webhookPausedLine } from "../pages/webhook-state";
 import { fileRemovedLine, sentPictures } from "../attach/feed-rules";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -38,6 +41,7 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (n.kind === "file.removed") return fileRemovedLine(n);
   if (n.kind === "library.publish_request") return publishRequestLine(n); // SPACES-SPEC L1b
   if (n.kind.startsWith("match.")) return matchLine(n); // SPACES-SPEC G2
+  if (n.kind === "agent.webhook_paused") return webhookPausedLine(n); // WEBHOOK-SPEC W2
   const assigned = n.kind === "card.assigned";
   const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
   if (!n.roomId) {
@@ -166,6 +170,11 @@ export function NotificationBell({ meId }: { meId: string }) {
       nav(`/games/m/${n.matchId}`); // G2: the match itself
       return;
     }
+    if (n.kind === "agent.webhook_paused" && !n.closed) {
+      setOpen(false);
+      nav("/agents"); // W2: the agent's card says why and what to do
+      return;
+    }
     if (n.roomId) {
       setOpen(false);
       nav(n.kind.startsWith("card.") && n.cardId ? `/r/${n.roomId}/card/${n.cardId}` : `/r/${n.roomId}`); // B5, B6: the card itself
@@ -195,7 +204,7 @@ export function NotificationBell({ meId }: { meId: string }) {
               const { who, did, where, text } = line(n);
               return (
                 <li key={n.id}>
-                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId) && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
+                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.kind === "agent.webhook_paused") && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
                     <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
                     {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>

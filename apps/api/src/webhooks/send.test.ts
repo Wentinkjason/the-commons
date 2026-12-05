@@ -1,0 +1,109 @@
+// What: the two Node details WEBHOOK-SPEC 3.3 step 4 and 3.4 leave to the builder, checked on whatever Node runs the
+// suite (this box: 24.19.0; CI: 22):
+//   1. The real dialer's pinned `lookup` is the only lookup: tls.connect to the host NAME `hooks.test` (which no DNS
+//      answers) reaches the stub through it, with net's autoSelectFamily on (lookup asked with {all: true}, wants an
+//      array) and off (asked without it, wants address and family), and the certificate is checked against the name.
+//   2. A send ignores proxy variables: a child process started with HTTPS_PROXY pointing at a counting listener and
+//      NODE_USE_ENV_PROXY=1 (which makes Node's GLOBAL https agent use the proxy on Node 24) still posts straight to
+//      the stub through send.ts attempt(), and the proxy hears nothing.
+// Why: if either were wrong, pinning would be a no-op (a second DNS answer decides) or a notice would go through
+// whatever proxy the environment names. Neither can be seen from the code alone.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import net from "node:net";
+import { spawn } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { HOOKS_CA, HOOKS_CERT, HOOKS_KEY, loopbackListener, StubReceiver } from "../testing/hooks.js";
+import { pinnedLookup, realDial } from "./send.js";
+
+let stub: StubReceiver;
+beforeAll(async () => { stub = await new StubReceiver().start(); });
+afterAll(async () => { await stub?.close(); });
+
+const connects = (sock: ReturnType<typeof realDial>) => new Promise<{ remote?: string; authorized: boolean }>((resolve, reject) => {
+  sock.once("secureConnect", () => {
+    const r = { remote: sock.remoteAddress, authorized: sock.authorized };
+    sock.destroy();
+    resolve(r);
+  });
+  sock.once("error", reject);
+});
+
+describe("the pinned lookup (3.3 step 4), on this Node", () => {
+  it("answers both calling forms", () => {
+    const got: unknown[][] = [];
+    const lookup = pinnedLookup("203.0.113.5", 4) as (h: string, o: unknown, cb: (...a: unknown[]) => void) => void;
+    lookup("x.example.com", { all: true, hints: 0 }, (...a) => got.push(a));
+    lookup("x.example.com", { hints: 0 }, (...a) => got.push(a));
+    lookup("x.example.com", {}, (...a) => got.push(a));
+    expect(got).toEqual([[null, [{ address: "203.0.113.5", family: 4 }]], [null, "203.0.113.5", 4], [null, "203.0.113.5", 4]]);
+  });
+
+  it("the real dialer reaches the pinned address for a name no DNS knows, autoSelectFamily on and off, the certificate checked for the name", async () => {
+    const before = net.getDefaultAutoSelectFamily();
+    try {
+      for (const on of [true, false]) {
+        net.setDefaultAutoSelectFamily(on);
+        const r = await connects(realDial({ host: "hooks.test", address: "127.0.0.1", family: 4, port: stub.port }, { ca: HOOKS_CA }));
+        expect(r, `autoSelectFamily ${on}`).toEqual({ remote: "127.0.0.1", authorized: true });
+      }
+      // The certificate is checked against the name: another name on the same address fails.
+      net.setDefaultAutoSelectFamily(before);
+      await expect(connects(realDial({ host: "other.test", address: "127.0.0.1", family: 4, port: stub.port }, { ca: HOOKS_CA }))).rejects.toThrow();
+      // And with the system's roots (no test CA), the test CA's certificate isn't trusted.
+      await expect(connects(realDial({ host: "hooks.test", address: "127.0.0.1", family: 4, port: stub.port }, {}))).rejects.toThrow();
+    } finally {
+      net.setDefaultAutoSelectFamily(before);
+    }
+  });
+});
+
+describe("no proxy (3.4), on this Node", () => {
+  it("with HTTPS_PROXY set and NODE_USE_ENV_PROXY=1, a send still goes straight to the receiver and the proxy hears nothing", async () => {
+    const proxy = await loopbackListener();
+    try {
+      const sendUrl = pathToFileURL(fileURLToPath(new URL("./send.ts", import.meta.url))).href;
+      const child = `
+        import https from "node:https";
+        import tls from "node:tls";
+        const { attempt } = await import(${JSON.stringify(sendUrl)});
+        const env = process.env;
+        let hits = 0;
+        const server = https.createServer({ key: env.T_KEY, cert: env.T_CERT }, (req, res) => { hits++; req.resume(); res.end("ok"); });
+        await new Promise((r) => server.listen(0, "127.0.0.1", r));
+        const port = server.address().port;
+        const r = await attempt({
+          url: "https://hooks.test/x", body: "{}", headers: { "content-type": "application/json" },
+          resolve: async () => [{ address: "1.1.1.1", family: 4 }],
+          dial: (t, o) => {
+            const s = tls.connect({ host: "127.0.0.1", port, servername: t.host, ca: o.ca });
+            Object.defineProperty(s, "remoteAddress", { get: () => t.address });
+            return s;
+          },
+          setTimer: (fn, ms) => { const x = setTimeout(fn, ms); return () => clearTimeout(x); },
+          now: Date.now, ca: env.T_CA,
+        });
+        server.close();
+        console.log(JSON.stringify({ status: r.status ?? null, error: r.error ?? null, hits, node: process.version }));
+      `;
+      const env = {
+        ...process.env, NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`, https_proxy: `http://127.0.0.1:${proxy.port}`,
+        HTTP_PROXY: `http://127.0.0.1:${proxy.port}`, NO_PROXY: "", no_proxy: "", T_KEY: HOOKS_KEY, T_CERT: HOOKS_CERT, T_CA: HOOKS_CA,
+      };
+      const out = await new Promise<string>((resolve, reject) => {
+        const p = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", child], {
+          env, cwd: fileURLToPath(new URL("../..", import.meta.url)),
+        });
+        let o = "";
+        let e = "";
+        p.stdout.on("data", (d) => (o += d));
+        p.stderr.on("data", (d) => (e += d));
+        p.on("close", (code) => (code === 0 ? resolve(o) : reject(new Error(`child exited ${code}: ${e}`))));
+      });
+      const r = JSON.parse(out.trim().split("\n").at(-1)!);
+      expect(r).toMatchObject({ status: 200, error: null, hits: 1 });
+      expect(proxy.count()).toBe(0);
+    } finally {
+      await proxy.close();
+    }
+  }, 30_000);
+});

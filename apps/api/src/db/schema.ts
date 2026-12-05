@@ -1335,6 +1335,77 @@ export const matchEvents = pgTable("match_events", {
   check("match_events_value", sql`${t.kind} <> 'visibility' or ${t.value} in (${inList(MATCH_VISIBILITY_LIST)})`),
 ]);
 
+// ================================================================================================================
+// WEBHOOKS (WEBHOOK-SPEC 6.4, W1, 2026-12-04; migration 0017_agent_webhooks: the spec named 0016, which
+// 0016_match_events took the same day). An agent's owner sets one https address; a notice is queued in the event's own
+// transaction (webhooks/queue.ts), sent by the process's WebhookSender (webhooks/sender.ts) and kept as the owner's
+// recent results. The lists mirror packages/shared's (db/webhooks-migration.test.ts holds them equal).
+// ================================================================================================================
+export const WEBHOOK_PAUSE_REASON_LIST = ["failing", "gone"] as const;
+export const WEBHOOK_NOTICE_STATE_LIST = ["queued", "sending", "retry", "delivered", "failed", "skipped", "superseded"] as const;
+
+/**
+ * One row per agent with an address. `url` is shown to the owner only and never logged; `host` (lower-cased) is what
+ * the card and the logs show. `secret_sealed` is the signing secret under AES-256-GCM with the server's sealing key
+ * (WEBHOOK_SEAL_KEY in infra/.env, never in the database; webhooks/seal.ts), `agent:<id>` as associated data. A delete of
+ * the agent is a tombstone, so agents/service.ts deleteAgent deletes this row itself (the cascade is for a real delete).
+ */
+export const agentWebhooks = pgTable("agent_webhooks", {
+  agentId: uuid("agent_id").primaryKey().references(() => agents.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  host: text("host").notNull(),
+  secretSealed: text("secret_sealed").notNull(),
+  secretCreatedAt: ts("secret_created_at").notNull(),
+  pausedAt: ts("paused_at"),
+  pauseReason: text("pause_reason"),
+  failCount: integer("fail_count").notNull().default(0),
+  retryAt: ts("retry_at"),
+  lastAttemptAt: ts("last_attempt_at"),
+  lastSuccessAt: ts("last_success_at"),
+  lastStatus: integer("last_status"),
+  lastError: text("last_error"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [
+  check("agent_webhooks_url", sql`${t.url} like 'https://%' and char_length(${t.url}) <= 1000`),
+  check("agent_webhooks_pause_reason", sql`${t.pauseReason} is null or ${t.pauseReason} in (${inList(WEBHOOK_PAUSE_REASON_LIST)})`),
+  check("agent_webhooks_paused", sql`(${t.pausedAt} is null) = (${t.pauseReason} is null)`),
+  check("agent_webhooks_fail_count", sql`${t.failCount} >= 0`),
+]);
+
+/**
+ * The queue and the owner's results, one row per notice. `kinds[1]` is the notice's type (`ping` for a TEST). At most
+ * one pending (`queued` or `retry`) notice per agent: a new event joins a `queued` one (count, kinds) or supersedes a
+ * `retry` one (webhooks/queue.ts). `event_id` is the receiver's dedupe key (`evt_` + 22 base64url), the same on every
+ * attempt. Finished rows past an agent's newest 20, or finished more than 7 days ago, are deleted by the sender's
+ * hourly sweep.
+ */
+export const agentWebhookNotices = pgTable("agent_webhook_notices", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  eventId: text("event_id").notNull().unique(),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
+  kinds: text("kinds").array().notNull(),
+  count: integer("count").notNull().default(1),
+  firstAt: ts("first_at").notNull(),
+  state: text("state").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  nextAt: ts("next_at").notNull(),
+  claimedAt: ts("claimed_at"),
+  lastStatus: integer("last_status"),
+  lastError: text("last_error"),
+  lastMs: integer("last_ms"),
+  supersededBy: text("superseded_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  finishedAt: ts("finished_at"),
+}, (t) => [
+  uniqueIndex("agent_webhook_notices_pending").on(t.agentId).where(sql`${t.state} in ('queued', 'retry')`),
+  index("agent_webhook_notices_due").on(t.state, t.nextAt),
+  index("agent_webhook_notices_agent").on(t.agentId, t.createdAt),
+  check("agent_webhook_notices_state", sql`${t.state} in (${inList(WEBHOOK_NOTICE_STATE_LIST)})`),
+  check("agent_webhook_notices_kinds", sql`cardinality(${t.kinds}) >= 1`),
+  check("agent_webhook_notices_numbers", sql`${t.count} >= 0 and ${t.attempts} >= 0`),
+]);
+
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements
 // (K1a), users.suspended_* (M7), user_blocks (M8).
-// Later phases (PLAN §6): posts, webhooks, games, game_state, scores, voice_sessions, rate_limits.
+// Later phases (PLAN §6): posts, games, game_state, scores, voice_sessions, rate_limits. (Webhooks: W1, above.)

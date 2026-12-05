@@ -56,6 +56,11 @@
 // 2026-12-04: postMessage asks `post` twice, before its transaction and again inside it on the poster's member row read
 // under the room lock, so a poster muted, held to no-post or removed a moment before the transaction began is refused
 // with the first check's answer instead of posting (chat/post-permission-race.test.ts).
+// 2026-12-04: editMessage and setReaction (and chat/system-lines.ts hideMessage) ask their verb twice too: inside the
+// transaction, right after the room lock, messageWriterNow reads the message and the caller's member row again and asks
+// assertCan on it, so a caller muted, with the verb taken away, narrowed out of sight or removed a moment before is
+// refused with the first check's answer (chat/edit-permission-race.test.ts, chat/reaction-permission-race.test.ts,
+// chat/hide-permission-race.test.ts).
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
   HIDDEN_LINE_BODY, MAX_MENTIONS, containsAgentKey, findMentionSpans, type Actor, type MentionRef, type MessagePage,
@@ -69,7 +74,7 @@ import {
   ROOM_NOT_FOUND, audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember, shareRoom,
   type Ctx, type MemberRow, type RequestMeta, type Tx,
 } from "../core/common.js";
-import { AGENT_REACTION_RULE, agentEmojiOk, agentMentionsFor, assertCan, visibleSql } from "../core/access.js";
+import { AGENT_REACTION_RULE, agentEmojiOk, agentMentionsFor, assertCan, visibleSql, type Verb } from "../core/access.js";
 import { eventMeta } from "../live/meta.js";
 import type { EventMeta } from "../live/bus.js";
 import { findMentions } from "./mentions.js";
@@ -218,7 +223,7 @@ function withoutReplyTo<V extends MessageView>(v: V): V {
  * The message plus the caller's membership in its room; 404 if either is missing (no existence leak), and (A3) 404 when
  * the caller's read scope hides it: an agent can't learn that a hidden message exists by editing or reacting to it.
  */
-export async function messageForMember(db: Db, actor: Actor, messageId: string): Promise<{ msg: MessageRow; member: MemberRow }> {
+export async function messageForMember(db: Db | Tx, actor: Actor, messageId: string): Promise<{ msg: MessageRow; member: MemberRow }> {
   // Callers use msg.id (stored, canonical) from here on, never the request's spelling.
   if (!isUuid(messageId)) throw new HttpError(404, MESSAGE_NOT_FOUND);
   const [row] = await db
@@ -248,6 +253,23 @@ export async function shareMessageRoom(tx: Tx, roomId: string): Promise<void> {
     if (err instanceof HttpError && err.status === 404) throw new HttpError(404, MESSAGE_NOT_FOUND);
     throw err;
   }
+}
+
+/**
+ * A message-by-id write's first checks asked again inside its transaction, right after shareMessageRoom (2026-12-04):
+ * the message and the caller's member row read again (messageForMember) and `verb` asked on that row. Why: the checks
+ * before the transaction can't see a mute, a permission or role taken away, a narrowed read scope or a removal that
+ * committed since, and every writer of a member's standing takes the room FOR UPDATE first, so under the room's KEY
+ * SHARE the row read here is the one the write lands under. Plain reads, as postMessage's re-read: the room lock already
+ * keeps those writers out. Same answers as the first checks: 404 Message not found for a caller no longer in the room or
+ * no longer able to see the message, assertCan's 403 and its words for the verb.
+ */
+export async function messageWriterNow(
+  ctx: Ctx, tx: Tx, actor: Actor, messageId: string, verb: Verb,
+): Promise<{ msg: MessageRow; member: MemberRow }> {
+  const now = await messageForMember(tx, actor, messageId);
+  await assertCan(tx, now.member, verb, nowOf(ctx));
+  return now;
 }
 
 /** An event's `at`: the app clock's time (PHASE3-SPEC C0a). */
@@ -608,6 +630,9 @@ export async function editMessage(ctx: Ctx, actor: Actor, messageId: string, inp
   const slot = await reserveWrite(ctx, actor, undefined, msg.roomId, "edit"); // A5a: a no-op edit above isn't counted
   const result = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
+    // `edit` asked again under the room lock (2026-12-04): a mute, post taken away or a leave that committed after the
+    // check above is refused the same way, before any revision or body is written.
+    await messageWriterNow(ctx, tx, actor, msg.id, "edit");
     // A5b: the body this edit replaces goes to message_revisions, read under the row lock so two edits in flight each
     // save the body they actually replaced (GET /messages/:id/history; audit/service.ts).
     if (!(await saveRevision(tx, msg.id, actor, body, ctx))) throw new SameBody(); // repair: see SameBody
@@ -678,6 +703,9 @@ export async function setReaction(
   const slot = reserveReaction(ctx, actor); // A5a: an agent's add or remove is counted; refunded if the write throws
   const changed = await ctx.db.transaction(async (tx) => {
     await shareMessageRoom(tx, msg.roomId); // room delete repair: see shareMessageRoom
+    // `react` asked again under the room lock (2026-12-04), adding and taking back alike, as the check above: a mute,
+    // react taken away, a scope that now hides the message or a leave that committed since is refused the same way.
+    await messageWriterNow(ctx, tx, actor, messageId, "react");
     // My rows on this message stored under any spelling of this emoji (a bare "❤" from before run 2, or exactly what
     // was sent): adding when one exists changes nothing; removing takes them all.
     const spellings = (await tx.select({ emoji: reactions.emoji }).from(reactions).where(mineHere))

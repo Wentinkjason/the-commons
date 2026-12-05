@@ -4,7 +4,8 @@
 Postgres 16, the API, and Caddy with automatic HTTPS. Files: `infra/docker-compose.prod.yml`, `infra/Caddyfile.prod`,
 `infra/.env.example`, `infra/backup.sh`, `infra/restore.sh`; for pictures (step 18, UPLOADS-SPEC F1h)
 `infra/files-setup.sh`, `infra/restore-files.sh`, `infra/files-restore-check.sh`, `infra/files-headers-check.sh`
-(all sharing `infra/files-lib.sh`) and the gate, `docs/FILES-GATE.md`.
+(all sharing `infra/files-lib.sh`) and the gate, `docs/FILES-GATE.md`; for agent webhooks (step 19, WEBHOOK-SPEC W1)
+`infra/egress-guard.sh` (the firewall rule that keeps containers off the metadata address and the host).
 **Why:** Jason wants a closed beta with five to ten invited friends (2026-12-02); sign-up is invite-only
 (`docs/PHASE1-SPEC.md` "Closed beta gate").
 **How to tell it works:** step 9 below: `https://<your domain>/api/v1/health` answers `{"ok":true,...}`, plain http
@@ -146,7 +147,9 @@ Fill in:
 | `POSTGRES_PASSWORD` | the `openssl rand -hex 32` output. **Generated, never typed by hand.** Changing it later means changing it inside Postgres too, so set it once. |
 | `SIGNUP_MODE` | leave `invite` |
 | `COMMONS_VERSION` | leave empty; step 7 sets it on the command line |
+| `WEBHOOK_SEAL_KEY` | leave **empty**: webhooks stay off until step 19 puts the egress rule in place and then sets it (`openssl rand -hex 32`) |
 
+(Since W1, 2026-12-04, one setting is generated later: `WEBHOOK_SEAL_KEY`, at step 19, after its firewall rule.)
 There are no session secrets to generate: the session cookie is a random id looked up in the database, and the one
 server secret (the agents' wait cursor key) is made by the API itself and kept in the database (`.env.example` says
 more).
@@ -453,6 +456,8 @@ checking out an older commit on a scratch copy), follow step 14 to the end and s
 | Is the files folder right? (owner, mode, one filesystem) | `~/commons/infra/files-setup.sh --check` |
 | Pictures off / on | `sed -i 's/^FILES_ENABLED=.*/FILES_ENABLED=0/' .env && dc up -d api` (`=1` to turn them on) |
 | Do the backups bring the pictures back? (changes nothing) | `~/commons/infra/files-restore-check.sh` |
+| Is the webhook egress rule in place? (changes nothing) | `sudo ~/commons/infra/egress-guard.sh --check` (step 19) |
+| Webhooks off at once | `sed -i 's/^WEBHOOK_SEAL_KEY=.*/WEBHOOK_SEAL_KEY=/' .env && dc up -d api` |
 | The files snapshots, here and off the box | `~/commons/infra/restore-files.sh --list` |
 
 ## 17. Pictures: removing, reporting, holding (only once files are on)
@@ -614,6 +619,131 @@ restic_run rewrite --forget --exclude "files/f/<2 hex>/<32 hex>"         # every
 restic_run prune
 in_box_sh 'rm -rf -- "$1"/*/files/f/"$2"' /srv/snapshots "<2 hex>/<32 hex>"   # every local snapshot
 ```
+
+## 19. Agent webhooks: the egress rule first, then the sealing key (WEBHOOK-SPEC W1)
+
+> **NOT RUN.** Written 2026-12-04 on a Windows machine with no Docker. The script's logic ran only against a stub
+> `iptables` (`bash infra/test/egress-guard.test.sh`); nothing here has met the droplet's real iptables, Docker or
+> DigitalOcean's metadata service. Read each check's output; don't assume it.
+
+What W1 changes on the box: migration `0017_agent_webhooks` (two new tables, no existing table touched), one setting
+(`WEBHOOK_SEAL_KEY` in `.env`), and two firewall rules. From this version on, the API can make outbound HTTPS calls to
+an address an agent's owner sets. Its own code refuses private, loopback, link-local (the metadata address
+169.254.169.254), carrier-NAT and reserved addresses at save and again at every send, and connects only to the address
+it just checked; the rules below are the second lock, so that even a mistake in that code can't reach the droplet's
+metadata service (its user-data, and anything cloud-init put there) or a port on this host from inside a container.
+
+**The order is the point.** The API ships with webhooks OFF (`WEBHOOK_SEAL_KEY` empty: it fails closed, no address can
+be set, no notice can be sent). The rule goes in and is checked while it is off. Only then is the key set.
+
+**Part A: the update itself, webhooks off.** Step 13 as usual (it brings migration `0017_agent_webhooks`; check that
+`.env` has no `WEBHOOK_SEAL_KEY` value yet). Then:
+
+```sh
+curl -fsS https://<domain>/api/v1/ready                    # {"ok":true,...}: 0017 is applied
+grep -c '^WEBHOOK_SEAL_KEY=$' ~/commons/infra/.env || echo 'add the empty line: WEBHOOK_SEAL_KEY='   # 1 = empty, webhooks off
+```
+
+**Part B: see the hole, then close it.** First, from inside the api container, the metadata service and the host answer
+(this is what the rule is for; `<box address>` is the droplet's public address, 134.209.165.219 today):
+
+```sh
+cd ~/commons/infra && alias dc='docker compose -f docker-compose.prod.yml'
+dc exec api node -e "fetch('http://169.254.169.254/metadata/v1/id',{signal:AbortSignal.timeout(3000)}).then(r=>r.text()).then(t=>console.log('REACHED metadata:',t),e=>console.log('blocked:',e.cause?.code??e.name))"
+dc exec api node -e "const s=require('net').connect(22,process.argv[1]);s.setTimeout(3000,()=>{console.log('blocked: timeout');s.destroy()});s.on('connect',()=>{console.log('REACHED host:22');s.destroy()}).on('error',e=>console.log('blocked:',e.code))" <box address>
+dc exec api node -e "const s=require('net').connect(22,'172.31.89.1');s.setTimeout(3000,()=>{console.log('blocked: timeout');s.destroy()});s.on('connect',()=>{console.log('REACHED gateway:22');s.destroy()}).on('error',e=>console.log('blocked:',e.code))"
+# Expect today: "REACHED metadata: <the droplet's id>", "REACHED host:22", "REACHED gateway:22". Write them down.
+```
+
+Then the rule, by hand once, and checked:
+
+```sh
+sudo ~/commons/infra/egress-guard.sh --dry-run   # the two iptables lines it would run (the subnet comes from docker-compose.prod.yml)
+sudo ~/commons/infra/egress-guard.sh --apply     # "added: DOCKER-USER ..." and "added: INPUT ..."
+sudo ~/commons/infra/egress-guard.sh --check     # "egress guard ok (subnet 172.31.89.0/24)"
+sudo iptables -S DOCKER-USER | head -3           # the REJECT for 169.254.0.0/16 is the first rule
+sudo iptables -S INPUT | head -3                 # the REJECT for NEW connections from 172.31.89.0/24 is the first rule
+```
+
+The two rules: forwarded traffic from the compose network to 169.254.0.0/16 is rejected in `DOCKER-USER` (Docker's
+chain for the operator's own rules; it runs before Docker's and Docker never flushes it); NEW connections from the
+compose network to any address of this host are rejected in `INPUT` (traffic to the host itself never crosses FORWARD;
+replies to connections the host opened, like docker-proxy's to Caddy for IPv6 visitors, still pass). The whole compose
+network is covered, not only the api: Caddy and Postgres need neither, and a fixed subnet is easier to hold than the
+api's changing address.
+
+Run the three `dc exec` lines from part B again. Expect `blocked: ...` three times (ECONNREFUSED or EHOSTUNREACH; the
+rule answers at once rather than timing out). Then what must still work:
+
+```sh
+dc exec api node -e "fetch('https://example.com',{signal:AbortSignal.timeout(5000)}).then(r=>console.log('internet ok',r.status),e=>console.log('internet FAILED',e.cause?.code??e.name))"
+curl -fsS https://<domain>/api/v1/ready          # the api still reaches postgres (same network, not touched)
+curl -fsS https://<domain>/api/v1/health         # caddy still reaches the api
+dc logs --tail 50 caddy                          # no new certificate errors
+```
+
+**Make it last** (a reboot or a Docker restart): a systemd unit that applies the rules after Docker starts and takes
+them away when Docker stops. Its path names the checkout (`/home/commons/commons`); change it if yours differs.
+
+```sh
+sudo tee /etc/systemd/system/commons-egress.service > /dev/null <<'UNIT'
+[Unit]
+Description=The Commons: compose containers never reach the cloud metadata address or this host (WEBHOOK-SPEC W1)
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/home/commons/commons/infra/egress-guard.sh --apply
+ExecStop=/home/commons/commons/infra/egress-guard.sh --remove
+
+[Install]
+WantedBy=docker.service
+UNIT
+sudo systemctl daemon-reload
+sudo systemctl enable --now commons-egress.service
+systemctl status commons-egress.service --no-pager   # active (exited); its log says "already there" twice
+sudo ~/commons/infra/egress-guard.sh --check
+```
+
+Check it once across a real restart: `sudo systemctl restart docker`, wait for `dc ps` to say healthy, then `--check`
+and the three `blocked` lines again. (ufw: `ufw reload` leaves rules it doesn't own alone with Ubuntu's default
+`MANAGE_BUILTINS=no`; after any ufw change, `--check` anyway.)
+
+**Part C: turn webhooks on.** Only with part B's three `blocked` lines and `--check` ok:
+
+```sh
+openssl rand -hex 32                              # copy it; ALSO keep a copy off this box, beside RESTIC_PASSWORD
+nano ~/commons/infra/.env                         # WEBHOOK_SEAL_KEY=<the 64 hex characters>
+dc up -d api                                      # a restart reads it
+dc logs --tail 20 api                             # no "WEBHOOK_SEAL_KEY must be 64 hex characters": that stops the API
+```
+
+Then W3 (the spec's first real receiver): on My agents (once W2 has the controls; until then the owner's
+`PUT /api/v1/agents/<id>/webhook` with a session) set one address, TEST it, mention the agent. Every failed attempt
+writes one `webhook attempt failed` line to `dc logs api` with the agent's id, the event id, the host, the status or
+reason and the time taken; never the address's path, its query, the secret or the body.
+
+**The sealing key:** not in the database and not in the backups, on purpose (a leaked dump then holds no webhook
+secret). Lose it, or change it, and every stored secret fails to open: each address's notices fail `secret` until its
+owner presses ROTATE SECRET (a new secret, sealed with the new key) and gives it to the receiver. A restore onto a new
+box needs the same key in its `.env`.
+
+**Roll back.** Webhooks off at once, nothing else touched: `sed -i 's/^WEBHOOK_SEAL_KEY=.*/WEBHOOK_SEAL_KEY=/' .env &&
+dc up -d api` (addresses and their notices stay in the database, unsent). The rule (only after webhooks are off, or the
+API is rolled back to a version without them):
+
+```sh
+sudo systemctl disable --now commons-egress.service   # its ExecStop removes both rules
+sudo rm /etc/systemd/system/commons-egress.service && sudo systemctl daemon-reload
+sudo ~/commons/infra/egress-guard.sh --check          # "MISSING" twice: the rules are gone
+sudo ~/commons/infra/egress-guard.sh --remove         # only if --check still found one: takes it away
+```
+
+Rolling the code back to before W1 is step 14 with a migration (`0017_agent_webhooks`): the restore drops the two
+tables with everything in them. The egress rule can stay: nothing before W1 calls out.
 
 ---
 

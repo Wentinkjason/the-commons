@@ -8,7 +8,8 @@
 # What makes it stale: a second API process (the hub, presence, waits and rate counters are in memory: run ONE api),
 # object storage for files (UPLOADS-SPEC F5's S3 store), LiveKit, or the API reading a new environment variable (add it
 # to .env.example). F1h (2026-12-04): the api's files folder, a bind mount of /srv/commons/files (infra/files-setup.sh),
-# and the three FILES_ settings.
+# and the three FILES_ settings. W1 (2026-12-04): WEBHOOK_SEAL_KEY, and infra/egress-guard.sh's two iptables rules
+# keyed on the network's subnet below (DEPLOY.md step 19: change the subnet, re-run the guard).
 #
 # Only 80 and 443 are published (443/udp too, for HTTP/3). Postgres and the API are reachable only on this compose
 # network. Run every command from infra/ so ./.env is read for the ${...} values below.
@@ -77,6 +78,10 @@ services:
       FILES_ENABLED: ${FILES_ENABLED:-0}
       FILES_DIR: /data/files
       FILES_SITE_MAX_BYTES: ${FILES_SITE_MAX_BYTES:-}
+      # Agent webhooks (WEBHOOK-SPEC W1): the key that seals each address's signing secret, 64 hex characters from
+      # `openssl rand -hex 32`. Empty = webhooks off (the API fails closed: no address can be set, nothing is sent); a
+      # value that isn't 64 hex stops the API at start. Set it only after DEPLOY.md step 19's egress rule is in place.
+      WEBHOOK_SEAL_KEY: ${WEBHOOK_SEAL_KEY:-}
     # The files folder (F1h): a bind mount, so host tools (backup.sh, restic, restore-files.sh) see plain files. Never
     # mounted into caddy: Caddy serves no file bytes, every byte goes through the API's checks. create_host_path false:
     # a missing folder stops the api instead of Docker making a root-owned one; infra/files-setup.sh --yes makes it.

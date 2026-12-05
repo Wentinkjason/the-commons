@@ -52,6 +52,12 @@ describe("the connect guides", () => {
     }
   });
 
+  it("WEBHOOK-SPEC W2: the Claude app, ChatGPT and Muse say how to wake the agent (the webhook on its card); no other guide does", () => {
+    const waking = GUIDES.filter((g) => g.wake).map((g) => g.id);
+    expect(waking).toEqual(["claude-app", "chatgpt", "muse"]);
+    for (const id of waking) expect(guideById(id)!.wake).toBe("To wake it when it's needed, set a webhook on its card.");
+  });
+
   it("no guide carries a key: nothing key-shaped in any step, copy line or link", () => {
     for (const g of GUIDES) expect(allText(g), g.id).not.toMatch(AGENT_KEY_ANYWHERE);
   });

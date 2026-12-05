@@ -1,0 +1,562 @@
+// What: WebhookSender (WEBHOOK-SPEC 4.3-4.6), one per app (app.ts): it claims due notices, posts each once (send.ts),
+// records the outcome, retries on the ladder, pauses an address after six failures in a row or a 410, aborts a send in
+// flight when its agent or address stops, puts back a notice a crash left `sending`, and keeps the results short.
+// Why: notices are written in their event's transaction (queue.ts) but never sent from it: a slow receiver must hold no
+// row lock and no request, and a restart must lose nothing (the table is the queue).
+// How:
+//   - Wakes: a notification.created on an agent's member channel (after its commit, as chat/wait.ts hears it) and every
+//     WEBHOOK_LIMITS.sweepMs; `everyMs: 0` (tests) starts neither and tests call runOnce(). agent.access (suspend, key,
+//     delete) always reaches stop(), timer or not.
+//   - Claim (one short transaction): up to 8 agents whose pending notice is due, address not paused and past retry_at,
+//     with nothing of theirs `sending`, address rows FOR UPDATE SKIP LOCKED (a second process skips them). Per agent: off
+//     (suspended, deleted, no key) is `skipped agent_off`; nothing unread of a kind that rings is `skipped
+//     nothing_unread` (it read them already); over a bucket (limits.ts) the notice's next_at moves to when it allows;
+//     else `sending`, attempts + 1.
+//   - Send (no transaction): the stop conditions read again, the secret unsealed, the body signed with this attempt's
+//     time, one pinned attempt. At most 8 in flight here, one per agent.
+//   - Record (a second transaction, the address row FOR UPDATE): 4.4's outcomes, below in record().
+//   - TEST (5.2) is attempt() for the owner's route: one synchronous ping, recorded by webhooks/service.ts.
+// Logs (6.3): one warn line per failed attempt and per pause, {agentId, eventId, host, attempt, status?, error, ms};
+// a delivery at debug. Never the URL (its path or query may hold the receiver's own token), the secret, the signature,
+// the body, or anything the receiver answered.
+// How to tell it works: webhooks/delivery.test.ts, webhooks/state.test.ts, webhooks/ssrf.test.ts.
+// What makes it stale: a second API process (claims are safe with SKIP LOCKED; the wake-up needs PostgresNotifyBus's
+// member channel, the 5 s sweep works without it; buckets count per process), a new outcome in 4.4.
+import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm";
+import { WEBHOOK_KINDS, WEBHOOK_LIMITS, type Actor, type WebhookError, type WebhookKind, type WebhookPauseReason } from "@commons/shared";
+import { agentWebhookNotices, agentWebhooks, agents, notifications } from "../db/schema.js";
+import { audit, type Ctx, type Tx } from "../core/common.js";
+import { nowOf, stamp } from "../core/clock.js";
+import { limitKey, RateLimitError } from "../core/limits.js";
+import { addressMembers } from "../notifications/write.js";
+import { publishCreated, type NotificationRow } from "../notifications/service.js";
+import { attempt as realAttempt, realDial, realTimer, systemResolve, type AttemptOptions, type AttemptResult, type Dialer, type Resolver, type SetTimer } from "./send.js";
+import { noticeBody, noticeHeaders } from "./sign.js";
+import { unseal } from "./seal.js";
+import { mergeKinds } from "./queue.js";
+import { WEBHOOK_NOTICE_AGENT, WEBHOOK_NOTICE_AGENT_DAY, WEBHOOK_NOTICE_OWNER_DAY } from "./limits.js";
+import "./notices.js"; // registers the agent.webhook_paused view
+
+export interface WebhookSenderOptions {
+  /** The 32-byte sealing key (WEBHOOK_SEAL_KEY). Absent: webhooks are off (nothing is sent; set, rotate and TEST 503). */
+  sealKey?: Buffer;
+  /** Tests only: the resolver (default dns.lookup, all answers). */
+  resolve?: Resolver;
+  /** Tests only: the connection (default send.ts realDial). */
+  dial?: Dialer;
+  /** Tests only: a CA to trust instead of the system's. */
+  ca?: string | string[];
+  /** Tests only: the TCP port dialed (default 443). */
+  port?: number;
+  /** The DNS and attempt deadlines (default setTimeout); tests fire them by hand. */
+  setTimer?: SetTimer;
+  /** How often to look for due notices, ms (default WEBHOOK_LIMITS.sweepMs). 0: no timer and no wake-ups (tests). */
+  everyMs?: number;
+  /** The ladder's jitter, in [0, 1) (default Math.random). */
+  random?: () => number;
+  /** Tests only (state.test.ts): replaces the HTTP attempt. */
+  attempt?: (o: AttemptOptions) => Promise<AttemptResult>;
+}
+
+/** What the sender's log needs (Fastify's logger fits). */
+export interface SenderLog { warn: (o: object, msg: string) => void; debug: (o: object, msg: string) => void; error: (o: object, msg: string) => void }
+const QUIET: SenderLog = { warn: () => {}, debug: () => {}, error: () => {} };
+
+/** Why a send in flight was cut, or why a notice stopped before its POST. */
+export type StopReason = "agent_off" | "no_address" | "paused" | "moved" | "shutdown";
+
+interface Claim {
+  agentId: string;
+  ownerId: string;
+  noticeId: string;
+  eventId: string;
+  kinds: WebhookKind[];
+  count: number;
+  firstAt: Date;
+  url: string;
+  host: string;
+  sealed: string;
+  attempts: number;
+}
+
+interface InFlight { controller: AbortController; url: string; why?: StopReason; done: Promise<void> }
+
+// ---------------------------------------------------------------- 4.4's numbers, pure (state.test.ts)
+
+/** The wait after failure `failCount` (1..5): the ladder, +-20% at random (`random` in [0, 1)). */
+export function backoffMs(failCount: number, random: () => number = Math.random): number {
+  const ladder = WEBHOOK_LIMITS.retryLadderMs;
+  const base = ladder[Math.min(Math.max(failCount, 1), ladder.length) - 1];
+  return Math.round(base * (1 - WEBHOOK_LIMITS.retryJitter + 2 * WEBHOOK_LIMITS.retryJitter * random()));
+}
+
+/** A Retry-After value (seconds, or an HTTP date) as milliseconds from `nowMs`; undefined when unreadable. Capped. */
+export function retryAfterMs(value: string | undefined, nowMs: number): number | undefined {
+  if (!value) return undefined;
+  const v = value.trim();
+  let ms: number | undefined;
+  if (/^\d+$/.test(v)) ms = Number(v) * 1000;
+  else {
+    const t = Date.parse(v);
+    if (!Number.isNaN(t)) ms = Math.max(0, t - nowMs);
+  }
+  return ms === undefined ? undefined : Math.min(ms, WEBHOOK_LIMITS.retryAfterMaxMs);
+}
+
+/** When the next try may go after failure `failCount`: the ladder, or a 429/503's Retry-After when later, at most 6 h. */
+export function nextRetryAt(nowMs: number, failCount: number, status: number | undefined, retryAfter: string | undefined, random?: () => number): number {
+  let wait = backoffMs(failCount, random);
+  if (status === 429 || status === 503) {
+    const asked = retryAfterMs(retryAfter, nowMs);
+    if (asked !== undefined) wait = Math.max(wait, asked);
+  }
+  return nowMs + Math.min(wait, WEBHOOK_LIMITS.retryAfterMaxMs);
+}
+
+/** The reason an attempt with no 2xx records: a 3xx is `redirect`; any other status says it by itself. */
+export function failureOf(r: AttemptResult): WebhookError | undefined {
+  if (r.status !== undefined) return r.status >= 300 && r.status < 400 ? "redirect" : undefined;
+  return r.error === "aborted" ? undefined : r.error;
+}
+
+export class WebhookSender {
+  readonly on: boolean;
+  private readonly resolve: Resolver;
+  private readonly dial: Dialer;
+  private readonly setTimer: SetTimer;
+  private readonly everyMs: number;
+  private readonly random: () => number;
+  private readonly attemptFn: (o: AttemptOptions) => Promise<AttemptResult>;
+  private readonly inFlight = new Map<string, InFlight>();
+  private log: SenderLog = QUIET;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private offMembers: (() => void) | undefined;
+  private offAccess: (() => void) | undefined;
+  private claiming: Promise<unknown> = Promise.resolve();
+  private wakeQueued = false;
+  private closed = false;
+  private lastRetention = -Infinity;
+
+  constructor(private readonly ctx: Ctx, private readonly opts: WebhookSenderOptions = {}) {
+    this.on = !!opts.sealKey && opts.sealKey.length === 32;
+    this.resolve = opts.resolve ?? systemResolve;
+    this.dial = opts.dial ?? realDial;
+    this.setTimer = opts.setTimer ?? realTimer;
+    this.everyMs = opts.everyMs ?? WEBHOOK_LIMITS.sweepMs;
+    this.random = opts.random ?? Math.random;
+    this.attemptFn = opts.attempt ?? realAttempt;
+  }
+
+  /** The sealing key (service.ts seals and unseals with it); undefined while webhooks are off. */
+  get sealKey(): Buffer | undefined {
+    return this.on ? this.opts.sealKey : undefined;
+  }
+
+  /** onReady: hear agent.access always; with a timer, also new notifications and the sweep; put back stale sends. */
+  async start(log?: SenderLog): Promise<void> {
+    if (log) this.log = log;
+    this.offAccess = this.ctx.bus.subscribeAgentAccess(({ agentId }) => void this.stop(agentId).catch(() => undefined));
+    if (!this.on) return;
+    if (this.everyMs > 0) {
+      this.offMembers = this.ctx.bus.subscribeMembers((key, ev) => {
+        if (key.startsWith("agent:") && ev.event === "notification.created") this.wake();
+      });
+      this.timer = setInterval(() => this.wake(), this.everyMs);
+      this.timer.unref?.();
+      this.wake();
+    } else {
+      await this.reclaimStale().catch((err) => this.log.error({ err }, "webhook sender: reclaim failed"));
+    }
+  }
+
+  /** preClose: no new claims; every send in flight is cut and recorded (back to `retry`, not counted) before the db goes. */
+  async close(): Promise<void> {
+    this.closed = true;
+    clearInterval(this.timer);
+    this.offMembers?.();
+    this.offAccess?.();
+    const all = [...this.inFlight.values()];
+    for (const f of all) {
+      f.why = "shutdown";
+      f.controller.abort();
+    }
+    await Promise.allSettled(all.map((f) => f.done));
+    await this.claiming.catch(() => undefined);
+  }
+
+  /** One pass now: put back stale sends, keep the results short (hourly), claim what is due, send it, record it. */
+  async runOnce(): Promise<void> {
+    if (!this.on || this.closed) return;
+    const started = await this.pass();
+    await Promise.allSettled(started);
+  }
+
+  /** True while a send to this agent is in flight in this process. */
+  sending(agentId: string): boolean {
+    return this.inFlight.has(agentId.toLowerCase());
+  }
+
+  /**
+   * 4.6: the agent's address was cleared or changed, or the agent suspended, deleted or left without a key. A send in
+   * flight to it is aborted when a stop holds now (or the address moved); the record says why.
+   */
+  async stop(agentId: string): Promise<void> {
+    const f = this.inFlight.get(agentId.toLowerCase());
+    if (!f) return;
+    const why = await this.stopReason(this.ctx.db, agentId.toLowerCase(), f.url);
+    if (why && this.inFlight.get(agentId.toLowerCase()) === f) {
+      f.why = why;
+      f.controller.abort();
+    }
+  }
+
+  /** One attempt with this sender's seams (TEST uses it: webhooks/service.ts). */
+  attempt(o: Pick<AttemptOptions, "url" | "body" | "headers" | "signal">): Promise<AttemptResult> {
+    return this.attemptFn({
+      ...o, resolve: this.resolve, dial: this.dial, setTimer: this.setTimer, now: () => nowOf(this.ctx).getTime(),
+      ca: this.opts.ca, port: this.opts.port,
+    });
+  }
+
+  /** Something may be due now (a TEST lifted a pause): look soon. A no-op without the timer (tests call runOnce). */
+  poke(): void {
+    if (this.everyMs > 0) this.wake();
+  }
+
+  /** 6.3's line for a TEST (failed: warn; delivered: debug). Ids, the host and numbers only. */
+  logTest(o: { agentId: string; eventId: string; host: string; ok: boolean; status?: number; error?: string; ms: number }): void {
+    const line = { agentId: o.agentId, eventId: o.eventId, host: o.host, attempt: 1, ...(o.status !== undefined ? { status: o.status } : {}), error: o.error ?? null, ms: o.ms };
+    if (o.ok) this.log.debug(line, "webhook test delivered");
+    else this.log.warn(line, "webhook test failed");
+  }
+
+  /** The resolver and timer the save rules use (rules.ts), so a test's fake DNS answers both. */
+  get seams(): { resolve: Resolver; setTimer: SetTimer } {
+    return { resolve: this.resolve, setTimer: this.setTimer };
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  private wake(): void {
+    if (this.wakeQueued || this.closed || !this.on) return;
+    this.wakeQueued = true;
+    setImmediate(() => {
+      this.wakeQueued = false;
+      void this.runOnce().catch((err) => this.log.error({ err }, "webhook sender: pass failed"));
+    });
+  }
+
+  /** Claims are made one pass at a time in this process; sends then run on their own. Returns the sends started. */
+  private pass(): Promise<Promise<void>[]> {
+    const run = this.claiming.then(async () => {
+      await this.reclaimStale();
+      await this.retention();
+      if (this.closed) return [];
+      const claims = await this.claim();
+      return claims.map((c) => this.send(c));
+    });
+    this.claiming = run.catch(() => undefined);
+    return run;
+  }
+
+  /** 4.5: a notice `sending` for more than 60 s (a crash between its POST and its record) goes back to `retry`, due now. */
+  private async reclaimStale(): Promise<void> {
+    const cut = new Date(nowOf(this.ctx).getTime() - WEBHOOK_LIMITS.staleSendingMs);
+    const mine = [...this.inFlight.keys()];
+    await this.ctx.db.transaction(async (tx) => {
+      const stale = await tx
+        .select({ agentId: agentWebhookNotices.agentId, id: agentWebhookNotices.id })
+        .from(agentWebhookNotices)
+        .where(and(
+          eq(agentWebhookNotices.state, "sending"), lte(agentWebhookNotices.claimedAt, cut),
+          ...(mine.length ? [notInArray(agentWebhookNotices.agentId, mine)] : []),
+        ));
+      if (!stale.length) return;
+      // The writers' order: the address row first (skipped when another transaction holds it: next pass).
+      const ids = [...new Set(stale.map((s) => s.agentId))].sort();
+      const held = await tx.select({ agentId: agentWebhooks.agentId }).from(agentWebhooks)
+        .where(inArray(agentWebhooks.agentId, ids)).orderBy(asc(agentWebhooks.agentId))
+        .for("update", { of: agentWebhooks, skipLocked: true });
+      const heldIds = new Set(held.map((h) => h.agentId));
+      for (const s of stale) {
+        if (!heldIds.has(s.agentId)) {
+          // No address any more: nothing will send it; it ends here.
+          const [addr] = await tx.select({ agentId: agentWebhooks.agentId }).from(agentWebhooks).where(eq(agentWebhooks.agentId, s.agentId));
+          if (!addr) await this.finish(tx, s.id, "skipped", { lastError: "no_address" });
+          continue;
+        }
+        await this.backToRetry(tx, s.id, s.agentId, { clearRetryAt: true });
+      }
+    });
+  }
+
+  /** Hourly: finished notices past each agent's newest 20, and any finished more than 7 days ago, are deleted. */
+  private async retention(): Promise<void> {
+    const now = nowOf(this.ctx).getTime();
+    if (now - this.lastRetention < 60 * 60_000) return;
+    this.lastRetention = now;
+    const cut = new Date(now - WEBHOOK_LIMITS.keepDays * 24 * 60 * 60_000).toISOString();
+    await this.ctx.db.execute(sql`
+      delete from agent_webhook_notices
+      where state in ('delivered', 'failed', 'skipped', 'superseded')
+        and (finished_at < ${cut}::timestamptz or id in (
+          select id from (
+            select id, row_number() over (partition by agent_id order by created_at desc, id desc) as n
+            from agent_webhook_notices where state in ('delivered', 'failed', 'skipped', 'superseded')
+          ) ranked where ranked.n > ${WEBHOOK_LIMITS.keepPerAgent}
+        ))`);
+  }
+
+  /** 4.3 step 1. */
+  private async claim(): Promise<Claim[]> {
+    const room = WEBHOOK_LIMITS.inFlightPerProcess - this.inFlight.size;
+    if (room <= 0) return [];
+    const now = nowOf(this.ctx);
+    const mine = [...this.inFlight.keys()];
+    return this.ctx.db.transaction(async (tx) => {
+      const due = await tx
+        .select({
+          agentId: agentWebhooks.agentId, url: agentWebhooks.url, host: agentWebhooks.host, sealed: agentWebhooks.secretSealed,
+          notice: agentWebhookNotices, status: agents.status, hasKey: sql<boolean>`${agents.keyHash} is not null`, ownerId: agents.ownerUserId,
+        })
+        .from(agentWebhooks)
+        .innerJoin(agentWebhookNotices, and(
+          eq(agentWebhookNotices.agentId, agentWebhooks.agentId), inArray(agentWebhookNotices.state, ["queued", "retry"]),
+        ))
+        .innerJoin(agents, eq(agents.id, agentWebhooks.agentId))
+        .where(and(
+          lte(agentWebhookNotices.nextAt, now),
+          isNull(agentWebhooks.pausedAt),
+          or(isNull(agentWebhooks.retryAt), lte(agentWebhooks.retryAt, now)),
+          sql`not exists (select 1 from agent_webhook_notices s where s.agent_id = ${agentWebhooks.agentId} and s.state = 'sending')`,
+          ...(mine.length ? [notInArray(agentWebhooks.agentId, mine)] : []),
+        ))
+        .orderBy(asc(agentWebhookNotices.nextAt), asc(agentWebhooks.agentId))
+        .limit(room)
+        .for("update", { of: agentWebhooks, skipLocked: true });
+      const out: Claim[] = [];
+      for (const d of due) {
+        const n = d.notice;
+        if (d.status !== "active" || !d.hasKey) {
+          await this.finish(tx, n.id, "skipped", { lastError: "agent_off" });
+          continue;
+        }
+        // The unread rule: it read them already (a wait, or by hand), so there is nothing to wake it for.
+        const [unread] = await tx.select({ id: notifications.id }).from(notifications)
+          .where(and(eq(notifications.agentId, d.agentId), isNull(notifications.readAt), inArray(notifications.kind, [...WEBHOOK_KINDS])))
+          .limit(1);
+        if (!unread) {
+          await this.finish(tx, n.id, "skipped", { lastError: "nothing_unread" });
+          continue;
+        }
+        try {
+          this.ctx.limits.take([
+            { bucket: WEBHOOK_NOTICE_AGENT, key: limitKey({ agent: d.agentId }) },
+            { bucket: WEBHOOK_NOTICE_AGENT_DAY, key: limitKey({ agent: d.agentId }) },
+            { bucket: WEBHOOK_NOTICE_OWNER_DAY, key: limitKey({ owner: d.ownerId }) },
+          ]);
+        } catch (err) {
+          if (!(err instanceof RateLimitError)) throw err;
+          // Over a bucket: it waits (no attempt counted) and new events keep joining it.
+          await tx.update(agentWebhookNotices)
+            .set({ nextAt: new Date(now.getTime() + err.retryAfter * 1000) })
+            .where(eq(agentWebhookNotices.id, n.id));
+          continue;
+        }
+        await tx.update(agentWebhookNotices)
+          .set({ state: "sending", attempts: sql`${agentWebhookNotices.attempts} + 1`, claimedAt: stamp(this.ctx) })
+          .where(eq(agentWebhookNotices.id, n.id));
+        await tx.update(agentWebhooks).set({ lastAttemptAt: stamp(this.ctx) }).where(eq(agentWebhooks.agentId, d.agentId));
+        out.push({
+          agentId: d.agentId, ownerId: d.ownerId, noticeId: n.id, eventId: n.eventId, kinds: n.kinds as WebhookKind[], count: n.count,
+          firstAt: n.firstAt, url: d.url, host: d.host, sealed: d.sealed, attempts: n.attempts + 1,
+        });
+      }
+      return out;
+    });
+  }
+
+  /** 4.3 steps 2-4 for one claimed notice. */
+  private send(c: Claim): Promise<void> {
+    const controller = new AbortController();
+    const f: InFlight = { controller, url: c.url, done: Promise.resolve() };
+    this.inFlight.set(c.agentId, f);
+    f.done = (async () => {
+      let r: AttemptResult;
+      try {
+        r = await this.post(c, f);
+      } catch (err) {
+        this.log.error({ err, agentId: c.agentId, eventId: c.eventId }, "webhook attempt threw");
+        r = { error: "connect", ms: 0 };
+      }
+      if (controller.signal.aborted && !f.why) f.why = "shutdown";
+      try {
+        await this.record(c, r, f.why);
+      } catch (err) {
+        // Left `sending`: the stale sweep puts it back in 60 s and it goes again with the same id (at-least-once).
+        this.log.error({ err, agentId: c.agentId, eventId: c.eventId }, "webhook record failed");
+      } finally {
+        if (this.inFlight.get(c.agentId) === f) this.inFlight.delete(c.agentId);
+      }
+      if (!this.closed && this.everyMs > 0) this.wake(); // "then wake again if anything is due"
+    })();
+    return f.done;
+  }
+
+  /** 4.3 steps 2-3: the stop conditions once more, just before the POST; the secret unsealed; the notice signed and sent. */
+  private async post(c: Claim, f: InFlight): Promise<AttemptResult> {
+    const why = await this.stopReason(this.ctx.db, c.agentId, c.url);
+    if (why) {
+      f.why = why;
+      return { error: "aborted", ms: 0 };
+    }
+    let secret: string;
+    try {
+      secret = unseal(this.opts.sealKey!, c.agentId, c.sealed);
+    } catch {
+      return { error: "secret", ms: 0 }; // fail closed: never sent unsigned, never signed with something else
+    }
+    const body = noticeBody({
+      type: c.kinds[0], timestamp: c.firstAt.toISOString(), eventId: c.eventId, agentId: c.agentId, kinds: c.kinds, count: c.count,
+    });
+    // Every attempt is signed afresh: this attempt's time, the agent's secret as it is now.
+    const headers = noticeHeaders(secret, c.eventId, Math.floor(nowOf(this.ctx).getTime() / 1000), body);
+    return this.attempt({ url: c.url, body, headers, signal: f.controller.signal });
+  }
+
+  /**
+   * What stops a send to this agent now, if anything (4.6): `agent_off` (suspended, deleted, no key), `no_address`,
+   * `paused`, or `moved` when the address is no longer `url`. `db` is the transaction when called inside one.
+   */
+  private async stopReason(db: Ctx["db"] | Tx, agentId: string, url: string): Promise<StopReason | undefined> {
+    const [row] = await db
+      .select({ status: agents.status, hasKey: sql<boolean>`${agents.keyHash} is not null`, url: agentWebhooks.url, pausedAt: agentWebhooks.pausedAt })
+      .from(agents)
+      .leftJoin(agentWebhooks, eq(agentWebhooks.agentId, agents.id))
+      .where(eq(agents.id, agentId));
+    if (!row || row.status !== "active" || !row.hasKey) return "agent_off";
+    if (row.url === null) return "no_address";
+    if (row.pausedAt) return "paused";
+    if (row.url !== url) return "moved";
+    return undefined;
+  }
+
+  /** A notice to a final state (`finished_at` now), only while it is still where this code left it. */
+  private async finish(
+    tx: Tx, id: string, state: "delivered" | "failed" | "skipped",
+    f: { lastError?: string | null; lastStatus?: number | null; ms?: number },
+  ): Promise<void> {
+    await tx.update(agentWebhookNotices).set({
+      state, finishedAt: stamp(this.ctx),
+      ...(f.lastError !== undefined ? { lastError: f.lastError } : {}),
+      ...(f.lastStatus !== undefined ? { lastStatus: f.lastStatus } : {}),
+      ...(f.ms !== undefined ? { lastMs: f.ms } : {}),
+    }).where(eq(agentWebhookNotices.id, id));
+  }
+
+  /**
+   * A tried notice goes back to wait: `retry` (due at `nextAt`, else now), unless a newer `queued` notice of this agent
+   * exists: then it is `superseded` and the queued one takes its count and kinds (so an agent never has more than one
+   * undelivered notice). Called with the address row held.
+   */
+  private async backToRetry(tx: Tx, id: string, agentId: string, o: { nextAt?: Date; clearRetryAt?: boolean; fields?: Record<string, unknown> } = {}): Promise<void> {
+    const [n] = await tx.select().from(agentWebhookNotices).where(eq(agentWebhookNotices.id, id));
+    if (!n) return;
+    const [queued] = await tx.select().from(agentWebhookNotices)
+      .where(and(eq(agentWebhookNotices.agentId, agentId), eq(agentWebhookNotices.state, "queued")))
+      .limit(1);
+    if (queued) {
+      await tx.update(agentWebhookNotices)
+        .set({ state: "superseded", supersededBy: queued.eventId, finishedAt: stamp(this.ctx), ...o.fields })
+        .where(eq(agentWebhookNotices.id, id));
+      await tx.update(agentWebhookNotices)
+        .set({ count: queued.count + n.count, kinds: mergeKinds(n.kinds, queued.kinds), firstAt: n.firstAt < queued.firstAt ? n.firstAt : queued.firstAt })
+        .where(eq(agentWebhookNotices.id, queued.id));
+    } else {
+      await tx.update(agentWebhookNotices)
+        .set({ state: "retry", nextAt: o.nextAt ?? nowOf(this.ctx), ...o.fields })
+        .where(eq(agentWebhookNotices.id, id));
+    }
+    if (o.clearRetryAt) await tx.update(agentWebhooks).set({ retryAt: null }).where(eq(agentWebhooks.agentId, agentId));
+  }
+
+  /** 4.3 step 4 and 4.4: the outcome, in one transaction with the address row held. */
+  private async record(c: Claim, r: AttemptResult, why: StopReason | undefined): Promise<void> {
+    let pausedRows: NotificationRow[] = [];
+    let pause: { reason: WebhookPauseReason; lastStatus?: number; lastError?: string } | undefined;
+    const outcome = await this.ctx.db.transaction(async (tx) => {
+      const [w] = await tx.select().from(agentWebhooks).where(eq(agentWebhooks.agentId, c.agentId)).for("update");
+      const [n] = await tx.select({ id: agentWebhookNotices.id }).from(agentWebhookNotices)
+        .where(and(eq(agentWebhookNotices.id, c.noticeId), eq(agentWebhookNotices.state, "sending")));
+      if (!n) return "gone"; // put back elsewhere meanwhile (the stale sweep of another process)
+      const shared = { lastStatus: r.status ?? null, ms: r.ms };
+      // Cut or stopped before or during the POST (4.6): never a failure.
+      if (why || r.error === "aborted") {
+        const reason = why ?? (await this.stopReason(tx, c.agentId, c.url)) ?? "shutdown";
+        if (reason === "moved" || reason === "shutdown") {
+          // A new address (or a stop of this process): it goes again, to the address as it is, nothing counted.
+          if (w) await this.backToRetry(tx, c.noticeId, c.agentId, { clearRetryAt: reason === "moved" });
+          else await this.finish(tx, c.noticeId, "skipped", { lastError: "no_address", ...shared });
+          return reason;
+        }
+        await this.finish(tx, c.noticeId, "skipped", { lastError: reason, ...shared });
+        return reason;
+      }
+      const ok = r.status !== undefined && r.status >= 200 && r.status < 300;
+      const error = failureOf(r);
+      if (!w) {
+        // The address was cleared (or the agent deleted) after the POST went: the notice keeps what happened to it.
+        await this.finish(tx, c.noticeId, ok ? "delivered" : "skipped", ok ? shared : { lastError: "no_address", ...shared });
+        return ok ? "delivered" : "no_address";
+      }
+      const at = stamp(this.ctx);
+      if (ok) {
+        await this.finish(tx, c.noticeId, "delivered", { ...shared, lastError: null });
+        await tx.update(agentWebhooks).set({
+          failCount: 0, retryAt: null, lastSuccessAt: at, lastStatus: r.status, lastError: null, updatedAt: at,
+        }).where(eq(agentWebhooks.agentId, c.agentId));
+        return "delivered";
+      }
+      const failCount = w.failCount + 1;
+      const failure = { failCount, lastStatus: r.status ?? null, lastError: error ?? null, updatedAt: at };
+      if (r.status === 410 || failCount >= WEBHOOK_LIMITS.failuresToPause) {
+        await this.finish(tx, c.noticeId, "failed", { ...shared, lastError: error ?? null });
+        pause = { reason: r.status === 410 ? "gone" : "failing", ...(r.status !== undefined ? { lastStatus: r.status } : {}), ...(error ? { lastError: error } : {}) };
+        await tx.update(agentWebhooks).set({ ...failure, retryAt: null, pausedAt: at, pauseReason: pause.reason }).where(eq(agentWebhooks.agentId, c.agentId));
+        pausedRows = await this.pauseSideEffects(tx, c, pause);
+        return "paused";
+      }
+      const nowMs = nowOf(this.ctx).getTime();
+      const retryAt = new Date(nextRetryAt(nowMs, failCount, r.status, r.retryAfter, this.random));
+      await tx.update(agentWebhooks).set({ ...failure, retryAt }).where(eq(agentWebhooks.agentId, c.agentId));
+      await this.backToRetry(tx, c.noticeId, c.agentId, { nextAt: retryAt, fields: { lastStatus: r.status ?? null, lastError: error ?? null, lastMs: r.ms } });
+      return "retry";
+    });
+    // 6.3: one line per failed attempt and per pause; a delivery at debug. Ids and the host only.
+    const line = {
+      agentId: c.agentId, eventId: c.eventId, host: c.host, attempt: c.attempts,
+      ...(r.status !== undefined ? { status: r.status } : {}), error: failureOf(r) ?? (why ?? r.error ?? null), ms: r.ms,
+    };
+    if (outcome === "delivered") this.log.debug(line, "webhook delivered");
+    else if (outcome === "retry" || outcome === "paused") this.log.warn(line, "webhook attempt failed");
+    if (pause) this.log.warn({ agentId: c.agentId, eventId: c.eventId, host: c.host, attempt: c.attempts, ...pause, ms: r.ms }, "webhook paused");
+    if (pausedRows.length) await publishCreated(this.ctx, pausedRows);
+  }
+
+  /**
+   * 4.4 "Pausing", in the record transaction: a queued notice of the agent is skipped (paused); the owner's bell gets
+   * `agent.webhook_paused` (from the agent, through the one writer); audit `agent.webhook.pause` (actor the agent, no
+   * address). Returns the rows to publish after commit.
+   */
+  private async pauseSideEffects(tx: Tx, c: Claim, pause: { reason: WebhookPauseReason; lastStatus?: number; lastError?: string }): Promise<NotificationRow[]> {
+    await tx.update(agentWebhookNotices)
+      .set({ state: "skipped", lastError: "paused", finishedAt: stamp(this.ctx) })
+      .where(and(eq(agentWebhookNotices.agentId, c.agentId), inArray(agentWebhookNotices.state, ["queued", "retry"])));
+    const agent: Actor = { type: "agent", id: c.agentId };
+    const { created } = await addressMembers(tx, this.ctx, agent, [{ type: "user", id: c.ownerId }], {
+      kind: "agent.webhook_paused", payload: { agentId: c.agentId, ...pause },
+    });
+    await audit(tx, this.ctx, agent, "agent.webhook.pause", {}, undefined, `agent:${c.agentId}`);
+    return created;
+  }
+}

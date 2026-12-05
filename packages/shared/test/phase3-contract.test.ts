@@ -23,6 +23,7 @@ describe("Phase 3 contract (C0b)", () => {
     // file.removed: UPLOADS-SPEC F1a (files-contract.test.ts), after Phase 3's.
     // match.*: SPACES-SPEC G1 (games-contract in games.test.ts).
     expect([...NOTIFICATION_KINDS].sort()).toEqual([
+      "agent.webhook_paused", // WEBHOOK-SPEC W1 (2026-12-04): an owner's agent's webhook paused
       "card.assigned", "card.comment", "card.mention", "file.removed", "library.publish_request", "match.agent_challenge", "match.agent_sent",
       "match.challenge", "match.finished", "match.turn", "mention", "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
     ]); // match.agent_sent: TG 37126 (2026-12-04), an owner's agent sent a challenge
