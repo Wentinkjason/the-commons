@@ -19,6 +19,7 @@ import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
+import { NOT_TRUSTED } from "../core/access.js";
 import { BOARD_WRITE_PERSON, BOARD_WRITES_PER_PERSON_ROOM_MIN } from "./limits.js";
 
 let db: Db;
@@ -365,13 +366,17 @@ describe("B2a: agents, ids, the person bucket", () => {
         expect(JSON.stringify(got)).not.toContain("SECRET-PLAN");
         expect(JSON.stringify(list)).not.toContain("SECRET-PLAN");
       }
+      // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the five board-structure writes reach agents now and ask `arrange`, so an
+      // agent the room hasn't trusted is the service's 403 (rooms/trusted.test.ts has the trusted ones); a column's delete
+      // stays people only (the hook's 403).
       for (const [method, url, body] of [
         ["POST", `rooms/${roomId}/boards`, { name: "bot board" }], ["PATCH", `boards/${id}`, { name: "x" }],
         ["POST", `boards/${id}/columns`, { name: "x" }], ["PATCH", `columns/${col}`, { name: "x" }],
-        ["POST", `columns/${col}/move`, { after: view.columns[1].id }], ["DELETE", `columns/${col}`, undefined],
+        ["POST", `columns/${col}/move`, { after: view.columns[1].id }],
       ] as const) {
-        refused(await bearer(bot.key, method, url, body), 403, NOT_FOR_AGENTS);
+        refused(await bearer(bot.key, method, url, body), 403, NOT_TRUSTED);
       }
+      refused(await bearer(bot.key, "DELETE", `columns/${col}`), 403, NOT_FOR_AGENTS);
     }
     expect(await revOf(id)).toBe(1);
   });

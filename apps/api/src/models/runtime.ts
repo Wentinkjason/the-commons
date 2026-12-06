@@ -21,11 +21,13 @@ import { statfsProbe } from "../files/runtime.js";
 export interface ModelsRuntimeLimits {
   uploadsPerMember: number;
   uploadsSite: number;
+  /** Review card #17: of uploadsSite, the most the MCP door's add_model_build holds at once (mcp/models.ts takeUploadSlot). */
+  uploadsSiteMcp: number;
   downloadsPerMember: number;
   downloadsSite: number;
   /** One file's body as sent (the route's bodyLimit and the 413 at a build's start). */
   fileBytes: number;
-  /** A download that writes nothing for this long is cut. */
+  /** A download that writes nothing for this long is cut; so is an MCP upload whose body sends nothing for this long. */
   stallMs: number;
   /** An `uploading` build older than this takes no more bytes. */
   uploadMs: number;
@@ -108,6 +110,8 @@ export class OneAtATime {
 export class ModelsRuntime {
   readonly limits: ModelsRuntimeLimits;
   readonly uploads: Slots;
+  /** Review card #17: how many of `uploads` the MCP door holds (at most limits.uploadsSiteMcp). */
+  readonly mcpUploads: Slots;
   readonly downloads: Slots;
   readonly walks = new OneAtATime();
   private readonly walker: (bytes: Uint8Array) => ModelWalk;
@@ -119,6 +123,7 @@ export class ModelsRuntime {
     this.limits = {
       uploadsPerMember: MODEL_LIMITS.uploadsPerMember,
       uploadsSite: MODEL_LIMITS.uploadsSite,
+      uploadsSiteMcp: MODEL_LIMITS.uploadsSiteMcp,
       downloadsPerMember: MODEL_LIMITS.downloadsPerMember,
       downloadsSite: MODEL_LIMITS.downloadsSite,
       fileBytes: MODEL_LIMITS.fileBytes,
@@ -140,6 +145,8 @@ export class ModelsRuntime {
       ...opts.limits,
     };
     this.uploads = new Slots(() => this.limits.uploadsPerMember, () => this.limits.uploadsSite);
+    // Review card #17: the MCP door's share, counted on its own and taken beside a slot of `uploads` (never instead).
+    this.mcpUploads = new Slots(() => Number.POSITIVE_INFINITY, () => this.limits.uploadsSiteMcp);
     this.downloads = new Slots(() => this.limits.downloadsPerMember, () => this.limits.downloadsSite);
     this.walker = opts.walk ?? walkStl;
     this.diskLevels = { ...DEFAULT_DISK_LEVELS, ...opts.disk?.levels };

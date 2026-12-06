@@ -205,6 +205,11 @@ export const MODEL_LIMITS = {
    */
   uploadsPerMember: 2,
   uploadsSite: 2,
+  /**
+   * Review card #17 (2026-12-06): of the site-wide upload slots, the MCP door (add_model_build) holds at most this many,
+   * so one agent's calls can never take every slot and 503 every person's REST upload.
+   */
+  uploadsSiteMcp: 1,
   downloadsPerMember: 4,
   downloadsSite: 8,
   stallMs: 30_000,

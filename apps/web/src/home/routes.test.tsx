@@ -125,6 +125,18 @@ describe("routes (main.tsx)", () => {
     expect(at("/admin/agents")).toContain(`NAVIGATE /signin?next=${encodeURIComponent("/admin/agents")}`);
   });
 
+  it("d-20261205-233802: /admin is the Admin home for a site admin, the error page for anyone else, sign-in when signed out", () => {
+    h.auth = { me: { id: "u1", displayName: "Me", isSiteAdmin: true }, ready: true };
+    expect(at("/admin")).toContain("▶ ADMIN");
+    expect(at("/admin")).toContain("▶ ACCESS CODES");
+    expect(at("/admin/")).toContain("▶ ACCESS CODES"); // a trailing slash is the same page
+    h.auth = { me: { id: "u2", displayName: "Not Admin", isSiteOperator: true }, ready: true }; // an operator too
+    expect(at("/admin")).toContain("There&#x27;s nothing at this address.");
+    expect(at("/admin")).not.toContain("ACCESS CODES");
+    h.auth = { me: undefined, ready: true };
+    expect(at("/admin")).toContain(`NAVIGATE /signin?next=${encodeURIComponent("/admin")}`);
+  });
+
   it("an unknown address is the error page with a way home (signed in or not), never a silent redirect", () => {
     for (const me of [{ id: "u1", displayName: "Me" }, undefined]) {
       h.auth = { me, ready: true };

@@ -2,14 +2,18 @@
 // (pointy-top, axial), how big the hexes are for a box (never under 44 px across on a phone: the map pans instead), the
 // tile colours, unit names with their players ("Mara (Blake)"), the turn strip's words ("Round 2 · NOW: Mara (Blake) ·
 // NEXT: Goblin 1", folded on a narrow phone), what the reader may do now (my hero, my turn, the lit hexes and targets
-// from the shared engine), the finished arena's summary, and an arena line's words in the story.
+// from the shared engine), the finished arena's summary, and an arena line's words in the story. 2026-12-05 (the arena
+// contest): the map picker's cards (MAP_CARDS), the map shown picked (pickedMap) and each card's small drawn map
+// (mapThumb: the map's own tiles in the board's flat colours).
 // Why: the page draws, but the rules are tested here once (arena-model.test.ts), and the legal moves come from the same
 // engine the server runs (packages/shared arena.ts legalFor), so a lit hex is a move the server takes.
 // How to tell it works: `npm test -w apps/web` (arena/arena-model.test.ts); e2e/arena.mjs.
-// What makes it stale: a second map (bounds come from the map), new actions, T2b's turn strip (it may take these words).
+// What makes it stale: an editor or a level shelf (maps from the database), new actions, T2b's turn strip (it may take
+// these words).
 import {
-  ARENA_HEROES, ARENA_MAPS, UNIT_STATS, arenaRollBody, isActive, legalFor, logWords, nextActive, stateOfView,
-  type ArenaLegal, type ArenaLogEntry, type ArenaTile, type ArenaView, type Hex, type HeroKind, type SeatMember,
+  ARENA_HEROES, ARENA_MAP_KEYS, ARENA_MAPS, DEFAULT_ARENA_MAP, UNIT_STATS, arenaRollBody, arenaTallyBody, hexKey, isActive, isArenaMapKey, legalFor,
+  logWords, mapHexes, nextActive, stateOfView,
+  type ArenaLegal, type ArenaLogEntry, type ArenaMapKey, type ArenaTile, type ArenaView, type Hex, type HeroKind, type SeatMember,
   type StoredSystemLine, type TableView,
 } from "@commons/shared";
 
@@ -119,6 +123,28 @@ export function canEnd(t: TableView, meId: string, role: string | undefined): bo
 /** The four heroes with their numbers, for the cards. */
 export const HERO_CARDS = ARENA_HEROES.map((k: HeroKind) => ({ kind: k, ...UNIT_STATS[k] }));
 
+/** The map picker's cards (2026-12-05, the arena contest): each map in the picker's order, its name, author and blurb. */
+export const MAP_CARDS = ARENA_MAP_KEYS.map((k: ArenaMapKey) => {
+  const m = ARENA_MAPS[k];
+  return { key: k, name: m.name, author: m.author, blurb: m.blurb, ...(m.tag ? { tag: m.tag } : {}) };
+});
+
+/** The map the lobby shows picked: the one I picked, else the last arena's, else the Flooded Hall. */
+export function pickedMap(mine: ArenaMapKey | undefined, last: Pick<ArenaView, "map"> | undefined): ArenaMapKey {
+  return mine ?? (last && isArenaMapKey(last.map) ? last.map : DEFAULT_ARENA_MAP);
+}
+
+/** The small drawn map on a picker's card: one hex `size` px centre to corner (the same flat tiles as the board). */
+export const THUMB_HEX = 5;
+export function mapThumb(mapKey: ArenaMapKey, size = THUMB_HEX) {
+  const { width, height, x0, y0 } = mapBox(mapKey, size);
+  const hexes = mapHexes(ARENA_MAPS[mapKey]).map(({ hex, tile }) => {
+    const c = hexCenter(hex, size);
+    return { key: hexKey(hex), tile, points: hexCorners(c.x + x0, c.y + y0, size), fill: TILE_FILL[tile] };
+  });
+  return { width, height, hexes };
+}
+
 /** The last `n` log entries worth reading (no "round began" noise), newest last, in words. */
 export function lastWords(a: ArenaView, n = 5): { key: number; text: string; t: ArenaLogEntry["t"] }[] {
   return a.log.filter((e) => e.t !== "round").slice(-n).map((e) => ({ key: e.n, text: logWords(a, e), t: e.t }));
@@ -149,5 +175,7 @@ export function arenaLineWords(s: StoredSystemLine, a: ArenaView | undefined): s
     return s.result === "won" ? `The heroes won the arena in round ${s.count}.`
       : s.result === "lost" ? `The heroes lost the arena in round ${s.count}.` : `ended the arena in round ${s.count}`;
   }
+  // 2026-12-05 (Juno in Ren's Place): the end-of-game tally, every hero's felled, dealt and healed, as every reader reads it.
+  if (s.kind === "arena.tally") return arenaTallyBody(s, named?.units);
   return arenaRollBody(s, named?.units);
 }

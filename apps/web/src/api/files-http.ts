@@ -55,6 +55,7 @@ async function call<T>(method: string, path: string, body?: { json: unknown } | 
 
 export const httpFiles: HttpFilesApi = {
   filesConfig: () => call<FilesConfig>("GET", "/files/config"),
+  filesStorage: () => call<FilesConfig>("GET", "/files/config"), // card #20: never behind HTTP_FILES_READY
   startUpload: (roomId, req) => call<UploadView>("POST", `/rooms/${enc(roomId)}/uploads`, { json: { size: req.size } }),
   putUploadPiece: (uploadId, offset, bytes) => call("PUT", `/uploads/${enc(uploadId)}/bytes?offset=${offset}`, { bytes }),
   putUploadThumb: async (uploadId, bytes) => { await call<void>("PUT", `/uploads/${enc(uploadId)}/thumb`, { bytes }); },

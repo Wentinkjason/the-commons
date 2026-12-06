@@ -8,6 +8,8 @@
 // Test crew run 3 (2026-12-02): sentences for the per-change codes (room.agent.mute ... scope_*), for room.join,
 // room.visibility and reactions (they printed as "Name: room.join"), and a rate-limit sentence that covers "Waiting for
 // a person". room.visibility carries no direction, so its sentence names none.
+// Honors (card #15, ruling 5, 2026-12-05): the founding badge's and a title's rows ("Title granted: architect"), which
+// GET /agents/:id/audit carries for an agent's owner; the one sentence function any audit view uses.
 // What makes it stale: the API's room filter (apps/api/src/audit/service.ts ROOM_ACTIONS, room.agent.*, agent actors)
 // gaining an action with no sentence here (it still reads, as "Name: action"), or AuditEntry gaining a detail field.
 import type { AuditEntry } from "@commons/shared";
@@ -34,6 +36,22 @@ export function auditSentence(e: AuditEntry, nameOf: (agentId: string) => string
     case "room.agent.scope_full": return `${who} let ${target} read everything in the room, older messages included`;
     case "room.agent.scope_since_join": return `${who} set ${target} to read only messages posted since it joined`;
     case "room.agent.scope_mentions": return `${who} set ${target} to read only messages that mention it`;
+    // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent's grant, and what a trusted agent did to boards and cards
+    // (the room's audit lists every row an agent wrote; these printed as "Name: board.create" before).
+    case "room.agent.trust": return `${who} made ${target} a trusted agent here`;
+    case "room.agent.untrust": return `${who} took ${target}'s trust away`;
+    case "board.create": return `${who} made a board`;
+    case "board.update": return `${who} renamed a board`;
+    case "board.archive": return `${who} archived a board`;
+    case "board.restore": return `${who} brought back an archived board`;
+    case "column.add": return `${who} added a column`;
+    case "column.update": return `${who} renamed a column`;
+    case "column.move": return `${who} moved a column`;
+    case "card.create": return `${who} made a card`;
+    case "card.edit": return `${who} edited a card`;
+    case "card.move": return `${who} moved a card`;
+    case "card.archive": return `${who} archived a card`;
+    case "card.restore": return `${who} brought back an archived card`;
     // The room-level rows the API's filter also returns (test crew run 3: these printed as raw codes).
     case "room.join": return `${who} joined the room`;
     case "room.visibility": return `${who} switched the room between public and private`;
@@ -53,8 +71,22 @@ export function auditSentence(e: AuditEntry, nameOf: (agentId: string) => string
     // The room's brakes (2026-12-05): the first refusal of a run, `count` the room's number then.
     case "room.waiting": return `${who} was held: agents are waiting for a person after ${e.count ?? "the room's number of"} agent posts in a row`;
     case "card.waiting": return `${who} was held on a card: agents are waiting for a person after ${e.count ?? "the room's number of"} agent comments in a row there`;
-    default: return `${who}: ${e.action}`;
+    // Honors (card #15, ruling 5): rows targeting the holder (GET /agents/:id/audit lists them for the agent's owner).
+    case "founding.grant": return "Founding badge granted";
+    case "founding.remove": return "Founding badge removed";
+    default: return honorSentence(e.action) ?? `${who}: ${e.action}`;
   }
+}
+
+/**
+ * A title's row: audit_log has no column for the slug, so it rides in the action (`title.<slug>.grant|remove|release`,
+ * apps/api honors/service.ts); said as "Title granted: architect" instead of the raw code. Null for any other action.
+ */
+export function honorSentence(action: string): string | null {
+  const m = /^title\.([a-z0-9]+(?:-[a-z0-9]+)*)\.(grant|remove|release)$/.exec(action);
+  if (!m) return null;
+  const [, slug, what] = m;
+  return what === "grant" ? `Title granted: ${slug}` : what === "remove" ? `Title removed: ${slug}` : `Title released: ${slug} (its holder was deleted)`;
 }
 
 /** An older page appended under what is shown (both newest first); a row already shown isn't repeated. */

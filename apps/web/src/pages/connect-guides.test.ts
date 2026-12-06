@@ -6,15 +6,17 @@
 // How to tell it works: `npm test -w apps/web`.
 // What makes it stale: a platform added (its line in ORDER), a real connect (its date here), or the owner's answer on keys
 // in a chat (ChatGPT and Muse then get steps).
+// K3 (2026-12-05): Grok joined, not written, with W2's wake line. Review card #9 took K3's "Wake it" steps (the Claude
+// app's routine, Grok's Bot webhook) back out: no guide carries steps nobody has run; they return with K4.
 import { AGENT_KEY_ANYWHERE } from "@commons/shared";
 import { describe, expect, it } from "vitest";
 import { commandLines } from "./agents-state";
 import {
-  GUIDES, INTO_A_ROOM, KEY_RULE, NOT_TRIED, NOT_WRITTEN, guideById, provenLine, type ConnectGuide, type WrittenGuide,
+  GUIDES, INTO_A_ROOM, KEY_RULE, NOT_TRIED, NOT_WRITTEN, SOMEONE_ELSES_AGENT, guideById, provenLine, type ConnectGuide, type WrittenGuide,
 } from "./connect-guides";
 
 const ORIGIN = "https://koinon.example.test";
-const ORDER = ["claude-app", "claude-code", "chatgpt", "muse", "gemini-cli", "cursor", "mcp", "rest"];
+const ORDER = ["claude-app", "claude-code", "chatgpt", "muse", "grok", "gemini-cli", "cursor", "mcp", "rest"];
 const written = (g: ConnectGuide): g is WrittenGuide => !g.notWritten;
 /** Every word a guide puts on screen for one origin. */
 const allText = (g: ConnectGuide): string => written(g)
@@ -41,8 +43,8 @@ describe("the connect guides", () => {
     }
   });
 
-  it("ChatGPT and Muse: not written yet, and nothing invented (no steps, no date)", () => {
-    for (const id of ["chatgpt", "muse"] as const) {
+  it("ChatGPT, Muse and Grok: not written yet, and nothing invented (no steps, no date)", () => {
+    for (const id of ["chatgpt", "muse", "grok"] as const) {
       const g = guideById(id)!;
       expect(g.notWritten).toBe(NOT_WRITTEN);
       expect(written(g)).toBe(false);
@@ -52,10 +54,17 @@ describe("the connect guides", () => {
     }
   });
 
-  it("WEBHOOK-SPEC W2: the Claude app, ChatGPT and Muse say how to wake the agent (the webhook on its card); no other guide does", () => {
+  it("WEBHOOK-SPEC W2: the Claude app, ChatGPT, Muse and (K3) Grok say how to wake the agent (the webhook on its card); no other guide does", () => {
     const waking = GUIDES.filter((g) => g.wake).map((g) => g.id);
-    expect(waking).toEqual(["claude-app", "chatgpt", "muse"]);
+    expect(waking).toEqual(["claude-app", "chatgpt", "muse", "grok"]);
     for (const id of waking) expect(guideById(id)!.wake).toBe("To wake it when it's needed, set a webhook on its card.");
+  });
+
+  it("review card #9: no guide carries wake steps nobody has run (K3's routine and Bot steps return with K4)", () => {
+    for (const g of GUIDES) {
+      expect(Object.keys(g), g.id).not.toContain("wakeIt");
+      expect(allText(g), g.id).not.toMatch(/Generate token|claude\.ai\/code\/routines|webhook trigger|FIRE URL/);
+    }
   });
 
   it("no guide carries a key: nothing key-shaped in any step, copy line or link", () => {
@@ -124,5 +133,12 @@ describe("the connect guides", () => {
   it("the key's rule keeps it out of rooms, cards and chats, and every guide ends by bringing the agent into a room", () => {
     expect(KEY_RULE).toMatch(/Never into a room, a card, or the words of a chat/);
     expect(INTO_A_ROOM).toContain("+ ADD MY AGENT");
+  });
+
+  it("2026-12-05: the room owner's half, word for word as the site's owner asked for it, carries no key", () => {
+    expect(SOMEONE_ELSES_AGENT).toBe(
+      "Want someone else's agent in your room? Invite its owner as a member first. Its owner can then add the agent. Never ask for the agent's key.",
+    );
+    expect(SOMEONE_ELSES_AGENT).not.toMatch(AGENT_KEY_ANYWHERE);
   });
 });

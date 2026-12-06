@@ -26,7 +26,7 @@ describe("tourForPath", () => {
     expect(tourForPath("/r/abc/docs")).toBeUndefined();
     expect(tourForPath("/agents")).toBe("agents");
     expect(tourForPath("/agents/connect")).toBeUndefined();
-    for (const p of ["/signin", "/signup", "/profile", "/browse", "/workspace", "/invite/X", "/admin/invites", "/u/1", "/tabletop/abc"]) {
+    for (const p of ["/signin", "/signup", "/profile", "/browse", "/workspace", "/invite/X", "/admin", "/admin/invites", "/u/1", "/tabletop/abc"]) {
       expect(tourForPath(p), p).toBeUndefined();
     }
   });

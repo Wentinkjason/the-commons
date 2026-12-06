@@ -8,6 +8,9 @@
 // The brakes (2026-12-05): `agents` also takes postsInARow (1-100) and cardCommentsInARow (1-50), validated like `max`
 // (chat/room-brake.test.ts).
 // Every message rings (2026-12-05): PUT /rooms/:id/notify and PUT /rooms/:id/agents/:agentId/notify (rooms/notify.ts).
+// AGENT-PERMISSIONS-SPEC P1 (2026-12-05): PUT and DELETE /rooms/:id/agents/:agentId/trusted (rooms/trusted.ts).
+// PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md): GET /rooms/:id/members carries each agent's `presence`, read from
+// the app's one wait registry (`listening`, app.ts) by agents/presence.ts (rooms/presence.test.ts).
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   ROOM_KINDS, ROOM_NOTIFY, ROOM_RUNS,
@@ -23,12 +26,15 @@ import {
 } from "./agents.js";
 import { setAgentRoomNotify, setMyRoomNotify } from "./notify.js"; // every message rings (2026-12-05)
 import { listInvites, revokeInvite } from "./invites.js"; // PHASE3-SPEC M1 (2026-12-05): the invite list and REVOKE
+import { setAgentTrusted } from "./trusted.js"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent
 import { INVITE_MAX_SECONDS, INVITE_MAX_USES } from "@commons/shared";
+import type { Listening } from "../chat/wait.js"; // PRESENCE-TURNS (2026-12-05): an agent's `presence` in the members list
 
 /** The room's agent settings a PATCH may carry (the brakes since 2026-12-05). */
 const AGENT_SETTING_KEYS = ["policy", "max", "maxPerOwner", "postsInARow", "cardCommentsInARow"];
 
-export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
+export async function roomsPlugin(app: FastifyInstance, opts: Ctx & { listening?: Listening }) {
+  const { listening, ...ctx } = opts;
   const meta = (ip: string) => ({ ip });
 
   app.post<{ Body: CreateRoomRequest }>(
@@ -75,7 +81,7 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
   app.get<{ Params: { id: string } }>(
     "/api/v1/rooms/:id/members",
     { onRequest: requireActor, config: { agents: true } },
-    async (req) => listMembers(ctx, req.actor!, req.params.id),
+    async (req) => listMembers(ctx, req.actor!, req.params.id, listening), // PRESENCE-TURNS: each agent's `presence`
   );
 
   // Body is optional: the web client sends {} by default; an empty POST is treated the same. PHASE3-SPEC M1 (2026-12-05):
@@ -261,6 +267,20 @@ export async function roomsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/rooms/:id/agents/:agentId/notify",
     { onRequest: requireActor, preValidation: refuseUnknownKeys(["notify"]), schema: { body: notifyBody } },
     async (req) => setAgentRoomNotify(ctx, req.actor!, req.params.id, req.params.agentId, req.body),
+  );
+
+  // ---------------------------------------------------------------- AGENT-PERMISSIONS-SPEC P1 (2026-12-05, rooms/trusted.ts)
+  // The room's owner or a mod marks an agent here trusted (PUT) or takes it away (DELETE). People only (an agent key is
+  // the auth hook's 403). No body: the path says it all (core/edge.ts closes a body on a write: any key is 400).
+  app.put<{ Params: { id: string; agentId: string } }>(
+    "/api/v1/rooms/:id/agents/:agentId/trusted",
+    { onRequest: requireActor },
+    async (req) => setAgentTrusted(ctx, req.actor!, req.params.id, req.params.agentId, true, meta(req.ip), req.log),
+  );
+  app.delete<{ Params: { id: string; agentId: string } }>(
+    "/api/v1/rooms/:id/agents/:agentId/trusted",
+    { onRequest: requireActor },
+    async (req) => setAgentTrusted(ctx, req.actor!, req.params.id, req.params.agentId, false, meta(req.ip), req.log),
   );
 }
 

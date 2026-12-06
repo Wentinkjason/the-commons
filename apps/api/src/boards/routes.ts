@@ -1,6 +1,9 @@
 // What: PHASE3-SPEC B2a's REST routes (boards/service.ts does the work). The two GETs are flagged for agents (reads under
 // every scope); every write is people only (no `config: {agents: true}`: an agent key is the auth hook's 403). Each row
 // is in core/route-table.ts ROUTE_TABLE with its verb.
+// Changed AGENT-PERMISSIONS-SPEC P1 (2026-12-05): a board's create and PATCH and a column's add, PATCH and move are
+// flagged for agents; the service asks `arrange`, so only an agent the room trusts gets past it (an untrusted one is the
+// service's 403, after the route's schema: an unknown field is 400 first now). A column's delete stays people only.
 // Why: the route schemas close every body and query (additionalProperties: false, so a misspelt field is 400 "Unknown
 // field", core/edge-run3.test.ts); emptiness, lengths and ids are the service's own words, so REST answers each bad
 // value the same way however it arrives.
@@ -32,6 +35,7 @@ export async function boardsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/rooms/:id/boards",
     {
       onRequest: requireActor,
+      config: agents(), // P1: a trusted agent (the service asks arrange)
       // TEMPLATES-SPEC T1: `template`, a site template's key (a non-string is this schema's 400; an unknown key the service's).
       schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: str, description: str, template: str } } },
     },
@@ -48,6 +52,7 @@ export async function boardsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/boards/:id",
     {
       onRequest: requireActor,
+      config: agents(), // P1
       schema: {
         body: { type: "object", minProperties: 1, additionalProperties: false, properties: { name: str, description: str, archived: bool } },
       },
@@ -59,6 +64,7 @@ export async function boardsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/boards/:id/columns",
     {
       onRequest: requireActor,
+      config: agents(), // P1
       schema: {
         body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: str, done: bool, before: str, after: str } },
       },
@@ -70,6 +76,7 @@ export async function boardsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/columns/:id",
     {
       onRequest: requireActor,
+      config: agents(), // P1
       schema: { body: { type: "object", minProperties: 1, additionalProperties: false, properties: { name: str, done: bool } } },
     },
     async (req) => updateColumn(ctx, req.actor!, req.params.id, req.body, meta(req.ip)),
@@ -79,6 +86,7 @@ export async function boardsPlugin(app: FastifyInstance, ctx: Ctx) {
     "/api/v1/columns/:id/move",
     {
       onRequest: requireActor,
+      config: agents(), // P1
       schema: { body: { type: "object", additionalProperties: false, properties: { before: str, after: str } } },
     },
     async (req) => moveColumn(ctx, req.actor!, req.params.id, req.body ?? {}, meta(req.ip)),

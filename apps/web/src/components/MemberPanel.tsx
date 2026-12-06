@@ -11,7 +11,8 @@ import type { Room, RoomMember } from "@commons/shared";
 import { Avatar } from "./Avatar";
 import { AgentBadge } from "./AgentBadge";
 import { MemberMenu } from "./MemberActions";
-import { RoomAgents } from "./RoomAgents";
+import { RoomAgents, TrustedTag } from "./RoomAgents";
+import { isTrusted } from "./room-agents"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the TRUSTED tag on the plain rows too
 import { NameCardButton } from "./NameCard";
 import { AgentsSeeLine, RoomFiles, useFilesOn } from "./RoomFiles";
 // MOD-CONTROLS-SPEC (2026-12-04): MUTED AND BANNED under PEOPLE, and a MUTED tag on a person's row (owner and mods only).
@@ -26,6 +27,7 @@ function Row({ m, onMessage }: { m: RoomMember; onMessage?: (m: RoomMember) => P
       </NameCardButton>
       {onMessage ? <MemberMenu member={m} onMessage={onMessage} /> : <NameCardButton who={m} className="member-name">{m.name}</NameCardButton>}
       {m.isAgent && <AgentBadge who={m} />}
+      {isTrusted(m) && <TrustedTag />}
       {(m.role === "owner" || m.role === "mod") && <span className="role pix" title={m.role}>{m.role === "owner" ? "OWN" : "MOD"}</span>}
       {m.type === "user" && <MutedTag id={m.id} />}
     </li>

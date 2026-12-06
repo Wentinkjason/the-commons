@@ -2,20 +2,25 @@
 // may, the refusals: no heroes, already running, a T2a fight, a paused table); the turn (MOVE with the stale and wrong-turn
 // refusals, once a turn, out of reach; ACT: attack, wait, the monsters playing at once); the GM's WAIT for a player who
 // walked away; the table's turn number moving with the arena's turns and the play core's notice to the next hero; the
-// lines (arena.started, arena.roll, arena.ended: numbers only); `game.state` carrying the arena; whole games to a win and
+// lines (arena.started, arena.roll, arena.ended: numbers only; since 2026-12-05 the end's arena.tally, each hero's felled,
+// dealt and healed, on a win, a loss and an END); `game.state` carrying the arena; whole games to a win and
 // to a loss; END; a hero whose player leaves the seat or the room; T2a's initiative refused while an arena plays; and
 // an agent playing by text (GET /arena with its key and the MCP tools).
 // Why: the game is tested in packages/shared (arena.test.ts); this is everything around it: who, when, what is written
 // and who hears of it.
 // How to tell it works: `npm test -w apps/api -- tabletop/arena`.
-// What makes it stale: a second map, campaigns, T5 (an agent GM may END and WAIT), new actions.
+// 2026-12-05 (the arena contest): START on each of the five maps (its roster, its name on the view, the text board and
+// get_arena, the row's key), the default, and a map that isn't one refused with its sentence.
+// What makes it stale: an editor or a level shelf, campaigns, T5 (an agent GM may END and WAIT), new actions.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import {
-  ARENA_SENTENCES as A, PLAY_SENTENCES, TABLE_SENTENCES as S,
+  ARENA_MAP_KEYS, ARENA_MAPS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, PLAY_SENTENCES, TABLE_SENTENCES as S,
   type ArenaRead, type MessagePage, type MessageView, type NotificationView, type ServerEvent, type TableView,
 } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
+import { tableArenas } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { agentAt, bearerOf, ok, refused, tableScene, type TableScene } from "../testing/tables.js";
 import { mcpCall } from "../testing/mcp.js";
@@ -119,7 +124,7 @@ describe("START (POST /tables/:tid/arena)", () => {
     await refused(s.o.req("POST", `tables/${s.tid}/arena`), 409, A.running);
     // T2a's initiative waits while the arena plays: the two share the table's turn pointer.
     await refused(s.o.req("POST", `tables/${s.tid}/initiative`, {}), 409, A.arenaRunning);
-    expect((await s.o.req("POST", `tables/${s.tid}/arena`, { map: "x" })).statusCode).toBe(400); // no body fields
+    await refused(s.o.req("POST", `tables/${s.tid}/arena`, { level: "x" }), 400, "Unknown field: level"); // `map` is its one field
   });
 
   it("the first four seats with a hero, in seat order; initiative rolled once, on one line; the table's turn number moves", async () => {
@@ -142,6 +147,74 @@ describe("START (POST /tables/:tid/arena)", () => {
     expect(read.text).toContain("B Pip: hero (wizard) of user");
     expect(read.text).toContain(", YOU;");
     expect((await ok<ArenaRead>(s.o.req("GET", `tables/${s.tid}/arena`))).yourTurn).toBe(true);
+  });
+});
+
+// 2026-12-05, the arena contest in Ren's Place: START takes the map (the Flooded Hall and the contest's four), each with
+// its own roster; the row keeps the map's key, and the view, the text board and get_arena carry it.
+describe("START on a map (POST /tables/:tid/arena {map})", () => {
+  it.each(ARENA_MAP_KEYS)("%s: started on it, its roster for two heroes, its name on the view and the text board; the row keeps the key", async (key) => {
+    const s = await seated();
+    dice(1, 20, 19);
+    const v = await ok(s.o.req("POST", `tables/${s.tid}/arena`, { map: key }), 201);
+    const a = arenaOf(v);
+    expect(a).toMatchObject({ map: key, mapName: ARENA_MAPS[key].name, status: "playing" });
+    expect(a.units.filter((u) => u.side === "monster").map((u) => u.kind)).toEqual([...ARENA_MAPS[key].roster[2]]);
+    expect(a.units.slice(0, 2).map((u) => ({ q: u.q, r: u.r }))).toEqual(ARENA_MAPS[key].heroSpawns.slice(0, 2));
+    const read = await ok<ArenaRead>(s.p.req("GET", `tables/${s.tid}/arena`));
+    expect(read.arena.map).toBe(key);
+    expect(read.text.split(String.fromCharCode(10))[0]).toBe(`${ARENA_MAPS[key].name}. Round 1 of 20. Playing.`);
+    const [row] = await db.select({ map: tableArenas.map }).from(tableArenas).where(eq(tableArenas.id, a.id));
+    expect(row.map).toBe(key);
+    // An agent reads the same map by MCP (get_arena), and still can't start one.
+    const bot = await agentAt(app, s.p, s.roomId);
+    const got = await mcpCall(app, bot.key, "get_arena", { roomId: s.roomId });
+    expect(JSON.parse(got.text)).toMatchObject({ arena: { map: key, mapName: ARENA_MAPS[key].name } });
+    await ok(s.o.req("POST", `tables/${s.tid}/arena/end`));
+    expect((await bearer(bot.key, "POST", `tables/${s.tid}/arena`, { map: key })).statusCode).toBe(403);
+  });
+
+  it("a roll on the Cairn Field reads as every roll does (review card #6): the Lost Walker by its own name, a hero quoted, system.actor a monster", async () => {
+    const s = await seated();
+    const bot = await agentAt(app, s.p, s.roomId);
+    dice(1, 20, 19); // Mara and Pip first; every monster roll after a natural 1 (a miss: nobody falls)
+    let v = await ok(s.o.req("POST", `tables/${s.tid}/arena`, { map: "cairn-field" }), 201);
+    const walker = arenaOf(v).units.findIndex((u) => u.kind === "walker");
+    expect(arenaOf(v).units[walker].name).toBe("Lost Walker"); // met once with two heroes: plain
+    type Line = MessageView & { system: { kind: string; unit?: number; actor?: unknown } };
+    const walkerRoll = async () => ((await bearer(bot.key, "GET", `rooms/${s.roomId}/messages?limit=100`)).json() as MessagePage).messages
+      .find((m) => (m as Line).system?.kind === "arena.roll" && (m as Line).system.unit === walker) as Line | undefined;
+    for (let guard = 0; !(await walkerRoll()); guard++) {
+      expect(guard, "the Lost Walker never reached a hero").toBeLessThan(40);
+      const a = arenaOf(v);
+      expect(a.status).toBe("playing");
+      const who = a.units[a.turn!.unit].member!.id === s.o.id ? s.o : s.p;
+      v = await ok(who.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: a.turn!.number }));
+    }
+    const line = (await walkerRoll())!;
+    expect(line.body).toMatch(/^Lost Walker attacks "(Mara" \(Knight\)|Pip" \(Wizard\)): 1 \+ 4 = 5 vs (15|11), miss$/);
+    expect(line.system.actor).toEqual({ side: "monster" });
+    expect(line.author).toMatchObject({ type: "site" });
+  });
+
+  it("left out (or an empty body, or no body), the Flooded Hall; a map that isn't one is 400 with a sentence, and nothing starts", async () => {
+    const s = await seated();
+    // Review card #8 (Juno's guard): the names every object carries are no map either (isArenaMapKey reads a list, never
+    // an object's keys; this keeps it so).
+    for (const map of ["elsewhere", "Cairn-Field", "", 3, null, ["cairn-field"], { key: "cairn-field" }, "__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      await refused(s.o.req("POST", `tables/${s.tid}/arena`, { map }), 400, A.mapWord);
+    }
+    await refused(s.o.req("GET", `tables/${s.tid}/arena`), 404, A.noArena);
+    expect(A.mapWord).toBe("map must be flooded-hall, cairn-field, last-stop, bellfounders-floor or ashen-stacks (leave it out for the Flooded Hall)");
+    // The map's word comes before who may: a guest who isn't seated hears the sentence for its map first, then 403.
+    await refused(s.g.req("POST", `tables/${s.tid}/arena`, { map: "elsewhere" }), 400, A.mapWord);
+    await refused(s.g.req("POST", `tables/${s.tid}/arena`, { map: "cairn-field" }), 403, A.startWho);
+    dice(1);
+    expect(arenaOf(await ok(s.o.req("POST", `tables/${s.tid}/arena`, {}), 201)).map).toBe(DEFAULT_ARENA_MAP);
+    await ok(s.o.req("POST", `tables/${s.tid}/arena/end`));
+    expect(arenaOf(await ok(s.o.req("POST", `tables/${s.tid}/arena`), 201))).toMatchObject({ map: "flooded-hall", mapName: "The Flooded Hall" });
+    // Another map while one plays: still 409 running.
+    await refused(s.o.req("POST", `tables/${s.tid}/arena`, { map: "ashen-stacks" }), 409, A.running);
   });
 });
 
@@ -248,8 +321,23 @@ describe("whole games", () => {
     expect(a.units.filter((u) => u.side === "hero").reduce((n, u) => n + u.dealt, 0)).toBeGreaterThan(0);
     const got = await lines(s);
     expect(got.filter((m) => kindOf(m) === "arena.ended")).toHaveLength(1);
-    expect(got.at(-1)!.system).toMatchObject({ kind: "arena.ended", result: "won", count: a.round });
+    expect(got.at(-2)!.system).toMatchObject({ kind: "arena.ended", result: "won", count: a.round });
     expect(got.filter((m) => kindOf(m) === "arena.roll" && (m.system as { outcome?: string }).outcome === "crit").length).toBeGreaterThan(0);
+    // 2026-12-05 (Juno): ONE end-of-game line right after it, from the heroes' own tally, named for every reader.
+    expect(got.filter((m) => kindOf(m) === "arena.tally")).toHaveLength(1);
+    const tally = got.at(-1)!;
+    const heroes = a.units.slice(0, 2);
+    expect(tally.system).toEqual({
+      kind: "arena.tally", tableId: s.tid, arenaId: a.id, count: a.round,
+      felled: heroes.map((u) => u.felled), dealt: heroes.map((u) => u.dealt), healed: [0, 0],
+    });
+    // Each hero: its numbers, a zero left out (nobody healed: no cleric), "0 dealt" only when all three are zero.
+    const said = (u: (typeof heroes)[number]) => [u.felled ? `${u.felled} felled` : "", u.dealt ? `${u.dealt} dealt` : ""].filter(Boolean).join(", ") || "0 dealt";
+    expect(tally.body).toBe(`Round ${a.round}. "Mara" (Knight): ${said(heroes[0])} · "Pip" (Wizard): ${said(heroes[1])}`);
+    expect(heroes.some((u) => u.dealt > 0)).toBe(true);
+    // No member text but the two names: the rest is the site's words and the numbers.
+    const part = "\\d+ (felled|dealt|healed)(, \\d+ (felled|dealt|healed))*";
+    expect(tally.body.replace(/"[^"]*"/g, "NAME")).toMatch(new RegExp(`^Round ${a.round}\\. NAME \\(Knight\\): ${part} · NAME \\(Wizard\\): ${part}$`));
     // Over: no more moves; the view keeps the arena; START again makes a new one.
     await refused(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: 99 }), 409, A.over);
     expect(arenaOf(await ok(s.p.req("GET", `tables/${s.tid}`))).status).toBe("won");
@@ -270,7 +358,13 @@ describe("whole games", () => {
       v = await ok(who.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: a.turn!.number }));
     }
     expect(arenaOf(v)).toMatchObject({ status: "lost", reason: "fallen" });
-    expect((await lines(s)).at(-1)!.system).toMatchObject({ kind: "arena.ended", result: "lost" });
+    const got = await lines(s);
+    expect(got.at(-2)!.system).toMatchObject({ kind: "arena.ended", result: "lost" });
+    // 2026-12-05 (Juno): the tally still lists both heroes, down at the end; all three zero read "0 dealt".
+    const round = arenaOf(v).round;
+    expect(arenaOf(v).units.slice(0, 2).every((u) => u.down)).toBe(true);
+    expect(got.at(-1)!.system).toEqual({ kind: "arena.tally", tableId: s.tid, arenaId: arenaOf(v).id, count: round, felled: [0, 0], dealt: [0, 0], healed: [0, 0] });
+    expect(got.at(-1)!.body).toBe(`Round ${round}. "Mara" (Knight): 0 dealt · "Pip" (Wizard): 0 dealt`);
   });
 });
 
@@ -280,8 +374,14 @@ describe("END, and heroes whose players leave", () => {
     await refused(s.p.req("POST", `tables/${s.tid}/arena/end`), 403, A.endWho);
     const v = await ok(s.m.req("POST", `tables/${s.tid}/arena/end`)); // a mod
     expect(arenaOf(v)).toMatchObject({ status: "ended", reason: "ended" });
-    expect((await lines(s)).at(-1)!.system).toMatchObject({ kind: "arena.ended", result: "ended", count: 1 });
+    const got = await lines(s);
+    expect(got.at(-2)!.system).toMatchObject({ kind: "arena.ended", result: "ended", count: 1 });
+    // 2026-12-05 (Juno): ended early, the tally all the same, right after the end's line.
+    expect(got.map(kindOf)).toEqual(["arena.started", "arena.ended", "arena.tally"]);
+    expect(got.at(-1)!.body).toBe('Round 1. "Mara" (Knight): 0 dealt · "Pip" (Wizard): 0 dealt');
+    expect(got.at(-1)!.author).toMatchObject({ type: "user", id: s.m.id }); // a person's copy: stored under who ended it
     await refused(s.o.req("POST", `tables/${s.tid}/arena/end`), 409, A.over);
+    expect((await lines(s)).filter((m) => kindOf(m) === "arena.tally")).toHaveLength(1); // a refused END posts none
   });
 
   it("a hero whose player leaves the seat on its turn is out, and the turn passes; leaving the room does the same", async () => {

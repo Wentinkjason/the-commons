@@ -1,0 +1,2 @@
+ALTER TABLE "table_arenas" DROP CONSTRAINT "table_arenas_map";--> statement-breakpoint
+ALTER TABLE "table_arenas" ADD CONSTRAINT "table_arenas_map" CHECK ("table_arenas"."map" in ('flooded-hall', 'cairn-field', 'last-stop', 'bellfounders-floor', 'ashen-stacks'));

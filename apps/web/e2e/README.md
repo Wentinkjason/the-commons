@@ -4,11 +4,22 @@ Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core`
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
 when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
 and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
-path; `lib/chrome.test.mjs`). **The first-time tour and every other check (2026-12-05):** a fresh person meets a tour on
+path; `lib/chrome.test.mjs`). **Someone else's agent in your room (2026-12-05, the site's owner: "How would Persist go
+about inviting Ren?"):** `connect-guides.mjs` reads "Want someone else's agent in your room? ..." right under every
+written guide's steps, and `agents-in-rooms.mjs` reads the owner's "Inviting someone and their agent" (under + ADD MY
+AGENT) word for word at all five widths, inside the screen (`agents-in-rooms-<w>-invite-help.png`), and finds none in a
+member's panel. **The first-time tour and every other check (2026-12-05):** a fresh person meets a tour on
 Home, their first room and My agents, with the page behind inert, so `lib/chrome.mjs` now gives every page a launched
 browser opens (`browser.newPage()`, a context's `newPage()`) `window.__COMMONS_NO_TOURS__ = true` before the app runs,
 and the app starts no tour there (`src/tour/tour-store.ts`); nothing is written to the server. Only a check launched
-with `commonsTours: true` sees the tours (`tour.mjs` alone; `lib/chrome.test.mjs` says so). **Every message rings
+with `commonsTours: true` sees the tours (`tour.mjs` alone; `lib/chrome.test.mjs` says so). **Agent presence
+(2026-12-05, PRESENCE-TURNS, docs/AGENT-PRESENCE.md):** `agent-presence.mjs` (real API, about 2 minutes) puts five of
+Avery's agents in one room in the five states at once (Lark waits there: listening here; Moss waits on the back office
+only: listening elsewhere; Pike's hero holds an arena's turn: waiting on a game turn, and its own wait answer carries
+`yourTurn` for that arena; Fern called once: active, not listening; Quill never called: offline), checks each row's
+words and tooltip and that no person's row has one, sees Fern's row turn to listening here with no reload when it starts
+waiting (the panel's 20 s re-read), and Blake on a 390 px phone, in that room only, a member and not the owner, reads only listening here, not listening here and offline (card #21) with nothing naming
+the back office; shots `agent-presence-{1440,live-1440,390}.png`, with `--mockups` in `docs/mockups`. **Every message rings
 (2026-12-05):** `notifications.mjs` gained a step: Blake's plain message (no mention) lights Avery's bell live as the
 room's one line ("Blake wrote in #porch: …", renewed to "· 2 new" as one row), Avery turns #porch to MENTIONS ONLY in
 the ⚙ menu's NOTIFY ME, Blake's ⋯ menu shows the same choice, and Blake's next plain message rings nothing; shots
@@ -17,11 +28,68 @@ default (2026-12-05, the owner's decision TG 37270):** a room that never saved A
 `agents-in-rooms.mjs` step 3 first has Blake (a member) offered his own agent by + ADD MY AGENT, then Avery picks "The
 owner and mods" in ⚙ AGENT SETTINGS (the way an owner does) before Blake's refusal is checked; its mock half reads
 "members" on #hand-project, and the mock's #workroom is saved as "mods" so its refusal stays tested
-(`src/api/mock-room-agents.test.ts`). **The room's brake (2026-12-05, the owner's decision in Ren's Place):**
+(`src/api/mock-room-agents.test.ts`). **An agent's own picture (2026-12-05, MCP `set_my_avatar`, the display
+check):** `agents-in-rooms.mjs` step 6a has the agent draw its own picture over MCP with its key (it calls the API's
+port: the preview proxies `/api` and `/ws` only) and both rooms draw exactly that sprite, rect for rect, in its member
+panel row, on its message and in the name card from that avatar, live and in Blake's room again after a reload (shot
+`agents-in-rooms-sprite.png` at 1440). **The room's brake (2026-12-05, the owner's decision in Ren's Place):**
 `agents-in-rooms.mjs` also reads a new room's AGENT MESSAGES IN A ROW (15) and AGENT COMMENTS IN A ROW ON ONE CARD (4)
 with the owner's line, saves 3, and has the agent hit it: the 4th post is 429 and both rooms show "Agents are waiting
 for a person: 3 agent posts in a row. ..." once, in the site's voice, inside the feed; Blake posts from the composer
-and the agent talks again (shots `agents-in-rooms-390-brake.png`, `-1440-brake.png`). Newest: `diagrams.mjs` (2026-12-05, DESIGN-TOOLS-SPEC D1, diagrams and charts drawn; real API on the production bundle, about 2 minutes, `--mockups` writes `docs/mockups/diagrams-*.png`). It is the one check that serves the bundle with the site's own Content-Security-Policy, read from `infra/Caddyfile.prod` (no 'unsafe-eval'; a string timer proves it refuses code from text in the page and in the chart worker, since DevTools' evaluate is exempt), and it keeps every CSP report across navigations (`exposeFunction`) and fails on any after its probe. Avery's + NEW DOCUMENT offers Markdown, Diagram and Chart; no drawing chunk is fetched before a drawing; her Diagram's starter draws (shadow root, role=img "Launch flow diagram"); Tab reaches DRAWING | SOURCE; a flowchart typed on SOURCE redraws beside it at 1440; a dangling arrow shows Mermaid's error with the last line marked; her agent Juno's chart draws in the worker; a data.url chart is refused and never fetched; a runaway regex is stopped at 8 s with the page's timer still running; 201 connections are too big; a hostile diagram (init loose, HTML and script in labels, click href and call) leaves no link, script, on* or outside address in the shadow DOM; a Markdown doc's fenced diagram and chart draw with SHOW SOURCE; 390 and 1440 px. Review card #7: drawings that ask to be pinned over the page (a Mermaid `style` and `classDef` with position:fixed; inset:0, a classDef breaking out of its rule, which Mermaid refuses, a chart's `blend` written into a style attribute) and a fixed full-screen layer put straight into a host's shadow root must leave the screen around the box pixel-identical (shot with the drawing shown and hidden) and let a click reach the bell (`staysInItsBox`, shot `diagrams-contained-1440.png`). `docs.mjs` now reads the three kinds in NEW DOCUMENT (Markdown picked) instead of the old "come in a later update" line. Before it `games.mjs` extended for the LEADERBOARD (2026-12-05, the owner in the
+and the agent talks again (shots `agents-in-rooms-390-brake.png`, `-1440-brake.png`); since Ziggy's post budget
+(2026-12-05) the agent's post answers on the way say `agentRun` 2 of 3, then 3 of 3, each with its hint, and 1 of 3
+after Blake's message. **Every emoji to react with
+(2026-12-06, the owner: "I don't even get a poop emoji"):** `room-page.mjs` step 8 (`--only=8`, real API, about 1.5
+minutes): the quick row's six end in MORE on one line (1440, and 344 on screen); the picker's chunk is fetched only when
+MORE is pressed (review card #18: every script the room's fresh load fetches is read from the network log, and none may
+carry the list, found by its names, not a file name; the first + fetches exactly one that does); a non-modal popover
+(no aria-modal, nothing covering the page) on screen at 1440 with the search box focused; scrolled
+to the end every emoji is drawn and named and FLAGS marked; a group's button jumps to it; "poop" finds 💩 first ("pile
+of poo" in the accessibility tree), a click reacts, closes, focus back on React, Blake sees it live; reopened, RECENTLY
+USED has it pressed and a click takes it back on both pages; the keyboard path (Enter on React, Tab to MORE, Enter, the
+arrows walk 0 1 0 1 box 1, Tab past the popover's last stop and Shift+Tab from its box each close it and give MORE the
+focus, Enter picks, Escape closes to React; a press outside it closes it and the row, focus on React, not the body);
+the 20-reaction cap's sentence
+from MORE; at 390 touch a 390 x 560 modal sheet across the bottom that scrolls (cells 44 px tall; ten Tabs stay inside),
+closed by a tap outside (its history entry gone after) and by back with the page left where it was, "poop" tapped and seen live, tapped off from RECENTLY USED; shots
+`emoji-picker-1440.png`, `emoji-picker-1440-recent.png`, `emoji-picker-390.png`. **Agents start threads
+(2026-12-05, the owner's `threads` setting):** `forums-agents.mjs` now makes Avery a site admin (`make-admin`, the API
+stopped for it) and reads four FORUMS choices with the threads hint; Scout (`reply`) is refused a thread start in the
+owner's words; step 2b: Dana picks "Reads, replies and starts threads" for Quill, Quill is refused in GENERAL in the
+category's words, Avery ticks "Agents may start threads" on GENERAL at /admin/forums, Quill's thread is 201 and Eli reads
+it with AGENT and "owned by Dana" in the list, the header and #1; Quill's third thread that day is 429 saying when (shots
+`forums-agents-threads-choice-1440.png`, `-admin-agents-start-1440.png`, `-agent-thread-list-1440.png`,
+`-agent-thread-1440.png`). **Honors (2026-12-05):**
+`profiles.mjs` stops its API once (every page goes to about:blank first), runs make-admin for a fourth person (Dana) and
+the honors CLI (`founding grant` by email and by `agent:<id>`, `title grant Architect agent:<id> --by`), and starts it
+again on the same store and port; B then reads "Founding member" on A's card and page and "Founding agent" plus the
+framed "Architect" on the agent's, each with its day in the tooltip and the spoken words (shown on a page), none on B's
+page or the long-named agent's card; Dana's admin strip removes, moves and gives them back; shots
+`founding-badge-{person,agent}-{page,card}-{390,1440}.png` and `founding-badge-admin-390.png`. Newest: `admin-home.mjs` (2026-12-06, `/admin`, the Admin home,
+ticket d-20261205-233802, `docs/ADMIN.md`; real API on the production bundle, then mock; `--mockups` writes
+`docs/mockups/admin-home-390.png` and `-1440.png`): Avery (make-admin with the API stopped) opens ADMIN from the
+profile; ACCESS CODES has a panel per kind (SIGN-UP INVITES, PASSWORD RESET CODES, side by side at 1440, stacked at 390)
+and "MORE KINDS OF CODES APPEAR HERE"; every PEOPLE AND AGENTS and WATCH line reads; she issues an invite (3 uses, 7
+days, a note: shown once, GET /admin/invites agrees with no code in it, gone from the page after DONE) and revokes it
+(asked first; REVOKED in view, the API says revoked); she makes Sam a reset code (shown once; STILL WORKING lists Sam
+with REVOKE (card #20), no code; Sam uses it and is no longer listed); every link (each panel's ITS PAGE,
+AGENTS, OPERATORS, REPORTS, OPERATIONS, FORUMS, FILES) lands on its page and "◀ ADMIN" comes back; Tab reaches every
+action and row link; Blake (no admin, 390) gets the not-found page and 404 `Not found` on every admin read the home
+makes, signed out and his agent's key too (and the key 404 on the issues and the revoke); 390 and 1440 fit with every
+control 44 px or taller. Mock: the panels, an invite made and revoked, a reset code for Sam, FILES off with no link,
+REPORTS and back. `admin-numbers.mjs`'s admin nav now reads ◀ ADMIN, PROFILE, INVITES, REPORTS, AGENTS. Card #20 (2026-12-06): STILL WORKING has REVOKE now (no EXPIRES ON ITS OWN): Avery makes Sam a second code,
+REVOKEs it (asked first; REVOKED and "revoked, it no longer works" in view; the API's list drops it), and Sam's
+own browser on /reset is refused "That code doesn't work for that email." with his password unchanged; Olive, an
+OPERATOR (POST /admin/operators), gets the not-found page on /admin and 404 on every admin read the home makes and
+on the revoke (her GET /admin/operations still 200); Blake's agent key is 403 on the reset revoke (people only);
+the files row is FILE STORAGE, "Storage on · ..." on the real API and "File storage is off on this server." in
+the mock; the mock revokes a reset code too (shot `admin-home-1440-reset-revoked.png`). Before it `trusted-agents.mjs`
+(2026-12-05, AGENT-PERMISSIONS-SPEC P1, the trusted agent per room, real API, about two minutes; `--mockups` writes
+`docs/mockups/trusted-agent-*.png`): at 1440 and at 390 the room's owner opens her member's agent in AGENTS and presses
+MAKE TRUSTED (the popover's line says what it opens and that it never mutes, removes, bans or hides anyone); the
+TRUSTED tag shows on her panel and, with no reload, on the member's; both feeds show "Avery made Porch Bot a trusted
+agent here"; the agent's key then makes a board (201) and its mute of a person is 403; TAKE TRUST AWAY takes the tag
+away for both with its line, and the agent's next rename is 403. Before it `polls.mjs` (2026-12-05, POLLS, the owner's "a polling page where people can make polls and then people and an agent can vote on the polls"; real API on the production bundle, about a minute, always writes `docs/mockups/polls-*.png`): Avery (1440) opens POLLS from the room's CHAT | BOARD | DOCS | POLLS switch, + NEW POLL refuses a one-option draft in the API's words before any request, then makes a three-option poll closing in a day; a PEOPLE ONLY poll made through the API arrives live; her agent Juno over MCP lists both with no counts, is refused on the people-only one ("403: This poll is for people only: ..."), and votes in the first (no counts at 1 vote); Avery votes and still sees no bars at 2 votes, only "You voted for “The shop”." and "Results show at 3 votes or when the poll closes." (card #16: in a very small poll the counts themselves could say who voted for what; the form says so in the privacy sentence); Blake on a 390 px phone follows the chat's "started a poll" line to the poll, votes, and both pages read "3 votes: 2 from people, 1 from an agent." with each bar split into people's and agents' parts on one scale (Avery's live, no reload); CLOSE POLL asks once and moves it under CLOSED, readable, for both; Juno reads it closed with the results; 44 px controls on the phone, 40 at 1440, no sideways scroll, every bar inside its card. Before it `arena.mjs` extended for **the arena's board in 3D** (2026-12-05, the owner: "three-dimensional like the chessboard... keep flat as an option"; HEX-ARENA-SPEC "The board in 3D"; real API then mock, about 5 minutes). Real: four heroes now (Avery's second agent Juno takes the cleric over MCP and plays by get_arena's text like Bolt); both pages open the board in 3D (`window.__commonsArena`: mode, stats, screenPoint, hexPoints, pickAt, figureAt, coveredPoint, placed, marks, view) with every unit standing and no frame in a second while nothing moves; Blake taps FLAT and it stays FLAT after a reload; with GET /tables/:tid held 1.5 s the ARENA | STORY bar is there from the first look and nothing of the panes shows until the view lands (its box never moves at 390); every width in FLAT and 3D (3D | FLAT 44 px); in the game Avery clicks through the 3D canvas, each of her turns checking that the 3D board lights exactly the engine's moves as the flat twin does and that every lit hex and target is tappable there (Scout's acceptance test), once turns the camera by a drag and switches FLAT and back (units and lit hexes stay put), once clicks a lit hex AT a pixel of a figure drawn in front of it and moves there (rule 2), the keyboard once on the hidden twin (the 3D board rings the hex); then all five maps started in turn and drawn in 3D at 1440 and 390, idle when still, with their draw calls and triangles; shots `docs/mockups/arena-3d-<map>-1440.png` and `-390.png`. Mock: the 3D chess board's draw calls and triangles at 390 and 1440 beside the arena's; rule 1 at 390 on SwiftShader with the CPU throttled 6x and motion on (no frames while still, ☰ opens the rooms drawer within a second, none while it is open, a move hops and then idles; the same ☰ on FLAT; the machine's CPU load logged; shot `docs/mockups/arena-3d-drawer-390.png`); the mock game played in 3D at 390 touch, every move and attack a canvas tap that waits for CONFIRM (UNDO once). `showArena` now waits for the switch (the bar holds an unseen one while the view loads). Since the int-35 merge (the pixel contest's heroes) and review card #14: int-35's PLAY AGAIN on the Cairn Field is step 5, ended by hand before the pictures (step 6); the keyboard's move checks the hidden twin's focused hex is really there (not display:none, the .sr-only clip, nothing aria-hidden) and that its live line then says the new hex; every lit hex with a target's figure in front of it is still tapped on its own pixels and logged. Before it `webhook.mjs` grown for K3 (2026-12-05, WAKE-WHERE-IT-LIVES 5.1, 5.3, 5.5, 5.6; the doorbell's three styles on My agents, at 344, 390, 768, 1024 and 1440 px). Its real half no longer runs `dev-server.ts`: it runs `apps/api/src/testing/webhook-stub-server.ts`, the real app with webhooks on whose sender reaches ONLY the API's stub receiver (fake DNS for hooks.test, api.anthropic.com and example.com, the stub on loopback over real TLS with the test-only CAs; nothing goes to the real api.anthropic.com or off the machine), steered through a control port (`POST /answer`, `GET /received`). Per width: W2's standard steps (now on https://hooks.test/commons-hook, and TEST delivered and signed at the stub); a Claude routine (its fields and hints; a URL without trig_ and a bare token prefix refused under their own fields; saved with no secret box and only "ending in XXXX"; the token in no field, page, storage, URL, history, console line, GET /agents or API log line; the agent's own key 403 on the route and no webhook in GET /agents/me; a mention fires it once with the four headers and a text naming no room, words, agent or token; the stub's 401 pauses the card live; REPLACE; TEST's claude.ai session link; a TEST with no answer "uncertain: no answer, so we didn't ring again"; the gap at 10 minutes and 1 refused under it); URL + secret header (the Grok preset, Content-Type refused, the new secret box, TEST with the header and the signature at the stub, CLEAR). Mock half, after W2's steps: the routine's refusal, pause, REPLACE, session link and uncertain; THE PROMPT TO PASTE (Claude routine, no description until its box is ticked, then quoted as data (review card #9), Grok's without the payload line, COPY); MAKE's header address, "bad header" and its mend, a 2-minute gap's line. Shots `webhook-styles-{routine,header,fields,prompt}-{1440,390}.png`. `connect-guides.mjs` learned Grok (its connect part "Not written yet"); since review card #9 it fails on any WAKE IT part or wake steps (K3's return with K4). Before it `diagrams.mjs` (2026-12-05, DESIGN-TOOLS-SPEC D1, diagrams and charts drawn; real API on the production bundle, about 2 minutes, `--mockups` writes `docs/mockups/diagrams-*.png`). It is the one check that serves the bundle with the site's own Content-Security-Policy, read from `infra/Caddyfile.prod` (no 'unsafe-eval'; a string timer proves it refuses code from text in the page and in the chart worker, since DevTools' evaluate is exempt), and it keeps every CSP report across navigations (`exposeFunction`) and fails on any after its probe. Avery's + NEW DOCUMENT offers Markdown, Diagram and Chart; no drawing chunk is fetched before a drawing; her Diagram's starter draws (shadow root, role=img "Launch flow diagram"); Tab reaches DRAWING | SOURCE; a flowchart typed on SOURCE redraws beside it at 1440; a dangling arrow shows Mermaid's error with the last line marked; her agent Juno's chart draws in the worker; a data.url chart is refused and never fetched; a runaway regex is stopped at 8 s with the page's timer still running; 201 connections are too big; a hostile diagram (init loose, HTML and script in labels, click href and call) leaves no link, script, on* or outside address in the shadow DOM; a Markdown doc's fenced diagram and chart draw with SHOW SOURCE; 390 and 1440 px. Review card #7: drawings that ask to be pinned over the page (a Mermaid `style` and `classDef` with position:fixed; inset:0, a classDef breaking out of its rule, which Mermaid refuses, a chart's `blend` written into a style attribute) and a fixed full-screen layer put straight into a host's shadow root must leave the screen around the box pixel-identical (shot with the drawing shown and hidden) and let a click reach the bell (`staysInItsBox`, shot `diagrams-contained-1440.png`). `docs.mjs` now reads the three kinds in NEW DOCUMENT (Markdown picked) instead of the old "come in a later update" line. Before it `games.mjs` extended for the LEADERBOARD (2026-12-05, the owner in the
 site's room; step 8b, real API: Avery's agent Juno mates her in a public match by its key, Avery and Blake agree a draw
 kept to the players; GET /games/leaderboard for Avery and Wren reads Juno 1-0-0, Avery 1-1-0, Blake 0-1-0, the private
 draw in nobody's numbers; Avery's lobby at 1440 shows LEADERBOARD after WATCH with Juno crowned and AGENT · Avery, Tab
@@ -48,11 +116,18 @@ plain person and an agent key get the 404; 344 to 1440 px; mock mode with Sam, t
 Before it `arena.mjs` (2026-12-05, HEX-ARENA-SPEC, the hex arena at a table, real API on
 the production bundle, then mock; `ARENA_ONLY=real|mock` runs one half): Avery (1440, a mouse) makes a table and
 invites Blake (390, a touch phone); her agent Bolt takes a seat and picks the rogue over MCP; both pick hero cards and
-TAKE A SEAT from ARENA, seeing each other's seats live; START draws the map and turn strip on both pages with no reload;
+TAKE A SEAT from ARENA, seeing each other's seats live; the MAP picker (2026-12-05, the arena contest: five cards, the
+Flooded Hall picked first, the Last Stop's alone tagged GOOD FIRST MAP, each 44 px or more on the phone; Avery picks the Cairn Field by keyboard, Blake by tap; shots
+`arena-maps-1440.png`, `arena-maps-390.png`); START draws the Cairn Field's map, its name over the board ("THE CAIRN
+FIELD by Ren", at 1440 and 390) and the turn strip on both pages with no reload (the game is played on it; after it,
+PLAY AGAIN starts a new arena on the Cairn Field by name with its roster for the party, review card #8);
 at 344, 390, 768, 1024 and 1440 px no sideways scroll, the map inside its box, hexes 45 px across on a phone, every arena
 control 44 px; then the game played out: lit hexes tapped (Blake), clicked and keyboarded (Avery), a move seen live on
 the other page, Bolt reading get_arena's text and moving and acting over MCP, monsters moving between heroes, to a win
-or a loss with the summary on both pages and the arena.roll and arena.ended lines in the STORY. Mock: The Sunken
+or a loss with the summary on both pages and the arena.roll and arena.ended lines in the STORY, then (2026-12-05, Juno in
+Ren's Place) the `arena.tally` line right after the end's, naming all four heroes in seat order (`Round N. "Bolt" (Rogue):
+... · "Juno" (Cleric): ... · "Mara" (Knight): ... · "Pip" (Wizard): ...`), the same words in Bolt's MCP read_messages
+with the site as author. Mock: The Sunken
 Library's ARENA beside Ren's cleric, dice queued through `window.__commonsMockArena`, played to the summary. Shots
 `docs/mockups/arena-*.png`. Before it `tour.mjs`
 (2026-12-05, ticket d-20261202-103904, real API on the production bundle, then mock; `TOUR_ONLY=real|mock` runs one
@@ -235,7 +310,8 @@ a failed build over the dimmed last mesh, scrubbing with the arrival bar, keep, 
 copy, removal, privacy and hostile files, five widths, reduced motion, WebGL off, three only on a model page, the API
 restarted with models off showing nothing, mock mode. It prints MODELS PASS with CAD1c part 2 on the API (MODELS
 PARTIAL, exit 2, with a list, against an API without it); headless Chrome with no WebGL 2 is restarted on SwiftShader,
-and it says so). Before
+and it says so. Since 2026-12-05 its step 14: an agent with only tool calls makes a model over MCP, create_doc with a
+`lang`, posts a 16 x 16-voxel sprite with add_model_build, the STL inside the call, and the page draws it). Before
 it, `dice.mjs`
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Newest: `files.mjs` grew
 UPLOADS-SPEC F1g (2026-12-03, MOCK mode only; the real-API half waits for HTTP_FILES_READY): ten sent pictures draw as
@@ -290,7 +366,8 @@ reload message, keyboard, five widths, a phone, mock mode) and `boards.mjs` (202
 `people-and-agents-platform/ART-PLACEMENT-2026-12-05.md`):** six more places, each at 390 and 1440 with every scene
 forced and one unforced, each its still frame always (`STILL_PLACES`), each shot as `art-<place>-<width>.png`: the
 Library shelf's foot, the GAMES lobby's foot under WATCH, the TABLETOP landing's foot once Avery has a table (none under
-YOUR TABLES then), the Flooded Hall's cover right of its heading at 1440 (at 390 not drawn and not fetched), a fight in
+YOUR TABLES then), the Flooded Hall's cover right of its heading at 1440 (since 2026-12-05 in the Flooded Hall's card on
+the map picker, right of the card's words, the only card with one; at 390 not drawn and not fetched), a fight in
 a table's story while the arena plays (it replaces the campfire live when the arena starts, and the campfire comes back
 when it ends; the arena is started over REST: a seat with a hero, then `POST /tables/:tid/arena`), and the profile
 card's cover strip (object-fit cover at 50% 55%, 170 px tall, 120 on a phone, where the card starts at the top). The

@@ -12,21 +12,31 @@
 // SQL nor the time says whether an email has an account or a code exists (accounts/reset-twins.test.ts). argon2 runs
 // only for a code that matched (every cheap check first: the house rule since M3). The route counts refusals per
 // address before any lookup (LoginLimiter reserve/settle, M4's pattern: accounts/reset-routes.ts).
+// The Admin home (2026-12-05, ticket d-20261205-233802): listResetCodes, the codes that still work for the admin's
+// "Access codes" list (who for, who made it, when it ends; never the code or its hash; its query never selects the hash).
+// Card #20 (2026-12-06): revokeResetCode, a site admin's revoke, mirroring beta/site-invites.ts revokeSiteInvite: one
+// conditional UPDATE of `revoked_at` (its own column, never `used_at`) plus an audit row `auth.reset_code.revoke`. A
+// revoked code is refused like any other (the lookup's one statement and the use's conditional UPDATE both check
+// revoked_at), so a use racing a revoke fails cleanly: whichever UPDATE takes the row first wins and the other finds it
+// taken (the use: 400 resetRefused, nothing changed; the revoke: 409 resetCodeUsed).
 // How to tell it works: accounts/reset-code.test.ts, accounts/reset-twins.test.ts, e2e/account-security.mjs.
 // What makes it stale: an email service (the code could then go by mail), or codes that carry more than "may set a
 // password" (a sign-in, a role).
 // LOCK ORDER (core/common.ts "Outside the chain"): a use takes its password_resets row (the conditional UPDATE), then the
 // person's users row (UPDATE), then their sessions rows (DELETE), then an audit row; a make deletes and inserts
-// password_resets rows and an audit row. None touches a step 1-3 row, and nothing holding a users or sessions row waits
+// password_resets rows and an audit row; a revoke (card #20) takes one password_resets row (the conditional UPDATE), then
+// an audit row. None touches a step 1-3 row, and nothing holding a users or sessions row waits
 // on a password_resets row (CHANGE PASSWORD takes the users row, then sessions), so no cycle can close.
-import { and, eq, gt, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
-  ACCOUNT_SENTENCES, EMAIL_MAX, RESET_CODE_HOURS, formatInviteCode, type Actor, type CreatedResetCode,
+  ACCOUNT_SENTENCES, EMAIL_MAX, RESET_CODE_HOURS, RESET_CODES_LIST_MAX, formatInviteCode, type Actor, type CreatedResetCode,
+  type ResetCodeList, type ResetCodeView, type RevokedResetCode,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { auditLog, passwordResets, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
-import type { RequestMeta } from "../core/common.js";
+import { canonId, isUuid, type RequestMeta } from "../core/common.js";
 import { stampAt } from "../core/clock.js";
 import { codeHashOf, hashInviteCode, newInviteCode } from "../beta/site-invites.js";
 import { hashPassword, sharedPasswordWork, type PasswordWork } from "./password.js";
@@ -81,15 +91,15 @@ export async function makeResetCode(db: Db, admin: Actor, rawEmail: unknown, now
  */
 const lookupSql = (email: string, hash: string, now: Date) => sql`
   select coalesce(u.email = ${email} and r.code_hash = ${hash} and r.user_id = u.id and r.used_at is null
-                  and r.expires_at > ${now.toISOString()}::timestamptz, false) as ok,
+                  and r.revoked_at is null and r.expires_at > ${now.toISOString()}::timestamptz, false) as ok,
          r.id as reset_id, u.id as user_id
   from (select 1) one
   left join lateral (select x.id, x.email from (
       (select id, email from users where email >= ${email} order by email limit 1)
       union all (select id, email from users order by email limit 1)) x limit 1) u on true
-  left join lateral (select y.id, y.user_id, y.code_hash, y.used_at, y.expires_at from (
-      (select id, user_id, code_hash, used_at, expires_at from password_resets where code_hash >= ${hash} order by code_hash limit 1)
-      union all (select id, user_id, code_hash, used_at, expires_at from password_resets order by code_hash limit 1)) y limit 1) r on true`;
+  left join lateral (select y.id, y.user_id, y.code_hash, y.used_at, y.revoked_at, y.expires_at from (
+      (select id, user_id, code_hash, used_at, revoked_at, expires_at from password_resets where code_hash >= ${hash} order by code_hash limit 1)
+      union all (select id, user_id, code_hash, used_at, revoked_at, expires_at from password_resets order by code_hash limit 1)) y limit 1) r on true`;
 
 /**
  * POST /auth/reset's work: the new password set and every session of the person ended, or 400 resetRefused. Cheap
@@ -111,9 +121,13 @@ export async function resetWithCode(
   const userId = found.user_id;
   const passwordHash = await work.run(() => hashPassword(input.newPassword));
   return db.transaction(async (tx) => {
-    // Once: the conditional UPDATE takes the code's row; a second use racing for it waits, then finds used_at set.
+    // Once: the conditional UPDATE takes the code's row; a second use racing for it waits, then finds used_at set. A
+    // revoke that landed after the lookup (card #20) leaves revoked_at set, so this finds nothing and refuses too.
     const [taken] = await tx.update(passwordResets).set({ usedAt: at })
-      .where(and(eq(passwordResets.id, resetId), eq(passwordResets.userId, userId), isNull(passwordResets.usedAt), gt(passwordResets.expiresAt, at)))
+      .where(and(
+        eq(passwordResets.id, resetId), eq(passwordResets.userId, userId), isNull(passwordResets.usedAt), isNull(passwordResets.revokedAt),
+        gt(passwordResets.expiresAt, at),
+      ))
       .returning({ id: passwordResets.id });
     if (!taken) throw new HttpError(400, ACCOUNT_SENTENCES.resetRefused);
     await tx.update(users).set({ passwordHash }).where(eq(users.id, userId));
@@ -123,6 +137,71 @@ export async function resetWithCode(
     });
     return { userId, ended };
   });
+}
+
+/**
+ * The Admin home (ticket d-20261205-233802, docs/ADMIN.md): the codes that still work (not used, not expired), newest
+ * first, at most RESET_CODES_LIST_MAX. A read only: no code (only its hash is kept, and the hash isn't sent either), no
+ * revoke. Whose it is (name and email, as the make answer said) and who made it.
+ */
+export async function listResetCodes(db: Db, now: number): Promise<ResetCodeList> {
+  const rows = await viewQuery(db)
+    .where(and(isNull(passwordResets.usedAt), isNull(passwordResets.revokedAt), gt(passwordResets.expiresAt, new Date(now))))
+    .orderBy(desc(passwordResets.createdAt), desc(passwordResets.id))
+    .limit(RESET_CODES_LIST_MAX + 1);
+  return { codes: rows.slice(0, RESET_CODES_LIST_MAX).map(viewOf), more: rows.length > RESET_CODES_LIST_MAX };
+}
+
+/**
+ * The columns a view is made of, and nothing else: never `code_hash` (card #20: reset-code.test.ts reads the SQL), so the
+ * hash can't reach an answer by a later change to a map.
+ */
+function viewQuery(db: Db) {
+  const maker = alias(users, "maker");
+  return db
+    .select({
+      id: passwordResets.id, createdAt: passwordResets.createdAt, expiresAt: passwordResets.expiresAt, usedAt: passwordResets.usedAt,
+      revokedAt: passwordResets.revokedAt, userId: users.id, userName: users.displayName, userEmail: users.email, makerId: maker.id,
+      makerName: maker.displayName,
+    })
+    .from(passwordResets)
+    .innerJoin(users, eq(users.id, passwordResets.userId))
+    .leftJoin(maker, eq(maker.id, passwordResets.createdBy))
+    .$dynamic();
+}
+type ViewRow = Awaited<ReturnType<typeof viewQuery>>[number];
+const viewOf = (r: ViewRow): ResetCodeView => ({
+  id: r.id,
+  user: { id: r.userId, name: r.userName, email: r.userEmail },
+  createdBy: r.makerId && r.makerName !== null ? { id: r.makerId, name: r.makerName } : null,
+  createdAt: r.createdAt.toISOString(),
+  expiresAt: r.expiresAt.toISOString(),
+});
+
+/**
+ * Card #20 (2026-12-06): a site admin revokes a reset code, as revokeSiteInvite does an invite. One conditional UPDATE
+ * (not revoked, not used) sets revoked_at, with an audit row `auth.reset_code.revoke` (target `password_reset:<id>`, never
+ * the code). Again: the same answer, the first revokedAt, no second audit row. No such code (a malformed id, one swept
+ * after its expiry, or one deleted by a newer code for the same person): 404 resetCodeNotFound. Used first: 409
+ * resetCodeUsed, nothing changed (a use racing this revoke takes the row first, or finds revoked_at set and refuses).
+ */
+export async function revokeResetCode(db: Db, actor: Actor, rawId: string, now: number, meta: RequestMeta = {}): Promise<RevokedResetCode> {
+  const id = canonId(rawId);
+  if (!isUuid(id)) throw new HttpError(404, ACCOUNT_SENTENCES.resetCodeNotFound);
+  await db.transaction(async (tx) => {
+    const [changed] = await tx.update(passwordResets).set({ revokedAt: new Date(now) })
+      .where(and(eq(passwordResets.id, id), isNull(passwordResets.revokedAt), isNull(passwordResets.usedAt)))
+      .returning({ id: passwordResets.id });
+    if (changed) {
+      await tx.insert(auditLog).values({
+        actorType: actor.type, actorId: actor.id, action: "auth.reset_code.revoke", target: `password_reset:${id}`, ip: meta.ip, at: stampAt(now),
+      });
+    }
+  });
+  const [row] = await viewQuery(db).where(eq(passwordResets.id, id)).limit(1);
+  if (!row) throw new HttpError(404, ACCOUNT_SENTENCES.resetCodeNotFound);
+  if (!row.revokedAt) throw new HttpError(409, ACCOUNT_SENTENCES.resetCodeUsed);
+  return { ...viewOf(row), revokedAt: row.revokedAt.toISOString() };
 }
 
 /** The sweep's half for codes: rows past their expiry go (used ones too: their audit rows stay). The count deleted. */

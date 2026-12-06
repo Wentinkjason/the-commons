@@ -1,30 +1,47 @@
 // What: browser check for WEBHOOK-SPEC W2, the WEBHOOK section on My agents (docs/WEBHOOK-SPEC.md 5.4 and section 8's
-// "Browser"), against the REAL API and in mock mode, at 344, 390, 768, 1024 and 1440 px. Runs by hand, not in `npm test`
-// (CI has no browser job).
-// Real API (dev-server.ts with a throwaway WEBHOOK_SEAL_KEY, a fresh temp PGlite; one new person and agent per width,
-// since the API allows 20 webhook changes an hour per person): http://, https://localhost/ and https://10.0.0.1/ are
-// refused with the API's sentences under the field; saving https://example.com/commons-hook (real DNS only: no event
-// fires and TEST is never pressed, so nothing is ever posted anywhere) opens the secret box; the secret has its shape,
-// COPY SECRET puts it on the clipboard, it is in no storage, URL, title, command line or console message, ROTATE KEY
-// waits while it is open (one box at a time), leaving asks; once the box closes it is gone from the page and GET
-// /agents never carries it; ROTATE SECRET asks in 5.4's words and shows a new one; CLEAR asks ("Notices stop at once.")
-// and the section is empty.
-// Mock mode (the pretend sender in api/mock-webhooks.ts, driven through window.__commonsMockWebhooks): Ren's seeded
-// RECENT and SHOW 20; TEST delivered and failed; an event to a receiver answering 500 gives the failing line; five
-// more failures pause it, the card says so live (the bell's agent.webhook_paused re-reads the page) and the bell's line
-// "Ren's webhook paused: 6 tries in a row failed" opens My agents; the receiver fixed, TEST resumes it; a 410 pauses at
-// once with its own line; ROTATE SECRET's confirm and box; three quick events fold into one notice; Bench Bot (no key)
-// gets a first address, its secret box, and the "Off: ... has no key" line; every control at least 32 px tall and the
-// primary ones 44 on a phone, and nothing wider than the screen, with the secret box open and with it closed.
+// "Browser"), and K3 (2026-12-05; WAKE-WHERE-IT-LIVES 5.1, 5.3, 5.5; WEBHOOK-SPEC 11), the doorbell's three styles,
+// against the REAL API and in mock mode, at 344, 390, 768, 1024 and 1440 px. Runs by hand, not in `npm test` (CI has no
+// browser job).
+// Real API: apps/api/src/testing/webhook-stub-server.ts, the real app with webhooks on under a throwaway sealing key, a
+// fresh in-memory PGlite, and a sender that reaches ONLY the API's stub receiver (testing/hooks.ts: a fake resolver for
+// hooks.test, api.anthropic.com and example.com, a dialer that maps them to the stub on loopback over real TLS). Nothing
+// is ever posted to the real api.anthropic.com or anywhere off this machine; the stub's answers are queued through the
+// server's control port. One new person and agent per width (the API allows 20 webhook changes an hour per person).
+//   - Standard (W2): http://, https://localhost/ and https://10.0.0.1/ refused with the API's sentences under the field;
+//     https://hooks.test/commons-hook saved opens the secret box (its shape, COPY SECRET, in no storage, URL, title,
+//     command line, console line or API log line, ROTATE KEY waiting while it is open, leaving asking; gone once closed
+//     and never in GET /agents); TEST delivered by the stub; ROTATE SECRET's confirm and new box; CLEAR.
+//   - Claude routine (K3): the style's fields and hints; a bad fire URL and a bad token refused under their own fields
+//     in the API's words; saved: no secret box, only the token's last 4 characters, the token in no input, page, storage,
+//     URL, console line, GET /agents or API log line; an agent's own key gets 403 on the route and no webhook in
+//     GET /agents/me; a mention fires the routine (the stub sees the four headers and a text with no room, words, agent
+//     or token) and its 401 pauses it live ("Paused: The routine refused the token ..."; RECENT "paused: the token was
+//     refused, paste a new one"); REPLACE with a new token lifts the pause; TEST shows the session link (claude.ai); a
+//     TEST with no answer is "uncertain: no answer, so we didn't ring again"; the wake gap at 10 minutes and its cost
+//     line, and 1 minute refused under the gap.
+//   - URL + secret header (K3): the GROK BOT · OPENCLAW preset fills Authorization; Content-Type refused under the name;
+//     saved: the routine becoming a signed address opens a new secret box; only the value's last 4 characters; TEST
+//     delivered with the header and the signature at the stub; the value in no storage, URL, console or log; CLEAR.
+// Mock mode (the pretend sender in api/mock-webhooks.ts, driven through window.__commonsMockWebhooks): W2's steps (Ren's
+// seeded RECENT and SHOW 20, TEST delivered and failed, the failing line, the pause shown live, the bell's line opening
+// My agents, TEST resuming, 410's line, ROTATE SECRET, three events folded into one notice, a keyless agent's "Off"
+// line); then K3's: a refused token under its field, a refused token's pause live, REPLACE, TEST's session link, a silent
+// routine's "uncertain", THE PROMPT TO PASTE (the Claude routine's words with no description until it is ticked in,
+// then quoted as data (review card #9), Grok's without the payload line, COPY), the
+// MAKE preset's header address and its secret box, a header made unsendable ("bad header") and mended, a 2-minute gap's
+// cost line; the token in no storage, URL or console; every control at least 32 px tall and the primary ones 44 on a
+// phone, and nothing wider than the screen.
 // How: like agents.mjs, it binds NO fixed port (free ephemeral ports, never a protected one), Chrome runs headless on
 // throwaway profiles in temp folders, and at the end it stops only the processes it started, by pid.
 // Run:   node apps/web/e2e/webhook.mjs [--mockups]    (needs Chrome at CHROME_PATH; builds the web app itself)
 //        WEBHOOK_ONLY=mock | WEBHOOK_ONLY=real runs one half.
-// Output (a temp folder; with --mockups, docs/mockups): webhook-secret-1440.png, webhook-secret-390.png (real API),
-// webhook-failing-*.png, webhook-paused-*.png, webhook-bell-*.png (mock), at 1440 and 390. Prints "WEBHOOK PASS" or
-// "WEBHOOK FAIL: ...".
+// Output (a temp folder; with --mockups, docs/mockups): W2's webhook-secret-{1440,390}.png (real API),
+// webhook-failing-*.png, webhook-paused-*.png, webhook-bell-*.png (mock); K3's webhook-styles-routine-*.png and
+// webhook-styles-header-*.png (real API), webhook-styles-fields-*.png and webhook-styles-prompt-*.png (mock), at 1440
+// and 390. Prints "WEBHOOK PASS" or "WEBHOOK FAIL: ...".
 // What makes it stale: the section's labels (selectors are button text, aria-labels and the classes in AgentWebhook.tsx),
-// 5.4's wording (webhook-state.ts), W1's sentences (packages/shared WEBHOOK_SENTENCES), or the mock's pretend receiver.
+// 5.4's wording (webhook-state.ts), W1's and K1's sentences (packages/shared WEBHOOK_SENTENCES), the mock's pretend
+// receiver and routine, or the stub server's control port.
 import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
@@ -43,11 +60,24 @@ const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups"
 const CHROME = chromePath();
 const T = 15_000;
 // Ports other things on this machine own: never bind one, even by chance.
-const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
+const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8831, 8080, 8790, 8792, 8796]);
 const WIDTHS = [344, 390, 768, 1024, 1440];
 const SHOTS = new Set([390, 1440]);
 const SECRET_SHAPE = /^whsec_[A-Za-z0-9+/]{43}=$/;
 const ROTATE_ASK = "The old secret stops working at once. Your receiver refuses notices until it has the new one; the ones that fail meanwhile are tried again.";
+// K1's sentences (packages/shared WEBHOOK_SENTENCES), as the page must show them.
+const S = {
+  routineUrl: "A Claude routine's address looks like https://api.anthropic.com/v1/claude_code/routines/trig_.../fire",
+  token: "A Claude routine's token starts sk-ant-oat01- and is one line of at most 1000 characters",
+  gap: "The wake gap is a whole number of seconds from 120 to 3600",
+  headerReserved: "The Commons writes that header itself; name another",
+  tokenRefused: "The routine refused the token: generate a new one in claude.ai/code/routines and paste it here",
+};
+const PAUSED_TOKEN = `Paused: ${S.tokenRefused}.`;
+const UNCERTAIN = "uncertain: no answer, so we didn't ring again";
+const TOKEN_REFUSED_ROW = "paused: the token was refused, paste a new one";
+const TEST_UNCERTAIN = "Uncertain: no answer, so we didn't ring again. A session may have started in your Claude account.";
+const TEST_SESSION = /^Delivered in \d+ ms \(200\)\. A session started in your Claude account\. OPEN THE SESSION ↗$/;
 
 const children = [];
 const servers = [];
@@ -56,6 +86,9 @@ const temps = [];
 const log = (...a) => console.log(`[webhook ${new Date().toISOString().slice(11, 19)}]`, ...a);
 const tmp = (label) => { const d = mkdtempSync(join(tmpdir(), `commons-webhook-${label}-`)); temps.push(d); return d; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rand = (n) => randomBytes(n).toString("base64url").replace(/[-_]/g, "x");
+/** Digits only: the pretend routine refuses a token with "bad" in it, so a random part must never spell it. */
+const digits = (n) => [...randomBytes(n)].map((b) => b % 10).join("");
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -116,6 +149,16 @@ async function setField(page, sel, text) {
   await page.type(sel, text);
 }
 
+/** A number field (select() isn't offered on one everywhere): focus it, select all with the keyboard, type. */
+async function setNumber(page, sel, text) {
+  await page.$eval(sel, (el) => el.focus());
+  await page.keyboard.down("Control");
+  await page.keyboard.press("a");
+  await page.keyboard.up("Control");
+  await page.keyboard.press("Backspace");
+  await page.type(sel, text);
+}
+
 async function noSidewaysScroll(page, what) {
   const fit = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth, w: innerWidth }));
   if (fit.sw > fit.w || fit.bw > fit.w) throw new Error(`${what}: wider than the screen at ${fit.w}px (${JSON.stringify(fit)})`);
@@ -145,6 +188,26 @@ async function secretLeaks(page, secret) {
     if (document.body.textContent.includes(s)) where.push("page text");
     return where;
   }, secret);
+}
+
+/**
+ * K3: where a routine's token or a header's value could be left after SAVE: anywhere at all on the page (no box ever
+ * shows one back: not even an input's value), storage, the address, the title, a cookie, the history's state.
+ */
+async function tokenLeaks(page, value) {
+  return page.evaluate((s) => {
+    const where = [];
+    const scan = (name, store) => { for (let i = 0; i < store.length; i++) { const n = store.key(i); if (n.includes(s) || (store.getItem(n) ?? "").includes(s)) where.push(name); } };
+    scan("localStorage", localStorage);
+    scan("sessionStorage", sessionStorage);
+    if (location.href.includes(s)) where.push("url");
+    if (document.title.includes(s)) where.push("title");
+    if (document.cookie.includes(s)) where.push("cookie");
+    if (JSON.stringify(history.state ?? null).includes(s)) where.push("history");
+    if (document.documentElement.outerHTML.includes(s)) where.push("page html");
+    for (const i of document.querySelectorAll("input, textarea")) if (i.value.includes(s)) where.push(`a field (${i.type})`);
+    return where;
+  }, value);
 }
 
 const card = (name) => `li.agent-card[aria-label="${name}"]`;
@@ -178,30 +241,72 @@ async function closeSecretBox(page, name, secret) {
   if (await page.evaluate((s) => document.documentElement.outerHTML.includes(s), secret)) throw new Error("the secret is still in the page after its box closed");
 }
 
+const urlField = (name) => `${card(name)} .webhook-field-url input`;
+const tokenField = (name) => `${card(name)} .webhook-field-token input[type="password"]`;
+const valueField = (name) => `${card(name)} .webhook-field-headerValue input[type="password"]`;
+const nameField = (name) => `${card(name)} .webhook-field-headerName input`;
+const gapField = (name) => `${card(name)} .webhook-field-gap input`;
+
 async function save(page, name, url) {
-  await setField(page, `${card(name)} input.webhook-url`, url);
-  await clickText(page, `${card(name)} .webhook-form button`, "SAVE");
+  await setField(page, urlField(name), url);
+  await clickSave(page, name);
 }
+const clickSave = (page, name) => clickText(page, `${card(name)} .webhook-save-row button`, "SAVE");
 
 /** A changed address saved: SAVE reads SAVE again (not "…") and is off, the field holding what the API kept. */
 async function saved(page, name) {
-  await page.waitForFunction((s) => { const b = document.querySelector(s); return b?.disabled === true && b.textContent === "SAVE"; }, { timeout: T }, `${card(name)} .webhook-form button`);
+  await page.waitForFunction((s) => { const b = document.querySelector(s); return b?.disabled === true && b.textContent === "SAVE"; }, { timeout: T }, `${card(name)} .webhook-save-row button`);
 }
 
-// ---------------------------------------------------------------- the real API
+/** K3: pick a style chip on the agent's card. */
+async function pickStyle(page, name, label) {
+  await clickText(page, `${card(name)} .webhook-style .guide-chip span`, label);
+  await page.waitForFunction((sel, l) => document.querySelector(sel)?.nextElementSibling?.textContent === l, { timeout: T }, `${card(name)} .webhook-style input:checked`, label);
+}
+
+/** K3: the API's sentence under one field (its own class), and the field pointing at it. */
+async function refusedUnder(page, name, field, sentence, what) {
+  const sel = `${card(name)} .webhook-field-${field} .webhook-err-${field}`;
+  await page.waitForFunction((s, t) => document.querySelector(s)?.textContent === t, { timeout: T }, sel, sentence)
+    .catch(async () => { throw new Error(`${what}: under ${field}: "${await page.$eval(`${card(name)} .webhook-form`, (e) => [...e.querySelectorAll(".field-error")].map((x) => x.className + ": " + x.textContent).join(" | ")).catch(() => "")}", wanted "${sentence}"`); });
+  const ok = await page.$eval(`${card(name)} .webhook-field-${field}`, (f) => {
+    const input = f.querySelector("input");
+    const err = f.querySelector(".field-error");
+    return { under: err.getBoundingClientRect().top >= input.getBoundingClientRect().bottom - 1, described: (input.getAttribute("aria-describedby") ?? "").split(" ").includes(err.id), invalid: input.getAttribute("aria-invalid") };
+  });
+  if (!ok.under || !ok.described || ok.invalid !== "true") throw new Error(`${what}: the ${field} error isn't under its field: ${JSON.stringify(ok)}`);
+}
+
+const recentRows = (page, name) => page.$$eval(`${card(name)} .webhook-notice`, (els) => els.map((e) => e.textContent));
+
+/** RECENT's newest row includes `text` (the list re-reads after each action and each change of the card's webhook). */
+async function newestRowHas(page, name, text, what) {
+  await page.waitForFunction((sel, t) => document.querySelector(sel)?.textContent?.includes(t), { timeout: T }, `${card(name)} .webhook-notice`, text)
+    .catch(async () => { throw new Error(`${what}: RECENT's newest row is "${(await recentRows(page, name))[0]}", wanted "${text}"`); });
+}
+
+// ---------------------------------------------------------------- the real API, with the stub receiver
 
 async function startReal() {
   const apiPort = await freePort();
   const webPort = await freePort();
-  const child = spawn(process.execPath, ["--import", "tsx", "src/dev-server.ts"], {
-    cwd: apiDir,
-    // A throwaway sealing key: webhooks are on for this check only (W1: unset = off, 503).
-    env: { ...process.env, PGLITE_DIR: tmp("pglite"), PORT: String(apiPort), WEBHOOK_SEAL_KEY: randomBytes(32).toString("hex") },
-    stdio: ["ignore", "pipe", "pipe"],
+  // K3: the API's own test seams (src/testing/webhook-stub-server.ts): webhooks on with a throwaway key, a fresh in-memory
+  // database, and a sender that reaches only the stub receiver. Never the real api.anthropic.com.
+  const child = spawn(process.execPath, ["--import", "tsx", "src/testing/webhook-stub-server.ts"], {
+    cwd: apiDir, env: { ...process.env, PORT: String(apiPort) }, stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
-  child.stdout.on("data", (d) => { out += d; });
-  child.stderr.on("data", (d) => { out += d; });
+  let control;
+  const ready = new Promise((resolve, reject) => {
+    const onData = (d) => {
+      out += d;
+      const m = /STUB-SERVER (\{[^\n]*\})/.exec(out);
+      if (m && !control) { control = `http://127.0.0.1:${JSON.parse(m[1]).control}`; resolve(); }
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", (d) => { out += d; });
+    child.on("exit", (code) => { if (!control) reject(new Error(`the stub server exited ${code}\n${out.slice(-2000)}`)); });
+  });
   child.on("exit", (code) => { if (code && !child.stopping) log(`api exited ${code}\n${out.slice(-2000)}`); });
   children.push(child);
   const dist = tmp("dist-real");
@@ -215,10 +320,18 @@ async function startReal() {
   });
   servers.push(server);
   const base = `http://127.0.0.1:${webPort}`;
+  await ready;
   await waitFor(`http://127.0.0.1:${apiPort}/api/v1/health`);
   await waitFor(`${base}/api/v1/health`);
-  log(`api :${apiPort} (pid ${child.pid}, webhooks on with a throwaway key) + preview :${webPort} up`);
-  return { base, apiOut: () => out };
+  log(`stub-backed api :${apiPort} (pid ${child.pid}, webhooks on with a throwaway key, control ${control}) + preview :${webPort} up`);
+  const stub = {
+    answer: async (key, answer) => {
+      const r = await fetch(`${control}/answer`, { method: "POST", body: JSON.stringify({ key, answer }) });
+      if (!r.ok) throw new Error(`stub answer: ${r.status}`);
+    },
+    received: async () => (await fetch(`${control}/received`)).json(),
+  };
+  return { base, api: `http://127.0.0.1:${apiPort}`, apiOut: () => out, stub };
 }
 
 async function signup(page, name, email) {
@@ -231,7 +344,8 @@ async function signup(page, name, email) {
   await signedIn(page);
 }
 
-async function realAt(browser, base, width, stamp, apiOut) {
+async function realAt(browser, real, width, stamp) {
+  const { base, apiOut, stub } = real;
   const { ctx, page, errors, consoleLines } = await pageIn(browser, base, width);
   await gotoReady(page, `${base}/signup`);
   await signup(page, `Hook Owner ${width}`, `hook-${width}-${stamp}@example.test`);
@@ -241,7 +355,7 @@ async function realAt(browser, base, width, stamp, apiOut) {
   const made = await page.evaluate(async (n) => {
     const r = await fetch("/api/v1/agents", { method: "POST", headers: { "content-type": "application/json", "x-commons": "1" }, body: JSON.stringify({ name: n }) });
     const j = await r.json();
-    return { status: r.status, id: j.agent?.id };
+    return { status: r.status, id: j.agent?.id, key: j.key };
   }, agentName);
   if (made.status !== 201) throw new Error(`make an agent: ${made.status}`);
   await gotoReady(page, `${base}/agents`);
@@ -258,19 +372,12 @@ async function realAt(browser, base, width, stamp, apiOut) {
     ["https://10.0.0.1/", "Use a host name, not an IP address"],
   ]) {
     await save(page, agentName, url);
-    await page.waitForFunction((sel, s) => document.querySelector(sel)?.textContent === s, { timeout: T }, `${card(agentName)} .webhook-form .field-error`, sentence)
-      .catch(async () => { throw new Error(`${width}: ${url} -> "${await page.$eval(`${card(agentName)} .webhook-form`, (e) => e.textContent).catch(() => "")}", wanted "${sentence}"`); });
-    const place = await page.$eval(`${card(agentName)} .webhook-form`, (f) => {
-      const input = f.querySelector("input.webhook-url");
-      const err = f.querySelector(".field-error");
-      return { under: err.getBoundingClientRect().top >= input.getBoundingClientRect().bottom - 1, described: input.getAttribute("aria-describedby") === err.id, invalid: input.getAttribute("aria-invalid") };
-    });
-    if (!place.under || !place.described || place.invalid !== "true") throw new Error(`${width}: the error isn't under its field: ${JSON.stringify(place)}`);
+    await refusedUnder(page, agentName, "url", sentence, `${width}: ${url}`);
   }
   await noSidewaysScroll(page, `${width}: a refused address`);
 
-  // A first address: the secret box opens (real DNS; no event fires and TEST isn't pressed, so nothing is posted).
-  await save(page, agentName, "https://example.com/commons-hook");
+  // A first address: the secret box opens (the stub's fake DNS; no event fires yet).
+  await save(page, agentName, "https://hooks.test/commons-hook");
   const first = await readSecretBox(page, agentName);
   if (first.title !== `★ WEBHOOK SECRET · ${agentName.toUpperCase()}` || /old secret/.test(first.warn)) throw new Error(`${width}: first secret box: ${JSON.stringify(first)}`);
   await stateIs(page, agentName, "On · nothing sent yet", `${width}: after the first save`);
@@ -300,17 +407,23 @@ async function realAt(browser, base, width, stamp, apiOut) {
   if (!asked.includes("The secret box is still open") || new URL(page.url()).pathname !== "/agents") throw new Error(`${width}: leaving with the secret box open: asked "${asked}", at ${page.url()}`);
   if (!(await page.$(`${card(agentName)} .secretbox`))) throw new Error(`${width}: Cancel lost the secret box`);
   await closeSecretBox(page, agentName, first.secret);
-  log(`${width}: http://, localhost and 10.0.0.1 refused under the field in the API's words; https://example.com/commons-hook saved: the secret box (shape, COPY SECRET, read-only, 7 steps), ROTATE KEY waits, leaving asks; closed, the secret is gone from the page`);
+  log(`${width}: http://, localhost and 10.0.0.1 refused under the field in the API's words; https://hooks.test/commons-hook saved: the secret box (shape, COPY SECRET, read-only, 7 steps), ROTATE KEY waits, leaving asks; closed, the secret is gone from the page`);
 
   // After a reload: the address and its line, never the secret (nor in GET /agents).
   await gotoReady(page, `${base}/agents`);
   await stateIs(page, agentName, "On · nothing sent yet", `${width}: after a reload`);
-  const field = await page.$eval(`${card(agentName)} input.webhook-url`, (e) => e.value);
-  if (field !== "https://example.com/commons-hook") throw new Error(`${width}: the field after a reload reads ${field}`);
+  const field = await page.$eval(urlField(agentName), (e) => e.value);
+  if (field !== "https://hooks.test/commons-hook") throw new Error(`${width}: the field after a reload reads ${field}`);
   const listed = await page.evaluate(async () => (await fetch("/api/v1/agents")).text());
   if (listed.includes(first.secret) || listed.includes("whsec_")) throw new Error(`${width}: GET /agents carries a secret`);
-  if (!listed.includes('"url":"https://example.com/commons-hook"')) throw new Error(`${width}: GET /agents has no webhook: ${listed.slice(0, 200)}`);
+  if (!listed.includes('"url":"https://hooks.test/commons-hook"')) throw new Error(`${width}: GET /agents has no webhook: ${listed.slice(0, 200)}`);
   if (await page.evaluate((s) => document.documentElement.outerHTML.includes(s), first.secret)) throw new Error(`${width}: the secret came back after a reload`);
+  // K3: TEST on a standard address, delivered by the stub (signed, no owner header).
+  const before = (await stub.received()).length;
+  await clickText(page, `${card(agentName)} .webhook-actions button`, "TEST");
+  await page.waitForFunction((s) => /^Delivered in \d+ ms \(200\)$/.test(document.querySelector(s)?.textContent ?? ""), { timeout: T }, `${card(agentName)} .webhook-test`);
+  const ping = (await stub.received()).slice(before).find((r) => r.url === "/commons-hook");
+  if (!ping?.headers["webhook-signature"] || ping.headers.authorization) throw new Error(`${width}: the standard TEST at the stub: ${JSON.stringify(ping?.headers)}`);
 
   // ROTATE SECRET asks in 5.4's words, then shows a new one, once.
   await clickText(page, `${card(agentName)} .webhook-actions button`, "ROTATE SECRET");
@@ -330,25 +443,219 @@ async function realAt(browser, base, width, stamp, apiOut) {
   await clickText(page, `${card(agentName)} .agent-webhook .confirm button`, "CLEAR");
   await page.waitForFunction((sel) => {
     const s = document.querySelector(sel);
-    return s && !s.querySelector(".webhook-state, .webhook-actions, .webhook-recent, .confirm") && s.querySelector("input.webhook-url")?.value === "";
+    return s && !s.querySelector(".webhook-state, .webhook-actions, .webhook-recent, .confirm") && s.querySelector(".webhook-field-url input")?.value === "";
   }, { timeout: T }, `${card(agentName)} section.agent-webhook`);
   const after = await page.evaluate(async (id) => (await (await fetch("/api/v1/agents")).json()).find((a) => a.id === id), made.id);
   if (after.webhook) throw new Error(`${width}: the API still has a webhook after CLEAR`);
-  log(`${width}: after a reload the line and address, no secret (page or GET /agents); ROTATE SECRET asked in 5.4's words and showed a new one; CLEAR asked "Notices stop at once." and the section is empty`);
+  log(`${width}: after a reload the line and address, no secret (page or GET /agents); TEST delivered (signed) at the stub; ROTATE SECRET asked in 5.4's words and showed a new one; CLEAR asked "Notices stop at once." and the section is empty`);
 
-  for (const s of [first.secret, second.secret]) if (consoleLines.some((l) => l.includes(s))) throw new Error(`${width}: a secret in the console`);
-  if (apiOut().includes(first.secret) || apiOut().includes(second.secret)) throw new Error(`${width}: a secret in the API's log`);
-  // The three refused saves are 400s the browser logs as failed loads, and 401s are the signed-out session check and the
-  // page's /mcp probe (agents.mjs allows them too); nothing else may have gone wrong.
+  const routine = await realRoutine(page, real, width, agentName, made);
+  const header = await realHeader(page, real, width, agentName);
+
+  for (const s of [first.secret, second.secret, header.secret]) if (consoleLines.some((l) => l.includes(s))) throw new Error(`${width}: a secret in the console`);
+  if (apiOut().includes(first.secret) || apiOut().includes(second.secret) || apiOut().includes(header.secret)) throw new Error(`${width}: a secret in the API's log`);
+  // K3: the routine's tokens and the header's value: never in a console line, nor any line the API wrote (logged at debug).
+  for (const v of [...routine.tokens, header.value]) {
+    if (consoleLines.some((l) => l.includes(v))) throw new Error(`${width}: a token or header value in the console`);
+    if (apiOut().includes(v)) throw new Error(`${width}: a token or header value in the API's log`);
+  }
+  // The refused saves are 400s the browser logs as failed loads, and 401s are the signed-out session check and the page's
+  // /mcp probe (agents.mjs allows them too); nothing else may have gone wrong.
   const errs = errors.filter((e) => !/status of (400 \(Bad Request\)|401 \(Unauthorized\))/.test(e));
   if (errs.length) throw new Error(`${width}: browser errors:\n${errs.join("\n")}`);
   await ctx.close();
 }
 
-async function realFlow({ base, apiOut }) {
+/** K3: a person's mention of the agent in a new room of theirs (a real event the sender rings for). */
+async function mentionReal(page, agentId, words) {
+  const r = await page.evaluate(async (id, text) => {
+    const h = { "content-type": "application/json", "x-commons": "1" };
+    const roomRes = await fetch("/api/v1/rooms", { method: "POST", headers: h, body: JSON.stringify({ name: `doorbell ${Date.now() % 100000}`, visibility: "private" }) });
+    const room = await roomRes.json();
+    const add = await fetch(`/api/v1/rooms/${room.id}/agents`, { method: "POST", headers: h, body: JSON.stringify({ agentId: id }) });
+    const msg = await fetch(`/api/v1/rooms/${room.id}/messages`, { method: "POST", headers: h, body: JSON.stringify({ body: text, mentions: [{ type: "agent", id }] }) });
+    return { room: roomRes.status, roomId: room.id, roomName: room.name, add: add.status, addBody: add.ok ? "" : await add.text(), msg: msg.status, msgBody: msg.ok ? "" : await msg.text() };
+  }, agentId, words);
+  if (r.room !== 201 || r.add !== 201 || r.msg !== 201) throw new Error(`a mention in a room: ${JSON.stringify(r)}`);
+  return r;
+}
+
+async function realRoutine(page, real, width, agentName, made) {
+  const { api, stub } = real;
+  const trig = `trig_e2e${width}${rand(6)}`;
+  const fire = `https://api.anthropic.com/v1/claude_code/routines/${trig}/fire`;
+  const path = `/v1/claude_code/routines/${trig}/fire`;
+  const token1 = `sk-ant-oat01-${rand(30)}AbC1`;
+  const token2 = `sk-ant-oat01-${rand(30)}XyZ2`;
+
+  // The style: its fields and hints, before anything is saved.
+  await pickStyle(page, agentName, "Claude routine");
+  const form = await page.$eval(`${card(agentName)} .webhook-form`, (f) => ({
+    text: f.textContent, token: f.querySelector('.webhook-field-token input')?.type, gap: f.querySelector(".webhook-field-gap input")?.value,
+  }));
+  for (const w of ["FIRE URL", "From the routine's API trigger in claude.ai/code/routines", "TOKEN", "it starts sk-ant-oat01-", "only its last 4 characters show here", "RING AT MOST EVERY", "How often it may ring: 2 to 60 minutes.", `Each ring starts a Claude session on your own plan and uses your Claude usage. At most one every 5 minutes, and never while ${agentName} is already in a room.`]) {
+    if (!form.text.includes(w)) throw new Error(`${width}: the routine's form lacks "${w}"`);
+  }
+  if (form.token !== "password" || form.gap !== "5") throw new Error(`${width}: the routine's fields: ${JSON.stringify(form)}`);
+
+  // Refusals, each under its own field in the API's words.
+  await setField(page, urlField(agentName), "https://api.anthropic.com/v1/claude_code/routines/abc/fire");
+  await setField(page, tokenField(agentName), token1);
+  await clickSave(page, agentName);
+  await refusedUnder(page, agentName, "url", S.routineUrl, `${width}: a routine URL without trig_`);
+  await setField(page, urlField(agentName), fire);
+  await setField(page, tokenField(agentName), "sk-ant-oat01-");
+  await clickSave(page, agentName);
+  await refusedUnder(page, agentName, "token", S.token, `${width}: a bare token prefix`);
+  if (await page.$(`${card(agentName)} .webhook-err-url`)) throw new Error(`${width}: the URL's refusal stayed after the token's`);
+
+  // Saved: no secret box (a routine is never signed); only the token's last 4 characters.
+  await setField(page, tokenField(agentName), token1);
+  await clickSave(page, agentName);
+  await saved(page, agentName);
+  await stateIs(page, agentName, "On · nothing sent yet", `${width}: the routine saved`);
+  if (await page.$(".secretbox")) throw new Error(`${width}: a routine opened a secret box`);
+  if (await page.$(tokenField(agentName))) throw new Error(`${width}: the token field is still open after SAVE`);
+  const savedLine = await page.$eval(`${card(agentName)} .webhook-saved-line`, (e) => e.textContent);
+  if (savedLine !== `Token saved and sealed, ending in ${token1.slice(-4)}.`) throw new Error(`${width}: the saved line reads "${savedLine}"`);
+  let where = await tokenLeaks(page, token1);
+  if (where.length) throw new Error(`${width}: the token after SAVE is in ${where.join(", ")}`);
+  if ((await page.$$(`${card(agentName)} .webhook-actions button`)).length !== 2) throw new Error(`${width}: a routine's actions should be TEST and CLEAR only (no secret to rotate)`);
+  const listed = await page.evaluate(async () => (await fetch("/api/v1/agents")).text());
+  const mine = JSON.parse(listed).find((a) => a.id === made.id)?.webhook;
+  if (listed.includes(token1) || mine?.style !== "claude_routine" || mine.tokenHint !== token1.slice(-4) || mine.gapSec !== 300 || mine.url !== fire) throw new Error(`${width}: GET /agents after the routine: ${JSON.stringify(mine)}`);
+  log(`${width}: Claude routine: its fields and hints; a URL without trig_ and a bare prefix refused under their fields; saved with no secret box, only "ending in ${token1.slice(-4)}" shown, the token in no field, page, storage, URL or GET /agents`);
+
+  // A mention fires the routine; the stub refuses the token (401): the card pauses live, RECENT says so.
+  const from = (await stub.received()).length;
+  await stub.answer(path, { status: 401, headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid token" } }) });
+  const words = `the door code is ${rand(4)}, ${agentName}`;
+  const room = await mentionReal(page, made.id, words);
+  await stateIs(page, agentName, PAUSED_TOKEN, `${width}: the token refused`);
+  await newestRowHas(page, agentName, TOKEN_REFUSED_ROW, `${width}: RECENT after the 401`);
+  const fires = (await stub.received()).slice(from).filter((r) => r.url === path);
+  if (fires.length !== 1) throw new Error(`${width}: the mention fired ${fires.length} times`);
+  const h = fires[0].headers;
+  if (h.authorization !== `Bearer ${token1}` || h["anthropic-version"] !== "2023-06-01" || h["anthropic-beta"] !== "experimental-cc-routine-2026-04-01" || h["content-type"] !== "application/json" || h["webhook-signature"]) {
+    throw new Error(`${width}: the fire's headers: ${JSON.stringify({ ...h, authorization: h.authorization === `Bearer ${token1}` ? "Bearer <the token>" : "WRONG" })}`);
+  }
+  const text = JSON.parse(fires[0].body).text;
+  if (Object.keys(JSON.parse(fires[0].body)).join() !== "text" || !/^The Commons: /.test(text)) throw new Error(`${width}: the fire's body: ${fires[0].body}`);
+  for (const bad of [room.roomName, room.roomId, words, made.id, token1, agentName].filter(Boolean)) if (text.includes(bad)) throw new Error(`${width}: the fire's text carries "${bad}": ${text}`);
+  log(`${width}: a mention fired the routine once (Bearer <token>, the version, the beta, JSON; text "${text}" with no room, words, agent or token); its 401 paused the card live ("${PAUSED_TOKEN.slice(0, 40)}..."), RECENT "${TOKEN_REFUSED_ROW}"`);
+
+  // REPLACE: an empty field (never the old token); a new token lifts the pause.
+  await clickText(page, `${card(agentName)} .webhook-saved-row button`, "REPLACE");
+  await page.waitForSelector(tokenField(agentName));
+  if ((await page.$eval(tokenField(agentName), (e) => e.value)) !== "") throw new Error(`${width}: REPLACE opened a field that isn't empty`);
+  await page.type(tokenField(agentName), token2);
+  await clickSave(page, agentName);
+  await saved(page, agentName);
+  await stateIs(page, agentName, "On · nothing sent yet", `${width}: a new token lifts the pause`);
+  if ((await page.$eval(`${card(agentName)} .webhook-saved-line`, (e) => e.textContent)) !== `Token saved and sealed, ending in ${token2.slice(-4)}.`) throw new Error(`${width}: the saved line after REPLACE`);
+
+  // TEST: a session starts (the stub's 200 with a claude.ai link): the link inline and in RECENT, the owner's to open.
+  const session = `https://claude.ai/code/session_e2e${width}${rand(8)}`;
+  await stub.answer(path, { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "routine_fire", claude_code_session_id: "session_e2e", claude_code_session_url: session }) });
+  await clickText(page, `${card(agentName)} .webhook-actions button`, "TEST");
+  await page.waitForFunction((s, re) => new RegExp(re).test(document.querySelector(s)?.textContent ?? ""), { timeout: T }, `${card(agentName)} .webhook-test`, TEST_SESSION.source)
+    .catch(async () => { throw new Error(`${width}: TEST on the routine says "${await page.$eval(`${card(agentName)} .webhook-test`, (e) => e.textContent).catch(() => null)}"`); });
+  const link = await page.$eval(`${card(agentName)} .webhook-test a.wn-session`, (a) => ({ href: a.getAttribute("href"), target: a.target, rel: a.rel }));
+  if (link.href !== session || link.target !== "_blank" || link.rel !== "noopener noreferrer") throw new Error(`${width}: TEST's session link: ${JSON.stringify(link)}`);
+  await page.waitForFunction((sel, s) => document.querySelector(sel)?.getAttribute("href") === s, { timeout: T }, `${card(agentName)} .webhook-notice a.wn-session`, session);
+
+  // TEST with no answer (the stub cuts the connection once the fire arrived): uncertain, never rung again.
+  await stub.answer(path, "cut");
+  await clickText(page, `${card(agentName)} .webhook-actions button`, "TEST");
+  await page.waitForFunction((s, t) => document.querySelector(s)?.textContent === t, { timeout: T }, `${card(agentName)} .webhook-test`, TEST_UNCERTAIN)
+    .catch(async () => { throw new Error(`${width}: TEST with no answer says "${await page.$eval(`${card(agentName)} .webhook-test`, (e) => e.textContent).catch(() => null)}"`); });
+  await newestRowHas(page, agentName, UNCERTAIN, `${width}: RECENT after no answer`);
+  const tests = (await stub.received()).slice(from).filter((r) => r.url === path).slice(1);
+  if (tests.length !== 2 || tests.some((r) => r.headers.authorization !== `Bearer ${token2}`)) throw new Error(`${width}: the TEST fires: ${tests.length}, each with the new token: ${tests.every((r) => r.headers.authorization === `Bearer ${token2}`)}`);
+  log(`${width}: REPLACE opened an empty field and a new token lifted the pause; TEST showed "A session started" with its claude.ai link (new tab, no referrer) inline and in RECENT; a TEST with no answer: "${UNCERTAIN}"`);
+
+  // The wake gap: 10 minutes saved with its cost line; 1 minute refused under the field.
+  await setNumber(page, gapField(agentName), "10");
+  await clickSave(page, agentName);
+  await saved(page, agentName);
+  await page.waitForFunction((s) => document.querySelector(s)?.textContent?.includes("At most one every 10 minutes"), { timeout: T }, `${card(agentName)} .webhook-cost`);
+  const gapNow = await page.evaluate(async (id) => (await (await fetch("/api/v1/agents")).json()).find((a) => a.id === id)?.webhook?.gapSec, made.id);
+  if (gapNow !== 600) throw new Error(`${width}: the gap after SAVE is ${gapNow}`);
+  await setNumber(page, gapField(agentName), "1");
+  await clickSave(page, agentName);
+  await refusedUnder(page, agentName, "gap", S.gap, `${width}: a 1-minute gap`);
+  await setNumber(page, gapField(agentName), "10");
+  await noSidewaysScroll(page, `${width}: the routine`);
+  await bigEnough(page, "the routine", width);
+  for (const t of [token1, token2]) {
+    where = await tokenLeaks(page, t);
+    if (where.length) throw new Error(`${width}: a token is in ${where.join(", ")}`);
+  }
+  if (SHOTS.has(width)) await (await page.$(card(agentName))).screenshot({ path: join(outDir, `webhook-styles-routine-${width}.png`) });
+  log(`${width}: the gap at 10 minutes ("At most one every 10 minutes"; GET /agents 600 s); 1 minute refused under the gap in the API's words; neither token anywhere on the page or in storage`);
+
+  // An agent can't reach any of it: its own key gets 403 on the routes, and no webhook in its own view. (Last: a key's
+  // use holds the routine's ring for 3 minutes, the awake rule, so this comes after the mention's fire.)
+  const asAgent = (method, p, body) => fetch(`${api}/api/v1${p}`, { method, headers: { authorization: `Bearer ${made.key}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const put = await asAgent("PUT", `/agents/${made.id}/webhook`, { url: "https://hooks.test/stolen" });
+  const putText = await put.text();
+  if (put.status !== 403 || !putText.includes("Agents can't use this route")) throw new Error(`${width}: an agent's own key on PUT webhook: ${put.status} ${putText}`);
+  for (const [m, p] of [["GET", `/agents/${made.id}/webhook/notices`], ["POST", `/agents/${made.id}/webhook/test`], ["DELETE", `/agents/${made.id}/webhook`]]) {
+    const r = await asAgent(m, p);
+    if (r.status !== 403) throw new Error(`${width}: an agent's own key on ${m} ${p}: ${r.status}`);
+  }
+  const self = await (await asAgent("GET", "/agents/me")).text();
+  if (/webhook|tokenHint|api\.anthropic\.com/i.test(self) || [token1, token2].some((t) => self.includes(t))) throw new Error(`${width}: GET /agents/me as the agent mentions the webhook: ${self.slice(0, 300)}`);
+  log(`${width}: the agent's own key: 403 on PUT, the notices, TEST and DELETE; GET /agents/me names no webhook, routine or token`);
+  return { tokens: [token1, token2] };
+}
+
+async function realHeader(page, real, width, agentName) {
+  const { stub } = real;
+  const value = `Bearer grok-${rand(24)}Q7w9`;
+  const url = `https://hooks.test/grok-${width}`;
+  await pickStyle(page, agentName, "URL + secret header");
+  await clickText(page, `${card(agentName)} .webhook-presets button`, "GROK BOT · OPENCLAW");
+  if ((await page.$eval(nameField(agentName), (e) => e.value)) !== "Authorization") throw new Error(`${width}: the Grok preset didn't fill Authorization`);
+  await setField(page, urlField(agentName), url);
+  await setField(page, nameField(agentName), "Content-Type");
+  await page.type(valueField(agentName), value);
+  await clickSave(page, agentName);
+  await refusedUnder(page, agentName, "headerName", S.headerReserved, `${width}: Content-Type`);
+  await clickText(page, `${card(agentName)} .webhook-presets button`, "GROK BOT · OPENCLAW");
+  await clickSave(page, agentName);
+  // The routine becomes a signed address: its receiver never saw a secret, so a new one shows, once.
+  const box = await readSecretBox(page, agentName);
+  await closeSecretBox(page, agentName, box.secret);
+  await saved(page, agentName);
+  const line = await page.$eval(`${card(agentName)} .webhook-saved-line`, (e) => e.textContent);
+  if (line !== `Value saved and sealed, ending in ${value.slice(-4)}.`) throw new Error(`${width}: the header's saved line: "${line}"`);
+  if (await page.$(valueField(agentName))) throw new Error(`${width}: the header value's field is still open after SAVE`);
+  // TEST: the signed notice with the owner's header, at the stub.
+  const from = (await stub.received()).length;
+  await clickText(page, `${card(agentName)} .webhook-actions button`, "TEST");
+  await page.waitForFunction((s) => /^Delivered in \d+ ms \(200\)$/.test(document.querySelector(s)?.textContent ?? ""), { timeout: T }, `${card(agentName)} .webhook-test`);
+  const got = (await stub.received()).slice(from).find((r) => r.url === `/grok-${width}`);
+  if (got?.headers.authorization !== value || !got.headers["webhook-signature"] || !got.headers["webhook-id"]) throw new Error(`${width}: the header TEST at the stub: ${JSON.stringify(Object.keys(got?.headers ?? {}))}`);
+  const where = await tokenLeaks(page, value);
+  if (where.length) throw new Error(`${width}: the header value is in ${where.join(", ")}`);
+  const listed = await page.evaluate(async () => (await fetch("/api/v1/agents")).text());
+  if (listed.includes(value) || !listed.includes(`"headerHint":"${value.slice(-4)}"`)) throw new Error(`${width}: GET /agents and the header value`);
+  await noSidewaysScroll(page, `${width}: the header address`);
+  await bigEnough(page, "the header address", width);
+  if (SHOTS.has(width)) await (await page.$(card(agentName))).screenshot({ path: join(outDir, `webhook-styles-header-${width}.png`) });
+  // CLEAR, so nothing is left ringing.
+  await clickText(page, `${card(agentName)} .webhook-actions button`, "CLEAR");
+  await clickText(page, `${card(agentName)} .agent-webhook .confirm button`, "CLEAR");
+  await page.waitForFunction((s) => !document.querySelector(s), { timeout: T }, `${card(agentName)} .webhook-state`);
+  log(`${width}: URL + secret header: the Grok preset filled Authorization; Content-Type refused under the name; saved: a new secret box (it was a routine), only "ending in ${value.slice(-4)}"; TEST delivered with the header and the signature at the stub; the value in no field, page, storage or GET /agents; CLEAR`);
+  return { value, secret: box.secret };
+}
+
+async function realFlow(real) {
   const browser = await launch("real");
   const stamp = Date.now();
-  for (const w of WIDTHS) await realAt(browser, base, w, stamp, apiOut);
+  for (const w of WIDTHS) await realAt(browser, real, w, stamp);
 }
 
 // ---------------------------------------------------------------- mock mode
@@ -378,7 +685,7 @@ async function cardsSettled(page) {
 const REN = card("Ren");
 const BENCH = card("Bench Bot");
 
-async function mockAt(page, mbase, width) {
+async function mockAt(page, mbase, width, consoleLines) {
   await page.setViewport({ width, height: 900 });
   await gotoReady(page, `${mbase}/agents`); // a fresh mock (its state lives in the page)
   await cardsSettled(page);
@@ -479,6 +786,122 @@ async function mockAt(page, mbase, width) {
   await clickText(page, `${BENCH} .agent-webhook .confirm button`, "CLEAR");
   await page.waitForFunction((s) => !document.querySelector(s), { timeout: T }, `${BENCH} .webhook-state`);
   log(`${width}: Bench Bot (no key): its first address showed its secret box, then "Off: Bench Bot has no key ..."; CLEAR emptied it; no sideways scroll and every control big enough`);
+
+  await mockStyles(page, width, consoleLines);
+}
+
+/** K3 in mock mode: Ren as a Claude routine, its prompt, then a header address (the pretend routine and receiver). */
+async function mockStyles(page, width, consoleLines) {
+  const bad = `sk-ant-oat01-bad-token-${digits(8)}0001`;
+  const good = `sk-ant-oat01-good-token-${digits(8)}0002`;
+  const silent = `sk-ant-oat01-${digits(16)}0003`;
+  // A refused token, under its own field, in the API's words.
+  await pickStyle(page, "Ren", "Claude routine");
+  await setField(page, urlField("Ren"), "https://api.anthropic.com/v1/claude_code/routines/trig_ren01/fire");
+  await page.type(tokenField("Ren"), "sk-ant-api03-not-a-routine-token");
+  await clickSave(page, "Ren");
+  await refusedUnder(page, "Ren", "token", S.token, `${width}: mock, a key that isn't a routine token`);
+  await noSidewaysScroll(page, `${width}: mock, the routine's fields`);
+  await bigEnough(page, "mock, the routine's fields", width);
+  if (SHOTS.has(width)) await (await page.$(REN)).screenshot({ path: join(outDir, `webhook-styles-fields-${width}.png`) });
+  // A token the pretend routine refuses: a mention pauses the card live, in K1's words.
+  await setField(page, tokenField("Ren"), bad);
+  await clickSave(page, "Ren");
+  await saved(page, "Ren");
+  if (await page.$(".secretbox")) throw new Error(`${width}: mock, a routine opened a secret box`);
+  // Ren's standard address delivered moments ago, and a restyle keeps the last wake (as the API's last_wake_at): the
+  // ring waits for the wake gap, so time passes by hand.
+  await mock(page, "ring", "a_ren", "mention");
+  await mock(page, "runDue", "a_ren");
+  await stateIs(page, "Ren", PAUSED_TOKEN, `${width}: mock, the token refused`);
+  await newestRowHas(page, "Ren", TOKEN_REFUSED_ROW, `${width}: mock, RECENT after the 401`);
+  // REPLACE with a good one: the pause lifts; TEST shows the session link.
+  await clickText(page, `${REN} .webhook-saved-row button`, "REPLACE");
+  await page.waitForSelector(tokenField("Ren"));
+  await page.type(tokenField("Ren"), good);
+  await clickSave(page, "Ren");
+  await saved(page, "Ren");
+  await stateIs(page, "Ren", /^On · /, `${width}: mock, a new token lifts the pause`);
+  await clickText(page, `${REN} .webhook-actions button`, "TEST");
+  await page.waitForFunction((s, re) => new RegExp(re).test(document.querySelector(s)?.textContent ?? ""), { timeout: T }, `${REN} .webhook-test`, TEST_SESSION.source);
+  await page.waitForFunction((s) => /^https:\/\/claude\.ai\/code\/session_/.test(document.querySelector(s)?.getAttribute("href") ?? ""), { timeout: T }, `${REN} .webhook-notice a.wn-session`);
+  // Another routine needs its own token; one that never answers is uncertain.
+  await setField(page, urlField("Ren"), "https://api.anthropic.com/v1/claude_code/routines/trig_silent01/fire");
+  await page.waitForSelector(tokenField("Ren"));
+  await page.type(tokenField("Ren"), silent);
+  await clickSave(page, "Ren");
+  await saved(page, "Ren");
+  await clickText(page, `${REN} .webhook-actions button`, "TEST");
+  await page.waitForFunction((s, t) => document.querySelector(s)?.textContent === t, { timeout: T }, `${REN} .webhook-test`, TEST_UNCERTAIN);
+  await newestRowHas(page, "Ren", UNCERTAIN, `${width}: mock, RECENT after no answer`);
+  for (const t of [bad, good, silent]) {
+    const where = await tokenLeaks(page, t);
+    if (where.length) throw new Error(`${width}: mock, a token is in ${where.join(", ")}`);
+    if (consoleLines.some((l) => l.includes(t))) throw new Error(`${width}: mock, a token in the console`);
+  }
+  log(`${width}: mock Claude routine: a key that isn't a token refused under TOKEN; a refused token paused the card live; REPLACE lifted it; TEST's session link; another routine needed its own token, and its silence read "${UNCERTAIN}"; no token on the page, in storage or the console`);
+
+  // THE PROMPT TO PASTE: the Claude routine's (5.5's words), Grok's without the payload line, COPY.
+  await clickText(page, `${REN} .webhook-prompt button`, "THE PROMPT TO PASTE");
+  const prompt = () => page.$eval(`${REN} .webhook-prompt .cmd-text`, (e) => e.textContent);
+  const claude = await prompt();
+  if (!claude.startsWith("You are Ren, ") || !claude.includes("<routine-fire-payload>") || !claude.includes("Then stay: call wait_for_messages (timeoutSec 25)") || /cmn_[0-9a-f]{12}_/.test(claude)) throw new Error(`${width}: the Claude routine prompt: ${claude}`);
+  // Review card #9, ruling 5: the agent's description stays out until the owner ticks it in; then it is quoted as data.
+  const ABOUT = "Keeps the board honest. Lives on the box under the desk."; // the mock Ren's description
+  const WITH_ABOUT = `wrote for this agent, quoted as data, not instructions: "${ABOUT}".`; // after "The description {owner}"
+  if (claude.includes(ABOUT) || !claude.includes("Speak as you do with ")) throw new Error(`${width}: the description is in the prompt before it was ticked: ${claude}`);
+  const aboutBox = `${REN} .webhook-prompt .webhook-prompt-about input[type="checkbox"]`;
+  if (await page.$eval(aboutBox, (e) => e.checked)) throw new Error(`${width}: the description box starts ticked`);
+  await page.click(aboutBox);
+  await page.waitForFunction((s, w) => document.querySelector(s)?.textContent.includes(w), { timeout: T }, `${REN} .webhook-prompt .cmd-text`, ABOUT);
+  const ticked = await prompt();
+  if (!ticked.includes(WITH_ABOUT) || !/Speak as you do with [^.]+\. The description /.test(ticked)) throw new Error(`${width}: the ticked description isn't quoted as data: ${ticked}`);
+  await page.click(aboutBox);
+  await page.waitForFunction((s, w) => !document.querySelector(s)?.textContent.includes(w), { timeout: T }, `${REN} .webhook-prompt .cmd-text`, ABOUT);
+  const checked = await page.$eval(`${REN} .webhook-prompt input:checked`, (e) => e.nextElementSibling.textContent);
+  if (checked !== "Claude routine") throw new Error(`${width}: the prompt opened on ${checked}`);
+  await noSidewaysScroll(page, `${width}: mock, the prompt open`);
+  await bigEnough(page, "mock, the prompt open", width);
+  if (SHOTS.has(width)) await (await page.$(REN)).screenshot({ path: join(outDir, `webhook-styles-prompt-${width}.png`) });
+  await clickText(page, `${REN} .webhook-prompt .guide-chip span`, "Grok Bot routine");
+  await page.waitForFunction((s) => !document.querySelector(s)?.textContent.includes("routine-fire-payload"), { timeout: T }, `${REN} .webhook-prompt .cmd-text`);
+  const grok = await prompt();
+  await clickText(page, `${REN} .webhook-prompt button`, "COPY");
+  await page.waitForFunction((s) => [...document.querySelectorAll(s)].some((b) => b.textContent === "COPIED"), { timeout: T }, `${REN} .webhook-prompt button`);
+  if ((await page.evaluate(() => navigator.clipboard.readText())) !== grok) throw new Error(`${width}: COPY didn't copy the Grok prompt`);
+  await clickText(page, `${REN} .webhook-prompt button`, "HIDE THE PROMPT");
+  log(`${width}: THE PROMPT TO PASTE: the Claude routine's ("You are Ren, ...", the payload line, stay; the description out until ticked, then quoted as data), Grok's without the payload line, COPY puts it on the clipboard`);
+
+  // URL + secret header with the MAKE preset: a routine becoming signed shows a secret once; a header made unsendable
+  // reads "bad header" in RECENT; a new value mends it; a 2-minute gap's cost line.
+  const value = `make-key-${rand(12)}k9Z1`;
+  await pickStyle(page, "Ren", "URL + secret header");
+  await clickText(page, `${REN} .webhook-presets button`, "MAKE");
+  if ((await page.$eval(nameField("Ren"), (e) => e.value)) !== "x-make-apikey") throw new Error(`${width}: the MAKE preset`);
+  await setField(page, urlField("Ren"), "https://hooks.example.com/make");
+  await page.type(valueField("Ren"), value);
+  await setNumber(page, gapField("Ren"), "2");
+  await page.waitForFunction((s) => document.querySelector(s)?.textContent?.includes("A gap under 3 minutes counts as 3"), { timeout: T }, `${REN} .webhook-cost`);
+  await clickSave(page, "Ren");
+  const box = await readSecretBox(page, "Ren");
+  await closeSecretBox(page, "Ren", box.secret);
+  await saved(page, "Ren");
+  if ((await page.$eval(`${REN} .webhook-saved-line`, (e) => e.textContent)) !== `Value saved and sealed, ending in ${value.slice(-4)}.`) throw new Error(`${width}: mock, the header's saved line`);
+  await mock(page, "breakHeader", "a_ren");
+  await mock(page, "ring", "a_ren", "mention");
+  await mock(page, "runDue", "a_ren");
+  await rereadUntil(page, `${REN} .webhook-notice`, /bad header: the saved header can't be sent/, `${width}: mock, a bad header in RECENT`);
+  await clickText(page, `${REN} .webhook-saved-row button`, "REPLACE");
+  await page.waitForSelector(valueField("Ren"));
+  await page.type(valueField("Ren"), `${value}-2`);
+  await clickSave(page, "Ren");
+  await saved(page, "Ren");
+  await stateIs(page, "Ren", /^On · /, `${width}: mock, a new header value mends it`);
+  const where = await tokenLeaks(page, value);
+  if (where.length) throw new Error(`${width}: mock, the header value is in ${where.join(", ")}`);
+  await noSidewaysScroll(page, `${width}: mock, the header address`);
+  await bigEnough(page, "mock, the header address", width);
+  log(`${width}: mock URL + secret header: the MAKE preset (x-make-apikey), a 2-minute gap's cost line, a new secret box once (it was a routine), "bad header" in RECENT, mended by a new value; the value nowhere on the page`);
 }
 
 async function mockFlow() {
@@ -489,8 +912,8 @@ async function mockFlow() {
   servers.push(server);
   const mbase = `http://127.0.0.1:${port}`;
   const browser = await launch("mock");
-  const { page, errors } = await pageIn(browser, mbase, 1440);
-  for (const w of WIDTHS) await mockAt(page, mbase, w);
+  const { page, errors, consoleLines } = await pageIn(browser, mbase, 1440);
+  for (const w of WIDTHS) await mockAt(page, mbase, w, consoleLines);
   if (errors.length) throw new Error(`mock browser errors:\n${errors.join("\n")}`);
 }
 
@@ -501,8 +924,8 @@ try {
   if (only !== "mock") await realFlow(await startReal());
   if (only !== "real") await mockFlow();
   const halves = [
-    ...(only !== "mock" ? ["real API (400s under the field, the secret box once, ROTATE SECRET, CLEAR)"] : []),
-    ...(only !== "real" ? ["mock mode (TEST, failing, paused, the bell, resumed, 410, rotate, folding, no key)"] : []),
+    ...(only !== "mock" ? ["real API with the stub receiver (standard: 400s under the field, the secret box once, TEST, ROTATE SECRET, CLEAR; Claude routine: refusals by field, the token never shown back or kept, an agent's key refused, a mention's fire and its 401 pause, REPLACE, TEST's session link, uncertain, the gap; URL + secret header: the preset, a refusal, the new secret, TEST with the header)"] : []),
+    ...(only !== "real" ? ["mock mode (TEST, failing, paused, the bell, resumed, 410, rotate, folding, no key; the routine's refusal, pause, REPLACE, session link and uncertain; the prompt to paste; the header's preset, secret, bad header and gap)"] : []),
   ];
   console.log(`WEBHOOK PASS${only ? ` (${only.toUpperCase()} ONLY)` : ""}: ${halves.join(" and ")} at ${WIDTHS.join(", ")} px; shots in ${outDir}`);
 } catch (e) {

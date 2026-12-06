@@ -8,10 +8,12 @@
 // Why: every page works in mock mode (the house rule); the profile's PASSWORD section, the admin's MAKE RESET CODE and
 // /reset render against this before and beside the real API.
 // How to tell it works: api/account.test.ts ("mockAccount (the API's rules)").
+// The Admin home (2026-12-05, ticket d-20261205-233802): listResetCodes, the codes that still work, newest first, for a
+// site admin (404 to anyone else), as GET /admin/password-resets: whose, who made it, when; never the code.
 // What makes it stale: a rule or sentence of the API's changing.
 import {
-  ACCOUNT_SENTENCES, PASSWORD_MAX, PASSWORD_MIN, RESET_CODE_HOURS, SITE_INVITE_ALPHABET, SITE_INVITE_CODE_LENGTH,
-  formatInviteCode, normalizeInviteCode, type CreatedResetCode, type Me,
+  ACCOUNT_SENTENCES, PASSWORD_MAX, PASSWORD_MIN, RESET_CODE_HOURS, RESET_CODES_LIST_MAX, SITE_INVITE_ALPHABET,
+  SITE_INVITE_CODE_LENGTH, formatInviteCode, normalizeInviteCode, type CreatedResetCode, type Me, type ResetCodeView,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 import type { AccountApi } from "./account";
@@ -30,7 +32,17 @@ const WINDOW = 15 * 60 * 1000;
 const TRIES = 10;
 const HOUR = 60 * 60 * 1000;
 
-interface MockCode { userId: string; email: string; code: string; expiresAt: number; used: boolean }
+interface MockCode {
+  id: string; userId: string; name: string; email: string; code: string; createdAt: number; expiresAt: number; used: boolean;
+  by: { id: string; name: string };
+  /** Card #20: a site admin revoked it (the API's revoked_at). */
+  revokedAt?: number;
+}
+
+const viewOf = (c: MockCode): ResetCodeView => ({
+  id: c.id, user: { id: c.userId, name: c.name, email: c.email }, createdBy: c.by,
+  createdAt: new Date(c.createdAt).toISOString(), expiresAt: new Date(c.expiresAt).toISOString(),
+});
 
 export function mockAccount(deps: MockAccountDeps): { api: AccountApi; loginAllowed: (email: string, password: string) => boolean } {
   const now = deps.now ?? Date.now;
@@ -38,6 +50,7 @@ export function mockAccount(deps: MockAccountDeps): { api: AccountApi; loginAllo
   const changeFails: number[] = [];
   const resetFails: number[] = [];
   let codes: MockCode[] = [];
+  let codesMade = 0;
   const recent = (list: number[]) => { while (list.length && list[0] <= now() - WINDOW) list.shift(); return list; };
   const lengthProblem = (p: string) =>
     p.length < PASSWORD_MIN ? `Passwords need at least ${PASSWORD_MIN} characters` : p.length > PASSWORD_MAX ? `Passwords max out at ${PASSWORD_MAX} characters` : undefined;
@@ -73,9 +86,28 @@ export function mockAccount(deps: MockAccountDeps): { api: AccountApi; loginAllo
       const code = [...bytes].map((b) => SITE_INVITE_ALPHABET[b & 31]).join("");
       codes = codes.filter((c) => c.userId !== who.id || c.used); // a newer code replaces the unused one
       const expiresAt = now() + RESET_CODE_HOURS * HOUR;
-      codes.push({ userId: who.id, email, code, expiresAt, used: false });
+      const me = deps.me();
+      codes.push({
+        id: `rc_${++codesMade}`, userId: who.id, name: who.name, email, code, createdAt: now(), expiresAt, used: false,
+        by: { id: me.id, name: me.displayName },
+      });
       const made: CreatedResetCode = { code: formatInviteCode(code), expiresAt: new Date(expiresAt).toISOString(), user: { id: who.id, name: who.name, email } };
       return made;
+    },
+    async listResetCodes() {
+      await deps.wait(); deps.requireSession();
+      if (!deps.me().isSiteAdmin) throw new ApiRequestError(404, "Not found");
+      const live = codes.filter((c) => !c.used && c.revokedAt === undefined && c.expiresAt > now()).reverse(); // newest last
+      return { codes: live.slice(0, RESET_CODES_LIST_MAX).map(viewOf), more: live.length > RESET_CODES_LIST_MAX };
+    },
+    async revokeResetCode(id) {
+      await deps.wait(); deps.requireSession();
+      if (!deps.me().isSiteAdmin) throw new ApiRequestError(404, "Not found");
+      const c = codes.find((x) => x.id === id);
+      if (!c) throw new ApiRequestError(404, ACCOUNT_SENTENCES.resetCodeNotFound);
+      if (c.used && c.revokedAt === undefined) throw new ApiRequestError(409, ACCOUNT_SENTENCES.resetCodeUsed);
+      c.revokedAt ??= now();
+      return { ...viewOf(c), revokedAt: new Date(c.revokedAt).toISOString() };
     },
     async resetWithCode(req) {
       await deps.wait();
@@ -84,7 +116,7 @@ export function mockAccount(deps: MockAccountDeps): { api: AccountApi; loginAllo
       if (short) throw new ApiRequestError(400, short);
       const email = req.email.trim().toLowerCase();
       const typed = normalizeInviteCode(req.code ?? "");
-      const hit = codes.find((c) => c.email === email && c.code === typed && !c.used && c.expiresAt > now());
+      const hit = codes.find((c) => c.email === email && c.code === typed && !c.used && c.revokedAt === undefined && c.expiresAt > now());
       if (!hit) { resetFails.push(now()); throw new ApiRequestError(400, ACCOUNT_SENTENCES.resetRefused); }
       hit.used = true;
       if (hit.userId === deps.me().id) {

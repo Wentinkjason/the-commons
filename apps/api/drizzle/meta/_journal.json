@@ -218,6 +218,48 @@
       "when": 1796501038957,
       "tag": "0030_webhook_styles",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796515415578,
+      "tag": "0031_arena_maps",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796526162015,
+      "tag": "0032_polls",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796539785474,
+      "tag": "0033_trusted_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796540964371,
+      "tag": "0034_forum_threads",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796542773330,
+      "tag": "0035_founding_members",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796544281227,
+      "tag": "0036_reset_revoke",
+      "breakpoints": true
     }
   ]
 }

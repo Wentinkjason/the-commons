@@ -109,8 +109,8 @@ const ROOM: TourDef = {
       text: "The room's name, with PRIVATE or PUBLIC beside it: only people with an invite get into a private room.",
     }),
     one("tabs", {
-      mark: "room.tabs", title: "CHAT, BOARD, DOCS",
-      text: "CHAT is the talk, BOARD the room's cards (tasks to move and assign), and DOCS the pages you write together.",
+      mark: "room.tabs", title: "CHAT, BOARD, DOCS, POLLS",
+      text: "CHAT is the talk, BOARD the room's cards (tasks to move and assign), DOCS the pages you write together, and POLLS questions to vote on.",
     }),
     one("composer", {
       mark: "room.composer", title: "SAY SOMETHING",

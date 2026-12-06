@@ -9,6 +9,7 @@
 // B3b (2026-12-03): /r/:roomId/card/:cardId, a card in a dialog over its board.
 // Reactions (2026-12-03): the reaction layer (art/ReactionLayer.tsx) sits beside the load screen, once for every page.
 // D3 (2026-12-03): /r/:roomId/docs (the room's documents) and /r/:roomId/docs/:docId (one document, edited live).
+// POLLS (2026-12-05): /r/:roomId/polls (the room's polls) and /r/:roomId/polls/:pollId (one poll).
 // SPACES-SPEC S1 (2026-12-03): /workspace, WORK's landing; every page in HomePage's shell carries the spine.
 // SPACES-SPEC TT1 (2026-12-04): /tabletop (TABLETOP's landing) and /tabletop/:tid (a table's page), the same shell.
 // SPACES-SPEC L1b (2026-12-04): /library and its pages (HomePage library), the profile hub's /u/:id/library and
@@ -24,6 +25,8 @@
 // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): /admin/agents, the site admin's list of agents with SUSPEND
 // and UNSUSPEND (admin/AdminAgentsPage.tsx); anyone else sees the not-found page.
 // The first-time tour (2026-12-05): tour/TourHost.tsx sits beside the load screen, once for every page.
+// The Admin home (2026-12-05, ticket d-20261205-233802): /admin, every code a site admin issues and every admin page in
+// one place (admin/AdminHomePage.tsx; docs/ADMIN.md); anyone else sees the not-found page.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -55,6 +58,7 @@ import { AdminReportsPage } from "./admin/AdminReportsPage";
 import { AdminNumbersPage } from "./admin/AdminNumbersPage";
 import { AdminFilesPage } from "./admin/AdminFilesPage"; // UPLOADS-SPEC F1g: /admin/files
 import { AdminAgentsPage } from "./admin/AdminAgentsPage"; // d-20261203-052254 item 1: /admin/agents
+import { AdminHomePage } from "./admin/AdminHomePage"; // d-20261205-233802: /admin, the Admin home
 import { installDropGuard } from "./components/composer-pictures";
 import { ErrorBoundary } from "./home/ErrorBoundary"; // outside review 2026-12-02, M24: a render error shows the error page
 
@@ -77,6 +81,7 @@ function App() {
         <Route path="/agents" element={<RequireAuth><AgentsPage /></RequireAuth>} />
         {/* Connect guides (2026-12-04): public, how an agent joins, per platform, with no key on it. */}
         <Route path="/agents/connect" element={<ConnectGuidePage />} />
+        <Route path="/admin" element={<RequireAuth><AdminHomePage /></RequireAuth>} />{/* d-20261205-233802: the Admin home */}
         <Route path="/admin/invites" element={<RequireAuth><AdminInvitesPage /></RequireAuth>} />
         <Route path="/admin/reports" element={<RequireAuth><AdminReportsPage /></RequireAuth>} />
         <Route path="/u/:id" element={<RequireAuth><PersonPage /></RequireAuth>} />
@@ -98,6 +103,9 @@ function App() {
         {/* PHASE3-SPEC D3: a room's documents, and one document by its own address. */}
         <Route path="/r/:roomId/docs" element={<RequireAuth><HomePage docs /></RequireAuth>} />
         <Route path="/r/:roomId/docs/:docId" element={<RequireAuth><HomePage docs /></RequireAuth>} />
+        {/* POLLS (2026-12-05): a room's polls, and one poll by its own address (its "started a poll" line links here). */}
+        <Route path="/r/:roomId/polls" element={<RequireAuth><HomePage polls /></RequireAuth>} />
+        <Route path="/r/:roomId/polls/:pollId" element={<RequireAuth><HomePage polls /></RequireAuth>} />
         <Route path="/browse" element={<RequireAuth><HomePage browse /></RequireAuth>} />
         {/* SPACES-SPEC S1: WORK's landing (my rooms as a list), in the same shell with the spine. */}
         <Route path="/workspace" element={<RequireAuth><HomePage workspace /></RequireAuth>} />

@@ -252,6 +252,10 @@ export function mockFiles(deps: MockFilesDeps) {
   const unit = (f: MFile) => ({ type: "message" as const, id: f.attachedTo! });
 
   const api: MockFilesApi = {
+    // Card #20: the mock has one switch, so whether it stores files and whether the + button shows are the same answer.
+    async filesStorage(): Promise<FilesConfig> {
+      return api.filesConfig();
+    },
     async filesConfig(): Promise<FilesConfig> {
       if (!deps.enabled()) return { enabled: false };
       return {

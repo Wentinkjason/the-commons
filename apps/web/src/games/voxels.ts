@@ -233,9 +233,12 @@ const FACES: readonly { n: readonly [number, number, number]; corners: readonly 
 /**
  * One piece as one mesh: every cube face that no other cube of the piece covers, each a quad of two triangles in the
  * cube's colour. Hidden faces (between two cubes) are never drawn, so a piece is about half the triangles its cubes
- * would be one by one.
+ * would be one by one. Any cube with a centre will do (2026-12-05: the hex arena's figures, arena/arena3d-math.ts, pass
+ * their sprite's cubes with the palette letter in place of a tone).
  */
-export function mergedMesh(cubes: readonly ModelCube[], colourOf: (c: ModelCube) => readonly [number, number, number]): MergedMesh {
+export function mergedMesh<C extends { x: number; y: number; z: number } = ModelCube>(
+  cubes: readonly C[], colourOf: (c: C) => readonly [number, number, number],
+): MergedMesh {
   const have = new Set(cubes.map((c) => key(c.x, c.y, c.z)));
   const pos: number[] = [];
   const nor: number[] = [];

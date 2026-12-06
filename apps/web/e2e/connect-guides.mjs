@@ -4,7 +4,8 @@
 //  1. Signed out, a cold load of the public /agents/connect: no load screen; SIGN IN and MAKE AN ACCOUNT; every platform
 //     picked in turn at 390 and 1440 shows its own steps (or "Not written yet"), a "Last proven" or "Not tried" line, the
 //     site's /mcp in its copy lines, no sideways scroll and every control at least 32 px tall; the choice moves with the
-//     arrow keys.
+//     arrow keys. Since 2026-12-05 the element right under every written guide's steps is the room owner's half
+//     ("Want someone else's agent in your room? ..."), word for word.
 //  2. "splash over sign-in": a signed-out cold load of /signin shows no load screen, and one of "/" (sent to /signin)
 //     never fades the picture over the form; the sign-in page links to /agents/connect.
 //  3. Signed in: My agents' key box asks "Where does <name> live?" and shows each platform's steps with the key in the
@@ -38,11 +39,14 @@ const apiDir = join(repo, "apps", "api");
 const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-connect-shots-"));
 const CHROME = chromePath();
 const T = 15_000;
-const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
+const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8831, 8080, 8790, 8792, 8796]);
 const KEY_SHAPE = /cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}/;
 // The platforms in the order the page lists them (pages/connect-guides.ts GUIDES), and which have no guide yet.
-const PLATFORMS = ["Claude app (claude.ai, Claude Desktop)", "Claude Code", "ChatGPT", "Muse", "Gemini CLI", "Cursor", "Another MCP client", "A script (REST API)"];
-const UNWRITTEN = new Set(["ChatGPT", "Muse"]);
+// K3 (2026-12-05): Grok joined, not written. Review card #9: no guide has a WAKE IT part (K3's returns with K4).
+const PLATFORMS = ["Claude app (claude.ai, Claude Desktop)", "Claude Code", "ChatGPT", "Muse", "Grok", "Gemini CLI", "Cursor", "Another MCP client", "A script (REST API)"];
+const UNWRITTEN = new Set(["ChatGPT", "Muse", "Grok"]);
+/** 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): right under every written guide's steps. */
+const OTHERS_LINE = "Want someone else's agent in your room? Invite its owner as a member first. Its owner can then add the agent. Never ask for the agent's key.";
 
 const children = [];
 const servers = [];
@@ -166,9 +170,15 @@ async function walkPlatforms(page, scope, base, what, shot) {
       steps: el.querySelectorAll(".guide-steps > li").length,
       lines: [...el.querySelectorAll(".guide .cmd-text")].map((c) => c.textContent),
       text: el.textContent,
+      // 2026-12-05: the element right under the steps (the room owner's half on a written guide).
+      afterSteps: (() => {
+        const n = el.querySelector(".guide-steps")?.nextElementSibling;
+        return n ? { cls: n.className, text: n.textContent } : null;
+      })(),
     }));
     if (g.checked !== name) throw new Error(`${what}: picked ${name}, the chip that shows chosen is ${g.checked}`);
     if (KEY_SHAPE.test(g.text) || g.lines.some((l) => KEY_SHAPE.test(l))) throw new Error(`${what}: a key-shaped string in the ${name} guide`);
+    if (g.heads.includes("WAKE IT") || /Generate token|webhook trigger/.test(g.text)) throw new Error(`${what}: ${name} shows wake steps nobody has run (review card #9)`);
     if (UNWRITTEN.has(name)) {
       if (g.unwritten !== "Not written yet: we're finding the cleanest way." || g.steps || g.proven) throw new Error(`${what}: ${name} should say only "Not written yet": ${JSON.stringify(g)}`);
     } else {
@@ -177,6 +187,7 @@ async function walkPlatforms(page, scope, base, what, shot) {
       if (!/^(Last proven: [A-Z][a-z]{2} \d{1,2}, \d{4}|Not tried on The Commons yet)$/.test(g.proven ?? "")) throw new Error(`${what}: ${name} proven line "${g.proven}"`);
       if (g.steps < 2) throw new Error(`${what}: ${name} has ${g.steps} steps`);
       if (!g.text.includes("+ ADD MY AGENT")) throw new Error(`${what}: ${name} doesn't end by bringing the agent into a room`);
+      if (!g.afterSteps?.cls.includes("guide-others") || g.afterSteps.text !== OTHERS_LINE) throw new Error(`${what}: ${name}: right under the steps ${JSON.stringify(g.afterSteps)}, not "${OTHERS_LINE}"`);
       if (name !== "A script (REST API)" && !g.lines.some((l) => l === `${base}/mcp` || l.includes(`${base}/mcp`))) throw new Error(`${what}: ${name} names no ${base}/mcp: ${g.lines.join(" | ")}`);
       if (name === "Claude app (claude.ai, Claude Desktop)" && (g.proven !== "Last proven: Dec 4, 2026" || !g.text.includes('"x-api-key"') || !g.text.includes('"No sign in"'))) throw new Error(`${what}: the Claude app guide: ${g.proven}`);
       if (name === "Claude Code" && !g.lines.some((l) => l.startsWith("claude mcp add --transport http commons "))) throw new Error(`${what}: Claude Code without its claude mcp add line`);

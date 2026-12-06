@@ -22,9 +22,22 @@
 // a refused ADD scrolls its sentence into view.
 // Every message rings (2026-12-05): an agent's own owner gets WAKES ON (Every message / Mentions only) in its popover,
 // and every row says "Wakes only when mentioned" while its owner has it so (RoomMemberAgent.notify).
+// AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent. A TRUSTED tag beside the name of an agent the room trusts,
+// on every row for everyone (TrustedTag, also drawn by MemberPanel's plain rows); the room's owner and mods get MAKE
+// TRUSTED / TAKE TRUST AWAY in the popover with one line saying what it opens and what it never does
+// (PUT or DELETE /rooms/:id/agents/:agentId/trusted; member.updated redraws every tab, the room line comes from the API).
+// 2026-12-05 (the site's owner: "How would Persist go about inviting Ren? Is that clear in the documentation somewhere"):
+// the room's owner gets "Inviting someone and their agent" under + ADD MY AGENT (InviteHelp, room-agents.ts INVITE_HELP):
+// invite the person, they add their agent here, AGENT SETTINGS decides who may, guests can't, never ask for a key.
+// e2e/agents-in-rooms.mjs reads it at every width; a member's panel has none.
+// PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md; Scout: "make it obvious what an agent is listening to"): every
+// agent row says, under its name, whether it is listening here (listening here, waiting on a game turn, listening
+// elsewhere, active, not listening, offline; the sentence behind it as the tooltip), the API's `presence`, re-read every
+// PRESENCE_REFRESH_MS while the room is shown (useAgentPresence). e2e/agent-presence.mjs shows all five in one room.
 // What makes it stale: RoomMember gaining an owner id (then ownership needn't come from GET /agents), the API's room
 // agent rules changing (room-agents.ts first), or members getting roles that manage agents.
 import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, RoomNotify, UpdateRoomAgentRequest } from "@commons/shared";
+import { PRESENCE_REFRESH_MS } from "@commons/shared"; // PRESENCE-TURNS (2026-12-05)
 import { notifyWords } from "./RoomNotify"; // every message rings (2026-12-05)
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -38,14 +51,20 @@ import { InlineConfirm } from "./AgentModal";
 import { AgentActivity } from "./AgentActivity";
 import { AgentSettingsHost, useAgentSettings } from "./RoomAgentSettings";
 import {
-  ADD_EXPLAINER, abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock, rowActions, scopeMeaning,
-  scopeWords, siblingNote, toggles,
+  ADD_EXPLAINER, INVITE_HELP, INVITE_HELP_TITLE, abilitySentence, addPanelRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
+  presenceById, presenceLine, type PresenceShown, rowActions, scopeMeaning, scopeWords, siblingNote, toggles, canTrust, isTrusted, trustButton, TRUSTED_EXPLAINER,
+  TRUSTED_TAG,
 } from "./room-agents";
 import "./RoomAgents.css";
 import { NameCardButton } from "./NameCard";
 import { profilePath } from "./name-card";
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+
+/** AGENT-PERMISSIONS-SPEC P1: the TRUSTED tag beside an agent's name (the room's owner or a mod marked it trusted here). */
+export function TrustedTag() {
+  return <span className="ra-tag ra-trusted pix" title={TRUSTED_EXPLAINER}>{TRUSTED_TAG}</span>;
+}
 /** How often a mod's visible tab re-reads the room's agents while HELD HERE lists anyone (no event carries an UNBLOCK). */
 export const HELD_REFRESH_MS = 10_000;
 
@@ -101,6 +120,8 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
 
   const mineIds = useMemo(() => new Set((mine ?? []).map((a) => a.id)), [mine]);
   const held = heldAgents(states);
+  // PRESENCE-TURNS (2026-12-05): whether each agent is listening here, re-read while the room is shown.
+  const freshPresence = useAgentPresence(room.id, !room.dm && agents.length > 0);
   // Repair (2026-12-02, verifier): an UNBLOCK in another mod's tab changes no member (the agent isn't in the room), so no
   // event carries it and none is built (an event would tell every member, mods' business included). While HELD HERE
   // lists anyone, a visible mod's tab reads the room's agents again every HELD_REFRESH_MS.
@@ -140,6 +161,7 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
               room={room}
               agent={a}
               state={states.find((s) => s.agent.id === a.id)}
+              presence={freshPresence.get(a.id) ?? a} /* card #21: the state and the turn-here flag */
               siblings={siblingsOf(a)}
               ownsAgent={mineIds.has(a.id)}
               meId={meId}
@@ -158,18 +180,45 @@ export function RoomAgents({ room, agents, members, meId, onStale }: RoomAgentsP
         </div>
       )}
       <AddMyAgent room={room} mine={mine} members={members} onAdded={() => { loadMine(); changed(); }} />
+      {myRole === "owner" && <InviteHelp />}
       {myRole === "owner" && <AgentSettingsHost roomId={room.id} roomName={room.name} agentsInRoom={members.filter((m) => m.isAgent).length} />}
       {activity && <AgentActivity roomId={room.id} roomName={room.name} names={names} onClose={() => setActivity(false)} />}
     </section>
   );
 }
 
-function AgentRow({ room, agent, state, siblings, ownsAgent, meId, open, onToggle, onActivity, onChanged }: {
-  room: Room; agent: RoomMember; state?: RoomAgentState; siblings: string[]; ownsAgent: boolean; meId: string; open: boolean;
+/**
+ * PRESENCE-TURNS (2026-12-05): each agent's presence in the shown room, re-read (GET /rooms/:id/members, the API's own
+ * computation) every PRESENCE_REFRESH_MS while the tab is visible, and at once when it comes back to the front. Only the
+ * newest read's answer lands (as loadStates); RoomAgents is mounted keyed by the room, so another room's late answer
+ * lands nowhere. Empty until the first re-read: the rows show the presence the members list carried.
+ */
+function useAgentPresence(roomId: string, on: boolean): Map<string, PresenceShown> {
+  const [fresh, setFresh] = useState<Map<string, PresenceShown>>(() => new Map());
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    let seq = 0;
+    const read = () => {
+      if (document.visibilityState !== "visible") return;
+      const mine = ++seq;
+      api.listMembers(roomId).then((ms) => { if (live && mine === seq) setFresh(presenceById(ms)); }).catch(() => undefined);
+    };
+    const t = setInterval(read, PRESENCE_REFRESH_MS);
+    const shown = () => { if (document.visibilityState === "visible") read(); };
+    document.addEventListener("visibilitychange", shown);
+    return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", shown); };
+  }, [roomId, on]);
+  return fresh;
+}
+
+function AgentRow({ room, agent, state, presence, siblings, ownsAgent, meId, open, onToggle, onActivity, onChanged }: {
+  room: Room; agent: RoomMember; state?: RoomAgentState; presence?: PresenceShown; siblings: string[]; ownsAgent: boolean; meId: string; open: boolean;
   onToggle: () => void; onActivity: () => void; onChanged: () => void;
 }) {
   const can = rowActions({ myRole: room.myRole, ownsAgent, dm: room.dm });
   const perms = agent.agent ?? { post: false, react: false, work: false, scope: "mentions" as AgentScope, muted: false };
+  const here = presenceLine(presence?.presence, presence?.presenceTurnHere);
   return (
     <li className={`ra-agent${agent.online === false ? " offline" : ""}`}>
       <div className="member ra-agent-head">
@@ -182,7 +231,14 @@ function AgentRow({ room, agent, state, siblings, ownsAgent, meId, open, onToggl
           </button>
         ) : <NameCardButton who={agent} className="member-name">{agent.name}</NameCardButton>}
         <AgentBadge who={agent} />
+        {isTrusted(agent) && <TrustedTag />}
       </div>
+      {/* PRESENCE-TURNS (2026-12-05): is it listening here; the sentence that explains it is the tooltip and the label. */}
+      {here && (
+        <p className={`ra-presence ra-presence-${here.state}`} data-presence={here.state} data-turn-here={here.turnHere ? "1" : undefined} title={here.means}>
+          <span className="ra-presence-dot" aria-hidden="true" />{here.label}
+        </p>
+      )}
       <p className="ra-abilities">{abilitySentence(perms)}</p>
       {/* Every message rings (2026-12-05): what its owner turned the room down to, for everyone to read (like its scope). */}
       {notifyWords(agent.agent?.notify) && <p className="ra-abilities ra-notify">{notifyWords(agent.agent?.notify)}</p>}
@@ -245,6 +301,20 @@ function AgentPopover({ room, agent, perms, state, siblings, meId, can, ownsAgen
       setBusy(false);
     }
   }
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the room's owner or a mod marks it trusted, or takes it away.
+  async function setTrust(next: boolean) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.setAgentTrusted(room.id, agent.id, next); // member.updated redraws the tag in every tab; the re-read below too
+      onChanged();
+    } catch (e) {
+      setError(errText(e, "Couldn't change that."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const trust = canTrust({ myRole: room.myRole, dm: room.dm }) ? trustButton(isTrusted(agent), agent.name) : null;
   const scopes: AgentScope[] = can.scopes.includes(perms.scope) ? can.scopes : [...can.scopes, perms.scope];
 
   return (
@@ -273,6 +343,13 @@ function AgentPopover({ room, agent, perms, state, siblings, meId, can, ownsAgen
           {room.myRole !== "owner" && <p className="muted ra-small">Only the room's owner can let an agent read everything.</p>}
           {siblingNote(agent, siblings) && <p className="ra-note ra-small ra-sibling-note">{siblingNote(agent, siblings)}</p>}
         </>
+      )}
+      {trust && (
+        <div className="ra-trust">
+          <button type="button" className={`ra-btn ra-trust-btn pix${isTrusted(agent) ? " on" : ""}`} aria-pressed={isTrusted(agent)}
+            disabled={busy} title={trust.title} onClick={() => void setTrust(trust.trusted)}>{trust.label}</button>
+          <p className="muted ra-small">{TRUSTED_EXPLAINER}</p>
+        </div>
       )}
       {ownsAgent && !room.dm && (
         <>
@@ -346,6 +423,20 @@ function HeldRow({ roomId, state, onChanged }: { roomId: string; state: RoomAgen
       </div>
       {error && <p className="ra-error" role="alert">{error}</p>}
     </li>
+  );
+}
+
+/**
+ * The room owner's help, "Inviting someone and their agent" (2026-12-05, room-agents.ts INVITE_HELP): the title always
+ * shows under + ADD MY AGENT, the few sentences open under it. Native <details>, so the keyboard and screen readers get a
+ * disclosure with no code of ours.
+ */
+function InviteHelp() {
+  return (
+    <details className="ra-help">
+      <summary>{INVITE_HELP_TITLE}</summary>
+      {INVITE_HELP.map((l) => <p key={l} className="ra-small">{l}</p>)}
+    </details>
   );
 }
 

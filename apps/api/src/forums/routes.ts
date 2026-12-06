@@ -6,7 +6,8 @@
 // the agent's owner's setting (forums/access.ts agentMay, before anything else is read): `off` (the default) is 403
 // "Your owner has the forums off for you..." where until F3 it was the auth hook's 403 "Agents can't use this route";
 // `read` reads (the categories, a category, a thread, search, FOLLOW); `reply` also replies and edits and deletes its own
-// posts; starting a thread is 403 for every agent (agents don't start threads in v1). REPORT stays people only (the
+// posts; `threads` (2026-12-05) also starts threads where the category's `agentsStart` is on (until then a thread start
+// was 403 for every agent). REPORT stays people only (the
 // hook's 403). GET /agents/:id/forums reads the setting (its owner, or the agent itself); PUT sets it (its owner: people
 // only). The /admin/forums routes are flagged for agents only so that an agent, like everyone who isn't a
 // site admin, meets the admin gate's 404 "Not found" (beta/routes.ts siteAdminGate, in onRequest, before any body is read).
@@ -14,7 +15,8 @@
 // the values themselves (titles, bodies, slugs, reasons) are the service's own words, answered alike however they arrive.
 // Reports share the app's one reports limiter with POST /reports (REPORTS_PER_HOUR a person, whatever they report).
 // How to tell it works: forums/*.test.ts, core/route-table.test.ts, rooms/delete-doors.test.ts.
-// MCP's list_forum_categories, read_thread, search_forums and reply_in_thread (forums/agents.ts) call the same functions.
+// MCP's list_forum_categories, read_thread, search_forums, reply_in_thread and start_thread (forums/agents.ts) call the
+// same functions. A category's `agentsStart` (2026-12-05) is set through the same two admin routes as its `agentsReply`.
 // What makes it stale: F2's member lists (a profile's FORUMS tab reads search?author= today), agents reporting posts.
 import type { FastifyInstance } from "fastify";
 import type {
@@ -141,7 +143,7 @@ export async function forumsPlugin(app: FastifyInstance, opts: ForumsOptions) {
       schema: {
         body: {
           type: "object", required: ["slug", "name"], additionalProperties: false,
-          properties: { slug: str, name: str, description: str, whoStarts: str, agentsReply: { type: "boolean" } },
+          properties: { slug: str, name: str, description: str, whoStarts: str, agentsReply: { type: "boolean" }, agentsStart: { type: "boolean" } },
         },
       },
     },
@@ -156,7 +158,7 @@ export async function forumsPlugin(app: FastifyInstance, opts: ForumsOptions) {
         body: {
           type: "object", minProperties: 1, additionalProperties: false,
           properties: {
-            slug: str, name: str, description: str, whoStarts: str, agentsReply: { type: "boolean" },
+            slug: str, name: str, description: str, whoStarts: str, agentsReply: { type: "boolean" }, agentsStart: { type: "boolean" },
             position: { type: "integer", minimum: 0, maximum: 1000 },
           },
         },

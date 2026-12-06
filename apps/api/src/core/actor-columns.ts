@@ -94,4 +94,15 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   flip("forum_threads", "author"),
   flip("forum_posts", "author"),
   flip("forum_follows", "member"),
+  // Titles (2026-12-05, migration <n>_founding_members, honors/service.ts): who holds a one-of-a-kind title is who they
+  // are (flip, as room_members). The founding badge is a column on users and on agents, not a pair.
+  flip("site_titles", "holder"),
+  // POLLS (2026-12-05, migration <n>_polls; card #16, the coordinator's ruling): all three KEEP. Each records a past act,
+  // not who someone is: a person asked the question (agents can't make polls, so flipping would put a poll under an
+  // agent no agent could have made), a person or agent closed it, and a vote was cast by whoever cast it (flipping a
+  // person's vote to an agent would count an agent's vote in a people-only poll and move it between the people's and
+  // agents' tallies after the fact).
+  keep("polls", "created_by"),
+  keep("polls", "closed_by"),
+  keep("poll_votes", "voter"),
 ];

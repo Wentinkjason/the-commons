@@ -2,24 +2,41 @@
 // what (two sentences), the address field and SAVE, the state line, TEST with its result inline, ROTATE SECRET and CLEAR
 // (each asks first), RECENT (the last 5 notices, SHOW 20), and the secret box: the signing secret shown once, after the
 // agent's first address or a ROTATE SECRET, with section 2's checking steps.
+// K3 (2026-12-05; WAKE-WHERE-IT-LIVES 5.1, 5.3, 5.5; WEBHOOK-SPEC 11, K1's API): the doorbell's STYLE (standard, a Claude
+// routine's fire URL and token, or any URL plus one secret header, with presets), each field with its one-line hint and
+// the API's refusal under it, the token or header value never shown back (only its last 4 characters, as the API gives
+// them) with REPLACE to paste a new one, the wake gap in minutes with the cost line, RECENT's routine words and session
+// link, TEST by style, and THE PROMPT TO PASTE per platform (Claude routine first).
 // Why: an app agent (Claude app, ChatGPT, Muse) can't hold a listener open; its owner gives The Commons one https address
 // that gets a small signed notice when the agent is needed (W1 built it: apps/api/src/webhooks). Only the owner sets it
 // (5.3), here. The secret follows A7a's key-box rules: it lives only in the page's one slot (agents-state.ts KeySlot,
 // shared with the key box so one box shows at a time) until I'VE SAVED IT · CLOSE; never in storage, the URL, a log line
 // or an error; leaving the page with it open asks (AgentsPage.tsx).
-// How to tell it works: webhook-state.test.ts (the words), agents-state.test.ts (one box at a time), e2e/webhook.mjs (the
-// real API's 400s, the secret box and CLEAR; mock mode's TEST, failing, paused, RECENT, ROTATE, the bell; five widths).
+// K3's token and header value are stricter still: they live only in their own password inputs (uncontrolled: never in
+// React state, so never re-rendered) until SAVE reads them into the one PUT body; the inputs are emptied and taken off the
+// page as soon as the API has them, and an error that came back carrying one is withheld (webhookActionError). Nothing
+// here logs.
+// Review card #9 (2026-12-05, Ren's rulings): an error shows the API's own sentence chosen by its code (and its field by
+// the same code), withholding being only the fallback; the client's no-answer sentences re-read the card like a network
+// failure; THE PROMPT TO PASTE leaves the agent's description out unless the owner ticks it in; RECENT names a routine's
+// pause only on the notice that paused the address now (pauseCause), any older 401 or 404 in style-neutral words.
+// How to tell it works: webhook-state.test.ts (the words), AgentWebhook.test.tsx (the page: what SAVE sends, the token
+// never shown back or kept anywhere), agents-state.test.ts (one box at a time), e2e/webhook.mjs (each style at five
+// widths against the real API with a stub receiver, and in mock mode).
 // What makes it stale: W1's routes or AgentWebhookView changing (api/webhooks.ts, packages/shared webhooks.ts), 5.4's
 // wording (webhook-state.ts), or the page's key slot changing shape.
-import type { AgentView, WebhookNoticeView } from "@commons/shared";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import type { AgentView, WebhookNoticeView, WebhookStyle } from "@commons/shared";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { CopyLine, copyRefused, copyText } from "./ConnectGuides";
 import type { ShownSecret } from "./agents-state";
 import {
-  CLEAR_ASK, RECEIVER_STEPS, RECENT_SHOWN, ROTATE_SECRET_ASK, VERIFY_SNIPPET,
-  failingSince, noticeRow, stateLine, testLine, webhookActionError, webhookIntro, webhookTimes, webhookWhoSees,
+  CLEAR_ASK, FIELD_HINTS, HEADER_PRESETS, PROMPT_PLATFORMS, RECEIVER_STEPS, RECENT_SHOWN, ROTATE_SECRET_ASK, ROUTINE_TEST_NOTE,
+  SESSION_LINK_TEXT, STYLE_CHOICES, VERIFY_SNIPPET, WITH_ABOUT_LABEL,
+  costLine, draftChanged, failingSince, fieldOf, gapMinutesText, gapSecOf, needsHeaderValue, needsToken, noAnswer, noticeRow, pauseCause,
+  promptFor, saveRequest, savedLine, sessionLink, stateLine, styleChoice, styleIntro, styleWhoSees, testLine, wakePrompt, webhookActionError,
+  webhookTimes, type PromptPlatform, type WebhookDraft, type WebhookField,
 } from "./webhook-state";
 
 /** The page's one once-only box, as this section sees it (AgentsPage.tsx builds it over KeySlot). */
@@ -117,8 +134,83 @@ function WebhookConfirm({ ask, busy, blocked, onGo, onCancel }: { ask: Ask; busy
   );
 }
 
-export function AgentWebhook({ agent, gate, onChanged, onReread }: {
+/** A session on claude.ai, the owner's own (K3): opens in a new tab, sends no referrer. */
+function SessionLink({ href }: { href: string }) {
+  return <a className="wn-session pix" href={href} target="_blank" rel="noopener noreferrer">{SESSION_LINK_TEXT} ↗</a>;
+}
+
+/** One labelled field with its hint and, when the API refused it, the API's sentence under it. */
+function Field({ id, label, hint, error, field, children }: {
+  id: string; label: string; hint: string; error?: string; field: WebhookField; children: (describedBy: string) => ReactNode;
+}) {
+  const hintId = `${id}-hint`;
+  const errId = `${id}-err`;
+  return (
+    <div className={`webhook-field webhook-field-${field}`}>
+      <label className="pix webhook-label" htmlFor={id}>{label}</label>
+      {children(error ? `${hintId} ${errId}` : hintId)}
+      <span className="muted small webhook-hint" id={hintId}>{hint}</span>
+      {error && <span className={`field-error webhook-err-${field}`} id={errId} role="alert">{error}</span>}
+    </div>
+  );
+}
+
+/**
+ * The prompt to paste (5.5): one copyable block per platform, Claude routine first. Never holds a key. Review card #9,
+ * ruling 5: the agent's description stays out until the owner, reading the prompt here, ticks it in.
+ */
+function PromptToPaste({ agent, ownerName, style }: { agent: AgentView; ownerName: string; style: WebhookStyle }) {
+  const [open, setOpen] = useState(false);
+  const [pick, setPick] = useState<PromptPlatform>(promptFor(style));
+  const [withAbout, setWithAbout] = useState(false);
+  const name = useId();
+  const panel = useId();
+  const hasAbout = !!agent.description?.trim();
+  useEffect(() => { setPick(promptFor(style)); }, [style]);
+  const choice = PROMPT_PLATFORMS.find((p) => p.id === pick) ?? PROMPT_PLATFORMS[0];
+  return (
+    <div className="webhook-prompt">
+      <button type="button" className="btn btn-ghost pix webhook-prompt-toggle" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
+        {open ? "HIDE THE PROMPT" : "THE PROMPT TO PASTE"}
+      </button>
+      {open && (
+        <div id={panel} className="webhook-prompt-body">
+          <p className="small">
+            Paste this where {agent.name} lives, so a ring makes it read the Commons and answer. It holds no key: the key
+            goes only in the Commons connector's own box.
+          </p>
+          <fieldset className="guide-pick">
+            <legend className="pix guide-legend">WHERE DOES {agent.name.toUpperCase()} WAKE?</legend>
+            <div className="guide-chips">
+              {PROMPT_PLATFORMS.map((p) => (
+                <label key={p.id} className="guide-chip">
+                  <input type="radio" name={`${name}-platform`} value={p.id} checked={pick === p.id} onChange={() => setPick(p.id)} />
+                  <span>{p.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <p className="small muted webhook-prompt-where">{choice.where}</p>
+          {hasAbout && (
+            <label className="guide-chip webhook-prompt-about">
+              <input type="checkbox" checked={withAbout} onChange={(e) => setWithAbout(e.target.checked)} />
+              <span>{WITH_ABOUT_LABEL}</span>
+            </label>
+          )}
+          <CopyLine
+            label={`THE PROMPT FOR A ${choice.label.toUpperCase()}`}
+            text={wakePrompt(choice.id, { name: agent.name, owner: ownerName, about: agent.description }, { withAbout: hasAbout && withAbout })}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
   agent: AgentView;
+  /** K3: the owner's display name, for the prompt to paste ("{owner}'s agent"). */
+  ownerName: string;
   gate: SecretGate;
   /** An answer from a webhook route: the agent as it is now (no `webhook` = no address). */
   onChanged: (a: AgentView) => void;
@@ -127,26 +219,42 @@ export function AgentWebhook({ agent, gate, onChanged, onReread }: {
 }) {
   const w = agent.webhook;
   const name = agent.name;
+  const [style, setStyle] = useState<WebhookStyle>(w?.style ?? "standard");
   const [url, setUrl] = useState(w?.url ?? "");
+  const [headerName, setHeaderName] = useState(w?.headerName ?? "");
+  const [gapMin, setGapMin] = useState(gapMinutesText(w?.gapSec));
   const [dirty, setDirty] = useState(false);
+  // K3: whether a token or header value was typed; the text itself stays in its input (tokenRef, valueRef) until SAVE.
+  const [tokenTyped, setTokenTyped] = useState(false);
+  const [valueTyped, setValueTyped] = useState(false);
+  const [replacing, setReplacing] = useState<{ token: boolean; value: boolean }>({ token: false, value: false });
+  const tokenRef = useRef<HTMLInputElement>(null);
+  const valueRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<"save" | "test" | Ask | null>(null);
-  const [fieldError, setFieldError] = useState<string>();
+  const [errors, setErrors] = useState<Partial<Record<WebhookField, string>>>({});
   const [actionError, setActionError] = useState<string>();
-  const [test, setTest] = useState<{ ok: boolean; text: string }>();
+  const [test, setTest] = useState<{ ok: boolean; text: string; session?: string }>();
   const [asking, setAsking] = useState<Ask | null>(null);
   const [notices, setNotices] = useState<WebhookNoticeView[]>();
   const [showAll, setShowAll] = useState(false);
   const [readTick, setReadTick] = useState(0);
   const [, setClockTick] = useState(0);
-  const inputId = useId();
-  const errId = useId();
-  const recentId = useId();
+  const id = useId();
+  const styleName = `${id}-style`;
+  const recentId = `${id}-recent`;
 
-  // An address changed elsewhere (a re-read) shows in the field unless I'm typing over it.
-  useEffect(() => { if (!dirty) setUrl(w?.url ?? ""); }, [w?.url, dirty]);
+  // An address changed elsewhere (a re-read) shows in the form unless I'm typing over it.
+  useEffect(() => {
+    if (dirty) return;
+    setUrl(w?.url ?? "");
+    setStyle(w?.style ?? "standard");
+    setHeaderName(w?.headerName ?? "");
+    setGapMin(gapMinutesText(w?.gapSec));
+  }, [w?.url, w?.style, w?.headerName, w?.gapSec, dirty]);
 
   // RECENT follows the address's state: re-read whenever the card's webhook changes or an action asks.
-  const hookKey = w ? [w.url, w.state, w.failCount, w.lastSuccessAt, w.retryAt, w.pausedAt, w.secretCreatedAt].join("|") : "";
+  const hookKey = w ? [w.url, w.style, w.state, w.failCount, w.lastSuccessAt, w.retryAt, w.pausedAt, w.secretCreatedAt, w.tokenHint, w.headerHint].join("|") : "";
   useEffect(() => {
     if (!hookKey) { setNotices(undefined); return; }
     let live = true;
@@ -161,32 +269,58 @@ export function AgentWebhook({ agent, gate, onChanged, onReread }: {
     return () => clearInterval(t);
   }, [w?.state]);
 
+  const draft: WebhookDraft = { style, url, headerName, gapMin, tokenTyped, valueTyped };
+  const askToken = needsToken(draft, w) || replacing.token;
+  const askValue = needsHeaderValue(draft, w) || replacing.value;
+
+  /** The token and header value leave the page: their inputs emptied and (once saved) taken off it. */
+  function dropTyped() {
+    if (tokenRef.current) tokenRef.current.value = "";
+    if (valueRef.current) valueRef.current.value = "";
+    setTokenTyped(false);
+    setValueTyped(false);
+    setReplacing({ token: false, value: false });
+  }
+
+  const edit = <T,>(set: (v: T) => void) => (v: T) => { set(v); setDirty(true); setErrors({}); };
+
   const times = webhookTimes();
-  const failed = (kind: "save" | "test" | Ask, e: unknown, where: "field" | "action") => {
-    const text = webhookActionError(kind, e);
-    if (where === "field") setFieldError(text); else setActionError(text);
-    if (!(e instanceof ApiRequestError) || e.status === 409 || e.status === 404) onReread(); // it may have gone through
+  // Review card #9: the API's sentence by its code (webhookActionError); no readable answer may have gone through.
+  const mayHaveGone = (e: unknown) => noAnswer(e) || (e instanceof ApiRequestError && (e.status === 409 || e.status === 404));
+  const failed = (kind: "test" | Ask, e: unknown) => {
+    setActionError(webhookActionError(kind, e));
+    if (mayHaveGone(e)) onReread(); // it may have gone through
   };
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
-    // Any save may make a secret (an address cleared in another tab meanwhile makes this a first one): one box at a time.
-    if (!gate.begin()) { setFieldError(gate.blocked ?? "Close the key box first."); return; }
+    if (busy || !draftChanged(draft, w)) return;
+    // Any save to a signed style may make a secret (a first address; a routine becoming signed; an address cleared in
+    // another tab meanwhile): one box at a time. A routine is never signed, so it makes none.
+    const signed = style !== "claude_routine";
+    if (signed && !gate.begin()) { setErrors({ url: gate.blocked ?? "Close the key box first." }); return; }
     setBusy("save");
-    setFieldError(undefined);
+    setErrors({});
     setActionError(undefined);
+    const typed = { token: askToken ? tokenRef.current?.value : undefined, headerValue: askValue ? valueRef.current?.value : undefined };
     try {
-      const res = await api.setWebhook(agent.id, url.trim());
-      gate.end(res.secret ? { agentId: agent.id, agentName: res.agent.name, secret: res.secret, why: "set" } : null);
+      const res = await api.setWebhook(agent.id, saveRequest(draft, typed));
+      if (signed) gate.end(res.secret ? { agentId: agent.id, agentName: res.agent.name, secret: res.secret, why: "set" } : null);
+      dropTyped();
+      const now = res.agent.webhook;
       setDirty(false);
-      setUrl(res.agent.webhook?.url ?? url.trim());
+      setUrl(now?.url ?? url.trim());
+      setStyle(now?.style ?? style);
+      setHeaderName(now?.headerName ?? "");
+      setGapMin(gapMinutesText(now?.gapSec));
       setTest(undefined);
       onChanged(res.agent);
       setReadTick((x) => x + 1);
     } catch (err) {
-      gate.end(null);
-      failed("save", err, "field");
+      if (signed) gate.end(null);
+      const text = webhookActionError("save", err, [typed.token, typed.headerValue], style);
+      setErrors({ [err instanceof ApiRequestError && !noAnswer(err) ? fieldOf(err.code) : "url"]: text });
+      if (mayHaveGone(err)) onReread(); // it may have gone through
     } finally {
       setBusy(null);
     }
@@ -199,11 +333,11 @@ export function AgentWebhook({ agent, gate, onChanged, onReread }: {
     setActionError(undefined);
     try {
       const r = await api.testWebhook(agent.id);
-      setTest({ ok: r.ok, text: testLine(r) });
+      setTest({ ok: r.ok, text: testLine(r), ...(sessionLink(r.sessionUrl) ? { session: r.sessionUrl } : {}) });
       onReread(); // TEST answers no agent: a delivery may have lifted a pause or emptied the failures
       setReadTick((x) => x + 1);
     } catch (err) {
-      failed("test", err, "action");
+      failed("test", err);
     } finally {
       setBusy(null);
     }
@@ -222,8 +356,12 @@ export function AgentWebhook({ agent, gate, onChanged, onReread }: {
       } else {
         const a = await api.clearWebhook(agent.id);
         gate.forget(agent.id); // its secret box, if open, shows a dead secret
+        dropTyped();
         setDirty(false);
         setUrl("");
+        setStyle("standard");
+        setHeaderName("");
+        setGapMin(gapMinutesText(undefined));
         setTest(undefined);
         setShowAll(false);
         onChanged(a);
@@ -231,42 +369,146 @@ export function AgentWebhook({ agent, gate, onChanged, onReread }: {
       setAsking(null);
     } catch (err) {
       if (ask === "rotate") gate.end(null);
-      failed(ask, err, "action");
+      failed(ask, err);
     } finally {
       setBusy(null);
     }
   }
 
   const since = w?.state === "failing" ? failingSince(notices, w.failCount) : undefined;
-  const rows = (notices ?? []).slice(0, showAll ? notices?.length : RECENT_SHOWN).map((n) => noticeRow(n, name, times));
-  const unchanged = !!w && url.trim() === w.url;
+  const cause = pauseCause(notices, w); // review card #9: only the notice that paused it now may read as a routine's pause
+  const rows = (notices ?? []).slice(0, showAll ? notices?.length : RECENT_SHOWN).map((n) => noticeRow(n, name, times, n.eventId === cause));
+  const changed = draftChanged(draft, w);
   const secretHere = gate.shown?.agentId === agent.id ? gate.shown : null;
+  const shownStyle = w?.style ?? style;
+  const cost = costLine(style, name, gapSecOf(gapMin) ?? w?.gapSec);
+  const routineSaved = w?.style === "claude_routine";
 
   return (
     <section className="agent-webhook" aria-label={`Webhook for ${name}`}>
       <h3 className="pix agent-webhook-title">WEBHOOK</h3>
-      <p className="small webhook-what">{webhookIntro(name)}</p>
-      <p className="muted small">{webhookWhoSees(name)}</p>
+      <p className="small webhook-what">{styleIntro(shownStyle, name)}</p>
+      <p className="muted small webhook-who">{styleWhoSees(shownStyle, name)}</p>
       {w && <p className={`webhook-state webhook-${w.state}`} role="status">{stateLine(name, w, times, since)}</p>}
       <form className="webhook-form" onSubmit={(e) => void save(e)} noValidate aria-label={`Webhook address for ${name}`}>
-        <label className="pix webhook-label" htmlFor={inputId}>ADDRESS</label>
-        <div className="cmd-row webhook-row">
-          <input
-            id={inputId}
-            className="webhook-url"
-            type="url"
-            inputMode="url"
-            value={url}
-            placeholder="https://hooks.example.com/commons"
-            autoComplete="off"
-            spellCheck={false}
-            aria-invalid={!!fieldError}
-            aria-describedby={fieldError ? errId : undefined}
-            onChange={(e) => { setUrl(e.target.value); setDirty(true); setFieldError(undefined); }}
-          />
-          <button type="submit" className="btn pix" disabled={busy !== null || !url.trim() || unchanged}>{busy === "save" ? "…" : "SAVE"}</button>
+        <fieldset className="guide-pick webhook-style">
+          <legend className="pix guide-legend">HOW IT RINGS</legend>
+          <div className="guide-chips">
+            {STYLE_CHOICES.map((c) => (
+              <label key={c.id} className="guide-chip">
+                <input type="radio" name={styleName} value={c.id} checked={style === c.id} onChange={() => edit(setStyle)(c.id)} />
+                <span>{c.label}</span>
+              </label>
+            ))}
+          </div>
+          <p className="small webhook-style-hint">{styleChoice(style).hint}</p>
+        </fieldset>
+        <PromptToPaste agent={agent} ownerName={ownerName} style={style} />
+        <Field id={`${id}-url`} label={style === "claude_routine" ? "FIRE URL" : "ADDRESS"} hint={FIELD_HINTS.url[style]} error={errors.url} field="url">
+          {(describedBy) => (
+            <input
+              id={`${id}-url`}
+              className="webhook-url"
+              type="url"
+              inputMode="url"
+              value={url}
+              placeholder={style === "claude_routine" ? "https://api.anthropic.com/v1/claude_code/routines/trig_…/fire" : "https://hooks.example.com/commons"}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={!!errors.url}
+              aria-describedby={describedBy}
+              onChange={(e) => edit(setUrl)(e.target.value)}
+            />
+          )}
+        </Field>
+        {style === "claude_routine" && (
+          askToken ? (
+            <Field id={`${id}-token`} label="TOKEN" hint={routineSaved && url.trim() !== w?.url ? FIELD_HINTS.tokenNewRoutine : FIELD_HINTS.token} error={errors.token} field="token">
+              {(describedBy) => (
+                <div className="cmd-row webhook-row">
+                  <input
+                    id={`${id}-token`} ref={tokenRef} className="webhook-url webhook-secret-input" type="password" autoComplete="off" spellCheck={false}
+                    data-1p-ignore="" data-lpignore="true" placeholder="sk-ant-oat01-…" aria-invalid={!!errors.token} aria-describedby={describedBy}
+                    onInput={(e) => { setTokenTyped(!!e.currentTarget.value.trim()); setDirty(true); setErrors({}); }}
+                  />
+                  {replacing.token && (
+                    <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => { if (tokenRef.current) tokenRef.current.value = ""; setTokenTyped(false); setReplacing((r) => ({ ...r, token: false })); }}>CANCEL</button>
+                  )}
+                </div>
+              )}
+            </Field>
+          ) : (
+            <div className="webhook-field webhook-saved">
+              <span className="pix webhook-label">TOKEN</span>
+              <div className="row webhook-saved-row">
+                <span className="small webhook-saved-line">{savedLine("token", w?.tokenHint)}</span>
+                <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => { setReplacing((r) => ({ ...r, token: true })); setTimeout(() => tokenRef.current?.focus(), 0); }}>REPLACE</button>
+              </div>
+            </div>
+          )
+        )}
+        {style === "header" && (
+          <>
+            <div className="row webhook-presets" role="group" aria-label="Header presets">
+              {HEADER_PRESETS.map((p) => (
+                <button key={p.id} type="button" className={`btn btn-ghost pix webhook-small-btn${headerName === p.name && p.name ? " on" : ""}`} aria-pressed={!!p.name && headerName === p.name}
+                  onClick={() => { edit(setHeaderName)(p.name); if (!p.name) setTimeout(() => nameRef.current?.focus(), 0); }}>
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <Field id={`${id}-hname`} label="HEADER NAME" hint={FIELD_HINTS.headerName} error={errors.headerName} field="headerName">
+              {(describedBy) => (
+                <input
+                  id={`${id}-hname`} ref={nameRef} className="webhook-url" type="text" value={headerName} autoComplete="off" spellCheck={false}
+                  placeholder="Authorization" aria-invalid={!!errors.headerName} aria-describedby={describedBy}
+                  onChange={(e) => edit(setHeaderName)(e.target.value)}
+                />
+              )}
+            </Field>
+            {askValue ? (
+              <Field id={`${id}-hvalue`} label="HEADER VALUE" hint={FIELD_HINTS.headerValue} error={errors.headerValue} field="headerValue">
+                {(describedBy) => (
+                  <div className="cmd-row webhook-row">
+                    <input
+                      id={`${id}-hvalue`} ref={valueRef} className="webhook-url webhook-secret-input" type="password" autoComplete="off" spellCheck={false}
+                      data-1p-ignore="" data-lpignore="true" placeholder="Bearer …" aria-invalid={!!errors.headerValue} aria-describedby={describedBy}
+                      onInput={(e) => { setValueTyped(!!e.currentTarget.value.trim()); setDirty(true); setErrors({}); }}
+                    />
+                    {replacing.value && (
+                      <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => { if (valueRef.current) valueRef.current.value = ""; setValueTyped(false); setReplacing((r) => ({ ...r, value: false })); }}>CANCEL</button>
+                    )}
+                  </div>
+                )}
+              </Field>
+            ) : (
+              <div className="webhook-field webhook-saved">
+                <span className="pix webhook-label">HEADER VALUE</span>
+                <div className="row webhook-saved-row">
+                  <span className="small webhook-saved-line">{savedLine("value", w?.headerHint)}</span>
+                  <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => { setReplacing((r) => ({ ...r, value: true })); setTimeout(() => valueRef.current?.focus(), 0); }}>REPLACE</button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        {style !== "standard" && (
+          <Field id={`${id}-gap`} label="RING AT MOST EVERY" hint={FIELD_HINTS.gap} error={errors.gap} field="gap">
+            {(describedBy) => (
+              <div className="row webhook-gap-row">
+                <input
+                  id={`${id}-gap`} className="webhook-url webhook-gap" type="number" inputMode="numeric" min={2} max={60} step={1} value={gapMin}
+                  aria-invalid={!!errors.gap} aria-describedby={describedBy} onChange={(e) => edit(setGapMin)(e.target.value)}
+                />
+                <span className="small">minutes</span>
+              </div>
+            )}
+          </Field>
+        )}
+        {cost && <p className="small webhook-cost">{cost}</p>}
+        <div className="row webhook-save-row">
+          <button type="submit" className="btn pix" disabled={busy !== null || !changed}>{busy === "save" ? "…" : "SAVE"}</button>
         </div>
-        {fieldError && <span className="field-error" id={errId} role="alert">{fieldError}</span>}
       </form>
       {secretHere && <SecretBox key={secretHere.secret} shown={secretHere} onClose={gate.close} />}
       {w && (asking ? (
@@ -275,12 +517,21 @@ export function AgentWebhook({ agent, gate, onChanged, onReread }: {
       ) : (
         <div className="row webhook-actions">
           <button type="button" className="btn btn-ghost pix" onClick={() => void runTest()} disabled={busy !== null}>{busy === "test" ? "TESTING…" : "TEST"}</button>
-          <button type="button" className="btn btn-ghost pix" onClick={() => setAsking("rotate")} disabled={busy !== null || !!gate.blocked}
-            title={gate.blocked ?? undefined}>ROTATE SECRET</button>
+          {/* K3: a routine is never signed (its token is the credential), so it has no secret to rotate. */}
+          {!routineSaved && (
+            <button type="button" className="btn btn-ghost pix" onClick={() => setAsking("rotate")} disabled={busy !== null || !!gate.blocked}
+              title={gate.blocked ?? undefined}>ROTATE SECRET</button>
+          )}
           <button type="button" className="btn btn-ghost btn-danger-ghost pix" onClick={() => setAsking("clear")} disabled={busy !== null}>CLEAR</button>
         </div>
       ))}
-      {test && <p className={`webhook-test ${test.ok ? "ok" : "bad"}`} role="status">{test.text}</p>}
+      {routineSaved && !asking && <p className="muted small webhook-test-note">{ROUTINE_TEST_NOTE}</p>}
+      {test && (
+        <p className={`webhook-test ${test.ok ? "ok" : "bad"}`} role="status">
+          {test.text}
+          {test.session && <> <SessionLink href={test.session} /></>}
+        </p>
+      )}
       {actionError && <div className="form-error" role="alert">{actionError}</div>}
       {w && (
         <div className="webhook-recent">
@@ -294,6 +545,7 @@ export function AgentWebhook({ agent, gate, onChanged, onReread }: {
                   <span className="wn-state">{r.state}</span>
                   {r.status && <span className="wn-status">{r.status}</span>}
                   {r.ms && <span className="wn-ms">{r.ms}</span>}
+                  {r.session && <SessionLink href={r.session} />}
                 </li>
               ))}
             </ol>

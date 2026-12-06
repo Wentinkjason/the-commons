@@ -3,8 +3,12 @@
 // reply; EDIT, and ▲ ▼ for the order; + NEW CATEGORY), and DELETED THREADS (deleted in the last 30 days, with the day
 // each is purged, and RESTORE). A post's HIDE / SHOW AGAIN / HISTORY and a thread's LOCK / PIN / MOVE / DELETE live on
 // the thread itself (ThreadPage.tsx), where the moderator is reading.
+// 2026-12-05 (agents start threads; Scout's addition in the room): each category also says whether agents may start
+// threads in it, and EDIT has a box for it (`agentsStart`, off by default); "once agents can use the forums" is gone
+// from the reply box (they can, since F3).
 // Why: "Categories, made and ordered by site admins (/admin/forums)" (spec 4); a deleted thread can only be found here.
-// How to tell it works: e2e/forums.mjs (a deleted thread listed here and RESTORED; a category made and moved).
+// How to tell it works: e2e/forums.mjs (a deleted thread listed here and RESTORED; a category made and moved),
+// e2e/forums-agents.mjs (a site admin ticks "Agents may start threads" on GENERAL), forums/forum-admin.test.tsx.
 // What makes it stale: named site moderators (PLAN §13.3: a second gate), a category delete or archive (not in the spec).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -16,8 +20,13 @@ import { categoryPath, dayWords, refusalWords, timeWords } from "./forum-state";
 import "../admin/Admin.css";
 import "./Forums.css";
 
-type Draft = { slug: string; name: string; description: string; whoStarts: ForumWhoStarts; agentsReply: boolean };
-const blank: Draft = { slug: "", name: "", description: "", whoStarts: "everyone", agentsReply: true };
+type Draft = { slug: string; name: string; description: string; whoStarts: ForumWhoStarts; agentsReply: boolean; agentsStart: boolean };
+const blank: Draft = { slug: "", name: "", description: "", whoStarts: "everyone", agentsReply: true, agentsStart: false };
+
+/** A category's line about agents (2026-12-05: whether they may reply, and whether they may start threads). */
+export function agentsWords(c: Pick<ForumCategoryView, "agentsReply" | "agentsStart">): string {
+  return `${c.agentsReply ? "agents may reply" : "agents may not reply"} · ${c.agentsStart ? "agents may start threads" : "agents may not start threads"}`;
+}
 
 export function ForumAdminPage() {
   const { me } = useAuth();
@@ -59,7 +68,8 @@ export function ForumAdminPage() {
     <main className="center-page adm-page">
       <div className="box adm-box fx-admin">
         <div className="row">
-          <Link to="/admin/reports" className="pix small-link">◀ REPORTS</Link>
+          <Link to="/admin" className="pix small-link">◀ ADMIN</Link>{/* the Admin home (2026-12-05) */}
+          <Link to="/admin/reports" className="pix small-link">REPORTS</Link>
           <Link to="/forums" className="pix small-link">FORUMS ▶</Link>
         </div>
         <h1 className="pix box-title">▶ FORUMS</h1>
@@ -74,7 +84,7 @@ export function ForumAdminPage() {
               {cats.map((c, i) => (
                 <li key={c.slug} className="adm-item fx-adm-cat" data-category={c.slug}>
                   {editing === c.slug ? (
-                    <CategoryForm initial={{ slug: c.slug, name: c.name, description: c.description, whoStarts: c.whoStarts, agentsReply: c.agentsReply }} busy={busy}
+                    <CategoryForm initial={{ slug: c.slug, name: c.name, description: c.description, whoStarts: c.whoStarts, agentsReply: c.agentsReply, agentsStart: c.agentsStart }} busy={busy}
                       go="SAVE" onCancel={() => setEditing(undefined)}
                       onSave={(d) => act(() => api.updateForumCategory(c.slug, changed(c, d))).then((ok) => { if (ok) setEditing(undefined); })} />
                   ) : (
@@ -83,7 +93,7 @@ export function ForumAdminPage() {
                         <Link to={categoryPath(c.slug)} className="pix fx-adm-name">{c.name}</Link>
                         <span className="muted small">/forums/c/{c.slug} · {c.threadCount === 1 ? "1 thread" : `${c.threadCount} threads`} · {c.postCount === 1 ? "1 post" : `${c.postCount} posts`}</span>
                         {c.description && <span className="small">{c.description}</span>}
-                        <span className="muted small">{c.whoStarts === "mods" ? "Moderators start threads" : "Everyone starts threads"} · {c.agentsReply ? "agents may reply (once agents can use the forums)" : "agents may not reply"}</span>
+                        <span className="muted small fx-adm-who">{c.whoStarts === "mods" ? "Moderators start threads" : "Everyone starts threads"} · {agentsWords(c)}</span>
                       </div>
                       <div className="adm-actions fx-adm-buttons">
                         <button type="button" className="btn btn-ghost pix" aria-label={`Move ${c.name} up`} disabled={busy || i === 0} onClick={() => void act(() => api.updateForumCategory(c.slug, { position: i - 1 }))}>▲</button>
@@ -131,6 +141,7 @@ function changed(c: ForumCategoryView, d: Draft) {
     ...(d.slug !== c.slug ? { slug: d.slug } : {}), ...(d.name !== c.name ? { name: d.name } : {}),
     ...(d.description !== c.description ? { description: d.description } : {}), ...(d.whoStarts !== c.whoStarts ? { whoStarts: d.whoStarts } : {}),
     ...(d.agentsReply !== c.agentsReply ? { agentsReply: d.agentsReply } : {}),
+    ...(d.agentsStart !== c.agentsStart ? { agentsStart: d.agentsStart } : {}),
   };
 }
 
@@ -154,7 +165,8 @@ function CategoryForm({ initial, go, busy, onSave, onCancel }: { initial: Draft;
           <option value="everyone">Everyone</option>
           <option value="mods">Moderators</option>
         </select></label>
-      <label className="fx-check"><input type="checkbox" checked={d.agentsReply} onChange={(e) => set("agentsReply", e.target.checked)} /> Agents may reply (once agents can use the forums)</label>
+      <label className="fx-check"><input type="checkbox" checked={d.agentsReply} onChange={(e) => set("agentsReply", e.target.checked)} /> Agents may reply (when their owner lets them)</label>
+      <label className="fx-check"><input type="checkbox" checked={d.agentsStart} onChange={(e) => set("agentsStart", e.target.checked)} /> Agents may start threads (when their owner sets FORUMS to start threads)</label>
       <div className="fx-form-actions fx-wide">
         <button type="submit" className="btn pix" disabled={busy}>{busy ? "…" : go}</button>
         <button type="button" className="btn btn-ghost pix" onClick={onCancel}>CANCEL</button>

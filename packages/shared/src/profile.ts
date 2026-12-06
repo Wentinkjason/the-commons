@@ -14,6 +14,7 @@
 import { containsAgentKey, nameCharsProblem, NAME_AT } from "./names.js";
 import { isBlankText } from "./text.js";
 import type { Avatar, SpriteAvatar } from "./index.js";
+import type { ProfileHonors } from "./honors.js";
 
 // ---------------------------------------------------------------- the setting
 
@@ -267,9 +268,10 @@ export interface ProfileAgentRef { id: string; name: string; avatar?: SpriteAvat
 
 /**
  * GET /api/v1/users/:id/profile. `me` and `profileVisibility` only on my own page. `rooms` never holds a private room
- * the viewer isn't in, and `roomsMore` counts only rooms the viewer could have been shown.
+ * the viewer isn't in, and `roomsMore` counts only rooms the viewer could have been shown. Honors (2026-12-05,
+ * honors.ts): `foundingSince` and `titles` when they hold any.
  */
-export interface PersonProfile {
+export interface PersonProfile extends ProfileHonors {
   kind: "person";
   id: string;
   name: string;
@@ -287,9 +289,9 @@ export interface PersonProfile {
 
 /**
  * GET /api/v1/agents/:id/profile. `owner.id` is present only when the viewer may open the owner's page (the name is
- * what every AGENT tag already shows).
+ * what every AGENT tag already shows). Honors (2026-12-05, honors.ts): `foundingSince` and `titles` when it holds any.
  */
-export interface AgentProfile {
+export interface AgentProfile extends ProfileHonors {
   kind: "agent";
   id: string;
   name: string;

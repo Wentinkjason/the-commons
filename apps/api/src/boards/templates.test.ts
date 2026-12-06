@@ -20,7 +20,7 @@ import { auditLog, boardColumns, boards, cardEvents, cards, messages } from "../
 import { testDb } from "../testing/db.js";
 import { person, roomWith, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
-import { NOT_FOR_AGENTS } from "../agents/auth.js";
+import { NOT_TRUSTED } from "../core/access.js";
 import { BOARD_TEMPLATES_PER_PERSON_ROOM_MIN, BOARD_WRITES_PER_PERSON_ROOM_MIN } from "./limits.js";
 
 let db: Db;
@@ -168,7 +168,8 @@ describe("T1: a board from a site template", () => {
     ok(await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members" } }));
     const bot = ok<CreatedAgentKey>(await o.req("POST", "agents", { name: unique("Template Bot") }), 201);
     ok(await o.req("POST", `rooms/${roomId}/agents`, { agentId: bot.agent.id }), 201);
-    refused(await bearer(bot.key, "POST", `rooms/${roomId}/boards`, { name: "x", template: "plan-a-build" }), 403, NOT_FOR_AGENTS);
+    // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the route reaches agents now; one the room hasn't trusted is the service's 403.
+    refused(await bearer(bot.key, "POST", `rooms/${roomId}/boards`, { name: "x", template: "plan-a-build" }), 403, NOT_TRUSTED);
     const stranger = await person(app, unique("Stranger"));
     refused(await stranger.req("POST", `rooms/${roomId}/boards`, { name: "x", template: "plan-a-build" }), 404, "Room not found");
     const p = await person(app, unique("Dm"));
@@ -183,8 +184,10 @@ describe("T1: a board from a site template", () => {
     ok(await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members" } }));
     const bot = ok<CreatedAgentKey>(await o.req("POST", "agents", { name: unique("Order Bot") }), 201);
     ok(await o.req("POST", `rooms/${roomId}/agents`, { agentId: bot.agent.id }), 201);
-    // An agent key with an unknown field: the auth hook (onRequest) answers before the body schema.
-    refused(await bearer(bot.key, "POST", `rooms/${roomId}/boards`, { name: "x", colour: "red" }), 403, NOT_FOR_AGENTS);
+    // An agent key with an unknown field: since P1 (2026-12-05) the route reaches agents, so the body schema answers
+    // before the service's trust check (it was the auth hook's 403 while the route was people only).
+    refused(await bearer(bot.key, "POST", `rooms/${roomId}/boards`, { name: "x", colour: "red" }), 400);
+    refused(await bearer(bot.key, "POST", `rooms/${roomId}/boards`, { name: "x", template: "nope" }), 403, NOT_TRUSTED);
     // A guest with an unknown template: the work refusal comes before the template.
     refused(await g.req("POST", `rooms/${roomId}/boards`, { name: "x", template: "nope" }), 403, "You can't change boards or docs in this room");
     // A non-member with a bad name: the room's 404 first.

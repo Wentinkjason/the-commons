@@ -4,8 +4,11 @@
 // Why: one interface for both halves, as every slice does (client.ts). Every write answers the TableView (which carries
 // the arena), as T2a's table writes do, so the page takes one shape from a write and from `game.state`.
 // How to tell it works: api/arena.test.ts (paths and bodies); e2e/arena.mjs against the real API and in mock mode.
-// What makes it stale: a second map (START's body), campaigns, T2b's own seat controls (they share these two calls).
-import type { ArenaActRequest, ArenaMoveRequest, ArenaRead, RenameSeatRequest, TableView, TakeSeatRequest } from "@commons/shared";
+// 2026-12-05 (the arena contest): START's body carries the map picked (`map`, one of ARENA_MAP_KEYS).
+// What makes it stale: an editor or a level shelf, campaigns, T2b's own seat controls (they share these two calls).
+import type {
+  ArenaActRequest, ArenaMoveRequest, ArenaRead, ArenaStartRequest, RenameSeatRequest, TableView, TakeSeatRequest,
+} from "@commons/shared";
 
 export interface ArenaApi {
   /** POST /tables/:tid/seats: sit down (with a hero, optionally). */
@@ -14,8 +17,8 @@ export interface ArenaApi {
   updateMySeat(tid: string, req: RenameSeatRequest): Promise<TableView>;
   /** GET /tables/:tid/arena: the newest arena, its text board, the legal options, my hero. */
   getArena(tid: string): Promise<ArenaRead>;
-  /** POST /tables/:tid/arena: START (people only). */
-  startArena(tid: string): Promise<TableView>;
+  /** POST /tables/:tid/arena {map?}: START (people only), on the map picked (2026-12-05; left out, the Flooded Hall). */
+  startArena(tid: string, req?: ArenaStartRequest): Promise<TableView>;
   arenaMove(tid: string, req: ArenaMoveRequest): Promise<TableView>;
   arenaAct(tid: string, req: ArenaActRequest): Promise<TableView>;
   /** POST /tables/:tid/arena/end: END (the GM, the owner, a mod or who started it). */
@@ -31,7 +34,7 @@ export function httpArena(request: Requester): ArenaApi {
     takeSeat: (tid, req) => request("POST", `/tables/${enc(tid)}/seats`, req),
     updateMySeat: (tid, req) => request("PATCH", `/tables/${enc(tid)}/seats/me`, req),
     getArena: (tid) => request("GET", `/tables/${enc(tid)}/arena`),
-    startArena: (tid) => request("POST", `/tables/${enc(tid)}/arena`, {}),
+    startArena: (tid, req) => request("POST", `/tables/${enc(tid)}/arena`, req?.map ? { map: req.map } : {}),
     arenaMove: (tid, req) => request("POST", `/tables/${enc(tid)}/arena/move`, req),
     arenaAct: (tid, req) => request("POST", `/tables/${enc(tid)}/arena/act`, req),
     endArena: (tid) => request("POST", `/tables/${enc(tid)}/arena/end`, {}),

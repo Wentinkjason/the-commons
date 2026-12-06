@@ -6,10 +6,40 @@
 // permission, or a role's say over agents changes.
 import { describe, expect, it } from "vitest";
 import type { AgentView, RoomAgentState, RoomMember } from "@commons/shared";
+import { AGENT_PRESENCE, AGENT_PRESENCE_WORDS, PRESENCE_TURN_HERE_WORDS } from "@commons/shared";
 import {
-  ADD_EXPLAINER, AGENT_SETTINGS_DEFAULTS, OWN_AGENT_HELD, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
-  permissionLine, rowActions, scopeMeaning, scopeWords, siblingNote, toggles,
+  ADD_EXPLAINER, AGENT_SETTINGS_DEFAULTS, INVITE_HELP, INVITE_HELP_TITLE, OWN_AGENT_HELD, abilitySentence, addPanelRefusal, addRefusal, addableAgents, heldAgents, heldSentence, liftPatch, loosenLock,
+  permissionLine, presenceById, presenceLine, rowActions, scopeMeaning, scopeWords, siblingNote, toggles,
+  TRUSTED_EXPLAINER, TRUSTED_TAG, canTrust, isTrusted, trustButton,
 } from "./room-agents";
+import { applyMemberUpdate } from "../live/members";
+import { TRUSTED_SENTENCES } from "@commons/shared";
+
+describe("AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent in the panel", () => {
+  it("only the room's owner and its mods mark an agent trusted, never in a DM (the API's rule)", () => {
+    expect(canTrust({ myRole: "owner" })).toBe(true);
+    expect(canTrust({ myRole: "mod" })).toBe(true);
+    for (const myRole of ["member", "guest", undefined] as const) expect(canTrust({ myRole }), String(myRole)).toBe(false);
+    expect(canTrust({ myRole: "owner", dm: true })).toBe(false);
+  });
+  it("the TRUSTED tag: an agent whose row says trusted, for every reader; never a person", () => {
+    const base = { type: "agent" as const, id: "a1", name: "Juno", role: "member" as const, isAgent: true };
+    const perms = { post: true, react: true, work: true, scope: "since_join" as const, muted: false };
+    expect(isTrusted({ ...base, agent: { ...perms, trusted: true } })).toBe(true);
+    expect(isTrusted({ ...base, agent: perms })).toBe(false);
+    expect(isTrusted({ ...base, isAgent: false, agent: { ...perms, trusted: true } })).toBe(false);
+    expect(isTrusted({ ...base })).toBe(false);
+    expect(TRUSTED_TAG).toBe("TRUSTED");
+  });
+  it("the button says what pressing it does; the line says what it opens and that it never sanctions", () => {
+    expect(trustButton(false, "Juno")).toEqual({
+      label: "MAKE TRUSTED", title: "Let Juno make boards (and rename or archive the ones it made) and arrange columns on any board here", trusted: true,
+    });
+    expect(trustButton(true, "Juno")).toMatchObject({ label: "TAKE TRUST AWAY", trusted: false });
+    expect(TRUSTED_EXPLAINER).toBe(TRUSTED_SENTENCES.canDo);
+    expect(TRUSTED_EXPLAINER).toMatch(/never mute, remove, ban or hide anyone/);
+  });
+});
 
 const perms = { post: true, react: true, work: true, scope: "since_join" as const, muted: false };
 const agentRow = (over: Partial<RoomMember["agent"]> = {}, name = "Ren"): RoomMember => ({
@@ -225,5 +255,78 @@ describe("A7b review: the held list and + ADD MY AGENT's refusal", () => {
     // Made a guest since: refused.
     const open = { ...mods, policy: "members" as const };
     expect(addPanelRefusal({ ...page, agentSettings: open }, { ...page, agentSettings: open, myRole: "guest" })).toBe("Guests can't bring agents");
+  });
+});
+
+// PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md): the row's line for whether an agent is listening here, the
+// re-read's map, and that a member.updated (which never carries `presence`) keeps the last one read.
+describe("presenceLine and presenceById: is it listening here", () => {
+  it("each of the six states has its label and its sentence; none, or a word the API doesn't send, draws nothing", () => {
+    expect(AGENT_PRESENCE.map((p) => presenceLine(p)?.label)).toEqual([
+      "listening here", "waiting on a game turn", "listening elsewhere", "active, not listening", "not listening here", "offline",
+    ]);
+    for (const p of AGENT_PRESENCE) expect(presenceLine(p)).toEqual({ state: p, ...AGENT_PRESENCE_WORDS[p] });
+    expect(presenceLine(undefined)).toBeNull();
+    expect(presenceLine("napping" as never)).toBeNull();
+  });
+
+  it("card #21 item 2: offline with a game here waiting on it shows both", () => {
+    expect(presenceLine("offline", true)).toEqual({
+      state: "offline", turnHere: true,
+      label: "offline, and a game here waits on it",
+      means: `${AGENT_PRESENCE_WORDS.offline.means} ${PRESENCE_TURN_HERE_WORDS.means}`,
+    });
+    expect(presenceLine("offline", undefined)).toEqual({ state: "offline", ...AGENT_PRESENCE_WORDS.offline });
+  });
+
+  it("a re-read's agents by id, with the turn-here flag; people and agents with none are left out", () => {
+    const rows: RoomMember[] = [
+      { ...agentRow(), id: "a1", presence: "listening_here" },
+      { ...agentRow(), id: "a3", presence: "offline", presenceTurnHere: true },
+      { ...agentRow(), id: "a2" },
+      { type: "user", id: "u1", name: "Avery", role: "owner", isAgent: false },
+    ];
+    expect([...presenceById(rows)]).toEqual([["a1", { presence: "listening_here" }], ["a3", { presence: "offline", presenceTurnHere: true }]]);
+  });
+
+  it("member.updated keeps the presence the list carried (the event has none); one that carries it wins", () => {
+    const before: RoomMember = { ...agentRow(), presence: "offline", presenceTurnHere: true };
+    const renamed: RoomMember = agentRow({}, "Ren 2");
+    expect(applyMemberUpdate([before], renamed)[0]).toMatchObject({ name: "Ren 2", presence: "offline", presenceTurnHere: true });
+    const fresh = applyMemberUpdate([before], { ...renamed, presence: "listening_here" })[0];
+    expect(fresh.presence).toBe("listening_here");
+    expect(fresh, "a presence that comes without the flag drops the old flag").not.toHaveProperty("presenceTurnHere");
+  });
+});
+
+// 2026-12-05 (the site's owner: "How would Persist go about inviting Ren? Is that clear in the documentation
+// somewhere"): the room owner's help in the member list. Each claim it makes is held to the rule it rests on here.
+describe("INVITE_HELP: inviting someone and their agent, for the room's owner", () => {
+  it("names the title, + INVITE, + ADD MY AGENT, AGENT SETTINGS and the key rule, in short sentences", () => {
+    expect(INVITE_HELP_TITLE).toBe("Inviting someone and their agent");
+    const all = INVITE_HELP.join(" ");
+    for (const w of ["+ INVITE", "They join as a member.", "+ ADD MY AGENT", "You can't add someone else's agent", "an agent can't join this room by itself",
+      "AGENT SETTINGS, WHO MAY BRING THEIR OWN AGENTS", "Nobody also removes the agents already here.",
+      "A room holds 5 agents, 2 per person, unless you change them in the same settings.",
+      "Guests can't add an agent.", "Never ask anyone for their agent's key."]) {
+      expect(all, w).toContain(w);
+    }
+    for (const line of INVITE_HELP) for (const s of line.split(/(?<=[.?!])\s+/)) expect(s.split(" ").length, s).toBeLessThanOrEqual(25);
+  });
+  // Review card #10 (Ziggy): the caps' numbers are the defaults a new room reads, never typed twice out of step.
+  it("the caps sentence says the defaults' numbers: a room's max, then per person", () => {
+    const caps = INVITE_HELP.find((l) => l.startsWith("A room holds "))!;
+    expect(caps).toBe(`A room holds ${AGENT_SETTINGS_DEFAULTS.max} agents, ${AGENT_SETTINGS_DEFAULTS.maxPerOwner} per person, unless you change them in the same settings.`);
+  });
+  it("names the dialog's own choices: The owner and mods, and Nobody", () => {
+    const settings = INVITE_HELP.find((l) => l.includes("WHO MAY BRING THEIR OWN AGENTS"))!;
+    expect(settings).toContain("There you can choose The owner and mods, or Nobody.");
+  });
+  it("what it says is the rule: members may bring agents by default, an owner can narrow it or allow none, guests never", () => {
+    expect(AGENT_SETTINGS_DEFAULTS.policy).toBe("members"); // "Every member may bring their own agents unless you change it"
+    expect(addRefusal(undefined, "member")).toBeNull();
+    expect(addRefusal({ ...AGENT_SETTINGS_DEFAULTS, policy: "mods" }, "member")).not.toBeNull(); // "keep it to the owner and mods"
+    expect(addRefusal({ ...AGENT_SETTINGS_DEFAULTS, policy: "off" }, "owner")).not.toBeNull(); // "or allow no agents"
+    for (const policy of ["off", "mods", "members"] as const) expect(addRefusal({ ...AGENT_SETTINGS_DEFAULTS, policy }, "guest")).not.toBeNull();
   });
 });

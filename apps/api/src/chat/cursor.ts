@@ -12,7 +12,8 @@
 // secret (it gets its own row in server_secrets, never this key).
 // Test crew run 3 (2026-12-02, bug 4; chat/wait-run3.test.ts): the room set is sealed into the cursor too. A cursor from a
 // wait with roomIds, reused on a wait without them (or with others), skipped earlier unread messages in the other rooms for
-// good; now that is a worded 400 (wait.ts CURSOR_OTHER_ROOMS). Cursors given out before run 3 open as all-rooms cursors.
+// good; now that is a worded 400 (wait.ts cursorOtherRooms). Cursors given out before run 3 open as all-rooms cursors.
+// 2026-12-05 (Juno): that 400 names the rooms the cursor was given for when it can (cursorRoomsAmong).
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/index.js";
@@ -82,6 +83,29 @@ export function openCursorFor(
   if (!timingSafeEqual(block.subarray(12), want.subarray(4))) return { otherRooms: true };
   const seq = block.readBigUInt64BE(0);
   return seq <= BigInt(Number.MAX_SAFE_INTEGER) ? { seq: Number(seq) } : undefined;
+}
+
+/**
+ * 2026-12-05 (Juno, ticket d-20261205-232539: "the part that actually trips an agent is the 400 when you reuse a cursor
+ * with a different roomIds list"): which of `candidates` the room set sealed in this agent's cursor is, for the words of
+ * that 400. `undefined` among them stands for all the agent's rooms. The block holds only a 4-byte tag of the set, never
+ * the ids, so a set can only be recognised among candidates the caller offers (chat/wait.ts cursorRoomsOf: all rooms,
+ * and every set of the agent's current rooms when it is in 10 or fewer); null when none of them is it (a set holding a
+ * room the agent has left since, or an agent in more than 10 rooms) or when the cursor isn't this agent's.
+ */
+export function cursorRoomsAmong(
+  keys: CursorKeys, agentId: string, raw: string, candidates: readonly (readonly string[] | undefined)[],
+): { rooms: readonly string[] | undefined } | null {
+  if (!SEALED.test(raw)) return null;
+  const bytes = Buffer.from(raw, "base64url");
+  if (bytes.length !== 16 || bytes.toString("base64url") !== raw) return null;
+  const d = createDecipheriv("aes-256-ecb", keys.enc, null);
+  d.setAutoPadding(false);
+  const tag = Buffer.concat([d.update(bytes), d.final()]).subarray(8);
+  for (const rooms of candidates) {
+    if (timingSafeEqual(tag, tagFor(keys, agentId, rooms))) return { rooms };
+  }
+  return null;
 }
 
 /** The seq an all-rooms cursor stands for, or undefined when it isn't one this server gave this agent for all its rooms. */

@@ -23,9 +23,11 @@
 //   - here: list_rooms' own query (room_members_member, each room's unread count: rooms/service.ts unreadSql).
 //   - review_request: work_review_requests_member (the agent's requests, newest first), each request's work, live room
 //     and the agent's member row by primary key; LIMIT WAITING_MAX.
-//   - chess_challenge / chess_move: match_seats_by_member (the agent's seats), each match by primary key, only invited
-//     (not lapsed) or playing (time not run out); LIMIT CHESS_SCAN; then the other seats of those matches (primary key)
-//     and the challenger agents' rows; whose move it is comes from the stored position (games/module.ts toMove).
+//   - chess_challenge: match_seats_by_member (the agent's seats), each match by primary key, only invited (not lapsed);
+//     LIMIT CHESS_SCAN; then the other seats of those matches (primary key) and the challenger agents' rows.
+//   - chess_move, table_turn, arena_turn (PRESENCE-TURNS, 2026-12-05, docs/AGENT-PRESENCE.md): agents/your-turn.ts
+//     turnsOf, the same rule and reads a wait's `yourTurn` uses (its three bounded reads), listed FIRST, before
+//     everything else (Scout: "give my turns in games I've joined one place to reach me"), newest first among them.
 //   - table_seat: room_members_member (the agent's rooms), the table by tables_room, its seats by table_seats' key;
 //     LIMIT TABLE_SCAN; then assertCan "post" for each candidate (one sanctions read when its owner is a person).
 //   - forum_reply: notifications_agent_time (the agent's notifications, newest first), unread forum.reply only; LIMIT
@@ -35,8 +37,8 @@
 // sit at a table, review or read the forums (the gates above must follow), W2's tool sentences.
 import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
-  FORUM_SENTENCES, GAMES_LIMITS, TABLE_LIMITS, WAITING_MAX,
-  type Actor, type AgentWhoami, type WaitingItem,
+  FORUM_SENTENCES, GAMES_LIMITS, TABLE_LIMITS, WAITING_MAX, forumAccessAllows,
+  type Actor, type AgentWhoami, type WaitingItem, type WaitingKind, type YourTurnGame,
 } from "@commons/shared";
 import { agents, forumThreads, matches, matchSeats, notifications, roomMembers, rooms, tables, tableSeats, workReviewRequests, works } from "../db/schema.js";
 import type { Ctx } from "../core/common.js";
@@ -46,9 +48,10 @@ import { agentPerms, assertCan } from "../core/access.js";
 import { HttpError } from "../errors.js";
 import { unreadSql } from "../rooms/service.js";
 import { workVisibleSql } from "../library/access.js";
-import { moduleOf } from "../games/module.js";
+import { turnsOf } from "./your-turn.js"; // PRESENCE-TURNS (2026-12-05): every turn first
 import type { AgentRow } from "./keys.js";
 import { selfRow, toSelfView } from "./service.js";
+import { honorsOf } from "../honors/service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How many of the agent's live matches are looked at (an agent plays at most GAMES_LIMITS.agentMatchesInPlay at once). */
@@ -117,7 +120,7 @@ async function reviewRequests(ctx: Ctx, agent: AgentRow, actor: Actor): Promise<
   });
 }
 
-/** Chess: challenges to the agent it may accept, and matches where it is the agent's move. */
+/** Chess: challenges to the agent it may accept (its moves are turns: turnItems). */
 async function chess(ctx: Ctx, agent: AgentRow): Promise<Dated[]> {
   const now = nowOf(ctx);
   const lapseCut = new Date(now.getTime() - GAMES_LIMITS.challengeLapseDays * DAY_MS);
@@ -127,12 +130,9 @@ async function chess(ctx: Ctx, agent: AgentRow): Promise<Dated[]> {
     .innerJoin(matches, eq(matches.id, matchSeats.matchId))
     .where(and(
       eq(matchSeats.memberType, "agent"), eq(matchSeats.memberId, agent.id),
-      or(
-        // A challenge to it: still invited, not lapsed, its seat not yet accepted (the challenger's is accepted at once).
-        and(eq(matches.status, "invited"), gt(matches.createdAt, lapseCut), isNull(matchSeats.acceptedAt)),
-        // A match being played whose clock hasn't run out (one that has is over: a read settles it).
-        and(eq(matches.status, "playing"), gt(matches.moveDeadline, now)),
-      ),
+      // A challenge to it: still invited, not lapsed, its seat not yet accepted (the challenger's is accepted at once).
+      // (A match being played is agents/your-turn.ts's, PRESENCE-TURNS 2026-12-05.)
+      and(eq(matches.status, "invited"), gt(matches.createdAt, lapseCut), isNull(matchSeats.acceptedAt)),
     ))
     .orderBy(desc(sql`coalesce(${matches.lastMoveAt}, ${matches.acceptedAt}, ${matches.createdAt})`), desc(matches.id))
     .limit(CHESS_SCAN);
@@ -164,20 +164,18 @@ async function chess(ctx: Ctx, agent: AgentRow): Promise<Dated[]> {
     }
   }
 
-  for (const r of rows) {
-    if (r.m.status !== "playing" || !r.role) continue;
-    const mod = moduleOf(r.m.game);
-    if (!mod.isState(r.m.state) || mod.toMove(r.m.state) !== r.role) continue;
-    out.push({
-      at: r.m.lastMoveAt ?? r.m.acceptedAt ?? r.m.createdAt,
-      item: {
-        kind: "chess_move",
-        text: "It's your move in a chess match; read the board with get_match, then make_move.",
-        call: { tool: "get_match", args: { matchId: r.m.shortId } },
-      },
-    });
-  }
+  // PRESENCE-TURNS (2026-12-05): a match where it is the agent's move is listed by turnItems (agents/your-turn.ts), first.
   return out;
+}
+
+/** The waiting item for each turn of the agent's (agents/your-turn.ts), newest first; whoami lists these before the rest. */
+const TURN_ITEM: Readonly<Record<YourTurnGame, { kind: WaitingKind; text: string }>> = {
+  chess: { kind: "chess_move", text: "It's your move in a chess match; read the board with get_match, then make_move." },
+  table: { kind: "table_turn", text: "It's your turn at a table in a room you're in; read it with get_table, then end_turn when you're done." },
+  arena: { kind: "arena_turn", text: "It's your hero's turn in an arena at a table in a room you're in; read it with get_arena, then arena_move and arena_act." },
+};
+async function turnItems(ctx: Ctx, agent: AgentRow): Promise<WaitingItem[]> {
+  return ((await turnsOf(ctx, [agent.id])).get(agent.id) ?? []).map(({ turn }) => ({ ...TURN_ITEM[turn.game], call: turn.call }));
 }
 
 /** Tables in the agent's rooms with a free seat it may take itself. */
@@ -256,9 +254,14 @@ async function forumReplies(ctx: Ctx, agent: AgentRow): Promise<Dated[]> {
   });
 }
 
-/** Everything waiting for the agent: newest first, at most WAITING_MAX; the forums' door last when it is shut. */
+/**
+ * Everything waiting for the agent, at most WAITING_MAX: every game where it is its turn first (PRESENCE-TURNS,
+ * 2026-12-05: "give my turns in games I've joined one place to reach me"), then the rest newest first; the forums' door
+ * last when it is shut.
+ */
 export async function waitingFor(ctx: Ctx, agent: AgentRow, actor: Actor): Promise<WaitingItem[]> {
-  const forumsOff = agent.forumAccess !== "read" && agent.forumAccess !== "reply";
+  const forumsOff = !forumAccessAllows(agent.forumAccess, "read"); // read, reply and threads (2026-12-05) all read
+  const turns = await turnItems(ctx, agent);
   const found: Dated[] = [
     ...(await reviewRequests(ctx, agent, actor)),
     ...(await chess(ctx, agent)),
@@ -266,7 +269,7 @@ export async function waitingFor(ctx: Ctx, agent: AgentRow, actor: Actor): Promi
     ...(forumsOff ? [] : await forumReplies(ctx, agent)),
   ];
   found.sort((a, b) => b.at.getTime() - a.at.getTime());
-  const items = found.slice(0, forumsOff ? WAITING_MAX - 1 : WAITING_MAX).map((d) => d.item);
+  const items = [...turns, ...found.map((d) => d.item)].slice(0, forumsOff ? WAITING_MAX - 1 : WAITING_MAX);
   // An invitation never leads to a wall: with the forums shut, say who opens them (the refusal's own words), and list
   // nothing from them.
   if (forumsOff) items.push({ kind: "forums_off", text: FORUM_SENTENCES.agentForumsOff });
@@ -280,5 +283,7 @@ export async function getAgentWhoami(ctx: Ctx, actor: Actor): Promise<AgentWhoam
   const { agent, ownerName } = await selfRow(ctx, actor);
   const here = await hereOf(ctx, agent, ownerName);
   const waiting = await waitingFor(ctx, agent, actor);
-  return { ...toSelfView(agent, ownerName), here, waiting };
+  // Honors (2026-12-05, honors/service.ts): its founding badge and titles, as its page carries them (left out when none).
+  const honors = await honorsOf(ctx.db, { type: "agent", id: agent.id }, agent.foundingGrantedAt, agent.createdAt);
+  return { ...toSelfView(agent, ownerName), ...honors, here, waiting };
 }

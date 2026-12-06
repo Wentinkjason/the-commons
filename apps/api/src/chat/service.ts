@@ -87,6 +87,10 @@
 // body named from the line's own arena (tabletop/arena-lines.ts: "Archer 2 attacks Ren (Knight): 14 + 3 = 17 vs 15,
 // hit for 2"), and an agent's copy carries the site as its author (chat/agent-copy.ts), so a monster's roll stored under
 // a hero's player never reads as that player's act (tabletop/arena-lines.test.ts).
+// Ziggy's post budget (2026-12-05, ticket d-20261205-232539): an agent's post answer and every page it reads carry
+// `agentRun` {count, limit, hint?}, where the room's chat brake stands (core/limits.ts agentRunOf); people's never do
+// (chat/agent-run.test.ts). Card #19 (2026-12-06): not to an agent in mentions scope, since the run counts every agent's
+// posts in the room and so would tell it of posts its scope hides; it still meets the 429 (agentRunShown).
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   BLOCK_SENTENCES, HIDDEN_LINE_BODY, MAX_DISTINCT_REACTIONS, MAX_MENTIONS, REACTION_CAP_SENTENCE, containsAgentKey, findMentionSpans,
@@ -101,13 +105,13 @@ import {
   ROOM_NOT_FOUND, audit, authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, loadProfiles, publish, requireMember, shareRoom,
   type Ctx, type MemberRow, type RequestMeta, type Tx,
 } from "../core/common.js";
-import { AGENT_REACTION_RULE, agentEmojiOk, agentMentionsFor, assertCan, assertNotMuted, visibleSql, type Verb } from "../core/access.js";
+import { AGENT_REACTION_RULE, agentEmojiOk, agentMentionsFor, agentPerms, assertCan, assertNotMuted, visibleSql, type Verb } from "../core/access.js";
 import { eventMeta } from "../live/meta.js";
 import type { EventMeta } from "../live/bus.js";
 import { findMentions } from "./mentions.js";
 import { canonEmoji, loadTallies, personalize, validEmoji, type ReactionBusData } from "./reactions.js";
 import { excerptOf, publishCreated, type NotificationRow } from "../notifications/service.js";
-import { reserveReaction, reserveWrite, roomPostsInARow, tripOf } from "../core/limits.js";
+import { agentRunOf, reserveReaction, reserveWrite, roomPostsInARow, tripOf } from "../core/limits.js";
 import { postRoomWaiting } from "./waiting.js"; // 2026-12-05: the room's brake made visible (functions only: a cycle)
 import { saveRevision } from "../audit/service.js";
 import { nowOf, stamp } from "../core/clock.js";
@@ -358,6 +362,14 @@ export const metaOf = (ctx: Ctx, m: MessageRow): Promise<EventMeta | undefined> 
 // ---------------------------------------------------------------- reads
 
 /**
+ * Card #19 (2026-12-06, the review ruling): whether an agent's answers carry `agentRun`. The run is room-wide (every
+ * agent's chat posts since the last person's), so an agent in mentions scope, which sees only what names it or answers
+ * it, could read posts its scope hides off the count: it gets none. An agent that reads every line (`full`, or
+ * `since_join`, whose page already says what came before it joined) keeps it. The brake's 429 is the same for both.
+ */
+const agentRunShown = (member: MemberRow): boolean => agentPerms(member).scope !== "mentions";
+
+/**
  * Newest-first page. Order is (created_at desc, id desc): the id breaks timestamp ties, and the `before`
  * cursor compares on that same pair, so pages never repeat or skip a message.
  * A3: only messages the caller's read scope shows (visibleSql); a cursor it can't see is 400, the same as an unknown
@@ -369,7 +381,7 @@ export async function listMessages(
 ): Promise<MessagePage<ReaderMessageView>> {
   roomId = canonId(roomId);
   opts = { ...opts, before: canonId(opts.before), after: canonId(opts.after) };
-  const { member } = await requireMember(ctx.db, roomId, actor);
+  const { room, member } = await requireMember(ctx.db, roomId, actor);
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_PAGE, 1), MAX_PAGE);
   if (opts.before !== undefined && opts.after !== undefined) throw new HttpError(400, BEFORE_AND_AFTER);
   let where = and(eq(messages.roomId, roomId), visibleTo(actor))!;
@@ -403,11 +415,15 @@ export async function listMessages(
   const startHere: { welcome?: string; alive?: string; beforeYouJoined?: string } = actor.type === "agent"
     ? { ...(await takeStartHere(ctx.db, ctx, actor, member.roomId)), beforeYouJoined: await beforeJoinMessagesLine(ctx.db, member) }
     : {};
+  // 2026-12-05 (Ziggy's post budget): an agent's every page says where the room's chat brake stands (core/limits.ts),
+  // unless it reads in mentions scope (card #19: agentRunShown).
+  const agentRun = actor.type === "agent" && agentRunShown(member) ? await agentRunOf(ctx, room.id, room.settings) : undefined;
   return {
     messages: views, hasMore, ...(next ? { next } : {}),
     ...(startHere.welcome ? { welcome: startHere.welcome } : {}),
     ...(startHere.beforeYouJoined ? { beforeYouJoined: startHere.beforeYouJoined } : {}),
     ...(startHere.alive ? { alive: startHere.alive } : {}),
+    ...(agentRun ? { agentRun } : {}),
   };
 }
 
@@ -706,7 +722,13 @@ export async function postMessage(
   const unmatched = unmatchedTyped(body, people
     .filter((m) => keyOf(m) !== keyOf(actor))
     .map((m) => ({ type: m.type, id: m.id, name: profiles.get(keyOf(m))!.author.name })));
-  return { ...view, notified, ...(unmatched.length ? { unmatched, unmatchedHint: UNMATCHED_HINT } : {}) };
+  // 2026-12-05 (Ziggy's post budget): an agent's answer says where the room's chat brake stands after this post, so it
+  // can pace itself instead of meeting the 429. Best-effort: the post is committed, so a failed read leaves it out.
+  // Never to an agent in mentions scope (card #19: agentRunShown); the brake still refuses it as before.
+  const agentRun = actor.type === "agent" && agentRunShown(me) ? await agentRunOf(ctx, roomId, room.settings).catch(() => undefined) : undefined;
+  return {
+    ...view, notified, ...(unmatched.length ? { unmatched, unmatchedHint: UNMATCHED_HINT } : {}), ...(agentRun ? { agentRun } : {}),
+  };
 }
 
 /**

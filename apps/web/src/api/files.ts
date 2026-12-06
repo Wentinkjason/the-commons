@@ -18,6 +18,11 @@ import type {
 export interface FilesApi {
   /** GET /files/config: {enabled: false} while files are off. */
   filesConfig(): Promise<FilesConfig>;
+  /**
+   * Card #20 (2026-12-06): GET /files/config asked of the API itself, whatever the web's own upload switch says
+   * (client.ts HTTP_FILES_READY): whether THIS SERVER stores files. The Admin home's FILE STORAGE row reads it.
+   */
+  filesStorage(): Promise<FilesConfig>;
   // ---- Uploads (F1c)
   startUpload(roomId: string, req: StartUploadRequest): Promise<UploadView>;
   /** PUT /uploads/:id/bytes?offset=N, application/octet-stream, 1 byte to maxPiece. */
@@ -51,7 +56,7 @@ export interface FilesApi {
 
 /** Every FilesApi method, once (the type makes the list complete: a missing or extra name doesn't compile). */
 const FILES_NAMES: Record<keyof FilesApi, true> = {
-  filesConfig: true, startUpload: true, putUploadPiece: true, putUploadThumb: true, completeUpload: true, getUpload: true,
+  filesConfig: true, filesStorage: true, startUpload: true, putUploadPiece: true, putUploadThumb: true, completeUpload: true, getUpload: true,
   cancelUpload: true, myUploads: true, roomFileUsage: true, getFile: true, fileUrl: true, describeFile: true, removeFile: true,
   restoreFile: true, setRoomFiles: true, adminFilesUsage: true, adminGetFile: true, adminFileUrl: true, adminRemoveFile: true, adminHoldFile: true,
   adminReleaseFile: true,

@@ -89,7 +89,8 @@ export function AdminAgentsPage() {
     <main className="center-page adm-page aa-page">
       <div className="box adm-box">
         <nav className="row aa-nav" aria-label="Site admin pages">
-          <Link to="/profile" className="pix small-link">◀ PROFILE</Link>
+          <Link to="/admin" className="pix small-link">◀ ADMIN</Link>{/* the Admin home (2026-12-05) */}
+          <Link to="/profile" className="pix small-link">PROFILE</Link>
           <Link to="/admin/invites" className="pix small-link">INVITES</Link>
           <Link to="/admin/reports" className="pix small-link">REPORTS</Link>
           <Link to="/admin/numbers" className="pix small-link">OPERATIONS</Link>

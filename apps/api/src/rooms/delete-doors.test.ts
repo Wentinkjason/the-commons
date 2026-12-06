@@ -83,6 +83,8 @@ interface World {
   workId: string;
   /** SPACES-SPEC L2: the owner's margin note and review on that work, and the member's request that the owner review it. */
   noteId: string; reviewId: string; requestId: string;
+  /** POLLS (2026-12-05): the owner's poll (its question carries DOOR_TEXT), one of its options, the member's vote in it. */
+  pollId: string; pollOptionId: string;
 }
 type Door = (w: World) => Promise<void>;
 
@@ -129,14 +131,16 @@ const messageDoor = (method: Method, path: (w: World) => string, body?: (w: Worl
  * rooms.deleted_at itself). The owner and the member get the unknown-board (or column) 404; the agent reads as unknown
  * too, and its key is the auth hook's 403 on a write (people only).
  */
-const unitDoor = (method: Method, path: (w: World) => string, error: string, body?: (w: World) => unknown): Door => async (w) => {
+const unitDoor = (method: Method, path: (w: World) => string, error: string, body?: (w: World) => unknown, agentWrites = false): Door => async (w) => {
   for (const who of [w.o, w.p]) {
     const res = await who.req(method, path(w), body?.(w));
     expect(res.statusCode, `${method} ${path(w)} as ${who.name}: ${res.body}`).toBe(404);
     expect(res.json()).toEqual({ error });
   }
   const res = await bearer(w.key, method, path(w), body?.(w));
-  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(method === "GET" ? 404 : 403);
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): `agentWrites`, a board-structure write flagged for agents: the same 404.
+  expect(res.statusCode, `${method} ${path(w)} as the agent: ${res.body}`).toBe(method === "GET" || agentWrites ? 404 : 403);
+  if (agentWrites) expect(res.json()).toEqual({ error });
 };
 /**
  * PHASE3-SPEC B3a: a card route (or a board's card list and create, `error` "Board not found"). Agent-flagged, so the
@@ -438,6 +442,10 @@ const DOORS: Record<string, Door> = {
   // Every message rings (2026-12-05, rooms/notify.ts): a member's bell setting, and their agent's: requireMember first.
   "PUT /api/v1/rooms/:id/notify": roomDoor("PUT", (w) => `rooms/${w.roomId}/notify`, () => ({ notify: "mentions" })),
   "PUT /api/v1/rooms/:id/agents/:agentId/notify": roomDoor("PUT", (w) => `rooms/${w.roomId}/agents/${w.agentId}/notify`, () => ({ notify: "mentions" })),
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): granting and taking away trust in the deleted room is the unknown room (people
+  // only: the agent's key is the hook's 403, as on every people-only door).
+  "PUT /api/v1/rooms/:id/agents/:agentId/trusted": roomDoor("PUT", (w) => `rooms/${w.roomId}/agents/${w.agentId}/trusted`),
+  "DELETE /api/v1/rooms/:id/agents/:agentId/trusted": roomDoor("DELETE", (w) => `rooms/${w.roomId}/agents/${w.agentId}/trusted`),
   "POST /api/v1/rooms/:id/join": async (w) => {
     await roomDoor("POST", (x) => `rooms/${x.roomId}/join`)(w);
     const res = await (await person(app)).req("POST", `rooms/${w.roomId}/join`);
@@ -470,13 +478,17 @@ const DOORS: Record<string, Door> = {
     // TEMPLATES-SPEC T1: the same 404 with a template (a known key and an unknown one: the room answers first).
     await roomDoor("POST", (x) => `rooms/${x.roomId}/boards`, () => ({ name: "after the end", template: "plan-a-build" }))(w);
     await roomDoor("POST", (x) => `rooms/${x.roomId}/boards`, () => ({ name: "after the end", template: "nope" }))(w);
-    expect((await bearer(w.key, "POST", `rooms/${w.roomId}/boards`, { name: "after the end" })).statusCode).toBe(403);
+    // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): flagged for agents now; the doors' agent (trusted before the delete) meets
+    // the unknown room like everyone else.
+    const bot = await bearer(w.key, "POST", `rooms/${w.roomId}/boards`, { name: "after the end" });
+    expect([bot.statusCode, bot.json()]).toEqual([404, ROOM_NOT_FOUND]);
   },
   "GET /api/v1/boards/:id": unitDoor("GET", (w) => `boards/${w.boardId}`, "Board not found"),
-  "PATCH /api/v1/boards/:id": unitDoor("PATCH", (w) => `boards/${w.boardId}`, "Board not found", () => ({ name: "after the end" })),
-  "POST /api/v1/boards/:id/columns": unitDoor("POST", (w) => `boards/${w.boardId}/columns`, "Board not found", () => ({ name: "late" })),
-  "PATCH /api/v1/columns/:id": unitDoor("PATCH", (w) => `columns/${w.columnIds[0]}`, "Column not found", () => ({ name: "late" })),
-  "POST /api/v1/columns/:id/move": unitDoor("POST", (w) => `columns/${w.columnIds[0]}/move`, "Column not found", (w) => ({ after: w.columnIds[2] })),
+  // P1: the four below reach agents now (the agent gets the unknown board's or column's 404 too).
+  "PATCH /api/v1/boards/:id": unitDoor("PATCH", (w) => `boards/${w.boardId}`, "Board not found", () => ({ name: "after the end" }), true),
+  "POST /api/v1/boards/:id/columns": unitDoor("POST", (w) => `boards/${w.boardId}/columns`, "Board not found", () => ({ name: "late" }), true),
+  "PATCH /api/v1/columns/:id": unitDoor("PATCH", (w) => `columns/${w.columnIds[0]}`, "Column not found", () => ({ name: "late" }), true),
+  "POST /api/v1/columns/:id/move": unitDoor("POST", (w) => `columns/${w.columnIds[0]}/move`, "Column not found", (w) => ({ after: w.columnIds[2] }), true),
   "DELETE /api/v1/columns/:id": unitDoor("DELETE", (w) => `columns/${w.columnIds[0]}`, "Column not found"),
   // ---- PHASE3-SPEC B3a: cards (agent-flagged: the agent gets the same 404; history is people only)
   "POST /api/v1/boards/:id/cards": cardDoor("POST", (w) => `boards/${w.boardId}/cards`, "Board not found", () => ({ title: "after the end" })),
@@ -510,6 +522,14 @@ const DOORS: Record<string, Door> = {
   "PATCH /api/v1/docs/:id": cardDoor("PATCH", (w) => `docs/${w.docId}`, "Doc not found", () => ({ title: "after the end" }), false),
   "DELETE /api/v1/docs/:id": cardDoor("DELETE", (w) => `docs/${w.docId}`, "Doc not found", undefined, false),
   "POST /api/v1/docs/:id/restore": cardDoor("POST", (w) => `docs/${w.docId}/restore`, "Doc not found", undefined, false),
+  // ---- POLLS (2026-12-05): the room's list and create are room routes (create is people only: the agent is the hook's
+  // 403, not walked); a poll by its own id is "Poll not found" for everyone (polls/service.ts pollForMember checks
+  // rooms.deleted_at), its question never read back; close is people only.
+  "GET /api/v1/rooms/:id/polls": roomDoor("GET", (w) => `rooms/${w.roomId}/polls`, undefined, true),
+  "POST /api/v1/rooms/:id/polls": roomDoor("POST", (w) => `rooms/${w.roomId}/polls`, () => ({ question: "after the end?", options: ["Yes", "No"] })),
+  "GET /api/v1/polls/:id": cardDoor("GET", (w) => `polls/${w.pollId}`, "Poll not found"),
+  "PUT /api/v1/polls/:id/vote": cardDoor("PUT", (w) => `polls/${w.pollId}/vote`, "Poll not found", (w) => ({ optionId: w.pollOptionId })),
+  "POST /api/v1/polls/:id/close": cardDoor("POST", (w) => `polls/${w.pollId}/close`, "Poll not found", undefined, false),
   // ---- UPLOADS-SPEC F1c: files on here (testFiles). GET /files/config answers the limits and never names a room.
   "GET /api/v1/files/config": async (w) => {
     for (const who of [w.o, w.p]) await noRoom(() => who.req("GET", "files/config"), 200)(w);
@@ -678,6 +698,30 @@ const DOORS: Record<string, Door> = {
     await noRoom((x) => x.p.req("POST", "admin/password-resets", { email: "nobody@example.com" }), 404)(w);
     expect((await bearer(w.key, "POST", "admin/password-resets", { email: "nobody@example.com" })).statusCode).toBe(404);
   },
+  // The Admin home (2026-12-05, ticket d-20261205-233802): the reset codes that still work; no room in it. A member's and
+  // the agent's key get the admin gate's 404; a site admin's list answers and never names the room.
+  // Card #20 (2026-12-06): a reset code's revoke; no room in it. A member gets the admin gate's 404, an agent key the
+  // hook's 403 (people only); a site admin's revoke of no such code is its 404 in words, never naming the room.
+  "POST /api/v1/admin/password-resets/:id/revoke": async (w) => {
+    await noRoom((x) => x.p.req("POST", `admin/password-resets/${x.agentId}/revoke`), 404)(w);
+    expect((await bearer(w.key, "POST", `admin/password-resets/${w.agentId}/revoke`)).statusCode).toBe(403);
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, w.m.id));
+    try {
+      await noRoom((x) => x.m.req("POST", `admin/password-resets/${x.agentId}/revoke`), 404)(w);
+    } finally {
+      await db.update(users).set({ isSiteAdmin: false }).where(eq(users.id, w.m.id));
+    }
+  },
+  "GET /api/v1/admin/password-resets": async (w) => {
+    await noRoom((x) => x.p.req("GET", "admin/password-resets"), 404)(w);
+    expect((await bearer(w.key, "GET", "admin/password-resets")).statusCode).toBe(404);
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, w.m.id));
+    try {
+      await noRoom((x) => x.m.req("GET", "admin/password-resets"), 200)(w);
+    } finally {
+      await db.update(users).set({ isSiteAdmin: false }).where(eq(users.id, w.m.id));
+    }
+  },
   "GET /api/v1/me": noRoom((w) => w.p.req("GET", "me"), 200),
   "PATCH /api/v1/me": noRoom((w) => w.p.req("PATCH", "me", { bio: "after the room" }), 200),
   // The first-time tour (2026-12-05, accounts/tours.ts): no room in it; the member marks and resets their tours, and the
@@ -793,6 +837,32 @@ const DOORS: Record<string, Door> = {
     expect((await bearer(w.key, "DELETE", `admin/operators/${w.o.id}`)).statusCode).toBe(404);
   },
   "POST /api/v1/visits": noRoom(() => app.inject({ method: "POST", url: "/api/v1/visits", headers: { "x-commons": "1" }, payload: { page: "signin" } }), 204),
+  // Honors (2026-12-05, honors/routes.ts): no room in them. 404 to a member who isn't a site admin, 403 to the agent's
+  // key (the routes aren't flagged); honors/honors.test.ts has the admin's side.
+  "GET /api/v1/admin/founding": async (w) => {
+    await noRoom((x) => x.p.req("GET", "admin/founding"), 404)(w);
+    expect((await bearer(w.key, "GET", "admin/founding")).statusCode).toBe(403);
+  },
+  "PUT /api/v1/admin/founding/:type/:id": async (w) => {
+    await noRoom((x) => x.p.req("PUT", `admin/founding/agent/${x.agentId}`), 404)(w);
+    expect((await bearer(w.key, "PUT", `admin/founding/agent/${w.agentId}`)).statusCode).toBe(403);
+  },
+  "DELETE /api/v1/admin/founding/:type/:id": async (w) => {
+    await noRoom((x) => x.p.req("DELETE", `admin/founding/agent/${x.agentId}`), 404)(w);
+    expect((await bearer(w.key, "DELETE", `admin/founding/agent/${w.agentId}`)).statusCode).toBe(403);
+  },
+  "GET /api/v1/admin/titles": async (w) => {
+    await noRoom((x) => x.p.req("GET", "admin/titles"), 404)(w);
+    expect((await bearer(w.key, "GET", "admin/titles")).statusCode).toBe(403);
+  },
+  "POST /api/v1/admin/titles": async (w) => {
+    await noRoom((x) => x.p.req("POST", "admin/titles", { title: "Architect", type: "agent", id: x.agentId }), 404)(w);
+    expect((await bearer(w.key, "POST", "admin/titles", { title: "Architect", type: "agent", id: w.agentId })).statusCode).toBe(403);
+  },
+  "DELETE /api/v1/admin/titles/:slug": async (w) => {
+    await noRoom((x) => x.p.req("DELETE", "admin/titles/architect"), 404)(w);
+    expect((await bearer(w.key, "DELETE", "admin/titles/architect")).statusCode).toBe(403);
+  },
   // The socket: a subscribe to the deleted room is refused (no membership); room.deleted itself is in delete.test.ts.
   "GET /ws": async (w) => {
     const res = await w.p.req("GET", "/ws"); // a plain GET, no upgrade: the hub's own 404
@@ -1037,6 +1107,8 @@ describe("a deleted room, through every door the app has", () => {
     const agent = await made();
     const spareAgents = [(await made()).agent.id, (await made()).agent.id];
     expect((await p.req("POST", `rooms/${roomId}/agents`, { agentId: agent.agent.id })).statusCode).toBe(201);
+    // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): trusted before the delete, so the board-structure doors and tools walk it.
+    expect((await o.req("PUT", `rooms/${roomId}/agents/${agent.agent.id}/trusted`)).statusCode).toBe(200);
     // SPACES-SPEC F3: its owner lets it reply in the forums, so the forum doors and tools walk it too.
     expect((await p.req("PUT", `agents/${agent.agent.id}/forums`, { access: "reply" })).statusCode).toBe(200);
     const msg = await o.req("POST", `rooms/${roomId}/messages`, {
@@ -1064,6 +1136,12 @@ describe("a deleted room, through every door the app has", () => {
     const doc = await o.req("POST", `rooms/${roomId}/docs`, { kind: "markdown", title: `door doc ${DOOR_TEXT}`, text: DOOR_TEXT });
     expect(doc.statusCode, doc.body).toBe(201);
     const docId = doc.json().id as string;
+    // POLLS (2026-12-05): the owner's poll, its question carrying the marker; the member votes in it.
+    const pollMade = await o.req("POST", `rooms/${roomId}/polls`, { question: `door poll ${DOOR_TEXT}?`, options: ["Yes", "No"] });
+    expect(pollMade.statusCode, pollMade.body).toBe(201);
+    const pollId = pollMade.json().id as string;
+    const pollOptionId = pollMade.json().options[0].id as string;
+    expect((await p.req("PUT", `polls/${pollId}/vote`, { optionId: pollOptionId })).statusCode).toBe(200);
     // UPLOADS-SPEC F1c: the owner's upload, its first 100 bytes in.
     const up = await o.req("POST", `rooms/${roomId}/uploads`, { size: PNG.length });
     expect(up.statusCode, up.body).toBe(201);
@@ -1115,7 +1193,7 @@ describe("a deleted room, through every door the app has", () => {
     expect((await (await person(app)).req("GET", "rooms/public?limit=100")).body).toContain(roomId);
     expect((await o.req("DELETE", `rooms/${roomId}`, { confirmName: name })).statusCode).toBe(204);
     const w: World = { o, m, p, s, sanctionId: muted.json().id, roomId, name, msgId: msg.json().id, code, agentId: agent.agent.id, key: agent.key, spareAgents, boardId, columnIds, cardId, commentId, docId, uploadId, fileId, modelId, buildId, uploadingId, stepId, workId,
-      noteId: doorNote.json().id, reviewId: doorReview.json().id, requestId: doorAsk.json().id };
+      noteId: doorNote.json().id, reviewId: doorReview.json().id, requestId: doorAsk.json().id, pollId, pollOptionId };
     const order = Object.keys(DOORS).sort((a, b) => Number(a.endsWith("/restore")) - Number(b.endsWith("/restore")));
     for (const route of order) {
       try {
@@ -1158,5 +1236,13 @@ describe("a deleted room, through every door the app has", () => {
     // PHASE3-SPEC M1: the revoke tried while the room was deleted wrote nothing; restored, the code lists as active again.
     const codes = (await o.req("GET", `rooms/${roomId}/invites`)).json() as { code: string; status: string }[];
     expect(codes.find((c) => c.code === code)).toMatchObject({ code, status: "active" });
+    // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the agent's trust was parked with its member row and is back with it.
+    const members = (await o.req("GET", `rooms/${roomId}/members`)).json() as { id: string; agent?: { trusted?: true } }[];
+    expect(members.find((x) => x.id === agent.agent.id)?.agent?.trusted).toBe(true);
+    // POLLS: restored, the poll reads again, the member's vote kept (the vote tried while deleted wrote nothing).
+    const pollBack = await p.req("GET", `polls/${pollId}`);
+    expect(pollBack.statusCode, pollBack.body).toBe(200);
+    expect(pollBack.json()).toMatchObject({ id: pollId, myVote: pollOptionId, closed: false });
+    expect(pollBack.json()).not.toHaveProperty("results"); // one vote: no counts until 3 (card #16)
   }, 60_000); // every door of the app, one after another (about 9 s alone since CAD1c part 2; 5 s was too tight)
 });

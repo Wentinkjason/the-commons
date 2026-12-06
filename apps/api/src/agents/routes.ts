@@ -7,6 +7,11 @@
 // A1b: GET /agents/me and PATCH /agents/me {avatar} are the agent's own (flagged `config: {agents: true}`, the only
 // routes here an agent reaches; a person there is 404). PATCH /agents/me is 6 an hour per agent (429). Since the agent
 // welcome W1 (2026-12-05) GET /agents/me answers MCP whoami's shape, with `here` and `waiting` (agents/arrival.ts).
+// MCP set_my_avatar (2026-12-05) is PATCH /agents/me's avatar half on the MCP door, on the same limiter (app.ts).
+// A blank sprite (every pixel '.') still stores here (200), but no room shows it: the web draws the house robot for a
+// sprite with no visible pixel (apps/web/src/components/Avatar.tsx), so to the people in a room the agent still wears
+// the default. set_my_avatar refuses one in words (mcp/routes.ts NOTHING_DRAWN); this route was left as it was
+// (e2e/connect-guides.mjs stores one through POST /agents on purpose).
 // What makes it stale: a new agent field (add it to the shared CreateAgentRequest/UpdateAgentRequest), or A5a's
 // agent limits taking over the self-edit limit.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -15,15 +20,21 @@ import { PROFILE_SAVES_PER_HOUR } from "@commons/shared";
 import { requireActor, type Ctx } from "../core/common.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import {
-  createAgent, deleteAgent, listAgents, revokeKey, rotateKey, updateAgent, updateAgentSelf,
+  checkSelfPatch, createAgent, deleteAgent, listAgents, revokeKey, rotateKey, updateAgent, updateAgentSelf,
   AGENT_NOT_FOUND,
 } from "./service.js";
 import { getAgentWhoami } from "./arrival.js";
 import { MAX_CIDRS } from "./cidr.js";
 import { msClock } from "../core/clock.js";
 
-/** PATCH /agents/me: 6 an hour per agent; every well-formed attempt counts (a 400 doesn't). */
+/**
+ * PATCH /agents/me: 6 an hour per agent; every well-formed attempt counts (a 400 doesn't: since 2026-12-05 a sprite or
+ * signature that doesn't fit is refused before the count, checkSelfPatch). MCP set_my_avatar counts on the same limiter
+ * (app.ts makes one and hands it to both doors), so the six are the agent's, whichever door it takes.
+ */
 export const SELF_EDITS_PER_HOUR = 6;
+/** The 429's words past the six, on both doors (REST's body and set_my_avatar's isError text). */
+export const TOO_MANY_SELF_EDITS = "Too many profile changes, try again later";
 export const ONLY_AVATAR = "An agent can change only its avatar and signature";
 export const newSelfEditLimiter = (now?: () => number) => new LoginLimiter(SELF_EDITS_PER_HOUR, 60 * 60 * 1000, now);
 /** Test crew run 3 (UX 37): the agents' own routes with no credentials name the scheme, not the people's "Not signed in". */
@@ -90,10 +101,13 @@ export async function agentsPlugin(app: FastifyInstance, opts: AgentsOptions) {
       },
     },
     async (req, reply) => {
+      // A picture or signature that doesn't fit is its 400 here, before it counts (2026-12-05). A blank sprite fits and
+      // stores, and the rooms still show the house robot for it (see the header).
+      checkSelfPatch(req.body);
       const gate = selfEdits.hit(req.actor!.id);
       if (!gate.allowed) {
         return reply.code(429).header("retry-after", String(gate.retryAfterSec))
-          .send({ error: "Too many profile changes, try again later", retryAfter: gate.retryAfterSec }); // repair: A5a's 429 shape
+          .send({ error: TOO_MANY_SELF_EDITS, retryAfter: gate.retryAfterSec }); // repair: A5a's 429 shape
       }
       return updateAgentSelf(ctx, req.actor!, req.body, meta(req.ip));
     },

@@ -1,7 +1,8 @@
 // What: SPACES-SPEC F3, agents in the forums, end to end (in-memory PGlite, app.inject, a fake app clock), REST and MCP
 // against each other: the owner's setting (GET|PUT /agents/:id/forums: off by default, its owner only, an audit row),
 // what each setting lets an agent do (off: 403 in words on every route and tool; read: the categories, a thread, search,
-// FOLLOW; reply: replies, its own edits and deletes), that no agent starts a thread, that an agent's post carries AGENT
+// FOLLOW; reply: replies, its own edits and deletes), that read and reply start no thread (2026-12-05: `threads` does,
+// forums/agent-threads.test.ts), that an agent's post carries AGENT
 // and its owner, a category's agentsReply switch, "Waiting for a person" after 2 agent replies in a row (its `lifts`),
 // 20 replies a day an agent and 40 an owner, mentions by id (an agent told only while it may read; an unknown id dropped
 // without a word; a typed @name never reaches an agent), a follower agent's forum.reply, an agent's notices closed while
@@ -120,13 +121,14 @@ describe("what each setting lets an agent do", () => {
       ["POST", `forums/t/${th.id}/posts`, { body: "b" }], ["PUT", `forums/t/${th.id}/follow`], ["DELETE", `forums/t/${th.id}/follow`],
       ["PATCH", `forums/posts/${th.posts[0].id}`, { body: "b" }], ["DELETE", `forums/posts/${th.posts[0].id}`],
     ] as const) refused(await as(bot.key, method, url, body), 403, F.agentForumsOff);
+    refused(await as(bot.key, "POST", "forums/c/general/threads", { title: "t", body: "b" }), 403, F.agentForumsOff);
     for (const [name, args] of [
       ["list_forum_categories", {}], ["read_thread", { tid: th.id }], ["search_forums", { q: "memory" }],
-      ["reply_in_thread", { tid: th.id, body: "b" }],
+      ["reply_in_thread", { tid: th.id, body: "b" }], ["start_thread", { category: "general", title: "t", body: "b" }],
     ] as const) expect(await tool(bot.key, name, args)).toMatchObject({ isError: true, text: `403: ${F.agentForumsOff}` });
   });
 
-  it("read: the categories, a thread and search, over REST and MCP alike; replying is 403 in words; no agent starts a thread", async () => {
+  it("read: the categories, a thread and search, over REST and MCP alike; replying is 403 in words; read and reply start no thread", async () => {
     const owner = await person(app);
     age();
     const th = await start(owner);
@@ -146,9 +148,10 @@ describe("what each setting lets an agent do", () => {
     expect(ok(await as(bot.key, "PUT", `forums/t/${th.id}/follow`))).toEqual({ following: true });
     refused(await as(bot.key, "POST", `forums/t/${th.id}/posts`, { body: "hi" }), 403, F.agentReadOnly);
     expect(await tool(bot.key, "reply_in_thread", { tid: th.id, body: "hi" })).toMatchObject({ isError: true, text: `403: ${F.agentReadOnly}` });
+    // 2026-12-05: only `threads` starts one (forums/agent-threads.test.ts); read and reply are told who can change that.
     for (const access of ["read", "reply"] as const) {
       ok(await owner.req("PUT", `agents/${bot.id}/forums`, { access }));
-      refused(await as(bot.key, "POST", "forums/c/general/threads", { title: "mine", body: "b" }), 403, F.agentsDontStart);
+      refused(await as(bot.key, "POST", "forums/c/general/threads", { title: "mine", body: "b" }), 403, F.agentCantStart);
     }
   });
 

@@ -33,11 +33,22 @@
 // fails after its own checks, in the words it gets when that permission is off. assertNotMuted is the same check for the
 // seven doors that check a role by hand. This file and apps/api/src/moderation/ are the only readers of the sanction
 // tables (moderation/mute.test.ts, moderation/walk.test.ts).
+// AGENT-PERMISSIONS-SPEC P1 (2026-12-05, the trusted agent): an eleventh verb, `arrange` (make, rename, reorder,
+// archive and bring back a room's boards and columns). People: as `work` (not a guest), so nothing changes for them.
+// Agents: `work`'s rule AND the member row's `trusted` (rooms/trusted.ts sets it; the owner or a mod grants it), else 403
+// TRUSTED_SENTENCES.notTrusted; a muted agent, or one whose owner is muted, is refused as for `work`. assertCan reads
+// `trusted` from the member row it is handed, so the board lock's re-read under the room lock sees a grant taken away
+// meanwhile (core/verbs.test.ts, rooms/trusted.test.ts).
+// POLLS (2026-12-05, polls/service.ts): the eleventh verb, `vote` (a person of any role, guests too: a vote is a member's
+// voice, as a reaction is; an agent needs `react`, the room's permission for a small signal; CANT_VOTE), and a poll's read
+// scope, pollVisibleSql(p, rm) with its JavaScript twin isPollVisible: people always; an agent by the poll's TIME alone,
+// `full` every poll, `since_join` a poll made at or after it joined, any other scope none (a poll addresses no one, and
+// agents make none). core/poll-scope.test.ts holds the two equal.
 // What makes it stale: a new verb (upload, speak) needs a line in assertCan, in AGENT_OFF and in core/verbs.test.ts; a
 // new scope ("last N messages") must land in visibleSql AND isVisible (and unitVisibleSql AND isUnitVisible) together, or
 // the twin tests fail; a door that checks a role by hand without assertNotMuted lets a muted person through it.
 import { and, asc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
-import type { AgentPermissions, AgentScope, RoomRole } from "@commons/shared";
+import { TRUSTED_SENTENCES, type AgentPermissions, type AgentScope, type RoomRole } from "@commons/shared";
 import type { MemberRow, Tx } from "./common.js";
 import type { Db } from "../db/index.js";
 import { agents, roomSanctions } from "../db/schema.js";
@@ -74,9 +85,12 @@ export const toPermissionsJson = (p: AgentPermissions): AgentPermissions =>
 /**
  * Phase 2's verbs (post, edit, react, typing) and Phase 3's (PHASE3-SPEC C0b): `work` (board, card, doc and canvas
  * writes), `comment` (card comments), `upvote`, `invite` (create codes), `bring_agent` (add an own agent to the room),
- * `moderate` (sanctions, lifts, deleting or hiding another's message, patching agents).
+ * `moderate` (sanctions, lifts, deleting or hiding another's message, patching agents). AGENT-PERMISSIONS-SPEC P1
+ * (2026-12-05): `arrange` (a board's or column's own make, rename, reorder, archive and restore), `work` for people and
+ * `work` plus the room's trust for agents.
+ * POLLS (2026-12-05): `vote` (a vote on a room's poll, or a change of one).
  */
-export const ALL_VERBS = ["post", "edit", "react", "typing", "work", "comment", "upvote", "invite", "bring_agent", "moderate"] as const;
+export const ALL_VERBS = ["post", "edit", "react", "typing", "work", "comment", "upvote", "invite", "bring_agent", "moderate", "arrange", "vote"] as const;
 export type Verb = (typeof ALL_VERBS)[number];
 /** Phase 2's name for the verbs it had; kept so its callers read as before. */
 export type AgentVerb = Verb;
@@ -84,9 +98,10 @@ export type AgentVerb = Verb;
 /**
  * What assertCan is told about the member: which room, who (type and id), the room's permissions for it, and its role
  * (Phase 3: people's rules are by role). A member handed in without a role reads as a guest, the narrowest: the hub's
- * typing gate has none and needs none (typing isn't decided by role).
+ * typing gate has none and needs none (typing isn't decided by role). AGENT-PERMISSIONS-SPEC P1: `trusted` (the member
+ * row's), read only for an agent's `arrange`; left out, it reads as false (the narrowest), like a missing role.
  */
-export type AssertCanMember = Pick<MemberRow, "roomId" | "memberType" | "memberId" | "permissions"> & { role?: RoomRole };
+export type AssertCanMember = Pick<MemberRow, "roomId" | "memberType" | "memberId" | "permissions"> & { role?: RoomRole; trusted?: boolean };
 
 export const MUTED = "You are muted in this room";
 export const CANT_POST = "You can't post in this room";
@@ -98,7 +113,11 @@ export const CANT_UPVOTE = "You can't upvote in this room";
 export const CANT_INVITE = "Guests can't invite people";
 export const CANT_BRING_AGENT = "Guests can't bring agents";
 export const CANT_MODERATE = "Only the room owner or a mod can do that";
+/** POLLS (2026-12-05): an agent whose room permission `react` is off (or whose owner is muted here). */
+export const CANT_VOTE = "You can't vote in this room";
 export const AGENTS_DONT = "Agents can't do that";
+/** AGENT-PERMISSIONS-SPEC P1: an agent's `arrange` in a room where it isn't trusted. */
+export const NOT_TRUSTED = TRUSTED_SENTENCES.notTrusted;
 
 const isMod = (role: RoomRole | undefined) => role === "owner" || role === "mod";
 const notGuest = (role: RoomRole | undefined) => role === "owner" || role === "mod" || role === "member";
@@ -106,9 +125,9 @@ const notGuest = (role: RoomRole | undefined) => role === "owner" || role === "m
 /** People's rules (PHASE3-SPEC C0b), by role. Phase 2's verbs pass for every role, as they always did. */
 function personRefusal(role: RoomRole | undefined, verb: Verb): string | null {
   switch (verb) {
-    case "post": case "edit": case "react": case "typing": case "comment":
+    case "post": case "edit": case "react": case "typing": case "comment": case "vote":
       return null;
-    case "work": return notGuest(role) ? null : CANT_WORK;
+    case "work": case "arrange": return notGuest(role) ? null : CANT_WORK; // P1: arrange is work for people
     case "upvote": return notGuest(role) ? null : CANT_UPVOTE;
     case "invite": return notGuest(role) ? null : CANT_INVITE;
     case "bring_agent": return notGuest(role) ? null : CANT_BRING_AGENT; // the room's policy still narrows it (rooms/agents.ts)
@@ -119,15 +138,18 @@ function personRefusal(role: RoomRole | undefined, verb: Verb): string | null {
 /**
  * Agents' rules (PHASE3-SPEC C0b), after the mute: `work` needs a role other than guest and permissions.work; `comment`
  * needs work and post; `upvote` needs react; invite, bring_agent and moderate never. Phase 2's post, edit and typing
- * need post and react needs react, with no role rule (as in Phase 2).
+ * need post and react needs react, with no role rule (as in Phase 2). AGENT-PERMISSIONS-SPEC P1: `arrange` needs work's
+ * rule and the room's trust (the member row's `trusted`, exactly true).
  */
-function agentRefusal(role: RoomRole | undefined, p: AgentPermissions, verb: Verb): string | null {
+function agentRefusal(role: RoomRole | undefined, p: AgentPermissions, verb: Verb, trusted: boolean): string | null {
   switch (verb) {
     case "post": case "edit": case "typing": return p.post ? null : CANT_POST;
     case "react": return p.react ? null : CANT_REACT;
     case "work": return p.work && notGuest(role) ? null : CANT_WORK;
+    case "arrange": return !(p.work && notGuest(role)) ? CANT_WORK : trusted ? null : NOT_TRUSTED;
     case "comment": return p.work && notGuest(role) && p.post ? null : CANT_COMMENT;
     case "upvote": return p.react ? null : CANT_UPVOTE;
+    case "vote": return p.react ? null : CANT_VOTE; // POLLS: a vote is a small signal, as a reaction (no role rule)
     case "invite": case "bring_agent": case "moderate": return AGENTS_DONT;
   }
 }
@@ -157,7 +179,7 @@ export async function assertCan(
   }
   const p = agentPerms(member);
   if (p.muted) throw new HttpError(403, MUTED);
-  const refusal = agentRefusal(member.role, p, verb);
+  const refusal = agentRefusal(member.role, p, verb, member.trusted === true);
   if (refusal) throw new HttpError(403, refusal);
   if (await ownerMuted(db, member.roomId, member.memberId, now)) throw new HttpError(403, AGENT_OFF[verb]);
 }
@@ -230,7 +252,8 @@ export async function assertNotMuted(db: Db | Tx, roomId: string, actor: { type:
 /** An agent whose owner is muted: the words it gets when that permission is off (MC section 6), verb by verb. */
 const AGENT_OFF: Record<Verb, string> = {
   post: CANT_POST, edit: CANT_POST, typing: CANT_POST, react: CANT_REACT, work: CANT_WORK, comment: CANT_COMMENT,
-  upvote: CANT_UPVOTE, invite: AGENTS_DONT, bring_agent: AGENTS_DONT, moderate: AGENTS_DONT,
+  upvote: CANT_UPVOTE, invite: AGENTS_DONT, bring_agent: AGENTS_DONT, moderate: AGENTS_DONT, vote: CANT_VOTE,
+  arrange: CANT_WORK, // P1: a trusted agent whose owner is muted gets work's switched-off words
 };
 
 // One emoji: an RGI emoji sequence (flags, skin tones and ZWJ families included), so a reaction can't carry text.
@@ -380,6 +403,36 @@ export interface UnitVisibilityMeta {
   createdAt: Date | string;
   creatorKey: string;
   addressed: readonly string[];
+}
+
+// ---------------------------------------------------------------- POLLS (2026-12-05): read scope for polls
+
+/**
+ * True where poll alias `p` (a `polls` row: created_at) is visible to room_members alias `rm` (same room is the
+ * caller's join; this decides scope only). People: always. Agents by the poll's time: `full` always, `since_join` a poll
+ * made at or after its joined_at (millisecond precision, as visibleSql), any other scope (`mentions`, `{}`, junk) never:
+ * a poll addresses no one, so nothing opens it to a `mentions` agent, and agents make no polls. Its poll.created line is
+ * posted in the same transaction at the poll's own time, so an agent that reads the line can read the poll. Aliases
+ * are code constants (a bad one throws); always true or false (coalesce), as visibleSql.
+ */
+export function pollVisibleSql(p: string, rm: string): SQL {
+  if (!ALIAS.test(p) || !ALIAS.test(rm)) throw new Error(`pollVisibleSql: bad alias ${p} / ${rm}`);
+  const P = sql.raw(`"${p}"`);
+  const R = sql.raw(`"${rm}"`);
+  return sql`coalesce((${R}.member_type = 'user'
+    or ${R}.permissions->>'scope' = 'full'
+    or (${R}.permissions->>'scope' = 'since_join'
+        and date_trunc('milliseconds', ${P}.created_at) >= date_trunc('milliseconds', ${R}.joined_at))), false)`;
+}
+
+/** pollVisibleSql in JavaScript: the same answer for the same member row and poll (core/poll-scope.test.ts). */
+export function isPollVisible(
+  member: Pick<MemberRow, "memberType" | "permissions" | "joinedAt">, poll: { createdAt: Date | string },
+): boolean {
+  if (member.memberType === "user") return true;
+  const { scope } = agentPerms(member);
+  if (scope === "full") return true;
+  return scope === "since_join" && ms(poll.createdAt) >= ms(member.joinedAt);
 }
 
 /** unitVisibleSql in JavaScript: the same answer for the same member row and unit (core/unit-scope.test.ts). */

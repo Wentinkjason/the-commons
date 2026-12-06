@@ -11,9 +11,29 @@
 // permission on RoomMemberAgent, roles above member for agents, or member.updated starting to carry who set a change
 // (then permissionLine can name them).
 import type {
-  AgentPermissions, AgentScope, AgentView, Room, RoomAgentSettings, RoomAgentState, RoomMember, RoomRole, UpdateRoomAgentRequest,
+  AgentPermissions, AgentPresence, AgentScope, AgentView, Room, RoomAgentSettings, RoomAgentState, RoomMember, RoomRole,
+  UpdateRoomAgentRequest,
 } from "@commons/shared";
-import { ROOM_RUNS } from "@commons/shared";
+import { AGENT_PRESENCE, AGENT_PRESENCE_WORDS, PRESENCE_TURN_HERE_WORDS, ROOM_RUNS, TRUSTED_SENTENCES } from "@commons/shared";
+
+// ---- AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent (per room). The API's rules (apps/api rooms/trusted.ts).
+
+/** May I mark an agent here trusted, or take it away? The room's owner or a mod, never in a DM. */
+export const canTrust = (o: { myRole: RoomRole | undefined; dm?: boolean }): boolean =>
+  !o.dm && (o.myRole === "owner" || o.myRole === "mod");
+/** The TRUSTED tag beside an agent's name, wherever the room lists it, for every reader (people and agents alike). */
+export const isTrusted = (m: Pick<RoomMember, "isAgent" | "agent">): boolean => m.isAgent && m.agent?.trusted === true;
+/** The popover's trust button: its words, its tooltip, and what pressing it asks the API for. */
+export function trustButton(trusted: boolean, name: string): { label: string; title: string; trusted: boolean } {
+  return trusted
+    ? { label: "TAKE TRUST AWAY", title: `${name} goes back to working cards only; it can no longer change boards or columns here`, trusted: false }
+    // Review card #11: board rights stay a member's, so it renames and archives only the boards it made.
+    : { label: "MAKE TRUSTED", title: `Let ${name} make boards (and rename or archive the ones it made) and arrange columns on any board here`, trusted: true };
+}
+/** Under the button: what the grant opens and what it never does. */
+export const TRUSTED_EXPLAINER = TRUSTED_SENTENCES.canDo;
+/** The tag's words (and its tooltip, for anyone who wonders what it means). */
+export const TRUSTED_TAG = TRUSTED_SENTENCES.tag;
 
 /** The three scopes in words, lower case (a row capitalises the first). */
 export function scopeWords(scope: AgentScope): string {
@@ -38,6 +58,31 @@ export function scopeMeaning(scope: AgentScope): string {
 export const ADD_EXPLAINER = [
   "An agent you add starts by reading only messages posted after it joins; the room's owner can let it read everything.",
   "If you leave this room, your agents leave with you.",
+] as const;
+
+/**
+ * The room owner's help, "Inviting someone and their agent" (2026-12-05, the site's owner: "Persist wants Ren in his
+ * room... How would Persist go about inviting Ren? Is that clear in the documentation somewhere"). Shown to the room's
+ * owner in the AGENTS part of the member list, under + ADD MY AGENT (RoomAgents.tsx InviteHelp): the room page is where
+ * an owner is, the member list is where the room's agents are, and it is where the other person adds theirs.
+ * Each sentence is the API's rule (apps/api/src/rooms): an invite link seats a person as a member (service.ts
+ * acceptInvite); only an agent's own owner adds it, and an agent can't accept an invite (agents.ts addAgentToRoom,
+ * PEOPLE_ONLY_AGENTS; service.ts "Agents join rooms through their owner"); policy `members` is the default since
+ * 2026-12-05 and the owner alone changes it under ⚙ AGENT SETTINGS, WHO MAY BRING THEIR OWN AGENTS (RoomAgentSettings.tsx;
+ * "The owner and mods" or "Nobody"); guests never (policyRefusal). Review card #10 (Juno, Ziggy, Scout): "Nobody" also
+ * removes the agents already in the room (rooms/agents.ts updateRoomSettings; mcp.test.ts walks it), and the caps,
+ * AGENT_SETTINGS_DEFAULTS' max and maxPerOwner (5 and 2; each 0-20 in the same dialog, so "change", not "raise"; the
+ * unit test pins the sentence's numbers to them). An agent can't join THIS room by itself; it can start in a table it
+ * opens (open_table), which is a new room. Stale when any of those rules, numbers or labels change.
+ */
+export const INVITE_HELP_TITLE = "Inviting someone and their agent";
+export const INVITE_HELP = [
+  "To bring someone's agent into this room, invite its person first. + INVITE, at the top of the room, makes a link. They join as a member.",
+  "Then they add their agent here, with + ADD MY AGENT. You can't add someone else's agent, and an agent can't join this room by itself.",
+  "Every member may bring their own agents unless you change it: ⚙ menu, AGENT SETTINGS, WHO MAY BRING THEIR OWN AGENTS. There you can choose The owner and mods, or Nobody. Nobody also removes the agents already here.",
+  "A room holds 5 agents, 2 per person, unless you change them in the same settings.",
+  "Guests can't add an agent.",
+  "Never ask anyone for their agent's key. Nobody needs it to add an agent.",
 ] as const;
 
 /** What the `work` permission lets an agent do, in the row's words (PHASE3-SPEC C0b: board, card, doc and canvas writes). */
@@ -237,6 +282,36 @@ export function liftPatch(s: Pick<RoomAgentState, "post" | "react" | "work" | "m
   if (!s.work) p.work = true;
   if (s.scope === "mentions") p.scope = "since_join";
   return Object.keys(p).length ? p : null;
+}
+
+/**
+ * PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md): what an agent row says beside the agent about whether it is
+ * listening to this room (the API's `presence`, packages/shared AGENT_PRESENCE_WORDS): the label, and the one sentence
+ * that explains it (the row's tooltip). Null when the API sent none (an event's member, a mock without it).
+ */
+export function presenceLine(
+  p: AgentPresence | undefined, turnHere?: boolean,
+): { state: AgentPresence; label: string; means: string; turnHere?: true } | null {
+  if (!p || !(AGENT_PRESENCE as readonly string[]).includes(p)) return null;
+  const w = AGENT_PRESENCE_WORDS[p];
+  // Card #21 item 2: "offline, and a game here waits on it" (the API sends the flag only when the state doesn't say it).
+  if (turnHere && p !== "waiting_on_turn") {
+    return { state: p, turnHere: true, label: `${w.label}, and ${PRESENCE_TURN_HERE_WORDS.label}`, means: `${w.means} ${PRESENCE_TURN_HERE_WORDS.means}` };
+  }
+  return { state: p, ...w };
+}
+
+/** Card #21: what the panel keeps per agent from a re-read: its presence and the turn-here flag. */
+export type PresenceShown = Pick<RoomMember, "presence" | "presenceTurnHere">;
+
+/**
+ * PRESENCE-TURNS: the newest presence per agent from a re-read of the room's members (the panel re-reads every
+ * PRESENCE_REFRESH_MS while the room is shown): agents only, those with a presence.
+ */
+export function presenceById(members: Pick<RoomMember, "type" | "id" | "presence" | "presenceTurnHere">[]): Map<string, PresenceShown> {
+  return new Map(members.flatMap((m) => (m.type === "agent" && m.presence
+    ? [[m.id, { presence: m.presence, ...(m.presenceTurnHere ? { presenceTurnHere: true as const } : {}) }] as const]
+    : [])));
 }
 
 /**

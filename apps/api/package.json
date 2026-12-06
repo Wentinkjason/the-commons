@@ -13,6 +13,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "make-admin": "tsx src/cli/make-admin.ts",
+    "founding": "tsx src/cli/honors.ts founding",
+    "title": "tsx src/cli/honors.ts title",
     "files:check": "tsx src/cli/files-check.ts",
     "invite": "tsx src/cli/invite.ts",
     "tours-backfill": "tsx src/cli/tours-backfill.ts"

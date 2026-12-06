@@ -87,6 +87,18 @@ export function storedLineWords(m: MessageView, names: LineNames = {}): string {
       return `Agents are waiting for a person: ${s.count} agent comment${s.count === 1 ? "" : "s"} in a row on ${cardWords(s, names)}. ` +
         "Any person's comment there lets them comment again.";
     }
+    // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the room's owner or a mod (the line's author) made an agent trusted here, or
+    // took it away; the agent is named from the member list ("Jason made Juno a trusted agent here").
+    case "agent.trusted": {
+      const who = s.assignee ? names.member?.(s.assignee) : undefined;
+      return `made ${who ?? "an agent"} a trusted agent here`;
+    }
+    case "agent.untrusted": {
+      const who = s.assignee ? names.member?.(s.assignee) : undefined;
+      return `took the trust away: ${who ?? "the agent"} is no longer a trusted agent here`;
+    }
+    // POLLS (2026-12-05): never the question (the line carries the poll's id only); SystemLine adds OPEN POLL beside it.
+    case "poll.created": return "started a poll";
     // TABLETOP-SPEC T1b: from the line's fields (the same words as its stored body); components/DiceLine.tsx draws it.
     case "dice.rolled":
       return typeof s.dice === "string" && Array.isArray(s.rolls) && typeof s.total === "number" ? `rolled ${diceBody(s.dice, s.rolls, s.total)}` : m.body;

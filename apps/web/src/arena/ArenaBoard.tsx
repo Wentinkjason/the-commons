@@ -1,0 +1,225 @@
+// What: the arena's board on a table's page: "3D | FLAT" one tap apart (as the chess board's), remembered per device
+// (games/view-pref.ts ARENA_VIEW_KEY), 3D when this browser starts WebGL 2 and flat otherwise (the switch says why). FLAT
+// is the flat map exactly as it was (arena/HexMap.tsx). 3D is arena/arena3d.ts, loaded by import() only here: the same
+// hexes, lit moves and targets, tapped through the canvas (a tap is turned into a hex or a target by arena3d-math.ts
+// pickArena; a lit hex stays tappable under a figure), with the flat map kept in the page as its visually hidden twin
+// for the keyboard and screen readers (its lit hexes and targets are buttons in the tab order, as on FLAT; the hex the
+// keyboard is on is ringed in cream in 3D). On a coarse pointer a tap in 3D waits for CONFIRM ("Move Mara here, 2
+// steps? CONFIRM · UNDO"), as the chess board's does: a hex far off on a phone's 3D board can be under the house's 44
+// px, and an arena move can't be taken back. FROM ABOVE looks straight down, north up, like FLAT.
+// Why: the owner, 2026-12-05 16:00 and 16:25: "get the tabletop game to be three-dimensional like the chessboard...
+// keep flat as an option, just like it is in chess... 3D with three-dimensional pixel art", "if we could do the whole
+// thing in 3D... probably my first choice". The room's rule: one board, never a second combat system, so this is only a
+// view: the page's legal moves (the shared engine) decide what is lit, and a tap sends what FLAT's would.
+// How to tell it works: e2e/arena.mjs (3D is the first view; a tap through the canvas on a lit hex and on a target; a lit
+// hex behind a figure; 3D and FLAT tap the same hex for the same target; rotating and switching keep units and lit
+// hexes; FLAT sticks across a reload; the ☰ drawer at 390 under a 6x CPU throttle; no frames while nothing moves; the
+// pictures of every map); games/view-pref.test.ts; arena/arena3d-math.test.ts.
+// Review card #14 (2026-12-05): WebGL that won't start and the context lost mid-turn both give FLAT (never a dead
+// canvas; 3D tries a fresh board), and a tap waiting for CONFIRM is then dropped, never sent; CONFIRM covers attacks and
+// heals as well as moves; the twin is the .sr-only clip and carries a live line saying each move (ArenaBoard3d.test.tsx).
+// What makes it stale: phase 2 (spell effects and the fight camera, a later builder: they draw through arena3d.ts and
+// leave this switch alone), a per-account preference, FULL SCREEN for the arena (chess has one; not asked for here).
+import { useEffect, useMemo, useRef, useState } from "react";
+import { hexKey } from "@commons/shared";
+import { webgl2Available } from "../model/rules";
+import { ARENA_VIEW_KEY, browserStore, readBoardMode, writeBoardMode, type BoardMode } from "../games/view-pref";
+import type { Arena3D, Arena3DScene, Arena3DStats } from "./arena3d";
+import type { ArenaPick } from "./arena3d-math";
+import { HexMap, type HexMapProps } from "./HexMap";
+import { unitLabel } from "./arena-model";
+
+type View3D = "off" | "starting" | "ready" | "none" | "lost";
+type Act = Exclude<ArenaPick, { kind: "none" }>;
+
+/** What the board tells the browser check (and nothing in the app reads). */
+export interface ArenaBoardHook {
+  mode: BoardMode;
+  view3d: View3D;
+  stats(): Arena3DStats | undefined;
+  screenPoint(q: number, r: number): { x: number; y: number } | undefined;
+  hexPoints(q: number, r: number): { x: number; y: number }[];
+  pickAt(x: number, y: number): ArenaPick | undefined;
+  coveredPoint(q: number, r: number): { x: number; y: number; unit: number } | undefined;
+  figureAt(x: number, y: number): number | undefined;
+  placed(): ReturnType<Arena3D["placed"]>;
+  /** FROM ABOVE or the player's seat, as the button does (and the camera back where it starts). */
+  view(name: "player" | "top"): void;
+  marks(): ReturnType<Arena3D["marks"]> | undefined;
+}
+declare global { interface Window { __commonsArena?: ArenaBoardHook } }
+
+function useMedia(query: string): boolean {
+  const q = typeof window !== "undefined" && window.matchMedia ? window.matchMedia(query) : undefined;
+  const [v, setV] = useState(() => !!q?.matches);
+  useEffect(() => {
+    if (!q) return;
+    const on = () => setV(q.matches);
+    q.addEventListener?.("change", on);
+    return () => q.removeEventListener?.("change", on);
+  }, [q]);
+  return v;
+}
+
+export function ArenaBoard(props: HexMapProps) {
+  const { arena, legal, player, busy, onMove, onTarget, healing } = props;
+  const webgl = useMemo(() => (typeof document === "undefined" ? false : webgl2Available()), []);
+  const [mode, setMode] = useState<BoardMode>(() => readBoardMode(browserStore(), webgl, ARENA_VIEW_KEY));
+  const reduced = useMedia("(prefers-reduced-motion: reduce)");
+  const coarse = useMedia("(pointer: coarse)");
+  const [view3d, setView3d] = useState<View3D>("off");
+  const [viewKey, setViewKey] = useState(0);
+  const [top, setTop] = useState(false);
+  const [cursor, setCursor] = useState<string>();
+  const [pending, setPending] = useState<Act>();
+  // 3D, unless WebGL wouldn't start ("none") or the browser took the context back mid-game ("lost"): then FLAT, never a
+  // dead canvas (review card #14); pressing 3D again tries a fresh one.
+  const show3d = mode === "3d" && webgl && view3d !== "none" && view3d !== "lost";
+  const targets = healing ? legal?.heal ?? [] : legal?.attack ?? [];
+
+  // A new turn, a move made, HEAL toggled or the board switched: a tap waiting for CONFIRM is dropped.
+  useEffect(() => { setPending(undefined); }, [arena.turn?.number, arena.turn?.moved, healing, show3d]);
+
+  function choose(m: BoardMode) {
+    if (m === "3d" && !webgl) return;
+    if (m === "3d" && (view3d === "lost" || view3d === "none")) { setView3d("off"); setViewKey((k) => k + 1); }
+    setMode(m);
+    writeBoardMode(browserStore(), m, ARENA_VIEW_KEY);
+  }
+
+  const send = (p: Act) => {
+    setPending(undefined);
+    if (!show3d) return; // a CONFIRM left from a 3D board that has gone (FLAT now) is dropped, never sent
+    if (p.kind === "move") onMove?.(p.q, p.r);
+    else onTarget?.(p.unit);
+  };
+  /** A tap through the 3D board: only what FLAT would take (a lit hex, a target); on a coarse pointer, CONFIRM first. */
+  const tap = (p: Act) => {
+    if (busy) return;
+    if (p.kind === "move" && !legal?.moves.some((m) => m.q === p.q && m.r === p.r)) return;
+    if (p.kind === "target" && !targets.includes(p.unit)) return;
+    if (coarse) { setPending(p); return; }
+    send(p);
+  };
+  const tapRef = useRef(tap);
+  tapRef.current = tap;
+
+  // ---------------------------------------------------------------- the 3D board
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const board = useRef<Arena3D>();
+  useEffect(() => {
+    if (!show3d) { setView3d((v) => (v === "none" || v === "lost" ? v : "off")); return; }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let gone = false;
+    setView3d("starting");
+    import("./arena3d").then(({ createArena3D }) => {
+      if (gone) return;
+      try {
+        board.current = createArena3D(canvas, {
+          reducedMotion: reduced,
+          onPick: (p) => tapRef.current(p),
+          onContextLost: () => setView3d("lost"),
+        });
+        setTop(false);
+        setView3d("ready");
+      } catch {
+        setView3d("none"); // WebGL wouldn't start after all: the flat map, this page only
+      }
+    }, () => { if (!gone) setView3d("none"); });
+    return () => {
+      gone = true;
+      board.current?.dispose();
+      board.current = undefined;
+    };
+  }, [show3d, viewKey, reduced]);
+
+  const pendingKey = pending ? (pending.kind === "move" ? hexKey(pending) : arena.units[pending.unit] ? hexKey(arena.units[pending.unit]) : undefined) : undefined;
+  // The scene as data, and a key of it: the board is shown again (one frame) only when something in it changed.
+  const scene: Arena3DScene = {
+    map: arena.map,
+    units: arena.units.map((u) => ({ kind: u.kind, side: u.side, q: u.q, r: u.r, hp: u.hp, ...(u.down ? { down: true } : {}), ...(u.out ? { out: true } : {}) })),
+    ...(arena.status === "playing" && arena.turn ? { now: arena.turn.unit } : {}),
+    moves: (legal?.moves ?? []).map((m) => ({ q: m.q, r: m.r, reach: m.targets.length > 0 })),
+    targets,
+    ...(cursor ? { cursor } : {}),
+    ...(pendingKey ? { pending: pendingKey } : {}),
+  };
+  const sceneKey = JSON.stringify(scene);
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+  useEffect(() => {
+    board.current?.show(sceneRef.current);
+  }, [view3d, sceneKey]);
+
+  useEffect(() => {
+    window.__commonsArena = {
+      mode: show3d ? "3d" : "flat",
+      view3d,
+      stats: () => board.current?.stats(),
+      screenPoint: (q, r) => board.current?.screenPoint(q, r),
+      hexPoints: (q, r) => board.current?.hexPoints(q, r) ?? [],
+      pickAt: (x, y) => board.current?.pickAt(x, y),
+      coveredPoint: (q, r) => board.current?.coveredPoint(q, r),
+      figureAt: (x, y) => board.current?.figureAt(x, y),
+      view: (name) => board.current?.view(name),
+      placed: () => board.current?.placed() ?? [],
+      marks: () => board.current?.marks(),
+    };
+    return () => { delete window.__commonsArena; };
+  }, [show3d, view3d]);
+
+  // The hidden map's live line (3D only): each move in words as it lands, the hex as the flat map's buttons name it.
+  const lastMove = [...arena.log].reverse().find((e) => e.t === "move");
+  const said = lastMove && lastMove.t === "move" ? `${unitLabel(arena, lastMove.unit, player, false)} moved to q ${lastMove.to.q}, r ${lastMove.to.r}.` : "";
+
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (pending) confirmRef.current?.focus({ preventScroll: true }); }, [pending]);
+
+  const me = legal ? unitLabel(arena, legal.unit, player, false) : "";
+  let ask = "";
+  if (pending?.kind === "move") {
+    const m = legal?.moves.find((x) => x.q === pending.q && x.r === pending.r);
+    const reach = m?.targets.length ? `, then in reach: ${m.targets.map((t) => unitLabel(arena, t, player, false)).join(", ")}` : "";
+    ask = `Move ${me} here, ${m?.cost ?? "?"} ${m?.cost === 1 ? "step" : "steps"}${reach}?`;
+  } else if (pending?.kind === "target") {
+    ask = `${healing ? "Heal" : "Attack"} ${unitLabel(arena, pending.unit, player, false)}?`;
+  }
+
+  return (
+    <div className={`arena-board${show3d ? " is-3d" : " is-flat"}`} data-mode={show3d ? "3d" : "flat"}>
+      <div className="arena-tools" role="group" aria-label="Map view">
+        <span className="seg">
+          <button type="button" className="pix" aria-pressed={show3d} disabled={!webgl} onClick={() => choose("3d")} data-view3d="3d"
+            title={webgl ? "The map in 3D: drag to turn it, pinch or scroll to zoom" : "This device can't draw 3D here"}>3D</button>
+          <button type="button" className="pix" aria-pressed={!show3d} onClick={() => choose("flat")} data-view3d="flat" title="The flat map">FLAT</button>
+        </span>
+        {show3d && view3d === "ready" && (
+          <button type="button" className="pix tool" aria-pressed={top} onClick={() => { const t = !top; setTop(t); board.current?.view(t ? "top" : "player"); }}>FROM ABOVE</button>
+        )}
+      </div>
+      {!webgl && <p className="muted small arena-note">This device can't draw 3D here, so the map is flat.</p>}
+      {mode === "3d" && webgl && view3d === "none" && <p className="muted small arena-note">The 3D map wouldn't start here, so it's flat for now.</p>}
+      {mode === "3d" && webgl && view3d === "lost" && <p className="muted small arena-note">The 3D map stopped (the device took its graphics back), so it's flat for now. Tap 3D to try again.</p>}
+      {show3d ? (
+        <div className="arena3d">
+          <canvas ref={canvasRef} className="arena3d-canvas" aria-hidden="true" key={viewKey} />
+          {view3d === "starting" && <p className="arena3d-wait pix">SETTING UP THE MAP…</p>}
+          {/* The flat map, visually hidden (the .sr-only clip, never display:none or aria-hidden): the keyboard's and a
+              screen reader's way in, its focused hex ringed in 3D, and a live line saying each move. */}
+          <div className="arena-sr" data-twin="flat">
+            <HexMap {...props} onFocusHex={setCursor} />
+            <p className="arena-said" aria-live="polite" data-said>{said}</p>
+          </div>
+        </div>
+      ) : <HexMap {...props} />}
+      {pending && show3d && (
+        <div className="arena-confirm" role="group" aria-label="Confirm">
+          <span className="arena-confirm-q">{ask}</span>
+          <button ref={confirmRef} type="button" className="btn pix" disabled={busy} onClick={() => send(pending)} data-confirm="yes">CONFIRM</button>
+          <button type="button" className="btn btn-ghost pix" onClick={() => setPending(undefined)} data-confirm="undo">UNDO</button>
+        </div>
+      )}
+    </div>
+  );
+}

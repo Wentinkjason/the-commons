@@ -41,6 +41,7 @@ import { FILES, SQ, pickSquare, squareCentre } from "./board-math";
 import type { Position } from "./chess-view";
 import { createFrameScheduler, type Hold } from "./frame-scheduler";
 import { watchHolds } from "./board-holds";
+import { createTapTracker } from "./tap";
 
 export interface Board3DScene {
   pieces: Position;
@@ -86,8 +87,6 @@ const CYAN = 0x6cc7e0;
 const CREAM = 0xf3e9d2;
 const NAVY = 0x14183a;
 const HOP_MS = 520;
-const TAP_PX = 6;
-const TAP_MS = 650;
 /** The slow turn: OrbitControls' autoRotateSpeed 0.6 as it was (2 pi / 60 x 0.6 radians a second, about 3.6 degrees). */
 const TURN_RAD_PER_S = ((2 * Math.PI) / 60) * 0.6;
 const UP = new Vector3(0, 1, 0);
@@ -377,22 +376,22 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
 
   // A press that didn't drag is a tap; any press stops the slow turn (the person has taken the board).
   let touched = false;
-  let down: { x: number; y: number; t: number; id: number } | undefined;
+  // (games/tap.ts, 2026-12-05 review card #14: a press the browser cancels is forgotten, so its lift is never a move.)
+  const taps = createTapTracker();
   const onDown = (e: PointerEvent) => {
-    down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+    taps.down(e);
     if (turnWanted) setTurn(false);
     touched = true;
   };
+  const onCancel = () => taps.cancel();
   const onUp = (e: PointerEvent) => {
-    const d0 = down;
-    down = undefined;
-    if (!d0 || d0.id !== e.pointerId) return;
-    if (Math.hypot(e.clientX - d0.x, e.clientY - d0.y) > TAP_PX || performance.now() - d0.t > TAP_MS) return;
+    if (!taps.up(e)) return;
     const sq = squareAtClient(e.clientX, e.clientY);
     if (sq) opts.onPick(sq);
   };
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointerup", onUp);
+  canvas.addEventListener("pointercancel", onCancel);
   const lost = (e: Event) => { e.preventDefault(); opts.onContextLost(); };
   canvas.addEventListener("webglcontextlost", lost);
 
@@ -472,6 +471,7 @@ export function createBoard3D(canvas: HTMLCanvasElement, opts: Board3DOptions): 
       ro?.disconnect();
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointercancel", onCancel);
       canvas.removeEventListener("webglcontextlost", lost);
       controls.removeEventListener("change", onChange);
       controls.dispose();

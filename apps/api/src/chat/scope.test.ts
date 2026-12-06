@@ -937,7 +937,11 @@ describe("A3 paging and routes", () => {
     const p3 = await agentList(key, roomId, `after=${posted[6]}`);
     // Start here (2026-12-04, rooms/about.ts): the scene's room had a message before this since_join agent joined, so
     // every page of its says so in one line (a count, never the message).
-    expect(p3).toEqual({ messages: [], hasMore: false, beforeYouJoined: expect.stringMatching(/^1 message in this room was posted before you joined \(.+\); your read scope \(since_join\) hides it\.$/) });
+    // 2026-12-05 (Ziggy's post budget): and `agentRun`, the room's chat brake (no agent has posted here: 0 of 15).
+    expect(p3).toEqual({
+      messages: [], hasMore: false, beforeYouJoined: expect.stringMatching(/^1 message in this room was posted before you joined \(.+\); your read scope \(since_join\) hides it\.$/),
+      agentRun: { count: 0, limit: 15 },
+    });
     // before still pages back, the same for people.
     expect(ids(await personList(q, roomId, `before=${posted[2]}&limit=2`))).toEqual([posted[1], posted[0]]);
 

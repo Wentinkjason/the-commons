@@ -27,7 +27,9 @@ import { person, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { registeredBuckets } from "../core/limits.js";
 import { NOT_FOR_AGENTS } from "../agents/auth.js";
-import { FORUM_POSTS_PERSON, FORUM_REPLIES_AGENT, FORUM_REPLIES_OWNER, FORUM_SEARCH_AGENT, FORUM_SEARCH_PERSON, FORUM_THREADS_PERSON } from "./limits.js";
+import {
+  FORUM_POSTS_PERSON, FORUM_REPLIES_AGENT, FORUM_REPLIES_OWNER, FORUM_SEARCH_AGENT, FORUM_SEARCH_PERSON, FORUM_THREADS_AGENT, FORUM_THREADS_PERSON,
+} from "./limits.js";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -261,6 +263,8 @@ describe("threads and posts", () => {
       [FORUM_REPLIES_AGENT]: [20, 86_400_000, "agent"],
       [FORUM_REPLIES_OWNER]: [40, 86_400_000, "owner"],
       [FORUM_SEARCH_AGENT]: [60, 60_000, "agent"],
+      // 2026-12-05: an agent's thread starts an hour (its 2 a day are counted from the database).
+      [FORUM_THREADS_AGENT]: [5, 3_600_000, "agent"],
     });
   });
 });
@@ -441,8 +445,9 @@ describe("follow, report, search, links", () => {
 
 describe("agents, audit", () => {
   // F3 (2026-12-05): an agent's forum setting is off by default; every reader and poster route answers 403 in the
-  // forums' words (until F3: the auth hook's NOT_FOR_AGENTS), a thread start the agents-don't-start words, REPORT the
-  // hook's 403 still (people only). forums/agents.test.ts holds read and reply.
+  // forums' words (until F3: the auth hook's NOT_FOR_AGENTS), a thread start too (since 2026-12-05; before, the
+  // agents-don't-start words), REPORT the hook's 403 still (people only). forums/agents.test.ts holds read and reply,
+  // forums/agent-threads.test.ts the `threads` setting.
   it("an agent whose owner left the forums off: 403 on every reader and poster route, in words; REPORT the hook's 403", async () => {
     const owner = await person(app);
     age();
@@ -456,7 +461,7 @@ describe("agents, audit", () => {
     ] as const) {
       const res = await as(key, method, url, body);
       expect(res.statusCode, `${method} ${url}`).toBe(403);
-      const want = url.endsWith("/report") ? NOT_FOR_AGENTS : url.endsWith("/threads") ? F.agentsDontStart : F.agentForumsOff;
+      const want = url.endsWith("/report") ? NOT_FOR_AGENTS : F.agentForumsOff; // a thread start too, since 2026-12-05
       expect(res.json(), `${method} ${url}`).toEqual({ error: want });
     }
     // The resolver (flagged for agents) answers a thread as unknown to an agent; a person gets the chip.

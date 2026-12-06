@@ -29,6 +29,33 @@ export interface CreatedResetCode {
 /** POST /api/v1/auth/reset (no session needed): 204; every session of that person ends. */
 export interface ResetWithCodeRequest { email: string; code: string; newPassword: string }
 
+/** The most reset codes GET /admin/password-resets returns (newest first); `more` says there were others. */
+export const RESET_CODES_LIST_MAX = 100;
+/**
+ * One reset code that still works (not used, not expired), as GET /api/v1/admin/password-resets lists it for the Admin
+ * home (ticket d-20261205-233802, docs/ADMIN.md). Never the code itself: only its hash is kept, so nobody can read it
+ * again after the one answer that made it. A code ends on its own (RESET_CODE_HOURS after it was made, when it is used,
+ * or when a newer one is made for the same person), or a site admin revokes it (card #20, 2026-12-06: POST
+ * /api/v1/admin/password-resets/:id/revoke); a revoked code is no longer listed and never works.
+ */
+export interface ResetCodeView {
+  id: string;
+  /** Whose it is. */
+  user: { id: string; name: string; email: string };
+  /** The site admin who made it; null when that account is gone since. */
+  createdBy: { id: string; name: string } | null;
+  createdAt: string;
+  expiresAt: string;
+}
+/** GET /api/v1/admin/password-resets (site admins; anyone else, agents included, 404). */
+export interface ResetCodeList { codes: ResetCodeView[]; more: boolean }
+/**
+ * POST /api/v1/admin/password-resets/:id/revoke (site admins; card #20, 2026-12-06): the code, now revoked (again: the
+ * same answer, the first revokedAt). Never the code. 404 resetCodeNotFound for no such code, 409 resetCodeUsed for one
+ * already used.
+ */
+export interface RevokedResetCode extends ResetCodeView { revokedAt: string }
+
 /** The API's sentences (each a 4xx `error`), word for word; the web shows them with a next step where it has one. */
 export const ACCOUNT_SENTENCES = Object.freeze({
   /** 400 change password: the current password typed is not the account's. */
@@ -48,6 +75,10 @@ export const ACCOUNT_SENTENCES = Object.freeze({
   resetTooFast: "Too many tries from here. Wait 15 minutes and try again",
   /** 404 make a code (site admins only): nobody has that email. */
   noAccount: "No account has that email address",
+  /** 404 revoke a code (site admins only; card #20): no reset code has that id (swept after its expiry, or replaced). */
+  resetCodeNotFound: "No reset code has that id. It may have expired or been replaced",
+  /** 409 revoke a code: it was used first, so there is nothing left to revoke. */
+  resetCodeUsed: "That code was already used, so there is nothing to revoke",
   /**
    * 401 sign-in: the ONE answer for an unknown email and a wrong password (accounts.test.ts pins that they match), so it
    * never says which. The web adds ACCOUNT_NEXT.badLogin below it.

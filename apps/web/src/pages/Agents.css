@@ -132,6 +132,40 @@
 .secretbox .cmd-text { max-height: 260px; overflow: auto; }
 .secretbox .cmd .cmd-row { align-items: flex-start; }
 .guide-wake { color: var(--cream); border-left: 3px solid var(--cyan); padding-left: 10px; overflow-wrap: anywhere; }
+/* 2026-12-05: the room owner's half, right under a guide's steps (ConnectGuides.tsx, connect-guides.ts SOMEONE_ELSES_AGENT). */
+.guide-others { color: var(--cream); border-left: 3px solid var(--accent); padding-left: 10px; overflow-wrap: anywhere; }
+
+/* K3 (2026-12-05, WAKE-WHERE-IT-LIVES 5.1, 5.3, 5.5): the doorbell's style chips (the guides' chip look), each field with
+   its hint and the API's refusal under it, the saved token's or value's last 4 characters with REPLACE, the presets, the
+   wake gap and its cost line, a routine's session link, and the prompt to paste (the connect guides' WAKE IT part left
+   with review card #9; it returns with K4). Every control at least 32 px tall, nothing wider than a 344 px screen. */
+.webhook-style { margin-bottom: 2px; }
+.webhook-style-hint { color: var(--cream); overflow-wrap: anywhere; margin: 0; }
+.webhook-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* In a column the address's 220 px flex basis would be its HEIGHT (the first screenshots showed a 220 px tall field). */
+.webhook-field > .webhook-url { flex: none; width: 100%; box-sizing: border-box; }
+.webhook-hint { overflow-wrap: anywhere; }
+.webhook-saved-row { flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.webhook-saved-line { color: var(--cream); overflow-wrap: anywhere; }
+.webhook-small-btn { font-size: 8px; padding: 9px 10px; min-height: 36px; }
+.webhook-presets { flex-wrap: wrap; gap: 6px; }
+.webhook-presets .btn.on { border-color: var(--cyan); color: var(--cyan); }
+.webhook-gap-row { flex-wrap: nowrap; align-items: center; gap: 8px; }
+.webhook-gap { flex: 0 0 96px; width: 96px; }
+.webhook-cost { color: var(--cream); border-left: 3px solid var(--accent); padding-left: 10px; margin: 0; overflow-wrap: anywhere; }
+.webhook-save-row { margin-top: 2px; }
+.webhook-test-note { margin: 0; }
+.wn-session { display: inline-flex; align-items: center; min-height: 32px; font-size: 8px; color: var(--cyan); overflow-wrap: anywhere; }
+.webhook-test .wn-session { margin-left: 6px; vertical-align: middle; }
+.webhook-prompt { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
+.webhook-prompt-toggle { font-size: 8px; min-height: 36px; }
+.webhook-prompt-body { display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; border-left: 3px solid var(--cyan); padding-left: 10px; }
+.webhook-prompt-body .cmd-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+.webhook-prompt-where { margin: 0; overflow-wrap: anywhere; }
+/* Review card #9 (ruling 5): the description goes in only when ticked; a chip (the input covers it, so it is 36 px tall)
+   with a drawn box that fills when ticked. */
+.webhook-prompt-about span::before { content: ""; flex: none; width: 10px; height: 10px; margin-right: 8px; border: 2px solid currentColor; }
+.webhook-prompt-about input:checked + span::before { background: currentColor; }
 
 @media (max-width: 760px), (pointer: coarse) {
   .agents-page .btn:not(.btn-ghost), .keybox .btn { min-height: 44px; }

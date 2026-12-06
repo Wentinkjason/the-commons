@@ -58,6 +58,15 @@ describe("stored system lines on the web (B1)", () => {
     for (const [s, words] of cases) expect(storedLineWords(line(s), names), s.kind).toBe(words);
   });
 
+  it("AGENT-PERMISSIONS-SPEC P1 (2026-12-05): a trust line names the agent from the member list, or says 'an agent'", () => {
+    const ren = { type: "agent" as const, id: "a-ren" };
+    expect(storedLineWords(line({ kind: "agent.trusted", assignee: ren }), names)).toBe("made Ren a trusted agent here");
+    expect(storedLineWords(line({ kind: "agent.untrusted", assignee: ren }), names)).toBe("took the trust away: Ren is no longer a trusted agent here");
+    // An agent this reader can't name (it left since): the line still reads, naming nobody.
+    expect(storedLineWords(line({ kind: "agent.trusted", assignee: { type: "agent", id: "a-gone" } }), names)).toBe("made an agent a trusted agent here");
+    expect(storedLineWords(line({ kind: "agent.untrusted", assignee: { type: "agent", id: "a-gone" } }))).toBe("took the trust away: the agent is no longer a trusted agent here");
+  });
+
   it("a hidden line, and a kind this page doesn't know yet (its fixed body)", () => {
     expect(storedLineWords(line({ kind: "hidden" }, { hidden: true, body: "(hidden by a mod)" }), names)).toBe("(hidden by a mod)");
     expect(storedLineWords(line({ kind: "card.renamed" } as unknown as StoredSystemLine))).toBe("fixed body");

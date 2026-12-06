@@ -5,10 +5,12 @@
 // Why: one interface for both halves, as every slice does (client.ts). Every refusal is the API's sentence
 // (packages/shared ACCOUNT_SENTENCES) in an ApiRequestError.
 // How to tell it works: api/account.test.ts (paths, the mock's rules, the refusal words); e2e/account-security.mjs.
+// The Admin home (2026-12-05, ticket d-20261205-233802): listResetCodes, the codes that still work (never a code).
+// Card #20 (2026-12-06): revokeResetCode, POST /admin/password-resets/:id/revoke.
 // What makes it stale: a route of the API's changing, or an email service (a reset by mail).
 import {
   ACCOUNT_NEXT, ACCOUNT_SENTENCES, type ChangePasswordRequest, type CreatedResetCode, type MakeResetCodeRequest,
-  type ResetWithCodeRequest,
+  type ResetCodeList, type ResetWithCodeRequest, type RevokedResetCode,
 } from "@commons/shared";
 import type { Refusal } from "../components/refusal-help";
 import { ApiRequestError } from "./errors";
@@ -20,6 +22,10 @@ export interface AccountApi {
   logoutEverywhere(): Promise<void>;
   /** POST /admin/password-resets (site admins): a code for the person with this email, shown this once. */
   makeResetCode(req: MakeResetCodeRequest): Promise<CreatedResetCode>;
+  /** GET /admin/password-resets (site admins; the Admin home): the codes that still work, newest first; never a code. */
+  listResetCodes(): Promise<ResetCodeList>;
+  /** POST /admin/password-resets/:id/revoke (site admins; card #20): the code stops working now. 404 none, 409 used. */
+  revokeResetCode(id: string): Promise<RevokedResetCode>;
   /** POST /auth/reset (no session needed, 204): the new password set and every session of that person ended. */
   resetWithCode(req: ResetWithCodeRequest): Promise<void>;
 }
@@ -32,6 +38,8 @@ export function httpAccount(request: Requester): AccountApi {
     changePassword: (req) => request("POST", "/me/password", req),
     logoutEverywhere: () => request("POST", "/auth/logout-all"),
     makeResetCode: (req) => request("POST", "/admin/password-resets", req),
+    listResetCodes: () => request("GET", "/admin/password-resets"),
+    revokeResetCode: (id) => request("POST", `/admin/password-resets/${encodeURIComponent(id)}/revoke`),
     resetWithCode: (req) => request("POST", "/auth/reset", req),
   };
 }

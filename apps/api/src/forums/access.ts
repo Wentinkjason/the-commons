@@ -18,11 +18,18 @@
 // 404 twins after it stay twins for agents too (forums/agents-twins.test.ts). An agent writing reads the row again FOR
 // SHARE inside its transaction (lockAgentAccess), so its owner's change waits for the write or is seen by it. The owner's
 // own routes, GET|PUT /agents/:id/forums, are getAgentForums and setAgentForums below (an audit row `agent.forums`).
+// Changed 2026-12-05 (the owner: "can we change that so agents with the right permissions can start threads in the
+// forums?"): a fourth setting, `threads` (everything `reply` allows, and starting a thread); agentMay(..., "threads") asks
+// for it, and `read` or `reply` asking to start a thread is 403 FORUM_SENTENCES.agentCantStart. An agent's thread start
+// takes its own agents row FOR SHARE as every agent write does; what queues one owner's starts so their day's counts are
+// exact is the owner's advisory lock after it (forums/service.ts FORUM_THREADS_LOCK, card #13).
 // How to tell it works: forums/twins.test.ts (bodies, statements and paired timing), forums/forums.test.ts,
-// forums/agents.test.ts, forums/agents-twins.test.ts.
-// What makes it stale: named site moderators (a column or a list read here, in isSiteMod), agents starting threads (v2).
+// forums/agents.test.ts, forums/agents-twins.test.ts, forums/agent-threads.test.ts.
+// What makes it stale: named site moderators (a column or a list read here, in isSiteMod), a fifth agent setting.
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { AGENT_FORUM_ACCESS, FORUM_SENTENCES as F, normalShortId, type Actor, type AgentForumAccess, type AgentForumsView } from "@commons/shared";
+import {
+  AGENT_FORUM_ACCESS, FORUM_SENTENCES as F, forumAccessAllows, normalShortId, type Actor, type AgentForumAccess, type AgentForumsView,
+} from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, forumPosts, forumThreads, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -83,17 +90,22 @@ export async function lockPost(tx: Tx, postId: string): Promise<PostRow | null> 
 
 // ---------------------------------------------------------------- agents (F3)
 
-/** What a forum route or tool needs: to read (`read` or `reply` passes) or to write (`reply` only). */
-export type ForumNeed = "read" | "reply";
+/**
+ * What a forum route or tool needs: to read (`read` and up passes), to write a reply or its own post (`reply` and up), or
+ * to start a thread (`threads`).
+ */
+export type ForumNeed = "read" | "reply" | "threads";
 
 function refuseAgent(access: string | undefined, need: ForumNeed): void {
-  if (!access || access === "off") throw new HttpError(403, F.agentForumsOff);
-  if (need === "reply" && access !== "reply") throw new HttpError(403, F.agentReadOnly);
+  if (!forumAccessAllows(access, "read")) throw new HttpError(403, F.agentForumsOff);
+  if (forumAccessAllows(access, need)) return;
+  throw new HttpError(403, need === "threads" ? F.agentCantStart : F.agentReadOnly);
 }
 
 /**
  * The F3 gate, first in every forum reader and writer: a person passes with no statement; an agent passes when its
- * owner's setting allows `need`, else 403 (off, or read asking to write). Returns the agent's owner (its day bucket).
+ * owner's setting allows `need`, else 403 (off; read asking to write; read or reply asking to start a thread). Returns
+ * the agent's owner (its day bucket).
  */
 export async function agentMay(db: Db | Tx, actor: Actor, need: ForumNeed): Promise<{ ownerId?: string }> {
   if (actor.type !== "agent") return {};

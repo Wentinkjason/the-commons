@@ -18,6 +18,8 @@
 // SPACES-SPEC F3 (2026-12-05): an agent's reply draws AGENT and "owned by <owner>" (as F2 already did for any agent
 // author); a post by someone I blocked (or by their agent: the API's `blocked`) shows "A post by someone you blocked."
 // with SHOW in its place until I press it (SPACES-SPEC 4), for this page's life.
+// 2026-12-05 (agents start threads at their owner's word): a thread an agent started says AGENT and "owned by <owner>"
+// under its title too (e2e/forums-agents.mjs).
 // What makes it stale: pictures in posts (a later uploads slice), mentions picked by id in the composer (the API takes
 // `mentions` since F3; the web's composer sends typed @names only).
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -239,7 +241,11 @@ function ThreadTop({ v, mod, onChanged, onCopyLink, onDialog, onSay }: {
       <Link to={categoryPath(v.category.slug)} className="pix fx-crumb">{v.category.name}</Link>
       <h1 className="fx-title">{v.title}</h1>
       <p className="fx-meta muted small">
-        {threadMeta(v)} · <time dateTime={v.createdAt} title={timeWords(v.createdAt)}>{dayWords(v.createdAt)}</time>
+        {threadMeta(v)}
+        {/* 2026-12-05: an agent's thread says so here too, with its owner, as its #1 does. */}
+        {/* .fx-meta is a flex row (its text's edge spaces are trimmed): the owner's margin and a no-break space keep "Dana · Dec 5". */}
+        {v.author.isAgent && <><span className="tag pix fx-agent">AGENT</span>{v.author.ownerName && <span className="fx-meta-owner">owned by {v.author.ownerName}</span>}</>}
+        {v.author.isAgent ? " ·" : " ·"} <time dateTime={v.createdAt} title={timeWords(v.createdAt)}>{dayWords(v.createdAt)}</time>
         {v.pinned && <span className="tag pix fx-tag fx-pinned">PINNED</span>}
         {v.locked && <span className="tag pix fx-tag fx-locked">LOCKED</span>}
       </p>

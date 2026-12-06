@@ -5,6 +5,8 @@
 // unknown emails 404 in words; the reset's one refusal for every kind of wrong, once only, then the new password needed
 // at sign-in; SIGN OUT EVERYWHERE and a reset of my own account sign this tab out.
 // Why: the real half has no other check before the browser; the mock is what every page draws in mock mode.
+// The Admin home (2026-12-05, ticket d-20261205-233802): the list of codes that still work, its route, and the mock's
+// rules (admins only, newest first, used, expired and replaced codes left out, never a code).
 // How to tell it works: `npm test -w apps/web`. What makes it stale: a route or rule of apps/api's changing.
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_NEXT, ACCOUNT_SENTENCES, RESET_CODE_HOURS, type Me } from "@commons/shared";
@@ -21,11 +23,15 @@ describe("httpAccount", () => {
     await a.logoutEverywhere();
     await a.makeResetCode({ email: "sam@example.com" });
     await a.resetWithCode({ email: "sam@example.com", code: "AAAAA", newPassword: "new password!" });
+    await a.listResetCodes();
+    await a.revokeResetCode("rc_1");
     expect(calls).toEqual([
       ["POST", "/me/password", { currentPassword: "old password!", newPassword: "new password!" }],
       ["POST", "/auth/logout-all"],
       ["POST", "/admin/password-resets", { email: "sam@example.com" }],
       ["POST", "/auth/reset", { email: "sam@example.com", code: "AAAAA", newPassword: "new password!" }],
+      ["GET", "/admin/password-resets"],
+      ["POST", "/admin/password-resets/rc_1/revoke"],
     ]);
   });
 });
@@ -98,6 +104,47 @@ describe("mockAccount (the API's rules)", () => {
     m.later(RESET_CODE_HOURS * 3600_000);
     await refusedWith(m.api.resetWithCode(body(late.code)), 400, ACCOUNT_SENTENCES.resetRefused);
     expect(m.signedOut()).toBe(0); // Sam's reset ends Sam's sessions, not mine
+  });
+
+  it("the list (the Admin home): admins only; the codes that still work, newest first; never a code", async () => {
+    await refusedWith(make(false).api.listResetCodes(), 404, "Not found");
+    const m = make();
+    expect(await m.api.listResetCodes()).toEqual({ codes: [], more: false });
+    const sam = await m.api.makeResetCode({ email: "sam@example.com" });
+    m.later(1000);
+    const mine = await m.api.makeResetCode({ email: "me@example.com" });
+    const list = await m.api.listResetCodes();
+    expect(list.codes.map((c) => c.user.email)).toEqual(["me@example.com", "sam@example.com"]);
+    expect(list.codes[1]).toEqual({
+      id: expect.any(String), user: { id: "u_sam", name: "Sam", email: "sam@example.com" }, createdBy: { id: "u_me", name: "Me" },
+      createdAt: new Date(Date.UTC(2027, 0, 1)).toISOString(), expiresAt: sam.expiresAt,
+    });
+    expect(JSON.stringify(list)).not.toContain(sam.code.replace(/-/g, ""));
+    expect(JSON.stringify(list)).not.toContain(mine.code);
+    await m.api.makeResetCode({ email: "sam@example.com" }); // replaces Sam's
+    await m.api.resetWithCode({ email: "me@example.com", code: mine.code, newPassword: "my new password" }); // used
+    expect((await m.api.listResetCodes()).codes.map((c) => c.user.email)).toEqual(["sam@example.com"]);
+    m.later(RESET_CODE_HOURS * 3600_000);
+    expect((await m.api.listResetCodes()).codes).toEqual([]);
+  });
+
+  it("card #20, revoke (the mock as the API): admins only; gone from the list; never resets; again the same; used 409; unknown 404", async () => {
+    const m = make();
+    const sam = await m.api.makeResetCode({ email: "sam@example.com" });
+    const [view] = (await m.api.listResetCodes()).codes;
+    await refusedWith(make(false).api.revokeResetCode(view.id), 404, "Not found");
+    const revoked = await m.api.revokeResetCode(view.id);
+    expect(revoked).toEqual({ ...view, revokedAt: new Date(Date.UTC(2027, 0, 1)).toISOString() });
+    expect(JSON.stringify(revoked)).not.toContain(sam.code.replace(/-/g, ""));
+    expect((await m.api.listResetCodes()).codes).toEqual([]);
+    await refusedWith(m.api.resetWithCode({ email: "sam@example.com", code: sam.code, newPassword: "a new password" }), 400, ACCOUNT_SENTENCES.resetRefused);
+    m.later(1000);
+    expect(await m.api.revokeResetCode(view.id)).toEqual(revoked);
+    await refusedWith(m.api.revokeResetCode("rc_nope"), 404, ACCOUNT_SENTENCES.resetCodeNotFound);
+    const again = await m.api.makeResetCode({ email: "sam@example.com" });
+    const [fresh] = (await m.api.listResetCodes()).codes;
+    await m.api.resetWithCode({ email: "sam@example.com", code: again.code, newPassword: "a new password" });
+    await refusedWith(m.api.revokeResetCode(fresh.id), 409, ACCOUNT_SENTENCES.resetCodeUsed);
   });
 
   it("my own reset: the new password is needed at sign-in and this tab is signed out; ten refusals, then 429", async () => {

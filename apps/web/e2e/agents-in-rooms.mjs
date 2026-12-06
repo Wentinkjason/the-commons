@@ -13,7 +13,7 @@
 // and `vite preview` take free ephemeral ports it picks (never a protected one), Chrome runs headless on throwaway
 // profiles in temp folders, and at the end it stops only the processes it started, by pid, and removes its temp folders.
 // Run:   node apps/web/e2e/agents-in-rooms.mjs      (needs Chrome at CHROME_PATH; builds the web app itself)
-// Output (a temp folder; with --mockups, docs/mockups): agents-in-rooms-<width>-panel.png, -popover.png, -settings.png (344, 390, 768, 1024, 1440), -brake.png (390, 1440),
+// Output (a temp folder; with --mockups, docs/mockups): agents-in-rooms-<width>-panel.png, -popover.png, -settings.png, -invite-help.png (344, 390, 768, 1024, 1440), -brake.png (390, 1440),
 // agents-in-rooms-activity.png, agents-in-rooms-history.png, agents-in-rooms-line.png, agents-in-rooms-mock.png.
 // Prints "AGENTS IN ROOMS PASS" or "AGENTS IN ROOMS FAIL: ...".
 // Repair (2026-12-02, A7b review): the room is filled past one screen before the scope cut and the line must be INSIDE
@@ -31,6 +31,17 @@
 // and 4 agent comments in a row, with the owner's line; Avery saves 3; the agent's 4th post in a row is 429 and both
 // rooms show "Agents are waiting for a person: 3 agent posts in a row..." once, in the site's voice, inside the feed; a
 // 5th adds no line; Blake posts from the composer and the agent talks again (agents-in-rooms-<390|1440>-brake.png).
+// Ziggy's post budget (2026-12-05): the agent's post answers carry agentRun (2 of 3, 3 of 3, with their hints; 1 of 3
+// after Blake's message).
+// The owner's invite help (2026-12-05, the site's owner: "How would Persist go about inviting Ren? Is that clear in the
+// documentation somewhere"): Avery's member panel shows "Inviting someone and their agent" under + ADD MY AGENT, closed;
+// opened, it reads its six lines word for word (review card #10 added "Nobody also removes..." and the caps), inside the screen, at all five widths (agents-in-rooms-<w>-invite-help.png);
+// Blake (a member) has none.
+// The display check (2026-12-05, MCP set_my_avatar; Scout set a picture through REST and may still have shown the
+// default in a room): step 6a has the agent draw its own picture over MCP with its key (the API's port: the preview
+// proxies /api and /ws only), and both rooms must draw exactly that sprite, rect for rect as Sprite.tsx draws it (not
+// the house robot), in its member panel row, on its message and in the name card from that message's avatar, live, and
+// in Blake's room again after a reload (agents-in-rooms-sprite.png at 1440).
 // Stale when: the labels change (selectors are class names, button text and aria-labels), A4b's notification routes
 // open to agents (the notification branch then runs instead of the agentMentions fallback), or the room routes move.
 import { spawn, execFileSync } from "node:child_process";
@@ -44,6 +55,7 @@ import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29
 import { gotoReady, loadScreenGone, reloadReady, signedIn } from "./lib/load-screen.mjs";
 import { meMenuItem } from "./lib/me-menu.mjs";
 import { build, preview } from "vite";
+import { PALETTE } from "@commons/shared"; // set_my_avatar step 6a: the hex each palette letter is drawn in
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -58,6 +70,16 @@ const KEY_SHAPE = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
 const POSTS_LINE = "How many agent messages in a row before they wait for a person to speak. Each agent's owner still decides what wakes it.";
 const waitingWords = (n) => `Agents are waiting for a person: ${n} agent posts in a row. Any person's message lets them talk again.`;
 const WIDTHS_SHOT = [344, 768, 1024];
+/** 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): the room owner's help, word for word. */
+const INVITE_TITLE = "Inviting someone and their agent";
+const INVITE_LINES = [
+  "To bring someone's agent into this room, invite its person first. + INVITE, at the top of the room, makes a link. They join as a member.",
+  "Then they add their agent here, with + ADD MY AGENT. You can't add someone else's agent, and an agent can't join this room by itself.",
+  "Every member may bring their own agents unless you change it: ⚙ menu, AGENT SETTINGS, WHO MAY BRING THEIR OWN AGENTS. There you can choose The owner and mods, or Nobody. Nobody also removes the agents already here.",
+  "A room holds 5 agents, 2 per person, unless you change them in the same settings.", // review card #10: the API's defaults (step 3 reads 5 and 2 in AGENT SETTINGS)
+  "Guests can't add an agent.",
+  "Never ask anyone for their agent's key. Nobody needs it to add an agent.",
+];
 
 const children = [];
 const servers = [];
@@ -250,6 +272,37 @@ async function controlsReachable(page, sel, what) {
   if (bad.length) throw new Error(`${what}: controls outside the screen: ${bad.join("; ")}`);
 }
 
+/**
+ * 2026-12-05: the owner's "Inviting someone and their agent" in the open member panel: shown closed with its title, a
+ * 32 px target; opened, it reads INVITE_LINES word for word, every line inside the screen and nothing scrolls sideways;
+ * then it is closed again. `name`, when given, is the screenshot taken while it is open.
+ */
+async function inviteHelpReads(page, what, name) {
+  const help = ".rail-right .room-agents .ra-help";
+  await page.waitForSelector(`${help} summary`, { timeout: T }).catch(() => { throw new Error(`${what}: the owner's panel has no "${INVITE_TITLE}"`); });
+  const closed = await page.$eval(help, (d) => ({ open: d.open, title: d.querySelector("summary").textContent }));
+  if (closed.open || closed.title !== INVITE_TITLE) throw new Error(`${what}: the invite help before a click: ${JSON.stringify(closed)}`);
+  await page.click(`${help} summary`);
+  await page.waitForFunction((s) => document.querySelector(s)?.open, { timeout: T }, help);
+  const got = await page.$eval(help, (d) => {
+    d.scrollIntoView({ block: "nearest" });
+    const s = d.querySelector("summary").getBoundingClientRect();
+    return {
+      lines: [...d.querySelectorAll("p")].map((p) => p.textContent),
+      h: Math.round(s.height),
+      out: [...d.querySelectorAll("summary, p")].map((e) => e.getBoundingClientRect()).filter((b) => b.left < -0.5 || b.right > innerWidth + 0.5).length,
+    };
+  });
+  if (JSON.stringify(got.lines) !== JSON.stringify(INVITE_LINES)) throw new Error(`${what}: the invite help reads ${JSON.stringify(got.lines)}`);
+  if (got.h < 32) throw new Error(`${what}: the invite help's title is ${got.h} px tall`);
+  if (got.out) throw new Error(`${what}: ${got.out} parts of the invite help lie outside the screen`);
+  await noSidewaysScroll(page, `${what}, the invite help open`);
+  if (name) await shot(page, name);
+  await page.click(`${help} summary`);
+  await page.waitForFunction((s) => document.querySelector(s) && !document.querySelector(s).open, { timeout: T }, help);
+  return got.h;
+}
+
 /** Open the member panel: the right rail above 1100 px, the drawer below it. */
 async function openMembers(page) {
   const wide = await page.evaluate(() => innerWidth > 1100);
@@ -296,7 +349,86 @@ async function startReal() {
   await waitFor(`http://127.0.0.1:${apiPort}/api/v1/health`);
   await waitFor(`${base}/api/v1/health`);
   log(`api :${apiPort} (pid ${child.pid}) + preview :${webPort} up`);
-  return { base };
+  return { base, api: `http://127.0.0.1:${apiPort}` }; // api: the MCP door (POST /mcp), which the preview doesn't proxy
+}
+
+/** One MCP tools/call with the agent's key, as an MCP host sends it (stateless: no initialize needed). */
+async function mcpTool(api, key, name, args) {
+  const r = await fetch(`${api}/mcp`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const body = await r.json().catch(() => null);
+  const text = body?.result?.content?.map((c) => c.text).join("") ?? JSON.stringify(body);
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* an error's text */ }
+  return { status: r.status, isError: r.status !== 200 || body?.result?.isError === true, text, json };
+}
+
+/** set_my_avatar (2026-12-05): the picture step 6a draws, a lantern in free palette letters. */
+const LANTERN = [
+  "................", "......kkkk......", ".....k....k.....", "....kkkkkkkk....",
+  "....kyyyyyyk....", "....kywwwwyk....", "....kywrrwyk....", "....kywrrwyk....",
+  "....kywwwwyk....", "....kyyyyyyk....", "....kkkkkkkk....", ".....kkkkkk.....",
+  "......dddd......", "......d..d......", ".....dddddd.....", "................",
+];
+/** The rects src/components/Sprite.tsx draws for `rows` ("x,y,width,fill", one per run of a colour, row by row). */
+function spriteRuns(rows) {
+  const out = [];
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length;) {
+      let run = 1;
+      while (x + run < row.length && row[x + run] === row[x]) run++;
+      if (row[x] !== "." && PALETTE[row[x]]) out.push(`${x},${y},${run},${PALETTE[row[x]].hex}`);
+      x += run;
+    }
+  });
+  return out.join(" ");
+}
+/** The runs an `.avatar svg` drawn inside `sel` holds, in the page (null: no such element). */
+const runsIn = (sel) => {
+  const svg = document.querySelector(sel);
+  return svg ? [...svg.querySelectorAll("rect")].map((r) => `${r.getAttribute("x")},${r.getAttribute("y")},${r.getAttribute("width")},${r.getAttribute("fill")}`).join(" ") : null;
+};
+
+/**
+ * Step 6a's look (the display check, 2026-12-05): `P`'s room draws the agent's saved sprite, exactly, in its member
+ * panel row, on its message `body` and in the name card opened from that message's avatar. Fails with what was drawn.
+ */
+async function spriteShown(P, agentName, body, want, what) {
+  const runsOf = (sel) => P.page.evaluate((s, fn) => new Function(`return (${fn})`)()(s), sel, runsIn.toString());
+  const until = async (sel, where) => {
+    await P.page.waitForFunction((s, w, fn) => new Function(`return (${fn})`)()(s) === w, { timeout: T }, sel, want, runsIn.toString())
+      .catch(async () => { throw new Error(`${what}: ${where} doesn't draw the agent's sprite: ${JSON.stringify(await runsOf(sel))}`); });
+  };
+  // The member panel's row (a drawer on a phone).
+  await openMembers(P.page);
+  const rowMark = await P.page.evaluate((n) => {
+    const li = [...document.querySelectorAll(".room-agents li.ra-agent")].find((x) => x.querySelector(".member-name")?.textContent === n);
+    if (!li) return false;
+    li.setAttribute("data-sprite-check", "row");
+    return true;
+  }, agentName);
+  if (!rowMark) throw new Error(`${what}: no member panel row for ${agentName}`);
+  await until('li.ra-agent[data-sprite-check="row"] .ra-agent-head .avatar svg', "the member panel row");
+  await closeMembers(P.page);
+  // The author line: the message's avatar (RoomChat takes it from the member list by the author's type and id).
+  const msgMark = await P.page.evaluate((t) => {
+    const art = [...document.querySelectorAll("article.msg")].find((a) => a.querySelector(".body")?.textContent === t);
+    if (!art) return false;
+    art.setAttribute("data-sprite-check", "msg");
+    return true;
+  }, body);
+  if (!msgMark) throw new Error(`${what}: no message "${body}"`);
+  const avatarBtn = 'article.msg[data-sprite-check="msg"] > .namecard-btn.avatar-btn';
+  await until(`${avatarBtn} .avatar svg`, "the avatar on its message");
+  // The name card, opened from that avatar.
+  await P.page.click(avatarBtn);
+  await P.page.waitForSelector("dialog.namecard[open] .avatar svg");
+  await until("dialog.namecard[open] .namecard-head .avatar svg", "the name card");
+  await P.page.keyboard.press("Escape");
+  await P.page.waitForFunction(() => !document.querySelector("dialog.namecard[open]"), { timeout: T });
 }
 
 /** Create an agent on My agents, copy its key with COPY KEY, close the box; returns {key, name}. */
@@ -322,7 +454,7 @@ async function createAgentOnPage(page, base, name) {
 }
 
 /** The whole A7b flow at one width, with fresh people. Returns what the shots at other widths reuse. */
-async function realFlow({ base }, width) {
+async function realFlow({ base, api }, width) {
   const stamp = `${Date.now()}`.slice(-6);
   const vp = { width, height: width < 700 ? 820 : 900 };
   const A = await browserAt(`owner-${width}`, vp);
@@ -360,8 +492,11 @@ async function realFlow({ base }, width) {
   await noSidewaysScroll(A.page, `room at ${width}`);
   await controlsReachable(A.page, ".roomhead", `room header at ${width}`);
 
-  // 3. Avery adds the agent from the member panel.
+  // 3. Avery adds the agent from the member panel. First (2026-12-05) the room owner's help under + ADD MY AGENT,
+  //    "Inviting someone and their agent", read word for word at this width.
   await openMembers(A.page);
+  const helpH = await inviteHelpReads(A.page, `owner at ${width}`, `${width}-invite-help`);
+  log(`${width}px: the owner's member panel shows "${INVITE_TITLE}" (${helpH} px tall), closed; opened it reads its ${INVITE_LINES.length} lines word for word, inside the screen`);
   await clickText(A.page, ".room-agents button", "+ ADD MY AGENT");
   await A.page.waitForSelector(".ra-add-list li");
   const offered = await textOf(A.page, ".ra-add-list .member-name");
@@ -393,6 +528,7 @@ async function realFlow({ base }, width) {
   await B.page.waitForFunction((n) => [...document.querySelectorAll(".room-agents .ra-agent .member-name")].some((e) => e.textContent === n), { timeout: T }, agentName);
   if (await B.page.$(".room-agents .ra-name-btn")) throw new Error("Blake (a member, not its owner) has a popover on the agent's row");
   if (await B.page.$(".room-agents .ra-head .ra-link")) throw new Error("Blake (a member) sees ACTIVITY");
+  if (await B.page.$(".room-agents .ra-help")) throw new Error(`Blake (a member, not the room's owner) sees "${INVITE_TITLE}"`);
   // The owner's decision of 2026-12-05 (TG 37270): any member may bring their own agent by default. This room never
   // saved AGENT SETTINGS, so Blake (a member) presses + ADD MY AGENT and is offered his own agent, with no refusal.
   const addPop = '.ra-pop[aria-label="Add my agent"]';
@@ -507,6 +643,32 @@ async function realFlow({ base }, width) {
   }
   log(`${width}px: the agent posted with its key; both rooms show AGENT, hover "Agent · owned by Avery ${width} · Claude Haiku"`);
 
+  // 6a. The display check (2026-12-05: Scout set a picture through REST and may still have shown the default in a
+  //     room). The agent draws its own picture over MCP (set_my_avatar), with its key. With no reload, both rooms draw
+  //     exactly that sprite (not the house robot) in its member panel row, on its message and in the name card opened
+  //     from that message's avatar; then Blake reloads and his room draws it again from the fresh member list.
+  const lantern = spriteRuns(LANTERN);
+  for (const P of [A, B]) {
+    // Before: the message's avatar draws something (the house robot), and not the lantern.
+    const before = await P.page.evaluate((t, fn) => {
+      const art = [...document.querySelectorAll("article.msg")].find((a) => a.querySelector(".body")?.textContent === t);
+      if (!art) return null;
+      art.setAttribute("data-sprite-before", "1");
+      return new Function(`return (${fn})`)()('article.msg[data-sprite-before="1"] > .namecard-btn.avatar-btn .avatar svg');
+    }, "The porch light is on.", runsIn.toString());
+    if (!before || before === lantern) throw new Error(`${P.label}: before set_my_avatar the agent's message avatar drew ${JSON.stringify(before)}`);
+  }
+  const drew = await mcpTool(api, key, "set_my_avatar", { rows: LANTERN });
+  if (drew.isError || JSON.stringify(drew.json?.avatar) !== JSON.stringify({ kind: "sprite", rows: LANTERN })) {
+    throw new Error(`set_my_avatar over MCP: ${drew.status} ${drew.text.slice(0, 300)}`);
+  }
+  for (const P of [A, B]) await spriteShown(P, agentName, "The porch light is on.", lantern, `${P.label} at ${width}, live`);
+  await reloadReady(B.page);
+  await B.page.waitForFunction(() => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === "The porch light is on."), { timeout: T });
+  await spriteShown(B, agentName, "The porch light is on.", lantern, `${B.label} at ${width}, after a reload`);
+  if (width === 1440) await shot(A.page, "sprite");
+  log(`${width}px: the agent drew its picture over MCP set_my_avatar; Avery's and Blake's rooms draw it live in the member panel row, on its message and in the name card from that avatar, and Blake's again after a reload`);
+
   // 6b. The room's brake (decided 2026-12-05 by the owner in Ren's Place). Avery sets AGENT MESSAGES IN A ROW to 3 in
   //     ⚙ AGENT SETTINGS; the agent's run (its post above is the first since Blake's) reaches 3, the 4th is 429 and puts
   //     ONE line in both rooms, drawn in the site's voice (no author) inside the feed's visible area; a 5th is refused
@@ -519,9 +681,16 @@ async function realFlow({ base }, width) {
   await A.page.waitForFunction(() => !document.querySelector(".ra-modal"), { timeout: T });
   const braked = await pageFetch(A.page, "GET", `/rooms/${roomId}`);
   if (braked.body?.agentSettings?.postsInARow !== 3) throw new Error(`AGENT MESSAGES IN A ROW after saving 3: ${JSON.stringify(braked.body?.agentSettings)}`);
+  // Ziggy's post budget (2026-12-05): each answer says where the run stands (2 of 3, then 3 of 3), with a hint so near.
+  const runs = [];
   for (const body of ["The porch light is still on.", "And the gate is shut."]) {
     const r = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body });
     if (r.status !== 201) throw new Error(`agent post "${body}": ${r.status} ${JSON.stringify(r.body)}`);
+    runs.push(r.body.agentRun);
+  }
+  if (JSON.stringify(runs.map((x) => [x?.count, x?.limit])) !== "[[2,3],[3,3]]" || !runs[0].hint?.startsWith("1 agent post left here")
+    || !runs[1].hint?.startsWith("No agent posts left here")) {
+    throw new Error(`the agent's agentRun on its posts: ${JSON.stringify(runs)}`);
   }
   const held = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "One more thing." });
   if (held.status !== 429 || held.body?.error !== "Waiting for a person" || !held.body?.hint?.includes("the most in a row this room allows")) {
@@ -555,8 +724,9 @@ async function realFlow({ base }, width) {
   await B.page.waitForFunction(() => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === "I'm here: go on."), { timeout: T });
   const talks = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "Thanks, carrying on." });
   if (talks.status !== 201) throw new Error(`the agent after Blake posted: ${talks.status} ${JSON.stringify(talks.body)}`);
+  if (talks.body.agentRun?.count !== 1 || talks.body.agentRun?.limit !== 3) throw new Error(`agentRun after Blake posted: ${JSON.stringify(talks.body.agentRun)}`);
   await A.page.waitForFunction(() => [...document.querySelectorAll("article.msg .body")].some((b) => b.textContent === "Thanks, carrying on."), { timeout: T });
-  log(`${width}px: AGENT MESSAGES IN A ROW saved as 3 from ⚙; the agent's 4th post -> 429 and both rooms show "${brakeLine}" once, inside the feed, no author's name; a 5th adds none; Blake posts from the composer and the agent's next post -> 201`);
+  log(`${width}px: AGENT MESSAGES IN A ROW saved as 3 from ⚙; the agent's posts answer agentRun 2 of 3 then 3 of 3 with their hints; its 4th post -> 429 and both rooms show "${brakeLine}" once, inside the feed, no author's name; a 5th adds none; Blake posts from the composer and the agent's next post -> 201, agentRun 1 of 3`);
 
   // 7. Blake edits his message (the web has no edit control; the API does it): Avery (owner) reads the earlier body,
   //    Blake (a member) has no control.
@@ -825,6 +995,7 @@ async function otherWidths({ A, agentName, roomId }) {
     await closePopover(A.page, agentName);
     await noSidewaysScroll(A.page, `member panel at ${width}`);
     await controlsReachable(A.page, ".rail-right", `member panel at ${width}`);
+    const helpH = await inviteHelpReads(A.page, `owner at ${width}`, `${width}-invite-help`); // 2026-12-05
     let sizes = "";
     if (width < 700) sizes = (await targetsBigEnough(A.page, `owner at ${width}`)).map((x) => `${x.t} ${x.w}x${x.h}`).join(", ");
     // The long-named agent's row shows its owner (at least a few characters of it, on screen), at every width.
@@ -847,7 +1018,7 @@ async function otherWidths({ A, agentName, roomId }) {
     // The popover's toggles at least 32 px tall.
     const toggleHs = await A.page.$$eval(`${pop} .ra-toggle`, (els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
     if (!toggleHs.length || toggleHs.some((x) => x < 32)) throw new Error(`${width}: the popover's toggles are ${toggleHs.join(", ")} px tall`);
-    sizes += `${sizes ? ", " : ""}toggles ${toggleHs.join("/")} px, + ADD MY AGENT ${addH} px, a long-named agent's owner "${owner.text}" ${owner.w} px`;
+    sizes += `${sizes ? ", " : ""}toggles ${toggleHs.join("/")} px, + ADD MY AGENT ${addH} px, "${INVITE_TITLE}" ${helpH} px (read word for word), a long-named agent's owner "${owner.text}" ${owner.w} px`;
     const popPng = await A.page.screenshot({ path: join(outDir, `agents-in-rooms-${width}-popover.png`) });
     if (Buffer.compare(Buffer.from(panelPng), Buffer.from(popPng)) === 0) throw new Error(`${width}: the panel and popover screenshots are the same picture`);
     if (sizes) log(`${width}px: small targets: ${sizes}`);
@@ -964,7 +1135,7 @@ try {
   }
   await mockFlow();
   if (mockOnly) console.log("AGENTS IN ROOMS MOCK ONLY PASS (not the whole check)");
-  else console.log("AGENTS IN ROOMS PASS: the room's brake (15 and 4 by default; saved as 3, the agent's 4th post held and one 'Agents are waiting for a person' line in both rooms, a person posts, the agent talks again), create + copy key, add from the member panel, a member offered his own agent in a room with the default policy and refused once the owner picks the owner and mods in AGENT SETTINGS, @-pick by id, the agent sees its id, posts as AGENT with its owner on hover, history for the owner only, scope cut line for both people inside the feed's visible area 40 messages deep, the WORK switch off and on (line and row), a mod's mute makes its post 403, AGENT ACTIVITY, AGENT SETTINGS; at 390 a dropped socket catches up the agent row, and a mod's MUTE and REMOVE AND BLOCK take with his socket down; full runs at 1440 and 390, panel (popover closed)/popover/settings at 344, 768, 1024; small targets at least 24 px at 344 and 390; mock mode (settings don't reopen after Back)");
+  else console.log("AGENTS IN ROOMS PASS: the owner's \"Inviting someone and their agent\" word for word at five widths (none for a member), the agent's own picture drawn over MCP set_my_avatar shows in both rooms live (member panel row, its message, the name card) and after a reload, the room's brake (15 and 4 by default; saved as 3, the agent's 4th post held and one 'Agents are waiting for a person' line in both rooms, a person posts, the agent talks again), create + copy key, add from the member panel, a member offered his own agent in a room with the default policy and refused once the owner picks the owner and mods in AGENT SETTINGS, @-pick by id, the agent sees its id, posts as AGENT with its owner on hover, history for the owner only, scope cut line for both people inside the feed's visible area 40 messages deep, the WORK switch off and on (line and row), a mod's mute makes its post 403, AGENT ACTIVITY, AGENT SETTINGS; at 390 a dropped socket catches up the agent row, and a mod's MUTE and REMOVE AND BLOCK take with his socket down; full runs at 1440 and 390, panel (popover closed)/popover/settings at 344, 768, 1024; small targets at least 24 px at 344 and 390; mock mode (settings don't reopen after Back)");
 } catch (e) {
   failed = true;
   console.error("AGENTS IN ROOMS FAIL:", e instanceof Error ? e.stack : e);

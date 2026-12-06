@@ -610,6 +610,10 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
       tableId: "7KQ2M9AB", how: "took", entries: [B, B.replace(/.$/, "f")], faces: [12, 3], mods: [2, -1],
       // HEX-ARENA-SPEC's fields (an arena.started line of `count` 2; arena.ended's result).
       arenaId: B, unit: 0, target: 3, amount: 5, hp: 1, result: "won",
+      // 2026-12-05: arena.tally's lists, one entry a hero (two heroes here).
+      felled: [2, 0], dealt: [9, 0], healed: [0, 5],
+      // POLLS (2026-12-05): poll.created's poll.
+      pollId: B,
     };
     // HEX-ARENA-SPEC: an arena.roll carries one die: a heal's d4 (an attack would carry its `versus`, optional here).
     const arenaRoll: Record<string, unknown> = { ...value, faces: [3], mods: [2], outcome: "heal" };
@@ -651,6 +655,15 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
     bad({ ...start, count: 2 });
     bad({ ...start, faces: [0, 20, 9] });
     bad({ kind: "arena.ended", tableId: "7KQ2M9AB", arenaId: B, result: "draw", count: 3 });
+    // 2026-12-05 (the end-of-game tally): one entry a hero in each list, 1 to 4 heroes, none below 0, numbers only.
+    const tally = { kind: "arena.tally", tableId: "7KQ2M9AB", arenaId: B, count: 8, felled: [6, 1, 0, 0], dealt: [26, 15, 16, 3], healed: [0, 0, 0, 24] };
+    expect(systemLineOf(tally)).toEqual(tally);
+    bad({ ...tally, healed: [0, 0, 24] }); // a list short
+    bad({ ...tally, felled: [], dealt: [], healed: [] });
+    bad({ ...tally, felled: [1, 1, 1, 1, 1], dealt: [1, 1, 1, 1, 1], healed: [1, 1, 1, 1, 1] }); // five heroes
+    bad({ ...tally, dealt: [26, -1, 16, 3] });
+    bad({ ...tally, dealt: [26, 15, 16, "3"] });
+    bad({ ...tally, names: ["Jason"] }); // no field for a name
   });
 
   it("postSystemLine refuses a dice.rolled line from any other caller (rollDice is its one writer)", async () => {
@@ -693,8 +706,10 @@ describe("the only writer of a roll (TABLETOP-SPEC T1a rule 3)", () => {
     // which build only table.* lines (tabletop/turns.test.ts holds that); no dice.rolled builder there (above).
     // 2026-12-05 (the room's brakes): chat/waiting.ts too, which builds only agents.waiting and card.waiting lines (its
     // check that the line still stands must sit under the same message-order lock as the insert).
+    // POLLS (2026-12-05): polls/service.ts createPoll too, which builds only poll.created lines (the line, the poll and its
+    // bells commit together in one transaction).
     const inserters = files.filter((f) => /\binsertSystemLine\(/.test(readFileSync(f, "utf8"))).map(rel).sort();
-    expect(inserters).toEqual(["chat/system-lines.ts", "chat/waiting.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
+    expect(inserters).toEqual(["chat/system-lines.ts", "chat/waiting.ts", "polls/service.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
   });
 
   it("docs/AGENTS.md's Rolling dice section matches the route, the tool and the numbers", async () => {

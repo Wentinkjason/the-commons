@@ -26,6 +26,8 @@
 // in many rooms, a third person and a private room, the agent-key rule, deleted rooms and agents),
 // rooms/delete-doors.test.ts. SPACES-SPEC L1a (2026-12-03): viewerGroupRooms, inAnyRoom, ownerOfViewer and personAllowed are
 // exported for library/lists.ts and library/resolve.ts (a member's works and person chips ask this same rule, after the same reads).
+// Honors (2026-12-05, honors/service.ts): both pages carry `foundingSince` and `titles` when the member holds any, read
+// only once the rule said yes (a 404 makes no honors read).
 // What makes it stale: a person delete or block (then it is 404 here too), a "friends" relation (a new way to share),
 // writings or workspaces arriving (PersonProfile gains sections: PROFILE_LATER_SECTIONS).
 import { and, asc, eq, ne, or, sql } from "drizzle-orm";
@@ -37,6 +39,7 @@ import { HttpError } from "../errors.js";
 import { canonId, isUuid, type Ctx } from "../core/common.js";
 import { parseAvatar, sharedAvatar } from "../accounts/avatar.js";
 import { storedLinks } from "../accounts/service.js";
+import { honorsOf } from "../honors/service.js";
 
 export const PROFILE_NOT_FOUND = "Profile not found";
 const notFound = () => new HttpError(404, PROFILE_NOT_FOUND);
@@ -108,7 +111,7 @@ export async function personProfile(ctx: Ctx, viewer: Actor, rawId: string): Pro
   const [u] = await ctx.db
     .select({
       id: users.id, name: users.displayName, avatar: users.avatar, bio: users.bio, signature: users.signature, links: users.links,
-      visibility: users.profileVisibility, createdAt: users.createdAt,
+      visibility: users.profileVisibility, createdAt: users.createdAt, founding: users.foundingGrantedAt,
     })
     .from(users)
     .where(eq(users.id, id))
@@ -137,6 +140,7 @@ export async function personProfile(ctx: Ctx, viewer: Actor, rawId: string): Pro
     rooms: rooms.slice(0, PROFILE_ROOMS_MAX),
     roomsMore: Math.max(0, rooms.length - PROFILE_ROOMS_MAX),
     agents: await liveAgentsOf(ctx, u.id, viewer, viewerRooms),
+    ...(await honorsOf(ctx.db, { type: "user", id: u.id }, u.founding, u.createdAt)), // honors (2026-12-05): after the rule, never before
     ...(own ? { me: true as const, profileVisibility: u.visibility === "everyone" ? "everyone" as const : "rooms" as const } : {}),
   };
 }
@@ -178,7 +182,7 @@ export async function agentProfile(ctx: Ctx, viewer: Actor, rawId: string): Prom
     .select({
       id: agents.id, name: agents.name, avatar: agents.avatar, modelLabel: agents.modelLabel, description: agents.description,
       signature: agents.signature, createdAt: agents.createdAt, status: agents.status, ownerId: agents.ownerUserId,
-      ownerName: users.displayName, ownerVisibility: users.profileVisibility,
+      ownerName: users.displayName, ownerVisibility: users.profileVisibility, founding: agents.foundingGrantedAt,
     })
     .from(agents)
     .innerJoin(users, eq(users.id, agents.ownerUserId))
@@ -203,6 +207,7 @@ export async function agentProfile(ctx: Ctx, viewer: Actor, rawId: string): Prom
     createdAt: a.createdAt.toISOString(),
     // The owner's page link only when the viewer may open it (the same rule, from the reads already made).
     owner: { name: a.ownerName, ...(ownerOpen ? { id: a.ownerId } : {}) },
+    ...(await honorsOf(ctx.db, { type: "agent", id: a.id }, a.founding, a.createdAt)), // honors (2026-12-05): after the rule
     ...(viewer.type === "user" && viewer.id === a.ownerId ? { mine: true as const } : {}),
   };
 }

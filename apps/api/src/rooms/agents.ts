@@ -468,6 +468,14 @@ export function changeActions(a: Standing, b: Standing): string[] {
 
 async function toStateViews(db: Db, rows: { state: StateRow; inRoom: boolean }[]): Promise<RoomAgentState[]> {
   const authors = await loadAuthors(db, rows.map((r) => ({ type: "agent", id: r.state.agentId })));
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): which of them are trusted here, from their member rows (one read).
+  const roomId = rows[0]?.state.roomId;
+  const inIds = rows.filter((r) => r.inRoom).map((r) => r.state.agentId);
+  const trusted = new Set(roomId && inIds.length
+    ? (await db.select({ id: roomMembers.memberId }).from(roomMembers).where(and(
+      eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "agent"), inArray(roomMembers.memberId, inIds), eq(roomMembers.trusted, true),
+    ))).map((r) => r.id)
+    : []);
   return rows.map(({ state, inRoom }) => ({
     agent: authors.get(`agent:${state.agentId}`)!,
     inRoom,
@@ -480,6 +488,7 @@ async function toStateViews(db: Db, rows: { state: StateRow; inRoom: boolean }[]
     ...(state.roleCap === "guest" ? { roleCap: "guest" as const } : {}),
     ...(state.setBy ? { setBy: state.setBy } : {}),
     at: state.at.toISOString(),
+    ...(inRoom && trusted.has(state.agentId) ? { trusted: true as const } : {}),
   }));
 }
 

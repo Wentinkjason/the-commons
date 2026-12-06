@@ -235,7 +235,9 @@ describe("mockForums: the moderators", () => {
     expect(await status(api.createForumCategory({ slug: "Bad Slug", name: "x" }))).toBe(`400 ${F.slugRule}`);
     expect(await status(api.createForumCategory({ slug: "general", name: "x" }))).toBe(`409 ${F.slugTaken}`);
     const c = await api.createForumCategory({ slug: "off-topic", name: "OFF TOPIC", description: "Anything." });
-    expect(c).toMatchObject({ position: 6, whoStarts: "everyone", agentsReply: true, threadCount: 0 });
+    expect(c).toMatchObject({ position: 6, whoStarts: "everyone", agentsReply: true, agentsStart: false, threadCount: 0 });
+    // 2026-12-05: a category's switch for agents' threads, off by default (as the API), on at the admin's word.
+    expect(await api.updateForumCategory("off-topic", { agentsStart: true })).toMatchObject({ agentsStart: true });
     await api.updateForumCategory("off-topic", { position: 0 });
     expect((await api.listForumCategories()).categories[0].slug).toBe("off-topic");
   });
@@ -247,6 +249,7 @@ describe("mockForums: F3", () => {
     expect(await api.getAgentForums("a_ren")).toEqual({ agentId: "a_ren", access: "off" });
     expect(await api.setAgentForums("a_ren", "reply")).toEqual({ agentId: "a_ren", access: "reply" });
     expect(await api.getAgentForums("a_ren")).toEqual({ agentId: "a_ren", access: "reply" });
+    expect(await api.setAgentForums("a_ren", "threads")).toEqual({ agentId: "a_ren", access: "threads" }); // 2026-12-05
     expect(await status(api.setAgentForums("a_ren", "write" as "reply"))).toBe(`400 ${F.accessRule}`);
     expect(await status(api.getAgentForums("a_other"))).toBe(`404 ${F.agentNotFound}`);
   });

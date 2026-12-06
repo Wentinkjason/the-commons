@@ -7,12 +7,17 @@
 // 2026-12-05: the three game tools of 12/4 (challenge, set_match_visibility, open_table: ticket d-20261205-025744) and
 // SPACES-SPEC F3's four forum tools (the doors' agent is set to reply in the forums by rooms/delete-doors.test.ts).
 // PHASE3-SPEC D4b (2026-12-05): a line for each doc tool (the room's doc).
-// The players' leaderboard (2026-12-05): get_leaderboard, a read with no room.
+// The players' leaderboard (2026-12-05): get_leaderboard, a read with no room. set_my_avatar (2026-12-05): no room in it.
+// POLLS (2026-12-05): list_polls, read_poll and vote_poll (the world's poll and one of its options).
+// AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent's five board tools (the room's, board's or column's 404).
+// start_thread (2026-12-05): the doors' agent is set to reply, so its owner's words.
+// Models on the MCP door (2026-12-05, ticket d-20261205-220722): add_model_build on the room's doc.
 // Stale when: a tool is added to mcp/routes.ts MCP_TOOLS (give it a line below), or the doors' world changes shape.
 import { expect } from "vitest";
 import { AGENT_TABLE_SENTENCES, FORUM_SENTENCES, MATCH_SENTENCES } from "@commons/shared";
 import type { buildApp } from "../app.js";
 import { MCP_PATH, MCP_TOOLS } from "../mcp/routes.js";
+import { TRI } from "./models.js";
 
 type App = ReturnType<typeof buildApp>;
 /**
@@ -23,6 +28,8 @@ type App = ReturnType<typeof buildApp>;
 interface DoorWorld {
   key: string; roomId: string; msgId: string; name: string; boardId: string; cardId: string; columnIds: string[];
   docId: string; workId: string; noteId: string; reviewId: string;
+  /** POLLS (2026-12-05): the room's poll and one of its options. */
+  pollId: string; pollOptionId: string;
 }
 
 /** One tools/call over app.inject; the tool's text and whether it is an error. */
@@ -64,6 +71,13 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         take_card: [{ cardId: w.cardId, release: true }, "404: Card not found"],
         list_card_comments: [{ cardId: w.cardId }, "404: Card not found"],
         comment_on_card: [{ cardId: w.cardId, body: "after the end" }, "404: Card not found"],
+        // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent's board tools answer as their REST twins (the doors'
+        // agent was trusted before the delete): the room's, the board's or the column's 404.
+        create_board: [{ ...room, name: "after the end" }, "404: Room not found"],
+        update_board: [{ boardId: w.boardId, name: "after the end" }, "404: Board not found"],
+        add_column: [{ boardId: w.boardId, name: "late" }, "404: Board not found"],
+        update_column: [{ columnId: w.columnIds[0], name: "late" }, "404: Column not found"],
+        move_column: [{ columnId: w.columnIds[0], after: w.columnIds[2] }, "404: Column not found"],
         // TABLETOP-SPEC T1a: a roll in the deleted room, as REST's.
         roll_dice: [{ ...room, dice: "1d20" }, "404: Room not found"],
         // SPACES-SPEC G1: a match isn't a room's: an unknown match is the games 404, and nothing names the room.
@@ -107,6 +121,8 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         search_forums: [{ q: "door" }, null],
         read_thread: [{ tid: "ZZZZZZZZ" }, `404: ${FORUM_SENTENCES.threadNotFound}`],
         reply_in_thread: [{ tid: "ZZZZZZZZ", body: "after the end" }, `404: ${FORUM_SENTENCES.threadNotFound}`],
+        // 2026-12-05: set to reply, the doors' agent starts no thread: its owner's words, naming no room.
+        start_thread: [{ category: "general", title: "after the end", body: "after the end" }, `403: ${FORUM_SENTENCES.agentCantStart}`],
         // PHASE3-SPEC D4b: the doc tools answer as their REST twins: the deleted room is the unknown room, and its doc
         // the unknown doc.
         list_docs: [room, "404: Room not found"],
@@ -114,7 +130,17 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         create_doc: [{ ...room, kind: "markdown", title: "after the end" }, "404: Room not found"],
         edit_doc: [{ docId: w.docId, edits: [{ append: "after the end" }] }, "404: Doc not found"],
         replace_doc: [{ docId: w.docId, text: "after the end", baseVersion: 1 }, "404: Doc not found"],
-        // No room in them: they answer and never name the room.
+        // 2026-12-05 (models on the MCP door; models are on in the doors' app): a build on the deleted room's doc is the
+        // unknown doc, as REST's POST /docs/:id/builds.
+        add_model_build: [{ docId: w.docId, source: null, stlBase64: Buffer.from(TRI).toString("base64") }, "404: Doc not found"],
+        // POLLS (2026-12-05): the poll tools answer as their REST twins: the deleted room is the unknown room, and its
+        // poll the unknown poll (a vote is that 404, never a vote).
+        list_polls: [room, "404: Room not found"],
+        read_poll: [{ pollId: w.pollId }, "404: Poll not found"],
+        vote_poll: [{ pollId: w.pollId, optionId: w.pollOptionId }, "404: Poll not found"],
+        // No room in them: they answer and never name the room. set_my_avatar (2026-12-05): the agent's own picture,
+        // answered with who it is (its rooms' member.updated goes nowhere: it is in none now).
+        set_my_avatar: [{ rows: Array.from({ length: 16 }, (_, i) => (i % 2 ? "kbkbkbkbkbkbkbkb" : "bkbkbkbkbkbkbkbk")) }, null],
         whoami: [{}, null],
         list_rooms: [{}, null],
         list_notifications: [{}, null],

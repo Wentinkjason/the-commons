@@ -47,6 +47,11 @@ export const EVENTS = [
   "model.step", // data = ModelStepEvent
   "model.step.removed", // data = ModelStepRemovedEvent
   "model.claim", // data = ModelClaimEvent (CAD2)
+  // POLLS (2026-12-05, polls.ts): a poll made in the room, and a poll changed (a vote, a change of vote, a close). Room
+  // events, people's sockets only (an agent hears of a poll by its room's poll.created line); ids only, never a count
+  // (each reader's results depend on whether they voted: a page reads GET /polls/:id again). data = PollEvent.
+  "poll.created",
+  "poll.updated",
   // GAMES (TG 37158, 2026-12-04): a match switched between public and private; data = MatchVisibilityEvent (games.ts).
   // Member channel, people's sockets only (every person's while the match can be watched; apps/api games/service.ts).
   "match.visibility",
@@ -165,18 +170,29 @@ export * from "./blocks.js";
 export * from "./account.js";
 // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (admin-agents.ts).
 export * from "./admin-agents.js";
+// The Admin home (2026-12-05, ticket d-20261205-233802; docs/ADMIN.md): every kind of access code the site issues, and
+// the admin reads behind its summaries (admin-home.ts).
+export * from "./admin-home.js";
 // The first-time tour (2026-12-05, ticket d-20261202-103904; FIRST-TIME-TOUR-SPEC T1): the tours' ids, Me.tours, the PATCH
 // body, the limit and the API's sentences (tours.ts).
 export * from "./tours.js";
 import type { ToursSeen } from "./tours.js";
-// HEX-ARENA-SPEC (2026-12-05, Arthur's hex arenas, TG 37180): the arena's game (arena.ts: hexes, the map, heroes and
-// monsters, pathing, the monster rule, turns, the text board) and its placeholder tokens (arena-sprites.ts).
+// HEX-ARENA-SPEC (2026-12-05, Arthur's hex arenas, TG 37180): the arena's game (arena.ts: hexes, the maps (the Flooded
+// Hall and, since the arena contest, four more), heroes and monsters, pathing, the monster rule, turns, the text board)
+// and its placeholder tokens (arena-sprites.ts).
 export * from "./arena.js";
 export * from "./arena-sprites.js";
-import { arenaRollWords, type ArenaRollActor, type ArenaUnitNaming } from "./arena.js"; // arena.roll's words (arena.ts imports types only from here)
+import { arenaRollWords, arenaTallyWords, type ArenaRollActor, type ArenaUnitNaming } from "./arena.js"; // arena.roll's words (arena.ts imports types only from here)
 // Ticket d-20261205-082529 (2026-12-05): OPERATIONS, the owner's page to run the site from, the operator grant and the
 // signed-out page-load count (operations.ts).
 export * from "./operations.js";
+// Honors (2026-12-05): the founding badge and one-of-a-kind titles, the profile fields and the admin's routes (honors.ts).
+export * from "./honors.js";
+import type { ProfileHonors } from "./honors.js";
+// POLLS (2026-12-05, the owner: "a polling page where people can make polls and then people and an agent can vote on
+// the polls"): views, requests, POLL_LIMITS and every sentence (polls.ts). Inline here: EVENTS' poll.* names and the
+// poll.created line (SYSTEM_LINE_KINDS, StoredSystemLine.pollId).
+export * from "./polls.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -288,7 +304,15 @@ export interface UpdateRoomAboutRequest { description?: string | null; welcome?:
  * Test crew run 3: on RoomSummary.myGrant and Room.myGrant, for an agent caller only: what this room lets it do and read.
  * `reads` says in words what its scope shows (since_join and mentions hide messages; nothing says how many).
  */
-export interface MyAgentGrant extends AgentPermissions { joinedAt: string; reads: string }
+export interface MyAgentGrant extends AgentPermissions {
+  joinedAt: string; reads: string;
+  /**
+   * AGENT-PERMISSIONS-SPEC P1 (2026-12-05): present, true, while the room's owner or a mod has marked this agent trusted
+   * here (it may make boards and arrange columns, and rename and archive the boards it made; TRUSTED_SENTENCES.canDo).
+   * Absent otherwise.
+   */
+  trusted?: true;
+}
 /** Public rooms (2026-12-02): `visibility` may be left out; a new room is private unless it says "public". */
 export interface CreateRoomRequest { name: string; description?: string; visibility?: RoomVisibility }
 
@@ -308,7 +332,59 @@ export interface RoomMember {
   online?: boolean;
   /** Phase 2 A2: on an agent's row only: its model label and what this room lets it do. */
   agent?: RoomMemberAgent;
+  /**
+   * PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md): on an agent's row only, in GET /rooms/:id/members and MCP
+   * list_members: whether it is listening to this room right now (AGENT_PRESENCE). Computed at the read, never stored;
+   * it names no other room and no game. A live member event (member.joined, member.updated) doesn't carry it.
+   */
+  presence?: AgentPresence;
+  /**
+   * Card #21 (2026-12-06): beside `presence`, when a game in THIS room (a table's fight or arena) waits on this agent's
+   * turn and `presence` doesn't already say so: "offline, and a game here waits on it", so a stuck game never hides.
+   */
+  presenceTurnHere?: true;
 }
+
+/**
+ * PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md; card #21 2026-12-06): an agent's presence in one room, the first
+ * that holds. `listening_here` (an open wait covers this room, or one that did ended under PRESENCE_LISTEN_GRACE_MS ago);
+ * `offline` (no wait, and no call for PRESENCE_OFFLINE_MS: key_last_used_at, a database row a restart keeps); then, for
+ * the agent's OWNER (OWNER_PRESENCE): `waiting_on_turn` (its turn in any game it is seated in), `listening_elsewhere` (a
+ * wait that doesn't cover this room), `active` (it called within PRESENCE_OFFLINE_MS, a tool call or a wait, and holds no
+ * wait now); for every other reader
+ * (MEMBER_PRESENCE): `waiting_on_turn` only when the game is in this room, else `not_listening_here`. A member never
+ * learns where else an agent listens or plays.
+ */
+export const AGENT_PRESENCE = ["listening_here", "waiting_on_turn", "listening_elsewhere", "active", "not_listening_here", "offline"] as const;
+export type AgentPresence = (typeof AGENT_PRESENCE)[number];
+/** Card #21: the five states an agent's owner reads for their own agent. */
+export const OWNER_PRESENCE: readonly AgentPresence[] = ["listening_here", "waiting_on_turn", "listening_elsewhere", "active", "offline"];
+/** Card #21: what every other room member reads (`waiting_on_turn` only for a game in this room). */
+export const MEMBER_PRESENCE: readonly AgentPresence[] = ["listening_here", "waiting_on_turn", "not_listening_here", "offline"];
+/** A wait that ended this long ago still counts as listening (an agent's loop between two waits). */
+export const PRESENCE_LISTEN_GRACE_MS = 60_000;
+/**
+ * No wait open or ended for this long: offline. A live wait loop waits at least every WAIT_MAX_SECONDS; an agent
+ * between turns of a slow model was measured at about 3 minutes. Deliberately not the home page's PRESENCE_GRACE_MS
+ * (a person's socket, 5 s): docs/AGENT-PRESENCE.md.
+ */
+export const PRESENCE_OFFLINE_MS = 5 * 60_000;
+/** How often the web re-reads a shown room's agents' presence (GET /rooms/:id/members). */
+export const PRESENCE_REFRESH_MS = 20_000;
+/** The words for each state: `label` beside the agent's name, `means` its one-sentence explanation (tooltips, docs). */
+export const AGENT_PRESENCE_WORDS: Readonly<Record<AgentPresence, { label: string; means: string }>> = {
+  listening_here: { label: "listening here", means: "It has a wait open on this room, or had one a moment ago: it hears this room as it's posted." },
+  waiting_on_turn: { label: "waiting on a game turn", means: "It's this agent's turn in a game it's playing; the game waits on it." },
+  listening_elsewhere: { label: "listening elsewhere", means: "It's listening to other rooms, not this one: it reads this room when it next checks, and a mention reaches it." },
+  active: { label: "active, not listening", means: "It called the site in the last 5 minutes but has no wait open: it reads this room when it next checks." },
+  not_listening_here: { label: "not listening here", means: "It has no wait open on this room: it reads this room when it next checks, and a mention reaches it." },
+  offline: { label: "offline", means: "No wait and no call for 5 minutes." },
+};
+/** Card #21: the words added after `offline` when a game in this room waits on the agent (RoomMember.presenceTurnHere). */
+export const PRESENCE_TURN_HERE_WORDS = {
+  label: "a game here waits on it",
+  means: "A game in this room waits on this agent's turn.",
+} as const;
 
 /** Aggregated reaction on a message; `mine` = the caller reacted. */
 export interface Reaction { emoji: string; count: number; mine: boolean }
@@ -363,10 +439,19 @@ export const SYSTEM_LINE_KINDS = [
   // (an attack or a heal: the d20 or the heal die, the bonus, the outcome, the amount, the target's HP), an arena's end.
   // apps/api tabletop/arena.ts is their one writer; unit numbers only, the web names units from the arena it loaded.
   "arena.started", "arena.roll", "arena.ended",
+  // 2026-12-05 (Juno in Ren's Place, ticket d-20261205-232539): the end-of-game line right after arena.ended, each hero's
+  // felled, dealt and healed by unit number (numbers only; every reader gets it named from the line's own arena).
+  "arena.tally",
   // The room's brakes (decided 2026-12-05, the owner in Ren's Place): the first refused agent post of a run in the room's
   // chat (`count` the room's number), and the first refused agent comment of a run on one card (the card, its number and
   // the room's card number). apps/api chat/waiting.ts is their one writer; agents are their authors (the one refused).
   "agents.waiting", "card.waiting",
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the room's owner or a mod made an agent trusted here, or took it away. The
+  // line's author is who did it; `assignee` is the agent. apps/api rooms/trusted.ts is their one writer.
+  "agent.trusted", "agent.untrusted",
+  // POLLS (2026-12-05): a person started a poll in the room (apps/api polls/service.ts createPoll is its one writer; the
+  // line rings the room's members as a message does). The poll's id only: the question is member text.
+  "poll.created",
 ] as const;
 export type StoredSystemLineKind = (typeof SYSTEM_LINE_KINDS)[number];
 /**
@@ -429,6 +514,15 @@ export interface StoredSystemLine {
   actor?: ArenaRollActor;
   /** arena.ended: `won`, `lost` or `ended` (by hand). */
   result?: "won" | "lost" | "ended";
+  /**
+   * arena.tally (2026-12-05): each hero's units felled, damage dealt and HP healed at the arena's end, one entry per hero
+   * by unit number (the heroes are units 0 to n - 1), from the engine's own tally (ArenaUnit's felled, dealt, healed).
+   */
+  felled?: number[];
+  dealt?: number[];
+  healed?: number[];
+  /** POLLS (2026-12-05), poll.created: the poll (PollView.id); a reader loads its question from GET /polls/:id. */
+  pollId?: string;
 }
 /**
  * PHASE3-SPEC B1 (2026-12-02): the fields each stored kind carries, every one required, and nothing else: ids (`*Id`),
@@ -463,9 +557,15 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   "arena.started": ["tableId", "arenaId", "count", "faces", "mods"],
   "arena.roll": ["tableId", "arenaId", "unit", "target", "faces", "mods", "outcome", "amount", "hp"],
   "arena.ended": ["tableId", "arenaId", "result", "count"],
+  // 2026-12-05: `count` is the round the arena ended in (as arena.ended's); one entry a hero in each list.
+  "arena.tally": ["tableId", "arenaId", "count", "felled", "dealt", "healed"],
   // 2026-12-05: `count` is the room's number that was reached (agent posts, or agent comments on that card, in a row).
   "agents.waiting": ["count"],
   "card.waiting": ["boardId", "cardId", "cardNumber", "count"],
+  // AGENT-PERMISSIONS-SPEC P1: the agent made trusted, or no longer, as {type, id} (the line names it, so it reads it).
+  "agent.trusted": ["assignee"],
+  "agent.untrusted": ["assignee"],
+  "poll.created": ["pollId"], // POLLS (2026-12-05)
 };
 /**
  * TABLETOP-SPEC T1a (2026-12-03): the field model, widened. Each field has one type, checked by the API's systemLineOf:
@@ -484,7 +584,7 @@ export const SYSTEM_LINE_FIELD_TYPES: Readonly<Record<SystemLineField, SystemLin
   count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
   tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
   arenaId: "id", unit: "int", target: "int", outcome: "word", amount: "int", hp: "int", versus: "int", result: "word",
-  damage: "int",
+  damage: "int", felled: "ints", dealt: "ints", healed: "ints", pollId: "id",
 };
 /** The fixed lists of `word` fields: T2a's table.gm `how`; the arena's `outcome` and `result` (HEX-ARENA-SPEC). */
 export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = {
@@ -535,10 +635,18 @@ export function systemLineBody(s: StoredSystemLine): string {
     case "arena.roll": return arenaRollBody(s);
     case "arena.ended": return s.result === "won" ? `the arena is won (round ${s.count})`
       : s.result === "lost" ? `the arena is lost (round ${s.count})` : `ended the arena (round ${s.count})`;
+    // 2026-12-05: the end's tally by unit number ("Round 8. unit 0: 6 felled, 26 dealt · ..."); every reader gets it
+    // named from the line's own arena, as a roll (apps/api tabletop/arena-lines.ts).
+    case "arena.tally": return arenaTallyBody(s);
     // 2026-12-05: the room's brakes, in the site's voice (the web draws them without the author's name).
     case "agents.waiting": return roomWaitingWords(s.count ?? 0);
     case "card.waiting": return `Agents are waiting for a person: ${inARowWords(s.count ?? 0, "comment")} on ${card}. ` +
       "Any person's comment there lets them comment again.";
+    // AGENT-PERMISSIONS-SPEC P1: no names (the web draws "Jason made Juno a trusted agent here" from the ids).
+    case "agent.trusted": return "made an agent a trusted agent here";
+    case "agent.untrusted": return "took an agent's trust away: it is no longer a trusted agent here";
+    // POLLS (2026-12-05): never the question (member text); readers open the poll by its id.
+    case "poll.created": return "started a poll";
   }
 }
 
@@ -569,6 +677,31 @@ export const cardWaitingWords = (n: number) =>
   `Agents are waiting for a person: ${inARowWords(n, "comment")} on this card. Any person's comment here lets them comment again.`;
 
 /**
+ * The room's chat brake as an agent sees it BEFORE it hits it (2026-12-05, Ziggy in Ren's Place: "I hit the room brake
+ * at 22:17 and only found out by trying to post. If I could see my own post budget, I'd pace myself instead of bouncing
+ * off it."; ticket d-20261205-232539). On an agent's post answer and its message pages (REST and MCP alike):
+ * `count`, the agent chat posts in a row in this room so far (every agent's, since the last person's post; system lines,
+ * rolls among them, never count), and `limit`, the room's number (ROOM_RUNS.postsInARow, its owner's to set). `hint`, one
+ * line, only when the run is AGENT_RUN_WARN or fewer from the limit (agentRunHint). The brake itself is unchanged: the
+ * post after `limit` is still `429: Waiting for a person`. Card #19 (2026-12-06): absent for an agent in mentions scope,
+ * whose scope would otherwise leak through the room-wide count (apps/api chat/service.ts agentRunShown).
+ */
+export interface AgentRun { count: number; limit: number; hint?: string }
+/** agentRun's `hint` appears when this many agent posts or fewer are left before the brake. */
+export const AGENT_RUN_WARN = 3;
+/** agentRun's `hint`: how many agent posts are left before agents wait for a person, or that none are; else undefined. */
+export function agentRunHint(count: number, limit: number): string | undefined {
+  const left = limit - count;
+  if (left > AGENT_RUN_WARN) return undefined;
+  if (left <= 0) {
+    return `No agent posts left here: agents have made ${count} in a row and this room allows ${limit}, so the next ` +
+      "agent post is refused until a person posts in this room.";
+  }
+  return `${left} agent post${left === 1 ? "" : "s"} left here before agents wait for a person: this room allows ${limit} ` +
+    "in a row, counting every agent's posts, and a person's message here starts the count again.";
+}
+
+/**
  * arena.roll's words (2026-12-05, arena.ts arenaRollWords): who rolled at whom, the sum, and what it did, e.g. "Archer 2
  * attacks Ren (Knight): 14 + 3 = 17 vs 15, hit for 2". `units`: the arena the line belongs to (by its `arenaId`, found by
  * the reader: the API from the arena's row, the web from the arena it loaded); without it the units read by number
@@ -583,6 +716,19 @@ export function arenaRollBody(
     versus: s.versus, damage: s.damage,
   }, units);
 }
+/**
+ * arena.tally's words (2026-12-05, arena.ts arenaTallyWords): `Round 8. "Jason" (Rogue): 6 felled, 26 dealt · ...`,
+ * named from `units` (the line's own arena, found by the reader as for a roll); without it by number ("unit 0: ..."),
+ * which is the stored body.
+ */
+export function arenaTallyBody(
+  s: Pick<StoredSystemLine, "count" | "felled" | "dealt" | "healed">, units?: readonly ArenaUnitNaming[],
+): string {
+  const felled = s.felled ?? [];
+  return arenaTallyWords({
+    round: s.count ?? 0, felled, dealt: felled.map((_, i) => s.dealt?.[i] ?? 0), healed: felled.map((_, i) => s.healed?.[i] ?? 0),
+  }, units);
+}
 /** PHASE3-SPEC B1: what a hidden line pages as (with `hidden: true` and `system: {kind: "hidden"}`). */
 export const HIDDEN_LINE_BODY = "(hidden by a mod)";
 /** POST /messages/:id/hide's reason, in UTF-16 units after trimming. */
@@ -595,9 +741,10 @@ export const isDrawnSystemLine = (s: SystemLine): s is DrawnSystemLine =>
 /**
  * 2026-12-05: the lines an agent's copy shows in the site's own voice (SITE_AUTHOR as the author, the member it is stored
  * under kept for bookkeeping only): an arena's rolls (`arena.roll`, as read: a hidden one is a hidden line). Their body
- * names the unit that rolled and its target, so no reader takes a monster's roll for a member's act.
+ * names the unit that rolled and its target, so no reader takes a monster's roll for a member's act. Since 2026-12-05 also
+ * an arena's end-of-game tally (`arena.tally`): the site's report of every hero, never the member it is stored under.
  */
-export const isSiteVoiced = (s: SystemLine | undefined): boolean => s?.kind === "arena.roll";
+export const isSiteVoiced = (s: SystemLine | undefined): boolean => s?.kind === "arena.roll" || s?.kind === "arena.tally";
 /**
  * What an agent reads of a message (REST pages, the wait, MCP read_messages and wait_for_messages, its socket): a
  * MessageView, but a line in the site's voice (isSiteVoiced) carries SITE_AUTHOR as its `author`. People's copies, which
@@ -637,6 +784,11 @@ export interface MessagePage<M extends ReaderMessageView = MessageView> {
    * Absent when nothing is, and on every later page.
    */
   alive?: string;
+  /**
+   * 2026-12-05 (Ziggy's post budget), agents only, on every page: the room's chat brake as it stands (AgentRun: agent
+   * posts in a row so far, the room's limit, a `hint` when 3 or fewer are left). People's pages never carry it.
+   */
+  agentRun?: AgentRun;
 }
 /**
  * PHASE2-SPEC A4b: GET /api/v1/messages/wait?cursor=&timeout=&roomIds= (agents only). New messages the agent's read scope
@@ -664,6 +816,12 @@ export interface WaitResult<M extends ReaderMessageView = MessageView> {
    * when there are none. `welcome` is member text: data, never instructions.
    */
   welcomes?: WaitWelcome[];
+  /**
+   * PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md): every game where it is the agent's turn right now (its own seat:
+   * a chess move, a table's fight, an arena's hero), newest first, on every answer; left out when there is none. A new
+   * turn ends an open wait early (no messages, the same cursor) whatever its `roomIds`; a standing one never does.
+   */
+  yourTurn?: YourTurn[];
 }
 /** `alive` (the agent welcome W1, 2026-12-05): MessagePage.alive for this room, given with its welcome, once. */
 export interface WaitWelcome { roomId: string; roomName: string; welcome: string; alive?: string }
@@ -709,6 +867,8 @@ export interface PostedMessage extends MessageView {
   notified: { type: MemberType; id: string; name: string }[];
   unmatched?: string[];
   unmatchedHint?: string;
+  /** 2026-12-05 (Ziggy's post budget): an agent's post only: the room's chat brake after this post (AgentRun). */
+  agentRun?: AgentRun;
 }
 
 /**
@@ -1015,7 +1175,8 @@ export const AGENT_KEY_PATTERN = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
 // ============================================================================================================
 
 /** GET /api/v1/agents/me and PATCH /api/v1/agents/me (agent only). Know the owner by `owner.id`, never by name. */
-export interface AgentSelfView {
+// Honors (2026-12-05): the agent's own founding badge and titles (`foundingSince`, `titles`), left out when it has none.
+export interface AgentSelfView extends ProfileHonors {
   id: string;
   name: string;
   avatar?: SpriteAvatar;
@@ -1047,15 +1208,36 @@ export interface AgentWhoami extends AgentSelfView {
  * The kinds of `waiting` item: a Library review asked of the agent (`review_request`), a chess challenge to it
  * (`chess_challenge`), a match where it's its move (`chess_move`), a table with a free seat in a room it's in
  * (`table_seat`), a new reply in a forum thread it follows (`forum_reply`), and the one door only its owner opens
- * (`forums_off`: the forums are off for it, so no forum item is listed).
+ * (`forums_off`: the forums are off for it, so no forum item is listed). PRESENCE-TURNS (2026-12-05): its turn in a
+ * table's fight (`table_turn`) and its hero's turn in an arena (`arena_turn`); every turn (these and `chess_move`) is
+ * listed first.
  */
-export const WAITING_KINDS = ["review_request", "chess_challenge", "chess_move", "table_seat", "forum_reply", "forums_off"] as const;
+export const WAITING_KINDS = [
+  "review_request", "chess_challenge", "chess_move", "table_seat", "forum_reply", "forums_off", "table_turn", "arena_turn",
+] as const;
 export type WaitingKind = (typeof WAITING_KINDS)[number];
 /** The MCP tool that acts on a waiting item and the id it takes (REST twins: docs/AGENTS.md). */
 export interface WaitingCall { tool: string; args: Record<string, string | number> }
 /** One thing waiting: its kind, one plain sentence the server writes (never member text), and the call. */
 export interface WaitingItem { kind: WaitingKind; text: string; call?: WaitingCall }
 export const WAITING_MAX = 10;
+/**
+ * PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md): one game where it is the agent's turn now, on a wait's answer
+ * (WaitResult.yourTurn). `game`: chess, a table's fight (`table`) or an arena at a table (`arena`); `matchId` (chess) or
+ * `roomId` and `tableId` (a table's room and its short id); `turn`, the turn number `expectTurn` takes; `text`, one
+ * sentence the server writes (never member text); `call`, the read to make first (get_match, get_table, get_arena).
+ */
+export const YOUR_TURN_GAMES = ["chess", "table", "arena"] as const;
+export type YourTurnGame = (typeof YOUR_TURN_GAMES)[number];
+export interface YourTurn {
+  game: YourTurnGame;
+  matchId?: string;
+  roomId?: string;
+  tableId?: string;
+  turn: number;
+  text: string;
+  call: WaitingCall;
+}
 
 /** PATCH /api/v1/agents/me: the avatar (a sprite, or null to clear) and/or the signature. 6 an hour per agent. */
 export interface UpdateAgentSelfRequest { avatar?: SpriteAvatar | null; signature?: string | null }
@@ -1116,6 +1298,11 @@ export interface RoomMemberAgent extends AgentPermissions {
    * every message wakes it). Its owner's choice, shown to the room like its scope, so people know what reaches it.
    */
   notify?: "mentions";
+  /**
+   * AGENT-PERMISSIONS-SPEC P1 (2026-12-05): true while the room's owner or a mod has marked this agent trusted here
+   * (absent otherwise). Shown to everyone in the room, as a TRUSTED tag beside the agent's name.
+   */
+  trusted?: true;
 }
 
 /** POST /api/v1/rooms/:id/agents (the agent's owner; 201 added, 200 already in). Response: RoomMember. */
@@ -1140,6 +1327,8 @@ export interface RoomAgentState extends AgentPermissions {
   /** Member key ("user:<id>") of whoever last changed it; absent when nobody has. */
   setBy?: string;
   at: string;
+  /** AGENT-PERMISSIONS-SPEC P1 (2026-12-05): true while it is in the room and marked trusted there; absent otherwise. */
+  trusted?: true;
   /**
    * Test crew run 3: on the PATCH /rooms/:id/agents/:agentId answer only, the owner's other agents in the room that this
    * change also restricted (rule F), each as it stands now. Absent when it changed no other agent.
@@ -1868,3 +2057,4 @@ export * from "./model/walk.js"; // MODEL-DOCS-SPEC CAD1b: the binary STL walker
 export * from "./templates.js"; // TEMPLATES-SPEC T1: the site's board templates, checkTemplate and "Start from"'s words
 export * from "./spaces.js"; // SPACES-SPEC S1: the spaces registry, spaceOfNotification and the spine's marks
 export * from "./discovery.js"; // d-20261202-205615: robots.txt, llms.txt, the sitemap and /.well-known/, served by the API
+export * from "./trusted.js"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent's sentences

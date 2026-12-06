@@ -41,6 +41,45 @@ export function stl(tris: number[][], opts: { header?: string; normal?: number[]
 /** One small triangle. */
 export const TRI = stl([[0, 0, 0, 10, 0, 0, 0, 10, 0]]);
 
+/** A box's 12 triangles, two a face. */
+function boxTris(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number[][] {
+  const p = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+  const faces = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+  return faces.flatMap(([a, b, c, d]) => [[...p[a], ...p[b], ...p[c]], [...p[a], ...p[c], ...p[d]]]);
+}
+
+/**
+ * 2026-12-05 (models on the MCP door): a 16 x 16 sprite, '#' a voxel, rows from the top: a full border (so the part is
+ * the whole 16 x 16), two eyes, a nose and a smile. 84 voxels.
+ */
+export const SPRITE_16: readonly string[] = [
+  "################",
+  "#..............#",
+  "#..##......##..#",
+  "#..##......##..#",
+  "#..............#",
+  "#......##......#",
+  "#......##......#",
+  "#..............#",
+  "#.#..........#.#",
+  "#..#........#..#",
+  "#...########...#",
+  "#..............#",
+  "#..............#",
+  "#..............#",
+  "#..............#",
+  "################",
+];
+
+/** A sprite as a binary STL: each '#' a cube `mm` on a side (12 triangles each), Z up, one layer high. */
+export function voxelStl(rows: readonly string[] = SPRITE_16, mm = 2): Uint8Array {
+  const tris: number[][] = [];
+  rows.forEach((row, r) => [...row].forEach((ch, c) => {
+    if (ch === "#") tris.push(...boxTris(c * mm, (rows.length - 1 - r) * mm, 0, (c + 1) * mm, (rows.length - r) * mm, mm));
+  }));
+  return stl(tris);
+}
+
 export interface ModelWorld {
   app: App;
   rt: ModelsRuntime;

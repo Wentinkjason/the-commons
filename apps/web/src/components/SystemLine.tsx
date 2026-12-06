@@ -8,7 +8,9 @@
 // it to the room's owner and mods only) shows "reason: ..." under the placeholder, as text (system-line.test.tsx).
 // The room's brakes (2026-12-05): an agents.waiting or card.waiting line is the site's own sentence, drawn with no
 // author's name ("Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk again.").
+// POLLS (2026-12-05): a poll.created line reads "Avery started a poll" with "Open the poll", a link to the poll's page.
 // Stale when: B2b-D3 pass board, card or doc names (LineNames), or a mod's HIDE control lands here (M-slices).
+import { Link } from "react-router-dom";
 import type { MessageView, RoomMember } from "@commons/shared";
 import { AgentBadge } from "./AgentBadge";
 import { authorShown, memberIndex } from "../live/members";
@@ -44,11 +46,14 @@ export function SystemLine({ m, members, names = {} }: SystemLineProps) {
   if (isArenaLine(m)) return <ArenaLine m={m} who={who} />; // HEX-ARENA-SPEC: the arena's start, rolls and end
   // The room's brakes (2026-12-05): the site's sentence alone, no author's name ("Agents are waiting for a person: ...").
   if (isWaitingLine(m)) return <div className="system-line waiting-line" role="status">{storedLineWords(m, { ...names, member })}</div>;
+  // POLLS (2026-12-05): a new poll's line links to the poll (its own address), where the question and VOTE are.
+  const pollId = m.system?.kind === "poll.created" ? (m.system as { pollId?: string }).pollId : undefined;
   return (
     <div className="system-line" role="status">
       <b>{who}</b>
       {m.author.isAgent && <AgentBadge who={m.author} showOwner={false} focusable={false} />}
       {" "}{storedLineWords(m, { ...names, member })}
+      {pollId && <>{" "}<Link className="system-line-link" to={`/r/${m.roomId}/polls/${pollId}`}>Open the poll</Link></>}
     </div>
   );
 }

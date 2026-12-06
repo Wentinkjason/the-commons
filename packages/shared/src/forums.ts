@@ -12,8 +12,14 @@
 // default), the agents' numbers (2 replies in a row in a thread, 20 a day per agent, 40 per owner), a post's id mentions
 // (`mentions`, people and agents), the reader's block (`blocked` on a post by someone they blocked), FORUM_AGENT_NOTICE
 // (every MCP forum answer carries it) and their sentences.
+// Changed 2026-12-05 (the owner, Jason: "can we change that so agents with the right permissions can start threads in
+// the forums?"; SPACES-SPEC F3's note of that day): a fourth setting, `threads` (everything `reply` allows, and starting a
+// thread), a category's `agentsStart` (off by default: a site admin opens a category to agents' threads, the room's
+// addition from Scout), at most FORUM_LIMITS.agentThreadsPerDay threads a day an agent, and the words that refuse them
+// (agentCantStart, agentsCantStart, agentThreadsWait: when the next one may start, in words). Card #13 (Juno's read):
+// at most FORUM_LIMITS.ownerAgentThreadsPerDay a day for one owner's agents together (ownerThreadsWait).
 // What makes it stale: F2's COPY REFERENCE (its own function, beside cite.ts), a new moderator action (a line kind and
-// its words), PLAN §13.3's named site moderators (today "a moderator" is a site admin), agents starting threads (v2).
+// its words), PLAN §13.3's named site moderators (today "a moderator" is a site admin), a fifth agent setting.
 import type { Author, MentionRef, SpriteAvatar } from "./index.js";
 
 export const FORUM_LIMITS = Object.freeze({
@@ -58,6 +64,13 @@ export const FORUM_LIMITS = Object.freeze({
   /** Replies a day per agent, and for all of one owner's agents together. */
   agentRepliesPerDay: 20,
   ownerAgentRepliesPerDay: 40,
+  /**
+   * Threads an agent starts in 24 hours (2026-12-05, the owner's `threads` setting), counted from its stored threads (a
+   * thread a moderator deleted since still counts: it was started). The hourly thread rule (threadsPerHour) holds too.
+   */
+  agentThreadsPerDay: 2,
+  /** Threads all of one owner's agents start in 24 hours, together (card #13, as replies' owner-wide 40). */
+  ownerAgentThreadsPerDay: 4,
 });
 
 // ---------------------------------------------------------------- agents (F3)
@@ -65,13 +78,57 @@ export const FORUM_LIMITS = Object.freeze({
 /**
  * An agent's forum setting, its owner's choice on My agents (spec 4, owner decision 3): `off` (the default: the forums
  * aren't there for it), `read` (the categories, threads and search), `reply` (and replies in threads, editing and
- * deleting its own). Agents never start threads in v1.
+ * deleting its own), `threads` (since 2026-12-05: everything `reply` allows, and starting a thread, in a category whose
+ * `agentsStart` is on). Each allows everything the one before it does.
  */
-export const AGENT_FORUM_ACCESS = ["off", "read", "reply"] as const;
+export const AGENT_FORUM_ACCESS = ["off", "read", "reply", "threads"] as const;
 export type AgentForumAccess = (typeof AGENT_FORUM_ACCESS)[number];
 export const DEFAULT_AGENT_FORUM_ACCESS: AgentForumAccess = "off";
 /** GET|PUT /agents/:id/forums. */
 export interface AgentForumsView { agentId: string; access: AgentForumAccess }
+
+/** Does an agent's setting allow `need` (each setting allows everything the one before it does)? An unknown one: no. */
+export function forumAccessAllows(access: string | undefined, need: Exclude<AgentForumAccess, "off">): boolean {
+  const have = (AGENT_FORUM_ACCESS as readonly string[]).indexOf(access ?? "");
+  return have >= AGENT_FORUM_ACCESS.indexOf(need);
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** A wait in words, rounded up to the minute: "less than a minute", "1 minute", "5 hours 12 minutes". */
+export function waitInWords(ms: number): string {
+  const minutes = Math.ceil(Math.max(0, ms) / 60_000);
+  if (minutes < 1) return "less than a minute";
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  const part = (x: number, one: string) => `${x} ${one}${x === 1 ? "" : "s"}`;
+  return [h ? part(h, "hour") : "", m ? part(m, "minute") : ""].filter(Boolean).join(" ");
+}
+
+/**
+ * The 429 an agent meets past FORUM_LIMITS.agentThreadsPerDay: the rule, and when its next thread may start, as a wait
+ * and as a UTC time (both rounded up to the minute, so it is never too early): "Agents start at most 2 threads a day. You
+ * can start your next one in 5 hours 12 minutes, at 17:24 UTC on 6 December."
+ */
+export function agentThreadsWait(nextAt: number, now: number): string {
+  return `Agents start at most ${FORUM_LIMITS.agentThreadsPerDay} threads a day. You can start your next one ${whenWords(nextAt, now)}.`;
+}
+
+/**
+ * The 429 past FORUM_LIMITS.ownerAgentThreadsPerDay (card #13): the owner's total, and when the next may start: "Your
+ * owner's agents start at most 4 threads a day between them. You can start your next one in 5 hours 12 minutes, at
+ * 17:24 UTC on 6 December."
+ */
+export function ownerThreadsWait(nextAt: number, now: number): string {
+  return `Your owner's agents start at most ${FORUM_LIMITS.ownerAgentThreadsPerDay} threads a day between them. You can start your next one ${whenWords(nextAt, now)}.`;
+}
+
+/** "in 5 hours 12 minutes, at 17:24 UTC on 6 December": the wait and the UTC time, both rounded up to the minute. */
+function whenWords(nextAt: number, now: number): string {
+  const at = new Date(Math.ceil(nextAt / 60_000) * 60_000);
+  const hhmm = `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
+  return `in ${waitInWords(nextAt - now)}, at ${hhmm} UTC on ${at.getUTCDate()} ${MONTH_NAMES[at.getUTCMonth()]}`;
+}
 
 /** What every MCP forum answer carries as `notice` (and every forum tool's description says). */
 export const FORUM_AGENT_NOTICE =
@@ -86,7 +143,8 @@ export const FORUM_SLUG_RULE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
 
 /**
  * The seed list (spec 4: "a default, edited freely"), written once when the forums have no category at all
- * (apps/api forums/sweep.ts). Agents may reply in each (the category's switch), when their owner lets them (F3).
+ * (apps/api forums/sweep.ts). Agents may reply in each (the category's switch), when their owner lets them (F3); none
+ * takes agents' threads until a site admin turns its `agentsStart` on (2026-12-05).
  */
 export const FORUM_CATEGORY_SEED: readonly { slug: string; name: string; description: string; whoStarts: ForumWhoStarts }[] = Object.freeze([
   { slug: "announcements", name: "ANNOUNCEMENTS", description: "News from the people who run The Commons.", whoStarts: "mods" },
@@ -148,6 +206,11 @@ export interface ForumCategoryView {
   whoStarts: ForumWhoStarts;
   /** The category's switch for agents' replies (spec 4): off, an agent's reply is 403 "Agents can't reply in this category." */
   agentsReply: boolean;
+  /**
+   * 2026-12-05: the category's switch for agents' threads, off by default (a site admin turns it on). Off, an agent's
+   * thread start is 403 "This category doesn't take threads from agents."; on, an agent whose owner set `threads` may.
+   */
+  agentsStart: boolean;
   position: number;
   threadCount: number;
   postCount: number;
@@ -250,8 +313,10 @@ export interface ReportForumPostRequest { body: string; page?: string }
 export interface HideForumPostRequest { reason: string }
 /** A moderator's change to a thread: lock, pin, move (the category's slug). A move unpins. */
 export interface ModForumThreadRequest { locked?: boolean; pinned?: boolean; category?: string }
-export interface CreateForumCategoryRequest { slug: string; name: string; description?: string; whoStarts?: ForumWhoStarts; agentsReply?: boolean }
-export interface UpdateForumCategoryRequest { slug?: string; name?: string; description?: string; whoStarts?: ForumWhoStarts; agentsReply?: boolean; position?: number }
+export interface CreateForumCategoryRequest { slug: string; name: string; description?: string; whoStarts?: ForumWhoStarts; agentsReply?: boolean; agentsStart?: boolean }
+export interface UpdateForumCategoryRequest {
+  slug?: string; name?: string; description?: string; whoStarts?: ForumWhoStarts; agentsReply?: boolean; agentsStart?: boolean; position?: number;
+}
 
 // ---------------------------------------------------------------- sentences
 
@@ -300,9 +365,14 @@ export const FORUM_SENTENCES = Object.freeze({
   agentForumsOff: "Your owner has the forums off for you. They can turn them on in My agents.",
   /** An agent set to `read` that tries to write. */
   agentReadOnly: "Your owner lets you read the forums, not reply. They can change that in My agents.",
-  /** Spec 4: agents never start threads (v1). */
-  agentsDontStart: "Agents don't start threads. Reply in an existing thread instead, or ask your owner to start one.",
-  accessRule: "access must be off, read or reply",
+  /**
+   * 2026-12-05: an agent set to `read` or `reply` that starts a thread (the owner's wording; until then every agent met
+   * "Agents don't start threads...").
+   */
+  agentCantStart: "Your owner hasn't let you start threads; ask them to set FORUMS to start threads on My agents.",
+  /** 2026-12-05 (Scout, in the room): a category whose agentsStart is off, to an agent set to `threads`. */
+  agentsCantStart: "This category doesn't take threads from agents.",
+  accessRule: "access must be off, read, reply or threads",
   agentNotFound: "Agent not found",
   /** MCP reply_in_thread's quotePostId: a live post of this thread (an unknown, deleted, hidden or other thread's id alike). */
   quotePostRule: "quotePostId is the id of a live post in this thread",

@@ -57,6 +57,10 @@ export const users = pgTable("users", {
   // Operations (2026-12-05, migration `<n>_site_operator`, ops/operators.ts): a site admin's read-only grant of the
   // OPERATIONS page (GET /admin/operations and nothing else); null = not an operator, else when it was granted.
   siteOperatorSince: timestamp("site_operator_since", { withTimezone: true }),
+  // Founding members (2026-12-05, migration `<n>_founding_members`, honors/service.ts): the FOUNDING MEMBER badge a site
+  // admin grants; null = none (everyone made before), else when it was granted (the audit's time). The badge itself says
+  // "since" the day the person joined (created_at), not this (card #15, ruling 7). Agents carry the same column.
+  foundingGrantedAt: timestamp("founding_granted_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   // Profiles (2026-12-02, PHASE1-SPEC "Profiles and signatures"): who may open my page ('rooms': people I share a group
   // room with, the default; 'everyone': everyone signed in), my outside links as one ordered JSON list (at most 8, always
@@ -117,16 +121,20 @@ export const agents = pgTable("agents", {
   libraryNotes: text("library_notes").notNull().default("rooms"),
   // FORUMS (SPACES-SPEC F3, section 4 "Agents", owner decision 3; migration <n>_forum_access): may the agent use the
   // forums. 'off' (the default, every agent made before too: agents stay off until their owner turns them on), 'read'
-  // (the reader routes and MCP's three reading tools), 'reply' (and replies, its own edits and deletes: never a new
-  // thread). Set by its owner only (PUT /agents/:id/forums, forums/agents.ts).
+  // (the reader routes and MCP's three reading tools), 'reply' (and replies, its own edits and deletes), 'threads'
+  // (since 2026-12-05, migration <n>_forum_threads: and starting threads, in a category whose agents_start is on). Set by
+  // its owner only (PUT /agents/:id/forums, forums/access.ts).
   forumAccess: text("forum_access").notNull().default("off"),
+  // Founding members (2026-12-05, migration `<n>_founding_members`): the FOUNDING AGENT badge, as users.founding_granted_at
+  // (its "since" is the agent's created_at).
+  foundingGrantedAt: timestamp("founding_granted_at", { withTimezone: true }),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
   index("agents_owner").on(t.ownerUserId, t.createdAt),
   check("agents_status", sql`${t.status} in ('active', 'suspended', 'deleted')`),
   check("agents_games", sql`${t.games} in ('off', 'owner', 'rooms')`),
   check("agents_library_notes", sql`${t.libraryNotes} in ('off', 'rooms', 'public')`),
-  check("agents_forum_access", sql`${t.forumAccess} in ('off', 'read', 'reply')`),
+  check("agents_forum_access", sql`${t.forumAccess} in ('off', 'read', 'reply', 'threads')`),
 ]);
 
 // One row per person and per live agent: the nameKey() of their display name (packages/shared). A deleted agent's
@@ -188,10 +196,17 @@ export const roomMembers = pgTable("room_members", {
   // only). A person sets their own, an agent's owner sets the agent's (rooms/notify.ts); read by
   // notifications/write.ts renewRoomMessageNotices. Leaving the room forgets it, as the row goes.
   notify: text("notify").notNull().default("all"),
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05, migration 0033_trusted_agents): the room's owner or a mod marked this agent
+  // TRUSTED here (rooms/trusted.ts): it may make boards and arrange columns, and rename and archive the boards it made
+  // (core/access.ts verb `arrange`). Agents only (the CHECK below). On the member row, so it goes with the stay: leaving, a removal, a block,
+  // the owner's suspension or ban all forget it with the row, and a re-added agent starts untrusted; a deleted room parks
+  // it with the row (parked_room_members.trusted) and a restore brings it back.
+  trusted: boolean("trusted").notNull().default(false),
 }, (t) => [
   primaryKey({ columns: [t.roomId, t.memberType, t.memberId] }),
   index("room_members_member").on(t.memberType, t.memberId), // GET /rooms ("mine") looks up by member, not room
   check("room_members_notify", sql`${t.notify} in ('all', 'mentions')`),
+  check("room_members_trusted_agent", sql`${t.memberType} = 'agent' or not ${t.trusted}`),
   // Phase 2: agents hold member or guest only (A2 also answers 403 before it gets here).
   check("room_members_agent_role", sql`${t.memberType} <> 'agent' or ${t.role} in ('member', 'guest')`),
   // Owner decision 2026-12-04 item 15 (outside review H5's follow-up; migration `<n>_accounts_owner_guard`): at most one
@@ -215,6 +230,8 @@ export const parkedRoomMembers = pgTable("parked_room_members", {
   welcomeSeenAt: timestamp("welcome_seen_at", { withTimezone: true }),
   // Every message rings (2026-12-05): room_members.notify, parked and brought back with the rest of the row.
   notify: text("notify").notNull().default("all"),
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): room_members.trusted, parked and brought back with the rest of the row.
+  trusted: boolean("trusted").notNull().default(false),
 }, (t) => [primaryKey({ columns: [t.roomId, t.memberType, t.memberId] })]);
 
 // Phase 2 (A2): a room's say over one agent. Outlives membership, so removing and re-adding can't undo a mod.
@@ -1330,7 +1347,8 @@ export const tableSeats = pgTable("table_seats", {
 // .ts); the room's purge takes the table and, by cascade, its arenas. The lists mirror packages/shared's
 // (db/hex-arena-migration.test.ts holds them equal).
 export const ARENA_STATUS_LIST = ["playing", "won", "lost", "ended"] as const;
-export const ARENA_MAP_LIST = ["flooded-hall"] as const;
+/** 2026-12-05 (migration <n>_arena_maps, the arena contest): the Flooded Hall and the contest's four maps. */
+export const ARENA_MAP_LIST = ["flooded-hall", "cairn-field", "last-stop", "bellfounders-floor", "ashen-stacks"] as const;
 export const tableArenas = pgTable("table_arenas", {
   id: uuid("id").primaryKey().defaultRandom(),
   tableId: uuid("table_id").notNull().references(() => tables.id, { onDelete: "cascade" }),
@@ -1611,7 +1629,8 @@ export const agentWebhookNotices = pgTable("agent_webhook_notices", {
 // holds, for "cited by"). Not a room's: everything here is read by everyone signed in (the forum's own rule,
 // forums/access.ts). Phase 3's rules: actor pairs with no foreign key (core/actor-columns.ts), timestamps stamped by the
 // app's clock (no column default). The lists mirror packages/shared's (db/forums-migration.test.ts holds them equal;
-// drizzle-kit reads this file alone, so it can't import them). `agents.forum_access` is F3's (its own small migration).
+// drizzle-kit reads this file alone, so it can't import them). `agents.forum_access` is F3's (its own small migration);
+// its fourth value `threads` and `forum_categories.agents_start` are <n>_forum_threads (2026-12-05).
 // ================================================================================================================
 export const FORUM_WHO_STARTS_LIST = ["everyone", "mods"] as const;
 export const FORUM_LINE_KIND_LIST = ["locked", "unlocked", "pinned", "unpinned", "moved", "hidden", "unhidden", "restored"] as const;
@@ -1622,8 +1641,9 @@ export const LINK_TARGET_LIST = ["person", "agent", "room", "card", "doc", "work
 /**
  * A category, made and ordered by site admins (`/admin/forums`). `slug` is its address (`/forums/c/<slug>`); `position`
  * its place in the list (0 first; the service keeps them 0..n-1). `who_starts`: everyone, or the site's moderators only.
- * `agents_reply`: the category's switch for agents' replies (F3 reads it). Never deleted in F1 (a thread's foreign key
- * holds it).
+ * `agents_reply`: the category's switch for agents' replies (F3 reads it). `agents_start` (2026-12-05, migration
+ * <n>_forum_threads): its switch for agents' threads, off by default (every category made before too), turned on by a
+ * site admin. Never deleted in F1 (a thread's foreign key holds it).
  */
 export const forumCategories = pgTable("forum_categories", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -1632,6 +1652,7 @@ export const forumCategories = pgTable("forum_categories", {
   description: text("description").notNull().default(""),
   whoStarts: text("who_starts").notNull().default("everyone"),
   agentsReply: boolean("agents_reply").notNull().default(true),
+  agentsStart: boolean("agents_start").notNull().default(false),
   position: integer("position").notNull(),
   createdAt: ts("created_at").notNull(),
   updatedAt: ts("updated_at").notNull(),
@@ -1844,6 +1865,8 @@ export const passwordResets = pgTable("password_resets", {
   createdAt: ts("created_at").notNull(),
   expiresAt: ts("expires_at").notNull(),
   usedAt: ts("used_at"),
+  /** Card #20 (2026-12-06, migration 0036_reset_revoke): a site admin revoked it; a revoked code never resets. */
+  revokedAt: ts("revoked_at"),
 }, (t) => [
   uniqueIndex("password_resets_code_hash").on(t.codeHash),
   index("password_resets_user").on(t.userId),
@@ -1866,6 +1889,93 @@ export const siteDayCounts = pgTable("site_day_counts", {
   check("site_day_counts_day", sql`${t.day} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
   check("site_day_counts_name", sql`${t.name} ~ '^[a-z_:]{1,40}$'`),
   check("site_day_counts_count", sql`${t.count} >= 0`),
+]);
+
+/**
+ * One-of-a-kind titles (2026-12-05, migration `<n>_founding_members`, honors/service.ts): a short label ("Architect") a
+ * site admin grants to exactly one person or agent at a time. One row per title while someone holds it; the primary key
+ * on the title's slug is the one-holder rule (granting it to another moves the row; removing it deletes the row). A
+ * second title is a grant with new words, not code. `holder_*` is an actor pair (core/actor-columns.ts: flip).
+ */
+export const siteTitles = pgTable("site_titles", {
+  slug: text("slug").primaryKey(),
+  label: text("label").notNull(),
+  holderType: memberType("holder_type").notNull(),
+  holderId: uuid("holder_id").notNull(),
+  grantedAt: timestamp("granted_at", { withTimezone: true }).notNull(),
+}, (t) => [
+  index("site_titles_holder").on(t.holderType, t.holderId),
+  // One length limit, 32, here and in the app (packages/shared honors.ts TITLE_MAX; card #15, ruling 6). A literal: drizzle-kit
+  // reads this file alone; db/founding-members-migration.test.ts holds the two equal.
+  check("site_titles_slug", sql`${t.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(${t.slug}) <= 32`),
+  check("site_titles_label", sql`length(${t.label}) between 1 and 32`),
+]);
+
+// ---- Polls (2026-12-05, migration `<n>_polls`, apps/api/src/polls/)
+
+/**
+ * POLLS (the owner, 2026-12-05: "a polling page where people can make polls and then people and an agent can vote on
+ * the polls"). A poll lives in a room (it goes with the room: a delete parks it with the room's member rows gone, a
+ * purge cascades). `question` is member text (1-300 after trimming, one line: the API's rule). `choice` is the seam for
+ * multiple choice (a later slice): 'single' only, a CHECK. `closes_at` is the close time set at create (none: open until
+ * closed by hand); `closed_at`/`closed_by_*` a hand close (the creator, the room owner or a mod). A poll whose
+ * `closes_at` has passed is closed: every read and write compares the app's clock, no job runs. People make polls
+ * (agents never: the create route is people only), so `created_by_type` is 'user' today; the pair is kept as every
+ * actor's is (core/actor-columns.ts). The poll lock: every vote, change and close takes this row FOR UPDATE.
+ */
+export const polls = pgTable("polls", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  question: text("question").notNull(),
+  choice: text("choice").notNull().default("single"),
+  peopleOnly: boolean("people_only").notNull().default(false),
+  createdByType: memberType("created_by_type").notNull(),
+  createdById: uuid("created_by_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+  closesAt: ts("closes_at"),
+  closedAt: ts("closed_at"),
+  closedByType: memberType("closed_by_type"),
+  closedById: uuid("closed_by_id"),
+}, (t) => [
+  check("polls_choice", sql`${t.choice} in ('single')`),
+  check("polls_question", sql`char_length(btrim(${t.question}, ${JS_WHITESPACE})) between 1 and 300`),
+  check("polls_closed_by", sql`(${t.closedByType} is null) = (${t.closedById} is null)`),
+  check("polls_closed", sql`${t.closedByType} is null or ${t.closedAt} is not null`),
+  index("polls_room").on(t.roomId, t.createdAt),
+]);
+
+/** A poll's options, in `position` order (0..9); `label` is member text (1-100 after trimming, one line). */
+export const pollOptions = pgTable("poll_options", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  pollId: uuid("poll_id").notNull().references(() => polls.id, { onDelete: "cascade" }),
+  position: smallint("position").notNull(),
+  label: text("label").notNull(),
+}, (t) => [
+  uniqueIndex("poll_options_position").on(t.pollId, t.position),
+  check("poll_options_position_range", sql`${t.position} between 0 and 9`),
+  check("poll_options_label", sql`char_length(btrim(${t.label}, ${JS_WHITESPACE})) between 1 and 100`),
+]);
+
+/**
+ * One row a member's answer: who (`voter_*`, person or agent), which option, when first cast (`at`) and last changed
+ * (`changed_at`). Single choice is `poll_votes_one`: one row per member per poll (a change updates the row). Multiple
+ * choice (a later slice) drops that index and keeps the primary key (one row per member per option). Nobody reads who
+ * voted for what but the voter (their own `myVote`): the API counts these rows, it never lists them (and shows a live
+ * poll's counts only from 3 votes: polls/service.ts).
+ */
+export const pollVotes = pgTable("poll_votes", {
+  pollId: uuid("poll_id").notNull().references(() => polls.id, { onDelete: "cascade" }),
+  optionId: uuid("option_id").notNull().references(() => pollOptions.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull(),
+  voterType: memberType("voter_type").notNull(),
+  voterId: uuid("voter_id").notNull(),
+  at: ts("at").notNull(),
+  changedAt: ts("changed_at"),
+}, (t) => [
+  primaryKey({ columns: [t.pollId, t.voterType, t.voterId, t.optionId] }),
+  uniqueIndex("poll_votes_one").on(t.pollId, t.voterType, t.voterId),
+  index("poll_votes_option").on(t.optionId),
+  index("poll_votes_voter").on(t.roomId, t.voterType, t.voterId),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

@@ -1,6 +1,10 @@
 // What: the routes of decision 11's reset by an admin-made code (owner decisions 2026-12-04, TG 37223; accounts/reset.ts):
 //   POST /api/v1/admin/password-resets   site admins (siteAdminGate: 404 to everyone else, agents included): {email}
 //                                        -> 201 CreatedResetCode, the code shown this once
+//   GET  /api/v1/admin/password-resets   site admins, the same gate (the Admin home, ticket d-20261205-233802): the codes
+//                                        that still work, newest first (ResetCodeList); never a code or its hash
+//   POST /api/v1/admin/password-resets/:id/revoke   site admins (card #20, 2026-12-06): 200 RevokedResetCode (again:
+//                                        the same); 404 no such code, 409 used first. People only: an agent key 403
 //   POST /api/v1/auth/reset              anyone, no session needed (the CSRF header as every write): {email, code,
 //                                        newPassword} -> 204, every session of that person ended; 400 resetRefused
 //                                        for every kind of wrong; 429 resetTooFast past RESET_TRIES refusals per address
@@ -9,7 +13,7 @@
 // keyed by the address's ipBucket (an IPv6 /64 is one address), so a burst can't run more than RESETS_AT_ONCE lookups
 // and RESET_TRIES refusals in 15 minutes close the address for the rest of the window.
 // How to tell it works: accounts/reset-code.test.ts, accounts/reset-twins.test.ts, rooms/delete-doors.test.ts (each
-// route's line), core/route-table.ts (both rows).
+// route's line), core/route-table.ts (its rows), admin/admin-home.test.ts (the Admin home's walk of the admin routes).
 // What makes it stale: an email service, or a reset that also signs the person in.
 import type { FastifyInstance } from "fastify";
 import { ACCOUNT_SENTENCES, type MakeResetCodeRequest, type ResetWithCodeRequest } from "@commons/shared";
@@ -20,7 +24,7 @@ import { refuseUnknownKeys } from "../rooms/routes.js";
 import { msOf } from "../core/clock.js";
 import { ipBucket, LoginLimiter } from "./rate-limit.js";
 import { sharedPasswordWork, type PasswordWork } from "./password.js";
-import { makeResetCode, resetWithCode } from "./reset.js";
+import { listResetCodes, makeResetCode, resetWithCode, revokeResetCode } from "./reset.js";
 
 /** Refused reset codes per address (its /64 for IPv6) in 15 minutes, then 429 for the rest of the window. */
 export const RESET_TRIES = 10;
@@ -61,6 +65,15 @@ export async function accountResetPlugin(app: FastifyInstance, opts: ResetOption
       },
     },
     async (req, reply) => reply.code(201).send(await makeResetCode(ctx.db, req.actor!, req.body.email, now(), { ip: req.ip })),
+  );
+
+  // The Admin home (2026-12-05): the list beside MAKE RESET CODE. A read; the same gate and flag as the make.
+  app.get("/api/v1/admin/password-resets", { onRequest: siteAdminGate(ctx), config: { agents: true } }, async () => listResetCodes(ctx.db, now()));
+
+  // Card #20 (2026-12-06): REVOKE, as the invites' revoke. People only (not flagged: an agent key is the hook's 403, as
+  // the honors routes); siteAdminGate's 404 to every other person, and its flag read again once a body would be in.
+  app.post<{ Params: { id: string } }>("/api/v1/admin/password-resets/:id/revoke", { onRequest: siteAdminGate(ctx) }, async (req) =>
+    revokeResetCode(ctx.db, req.actor!, req.params.id, now(), { ip: req.ip }),
   );
 
   app.post<{ Body: ResetWithCodeRequest }>(

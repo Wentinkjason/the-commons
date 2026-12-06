@@ -36,10 +36,11 @@ describe("the forum access migration (SPACES-SPEC F3)", () => {
     expect(text).not.toMatch(/CREATE (OR REPLACE )?(FUNCTION|TRIGGER)/i);
     expect([...new Set([...text.matchAll(/ALTER TABLE "([a-z_]+)"/g)].map((m) => m[1]))]).toEqual(["agents"]);
     expect(text).toMatch(/ALTER TABLE "agents" ADD COLUMN "forum_access" text DEFAULT 'off' NOT NULL/);
-    expect(text).toContain(`in (${AGENT_FORUM_ACCESS.map((s) => `'${s}'`).join(", ")})`);
+    // F3's three; the fourth, 'threads', is <n>_forum_threads' (2026-12-05, db/forum-threads-migration.test.ts).
+    expect(text).toContain("in ('off', 'read', 'reply')");
   });
 
-  it("an agent made before reads off; the CHECK refuses anything but off, read and reply", async () => {
+  it("an agent made before reads off; the CHECK (as the migrations leave it) refuses anything but the settings", async () => {
     const [u] = await db.insert(users).values({ email: "fa@example.com", passwordHash: "x", displayName: "FA" }).returning();
     const [a] = await db.insert(agents).values({ ownerUserId: u.id, name: "Old Forum Bot" }).returning();
     expect(a.forumAccess).toBe(DEFAULT_AGENT_FORUM_ACCESS);

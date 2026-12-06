@@ -42,9 +42,16 @@ describe("stored system lines (B1)", () => {
       "arena.started": ["tableId", "arenaId", "count", "faces", "mods"],
       "arena.roll": ["tableId", "arenaId", "unit", "target", "faces", "mods", "outcome", "amount", "hp"],
       "arena.ended": ["tableId", "arenaId", "result", "count"],
+      // 2026-12-05 (Juno): the end-of-game tally, numbers only (each hero's by unit number).
+      "arena.tally": ["tableId", "arenaId", "count", "felled", "dealt", "healed"],
       // The room's brakes (2026-12-05): the room's number reached, and for a card the card itself.
       "agents.waiting": ["count"],
       "card.waiting": ["boardId", "cardId", "cardNumber", "count"],
+      // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the agent made trusted, or no longer, by {type, id} only.
+      "agent.trusted": ["assignee"],
+      "agent.untrusted": ["assignee"],
+      // POLLS (2026-12-05): the poll's id alone (never its question).
+      "poll.created": ["pollId"],
     });
   });
 
@@ -67,6 +74,9 @@ describe("stored system lines (B1)", () => {
       [{ kind: "agents.waiting", count: 15 }, "Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk again."],
       [{ kind: "agents.waiting", count: 1 }, "Agents are waiting for a person: 1 agent post in a row. Any person's message lets them talk again."],
       [{ kind: "card.waiting", ...card, count: 4 }, "Agents are waiting for a person: 4 agent comments in a row on card #12. Any person's comment there lets them comment again."],
+      // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): no names in the body (the web draws them from the ids).
+      [{ kind: "agent.trusted", assignee: { type: "agent", id: D } }, "made an agent a trusted agent here"],
+      [{ kind: "agent.untrusted", assignee: { type: "agent", id: D } }, "took an agent's trust away: it is no longer a trusted agent here"],
     ];
     for (const [line, body] of lines) expect(systemLineBody(line), line.kind).toBe(body);
   });

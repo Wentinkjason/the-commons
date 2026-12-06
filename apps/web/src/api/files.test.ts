@@ -21,7 +21,16 @@ describe("files stubs (UPLOADS-SPEC F1a)", () => {
   it("FILES_METHODS names every method, once", () => {
     expect(Object.keys(filesNotBuilt()).sort()).toEqual([...FILES_METHODS].sort());
     expect(new Set(FILES_METHODS).size).toBe(FILES_METHODS.length);
-    expect(FILES_METHODS.length).toBe(21);
+    expect(FILES_METHODS.length).toBe(22); // card #20 (2026-12-06): filesStorage, the Admin home's FILE STORAGE row
+  });
+
+  it("card #20: filesStorage asks the API's GET /files/config even while the web's upload switch is off", async () => {
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ enabled: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    expect(await httpApi.filesStorage()).toEqual({ enabled: true });
+    expect(String((fetchSpy.mock.calls[0] as unknown[])[0])).toMatch(/\/api\/v1\/files\/config$/);
+    expect(await httpApi.filesConfig()).toEqual({ enabled: false }); // HTTP_FILES_READY false: no + button
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("a stub rejects (or, for an address, throws) FilesNotBuiltError and sends nothing", async () => {

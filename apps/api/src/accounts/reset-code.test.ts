@@ -11,11 +11,15 @@
 // Why: there is no email service, so a forgotten password needed someone with the database.
 // How to tell it works: `npm test -w apps/api -- reset-code` (PGlite in memory, a fake app clock for the expiry).
 // What makes it stale: an email service, or a reset that signs the person in.
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { ACCOUNT_SENTENCES, RESET_CODE_HOURS, SESSION_COOKIE, normalizeInviteCode } from "@commons/shared";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { ACCOUNT_SENTENCES, RESET_CODE_HOURS, SESSION_COOKIE, normalizeInviteCode, type ResetCodeList } from "@commons/shared";
 import { buildApp } from "../app.js";
-import type { Db } from "../db/index.js";
+import { schema, type Db } from "../db/index.js";
 import { auditLog, passwordResets, sessions, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { InProcessBus } from "../live/bus.js";
@@ -26,8 +30,13 @@ import { RESETS_AT_ONCE, RESET_TRIES } from "./reset-routes.js";
 
 class CountingWork extends PasswordWork {
   runs = 0;
+  /** Card #20: run once before the next argon2, i.e. after a use's lookup matched and before its UPDATE. */
+  before?: () => Promise<void>;
   override async run<T>(job: () => Promise<T>): Promise<T> {
     this.runs++;
+    const before = this.before;
+    this.before = undefined;
+    if (before) await before();
     return super.run(job);
   }
 }
@@ -122,6 +131,250 @@ describe("making a reset code (site admins)", () => {
     });
     expect(agent.statusCode).toBe(404);
     expect(await db.select().from(passwordResets).where(eq(passwordResets.userId, admin.id))).toHaveLength(0);
+  });
+});
+
+describe("listing the codes that still work (site admins; the Admin home, ticket d-20261205-233802)", () => {
+  const listed = async () => {
+    const res = await admin.req("GET", "admin/password-resets");
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json() as ResetCodeList;
+  };
+
+  it("newest first, with whose it is and who made it; never the code or its hash", async () => {
+    const p = await account();
+    const q = await account();
+    const pCode = await codeFor(p.email);
+    t += 1000;
+    const qCode = await codeFor(q.email);
+    const res = await admin.req("GET", "admin/password-resets");
+    const body = res.json() as ResetCodeList;
+    const mine = body.codes.filter((c) => c.user.id === p.id || c.user.id === q.id);
+    expect(mine.map((c) => c.user.id)).toEqual([q.id, p.id]);
+    expect(mine[0]).toEqual({
+      id: expect.any(String), user: { id: q.id, name: expect.stringMatching(/^Reset \d+$/), email: q.email },
+      createdBy: { id: admin.id, name: expect.stringMatching(/^Reset \d+$/) },
+      createdAt: new Date(t).toISOString(), expiresAt: new Date(t + RESET_CODE_HOURS * HOUR).toISOString(),
+    });
+    for (const code of [pCode, qCode]) {
+      expect(res.body).not.toContain(code);
+      expect(res.body).not.toContain(normalizeInviteCode(code));
+      expect(res.body).not.toContain(hashInviteCode(normalizeInviteCode(code)));
+    }
+    expect(res.body).not.toMatch(/codeHash|code_hash|"code"/);
+  });
+
+  it("a used code, an expired code and a code replaced by a newer one are not listed", async () => {
+    const used = await account();
+    const usedCode = await codeFor(used.email);
+    expect((await reset({ email: used.email, code: usedCode, newPassword: "a brand new password" })).statusCode).toBe(204);
+    const twice = await account();
+    await codeFor(twice.email);
+    await codeFor(twice.email); // the first is deleted by the second
+    const old = await account();
+    await codeFor(old.email);
+    let ids = (await listed()).codes.map((c) => c.user.id);
+    expect(ids).not.toContain(used.id);
+    expect(ids.filter((id) => id === twice.id)).toHaveLength(1);
+    expect(ids).toContain(old.id);
+    t += RESET_CODE_HOURS * HOUR; // every code made so far has passed its last moment
+    ids = (await listed()).codes.map((c) => c.user.id);
+    expect(ids).not.toContain(old.id);
+    expect(ids).not.toContain(twice.id);
+  });
+
+  it("a member, a signed-out caller and an agent key get the gate's 404; nothing is listed for them", async () => {
+    const p = await account();
+    await codeFor(p.email);
+    const m = await account();
+    const member = await m.req("GET", "admin/password-resets");
+    expect(member.statusCode).toBe(404);
+    expect(member.json()).toEqual({ error: "Not found" });
+    const out = await app.inject({ method: "GET", url: "/api/v1/admin/password-resets" });
+    expect(out.statusCode).toBe(404);
+    expect(out.json()).toEqual({ error: "Not found" });
+    const made = await m.req("POST", "agents", { name: `Reset Lister ${n}` });
+    const agent = await app.inject({ method: "GET", url: "/api/v1/admin/password-resets", headers: { authorization: `Bearer ${made.json().key}` } });
+    expect(agent.statusCode).toBe(404);
+    expect(agent.body).not.toContain(p.email);
+  });
+});
+
+// Card #20 (2026-12-06): the list handler's own SQL. The answer carrying no hash (above) could also hold because a later
+// map dropped it; this pins that the hash never leaves the database for the list at all.
+describe("card #20: the list never selects code_hash", () => {
+  it("GET /admin/password-resets runs no statement that reads password_resets.code_hash; the answer has no code or hash", async () => {
+    const client = new PGlite();
+    const statements: string[] = [];
+    const logged = drizzle(client, { schema, logger: { logQuery: (q) => { statements.push(q); } } });
+    await migrate(logged, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
+    const a2 = buildApp({ db: logged as unknown as Db, clock, badKeyLimiter: new LoginLimiter(100_000), sessionSweepMs: 0 });
+    try {
+      await a2.ready();
+      const up = async (email: string) => {
+        const res = await a2.inject({
+          method: "POST", url: "/api/v1/auth/signup", headers: { "x-commons": "1" }, payload: { email, password: PASSWORD, displayName: email.split("@")[0] },
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        return { id: res.json().id as string, sid: res.cookies.find((c) => c.name === SESSION_COOKIE)!.value };
+      };
+      const boss = await up("list-boss@example.com");
+      await up("list-person@example.com");
+      await logged.update(users).set({ isSiteAdmin: true }).where(eq(users.id, boss.id));
+      const as = (method: "GET" | "POST", url: string, payload?: object) => a2.inject({
+        method, url: `/api/v1/${url}`, headers: { "x-commons": "1" }, cookies: { [SESSION_COOKIE]: boss.sid }, ...(payload ? { payload } : {}),
+      });
+      const made = await as("POST", "admin/password-resets", { email: "list-person@example.com" });
+      expect(made.statusCode, made.body).toBe(201);
+      const code = normalizeInviteCode(made.json().code);
+      statements.length = 0;
+      const res = await as("GET", "admin/password-resets");
+      expect(res.statusCode, res.body).toBe(200);
+      expect((res.json() as ResetCodeList).codes).toHaveLength(1);
+      const reads = statements.filter((s) => s.includes("password_resets"));
+      expect(reads.length, statements.join("\n")).toBeGreaterThan(0);
+      for (const s of reads) expect(s, s).not.toMatch(/code_hash/);
+      expect(res.body).not.toContain(code);
+      expect(res.body).not.toContain(hashInviteCode(code));
+      expect(res.body).not.toMatch(/codeHash|code_hash|"code"/);
+    } finally {
+      await a2.close();
+      await client.close();
+    }
+  }, 60_000);
+});
+
+// Card #20 (2026-12-06): a site admin revokes a reset code (POST /admin/password-resets/:id/revoke), mirroring the
+// invites' revoke: one conditional UPDATE plus an audit row (`auth.reset_code.revoke`). A revoked code never resets.
+describe("card #20: revoking a reset code (site admins)", () => {
+  const idOf = async (userId: string) => {
+    const [row] = await db.select({ id: passwordResets.id }).from(passwordResets).where(eq(passwordResets.userId, userId));
+    return row.id;
+  };
+  const revoke = (id: string, who = admin) => who.req("POST", `admin/password-resets/${id}/revoke`);
+
+  it("200 with the code's view and revokedAt; stored in revoked_at (not used_at); audited; gone from the list; it no longer resets", async () => {
+    const p = await account();
+    const code = await codeFor(p.email);
+    const id = await idOf(p.id);
+    const res = await revoke(id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({
+      id, user: { id: p.id, name: expect.stringMatching(/^Reset \d+$/), email: p.email },
+      createdBy: { id: admin.id, name: expect.stringMatching(/^Reset \d+$/) },
+      createdAt: new Date(t).toISOString(), expiresAt: new Date(t + RESET_CODE_HOURS * HOUR).toISOString(), revokedAt: new Date(t).toISOString(),
+    });
+    expect(res.body).not.toContain(normalizeInviteCode(code));
+    expect(res.body).not.toContain(hashInviteCode(normalizeInviteCode(code)));
+    const [row] = await db.select().from(passwordResets).where(eq(passwordResets.id, id));
+    expect(row.revokedAt?.getTime()).toBe(t);
+    expect(row.usedAt).toBeNull();
+    const a = await audits("auth.reset_code.revoke", `password_reset:${id}`);
+    expect(a).toHaveLength(1);
+    expect(a[0].actorId).toBe(admin.id);
+    const listed = (await admin.req("GET", "admin/password-resets")).json() as ResetCodeList;
+    expect(listed.codes.map((c) => c.id)).not.toContain(id);
+    const runs = work.runs;
+    const used = await reset({ email: p.email, code, newPassword: "a brand new password" });
+    expect(used.statusCode).toBe(400);
+    expect(used.json()).toEqual({ error: ACCOUNT_SENTENCES.resetRefused });
+    expect(work.runs).toBe(runs); // refused at the lookup: no argon2
+    expect((await login(p.email, PASSWORD)).statusCode).toBe(200);
+    expect((await login(p.email, "a brand new password")).statusCode).toBe(401);
+    expect(await audits("auth.reset_code.use", `user:${p.id}`)).toHaveLength(0);
+  });
+
+  it("again: the same answer and the first revokedAt, no second audit row; an unknown or malformed id 404 in words; a used code 409", async () => {
+    const p = await account();
+    await codeFor(p.email);
+    const id = await idOf(p.id);
+    const first = await revoke(id);
+    t += 1000;
+    const again = await revoke(id);
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json()).toEqual(first.json());
+    expect(await audits("auth.reset_code.revoke", `password_reset:${id}`)).toHaveLength(1);
+    for (const bad of ["00000000-0000-4000-8000-000000000000", "not-an-id"]) {
+      const res = await revoke(bad);
+      expect(res.statusCode, bad).toBe(404);
+      expect(res.json(), bad).toEqual({ error: ACCOUNT_SENTENCES.resetCodeNotFound });
+    }
+    const q = await account();
+    const qCode = await codeFor(q.email);
+    const qId = await idOf(q.id);
+    expect((await reset({ email: q.email, code: qCode, newPassword: "a brand new password" })).statusCode).toBe(204);
+    const late = await revoke(qId);
+    expect(late.statusCode).toBe(409);
+    expect(late.json()).toEqual({ error: ACCOUNT_SENTENCES.resetCodeUsed });
+    const [row] = await db.select().from(passwordResets).where(eq(passwordResets.id, qId));
+    expect(row.revokedAt).toBeNull();
+    expect(await audits("auth.reset_code.revoke", `password_reset:${qId}`)).toHaveLength(0);
+  });
+
+  it("a member and a signed-out caller get the gate's 404, an agent key the hook's 403 (people only); nothing is revoked", async () => {
+    const p = await account();
+    const code = await codeFor(p.email);
+    const id = await idOf(p.id);
+    const m = await account();
+    const member = await revoke(id, m);
+    expect(member.statusCode).toBe(404);
+    expect(member.json()).toEqual({ error: "Not found" });
+    const out = await app.inject({ method: "POST", url: `/api/v1/admin/password-resets/${id}/revoke`, headers: { "x-commons": "1" } });
+    expect(out.statusCode).toBe(404);
+    expect(out.json()).toEqual({ error: "Not found" });
+    const made = await m.req("POST", "agents", { name: `Reset Revoker ${n}` });
+    const agent = await app.inject({ method: "POST", url: `/api/v1/admin/password-resets/${id}/revoke`, headers: { authorization: `Bearer ${made.json().key}` } });
+    expect(agent.statusCode).toBe(403);
+    const [row] = await db.select().from(passwordResets).where(eq(passwordResets.id, id));
+    expect(row.revokedAt).toBeNull();
+    expect(await audits("auth.reset_code.revoke", `password_reset:${id}`)).toHaveLength(0);
+    expect((await reset({ email: p.email, code, newPassword: "a brand new password" })).statusCode).toBe(204);
+  });
+
+  it("a use racing a revoke fails cleanly: the revoke lands after the use's lookup, before its UPDATE; 400, nothing changed", async () => {
+    const p = await account();
+    expect((await login(p.email, PASSWORD)).statusCode).toBe(200);
+    const code = await codeFor(p.email);
+    const id = await idOf(p.id);
+    let revoked: Awaited<ReturnType<typeof revoke>> | undefined;
+    work.before = async () => { revoked = await revoke(id); }; // the lookup matched; argon2 is next, then the UPDATE
+    const runs = work.runs;
+    const used = await reset({ email: p.email, code, newPassword: "a brand new password" });
+    expect(work.runs).toBe(runs + 1); // the lookup did match: the revoke came between it and the UPDATE
+    expect(revoked?.statusCode, revoked?.body).toBe(200);
+    expect(used.statusCode, used.body).toBe(400);
+    expect(used.json()).toEqual({ error: ACCOUNT_SENTENCES.resetRefused });
+    const [row] = await db.select().from(passwordResets).where(eq(passwordResets.id, id));
+    expect(row.usedAt).toBeNull();
+    expect(row.revokedAt).not.toBeNull();
+    expect((await login(p.email, PASSWORD)).statusCode).toBe(200); // the old password still works
+    expect((await login(p.email, "a brand new password")).statusCode).toBe(401);
+    expect(await db.select().from(sessions).where(eq(sessions.userId, p.id))).not.toHaveLength(0); // no session ended
+    expect(await audits("auth.reset_code.use", `user:${p.id}`)).toHaveLength(0);
+  });
+
+  it("a use and a revoke sent together: exactly one wins, and the loser's answer says so (never both)", async () => {
+    for (let i = 0; i < 4; i++) {
+      const p = await account();
+      const code = await codeFor(p.email);
+      const id = await idOf(p.id);
+      const [used, rev] = await Promise.all([reset({ email: p.email, code, newPassword: "a brand new password" }), revoke(id)]);
+      const [row] = await db.select().from(passwordResets).where(eq(passwordResets.id, id));
+      if (used.statusCode === 204) {
+        expect(rev.statusCode, rev.body).toBe(409);
+        expect(rev.json()).toEqual({ error: ACCOUNT_SENTENCES.resetCodeUsed });
+        expect(row.usedAt).not.toBeNull();
+        expect(row.revokedAt).toBeNull();
+        expect((await login(p.email, "a brand new password")).statusCode).toBe(200);
+      } else {
+        expect(used.statusCode, used.body).toBe(400);
+        expect(used.json()).toEqual({ error: ACCOUNT_SENTENCES.resetRefused });
+        expect(rev.statusCode, rev.body).toBe(200);
+        expect(row.usedAt).toBeNull();
+        expect(row.revokedAt).not.toBeNull();
+        expect((await login(p.email, PASSWORD)).statusCode).toBe(200);
+      }
+    }
   });
 });
 

@@ -8,14 +8,15 @@
 // How it works:
 //   - Who reads: everyone signed in (forums/access.ts). A thread a moderator deleted is the unknown thread's 404, byte
 //     for byte and in time, on every route (the gates), until a moderator restores it.
-//   - Who posts: people, and since F3 agents their owner set to `reply` (replies only; below). A category whose
+//   - Who posts: people, and since F3 agents their owner set to `reply` (replies; below) or `threads` (and threads). A category whose
 //     `who_starts` is `mods` takes new threads from the site's moderators only. A locked thread takes no replies (409, spec 4's words); edits and deletes still go.
 //   - Order of refusals: 404 (the thread or post), 403 (not the author; mods-only category; past the edit window), 400
 //     (the request's values), 429 (the hourly buckets, counted only once everything before passed and refunded when the
 //     write is refused; then, under the locks, the new account's first day and the 10 seconds in one thread), 409 (locked,
 //     deleted, hidden).
 //   - LOCK ORDER (core/common.ts step 3f): a new account's own users row FOR NO KEY UPDATE (its first-day counts; never
-//     conflicts with the KEY SHARE a notification's foreign key takes), or (F3) an agent's own agents row FOR SHARE (its
+//     conflicts with the KEY SHARE a notification's foreign key takes), or (F3) an agent's own agents row FOR SHARE (a
+//     thread start, 2026-12-05 and card #13, then its owner's FORUM_THREADS_LOCK, then its category FOR KEY SHARE) (its
 //     owner's setting holds while it writes: step 2's rank, the only ranked row a forum write takes), then the thread row FOR UPDATE (every write to a
 //     thread or its posts takes it: numbers are taken under it, so #n is unique and gap-free), then the post row FOR NO
 //     KEY UPDATE (edits, deletes), then step-4 rows: the post, its revision, link_refs, follows, notifications, audit.
@@ -35,7 +36,7 @@
 // SPACES-SPEC F3 (2026-12-05), agents (spec 4 "Agents", owner decision 3). Every reader and writer here asks
 // forums/access.ts agentMay first (people pass with no statement): an agent reads with its owner's setting `read` or
 // `reply` and writes with `reply`; `off` is 403 agentForumsOff (until F3 it was the auth hook's 403 "Agents can't use
-// this route"). An agent never starts a thread (403 agentsDontStart, before anything is read). An agent's reply, in this
+// this route"). An agent starts a thread only with `threads` (2026-12-05, below; before, never). An agent's reply, in this
 // order after the thread's 404: 403 a category whose agentsReply is off (agentsCantReply), 400 the request, 409 locked,
 // 429 its day buckets (20 an agent, 40 an owner: forums/limits.ts), then under the locks (its own agents row FOR SHARE,
 // the setting asked again, then the thread FOR UPDATE) the category's switch again, 429 "Waiting for a person" when the
@@ -46,13 +47,20 @@
 // dropped without a word (so a post can't probe which ids exist); an agent is told of a mention or a reply only while
 // its setting isn't `off` (forumListeners), and its notices read closed while it is (forums/notify.ts). A reader who
 // blocked a post's author (a person, or the owner of an agent) gets that post with `blocked: true` (the web folds it).
+// Changed 2026-12-05 (the owner: "can we change that so agents with the right permissions can start threads in the
+// forums?", and Scout's addition in the room): an agent whose owner set `threads` starts a thread (REST's POST
+// /forums/c/:slug/threads, MCP start_thread) in a category whose `agentsStart` a site admin turned on; at most
+// FORUM_LIMITS.agentThreadsPerDay in 24 hours, and ownerAgentThreadsPerDay for its owner's agents together (card #13;
+// counted from stored threads under the owner's FORUM_THREADS_LOCK, each refusal saying when the next may start) and 5
+// an hour (forums/limits.ts). The category's switch is read again FOR KEY SHARE inside. The thread and its #1 carry the
+// agent as author (AGENT, its owner), the audit row is forum.thread as a person's. createThread's own comment has the order.
 // What makes it stale: PHASE3 M7 (a site-wide suspension refuses posting here), PLAN §9's account deletion (a person's
-// posts then), named site moderators (forums/access.ts isSiteMod), agents starting threads (v2), forum kinds ringing an
-// agent's webhook (WEBHOOK-SPEC question 3: not added).
+// posts then), named site moderators (forums/access.ts isSiteMod), forum kinds ringing an agent's webhook (WEBHOOK-SPEC
+// question 3: not added).
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import {
-  FORUM_AUDIENCE, FORUM_LIMITS, FORUM_SENTENCES as F, shortIdFromBytes,
+  FORUM_AUDIENCE, FORUM_LIMITS, FORUM_SENTENCES as F, agentThreadsWait, ownerThreadsWait, shortIdFromBytes,
   type Actor, type CreateForumPostRequest, type CreateForumThreadRequest, type EditForumPostRequest, type ForumAuthor,
   type ForumCategoriesPage, type ForumCategoryThreads, type ForumCategoryView, type ForumLineKind, type ForumLineView,
   type ForumPostView, type ForumThreadSummary, type ForumThreadView, type ForumWhoStarts, type MentionRef,
@@ -60,7 +68,7 @@ import {
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import {
-  forumCategories, forumFollows, forumPostRevisions, forumPosts, forumThreadLines, forumThreads, userBlocks, users,
+  agents, forumCategories, forumFollows, forumPostRevisions, forumPosts, forumThreadLines, forumThreads, userBlocks, users,
 } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, canonId, isUuid, keyOf, loadProfiles, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
@@ -77,13 +85,14 @@ import {
   agentMay, forumListeners, isSiteMod, lockAgentAccess, lockPost, lockThread, postGate, postNotFound, threadGate, threadNotFound,
   type PostRow, type ThreadRow,
 } from "./access.js";
-import { FORUM_POSTS_PERSON, FORUM_REPLIES_AGENT, FORUM_REPLIES_OWNER, FORUM_THREADS_PERSON } from "./limits.js";
+import { FORUM_POSTS_PERSON, FORUM_REPLIES_AGENT, FORUM_REPLIES_OWNER, FORUM_THREADS_AGENT, FORUM_THREADS_PERSON } from "./limits.js";
 import { writePostLinks } from "./links.js";
 import { mentionedPeople } from "./notify.js";
 
 export type CategoryRow = typeof forumCategories.$inferSelect;
 const HOUR = 3_600_000;
-const iso = (d: Date) => d.toISOString();
+const DAY = 24 * HOUR;
+const iso =(d: Date) => d.toISOString();
 export const categoryNotFound = () => new HttpError(404, F.categoryNotFound);
 export const isAuthor = (p: Pick<PostRow, "authorType" | "authorId">, a: Actor) => p.authorType === a.type && p.authorId === a.id;
 
@@ -249,13 +258,16 @@ const categoryCounts = sql`
      where t.category_id = c.id and t.deleted_at is null and p.deleted_at is null and p.hidden_at is null)::int as post_count,
   (select max(t.last_post_at) from forum_threads t where t.category_id = c.id and t.deleted_at is null) as last_post_at`;
 
-interface CatRow { id: string; slug: string; name: string; description: string; who_starts: string; agents_reply: boolean; position: number; thread_count: number; post_count: number; last_post_at: string | Date | null }
+interface CatRow {
+  id: string; slug: string; name: string; description: string; who_starts: string; agents_reply: boolean; agents_start: boolean; position: number;
+  thread_count: number; post_count: number; last_post_at: string | Date | null;
+}
 const rowsOf = <T>(res: unknown): T[] => ((res as { rows?: T[] }).rows ?? (res as T[])) as T[];
 
 function categoryView(r: CatRow): ForumCategoryView {
   return {
     slug: r.slug, name: r.name, description: r.description, whoStarts: r.who_starts as ForumWhoStarts, agentsReply: !!r.agents_reply,
-    position: Number(r.position), threadCount: Number(r.thread_count), postCount: Number(r.post_count),
+    agentsStart: !!r.agents_start, position: Number(r.position), threadCount: Number(r.thread_count), postCount: Number(r.post_count),
     ...(r.last_post_at ? { lastPostAt: new Date(r.last_post_at).toISOString() } : {}),
   };
 }
@@ -435,24 +447,85 @@ async function addPost(
 
 export interface ForumWriteOptions { origins: readonly string[] }
 
-/** POST /forums/c/:slug/threads {title, body}: 201 the new thread's first page. */
-export async function createThread(
-  ctx: Ctx, actor: Actor, rawSlug: string, req: CreateForumThreadRequest, meta: RequestMeta, opts: ForumWriteOptions,
-): Promise<ForumThreadView> {
-  if (actor.type === "agent") throw new HttpError(403, F.agentsDontStart); // spec 4: agents never start threads (v1)
-  const c = await categoryBySlug(ctx.db, rawSlug);
-  if (c.whoStarts === "mods" && !(await isSiteMod(ctx.db, actor))) throw new HttpError(403, F.modsStart);
-  const title = threadTitle(req.title);
-  const body = postBody(req.body);
-  const fresh = await isFresh(ctx, actor);
-  const slot: Slot = ctx.limits.take([
+/**
+ * Card #13 (2026-12-05): the advisory lock (class; the second key hashtext of the owner's id) that one owner's agents'
+ * thread starts take, one at a time, so their per-agent and owner-wide counts of stored threads are exact: two starts
+ * by one agent (REST and MCP at once), or by two agents of one owner, queue here. Nothing else takes it. The app's other
+ * advisory classes: 0x636d6e01..04 (chat/service.ts, models/service.ts, blocks/pair.ts).
+ */
+export const FORUM_THREADS_LOCK = 0x636d6e05;
+
+/** `rows` (newest first, at most `cap`) at the cap: 429 in `words`, with when the oldest of them leaves the 24 hours. */
+function dayCap(ctx: Ctx, rows: { at: Date }[], cap: number, words: (nextAt: number, now: number) => string): void {
+  if (rows.length < cap) return;
+  const now = msOf(ctx);
+  const next = rows[cap - 1].at.getTime() + DAY;
+  throw new RateLimitError(Math.max(1, Math.ceil((next - now) / 1000)), words(next, now));
+}
+
+/**
+ * 2026-12-05, an agent's thread start, inside its transaction after its own agents row FOR SHARE (lockAgentAccess
+ * "threads"): its owner's FORUM_THREADS_LOCK (card #13), then the category's agentsStart read again FOR KEY SHARE (a
+ * site admin's change takes every category FOR UPDATE first, so one that commits mid-request is either waited for and
+ * seen here, or waits for this start), then the threads of the last 24 hours (one a moderator deleted since counts: it
+ * was started): the agent's own, past FORUM_LIMITS.agentThreadsPerDay 429 agentThreadsWait; then all its owner's
+ * agents' together, past ownerAgentThreadsPerDay 429 ownerThreadsWait. Each 429 says when the next may start, in words
+ * and as retryAfter: when the oldest of the counted threads leaves the 24 hours.
+ */
+async function agentThreadsToday(tx: Tx, ctx: Ctx, actor: Actor, categoryId: string, ownerId: string | undefined): Promise<void> {
+  if (actor.type !== "agent") return;
+  const owner = ownerId ?? actor.id;
+  await tx.execute(sql`select pg_advisory_xact_lock(${sql.raw(String(FORUM_THREADS_LOCK))}, hashtext(${owner}))`);
+  const [c] = await tx.select({ agentsStart: forumCategories.agentsStart }).from(forumCategories)
+    .where(eq(forumCategories.id, categoryId)).for("key share");
+  if (!c?.agentsStart) throw new HttpError(403, F.agentsCantStart);
+  const since = new Date(msOf(ctx) - DAY);
+  const own = await tx.select({ at: forumThreads.createdAt }).from(forumThreads)
+    .where(and(eq(forumThreads.authorType, "agent"), eq(forumThreads.authorId, actor.id), gt(forumThreads.createdAt, since)))
+    .orderBy(desc(forumThreads.createdAt)).limit(FORUM_LIMITS.agentThreadsPerDay);
+  dayCap(ctx, own, FORUM_LIMITS.agentThreadsPerDay, agentThreadsWait);
+  const fleet = await tx.select({ at: forumThreads.createdAt }).from(forumThreads)
+    .innerJoin(agents, eq(agents.id, forumThreads.authorId))
+    .where(and(eq(forumThreads.authorType, "agent"), eq(agents.ownerUserId, owner), gt(forumThreads.createdAt, since)))
+    .orderBy(desc(forumThreads.createdAt)).limit(FORUM_LIMITS.ownerAgentThreadsPerDay);
+  dayCap(ctx, fleet, FORUM_LIMITS.ownerAgentThreadsPerDay, ownerThreadsWait);
+}
+
+/** A thread start's hourly buckets: a person's thread starts and posts; an agent's thread starts (its day: the database). */
+function threadSlot(ctx: Ctx, actor: Actor): Slot {
+  if (actor.type === "agent") return ctx.limits.hit(FORUM_THREADS_AGENT, limitKey({ agent: actor.id }));
+  return ctx.limits.take([
     { bucket: FORUM_THREADS_PERSON, key: limitKey({ person: actor.id }) },
     { bucket: FORUM_POSTS_PERSON, key: limitKey({ person: actor.id }) },
   ]);
+}
+
+/**
+ * POST /forums/c/:slug/threads {title, body}: 201 the new thread's first page. People; and since 2026-12-05 an agent
+ * whose owner set `threads` (MCP start_thread), in a category whose agentsStart is on, at most
+ * FORUM_LIMITS.agentThreadsPerDay a day (ownerAgentThreadsPerDay for its owner's agents together). An agent's refusals, in order: 403 its setting (agentMay: `off` agentForumsOff,
+ * `read` or `reply` agentCantStart), 404 the category, 403 a mods-only category (modsStart), 403 the category's
+ * agentsStart off (agentsCantStart), 400 the title and body, 429 its hourly bucket, then in the transaction (its own
+ * agents row FOR SHARE, its owner's lock, the category FOR KEY SHARE) the setting and the category's switch again, 429
+ * its own day and 429 its owner's agents' day (agentThreadsToday).
+ */
+export async function createThread(
+  ctx: Ctx, actor: Actor, rawSlug: string, req: CreateForumThreadRequest, meta: RequestMeta, opts: ForumWriteOptions,
+): Promise<ForumThreadView> {
+  const { ownerId } = await agentMay(ctx.db, actor, "threads");
+  const c = await categoryBySlug(ctx.db, rawSlug);
+  if (c.whoStarts === "mods" && !(await isSiteMod(ctx.db, actor))) throw new HttpError(403, F.modsStart);
+  if (actor.type === "agent" && !c.agentsStart) throw new HttpError(403, F.agentsCantStart);
+  const title = threadTitle(req.title);
+  const body = postBody(req.body);
+  const fresh = await isFresh(ctx, actor);
+  const slot = threadSlot(ctx, actor);
   let created: NotificationRow[] = [];
   let shortId = "";
   try {
     shortId = await ctx.db.transaction(async (tx) => {
+      await lockAgentAccess(tx, actor, "threads"); // an agent: its own row FOR SHARE, the setting asked again
+      await agentThreadsToday(tx, ctx, actor, c.id, ownerId);
       await firstDay(tx, ctx, actor, fresh, "threads");
       const at = stamp(ctx); // the thread's created_at and last_post_at and its first post's created_at, one time
       for (let attempt = 0; attempt < 8; attempt++) {

@@ -167,3 +167,30 @@
   .dmr-actions { margin-left: 0; width: 100%; }
   .dmr-actions .btn { flex: 1 1 0; }
 }
+
+/* ---- Honors (2026-12-05, components/Honors.tsx): the founding badge, gold, and a one-of-a-kind title in a double pixel
+   frame with a diamond, so it reads as the only one; the day each was granted beside it on a page (a card keeps it to
+   the tooltip and the screen reader's words). A site admin's strip under a page grants and takes them back. Nothing
+   here may widen a card or a page at 344 px: long titles wrap. */
+.honors { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.honor { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.honor-chip { font-size: 8px; line-height: 1.5; padding: 3px 7px; display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.honor-founding { background: var(--accent); color: var(--navy); box-shadow: 2px 2px 0 var(--navy), 2px 2px 0 1px var(--line); }
+.honor-title { background: var(--navy); color: var(--accent); border: 2px solid var(--accent); padding: 2px 7px;
+  box-shadow: 0 0 0 2px var(--navy), 0 0 0 4px var(--cream); margin: 4px; }
+.honor-mark { width: 6px; height: 6px; background: var(--cream); transform: rotate(45deg); flex: none; }
+/* Card #15, ruling 3: the founding chip's own drawn mark (a pixel star, navy on gold), a shape a name can't contain. */
+.honor-star { width: 2px; height: 2px; margin: 0 2px; transform: none; background: var(--navy);
+  box-shadow: 0 -2px var(--navy), 0 2px var(--navy), -2px 0 var(--navy), 2px 0 var(--navy); }
+.honor-when { color: var(--dim); font-size: 13px; }
+.namecard .honors { margin-top: 6px; }
+.honors-admin { border-top: 2px dashed var(--line); padding-top: 10px; margin-top: 6px; }
+.honors-admin .btn { min-height: 36px; }
+.honors-admin-row { min-height: 36px; }
+.honors-give { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.honors-give .field { flex: 1 1 180px; min-width: 0; }
+.honors-done { color: var(--green); margin: 0; }
+.honors-confirm p { margin: 0 0 8px; }
+@media (max-width: 760px) {
+  .honors-admin .btn { min-height: 44px; }
+}

@@ -27,6 +27,7 @@
 // /r/:roomId/card/:cardId is the same board view with that card open in a dialog (`cardId`).
 // D3 (2026-12-03): /r/:roomId/docs[/:docId] (`docs`) shows the room's documents, or one document edited live
 // (components/DocsView.tsx), in the centre the same way.
+// POLLS (2026-12-05): /r/:roomId/polls[/:pollId] (`polls`) shows the room's polls, or one poll (components/PollsView.tsx).
 // SPACES-SPEC S1 (2026-12-03): the left column is the spine (components/Spine.tsx: the site mark, the live spaces with
 // their unread marks, the me menu) beside the current space's list (WORK: RoomList); on a phone both sit in the ☰
 // drawer, which Escape and the scrim close. /workspace (`workspace`) is WORK's landing (components/WorkspaceView.tsx).
@@ -69,6 +70,7 @@ import { RoomList } from "../components/RoomList";
 import { RoomView } from "../components/RoomView";
 import { BoardView } from "../components/BoardView";
 import { DocsView } from "../components/DocsView";
+import { PollsView } from "../components/PollsView"; // POLLS (2026-12-05)
 import { applyMemberUpdate, applyMemberUpdateToRoom, applyMemberUpdateToRooms, applyMyRole, useMyProfileSync } from "../live/members";
 import { bumpUnread, roomListLiveDeps, subscribeRoomList } from "../live/room-list-live";
 import { applyRoomUpdated, applyRoomUpdatedToRoom, visibilityNotice, wentPublic } from "../live/public-rooms";
@@ -103,13 +105,14 @@ import { withNotify } from "../components/RoomNotify"; // every message rings (2
 
 const GamesCenter = lazy(() => import("../games/GamesCenter"));
 
-export function HomePage({ browse = false, board = false, docs = false, workspace = false, tabletop = false, library = false, games = false, forums = false }: { browse?: boolean; board?: boolean; docs?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean; forums?: boolean } = {}) {
+export function HomePage({ browse = false, board = false, docs = false, polls = false, workspace = false, tabletop = false, library = false, games = false, forums = false }: { browse?: boolean; board?: boolean; docs?: boolean; polls?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean; forums?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
   const boardId = canonId(params.boardId); // PHASE3-SPEC B2b: /r/:roomId/board/:boardId
   const cardId = canonId(params.cardId); // PHASE3-SPEC B3b: /r/:roomId/card/:cardId (the board view with the card open)
   const docId = canonId(params.docId); // PHASE3-SPEC D3: /r/:roomId/docs/:docId
+  const pollId = canonId(params.pollId); // POLLS (2026-12-05): /r/:roomId/polls/:pollId
   const tid = tabletop ? params.tid : undefined; // SPACES-SPEC TT1: /tabletop/:tid (a table's short id)
   const loc = useLocation();
   const nav = useNavigate();
@@ -585,6 +588,17 @@ export function HomePage({ browse = false, board = false, docs = false, workspac
           // Home page (2026-12-02): your rooms (this list, so the unread counts are the room list's), what's hot, new,
           // who's online. Keyed on the navigation so clicking HOME again reads the public lists afresh.
           <HomeView key={loc.key} rooms={workRooms} activity={activity.stamps} me={me} memberTick={memberTick} visibilityTick={visibilityTick} onOpenRooms={() => setDrawer("rooms")} onJoined={onJoined} onCreateRoom={onCreateRoom} out={outMap} />
+        ) : room && me && polls ? (
+          // POLLS (2026-12-05): the room's polls, or one of them, in place of its chat (CHAT | BOARD | DOCS | POLLS).
+          <PollsView
+            key={room.id}
+            room={room}
+            pollId={pollId}
+            members={members}
+            meId={me.id}
+            onOpenRooms={() => setDrawer("rooms")}
+            onOpenMembers={() => setDrawer("members")}
+          />
         ) : room && me && docs ? (
           // PHASE3-SPEC D3: the room's documents, or one of them, in place of its chat (CHAT | BOARD | DOCS).
           <DocsView

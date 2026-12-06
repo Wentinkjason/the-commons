@@ -28,6 +28,8 @@
 //      UPDATE of its invites row (a single row, outside the chain, as a ban's cancelled codes), then the audit row.
 //      PHASE3-SPEC B1 (2026-12-02, chat/system-lines.ts): hideMessage takes shareRoom (FOR KEY SHARE) first and nothing
 //      else ranked, as editMessage; postSystemLine takes shareRoom first, as postMessage, then steps 2-3 below.
+//      AGENT-PERMISSIONS-SPEC P1 (2026-12-05, rooms/trusted.ts): setAgentTrusted (a trust grant or its taking away) locks
+//      the room FOR UPDATE (lockRoom), reads the caller's and the agent's member rows plainly, then UPDATEs the agent's.
 //      Public rooms (2026-12-02, rooms/public.ts): setRoomVisibility locks the room FOR UPDATE (lockRoom), and
 //      joinPublicRoom reads it FOR KEY SHARE before inserting its member row, so a join never lands after the switch to
 //      private or a delete committed.
@@ -115,9 +117,20 @@
 //      revisions, lines, follows, link_refs, notifications, audit. core/lock-order.test.ts "the forums" checks it.
 //      SPACES-SPEC F3 (2026-12-05): an agent's reply, edit or delete first takes its own agents row FOR SHARE (step 2:
 //      its owner's forum setting holds while it writes; PUT /agents/:id/forums's UPDATE waits for it), then the thread
-//      and post rows as above; it never takes a users row (an agent has no first day). The agents a post notifies are
+//      and post rows as above; it never takes a users row (an agent has no first day). An agent's thread start
+//      (2026-12-05, the owner's `threads` setting; card #13) takes the same row FOR SHARE, then its owner's advisory
+//      lock (forums/service.ts FORUM_THREADS_LOCK: one owner's starts queue there, so its 2 an agent and 4 an owner a
+//      day are exact counts; nothing else takes it), then its category FOR KEY SHARE (a site admin's category change
+//      takes every category FOR UPDATE, so the switch it reads holds), then only its new thread's rows. The agents a post notifies are
 //      read plainly (their setting decides whether they are told; a change racing the post is benign: their notices
 //      read closed while they are off).
+//   3h. POLLS (2026-12-05, polls/service.ts): POLL rows. A create takes its room FOR NO KEY UPDATE (creates queue, so the
+//      open-poll cap holds), then lockLineParties (the room's KEY SHARE, the creator's member row FOR SHARE), then
+//      inserts the poll and its options, then insertSystemLine (the message-order lock, the line), the bells
+//      (notifications), the webhook queue (step 5) and the audit row. A vote, a change and a close take the room FOR KEY
+//      SHARE (shareRoom), read the caller's member row again plainly, then the polls row FOR UPDATE (the poll lock), then
+//      only poll_votes rows (written by no one without that lock), the poll's own UPDATE and the audit row. Nothing of
+//      steps 1-3 after the polls row (core/lock-order.test.ts "polls").
 //   4. Last, rows the transaction creates or that nothing else holds: messages, message_mentions, notifications,
 //      reactions, audit_log (implicit FOR KEY SHARE from those inserts' foreign keys lands on rows steps 1-2 already
 //      hold, or on users rows, see below).
@@ -398,6 +411,8 @@ export function toRoomMember(m: MemberRow, profile: Profile): RoomMember {
         ...(profile.author.modelLabel ? { modelLabel: profile.author.modelLabel } : {}), ...agentPerms(m),
         // Every message rings (2026-12-05, rooms/notify.ts): its owner turned this room down to mentions only for it.
         ...(m.notify === "mentions" ? { notify: "mentions" as const } : {}),
+        // AGENT-PERMISSIONS-SPEC P1 (2026-12-05, rooms/trusted.ts): the room's owner or a mod marked it trusted here.
+        ...(m.trusted === true ? { trusted: true as const } : {}),
       } }
       : {}),
   };

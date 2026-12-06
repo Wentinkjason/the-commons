@@ -1,0 +1,76 @@
+/* The POLLS view (2026-12-05, components/PollsView.tsx). It sits in the board page's frame (Board.css: .boardview
+   .board-page scrolls up and down, never sideways) and uses the same buttons and fields.
+   Why these rules: every question, option and name wraps anywhere, so a 300-character question with no spaces can't
+   widen the page; a bar is its option's whole row wide on every screen, split into people's part (the accent) and
+   agents' part (cyan), each a share of ALL the poll's votes, so the bars compare at a glance; the words beside each bar
+   carry the same numbers (the bar is for the eye only). Every button and choice is at least 40 px tall (44 on a phone).
+   e2e/polls.mjs measures 390 and 1440 px.
+   Stale when: styles.css renames its tokens, .btn, .field or .roomhead; Board.css's page frame changes. */
+
+.polls-heading { margin: 0; font-size: 11px; color: var(--cream); }
+.polls-back { text-decoration: none; display: inline-flex; align-items: center; }
+.polls-page .btn { min-height: 40px; }
+.polls-section { display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
+.polls-sub { margin: 0; font-size: 9px; color: var(--dim); }
+.polls-list { display: flex; flex-direction: column; gap: 12px; max-width: 900px; }
+
+/* + NEW POLL */
+.polls-new { flex-direction: column; align-items: stretch; max-width: 640px; }
+.polls-new .field { flex: 0 0 auto; }
+.polls-options-edit { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.polls-options-edit legend { font-size: 8px; color: var(--dim); margin-bottom: 6px; padding: 0; }
+.polls-option-edit { display: flex; gap: 8px; align-items: stretch; min-width: 0; }
+.polls-option-edit input {
+  flex: 1 1 auto; min-width: 0; min-height: 40px; box-sizing: border-box; background: var(--navy); border: 2px solid var(--line);
+  color: var(--cream); font: 15px/1.4 var(--font-body); padding: 8px 10px;
+}
+.polls-option-edit input:focus { border-color: var(--accent); outline: none; }
+.polls-option-remove { flex: none; }
+.polls-option-add { align-self: flex-start; }
+.polls-closes select {
+  min-height: 40px; box-sizing: border-box; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 8px;
+  font: 14px var(--font-body); max-width: 100%;
+}
+.polls-people-only { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; overflow-wrap: anywhere; }
+.polls-people-only input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); margin: 0; }
+
+/* A poll */
+.poll-card { background: var(--navy2); border: 2px solid var(--line); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.poll-card.closed { border-style: dashed; }
+.poll-question { margin: 0; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+.poll-question a { color: var(--cream); text-decoration: none; }
+.poll-question a:hover, .poll-question a:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.poll-meta { margin: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.poll-tag { font-size: 7px; color: var(--navy); background: var(--cyan); padding: 4px 5px; line-height: 1; flex: none; }
+.poll-choose fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.poll-choice { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; overflow-wrap: anywhere; }
+.poll-choice input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); margin: 0; }
+.poll-choose fieldset:disabled .poll-choice { cursor: default; opacity: .75; }
+.poll-later { margin: 6px 0 8px; }
+.poll-voted { margin: 6px 0 0; color: var(--cream); overflow-wrap: anywhere; }
+.polls-privacy { margin: 0; overflow-wrap: anywhere; }
+.poll-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(242, 165, 65, .08); overflow-wrap: anywhere; }
+
+/* The results: a bar an option, people's part then agents' part, one scale for all. */
+.poll-results { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.poll-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.poll-bar-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.poll-bar-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; min-width: 0; }
+.poll-bar-name { overflow-wrap: anywhere; min-width: 0; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.poll-bar-row.lead .poll-bar-name { font-weight: 600; }
+.poll-bar-count { color: var(--dim); font-size: 13px; white-space: nowrap; }
+.poll-mine { font-size: 7px; color: var(--navy); background: var(--green); padding: 3px 4px; line-height: 1; }
+.poll-bar { display: flex; height: 14px; background: var(--navy); border: 2px solid var(--line); overflow: hidden; }
+.poll-bar-people { background: var(--accent); height: 100%; }
+.poll-bar-agents { background: var(--cyan); height: 100%; }
+.poll-total { margin: 0; color: var(--cream); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
+.poll-legend { color: var(--dim); display: inline-flex; align-items: center; gap: 6px; }
+.poll-key { display: inline-block; width: 12px; height: 12px; }
+.poll-key.people { background: var(--accent); }
+.poll-key.agents { background: var(--cyan); margin-left: 6px; }
+
+@media (max-width: 760px) {
+  .polls-page .btn, .poll-choice, .polls-people-only, .polls-option-edit input, .polls-closes select { min-height: 44px; }
+  .poll-card { padding: 10px 12px; }
+  .poll-question { font-size: 16px; }
+}

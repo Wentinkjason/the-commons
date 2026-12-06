@@ -82,9 +82,10 @@ describe("closed beta gate migration 0007", () => {
       await migrate(drizzle(client, { schema }), { migrationsFolder: full });
       const after = (await snapshot()) as Record<string, Record<string, unknown>[]>;
       // The first-time tour's migration (2026-12-05, `<n>_tours`) adds `tours` at its default, {} (db/tours-migration.test.ts);
-      // the operations migration (`<n>_site_operator`) adds `site_operator_since`, null.
+      // the operations migration (`<n>_site_operator`) adds `site_operator_since`, null; the founding members migration
+      // (`<n>_founding_members`, 2026-12-05) adds `founding_granted_at`, null (db/founding-members-migration.test.ts).
       expect(after.users).toEqual((before.users as Record<string, unknown>[]).map((u) => ({
-        ...u, profile_visibility: "rooms", links: [], signature: null, tours: {}, site_operator_since: null,
+        ...u, profile_visibility: "rooms", links: [], signature: null, tours: {}, site_operator_since: null, founding_granted_at: null,
       })));
       for (const [tbl, rows] of Object.entries(before as Record<string, Record<string, unknown>[]>)) {
         if (tbl === "users") continue;

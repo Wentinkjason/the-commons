@@ -1,0 +1,1 @@
+ALTER TABLE "password_resets" ADD COLUMN "revoked_at" timestamp with time zone;

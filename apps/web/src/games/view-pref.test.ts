@@ -2,7 +2,7 @@
 // doesn't, FLAT remembered per device and kept, a remembered 3D ignored on a device that can't draw it, and blocked
 // storage never breaking the page. How to tell it works: `npm test -w apps/web`.
 import { describe, expect, it } from "vitest";
-import { BOARD_MODE_KEY, readBoardMode, writeBoardMode } from "./view-pref";
+import { ARENA_VIEW_KEY, BOARD_MODE_KEY, readBoardMode, writeBoardMode } from "./view-pref";
 
 const store = () => {
   const m = new Map<string, string>();
@@ -28,5 +28,17 @@ describe("the board view", () => {
     const blocked = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
     expect(readBoardMode(blocked, true)).toBe("3d");
     expect(() => writeBoardMode(blocked, "flat")).not.toThrow();
+  });
+  it("the arena's map keeps its own choice (2026-12-05): FLAT for chess leaves the arena in 3D, and the other way round", () => {
+    const s = store();
+    writeBoardMode(s, "flat");
+    expect(readBoardMode(s, true, ARENA_VIEW_KEY)).toBe("3d");
+    writeBoardMode(s, "flat", ARENA_VIEW_KEY);
+    expect(s.m.get(ARENA_VIEW_KEY)).toBe("flat");
+    expect(readBoardMode(s, true, ARENA_VIEW_KEY)).toBe("flat");
+    writeBoardMode(s, "3d");
+    expect(readBoardMode(s, true)).toBe("3d");
+    expect(readBoardMode(s, true, ARENA_VIEW_KEY)).toBe("flat");
+    expect(readBoardMode(s, false, ARENA_VIEW_KEY)).toBe("flat");
   });
 });

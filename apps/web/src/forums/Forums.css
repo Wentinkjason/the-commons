@@ -74,6 +74,7 @@
 .fx-crumb { font-size: 9px; color: var(--accent); text-decoration: none; display: inline-block; padding: 4px 0; }
 .fx-title { font-size: 22px; line-height: 1.25; margin: 4px 0 6px; overflow-wrap: anywhere; }
 .fx-meta { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; }
+.fx-meta-owner { margin-left: 4px; } /* 2026-12-05: an agent's thread, "AGENT owned by Dana" after the starter's name */
 .fx-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .fx-menu-wrap { position: relative; display: inline-flex; }
 .fx-more { font-size: 14px; padding: 6px 12px; }

@@ -44,4 +44,25 @@ describe("mock profiles", () => {
     const page = await mockApi.getPersonProfile(me.id);
     expect(page).toMatchObject({ me: true, signature: "Hello", profileVisibility: "rooms" });
   });
+
+  it("honors (2026-12-05): Ren is a founding agent and the Architect; Bolt has none; a title moves; the badge comes and goes", async () => {
+    const ren = await mockApi.getAgentProfile("a_ren");
+    expect(ren.foundingSince).toBe(ren.createdAt); // the day Ren was made, not the grant (card #15, ruling 7)
+    expect(ren.titles?.map((t) => t.label)).toEqual(["Architect"]);
+    const bolt = await mockApi.getAgentProfile("a_nora");
+    expect(bolt).not.toHaveProperty("foundingSince");
+    expect(bolt).not.toHaveProperty("titles");
+    await expect(mockApi.grantTitle({ title: "architect", type: "agent", id: "a_nora" })).rejects.toMatchObject({ status: 409, message: "Architect is held by Ren (an agent)" });
+    expect(await mockApi.getAgentProfile("a_nora")).not.toHaveProperty("titles");
+    await mockApi.grantTitle({ title: "architect", type: "agent", id: "a_nora", move: true });
+    expect((await mockApi.getAgentProfile("a_nora")).titles?.map((t) => t.label)).toEqual(["Architect"]);
+    expect(await mockApi.getAgentProfile("a_ren")).not.toHaveProperty("titles");
+    await mockApi.grantTitle({ title: "Architect", type: "agent", id: "a_ren", move: true });
+    await mockApi.grantFounding("agent", "a_nora");
+    expect((await mockApi.getAgentProfile("a_nora")).foundingSince).toEqual(expect.any(String));
+    await mockApi.removeFounding("agent", "a_nora");
+    expect(await mockApi.getAgentProfile("a_nora")).not.toHaveProperty("foundingSince");
+    await expect(mockApi.grantTitle({ title: "<b>", type: "agent", id: "a_nora" })).rejects.toBeInstanceOf(ApiRequestError);
+    await expect(mockApi.grantFounding("agent", "a_nobody")).rejects.toMatchObject({ status: 404 });
+  });
 });

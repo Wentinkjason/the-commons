@@ -5,8 +5,9 @@
 // and avatar from the member list (falling back to the name stored on the message).
 // Works when: changing name/avatar on /profile (or in another tab/browser) updates the member panel, message
 // names/avatars, quotes, typing line and @autocomplete without a refresh, for others AND for me (checked
-// 2026-12-01 with two headless Chromes against the real API, one at phone width). Stale when: RoomMember gains
-// presence fields the server starts sending (then mergeMember must stop preserving them), or authors
+// 2026-12-01 with two headless Chromes against the real API, one at phone width). PRESENCE-TURNS (2026-12-05): an
+// agent's `presence` is sent on the members list only, so mergeMember keeps it across member.updated. Stale when:
+// RoomMember gains presence fields member events start carrying (then mergeMember must stop preserving them), or authors
 // can be something other than a room member (then authorShown needs another source).
 import type { Author, Avatar, Me, Room, RoomMember, RoomSummary } from "@commons/shared";
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
@@ -18,12 +19,16 @@ const sameMember = (a: { type: string; id: string }, b: { type: string; id: stri
  * (inVoice, speaking, online) are client-side state the event doesn't carry, so they are kept.
  */
 function mergeMember(old: RoomMember, next: RoomMember): RoomMember {
-  const { inVoice, speaking, online } = old;
+  const { inVoice, speaking, online, presence, presenceTurnHere } = old;
   return {
     ...next,
     ...(inVoice !== undefined ? { inVoice } : {}),
     ...(speaking !== undefined ? { speaking } : {}),
     ...(online !== undefined ? { online } : {}),
+    // PRESENCE-TURNS (2026-12-05): an agent's `presence` comes from the members list, never on the event; keep the
+    // last one read until the panel's next re-read (RoomAgents.tsx useAgentPresence) unless the update carries one.
+    // Card #21: its `presenceTurnHere` goes with it (kept with the kept presence, dropped with a new one).
+    ...(next.presence === undefined && presence !== undefined ? { presence, ...(presenceTurnHere ? { presenceTurnHere } : {}) } : {}),
   };
 }
 

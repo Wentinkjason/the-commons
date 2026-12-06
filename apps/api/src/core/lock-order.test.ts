@@ -37,7 +37,8 @@
 // MODEL-DOCS-SPEC CAD1c part 1 (2026-12-03): a model build's start takes the room FOR KEY SHARE, then MODEL_BYTES_LOCK
 // (its own lock_timeout before and after), then the model_docs seq UPDATE, then the insert; a file's store takes the
 // room first, then reads the maker again, then the build row FOR UPDATE, then inserts the blob. Part 2 adds the
-// retention deletes and the budget SUMs between the bytes lock and the seq.
+// retention deletes and the budget SUMs between the bytes lock and the seq. 2026-12-05: MCP's add_model_build sends
+// both, start then store, in that order in one call (mcp/models.ts runs REST's postBuild and storeFile).
 // TABLETOP-SPEC T2a (2026-12-04): table writes rank their tables row as step 3d (rank 6): lockLineParties first (the
 // room KEY SHARE, the seated agents KEY SHARE, their member rows FOR SHARE), then the tables row FOR UPDATE and its
 // UPDATE, nothing of steps 1-3 after; an exit at a table (deleteAgent, leaveRoom) takes the tables rows last, after
@@ -50,6 +51,8 @@
 // SPACES-SPEC F1 (2026-12-04): the forums sit outside the room chain (step 3f): a new account's users row FOR NO KEY
 // UPDATE, category rows, the thread row, a post row, each after the one before; never a ranked row. F3 (2026-12-05): an
 // agent's reply, edit and delete take its own agents row FOR SHARE (rank 1, step 2) before the thread: its only ranked row.
+// An agent's thread start (2026-12-05, card #13) takes that row FOR SHARE, then its owner's advisory lock, then its
+// category FOR KEY SHARE, and nothing else ranked.
 // MOD-CONTROLS-SPEC (2026-12-04): a sanction's issue, lift and return take the room FOR UPDATE first; inside them, and in
 // invite accept and public join after their room read, the sanction rows (rank 2.3), then the saved seat (2.6), then
 // the member rows (3).
@@ -59,6 +62,10 @@
 // room FOR UPDATE, then only its own rows; a DM open, a request, an accept and a decline take the pair lock first and no
 // ranked row; a reaction's add takes the message row FOR NO KEY UPDATE after the room's KEY SHARE.
 // The first-time tour (2026-12-05): PATCH and DELETE /me/tours take only the person's own users row FOR NO KEY UPDATE.
+// AGENT-PERMISSIONS-SPEC P1 (2026-12-05): a trust grant and its taking away (rooms/trusted.ts) take the room FOR UPDATE
+// first, then UPDATE the agent's member row; an agent's board-structure write is a board write (step 3b) like anyone's.
+// POLLS (2026-12-05, step 3h): a create takes the room NO KEY UPDATE then the line's parties; a vote, a change and a close
+// take the room KEY SHARE, then the polls row FOR UPDATE, then their own rows.
 // What makes it stale: a new transaction that touches member, agent-standing or agent rows (add it below), or a lock
 // helper renamed (the SQL patterns below are drizzle's: `for update`, `for key share`, `delete from "room_members"`).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -77,6 +84,7 @@ import { deleteAgent } from "../agents/service.js";
 import { addAgentToRoom, removeRoomAgent, updateRoomAgent, updateRoomSettings } from "../rooms/agents.js";
 import { acceptInvite, changeRole, createInvite, leaveRoom } from "../rooms/service.js";
 import { revokeInvite } from "../rooms/invites.js";
+import { setAgentTrusted } from "../rooms/trusted.js"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05)
 import { issueSanction, liftSanction, listSanctions, returnToRoom } from "../moderation/service.js";
 import { createWork, publishWork } from "../library/service.js";
 import { askForReview } from "../library/notes.js";
@@ -110,7 +118,9 @@ import { and, eq, inArray } from "drizzle-orm";
 import { MODEL_BYTES_LOCK, postBuild, storeFile } from "../models/service.js";
 import { ModelsRuntime } from "../models/runtime.js";
 import { sha256, stl } from "../testing/models.js";
+import { mcpCall } from "../testing/mcp.js"; // 2026-12-05: add_model_build's case
 import { PAIR_LOCK } from "../blocks/pair.js";
+import { FORUM_THREADS_LOCK } from "../forums/service.js";
 import { blockPerson, unblockPerson } from "../blocks/service.js";
 import { openDm } from "../dms/service.js";
 import { acceptDmRequest, declineDmRequest, listDmRequests } from "../dms/requests.js";
@@ -328,7 +338,7 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     const faces = [20, 19, 1, 1, 1, 1];
     injectPlayRandom((n) => (n === 20 ? (faces.shift() ?? 1) - 1 : 0));
     try {
-      const v = await startArenaAt(full, me(o), { tid }, {});
+      const v = await startArenaAt(full, me(o), { tid }, {}, {});
       // WAIT onto the agent's hero: its turn notice names the agent, so the agent is locked first.
       const got = await inOrder("arenaAct", () => arenaAct(full, me(p), { tid }, { action: "wait", expectTurn: v.arena!.turn!.number }, {}));
       expect(got.map((l) => l.rank)).toEqual([0, 1, 3, 6, 6]);
@@ -423,6 +433,22 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     const b = await agentIn(p, roomId);
     await inOrder("updateRoomAgent", () => updateRoomAgent(ctx(), me(o), roomId, b, { post: false }, {}));
     await inOrder("removeRoomAgent", () => removeRoomAgent(ctx(), me(o), roomId, b, {}));
+  });
+
+  it("AGENT-PERMISSIONS-SPEC P1: a trust grant and its taking away lock the room FOR UPDATE first, then write the agent's member row; the line is its own transaction after", async () => {
+    const { o, p, roomId } = await fixture();
+    const a = await agentIn(p, roomId);
+    for (const [name, trusted] of [["grant trust", true], ["take trust away", false]] as const) {
+      log.length = 0;
+      await setAgentTrusted(ctx() as never, me(o), roomId, a, trusted, {});
+      // The room line is posted after the commit in a transaction of its own (postSystemLine's order has its own test).
+      const end = log.findIndex((q) => /insert into "audit_log"/i.test(q));
+      expect(end, `${name}: wrote an audit row`).toBeGreaterThan(0);
+      const got = locks(log.slice(0, end + 1));
+      expect(got.map((l) => l.rank), name).toEqual([0, 3]);
+      expect(got[0].full, name).toMatch(/from "rooms" .* for update$/);
+      expect(got[1].full, name).toMatch(/^update "room_members"/);
+    }
   });
 
   it("leaveRoom (a person taking an agent along) and changeRole (owner hand-off: two member rows)", async () => {
@@ -971,6 +997,47 @@ describe("lock order (core/common.ts): room row first, then agent rows, then age
     expect(blob, "the blob after the build row").toBeGreaterThan(row);
     await store.shutdown();
   });
+
+  // 2026-12-05 (models on the MCP door, mcp/models.ts): add_model_build is REST's postBuild then storeFile, so one call
+  // sends both transactions in REST's order: the start (room, bytes lock, seq, insert), then the store (room, the maker
+  // read again, the build row FOR UPDATE, the blob).
+  it("add_model_build over MCP: the start's order, then the store's, in one call", async () => {
+    const modelsApp = buildApp({
+      db, bus, badKeyLimiter: new LoginLimiter(100_000), docSweepMs: 0, models: { enabled: true, runtime: new ModelsRuntime({ limits: { sweepEveryMs: 0 } }) },
+    });
+    await modelsApp.ready();
+    try {
+      const o = await person(modelsApp, unique("Owner"));
+      const roomId = await roomWith(o, [], unique("room"));
+      const made = await o.req("POST", "agents", { name: unique("Door Maker") });
+      const key = made.json().key as string;
+      expect((await o.req("POST", `rooms/${roomId}/agents`, { agentId: made.json().agent.id })).statusCode).toBe(201);
+      const doc = await mcpCall(modelsApp, key, "create_doc", { roomId, kind: "model", title: unique("Door model"), lang: "cadquery" });
+      expect(doc.isError, doc.text).toBe(false);
+      const file = stl([[0, 0, 0, 10, 0, 0, 0, 10, 0]]);
+      const got = await inOrder("add_model_build", async () => {
+        const r = await mcpCall(modelsApp, key, "add_model_build", { docId: JSON.parse(doc.text).id, source: null, stlBase64: Buffer.from(file).toString("base64") });
+        expect(r.isError, r.text).toBe(false);
+      });
+      expect(got[0].sql).toContain("for key share");
+      const all = log.map((s) => s.replace(/\s+/g, " ").toLowerCase());
+      const shares = all.map((s, i) => (/from "rooms"/.test(s) && / for key share\b/.test(s) ? i : -1)).filter((i) => i >= 0);
+      const lock = all.findIndex((s) => s.includes(`pg_advisory_xact_lock(${MODEL_BYTES_LOCK})`));
+      const seq = all.findIndex((s) => s.startsWith(`update "model_docs"`));
+      const insert = all.findIndex((s) => s.startsWith(`insert into "model_builds"`));
+      const store = shares.find((i) => i > insert)!;
+      const row = all.findIndex((s, i) => i > store && / from "model_builds"/.test(s) && / for update$/.test(s));
+      const blob = all.findIndex((s) => s.startsWith(`insert into "model_blobs"`));
+      expect(shares[0], "the start's room first").toBeLessThan(lock);
+      expect(seq, "the seq after the bytes lock").toBeGreaterThan(lock);
+      expect(insert, "the build after the seq").toBeGreaterThan(seq);
+      expect(store, "the store's room after the start's insert").toBeGreaterThan(insert);
+      expect(row, "the build row FOR UPDATE after the store's room").toBeGreaterThan(store);
+      expect(blob, "the blob after the build row").toBeGreaterThan(row);
+    } finally {
+      await modelsApp.close();
+    }
+  });
 });
 
 /** The name_keys statements of one call, in the order sent: lock (SELECT ... FOR UPDATE), delete, insert. */
@@ -1184,6 +1251,34 @@ describe("lock order: the forums (SPACES-SPEC F1, step 3f)", () => {
       expect(forumLocks()).toEqual(want);
     }
   });
+
+  // 2026-12-05 (agents start threads at their owner's word) and card #13: an agent's thread start takes its own agents
+  // row FOR SHARE (step 2's rank), then its owner's FORUM_THREADS_LOCK (one owner's starts queue there, so the day's
+  // counts are exact), then its category FOR KEY SHARE (the switch holds: a category change takes every category FOR
+  // UPDATE first), and nothing else ranked; the thread is new.
+  it("an agent's thread start: its own agents row FOR SHARE, its owner's lock, its category FOR KEY SHARE", async () => {
+    const owner = await person(app, unique("Forum Thread Owner"));
+    const mod = await person(app, unique("Forum Thread Mod"));
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, mod.id));
+    expect((await mod.req("PATCH", "admin/forums/categories/general", { agentsStart: true })).statusCode).toBe(200);
+    const made = (await owner.req("POST", "agents", { name: unique("Forum Thread Bot") })).json() as { key: string; agent: { id: string } };
+    expect((await owner.req("PUT", `agents/${made.agent.id}/forums`, { access: "threads" })).statusCode).toBe(200);
+    const headers = { authorization: `Bearer ${made.key}` };
+    expect((await app.inject({ method: "GET", url: "/api/v1/forums", headers })).statusCode).toBe(200); // the key's stamp, written now
+    log.length = 0;
+    const res = await app.inject({ method: "POST", url: "/api/v1/forums/c/general/threads", headers, payload: { title: "An agent's thread", body: "first" } });
+    expect(res.statusCode, res.body).toBe(201);
+    const ranked = locks(log);
+    expect(ranked.map((l) => l.rank), ranked.map((l) => l.sql).join(" | ")).toEqual([1]);
+    expect(forumLocks()).toEqual(["agents share", "forum_categories key share"]);
+    const q = log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase());
+    const agentRow = q.findIndex((s) => /from "agents" .* for share$/.test(s));
+    const ownerLock = q.findIndex((s) => s.includes(`pg_advisory_xact_lock(${FORUM_THREADS_LOCK}, hashtext(`));
+    const category = q.findIndex((s) => /from "forum_categories" .* for key share$/.test(s));
+    expect(agentRow, "the agents row").toBeGreaterThanOrEqual(0);
+    expect(ownerLock, "the owner's lock after the agents row").toBeGreaterThan(agentRow);
+    expect(category, "the category after the owner's lock").toBeGreaterThan(ownerLock);
+  });
 });
 
 describe("lock order: passwords and sessions (owner decision 2026-12-04 item 11)", () => {
@@ -1272,6 +1367,46 @@ describe("lock order: the first-time tour (2026-12-05)", () => {
       expect(res.statusCode, res.body).toBe(200);
       expect(locks(log)).toEqual([]);
       expect(tourSteps()).toEqual(want);
+    }
+  });
+});
+
+describe("lock order: polls (POLLS 2026-12-05, step 3h)", () => {
+  // A create takes the room FOR NO KEY UPDATE (creates queue for the open-poll cap), then the line's parties (the room's
+  // KEY SHARE, the creator's member row FOR SHARE), then only rows it makes: the poll, its options, the line, the bells,
+  // the audit row. A vote, a change and a close take the room FOR KEY SHARE, read the member row plainly, then the poll
+  // row FOR UPDATE (the poll lock), then the vote row or the poll's UPDATE, then the audit row: nothing ranked after it.
+  const pollSteps = () => log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase()).flatMap((q) => {
+    const mode = / for (update|no key update|share|key share)( of "[a-z_]+")?$/.exec(q);
+    const table = /from "([a-z_]+)"/.exec(q)?.[1];
+    if (mode && table) return [`${table} ${mode[1]}`];
+    const w = /^(update|delete from|insert into) "([a-z_]+)"/.exec(q);
+    return w ? [`${w[1]} ${w[2]}`] : [];
+  }).filter((s) => /\b(rooms|room_members|agents|polls|poll_options|poll_votes|messages|notifications|audit_log)( |$)/.test(s));
+  it("create, vote, change and close: each in the order", async () => {
+    const { o, p, roomId } = await fixture();
+    let pollId = "";
+    let options: { id: string }[] = [];
+    await inOrder("createPoll", async () => {
+      const res = await p.req("POST", `rooms/${roomId}/polls`, { question: "In order?", options: ["Yes", "No"] });
+      expect(res.statusCode, res.body).toBe(201);
+      ({ id: pollId, options } = res.json() as { id: string; options: { id: string }[] });
+    });
+    expect(pollSteps()).toEqual([
+      "rooms no key update", "rooms key share", "room_members share", "insert into polls", "insert into poll_options",
+      "insert into messages", "insert into notifications", "insert into audit_log",
+    ]);
+    const steps: [string, () => ReturnType<Person["req"]>, string[]][] = [
+      ["vote", () => o.req("PUT", `polls/${pollId}/vote`, { optionId: options[0].id }), ["rooms key share", "polls update", "insert into poll_votes", "insert into audit_log"]],
+      ["change", () => o.req("PUT", `polls/${pollId}/vote`, { optionId: options[1].id }), ["rooms key share", "polls update", "update poll_votes", "insert into audit_log"]],
+      ["close", () => p.req("POST", `polls/${pollId}/close`), ["rooms key share", "polls update", "update polls", "insert into audit_log"]],
+    ];
+    for (const [name, run, want] of steps) {
+      await inOrder(name, async () => {
+        const res = await run();
+        expect(res.statusCode, res.body).toBe(200);
+      });
+      expect(pollSteps(), name).toEqual(want);
     }
   });
 });

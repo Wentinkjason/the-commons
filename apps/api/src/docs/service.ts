@@ -558,14 +558,31 @@ export async function listDocs(
     docs: rows.map((r) => {
       const s = summaryOf(r.doc, authors);
       if (r.doc.kind !== "model" || !r.lang || opts.models !== true) return s;
-      const model: ModelDocSummary = {
-        lang: r.lang as ModelLang,
-        ...(r.latestNumber != null ? { latestNumber: r.latestNumber } : {}),
-        ...(r.latestAt ? { latestAt: r.latestAt.toISOString() } : {}),
-      };
-      return { ...s, model };
+      return { ...s, model: modelSummaryOf({ ...r, lang: r.lang }) };
     }),
   };
+}
+
+/** DocSummary.model from its row: the model's lang and its latest ready build (listDocs and modelDocSummary). */
+function modelSummaryOf(r: { lang: string; latestNumber: number | null; latestAt: Date | null }): ModelDocSummary {
+  return {
+    lang: r.lang as ModelLang,
+    ...(r.latestNumber != null ? { latestNumber: r.latestNumber } : {}),
+    ...(r.latestAt ? { latestAt: r.latestAt.toISOString() } : {}),
+  };
+}
+
+/**
+ * Review card #17 (2026-12-06): one doc's DocSummary.model, from the same rows and joins as listDocs, for read_doc on
+ * the MCP door (the caller has already read the doc, so its visibility is settled). Undefined for a doc that isn't a model.
+ */
+export async function modelDocSummary(db: Db, docId: string): Promise<ModelDocSummary | undefined> {
+  const [r] = await db
+    .select({ lang: modelDocs.lang, latestNumber: modelBuilds.number, latestAt: modelBuilds.readyAt })
+    .from(modelDocs)
+    .leftJoin(modelBuilds, eq(modelBuilds.id, modelDocs.latestBuildId))
+    .where(eq(modelDocs.docId, docId));
+  return r ? modelSummaryOf(r) : undefined;
 }
 
 /** GET /docs/:id?startLine=&endLine= → Doc (404 unknown, deleted, not a member, outside scope; 400 a range backwards). */

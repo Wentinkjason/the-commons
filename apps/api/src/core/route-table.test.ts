@@ -66,7 +66,7 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     expect(appRoutes(app)).toContainEqual({ method: "POST", url: "/api/v1/messages/:id/hide", agents: false });
   });
 
-  it("B2a's rows: the two board reads reach agents; every board and column write is people only and needs work", () => {
+  it("B2a's rows: the two board reads reach agents; since P1 every board and column write but a column's delete reaches agents and needs arrange", () => {
     const b2a = ROUTE_TABLE.filter((r) => /\/(boards|columns)\b/.test(r.url) && !/\/cards\b/.test(r.url)); // B3a's below
     expect(b2a.map((r) => `${r.method} ${r.url}`).sort()).toEqual([
       "DELETE /api/v1/columns/:id", "GET /api/v1/boards/:id", "GET /api/v1/rooms/:id/boards", "PATCH /api/v1/boards/:id",
@@ -74,8 +74,22 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     ]);
     for (const r of b2a) {
       if (r.method === "GET") expect(r, r.url).toEqual({ method: "GET", url: r.url, agents: true });
-      else expect(r, `${r.method} ${r.url}`).toMatchObject({ agents: false, verb: "work" });
+      // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the column's delete is not reversible, so it stays people only.
+      else if (r.method === "DELETE") expect(r, r.url).toEqual({ method: "DELETE", url: r.url, agents: false, verb: "work" });
+      else expect(r, `${r.method} ${r.url}`).toMatchObject({ agents: true, verb: "arrange" });
     }
+  });
+
+  it("P1's rows (2026-12-05): granting and taking away an agent's trust are people only and ask no verb", () => {
+    for (const method of ["PUT", "DELETE"] as const) {
+      expect(ROUTE_TABLE).toContainEqual({ method, url: "/api/v1/rooms/:id/agents/:agentId/trusted", agents: false });
+      expect(appRoutes(app)).toContainEqual({ method, url: "/api/v1/rooms/:id/agents/:agentId/trusted", agents: false });
+    }
+    // Only the board-structure rows ask arrange.
+    expect(ROUTE_TABLE.filter((r) => r.verb === "arrange").map((r) => `${r.method} ${r.url}`).sort()).toEqual([
+      "PATCH /api/v1/boards/:id", "PATCH /api/v1/columns/:id", "POST /api/v1/boards/:id/columns", "POST /api/v1/columns/:id/move",
+      "POST /api/v1/rooms/:id/boards",
+    ]);
   });
 
   it("B3a's rows and B4a's move: every card route reaches agents but the history; every card write needs work", () => {

@@ -12,6 +12,7 @@ describe("httpArena", () => {
     await a.updateMySeat("7KQ2M9AB", { hero: "wizard" });
     await a.getArena("7KQ2M9AB");
     await a.startArena("7KQ2M9AB");
+    await a.startArena("7KQ2M9AB", { map: "cairn-field" });
     await a.arenaMove("7KQ2M9AB", { to: { q: 1, r: 3 }, expectTurn: 4 });
     await a.arenaAct("7KQ2M9AB", { action: "attack", target: 2, expectTurn: 4 });
     await a.endArena("7KQ2M9AB");
@@ -20,6 +21,7 @@ describe("httpArena", () => {
       ["PATCH", "/tables/7KQ2M9AB/seats/me", { hero: "wizard" }],
       ["GET", "/tables/7KQ2M9AB/arena"],
       ["POST", "/tables/7KQ2M9AB/arena", {}],
+      ["POST", "/tables/7KQ2M9AB/arena", { map: "cairn-field" }],
       ["POST", "/tables/7KQ2M9AB/arena/move", { to: { q: 1, r: 3 }, expectTurn: 4 }],
       ["POST", "/tables/7KQ2M9AB/arena/act", { action: "attack", target: 2, expectTurn: 4 }],
       ["POST", "/tables/7KQ2M9AB/arena/end", {}],

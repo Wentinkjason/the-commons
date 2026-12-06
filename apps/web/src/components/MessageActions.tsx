@@ -15,7 +15,25 @@ import "./RoomDelete.css";
 import { deletePicturesLine } from "../attach/feed-rules"; // UPLOADS-SPEC F1g
 import { slowDownOr } from "./block-words"; // refusals ticket (2026-12-05)
 
+// The full emoji picker (2026-12-05, the owner in Ren's Place 23:29: "I only have six emojis to pick from... I don't even
+// get a poop emoji"): the quick row keeps these six and ends in MORE ("+", "More reactions"), which fetches
+// src/emoji/EmojiPicker.tsx and its list (one chunk of their own, nothing of it in the room page's chunks) and opens
+// it. A pick goes through onReact, the quick row's own path: the same API call, live update, cap and refusal words, and
+// one I have already is taken back. Closing it any way puts the focus back on this message's React button. If the
+// chunk can't be fetched (offline, or a deploy replaced it), the row says so and MORE tries again.
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔧", "👀"];
+
+type PickerModule = typeof import("../emoji/EmojiPicker");
+let pickerModule: PickerModule | undefined;
+let pickerLoading: Promise<PickerModule> | undefined;
+/** Fetch the full picker's chunk once (a failed fetch is forgotten, so MORE can ask again). */
+export function loadEmojiPicker(): Promise<PickerModule> {
+  pickerLoading ??= import("../emoji/EmojiPicker").then(
+    (mod) => { pickerModule = mod; return mod; },
+    (e: unknown) => { pickerLoading = undefined; throw e; },
+  );
+  return pickerLoading;
+}
 
 const touchOnly = () => typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
 
@@ -43,10 +61,41 @@ export function MessageActionBar({ m, picking, onReply, onPick, onReact, onEdit,
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [picking]);
+
+  // MORE: the full picker (its chunk fetched on the first press only).
+  const reactBtn = useRef<HTMLButtonElement>(null);
+  const moreBtn = useRef<HTMLButtonElement>(null);
+  const [more, setMore] = useState(false);
+  const [Picker, setPicker] = useState<PickerModule["default"] | undefined>(() => pickerModule?.default);
+  const [loadError, setLoadError] = useState(false);
+  useEffect(() => { if (!picking) { setMore(false); setLoadError(false); } }, [picking]);
+  function openMore() {
+    if (more) { setMore(false); return; }
+    setMore(true);
+    setLoadError(false);
+    if (Picker) return;
+    loadEmojiPicker().then((mod) => setPicker(() => mod.default), () => { setMore(false); setLoadError(true); });
+  }
+  const backToReact = () => reactBtn.current?.focus({ preventScroll: true });
+  // Card #18: no close leaves the focus on a node the picker or the row takes away. Escape, a pick and the sheet's scrim
+  // or Back put it on React. A press outside the popover keeps whatever that press focused (a text box, a link); if the
+  // focus was in the picker or the row and the press left it nowhere (the body), React takes it.
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || !a.isConnected; };
+  const closeMore = (how?: "outside") => {
+    const wasHere = !!document.activeElement?.closest(".emoji-picker, .msg-actions");
+    setMore(false);
+    onPick(false);
+    if (how !== "outside") { backToReact(); return; }
+    if (wasHere) setTimeout(() => { if (lost()) backToReact(); }, 0); // after the press has moved the focus
+  };
+  const pickMore = (emoji: string) => { setMore(false); onReact(emoji); backToReact(); };
+  // The popover lost the focus (Tab past an end: MORE takes it; elsewhere: it stays there); the quick row stays open.
+  const leaveMore = (toMore: boolean) => { setMore(false); if (toMore) moreBtn.current?.focus({ preventScroll: true }); };
+
   return (
     <div className={`msg-actions${picking ? " is-picking" : ""}`}>
       <button type="button" className="iconbtn" title="Reply" aria-label="Reply" onClick={onReply}>↩</button>
-      <button type="button" className="iconbtn" title="React" aria-label="React" aria-expanded={picking} onClick={() => onPick(!picking)}>☺</button>
+      <button type="button" ref={reactBtn} className="iconbtn" title="React" aria-label="React" aria-expanded={picking} onClick={() => onPick(!picking)}>☺</button>
       {onEdit && <button type="button" className="iconbtn" title="Edit" aria-label="Edit message" onClick={onEdit}>✎</button>}
       {onDelete && <button type="button" className="iconbtn msg-delete-btn" title="Delete" aria-label="Delete message" onClick={onDelete}>🗑</button>}
       {picking && (
@@ -54,7 +103,32 @@ export function MessageActionBar({ m, picking, onReply, onPick, onReact, onEdit,
           {QUICK_REACTIONS.map((e) => (
             <button type="button" role="menuitem" key={e} onClick={() => onReact(e)}>{e}</button>
           ))}
+          <button
+            type="button"
+            role="menuitem"
+            ref={moreBtn}
+            className="picker-more"
+            title="More reactions"
+            aria-label="More reactions"
+            aria-haspopup="dialog"
+            aria-expanded={more}
+            aria-busy={more && !Picker}
+            onClick={openMore}
+          >
+            +
+          </button>
+          {loadError && <p className="picker-error" role="alert">Couldn't load more emoji. Press + to try again.</p>}
         </div>
+      )}
+      {picking && more && Picker && (
+        <Picker
+          anchor={moreBtn.current}
+          mine={(m.reactions ?? []).filter((r) => r.mine).map((r) => r.emoji)}
+          label={`More reactions for ${m.author.name}'s message`}
+          onPick={pickMore}
+          onClose={closeMore}
+          onLeave={leaveMore}
+        />
       )}
     </div>
   );

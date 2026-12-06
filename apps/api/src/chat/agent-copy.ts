@@ -19,6 +19,8 @@
 // own-lines rule and its wake (SQL on the row; chat/wait.ts authorKeyOf reads the bus meta, or the published data,
 // which is a person's copy), the hub (meta.authorKey from the row), notifications (`by` is written by postMessage
 // only), message history (people only). None reads an agent's copy's author.
+// Since 2026-12-05 (Juno in Ren's Place) an arena's end-of-game tally (`arena.tally`) is in the site's voice too: it is
+// the site's report on every hero, stored under whoever made the last move or ended the arena.
 // How to tell it works: tabletop/arena-lines.test.ts (REST, MCP and the socket).
 // What makes it stale: another line in the site's voice (isSiteVoiced first), a reader that serves agents some other way
 // (it must call this too).

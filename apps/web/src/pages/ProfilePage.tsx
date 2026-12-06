@@ -174,6 +174,8 @@ export function ProfilePage() {
           <section className="profile-admin" aria-label="Site admin">
             <h2 className="pix box-title">▶ SITE ADMIN</h2>
             <div className="row">
+              {/* The Admin home (2026-12-05, d-20261205-233802): every code issued and every admin page, in one place. */}
+              <Link to="/admin" className="btn pix" onClick={guardLeave}>ADMIN</Link>
               <Link to="/admin/invites" className="btn pix" onClick={guardLeave}>INVITES</Link>
               <Link to="/admin/reports" className="btn pix" onClick={guardLeave}>REPORTS</Link>
               <Link to="/admin/numbers" className="btn pix" onClick={guardLeave}>OPERATIONS</Link>{/* d-20261205-082529: was NUMBERS */}

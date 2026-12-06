@@ -41,6 +41,18 @@
 // TEMPLATES-SPEC T1 (2026-12-03): the create takes an optional site template's key and lays its columns and starter
 // cards in the same transaction (see createBoard); the default columns are the Blank template's (packages/shared
 // templates.ts); a create that lays cards counts in board.template.person too (boards/templates.test.ts).
+// AGENT-PERMISSIONS-SPEC P1 (2026-12-05, the trusted agent): a board's create, rename, archive and restore and a column's
+// add, rename (and done flag) and move ask the verb `arrange` (core/access.ts), before the transaction and again on the
+// member row read under the room lock, so a grant taken away (rooms/trusted.ts, which holds the room FOR UPDATE) counts
+// from the next write. For people `arrange` is `work`: nothing changes for them. For an agent it is `work` plus the
+// room's trust, and its routes are flagged for agents now (boards/routes.ts; MCP create_board, update_board, add_column,
+// update_column, move_column). Review card #11: board rights stay a member's, so a trusted agent renames, archives and
+// restores only the boards it made (canChangeBoard: the owner, a mod or the creator) and arranges columns on any board as
+// a member can (rooms/trusted.test.ts pins the under-lock `arrange`, a race test, and a body naming a description refused
+// whole). It never writes a description (403 TRUSTED_SENTENCES.noDescription: not one of the acts the grant opens), and the
+// board it is answered with carries a description only under `full` scope (seesDescription), as every read it makes. A
+// column's delete is not opened (not reversible; its route stays people only). Every act writes its audit row with the
+// agent as actor, as for anyone, so AGENT ACTIVITY shows it (audit/service.ts takes every agent's row in the room).
 // What makes it stale: a new board field; M1's removeMember (then releaseSeat is called from that one path).
 import { and, asc, count, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -50,7 +62,7 @@ import {
   type Actor, type Author, type BoardColumn, type BoardEvent, type BoardSummary, type BoardView, type CardEventKind,
   type CardSummary, type CreateBoardRequest, type CreateColumnRequest, type MoveColumnRequest, type UpdateBoardRequest,
   type UpdateColumnRequest, type BoardTemplate,
-  BLANK_TEMPLATE, UNKNOWN_TEMPLATE, siteTemplate,
+  BLANK_TEMPLATE, UNKNOWN_TEMPLATE, siteTemplate, TRUSTED_SENTENCES,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, boardColumns, boards, cardAssignees, cardComments, cardEvents, cards, roomMembers, rooms } from "../db/schema.js";
@@ -91,6 +103,9 @@ export const SAY_WHERE = "Say where the column goes: before or after another col
 export const COLUMN_HAS_CARDS = "This column holds cards: say where they go (moveTo)";
 export const LAST_COLUMN = "A board keeps at least one column. Add another before deleting this one.";
 export const BAD_MOVE_TO = "moveTo must name another column on this board";
+/** P1 (2026-12-05): an update naming nothing to change (MCP's update_board and update_column; REST's schema says it first). */
+export const BOARD_NOTHING = "Nothing to change (name, archived)";
+export const COLUMN_NOTHING = "Nothing to change (name, done)";
 
 /**
  * A new board's columns, in order; the last is the board's done column (PHASE3-SPEC B2a). TEMPLATES-SPEC T1: they are
@@ -412,8 +427,18 @@ async function announce(ctx: Ctx, event: "board.created" | "board.updated", data
   await publish(ctx, { event, roomId: data.board.roomId, data, at: eventAt(ctx) });
 }
 
+/**
+ * The owner, a mod or the board's creator. AGENT-PERMISSIONS-SPEC P1 review card #11 (2026-12-05): board rights stay a
+ * member's, so a trusted agent (which has passed `arrange`) renames and archives only the boards it made.
+ */
 const canChangeBoard = (actor: Actor, me: MemberRow, b: BoardRow) =>
   isModerator(me.role) || keyOf(creatorOf(b)) === keyOf(actor);
+
+/** AGENT-PERMISSIONS-SPEC P1: an agent's board write naming a description (create or PATCH) is 403; people as before. */
+export const AGENT_NO_DESCRIPTION = TRUSTED_SENTENCES.noDescription;
+const refuseAgentDescription = (actor: Actor, description: unknown) => {
+  if (actor.type === "agent" && description !== undefined) throw new HttpError(403, AGENT_NO_DESCRIPTION);
+};
 
 // ---------------------------------------------------------------- board writes
 
@@ -431,7 +456,8 @@ export async function createBoard(
   const id = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, id, actor);
   if (isDm(room)) throw new HttpError(403, DM_NO_BOARDS);
-  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  await assertCan(ctx.db, member, "arrange", nowOf(ctx)); // P1: work for people; work and the room's trust for an agent
+  refuseAgentDescription(actor, input.description);
   const name = boardName(input.name);
   const description = input.description === undefined ? null : descriptionOf(input.description);
   const template: BoardTemplate | undefined = input.template === undefined ? BLANK : siteTemplate(input.template);
@@ -440,7 +466,7 @@ export async function createBoard(
   const made = await counted(ctx, actor, id, () => ctx.db.transaction(async (tx) => {
     // NO KEY UPDATE: two creates in one room queue here, so the count below is the count the insert lands on.
     await holdRoom(tx, id, "no key update", ROOM_NOT_FOUND);
-    await meNow(ctx, tx, id, actor, ROOM_NOT_FOUND);
+    await meNow(ctx, tx, id, actor, ROOM_NOT_FOUND, "arrange");
     const [{ live }] = await tx.select({ live: count() }).from(boards).where(and(eq(boards.roomId, id), isNull(boards.archivedAt)));
     if (Number(live) >= MAX_BOARDS_PER_ROOM) throw new HttpError(409, TOO_MANY_BOARDS);
     // The board is new and nobody else can lock it: its card numbers are taken in this insert, and it stays at rev 1.
@@ -501,8 +527,11 @@ export async function updateBoard(
   ctx: Ctx, actor: Actor, boardId: string, input: UpdateBoardRequest, meta: RequestMeta,
 ): Promise<BoardSummary> {
   const { board, member } = await boardForMember(ctx.db, actor, boardId);
-  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  await assertCan(ctx.db, member, "arrange", nowOf(ctx)); // P1: work for people; work and the room's trust for an agent
   if (!canChangeBoard(actor, member, board)) throw new HttpError(403, BOARD_RIGHTS);
+  refuseAgentDescription(actor, input.description);
+  // P1: MCP's update_board with no field (REST's schema answers an empty body 400 before here).
+  if (input.name === undefined && input.description === undefined && input.archived === undefined) throw new HttpError(400, BOARD_NOTHING);
   const name = input.name === undefined ? undefined : boardName(input.name);
   const description = input.description === undefined ? undefined : descriptionOf(input.description);
   const archive = input.archived;
@@ -510,6 +539,7 @@ export async function updateBoard(
     // A restore counts live boards: it queues with creates on the room row as a create does.
     roomMode: archive === false ? "no key update" : "key share",
     may: (me, b) => { if (!canChangeBoard(actor, me, b)) throw new HttpError(403, BOARD_RIGHTS); },
+    verb: "arrange",
   }, async ({ tx, board: b, columns }) => {
     if (b.archivedAt && archive !== false) throw new HttpError(409, BOARD_ARCHIVED);
     const renamed = name !== undefined && name !== b.name;
@@ -542,7 +572,11 @@ export async function updateBoard(
   }));
   const summary = await summaryOf(ctx.db, out.board, true);
   if (out.wrote) await announce(ctx, "board.updated", { board: summary, columns: out.columns.map(toColumn) });
-  return summary;
+  // P1: the caller's own answer carries the description only when its reads do (a trusted agent under since_join or
+  // mentions renames a board a person described: the event is trimmed for its sockets by boards/live.ts, this answer here).
+  if (seesDescription(member)) return summary;
+  const { description: _hidden, ...seen } = summary;
+  return seen;
 }
 
 // ---------------------------------------------------------------- column writes
@@ -579,11 +613,11 @@ export async function createColumn(
   ctx: Ctx, actor: Actor, boardId: string, input: CreateColumnRequest, meta: RequestMeta,
 ): Promise<BoardColumn> {
   const { board, member } = await boardForMember(ctx.db, actor, boardId);
-  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  await assertCan(ctx.db, member, "arrange", nowOf(ctx)); // P1
   const name = columnName(input.name);
   const before = optionalId(input.before);
   const after = optionalId(input.after);
-  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, BOARD_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
+  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, BOARD_NOT_FOUND, { verb: "arrange" }, async ({ tx, board: b, columns }) => {
     if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
     if (columns.length >= MAX_COLUMNS_PER_BOARD) throw new HttpError(409, TOO_MANY_COLUMNS);
     const position = keyFor(slotAmong(columns, before, after));
@@ -605,10 +639,12 @@ export async function updateColumn(
   ctx: Ctx, actor: Actor, columnId: string, input: UpdateColumnRequest, meta: RequestMeta,
 ): Promise<BoardColumn> {
   const { column, board, member } = await columnForMember(ctx.db, actor, columnId);
-  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  await assertCan(ctx.db, member, "arrange", nowOf(ctx)); // P1
+  // P1: MCP's update_column with no field (REST's schema answers an empty body 400 before here).
+  if (input.name === undefined && input.done === undefined) throw new HttpError(400, COLUMN_NOTHING);
   const name = input.name === undefined ? undefined : columnName(input.name);
   const done = input.done;
-  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, COLUMN_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
+  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, COLUMN_NOT_FOUND, { verb: "arrange" }, async ({ tx, board: b, columns }) => {
     if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
     const col = columns.find((c) => c.id === column.id);
     if (!col) throw new HttpError(404, COLUMN_NOT_FOUND); // deleted since the first read
@@ -637,12 +673,12 @@ export async function moveColumn(
   ctx: Ctx, actor: Actor, columnId: string, input: MoveColumnRequest, meta: RequestMeta,
 ): Promise<BoardColumn[]> {
   const { column, board, member } = await columnForMember(ctx.db, actor, columnId);
-  await assertCan(ctx.db, member, "work", nowOf(ctx));
+  await assertCan(ctx.db, member, "arrange", nowOf(ctx)); // P1
   const before = optionalId(input.before);
   const after = optionalId(input.after);
   if (before === undefined && after === undefined) throw new HttpError(400, SAY_WHERE);
   if (before === column.id || after === column.id) throw new HttpError(400, NOT_A_NEIGHBOUR);
-  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, COLUMN_NOT_FOUND, {}, async ({ tx, board: b, columns }) => {
+  const out = await counted(ctx, actor, board.roomId, () => underBoardLock(ctx, actor, board, COLUMN_NOT_FOUND, { verb: "arrange" }, async ({ tx, board: b, columns }) => {
     if (b.archivedAt) throw new HttpError(409, BOARD_ARCHIVED);
     const i = columns.findIndex((c) => c.id === column.id);
     if (i < 0) throw new HttpError(404, COLUMN_NOT_FOUND);

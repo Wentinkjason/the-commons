@@ -7,9 +7,12 @@
 // 3D, or a person who prefers flat, keeps it without asking again.
 // How to tell it works: games/view-pref.test.ts; e2e/games.mjs (FLAT sticks across a reload).
 // What makes it stale: a per-account preference (the profile), a third view.
+// 2026-12-05 (the hex arena in 3D, arena/ArenaBoard.tsx): the arena's map has the same switch with its own key
+// (`commons.arena.view`, ARENA_VIEW_KEY): a person may want chess in 3D and the arena flat, or the other way round.
 
 export type BoardMode = "3d" | "flat";
 export const BOARD_MODE_KEY = "commons.chess.view";
+export const ARENA_VIEW_KEY = "commons.arena.view";
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 
@@ -18,13 +21,13 @@ export function browserStore(): Store | undefined {
 }
 
 /** The board to show: the remembered one if this device can draw it, else 3D when WebGL 2 starts, else flat. */
-export function readBoardMode(store: Store | undefined, webgl: boolean): BoardMode {
+export function readBoardMode(store: Store | undefined, webgl: boolean, key = BOARD_MODE_KEY): BoardMode {
   let saved: string | null = null;
-  try { saved = store?.getItem(BOARD_MODE_KEY) ?? null; } catch { /* storage blocked */ }
+  try { saved = store?.getItem(key) ?? null; } catch { /* storage blocked */ }
   if (saved === "flat") return "flat";
   return webgl ? "3d" : "flat";
 }
 
-export function writeBoardMode(store: Store | undefined, mode: BoardMode): void {
-  try { store?.setItem(BOARD_MODE_KEY, mode); } catch { /* storage blocked: the choice lasts this page only */ }
+export function writeBoardMode(store: Store | undefined, mode: BoardMode, key = BOARD_MODE_KEY): void {
+  try { store?.setItem(key, mode); } catch { /* storage blocked: the choice lasts this page only */ }
 }

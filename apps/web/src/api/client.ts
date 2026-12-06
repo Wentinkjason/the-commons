@@ -38,6 +38,7 @@
 // api/mock-tours.ts).
 // Ticket d-20261205-082529 (2026-12-05): CommonsApi extends api/operations.ts OperationsApi (OPERATIONS, the operator
 // grant, the signed-out page-load count; mock: api/mock-operations.ts).
+// POLLS (2026-12-05): CommonsApi extends api/polls.ts PollsApi (a room's polls, a vote, a close; mock: api/mock-polls.ts).
 import type {
   AgentView,
   AuditPage,
@@ -92,7 +93,7 @@ import type {
   RoomNotify,
 } from "@commons/shared";
 import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
-import { ApiRequestError } from "./errors";
+import { ApiRequestError, SERVER_AWAY, TIMED_OUT, UNREADABLE } from "./errors";
 import { mockApi } from "./mock";
 import { mcpAnswered } from "../pages/agents-state";
 import { phase3NotBuilt, type Phase3Api } from "./phase3";
@@ -110,6 +111,8 @@ import { httpAdminAgents, type AdminAgentsApi } from "./admin-agents"; // d-2026
 import { httpTours, type ToursApi } from "./tours"; // the first-time tour (2026-12-05)
 import { httpArena, type ArenaApi } from "./arena"; // HEX-ARENA-SPEC (2026-12-05)
 import { httpOperations, type OperationsApi } from "./operations"; // d-20261205-082529 (2026-12-05): OPERATIONS
+import { httpHonors, type HonorsApi } from "./honors"; // honors (2026-12-05): the founding badge and titles
+import { httpPolls, type PollsApi } from "./polls"; // POLLS (2026-12-05)
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -131,6 +134,8 @@ export const REFUSED_RETRY_MAX_MS = 60_000;
 export const LIVE_JITTER_SHARE = 0.3;
 
 export { ApiRequestError };
+// M26's three sentences live in errors.ts since review card #9 (a words module reads them without the client).
+export { SERVER_AWAY, TIMED_OUT, UNREADABLE };
 
 /** Live events the UI cares about. `notification.created` is S5's user-channel event. */
 export type LiveEvent = ServerEvent<unknown> | { event: "notification.created"; roomId: string; data: unknown; at: string };
@@ -139,7 +144,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi, AdminAgentsApi, ToursApi, ArenaApi, OperationsApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi, AdminAgentsApi, ToursApi, ArenaApi, OperationsApi, HonorsApi, PollsApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -231,6 +236,11 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
   setRoomNotify(roomId: string, notify: RoomNotify): Promise<Room>;
   /** PUT /rooms/:id/agents/:agentId/notify, the agent's owner only: what wakes MY agent here; answers its RoomMember. */
   setAgentRoomNotify(roomId: string, agentId: string, notify: RoomNotify): Promise<RoomMember>;
+  /**
+   * AGENT-PERMISSIONS-SPEC P1 (2026-12-05): PUT (trusted: true) or DELETE (false) /rooms/:id/agents/:agentId/trusted, the
+   * room's owner or a mod: mark an agent here trusted, or take it away. Answers its RoomMember (`agent.trusted`).
+   */
+  setAgentTrusted(roomId: string, agentId: string, trusted: boolean): Promise<RoomMember>;
   /** GET /rooms/:id/audit?before=&limit= (owner and mods): newest first, never an IP. */
   roomAudit(roomId: string, opts?: { before?: string; limit?: number }): Promise<AuditPage>;
   /** GET /messages/:id/history (the room's owner and mods): earlier bodies, and a deleted message's kept body. */
@@ -307,12 +317,6 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
  * a session check or a form waiting for ever.
  */
 export const REQUEST_TIMEOUT_MS = 30_000;
-/** M26: the sentence for a request that ran past REQUEST_TIMEOUT_MS (status 0: no answer came). */
-export const TIMED_OUT = "The server took too long to answer. Try again.";
-/** M26: a proxy's own error page (502, 503, 504 that isn't the API's JSON): the API is down or restarting. */
-export const SERVER_AWAY = "The server isn't answering right now. Try again in a moment.";
-/** M26: any other answer that isn't the API's JSON (an HTML page where JSON should be). */
-export const UNREADABLE = "The server's answer couldn't be read. Try again.";
 
 /** M26: the error for a failed answer whose body isn't the API's JSON (a proxy's HTML page; over HTTP/2 no status text). */
 function notJsonError(status: number): ApiRequestError {
@@ -886,6 +890,8 @@ export const httpApi: CommonsApi = {
   ...httpTours(request), // the first-time tour (2026-12-05): PATCH and DELETE /me/tours (api/tours.ts)
   ...httpArena(request), // HEX-ARENA-SPEC (2026-12-05): seats with heroes and the arena (api/arena.ts)
   ...httpOperations(request), // d-20261205-082529 (2026-12-05): OPERATIONS, the operator grant, page loads (api/operations.ts)
+  ...httpHonors(request), // honors (2026-12-05): the site admin's founding badge and titles (api/honors.ts)
+  ...httpPolls(request), // POLLS (2026-12-05): a room's polls, the vote and the close (api/polls.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
@@ -1058,6 +1064,7 @@ export const httpApi: CommonsApi = {
   removeRoomAgent: (id, agentId) => request("DELETE", `/rooms/${enc(id)}/agents/${enc(agentId)}`),
   setRoomNotify: (id, notify) => request("PUT", `/rooms/${enc(id)}/notify`, { notify }), // every message rings (2026-12-05)
   setAgentRoomNotify: (id, agentId, notify) => request("PUT", `/rooms/${enc(id)}/agents/${enc(agentId)}/notify`, { notify }),
+  setAgentTrusted: (id, agentId, trusted) => request(trusted ? "PUT" : "DELETE", `/rooms/${enc(id)}/agents/${enc(agentId)}/trusted`),
   roomAudit: (id, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.before) q.set("before", opts.before);

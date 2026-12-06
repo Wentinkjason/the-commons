@@ -13,11 +13,14 @@
 // How to tell it works: connect-guides.test.ts (the data); apps/web/e2e/connect-guides.mjs picks every platform at 390
 // and 1440 on My agents and on the public page; agents.mjs runs the Claude Code lines it shows.
 // What makes it stale: a field added to ConnectGuide (draw it here), or the terminal lines' rules (agents-state.ts).
-// WEBHOOK-SPEC W2 (2026-12-04): a guide's `wake` line (the Claude app, ChatGPT, Muse) shows after what the agent does,
-// or under "Not written yet" (.guide-wake).
+// WEBHOOK-SPEC W2 (2026-12-04): a guide's `wake` line (the Claude app, ChatGPT, Muse; K3 adds Grok) shows after what the
+// agent does, or under "Not written yet" (.guide-wake). K3's WAKE IT parts were taken out by review card #9 (no steps
+// nobody has run); they return with K4.
+// 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): right under a written guide's steps, the
+// room owner's half (SOMEONE_ELSES_AGENT, .guide-others): invite the agent's owner as a member, who then adds it.
 import { useId, useState, useRef, type ReactNode } from "react";
 import { insecureOrigin, commandLines, defaultShell, KEY_ENV, type Shell } from "./agents-state";
-import { GUIDES, INTO_A_ROOM, KEY_RULE, guideById, isWritten, provenLine, type ConnectGuide, type GuideStep, type PlatformId } from "./connect-guides";
+import { GUIDES, INTO_A_ROOM, KEY_RULE, SOMEONE_ELSES_AGENT, guideById, isWritten, provenLine, type ConnectGuide, type GuideStep, type PlatformId } from "./connect-guides";
 
 /** Copy text; false when the clipboard is blocked (the caller selects the text instead). */
 export async function copyText(text: string): Promise<boolean> {
@@ -181,6 +184,8 @@ export function GuidePanel({ guide: g, origin, mcpReady }: { guide: ConnectGuide
             ))}
             <li><span>{INTO_A_ROOM}</span></li>
           </ol>
+          {/* 2026-12-05: the room owner's half, right under the steps (connect-guides.ts SOMEONE_ELSES_AGENT). */}
+          <p className="small guide-others">{SOMEONE_ELSES_AGENT}</p>
           <h4 className="pix guide-head">THE AGENT DOES ITSELF</h4>
           <p className="small">{g.agentDoes}</p>
           {g.wake && <p className="small guide-wake">{g.wake}</p>}

@@ -140,6 +140,8 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
  * HEX-ARENA-SPEC (2026-12-05): a table's page below its header. ARENA | STORY: the arena (arena/ArenaPanel.tsx) and the
  * room's chat with the rolls. Once the table has had an arena they sit side by side from 1280 px; otherwise (and below 1280) one
  * at a time, the switch choosing, ARENA first while one plays. The STORY carries the turn strip; tapping it opens ARENA.
+ * While the table's view is loading (2026-12-05) the bar holds its place with an unseen switch of the same size, the
+ * STORY showing meanwhile (e2e/arena.mjs: the bar is there from the first look and doesn't move when a slow view lands).
  */
 function TableSplit({ room, members, meId, t, children }: {
   room: Room; members: RoomMember[]; meId: string; t: ReturnType<typeof useTable>; children: ReactNode;
@@ -148,16 +150,24 @@ function TableSplit({ room, members, meId, t, children }: {
   // Once a table has had an arena, the ARENA is its first view (the game, or its summary and PLAY AGAIN) and sits beside
   // the STORY from 1280 px; a table that never had one opens on its STORY, as before.
   const hasArena = !!t.table?.arena;
+  // The table's view is on its way (2026-12-05, polish ticket: the switch popped in ~1.5 s late at 1440): the bar holds
+  // its place with an unseen switch of the same size, so nothing under it moves when the view lands; the STORY shows and
+  // takes messages meanwhile, as before (holding it back too hid the composer from a person, and from tabletop.mjs).
+  const loading = !t.table && !t.error;
   const [chosen, setChosen] = useState<"arena" | "story">();
   const view = chosen ?? (hasArena ? "arena" : "story");
   const player = playerNames(members);
   return (
     <ArenaContext.Provider value={t.table?.arena}>
-      <div className={`table-bar${hasArena ? " arena-live" : ""}`}>
-        <div className="table-switch" role="group" aria-label="Show">
-          <button type="button" className="pix" aria-pressed={view === "arena"} onClick={() => setChosen("arena")} data-view="arena">ARENA</button>
-          <button type="button" className="pix" aria-pressed={view === "story"} onClick={() => setChosen("story")} data-view="story">STORY</button>
-        </div>
+      <div className={`table-bar${hasArena ? " arena-live" : ""}${loading ? " is-loading" : ""}`}>
+        {loading ? (
+          <div className="table-switch is-loading" aria-hidden="true" data-switch="loading"><span /><span /></div>
+        ) : (
+          <div className="table-switch" role="group" aria-label="Show">
+            <button type="button" className="pix" aria-pressed={view === "arena"} onClick={() => setChosen("arena")} data-view="arena">ARENA</button>
+            <button type="button" className="pix" aria-pressed={view === "story"} onClick={() => setChosen("story")} data-view="story">STORY</button>
+          </div>
+        )}
         {playing && t.table?.arena && (
           <button type="button" className={`bar-strip${view === "arena" ? " in-arena" : ""}`} onClick={() => setChosen("arena")} data-strip="story" aria-label={`The arena: ${turnStrip(t.table.arena, player)}. Open the arena.`}>
             <span className="strip-wide">{turnStrip(t.table.arena, player)}</span>

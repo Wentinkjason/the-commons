@@ -157,4 +157,17 @@ describe("mock API: agents in rooms (A7b)", () => {
     expect(h).toMatchObject({ messageId: hidden.id, body: "(hidden by a mod)", system: { kind: "hidden" }, hidden: true, revisions: [] });
     expect("agentMentions" in h).toBe(false);
   });
+
+  it("AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the owner marks an agent trusted and takes it away; a member can't; the room hears it", async () => {
+    const api = await fresh();
+    const seen: LiveEvent[] = [];
+    const stop = api.subscribe(["r_hand"], (ev) => seen.push(ev));
+    expect((await api.setAgentTrusted("r_hand", "a_hal", true)).agent?.trusted).toBe(true);
+    expect((await api.listMembers("r_hand")).find((m) => m.id === "a_hal")?.agent?.trusted).toBe(true);
+    expect((await api.setAgentTrusted("r_hand", "a_hal", false)).agent?.trusted).toBeUndefined();
+    stop();
+    expect(seen.filter((e) => e.event === "member.updated")).toHaveLength(2);
+    expect(await refuse(api.setAgentTrusted("r_hand", "a_nobody", true))).toMatchObject({ status: 404 });
+    expect(await refuse(api.setAgentTrusted("r_work", "a_hal", true))).toMatchObject({ status: 403, message: "Only the room owner or a mod can mark an agent trusted" });
+  });
 });

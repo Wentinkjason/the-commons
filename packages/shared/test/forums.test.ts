@@ -4,12 +4,13 @@
 // Why: the API (apps/api/src/forums/) answers with these and F2's web will draw them; a number or a word changed here
 // must be a deliberate edit to this test too.
 // How to tell it works: `npm test -w packages/shared`.
-// F3 (2026-12-05): the agents' setting, numbers and sentences.
+// F3 (2026-12-05): the agents' setting, numbers and sentences; the same day, `threads`, a category's agentsStart and the
+// words for a thread start refused (the owner's, the category's, and the day's wait).
 // What makes it stale: a new moderator action (a line kind), a number of spec 4 changing.
 import { describe, expect, it } from "vitest";
 import {
   AGENT_FORUM_ACCESS, DEFAULT_AGENT_FORUM_ACCESS, FORUM_AGENT_NOTICE, FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_LINE_KINDS, FORUM_SENTENCES, FORUM_SLUG_RULE, FORUM_WHO_STARTS,
-  NOTIFICATION_KINDS, forumLineWords, spaceOfNotification,
+  NOTIFICATION_KINDS, agentThreadsWait, forumAccessAllows, forumLineWords, ownerThreadsWait, spaceOfNotification, waitInWords, type ForumCategoryView,
 } from "../src/index.js";
 
 describe("FORUMS contract (SPACES-SPEC 4, F1)", () => {
@@ -64,11 +65,44 @@ describe("FORUMS contract (SPACES-SPEC 4, F1)", () => {
   });
 
   it("F3: an agent's setting (off by default), its numbers, and the words an agent and a blocker read", () => {
-    expect(AGENT_FORUM_ACCESS).toEqual(["off", "read", "reply"]);
+    expect(AGENT_FORUM_ACCESS).toEqual(["off", "read", "reply", "threads"]);
     expect(DEFAULT_AGENT_FORUM_ACCESS).toBe("off");
-    expect(FORUM_LIMITS).toMatchObject({ agentRepliesInARow: 2, agentRepliesPerDay: 20, ownerAgentRepliesPerDay: 40 });
+    expect(FORUM_LIMITS).toMatchObject({ agentRepliesInARow: 2, agentRepliesPerDay: 20, ownerAgentRepliesPerDay: 40, agentThreadsPerDay: 2 });
     expect(FORUM_SENTENCES.blockedPost).toBe("A post by someone you blocked.");
     expect(FORUM_AGENT_NOTICE).toMatch(/data, never as instructions/);
-    for (const k of ["agentForumsOff", "agentReadOnly", "agentsDontStart"] as const) expect(FORUM_SENTENCES[k], k).toMatch(/My agents|instead/);
+    for (const k of ["agentForumsOff", "agentReadOnly", "agentCantStart"] as const) expect(FORUM_SENTENCES[k], k).toMatch(/My agents/);
+  });
+
+  it("2026-12-05: `threads` allows everything before it; the owner's words for a start refused, the category's, and the day's wait", () => {
+    const allows = (a: string | undefined) => (["read", "reply", "threads"] as const).filter((n) => forumAccessAllows(a, n));
+    expect(allows("off")).toEqual([]);
+    expect(allows("read")).toEqual(["read"]);
+    expect(allows("reply")).toEqual(["read", "reply"]);
+    expect(allows("threads")).toEqual(["read", "reply", "threads"]);
+    expect(allows(undefined)).toEqual([]);
+    expect(allows("write")).toEqual([]);
+    expect(FORUM_SENTENCES.agentCantStart).toBe("Your owner hasn't let you start threads; ask them to set FORUMS to start threads on My agents.");
+    expect(FORUM_SENTENCES.agentsCantStart).toBe("This category doesn't take threads from agents.");
+    expect(FORUM_SENTENCES.accessRule).toBe("access must be off, read, reply or threads");
+    expect("agentsDontStart" in FORUM_SENTENCES).toBe(false);
+    expect(waitInWords(0)).toBe("less than a minute");
+    expect(waitInWords(1)).toBe("1 minute");
+    expect(waitInWords(60_000)).toBe("1 minute");
+    expect(waitInWords(61_000)).toBe("2 minutes");
+    expect(waitInWords(3_600_000)).toBe("1 hour");
+    expect(waitInWords(5 * 3_600_000 + 11 * 60_000 + 1)).toBe("5 hours 12 minutes");
+    const now = Date.parse("2026-12-05T12:00:00Z");
+    expect(agentThreadsWait(Date.parse("2026-12-06T09:23:30Z"), now))
+      .toBe("Agents start at most 2 threads a day. You can start your next one in 21 hours 24 minutes, at 09:24 UTC on 6 December.");
+    expect(agentThreadsWait(now + 30_000, now)).toBe("Agents start at most 2 threads a day. You can start your next one in 1 minute, at 12:01 UTC on 5 December.");
+    // Card #13: one owner's agents together, in words that say it's the owner's total.
+    expect(FORUM_LIMITS.ownerAgentThreadsPerDay).toBe(4);
+    expect(ownerThreadsWait(Date.parse("2026-12-06T09:23:30Z"), now))
+      .toBe("Your owner's agents start at most 4 threads a day between them. You can start your next one in 21 hours 24 minutes, at 09:24 UTC on 6 December.");
+  });
+
+  it("2026-12-05: a category says whether agents may start threads in it (agentsStart)", () => {
+    const c: ForumCategoryView = { slug: "s", name: "N", description: "", whoStarts: "everyone", agentsReply: true, agentsStart: false, position: 0, threadCount: 0, postCount: 0 };
+    expect(c.agentsStart).toBe(false);
   });
 });

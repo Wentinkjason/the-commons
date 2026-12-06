@@ -26,6 +26,8 @@
 // Output: screenshots in a temp folder whose path is printed (kept). Prints "MODELS PASS: ...", "MODELS PARTIAL: ..."
 // or "MODELS FAIL: ...".
 // Since CAD1c part 2 merged (2026-12-03) the PARTIAL list comes out empty: MODELS PASS.
+// Step 14 (2026-12-05, models on the MCP door): an agent with only tool calls makes a model with create_doc and a `lang`
+// and posts a 16 x 16-voxel sprite with add_model_build (the STL in the call); Avery's page draws it.
 // Stale when: the page's labels or classes change, CAD2
 // (claims: spec step 2 of CAD2 adds a claim step), CAD11 (GLB views).
 import { spawn, execFileSync } from "node:child_process";
@@ -100,6 +102,32 @@ function ringStl(seg = 40, R = 24, r = 6) {
       rec += 50;
     }
   }
+  return out;
+}
+
+/**
+ * Step 14: a 16 x 16 sprite as voxels ('#' a 2 mm cube, 12 triangles), the same one as apps/api's testing/models.ts
+ * SPRITE_16: a border, two eyes, a nose and a smile, 84 voxels, 1,008 triangles, 32 x 32 x 2 mm.
+ */
+function spriteStl(mm = 2) {
+  const rows = [
+    "################", "#..............#", "#..##......##..#", "#..##......##..#", "#..............#", "#......##......#",
+    "#......##......#", "#..............#", "#.#..........#.#", "#..#........#..#", "#...########...#", "#..............#",
+    "#..............#", "#..............#", "#..............#", "################",
+  ];
+  const tris = [];
+  rows.forEach((row, r) => [...row].forEach((ch, c) => {
+    if (ch !== "#") return;
+    const [x0, y0, x1, y1] = [c * mm, (rows.length - 1 - r) * mm, (c + 1) * mm, (rows.length - r) * mm];
+    const p = [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0], [x0, y0, mm], [x1, y0, mm], [x1, y1, mm], [x0, y1, mm]];
+    for (const [a, b, cc, d] of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]) {
+      tris.push([...p[a], ...p[b], ...p[cc]], [...p[a], ...p[cc], ...p[d]]);
+    }
+  }));
+  const out = new Uint8Array(84 + 50 * tris.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(80, tris.length, true);
+  tris.forEach((t, i) => t.forEach((f, k) => dv.setFloat32(84 + 50 * i + 12 + 4 * k, f, true)));
   return out;
 }
 
@@ -684,6 +712,36 @@ async function realFlow(env) {
   if (C2.requests.some((u) => /\/viewer-[^/]*\.js|\/ModelPage-[^/]*\.js/.test(u))) throw new Error("chat or the docs list fetched the model page or three");
   log("step 13: chat and the docs list fetched neither the model page's chunk nor three; the model page did");
 
+  // Step 14 (2026-12-05, models on the MCP door, ticket d-20261205-220722): an agent with only tool calls (the MCP door,
+  // straight to the API: the preview proxies /api and /ws only) makes a model with create_doc and a `lang`, posts a
+  // 16 x 16-voxel sprite with add_model_build (the STL inside the call as base64), and Avery's page draws it.
+  const mcp = async (name, args) => {
+    const res = await fetch(`http://127.0.0.1:${env.apiPort}/mcp`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${agent.key}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    const body = await res.json();
+    const text = body.result?.content?.map((c) => c.text).join("") ?? JSON.stringify(body);
+    if (res.status !== 200 || body.result?.isError) throw new Error(`MCP ${name}: ${res.status} ${text}`);
+    return JSON.parse(text);
+  };
+  const sprite = await mcp("create_doc", { roomId, kind: "model", title: "Sprite in 3D", lang: "openscad" });
+  const spriteText = await mcp("read_doc", { docId: sprite.id });
+  const spriteBytes = spriteStl();
+  const spriteBuild = await mcp("add_model_build", {
+    docId: sprite.id, source: spriteText.text, sourceVersion: spriteText.version, note: "16 x 16 sprite", stlBase64: Buffer.from(spriteBytes).toString("base64"),
+  });
+  if (spriteBuild.build.state !== "ready" || spriteBuild.build.number !== 1) throw new Error(`add_model_build: ${JSON.stringify(spriteBuild.build)}`);
+  if (!spriteBuild.link.endsWith(`/r/${roomId}/docs/${sprite.id}`)) throw new Error(`add_model_build's link: ${spriteBuild.link}`);
+  await gotoReady(A.page, `${base}/r/${roomId}/docs/${sprite.id}`);
+  await A.page.waitForSelector(".model-page");
+  await drawn(A.page, spriteBuild.build.id);
+  await factsHas(A.page, "32 × 32 × 2 mm · 1,008 triangles");
+  await badgeIs(A.page, "Matches the text");
+  await A.page.screenshot({ path: join(outDir, "real-mcp-sprite-1440.png") });
+  log(`step 14: an agent made a model over MCP (create_doc with lang) and posted a 16 x 16-voxel sprite with add_model_build (${spriteBytes.length} bytes of STL in the call); Avery's page drew build 1: \`32 × 32 × 2 mm · 1,008 triangles\`, \`Matches the text\``);
+
   for (const who of [A, B, C, W, C2]) {
     const errs = who.errors.filter((e) => !/401 \(Unauthorized\)/.test(e) && !/404 \(Not Found\)/.test(e) && !/403 \(Forbidden\)/.test(e) && !/400 \(Bad Request\)/.test(e) && !/net::ERR_ABORTED/.test(e));
     if (errs.length) throw new Error(`${who.label} browser errors:\n${errs.join("\n")}`);
@@ -812,7 +870,7 @@ try {
     code = 2;
     console.log(`MODELS PARTIAL: everything run passed (${gpuNote}); left out because CAD1c part 2 is not on this API:\n  - ${skipped.join("\n  - ")}\nScreenshots in ${outDir}`);
   } else {
-    console.log(`MODELS PASS: two people watched an agent's builds arrive live and drawn, the badge computed from hashes (behind, never "isn't in the doc" for an old text), a failed build over the dimmed last mesh, scrub with the arrival bar, keep and the agent's 403, Chrome's download equal to the walker's copy, removal for both, privacy and hostile files, five widths, reduced motion, no WebGL, three only on a model page, models off showing nothing, and mock mode (${gpuNote}). Screenshots in ${outDir}`);
+    console.log(`MODELS PASS: two people watched an agent's builds arrive live and drawn, the badge computed from hashes (behind, never "isn't in the doc" for an old text), a failed build over the dimmed last mesh, scrub with the arrival bar, keep and the agent's 403, Chrome's download equal to the walker's copy, removal for both, privacy and hostile files, five widths, reduced motion, no WebGL, three only on a model page, an agent's sprite built over MCP (create_doc with lang, add_model_build) and drawn, models off showing nothing, and mock mode (${gpuNote}). Screenshots in ${outDir}`);
   }
 } catch (e) {
   code = 1;

@@ -4,13 +4,18 @@
 // table by rev, and the mock arena answering like the API (sentences, a whole game, its lines and events).
 // Why: the page only draws; these are the rules a person meets.
 // How to tell it works: `npm test -w apps/web -- arena`.
-// What makes it stale: a second map, new actions, the API's arena routes changing.
+// 2026-12-05 (the arena contest): the map picker's cards, the map shown picked, each card's small map, and the mock's
+// START on a map.
+// What makes it stale: an editor or a level shelf, new actions, the API's arena routes changing.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  ARENA_SENTENCES as A, PLAY_SENTENCES, arenaView, startArena, type ArenaView, type StoredSystemLine, type TableSeat, type TableView,
+  ARENA_COLOURS, ARENA_MAP_KEYS, ARENA_MAPS, ARENA_MARKER_COLOURS, ARENA_SENTENCES as A, PALETTE, PLAY_SENTENCES, arenaView, startArena,
+  type ArenaView, type StoredSystemLine, type TableSeat, type TableView,
 } from "@commons/shared";
 import {
-  HEX_MIN, arenaLineWords, canEnd, canStart, hexCenter, hexCorners, hexSizeFor, mapBox, myOptions, myUnit, summaryOf, turnStrip, unitLabel,
+  HEX_MIN, MAP_CARDS, TILE_FILL, arenaLineWords, canEnd, canStart, hexCenter, hexCorners, hexSizeFor, mapBox, mapThumb, myOptions, myUnit,
+  pickedMap, summaryOf, turnStrip, unitLabel,
 } from "./arena-model";
 import { newerTable } from "./use-table";
 import { mockArena } from "../api/mock-arena";
@@ -103,6 +108,10 @@ describe("an arena line's words", () => {
       .toBe("\"Pip\" (Wizard) heals \"Mara\" (Knight): 2 + 2 = 4, healed 2 (full, 18 HP)");
     expect(arenaLineWords({ kind: "arena.ended", tableId: "T", arenaId: "a1", result: "won", count: 7 }, a)).toBe("The heroes won the arena in round 7.");
     expect(arenaLineWords({ kind: "arena.started", tableId: "T", arenaId: "a1", count: 6, faces: [], mods: [] }, a)).toBe("started the arena: initiative for 6");
+    // 2026-12-05 (Juno): the end-of-game tally, every hero named (a zero left out), by number from another arena.
+    const tally: StoredSystemLine = { kind: "arena.tally", tableId: "T", arenaId: "a1", count: 7, felled: [2, 0], dealt: [9, 4], healed: [0, 0] };
+    expect(arenaLineWords(tally, a)).toBe('Round 7. "Mara" (Knight): 2 felled, 9 dealt · "Pip" (Wizard): 4 dealt');
+    expect(arenaLineWords({ ...tally, arenaId: "other" }, a)).toBe("Round 7. unit 0: 2 felled, 9 dealt · unit 1: 4 dealt");
   });
 });
 
@@ -154,8 +163,79 @@ describe("the mock arena answers like the API", () => {
       v = await m.api.arenaAct("7KQ2M9AB", now.length ? { action: "attack", target: now[0], expectTurn: n } : { action: "wait", expectTurn: n });
     }
     expect(["won", "lost"]).toContain(v.arena!.status);
-    expect(posted.at(-1)).toMatchObject({ kind: "arena.ended" });
+    expect(posted.at(-2)).toMatchObject({ kind: "arena.ended" });
+    // 2026-12-05 (Juno): the end-of-game tally right after it, as the API posts it (one hero here: the knight).
+    expect(posted.at(-1)).toMatchObject({ kind: "arena.tally", count: v.arena!.round, felled: [v.arena!.units[0].felled], dealt: [v.arena!.units[0].dealt], healed: [0] });
     expect(events.length).toBeGreaterThan(3);
     await expect(m.api.arenaAct("7KQ2M9AB", { action: "wait", expectTurn: 0 })).rejects.toMatchObject({ status: 409, message: A.over });
+  });
+
+  it("START takes the map picked (2026-12-05), as the API's: its roster and name; a map that isn't one, the API's 400", async () => {
+    const { m } = mock();
+    await m.api.takeSeat("7KQ2M9AB", { characterName: "Mara", hero: "knight" });
+    await expect(m.api.startArena("7KQ2M9AB", { map: "elsewhere" as never })).rejects.toMatchObject({ status: 400, message: A.mapWord });
+    m.control.rest(20);
+    const v = await m.api.startArena("7KQ2M9AB", { map: "cairn-field" });
+    expect(v.arena).toMatchObject({ map: "cairn-field", mapName: "The Cairn Field" });
+    expect(v.arena!.units.filter((u) => u.side === "monster").map((u) => u.kind)).toEqual([...ARENA_MAPS["cairn-field"].roster[1]]);
+  });
+});
+
+// 2026-12-05 (review card #8's finding: the Cinder's ring was the turn marker's amber). packages/shared keeps the board
+// markers' colours so its test can hold every ring off them; these are the site's own, so they're held to styles.css,
+// and the map draws NOW and a target with exactly those variables.
+describe("the board's markers and the rings", () => {
+  it("ARENA_MARKER_COLOURS are styles.css's --accent and --pink, and Arena.css rings NOW and a target with them", () => {
+    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const arena = readFileSync(new URL("./Arena.css", import.meta.url), "utf8");
+    const varOf = (name: string) => css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`))?.[1]?.toLowerCase();
+    expect(varOf("accent")).toBe(ARENA_MARKER_COLOURS.turn);
+    expect(varOf("pink")).toBe(ARENA_MARKER_COLOURS.target);
+    expect(arena).toMatch(/\.token\.now \.token-ring \{ stroke: var\(--accent\)/);
+    expect(arena).toMatch(/\.token\.target \.token-ring \{ stroke: var\(--pink\)/);
+    for (const [k, letter] of Object.entries(ARENA_COLOURS)) {
+      expect(Object.values(ARENA_MARKER_COLOURS), k).not.toContain(PALETTE[letter].hex.toLowerCase());
+    }
+  });
+});
+
+describe("the map picker (2026-12-05, the arena contest)", () => {
+  it("five cards in order, each with its name, its author and its blurb; the Flooded Hall first", () => {
+    expect(MAP_CARDS.map((c) => [c.key, c.name, c.author])).toEqual([
+      ["flooded-hall", "The Flooded Hall", "the Commons"],
+      ["cairn-field", "The Cairn Field", "Ren"],
+      ["last-stop", "The Last Stop at Elsewhere", "Scout"],
+      ["bellfounders-floor", "The Bellfounder's Floor", "Juno"],
+      ["ashen-stacks", "The Ashen Stacks", "Ziggy"],
+    ]);
+    for (const c of MAP_CARDS) expect(c.blurb).toBe(ARENA_MAPS[c.key].blurb);
+    // Scout's Last Stop is the gentle one on purpose: its card alone carries "Good first map".
+    expect(MAP_CARDS.filter((c) => c.tag).map((c) => [c.key, c.tag])).toEqual([["last-stop", "Good first map"]]);
+  });
+
+  it("the map shown picked: mine, else the last arena's (PLAY AGAIN on the same map), else the Flooded Hall", () => {
+    expect(pickedMap(undefined, undefined)).toBe("flooded-hall");
+    expect(pickedMap(undefined, { map: "ashen-stacks" })).toBe("ashen-stacks");
+    expect(pickedMap("cairn-field", { map: "ashen-stacks" })).toBe("cairn-field");
+    expect(pickedMap(undefined, { map: "gone" as never })).toBe("flooded-hall");
+  });
+
+  it("each card's small map: one hex for every tile of the map's rows, in the board's colours, inside its box", () => {
+    for (const k of ARENA_MAP_KEYS) {
+      const t = mapThumb(k);
+      const m = ARENA_MAPS[k];
+      expect(t.hexes).toHaveLength(m.rows.length * m.rows[0].length);
+      expect(new Set(t.hexes.map((h) => h.fill))).toEqual(new Set(t.hexes.map((h) => TILE_FILL[h.tile])));
+      expect(t.hexes.filter((h) => h.tile === "wall").length).toBe(m.rows.join("").split("#").length - 1);
+      for (const h of t.hexes) for (const p of h.points.split(" ")) {
+        const [x, y] = p.split(",").map(Number);
+        expect(x).toBeGreaterThanOrEqual(-0.01);
+        expect(x).toBeLessThanOrEqual(t.width + 0.01);
+        expect(y).toBeGreaterThanOrEqual(-0.01);
+        expect(y).toBeLessThanOrEqual(t.height + 0.01);
+      }
+      // Small: a thumb, never wider than a phone's card can hold beside its words.
+      expect(t.width).toBeLessThanOrEqual(140);
+    }
   });
 });

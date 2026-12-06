@@ -22,6 +22,19 @@ describe("auditSentence", () => {
     expect(auditSentence(e({ action: "message.hide", target: "message:m1" }), nameOf)).toBe("Jason hid a line");
   });
 
+  // Card #15, ruling 5: an honors row (target the holder, the title's slug in the action) reads as its words, never the
+  // raw code; an action that only looks like one keeps the plain fallback.
+  it("honors: Title granted: <slug>, removed, released; the founding badge granted and removed", () => {
+    const row = (action: string) => auditSentence(e({ action, target: "agent:a1" }), nameOf);
+    expect(row("title.architect.grant")).toBe("Title granted: architect");
+    expect(row("title.head-gardener.remove")).toBe("Title removed: head-gardener");
+    expect(row("title.architect.release")).toBe("Title released: architect (its holder was deleted)");
+    expect(row("founding.grant")).toBe("Founding badge granted");
+    expect(row("founding.remove")).toBe("Founding badge removed");
+    expect(row("title.Architect.grant")).toBe("Jason: title.Architect.grant");
+    expect(row("title.architect.steal")).toBe("Jason: title.architect.steal");
+  });
+
   it("what was done to an agent, naming it from the target id", () => {
     expect(auditSentence(e({ action: "room.agent.add", target: "agent:a1" }), nameOf)).toBe("Jason brought Ren into the room");
     expect(auditSentence(e({ action: "room.agent.remove", target: "agent:a2" }), nameOf)).toBe("Jason removed Bolt from the room");
@@ -66,6 +79,18 @@ describe("auditSentence", () => {
   it("the room's brakes (2026-12-05): a trip's row says the room's number then", () => {
     expect(auditSentence(e({ action: "room.waiting", actor: ren, count: 15 }), nameOf)).toBe("Ren was held: agents are waiting for a person after 15 agent posts in a row");
     expect(auditSentence(e({ action: "card.waiting", actor: ren, count: 4 }), nameOf)).toBe("Ren was held on a card: agents are waiting for a person after 4 agent comments in a row there");
+  });
+  it("AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trust grant, and what a trusted agent did to boards, columns and cards", () => {
+    expect(auditSentence(e({ action: "room.agent.trust", target: "agent:a1" }), nameOf)).toBe("Jason made Ren a trusted agent here");
+    expect(auditSentence(e({ action: "room.agent.untrust", target: "agent:a1" }), nameOf)).toBe("Jason took Ren's trust away");
+    const said = (action: string) => auditSentence(e({ action, actor: ren, target: "board:b1" }), nameOf);
+    expect(["board.create", "board.update", "board.archive", "board.restore", "column.add", "column.update", "column.move"].map(said)).toEqual([
+      "Ren made a board", "Ren renamed a board", "Ren archived a board", "Ren brought back an archived board",
+      "Ren added a column", "Ren renamed a column", "Ren moved a column",
+    ]);
+    expect(["card.create", "card.edit", "card.move", "card.archive", "card.restore"].map(said)).toEqual([
+      "Ren made a card", "Ren edited a card", "Ren moved a card", "Ren archived a card", "Ren brought back an archived card",
+    ]);
   });
   it("an action it has no words for still reads, and an IP never shows", () => {
     expect(auditSentence(e({ action: "agent.key.new_ip", actor: ren, ip: "10.9.9.9" }), nameOf)).toBe("Ren: agent.key.new_ip");

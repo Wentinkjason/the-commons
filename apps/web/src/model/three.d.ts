@@ -17,8 +17,25 @@
 // 2026-12-05 (the Lamplight pieces, merged): BufferAttribute, BufferGeometry's constructor, setAttribute and setIndex,
 // MeshLambertMaterial's vertexColors, Object3D.frustumCulled, Quaternion.setFromAxisAngle, InstancedMesh.getMatrixAt
 // and the renderer's info.render (calls and triangles), each checked against node_modules/three/src 0.187.
+// 2026-12-05 (the hex arena in 3D, arena/arena3d.ts): DataTexture and the Texture members it sets (wrapS, wrapT,
+// magFilter, minFilter, generateMipmaps, needsUpdate), NearestFilter, LinearMipmapLinearFilter, RepeatWrapping, a
+// material's `map`, Quaternion.multiplyQuaternions and multiply, and Vector3.applyQuaternion, each checked against
+// node_modules/three/src 0.187 (DataTexture's constructor defaults: NearestFilter both ways, generateMipmaps false,
+// flipY false).
 declare module "three" {
   export const PCFShadowMap: number;
+  export const NearestFilter: number;
+  export const LinearMipmapLinearFilter: number;
+  export const RepeatWrapping: number;
+  export class Texture {
+    wrapS: number; wrapT: number; magFilter: number; minFilter: number;
+    generateMipmaps: boolean;
+    needsUpdate: boolean;
+    dispose(): void;
+  }
+  export class DataTexture extends Texture {
+    constructor(data: Uint8Array | null, width: number, height: number);
+  }
   export class Vector2 {
     constructor(x?: number, y?: number);
     x: number; y: number;
@@ -36,6 +53,7 @@ declare module "three" {
     length(): number;
     lerpVectors(a: Vector3, b: Vector3, t: number): this;
     applyAxisAngle(axis: Vector3, angle: number): this;
+    applyQuaternion(q: Quaternion): this;
     setFromSpherical(s: Spherical): this;
     project(camera: Camera): this;
     toArray(): [number, number, number];
@@ -43,6 +61,8 @@ declare module "three" {
   export class Quaternion {
     constructor(x?: number, y?: number, z?: number, w?: number);
     setFromAxisAngle(axis: Vector3, angle: number): this;
+    multiplyQuaternions(a: Quaternion, b: Quaternion): this;
+    multiply(q: Quaternion): this;
   }
   export class Matrix4 {
     constructor();
@@ -124,7 +144,7 @@ declare module "three" {
   export class MeshStandardMaterial extends Material {
     constructor(p?: { color?: number; roughness?: number; metalness?: number; flatShading?: boolean });
   }
-  export class MeshLambertMaterial extends Material { constructor(p?: { color?: number; vertexColors?: boolean }); }
+  export class MeshLambertMaterial extends Material { constructor(p?: { color?: number; vertexColors?: boolean; map?: Texture | null }); }
   export class MeshBasicMaterial extends Material {
     constructor(p?: { color?: number; transparent?: boolean; opacity?: number; depthWrite?: boolean });
   }

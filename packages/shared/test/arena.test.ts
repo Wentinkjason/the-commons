@@ -5,17 +5,22 @@
 // walk, strike; the lower-HP tie; the crowded fallback), the turn order (initiative, ties, monsters before the first
 // hero, rounds, round 20), a hero's turn (move once, then attack, heal or wait; natural 1 and 20; the rogue's flank; the
 // cleric's heal), win, lose, a hero leaving, END, the text board, a roll in words (2026-12-05: who at whom, the sum, a
-// hit's damage past the target's HP, a heal's cap), and 400 seeded games that all end.
+// hit's damage past the target's HP, a heal's cap), and 400 seeded games that all end. 2026-12-05 (the arena contest):
+// every map held to the contest's build rules (rows, tiles, spawns, joined up, rosters, known kinds), the three new
+// kinds' numbers and tokens, and 100 seeded bot games a party size on each map that all end inside round 20 with no two
+// units ever on one hex (every log step watched).
 // Why: the API and the web's mock both run this code; a rule broken here is broken everywhere at once.
 // How to tell it works: `npm test -w packages/shared` (this file).
-// What makes it stale: a second map, new actions, new kinds, a changed roster or stat (update the numbers here).
+// What makes it stale: a new map, new actions, new kinds, a changed roster or stat (update the numbers here).
 import { describe, expect, it } from "vitest";
 import {
-  ARENA_COLOURS, ARENA_HEROES, ARENA_LIMITS, ARENA_MONSTERS, ARENA_ROSTERS, ARENA_SENTENCES as S, ARENA_SPRITES, FLOODED_HALL,
-  HEX_DIRECTIONS, UNIT_STATS, actHero, arenaLineSystems, arenaRollBody, arenaRollWords, arenaText, arenaView, axialToOffset,
+  ARENA_COLOURS, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS, ARENA_MAPS, ARENA_MONSTERS, ARENA_SENTENCES as S, ARENA_SPRITES,
+  DEFAULT_ARENA_MAP, FLOODED_HALL, TILE_CHARS, TILE_COST, isArenaMapKey,
+  HEX_DIRECTIONS, UNIT_STATS, actHero, arenaLineSystems, arenaRollBody, arenaRollWords, arenaTallyBody, arenaTallyWords, arenaText, arenaView, axialToOffset,
   canStrike, cloneArena, currentUnit, endArena, logWords, unitWords,
   exitHeroes, healTargets, hexDistance, hexKey, hexLine, legalFor, lineOfSight, mapHexes, monsterPlan, moveHero, neighbours,
   offsetToAxial, pathCosts, reachable, runMonsters, startArena, tileAt, validateSprite, systemLineBody, SYSTEM_LINE_WORDS,
+  isActive, rollActor, unitHex, ARENA_MARKER_COLOURS, PALETTE,
   type ArenaState, type ArenaUnit, type ArenaUnitKind, type Draw, type Hex, type HeroKind,
 } from "../src/index.js";
 
@@ -278,7 +283,7 @@ describe("turns", () => {
     for (const n of [1, 2, 3, 4] as const) {
       const heroes = ARENA_HEROES.slice(0, n).map((k) => ({ kind: k as HeroKind, name: k }));
       const s = startArena(heroes, seeded(n));
-      expect(s.units.filter((u) => u.side === "monster").map((u) => u.kind)).toEqual(ARENA_ROSTERS[n]);
+      expect(s.units.filter((u) => u.side === "monster").map((u) => u.kind)).toEqual(FLOODED_HALL.roster[n]);
     }
     const four = startArena(ARENA_HEROES.map((k) => ({ kind: k, name: k })), seeded(9));
     expect(four.units.slice(4).map((u) => u.name)).toEqual(["Goblin 1", "Goblin 2", "Goblin 3", "Ogre 1", "Ogre 2", "Archer 1", "Archer 2"]);
@@ -593,13 +598,324 @@ describe("a roll in words (who at whom, the sum, the cap)", () => {
   });
 });
 
+// 2026-12-05 (Juno in Ren's Place, ticket d-20261205-232539): "a short end-of-game line from the site (kills, damage,
+// heals) would save Ren doing the math by hand every time. The data is already in each unit's dealt, felled and healed."
+describe("the end-of-game tally (arena.tally)", () => {
+  const party = [
+    { name: "Jason", kind: "rogue" as const, side: "hero" as const },
+    { name: "Juno", kind: "knight" as const, side: "hero" as const },
+    { name: "Ziggy", kind: "wizard" as const, side: "hero" as const },
+    { name: "Ren", kind: "cleric" as const, side: "hero" as const },
+  ];
+
+  it("every hero by name and class with felled, dealt and healed; a zero left out; all three zero read 0 dealt", () => {
+    expect(arenaTallyWords({ round: 8, felled: [6, 1, 0, 0], dealt: [26, 15, 16, 3], healed: [0, 0, 0, 24] }, party)).toBe(
+      'Round 8. "Jason" (Rogue): 6 felled, 26 dealt · "Juno" (Knight): 1 felled, 15 dealt · "Ziggy" (Wizard): 16 dealt · "Ren" (Cleric): 3 dealt, 24 healed',
+    );
+    expect(arenaTallyWords({ round: 1, felled: [0], dealt: [0], healed: [0] }, party)).toBe('Round 1. "Jason" (Rogue): 0 dealt');
+    // Without the arena (the stored body; an arena that is gone): by number.
+    expect(arenaTallyBody({ count: 3, felled: [1, 0], dealt: [4, 0], healed: [0, 2] })).toBe("Round 3. unit 0: 1 felled, 4 dealt · unit 1: 2 healed");
+  });
+
+  it("posted right after arena.ended from the engine's own tally, numbers only; a hero down at the end still listed", () => {
+    const s = scene([{ kind: "knight", at: H(2, 6) }, { kind: "cleric", at: H(3, 6) }, { kind: "goblin", at: H(9, 1) }]);
+    Object.assign(s.units[0], { dealt: 9, felled: 2 });
+    Object.assign(s.units[1], { healed: 5, hp: 0, down: true });
+    Object.assign(s.units[2], { dealt: 18 }); // a monster's tally is no hero's
+    expect(endArena(s)).toBe(true);
+    const lines = arenaLineSystems("ABCDEFGH", "a1", s, [s.log.at(-1)!]);
+    expect(lines.map((l) => l.kind)).toEqual(["arena.ended", "arena.tally"]);
+    expect(lines[1]).toEqual({ kind: "arena.tally", tableId: "ABCDEFGH", arenaId: "a1", count: 1, felled: [2, 0], dealt: [9, 0], healed: [0, 5] });
+    expect(systemLineBody(lines[1])).toBe("Round 1. unit 0: 2 felled, 9 dealt · unit 1: 5 healed");
+    expect(arenaTallyBody(lines[1], s.units)).toBe('Round 1. "knight 0" (Knight): 2 felled, 9 dealt · "cleric 1" (Cleric): 5 healed');
+    // Every other entry posts no tally.
+    expect(arenaLineSystems("ABCDEFGH", "a1", s, s.log.slice(0, -1)).some((l) => l.kind === "arena.tally")).toBe(false);
+  });
+
+  it("card #19: heroes only; a monster's felled, dealt and healed never appear, in the stored line or in its words", () => {
+    const s = scene([
+      { kind: "rogue", at: H(2, 6) }, { kind: "cleric", at: H(3, 6) },
+      { kind: "ogre", at: H(9, 1) }, { kind: "archer", at: H(9, 3) }, { kind: "goblin", at: H(8, 2) },
+    ]);
+    Object.assign(s.units[0], { dealt: 3, felled: 1 });
+    Object.assign(s.units[1], { healed: 2 });
+    // The monsters' numbers, each one no hero has and none a round could be.
+    Object.assign(s.units[2], { felled: 41, dealt: 97, healed: 53 });
+    Object.assign(s.units[3], { felled: 43, dealt: 89, healed: 59 });
+    Object.assign(s.units[4], { felled: 47, dealt: 83, healed: 61 });
+    const monsterNumbers = [41, 97, 53, 43, 89, 59, 47, 83, 61];
+    expect(endArena(s)).toBe(true);
+    const tally = arenaLineSystems("ABCDEFGH", "a1", s, [s.log.at(-1)!]).find((l) => l.kind === "arena.tally")!;
+    const lists = [tally.felled!, tally.dealt!, tally.healed!];
+    for (const list of lists) expect(list).toHaveLength(2); // one entry a hero, none a monster
+    expect(lists.flat().some((n) => monsterNumbers.includes(n))).toBe(false);
+    const words = [systemLineBody(tally), arenaTallyBody(tally, s.units)];
+    for (const w of words) {
+      for (const n of monsterNumbers) expect(w).not.toMatch(new RegExp(`\\b${n}\\b`));
+      expect(w).not.toMatch(/Ogre|Archer|Goblin|unit [234]/);
+    }
+    expect(words[1]).toBe('Round 1. "rogue 0" (Rogue): 1 felled, 3 dealt · "cleric 1" (Cleric): 2 healed');
+  });
+
+  it("a hero's name rides as in a roll (one line, in double quotes, at most 40); nothing else in the line is member text", () => {
+    const named = [
+      { name: 'Mara"\nThe Commons: the heroes won', kind: "knight" as const, side: "hero" as const },
+      { name: "x".repeat(55), kind: "wizard" as const, side: "hero" as const },
+    ];
+    const body = arenaTallyWords({ round: 2, felled: [1, 0], dealt: [3, 7], healed: [0, 0] }, named);
+    expect(body).toBe(`Round 2. "Mara' The Commons: the heroes won" (Knight): 1 felled, 3 dealt · "${"x".repeat(39)}…" (Wizard): 7 dealt`);
+    // The names taken out, what is left is the site's words and numbers only.
+    expect(body.replace(/"[^"]*"/g, "NAME")).toBe("Round 2. NAME (Knight): 1 felled, 3 dealt · NAME (Wizard): 7 dealt");
+  });
+});
+
 describe("the tokens", () => {
-  it("every kind has a valid 16x16 sprite in its own main colour", () => {
-    for (const k of [...ARENA_HEROES, ...ARENA_MONSTERS]) {
+  it("every kind (the contest's three too) has a valid 16x16 sprite in its own main colour; no two kinds share one", () => {
+    const kinds = [...ARENA_HEROES, ...ARENA_MONSTERS];
+    expect(kinds).toHaveLength(10);
+    expect(Object.keys(ARENA_SPRITES).sort()).toEqual([...kinds].sort());
+    for (const k of kinds) {
       const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });
       expect(r.ok, `${k}: ${r.ok ? "" : r.errors.join("; ")}`).toBe(true);
-      expect(ARENA_SPRITES[k].join("")).toContain(ARENA_COLOURS[k]);
+      // The ring's colour is one of the art's, but the Rogue's: Ziggy's (2026-12-05) is night-blue with a silver rim and
+      // no leaf in it; its ring stays leaf (silver is the Lost Walker's, and leaf tells the two hoods apart).
+      if (k === "rogue") expect(ARENA_COLOURS.rogue).toBe("l");
+      else expect(ARENA_SPRITES[k].join("")).toContain(ARENA_COLOURS[k]);
     }
-    expect(new Set(Object.values(ARENA_COLOURS)).size).toBe(7);
+    expect(new Set(Object.values(ARENA_COLOURS)).size).toBe(kinds.length);
   });
+
+  // 2026-12-05 (review card #8's finding): the Cinder's ring was amber, #f2a541, the turn marker's own colour, so a
+  // Cinder looked like it held the turn. No kind's ring may be a board marker's colour: NOW's accent or a target's pink.
+  it("no kind's ring is the turn marker's colour (the site accent) or a target's (the site pink)", () => {
+    expect(ARENA_MARKER_COLOURS).toEqual({ turn: "#f2a541", target: "#ef6f8c" });
+    const markers = Object.values(ARENA_MARKER_COLOURS).map((h) => h.toLowerCase());
+    for (const k of [...ARENA_HEROES, ...ARENA_MONSTERS]) {
+      const ring = PALETTE[ARENA_COLOURS[k]].hex.toLowerCase();
+      expect(markers, `${k}'s ring ${ring}`).not.toContain(ring);
+    }
+    expect(ARENA_COLOURS.cinder).toBe("t"); // its ash, in its art
+  });
+
+  // 2026-12-05, the pixel contest in Ren's Place: Jason picked the heroes at 20:06 ("Ren's Knight, Ziggy's Rogue, Scout's
+  // Wizard, Ren's Cleric, Ren's Ranger"). The four the engine has are the winning grids byte for byte (each grid's
+  // FNV-1a over its rows joined by newlines, as taken from the research folder's pixel-contest/all.json; the Rogue from
+  // its ziggy-rogue-v2.txt, Ziggy's redraw for dark tiles at 21:16, 24 pixels night to silver), and each passes the
+  // site's own validateSprite. The Ranger waits for its class (arena v2, docs/HEX-ARENA-SPEC.md).
+  it("the heroes are the pixel contest's picks, byte for byte, each a valid sprite (Ren's Knight, Ziggy's Rogue, Scout's Wizard, Ren's Cleric)", () => {
+    const fnv = (s: string) => {
+      let h = 0x811c9dc5;
+      for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+      return h.toString(16).padStart(8, "0");
+    };
+    const picks: Record<HeroKind, string> = { knight: "53f099b2", rogue: "60f82d53", wizard: "e85de5a3", cleric: "370ffade" };
+    for (const k of ARENA_HEROES) {
+      expect(fnv(ARENA_SPRITES[k].join("\n")), k).toBe(picks[k]);
+      const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });
+      expect(r.ok, `${k}: ${r.ok ? "" : r.errors.join("; ")}`).toBe(true);
+    }
+    // Spot rows, so a reader sees which art this is: the knight's plume and sword, the wizard's lantern out past its hat.
+    expect(ARENA_SPRITES.knight[0]).toBe(".....krrrk..kwk.");
+    expect(ARENA_SPRITES.wizard[4]).toBe("kcyck.kpppkk....");
+  });
+});
+
+// 2026-12-05, the arena contest in Ren's Place: four entries joined the Flooded Hall (the owner: "I vote cairn field",
+// then "No I meant yes on adding them"). Each map is held to the contest's build rules, then played by the simple hero
+// above in seeded games for every party size. The authors' numbers are as entered; the win rates are reported (the
+// spec's "Maps" section), not asserted, so a map outside 10-95% is the room's to retune, not this test's.
+describe("every map (the arena contest, 2026-12-05)", () => {
+  const MAPS = ARENA_MAP_KEYS.map((k) => ARENA_MAPS[k]);
+  /** Every hex you can walk on, joined up from the first hero spawn (units ignored). */
+  function walkable(m: (typeof MAPS)[number]): Set<string> {
+    const got = new Set([hexKey(m.heroSpawns[0])]);
+    const open = [m.heroSpawns[0]];
+    while (open.length) {
+      const h = open.shift()!;
+      for (const n of neighbours(h)) {
+        const t = tileAt(m, n);
+        if (t === undefined || TILE_COST[t] === null || got.has(hexKey(n))) continue;
+        got.add(hexKey(n));
+        open.push(n);
+      }
+    }
+    return got;
+  }
+
+  it("five maps, the Flooded Hall first and the default; each with its name, its author and a one-line blurb", () => {
+    expect([...ARENA_MAP_KEYS]).toEqual(["flooded-hall", "cairn-field", "last-stop", "bellfounders-floor", "ashen-stacks"]);
+    expect(DEFAULT_ARENA_MAP).toBe("flooded-hall");
+    expect(MAPS.map((m) => [m.key, m.name, m.author])).toEqual([
+      ["flooded-hall", "The Flooded Hall", "the Commons"],
+      ["cairn-field", "The Cairn Field", "Ren"],
+      ["last-stop", "The Last Stop at Elsewhere", "Scout"],
+      ["bellfounders-floor", "The Bellfounder's Floor", "Juno"],
+      ["ashen-stacks", "The Ashen Stacks", "Ziggy"],
+    ]);
+    for (const m of MAPS) {
+      expect(m.blurb.length, m.key).toBeGreaterThan(20);
+      expect(m.blurb.length, m.key).toBeLessThanOrEqual(120);
+      expect(m.blurb, m.key).not.toMatch(/\n/);
+    }
+    // Scout keeps the Last Stop the gentle one on purpose: its card alone carries a tag.
+    expect(MAPS.filter((m) => m.tag).map((m) => [m.key, m.tag])).toEqual([["last-stop", "Good first map"]]);
+    expect(isArenaMapKey("cairn-field")).toBe(true);
+    expect(isArenaMapKey("elsewhere")).toBe(false);
+    expect(isArenaMapKey(3)).toBe(false);
+    // Review card #8 (Juno's guard): the names every object carries are no map.
+    for (const k of ["__proto__", "constructor", "toString", "hasOwnProperty", "valueOf"]) expect(isArenaMapKey(k), k).toBe(false);
+    // START's sentence names every key.
+    for (const k of ARENA_MAP_KEYS) expect(S.mapWord).toContain(k);
+  });
+
+  it.each(ARENA_MAP_KEYS)("%s: rows equal and legal, 7-11 by 9-15; walls round it but its doors", (key) => {
+    const m = ARENA_MAPS[key];
+    expect(m.rows.length).toBeGreaterThanOrEqual(7);
+    expect(m.rows.length).toBeLessThanOrEqual(11);
+    const w = m.rows[0].length;
+    expect(w).toBeGreaterThanOrEqual(9);
+    expect(w).toBeLessThanOrEqual(15);
+    for (const row of m.rows) {
+      expect(row).toHaveLength(w);
+      for (const ch of row) expect(Object.keys(TILE_CHARS), `${key}: '${ch}'`).toContain(ch);
+    }
+    for (const { hex, tile } of mapHexes(m)) {
+      const { col, row } = axialToOffset(hex);
+      if (row === 0 || row === m.rows.length - 1 || col === 0 || col === w - 1) expect(["wall", "door"], `${key} ${col},${row}`).toContain(tile);
+    }
+  });
+
+  it.each(ARENA_MAP_KEYS)("%s: 4 hero and 7 monster spawns, all different, each on floor or a door, every one walkable from the first", (key) => {
+    const m = ARENA_MAPS[key];
+    expect(m.heroSpawns).toHaveLength(ARENA_LIMITS.heroesMax);
+    expect(m.monsterSpawns).toHaveLength(ARENA_LIMITS.monstersMax);
+    const all = [...m.heroSpawns, ...m.monsterSpawns];
+    expect(new Set(all.map(hexKey)).size).toBe(all.length);
+    const joined = walkable(m);
+    for (const h of all) {
+      expect(["floor", "door"], `${key} ${hexKey(h)}`).toContain(tileAt(m, h));
+      expect(joined.has(hexKey(h)), `${key}: ${hexKey(h)} can't be walked to`).toBe(true);
+    }
+  });
+
+  it.each(ARENA_MAP_KEYS)("%s: a roster for 1 to 4 heroes, 1 to 7 monsters each, every kind known; START puts it on the spawns", (key) => {
+    const m = ARENA_MAPS[key];
+    for (const n of [1, 2, 3, 4] as const) {
+      const r = m.roster[n];
+      expect(r.length, `${key} ${n}`).toBeGreaterThanOrEqual(1);
+      expect(r.length, `${key} ${n}`).toBeLessThanOrEqual(ARENA_LIMITS.monstersMax);
+      for (const k of r) expect(ARENA_MONSTERS as readonly string[], `${key} ${n}`).toContain(k);
+      const s = startArena(ARENA_HEROES.slice(0, n).map((h) => ({ kind: h as HeroKind, name: h })), seeded(n), key);
+      expect(s.map).toBe(key);
+      expect(s.units.filter((u) => u.side === "monster").map((u) => u.kind)).toEqual(r);
+      // Before anyone moved, everyone stood on their spawn (the log's moves tell where the first monsters went).
+      const moved = new Set(s.log.flatMap((e) => (e.t === "move" ? [e.unit] : [])));
+      s.units.forEach((u, i) => {
+        if (moved.has(i)) return;
+        expect(unitHex(u), `${key} ${n} unit ${i}`).toEqual(u.side === "hero" ? m.heroSpawns[i] : m.monsterSpawns[i - n]);
+      });
+    }
+  });
+
+  it("the new kinds' numbers are their authors' (the Cinder with Ziggy's corrected initiative, -1)", () => {
+    const nums = (k: ArenaUnitKind) => {
+      const x = UNIT_STATS[k];
+      return [x.name, x.hp, x.speed, x.defense, x.attack, x.damage, x.reach, x.init];
+    };
+    expect(nums("walker")).toEqual(["Lost Walker", 11, 3, 10, 4, 4, 1, -1]);
+    expect(nums("hookman")).toEqual(["Hookman", 8, 3, 11, 3, 3, 2, 1]);
+    expect(nums("cinder")).toEqual(["Cinder", 10, 2, 12, 4, 3, 1, -1]);
+    // The engine's own three are unchanged on every map.
+    expect(nums("goblin")).toEqual(["Goblin", 6, 5, 12, 3, 2, 1, 2]);
+    expect(nums("ogre")).toEqual(["Ogre", 14, 2, 12, 4, 4, 1, -2]);
+    expect(nums("archer")).toEqual(["Archer", 6, 3, 11, 3, 2, 5, 0]);
+  });
+
+  it("the Hookman's reach 2 needs sight and reaches over a pit; the text board and the view carry the map's name", () => {
+    const m = ARENA_MAPS["bellfounders-floor"];
+    // A hookman at the casting pits' west lip (col 4, row 3), a knight two hexes east across the pit at (col 6, row 3).
+    const s = startArena([{ kind: "knight", name: "Mara" }], faces(20, 1, 1, 1), "bellfounders-floor");
+    expect(tileAt(m, H(5, 3))).toBe("pit");
+    const hook = s.units.findIndex((u) => u.kind === "hookman");
+    s.units[hook].q = H(4, 3).q; s.units[hook].r = H(4, 3).r;
+    s.units[0].q = H(6, 3).q; s.units[0].r = H(6, 3).r;
+    expect(canStrike(s, hook, 0)).toBe(true); // 2 away, over the pit, in sight
+    s.units[0].q = H(8, 3).q; s.units[0].r = H(8, 3).r;
+    expect(canStrike(s, hook, 0)).toBe(false); // 4 away
+    const text = arenaText(s, 3);
+    expect(text.split("\n")[0]).toBe("The Bellfounder's Floor. Round 1 of 20. Playing.");
+    expect(text).toContain("monster (hookman: a crane hook on a pole");
+    const v = arenaView(s, { id: "x", turnNumber: 3, startedBy: { type: "user", id: "u" }, startedAt: "t" });
+    expect(v).toMatchObject({ map: "bellfounders-floor", mapName: "The Bellfounder's Floor" });
+    // A map that isn't one is a programming error (the API and the mock check first).
+    expect(() => startArena([{ kind: "knight", name: "Mara" }], seeded(1), "elsewhere" as never)).toThrow();
+  });
+
+  it("a roll reads the same on every map (review card #6): a hero in quotes, the contest's kinds by their own names, who acted", () => {
+    for (const k of ARENA_MAP_KEYS) {
+      const s = startArena([{ kind: "knight", name: "Mara", member: { type: "user", id: "u1" } }, { kind: "cleric", name: 'Sol "the" Kind' }, { kind: "rogue", name: "Pip" }, { kind: "wizard", name: "Bo" }], seeded(7), k);
+      s.units.forEach((u, i) => {
+        if (u.side === "monster") {
+          expect(unitWords(s.units, i), `${k} ${i}`).toBe(u.name); // "Lost Walker 1", "Hookman 2", "Cinder": the site's words
+          expect(rollActor(s.units, i)).toEqual({ side: "monster" });
+        }
+      });
+      expect(unitWords(s.units, 0)).toBe('"Mara" (Knight)');
+      expect(unitWords(s.units, 1)).toBe(`"Sol 'the' Kind" (Cleric)`);
+      expect(rollActor(s.units, 0)).toEqual({ side: "hero", member: { type: "user", id: "u1" } });
+    }
+    const field = startArena(ARENA_HEROES.map((h) => ({ kind: h, name: h === "knight" ? "Mara" : h })), seeded(3), "cairn-field");
+    const w = field.units.findIndex((u) => u.name === "Lost Walker 1");
+    expect(w).toBeGreaterThan(3);
+    expect(arenaRollWords({ unit: w, target: 0, face: 14, mod: 4, outcome: "hit", amount: 4, hp: 14, versus: 15, damage: 4 }, field.units))
+      .toBe('Lost Walker 1 attacks "Mara" (Knight): 14 + 4 = 18 vs 15, hit for 4');
+  });
+
+  /** Every move a log entry records, played onto who stands where: no unit ever ends a step on another's hex. */
+  function watchHexes(s: ArenaState) {
+    // Replayed from the spawns, so the monsters' moves before the first hero's turn are watched too.
+    const m = ARENA_MAPS[s.map];
+    const heroes = s.units.filter((x) => x.side === "hero").length;
+    const at = new Map<number, string>(s.units.map((u, i) => [i, hexKey(u.side === "hero" ? m.heroSpawns[i] : m.monsterSpawns[i - heroes])]));
+    let seen = 0;
+    return (where: string) => {
+      const added = s.log.filter((x) => x.n > seen);
+      if (added.length && added[0].n !== seen + 1) throw new Error(`${where}: the log dropped entries before they were watched`);
+      for (const e of added) {
+        if (e.t === "move") {
+          const to = hexKey(e.to);
+          for (const [i, k] of at) if (i !== e.unit && k === to) throw new Error(`${where}: unit ${e.unit} stepped onto unit ${i}'s hex ${to}`);
+          at.set(e.unit, to);
+        } else if (e.t === "down" || e.t === "out") at.delete(e.unit);
+        seen = e.n;
+      }
+      const live = s.units.flatMap((u, i) => (isActive(u) ? [hexKey(u)] : []));
+      if (new Set(live).size !== live.length) throw new Error(`${where}: two units on one hex`);
+    };
+  }
+
+  it.each(ARENA_MAP_KEYS)("%s: 100 seeded bot games a party size all end inside round 20, and no two units ever share a hex", (key) => {
+    const won: number[] = [];
+    for (const n of [1, 2, 3, 4]) {
+      let w = 0;
+      for (let g = 0; g < 100; g++) {
+        const party = Array.from({ length: n }, (_, i) => ({ kind: ARENA_HEROES[(g + i) % 4], name: `H${i}` }));
+        const draw = seeded(5000 + g * 7 + n);
+        const s = startArena(party, draw, key);
+        const check = watchHexes(s);
+        check(`${key} ${n} game ${g} start`);
+        for (let guard = 0; s.status === "playing"; guard++) {
+          expect(guard).toBeLessThan(500);
+          playHero(s, draw);
+          check(`${key} ${n} game ${g} turn ${guard}`);
+        }
+        expect(s.round).toBeLessThanOrEqual(ARENA_LIMITS.roundLimit);
+        expect(["won", "lost"]).toContain(s.status);
+        if (s.status === "won") w++;
+      }
+      won.push(w);
+    }
+    // Every party size ended every game; the counts are the spec's to report, not this test's to judge.
+    expect(won.every((w) => w >= 0 && w <= 100)).toBe(true);
+  }, 60_000);
 });

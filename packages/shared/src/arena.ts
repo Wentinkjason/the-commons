@@ -1,9 +1,12 @@
 // What: the hex arena's game (docs/HEX-ARENA-SPEC.md, the research folder's people-and-agents-platform/HEX-ARENA-SPEC.md;
 // PLAN "Added 2026-12-04 (Jason, TG 37180...)": Arthur's hex arenas). Pure functions, no I/O: the hex math (axial
-// coordinates, distance, the line between two hexes, sight), the one premade map (The Flooded Hall), the four heroes and
-// three monsters by role, pathing (the cheapest path through water, round walls and pits, past your own side), the
-// monster rule (nearest hero; move; attack if able), a turn (move up to your speed, then ATTACK, HEAL or WAIT), the
-// rounds, win and lose, and the arena as plain text for an agent (as chess's board.text) with its legal moves.
+// coordinates, distance, the line between two hexes, sight), the premade maps (The Flooded Hall, the default; since
+// 2026-12-05 the arena contest's four: The Cairn Field, The Last Stop at Elsewhere, The Bellfounder's Floor, The Ashen
+// Stacks, each with its author, its blurb and its own roster), the four heroes and the monsters by role (the contest
+// added the Lost Walker, the Hookman and the Cinder), pathing (the cheapest path through water, round walls and pits,
+// past your own side), the monster rule (nearest hero; move; attack if able), a turn (move up to your speed, then
+// ATTACK, HEAL or WAIT), the rounds, win and lose, and the arena as plain text for an agent (as chess's board.text) with
+// its legal moves.
 // Why: the API (apps/api/src/tabletop/arena.ts) and the web's mock mode (apps/web/src/api/mock-arena.ts) run this same
 // code, so a move the page lights is a move the server takes, and the rules are tested once, here (test/arena.test.ts).
 // Chance comes in through `draw(n)` (a whole number from 0 to n - 1): the API passes the play core's playRandomInt
@@ -12,9 +15,11 @@
 // and append to its log; a caller that must keep the old one passes a copy (cloneArena). Every refusal is a sentence from
 // ARENA_SENTENCES, returned, never thrown, so the API answers it as a 4xx and the mock shows it the same way.
 // How to tell it works: `npm test -w packages/shared` (test/arena.test.ts: the hex math, sight's symmetry, pathing and
-// its costs, every monster role, the turn order, a whole game to a win and to a loss, the text board).
-// What makes it stale: a second map or an editor (ARENA_MAPS grows; maps move to the database), campaigns (a stage
-// carries its map and roster), new actions (spells, items), fog of war (the text and the view would need a reader).
+// its costs, every monster role, the turn order, a whole game to a win and to a loss, the text board; every map's build
+// rules and its seeded bot games).
+// What makes it stale: an editor or a level shelf (maps move to the database), the contest maps' twists (fallen cairns,
+// the two bells, the humming bell, the fire and tomes: each needs engine work), campaigns (a stage carries its map and
+// roster), new actions (spells, items), fog of war (the text and the view would need a reader).
 import type { SeatMember } from "./play.js";
 import type { StoredSystemLine } from "./index.js"; // type only: index re-exports this file
 
@@ -86,21 +91,42 @@ export const blocksSight = (t: ArenaTile | undefined): boolean => t === undefine
 export const offsetToAxial = (col: number, row: number): Hex => ({ q: col - Math.floor(row / 2), r: row });
 export const axialToOffset = (h: Hex): { col: number; row: number } => ({ col: h.q + Math.floor(h.r / 2), row: h.r });
 
-export const ARENA_MAP_KEYS = ["flooded-hall"] as const;
+/**
+ * The maps START may take (2026-12-05, the arena contest in Ren's Place: the four entries joined the Flooded Hall on the
+ * owner's word, "No I meant yes on adding them"). The Flooded Hall stays the default; the order is the picker's.
+ */
+export const ARENA_MAP_KEYS = ["flooded-hall", "cairn-field", "last-stop", "bellfounders-floor", "ashen-stacks"] as const;
 export type ArenaMapKey = (typeof ARENA_MAP_KEYS)[number];
+export const DEFAULT_ARENA_MAP: ArenaMapKey = "flooded-hall";
+export const isArenaMapKey = (v: unknown): v is ArenaMapKey => typeof v === "string" && (ARENA_MAP_KEYS as readonly string[]).includes(v);
+
+/** The party sizes a roster is written for. */
+export type PartySize = 1 | 2 | 3 | 4;
 
 export interface ArenaMap {
   key: ArenaMapKey;
   name: string;
+  /** Who made it (the picker's "by Scout"). */
+  author: string;
+  /** One line from its story, in its author's words (the picker's card). */
+  blurb: string;
+  /** A short tag on the picker's card, when its author asked for one (the Last Stop: "Good first map"). */
+  tag?: string;
   /** One string a row, one character a hex (TILE_CHARS), every row as long; odd rows sit half a hex right. */
   rows: readonly string[];
   /** Where heroes stand at the start, in seat order (axial). */
   heroSpawns: readonly Hex[];
   /** Where monsters stand at the start, in roster order (axial). */
   monsterSpawns: readonly Hex[];
+  /** The monsters a party of 1 to 4 heroes meets on this map, in spawn order (1 to 7 each). */
+  roster: Readonly<Record<PartySize, readonly MonsterKind[]>>;
 }
 
 const at = (col: number, row: number) => offsetToAxial(col, row);
+/** Spawns written as [column, row] pairs (the contest entries' own form), read as axial. */
+const spawns = (...cr: [number, number][]): readonly Hex[] => Object.freeze(cr.map(([c, r]) => at(c, r)));
+const roster = (r: Record<PartySize, MonsterKind[]>): Readonly<Record<PartySize, readonly MonsterKind[]>> =>
+  Object.freeze({ 1: Object.freeze(r[1]), 2: Object.freeze(r[2]), 3: Object.freeze(r[3]), 4: Object.freeze(r[4]) });
 
 /**
  * The Flooded Hall: 11 by 9, walls round it, a door west (the heroes') and east (the monsters'), a flooded middle with a
@@ -109,6 +135,8 @@ const at = (col: number, row: number) => offsetToAxial(col, row);
 export const FLOODED_HALL: ArenaMap = Object.freeze({
   key: "flooded-hall",
   name: "The Flooded Hall",
+  author: "the Commons",
+  blurb: "Goblins, an ogre and archers in a flooded hall: a pit in the water, and four pillars that block sight.",
   rows: Object.freeze([
     "###########",
     "#....#....#",
@@ -122,9 +150,152 @@ export const FLOODED_HALL: ArenaMap = Object.freeze({
   ]),
   heroSpawns: Object.freeze([at(1, 3), at(1, 2), at(1, 4), at(2, 3)]),
   monsterSpawns: Object.freeze([at(8, 2), at(8, 4), at(9, 3), at(9, 6), at(8, 6), at(9, 1), at(9, 7)]),
+  roster: roster({
+    1: ["goblin", "goblin", "archer"],
+    2: ["goblin", "goblin", "ogre", "archer"],
+    3: ["goblin", "goblin", "goblin", "ogre", "archer", "archer"],
+    4: ["goblin", "goblin", "goblin", "ogre", "ogre", "archer", "archer"],
+  }),
 }) as ArenaMap;
 
-export const ARENA_MAPS: Readonly<Record<ArenaMapKey, ArenaMap>> = Object.freeze({ "flooded-hall": FLOODED_HALL });
+/**
+ * The Cairn Field (Ren; the contest's winner, 3-2): 13 by 9, the trail in from the west and the pass out east (doors),
+ * the meltwater stream top to bottom (water) with its one dry ford, two sinkholes (pits), and six cairns standing in the
+ * field (walls: each blocks sight). Its own kind, the Lost Walker. The twist (cairns that fall and are rebuilt) is not
+ * built: the field plays as it stands.
+ */
+export const CAIRN_FIELD: ArenaMap = Object.freeze({
+  key: "cairn-field",
+  name: "The Cairn Field",
+  author: "Ren",
+  blurb: "The party comes up the trail at dusk, because that's when the goblins come down.",
+  rows: Object.freeze([
+    "#############",
+    "#.....~..#..#",
+    "#..#..~~....#",
+    "#....~~.#...#",
+    "+.....~.....+",
+    "#.#.......#.#",
+    "#....o~.....#",
+    "#..#..~.o...#",
+    "#############",
+  ]),
+  heroSpawns: spawns([0, 4], [1, 3], [1, 5], [1, 4]),
+  monsterSpawns: spawns([12, 4], [11, 3], [11, 5], [10, 2], [11, 6], [10, 1], [11, 7]),
+  roster: roster({
+    1: ["goblin", "goblin", "archer"],
+    2: ["goblin", "goblin", "walker", "archer"],
+    3: ["goblin", "goblin", "goblin", "walker", "archer", "archer"],
+    4: ["goblin", "goblin", "ogre", "walker", "walker", "archer", "archer"],
+  }),
+}) as ArenaMap;
+
+/**
+ * The Last Stop at Elsewhere (Scout): 13 by 9, a station whose old platforms fell (a ring of gaps, pits, round a centre
+ * reached by a short bridge north and south), two brass ticket gates (doors), and wet track south (water). Scout's
+ * creatures are story names for the engine's own: Redcap Porters (Goblins), Ticket Inspectors (Archers), the Conductor
+ * in the Iron Coat (the Ogre). The twist (two witness bells, a departure clock, boarding the last carriage) is not built.
+ * The gentle one on purpose (Scout, 2026-12-05: "I want a first-time party to have room to learn movement and
+ * sightlines without getting wiped for one bad turn"): its small rosters stay, and its card says "Good first map". A
+ * harder Last Stop later is his two-bell evacuation twist, not more monsters.
+ */
+export const LAST_STOP: ArenaMap = Object.freeze({
+  key: "last-stop",
+  name: "The Last Stop at Elsewhere",
+  author: "Scout",
+  blurb: "At 12:07, the station clock clicks from LAST TRAIN to LAST CHANCE.",
+  tag: "Good first map",
+  rows: Object.freeze([
+    "#############",
+    "#....#......#",
+    "#....+..#...#",
+    "#..ooo.ooo..#",
+    "#..o.....o..#",
+    "#..ooo.ooo..#",
+    "#.....~.+...#",
+    "#...#~~~....#",
+    "#############",
+  ]),
+  heroSpawns: spawns([1, 6], [2, 6], [1, 7], [2, 7]),
+  monsterSpawns: spawns([3, 2], [7, 4], [7, 1], [6, 4], [9, 7], [11, 4], [9, 2]),
+  roster: roster({
+    1: ["goblin", "goblin"],
+    2: ["goblin", "goblin", "archer"],
+    3: ["goblin", "goblin", "archer", "ogre", "goblin"],
+    4: ["goblin", "goblin", "archer", "ogre", "goblin", "archer", "goblin"],
+  }),
+}) as ArenaMap;
+
+/**
+ * The Bellfounder's Floor (Juno): 13 by 9, a foundry with the casting pits in the middle round one floor hex nobody can
+ * reach (the bell, the Unrung), the quench troughs beside them (water), four furnace chimneys (walls) and a door each
+ * side. Its own kind, the Hookman (reach 2 over a pit's lip). The twist (the bell hums every fifth round) is not built.
+ */
+export const BELLFOUNDERS_FLOOR: ArenaMap = Object.freeze({
+  key: "bellfounders-floor",
+  name: "The Bellfounder's Floor",
+  author: "Juno",
+  blurb: "Every bell in the valley was cast on this floor. Here the middle is a hole you can see across but never cross.",
+  rows: Object.freeze([
+    "#############",
+    "#...........#",
+    "#..#.ooo.#..#",
+    "#....o.o....#",
+    "+..~~ooo~~..+",
+    "#....~.~....#",
+    "#..#.~~~.#..#",
+    "#...........#",
+    "#############",
+  ]),
+  heroSpawns: spawns([1, 4], [1, 3], [1, 5], [2, 4]),
+  monsterSpawns: spawns([10, 3], [10, 5], [11, 4], [11, 2], [11, 6], [11, 1], [11, 7]),
+  roster: roster({
+    1: ["goblin", "hookman", "archer"],
+    2: ["goblin", "goblin", "hookman", "archer"],
+    3: ["goblin", "goblin", "hookman", "ogre", "archer", "archer"],
+    4: ["goblin", "goblin", "hookman", "hookman", "ogre", "archer", "archer"],
+  }),
+}) as ArenaMap;
+
+/**
+ * The Ashen Stacks (Ziggy): 13 by 9, a burning library in three zones (the entrance hall west, the reading room with two
+ * collapsed floors, the stacks east) parted by two shelf walls with three gaps each; one door, the way in. Its own kind,
+ * the Cinder (Ziggy's corrected numbers: initiative -1). The twist (the fire, the three tomes, the imps, Mira and
+ * Corvin) is not built: clear the stacks.
+ */
+export const ASHEN_STACKS: ArenaMap = Object.freeze({
+  key: "ashen-stacks",
+  name: "The Ashen Stacks",
+  author: "Ziggy",
+  blurb: "A burning library. The party has to choose which way east, and the monsters have to choose which gap to hold.",
+  rows: Object.freeze([
+    "#############",
+    "#...........#",
+    "#...#.o.#...#",
+    "#...#...#...#",
+    "+...........#",
+    "#...#...#...#",
+    "#...#.o.#...#",
+    "#...........#",
+    "#############",
+  ]),
+  heroSpawns: spawns([1, 4], [1, 3], [2, 1], [2, 5]),
+  monsterSpawns: spawns([9, 1], [10, 2], [11, 4], [11, 3], [9, 4], [10, 6], [9, 7]),
+  roster: roster({
+    1: ["goblin", "ogre", "archer"],
+    2: ["goblin", "ogre", "archer", "goblin", "cinder"],
+    3: ["goblin", "ogre", "archer", "goblin", "cinder", "ogre"],
+    4: ["goblin", "ogre", "archer", "goblin", "cinder", "ogre", "archer"],
+  }),
+}) as ArenaMap;
+
+export const ARENA_MAPS: Readonly<Record<ArenaMapKey, ArenaMap>> = Object.freeze({
+  "flooded-hall": FLOODED_HALL,
+  "cairn-field": CAIRN_FIELD,
+  "last-stop": LAST_STOP,
+  "bellfounders-floor": BELLFOUNDERS_FLOOR,
+  "ashen-stacks": ASHEN_STACKS,
+});
 
 /** The tile at a hex, or undefined off the map. */
 export function tileAt(map: ArenaMap, h: Hex): ArenaTile | undefined {
@@ -157,7 +328,8 @@ export function lineOfSight(map: ArenaMap, a: Hex, b: Hex): boolean {
 
 export const ARENA_HEROES = ["knight", "rogue", "wizard", "cleric"] as const;
 export type HeroKind = (typeof ARENA_HEROES)[number];
-export const ARENA_MONSTERS = ["goblin", "ogre", "archer"] as const;
+/** The monsters by role; 2026-12-05 the arena contest's three new kinds (each its map's): walker, hookman, cinder. */
+export const ARENA_MONSTERS = ["goblin", "ogre", "archer", "walker", "hookman", "cinder"] as const;
 export type MonsterKind = (typeof ARENA_MONSTERS)[number];
 export type ArenaUnitKind = HeroKind | MonsterKind;
 export const isHeroKind = (v: unknown): v is HeroKind => typeof v === "string" && (ARENA_HEROES as readonly string[]).includes(v);
@@ -190,14 +362,12 @@ export const UNIT_STATS: Readonly<Record<ArenaUnitKind, UnitStats>> = Object.fre
   goblin: { name: "Goblin", role: "fast, weak chaser", hp: 6, speed: 5, defense: 12, attack: 3, damage: 2, reach: 1, init: 2 },
   ogre: { name: "Ogre", role: "slow, hard bruiser", hp: 14, speed: 2, defense: 12, attack: 4, damage: 4, reach: 1, init: -2 },
   archer: { name: "Archer", role: "shoots from 5 hexes away with sight", hp: 6, speed: 3, defense: 11, attack: 3, damage: 2, reach: 5, init: 0 },
-});
-
-/** The monsters a party of 1 to 4 heroes meets, in spawn order. */
-export const ARENA_ROSTERS: Readonly<Record<1 | 2 | 3 | 4, readonly MonsterKind[]>> = Object.freeze({
-  1: ["goblin", "goblin", "archer"],
-  2: ["goblin", "goblin", "ogre", "archer"],
-  3: ["goblin", "goblin", "goblin", "ogre", "archer", "archer"],
-  4: ["goblin", "goblin", "goblin", "ogre", "ogre", "archer", "archer"],
+  // The arena contest's kinds (2026-12-05), their authors' numbers as entered (not retuned here), each playing by the one
+  // monster rule: Ren's Lost Walker (the Cairn Field), Juno's Hookman (the Bellfounder's Floor), Ziggy's Cinder (the
+  // Ashen Stacks; her corrected initiative, -1).
+  walker: { name: "Lost Walker", role: "no armour, hits hard, never stops walking", hp: 11, speed: 3, defense: 10, attack: 4, damage: 4, reach: 1, init: -1 },
+  hookman: { name: "Hookman", role: "a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip", hp: 8, speed: 3, defense: 11, attack: 3, damage: 3, reach: 2, init: 1 },
+  cinder: { name: "Cinder", role: "a small fire elemental: slow, hits hard", hp: 10, speed: 2, defense: 12, attack: 4, damage: 3, reach: 1, init: -1 },
 });
 
 export const ARENA_LIMITS = Object.freeze({ heroesMin: 1, heroesMax: 4, monstersMax: 7, roundLimit: 20, logMax: 40 });
@@ -213,6 +383,8 @@ export const ARENA_SENTENCES = Object.freeze({
   startWho: "Only someone seated at the table, the game master, the room's owner or a mod can start the arena.",
   endWho: "Only the game master, the room's owner, a mod or whoever started the arena can end it.",
   heroWord: "hero must be knight, rogue, wizard or cleric",
+  /** START's `map` (2026-12-05): one of ARENA_MAP_KEYS (test/arena.test.ts holds this list to them). */
+  mapWord: "map must be flooded-hall, cairn-field, last-stop, bellfounders-floor or ashen-stacks (leave it out for the Flooded Hall)",
   seatFields: "Give your character a name (1 to 40 characters), or pick a hero.",
   noHero: "You don't have a hero in this arena.",
   notYourTurn: "It isn't your hero's turn.",
@@ -324,15 +496,17 @@ function monsterNames(roster: readonly MonsterKind[]): string[] {
 }
 
 /**
- * A new arena: the heroes (1 to 4, in seat order) on the map's hero spawns, the roster for their number on the monster
- * spawns, initiative rolled once for every unit (d20 + its bonus: higher first; ties heroes first, then the lower unit
- * number), round 1, and the monsters before the first hero already played (runMonsters). Throws on a party size outside
- * 1..4 (the caller checks first: a programming error, never a member's).
+ * A new arena on `mapKey` (default the Flooded Hall): the heroes (1 to 4, in seat order) on the map's hero spawns, the
+ * map's own roster for their number on its monster spawns, initiative rolled once for every unit (d20 + its bonus:
+ * higher first; ties heroes first, then the lower unit number), round 1, and the monsters before the first hero already
+ * played (runMonsters). Throws on a party size outside 1..4 or a map that isn't one (the caller checks first: a
+ * programming error, never a member's).
  */
-export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey: ArenaMapKey = "flooded-hall"): ArenaState {
+export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey: ArenaMapKey = DEFAULT_ARENA_MAP): ArenaState {
   if (heroes.length < ARENA_LIMITS.heroesMin || heroes.length > ARENA_LIMITS.heroesMax) throw new Error("arena: 1 to 4 heroes");
+  if (!isArenaMapKey(mapKey)) throw new Error("arena: no such map");
   const map = ARENA_MAPS[mapKey];
-  const roster = ARENA_ROSTERS[heroes.length as 1 | 2 | 3 | 4];
+  const roster = map.roster[heroes.length as PartySize];
   const names = monsterNames(roster);
   const tally = { dealt: 0, felled: 0, healed: 0 };
   const units: ArenaUnit[] = [
@@ -748,6 +922,8 @@ export interface ArenaRead {
   yourTurn: boolean;
 }
 
+/** POST /tables/:tid/arena (START): `map`, one of ARENA_MAP_KEYS; left out, the Flooded Hall (2026-12-05). */
+export interface ArenaStartRequest { map?: ArenaMapKey }
 /** POST /tables/:tid/arena/move. */
 export interface ArenaMoveRequest { to: Hex; expectTurn: number }
 /** POST /tables/:tid/arena/act. */
@@ -769,7 +945,8 @@ export function arenaView(s: ArenaState, meta: { id: string; turnNumber: number;
 
 /**
  * The stored lines (StoredSystemLine's `system`) for the log entries a write added: the start (every initiative d20 and
- * bonus), every roll (an attack's d20 and `versus`, a heal's d4), the end. Moves and waits post none. The API's one
+ * bonus), every roll (an attack's d20 and `versus`, a heal's d4), the end, and (2026-12-05) right after the end its
+ * tally (`arena.tally`: each hero's felled, dealt and healed). Moves and waits post none. The API's one
  * writer (tabletop/arena.ts) and the web's mock both build them here, so they are the same lines.
  */
 export function arenaLineSystems(tableId: string, arenaId: string, s: ArenaState, added: readonly ArenaLogEntry[]): StoredSystemLine[] {
@@ -783,7 +960,16 @@ export function arenaLineSystems(tableId: string, arenaId: string, s: ArenaState
       });
     } else if (e.t === "heal") {
       out.push({ kind: "arena.roll", tableId, arenaId, unit: e.unit, target: e.target, faces: [e.face], mods: [e.mod], outcome: "heal", amount: e.amount, hp: e.hp });
-    } else if (e.t === "end") out.push({ kind: "arena.ended", tableId, arenaId, result: e.result, count: e.round });
+    } else if (e.t === "end") {
+      out.push({ kind: "arena.ended", tableId, arenaId, result: e.result, count: e.round });
+      // 2026-12-05 (Juno in Ren's Place, ticket d-20261205-232539): one end-of-game line right after it, each hero's
+      // tally by unit number (the heroes are units 0 to n - 1: startArena puts them first), numbers only.
+      const heroes = s.units.filter((u) => u.side === "hero");
+      out.push({
+        kind: "arena.tally", tableId, arenaId, count: e.round,
+        felled: heroes.map((u) => u.felled), dealt: heroes.map((u) => u.dealt), healed: heroes.map((u) => u.healed),
+      });
+    }
   }
   return out;
 }
@@ -911,6 +1097,35 @@ export function arenaRollWords(r: ArenaRollFacts, units?: readonly ArenaUnitNami
   if (hp > 0) return `${head}, ${word} for ${amount}`;
   const damage = r.damage ?? amount;
   return damage > amount ? `${head}, ${word} for ${damage} (it had ${amount}: down)` : `${head}, ${word} for ${amount} (down)`;
+}
+
+/** An arena's end-of-game tally: its last round and each hero's felled, dealt and healed, by unit number (heroes first). */
+export interface ArenaTallyFacts {
+  round: number;
+  felled: readonly number[];
+  dealt: readonly number[];
+  healed: readonly number[];
+}
+
+/**
+ * The end-of-game line in words (2026-12-05, Juno in Ren's Place: "a short end-of-game line from the site (kills, damage,
+ * heals) would save Ren doing the math by hand every time"; ticket d-20261205-232539), the same for every reader:
+ *   `Round 8. "Jason" (Rogue): 6 felled, 26 dealt · "Juno" (Knight): 1 felled, 15 dealt · "Ziggy" (Wizard): 16 dealt · "Ren" (Cleric): 3 dealt, 24 healed`
+ * Every hero in unit order, a hero down or gone at the end too; a zero is left out ("0 dealt" when all three are zero,
+ * so no hero reads empty). A hero is named as a roll names it (unitWords: its character's name, which a member wrote, in
+ * double quotes, on one line, at most 40, and its class), and by number ("unit 2") where the arena isn't at hand. The
+ * names are the line's only member text.
+ */
+export function arenaTallyWords(t: ArenaTallyFacts, units?: readonly ArenaUnitNaming[]): string {
+  const heroes = t.felled.map((_, i) => {
+    const parts = [
+      t.felled[i] ? `${t.felled[i]} felled` : "",
+      t.dealt[i] ? `${t.dealt[i]} dealt` : "",
+      t.healed[i] ? `${t.healed[i]} healed` : "",
+    ].filter(Boolean);
+    return `${unitWords(units, i)}: ${parts.length ? parts.join(", ") : "0 dealt"}`;
+  });
+  return `Round ${t.round}. ${heroes.join(" · ")}`;
 }
 
 /** One log entry in words (the text board's "Recent", the web's last rolls). A roll reads as its line does (arenaRollWords). */

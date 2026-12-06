@@ -371,7 +371,7 @@ async function realFlow() {
   if (!/^5 · 5 people, 0 agents$/.test(shown.days[1].at(-1).val)) throw new Error(`today's messages bar reads "${shown.days[1].at(-1).val}"`);
   if (shown.table["DMs"] !== String(n.dms.total)) throw new Error(`table: ${JSON.stringify(shown.table)}`);
   if (!shown.text.includes("Days and hours are UTC.")) throw new Error("the page doesn't say days are UTC");
-  if (!shown.operators || JSON.stringify(shown.nav) !== JSON.stringify(["◀ PROFILE", "INVITES", "REPORTS", "AGENTS"])) throw new Error(`admin's nav ${shown.nav} / operators ${shown.operators}`);
+  if (!shown.operators || JSON.stringify(shown.nav) !== JSON.stringify(["◀ ADMIN", "PROFILE", "INVITES", "REPORTS", "AGENTS"])) throw new Error(`admin's nav ${shown.nav} / operators ${shown.operators}`);
   const body = JSON.stringify(o);
   for (const s of [adminEmail, plainEmail, "Numbers Admin", "Plain Member", r1.json.id, agent.json.agent.id, "127.0.0.1"]) if (body.includes(s)) throw new Error(`the answer holds ${s}`);
   await A.page.screenshot({ path: join(outDir, "operations-1440.png"), fullPage: true });

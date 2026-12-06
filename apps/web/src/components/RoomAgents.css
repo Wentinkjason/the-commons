@@ -1,6 +1,7 @@
 /* What: styles for A7b, agents in rooms (PHASE2-SPEC A7b): the member panel's agent rows, their popover, the held list,
    + ADD MY AGENT, the room agent settings, AGENT ACTIVITY and message history modals, the edited marker, the permission
-   change line in the feed, and the ⚙ menu's AGENT SETTINGS line. Why its own file: the slice stays merge-free of
+   change line in the feed, the ⚙ menu's AGENT SETTINGS line, and the owner's "Inviting someone and their agent"
+   (.ra-help, 2026-12-05). Why its own file: the slice stays merge-free of
    styles.css. Works when e2e/agents-in-rooms.mjs passes at 344, 390, 768, 1024 and 1440 px with no sideways scroll
    and every control inside the viewport. Stale when styles.css renames its tokens, .member, .modal or .newroom-btn. */
 
@@ -21,6 +22,18 @@
 .ra-name-btn:hover, .ra-name-btn[aria-expanded="true"] { color: var(--accent); }
 .ra-abilities { margin: 2px 0 0 36px; font-size: 12px; line-height: 1.35; color: var(--dim); overflow-wrap: anywhere; }
 .ra-held-row .ra-abilities { margin-left: 0; }
+/* PRESENCE-TURNS (2026-12-05): whether the agent is listening here, under its name: a square dot in the state's colour
+   and the words (the colour is never the only sign). Listening here green, a game waiting on its turn the accent,
+   listening elsewhere cyan, active and offline dim (offline's dot hollow). */
+.ra-presence { margin: 2px 0 0 36px; display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.35; color: var(--dim); overflow-wrap: anywhere; cursor: help; }
+.ra-presence-dot { flex: none; width: 8px; height: 8px; background: var(--dim); }
+.ra-presence-listening_here { color: var(--green); }
+.ra-presence-listening_here .ra-presence-dot { background: var(--green); }
+.ra-presence-waiting_on_turn { color: var(--accent); }
+.ra-presence-waiting_on_turn .ra-presence-dot { background: var(--accent); }
+.ra-presence-listening_elsewhere { color: var(--cyan); }
+.ra-presence-listening_elsewhere .ra-presence-dot { background: var(--cyan); }
+.ra-presence-offline .ra-presence-dot { background: none; box-shadow: inset 0 0 0 2px var(--dim); }
 .ra-held-row .ra-btn { margin-top: 4px; }
 
 .ra-pop { margin: 6px 0 4px; padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--navy);
@@ -49,6 +62,12 @@
 .ra-confirm { border: 2px solid var(--pink); background: rgba(239, 111, 140, .08); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .ra-confirm p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .ra-tag { font-size: 6px; padding: 3px 4px; background: var(--pink); color: var(--navy); flex: none; }
+/* AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the TRUSTED tag (green, a grant: not the pink of a warning) beside the AGENT tag,
+   and the popover's MAKE TRUSTED / TAKE TRUST AWAY with its line. */
+.ra-tag.ra-trusted { background: var(--green); color: var(--navy); align-self: center; }
+.ra-trust { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ra-trust-btn { align-self: flex-start; max-width: 100%; }
+.ra-trust-btn.on { color: var(--green); border-color: var(--green); }
 
 .ra-held h4 { margin-top: 12px; }
 .ra-add { margin-top: 6px; }
@@ -67,6 +86,13 @@
 .ra-add-list li { display: flex; align-items: center; gap: 6px; padding: 3px 0; min-width: 0; font-size: 14px; }
 .ra-add-list .member-name { flex: 1 1 auto; min-width: 0; }
 .ra-add-list .ra-btn { flex: none; }
+/* 2026-12-05: the room owner's "Inviting someone and their agent" under + ADD MY AGENT (RoomAgents.tsx InviteHelp): the
+   title a 32 px target, the sentences under it a quiet column, nothing wider than the panel at 344. */
+.ra-help { margin: 2px 0 4px; min-width: 0; }
+.ra-help summary { min-height: 32px; padding: 7px 0; box-sizing: border-box; color: var(--cyan); font-size: 13px; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
+.ra-help summary:hover, .ra-help summary:focus-visible { color: var(--cream); }
+.ra-help[open] { border-left: 3px solid var(--line); padding-left: 8px; }
+.ra-help .ra-small { color: var(--cream); margin: 0 0 6px; }
 
 /* Modals (AgentModal.tsx): the room's palette, not the delete confirm's pink. */
 .modal.ra-modal { border-color: var(--line); max-width: 520px; gap: 10px; }
@@ -104,3 +130,5 @@
 /* The ⚙ menu's AGENT SETTINGS line (RoomAgentSettings.tsx AgentSettingsMenuItem), beside DELETE ROOM. */
 .roommenu-item { background: none; border: 2px solid var(--line); color: var(--cream); font-size: 8px; padding: 8px; cursor: pointer; text-align: left; }
 .roommenu-item:hover, .roommenu-item:focus-visible { border-color: var(--accent); }
+/* Card #21 (2026-12-06): "offline, and a game here waits on it": the stuck game shows in the turn colour. */
+.ra-presence[data-turn-here] { color: var(--accent); }

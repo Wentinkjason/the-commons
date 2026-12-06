@@ -25,6 +25,8 @@
 // public bylines (owner decision 2), so the line shows on a closed card too.
 // Owner decision 2026-12-04 item 7: a person's card (not mine, not an agent's) ends with BLOCK / UNBLOCK (BlockButton.tsx),
 // shown whether or not their page is mine to open (someone who DMs me may keep their page to room-mates).
+// Honors (2026-12-05, Honors.tsx): under the name, the founding badge and any one-of-a-kind title, once the page answered
+// (a closed card learns nothing new, so it shows none); the day each was granted is in its tooltip and its spoken words.
 // What makes it stale: a new place that draws a name (give it a NameCardButton, unless the name already has an action).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -37,6 +39,7 @@ import { cardLines, profilePath, type CardSubject } from "./name-card";
 import { ModButtons } from "./ModControls";
 import type { ModTarget } from "./mod-rules";
 import { BlockButton } from "./BlockButton";
+import { HonorBadges } from "./Honors";
 import "./Profiles.css";
 
 export type { CardSubject } from "./name-card";
@@ -153,6 +156,7 @@ function NameCard({ who, onClose, mod }: { who: CardSubject; onClose: () => void
           <div className="namecard-who">
             <h2 id={titleId} className="namecard-name">{page?.name ?? who.name}</h2>
             {who.isAgent && <span className="namecard-tagrow"><AgentBadge who={who} showOwner={false} focusable={false} /></span>}
+            {page && <HonorBadges type={who.type} honors={page} />}
           </div>
           <button type="button" ref={closeBtn} className="iconbtn namecard-close" onClick={onClose} aria-label="Close">✕</button>
         </div>

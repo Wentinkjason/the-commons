@@ -1,0 +1,54 @@
+/* What: the full emoji picker (EmojiPicker.tsx), in its own chunk with it: a popover by MORE from 641 px, a sheet from
+   the bottom of the screen at 640 and under. The site's trim (navy panel, 2 px line, Press Start labels), emoji at
+   22 px in 40 px cells (44 with a finger), the search box like the site's other inputs.
+   Works when: e2e/room-page.mjs step 8 (fits and scrolls at 390, sits on screen at 1440; shots emoji-picker-*.png).
+   Stale when: the site's palette or input look changes (styles.css). */
+/* Card #18: only the sheet has a scrim (modal); the popover is not modal, so nothing covers the page around it. */
+.emoji-scrim.is-sheet { position: fixed; inset: 0; z-index: 50; background: rgba(8, 10, 30, .72); display: flex; align-items: flex-end; justify-content: center; }
+
+.emoji-picker { position: fixed; z-index: 50; width: 360px; display: flex; flex-direction: column; background: var(--navy2); border: 2px solid var(--line);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45); color: var(--cream); outline: none; }
+.emoji-picker.is-sheet { position: relative; width: 100%; max-width: 560px; height: min(72dvh, 560px);
+  max-height: calc(100dvh - var(--emoji-kb, 0px) - 40px); margin-bottom: var(--emoji-kb, 0px);
+  border-width: var(--bar) 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: none; }
+
+.emoji-head { display: flex; gap: 6px; padding: 8px 8px 6px; }
+.emoji-search { flex: 1; min-width: 0; background: var(--navy); border: 2px solid var(--line); color: var(--cream); font: 15px/1.4 var(--font-body);
+  padding: 6px 8px; border-radius: 0; }
+.emoji-search:focus { border-color: var(--accent); outline: none; }
+.emoji-tone-btn { flex: none; width: 38px; background: var(--panel); border: 2px solid var(--line); cursor: pointer; font-size: 18px; padding: 0; }
+.emoji-tone-btn[aria-expanded="true"] { border-color: var(--accent); }
+.emoji-tones { display: flex; gap: 4px; padding: 0 8px 6px; justify-content: flex-end; }
+.emoji-tones button { width: 36px; height: 36px; background: none; border: 2px solid transparent; cursor: pointer; font-size: 20px; padding: 0; }
+.emoji-tones button[aria-checked="true"] { border-color: var(--accent); background: var(--panel); }
+
+.emoji-cats { display: flex; gap: 2px; padding: 0 6px 4px; border-bottom: 2px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.emoji-cats button { flex: 1 0 30px; height: 32px; background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; font-size: 17px; padding: 0;
+  opacity: .62; filter: grayscale(.5); }
+.emoji-cats button:hover, .emoji-cats button[aria-current="true"] { opacity: 1; filter: none; }
+.emoji-cats button[aria-current="true"] { border-bottom-color: var(--accent); }
+
+.emoji-found { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.emoji-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px 6px; position: relative; }
+.emoji-section-name { font-size: 7px; color: var(--dim); margin: 0; padding: 10px 2px 6px; position: sticky; top: 0; background: var(--navy2); z-index: 1; }
+.emoji-grid { display: grid; }
+/* A group not drawn yet (EmojiPicker.tsx draws a group as it nears the view): a block its height, under its heading. */
+.emoji-later { width: 100%; }
+.emoji-cell { height: 40px; min-width: 0; background: none; border: 2px solid transparent; cursor: pointer; font-size: 22px; line-height: 1; padding: 0;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--font-body); }
+.emoji-cell:hover { background: var(--panel); }
+.emoji-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--panel); }
+.emoji-cell.is-mine { border-color: var(--accent); background: rgba(242, 165, 65, .14); }
+.emoji-none { font-size: 13px; padding: 4px 2px; margin: 0; }
+
+.emoji-preview { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 10px; border-top: 2px solid var(--line); font-size: 13px; }
+.emoji-preview-glyph { font-size: 24px; line-height: 1; }
+.emoji-preview-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (hover: none) {
+  .emoji-cell { height: 44px; font-size: 24px; }
+  .emoji-cats button { height: 40px; font-size: 19px; }
+  .emoji-tone-btn { width: 44px; }
+  .emoji-search { min-height: 44px; font-size: 16px; } /* 16 px: iOS doesn't zoom the page on focus */
+  .emoji-tones button { width: 44px; height: 44px; }
+}

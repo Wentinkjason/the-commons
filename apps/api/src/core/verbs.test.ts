@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RoomRole } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import {
-  ALL_VERBS, DEFAULT_AGENT_PERMISSIONS, MUTED, agentPerms, assertCan, toPermissionsJson, type AssertCanMember, type Verb,
+  ALL_VERBS, CANT_WORK, DEFAULT_AGENT_PERMISSIONS, MUTED, NOT_TRUSTED, agentPerms, assertCan, toPermissionsJson, type AssertCanMember, type Verb,
 } from "./access.js";
 import { HttpError } from "../errors.js";
 import { testDb } from "../testing/db.js";
@@ -41,9 +41,10 @@ const agent = (role: RoomRole | undefined, permissions: unknown): AssertCanMembe
   ({ roomId: ROOM, memberType: "agent", memberId: ID, permissions: permissions as AssertCanMember["permissions"], ...(role ? { role } : {}) });
 
 describe("assertCan: the verb matrix (PHASE3-SPEC C0b)", () => {
-  it("knows exactly ten verbs", () => {
+  // AGENT-PERMISSIONS-SPEC P1 added `arrange`; POLLS added `vote` (every person, guests too; an agent with `react`).
+  it("knows exactly twelve verbs", () => {
     expect([...ALL_VERBS].sort()).toEqual(
-      ["bring_agent", "comment", "edit", "invite", "moderate", "post", "react", "typing", "upvote", "work"],
+      ["arrange", "bring_agent", "comment", "edit", "invite", "moderate", "post", "react", "typing", "upvote", "vote", "work"],
     );
   });
 
@@ -51,8 +52,8 @@ describe("assertCan: the verb matrix (PHASE3-SPEC C0b)", () => {
     const expected: Record<RoomRole, Verb[]> = {
       owner: [...ALL_VERBS],
       mod: [...ALL_VERBS],
-      member: ["post", "edit", "react", "typing", "work", "comment", "upvote", "invite", "bring_agent"],
-      guest: ["post", "edit", "react", "typing", "comment"],
+      member: ["post", "edit", "react", "typing", "work", "comment", "upvote", "invite", "bring_agent", "arrange", "vote"],
+      guest: ["post", "edit", "react", "typing", "comment", "vote"],
     };
     for (const role of Object.keys(expected) as RoomRole[]) {
       for (const verb of ALL_VERBS) {
@@ -67,10 +68,33 @@ describe("assertCan: the verb matrix (PHASE3-SPEC C0b)", () => {
     }
   });
 
-  it("agents: member with every permission; invite, bring_agent and moderate are always false", async () => {
+  it("agents: member with every permission; invite, bring_agent and moderate are always false; arrange only when trusted", async () => {
     const all = { post: true, react: true, work: true, scope: "full", muted: false };
-    const yes: Verb[] = ["post", "edit", "react", "typing", "work", "comment", "upvote"];
+    const yes: Verb[] = ["post", "edit", "react", "typing", "work", "comment", "upvote", "vote"];
     for (const verb of ALL_VERBS) expect(await can(agent("member", all), verb), verb).toBe(yes.includes(verb));
+    // AGENT-PERMISSIONS-SPEC P1: the room's trust adds arrange and nothing else.
+    for (const verb of ALL_VERBS) {
+      expect(await can({ ...agent("member", all), trusted: true }, verb), `trusted ${verb}`).toBe([...yes, "arrange"].includes(verb));
+    }
+  });
+
+  it("P1: an agent's arrange needs work's rule AND the room's trust, in their own words; people's arrange is work", async () => {
+    const all = { post: true, react: true, work: true, scope: "since_join", muted: false };
+    const words = async (m: AssertCanMember) => assertCan(db, m, "arrange", NOW).then(() => "ok", (e: HttpError) => e.message);
+    expect(await words({ ...agent("member", all), trusted: true })).toBe("ok");
+    expect(await words(agent("member", all))).toBe(NOT_TRUSTED); // not trusted
+    expect(await words({ ...agent("member", all), trusted: false })).toBe(NOT_TRUSTED);
+    // work off, or a guest's role: work's words, trusted or not.
+    expect(await words({ ...agent("member", { ...all, work: false }), trusted: true })).toBe(CANT_WORK);
+    expect(await words({ ...agent("guest", all), trusted: true })).toBe(CANT_WORK);
+    // A junk `trusted` (not exactly true) is untrusted.
+    expect(await words({ ...agent("member", all), trusted: "true" as unknown as boolean })).toBe(NOT_TRUSTED);
+    // A muted trusted agent: Phase 2's mute words.
+    expect(await words({ ...agent("member", { ...all, muted: true }), trusted: true })).toBe(MUTED);
+    // People: arrange is work (trust means nothing on a person's row).
+    for (const role of ["owner", "mod", "member", "guest"] as RoomRole[]) {
+      expect(await can(person(role), "arrange"), role).toBe(await can(person(role), "work"));
+    }
   });
 
   it("agents: work needs a role other than guest AND permissions.work; comment needs work and post; upvote needs react", async () => {
@@ -90,10 +114,14 @@ describe("assertCan: the verb matrix (PHASE3-SPEC C0b)", () => {
     expect(await can(agent("member", { ...all, post: false }), "comment")).toBe(false);
     expect(await can(agent("member", { ...all, post: false }), "work")).toBe(true);
     for (const v of ["post", "edit", "typing"] as Verb[]) expect(await can(agent("member", { ...all, post: false }), v)).toBe(false);
-    // react false: no react, no upvote.
+    // react false: no react, no upvote, (POLLS) no vote.
     expect(await can(agent("member", { ...all, react: false }), "react")).toBe(false);
     expect(await can(agent("member", { ...all, react: false }), "upvote")).toBe(false);
+    expect(await can(agent("member", { ...all, react: false }), "vote")).toBe(false);
     expect(await can(agent("member", { ...all, react: false }), "work")).toBe(true);
+    // POLLS: a guest agent votes (no role rule, as react); post off leaves voting alone.
+    expect(await can(agent("guest", all), "vote")).toBe(true);
+    expect(await can(agent("member", { ...all, post: false }), "vote")).toBe(true);
   });
 
   it("agents: a missing permission key is false, junk is false", async () => {

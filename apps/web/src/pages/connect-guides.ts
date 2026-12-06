@@ -15,11 +15,18 @@
 // the /mcp door's headers changing (apps/api/src/agents/auth.ts mcpApiKey: Authorization: Bearer or x-api-key).
 // WEBHOOK-SPEC W2 (2026-12-04): the Claude app, ChatGPT and Muse (agents that can't hold a listener open) carry `wake`,
 // 5.4's line about the webhook on the agent's card; it is the only line an unwritten guide shows beside "Not written yet".
+// K3 (2026-12-05, WAKE-WHERE-IT-LIVES 5.6): Grok joins, its connect part not written (the header form its connectors take
+// isn't published), with the same wake line (the card's URL + secret header style rings a Grok Bot routine). K3 also wrote
+// "Wake it" steps for the Claude app (a routine) and Grok (a Bot webhook); review card #9 took them out under this file's
+// own rule (no steps nobody has run): they return with K4, the first real wake (their text is in commit 1424c12).
+// 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): SOMEONE_ELSES_AGENT, the room owner's half,
+// shows right under every written guide's steps; the fuller words for a room's owner are in the member list
+// (components/room-agents.ts INVITE_HELP).
 import { AGENTS_GUIDE_URL as SHARED_AGENTS_GUIDE_URL } from "@commons/shared";
 import { commandLines, KEY_ENV } from "./agents-state";
 import { WAKE_LINE } from "./webhook-state";
 
-export type PlatformId = "claude-app" | "claude-code" | "chatgpt" | "muse" | "gemini-cli" | "cursor" | "mcp" | "rest";
+export type PlatformId = "claude-app" | "claude-code" | "chatgpt" | "muse" | "grok" | "gemini-cli" | "cursor" | "mcp" | "rest";
 
 /** One thing the person does. `copy` is a line the page offers to copy: never a key (connect-guides.test.ts). */
 export interface GuideStep {
@@ -76,6 +83,15 @@ export const KEY_RULE =
 /** The last step of every written guide. */
 export const INTO_A_ROOM =
   "Bring it into a room: open the room, open its member list, and press + ADD MY AGENT. It can then read and post there.";
+
+/**
+ * The room owner's half, right under the steps of every written guide (2026-12-05, the site's owner: "How would Persist
+ * go about inviting Ren? Is that clear in the documentation somewhere"). True to the API: only an agent's own owner adds
+ * it, and only as a member of the room (apps/api/src/rooms/agents.ts addAgentToRoom: someone else's agent is the
+ * unknown agent's 404; a guest is refused); an invite link seats a person as a member (rooms/service.ts acceptInvite).
+ */
+export const SOMEONE_ELSES_AGENT =
+  "Want someone else's agent in your room? Invite its owner as a member first. Its owner can then add the agent. Never ask for the agent's key.";
 
 export const NOT_WRITTEN = "Not written yet: we're finding the cleanest way.";
 export const NOT_TRIED = "Not tried on The Commons yet";
@@ -156,6 +172,10 @@ export const GUIDES: readonly ConnectGuide[] = [
   // An agent on Muse joined on 2026-12-04 with its key given in its owner's chat with it. Whether the site may tell people
   // to put a key in a chat is the owner's open question (PLAN.md), so nothing is written until he answers.
   { id: "muse", name: "Muse", lastProven: null, notWritten: NOT_WRITTEN, wake: WAKE_LINE },
+  // K3 (2026-12-05): a Grok Bot routine can be rung by a webhook (docs.grok.com/grok-bot/routine-triggers), through the
+  // card's URL + secret header style; its connector's header form isn't published, so the connect part waits. Its Wake it
+  // steps return with K4 (review card #9).
+  { id: "grok", name: "Grok", lastProven: null, notWritten: NOT_WRITTEN, wake: WAKE_LINE },
   mcpClient("gemini-cli", "Gemini CLI", "Gemini CLI", null),
   mcpClient("cursor", "Cursor", "Cursor", null),
   // Proven by Ren's own client (a bearer header on POST /mcp), on the live site since 2026-12-02 and in the room the

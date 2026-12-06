@@ -13,7 +13,8 @@
 // and 1440 like the rest, each showing its still frame always (never the animation), each photographed at both widths
 // (art-<place>-<width>.png): the Library shelf's foot (under "Nothing published yet"), the GAMES lobby's foot (under
 // WATCH), the TABLETOP landing's foot once Avery has a table (with no picture under YOUR TABLES), the Flooded Hall's
-// cover in the arena lobby (right of its heading and words at 1440; at 390 not drawn and never fetched), a fight in the
+// cover in the arena lobby (since 2026-12-05 in its card on the map picker, right of the card's words at 1440, the only
+// card with one; at 390 not drawn and never fetched), a fight in the
 // table's story while the arena plays (the troll's still at 1440, the dragon at 390; it replaces the campfire live when
 // the arena starts with the story open, and the campfire comes back when the arena ends), and the profile card's cover
 // strip (cropped with object-fit cover at 50% 55%, the card's whole width, 170 px tall at 1440 and 120 at 390, where
@@ -104,7 +105,8 @@ const WHERE = {
   "library-foot": { img: ".library .lib-foot .scene img", box: ".lib-body", reveal: true, decorative: true, lazy: true },
   "games-foot": { img: ".games .games-foot .scene img", box: ".games .ws-body", reveal: true, decorative: true, lazy: true },
   "tables-foot": { img: ".tabletop .tables-foot .scene img", box: ".tabletop .ws-body", reveal: true, decorative: true, lazy: true },
-  "arena-cover": { img: ".arena-pane .arena-intro .scene img", box: ".arena-pane-body", hiddenBelow: 1024, holder: ".arena-pane .arena-intro", decorative: true },
+  // 2026-12-05 (the arena contest's map picker): the cover lives in the Flooded Hall's card, right of its words.
+  "arena-cover": { img: '.arena-pane .map-card[data-map="flooded-hall"] .scene img', box: '.arena-pane .map-card[data-map="flooded-hall"]', hiddenBelow: 1024, holder: '.arena-pane .map-card[data-map="flooded-hall"]', decorative: true },
   // The fight is the empty state's picture, as the campfire it replaces: its words are the registry's alt.
   "empty-fight": { img: '.story-pane .feed .empty-state[data-place="empty-fight"] .scene img', box: ".story-pane .feed", reveal: true },
   "profile-cover": { img: ".profile-cover .scene img", box: ".profile-box", crop: "50% 55%", decorative: true },
@@ -549,8 +551,10 @@ async function realFlow({ base }) {
     return m;
   }, shotsOf("tables-foot"));
 
-  // 3e. The Flooded Hall's cover in the arena lobby (no arena yet: ARENA from the switch). At 1440 right of the heading
-  // and its words, both to its left; at 390 not drawn and not fetched.
+  // 3e. The Flooded Hall's cover in the arena lobby (no arena yet: ARENA from the switch). Since 2026-12-05 (the arena
+  // contest's map picker) it sits in the Flooded Hall's map card: at 1440 right of the card's name, author and blurb,
+  // all three to its left; at 390 not drawn and not fetched.
+  const hall = '.arena-pane .map-card[data-map="flooded-hall"]';
   const arenaView = async () => {
     // The switch arrives with the table's view, which can land after the app is drawn (ship 35's walk, 2026-12-05: under
     // load it came ~1.5 s after gotoReady, and a one-instant look skipped the click and waited 15 s on a STORY page).
@@ -562,23 +566,26 @@ async function realFlow({ base }) {
     }, { timeout: T });
     const sw = await A.page.$('.table-switch button[data-view="arena"]');
     if (sw && (await sw.isVisible()) && (await sw.evaluate((b) => b.getAttribute("aria-pressed") !== "true"))) await sw.click();
-    await A.page.waitForSelector(".arena-pane .arena-intro", { visible: true });
+    await A.page.waitForSelector(hall, { visible: true });
   };
   await everyScene(A, "arena-cover", async (q, shoot) => {
     await gotoReady(A.page, `${base}/tabletop/${tid}?${q}`);
     await arenaView();
     const m = await measure(A.page, "arena-cover");
     if (!m.hidden) {
-      // The text itself (a Range over it): a block beside a float spans the float too; its lines are what wrap.
-      const words = await A.page.evaluate(() => [".arena-intro .arena-h", ".arena-intro .arena-blurb"].map((s) => {
+      // The text itself (a Range over it): its lines are what wrap.
+      const words = await A.page.evaluate((h) => [".map-name", ".map-by", ".map-blurb"].map((s) => {
         const range = document.createRange();
-        range.selectNodeContents(document.querySelector(s));
+        range.selectNodeContents(document.querySelector(`${h} ${s}`));
         const r = range.getBoundingClientRect();
         return { t: r.top, r: r.right };
-      }));
+      }), hall);
       for (const x of words) if (x.r > m.l + 0.5) throw new Error(`the Flooded Hall's words run under its cover: ${JSON.stringify({ words, cover: m })}`);
-      if (Math.abs(words[0].t - m.t) > 12) throw new Error(`the cover does not start beside the heading: ${JSON.stringify({ words, cover: m })}`);
-      if (m.box && m.r < m.box.r - 20) throw new Error(`the cover is not at the pane's right: ${JSON.stringify(m)}`);
+      if (Math.abs(words[0].t - m.t) > 12) throw new Error(`the cover does not start beside the map's name: ${JSON.stringify({ words, cover: m })}`);
+      if (m.box && m.r < m.box.r - 20) throw new Error(`the cover is not at the card's right: ${JSON.stringify(m)}`);
+      // Only the Flooded Hall's card has a cover (the contest's four have no art of their own: their small maps only).
+      const covers = await A.page.$$eval(".arena-pane .map-card", (els) => els.filter((e) => e.querySelector(".scene")).map((e) => e.dataset.map));
+      if (JSON.stringify(covers) !== JSON.stringify(["flooded-hall"])) throw new Error(`map cards with a cover: ${JSON.stringify(covers)}`);
     }
     if (shoot) await shoot();
     return m;

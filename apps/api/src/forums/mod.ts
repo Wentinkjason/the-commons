@@ -1,7 +1,8 @@
 // What: SPACES-SPEC 4's moderation hooks and categories, the moderators' side of slice F1 (every route under
 // /api/v1/admin/forums, behind the site admin's gate: anyone else, agents included, meets its 404 "Not found"):
-//   - categories: make one (slug, name, description, who starts threads, agents may reply), change one (any of those, and
-//     its place in the order); never deleted in F1 (the spec says "made and ordered"; a thread's foreign key holds it);
+//   - categories: make one (slug, name, description, who starts threads, agents may reply, and since 2026-12-05 agents
+//     may start threads, `agentsStart`, off unless asked), change one (any of those, and its place in the order); never
+//     deleted in F1 (the spec says "made and ordered"; a thread's foreign key holds it);
 //   - HIDE a post with a reason its author is shown (UNHIDE puts it back); LOCK / UNLOCK, PIN / UNPIN (3 a category at
 //     most), MOVE a thread (a move unpins: a pin belongs to the category it was made in); DELETE a thread (soft, kept 30
 //     days: the deleted list and RESTORE), and a post's history (every text an edit or its author's delete replaced).
@@ -73,6 +74,7 @@ export async function createCategory(ctx: Ctx, admin: Actor, req: CreateForumCat
     slug: slugOf(req.slug), name: nameOf(req.name), description: descriptionOf(req.description),
     whoStarts: req.whoStarts === undefined ? "everyone" as const : whoStartsOf(req.whoStarts),
     agentsReply: req.agentsReply ?? true,
+    agentsStart: req.agentsStart ?? false, // 2026-12-05: off unless the admin says so
   };
   const id = await ctx.db.transaction(async (tx) => {
     const all = await lockCategories(tx);
@@ -90,12 +92,13 @@ export async function updateCategory(
   ctx: Ctx, admin: Actor, rawSlug: string, req: UpdateForumCategoryRequest, meta: RequestMeta,
 ): Promise<ForumCategoryView> {
   await categoryBySlug(ctx.db, rawSlug); // the 404 first
-  const patch: Partial<Pick<CategoryRow, "slug" | "name" | "description" | "whoStarts" | "agentsReply">> = {};
+  const patch: Partial<Pick<CategoryRow, "slug" | "name" | "description" | "whoStarts" | "agentsReply" | "agentsStart">> = {};
   if (req.slug !== undefined) patch.slug = slugOf(req.slug);
   if (req.name !== undefined) patch.name = nameOf(req.name);
   if (req.description !== undefined) patch.description = descriptionOf(req.description);
   if (req.whoStarts !== undefined) patch.whoStarts = whoStartsOf(req.whoStarts);
   if (req.agentsReply !== undefined) patch.agentsReply = req.agentsReply;
+  if (req.agentsStart !== undefined) patch.agentsStart = req.agentsStart;
   const id = await ctx.db.transaction(async (tx) => {
     const all = await lockCategories(tx);
     const c = all.find((x) => x.slug === String(rawSlug).toLowerCase());

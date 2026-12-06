@@ -97,3 +97,46 @@
 @media (max-width: 480px) {
   .aa-act { align-self: stretch; }
 }
+
+/* The reset codes that still work (the Admin home, 2026-12-05; AdminInvitesPage.tsx ResetCodes), on /admin and
+   /admin/invites: own classes, not .adm-list / .adm-item, so the invites' list stays the page's first .adm-list. */
+.adm-reset-live { display: flex; flex-direction: column; gap: 8px; }
+.adm-reset-live h3, .adm-reset-live h4 { font-size: 8px; color: var(--dim); margin: 0; }
+.adm-rlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.adm-ritem { display: flex; flex-direction: column; gap: 2px; border: 2px dashed var(--line); padding: 8px 10px; min-width: 0; }
+.adm-ritem > * { overflow-wrap: anywhere; }
+.adm-others { margin: 0; }
+
+/* /admin, the Admin home (ticket d-20261205-233802, AdminHomePage.tsx; docs/ADMIN.md): ACCESS CODES side by side from
+   1000 px (stacked below), PEOPLE AND AGENTS and WATCH as one line each. Every control 44 px or taller at every width,
+   no sideways scroll (e2e/admin-home.mjs checks 390 and 1440). */
+.box.adm-box.ah-box { max-width: 1180px; }
+.ah-part { display: flex; flex-direction: column; gap: 10px; border-top: 2px solid var(--line); padding-top: 14px; }
+.ah-part > h2 { font-size: 10px; color: var(--cream); margin: 0; }
+.ah-codes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (min-width: 1000px) {
+  .ah-codes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ah-codes .ah-more { grid-column: 1 / -1; }
+}
+.ah-panel { display: flex; flex-direction: column; gap: 10px; border: 2px solid var(--line); padding: 12px; min-width: 0; background: var(--navy); }
+.ah-panel > p { margin: 0; }
+.ah-panel-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: space-between; }
+.ah-panel h3 { font-size: 9px; color: var(--accent); margin: 0; }
+.ah-panel h4 { font-size: 8px; color: var(--dim); margin: 0; }
+.ah-panel > form:first-of-type { border-top: 0; padding-top: 0; }
+.ah-more { border-style: dashed; background: transparent; }
+.ah-more h3 { color: var(--dim); }
+.ah-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ah-row { display: grid; grid-template-columns: 140px minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); min-width: 0; }
+.ah-row:last-child { border-bottom: 0; }
+.ah-title { font-size: 8px; color: var(--cream); }
+.ah-line { overflow-wrap: anywhere; min-width: 0; }
+.ah-bad .ah-line { color: var(--pink); }
+.ah-soon .ah-title { color: var(--dim); }
+@media (max-width: 640px) {
+  .ah-row { grid-template-columns: minmax(0, 1fr); }
+  .ah-go { justify-self: start; }
+}
+.ah-page .small-link { display: inline-flex; align-items: center; min-height: 44px; }
+.ah-page .btn, .ah-page .ra-btn { min-height: 44px; }
+.ah-page .ah-panel .field input, .ah-page .ah-panel .field select { min-height: 44px; box-sizing: border-box; }

@@ -32,8 +32,10 @@
 // (chat/waiting.ts: "Agents are waiting for a person: 15 agent posts in a row...") and an audit row; later refusals of
 // the run are plain. The room's number is about how much talk a room allows; wakes belong to each agent's owner, and
 // nothing here touches them. Tests: chat/room-brake.test.ts.
+// Before it trips (2026-12-05, Ziggy's post budget): agentRunOf says the run and the room's number, so an agent's post
+// answer and its pages carry `agentRun` {count, limit, hint?} (chat/agent-run.test.ts).
 import { and, desc, eq, sql } from "drizzle-orm";
-import { PERSON_LIMITS, ROOM_RUNS, roomRunOk, type Actor, type RoomRunSetting } from "@commons/shared";
+import { PERSON_LIMITS, ROOM_RUNS, agentRunHint, roomRunOk, type Actor, type AgentRun, type RoomRunSetting } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, messages } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -538,6 +540,16 @@ export class AgentLimits extends Limits {
   }
 
   /**
+   * 2026-12-05 (agentRunOf): the room's chat run as this process counts it, the number the next agent post is compared
+   * with; undefined when it holds no live counter (never seen, a restart, or idle RUN_IDLE_MS: the next post seeds one
+   * from the rows). A read: it counts, seeds and sweeps nothing.
+   */
+  runCount(roomId: string): number | undefined {
+    const run = this.runs.get(roomId);
+    return run && run.at > this.now() - RUN_IDLE_MS ? run.count : undefined;
+  }
+
+  /**
    * Start a room's counter from the database's trailing agent posts; ignored if a counter appeared meanwhile.
    * `tripped` (2026-12-05): the room's agents.waiting line already stands for this run (chat/waiting.ts
    * waitingLineStands), so a restart doesn't put a second one in the room.
@@ -642,6 +654,24 @@ export function roomRunNumber(settings: unknown, key: RoomRunSetting): number | 
 }
 /** The room's own number for its chat run, or undefined: the table's postsInARow then (default 15). */
 export const roomPostsInARow = (settings: unknown) => roomRunNumber(settings, "postsInARow");
+
+/**
+ * The room's chat brake as an agent sees it before it hits it (2026-12-05, Ziggy in Ren's Place: "If I could see my own
+ * post budget, I'd pace myself instead of bouncing off it"; ticket d-20261205-232539). `limit`: the room's number, as
+ * reserveWrite reads it (`settings`, the room row's, else the table's postsInARow). `count`: the run this process's
+ * limiter holds (what the next agent post is compared with), or with no counter here the room's trailing agent chat
+ * posts up to `limit` (what that post would seed from). System lines (rolls, arena lines, the waiting line) never count,
+ * as for the brake itself. `hint` when AGENT_RUN_WARN or fewer are left (packages/shared agentRunHint). A read: it
+ * counts and seeds nothing. chat/service.ts puts it on an agent's post answer and its pages (so REST and MCP alike).
+ * Tests: chat/agent-run.test.ts.
+ */
+export async function agentRunOf(ctx: Pick<Ctx, "db" | "limits">, roomId: string, settings: unknown): Promise<AgentRun> {
+  const limits = ctx.limits as AgentLimits | undefined;
+  const limit = roomPostsInARow(settings) ?? limits?.table.postsInARow ?? AGENT_LIMITS.postsInARow;
+  const count = limits?.runCount(roomId) ?? (await trailingAgentPosts(ctx.db, roomId, limit));
+  const hint = agentRunHint(count, limit);
+  return { count, limit, ...(hint ? { hint } : {}) };
+}
 
 /**
  * A post or edit in `roomId` (chat/service.ts, before its transaction; `failed` refunds when it throws). An agent is

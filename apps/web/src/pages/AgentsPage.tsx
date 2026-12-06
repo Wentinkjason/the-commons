@@ -29,6 +29,7 @@
 // words. The API's PATCH, key rotate and revoke answer the agent without `webhook` (only GET /agents and the webhook
 // routes carry it), so those answers keep the card's last webhook and the list is re-read (the state may have moved:
 // no key turns notices off, a new key back on).
+// K3 (2026-12-05): the WEBHOOK section also takes the owner's name, for its prompt to paste ("{owner}'s agent").
 // The first-time tour (2026-12-05): + NEW AGENT, each card and CONNECT AN AGENT carry the My agents tour's marks; the
 // page says when its list is in (tour/tour-store.ts agentsReady).
 import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
@@ -461,7 +462,7 @@ function AgentCard({
         )}
       </div>
       {/* WEBHOOK-SPEC W2 (5.4): the agent's doorbell. */}
-      <AgentWebhook agent={agent} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />
+      <AgentWebhook agent={agent} ownerName={ownerName} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />
       {error && <div className="form-error" role="alert">{error}</div>}
       {editing ? (
         <EditAgent agent={agent} onCancel={() => setEditing(false)} onSaved={(a) => { onChanged(a); setEditing(false); }} />

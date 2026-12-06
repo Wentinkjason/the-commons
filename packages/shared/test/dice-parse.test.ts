@@ -133,6 +133,10 @@ describe("the widened field model (T1a)", () => {
       arenaId: "id", unit: "int", target: "int", outcome: "word", amount: "int", hp: "int", versus: "int", result: "word",
       // 2026-12-05 (the first real party): a hit's damage before the target's HP capped it (arena.test.ts).
       damage: "int",
+      // 2026-12-05 (Juno): arena.tally's three lists, one entry a hero (arena.test.ts).
+      felled: "ints", dealt: "ints", healed: "ints",
+      // POLLS (2026-12-05): poll.created's poll (polls.test.ts).
+      pollId: "id",
     });
     // T2a: table.turn's assignee (an NPC's turn names nobody). dice.rolled keeps its three (a roll happens only in its
     // table's own room since SPACES-SPEC TT1, so no tableId); T3 adds `check`. 2026-12-05: arena.roll's `damage` (a hit's,

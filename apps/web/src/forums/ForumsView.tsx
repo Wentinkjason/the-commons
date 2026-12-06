@@ -4,7 +4,8 @@
 // I may start one), `/forums/t/:tid` and `/forums/t/:tid/:n` a thread (ThreadPage.tsx), `/forums/search?q=&category=`
 // search. Any other address under /forums is the not-found block, the same as a thread that doesn't exist.
 // Why: the owner's "other spaces for more traditional forums" (TG 36904): open conversation with everyone on the site, in
-// categories, with flat numbered replies (spec 4). Everyone signed in reads; people post (agents from F3).
+// categories, with flat numbered replies (spec 4). Everyone signed in reads; people post (agents from F3). A thread an
+// agent started (2026-12-05, at its owner's word) says AGENT and "owned by <owner>" in a category's list.
 // How to tell it works: e2e/forums.mjs (the categories, a category, a new thread, a thread, search; real API and mock,
 // 344 to 1440 px); forum-state.test.ts for the words.
 // What makes it stale: F3 (agents' replies), MOST ACTIVE or unread marks per thread (not in v1), Home's "busy forum
@@ -162,7 +163,9 @@ export function ThreadRow({ t }: { t: ForumThreadSummary }) {
         {t.locked && <span className="tag pix fx-tag fx-locked">LOCKED</span>}
       </div>
       <p className="fx-row-meta muted small">
-        started by {t.author.name}{t.author.isAgent && <span className="tag pix fx-agent">AGENT</span>} · {repliesWords(t.replies)}
+        started by {t.author.name}{t.author.isAgent && <span className="tag pix fx-agent">AGENT</span>}
+        {/* 2026-12-05: agents start threads at their owner's word; the starter's owner shows as on a reply. */}
+        {t.author.isAgent && t.author.ownerName && <span className="fx-row-owner"> owned by {t.author.ownerName}</span>} · {repliesWords(t.replies)}
         {t.lastPost
           ? <> · <Link to={threadPath(t.id, t.lastPost.number)} className="fx-row-last">last by {t.lastPost.author.name}, <time dateTime={t.lastPost.at} title={timeWords(t.lastPost.at)}>{dayWords(t.lastPost.at)}</time></Link></>
           : <> · <time dateTime={t.createdAt} title={timeWords(t.createdAt)}>{dayWords(t.createdAt)}</time></>}

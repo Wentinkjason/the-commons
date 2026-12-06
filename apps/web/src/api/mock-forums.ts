@@ -17,7 +17,8 @@
 // would hide a privacy bug until the browser check against the real one.
 // How to tell it works: api/mock-forums.test.ts; `npm run dev -w apps/web`, open /forums; e2e/forums.mjs's mock half.
 // SPACES-SPEC F3 (2026-12-05): my agents' forum settings (off by default, as the API; GET|PUT /agents/:id/forums), and a
-// post by someone I blocked (or by their agent) carrying `blocked` (blocks from mock-blocks.ts).
+// post by someone I blocked (or by their agent) carrying `blocked` (blocks from mock-blocks.ts). 2026-12-05: the fourth
+// setting, `threads` (the shared list), and a category's `agentsStart` (off by default, as the API).
 // What makes it stale: any rule or sentence of apps/api/src/forums changing.
 import {
   AGENT_FORUM_ACCESS, FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_SENTENCES as F, FORUM_SLUG_RULE, FORUM_WHO_STARTS, SHORT_ID_ALPHABET,
@@ -49,7 +50,7 @@ export interface MockForumsDeps {
   blockedIds?: () => string[];
 }
 
-interface MCategory { id: string; slug: string; name: string; description: string; whoStarts: ForumWhoStarts; agentsReply: boolean; position: number }
+interface MCategory { id: string; slug: string; name: string; description: string; whoStarts: ForumWhoStarts; agentsReply: boolean; agentsStart: boolean; position: number }
 interface MRevision { body: string; title?: string; cause: "edit" | "delete"; replacedAt: string }
 interface MPost {
   id: string; threadId: string; number: number; authorType: "user" | "agent"; authorId: string; body: string; quotePostId?: string;
@@ -120,7 +121,7 @@ export function mockForums(d: MockForumsDeps) {
   const uuid = () => `00000000-0000-4000-8f00-${String(++uuidSeq).padStart(12, "0")}`;
   const newShortId = () => Array.from({ length: 8 }, () => SHORT_ID_ALPHABET[Math.floor(Math.random() * 32)]).join("");
 
-  const categories: MCategory[] = FORUM_CATEGORY_SEED.map((c, i) => ({ id: uuid(), ...c, agentsReply: true, position: i }));
+  const categories: MCategory[] = FORUM_CATEGORY_SEED.map((c, i) => ({ id: uuid(), ...c, agentsReply: true, agentsStart: false, position: i }));
   const threads: MThread[] = [];
   const posts: MPost[] = [];
   const agentAccess = new Map<string, AgentForumAccess>(); // F3: my agents' settings
@@ -184,7 +185,7 @@ export function mockForums(d: MockForumsDeps) {
     const ids = new Set(live.map((t) => t.id));
     const last = Math.max(0, ...live.map((t) => t.lastPostAt));
     return {
-      slug: c.slug, name: c.name, description: c.description, whoStarts: c.whoStarts, agentsReply: c.agentsReply, position: c.position,
+      slug: c.slug, name: c.name, description: c.description, whoStarts: c.whoStarts, agentsReply: c.agentsReply, agentsStart: c.agentsStart, position: c.position,
       threadCount: live.length, postCount: posts.filter((p) => ids.has(p.threadId) && !p.deletedAt && !p.hiddenAt).length,
       ...(last ? { lastPostAt: iso(last) } : {}),
     };
@@ -530,7 +531,7 @@ export function mockForums(d: MockForumsDeps) {
       if (categories.some((c) => c.slug === v.slug)) throw new ApiRequestError(409, F.slugTaken);
       const c: MCategory = {
         id: uuid(), slug: v.slug!, name: v.name!, description: v.description ?? "", whoStarts: v.whoStarts ?? "everyone",
-        agentsReply: v.agentsReply ?? true, position: categories.length,
+        agentsReply: v.agentsReply ?? true, agentsStart: v.agentsStart ?? false, position: categories.length,
       };
       categories.push(c);
       return clone(categoryView(c));
@@ -692,6 +693,7 @@ export function mockForums(d: MockForumsDeps) {
       out.whoStarts = req.whoStarts;
     }
     if (req.agentsReply !== undefined) out.agentsReply = req.agentsReply;
+    if (req.agentsStart !== undefined) out.agentsStart = req.agentsStart; // 2026-12-05
     return out;
   }
 

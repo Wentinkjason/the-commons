@@ -1,6 +1,7 @@
 // What: HEX-ARENA-SPEC (docs/HEX-ARENA-SPEC.md; the research folder's people-and-agents-platform/HEX-ARENA-SPEC.md), the
 // hex arena at a table: GET /tables/:tid/arena (readArena: the arena, its text board, the legal moves and actions, the
-// reader's own hero), POST /tables/:tid/arena (startArenaAt: people only), POST /tables/:tid/arena/move (arenaMove),
+// reader's own hero), POST /tables/:tid/arena {map?} (startArenaAt: people only; since 2026-12-05 on any of the five
+// maps, packages/shared ARENA_MAP_KEYS, the Flooded Hall by default), POST /tables/:tid/arena/move (arenaMove),
 // POST /tables/:tid/arena/act (arenaAct: attack, heal or wait, then the monsters play), POST /tables/:tid/arena/end
 // (endArenaAt: people only), and the MCP tools get_arena, arena_move and arena_act (by the table's room). The game
 // itself is packages/shared arena.ts; this file only finds the arena, asks who may, runs the game, and writes.
@@ -22,19 +23,20 @@
 // started it. A paused table refuses MOVE, ACT and START (409, T2a's sentence); END works paused.
 // How it answers: T2a's common answers (401, 404 `Table not found`, 403 by the verb, 400 `Unknown field`, 429, the
 // paused 409), then ARENA_SENTENCES: 404 noArena; 409 running, fightRunning, noHeroes, over, moved; 403 startWho,
-// endWho, noHero, notYourTurn, onlyWait; 400 heroWord, hexShape, cantReach, actionWord, targetWhole, needTarget,
-// notInReach, clericOnly, healWho; 409 `The turn has already moved on.` (the play core). Each says what to do next.
+// endWho, noHero, notYourTurn, onlyWait; 400 mapWord (START's map, read before who may), heroWord, hexShape, cantReach,
+// actionWord, targetWhole, needTarget, notInReach, clericOnly, healWho; 409 `The turn has already moved on.` (the play
+// core). Each says what to do next.
 // Audit: arena.start, arena.move, arena.act, arena.end; target `table:<uuid>`; no names.
 // How to tell it works: tabletop/arena.test.ts (every answer, a whole game to a win and a loss over REST, live events,
 // lines, notices, an agent's text board and move), tabletop/arena-mcp.test.ts, core/lock-order.test.ts,
 // core/route-table.test.ts, rooms/delete-doors.test.ts.
-// What makes it stale: a second map or an editor (the map comes in the body), campaigns (an arena is a stage), T5 (an
-// agent GM: END and the GM's WAIT for agents), new actions.
+// What makes it stale: an editor or a level shelf (maps from the database, not ARENA_MAP_KEYS), the contest maps'
+// twists, campaigns (an arena is a stage), T5 (an agent GM: END and the GM's WAIT for agents), new actions.
 import { randomUUID } from "node:crypto";
 import {
-  ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, actHero, arenaLineSystems, arenaText, cloneArena, currentUnit, endArena, heroOf, isHeroKind,
-  legalFor, moveHero, startArena, type Actor, type ArenaAction, type ArenaLogEntry, type ArenaRead, type ArenaState, type Hex,
-  type HeroKind, type TableView,
+  ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, actHero, arenaLineSystems, arenaText, cloneArena, currentUnit, endArena,
+  heroOf, isArenaMapKey, isHeroKind, legalFor, moveHero, startArena, type Actor, type ArenaAction, type ArenaLogEntry, type ArenaMapKey,
+  type ArenaRead, type ArenaState, type Hex, type HeroKind, type TableView,
 } from "@commons/shared";
 import { tableArenas } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -114,9 +116,19 @@ function playingArena(w: Work): ArenaRow {
 
 // ---------------------------------------------------------------- START
 
-/** POST /tables/:tid/arena: start an arena with the first four seats that picked a hero (people only). */
-export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, meta: RequestMeta): Promise<TableView> {
-  return writeTable(ctx, actor, ref, "post", meta, () => null, async (w) => {
+/** START's `map` (2026-12-05): one of ARENA_MAP_KEYS; left out, the Flooded Hall; anything else (null too) 400 mapWord. */
+function mapOfBody(raw: unknown): ArenaMapKey {
+  if (raw === undefined) return DEFAULT_ARENA_MAP;
+  if (!isArenaMapKey(raw)) throw new HttpError(400, A.mapWord);
+  return raw;
+}
+
+/**
+ * POST /tables/:tid/arena {map?}: start an arena on `map` (default the Flooded Hall) with the first four seats that
+ * picked a hero (people only).
+ */
+export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: { map?: unknown }, meta: RequestMeta): Promise<TableView> {
+  return writeTable(ctx, actor, ref, "post", meta, () => ({ map: mapOfBody(body.map) }), async (w, p) => {
     const t = w.s.table;
     if (!seatFor(w.s, w.actor) && !manages(w)) throw new HttpError(403, A.startWho);
     assertPlaying(t);
@@ -126,7 +138,7 @@ export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, meta: 
     if (!heroes.length) throw new HttpError(409, A.noHeroes);
     const s = startArena(heroes.map((x) => ({
       kind: x.hero as HeroKind, name: x.characterName, member: { type: x.memberType, id: x.memberId },
-    })), playRandomInt);
+    })), playRandomInt, p.map);
     const at = stamp(w.ctx);
     const [row] = await w.tx.insert(tableArenas).values({
       id: randomUUID(), tableId: t.id, map: s.map, status: s.status, state: s, startedByType: w.actor.type, startedById: w.actor.id,

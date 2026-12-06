@@ -29,6 +29,7 @@ import { LoginLimiter } from "../accounts/rate-limit.js";
 import { PEOPLE_UNLIMITED } from "../testing/limits.js";
 import { WELCOME_OPENING, WELCOME_PARAGRAPHS } from "../mcp/routes.js";
 import { hereText } from "./arrival.js";
+import { injectPlayRandom } from "../play/random.js"; // PRESENCE-TURNS: the arena's dice
 
 let db: Db;
 let close: () => Promise<void>;
@@ -247,6 +248,59 @@ describe("whoami: waiting", () => {
     expect(off.waiting).toEqual([FORUMS_DOOR]);
     expect(off.waiting[0]).not.toHaveProperty("call");
     expect(JSON.stringify(off)).not.toContain(th.id);
+  });
+
+  it("PRESENCE-TURNS: every game where it's its turn comes first, each with its read call (an arena hero's, a table's fight, a chess move), newer than everything else or not", async () => {
+    const o = await person(app, unique("Mara"));
+    const q = [20, 15, 1, 1, 1, 1]; // the arena: Mara first, the agent's rogue second, then the monsters (1s: misses)
+    injectPlayRandom((n) => (n !== 20 && n !== 4 ? 0 : (q.length ? q.shift()! : 1) - 1));
+    try {
+      // An arena at one table: Mara passes, and it is the agent's hero's turn.
+      const arenaRoom = await tableWith(o, [], unique("Arena Table"));
+      const a = await agentOf(o, [arenaRoom]);
+      const arenaTid = ok<TableView>(await o.req("GET", `rooms/${arenaRoom}/table`)).id;
+      ok(await o.req("POST", `tables/${arenaTid}/seats`, { characterName: "Mara", hero: "knight" }), 201);
+      await tool(a.key, "take_seat", { roomId: arenaRoom, characterName: "Bolt" });
+      await tool(a.key, "choose_hero", { roomId: arenaRoom, hero: "rogue" });
+      tick();
+      ok(await o.req("POST", `tables/${arenaTid}/arena`), 201);
+      ok(await o.req("POST", `tables/${arenaTid}/arena/act`, { action: "wait", expectTurn: 1 }));
+      // A table's fight at another: the owner runs the turns on to the agent's seat.
+      tick();
+      const fightRoom = await tableWith(o, [], unique("Fight Table"));
+      await addTo(o, fightRoom, a);
+      const fightTid = ok<TableView>(await o.req("GET", `rooms/${fightRoom}/table`)).id;
+      ok(await o.req("POST", `tables/${fightTid}/seats`, { characterName: "Mara" }), 201);
+      await tool(a.key, "take_seat", { roomId: fightRoom, characterName: "Bram" });
+      let v = ok<TableView>(await o.req("POST", `tables/${fightTid}/initiative`, {}));
+      const mine = v.order.find((e) => e.member?.id === a.agent.id)!.id;
+      while (v.turn!.entryId !== mine) v = ok<TableView>(await o.req("POST", `tables/${fightTid}/turn/next`, { expectTurn: v.turn!.number }));
+      // A chess move: its owner took black, so it is white and to move.
+      tick();
+      ok(await o.req("PUT", `agents/${a.agent.id}/games`, { games: "rooms" }));
+      const m = ok<MatchView>(await o.req("POST", "matches", { game: "chess", opponent: { type: "agent", id: a.agent.id }, options: { color: "black" } }), 201);
+      await tool(a.key, "answer_challenge", { matchId: m.id, accept: true });
+      // And newer than all of them, a free seat at a third table: listed after the turns.
+      tick();
+      const seatRoom = await tableWith(o, [], unique("Free Table"));
+      await addTo(o, seatRoom, a);
+      const w = await whoami(a.key);
+      expect(kinds(w)).toEqual(["chess_move", "table_turn", "arena_turn", "table_seat", "forums_off"]);
+      expect(w.waiting.slice(0, 3)).toEqual([
+        { kind: "chess_move", text: "It's your move in a chess match; read the board with get_match, then make_move.", call: { tool: "get_match", args: { matchId: m.id } } },
+        { kind: "table_turn", text: "It's your turn at a table in a room you're in; read it with get_table, then end_turn when you're done.", call: { tool: "get_table", args: { roomId: fightRoom } } },
+        { kind: "arena_turn", text: "It's your hero's turn in an arena at a table in a room you're in; read it with get_arena, then arena_move and arena_act.", call: { tool: "get_arena", args: { roomId: arenaRoom } } },
+      ]);
+      // Played, a turn leaves the list.
+      const read = await tool<{ arena: { turn: { number: number } } }>(a.key, "get_arena", { roomId: arenaRoom });
+      await tool(a.key, "arena_act", { roomId: arenaRoom, action: "wait", expectTurn: read.arena.turn.number });
+      expect(kinds(await whoami(a.key))).toEqual(["chess_move", "table_turn", "table_seat", "forums_off"]);
+      // Another agent in the same rooms, seated nowhere: no turn of anyone else's is listed for it.
+      const other = await agentOf(o, [arenaRoom, fightRoom]);
+      for (const k of ["table_turn", "arena_turn", "chess_move"]) expect(kinds(await whoami(other.key))).not.toContain(k);
+    } finally {
+      injectPlayRandom(null);
+    }
   });
 
   it("at most 10, newest first; the forums' door last, in the tenth place", async () => {

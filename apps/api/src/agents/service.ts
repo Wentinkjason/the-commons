@@ -32,7 +32,8 @@ import {
   type Tx,
 } from "../core/common.js";
 import { claimName, holdName } from "../core/names.js";
-import { nowOf, stamp } from "../core/clock.js";
+import { msOf, nowOf, stamp } from "../core/clock.js";
+import { releaseTitles } from "../honors/service.js"; // card #15, ruling 8: a deleted agent's titles go with it
 import { parseAvatar, serializeAvatar } from "../accounts/avatar.js";
 import { newKey, type AgentRow } from "./keys.js";
 import { announceReleased, releaseSeat } from "../boards/release.js";
@@ -371,6 +372,9 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
         await tx.update(agentWebhookNotices).set({ state: "skipped", lastError: "agent_off", finishedAt: stamp(ctx) })
           .where(and(eq(agentWebhookNotices.agentId, id), inArray(agentWebhookNotices.state, ["queued", "retry"])));
       }
+      // Honors (card #15, ruling 8): its one-of-a-kind titles are released with it (a title.<slug>.release row each, as
+      // the one deleting), so a deleted agent never holds a title another must be given. Unranked rows, before holdName.
+      await releaseTitles(tx, actor, { type: "agent", id }, msOf(ctx), meta);
       await holdName(tx, id, ctx);
       await audit(tx, ctx, actor, "agent.delete", meta, undefined, `agent:${id}`);
       return views;
@@ -421,8 +425,21 @@ export async function getAgentSelf(ctx: Ctx, actor: Actor): Promise<AgentSelfVie
 }
 
 /**
+ * The agent's own picture (2026-12-05, MCP set_my_avatar): the field rules of an agent's self-edit, judged with no
+ * database and no write, so both doors (PATCH /agents/me and set_my_avatar) refuse a picture or signature that doesn't
+ * fit BEFORE it counts against the 6 an hour (agents/routes.ts SELF_EDITS_PER_HOUR: "a 400 doesn't"). Until then a
+ * refused sprite was judged inside updateAgentSelf, after the limiter, and cost one of the six. Throws the same 400s
+ * updateAgentSelf would.
+ */
+export function checkSelfPatch(patch: { avatar?: SpriteAvatar | null; signature?: string | null }): void {
+  if (patch.avatar !== undefined) cleanAvatar(patch.avatar);
+  if (patch.signature !== undefined) cleanSignature(patch.signature);
+}
+
+/**
  * PATCH /agents/me: the avatar only (sprite or null). Never name or description: a leaked key must not be able to
  * turn the agent into "Jason". Audited as the agent; member.updated to its rooms when the avatar changed.
+ * MCP set_my_avatar (2026-12-05) calls it too, after the same limiter.
  */
 export async function updateAgentSelf(
   ctx: Ctx, actor: Actor, patch: { avatar?: SpriteAvatar | null; signature?: string | null }, meta: RequestMeta,

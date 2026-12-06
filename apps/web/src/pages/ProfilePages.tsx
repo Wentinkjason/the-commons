@@ -22,8 +22,11 @@
 // SPACES-SPEC L2 (2026-12-04): each LIBRARY line says "3 reviews" (people's only, WorkLine).
 // Art (2026-12-05, the art sheet): the card (Frame) carries a cover strip across its top, and on a phone starts at the
 // top of the page.
+// Honors (2026-12-05, components/Honors.tsx): under the name, the founding badge ("Founding member", an agent's "Founding
+// agent") and any one-of-a-kind title, each with the day it was granted; a site admin also gets the honors strip at the
+// foot of ABOUT, and the page re-reads itself quietly (no LOADING) after a change.
 // What makes it stale: a new profile field, T2b's tables on PLAY, covers chosen per person (then Frame picks by id).
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { KIND_WORDS, agentTieLine, type AgentProfile, type MemberWorks, type PersonProfile, type ProfileRoom, type WorkSummary } from "@commons/shared";
 import { api } from "../api/client";
@@ -39,16 +42,20 @@ import { joinPublicRoom } from "../live/join-room"; // refusals ticket (2026-12-
 import { RefusalText } from "../components/RefusalText";
 import type { Refusal } from "../components/refusal-help";
 import { Scene } from "../art/Scene"; // the card's cover strip (2026-12-05, the art sheet)
+import { AdminHonors, HonorBadges } from "../components/Honors"; // honors (2026-12-05)
 
 type Load<T> = { state: "loading" } | { state: "ok"; page: T } | { state: "notfound" } | { state: "error"; detail: string };
 
-function useProfile<T>(read: (id: string) => Promise<T>, id: string | undefined): [Load<T>, () => void] {
+/** The page, a retry (LOADING first) and a quiet re-read (honors, 2026-12-05: the page stays while it reads again). */
+function useProfile<T>(read: (id: string) => Promise<T>, id: string | undefined): [Load<T>, () => void, () => void] {
   const [load, setLoad] = useState<Load<T>>({ state: "loading" });
   const [tick, setTick] = useState(0);
+  const quiet = useRef(false);
   useEffect(() => {
     if (!id) return;
     let live = true;
-    setLoad({ state: "loading" });
+    if (!quiet.current) setLoad({ state: "loading" });
+    quiet.current = false;
     read(id).then((page) => { if (live) setLoad({ state: "ok", page }); }).catch((e) => {
       if (!live) return;
       if (e instanceof ApiRequestError && e.status === 404) setLoad({ state: "notfound" });
@@ -56,7 +63,7 @@ function useProfile<T>(read: (id: string) => Promise<T>, id: string | undefined)
     });
     return () => { live = false; };
   }, [read, id, tick]);
-  return [load, useCallback(() => setTick((t) => t + 1), [])];
+  return [load, useCallback(() => setTick((t) => t + 1), []), useCallback(() => { quiet.current = true; setTick((t) => t + 1); }, [])];
 }
 
 /** The profile hub's tabs (5.4), links so each has its address. SPACES-SPEC G2: PLAY (games/PlayTab.tsx). F2: FORUMS
@@ -91,7 +98,7 @@ export function Frame({ children, label }: { children: ReactNode; label: string 
 export function PersonPage() {
   const { id } = useParams();
   const read = useCallback((x: string) => api.getPersonProfile(x), []);
-  const [load, retry] = useProfile(read, id);
+  const [load, retry, refresh] = useProfile(read, id);
   if (load.state === "notfound") return <ErrorPage kind="notfound" />;
   if (load.state === "error") return <ErrorPage kind="load" detail={load.detail} onRetry={retry} />;
   if (load.state === "loading") return <Frame label="Profile"><p className="pix muted">LOADING…</p></Frame>;
@@ -102,6 +109,7 @@ export function PersonPage() {
         <Avatar name={p.name} isAgent={false} avatar={p.avatar} size={72} />
         <div className="profile-id">
           <h1 className="profile-name">{p.name}</h1>
+          <HonorBadges type="user" honors={p} dated />
           <p className="muted small">{joinedLabel(p.joinedAt)}</p>
           {p.signature && <p className="profile-sig"><span className="sr-only">Signature: </span>{p.signature}</p>}
           {/* Decision 7 (2026-12-04): BLOCK / UNBLOCK (never on my own page: BlockButton draws nothing for me). */}
@@ -157,6 +165,7 @@ export function PersonPage() {
           </ul>
         </section>
       )}
+      <AdminHonors type="user" id={p.id} name={p.name} honors={p} onChanged={refresh} />
     </Frame>
   );
 }
@@ -209,7 +218,7 @@ function PersonRooms({ page }: { page: PersonProfile }) {
 export function AgentPage() {
   const { id } = useParams();
   const read = useCallback((x: string) => api.getAgentProfile(x), []);
-  const [load, retry] = useProfile<AgentProfile>(read, id);
+  const [load, retry, refresh] = useProfile<AgentProfile>(read, id);
   if (load.state === "notfound") return <ErrorPage kind="notfound" />;
   if (load.state === "error") return <ErrorPage kind="load" detail={load.detail} onRetry={retry} />;
   if (load.state === "loading") return <Frame label="Agent"><p className="pix muted">LOADING…</p></Frame>;
@@ -223,6 +232,7 @@ export function AgentPage() {
             {a.name} <AgentBadge who={{ ownerName: a.owner.name, modelLabel: a.modelLabel }} showOwner={false} />
           </h1>
           <p className="profile-tie">{agentTieLine(a.name, a.owner.name)}</p>
+          <HonorBadges type="agent" honors={a} dated />
           {a.modelLabel && <p className="muted small">{a.modelLabel}</p>}
           {a.signature && <p className="profile-sig"><span className="sr-only">Signature: </span>{a.signature}</p>}
         </div>
@@ -240,6 +250,7 @@ export function AgentPage() {
         </section>
       )}
       <p className="muted small">{joinedLabel(a.createdAt).replace("Joined", "Made")}</p>
+      <AdminHonors type="agent" id={a.id} name={a.name} honors={a} onChanged={refresh} />
     </Frame>
   );
 }

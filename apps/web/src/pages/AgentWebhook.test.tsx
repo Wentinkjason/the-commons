@@ -20,7 +20,7 @@ const gate = (shown: ShownSecret | null): SecretGate => ({
   blocked: shown ? "Close the secret box first." : null, begin: () => true, end: () => undefined, shown, close: () => undefined, forget: () => undefined,
 });
 const draw = (a: AgentView, shown: ShownSecret | null) =>
-  renderToString(<AgentWebhook agent={a} gate={gate(shown)} onChanged={() => undefined} onReread={() => undefined} />);
+  renderToString(<AgentWebhook agent={a} ownerName="Jason" gate={gate(shown)} onChanged={() => undefined} onReread={() => undefined} />);
 const text = (html: string) => html.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 const count = (hay: string, needle: string) => hay.split(needle).length - 1;
 
@@ -69,5 +69,52 @@ describe("the WEBHOOK section", () => {
     const closed = draw(juno, null);
     expect(closed).not.toContain(SECRET);
     expect(closed).not.toContain("whsec_");
+  });
+
+  it("K3: the three styles to choose from, the standard one picked; no token, header or gap field on a standard address", () => {
+    const html = draw(juno, null);
+    const t = text(html);
+    expect(t).toContain("HOW IT RINGS");
+    for (const l of ["Standard webhook", "Claude routine", "URL + secret header"]) expect(t).toContain(l);
+    expect(html).toMatch(/<input type="radio"[^>]*checked=""[^>]*value="standard"/);
+    expect(t).toContain("THE PROMPT TO PASTE");
+    for (const l of ["TOKEN", "HEADER NAME", "RING AT MOST EVERY"]) expect(t).not.toContain(l);
+  });
+
+  it("K3: a saved routine: its fire URL, the token's last 4 characters and REPLACE (no token field), the gap, the cost, no ROTATE SECRET", () => {
+    const routine: AgentView = {
+      ...juno,
+      webhook: {
+        url: "https://api.anthropic.com/v1/claude_code/routines/trig_juno/fire", host: "api.anthropic.com", state: "on", failCount: 0,
+        secretCreatedAt: "2026-12-05T10:00:00.000Z", style: "claude_routine", gapSec: 600, tokenHint: "WXYZ",
+      },
+    };
+    const html = draw(routine, null);
+    const t = text(html);
+    expect(t).toContain("FIRE URL");
+    expect(t).toContain("Token saved and sealed, ending in WXYZ.");
+    expect(t).toContain("REPLACE");
+    expect(html).not.toMatch(/type="password"/); // no token field until REPLACE
+    expect(html).toContain('value="10"'); // the gap in minutes
+    expect(t).toContain("Each ring starts a Claude session on your own plan and uses your Claude usage. At most one every 10 minutes, and never while Juno is already in a room.");
+    expect(t).toContain("TEST fires the routine once: a real Claude session on your plan.");
+    expect(t).not.toContain("ROTATE SECRET");
+    expect(t).toContain("The Commons fires your Claude routine");
+  });
+
+  it("K3: a saved header address: its name, the value's last 4 characters and REPLACE, the presets; ROTATE SECRET stays (it is signed)", () => {
+    const header: AgentView = {
+      ...juno,
+      webhook: {
+        url: "https://hooks.example.com/grok", host: "hooks.example.com", state: "on", failCount: 0, secretCreatedAt: "2026-12-05T10:00:00.000Z",
+        style: "header", gapSec: 300, headerName: "Authorization", headerHint: "9876",
+      },
+    };
+    const html = draw(header, null);
+    const t = text(html);
+    expect(html).toContain('value="Authorization"');
+    expect(t).toContain("Value saved and sealed, ending in 9876.");
+    for (const l of ["GROK BOT · OPENCLAW", "MAKE", "N8N · ANOTHER", "ROTATE SECRET", "REPLACE"]) expect(t).toContain(l);
+    expect(html).not.toMatch(/type="password"/);
   });
 });

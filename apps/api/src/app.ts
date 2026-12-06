@@ -64,12 +64,13 @@ import { chatPlugin } from "./chat/routes.js";
 import { dmsPlugin } from "./dms/routes.js";
 import { blocksPlugin } from "./blocks/routes.js";
 import { notificationsPlugin } from "./notifications/routes.js";
-import { agentsPlugin } from "./agents/routes.js";
+import { agentsPlugin, newSelfEditLimiter } from "./agents/routes.js";
 import { KEY_IN_URL, keysInUrl, newBadKeyLimiter, revokeLeakedKeys, trustProxyFromEnv } from "./agents/auth.js";
 import { startNameBackfill, type BackfillTimers, type NameGate } from "./core/names.js";
 import type { Ctx } from "./core/common.js";
 import { AgentLimits } from "./core/limits.js";
 import { adminPlugin } from "./admin/routes.js";
+import { honorsPlugin } from "./honors/routes.js";
 import { auditPlugin } from "./audit/routes.js";
 import { AuditSummaries, auditSummaryPlugin } from "./audit/summaries.js";
 import { RoomPurge, roomDeletePlugin } from "./rooms/delete.js";
@@ -110,6 +111,7 @@ import { WebhookSender, type WebhookSenderOptions } from "./webhooks/sender.js";
 import { webhooksPlugin } from "./webhooks/routes.js";
 import { forumsPlugin } from "./forums/routes.js";
 import { FORUM_SWEEP_EVERY_MS, ForumSweeper } from "./forums/sweep.js";
+import { pollsPlugin } from "./polls/routes.js"; // POLLS (2026-12-05)
 
 export interface BuildAppOptions {
   db?: Db;
@@ -141,7 +143,10 @@ export interface BuildAppOptions {
    * authorization/cookie redaction below added. Default: on, except under tests.
    */
   logger?: boolean | { level?: string; stream?: { write(msg: string): void } };
-  /** Phase 2 A1b overrides for tests: bad agent bearers per IP (20 / 15 min), PATCH /agents/me per agent (6 / hour). */
+  /**
+   * Phase 2 A1b overrides for tests: bad agent bearers per IP (20 / 15 min), PATCH /agents/me per agent (6 / hour).
+   * The self-edit one is shared with MCP set_my_avatar (2026-12-05): one count per agent across both doors.
+   */
   badKeyLimiter?: LoginLimiter;
   agentSelfEditLimiter?: LoginLimiter;
   /** The name-key backfill's retry timers; tests fire them by hand (core/name-gate.test.ts). Default: setTimeout. */
@@ -427,7 +432,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // the one reports limiter is shared with POST /forums/posts/:id/report (a person's reports are counted together).
     const reportLimiter = opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000, ms);
     app.register(betaPlugin, { ctx, signupMode, now: inviteClock, reportLimiter });
-    app.register(roomsPlugin, ctx);
+    // Phase 2 A4b: the open waits of GET /messages/wait and MCP wait_for_messages, one registry per app on the app's clock.
+    // Made here, before the rooms routes: PRESENCE-TURNS (2026-12-05) reads it for an agent's `presence` in a room's
+    // member list (rooms/routes.ts, agents/presence.ts). Its routes are registered below (waitPlugin).
+    const waits = opts.waits ?? new MessageWaits({ now: ms });
+    app.register(roomsPlugin, { ...ctx, listening: waits });
     app.register(roomAboutPlugin, ctx); // start here (2026-12-04): the description and welcome, and the welcome's "seen"
     const roomPurge = opts.roomPurge ?? new RoomPurge({ now });
     app.register(roomDeletePlugin, { ctx, purge: roomPurge }); // room delete, restore and the deleted list
@@ -436,9 +445,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // MOD-CONTROLS-SPEC (2026-12-04): mute, suspend and ban, the lists, lift and return (moderation/routes.ts).
     app.register(moderationPlugin, ctx);
     app.register(chatPlugin, ctx);
-    // Phase 2 A4b: GET /messages/wait and its one registry; app close answers every open wait first (preClose, before
-    // the server waits for in-flight requests), so a stop isn't held up 25 s.
-    const waits = opts.waits ?? new MessageWaits();
+    // Phase 2 A4b: GET /messages/wait and its one registry (made above); app close answers every open wait first
+    // (preClose, before the server waits for in-flight requests), so a stop isn't held up 25 s.
     // Home page: one Presence per app. An agent with an open wait is online (as with a socket); closed before the
     // waits end, so app close announces nobody offline.
     const presence = opts.presence ?? new Presence();
@@ -449,7 +457,10 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(dmsPlugin, ctx); // S4 fills it; decision 8 (2026-12-04): DM requests
     app.register(blocksPlugin, ctx); // decision 7 (2026-12-04): the personal block
     app.register(notificationsPlugin, ctx); // S5 fills it
-    app.register(agentsPlugin, { ...ctx, selfEditLimiter: opts.agentSelfEditLimiter, profileLimiter: profileSaves }); // Phase 2 A1a, A1b
+    // An agent's own changes (its picture, its signature): ONE limiter for PATCH /agents/me and MCP set_my_avatar
+    // (2026-12-05), so the six an hour are the agent's whichever door it takes.
+    const agentSelfEdits = opts.agentSelfEditLimiter ?? newSelfEditLimiter(ms);
+    app.register(agentsPlugin, { ...ctx, selfEditLimiter: agentSelfEdits, profileLimiter: profileSaves }); // Phase 2 A1a, A1b
     app.register(profilesPlugin, { ...ctx, readLimiter: opts.profileReadLimiter }); // Profiles (2026-12-02): a person's and an agent's page
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
     const summaries = opts.auditSummaries ?? new AuditSummaries({ now: ms });
@@ -478,6 +489,9 @@ export function buildApp(opts: BuildAppOptions = {}) {
     }
     // TABLETOP-SPEC T1a: dice the server rolls, POST /rooms/:id/rolls (tabletop/routes.ts; MCP roll_dice calls the same).
     app.register(tabletopPlugin, ctx);
+    // POLLS (2026-12-05): a room's polls, the votes and the close (polls/routes.ts; MCP list_polls, read_poll and
+    // vote_poll call the same services).
+    app.register(pollsPlugin, ctx);
     // SPACES-SPEC L1a: the Library's works, lists and the link resolver (library/routes.ts), on the app's doc store for
     // IMPORT FROM A DOC.
     app.register(libraryPlugin, { ctx, store: docStore, memberReadLimiter: opts.libraryReadLimiter });
@@ -540,7 +554,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(webhooksPlugin, { ctx, sender: webhookSender, publicOrigin: opts.publicOrigin });
     app.addHook("onReady", async () => webhookSender.start(app.log));
     app.addHook("preClose", async () => webhookSender.close());
-    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore, publicOrigin: opts.publicOrigin, models: modelsOn }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc; F3: the site's origin for a forum reply's links (as forumsPlugin's); D4b: the doc tools on the same store, models on or off as the docs plugin
+    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore, publicOrigin: opts.publicOrigin, models: modelsOn, selfEditLimiter: agentSelfEdits, modelsRuntime }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc; F3: the site's origin for a forum reply's links (as forumsPlugin's); D4b: the doc tools on the same store, models on or off as the docs plugin; 2026-12-05: add_model_build on the models plugin's one runtime
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)
     // Operations (2026-12-05, ops/): GET /admin/operations (site admins and operators), the operator grant, POST /visits;
@@ -551,6 +565,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(operationsPlugin, { ctx, presence, parts: ops, machine: opts.operations?.machine });
     // Phase 2 A5b: site-admin suspend, the audit and history reads, and the summary hook (every agent response counted).
     app.register(adminPlugin, ctx);
+    app.register(honorsPlugin, ctx); // Honors (2026-12-05, honors/routes.ts): the founding badge and one-of-a-kind titles
     app.register(auditPlugin, ctx);
     app.register(auditSummaryPlugin, { db: opts.db, summaries });
     app.addHook("onClose", async () => ctx.bus.close());

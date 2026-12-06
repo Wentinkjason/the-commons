@@ -9,11 +9,14 @@
 // browser check can queue faces through `window.__commonsMockArena` (`queue(...faces)`, `rest(face)`) to reach a win or a
 // loss quickly; never in a real build (mock.ts is not in one: mock-off.ts).
 // How to tell it works: api/mock-arena.test.ts; e2e/arena.mjs's mock pass.
+// 2026-12-05 (the arena contest): START takes the map picked, read as the API reads it.
 // What makes it stale: the API's arena routes changing (tabletop/arena.ts), T2b's seat and GM controls on the mock.
 import {
-  ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, PLAY_SENTENCES, TABLE_SENTENCES as S, actHero, arenaLineSystems, arenaRollBody, arenaText,
-  arenaView, cloneArena, currentUnit, endArena, heroOf, hexDistance, isHeroKind, legalFor, moveHero, startArena, systemLineBody,
-  type ArenaActRequest, type ArenaMoveRequest, type ArenaRead, type ArenaState, type HeroKind, type RenameSeatRequest, type SeatMember,
+  ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, PLAY_SENTENCES, TABLE_SENTENCES as S, actHero, arenaLineSystems,
+  arenaRollBody, arenaTallyBody, arenaText, arenaView, cloneArena, currentUnit, endArena, heroOf, hexDistance, isArenaMapKey, isHeroKind, legalFor, moveHero,
+  startArena, systemLineBody,
+  type ArenaActRequest, type ArenaMapKey, type ArenaMoveRequest, type ArenaRead, type ArenaStartRequest, type ArenaState, type HeroKind,
+  type RenameSeatRequest, type SeatMember,
   type StoredSystemLine, type TableSeat, type TableView, type TakeSeatRequest,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
@@ -104,9 +107,12 @@ export function mockArena(deps: MockArenaDeps) {
     t.turnNumber += s.turns - before.turns + extra + (ended ? 1 : 0);
     t.arena!.state = s;
     if (ended) t.arena!.finishedAt = new Date().toISOString();
-    // 2026-12-05: a roll's body named from this arena, as the API's message views give every reader (arena-lines.ts).
+    // 2026-12-05: a roll's body (and the end's tally's) named from this arena, as the API's message views give every
+    // reader (arena-lines.ts).
     const lines = arenaLineSystems(tid, t.arena!.id, s, s.log.filter((e) => e.n >= before.seq)).map((system) => ({
-      system, body: system.kind === "arena.roll" ? arenaRollBody(system, s.units) : systemLineBody(system),
+      system,
+      body: system.kind === "arena.roll" ? arenaRollBody(system, s.units)
+        : system.kind === "arena.tally" ? arenaTallyBody(system, s.units) : systemLineBody(system),
     }));
     if (lines.length) deps.postLines(roomId, actor, lines);
     const v = changed(tid, roomId);
@@ -203,15 +209,22 @@ export function mockArena(deps: MockArenaDeps) {
         ...(legal ? { legal } : {}), ...(you !== undefined ? { you } : {}), yourTurn: !!legal && legal.unit === you,
       };
     },
-    async startArena(tid) {
+    async startArena(tid, req?: ArenaStartRequest) {
       await deps.wait(80);
       const { room, t } = find(tid);
+      // 2026-12-05: the map, as the API reads it (left out, the Flooded Hall; anything that isn't a map, 400 mapWord).
+      const raw: unknown = req?.map;
+      let map: ArenaMapKey = DEFAULT_ARENA_MAP;
+      if (raw !== undefined) {
+        if (!isArenaMapKey(raw)) throw bad(400, A.mapWord);
+        map = raw;
+      }
       const me = deps.me();
       if (!t.seats.some((x) => same(x.member, me)) && room.role !== "owner" && room.role !== "mod") throw bad(403, A.startWho);
       if (t.arena?.state.status === "playing") throw bad(409, A.running);
       const heroes = t.seats.filter((x) => x.hero).slice(0, ARENA_LIMITS.heroesMax);
       if (!heroes.length) throw bad(409, A.noHeroes);
-      const s = startArena(heroes.map((x) => ({ kind: x.hero!, name: x.characterName, member: { ...x.member } })), draw);
+      const s = startArena(heroes.map((x) => ({ kind: x.hero!, name: x.characterName, member: { ...x.member } })), draw, map);
       const key = tid.toUpperCase();
       stateOf(key).arena = { id: crypto.randomUUID(), state: s, startedBy: me, startedAt: new Date().toISOString() };
       const empty: ArenaState = { ...s, status: "playing", turns: 0, seq: 1 };

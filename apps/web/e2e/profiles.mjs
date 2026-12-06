@@ -10,6 +10,17 @@
 // public room, never the private one. At 344, 390, 768, 1024 and 1440 the page, the card and the editor fit (no
 // sideways scroll, every control on screen and at least 32 px tall, 44 for primary actions on a phone). Mock mode: Sam's
 // full page, Quinn's not-found page, an agent's page, a card from a message.
+// Honors (2026-12-05): with the API stopped, make-admin makes a fourth person (Dana) a site admin and the honors CLI
+// (`founding grant` by email and by agent:<id>, `title grant Architect agent:<id>` with --by) gives A the founding badge
+// and A's agent the founding badge and the Architect title; the API starts again on the same store. B sees "Founding
+// member" on A's card and page and "Founding agent" plus the framed "Architect" on the agent's card and page, each with
+// its day in its tooltip and its spoken words (and shown on a page); B's own page and the long-named agent's card show
+// none. Dana, the admin, takes A's badge back on A's page (asked first) and it is gone, moves Architect to A (card #15:
+// the API's 409 names the agent, the strip asks, MOVE IT HERE sends move: true) and back, grants the badge again; B sees
+// no admin strip, and B's PUT and the agent key's PUT on the admin route are 404 and 403. Each chip is a named img
+// (ruling 3) outside the name's heading; the founding badge's day is the day the member joined (ruling 7).
+// At 390 and 1440: founding-badge-{person,agent}-{page,card}-<w>.png (with --mockups in docs/mockups), and Dana's strip
+// at 390 (no sideways scroll, 44 px buttons).
 // Why: the slice's "done" is this check; the rules are unit-tested (packages/shared/test/profile.test.ts,
 // apps/api/src/profiles/profiles.test.ts, apps/web/src/pages/profile-edit.test.ts, components/name-card.test.ts).
 // How: like home.mjs it binds NO fixed port. The API (dev-server.ts on a fresh temp PGLITE_DIR) and `vite preview` take
@@ -156,17 +167,49 @@ const fieldByLabel = (page, label, tag) => page.evaluateHandle((l, t) => {
   return lab?.querySelector(t) ?? null;
 }, label, tag);
 
-async function startReal() {
-  const apiPort = await freePort();
-  const webPort = await freePort();
+/** The real API's port, store and process (honors: stopped for the CLIs, then started again on the same store and port). */
+const apiRun = { port: 0, env: {}, child: null };
+
+function spawnApi() {
   const child = spawn(process.execPath, ["--import", "tsx", "src/dev-server.ts"], {
-    cwd: apiDir, env: { ...process.env, PGLITE_DIR: tmp("pglite"), PORT: String(apiPort) }, stdio: ["ignore", "pipe", "pipe"],
+    cwd: apiDir, env: { ...process.env, ...apiRun.env }, stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
   child.stdout.on("data", (d) => { out += d; });
   child.stderr.on("data", (d) => { out += d; });
   child.on("exit", (code) => { if (code && !child.stopping) log(`api exited ${code}\n${out.slice(-2000)}`); });
   children.push(child);
+  apiRun.child = child;
+  return child;
+}
+
+function stopChild(c) {
+  c.stopping = true;
+  if (c.exitCode === null && c.pid) {
+    // Our own child by pid (never by name): /T takes tsx's node child with it.
+    if (process.platform === "win32") { try { execFileSync("taskkill", ["/pid", String(c.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* gone */ } }
+    else c.kill("SIGTERM");
+  }
+}
+
+/** One of the API's CLIs against the stopped API's store: { code, out, err }. */
+function cli(script, args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ["--import", "tsx", script, ...args], { cwd: apiDir, env: { ...process.env, ...apiRun.env }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("exit", (code) => resolve({ code, out, err }));
+  });
+}
+
+async function startReal() {
+  const apiPort = await freePort();
+  const webPort = await freePort();
+  apiRun.port = apiPort;
+  apiRun.env = { PGLITE_DIR: tmp("pglite"), PORT: String(apiPort) };
+  const child = spawnApi();
   const dist = tmp("dist-real");
   await build({ root: webDir, mode: "real", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // .env.real: VITE_MOCK=0
   const server = await preview({
@@ -240,6 +283,46 @@ async function openAgentCardFromMembers(page, name) {
   await btn.asElement().click();
 }
 
+/**
+ * Honors (2026-12-05): the badges under `root`, in order: each chip's words, its tooltip, and what a screen reader hears
+ * (card #15, ruling 3: the chip is role="img" named from the server's fields, outside the name's heading); the list is
+ * labelled "Honors", the chips are in the pixel font with a drawn mark, every badge lies within the screen's width, and
+ * with `shown` (a page) the day is shown beside each chip, hidden from a screen reader; on a card there is no day line.
+ */
+async function checkHonors(page, root, want, what, shown = false) {
+  const got = await page.$eval(root, (r, isShown) => {
+    const list = r.querySelector("ul.honors");
+    if (!list) return null;
+    return {
+      label: list.getAttribute("aria-label"),
+      inHeading: !!list.closest("h1, h2"),
+      items: [...list.querySelectorAll(":scope > li")].map((li) => {
+        const chip = li.querySelector(".honor-chip");
+        const day = li.querySelector(".honor-when");
+        const b = li.getBoundingClientRect();
+        return {
+          chip: chip?.textContent, tip: li.getAttribute("title"), said: chip?.getAttribute("aria-label"), role: chip?.getAttribute("role"),
+          mark: !!chip?.querySelector(".honor-mark"),
+          pix: chip ? getComputedStyle(chip).fontFamily.includes("Press Start 2P") : false,
+          day: isShown ? !!day && day.getBoundingClientRect().width > 0 && day.getAttribute("aria-hidden") === "true" : !day,
+          inside: b.left >= 0 && b.right <= innerWidth + 0.5,
+        };
+      }),
+    };
+  }, shown);
+  if (!got) throw new Error(`${what}: no honors list`);
+  if (got.label !== "Honors") throw new Error(`${what}: the list is labelled "${got.label}"`);
+  if (got.inHeading) throw new Error(`${what}: the badges are inside the name's heading`);
+  const plain = got.items.map(({ chip, tip, said }) => ({ chip, tip, said }));
+  if (JSON.stringify(plain) !== JSON.stringify(want)) throw new Error(`${what}: honors ${JSON.stringify(plain)}, want ${JSON.stringify(want)}`);
+  for (const i of got.items) {
+    if (!i.pix) throw new Error(`${what}: "${i.chip}" isn't in the pixel font`);
+    if (i.role !== "img" || !i.mark) throw new Error(`${what}: "${i.chip}" is role ${i.role}, mark ${i.mark} (want a named img with its drawn mark)`);
+    if (!i.day) throw new Error(`${what}: "${i.chip}" ${shown ? "has no visible day beside it (hidden from a screen reader)" : "shows a day line on a card"}`);
+    if (!i.inside) throw new Error(`${what}: "${i.chip}" runs off the screen`);
+  }
+}
+
 /** Focus the first AGENT tag under `root` (a tap does the same) and require no sideways scroll. */
 async function focusTagFits(page, root, what) {
   await page.$eval(`${root} .agent-tag`, (t) => t.focus());
@@ -267,7 +350,8 @@ async function realFlow(base) {
   ok(await api(B.page, "POST", `invites/${code}/accept`), "accept");
   const pub = ok(await api(A.page, "POST", "rooms", { name: publicName, visibility: "private" }), "public room");
   ok(await api(A.page, "PATCH", `rooms/${pub.id}`, { visibility: "public", confirm: true }), "make public");
-  const agent = ok(await api(A.page, "POST", "agents", { name: agentName, modelLabel: "Test Model" }), "agent").agent;
+  const agentMade = ok(await api(A.page, "POST", "agents", { name: agentName, modelLabel: "Test Model" }), "agent");
+  const agent = agentMade.agent;
   ok(await api(A.page, "POST", `rooms/${shared.id}/agents`, { agentId: agent.id }), "add agent");
   ok(await api(A.page, "PATCH", `agents/${agent.id}`, { signature: "Keeps the print queue." }), "agent signature");
   // A 39-character agent name: the member panel must wrap it, not cut it to "Supercali..." (review "person-on-a-phone").
@@ -336,6 +420,31 @@ async function realFlow(base) {
   if (saved.signature !== "Measure twice, print once.\nAsk me about tendons.") throw new Error(`signature saved: ${JSON.stringify(saved.signature)}`);
   log(`A's editor: a bad link refused on screen with no request; bio, 2-line signature and two links saved (moved with ▲ UP; sent ${Object.keys(sent).join(", ")})`);
 
+  // 1b. Honors (2026-12-05): the API stopped; Dana made a site admin; the honors CLI gives A the founding badge and A's
+  // agent the founding badge and the Architect title (as Dana: the store's one admin, then --by); the API back up.
+  const danaEmail = `dana-${stamp}@example.test`;
+  const D = await browserAt("d", { width: 1440, height: 900 });
+  await signup(D.page, base, `Dana${stamp}`, danaEmail);
+  // Every page leaves the site while the API is down (a poll through the proxy would be a 502 in the error log); each
+  // step below opens its page again.
+  for (const x of [A, B, C, D]) await x.page.goto("about:blank");
+  stopChild(apiRun.child);
+  await sleep(800);
+  const steps = [
+    ["src/cli/make-admin.ts", [danaEmail], /is now a site admin/],
+    ["src/cli/honors.ts", ["founding", "grant", `avery-${stamp}@example.test`], /is now a founding member/],
+    ["src/cli/honors.ts", ["founding", "grant", `agent:${agent.id}`], /is now a founding agent/],
+    ["src/cli/honors.ts", ["title", "grant", "Architect", `agent:${agent.id}`, "--by", danaEmail], /now holds Architect, a one-of-a-kind title/],
+  ];
+  for (const [script, args, want] of steps) {
+    const r = await cli(script, args);
+    if (r.code !== 0 || !want.test(r.out)) throw new Error(`${script} ${args.join(" ")}: exit ${r.code}\n${r.out}\n${r.err}`);
+  }
+  spawnApi();
+  await waitFor(`http://127.0.0.1:${apiRun.port}/api/v1/health`);
+  await waitFor(`${base}/api/v1/health`);
+  log(`honors CLI with the API stopped: Dana made an admin; A founding member; ${agentName} founding agent and Architect (as Dana, --by); API back up (pid ${apiRun.child.pid})`);
+
   // 2. B opens A's card from A's message, then the page.
   await gotoReady(B.page, `${base}/r/${shared.id}`);
   const card = await openCardFromMessage(B.page, names.A);
@@ -399,6 +508,51 @@ async function realFlow(base) {
   if (ownerHref !== `/u/${meA.id}`) throw new Error(`owned by links to ${ownerHref}`);
   log(`B: A's card from a message (signature, "${agentName}'s person"; Escape closed it, focus back on the name), A's page (links with real hosts, punycode kept, rel "${REL}", LIVE STREAM; the shared room SHARED), the agent's page "${tie}"`);
 
+  // 2b. Honors as B sees them: the words, the day in the tooltip and spoken (shown on a page), none where none was given.
+  const aSince = ok(await api(B.page, "GET", `users/${meA.id}/profile`), "A's page for B").foundingSince;
+  const agentPageApi = ok(await api(B.page, "GET", `agents/${agent.id}/profile`), "the agent's page for B");
+  if (!aSince || !agentPageApi.foundingSince || agentPageApi.titles?.[0]?.label !== "Architect") throw new Error(`honors in the API: ${aSince} ${JSON.stringify(agentPageApi)}`);
+  const dayOf = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); // the reader's own day: this machine's clock, as headless Chrome's
+  const personWant = (since) => [{ chip: "Founding member", tip: `Founding member since ${dayOf(since)}`, said: `Founding member since ${dayOf(since)}` }];
+  let wantPerson = personWant(aSince);
+  let wantAgent = [
+    { chip: "Founding agent", tip: `Founding agent since ${dayOf(agentPageApi.foundingSince)}`, said: `Founding agent since ${dayOf(agentPageApi.foundingSince)}` },
+    { chip: "Architect", tip: `Architect, a one-of-a-kind title, held since ${dayOf(agentPageApi.titles[0].since)}`, said: `Architect, a one-of-a-kind title, held since ${dayOf(agentPageApi.titles[0].since)}` },
+  ];
+  await gotoReady(B.page, `${base}/r/${shared.id}`);
+  await openCardFromMessage(B.page, names.A);
+  await checkHonors(B.page, "dialog.namecard[open] .namecard-who", wantPerson, "A's card");
+  await B.page.keyboard.press("Escape");
+  await B.page.waitForFunction(() => !document.querySelector("dialog.namecard[open]"), { timeout: T });
+  await openAgentCardFromMembers(B.page, agentName);
+  await checkAgentCard(B.page, "the agent's card with its honors", `${agentName} · ${names.A}'s agent`);
+  await checkHonors(B.page, "dialog.namecard[open] .namecard-who", wantAgent, "the agent's card");
+  const titleFramed = await B.page.$eval("dialog.namecard[open] .honor-title", (c) => getComputedStyle(c).borderTopWidth);
+  if (parseFloat(titleFramed) < 2) throw new Error(`the Architect chip has no frame (${titleFramed})`);
+  await B.page.keyboard.press("Escape");
+  await B.page.waitForFunction(() => !document.querySelector("dialog.namecard[open]"), { timeout: T });
+  await openAgentCardFromMembers(B.page, longAgentName);
+  await B.page.waitForSelector("dialog.namecard[open] .namecard-view");
+  if (await B.page.$("dialog.namecard[open] ul.honors")) throw new Error("the long-named agent's card shows honors it was never given");
+  await B.page.keyboard.press("Escape");
+  await B.page.waitForFunction(() => !document.querySelector("dialog.namecard[open]"), { timeout: T });
+  await gotoReady(B.page, `${base}/u/${meA.id}`);
+  await B.page.waitForSelector("main.profile-page .profile-id ul.honors");
+  await checkHonors(B.page, "main.profile-page .profile-id", wantPerson, "A's page", true);
+  await gotoReady(B.page, `${base}/agent/${agent.id}`);
+  await B.page.waitForSelector("main.profile-page .profile-id ul.honors");
+  await checkHonors(B.page, "main.profile-page .profile-id", wantAgent, "the agent's page", true);
+  if (await B.page.$(".honors-admin")) throw new Error("B (no admin) sees the honors strip");
+  const meB = ok(await api(B.page, "GET", "me"), "B /me");
+  await gotoReady(B.page, `${base}/u/${meB.id}`);
+  await B.page.waitForSelector("main.profile-page .profile-id");
+  if (await B.page.$("main.profile-page ul.honors")) throw new Error("B's own page shows honors B was never given");
+  const selfGrant = await api(B.page, "PUT", `admin/founding/user/${meB.id}`);
+  if (selfGrant.status !== 404) throw new Error(`B granting themselves: ${selfGrant.status}`);
+  const keyGrant = await fetch(`${base}/api/v1/admin/founding/agent/${agent.id}`, { method: "PUT", headers: { authorization: `Bearer ${agentMade.key}` } });
+  if (keyGrant.status !== 403) throw new Error(`the agent's key on the admin route: ${keyGrant.status}`);
+  log(`B: "Founding member" on A's card and page, "Founding agent" and the framed "Architect" on the agent's card and page, the day in each tooltip and spoken (shown on a page); none on B's page or the long-named agent's card; B's self-grant 404, the agent key 403`);
+
   // 3. C shares no room with A: A's page is the not-found page, the same as an id that doesn't exist.
   const missing = "00000000-0000-4000-8000-000000000000";
   await gotoReady(C.page, `${base}/u/${meA.id}`);
@@ -430,6 +584,64 @@ async function realFlow(base) {
   if (JSON.stringify(forCApi).includes(shared.id)) throw new Error("the private room's id reached C");
   log("C: the not-found page for A (the same as a missing id, page and API); after A chose everyone, A's page with the public room only");
 
+  // 4b. Honors: Dana, the site admin, on A's page (open to everyone signed in now): REMOVE FOUNDING asks first, then the
+  // badge is gone (page and API); GIVE TITLE moves Architect from the agent to A; then back, and the badge granted again.
+  const strip = async (label) => { await clickText(D.page, "main.profile-page .honors-admin button", label); };
+  const quietAfter = (sel, gone) => D.page.waitForFunction((s, g) => (g ? !document.querySelector(s) : !!document.querySelector(s)), { timeout: T }, sel, gone);
+  await gotoReady(D.page, `${base}/u/${meA.id}`);
+  await D.page.waitForSelector("main.profile-page .honors-admin");
+  await strip("REMOVE FOUNDING");
+  await D.page.waitForSelector(".honors-confirm");
+  await strip("YES, REMOVE");
+  await quietAfter("main.profile-page .profile-id .honor-founding", true);
+  if (ok(await api(D.page, "GET", `users/${meA.id}/profile`), "A after the removal").foundingSince) throw new Error("A's badge is still in the API after REMOVE");
+  const field = await D.page.$("main.profile-page .honors-give input");
+  await typeInto(D.page, field, "Architect");
+  const conflicts = [];
+  const onConflict = (r) => { if (r.status() === 409) conflicts.push(`${r.request().method()} ${new URL(r.url()).pathname}`); };
+  D.page.on("response", onConflict);
+  await strip("GIVE TITLE");
+  // Card #15, ruling 2: the agent holds it, so the API's 409 names the agent and the strip asks before it moves.
+  await D.page.waitForSelector("main.profile-page .honors-move");
+  D.page.off("response", onConflict);
+  // That one 409 is the designed answer (Chrome logs it as a failed load): exactly one, from the title grant, and only
+  // that one console line is taken out of Dana's error log; any other stays and fails the check.
+  if (JSON.stringify(conflicts) !== JSON.stringify(["POST /api/v1/admin/titles"])) throw new Error(`409s while giving a held title: ${JSON.stringify(conflicts)}`);
+  const line409 = "console: Failed to load resource: the server responded with a status of 409 (Conflict)";
+  for (let i = 0; i < 20 && !D.errors.includes(line409); i++) await sleep(100); // the console line can trail the response
+  const logged = D.errors.indexOf(line409);
+  if (logged < 0) throw new Error(`the held title's 409 isn't in Dana's log: ${JSON.stringify(D.errors)}`);
+  D.errors.splice(logged, 1);
+  const asked = await D.page.$eval(".honors-move", (m) => m.textContent);
+  if (!asked.includes(`Architect is held by ${agentName} (an agent)`)) throw new Error(`the move question: ${asked}`);
+  if ((await api(D.page, "GET", `agents/${agent.id}/profile`)).body.titles?.[0]?.label !== "Architect") throw new Error("Architect moved before the confirm");
+  await strip("MOVE IT HERE");
+  await quietAfter("main.profile-page .profile-id .honor-title", false);
+  const gaveTitle = await D.page.$eval(".honors-done", (p) => p.textContent);
+  if (!gaveTitle.includes("holds Architect now")) throw new Error(`after GIVE TITLE: ${gaveTitle}`);
+  if (ok(await api(D.page, "GET", `agents/${agent.id}/profile`), "the agent after the move").titles) throw new Error("Architect has two holders");
+  const D390 = { width: 390, height: 844 };
+  await D.page.setViewport(D390);
+  await noSidewaysScroll(D.page, "Dana's honors strip at 390");
+  await controlsFit(D.page, "main.profile-page .honors-admin", "Dana's honors strip at 390", "main.profile-page .honors-admin .btn");
+  await D.page.screenshot({ path: join(outDir, "founding-badge-admin-390.png"), fullPage: true });
+  await D.page.setViewport({ width: 1440, height: 900 });
+  await strip("TAKE BACK ARCHITECT");
+  await quietAfter("main.profile-page .profile-id .honor-title", true);
+  await strip("GRANT FOUNDING MEMBER");
+  await quietAfter("main.profile-page .profile-id .honor-founding", false);
+  await gotoReady(D.page, `${base}/agent/${agent.id}`);
+  await D.page.waitForSelector("main.profile-page .honors-admin");
+  await typeInto(D.page, await D.page.$("main.profile-page .honors-give input"), "Architect");
+  await strip("GIVE TITLE");
+  await quietAfter("main.profile-page .profile-id .honor-title", false);
+  const back = ok(await api(D.page, "GET", "admin/titles"), "the titles");
+  if (back.length !== 1 || back[0].holder.id !== agent.id) throw new Error(`titles after the round trip: ${JSON.stringify(back)}`);
+  // The badge and the title were given again: their days are read again for the widths below.
+  wantPerson = personWant(ok(await api(B.page, "GET", `users/${meA.id}/profile`), "A's page again").foundingSince);
+  wantAgent = [wantAgent[0], { ...wantAgent[1], tip: `Architect, a one-of-a-kind title, held since ${dayOf(back[0].since)}`, said: `Architect, a one-of-a-kind title, held since ${dayOf(back[0].since)}` }];
+  log("Dana (site admin): REMOVE FOUNDING asked first and the badge went (page and API); GIVE TITLE moved Architect to A and off the agent; TAKE BACK, GRANT FOUNDING MEMBER, and Architect back to the agent; the strip fits at 390");
+
   // 5. Five widths: A's page and the agent's page (B), the card from a message (B), the editor (A).
   for (const [w, h] of SIZES) {
     await B.page.setViewport({ width: w, height: h });
@@ -439,11 +651,17 @@ async function realFlow(base) {
     await noSidewaysScroll(B.page, `A's page at ${w}`);
     const n1 = await controlsFit(B.page, "main.profile-page", `A's page at ${w}`, "main.profile-page .profile-join");
     await B.page.screenshot({ path: join(outDir, `profile-${w}.png`), fullPage: true });
+    // Honors (2026-12-05): the badges on every width; shots of them at 390 and 1440 (the brief's two).
+    const badgeShots = w === 390 || w === 1440;
+    await checkHonors(B.page, "main.profile-page .profile-id", wantPerson, `A's page at ${w}`, true);
+    if (badgeShots) await B.page.screenshot({ path: join(outDir, `founding-badge-person-page-${w}.png`) });
     await focusTagFits(B.page, "main.profile-page .profile-agent", `A's page at ${w}`);
     await gotoReady(B.page, `${base}/agent/${agent.id}`);
     await B.page.waitForSelector(".profile-tie");
     await noSidewaysScroll(B.page, `the agent's page at ${w}`);
     await controlsFit(B.page, "main.profile-page", `the agent's page at ${w}`);
+    await checkHonors(B.page, "main.profile-page .profile-id", wantAgent, `the agent's page at ${w}`, true);
+    if (badgeShots) await B.page.screenshot({ path: join(outDir, `founding-badge-agent-page-${w}.png`) });
     await focusTagFits(B.page, "main.profile-page .profile-id", `the agent's page at ${w}`);
     await gotoReady(B.page, `${base}/r/${shared.id}`);
     await openCardFromMessage(B.page, names.A);
@@ -454,12 +672,16 @@ async function realFlow(base) {
     const cardAvatar = await B.page.$eval("dialog.namecard[open] .avatar", (a) => Math.round(a.getBoundingClientRect().width));
     if (cardAvatar !== 48) throw new Error(`the card from a message has a ${cardAvatar}px avatar at ${w} (the feed's CSS reached it)`);
     await B.page.screenshot({ path: join(outDir, `profile-card-${w}.png`) });
+    await checkHonors(B.page, "dialog.namecard[open] .namecard-who", wantPerson, `A's card at ${w}`);
+    if (badgeShots) await B.page.screenshot({ path: join(outDir, `founding-badge-person-card-${w}.png`) });
     await B.page.keyboard.press("Escape");
     // The agent's card from the member panel (a drawer below 1100), and on a phone the drawer's own rows.
     await openAgentCardFromMembers(B.page, agentName);
     await noSidewaysScroll(B.page, `the agent's card at ${w}`);
     await checkAgentCard(B.page, `the agent's card at ${w}`, `${agentName} · ${names.A}'s agent`);
     await controlsFit(B.page, "dialog.namecard[open]", `the agent's card at ${w}`, "dialog.namecard[open] .namecard-view");
+    await checkHonors(B.page, "dialog.namecard[open] .namecard-who", wantAgent, `the agent's card at ${w}`);
+    if (badgeShots) await B.page.screenshot({ path: join(outDir, `founding-badge-agent-card-${w}.png`) });
     await B.page.keyboard.press("Escape");
     await B.page.waitForFunction(() => !document.querySelector("dialog.namecard[open]"), { timeout: T });
     const longRow = await B.page.evaluate((n) => {
@@ -500,7 +722,7 @@ async function realFlow(base) {
   }
   log("a long unbroken name: the editor fits at 344, 390 and 768");
 
-  const errs = [...A.errors, ...B.errors, ...C.errors].filter((e) => !/404 \(Not Found\)|401 \(Unauthorized\)/.test(e));
+  const errs = [...A.errors, ...B.errors, ...C.errors, ...D.errors].filter((e) => !/404 \(Not Found\)|401 \(Unauthorized\)/.test(e));
   if (errs.length) throw new Error(`browser errors:\n${errs.join("\n")}`);
 }
 
@@ -531,11 +753,18 @@ async function mockFlow() {
   await gotoReady(M.page, `${base}/r/r_hand`);
   await openCardFromMessage(M.page, "Ren");
   await checkAgentCard(M.page, "mock Ren's card at 344", "Ren · Jason's agent", { sig: false });
+  // The founding badge says the day Ren was made (card #15, ruling 7): the mock makes Ren 30 days before it loads.
+  const renMade = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  await checkHonors(M.page, "dialog.namecard[open] .namecard-who", [
+    { chip: "Founding agent", tip: `Founding agent since ${renMade}`, said: `Founding agent since ${renMade}` },
+    { chip: "Architect", tip: "Architect, a one-of-a-kind title, held since Dec 5, 2026", said: "Architect, a one-of-a-kind title, held since Dec 5, 2026" },
+  ], "mock Ren's card at 344");
   await noSidewaysScroll(M.page, "mock Ren's card at 344");
   await M.page.keyboard.press("Escape");
   await gotoReady(M.page, `${base}/agent/a_nora`);
   await M.page.waitForSelector(".profile-owner a");
   await focusTagFits(M.page, "main.profile-page .profile-id", "mock Bolt's page at 344");
+  if (await M.page.$("main.profile-page ul.honors")) throw new Error("mock Bolt's page shows honors it was never given");
   if (M.errors.length) throw new Error(`mock browser errors:\n${M.errors.join("\n")}`);
   log("mock mode: Sam's full page (4 links, one LIVE STREAM, a punycode host kept), Quinn's not-found page, Bolt's page with its owner link, Sam's card from a message (\"Bolt's person\")");
 }
@@ -547,7 +776,7 @@ try {
   const { base } = await startReal();
   await realFlow(base);
   await mockFlow();
-  console.log("PROFILES PASS: A filled every field in the editor (a bad link refused on screen with no request; only changed fields sent); B opened A's card from a message (signature, the agent's tie, VIEW PROFILE; Escape closed it and focus returned) and A's page (each link's label with its real host, punycode kept, rel=\"noopener noreferrer nofollow ugc\", LIVE STREAM; the shared room SHARED; A's agent with \"{Agent} · {A}'s agent\"); C, who shares no room, got the not-found page, the same as a missing id; after A chose everyone C saw the page and the public room, never the private one; page, card and editor fit at 344, 390, 768, 1024 and 1440. Mock mode.");
+  console.log("PROFILES PASS: A filled every field in the editor (a bad link refused on screen with no request; only changed fields sent); B opened A's card from a message (signature, the agent's tie, VIEW PROFILE; Escape closed it and focus returned) and A's page (each link's label with its real host, punycode kept, rel=\"noopener noreferrer nofollow ugc\", LIVE STREAM; the shared room SHARED; A's agent with \"{Agent} · {A}'s agent\"); C, who shares no room, got the not-found page, the same as a missing id; after A chose everyone C saw the page and the public room, never the private one; page, card and editor fit at 344, 390, 768, 1024 and 1440. Honors: the CLI (API stopped) gave A \"Founding member\" and the agent \"Founding agent\" and \"Architect\", shown on cards and pages with their days, none where none was given; the site admin's strip removed, moved and gave them back; a person's self-grant 404, the agent key 403. Mock mode.");
 } catch (e) {
   failed = true;
   console.error("PROFILES FAIL:", e instanceof Error ? e.stack : e);

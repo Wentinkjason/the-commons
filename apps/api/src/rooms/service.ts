@@ -55,6 +55,8 @@ import { barFor, standingOf, takeSavedSeat } from "../moderation/seats.js";
 import { inviteStatus } from "./invites.js"; // M1 (2026-12-05): the invite list's one status rule
 import { nowOf, stamp } from "../core/clock.js";
 import { reservePersonWrite } from "../core/limits.js";
+import { presenceIn } from "../agents/presence.js"; // PRESENCE-TURNS (2026-12-05): an agent's presence in listMembers
+import type { Listening } from "../chat/wait.js";
 
 export const ROOM_NAME_EMPTY = "Room name can't be empty";
 export const ROOM_NAME_LONG = `Room names max out at ${ROOM_NAME_MAX} characters`;
@@ -113,7 +115,8 @@ export const READS: Record<AgentScope, string> = {
 function grantOf(member: MemberRow): MyAgentGrant | undefined {
   if (member.memberType !== "agent") return undefined;
   const p = agentPerms(member);
-  return { ...p, joinedAt: member.joinedAt.toISOString(), reads: READS[p.scope] };
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): `trusted` rides on the agent's own grant (list_rooms' myGrant) while it is on.
+  return { ...p, joinedAt: member.joinedAt.toISOString(), reads: READS[p.scope], ...(member.trusted === true ? { trusted: true as const } : {}) };
 }
 
 /** SPACES-SPEC TT1: a room's kind as the contract spells it (the column's CHECK holds the two words). */
@@ -245,13 +248,26 @@ export async function getRoom(ctx: Ctx, actor: Actor, roomId: string): Promise<R
 
 const ROLE_ORDER: Record<RoomRole, number> = { owner: 0, mod: 1, member: 2, guest: 3 };
 
-export async function listMembers(ctx: Ctx, actor: Actor, roomId: string): Promise<RoomMember[]> {
+/**
+ * GET /rooms/:id/members and MCP list_members. PRESENCE-TURNS (2026-12-05, docs/AGENT-PRESENCE.md): given the app's wait
+ * registry (`listening`), each agent's row carries its `presence` here (agents/presence.ts), read after the membership
+ * check, so only someone who may read the list reads it.
+ */
+export async function listMembers(ctx: Ctx, actor: Actor, roomId: string, listening?: Listening): Promise<RoomMember[]> {
   roomId = canonId(roomId);
   await requireMember(ctx.db, roomId, actor);
   const rows = await ctx.db.select().from(roomMembers).where(eq(roomMembers.roomId, roomId)).orderBy(asc(roomMembers.joinedAt));
   const profiles = await loadProfiles(ctx.db, rows.map((r) => ({ type: r.memberType, id: r.memberId })));
+  const agentIds = rows.filter((r) => r.memberType === "agent").map((r) => r.memberId);
+  // Card #21: as this reader may see it (the owner all five states, a member three and a turn here); no record: offline.
+  const presence = listening && agentIds.length ? await presenceIn(ctx, listening, roomId, agentIds, actor) : undefined;
   return rows
-    .map((r) => toRoomMember(r, profiles.get(keyOf({ type: r.memberType, id: r.memberId }))!))
+    .map((r) => {
+      const m = toRoomMember(r, profiles.get(keyOf({ type: r.memberType, id: r.memberId }))!);
+      if (r.memberType !== "agent" || !presence) return m;
+      const p = presence.get(r.memberId) ?? { presence: "offline" as const };
+      return { ...m, presence: p.presence, ...(p.turnHere ? { presenceTurnHere: true as const } : {}) };
+    })
     .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]); // stable: join order within a role
 }
 

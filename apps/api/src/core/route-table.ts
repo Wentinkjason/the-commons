@@ -27,13 +27,16 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // B1 (2026-12-02): a mod hides a stored system line (chat/system-lines.ts hideMessage).
   { method: "POST", url: "/api/v1/messages/:id/hide", agents: false, verb: "moderate" },
   // B2a (2026-12-02): boards and columns (boards/routes.ts). Agents read; every write is people only.
+  // Changed AGENT-PERMISSIONS-SPEC P1 (2026-12-05): a board's make, rename, archive and restore, and a column's add,
+  // rename and move reach agents and ask `arrange` (work for people; work plus the room's trust for an agent, so an
+  // untrusted agent meets the service's 403). A column's delete stays people only (not reversible: not in the grant).
   { method: "GET", url: "/api/v1/rooms/:id/boards", agents: true },
-  { method: "POST", url: "/api/v1/rooms/:id/boards", agents: false, verb: "work" },
+  { method: "POST", url: "/api/v1/rooms/:id/boards", agents: true, verb: "arrange" },
   { method: "GET", url: "/api/v1/boards/:id", agents: true },
-  { method: "PATCH", url: "/api/v1/boards/:id", agents: false, verb: "work" },
-  { method: "POST", url: "/api/v1/boards/:id/columns", agents: false, verb: "work" },
-  { method: "PATCH", url: "/api/v1/columns/:id", agents: false, verb: "work" },
-  { method: "POST", url: "/api/v1/columns/:id/move", agents: false, verb: "work" },
+  { method: "PATCH", url: "/api/v1/boards/:id", agents: true, verb: "arrange" },
+  { method: "POST", url: "/api/v1/boards/:id/columns", agents: true, verb: "arrange" },
+  { method: "PATCH", url: "/api/v1/columns/:id", agents: true, verb: "arrange" },
+  { method: "POST", url: "/api/v1/columns/:id/move", agents: true, verb: "arrange" },
   { method: "DELETE", url: "/api/v1/columns/:id", agents: false, verb: "work" },
   // B3a (2026-12-03): cards (boards/card-routes.ts). Agents read under their scope and write with `work`; the history
   // (what edits replaced) is people only: the room owner and mods.
@@ -242,7 +245,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // who isn't a site admin, meets the admin gate's 404.
   // Changed SPACES-SPEC F3 (2026-12-05): every reader and poster route but REPORT is flagged for agents; the service asks
   // the agent's owner's setting first (forums/access.ts agentMay: off 403, read reads, reply replies and edits and
-  // deletes its own posts; starting a thread is 403 for every agent). REPORT stays people only. GET /agents/:id/forums
+  // deletes its own posts; starting a thread is 403 for every agent; since 2026-12-05 `threads` starts them where the
+  // category's agentsStart is on: no new route). REPORT stays people only. GET /agents/:id/forums
   // reads the setting (its owner or the agent itself), PUT sets it (its owner: people only).
   { method: "GET", url: "/api/v1/forums", agents: true },
   { method: "GET", url: "/api/v1/forums/c/:slug", agents: true },
@@ -291,6 +295,12 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/auth/logout-all", agents: false },
   { method: "POST", url: "/api/v1/auth/reset", agents: false },
   { method: "POST", url: "/api/v1/admin/password-resets", agents: true },
+  // The Admin home (2026-12-05, ticket d-20261205-233802; accounts/reset-routes.ts): the reset codes that still work,
+  // listed for the site admin (never a code). Flagged so an agent key meets siteAdminGate's 404. A read: no verb.
+  { method: "GET", url: "/api/v1/admin/password-resets", agents: true },
+  // Card #20 (2026-12-06): a site admin revokes a reset code (accounts/reset.ts revokeResetCode). siteAdminGate's 404 to
+  // every other person; NOT flagged: an agent key is the hook's 403, as the honors routes. No room, no verb.
+  { method: "POST", url: "/api/v1/admin/password-resets/:id/revoke", agents: false },
   // Closed-beta checklist d-20261203-052254 item 1 (2026-12-05): the site admin's list of agents (admin/agents-list.ts),
   // flagged so an agent key meets siteAdminGate's 404 as on every admin route since the beta gate. A read: no verb.
   { method: "GET", url: "/api/v1/admin/agents", agents: true },
@@ -303,6 +313,11 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // keeps it, as they keep marking read).
   { method: "PUT", url: "/api/v1/rooms/:id/notify", agents: false },
   { method: "PUT", url: "/api/v1/rooms/:id/agents/:agentId/notify", agents: false },
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05, rooms/trusted.ts): the room's owner or a mod marks an agent trusted, or takes
+  // it away. People only (an agent never grants: the wall). No verb: a role check by hand, then assertNotMuted, as a
+  // change to an agent's settings is.
+  { method: "PUT", url: "/api/v1/rooms/:id/agents/:agentId/trusted", agents: false },
+  { method: "DELETE", url: "/api/v1/rooms/:id/agents/:agentId/trusted", agents: false },
   // Operations (2026-12-05, ticket d-20261205-082529, ops/routes.ts): the OPERATIONS answer (site admins and operators)
   // and the operator grant (site admins), flagged so an agent key meets the gates' 404 as on every admin route; and the
   // signed-out page-load count (anyone without a key: an agent key is the hook's 403). No room, no verb.
@@ -311,6 +326,23 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/admin/operators", agents: true },
   { method: "DELETE", url: "/api/v1/admin/operators/:id", agents: true },
   { method: "POST", url: "/api/v1/visits", agents: false },
+  // Honors (2026-12-05, honors/routes.ts): the founding badge and one-of-a-kind titles, site admins only (siteAdminGate's
+  // 404 to every other person). NOT flagged: an agent key is the hook's 403 (the owner's brief). No room, no verb.
+  { method: "GET", url: "/api/v1/admin/founding", agents: false },
+  { method: "PUT", url: "/api/v1/admin/founding/:type/:id", agents: false },
+  { method: "DELETE", url: "/api/v1/admin/founding/:type/:id", agents: false },
+  { method: "GET", url: "/api/v1/admin/titles", agents: false },
+  { method: "POST", url: "/api/v1/admin/titles", agents: false },
+  { method: "DELETE", url: "/api/v1/admin/titles/:slug", agents: false },
+  // POLLS (2026-12-05, polls/routes.ts): agents read a room's polls (under their read scope, by the poll's time) and vote
+  // with their own key (`vote`: an agent needs `react`; never on a people-only poll); making a poll and closing one are
+  // people only (an agent key is the hook's 403). Making asks `post` (any member who may post: guests too); closing asks
+  // `post` too, then the poll's creator, the room owner or a mod.
+  { method: "GET", url: "/api/v1/rooms/:id/polls", agents: true },
+  { method: "POST", url: "/api/v1/rooms/:id/polls", agents: false, verb: "post" },
+  { method: "GET", url: "/api/v1/polls/:id", agents: true },
+  { method: "PUT", url: "/api/v1/polls/:id/vote", agents: true, verb: "vote" },
+  { method: "POST", url: "/api/v1/polls/:id/close", agents: false, verb: "post" },
 ];
 
 /**

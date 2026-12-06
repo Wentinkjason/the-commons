@@ -51,6 +51,7 @@ import type {
 } from "@commons/shared";
 import { MAX_DISTINCT_REACTIONS, REACTION_CAP_SENTENCE, isDmRequested } from "@commons/shared";
 import { ACCOUNT_SENTENCES, PASSWORD_MIN } from "@commons/shared"; // the refusals ticket (2026-12-05): the API's sign-up and sign-in words
+import { TRUSTED_SENTENCES } from "@commons/shared"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): setAgentTrusted's refusals
 import type { CommonsApi, LiveHandler } from "./client";
 import { ApiRequestError } from "./errors";
 import { SAMPLE_SPRITES } from "../components/sprites";
@@ -80,6 +81,7 @@ import { mockAccount } from "./mock-account"; // decision 11 (2026-12-04)
 import { mockAdminAgents } from "./mock-admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
 import { mockTours } from "./mock-tours"; // the first-time tour (2026-12-05)
 import { mockOperations } from "./mock-operations"; // d-20261205-082529 (2026-12-05): OPERATIONS
+import { mockPolls } from "./mock-polls"; // POLLS (2026-12-05)
 import { mockForums } from "./mock-forums"; // SPACES-SPEC F2
 import { mockInviteStatus, mockInviteView, mockListInvites, mockNewInvite, mockRevokeInvite, type MockInvite } from "./mock-invites"; // PHASE3-SPEC M1
 
@@ -113,15 +115,18 @@ const P: Record<string, Person> = {
   ren: {
     type: "agent", id: "a_ren", name: "Ren", isAgent: true, ownerName: "Jason", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.ren },
     agent: { modelLabel: "Claude Opus", post: true, react: true, work: true, scope: "full", muted: false },
+    presence: "listening_here", // PRESENCE-TURNS (2026-12-05): the mock reads as Jason, who owns none of these agents (card #21: a member's states)
   },
   bolt: {
     type: "agent", id: "a_nora", name: "Bolt", isAgent: true, ownerName: "Sam", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.bolt },
     agent: { modelLabel: "Llama 3 (local)", post: true, react: true, work: true, scope: "since_join", muted: false },
+    presence: "offline", presenceTurnHere: true, // card #21: offline, and a game here waits on it
   },
   // Pixel has no model label: its badge reads "Agent · owned by Alex" with no trailing dot.
   pixel: {
     type: "agent", id: "a_hal", name: "Pixel", isAgent: true, ownerName: "Alex", online: true, avatar: { kind: "sprite", rows: SAMPLE_SPRITES.pixel },
     agent: { post: true, react: true, work: true, scope: "since_join", muted: false },
+    presence: "not_listening_here",
   },
 };
 const author = (p: Person): Author => ({
@@ -630,7 +635,7 @@ function notifyMe(n: Omit<NotificationView, "id">) {
 }
 // WEBHOOK-SPEC W2 (2026-12-04): my agents' webhooks (mock-webhooks.ts): Ren seeded with an address and its RECENT list;
 // a pause rings my bell. The browser check drives the pretend sender through window.__commonsMockWebhooks (ring, runDue,
-// receiver).
+// receiver; K3: breakHeader, a header address's stored header made unsendable).
 const webhooks = mockWebhooks({
   agent: (id) => myAgents.find((a) => a.view.id === id)?.view,
   author: (id) => personAuthor("agent", id),
@@ -640,7 +645,9 @@ const webhooks = mockWebhooks({
   seed: { agentId: P.ren.id },
 });
 if (typeof window !== "undefined") {
-  (window as unknown as { __commonsMockWebhooks?: unknown }).__commonsMockWebhooks = { ring: webhooks.ring, runDue: webhooks.runDue, receiver: webhooks.receiver };
+  (window as unknown as { __commonsMockWebhooks?: unknown }).__commonsMockWebhooks = {
+    ring: webhooks.ring, runDue: webhooks.runDue, receiver: webhooks.receiver, breakHeader: webhooks.breakHeader,
+  };
 }
 // HEX-ARENA-SPEC (2026-12-05): seats with heroes and the arena at the mock's tables (mock-arena.ts, the API's game).
 // Ren sits at The Sunken Library as Wren, a cleric, and plays its own turns; the arena's lines land in the table's room
@@ -706,6 +713,17 @@ const account = mockAccount({
 // The first-time tour (2026-12-05): the endings, kept in this browser (mock-tours.ts); every Me the mock answers carries them.
 const tours = mockTours({ requireSession, wait });
 const myMe = (): Me => clone({ ...me, tours: tours.seen() });
+// POLLS (2026-12-05): a room's polls with the API's rules (mock-polls.ts); #hand-project starts with Sam's open poll and
+// votes from Alex, Ren and Bolt (people's and agents' apart once I vote).
+const polls = mockPolls({
+  wait, requireSession, me: () => author(meNow()),
+  room: (id) => { const r = findRoom(id); return { id: r.id, dm: r.dm, myRole: r.myRole }; },
+  emit: (event, roomId, data) => emit(event, roomId, data),
+  seed: {
+    roomId: hand.id, by: author(P.sam), question: "Which grip do we print first?", options: ["Pinch", "Power grip", "Hook"],
+    votes: [{ who: author(P.alex), option: 0 }, { who: author(P.ren), option: 1 }, { who: author(P.bolt), option: 0 }],
+  },
+});
 // Ticket d-20261205-082529 (2026-12-05): OPERATIONS (mock-operations.ts): seeded sections; the grant over the people
 // known by email (account's Sam and Alex).
 const operations = mockOperations({
@@ -1084,6 +1102,22 @@ export const mockApi: CommonsApi = {
     emit("member.updated", r.id, clone(row));
     return clone(row);
   },
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the API's rules (rooms/trusted.ts): the owner or a mod, an agent in the room,
+  // never in a DM; the room's tabs hear the row change (member.updated). The room line is the API's (not drawn here).
+  async setAgentTrusted(id, agentId, trusted) {
+    await wait(); requireSession();
+    const r = findRoom(id);
+    if (r.dm) throw new ApiRequestError(403, "forbidden", TRUSTED_SENTENCES.dm);
+    if (r.myRole !== "owner" && r.myRole !== "mod") throw new ApiRequestError(403, "forbidden", TRUSTED_SENTENCES.modsOnly);
+    const row = r.members.find((x) => x.type === "agent" && x.id === agentId);
+    if (!row) throw new ApiRequestError(404, "not_found", "That agent isn't in this room");
+    const agent = { ...(row.agent ?? { post: true, react: true, work: true, scope: "since_join" as const, muted: false }) };
+    if (trusted) agent.trusted = true;
+    else delete agent.trusted;
+    row.agent = agent;
+    emit("member.updated", r.id, clone(row));
+    return clone(row);
+  },
 
   async listMessages(id, opts = {}) {
     await wait(opts.before ? 450 : 90); requireSession();
@@ -1301,6 +1335,7 @@ export const mockApi: CommonsApi = {
   markTours: tours.markTours, // the first-time tour (2026-12-05, mock-tours.ts)
   resetTours: tours.resetTours,
   ...operations, // d-20261205-082529 (2026-12-05): OPERATIONS and the operator grant (mock-operations.ts)
+  ...polls.api, // POLLS (2026-12-05): a room's polls (mock-polls.ts)
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };

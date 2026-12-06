@@ -6,6 +6,9 @@
 // least 45 px across (HEX_MIN) so a thumb can hit one; on a phone the map pans inside its box instead of shrinking.
 // Every lit hex and target is in the tab order with words for screen readers ("Move to q 2, r 3, 1 step").
 // How to tell it works: e2e/arena.mjs (taps a lit hex, taps a target, the tokens move live; 344 to 1440 px).
+// Changed 2026-12-05 (the board in 3D, arena/ArenaBoard.tsx): this map is FLAT, unchanged, and also the 3D board's
+// visually hidden twin for the keyboard and screen readers; there it reports the hex the keyboard is on (onFocusHex) so
+// the 3D board can ring it. Without that prop nothing here differs from before.
 // What makes it stale: a second map (the map comes from the view), animation, fog of war, sprites a player draws.
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -43,9 +46,14 @@ export interface HexMapProps {
   onTarget?: (unit: number) => void;
   /** HEAL picked: the ringed units are the ones I can heal. */
   healing?: boolean;
+  /**
+   * The keyboard's hex (a lit hex or a target focused), or undefined when focus leaves the map: the 3D board, whose
+   * visually hidden twin this map is (arena/ArenaBoard.tsx), rings it. Nothing else changes on the flat map.
+   */
+  onFocusHex?: (key: string | undefined) => void;
 }
 
-export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing }: HexMapProps) {
+export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex }: HexMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -69,6 +77,7 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing }
   const key = (fn: () => void) => (e: KeyboardEvent) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); }
   };
+  const focusOf = (k: string) => (onFocusHex ? { onFocus: () => onFocusHex(k), onBlur: () => onFocusHex(undefined) } : {});
 
   // Keep the unit whose turn it is in view when the map pans (a phone).
   useLayoutEffect(() => {
@@ -106,6 +115,7 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing }
               key={`lit-${hexKey(m)}`} className={`lit${m.targets.length ? " lit-reach" : ""}`} points={hexCorners(c.x, c.y, size - 0.5)}
               role="button" tabIndex={0} aria-label={label} aria-disabled={busy || undefined}
               data-hex={hexKey(m)} onClick={() => !busy && onMove?.(m.q, m.r)} onKeyDown={key(() => !busy && onMove?.(m.q, m.r))}
+              {...focusOf(hexKey(m))}
             />
           );
         })}
@@ -124,6 +134,7 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing }
               data-unit={i} data-hex={hexKey(u)}
               {...(isTarget ? {
                 role: "button", tabIndex: 0, "aria-label": `${healing ? "Heal" : "Attack"} ${label}`, onClick: act, onKeyDown: key(act),
+                ...focusOf(hexKey(u)),
               } : { role: "img", "aria-label": label })}
             >
               {/* The whole hex is the tap target (45 px across at the smallest size), the ring drawn inside it. */}

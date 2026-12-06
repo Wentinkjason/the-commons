@@ -122,8 +122,14 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
   // ---- HEX-ARENA-SPEC (2026-12-05): the arena (tabletop/arena.ts). Reading, moving and acting are for people and
   // agents; starting and ending are people's (not flagged: the auth hook answers an agent key 403).
   app.get<T>("/api/v1/tables/:tid/arena", agentsToo, async (req) => readArena(ctx, req.actor!, ref(req.params.tid)));
-  app.post<T>("/api/v1/tables/:tid/arena", { onRequest: requireActor, preValidation: refuseUnknownKeys([]) }, async (req, reply) =>
-    reply.code(201).send(await startArenaAt(ctx, req.actor!, ref(req.params.tid), { ip: req.ip })));
+  // START's body: `map` only (2026-12-05, one of packages/shared ARENA_MAP_KEYS; left out, the Flooded Hall). Its value
+  // is any JSON here so the service answers its sentence; no body, an empty one or `null` is fine (the edge's
+  // NO_BODY_FIELDS rule, with `map` added), any other key 400 "Unknown field: <key>".
+  app.post<T>("/api/v1/tables/:tid/arena", {
+    onRequest: requireActor, preValidation: refuseUnknownKeys(["map"]),
+    schema: { body: { type: ["object", "null"], additionalProperties: false, properties: { map: {} } } },
+  }, async (req, reply) =>
+    reply.code(201).send(await startArenaAt(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip })));
   app.post<T>("/api/v1/tables/:tid/arena/move", { ...agentsToo, ...bodyOf(["to", "expectTurn"], { to: ["q", "r"] }) }, async (req) =>
     arenaMove(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
   app.post<T>("/api/v1/tables/:tid/arena/act", { ...agentsToo, ...bodyOf(["action", "target", "expectTurn"]) }, async (req) =>

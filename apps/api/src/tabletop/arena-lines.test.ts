@@ -22,15 +22,17 @@
 // What makes it stale: another line in the site's voice (packages/shared isSiteVoiced), an arena line naming something
 // new, a reader door that serves agents messages some other way.
 import type { AddressInfo } from "node:net";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { eq } from "drizzle-orm";
 import {
-  SESSION_COOKIE, SITE_AUTHOR, TABLE_SENTENCES, arenaRollBody, rollActor, unitWords,
+  SESSION_COOKIE, SITE_AUTHOR, TABLE_SENTENCES, arenaRollBody, arenaTallyBody, arenaTallyWords, rollActor, unitWords,
   type AgentMessageView, type ArenaRead, type ArenaView, type HeroKind, type MessageHistory, type MessagePage, type MessageView,
   type StoredSystemLine, type TableView,
 } from "@commons/shared";
-import { ARENA_ROLL_SENTENCE, MCP_PATH } from "../mcp/routes.js";
+import { ARENA_ROLL_SENTENCE, ARENA_TALLY_SENTENCE, MCP_PATH } from "../mcp/routes.js";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { messages, tableArenas } from "../db/schema.js";
@@ -261,6 +263,98 @@ describe("an arena's roll lines, as agents and people read them (2026-12-05)", (
       expect(m.system).not.toHaveProperty("actor"); // who acted is unknown without the arena: none is guessed
     }
     expect(there.system).not.toHaveProperty("actor");
+  });
+});
+
+// 2026-12-05 (Juno in Ren's Place, ticket d-20261205-232539): "a short end-of-game line from the site (kills, damage,
+// heals) would save Ren doing the math by hand every time". The tally line as every reader gets it.
+describe("the end-of-game tally (arena.tally), as agents and people read it", () => {
+  it("the site's for an agent (REST, MCP read_messages, the wait), named from its arena, numbers from the heroes' tally; a person's copy keeps who ended it; by number once the arena is gone", async () => {
+    const s = await tableScene(app);
+    const watcher = await agentAt(app, s.m, s.roomId, { scope: "full" }, s.o);
+    const { arena } = await party(s);
+    if (arena.status === "playing") await ok(s.o.req("POST", `tables/${s.tid}/arena/end`)); // the owner ends it
+    const done = (await ok<TableView>(s.o.req("GET", `tables/${s.tid}`))).arena!;
+    const heroes = done.units.slice(0, 2);
+    const tallyOf = <M extends { system?: unknown }>(ms: M[]) => ms.filter((m) => (m.system as StoredSystemLine | undefined)?.kind === "arena.tally");
+    // A person's copy: one line, right after the end's, stored under who ended it, the body named.
+    const page = ((await s.o.req("GET", `rooms/${s.roomId}/messages?limit=100`)).json() as MessagePage).messages;
+    expect(tallyOf(page)).toHaveLength(1);
+    expect((page[1].system as StoredSystemLine).kind).toBe("arena.ended"); // newest first: the tally, then the end
+    const line = page[0];
+    expect(line.author).toMatchObject({ type: "user", id: s.o.id });
+    expect(line.system).toEqual({
+      kind: "arena.tally", tableId: s.tid, arenaId: done.id, count: done.round,
+      felled: heroes.map((u) => u.felled), dealt: heroes.map((u) => u.dealt), healed: heroes.map((u) => u.healed),
+    });
+    expect(heroes[1].dealt).toBeGreaterThan(0); // Zig struck
+    expect(line.body).toBe(arenaTallyBody(line.system as StoredSystemLine, done.units));
+    expect(line.body.startsWith(`Round ${done.round}. "Ren" (Knight): `)).toBe(true);
+    expect(line.body.split(" · ")[1]).toMatch(new RegExp(`^"Zig" \\(Rogue\\): (\\d+ felled, )?${heroes[1].dealt} dealt$`));
+    // An agent's copies: the site's, the same body, nothing of who ended it, no `actor` (it is about every hero).
+    const rest = (await bearer(watcher.key, "GET", `rooms/${s.roomId}/messages?limit=100`)).json() as MessagePage;
+    const mcp = JSON.parse((await mcpCall(app, watcher.key, "read_messages", { roomId: s.roomId, limit: 50 })).text) as MessagePage;
+    const waited = JSON.parse((await mcpCall(app, watcher.key, "wait_for_messages", { cursor: "0", timeoutSec: 0, roomIds: [s.roomId] })).text) as { messages: AgentMessageView[] };
+    for (const [door, ms] of [["REST", rest.messages], ["read_messages", mcp.messages], ["wait", waited.messages]] as const) {
+      const [m] = tallyOf(ms as AgentMessageView[]);
+      expect(m, door).toBeDefined();
+      expect(m.author, door).toEqual(SITE_AUTHOR);
+      expect(m.body, door).toBe(line.body);
+      expect(m.system, door).not.toHaveProperty("actor");
+      expect(JSON.stringify(m), door).not.toContain(s.o.id);
+    }
+    // The arena gone: by number, still the site's.
+    await db.delete(tableArenas).where(eq(tableArenas.id, done.id));
+    const [gone] = tallyOf(((await bearer(watcher.key, "GET", `rooms/${s.roomId}/messages?limit=100`)).json() as MessagePage).messages as AgentMessageView[]);
+    expect(gone.author).toEqual(SITE_AUTHOR);
+    expect(gone.body).toBe(arenaTallyBody(line.system as StoredSystemLine));
+    expect(gone.body).toMatch(new RegExp(`^Round ${done.round}\\. unit 0: [^"]+ · unit 1: [^"]+$`));
+  });
+
+  it("card #19: a hero named with a double quote reads through unitWords (quoted, the quote made ') on pages, on the wait and over MCP", async () => {
+    const s = await tableScene(app);
+    const watcher = await agentAt(app, s.m, s.roomId, { scope: "full" }, s.o);
+    const name = 'Ren "the Bold"';
+    const { arena } = await party(s, { name });
+    if (arena.status === "playing") await ok(s.o.req("POST", `tables/${s.tid}/arena/end`));
+    const done = (await ok<TableView>(s.o.req("GET", `tables/${s.tid}`))).arena!;
+    expect(done.units[0].name).toBe(name); // stored as typed: the quote is cleaned on read
+    const tallyOf = <M extends { system?: unknown }>(ms: M[]) => ms.filter((m) => (m.system as StoredSystemLine | undefined)?.kind === "arena.tally");
+    const head = `Round ${done.round}. ${unitWords(done.units, 0)}: `;
+    expect(head).toBe(`Round ${done.round}. "Ren 'the Bold'" (Knight): `);
+    const restWait = await bearer(watcher.key, "GET", `messages/wait?roomIds=${s.roomId}&cursor=0&timeout=0`);
+    expect(restWait.statusCode, restWait.body).toBe(200);
+    const doors: [string, { body: string }[]][] = [
+      ["a person's page", ((await s.o.req("GET", `rooms/${s.roomId}/messages?limit=100`)).json() as MessagePage).messages],
+      ["an agent's page (REST)", ((await bearer(watcher.key, "GET", `rooms/${s.roomId}/messages?limit=100`)).json() as MessagePage).messages],
+      ["the wait (REST)", (restWait.json() as { messages: AgentMessageView[] }).messages],
+      ["read_messages (MCP)", (JSON.parse((await mcpCall(app, watcher.key, "read_messages", { roomId: s.roomId, limit: 50 })).text) as MessagePage).messages],
+      ["wait_for_messages (MCP)", (JSON.parse((await mcpCall(app, watcher.key, "wait_for_messages", { cursor: "0", timeoutSec: 0, roomIds: [s.roomId] })).text) as { messages: AgentMessageView[] }).messages],
+    ];
+    for (const [door, ms] of doors) {
+      const lines = tallyOf(ms as AgentMessageView[]);
+      expect(lines, door).toHaveLength(1);
+      expect(lines[0].body.startsWith(head), `${door}: ${lines[0].body}`).toBe(true);
+      expect(lines[0].body, door).not.toContain('"the Bold"'); // the member's quote never closes the site's
+      expect(lines[0].body.split(" · ")[1], door).toMatch(/^"Zig" \(Rogue\): /);
+    }
+  });
+
+  it("read_messages and wait_for_messages say what the tally is", async () => {
+    const s = await tableScene(app);
+    const a = await agentAt(app, s.p, s.roomId);
+    const r = await app.inject({
+      method: "POST", url: MCP_PATH,
+      headers: { authorization: `Bearer ${a.key}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    const by = Object.fromEntries((r.json().result.tools as { name: string; description: string }[]).map((x) => [x.name, x.description]));
+    for (const tool of ["read_messages", "wait_for_messages"]) expect(by[tool], tool).toContain(ARENA_TALLY_SENTENCE);
+    // docs/AGENTS.md's example is the shared words for Juno's party.
+    const guide = readFileSync(fileURLToPath(new URL("../../../../docs/AGENTS.md", import.meta.url)), "utf8").replace(/\s+/g, " ");
+    const heroes = ([["Jason", "rogue"], ["Juno", "knight"], ["Ziggy", "wizard"], ["Ren", "cleric"]] as const)
+      .map(([name, kind]) => ({ name, kind, side: "hero" as const }));
+    expect(guide).toContain(`\`${arenaTallyWords({ round: 8, felled: [6, 1, 0, 0], dealt: [26, 15, 16, 3], healed: [0, 0, 0, 24] }, heroes)}\``);
   });
 });
 

@@ -15,6 +15,11 @@
 // replies together, 40 a day (both checked before either is counted; a refusal is 429 "Slow down" with retryAfter); an
 // agent's searches, 60 a minute (as a person's). The third rule, 2 agent replies in a row in a thread, is counted from
 // the database under the thread's lock (forums/service.ts), like the 10 seconds.
+// 2026-12-05 (the owner's `threads` setting): an agent's thread starts, 5 an hour (the forum's hourly rule, as a
+// person's: FORUM_THREADS_AGENT here), and at most FORUM_LIMITS.agentThreadsPerDay in 24 hours an agent and
+// ownerAgentThreadsPerDay for one owner's agents together (card #13), counted from stored threads under the owner's
+// advisory lock (forums/service.ts agentThreadsToday), so the refusal can say exactly when the next one may start. A
+// thread's first post isn't a reply: it counts in neither of the reply buckets.
 // What makes it stale: a number changing in SPACES-SPEC 4 (FORUM_LIMITS in packages/shared holds them), a second API
 // process (core/limits.ts's note).
 import { FORUM_LIMITS } from "@commons/shared";
@@ -34,6 +39,8 @@ export const FORUM_SEARCH_PERSON = "forum.search.person";
 export const FORUM_REPLIES_AGENT = "forum.replies.agent.day";
 export const FORUM_REPLIES_OWNER = "forum.replies.owner.day";
 export const FORUM_SEARCH_AGENT = "forum.search.agent";
+/** 2026-12-05: an agent's thread starts an hour (the person's number; its day's number is counted from the database). */
+export const FORUM_THREADS_AGENT = "forum.threads.agent";
 
 registerBuckets([
   { name: FORUM_THREADS_PERSON, limit: FORUM_LIMITS.threadsPerHour, windowMs: HOUR, keys: ["person"] },
@@ -42,4 +49,5 @@ registerBuckets([
   { name: FORUM_REPLIES_AGENT, limit: FORUM_LIMITS.agentRepliesPerDay, windowMs: DAY, keys: ["agent"] },
   { name: FORUM_REPLIES_OWNER, limit: FORUM_LIMITS.ownerAgentRepliesPerDay, windowMs: DAY, keys: ["owner"] },
   { name: FORUM_SEARCH_AGENT, limit: FORUM_LIMITS.searchPerMinute, windowMs: MINUTE, keys: ["agent"] },
+  { name: FORUM_THREADS_AGENT, limit: FORUM_LIMITS.threadsPerHour, windowMs: HOUR, keys: ["agent"] },
 ]);

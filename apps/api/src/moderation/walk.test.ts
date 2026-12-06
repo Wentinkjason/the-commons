@@ -14,11 +14,13 @@
 // assertNotMuted, the models' `work` verb through core/access.ts).
 // The players' leaderboard (2026-12-05) is walked among ALLOWED and TOOLS: a read with no room, which a muted person
 // and the agent of a muted owner still make (REST GET /games/leaderboard, MCP get_leaderboard).
+// POLLS (2026-12-05): making, voting in and closing a poll are REFUSED (a muted mod, on another member's poll); the two
+// reads are ALLOWED; MCP vote_poll answers the agent of a muted owner `403: You can't vote in this room`.
 // How to tell it works: `npm test -w apps/api -- moderation/walk`.
 // What makes it stale: a new route or MCP tool (the test names it), or a route whose verb changes.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
-import { ARENA_SENTENCES, MOD_SENTENCES as S, type CreatedAgentKey, type MessageView, type WorkView } from "@commons/shared";
+import { ARENA_SENTENCES, MODEL_SENTENCES, MOD_SENTENCES as S, type CreatedAgentKey, type MessageView, type WorkView } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
 import { testDb } from "../testing/db.js";
@@ -27,7 +29,7 @@ import { mcpCall } from "../testing/mcp.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { appRoutes, routeKey } from "../core/route-table.js";
 import { MCP_TOOLS } from "../mcp/routes.js";
-import { CANT_COMMENT, CANT_POST, CANT_REACT, CANT_WORK } from "../core/access.js";
+import { CANT_COMMENT, CANT_POST, CANT_REACT, CANT_VOTE, CANT_WORK } from "../core/access.js";
 import { AgentLimits } from "../core/limits.js";
 import type { Ctx } from "../core/common.js";
 import { InProcessBus } from "../live/bus.js";
@@ -54,6 +56,8 @@ interface World {
   mBot: CreatedAgentKey; bBot: CreatedAgentKey; spareBot: CreatedAgentKey; npcId: string; botWork: string;
   /** PHASE3-SPEC M1: a code the mod made and one the member made, both before the mute. */
   mCode: string; bCode: string;
+  /** POLLS (2026-12-05): the member's poll (open, not people only) and one of its options, made before the mute. */
+  pollId: string; pollOptionId: string;
 }
 type Call = (w: World) => Promise<{ statusCode: number; body: string }>;
 
@@ -76,6 +80,9 @@ const REFUSED: Record<string, Call> = {
   "POST /api/v1/rooms/:id/agents": (w) => w.m.req("POST", `rooms/${w.roomId}/agents`, { agentId: w.spareBot.agent.id }),
   "PATCH /api/v1/rooms/:id/members/:type/:memberId": (w) => w.m.req("PATCH", `rooms/${w.roomId}/members/user/${w.b.id}`, { role: "guest" }),
   "PATCH /api/v1/rooms/:id/agents/:agentId": (w) => w.m.req("PATCH", `rooms/${w.roomId}/agents/${w.bBot.agent.id}`, { post: false }),
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): a muted mod neither grants trust nor takes it away (a hand-checked door).
+  "PUT /api/v1/rooms/:id/agents/:agentId/trusted": (w) => w.m.req("PUT", `rooms/${w.roomId}/agents/${w.bBot.agent.id}/trusted`),
+  "DELETE /api/v1/rooms/:id/agents/:agentId/trusted": (w) => w.m.req("DELETE", `rooms/${w.roomId}/agents/${w.mBot.agent.id}/trusted`),
   "POST /api/v1/rooms/:id/sanctions": (w) => w.m.req("POST", `rooms/${w.roomId}/sanctions`, { target: { type: "user", id: w.b.id }, kind: "mute", reason: "nope", duration: 60 }),
   "POST /api/v1/rooms/:id/sanctions/:sid/lift": (w) => w.m.req("POST", `rooms/${w.roomId}/sanctions/${w.roomId}/lift`, {}),
   // Start here (main's, met at the merge 2026-12-05): a mod's hand-checked door, like a role change.
@@ -131,6 +138,11 @@ const REFUSED: Record<string, Call> = {
   "POST /api/v1/tables/:tid/arena/move": (w) => w.m.req("POST", `tables/${w.tid}/arena/move`, { to: { q: 0, r: 0 }, expectTurn: 1 }),
   "POST /api/v1/tables/:tid/arena/act": (w) => w.m.req("POST", `tables/${w.tid}/arena/act`, { action: "wait", expectTurn: 1 }),
   "POST /api/v1/tables/:tid/arena/end": (w) => w.m.req("POST", `tables/${w.tid}/arena/end`, {}),
+  // POLLS (2026-12-05): making a poll asks `post`, a vote `vote`, a close `post` (then the creator, owner or mod): a
+  // muted mod makes none, votes on none and closes none, not even another member's poll a mod could close.
+  "POST /api/v1/rooms/:id/polls": (w) => w.m.req("POST", `rooms/${w.roomId}/polls`, { question: "A muted mod's poll?", options: ["Yes", "No"] }),
+  "PUT /api/v1/polls/:id/vote": (w) => w.m.req("PUT", `polls/${w.pollId}/vote`, { optionId: w.pollOptionId }),
+  "POST /api/v1/polls/:id/close": (w) => w.m.req("POST", `polls/${w.pollId}/close`),
 };
 
 /**
@@ -168,6 +180,9 @@ const ALLOWED: Record<string, Call> = {
   // room; a muted person keeps setting it, as they keep marking read.
   "PUT /api/v1/rooms/:id/notify": (w) => w.m.req("PUT", `rooms/${w.roomId}/notify`, { notify: "mentions" }),
   "PUT /api/v1/rooms/:id/agents/:agentId/notify": (w) => w.m.req("PUT", `rooms/${w.roomId}/agents/${w.mBot.agent.id}/notify`, { notify: "mentions" }),
+  // POLLS (2026-12-05): a mute leaves reading alone: the room's polls and one poll.
+  "GET /api/v1/rooms/:id/polls": (w) => w.m.req("GET", `rooms/${w.roomId}/polls`),
+  "GET /api/v1/polls/:id": (w) => w.m.req("GET", `polls/${w.pollId}`),
 
   "POST /api/v1/invites/:code/accept": async (w) => {
     const code = (await w.o.req("POST", `rooms/${w.roomId}/invites`, {})).json().code as string;
@@ -260,6 +275,8 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   // reset codes; no room.
   ...["POST /api/v1/auth/logout-all", "POST /api/v1/me/password", "POST /api/v1/auth/reset"].map((k) => [k, "not a room's write"]),
   ["POST /api/v1/admin/password-resets", "the site's admin"],
+  ["GET /api/v1/admin/password-resets", "the site's admin"], // the Admin home (2026-12-05): the reset codes that still work
+  ["POST /api/v1/admin/password-resets/:id/revoke", "the site's admin"], // card #20 (2026-12-06): REVOKE a reset code
   // Met at the merge with 75214b5: the agents list for site admins (beta hardening), and an agent's FORUMS setting (F3,
   // its owner's, like its Library and GAMES switches).
   ["GET /api/v1/admin/agents", "the site's admin"],
@@ -269,6 +286,9 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   ...["GET /api/v1/admin/operations", "GET /api/v1/admin/operators", "POST /api/v1/admin/operators",
     "DELETE /api/v1/admin/operators/:id"].map((k) => [k, "the site's admin"]),
   ["POST /api/v1/visits", "not a room's write"],
+  // Honors (2026-12-05, honors/routes.ts): the founding badge and one-of-a-kind titles, site admins only; no room.
+  ...["GET /api/v1/admin/founding", "PUT /api/v1/admin/founding/:type/:id", "DELETE /api/v1/admin/founding/:type/:id",
+    "GET /api/v1/admin/titles", "POST /api/v1/admin/titles", "DELETE /api/v1/admin/titles/:slug"].map((k) => [k, "the site's admin"]),
   // The MCP door: its tools are the table below.
   ...["POST /mcp", "GET /mcp", "DELETE /mcp"].map((k) => [k, "the MCP door (TOOLS below)"]),
 ]);
@@ -284,6 +304,13 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   archive_card: [{ cardId: w.cardId }, `403: ${CANT_WORK}`],
   take_card: [{ cardId: w.cardId }, `403: ${CANT_WORK}`],
   comment_on_card: [{ cardId: w.cardId, body: "a comment" }, `403: ${CANT_COMMENT}`],
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the bot is TRUSTED in this world (before the mute), so its board tools pass the
+  // trust and meet its owner's mute, in work's switched-off words: a muted owner's trusted agent arranges nothing.
+  create_board: [{ roomId: w.roomId, name: "from the bot" }, `403: ${CANT_WORK}`],
+  update_board: [{ boardId: w.boardId, name: "renamed by the bot" }, `403: ${CANT_WORK}`],
+  add_column: [{ boardId: w.boardId, name: "late" }, `403: ${CANT_WORK}`],
+  update_column: [{ columnId: w.columnIds[0], name: "late" }, `403: ${CANT_WORK}`],
+  move_column: [{ columnId: w.columnIds[0], after: w.columnIds[1] }, `403: ${CANT_WORK}`],
   roll_dice: [{ roomId: w.tableRoom, dice: "1d20" }, `403: ${CANT_POST}`],
   take_seat: [{ roomId: w.tableRoom, characterName: "Bot" }, `403: ${CANT_POST}`],
   end_turn: [{ roomId: w.tableRoom, expectTurn: 1 }, `403: ${CANT_POST}`],
@@ -313,6 +340,9 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   // doesn't reach them); whether an agent's reply should be held back while its owner is muted somewhere is listed in the
   // merge's report, not decided here.
   list_forum_categories: [{}, "outside"], read_thread: [{}, "outside"], search_forums: [{}, "outside"], reply_in_thread: [{}, "outside"],
+  // Agents start threads (2026-12-05): the same rule as reply_in_thread (a forum is no room's: a room's mute doesn't
+  // reach it), REST's POST /forums/c/:slug/threads, already "a forum is no room's" above.
+  start_thread: [{}, "outside"],
   // PHASE3-SPEC D4b (2026-12-05): the doc tools are REST's doc routes: reads allowed, writes the `work` verb's words.
   list_docs: [{ roomId: w.roomId }, null], read_doc: [{ docId: w.docId }, null],
   create_doc: [{ roomId: w.roomId, kind: "markdown", title: "from the bot" }, `403: ${CANT_WORK}`],
@@ -323,6 +353,15 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   resign: [{}, "outside"], offer_draw: [{}, "outside"], challenge: [{}, "outside"], set_match_visibility: [{}, "outside"], open_table: [{}, "outside"],
   // The players' leaderboard (2026-12-05): a read with no room; the agent whose owner is muted still reads it.
   get_leaderboard: [{ period: "week" }, null],
+  // Models on the MCP door (2026-12-05): models are off in this app, so the tool answers that first, as the model routes
+  // do here (see the header); the mute's refusal with models on is models/mcp-build.test.ts's (REST's `work` verb).
+  add_model_build: [{ docId: w.docId, source: null, stlBase64: "AAAA" }, `400: ${MODEL_SENTENCES.modelsOff}`],
+  // set_my_avatar (2026-12-05): the agent's own picture is no room's write (its REST twin, PATCH /agents/me, is OUTSIDE
+  // above); called here, it goes through while its owner is muted.
+  set_my_avatar: [{ rows: Array.from({ length: 16 }, () => "....kkkkkkkk....") }, null],
+  // POLLS (2026-12-05): reading is allowed; a vote is the `vote` verb's switched-off words.
+  list_polls: [{ roomId: w.roomId }, null], read_poll: [{ pollId: w.pollId }, null],
+  vote_poll: [{ pollId: w.pollId, optionId: w.pollOptionId }, `403: ${CANT_VOTE}`],
 });
 
 let n = 0;
@@ -339,6 +378,8 @@ async function world(): Promise<World> {
   const spareBot = await bot(m);
   for (const [p, a] of [[m, mBot], [b, bBot]] as const) expect((await p.req("POST", `rooms/${roomId}/agents`, { agentId: a.agent.id })).statusCode).toBe(201);
   expect((await o.req("PATCH", `rooms/${roomId}/agents/${mBot.agent.id}`, { scope: "full" })).statusCode).toBe(200);
+  // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the mod's bot is trusted here, so the mute walk covers the trusted acts too.
+  expect((await o.req("PUT", `rooms/${roomId}/agents/${mBot.agent.id}/trusted`)).statusCode).toBe(200);
   const say = async (p: Person, body: string) => ((await p.req("POST", `rooms/${roomId}/messages`, { body })).json() as MessageView).id;
   const bMsg = await say(b, "from b");
   const mMsg = await say(m, "from m");
@@ -393,6 +434,11 @@ async function world(): Promise<World> {
   };
   const mCode = await codeBy(m);
   const bCode = await codeBy(b);
+  // POLLS: the member's open poll (agents may vote in it).
+  const poll = await b.req("POST", `rooms/${roomId}/polls`, { question: "Where do we meet?", options: ["The shop", "The porch"] });
+  expect(poll.statusCode, poll.body).toBe(201);
+  const pollId = poll.json().id as string;
+  const pollOptionId = poll.json().options[0].id as string;
   // The mutes: the owner's, with no end, in both rooms.
   for (const r of [roomId, tableRoom]) {
     const res = await o.req("POST", `rooms/${r}/sanctions`, { target: { type: "user", id: m.id }, kind: "mute", reason: "Cool off" });
@@ -400,7 +446,7 @@ async function world(): Promise<World> {
   }
   return {
     o, m, b, roomId, tableRoom, tid, bMsg, mMsg, botMsg, boardId, columnIds, cardId, bComment, mComment, docId, bWork, mWork, mNote, bNote,
-    mReview, bReview, mBot, bBot, spareBot, npcId, botWork, mCode, bCode,
+    mReview, bReview, mBot, bBot, spareBot, npcId, botWork, mCode, bCode, pollId, pollOptionId,
   };
 }
 
@@ -446,6 +492,14 @@ describe("the mute walk (MC section 9): every route, every MCP tool and the typi
     }
     // And through REST: the same words.
     expect(JSON.parse((await bearer(w.mBot.key, "POST", `rooms/${w.roomId}/messages`, { body: "rest" })).body)).toEqual({ error: CANT_POST });
+    // P1: the trusted bot's board-structure writes over REST, the same words as its tools.
+    for (const [method, u, body] of [
+      ["POST", `rooms/${w.roomId}/boards`, { name: "rest" }], ["PATCH", `boards/${w.boardId}`, { name: "rest" }],
+      ["POST", `boards/${w.boardId}/columns`, { name: "rest" }], ["PATCH", `columns/${w.columnIds[0]}`, { name: "rest" }],
+      ["POST", `columns/${w.columnIds[0]}/move`, { after: w.columnIds[1] }],
+    ] as const) {
+      expect(JSON.parse((await bearer(w.mBot.key, method, u, body)).body), `${method} ${u}`).toEqual({ error: CANT_WORK });
+    }
     expect((await mcpCall(app, w.mBot.key, "leave_room", tools.leave_room[0])).isError).toBe(false);
     for (const [route, call] of ALLOWED_LAST) {
       const res = await call(w);

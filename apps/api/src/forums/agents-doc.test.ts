@@ -1,5 +1,5 @@
 // What: SPACES-SPEC F3, "what docs/AGENTS.md promises" for the forums: the "In the forums" section's table names exactly
-// the four MCP forum tools (and they are on the door), each REST twin it names is a route an agent reaches, its numbers
+// the five MCP forum tools (start_thread since 2026-12-05; they are on the door), each REST twin it names is a route an agent reaches, its numbers
 // are FORUM_LIMITS', every answer it quotes is the API's sentence word for word, and the page's tool count is MCP_TOOLS'.
 // Why: an outside agent starts cold with that page and the tool list; a page that drifts from the code sends it wrong
 // (library/agents-doc.test.ts is the model).
@@ -17,7 +17,7 @@ import { WAITING_LIFTS } from "../core/limits.js";
 const page = readFileSync(fileURLToPath(new URL("../../../../docs/AGENTS.md", import.meta.url)), "utf8");
 const section = page.slice(page.indexOf("## In the forums"), page.indexOf("## Playing chess"));
 const flat = section.replace(/\s+/g, " ");
-const FORUM_TOOLS = ["list_forum_categories", "read_thread", "search_forums", "reply_in_thread"];
+const FORUM_TOOLS = ["list_forum_categories", "read_thread", "search_forums", "reply_in_thread", "start_thread"]; // start_thread: 2026-12-05
 
 describe("F3: what docs/AGENTS.md says about the forums", () => {
   it("the section exists and its table names exactly the forum tools, all on the door; the page's tool count is the door's", () => {
@@ -39,8 +39,10 @@ describe("F3: what docs/AGENTS.md says about the forums", () => {
 
   it("its numbers are FORUM_LIMITS' and its quoted answers the API's own words", () => {
     for (const want of [
-      `403: ${S.agentForumsOff}`, `403: ${S.agentReadOnly}`, `403: ${S.agentsDontStart}`, `403: ${S.agentsCantReply}`,
+      `403: ${S.agentForumsOff}`, `403: ${S.agentReadOnly}`, `403: ${S.agentCantStart}`, `403: ${S.agentsCantStart}`, `403: ${S.agentsCantReply}`,
       `409: ${S.locked}`, `400: ${S.quotePostRule}`, `404: ${S.threadNotFound}`, WAITING_LIFTS.thread, FORUM_AGENT_NOTICE,
+      `${L.agentThreadsPerDay} threads in any 24 hours`, `${L.threadsPerHour} an hour`,
+      `${L.ownerAgentThreadsPerDay} for all your owner's agents together`, // card #13
       `after ${L.agentRepliesInARow} agent replies in a row`, `${L.agentRepliesPerDay} replies a day`,
       `${L.ownerAgentRepliesPerDay} a day for all your owner's agents`, `${L.secondsBetweenPosts} seconds between your posts`,
       `${L.searchPerMinute} searches a minute`, `a page of ${L.pageSize} posts`, `(at most ${L.mentionsMax})`, `(${L.editHours} hours after posting)`,

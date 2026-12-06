@@ -2,7 +2,8 @@
 // started the arena: initiative for 6"), `arena.roll` (the die in a box, then `Goblin 1 attacks "Mara" (Knight): 14 + 3 =
 // 17 vs 15, hit for 2`; a roll is the unit's, so no player's name leads it; 2026-12-05: the words every reader gets,
 // packages/shared arenaRollBody, with a hit's damage past the target's HP and a heal's cap shown) and `arena.ended` ("The
-// heroes won the arena in round 7."). Drawn from the line's fields only (B1's rule), naming units from the arena the page
+// heroes won the arena in round 7."), then (2026-12-05, Juno) `arena.tally`, every hero's felled, dealt and healed
+// (`Round 7. "Mara" (Knight): 2 felled, 9 dealt · ...`). Drawn from the line's fields only (B1's rule), naming units from the arena the page
 // has loaded when the line's `arenaId` is that arena's (ArenaContext, set by the table page); otherwise by number.
 // Why: "the story/chat with the rolls": every roll the server made is in the room, where nobody can edit it.
 // How to tell it works: arena/arena-model.test.ts (the words); e2e/arena.mjs (the lines arrive live on both pages).
@@ -32,6 +33,10 @@ export function ArenaLine({ m, who }: { m: MessageView; who: string }) {
   }
   if (s.kind === "arena.ended") {
     return <div className={`system-line arena-line end ${s.result ?? ""}`} role="status" data-line="arena.ended">{words}</div>;
+  }
+  // 2026-12-05 (Juno in Ren's Place): the end-of-game tally, in the site's voice (no player's name leads it).
+  if (s.kind === "arena.tally") {
+    return <div className="system-line arena-line tally" role="status" data-line="arena.tally">{words}</div>;
   }
   return <div className="system-line arena-line" role="status" data-line={s.kind}><b>{who}</b> {words}</div>;
 }

@@ -16,6 +16,17 @@
 // folders, and at the end it stops only the processes it started, by pid, and removes its temp folders.
 // Run:   node apps/web/e2e/room-page.mjs          (needs Chrome at CHROME_PATH; builds the web app itself)
 // Output: screenshots in a temp folder (printed); with --mockups, docs/mockups. Prints "ROOM PAGE PASS" or "ROOM PAGE FAIL: ...".
+//   8. The full emoji picker (2026-12-05, the owner: "I don't even get a poop emoji"): the quick row's six end in MORE;
+//      its chunk is fetched only when MORE is pressed; at 1440 a popover on screen, the search box focused, every
+//      emoji named; "poop" finds 💩 first ("pile of poo" to a screen reader), a click reacts, closes, focus back on
+//      React, and Blake sees it live; reopened, RECENTLY USED has it pressed and a click takes it back on both pages;
+//      the keyboard path (Enter, Tab to MORE, the arrows, Tab out of the popover back to MORE, Enter picks, Escape
+//      closes to React); card #18: the load's scripts read from the network log (none carries the list), the popover
+//      not modal, a press outside closes it with focus on React; the 20-reaction cap's words from MORE; at 390 touch
+//      a modal sheet across the bottom that scrolls, Tab kept inside, closed by a tap outside (history entry gone)
+//      and by back, "poop" tapped and seen live, tapped off from RECENTLY USED; at 344 the row and the sheet on screen.
+//      Shots emoji-picker-1440.png, emoji-picker-1440-recent.png, emoji-picker-390.png (with --mockups, docs/mockups).
+//      Run it alone: node apps/web/e2e/room-page.mjs --only=8 --mockups
 // Stale when: the labels change (selectors are aria-labels and button text), or the message routes move.
 // SPACES-SPEC S1 (2026-12-03): step 6's rail measure counts the spine's entries and avatar (PROFILE left the rail).
 import { spawn, execFileSync } from "node:child_process";
@@ -825,6 +836,331 @@ async function smallerItems(A, B, base, roomId, stamp) {
   await gotoReady(page, `${base}/r/${roomId}`);
 }
 
+// ------------------------------------------------------------------ 8. the full emoji picker (MORE)
+
+const REACTION_CAP = "This message already has 20 different reactions. Add yours to one of them.";
+
+/** The chip for `emoji` on the message reading `text`: { pressed, count } or null. */
+const chipOn = (page, text, emoji) => page.evaluate((t, e) => {
+  const m = [...document.querySelectorAll(".feed article.msg")].find((a) => a.querySelector(".body")?.textContent === t);
+  const c = m && [...m.querySelectorAll(".react")].find((x) => x.querySelector(".react-emoji")?.textContent === e);
+  return c ? { pressed: c.getAttribute("aria-pressed") === "true", count: Number(c.querySelector(".react-count").textContent) } : null;
+}, text, emoji);
+const waitChip = (page, text, emoji, want, what) => page.waitForFunction((t, e, w) => {
+  const m = [...document.querySelectorAll(".feed article.msg")].find((a) => a.querySelector(".body")?.textContent === t);
+  const c = m && [...m.querySelectorAll(".react")].find((x) => x.querySelector(".react-emoji")?.textContent === e);
+  return w === null ? !c : !!c && c.querySelector(".react-count").textContent === String(w.count) && (c.getAttribute("aria-pressed") === "true") === w.pressed;
+}, { timeout: T }, text, emoji, want).catch(async () => { throw new Error(`${what}: want ${JSON.stringify(want)}, the chip is ${JSON.stringify(await chipOn(page, text, emoji))}`); });
+
+/** Focus is on the React button of the message reading `text`. */
+const focusOnReact = (page, text) => page.evaluate((t) => {
+  const a = document.activeElement;
+  return a?.getAttribute("aria-label") === "React" && a.closest("article.msg")?.querySelector(".body")?.textContent === t;
+}, text);
+
+/** Open the quick row on the message reading `text` (hover and click, or a tap), then MORE; returns the ms MORE took. */
+async function openMore(page, text, touch) {
+  const msg = await messageEl(page, text);
+  await msg.evaluate((m) => m.scrollIntoView({ block: "center" }));
+  if (touch) {
+    await tapCentre(page, await msg.$('button[aria-label="React"]'));
+  } else {
+    await openActions(page, msg);
+    await (await msg.$('button[aria-label="React"]')).click();
+  }
+  const more = await page.waitForSelector('.picker button[aria-label="More reactions"]');
+  const t0 = Date.now();
+  if (touch) await tapCentre(page, more); else await more.click();
+  await page.waitForSelector('.emoji-picker[role="dialog"] .emoji-cell');
+  return Date.now() - t0;
+}
+
+/** The picker's box is wholly on screen, and nothing scrolls sideways. */
+async function pickerOnScreen(page, what) {
+  const r = await page.$eval(".emoji-picker", (p) => { const b = p.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+  if (r.l < -0.5 || r.t < -0.5 || r.r > r.w + 0.5 || r.b > r.h + 0.5) throw new Error(`${what}: the picker is off screen ${JSON.stringify(r)}`);
+  await noSidewaysScroll(page, what);
+  return r;
+}
+
+async function typeSearch(page, text, touch) {
+  if (touch) await page.tap('.emoji-picker input[aria-label="Search emoji"]');
+  else await page.focus('.emoji-picker input[aria-label="Search emoji"]');
+  await page.keyboard.type(text);
+  await page.waitForFunction((t) => document.querySelector(".emoji-picker .emoji-section h3")?.textContent === "SEARCH RESULTS"
+    && document.querySelector(".emoji-picker input").value === t, { timeout: T }, text);
+}
+
+async function emojiPicker(A, B, base, roomId) {
+  const text = "what do you all make of the new reactions";
+  const r = await api(B.page, "POST", `rooms/${roomId}/messages`, { body: text });
+  if (r.status !== 201) throw new Error(`step 8 message: ${JSON.stringify(r)}`);
+  const page = A.page;
+  await page.setViewport({ width: 1440, height: 900 });
+  await B.page.setViewport({ width: 1440, height: 900 });
+  await gotoReady(B.page, `${base}/r/${roomId}`);
+
+  // 1440, a mouse. The emoji list is fetched only when MORE is pressed (card #18: read from the network log by what
+  // each script holds, not by its file name: every script the page fetches is read, and the one carrying the list is
+  // the one with "pile of poo" and "people holding hands" in it, whatever the bundler named it).
+  const fetched = [];
+  const scripts = [];
+  const LIST_MARKS = ["pile of poo", "people holding hands", "flag: Sark"];
+  const onReq = (req) => { if (/\/assets\/EmojiPicker-[\w-]+\.(js|css)$/.test(req.url())) fetched.push(req.url()); };
+  const onRes = (res) => {
+    if (res.request().resourceType() !== "script" && !/\.m?js(\?|$)/.test(res.url())) return;
+    scripts.push(res.text().then((t) => ({ url: res.url(), list: LIST_MARKS.every((m) => t.includes(m)) }), () => ({ url: res.url(), list: false })));
+  };
+  page.on("request", onReq);
+  page.on("response", onRes);
+  await gotoReady(page, `${base}/r/${roomId}`);
+  await feedHas(page, text);
+  const msg = await messageEl(page, text);
+  await openActions(page, msg);
+  await (await msg.$('button[aria-label="React"]')).click();
+  await page.waitForSelector('.picker button[aria-label="More reactions"]');
+  const row = await page.$$eval(".picker button", (bs) => bs.map((b) => b.textContent));
+  if (JSON.stringify(row) !== JSON.stringify([...EMOJI, "+"])) throw new Error(`the quick row reads ${JSON.stringify(row)}`);
+  const rows = await page.$$eval(".picker button", (bs) => new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top))).size);
+  if (rows !== 1) throw new Error(`1440: the quick row with MORE is ${rows} lines, not one`);
+  await sleep(1500); // idle time for anything prefetched after load
+  if (fetched.length) throw new Error(`the picker's chunk was fetched before MORE: ${fetched.join(", ")}`);
+  const atLoad = await Promise.all(scripts.splice(0));
+  if (atLoad.length < 1) throw new Error("the network log saw no script at all on the room's load?");
+  const early = atLoad.filter((s) => s.list).map((s) => s.url);
+  if (early.length) throw new Error(`a plain room load fetched the emoji list: ${early.join(", ")}`);
+  await page.keyboard.press("Escape");
+  let ms = await openMore(page, text, false);
+  if (!fetched.some((u) => u.endsWith(".js"))) throw new Error("MORE opened the picker without fetching its chunk?");
+  const onMore = await Promise.all(scripts.splice(0));
+  const listAt = onMore.filter((s) => s.list).map((s) => s.url.split("/").pop());
+  if (listAt.length !== 1) throw new Error(`the first + fetched the emoji list in ${listAt.length} scripts: ${JSON.stringify(onMore.map((s) => s.url.split("/").pop()))}`);
+  page.off("request", onReq);
+  page.off("response", onRes);
+  log(`network log: the room's load fetched ${atLoad.length} scripts, none with the emoji list; the first + fetched ${onMore.length} (${onMore.map((s) => s.url.split("/").pop()).join(", ")}), the list in ${listAt[0]}`);
+  const fetchMs = await page.evaluate(() => performance.getEntriesByType("resource").filter((e) => /EmojiPicker-[\w-]+\.(js|css)$/.test(e.name))
+    .map((e) => `${e.name.split("/").pop()} ${Math.round(e.duration)} ms`).join(", "));
+  const box = await pickerOnScreen(page, "1440 picker");
+  const shape = await page.evaluate(() => ({
+    modal: document.querySelector(".emoji-picker").getAttribute("aria-modal"),
+    label: document.querySelector(".emoji-picker").getAttribute("aria-label"),
+    focus: document.activeElement?.getAttribute("aria-label"),
+    cells: document.querySelectorAll(".emoji-picker .emoji-cell").length,
+    unnamed: [...document.querySelectorAll(".emoji-picker .emoji-cell")].filter((b) => !b.getAttribute("aria-label")?.trim()).length,
+    sheet: document.querySelector(".emoji-picker").classList.contains("is-sheet"),
+    scrim: !!document.querySelector(".emoji-scrim"),
+  }));
+  // Card #18: wide, a popover that is not modal (no aria-modal, nothing over the page).
+  if (shape.modal !== null || shape.scrim || shape.label !== "More reactions for Blake Quill's message" || shape.focus !== "Search emoji" || shape.cells < 100 || shape.unnamed || shape.sheet) {
+    throw new Error(`1440 picker: ${JSON.stringify(shape)}`);
+  }
+  await page.screenshot({ path: join(outDir, "emoji-picker-1440.png") });
+  // The groups are drawn as they near the view: scrolled to the end, every emoji is there, each named.
+  for (let i = 0; i < 200 && await page.$eval(".emoji-picker .emoji-scroll", (s) => s.scrollTop + s.clientHeight < s.scrollHeight - 1 || !!document.querySelector(".emoji-picker .emoji-later")); i++) {
+    await page.$eval(".emoji-picker .emoji-scroll", (s) => { s.scrollTop += 300; });
+    await sleep(30);
+  }
+  const all = await page.evaluate(() => ({
+    cells: document.querySelectorAll(".emoji-picker .emoji-cell").length,
+    unnamed: [...document.querySelectorAll(".emoji-picker .emoji-cell")].filter((b) => !b.getAttribute("aria-label")?.trim()).length,
+    later: document.querySelectorAll(".emoji-picker .emoji-later").length,
+    current: document.querySelector(".emoji-picker .emoji-cats [aria-current]")?.getAttribute("aria-label"),
+  }));
+  if (all.cells < 1800 || all.unnamed || all.later || all.current !== "Flags") throw new Error(`1440, scrolled to the end: ${JSON.stringify(all)}`);
+  // A group's button jumps to it (drawn), and marks it.
+  await page.click('.emoji-picker .emoji-cats button[aria-label="Food & drink"]');
+  const jumped = await page.evaluate(() => {
+    const s = document.querySelector(".emoji-picker .emoji-scroll");
+    const sec = s.querySelector('[data-section="food-drink"]');
+    return { off: Math.round(sec.getBoundingClientRect().top - s.getBoundingClientRect().top), drawn: !!sec.querySelector(".emoji-cell") };
+  });
+  if (Math.abs(jumped.off) > 2 || !jumped.drawn) throw new Error(`the Food & drink button: ${JSON.stringify(jumped)}`);
+  await page.focus('.emoji-picker input[aria-label="Search emoji"]');
+  log(`1440: MORE fetched the picker's chunk only when pressed (${fetchMs}) and opened it in ${ms} ms, a popover ${Math.round(box.r - box.l)} x ${Math.round(box.b - box.t)} on screen, the search box focused, ${shape.cells} emoji drawn at first; scrolled to the end all ${all.cells} drawn, each named, FLAGS marked; the Food & drink button jumped to its group`);
+
+  // Search "poop": 💩 first, named "pile of poo" for a screen reader; a click reacts; Blake sees it live.
+  await typeSearch(page, "poop", false);
+  const first = await page.$(".emoji-picker .emoji-cell");
+  const ax = await page.accessibility.snapshot({ root: first });
+  if ((await first.evaluate((b) => b.textContent)) !== "💩" || ax?.name !== "pile of poo" || ax?.role !== "button") throw new Error(`"poop" first: ${JSON.stringify(ax)}`);
+  await first.click();
+  await page.waitForFunction(() => !document.querySelector(".emoji-picker"), { timeout: T });
+  if (await page.$(".picker")) throw new Error("1440: the quick row stayed open after a pick");
+  if (!(await focusOnReact(page, text))) throw new Error("1440: the focus didn't come back to the message's React button");
+  await waitChip(page, text, "💩", { count: 1, pressed: true }, "1440 Avery's 💩");
+  await waitChip(B.page, text, "💩", { count: 1, pressed: false }, "Blake's page, live");
+  log('1440: "poop" found 💩 first ("pile of poo" to a screen reader); a click reacted, closed the picker, focus back on React; Blake saw 💩 1 live');
+
+  // Again: RECENTLY USED first with 💩, pressed (mine); a click takes it back, on both pages.
+  ms = await openMore(page, text, false);
+  const recent = await page.evaluate(() => {
+    const s = document.querySelector(".emoji-picker .emoji-section");
+    const c = s.querySelector(".emoji-cell");
+    return { h: s.querySelector("h3").textContent, e: c.textContent, pressed: c.getAttribute("aria-pressed") };
+  });
+  if (recent.h !== "RECENTLY USED" || recent.e !== "💩" || recent.pressed !== "true") throw new Error(`recents: ${JSON.stringify(recent)}`);
+  await page.screenshot({ path: join(outDir, "emoji-picker-1440-recent.png") });
+  await page.click(".emoji-picker .emoji-section .emoji-cell");
+  await waitChip(page, text, "💩", null, "1440 toggled off");
+  await waitChip(B.page, text, "💩", null, "Blake's page, toggled off live");
+  log(`1440: reopened in ${ms} ms with RECENTLY USED first (💩, pressed); picking it took it back on both pages`);
+
+  // The keyboard path: Enter on React, Tab to MORE, Enter; the search box; Down, Right, Up, Up (the box), Down,
+  // Enter; Tab stays inside; Escape closes and gives React the focus.
+  await page.evaluate((t) => [...document.querySelectorAll(".feed article.msg")].find((a) => a.querySelector(".body")?.textContent === t).querySelector('button[aria-label="React"]').focus(), text);
+  await page.keyboard.press("Enter");
+  await page.waitForSelector('.picker button[aria-label="More reactions"]');
+  for (let i = 0; i < 12 && !(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "More reactions")); i++) await page.keyboard.press("Tab");
+  if (!(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "More reactions"))) throw new Error("Tab never reached MORE");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".emoji-picker .emoji-cell");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Search emoji", { timeout: T });
+  await page.keyboard.type("party");
+  await page.waitForFunction(() => document.querySelector(".emoji-picker .emoji-section h3")?.textContent === "SEARCH RESULTS", { timeout: T });
+  const at = () => page.evaluate(() => document.activeElement?.dataset?.i ?? document.activeElement?.getAttribute("aria-label"));
+  const walk = [];
+  for (const k of ["ArrowDown", "ArrowRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) { await page.keyboard.press(k); walk.push(await at()); }
+  if (JSON.stringify(walk) !== JSON.stringify(["0", "1", "0", "1", "Search emoji", "1"])) throw new Error(`arrow keys walked ${JSON.stringify(walk)}`);
+  // Card #18: the popover is not modal. Tab walks it, and past its last stop goes back to MORE (the popover closes, the
+  // quick row stays), never to the end of the page or to a node that was taken away.
+  let tabs = 0;
+  while (tabs < 40 && await page.evaluate(() => !!document.activeElement?.closest(".emoji-picker"))) { await page.keyboard.press("Tab"); tabs++; }
+  const leftTo = await page.evaluate(() => ({
+    focus: document.activeElement?.getAttribute("aria-label"), connected: !!document.activeElement?.isConnected,
+    picker: !!document.querySelector(".emoji-picker"), row: !!document.querySelector(".picker"),
+  }));
+  if (leftTo.focus !== "More reactions" || !leftTo.connected || leftTo.picker || !leftTo.row) throw new Error(`Tab out of the popover: ${JSON.stringify(leftTo)} after ${tabs} Tabs`);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Search emoji", { timeout: T });
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("Tab");
+  await page.keyboard.up("Shift");
+  const backTo = await page.evaluate(() => ({ focus: document.activeElement?.getAttribute("aria-label"), picker: !!document.querySelector(".emoji-picker") }));
+  if (backTo.focus !== "More reactions" || backTo.picker) throw new Error(`Shift+Tab from the search box: ${JSON.stringify(backTo)}`);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Search emoji", { timeout: T });
+  await page.keyboard.type("party");
+  await page.waitForFunction(() => document.querySelector(".emoji-picker .emoji-section h3")?.textContent === "SEARCH RESULTS", { timeout: T });
+  await page.focus('.emoji-picker .emoji-cell[data-i="1"]');
+  const kb = await page.$eval(".emoji-picker .emoji-cell[data-i='1']", (b) => ({ e: b.textContent, name: b.getAttribute("aria-label") }));
+  await page.keyboard.press("Enter");
+  await waitChip(page, text, kb.e, { count: 1, pressed: true }, `keyboard pick ${kb.e}`);
+  await waitChip(B.page, text, kb.e, { count: 1, pressed: false }, `Blake's page, the keyboard pick ${kb.e}`);
+  if (!(await focusOnReact(page, text))) throw new Error("keyboard: the focus didn't come back to React after Enter");
+  await page.keyboard.press("Enter");
+  for (let i = 0; i < 12 && !(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "More reactions")); i++) await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".emoji-picker .emoji-cell");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".emoji-picker") && !document.querySelector(".picker"), { timeout: T });
+  if (!(await focusOnReact(page, text))) throw new Error("keyboard: Escape didn't give React the focus");
+  log(`keyboard: Enter on React, Tab to MORE, Enter: the search box; "party", Down Right Left Right Up Down walked ${walk.join(" ")}; ${tabs} Tabs walked the popover and left it for MORE (closed, the row open), Shift+Tab from the box too; Enter picked ${kb.e} (${kb.name}), seen live by Blake; Escape closed it, focus on React`);
+
+  // Card #18: a press outside the popover (on the room's heading, which takes no focus) closes it and the row, and the
+  // focus that was in it goes to React, not to the page's body; the page under it was never covered.
+  await openMore(page, text, false);
+  const head = await page.$eval(".feed", (f) => { const r = f.getBoundingClientRect(); return { x: r.left + 12, y: r.top + 6 }; });
+  const hit = await page.evaluate(({ x, y }) => { const el = document.elementFromPoint(x, y); return { cls: el?.className ?? "", inPicker: !!el?.closest(".emoji-picker, .emoji-scrim") }; }, head);
+  if (hit.inPicker) throw new Error(`1440: something of the picker covers the page at ${JSON.stringify(head)}`);
+  await page.mouse.click(head.x, head.y);
+  await page.waitForFunction(() => !document.querySelector(".emoji-picker") && !document.querySelector(".picker"), { timeout: T });
+  await sleep(100);
+  if (!(await focusOnReact(page, text))) throw new Error(`1440: a press outside left the focus on ${await page.evaluate(() => document.activeElement?.tagName)}`);
+  log(`1440: a press outside the popover (on .${String(hit.cls).split(" ")[0]}, not covered) closed it and the row; focus on React, not the body`);
+
+  // The cap: on a message with 20 different reactions, a 21st from MORE says the API's sentence under it.
+  const full = "this one is full of reactions";
+  const fr = await api(B.page, "POST", `rooms/${roomId}/messages`, { body: full });
+  const twenty = ["👍", "🎉", "🔥", "🙏", "💯", "🚀", "😍", "🤔", "👏", "🙌", "✅", "⭐", "🍕", "🌈", "🐢", "🎸", "🐙", "🌵", "nice", "lgtm"];
+  for (const e of twenty) {
+    const x = await api(B.page, "PUT", `messages/${fr.body.id}/reactions/${encodeURIComponent(e)}`);
+    if (x.status !== 200) throw new Error(`reaction ${e}: ${JSON.stringify(x)}`);
+  }
+  await page.waitForFunction((t) => [...document.querySelectorAll("article.msg")].some((a) => a.querySelector(".body")?.textContent === t && a.querySelectorAll(".react").length === 20), { timeout: T }, full);
+  await openMore(page, full, false);
+  await typeSearch(page, "poop", false);
+  await page.click(".emoji-picker .emoji-cell");
+  await page.waitForFunction((t, s) => [...document.querySelectorAll("article.msg")].find((a) => a.querySelector(".body")?.textContent === t)?.querySelector(".react-error")?.textContent === s, { timeout: T }, full, REACTION_CAP);
+  log(`the cap: 💩 from MORE on a message with 20 different reactions said "${REACTION_CAP}"`);
+
+  // 390, a touch phone: the sheet fits and scrolls, a tap outside closes it, so does back; "poop", 💩, Blake live, off.
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await gotoReady(page, `${base}/r/${roomId}`);
+  await feedHas(page, text);
+  ms = await openMore(page, text, true);
+  const sheet = await pickerOnScreen(page, "390 sheet");
+  const fit = await page.evaluate(() => {
+    const p = document.querySelector(".emoji-picker");
+    const s = p.querySelector(".emoji-scroll");
+    const before = s.scrollTop;
+    s.scrollTop = 600;
+    const cells = [...p.querySelectorAll(".emoji-cell")].slice(0, 40).map((c) => c.getBoundingClientRect());
+    return {
+      sheet: p.classList.contains("is-sheet"), scrolls: s.scrollHeight > s.clientHeight, moved: s.scrollTop - before,
+      minW: Math.min(...cells.map((c) => c.width)), minH: Math.min(...cells.map((c) => c.height)),
+      focusInBox: document.activeElement === p, search: p.querySelector("input").getBoundingClientRect().height,
+    };
+  });
+  if (!fit.sheet || !fit.scrolls || fit.moved < 100 || fit.minW < 40 || fit.minH < 44 || !fit.focusInBox || fit.search < 44) throw new Error(`390 sheet: ${JSON.stringify(fit)}`);
+  if (Math.round(sheet.l) !== 0 || Math.round(sheet.r) !== 390 || Math.abs(sheet.b - 844) > 1) throw new Error(`390: the sheet isn't across the bottom ${JSON.stringify(sheet)}`);
+  await page.$eval(".emoji-picker .emoji-scroll", (s) => { s.scrollTop = 0; });
+  await page.screenshot({ path: join(outDir, "emoji-picker-390.png") });
+  // Card #18: the sheet is modal: aria-modal, and Tab goes round inside it.
+  const modal = await page.$eval(".emoji-picker", (p) => p.getAttribute("aria-modal"));
+  const inSheet = [];
+  for (let i = 0; i < 10; i++) { await page.keyboard.press("Tab"); inSheet.push(await page.evaluate(() => !!document.activeElement?.closest(".emoji-picker"))); }
+  if (modal !== "true" || inSheet.includes(false)) throw new Error(`390 sheet: aria-modal ${modal}, Tab inside ${JSON.stringify(inSheet)}`);
+  const ours = () => page.evaluate(() => !!history.state?.commonsEmoji);
+  if (!(await ours())) throw new Error("390: the open sheet has no history entry for Back");
+  // A tap outside (on the scrim above the sheet) closes it, and lands on nothing under it; its history entry goes too.
+  await page.touchscreen.tap(195, Math.max(20, sheet.t / 2));
+  await page.waitForFunction(() => !document.querySelector(".emoji-picker"), { timeout: T });
+  if (await page.$(".picker")) throw new Error("390: the quick row stayed open after a tap outside");
+  await page.waitForFunction(() => !history.state?.commonsEmoji, { timeout: T });
+  // Back closes it and leaves the room's page where it was.
+  await openMore(page, text, true);
+  const url = page.url();
+  await page.goBack();
+  await page.waitForFunction(() => !document.querySelector(".emoji-picker"), { timeout: T });
+  await sleep(300);
+  if (page.url() !== url || !(await page.$(".compose textarea"))) throw new Error(`390: back left the room (${page.url()})`);
+  // "poop", tap 💩: Avery's chip and Blake's live; again from RECENTLY USED: off on both.
+  ms = await openMore(page, text, true);
+  await typeSearch(page, "poop", true);
+  await tapCentre(page, await page.$(".emoji-picker .emoji-cell"));
+  await page.waitForFunction(() => !document.querySelector(".emoji-picker"), { timeout: T });
+  await waitChip(page, text, "💩", { count: 1, pressed: true }, "390 Avery's 💩");
+  await waitChip(B.page, text, "💩", { count: 1, pressed: false }, "Blake's page, 390's 💩 live");
+  await sleep(300);
+  if (page.url() !== url) throw new Error(`390: a pick moved the page to ${page.url()}`);
+  if (await ours()) throw new Error("390: a pick left the sheet's history entry behind (Back would do nothing once)");
+  await openMore(page, text, true);
+  await tapCentre(page, await page.$(".emoji-picker .emoji-section .emoji-cell"));
+  await waitChip(page, text, "💩", null, "390 toggled off");
+  await waitChip(B.page, text, "💩", null, "Blake's page, 390's toggle off live");
+  await noSidewaysScroll(page, "390 room after the picker");
+  log(`390 touch: a sheet ${Math.round(sheet.r - sheet.l)} x ${Math.round(sheet.b - sheet.t)} across the bottom (opened in ${ms} ms, no keyboard until the search box is tapped), it scrolls, cells ${Math.round(fit.minW)} x ${Math.round(fit.minH)}; a tap outside and back each closed it in place; "poop", 💩 tapped, Blake saw it live; tapped again from RECENTLY USED, off on both`);
+
+  // 344: the quick row with MORE stays on screen.
+  await page.setViewport({ width: 344, height: 740, isMobile: true, hasTouch: true });
+  await gotoReady(page, `${base}/r/${roomId}`);
+  await feedHas(page, text);
+  const m344 = await messageEl(page, text);
+  await m344.evaluate((m) => m.scrollIntoView({ block: "center" }));
+  await tapCentre(page, await m344.$('button[aria-label="React"]'));
+  await page.waitForSelector(".picker");
+  if (!(await inViewport(page, ".picker"))) throw new Error(`344: the quick row with MORE runs off screen ${JSON.stringify(await page.$eval(".picker", (p) => p.getBoundingClientRect().toJSON()))}`);
+  if ((await page.$$eval(".picker button", (bs) => new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top))).size)) !== 1) throw new Error("344: the quick row with MORE is more than one line");
+  await tapCentre(page, await page.$('.picker button[aria-label="More reactions"]'));
+  await page.waitForSelector(".emoji-picker .emoji-cell");
+  await pickerOnScreen(page, "344 sheet");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".emoji-picker"), { timeout: T });
+  log("344 touch: the quick row with MORE on screen; the sheet fits");
+  await page.setViewport({ width: 1440, height: 900 });
+  await gotoReady(page, `${base}/r/${roomId}`);
+}
+
 /** A DM offers no leave (the API refuses one with 409, and has no other way to close it). Opened while A and B share a room. */
 async function dmHasNoLeave(A, B, base, roomId) {
   const meA = await api(A.page, "GET", "me");
@@ -875,6 +1211,7 @@ async function realFlow({ base }) {
   if (!only || only === "5") await composerMore(A, B, base, roomId);
   if (!only || only === "6") await touchTargets(A, B, base, roomId);
   if (!only || only === "7") await smallerItems(A, B, base, roomId, stamp);
+  if (!only || only === "8") await emojiPicker(A, B, base, roomId);
   if (!only || only === "4") {
     await dmHasNoLeave(A, B, base, roomId);
     await leaving(A, B, base, roomId, roomName);
@@ -935,7 +1272,7 @@ try {
   if (!process.argv.includes("--mock-only")) await realFlow(await startReal());
   if (!process.argv.some((a) => a.startsWith("--only="))) await mockFlow();
   if (keepGoing) console.log(`ROOM PAGE REPRO RUN (not a pass): ${reproduced.length} item(s) failed: ${reproduced.join(", ") || "none"}`);
-  else console.log("ROOM PAGE PASS: the composer kept every character typed during a held send (0, 600, 1500 ms) and sent a second Enter in order; a centred tap on each emoji reacted at 344, 390 and 768 touch on the first, a middle and the last message; edit (Enter, Escape, the mention rule said) and delete (confirm) of my own message, the owner removed a member's, a member is offered neither on others', Tab and touch reach them; LEAVE ROOM through a confirm, the owner told to hand over first, a leave from another tab followed, no leave in a DM; two-word names, return on a phone, drafts, screen-capped box; 44 px touch targets at 344, 390 and 768 and nothing sideways at 1024 and 1440; links, chips, delete name, not-found, blank names, notices, invite popover, 80-character names, round sprites, sprite editor; mock mode");
+  else console.log("ROOM PAGE PASS: the composer kept every character typed during a held send (0, 600, 1500 ms) and sent a second Enter in order; a centred tap on each emoji reacted at 344, 390 and 768 touch on the first, a middle and the last message; edit (Enter, Escape, the mention rule said) and delete (confirm) of my own message, the owner removed a member's, a member is offered neither on others', Tab and touch reach them; LEAVE ROOM through a confirm, the owner told to hand over first, a leave from another tab followed, no leave in a DM; two-word names, return on a phone, drafts, screen-capped box; 44 px touch targets at 344, 390 and 768 and nothing sideways at 1024 and 1440; links, chips, delete name, not-found, blank names, notices, invite popover, 80-character names, round sprites, sprite editor; the full emoji picker from MORE (fetched only then; 💩 by \"poop\" at 1440 and 390, live for the other person and toggled off, the keyboard path, the cap's words, the sheet closed by a tap outside and by back); mock mode");
 } catch (e) {
   failed = true;
   console.error("ROOM PAGE FAIL:", e instanceof Error ? e.stack : e);

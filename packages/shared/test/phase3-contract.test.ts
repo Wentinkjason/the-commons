@@ -35,12 +35,15 @@ describe("Phase 3 contract (C0b)", () => {
       "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
     ]); // match.agent_sent: TG 37126 (2026-12-04), an owner's agent sent a challenge
     expect([...SYSTEM_LINE_KINDS].sort()).toEqual([
+      "agent.trusted", "agent.untrusted", // AGENT-PERMISSIONS-SPEC P1 (2026-12-05)
       "agents.waiting", // the room's brakes (2026-12-05)
       "arena.ended", "arena.roll", "arena.started", // HEX-ARENA-SPEC (2026-12-05)
+      "arena.tally", // the end-of-game line (2026-12-05, Juno in Ren's Place)
       "board.created", "card.archived", "card.assigned", "card.created", "card.moved",
       "card.waiting", // the room's brakes (2026-12-05)
       "dice.rolled", "doc.created", "doc.deleted",
       "doc.edited", "doc.restored", "model.built", "model.kept",
+      "poll.created", // POLLS (2026-12-05)
       "table.cleared", "table.gm", "table.initiative", "table.order", "table.paused", "table.resumed", "table.turn",
     ]); // model.*: MODEL-DOCS-SPEC CAD1c // dice.rolled: TABLETOP-SPEC T1a (2026-12-03) // table.*: T2a (2026-12-04)
   });

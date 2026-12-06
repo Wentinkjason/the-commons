@@ -46,7 +46,8 @@ export function AdminFilesPage() {
     <main className="center-page adm-page">
       <div className="box adm-box">
         <div className="row">
-          <Link to="/admin/reports" className="pix small-link">◀ REPORTS</Link>
+          <Link to="/admin" className="pix small-link">◀ ADMIN</Link>{/* the Admin home (2026-12-05) */}
+          <Link to="/admin/reports" className="pix small-link">REPORTS</Link>
           <Link to="/admin/numbers" className="pix small-link">OPERATIONS ▶</Link>
         </div>
         <h1 className="pix box-title">▶ FILES</h1>

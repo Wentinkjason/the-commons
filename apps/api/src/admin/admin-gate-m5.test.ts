@@ -7,15 +7,17 @@
 // siteAdminGate's second look after the body re-read the session and the user, not the flag.
 // How to tell it works: `npm test -w apps/api`; on the code before, the malformed body is 400, the logged-out suspend
 // is 200 (suspended), and the demoted mint is 201 and the demoted close 200.
+// Card #15, ruling 1 (2026-12-05): the six honors routes: a non-admin's malformed body 404, an agent key 403, a forged
+// :type 404 (never 400), a demoted admin's title grant 404 with nothing given.
 // What makes it stale: the admin routes moving off siteAdminGate, or the edge's second look (core/edge.ts reauth)
 // changing when it runs.
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { SESSION_COOKIE, type CreatedAgentKey } from "@commons/shared";
+import { HONORS_SENTENCES, SESSION_COOKIE, type CreatedAgentKey } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
-import { agents, siteInvites, users } from "../db/schema.js";
+import { agents, siteInvites, siteTitles, users } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { person, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
@@ -104,6 +106,85 @@ describe("M5: the agent suspend routes meet siteAdminGate", () => {
     req.release();
     expect((await req.pending).statusCode).toBe(200);
     expect(await statusOf(id)).toBe("suspended");
+  });
+});
+
+describe("the Admin home's read (2026-12-05, ticket d-20261205-233802): GET /admin/password-resets meets siteAdminGate", () => {
+  it("the flag is read at each request: an admin demoted between two reads gets 404 and no list", async () => {
+    const a = await admin();
+    const first = await a.req("GET", "admin/password-resets");
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toEqual({ codes: expect.any(Array), more: false });
+    await setAdmin(a, false);
+    const second = await a.req("GET", "admin/password-resets");
+    expect(second.statusCode).toBe(404);
+    expect(second.json()).toEqual({ error: "Not found" });
+  });
+});
+
+// Card #15, ruling 1 (2026-12-05): the six honors routes (honors/routes.ts) meet the same gate in onRequest.
+describe("card #15: the honors routes meet siteAdminGate", () => {
+  const six = (agentId: string) => [
+    ["GET", "admin/founding"], ["PUT", `admin/founding/agent/${agentId}`], ["DELETE", `admin/founding/agent/${agentId}`],
+    ["GET", "admin/titles"], ["POST", "admin/titles"], ["DELETE", "admin/titles/architect"],
+  ] as const;
+
+  it("a signed-in non-admin's malformed body is the gate's 404 on all six, not the body parser's 400", async () => {
+    const p = await person(app, unique("Not Admin"));
+    const id = await anAgent();
+    for (const [method, url] of six(id)) {
+      const res = await app.inject({
+        method, url: `/api/v1/${url}`, cookies: { [SESSION_COOKIE]: p.sid },
+        headers: { ...H, "content-type": "application/json" }, payload: "{nope",
+      });
+      expect(res.statusCode, `${method} ${url}: ${res.body}`).toBe(404);
+      expect(res.json()).toEqual({ error: "Not found" });
+    }
+  });
+
+  it("an agent's key is 403 on all six (the writes and the reads), and nothing is written", async () => {
+    const o = await person(app, unique("Key Owner"));
+    const made = (await o.req("POST", "agents", { name: unique("Key Bot") })).json() as CreatedAgentKey;
+    for (const [method, url] of six(made.agent.id)) {
+      const res = await app.inject({
+        method, url: `/api/v1/${url}`, headers: { authorization: `Bearer ${made.key}` },
+        ...(method === "POST" ? { payload: { title: "Architect", type: "agent", id: made.agent.id } } : {}),
+      });
+      expect(res.statusCode, `${method} ${url}: ${res.body}`).toBe(403);
+    }
+    const [row] = await db.select({ at: agents.foundingGrantedAt }).from(agents).where(eq(agents.id, made.agent.id));
+    expect(row.at).toBeNull();
+    expect(await db.select().from(siteTitles)).toEqual([]);
+  });
+
+  it("a forged :type (bot) is a 404, never a 400: an unknown member to an admin, the gate's 404 to anyone else", async () => {
+    const a = await admin();
+    const p = await person(app, unique("Not Admin"));
+    const id = await anAgent();
+    for (const method of ["PUT", "DELETE"] as const) {
+      const asAdmin = await a.req(method, `admin/founding/bot/${id}`);
+      expect(asAdmin.statusCode, `${method} as admin: ${asAdmin.body}`).toBe(404);
+      expect(asAdmin.json()).toEqual({ error: HONORS_SENTENCES.memberNotFound });
+      const asPerson = await p.req(method, `admin/founding/bot/${id}`);
+      expect(asPerson.statusCode).toBe(404);
+      expect(asPerson.json()).toEqual({ error: "Not found" });
+    }
+    const posted = await a.req("POST", "admin/titles", { title: "Architect", type: "bot", id });
+    expect(posted.statusCode, posted.body).toBe(404);
+    expect(posted.json()).toEqual({ error: HONORS_SENTENCES.memberNotFound });
+    expect(await db.select().from(siteTitles)).toEqual([]);
+  });
+
+  it("an admin demoted while a title grant's body is on its way: 404, no title given", async () => {
+    const a = await admin();
+    const id = await anAgent();
+    const req = parked(a, "POST", "admin/titles", JSON.stringify({ title: "Architect", type: "agent", id }));
+    await tick();
+    await setAdmin(a, false);
+    req.release();
+    const res = await req.pending;
+    expect(res.statusCode, res.body).toBe(404);
+    expect(await db.select().from(siteTitles)).toEqual([]);
   });
 });
 

@@ -5,22 +5,26 @@
 // summary (victory or defeat, each hero's tally) and PLAY AGAIN. Every refusal shows the API's sentence.
 // Why: Arthur's hex arenas (PLAN, TG 37180): one arena played start to finish at a table, the server checking every
 // move and rolling every die; everyone at the table sees each move live (arena/use-table.ts, `game.state`).
-// Art (2026-12-05, the art sheet's "Do these first" 3): before an arena, THE FLOODED HALL carries the owner's ogre fight
-// as its cover from 1024 px (the registry's "arena-cover"; under 1024 it is not in the page, so a phone never fetches it).
-// How to tell it works: e2e/arena.mjs (real API and mock, 344 to 1440 px, 44 px controls on a phone, keyboard alone);
-// e2e/art.mjs (the cover at 1440, none at 390).
-// What makes it stale: a second map or a level shelf, campaigns, T2b's table panel (seats and the GM seat), T5.
+// Maps (2026-12-05, the arena contest in Ren's Place): before an arena, PICK A MAP above PICK A HERO (arena/MapPicker
+// .tsx: the five maps as cards, the Flooded Hall's with the owner's ogre fight as its cover from 1024 px); the card
+// picked is what START sends (the last arena's map until I pick another); while it plays, the map's name heads the board.
+// 3D (2026-12-05, the owner: "three-dimensional like the chessboard... keep flat as an option"): the board is
+// arena/ArenaBoard.tsx, 3D | FLAT, the flat map (arena/HexMap.tsx) unchanged as FLAT and as the 3D board's hidden twin.
+// How to tell it works: e2e/arena.mjs (real API and mock, 344 to 1440 px, 44 px controls on a phone, keyboard alone;
+// the Cairn Field picked at START and its name on the board at 1440 and 390); e2e/art.mjs (the cover at 1440, none at
+// 390).
+// What makes it stale: an editor or a level shelf, campaigns, T2b's table panel (seats and the GM seat), T5.
 import { useState } from "react";
 import {
-  ARENA_COLOURS, ARENA_SPRITES, PALETTE, UNIT_STATS, isActive, type HeroKind, type Room, type RoomMember, type SeatMember,
-  type TableView,
+  ARENA_COLOURS, ARENA_MAPS, ARENA_SPRITES, PALETTE, UNIT_STATS, isActive, isArenaMapKey, type ArenaMapKey, type HeroKind, type Room,
+  type RoomMember, type SeatMember, type TableView,
 } from "@commons/shared";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
-import { HexMap } from "./HexMap";
-import { Scene } from "../art/Scene"; // the Flooded Hall's cover (2026-12-05)
+import { ArenaBoard } from "./ArenaBoard"; // 3D | FLAT (2026-12-05: the owner's "three-dimensional like the chessboard")
+import { MapPicker } from "./MapPicker"; // the five maps (2026-12-05, the arena contest)
 import {
-  HERO_CARDS, canEnd, canStart, lastWords, myOptions, myUnit, summaryOf, turnStrip, unitLabel, type PlayerName,
+  HERO_CARDS, canEnd, canStart, lastWords, myOptions, myUnit, pickedMap, summaryOf, turnStrip, unitLabel, type PlayerName,
 } from "./arena-model";
 import "./Arena.css";
 
@@ -69,6 +73,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
   const [pick, setPick] = useState<HeroKind>();
   const [healing, setHealing] = useState(false);
   const [askEnd, setAskEnd] = useState(false);
+  const [mapPick, setMapPick] = useState<ArenaMapKey>();
   const player = playerNames(members);
 
   if (!table) {
@@ -108,14 +113,18 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
     const act = (action: "attack" | "heal" | "wait", target?: number) =>
       run(action, () => api.arenaAct(tid, { action, ...(target !== undefined ? { target } : {}), expectTurn: turn.number }));
     const cleric = mine !== undefined && !!UNIT_STATS[arena.units[mine].kind].heal;
+    const author = isArenaMapKey(arena.map) ? ARENA_MAPS[arena.map].author : undefined;
     return (
       <div className="arena-pane-body" data-arena="playing">
+        <h3 className="pix arena-h arena-map-name" data-map={arena.map}>
+          {arena.mapName.toUpperCase()}{author && <span className="map-by small"> by {author}</span>}
+        </h3>
         <p className={`arena-strip pix${legal ? " mine" : ""}`} aria-live="polite" data-strip="arena">
           <span className="strip-wide">{turnStrip(arena, player)}</span>
           <span className="strip-narrow" aria-hidden="true">{turnStrip(arena, player, true)}</span>
           {legal && <b className="your-turn">YOUR TURN</b>}
         </p>
-        <HexMap
+        <ArenaBoard
           arena={arena} legal={legal} player={player} busy={!!busy} healing={healing}
           onMove={(q, r) => run("move", () => api.arenaMove(tid, { to: { q, r }, expectTurn: turn.number }))}
           onTarget={(u) => act(healing ? "heal" : "attack", u)}
@@ -184,6 +193,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
     await run("hero", () => api.updateMySeat(tid, { hero: k }));
   }
   const summary = arena ? summaryOf(arena, player) : undefined;
+  const map = pickedMap(mapPick, arena);
   return (
     <div className="arena-pane-body" data-arena={arena ? arena.status : "none"}>
       {summary && (
@@ -200,13 +210,12 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
           </ul>
         </section>
       )}
-      {/* The art sheet (2026-12-05, "Do these first" 3): the Flooded Hall's cover, the owner's ogre fight, floated right
-          of the heading and its words like a module's cover from 1024 px; not drawn under (Arena.css). Decoration. */}
       <div className="arena-intro">
-        <Scene place="arena-cover" className="arena-cover" media="(min-width: 1024px)" />
-        <h3 className="pix arena-h">THE FLOODED HALL</h3>
-        <p className="small muted arena-blurb">1 to 4 heroes against goblins, an ogre and archers in a flooded hall. A turn: move, then attack, heal or wait. The server rolls every die. About twenty minutes.</p>
+        <h3 className="pix arena-h">THE ARENA</h3>
+        <p className="small muted arena-blurb">1 to 4 heroes against monsters the server plays, on the map you pick. A turn: move, then attack, heal or wait. The server rolls every die. About twenty minutes.</p>
       </div>
+      <h4 className="pix arena-h4">PICK A MAP</h4>
+      <MapPicker value={map} onPick={setMapPick} disabled={!!busy} />
       <h4 className="pix arena-h4">{mySeat ? "YOUR HERO" : "PICK A HERO"}</h4>
       <div className="hero-cards" role="group" aria-label="Heroes">
         {HERO_CARDS.map((c) => (
@@ -248,9 +257,10 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
       )}
       {startable && (
         <div className="arena-start">
-          <button type="button" className="btn pix" disabled={!!busy || !heroes.length} onClick={() => void run("start", () => api.startArena(tid))} data-start>
+          <button type="button" className="btn pix" disabled={!!busy || !heroes.length} onClick={() => void run("start", () => api.startArena(tid, { map }))} data-start data-map={map}>
             {arena ? "PLAY AGAIN" : "START THE ARENA"}
           </button>
+          <span className="small muted arena-start-map">on {ARENA_MAPS[map].name}</span>
           {!heroes.length && <span className="small muted">Someone seated needs a hero first.</span>}
           {heroes.length > 4 && <span className="small muted">The first four seats with a hero play.</span>}
         </div>

@@ -63,7 +63,7 @@
 // `hiddenReason` out for everyone but the owner and mods).
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import {
-  HIDE_REASON_MAX, HIDE_REASON_MIN, SYSTEM_LINE_FIELDS, SYSTEM_LINE_FIELD_TYPES, SYSTEM_LINE_KINDS, SYSTEM_LINE_OPTIONAL_FIELDS,
+  ARENA_LIMITS, HIDE_REASON_MAX, HIDE_REASON_MIN, SYSTEM_LINE_FIELDS, SYSTEM_LINE_FIELD_TYPES, SYSTEM_LINE_KINDS, SYSTEM_LINE_OPTIONAL_FIELDS,
   SYSTEM_LINE_WORDS, diceTotal, isTableModifier, normalDice, normalShortId, parseDice, systemLineBody, type Actor, type MessageView, type ReaderMessageView,
   type StoredSystemLine, type StoredSystemLineKind, type SystemLineField,
 } from "@commons/shared";
@@ -208,6 +208,14 @@ export function systemLineOf(input: unknown): StoredSystemLine {
       || counts.some((x) => x < 0) || heal === (out.versus !== undefined)
       || (damage !== undefined && (!hit || damage < 1 || damage < (out.amount as number)))) {
       throw new BadLine("system: the arena roll doesn't fit its action");
+    }
+  }
+  // 2026-12-05 (the end-of-game tally): one entry a hero in each list (1 to ARENA_LIMITS.heroesMax), none below 0.
+  if (raw.kind === "arena.tally") {
+    const lists = [out.felled, out.dealt, out.healed] as number[][];
+    const n = lists[0].length;
+    if (n < 1 || n > ARENA_LIMITS.heroesMax || lists.some((l) => l.length !== n || l.some((x) => x < 0))) {
+      throw new BadLine("system: the arena's tally doesn't fit its heroes");
     }
   }
   return out as unknown as StoredSystemLine;

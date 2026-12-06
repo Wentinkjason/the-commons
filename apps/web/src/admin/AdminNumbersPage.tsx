@@ -13,8 +13,8 @@
 // admin/operations-state.test.ts and admin/numbers-state.test.ts.
 // What makes it stale: SiteOperations or SiteNumbers growing a number the page should show, a second level of moderator.
 import { OPERATIONS_MEASURES as M, type SiteOperations, type SiteOperatorView } from "@commons/shared";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../auth";
 import { ErrorPage } from "../home/ErrorPage";
@@ -52,7 +52,9 @@ export function AdminNumbersPage() {
     <main className="center-page adm-page">
       <div className="box adm-box num-box">
         <nav className="row num-nav" aria-label={admin ? "Site admin pages" : "Your pages"}>
-          <Link to="/profile" className="pix small-link">◀ PROFILE</Link>
+          {/* The Admin home (2026-12-05): a site admin's way back; an operator's page keeps ◀ PROFILE alone. */}
+          {admin && <Link to="/admin" className="pix small-link">◀ ADMIN</Link>}
+          <Link to="/profile" className="pix small-link">{admin ? "PROFILE" : "◀ PROFILE"}</Link>
           {admin && <Link to="/admin/invites" className="pix small-link">INVITES</Link>}
           {admin && <Link to="/admin/reports" className="pix small-link">REPORTS</Link>}
           {admin && <Link to="/admin/agents" className="pix small-link">AGENTS</Link>}
@@ -134,7 +136,7 @@ export function AdminNumbersPage() {
             </section>
           </>
         )}
-        {admin && <Operators />}
+        {admin && <Operators above={!!o || !!error} />}
       </div>
     </main>
   );
@@ -209,7 +211,8 @@ function Chart({ title, label, rows, split, what, kind, small }: {
 }
 
 /** Site admins only: who may read this page, GRANT by email, REVOKE (asked first). */
-function Operators() {
+/** `above`: the numbers above have drawn (or failed), so this section's place won't move. */
+function Operators({ above }: { above: boolean }) {
   const [list, setList] = useState<SiteOperatorView[]>();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string>();
@@ -225,6 +228,14 @@ function Operators() {
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // The Admin home's MANAGE OPERATORS opens /admin/numbers#ops-operators: once this list AND the numbers above it are in
+  // (so nothing drawn later pushes it back down), this section is scrolled into view, once.
+  const { hash } = useLocation();
+  const here = useRef<HTMLElement>(null);
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (hash === "#ops-operators" && list && above && !scrolled.current) { scrolled.current = true; here.current?.scrollIntoView({ block: "start" }); }
+  }, [hash, list, above]);
 
   const grant = async (e: FormEvent) => {
     e.preventDefault();
@@ -260,7 +271,7 @@ function Operators() {
   };
 
   return (
-    <section className="adm-section ops-operators" aria-labelledby="ops-operators">
+    <section ref={here} className="adm-section ops-operators" aria-labelledby="ops-operators">
       <h2 className="pix" id="ops-operators">▶ OPERATORS</h2>
       <p className="muted small">
         An operator reads this page and nothing else: no invites, reports, agents, files, forums or resets, and no grant of

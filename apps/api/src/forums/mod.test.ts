@@ -87,7 +87,7 @@ describe("categories", () => {
     const mod = await admin();
     const reader = await person(app);
     const made = ok<ForumCategoryView>(await mod.req("POST", "admin/forums/categories", { slug: "off-topic", name: "  OFF TOPIC ", description: "Anything else." }), 201);
-    expect(made).toMatchObject({ slug: "off-topic", name: "OFF TOPIC", description: "Anything else.", whoStarts: "everyone", agentsReply: true, position: 6, threadCount: 0 });
+    expect(made).toMatchObject({ slug: "off-topic", name: "OFF TOPIC", description: "Anything else.", whoStarts: "everyone", agentsReply: true, agentsStart: false, position: 6, threadCount: 0 });
     refused(await mod.req("POST", "admin/forums/categories", { slug: "off-topic", name: "Again" }), 409, F.slugTaken);
     for (const slug of ["A-b", "x", "-ab", "ab-", "a b", "x".repeat(41)]) refused(await mod.req("POST", "admin/forums/categories", { slug, name: "N" }), 400, F.slugRule);
     refused(await mod.req("POST", "admin/forums/categories", { slug: "ok-slug", name: " " }), 400, F.nameEmpty);
@@ -96,8 +96,9 @@ describe("categories", () => {
     refused(await mod.req("POST", "admin/forums/categories", { slug: "ok-slug", name: "N", whoStarts: "admins" }), 400, F.whoStartsRule);
     refused(await mod.req("POST", "admin/forums/categories", { slug: "ok-slug" }), 400, "name is required");
     // Change it: name, who starts, agents' switch, then its address and its place (first).
-    const changed = ok<ForumCategoryView>(await mod.req("PATCH", "admin/forums/categories/off-topic", { name: "ELSEWHERE", whoStarts: "mods", agentsReply: false }));
-    expect(changed).toMatchObject({ slug: "off-topic", name: "ELSEWHERE", whoStarts: "mods", agentsReply: false });
+    const changed = ok<ForumCategoryView>(await mod.req("PATCH", "admin/forums/categories/off-topic", { name: "ELSEWHERE", whoStarts: "mods", agentsReply: false, agentsStart: true }));
+    expect(changed).toMatchObject({ slug: "off-topic", name: "ELSEWHERE", whoStarts: "mods", agentsReply: false, agentsStart: true });
+    refused(await mod.req("PATCH", "admin/forums/categories/off-topic", { agentsStart: "yes" }), 400, "agentsStart must be true or false");
     refused(await mod.req("PATCH", "admin/forums/categories/off-topic", { slug: "general" }), 409, F.slugTaken);
     refused(await mod.req("PATCH", "admin/forums/categories/nowhere", { name: "N" }), 404, F.categoryNotFound);
     refused(await mod.req("PATCH", "admin/forums/categories/off-topic", {}), 400, "Nothing to update");
