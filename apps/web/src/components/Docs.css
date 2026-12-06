@@ -8,7 +8,13 @@
 
 .docs-heading { margin: 0; font-size: 11px; color: var(--cream); }
 .docs-new { flex-direction: column; align-items: stretch; }
-.docs-kind { margin: 0; }
+/* In this column form a field's 220 px flex basis (Board.css) would be its height: a gap under TITLE. Its own height. */
+.docs-new .field { flex: 0 0 auto; }
+/* D1: the kind, three choices, each a 40 px row a thumb can hit. */
+.docs-kind { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.docs-kind legend { font-size: 9px; color: var(--dim); margin-bottom: 4px; padding: 0; }
+.docs-kind-choice { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; overflow-wrap: anywhere; }
+.docs-kind-choice input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); margin: 0; }
 .docs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 900px; }
 .docs-row { background: var(--navy2); border: 2px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .docs-row:hover, .docs-row:focus-within { border-color: var(--accent); }
@@ -61,6 +67,18 @@
   .doc-panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   .doc-pane-tabs { display: none; }
   .doc-preview { max-height: 75vh; overflow-y: auto; }
+}
+
+/* DESIGN-TOOLS-SPEC D1: a diagram's or a chart's doc. DRAWING | SOURCE at every width, across the top. DRAWING: the
+   drawing alone, full width, as tall as it is. SOURCE: the text; from 900 px the drawing beside it, redrawn as the
+   text changes. */
+.doc-panes.drawn .doc-pane-tabs { display: flex; grid-column: 1 / -1; }
+.doc-panes.drawn.dpane-drawing { grid-template-columns: minmax(0, 1fr); }
+.doc-panes.drawn.dpane-drawing .doc-write { display: none; }
+.doc-panes.drawn.dpane-drawing .doc-preview { max-height: none; }
+.doc-drawing { padding: 10px; }
+@media (max-width: 899px) {
+  .doc-panes.drawn.dpane-source .doc-preview { display: none; }
 }
 
 /* The preview's Markdown (MarkdownView.tsx): text sizes and code blocks that wrap or scroll inside themselves. */

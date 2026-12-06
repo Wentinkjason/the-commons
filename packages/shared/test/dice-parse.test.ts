@@ -131,9 +131,12 @@ describe("the widened field model (T1a)", () => {
       tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
       // HEX-ARENA-SPEC (2026-12-05): the arena lines' fields (arena.test.ts, tables.test.ts).
       arenaId: "id", unit: "int", target: "int", outcome: "word", amount: "int", hp: "int", versus: "int", result: "word",
+      // 2026-12-05 (the first real party): a hit's damage before the target's HP capped it (arena.test.ts).
+      damage: "int",
     });
     // T2a: table.turn's assignee (an NPC's turn names nobody). dice.rolled keeps its three (a roll happens only in its
-    // table's own room since SPACES-SPEC TT1, so no tableId); T3 adds `check`.
-    expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({ "table.turn": ["assignee"], "arena.roll": ["versus"] });
+    // table's own room since SPACES-SPEC TT1, so no tableId); T3 adds `check`. 2026-12-05: arena.roll's `damage` (a hit's,
+    // and absent on lines from before it was kept).
+    expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({ "table.turn": ["assignee"], "arena.roll": ["versus", "damage"] });
   });
 });

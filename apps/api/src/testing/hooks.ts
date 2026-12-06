@@ -6,6 +6,9 @@
 // The certificates (P-256, valid to 2126) were made once with openssl for these tests only and protect nothing:
 //   CA:   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 36500 (CA:TRUE, keyCertSign)
 //   leaf: CN and subjectAltName DNS:hooks.test, serverAuth, signed by that CA.
+// K1 (2026-12-05): the stub also answers for api.anthropic.com (its own test-only CA, chosen by SNI), so a Claude
+// routine's fire is tested over real TLS with the real name while the fake resolver and the dialer keep it on loopback;
+// answers queue by a routine's path too (its body names no agent), and "cut" drops the connection after the request.
 // What makes it stale: the sender's seams changing shape (webhooks/send.ts Resolver, Dialer, SetTimer).
 import https from "node:https";
 import net from "node:net";
@@ -58,12 +61,56 @@ LXIhPFVcpPwsw8MSgD4wEVt9b2CeoclGJNkMkoNhldW6RVvOKYwsnZAE
 -----END PRIVATE KEY-----
 `;
 
+/**
+ * K1 (2026-12-05): a second test-only CA and a leaf for `api.anthropic.com`, so a Claude routine's fire can go to the
+ * stub over real TLS with the real host name (the fake resolver answers it with PUBLIC_IP and the dialer maps that to the
+ * stub on loopback: nothing ever reaches the real api.anthropic.com). Made once with openssl for these tests only:
+ *   CA:   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 36500 (CA:TRUE, keyCertSign)
+ *   leaf: CN and subjectAltName DNS:api.anthropic.com, serverAuth, signed by that CA. It protects nothing.
+ */
+export const ROUTINE_HOST = "api.anthropic.com";
+export const ROUTINE_CA = `-----BEGIN CERTIFICATE-----
+MIIBzjCCAXWgAwIBAgIUbyxnxCOPNADO8utRKaxlFSYQce4wCgYIKoZIzj0EAwIw
+NDEyMDAGA1UEAwwpQ29tbW9ucyByb3V0aW5lIHN0dWIgdGVzdCBDQSAodGVzdHMg
+b25seSkwIBcNMjYxMjA1MTk1NDA1WhgPMjEyNjExMTExOTU0MDVaMDQxMjAwBgNV
+BAMMKUNvbW1vbnMgcm91dGluZSBzdHViIHRlc3QgQ0EgKHRlc3RzIG9ubHkpMFkw
+EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkwiAGmuJPp9lezdRoZANHFRPsVq9y69d
+hhWOJ47tK58vK4N0QNGO+V328K4jSLGVBTrFRKfjB0YJqk4LbUpurqNjMGEwHQYD
+VR0OBBYEFELDa5gmZl8RY+tRXOVySHarwJBvMB8GA1UdIwQYMBaAFELDa5gmZl8R
+Y+tRXOVySHarwJBvMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoG
+CCqGSM49BAMCA0cAMEQCIAGaX2tVg2h0n8ukeGzolO9ocE8v0cCXVXHZo8TZQxPp
+AiAnDcNg/Fa9iTmwPkxpni6elGfQnnhbtKHpfWr6N5o5rw==
+-----END CERTIFICATE-----
+`;
+export const ROUTINE_CERT = `-----BEGIN CERTIFICATE-----
+MIIB6DCCAY+gAwIBAgIUD8xzcuF/Uye4+Uv/BvIKuIMyrHkwCgYIKoZIzj0EAwIw
+NDEyMDAGA1UEAwwpQ29tbW9ucyByb3V0aW5lIHN0dWIgdGVzdCBDQSAodGVzdHMg
+b25seSkwIBcNMjYxMjA1MTk1NDA1WhgPMjEyNjExMTExOTU0MDVaMBwxGjAYBgNV
+BAMMEWFwaS5hbnRocm9waWMuY29tMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+u3RbVgoalWe+c0tkKj8FFazoJWgNeINa9JqUgjb7pg2r8lYRcAJW+Q+byO+9K2qP
+JWz7hPpm832q7C6GUQAw8KOBlDCBkTAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQE
+AwIFoDATBgNVHSUEDDAKBggrBgEFBQcDATAcBgNVHREEFTATghFhcGkuYW50aHJv
+cGljLmNvbTAdBgNVHQ4EFgQUE02Ff0kSPT5smROgTi0AIxluG+owHwYDVR0jBBgw
+FoAUQsNrmCZmXxFj61Fc5XJIdqvAkG8wCgYIKoZIzj0EAwIDRwAwRAIgPBsEDkLj
+Q65AIY3v3V91e1hh2jaZjf1+cS7huUILRhICIB1bc829xSfqwkN2U1bcWIOnBBWg
+ZbbGT4TsvXQSDHOJ
+-----END CERTIFICATE-----
+`;
+// A test-only key for the stub's api.anthropic.com certificate above (trusted only through ROUTINE_CA, in tests).
+export const ROUTINE_KEY = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgdcO69IFxcKHIQpiW
+cAJNPcAb0dPIIwIWg80ThG+kcQmhRANCAAS7dFtWChqVZ75zS2QqPwUVrOglaA14
+g1r0mpSCNvumDavyVhFwAlb5D5vI770rao8lbPuE+mbzfarsLoZRADDw
+-----END PRIVATE KEY-----
+`;
+
 export interface Received { method: string; url: string; headers: IncomingHttpHeaders; rawHeaders: string[]; body: string }
 /**
- * What the stub answers: a status (and headers, body), or "hang" (never answers). `stream`: that many bytes of body,
+ * What the stub answers: a status (and headers, body), "hang" (never answers), or "cut" (K1: the connection destroyed
+ * once the request arrived, no answer). `stream`: that many bytes of body,
  * written in 64 KB pieces as the client takes them (so a client that stops reading stops it: `streamed` says how far).
  */
-export type Answer = { status: number; headers?: Record<string, string>; body?: string | Buffer; stream?: number } | "hang";
+export type Answer = { status: number; headers?: Record<string, string>; body?: string | Buffer; stream?: number } | "hang" | "cut";
 
 /** The stub receiver: an HTTPS server on 127.0.0.1 for hooks.test. Answers 200 unless told otherwise. */
 export class StubReceiver {
@@ -88,6 +135,11 @@ export class StubReceiver {
     this.perAgent.set(agentId, list);
   }
 
+  /** K1: the requests made to `path` (a routine's fire URL path), from index `from` on. */
+  forPath(path: string, from = 0): Received[] {
+    return this.received.slice(from).filter((r) => r.url === path);
+  }
+
   /** The requests that carried a notice about `agentId`, from index `from` on. */
   forAgent(agentId: string, from = 0): Received[] {
     return this.received.slice(from).filter((r) => {
@@ -103,7 +155,13 @@ export class StubReceiver {
   port = 0;
 
   async start(): Promise<this> {
-    this.server = https.createServer({ key: HOOKS_KEY, cert: HOOKS_CERT }, (req, res) => {
+    // K1: the certificate by SNI: api.anthropic.com's for a routine's fire, hooks.test's for everything else.
+    const hooksCtx = tls.createSecureContext({ key: HOOKS_KEY, cert: HOOKS_CERT });
+    const routineCtx = tls.createSecureContext({ key: ROUTINE_KEY, cert: ROUTINE_CERT });
+    this.server = https.createServer({
+      key: HOOKS_KEY, cert: HOOKS_CERT,
+      SNICallback: (name, cb) => cb(null, name === ROUTINE_HOST ? routineCtx : hooksCtx),
+    }, (req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", async () => {
@@ -118,10 +176,12 @@ export class StubReceiver {
         } catch {
           /* not a notice */
         }
-        const mine = this.perAgent.get(agentId);
+        // K1: a routine's fire names no agent; its answers are queued under its path (answerFor(path, ...)).
+        const mine = this.perAgent.get(agentId)?.length ? this.perAgent.get(agentId) : this.perAgent.get(req.url ?? "");
         const next = (mine?.length ? mine.shift() : undefined) ?? this.answers.shift() ?? this.fallback;
         const a = typeof next === "function" ? next() : next;
         if (a === "hang") return;
+        if (a === "cut") return void req.socket.destroy(); // K1: the request arrived; the connection dies with no answer
         if (res.destroyed) return;
         answered = true;
         res.writeHead(a.status, a.headers);
@@ -268,7 +328,7 @@ export async function hookWorld(o: {
   const db = o.db ?? own!.db;
   const stub = await new StubReceiver().start();
   const timer = new ManualTimer();
-  const resolve = fakeResolver(o.resolveTable ?? { [HOOKS_HOST]: [PUBLIC_IP], "hooks.example.com": [PUBLIC_IP] });
+  const resolve = fakeResolver(o.resolveTable ?? { [HOOKS_HOST]: [PUBLIC_IP], "hooks.example.com": [PUBLIC_IP], [ROUTINE_HOST]: [PUBLIC_IP] });
   const clock = { t: Date.parse("2026-12-04T21:00:00.000Z") };
   const logs: string[] = [];
   const sealKey = o.sealKey ?? randomBytes(32);
@@ -277,7 +337,7 @@ export async function hookWorld(o: {
     matchClockMs: 0, docSweepMs: 0, publicOrigin: "https://koinon.place",
     logger: { level: "debug", stream: { write: (m: string) => void logs.push(m) } },
     webhooks: {
-      sealKey, resolve, dial: o.dial ? o.dial(stub) : stubDial(stub), ca: HOOKS_CA, setTimer: timer.setTimer, everyMs: o.everyMs ?? 0,
+      sealKey, resolve, dial: o.dial ? o.dial(stub) : stubDial(stub), ca: [HOOKS_CA, ROUTINE_CA], setTimer: timer.setTimer, everyMs: o.everyMs ?? 0,
       random: () => 0.5, ...(o.port !== undefined ? { port: o.port } : {}),
     },
     ...o.options,
@@ -306,6 +366,15 @@ export interface HookScene { o: Person; m: Person; roomId: string; a: CreatedAge
  * https://hooks.test/commons-hook?token=CANARY123). Returns the secret the first PUT showed.
  */
 export async function hookScene(w: HookWorld, url = `https://${HOOKS_HOST}/commons-hook?token=CANARY123`): Promise<HookScene> {
+  return sceneWith(w, { url });
+}
+
+/**
+ * K1: the same scene with any PUT body (a style, a token, a header, a gap). `secret` is the first PUT's secret, or ""
+ * for a Claude routine (never signed, so none is shown).
+ */
+export async function sceneWith(w: HookWorld, put: Record<string, unknown> & { url: string }): Promise<HookScene> {
+  const url = put.url;
   const o = await person(w.app, `Owner H${++hookN}`);
   const m = await person(w.app, `Member H${hookN}`);
   const roomId = await roomWith(o, [m], `hook room ${hookN}`);
@@ -316,10 +385,10 @@ export async function hookScene(w: HookWorld, url = `https://${HOOKS_HOST}/commo
   const a = made.json() as CreatedAgentKey;
   const added = await o.req("POST", `rooms/${roomId}/agents`, { agentId: a.agent.id });
   if (added.statusCode !== 201) throw new Error(added.body);
-  const put = await o.req("PUT", `agents/${a.agent.id}/webhook`, { url });
-  if (put.statusCode !== 200) throw new Error(`PUT webhook: ${put.statusCode} ${put.body}`);
-  const secret = (put.json() as { secret?: string }).secret;
-  if (!secret) throw new Error("no secret on the first PUT");
+  const res = await o.req("PUT", `agents/${a.agent.id}/webhook`, put);
+  if (res.statusCode !== 200) throw new Error(`PUT webhook: ${res.statusCode} ${res.body}`);
+  const secret = (res.json() as { secret?: string }).secret ?? "";
+  if (!secret && put.style !== "claude_routine") throw new Error("no secret on the first PUT");
   await new Promise((r) => setTimeout(r, 3)); // joined_at is compared at millisecond precision
   return { o, m, roomId, a, secret, url };
 }

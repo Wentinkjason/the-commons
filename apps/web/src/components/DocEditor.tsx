@@ -17,8 +17,12 @@
 // How to tell it works: live/doc-session.test.ts (the rules), e2e/docs.mjs (two people type in one document and each
 // sees the other's text and name with no reload; rename and archive show for both; a guest can't type and is told why;
 // 390 and 1440 px).
+// DESIGN-TOOLS-SPEC D1 (2026-12-05): a `mermaid` or `chart` doc's page draws it (diagrams/Drawing.tsx): a DRAWING |
+// SOURCE switch at every width, DRAWING first and full width; SOURCE is the same live text box, and from 900 px the
+// drawing sits beside it, drawn again a moment after the typing stops. A Markdown doc's preview draws its fenced
+// ```mermaid and ```vega-lite blocks (MarkdownView `drawings`). Each drawing is named by the doc's title.
 // What makes it stale: CodeMirror arriving (cursors drawn in the text), D4a's versions and agent-edit lines, D5b's
-// discussion panel, D6b and D7 drawing diagrams and charts, M2b's person mute (its refusal words come from the API).
+// discussion panel, M2b's person mute (its refusal words come from the API), D3 sketches (a kind of their own).
 import { useCallback, useEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -30,6 +34,7 @@ import { browserDraftStorage, docDrafts } from "../live/doc-drafts";
 import { kindWords, peersShown } from "../live/doc-peers";
 import { MarkdownView } from "./MarkdownView";
 import { refusalLine } from "./refusal-help";
+import { Drawing } from "../diagrams/Drawing";
 
 // Refusals ticket (2026-12-05): the API's sentence, with the web's next step where it adds one (refusal-help.ts:
 // a doc only its creator, the room owner or a mod may restore or archive says to ask one of them).
@@ -49,6 +54,8 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
   const [preview, setPreview] = useState("");
   const previewTimer = useRef<ReturnType<typeof setTimeout>>();
   const [pane, setPane] = useState<"write" | "preview">("write");
+  /** A diagram's or a chart's doc: the drawing (first) or its source. */
+  const [dpane, setDpane] = useState<"drawing" | "source">("drawing");
   const [capHit, setCapHit] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [archiveAsk, setArchiveAsk] = useState(false);
@@ -63,6 +70,9 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
   const moderator = room.myRole === "owner" || room.myRole === "mod";
   const mayArchive = work && !!meta && (moderator || (meta.createdBy.type === "user" && meta.createdBy.id === meId));
   const cap = meta?.kind === "mermaid" ? MERMAID_TEXT_MAX : DOC_TEXT_MAX;
+  /** A diagram's or a chart's doc: drawn, with its source one tap away (D1). */
+  const drawn = meta?.kind === "mermaid" || meta?.kind === "chart";
+  const drawnWord = meta?.kind === "chart" ? "chart" : "diagram";
 
   const schedulePreview = useCallback((text: string) => {
     clearTimeout(previewTimer.current);
@@ -340,19 +350,28 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
           </span>
         </div>
       )}
-      <div className={`doc-panes pane-${pane}`}>
-        <div className="doc-pane-tabs" role="tablist" aria-label="Write or preview">
-          <button type="button" role="tab" aria-selected={pane === "write"} className={`room-tab pix${pane === "write" ? " on" : ""}`} onClick={() => setPane("write")}>WRITE</button>
-          <button type="button" role="tab" aria-selected={pane === "preview"} className={`room-tab pix${pane === "preview" ? " on" : ""}`} onClick={() => { setPane("preview"); setPreview(sess.current?.shown ?? ""); }}>PREVIEW</button>
-        </div>
+      <div className={drawn ? `doc-panes drawn dpane-${dpane}` : `doc-panes pane-${pane}`}>
+        {drawn ? (
+          <div className="doc-pane-tabs" role="tablist" aria-label={`The ${drawnWord} or its source`}>
+            <button type="button" role="tab" aria-selected={dpane === "drawing"} className={`room-tab pix${dpane === "drawing" ? " on" : ""}`} onClick={() => { setDpane("drawing"); setPreview(sess.current?.shown ?? ""); }}>DRAWING</button>
+            <button type="button" role="tab" aria-selected={dpane === "source"} className={`room-tab pix${dpane === "source" ? " on" : ""}`} onClick={() => setDpane("source")}>SOURCE</button>
+          </div>
+        ) : (
+          <div className="doc-pane-tabs" role="tablist" aria-label="Write or preview">
+            <button type="button" role="tab" aria-selected={pane === "write"} className={`room-tab pix${pane === "write" ? " on" : ""}`} onClick={() => setPane("write")}>WRITE</button>
+            <button type="button" role="tab" aria-selected={pane === "preview"} className={`room-tab pix${pane === "preview" ? " on" : ""}`} onClick={() => { setPane("preview"); setPreview(sess.current?.shown ?? ""); }}>PREVIEW</button>
+          </div>
+        )}
         <div className="doc-write">
           <textarea
             ref={ta}
             className="doc-text"
-            aria-label="Document text"
-            spellCheck
+            aria-label={drawn ? `The ${drawnWord}'s source` : "Document text"}
+            spellCheck={!drawn}
             readOnly={readOnly}
-            placeholder={readOnly ? "" : "Write here. Markdown works: # a heading, - a list, **bold**, [a link](https://example.com)."}
+            placeholder={readOnly ? "" : meta?.kind === "mermaid" ? "Write a Mermaid diagram here: flowchart TD on the first line, then A --> B."
+              : meta?.kind === "chart" ? "Write a Vega-Lite chart here (JSON), with its data written in it under data.values."
+              : "Write here. Markdown works: # a heading, - a list, **bold**, [a link](https://example.com)."}
             onInput={(e) => onInput(e.currentTarget)}
             onSelect={(e) => sess.current?.cursor(e.currentTarget.selectionStart, e.currentTarget.selectionEnd)}
             onCompositionStart={() => sess.current?.hold(true)}
@@ -364,16 +383,18 @@ export function DocEditor({ room, docId, members, meId }: { room: Room; docId: s
               : `${n(len)} of ${n(cap)} characters${near ? `. Close to the limit: a document holds at most ${n(cap)} characters.` : "."}`}
           </p>
         </div>
-        <section className="doc-preview" aria-label="Preview">
-          {meta && meta.kind !== "markdown" ? (
-            <p className="muted">
-              {meta.kind === "mermaid" ? "This is a diagram's source (Mermaid). Drawings come in a later update; for now edit its text."
-                : meta.kind === "chart" ? "This is a chart's source (Vega-Lite JSON). Drawings come in a later update; for now edit its text."
-                // A model doc opened as text (models off: it reads `Text`, and nothing of models shows) and anything newer.
-                : "Plain text. There's no preview for it."}
-            </p>
+        <section className={drawn ? "doc-preview doc-drawing" : "doc-preview"} aria-label={drawn ? `The ${drawnWord}` : "Preview"}>
+          {drawn && meta ? (
+            // Drawn once the text is in (until then there is nothing to draw, and no "empty" to say); `preview` lags
+            // the text by a moment, so before its first tick the text itself.
+            s && s.epoch !== undefined
+              ? <Drawing kind={meta.kind as "mermaid" | "chart"} source={preview || s.shown} label={`${meta.title} ${drawnWord}`} />
+              : <p className="muted small" role="status">Opening the {drawnWord}…</p>
+          ) : meta && meta.kind !== "markdown" ? (
+            // A model doc opened as text (models off: it reads `Text`, and nothing of models shows) and anything newer.
+            <p className="muted">Plain text. There's no preview for it.</p>
           ) : preview.trim() ? (
-            <MarkdownView className="md" text={preview} />
+            <MarkdownView className="md" text={preview} drawings={{ title: meta?.title ?? "Document" }} />
           ) : (
             <p className="muted">The preview shows here as you write.</p>
           )}

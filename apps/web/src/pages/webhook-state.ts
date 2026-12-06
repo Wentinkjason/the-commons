@@ -10,8 +10,10 @@
 // How to tell it works: webhook-state.test.ts; e2e/webhook.mjs reads these lines on the page.
 // What makes it stale: a new state, pause reason, failure or skip reason in packages/shared webhooks.ts (each needs its
 // words here), 5.4's wording changing, or the API gaining a failing-since field (then use it instead of failingSince).
+// K1 (API, 2026-12-05): the words a routine's answers need on the W2 page until K3 builds the style controls: a `token`
+// pause (shared WEBHOOK_SENTENCES.tokenRefused), a routine's 400 reasons, and the `uncertain` notice state.
 import {
-  AGENT_KEY_ANYWHERE, WEBHOOK_LIMITS,
+  AGENT_KEY_ANYWHERE, WEBHOOK_LIMITS, WEBHOOK_SENTENCES,
   type AgentWebhookView, type NotificationView, type WebhookKind, type WebhookNoticeView, type WebhookPauseReason, type WebhookTestResult,
 } from "@commons/shared";
 import { ApiRequestError } from "../api/errors";
@@ -55,6 +57,9 @@ export function reasonWords(error?: string | null, status?: number | null): stri
     case "tls": return "the secure connection failed";
     case "redirect": return `a redirect (${status ?? "3xx"}); webhooks don't follow redirects`;
     case "secret": return "the server couldn't open its copy of the secret; ROTATE SECRET makes a new one";
+    case "routine_paused": return "the Claude routine is paused";
+    case "bad_request": return `the Claude routine refused the request (${status ?? 400})`;
+    case "bad_header": return "the saved header can't be sent; save the address again with its header";
   }
   if (status != null) return `answered ${status}`;
   return "it failed";
@@ -73,7 +78,7 @@ export function skipWords(reason: string | undefined, name: string): string {
 
 /** A pause's reason as the bell says it. */
 export const pauseReasonWords = (r: WebhookPauseReason | undefined): string =>
-  r === "gone" ? "the address answered 410 Gone" : `${TRIES} tries in a row failed`;
+  r === "gone" ? "the address answered 410 Gone" : r === "token" ? "the Claude routine refused its token" : `${TRIES} tries in a row failed`;
 
 // ---------------------------------------------------------------- times
 
@@ -146,6 +151,7 @@ export function stateLine(name: string, w: AgentWebhookView, t: WebhookTimes, si
         : `Off: ${name} has no key, so it couldn't read anyway. NEW KEY turns notices back on.`;
     case "paused":
       if (w.pauseReason === "gone") return "Paused: the address answered 410 Gone. Save a new address, or fix it and press TEST.";
+      if (w.pauseReason === "token") return `Paused: ${WEBHOOK_SENTENCES.tokenRefused}.`;
       return `Paused: ${TRIES} tries in a row failed over about 7 hours (last: ${reasonWords(w.lastError, w.lastStatus)}). Fix the receiver, then press TEST to resume.`;
     case "failing": {
       const parts = [
@@ -217,6 +223,7 @@ export function noticeRow(n: WebhookNoticeView, name: string, t: WebhookTimes): 
     case "queued": state = "waiting to go"; tone = "wait"; break;
     case "skipped": state = `not sent: ${skipWords(n.lastError, name)}`; tone = "quiet"; break;
     case "superseded": state = "carried on by a newer notice"; tone = "quiet"; break;
+    case "uncertain": state = "no answer: it may have gone through, so it isn't sent again"; tone = "quiet"; break;
     default: state = n.state; tone = "quiet";
   }
   return {

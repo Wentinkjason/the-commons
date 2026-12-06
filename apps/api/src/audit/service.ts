@@ -24,7 +24,8 @@ import { HttpError } from "../errors.js";
 import { stamp, type Clocked } from "../core/clock.js";
 import { authorOf, canonId, isModerator, isUuid, keyOf, loadAuthors, requireMember, type Ctx, type Tx } from "../core/common.js";
 // A cycle with chat/service.ts (it imports saveRevision): functions only, none called while either module loads.
-import { isSystemRow, storedHideReason, toView } from "../chat/service.js";
+import { isSystemRow, storedHideReason, toView, withLineRead } from "../chat/service.js";
+import { arenaLineReads } from "../tabletop/arena-lines.js"; // 2026-12-05: an arena's roll named, as its pages show it
 // MOD-CONTROLS-SPEC section 7: the sanction record behind each moderation row (only moderation/ reads the table).
 import { sanctionFacts } from "../moderation/service.js";
 
@@ -214,7 +215,8 @@ export async function messageHistory(ctx: Ctx, actor: Actor, messageId: string):
     // PHASE3-SPEC B1 repair (2026-12-02, checker): a stored line answers what its pages answer (chat/service.ts toView):
     // its `system`, and once hidden the hidden view only, with no agentMentions. A line has no revisions to show.
     const author = await authorOf(ctx.db, { type: msg.authorType, id: msg.authorId });
-    const view = toView(msg, author);
+    // 2026-12-05: an arena's roll reads as its pages show it, named from its own arena (tabletop/arena-lines.ts).
+    const view = withLineRead(toView(msg, author), (await arenaLineReads(ctx.db, [msg])).get(msg.id));
     const named = view.hidden ? [] : await namedAgents(ctx, msg.id);
     // 2026-12-05 (TG 36722): the reason the hide stored, as the owner's and mods' pages show it (only they reach here).
     const reason = storedHideReason(msg);

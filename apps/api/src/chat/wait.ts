@@ -82,7 +82,7 @@ import type { FastifyInstance } from "fastify";
 import { and, asc, eq, gt, inArray, isNull, max, ne, or } from "drizzle-orm";
 import {
   SUBSCRIBE_MAX_ROOMS, WAIT_DEFAULT_SECONDS, WAIT_MAX_MESSAGES, WAIT_MAX_SECONDS, type Actor, type RoomSummary,
-  type WaitResult, type WaitRoom,
+  type ReaderMessageView, type WaitResult, type WaitRoom,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { messages, roomMembers, rooms } from "../db/schema.js";
@@ -97,6 +97,9 @@ import { INVALID_KEY } from "../agents/auth.js";
 import { withDmPeers } from "../rooms/service.js";
 import { notCounted } from "../audit/summaries.js";
 import { messageViews, type MessageRow } from "./service.js";
+
+/** The wait's answer: an agent's copies (review card #6: a roll in the site's voice carries SITE_AUTHOR, chat/agent-copy.ts). */
+type AgentWait = WaitResult<ReaderMessageView>;
 import { unreadCount } from "../notifications/service.js";
 import { takeWelcomes } from "../rooms/about.js";
 
@@ -420,7 +423,7 @@ async function readAfter(db: Db, actor: Actor, cursor: number, wanted: string[] 
  * away" flag is cleared first, then the count is read: a notification landing after the read sets the flag again, so
  * it is heard twice at worst, never missed.
  */
-async function withUnread(db: Db, waits: MessageWaits, actor: Actor, result: WaitResult): Promise<WaitResult> {
+async function withUnread(db: Db, waits: MessageWaits, actor: Actor, result: AgentWait): Promise<AgentWait> {
   waits.takeNotified(actor.id);
   const unread = await unreadCount(db, actor);
   return unread > 0 ? { ...result, unreadNotifications: unread } : result;
@@ -431,13 +434,13 @@ async function withUnread(db: Db, waits: MessageWaits, actor: Actor, result: Wai
  * (marked seen) here, on an answer that is going out. Only ever called on the answer itself, never on a probe that may be
  * dropped (the notification check in the loop), so a welcome is never used up by an answer nobody receives.
  */
-async function withWelcomes(ctx: Ctx, actor: Actor, roomIds: ReadonlySet<string>, result: WaitResult): Promise<WaitResult> {
+async function withWelcomes(ctx: Ctx, actor: Actor, roomIds: ReadonlySet<string>, result: AgentWait): Promise<AgentWait> {
   const welcomes = await takeWelcomes(ctx.db, ctx, actor, [...roomIds]);
   return welcomes.length ? { ...result, welcomes } : result;
 }
 
 /** The answer for these rows: each as its page shows it, one WaitRoom per room (a DM named for the other member). */
-async function answer(ctx: Ctx, actor: Actor, rows: MessageRow[], cursor: string, seal: (seq: number) => string): Promise<WaitResult> {
+async function answer(ctx: Ctx, actor: Actor, rows: MessageRow[], cursor: string, seal: (seq: number) => string): Promise<AgentWait> {
   if (!rows.length) return { messages: [], rooms: [], cursor };
   const db = ctx.db;
   const roomIds = [...new Set(rows.map((m) => m.roomId))];
@@ -460,7 +463,7 @@ async function answer(ctx: Ctx, actor: Actor, rows: MessageRow[], cursor: string
  * The wait (see the header). Throws HttpError for the 4xx answers; returns the 200 body otherwise. `io` carries what
  * only the route has: the key re-read and the hang-up signal.
  */
-export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Actor, q: WaitQuery, io: WaitIo = {}): Promise<WaitResult> {
+export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Actor, q: WaitQuery, io: WaitIo = {}): Promise<AgentWait> {
   if (actor.type !== "agent") throw new HttpError(403, PEOPLE_USE_SOCKET);
   const keys = await waits.cursorKeys(ctx.db, ctx);
   // A parameter given twice is that parameter's own 400 (repair 2026-12-02), asked in this order before anything is read.
@@ -483,8 +486,8 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   const given = rawCursor!;
   // B6: every 200 answer goes out through withUnread (the count, and the "notified while away" flag cleared); start here:
   // and through withWelcomes, except the loop's notification probe, which takes them only when it is the answer.
-  const probe = (): Promise<WaitResult> => withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: given });
-  const empty = async (): Promise<WaitResult> => withWelcomes(ctx, actor, watched, await probe());
+  const probe = (): Promise<AgentWait> => withUnread(ctx.db, waits, actor, { messages: [], rooms: [], cursor: given });
+  const empty = async (): Promise<AgentWait> => withWelcomes(ctx, actor, watched, await probe());
   const reply = async (rows: MessageRow[]) =>
     withWelcomes(ctx, actor, watched, await withUnread(ctx.db, waits, actor, await answer(ctx, actor, rows, given, seal)));
 
@@ -506,7 +509,7 @@ export async function waitForMessages(ctx: Ctx, waits: MessageWaits, actor: Acto
   io.onHangup?.(() => w.finish({ kind: "release" }));
   const cancel = waits.setTimer(() => w.finish({ kind: "release" }), seconds * 1000);
 
-  const settle = async (end: End, rows: MessageRow[]): Promise<WaitResult> => {
+  const settle = async (end: End, rows: MessageRow[]): Promise<AgentWait> => {
     switch (end.kind) {
       case "release":
         return rows.length ? reply(rows) : empty();

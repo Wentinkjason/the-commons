@@ -3,9 +3,13 @@
 // its reason, `failing` while tries are failing, else `on`. Only the owner's GET /agents and the webhook routes call it.
 // Why one file: agents/service.ts listAgents and webhooks/service.ts both build the same view.
 // How to tell it works: webhooks/delivery.test.ts (the owner's views), webhooks/owner.test.ts.
+// K1 (2026-12-05): the view also says the style, the wake gap, a header's name and the last 4 characters of a routine's
+// token or a header's value (never the values); a notice carries a delivered routine fire's session link.
 // What makes it stale: a new state or reason (packages/shared webhooks.ts first), W2 needing a field.
 import { inArray } from "drizzle-orm";
-import type { AgentWebhookView, WebhookError, WebhookKind, WebhookNoticeState, WebhookNoticeView, WebhookSkipReason } from "@commons/shared";
+import type {
+  AgentWebhookView, WebhookError, WebhookKind, WebhookNoticeState, WebhookNoticeView, WebhookSkipReason, WebhookStyle,
+} from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agentWebhooks, type agentWebhookNotices } from "../db/schema.js";
 import type { Tx } from "../core/common.js";
@@ -29,6 +33,13 @@ export function toWebhookView(w: WebhookRow, a: Pick<AgentRow, "status" | "keyHa
     ...(w.lastStatus != null ? { lastStatus: w.lastStatus } : {}),
     ...(w.lastError ? { lastError: w.lastError as WebhookError } : {}),
     secretCreatedAt: w.secretCreatedAt.toISOString(),
+    // K1: the style, the wake gap (the two new styles only) and the last 4 characters of a token or header value; the
+    // sealed values themselves never leave the row.
+    style: w.style as WebhookStyle,
+    ...(w.style !== "standard" ? { gapSec: w.gapSec } : {}),
+    ...(w.style === "header" && w.headerName ? { headerName: w.headerName } : {}),
+    ...(w.style === "header" && w.headerHint ? { headerHint: w.headerHint } : {}),
+    ...(w.style === "claude_routine" && w.headerHint ? { tokenHint: w.headerHint } : {}),
   };
 }
 
@@ -57,5 +68,6 @@ export function toNoticeView(n: NoticeRow): WebhookNoticeView {
     ...(n.lastError ? { lastError: n.lastError as WebhookError | WebhookSkipReason } : {}),
     ...(n.lastMs != null ? { ms: n.lastMs } : {}),
     ...(n.supersededBy ? { supersededBy: n.supersededBy } : {}),
+    ...(n.sessionUrl ? { sessionUrl: n.sessionUrl } : {}),
   };
 }

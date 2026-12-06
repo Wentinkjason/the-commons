@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
-import { WEBHOOK_NOTICE_STATES } from "@commons/shared";
+import { WEBHOOK_NOTICE_STATES, WEBHOOK_PAUSE_REASONS } from "@commons/shared";
 import * as schemaModule from "./schema.js";
 import { agentWebhookNotices, agentWebhooks, agents, users } from "./schema.js";
 import type { Db } from "./index.js";
@@ -40,7 +40,9 @@ describe("the agent webhooks migration (WEBHOOK-SPEC 6.4)", () => {
     expect(text).not.toMatch(/^\s*(update|delete|insert) /im);
     expect(text).not.toMatch(/ALTER TABLE "(?!agent_webhook)/); // no existing table changes
     expect(schemaModule.WEBHOOK_NOTICE_STATE_LIST).toEqual(WEBHOOK_NOTICE_STATES);
-    expect(schemaModule.WEBHOOK_PAUSE_REASON_LIST).toEqual(["failing", "gone"]);
+    // K1 (2026-12-05, `<n>_webhook_styles`) added `token` (a routine's 401); the list mirrors shared's.
+    expect(schemaModule.WEBHOOK_PAUSE_REASON_LIST).toEqual(WEBHOOK_PAUSE_REASONS);
+    expect(schemaModule.WEBHOOK_PAUSE_REASON_LIST).toEqual(["failing", "gone", "token"]);
   });
 
   it("the CHECKs and the one-pending-notice index", async () => {

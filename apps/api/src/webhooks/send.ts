@@ -20,6 +20,9 @@
 //     trusted roots in tests only (a constructor option of the sender; no environment variable reaches it).
 //   - Ports (2026-12-05, WEBHOOK-SPEC question 4): the URL's port is dialed (443, 8443 or 10000, rules.ts), and the
 //     Host header is `name:port` on 8443 and 10000, the bare name on 443; SNI and the certificate check stay the name.
+//   - K1 (2026-12-05): `keepBody` keeps the answer's first 4 KB as text (a Claude routine's session link and 400 reason,
+//     read by routine.ts, never logged); `wrote` says the request reached a checked socket (a routine's fire with no
+//     answer after that is `uncertain`). Every other style keeps only the status, as before.
 // How to tell it works: webhooks/delivery.test.ts and webhooks/ssrf.test.ts (a stub receiver over real HTTPS).
 // What makes it stale: Node changing lookup's calling forms or making request() read proxy variables without an agent
 // (re-run the two checks above), HTTP/2 (not offered: ALPN http/1.1 only).
@@ -110,13 +113,22 @@ export interface AttemptOptions {
   port?: number;
   /** Aborted by the sender's stop(); the attempt ends at once with `aborted`. */
   signal?: AbortSignal;
+  /**
+   * K1: keep the answer's first readMaxBytes as text (a Claude routine's 200 carries its session link, a 400 its reason;
+   * routine.ts reads them). Off for every other style: there only the status is kept (3.4).
+   */
+  keepBody?: boolean;
 }
 
 /**
  * One attempt's outcome: a status (any, 3xx included), or why there is none. `ms` from the start, DNS included.
  * `retryAfter`: a 429's or 503's Retry-After, read only to schedule the next try (4.4); never stored or logged.
+ * `wrote` (K1): the request was handed to a connected, checked socket, so the receiver may have acted on it even with no
+ * answer (a Claude routine's fire is then `uncertain`, never retried). `body` (K1): the answer's text, with `keepBody`.
  */
-export interface AttemptResult { status?: number; error?: WebhookError | "aborted"; ms: number; address?: string; retryAfter?: string }
+export interface AttemptResult {
+  status?: number; error?: WebhookError | "aborted"; ms: number; address?: string; retryAfter?: string; wrote?: boolean; body?: string;
+}
 
 const stripMapped = (a: string | undefined) => (a ?? "").replace(/^::ffff:/i, "");
 
@@ -147,7 +159,7 @@ export async function attempt(o: AttemptOptions): Promise<AttemptResult> {
     let last: WebhookError = "connect";
     for (const a of ordered) {
       const c = await connectPinned(o, { host, address: a.address, family: a.family, port }, deadline.signal);
-      if ("socket" in c) return { ...(await post(o, url, c.socket, deadline.signal)), ms: took(), address: a.address };
+      if ("socket" in c) return { ...(await post(o, url, c.socket, deadline.signal)), ms: took(), address: a.address, wrote: true };
       if (c.error === "connect") {
         last = "connect";
         continue; // the next checked address, if there is one
@@ -196,20 +208,25 @@ function connectPinned(o: AttemptOptions, target: DialTarget, signal: AbortSigna
   });
 }
 
-type Posted = { status?: number; error?: WebhookError | "aborted"; retryAfter?: string };
+type Posted = { status?: number; error?: WebhookError | "aborted"; retryAfter?: string; body?: string };
 
-/** POST over the checked socket; the status is all that is kept. Reads at most readMaxBytes, then cuts the socket. */
+/**
+ * POST over the checked socket; the status is all that is kept (and, with keepBody, the answer's first readMaxBytes as
+ * text: K1). Reads at most readMaxBytes, then cuts the socket.
+ */
 function post(o: AttemptOptions, url: URL, socket: TLSSocket, signal: AbortSignal): Promise<Posted> {
   return new Promise((resolve) => {
     let status: number | undefined;
     let retryAfter: string | undefined;
+    const kept: Buffer[] = [];
     let over = false;
     const finish = (r: Posted) => {
       if (over) return;
       over = true;
       signal.removeEventListener("abort", onAbort);
       socket.destroy();
-      resolve(r.status !== undefined && retryAfter !== undefined ? { ...r, retryAfter } : r);
+      const body = o.keepBody && r.status !== undefined ? Buffer.concat(kept).subarray(0, WEBHOOK_LIMITS.readMaxBytes).toString("utf8") : undefined;
+      resolve({ ...r, ...(r.status !== undefined && retryAfter !== undefined ? { retryAfter } : {}), ...(body !== undefined ? { body } : {}) });
     };
     // The clock running out after the status arrived still keeps the status (the answer was given); before, `timeout`.
     const onAbort = () => finish(status !== undefined ? { status } : { error: signal.reason as "timeout" | "aborted" });
@@ -236,6 +253,7 @@ function post(o: AttemptOptions, url: URL, socket: TLSSocket, signal: AbortSigna
       if ((status === 429 || status === 503) && typeof ra === "string") retryAfter = ra.slice(0, 64);
       let read = 0;
       res.on("data", (chunk: Buffer) => {
+        if (o.keepBody && read < WEBHOOK_LIMITS.readMaxBytes) kept.push(chunk);
         read += chunk.length;
         if (read >= WEBHOOK_LIMITS.readMaxBytes) finish({ status }); // enough: the rest is never read
       });

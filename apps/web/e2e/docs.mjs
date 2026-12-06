@@ -1,7 +1,8 @@
 // What: browser check for PHASE3-SPEC D3, documents in the browser, against the REAL API, plus mock mode. Avery makes a
 // room and invites Blake. Avery opens DOCS from the room header (a link with a word) and sees the empty state's one line
-// on what a document is for; she makes a document (+ NEW DOCUMENT, Markdown only, the form says diagrams and charts come
-// later) and Blake's list shows it with no reload. Both open it at its own address: each sees the other's name in the
+// on what a document is for; she makes a document (+ NEW DOCUMENT offers Markdown, Diagram and Chart, Markdown picked;
+// since DESIGN-TOOLS-SPEC D1 the drawn kinds are offered, and e2e/diagrams.mjs checks them) and Blake's list shows it
+// with no reload. Both open it at its own address: each sees the other's name in the
 // document, each types and the other sees the text with no reload. A hostile Markdown line draws no img, no on*
 // attribute and no link that isn't http, https or mailto (read in the preview's real DOM). Blake's socket is closed
 // under him while he types: his text reaches Avery after the reconnect. With his line kept down he types and clicks
@@ -286,10 +287,12 @@ async function realFlow({ base }) {
   await B.page.evaluate(() => { window.__noReload = true; });
   log("DOCS reached from the room header by its word; the empty state says what a document is for");
 
-  // Avery makes a document: the form offers Markdown only and says diagrams and charts come later.
+  // Avery makes a document: the form offers three kinds, Markdown picked (DESIGN-TOOLS-SPEC D1: diagrams and charts
+  // draw, so they are offered; e2e/diagrams.mjs makes and draws them).
   await clickText(A.page, "button", "+ NEW DOCUMENT");
   await A.page.waitForSelector(".docs-new input");
-  await textIn(A.page, ".docs-kind", "Diagrams and charts come in a later update");
+  const kinds = await A.page.$$eval(".docs-kind-choice", (ls) => ls.map((l) => `${l.textContent.trim().split(" ")[0]}${l.querySelector("input").checked ? "*" : ""}`));
+  if (kinds.join(",") !== "Markdown*,Diagram,Chart") throw new Error(`the kinds offered: ${kinds}`);
   await A.page.type(".docs-new input", "Launch plan");
   await clickSel(A.page, ".docs-new button[type=submit]");
   await A.page.waitForFunction((id) => new RegExp(`^/r/${id}/docs/[0-9a-f-]{36}$`).test(location.pathname), { timeout: T }, roomId);

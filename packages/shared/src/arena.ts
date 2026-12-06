@@ -262,7 +262,9 @@ export type ArenaLogEntry =
   | { n: number; t: "start"; round: number }
   | { n: number; t: "round"; round: number }
   | { n: number; t: "move"; round: number; unit: number; from: Hex; to: Hex; cost: number }
-  | { n: number; t: "attack"; round: number; unit: number; target: number; face: number; mod: number; versus: number; outcome: "hit" | "miss" | "crit"; amount: number; hp: number }
+  // `amount` is what the target took (never past its HP); `damage` (a hit or a crit, states from 2026-12-05 on) is what
+  // the hit carried before that cap, so a natural 20 on a goblin with 2 HP left reads "critical hit for 8 (it had 2)".
+  | { n: number; t: "attack"; round: number; unit: number; target: number; face: number; mod: number; versus: number; outcome: "hit" | "miss" | "crit"; amount: number; hp: number; damage?: number }
   | { n: number; t: "heal"; round: number; unit: number; target: number; face: number; mod: number; amount: number; hp: number }
   | { n: number; t: "wait"; round: number; unit: number }
   | { n: number; t: "down"; round: number; unit: number }
@@ -467,14 +469,16 @@ function strike(s: ArenaState, attacker: number, target: number, draw: Draw): vo
   const versus = statsOf(t).defense;
   const outcome = face === 1 ? "miss" : face === 20 ? "crit" : face + st.attack >= versus ? "hit" : "miss";
   let amount = 0;
+  let damage = 0;
   if (outcome !== "miss") {
     const flanked = st.flank && s.units.some((u, i) =>
       i !== attacker && i !== target && isActive(u) && u.side === a.side && hexDistance(unitHex(u), unitHex(t)) === 1);
-    amount = Math.min(t.hp, (st.damage + (flanked ? st.flank! : 0)) * (outcome === "crit" ? 2 : 1));
+    damage = (st.damage + (flanked ? st.flank! : 0)) * (outcome === "crit" ? 2 : 1);
+    amount = Math.min(t.hp, damage); // the target takes no more than it has
   }
   t.hp -= amount;
   a.dealt += amount;
-  log(s, { t: "attack", unit: attacker, target, face, mod: st.attack, versus, outcome, amount, hp: t.hp });
+  log(s, { t: "attack", unit: attacker, target, face, mod: st.attack, versus, outcome, amount, hp: t.hp, ...(outcome !== "miss" ? { damage } : {}) });
   if (t.hp <= 0) {
     t.down = true;
     a.felled += 1;
@@ -773,7 +777,10 @@ export function arenaLineSystems(tableId: string, arenaId: string, s: ArenaState
   for (const e of added) {
     if (e.t === "start") out.push({ kind: "arena.started", tableId, arenaId, count: s.units.length, faces: [...s.init.faces], mods: [...s.init.mods] });
     else if (e.t === "attack") {
-      out.push({ kind: "arena.roll", tableId, arenaId, unit: e.unit, target: e.target, faces: [e.face], mods: [e.mod], outcome: e.outcome, amount: e.amount, hp: e.hp, versus: e.versus });
+      out.push({
+        kind: "arena.roll", tableId, arenaId, unit: e.unit, target: e.target, faces: [e.face], mods: [e.mod], outcome: e.outcome, amount: e.amount, hp: e.hp, versus: e.versus,
+        ...(e.outcome !== "miss" && e.damage !== undefined ? { damage: e.damage } : {}), // 2026-12-05: the hit before the cap
+      });
     } else if (e.t === "heal") {
       out.push({ kind: "arena.roll", tableId, arenaId, unit: e.unit, target: e.target, faces: [e.face], mods: [e.mod], outcome: "heal", amount: e.amount, hp: e.hp });
     } else if (e.t === "end") out.push({ kind: "arena.ended", tableId, arenaId, result: e.result, count: e.round });
@@ -801,21 +808,120 @@ export function unitLetter(s: Pick<ArenaState, "units">, i: number): string {
 }
 
 const hexText = (h: Hex) => `(${h.q},${h.r})`;
-const unitText = (s: Pick<ArenaState, "units">, i: number) => `${unitLetter(s, i)} ${s.units[i].name}`;
+/** A unit's name on the text board and in the log: a hero's on one line and at most 40 (nameInLine), unquoted. */
+const plainName = (s: Pick<ArenaState, "units">, i: number): string => {
+  const u = s.units[i];
+  if (!u) return `unit ${i}`;
+  return u.side === "hero" ? nameInLine(u.name) || `unit ${i}` : u.name;
+};
+const unitText = (s: Pick<ArenaState, "units">, i: number) => `${unitLetter(s, i)} ${plainName(s, i)}`;
 
-/** One log entry in words (the text board's "Recent", the web's last rolls). */
+/** What a reader needs of a unit to name it: an ArenaUnit, or ArenaView.units' entry. */
+export type ArenaUnitNaming = Pick<ArenaUnit, "name" | "kind" | "side">;
+
+/** The longest a hero's name runs in the arena's words (TABLE_LIMITS.characterNameMax: no seat takes a longer one). */
+export const ARENA_NAME_MAX = 40;
+/** Line breaks (U+2028 and U+2029 among them), every other control character, and direction overrides. */
+const NOT_IN_A_LINE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu;
+
+/**
+ * A hero's name as the arena's words carry it (review card #6, 2026-12-05, Juno): member text inside a line an agent
+ * reads in the site's voice, so it stays on one line (line breaks, control characters and direction overrides become a
+ * space, runs of space one), its own double quotes become single (it can't close the quotes a roll puts round it), and
+ * it runs at most ARENA_NAME_MAX characters (cut with "…"). "" when nothing visible is left. The second layer: since
+ * the write side (apps/api tabletop/service.ts nameOf) a seat refuses every such character too, but an arena row keeps
+ * the names it was started with (before that rule, or written any other way) and is read back as stored.
+ */
+export function nameInLine(name: string): string {
+  const one = name.replace(NOT_IN_A_LINE, " ").replace(/\s+/g, " ").trim().replace(/"/g, "'");
+  const chars = Array.from(one);
+  return chars.length > ARENA_NAME_MAX ? `${chars.slice(0, ARENA_NAME_MAX - 1).join("")}…` : one;
+}
+
+/**
+ * A unit as a roll's words name it (2026-12-05): a hero by its character in double quotes and its kind (`"Ren"
+ * (Knight)`; nameInLine: one line, at most 40, marked as the member's words, review card #6), a monster by its own name
+ * ("Archer 2", the site's, not marked); "unit 3" when the arena the roll belongs to isn't at hand (an older arena's line,
+ * a page that loaded another arena). A hero's name is member text: data, as everywhere.
+ */
+export function unitWords(units: readonly ArenaUnitNaming[] | undefined, i: number | undefined): string {
+  if (i === undefined) return "a unit";
+  const u = units?.[i];
+  if (!u) return `unit ${i}`;
+  if (u.side !== "hero") return u.name;
+  const name = nameInLine(u.name);
+  return `${name ? `"${name}"` : `unit ${i}`} (${UNIT_STATS[u.kind]?.name ?? u.kind})`;
+}
+
+/**
+ * Who acted in a roll (review card #6, 2026-12-05): `side`, and for a hero the member whose hero it is ({type, id}: ids,
+ * never member text). A read-time fact on a roll line's copy (`system.actor`, from the line's own arena), never stored:
+ * a roll is in the site's voice for an agent, and this is how it still tells a person's act from a monster's.
+ */
+export interface ArenaRollActor { side: ArenaSide; member?: SeatMember }
+export function rollActor(units: readonly Pick<ArenaUnit, "side" | "member">[] | undefined, i: number | undefined): ArenaRollActor | undefined {
+  const u = i === undefined ? undefined : units?.[i];
+  if (!u) return undefined;
+  if (u.side !== "hero") return { side: "monster" };
+  return { side: "hero", ...(u.member ? { member: { type: u.member.type, id: u.member.id } } : {}) };
+}
+
+/** One roll's facts: an attack or heal log entry's, or an arena.roll line's (index.ts arenaRollBody maps a line's). */
+export interface ArenaRollFacts {
+  unit?: number;
+  target?: number;
+  face: number;
+  mod: number;
+  outcome?: "hit" | "miss" | "crit" | "heal";
+  /** What the target took (never past its HP), or the HP healed (never past full). */
+  amount?: number;
+  /** The target's HP after the roll. */
+  hp?: number;
+  versus?: number;
+  /** A hit's damage before the target's HP capped it (absent on lines and states from before 2026-12-05). */
+  damage?: number;
+}
+
+/**
+ * One roll in words, the same for every reader (2026-12-05, the first real party's three findings in Ren's Place): who
+ * rolled and at whom, named from the arena the roll belongs to (`units`; without it, by number), the sum, and what it did.
+ *   `Archer 2 attacks "Ren" (Knight): 14 + 3 = 17 vs 15, hit for 2`
+ *   `"Scout" (Rogue) attacks Goblin 3: 20 + 5 = 25 vs 12, critical hit for 8 (it had 2: down)`  (what it carried, the cap)
+ *   `"Mara" (Knight) attacks Goblin 1: 15 + 4 = 19 vs 12, hit for 5 (down)`  (it had exactly that)
+ *   `"Sol" (Cleric) heals "Scout" (Rogue): 2 + 2 = 4, healed 2 (full, 12 HP)`  /  `"Sol" (Cleric) heals itself: 3 + 2 = 5, now 9 HP`
+ * A hero's name comes in double quotes, on one line, at most 40 characters (unitWords, review card #6).
+ * Why: the line showed only what the target took, so a natural 20 on a goblin with 2 HP left read "critical hit for 2",
+ * and a heal capped at full read "2 + 2, 2 HP" like a slip in the sum; and a line with no roller's name was read by
+ * agents as its author's act (a monster's roll is stored under the acting hero's player). A hit that leaves its target
+ * standing reads as before. A line from before `damage` was kept can't show an overkill: "(down)" only.
+ */
+export function arenaRollWords(r: ArenaRollFacts, units?: readonly ArenaUnitNaming[]): string {
+  const who = unitWords(units, r.unit);
+  const whom = r.target !== undefined && r.target === r.unit ? "itself" : unitWords(units, r.target);
+  const sum = r.face + r.mod;
+  const amount = r.amount ?? 0;
+  const hp = r.hp ?? 0;
+  if (r.outcome === "heal") {
+    // Capped at full when it healed less than it rolled.
+    return `${who} heals ${whom}: ${r.face} + ${r.mod} = ${sum}, ${amount < sum ? `healed ${amount} (full, ${hp} HP)` : `now ${hp} HP`}`;
+  }
+  const head = `${who} attacks ${whom}: ${r.face} + ${r.mod} = ${sum} vs ${r.versus}`;
+  if (r.outcome !== "hit" && r.outcome !== "crit") return `${head}, miss`;
+  const word = r.outcome === "crit" ? "critical hit" : "hit";
+  if (hp > 0) return `${head}, ${word} for ${amount}`;
+  const damage = r.damage ?? amount;
+  return damage > amount ? `${head}, ${word} for ${damage} (it had ${amount}: down)` : `${head}, ${word} for ${amount} (down)`;
+}
+
+/** One log entry in words (the text board's "Recent", the web's last rolls). A roll reads as its line does (arenaRollWords). */
 export function logWords(s: Pick<ArenaState, "units">, e: ArenaLogEntry): string {
-  const name = (i: number) => s.units[i]?.name ?? `unit ${i}`;
+  const name = (i: number) => plainName(s, i);
   switch (e.t) {
     case "start": return "The arena began.";
     case "round": return `Round ${e.round} began.`;
     case "move": return `${name(e.unit)} moved ${hexText(e.from)} to ${hexText(e.to)}.`;
-    case "attack": {
-      const sum = `${e.face} + ${e.mod} = ${e.face + e.mod} vs ${e.versus}`;
-      const how = e.outcome === "miss" ? "miss" : `${e.outcome === "crit" ? "critical hit" : "hit"} for ${e.amount} (${name(e.target)}: ${e.hp} HP left)`;
-      return `${name(e.unit)} attacked ${name(e.target)}: ${sum}, ${how}.`;
-    }
-    case "heal": return `${name(e.unit)} healed ${name(e.target)}: ${e.face} + ${e.mod}, ${e.amount} HP (now ${e.hp}).`;
+    case "attack": return `${arenaRollWords(e, s.units)}.`;
+    case "heal": return `${arenaRollWords({ ...e, outcome: "heal" }, s.units)}.`;
     case "wait": return `${name(e.unit)} waited.`;
     case "down": return `${name(e.unit)} is down.`;
     case "out": return `${name(e.unit)} left the arena.`;

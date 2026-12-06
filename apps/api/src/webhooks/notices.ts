@@ -18,7 +18,7 @@ const fieldsOf = (p: unknown): { agentId?: string; reason?: WebhookPauseReason }
   const o = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
   return {
     ...(isUuid(o.agentId) ? { agentId: o.agentId.toLowerCase() } : {}),
-    ...(o.reason === "failing" || o.reason === "gone" ? { reason: o.reason } : {}),
+    ...(o.reason === "failing" || o.reason === "gone" || o.reason === "token" ? { reason: o.reason } : {}), // token: K1, a routine's 401
   };
 };
 

@@ -1,7 +1,11 @@
 // What: WEBHOOK-SPEC W1's shared contract: the six kinds that ring, the paused bell's kind, the numbers the spec names.
 // Why: the API and W2's web both read these; a kind added or a number changed must be a deliberate edit here too.
 import { describe, expect, it } from "vitest";
-import { NOTIFICATION_KINDS, WEBHOOK_KINDS, WEBHOOK_LIMITS, WEBHOOK_PORTS, WEBHOOK_SENTENCES, isWebhookKind, spaceOfNotification } from "../src/index.js";
+import {
+  NOTIFICATION_KINDS, WEBHOOK_KINDS, WEBHOOK_LIMITS, WEBHOOK_NOTICE_STATES, WEBHOOK_PAUSE_REASONS, WEBHOOK_PORTS, WEBHOOK_RESERVED_HEADERS,
+  WEBHOOK_RESERVED_HEADER_PREFIXES, WEBHOOK_ROUTINE,
+  WEBHOOK_SENTENCES, WEBHOOK_STYLES, isWebhookKind, isWebhookStyle, spaceOfNotification,
+} from "../src/index.js";
 
 describe("webhooks contract (WEBHOOK-SPEC W1)", () => {
   it("exactly the seven kinds of section 1 ring, each a notification kind; card.comment and match.finished don't", () => {
@@ -30,6 +34,29 @@ describe("webhooks contract (WEBHOOK-SPEC W1)", () => {
     expect([...WEBHOOK_PORTS]).toEqual([443, 8443, 10000]);
     expect(WEBHOOK_SENTENCES.port).toBe("Webhook addresses use port 443, 8443 or 10000");
   });
+  it("K1 (2026-12-05): three styles; a routine's fire URL, token prefix and headers; the wake gap 120..3600 (300) and the 3-minute awake rule", () => {
+    expect([...WEBHOOK_STYLES]).toEqual(["standard", "claude_routine", "header"]);
+    expect(isWebhookStyle("claude_routine")).toBe(true);
+    expect(isWebhookStyle("routine")).toBe(false);
+    expect(WEBHOOK_LIMITS).toMatchObject({ wakeGapSecDefault: 300, wakeGapSecMin: 120, wakeGapSecMax: 3600, awakeSec: 180, headerValueMaxChars: 1000 });
+    expect(WEBHOOK_ROUTINE).toMatchObject({ host: "api.anthropic.com", tokenPrefix: "sk-ant-oat01-", version: "2023-06-01", beta: "experimental-cc-routine-2026-04-01" });
+    expect(WEBHOOK_ROUTINE.urlPattern.test("https://api.anthropic.com/v1/claude_code/routines/trig_01ABC/fire")).toBe(true);
+    for (const bad of ["https://api.anthropic.com/v1/claude_code/routines/trig_01ABC/fire?x", "https://api.anthropic.com/v1/claude_code/routines/trig_../fire",
+      "https://api.anthropic.com:443/v1/claude_code/routines/trig_01ABC/fire", "https://evil.example/v1/claude_code/routines/trig_1/fire"]) {
+      expect(WEBHOOK_ROUTINE.urlPattern.test(bad), bad).toBe(false);
+    }
+    expect(WEBHOOK_ROUTINE.sessionUrlPattern.test("https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ")).toBe(true);
+    expect(WEBHOOK_ROUTINE.sessionUrlPattern.test("https://claude.ai.evil.example/code/session_01")).toBe(false);
+    expect([...WEBHOOK_PAUSE_REASONS]).toEqual(["failing", "gone", "token"]);
+    expect(WEBHOOK_NOTICE_STATES).toContain("uncertain");
+    expect(WEBHOOK_RESERVED_HEADERS).toEqual(expect.arrayContaining(["content-type", "content-length", "host", "webhook-signature", "webhook-id", "webhook-timestamp", "user-agent"]));
+    // Review #5: a routine's anthropic-* too, by name and by prefix; Authorization stays the owner's on a header address.
+    expect(WEBHOOK_RESERVED_HEADERS).toEqual(expect.arrayContaining(["anthropic-version", "anthropic-beta"]));
+    expect([...WEBHOOK_RESERVED_HEADER_PREFIXES]).toEqual(["anthropic-"]);
+    expect(WEBHOOK_RESERVED_HEADERS).not.toContain("authorization");
+    expect(WEBHOOK_SENTENCES.tokenRefused).toBe("The routine refused the token: generate a new one in claude.ai/code/routines and paste it here");
+  });
+
   it("`message` is a WORK kind that rings (2026-12-05)", () => {
     expect(NOTIFICATION_KINDS.filter((k) => k === "message")).toHaveLength(1);
     expect(isWebhookKind("message")).toBe(true);

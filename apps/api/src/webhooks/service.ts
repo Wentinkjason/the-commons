@@ -9,12 +9,15 @@
 // mentions a webhook.
 // Lock order (core/common.ts step 5): the agent row FOR KEY SHARE (its status read under it, so a delete committing
 // meanwhile is seen), then the address row FOR UPDATE, then its notices; audit rows last.
-// How to tell it works: webhooks/owner.test.ts, webhooks/delivery.test.ts, webhooks/ssrf.test.ts.
+// K1 (2026-12-05): PUT also takes the address's style and its token, header and wake gap (styles.ts, before 3.1's
+// rules); TEST rings by the style (a routine's ping is a real fire: a new Claude session on the owner's plan).
+// How to tell it works: webhooks/owner.test.ts, webhooks/delivery.test.ts, webhooks/ssrf.test.ts, webhooks/styles.test.ts,
+// webhooks/routine.test.ts.
 // What makes it stale: W2's controls needing another field (packages/shared first), a second address per agent.
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   WEBHOOK_SENTENCES as S, type Actor, type AgentView, type RotateWebhookSecretResult, type SetWebhookResult, type WebhookNoticesPage,
-  type WebhookTestResult,
+  type WebhookStyle, type WebhookTestResult,
 } from "@commons/shared";
 import { agentWebhookNotices, agentWebhooks, agents } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -25,8 +28,10 @@ import { AGENT_NOT_FOUND, ownAgent, toAgentView } from "../agents/service.js";
 import type { AgentRow } from "../agents/keys.js";
 import { checkWebhookUrl } from "./rules.js";
 import { seal, unseal } from "./seal.js";
-import { newEventId, newSecret, noticeBody, noticeHeaders } from "./sign.js";
-import { failureOf, type WebhookSender } from "./sender.js";
+import { newEventId, newSecret } from "./sign.js";
+import { failureOf, requestFor, routineUncertain, type WebhookSender } from "./sender.js";
+import { badRequestReason, sessionUrlOf } from "./routine.js";
+import { checkStyle, hintOf } from "./styles.js";
 import { toNoticeView, toWebhookView, type WebhookRow } from "./view.js";
 import { WEBHOOK_SAVE_PERSON, WEBHOOK_TEST_AGENT } from "./limits.js";
 
@@ -62,36 +67,79 @@ async function addressOf(db: Ctx["db"] | Tx, id: string): Promise<WebhookRow | u
   return w;
 }
 
-/** PUT /agents/:id/webhook {url}. */
-export async function setWebhook(deps: WebhookDeps, actor: Actor, id: string, rawUrl: unknown, meta: RequestMeta): Promise<SetWebhookResult> {
+/** The value a sealed column holds now, or undefined when it doesn't open (compared, never returned). */
+const opened = (key: Buffer, agentId: string, sealed: string | null): string | undefined => {
+  if (!sealed) return undefined;
+  try {
+    return unseal(key, agentId, sealed);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * PUT /agents/:id/webhook {url, style?, token?, headerName?, headerValue?, gapSec?}. K1 (2026-12-05): the style rules
+ * (styles.ts) run first, then 3.1's address rules; the routine's token and the header's value are sealed like the secret
+ * (`agent:<id>`) and never shown back (the view carries their last 4 characters). A new address, a new style or a new
+ * token or header forgets the failures and lifts a pause (a `token` pause ends with the new token). The signing secret
+ * is shown when this call made it: a first address (not a routine, which is never signed), or a routine that became a
+ * standard or header address (its receiver never saw one).
+ */
+export async function setWebhook(deps: WebhookDeps, actor: Actor, id: string, body: Record<string, unknown>, meta: RequestMeta): Promise<SetWebhookResult> {
   const { ctx } = deps;
   const a0 = await ownAgent(ctx, actor, id);
   if (a0.status === "suspended") throw new HttpError(403, S.suspended);
   const key = sealKeyOr503(deps);
   hitOr429(ctx, WEBHOOK_SAVE_PERSON, limitKey({ person: actor.id }), S.tooManyChanges);
-  const checked = await checkWebhookUrl(rawUrl, { publicOrigin: deps.publicOrigin, ...deps.sender.seams });
+  const had0 = await addressOf(ctx.db, a0.id);
+  const wanted = checkStyle(body, had0 ? { url: had0.url, style: had0.style as WebhookStyle, headerName: had0.headerName } : undefined);
+  const checked = await checkWebhookUrl(body.url, { publicOrigin: deps.publicOrigin, ...deps.sender.seams });
   const out = await ctx.db.transaction(async (tx) => {
     const a = await lockMine(tx, actor, a0.id);
     if (a.status === "suspended") throw new HttpError(403, S.suspended);
     const [had] = await tx.select().from(agentWebhooks).where(eq(agentWebhooks.agentId, a.id)).for("update");
-    if (had && had.url === checked.url) return { a, w: had, moved: false }; // the same address: nothing changes, no audit
+    // The rules ran against the address as read before the lock; one changed meanwhile is checked again (a routine's
+    // token is needed when the style or URL moved under us).
+    if (had && (had.style !== had0?.style || had.url !== had0?.url)) {
+      checkStyle(body, { url: had.url, style: had.style as WebhookStyle, headerName: had.headerName });
+    }
     const at = stamp(ctx);
+    const style = wanted.style;
+    const signed = style !== "claude_routine";
+    // The style's columns (the CHECK holds them to their style).
+    const secretChanged = wanted.secretValue !== undefined && (!had || opened(key, a.id, had.headerValueSealed) !== wanted.secretValue);
+    const styleCols = style === "standard"
+      ? { headerName: null, headerValueSealed: null, headerHint: null }
+      : {
+        headerName: style === "header" ? (wanted.headerName ?? had?.headerName ?? null) : null,
+        ...(secretChanged ? { headerValueSealed: seal(key, a.id, wanted.secretValue!), headerHint: hintOf(wanted.secretValue!) } : {}),
+      };
     if (!had) {
       const secret = newSecret();
       const [w] = await tx.insert(agentWebhooks).values({
         agentId: a.id, url: checked.url, host: checked.host, secretSealed: seal(key, a.id, secret), secretCreatedAt: at,
-        createdAt: at, updatedAt: at,
+        createdAt: at, updatedAt: at, style, ...styleCols, ...(wanted.gapSec !== undefined ? { gapSec: wanted.gapSec } : {}),
       }).returning();
       await audit(tx, ctx, actor, "agent.webhook.set", meta, undefined, `agent:${a.id}`);
-      return { a, w, secret, moved: false };
+      return { a, w, ...(signed ? { secret } : {}), moved: false };
     }
-    // A new address: failures forgotten, a pause lifted, the secret kept, the pending notice kept (it goes there now).
+    const moved = had.url !== checked.url;
+    const restyled = had.style !== style;
+    const renamed = style === "header" && wanted.headerName !== undefined && wanted.headerName !== had.headerName;
+    const regapped = wanted.gapSec !== undefined && wanted.gapSec !== had.gapSec;
+    if (!moved && !restyled && !secretChanged && !renamed && !regapped) return { a, w: had, moved: false }; // nothing changes, no audit
+    // A routine that becomes a signed address gets a new secret, shown once (it never had one to show).
+    const secret = signed && had.style === "claude_routine" ? newSecret() : undefined;
+    // A new address, style or credential: failures forgotten, a pause lifted, the pending notice kept (it goes there now).
+    const fresh = moved || restyled || secretChanged || renamed;
     const [w] = await tx.update(agentWebhooks).set({
-      url: checked.url, host: checked.host, failCount: 0, retryAt: null, pausedAt: null, pauseReason: null, lastStatus: null,
-      lastError: null, updatedAt: at,
+      url: checked.url, host: checked.host, style, ...styleCols, updatedAt: at,
+      ...(wanted.gapSec !== undefined ? { gapSec: wanted.gapSec } : {}),
+      ...(secret ? { secretSealed: seal(key, a.id, secret), secretCreatedAt: at } : {}),
+      ...(fresh ? { failCount: 0, retryAt: null, pausedAt: null, pauseReason: null, lastStatus: null, lastError: null } : {}),
     }).where(eq(agentWebhooks.agentId, a.id)).returning();
     await audit(tx, ctx, actor, "agent.webhook.set", meta, undefined, `agent:${a.id}`);
-    return { a, w, moved: true };
+    return { a, w, ...(secret ? { secret } : {}), moved: moved || restyled };
   });
   if (out.moved) await deps.sender.stop(out.a.id); // a send in flight was going to the old address: it goes again
   return { agent: view(out.a, out.w), ...(out.secret ? { secret: out.secret } : {}) };
@@ -154,43 +202,50 @@ export async function testWebhook(deps: WebhookDeps, actor: Actor, id: string, m
   hitOr429(ctx, WEBHOOK_TEST_AGENT, limitKey({ agent: a0.id }), S.tooManyTests);
   const eventId = newEventId();
   const at = nowOf(ctx);
-  let secret: string | undefined;
-  try {
-    secret = unseal(key, a0.id, w0.secretSealed);
-  } catch {
-    secret = undefined;
-  }
-  const r = secret === undefined
-    ? { error: "secret" as const, ms: 0 }
-    : await (() => {
-      const body = noticeBody({ type: "ping", timestamp: at.toISOString(), eventId, agentId: a0.id, kinds: [], count: 0 });
-      return sender.attempt({ url: w0.url, body, headers: noticeHeaders(secret, eventId, Math.floor(at.getTime() / 1000), body) });
-    })();
+  // K1: the request by the address's style (a routine's ping is `{"text"}` saying it is a TEST, with its token).
+  const style = w0.style as WebhookStyle;
+  const req = requestFor(key, { agentId: a0.id, style, sealed: w0.secretSealed, headerName: w0.headerName, headerSealed: w0.headerValueSealed },
+    { ping: true, eventId, kinds: [], count: 0, firstAt: at }, Math.floor(at.getTime() / 1000));
+  const r = "error" in req
+    ? { error: req.error, ms: 0 }
+    : await sender.attempt({ url: w0.url, body: req.body, headers: req.headers, keepBody: req.keepBody });
+  const routine = style === "claude_routine";
   const ok = r.status !== undefined && r.status >= 200 && r.status < 300;
-  const error = ok ? undefined : (failureOf(r) ?? (r.error === "aborted" ? "connect" : undefined));
+  // K1: a routine's TEST with no answer may have started a session: `uncertain`, like a notice's (never retried anyway).
+  const uncertain = !ok && routine && routineUncertain(r);
+  const error = ok ? undefined
+    : routine && r.status === 400 ? badRequestReason("body" in r ? r.body : undefined)
+    : (failureOf(r) ?? (r.error === "aborted" ? "connect" : undefined));
+  const sessionUrl = ok && routine ? sessionUrlOf("body" in r ? r.body : undefined) : undefined;
   const resumed = await ctx.db.transaction(async (tx) => {
     await lockMine(tx, actor, a0.id);
     const [w] = await tx.select().from(agentWebhooks).where(eq(agentWebhooks.agentId, a0.id)).for("update");
     const now = stamp(ctx);
     await tx.insert(agentWebhookNotices).values({
-      eventId, agentId: a0.id, kinds: ["ping"], count: 0, firstAt: at, state: ok ? "delivered" : "failed", attempts: 1, nextAt: at,
-      lastStatus: r.status ?? null, lastError: error ?? null, lastMs: r.ms, createdAt: now, finishedAt: now,
+      eventId, agentId: a0.id, kinds: ["ping"], count: 0, firstAt: at, state: ok ? "delivered" : uncertain ? "uncertain" : "failed",
+      attempts: 1, nextAt: at, lastStatus: r.status ?? null, lastError: error ?? null, lastMs: r.ms, createdAt: now, finishedAt: now,
+      ...(sessionUrl ? { sessionUrl } : {}),
     });
     let lifted = false;
     if (ok && w && w.url === w0.url) {
       lifted = !!w.pausedAt;
       await tx.update(agentWebhooks).set({
-        failCount: 0, retryAt: null, lastSuccessAt: now, lastStatus: r.status, lastError: null, pausedAt: null, pauseReason: null,
-        updatedAt: now,
+        failCount: 0, retryAt: null, lastSuccessAt: now, lastWakeAt: now, lastStatus: r.status, lastError: null, pausedAt: null,
+        pauseReason: null, updatedAt: now,
       }).where(eq(agentWebhooks.agentId, a0.id));
       if (lifted) await audit(tx, ctx, actor, "agent.webhook.resume", meta, undefined, `agent:${a0.id}`);
+    } else if (uncertain && w && w.url === w0.url) {
+      await tx.update(agentWebhooks).set({ lastWakeAt: now, updatedAt: now }).where(eq(agentWebhooks.agentId, a0.id)); // it may have woken it
     }
     await audit(tx, ctx, actor, "agent.webhook.test", meta, undefined, `agent:${a0.id}`);
     return lifted;
   });
-  sender.logTest({ agentId: a0.id, eventId, host: w0.host, ok, status: r.status, error, ms: r.ms });
+  sender.logTest({ agentId: a0.id, eventId, host: w0.host, ok, status: r.status, error, ms: r.ms, uncertain });
   if (ok) sender.poke(); // a pending notice is due now (retry_at emptied, pause lifted)
-  return { ok, eventId, ms: r.ms, ...(r.status !== undefined ? { status: r.status } : {}), ...(error ? { error } : {}), ...(resumed ? { resumed: true as const } : {}) };
+  return {
+    ok, eventId, ms: r.ms, ...(r.status !== undefined ? { status: r.status } : {}), ...(error ? { error } : {}),
+    ...(resumed ? { resumed: true as const } : {}), ...(uncertain ? { uncertain: true as const } : {}), ...(sessionUrl ? { sessionUrl } : {}),
+  };
 }
 
 /** GET /agents/:id/webhook/notices: newest first, at most 20. Works while suspended. */

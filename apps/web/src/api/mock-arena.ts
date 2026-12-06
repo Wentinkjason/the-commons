@@ -11,7 +11,7 @@
 // How to tell it works: api/mock-arena.test.ts; e2e/arena.mjs's mock pass.
 // What makes it stale: the API's arena routes changing (tabletop/arena.ts), T2b's seat and GM controls on the mock.
 import {
-  ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, PLAY_SENTENCES, TABLE_SENTENCES as S, actHero, arenaLineSystems, arenaText,
+  ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, PLAY_SENTENCES, TABLE_SENTENCES as S, actHero, arenaLineSystems, arenaRollBody, arenaText,
   arenaView, cloneArena, currentUnit, endArena, heroOf, hexDistance, isHeroKind, legalFor, moveHero, startArena, systemLineBody,
   type ArenaActRequest, type ArenaMoveRequest, type ArenaRead, type ArenaState, type HeroKind, type RenameSeatRequest, type SeatMember,
   type StoredSystemLine, type TableSeat, type TableView, type TakeSeatRequest,
@@ -104,7 +104,10 @@ export function mockArena(deps: MockArenaDeps) {
     t.turnNumber += s.turns - before.turns + extra + (ended ? 1 : 0);
     t.arena!.state = s;
     if (ended) t.arena!.finishedAt = new Date().toISOString();
-    const lines = arenaLineSystems(tid, t.arena!.id, s, s.log.filter((e) => e.n >= before.seq)).map((system) => ({ system, body: systemLineBody(system) }));
+    // 2026-12-05: a roll's body named from this arena, as the API's message views give every reader (arena-lines.ts).
+    const lines = arenaLineSystems(tid, t.arena!.id, s, s.log.filter((e) => e.n >= before.seq)).map((system) => ({
+      system, body: system.kind === "arena.roll" ? arenaRollBody(system, s.units) : systemLineBody(system),
+    }));
     if (lines.length) deps.postLines(roomId, actor, lines);
     const v = changed(tid, roomId);
     scheduleAgents(tid, roomId);

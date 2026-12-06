@@ -1,0 +1,27 @@
+/* DESIGN-TOOLS-SPEC D1: a drawn diagram or chart (Drawing.tsx). The drawing itself is in a shadow root (its own
+   styles); these are the box, the waiting line, the switch, and a problem's words above the line-numbered source.
+   Two classes deep, so a Markdown preview's `.md pre` / `.md code` don't win over them. */
+.drawing { margin: 0 0 .9em; min-width: 0; }
+/* Review card #7: a shadow root scopes selectors, not pixels. The box contains its drawing's paint: layout and paint
+   containment make it the containing block of anything fixed or absolute inside and clip everything to it, so no
+   drawing can cover the page or take its clicks (e2e/diagrams.mjs puts a fixed full-screen layer straight into the
+   shadow root and finds the page unchanged around the box). In the light DOM, which no drawing style reaches (:host is
+   dropped by cleanCss). */
+.drawing .drawing-host { background: var(--navy2); padding: 6px 0; position: relative; overflow: hidden; contain: layout paint; }
+.drawing .drawing-host[hidden] { display: none; }
+.drawing .drawing-wait { display: flex; align-items: center; min-height: 120px; justify-content: center; border: 2px dashed var(--line); margin: 0; }
+.drawing .drawing-redraw { margin: 0 0 4px; }
+.drawing .drawing-bar { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.drawing .drawing-switch { font-size: 8px; min-height: 40px; padding: 6px 10px; }
+.drawing .drawing-problem { border-left: 3px solid var(--pink); background: var(--navy); padding: 10px 12px; }
+.drawing .drawing-problem.why-too-big { border-left-color: var(--accent); }
+.drawing .drawing-words { margin: 0 0 8px; padding: 0; background: none; color: var(--cream); white-space: pre-wrap; overflow-wrap: anywhere; }
+.drawing pre.drawing-words { font: 13px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.drawing pre.drawing-source {
+  margin: 0; max-height: 50vh; overflow: auto; background: var(--navy2); padding: 8px 0;
+  font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+.drawing .drawing-source code { background: none; padding: 0; white-space: pre; font: inherit; }
+.drawing .drawing-line { display: block; padding: 0 10px 0 0; }
+.drawing .drawing-line.bad { background: rgba(239, 111, 140, .22); box-shadow: inset 3px 0 0 var(--pink); }
+.drawing .drawing-lno { display: inline-block; min-width: 3.2em; padding-right: .8em; text-align: right; color: var(--dim); user-select: none; }

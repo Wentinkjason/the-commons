@@ -91,10 +91,16 @@ describe("an arena line's words", () => {
   it("names units from its own arena only, by number otherwise", () => {
     const a = arenaFor("me");
     const roll: StoredSystemLine = { kind: "arena.roll", tableId: "T", arenaId: "a1", unit: 2, target: 0, faces: [14], mods: [3], outcome: "hit", amount: 2, hp: 16, versus: 15 };
-    expect(arenaLineWords(roll, a)).toBe("Goblin 1 attacked Mara: 14 + 3 = 17 vs 15, hit for 2 (Mara: 16 HP left)");
-    expect(arenaLineWords({ ...roll, arenaId: "other" }, a)).toBe("unit 2 attacked unit 0: 14 + 3 = 17 vs 15, hit for 2 (unit 0: 16 HP left)");
-    expect(arenaLineWords({ ...roll, outcome: "miss", amount: 0, hp: 18 }, a)).toBe("Goblin 1 attacked Mara: 14 + 3 = 17 vs 15, miss");
-    expect(arenaLineWords({ ...roll, unit: 1, target: 1, faces: [3], mods: [2], outcome: "heal", amount: 5, hp: 10, versus: undefined }, a)).toBe("Pip healed Pip: 3 + 2, 5 HP (now 10)");
+    // 2026-12-05: the words every reader gets (packages/shared arenaRollBody): the roller and the target, a hero with its kind.
+    expect(arenaLineWords(roll, a)).toBe("Goblin 1 attacks \"Mara\" (Knight): 14 + 3 = 17 vs 15, hit for 2");
+    expect(arenaLineWords({ ...roll, arenaId: "other" }, a)).toBe("unit 2 attacks unit 0: 14 + 3 = 17 vs 15, hit for 2");
+    expect(arenaLineWords({ ...roll, outcome: "miss", amount: 0, hp: 18 }, a)).toBe("Goblin 1 attacks \"Mara\" (Knight): 14 + 3 = 17 vs 15, miss");
+    expect(arenaLineWords({ ...roll, unit: 1, target: 1, faces: [3], mods: [2], outcome: "heal", amount: 5, hp: 10, versus: undefined }, a)).toBe("\"Pip\" (Wizard) heals itself: 3 + 2 = 5, now 10 HP");
+    // A crit past the target's HP: what it carried, then what it had. A heal capped at full: the sum, then the cap.
+    expect(arenaLineWords({ ...roll, unit: 0, target: 2, faces: [20], mods: [4], outcome: "crit", amount: 2, hp: 0, versus: 12, damage: 10 }, a))
+      .toBe("\"Mara\" (Knight) attacks Goblin 1: 20 + 4 = 24 vs 12, critical hit for 10 (it had 2: down)");
+    expect(arenaLineWords({ ...roll, unit: 1, target: 0, faces: [2], mods: [2], outcome: "heal", amount: 2, hp: 18, versus: undefined }, a))
+      .toBe("\"Pip\" (Wizard) heals \"Mara\" (Knight): 2 + 2 = 4, healed 2 (full, 18 HP)");
     expect(arenaLineWords({ kind: "arena.ended", tableId: "T", arenaId: "a1", result: "won", count: 7 }, a)).toBe("The heroes won the arena in round 7.");
     expect(arenaLineWords({ kind: "arena.started", tableId: "T", arenaId: "a1", count: 6, faces: [], mods: [] }, a)).toBe("started the arena: initiative for 6");
   });

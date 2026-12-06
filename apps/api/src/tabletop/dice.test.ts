@@ -636,7 +636,17 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
     bad({ ...attack, hp: -1 });
     bad({ ...attack, mods: [11] });
     bad({ kind: "arena.roll", tableId: "7KQ2M9AB", arenaId: B, unit: 0, target: 0, faces: [5], mods: [2], outcome: "heal", amount: 4, hp: 14 }); // a d4 is 1..4
-    const start = { kind: "arena.started", tableId: "7KQ2M9AB", arenaId: B, count: 3, faces: [1, 20, 9], mods: [0, 2, -2] };
+    // 2026-12-05: a hit's `damage` before the target's HP capped it: a hit's or a crit's only, at least 1 and what was taken.
+    const overkill = { ...attack, faces: [20], outcome: "crit", amount: 2, hp: 0, damage: 8 };
+    expect(systemLineOf(overkill)).toEqual(overkill);
+    expect(systemLineOf({ ...attack, damage: 2 })).toEqual({ ...attack, damage: 2 });
+    bad({ ...overkill, damage: 1 }); // under what was taken
+    bad({ ...overkill, damage: 0 });
+    bad({ ...overkill, damage: "8" });
+    bad({ ...attack, faces: [2], outcome: "miss", amount: 0, damage: 2 }); // a miss carries none
+    bad({ ...attack, actor: { side: "monster" } }); // review card #6: who acted is read from the arena, never stored
+    bad({ kind: "arena.roll", tableId: "7KQ2M9AB", arenaId: B, unit: 0, target: 0, faces: [3], mods: [2], outcome: "heal", amount: 4, hp: 14, damage: 4 }); // nor a heal
+    const start ={ kind: "arena.started", tableId: "7KQ2M9AB", arenaId: B, count: 3, faces: [1, 20, 9], mods: [0, 2, -2] };
     expect(systemLineOf(start)).toEqual(start);
     bad({ ...start, count: 2 });
     bad({ ...start, faces: [0, 20, 9] });

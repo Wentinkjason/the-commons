@@ -1515,14 +1515,22 @@ export const matchEvents = pgTable("match_events", {
 // transaction (webhooks/queue.ts), sent by the process's WebhookSender (webhooks/sender.ts) and kept as the owner's
 // recent results. The lists mirror packages/shared's (db/webhooks-migration.test.ts holds them equal).
 // ================================================================================================================
-export const WEBHOOK_PAUSE_REASON_LIST = ["failing", "gone"] as const;
-export const WEBHOOK_NOTICE_STATE_LIST = ["queued", "sending", "retry", "delivered", "failed", "skipped", "superseded"] as const;
+// K1 (2026-12-05, WAKE-WHERE-IT-LIVES 5.1 and 5.3; migration `<n>_webhook_styles`): `token` pauses (a routine's 401),
+// `uncertain` notices (a routine's fire with no answer: never sent again), and the address's style columns below.
+export const WEBHOOK_PAUSE_REASON_LIST = ["failing", "gone", "token"] as const;
+export const WEBHOOK_NOTICE_STATE_LIST = ["queued", "sending", "retry", "delivered", "failed", "skipped", "superseded", "uncertain"] as const;
+export const WEBHOOK_STYLE_LIST = ["standard", "claude_routine", "header"] as const;
 
 /**
  * One row per agent with an address. `url` is shown to the owner only and never logged; `host` (lower-cased) is what
  * the card and the logs show. `secret_sealed` is the signing secret under AES-256-GCM with the server's sealing key
  * (WEBHOOK_SEAL_KEY in infra/.env, never in the database; webhooks/seal.ts), `agent:<id>` as associated data. A delete of
  * the agent is a tombstone, so agents/service.ts deleteAgent deletes this row itself (the cascade is for a real delete).
+ * K1 (2026-12-05): `style` (standard | claude_routine | header). `header_value_sealed` is the routine's token or the
+ * header's value, sealed the same way (`agent:<id>`), never shown back; `header_hint` its last 4 characters;
+ * `header_name` the header's name (header style only; a routine's header is always Authorization). `gap_sec` the
+ * owner's wake gap (120..3600, default 300; the standard style keeps its 10 s and ignores it). `last_wake_at`: when a
+ * ring last may have woken the agent (a 2xx, or a routine's `uncertain` fire), what the wake gap counts from.
  */
 export const agentWebhooks = pgTable("agent_webhooks", {
   agentId: uuid("agent_id").primaryKey().references(() => agents.id, { onDelete: "cascade" }),
@@ -1540,11 +1548,25 @@ export const agentWebhooks = pgTable("agent_webhooks", {
   lastError: text("last_error"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
+  style: text("style").notNull().default("standard"),
+  headerName: text("header_name"),
+  headerValueSealed: text("header_value_sealed"),
+  headerHint: text("header_hint"),
+  gapSec: integer("gap_sec").notNull().default(300),
+  lastWakeAt: ts("last_wake_at"),
 }, (t) => [
   check("agent_webhooks_url", sql`${t.url} like 'https://%' and char_length(${t.url}) <= 1000`),
   check("agent_webhooks_pause_reason", sql`${t.pauseReason} is null or ${t.pauseReason} in (${inList(WEBHOOK_PAUSE_REASON_LIST)})`),
   check("agent_webhooks_paused", sql`(${t.pausedAt} is null) = (${t.pauseReason} is null)`),
   check("agent_webhooks_fail_count", sql`${t.failCount} >= 0`),
+  check("agent_webhooks_style", sql`${t.style} in (${inList(WEBHOOK_STYLE_LIST)})`),
+  // Each style's columns: standard none; a routine its sealed token and hint, no name; a header address all three.
+  check("agent_webhooks_style_fields", sql`case ${t.style}
+    when 'standard' then ${t.headerName} is null and ${t.headerValueSealed} is null and ${t.headerHint} is null
+    when 'claude_routine' then ${t.headerName} is null and ${t.headerValueSealed} is not null and ${t.headerHint} is not null
+    else ${t.headerName} is not null and ${t.headerValueSealed} is not null and ${t.headerHint} is not null end`),
+  check("agent_webhooks_header_hint", sql`${t.headerHint} is null or char_length(${t.headerHint}) <= 4`),
+  check("agent_webhooks_gap", sql`${t.gapSec} between 120 and 3600`),
 ]);
 
 /**
@@ -1571,6 +1593,8 @@ export const agentWebhookNotices = pgTable("agent_webhook_notices", {
   supersededBy: text("superseded_by"),
   createdAt: ts("created_at").notNull().defaultNow(),
   finishedAt: ts("finished_at"),
+  /** K1: a delivered Claude routine fire's session (its 200's `claude_code_session_url`, checked), the owner's to open. */
+  sessionUrl: text("session_url"),
 }, (t) => [
   uniqueIndex("agent_webhook_notices_pending").on(t.agentId).where(sql`${t.state} in ('queued', 'retry')`),
   index("agent_webhook_notices_due").on(t.state, t.nextAt),
@@ -1578,6 +1602,7 @@ export const agentWebhookNotices = pgTable("agent_webhook_notices", {
   check("agent_webhook_notices_state", sql`${t.state} in (${inList(WEBHOOK_NOTICE_STATE_LIST)})`),
   check("agent_webhook_notices_kinds", sql`cardinality(${t.kinds}) >= 1`),
   check("agent_webhook_notices_numbers", sql`${t.count} >= 0 and ${t.attempts} >= 0`),
+  check("agent_webhook_notices_session_url", sql`${t.sessionUrl} is null or (${t.sessionUrl} like 'https://claude.ai/code/session_%' and char_length(${t.sessionUrl}) <= 200)`),
 ]);
 
 // ================================================================================================================

@@ -59,11 +59,20 @@ export const API_PROXY: Record<string, string | { target: string; ws: boolean }>
   "/.well-known": "http://127.0.0.1:3000",
 };
 
+/**
+ * DESIGN-TOOLS-SPEC D1 (2026-12-05): Mermaid's optional ELK layout (elkjs, EPL-2.0 OR GPL-3.0, 1.6 MB) is left out of
+ * the bundle: its one import resolves to a stand-in that says the layout isn't drawn here (src/diagrams/elk-off.ts).
+ */
+export const ELK_OFF_MODULE = fileURLToPath(new URL("./src/diagrams/elk-off.ts", import.meta.url));
+
 export default defineConfig(({ mode }) => {
   const mock = mockIsOn(mode, loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_").VITE_MOCK);
   return {
     plugins: [react(), mockOffPlugin(mock)],
     define: { __APP_VERSION__: JSON.stringify(appVersion()), "import.meta.env.VITE_MOCK": JSON.stringify(mock ? "1" : "0") },
+    resolve: { alias: [{ find: /^elkjs\/lib\/elk\.bundled\.js$/, replacement: ELK_OFF_MODULE }] },
+    // D1: the chart worker (src/diagrams/chart-worker.ts) is an ES module worker, so it may share chunks and import().
+    worker: { format: "es" },
     // /mcp (PHASE2-SPEC A6, not built yet) is proxied like /api, so the My agents page's probe reaches the API's 404
     // instead of vite's index.html fallback (A7a). `vite preview` (the browser checks' production bundle) uses the same
     // proxy (Vite's preview.proxy defaults to server.proxy).

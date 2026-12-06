@@ -14,7 +14,7 @@ import type { ShownSecret } from "./agents-state";
 const SECRET = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
 const juno: AgentView = {
   id: "a_juno", name: "Juno", status: "active", allowedCidrs: [], hasKey: true, createdAt: "2026-11-01T00:00:00.000Z",
-  webhook: { url: "https://hooks.example.com/juno", host: "hooks.example.com", state: "on", failCount: 0, secretCreatedAt: "2026-12-04T10:00:00.000Z" },
+  webhook: { url: "https://hooks.example.com/juno", host: "hooks.example.com", state: "on", failCount: 0, secretCreatedAt: "2026-12-04T10:00:00.000Z", style: "standard" },
 };
 const gate = (shown: ShownSecret | null): SecretGate => ({
   blocked: shown ? "Close the secret box first." : null, begin: () => true, end: () => undefined, shown, close: () => undefined, forget: () => undefined,

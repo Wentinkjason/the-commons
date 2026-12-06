@@ -19,7 +19,7 @@ import {
 
 /** Plain, predictable times: the ISO itself, tagged. */
 const T: WebhookTimes = { ago: (i) => `ago(${i})`, at: (i) => `at(${i})`, until: (i) => `until(${i})` };
-const base: AgentWebhookView = { url: "https://hooks.example.com/juno", host: "hooks.example.com", state: "on", failCount: 0, secretCreatedAt: "2026-12-04T10:00:00.000Z" };
+const base: AgentWebhookView = { url: "https://hooks.example.com/juno", host: "hooks.example.com", state: "on", failCount: 0, secretCreatedAt: "2026-12-04T10:00:00.000Z", style: "standard" };
 const hook = (o: Partial<AgentWebhookView>): AgentWebhookView => ({ ...base, ...o });
 
 describe("what the section says (5.4)", () => {
@@ -62,6 +62,11 @@ describe("the state line: six sentences", () => {
       .toBe("Paused: the address answered 410 Gone. Save a new address, or fix it and press TEST.");
   });
 
+  it("Paused on a Claude routine's 401 (K1): the token refused, in the API's own sentence", () => {
+    expect(stateLine("Juno", hook({ state: "paused", pauseReason: "token", failCount: 1, lastStatus: 401, style: "claude_routine" }), T))
+      .toBe("Paused: The routine refused the token: generate a new one in claude.ai/code/routines and paste it here.");
+  });
+
   it("Off with no key, and off while suspended", () => {
     expect(stateLine("Juno", hook({ state: "off", offReason: "no_key" }), T))
       .toBe("Off: Juno has no key, so it couldn't read anyway. NEW KEY turns notices back on.");
@@ -79,8 +84,13 @@ describe("reasons in words", () => {
       tls: "the secure connection failed",
       redirect: "a redirect (301); webhooks don't follow redirects",
       secret: "the server couldn't open its copy of the secret; ROTATE SECRET makes a new one",
+      // K1 (API, 2026-12-05): a Claude routine's 400, in its two words.
+      routine_paused: "the Claude routine is paused",
+      bad_request: "the Claude routine refused the request (400)",
+      // Review #5: a stored header the save rules refuse is never sent.
+      bad_header: "the saved header can't be sent; save the address again with its header",
     };
-    for (const e of WEBHOOK_ERRORS) expect(reasonWords(e, e === "redirect" ? 301 : undefined), e).toBe(said[e]);
+    for (const e of WEBHOOK_ERRORS) expect(reasonWords(e, e === "redirect" ? 301 : e === "bad_request" ? 400 : undefined), e).toBe(said[e]);
     expect(reasonWords(undefined, 500)).toBe("answered 500");
     expect(reasonWords(null, 429)).toBe("answered 429");
     expect(reasonWords(undefined, undefined)).toBe("it failed");
@@ -91,6 +101,7 @@ describe("reasons in words", () => {
     expect(skipWords("nothing_unread", "Juno")).toBe("Juno had already read everything");
     expect(pauseReasonWords("failing")).toBe("6 tries in a row failed");
     expect(pauseReasonWords("gone")).toBe("the address answered 410 Gone");
+    expect(pauseReasonWords("token")).toBe("the Claude routine refused its token"); // K1: a routine's 401
   });
 });
 
@@ -138,6 +149,9 @@ describe("RECENT rows: time, kinds, count, state, status, ms", () => {
     expect(noticeRow(notice({ state: "skipped", attempts: 0, lastError: "agent_off" }), "Juno", T)).toMatchObject({ state: "not sent: Juno was off", tone: "quiet" });
     expect(noticeRow(notice({ state: "superseded" }), "Juno", T).state).toBe("carried on by a newer notice");
     expect(noticeRow(notice({ state: "queued", attempts: 0 }), "Juno", T).state).toBe("waiting to go");
+    // K1: a Claude routine's fire with no answer is never sent again.
+    expect(noticeRow(notice({ state: "uncertain", lastError: "timeout" }), "Juno", T))
+      .toMatchObject({ state: "no answer: it may have gone through, so it isn't sent again", tone: "quiet" });
     const plain = noticeRow(notice({ state: "queued", attempts: 0 }), "Juno", T);
     expect(plain.status).toBeUndefined();
     expect(plain.ms).toBeUndefined();

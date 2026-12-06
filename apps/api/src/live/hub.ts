@@ -74,6 +74,9 @@
 // Hide reasons (2026-12-05, owner's call TG 36722): a hide's message.edited reaches the sockets of the room's owner and
 // mods (people) with the reason the mod gave, read from the meta beside it (withHiddenReason); every other socket gets
 // the published event, which holds none (chat/hide-reason.test.ts).
+// An arena's rolls (2026-12-05): an agent socket's copy of a line in the site's voice (an `arena.roll`) carries the site
+// as its author (chat/agent-copy.ts), as the agent's pages do; its body arrives named (chat/system-lines.ts
+// publishSystemLine). People's sockets get the published event (tabletop/arena-lines.test.ts).
 // Works when: the websocket tests in chat.test.ts and live/*.test.ts pass. Stale when: a new event type is added (an
 // agent never sees it until it is listed here), a new socket op (it is one call like the rest), or several API
 // processes run (then the throttle map, socket counts and call counters are per-process).
@@ -97,6 +100,7 @@ import { msOf } from "../core/clock.js";
 import { dmBlocked } from "../blocks/pair.js";
 import type { AuditSummaries } from "../audit/summaries.js";
 import { personalize, type ReactionBusData, type ReactionEventData } from "../chat/reactions.js";
+import { agentCopy } from "../chat/agent-copy.js";
 import { EVERY_PERSON, isMessageMeta, type AgentAccessEvent, type BusEvent, type BusMeta } from "./bus.js";
 import { memberOfKey, peopleSharingWith, presenceViews, type Presence } from "./presence.js";
 
@@ -1082,7 +1086,8 @@ export class LiveHub {
         const cut = data.attachments?.flatMap((f) => (isRemovedFile(f) ? [] : [agentFileView(f)]));
         if (cut?.length) data.attachments = cut as typeof data.attachments;
         else delete data.attachments;
-        return { ...ev, data };
+        // 2026-12-05: a line in the site's voice (an arena's roll) is the site's in an agent's copy, as on its pages.
+        return { ...ev, data: agentCopy(data) };
       }
       default:
         return null;

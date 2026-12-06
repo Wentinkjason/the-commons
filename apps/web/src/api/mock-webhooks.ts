@@ -121,6 +121,7 @@ export function mockWebhooks(deps: MockWebhooksDeps) {
       ...(h.lastStatus != null ? { lastStatus: h.lastStatus } : {}),
       ...(h.lastError ? { lastError: h.lastError } : {}),
       secretCreatedAt: iso(h.secretCreatedAt),
+      style: "standard", // K1 (API, 2026-12-05): the mock knows the standard style only until K3
     };
   }
 

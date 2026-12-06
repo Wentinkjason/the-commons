@@ -1,8 +1,9 @@
 // What: HEX-ARENA-SPEC on the web, an arena's stored lines in the story (the table's chat): `arena.started` ("Blake
-// started the arena: initiative for 6"), `arena.roll` (the die in a box, then "Goblin 1 attacked Mara: 14 + 3 = 17 vs 15,
-// hit for 2 (Mara: 16 HP left)"; a roll is the unit's, so no player's name leads it) and `arena.ended` ("The heroes won the
-// arena in round 7."). Drawn from the line's fields only (B1's rule), naming units from the arena the page has loaded
-// when the line's `arenaId` is that arena's (ArenaContext, set by the table page); otherwise by number.
+// started the arena: initiative for 6"), `arena.roll` (the die in a box, then `Goblin 1 attacks "Mara" (Knight): 14 + 3 =
+// 17 vs 15, hit for 2`; a roll is the unit's, so no player's name leads it; 2026-12-05: the words every reader gets,
+// packages/shared arenaRollBody, with a hit's damage past the target's HP and a heal's cap shown) and `arena.ended` ("The
+// heroes won the arena in round 7."). Drawn from the line's fields only (B1's rule), naming units from the arena the page
+// has loaded when the line's `arenaId` is that arena's (ArenaContext, set by the table page); otherwise by number.
 // Why: "the story/chat with the rolls": every roll the server made is in the room, where nobody can edit it.
 // How to tell it works: arena/arena-model.test.ts (the words); e2e/arena.mjs (the lines arrive live on both pages).
 // What makes it stale: a new arena line kind, campaigns (a line naming its stage).

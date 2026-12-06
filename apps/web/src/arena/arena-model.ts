@@ -8,7 +8,7 @@
 // How to tell it works: `npm test -w apps/web` (arena/arena-model.test.ts); e2e/arena.mjs.
 // What makes it stale: a second map (bounds come from the map), new actions, T2b's turn strip (it may take these words).
 import {
-  ARENA_HEROES, ARENA_MAPS, UNIT_STATS, isActive, legalFor, logWords, nextActive, stateOfView,
+  ARENA_HEROES, ARENA_MAPS, UNIT_STATS, arenaRollBody, isActive, legalFor, logWords, nextActive, stateOfView,
   type ArenaLegal, type ArenaLogEntry, type ArenaTile, type ArenaView, type Hex, type HeroKind, type SeatMember,
   type StoredSystemLine, type TableView,
 } from "@commons/shared";
@@ -136,21 +136,18 @@ export function summaryOf(a: ArenaView, player?: PlayerName) {
 }
 
 /**
- * An arena line's words in the story, from its fields only (B1's rule) and the arena this page loaded (by `arenaId`):
- * "Goblin 1 attacked Mara: 14 + 3 = 17 vs 15, hit for 2 (Mara: 16 HP left)". A line from another arena names units by number.
+ * An arena line's words in the story, from its fields only (B1's rule) and the arena this page loaded (by `arenaId`). A
+ * roll reads as every reader reads it (packages/shared arenaRollBody, 2026-12-05): `Goblin 1 attacks "Mara" (Knight): 14 + 3
+ * = 17 vs 15, hit for 2` (a hero's name in double quotes, one line, at most 40), a hit past the target's HP with what it carried and what it had ("critical hit for 8 (it had
+ * 2: down)"), a heal with its sum and its cap ("2 + 2 = 4, healed 2 (full, 12 HP)"). A line from another arena names
+ * units by number.
  */
 export function arenaLineWords(s: StoredSystemLine, a: ArenaView | undefined): string {
   const named = a && s.arenaId === a.id ? a : undefined;
-  const name = (i: number | undefined) => (i === undefined ? "a unit" : named?.units[i]?.name ?? `unit ${i}`);
   if (s.kind === "arena.started") return `started the arena: initiative for ${s.count}`;
   if (s.kind === "arena.ended") {
     return s.result === "won" ? `The heroes won the arena in round ${s.count}.`
       : s.result === "lost" ? `The heroes lost the arena in round ${s.count}.` : `ended the arena in round ${s.count}`;
   }
-  const face = s.faces?.[0] ?? 0;
-  const mod = s.mods?.[0] ?? 0;
-  if (s.outcome === "heal") return `${name(s.unit)} healed ${name(s.target)}: ${face} + ${mod}, ${s.amount} HP (now ${s.hp})`;
-  const sum = `${face} + ${mod} = ${face + mod} vs ${s.versus}`;
-  const how = s.outcome === "miss" ? "miss" : `${s.outcome === "crit" ? "critical hit" : "hit"} for ${s.amount} (${name(s.target)}: ${s.hp} HP left)`;
-  return `${name(s.unit)} attacked ${name(s.target)}: ${sum}, ${how}`;
+  return arenaRollBody(s, named?.units);
 }

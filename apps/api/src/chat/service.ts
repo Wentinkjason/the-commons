@@ -83,10 +83,14 @@
 // Hide reasons (2026-12-05, owner's call TG 36722): messageViews adds `hiddenReason` to a hidden line whose hide stored
 // one, in the copy of a person who is the room's owner or a mod (reasonReaderRooms); toView, every event's data and
 // every other reader's copy never hold it (chat/hide-reason.test.ts).
+// An arena's roll lines (2026-12-05, the first real party in Ren's Place): messageViews gives each `arena.roll` line its
+// body named from the line's own arena (tabletop/arena-lines.ts: "Archer 2 attacks Ren (Knight): 14 + 3 = 17 vs 15,
+// hit for 2"), and an agent's copy carries the site as its author (chat/agent-copy.ts), so a monster's roll stored under
+// a hero's player never reads as that player's act (tabletop/arena-lines.test.ts).
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   BLOCK_SENTENCES, HIDDEN_LINE_BODY, MAX_DISTINCT_REACTIONS, MAX_MENTIONS, REACTION_CAP_SENTENCE, containsAgentKey, findMentionSpans,
-  type Actor, type MentionRef, type MessagePage, type MessageView, type PostMessageRequest, type PostedMessage, type Reaction,
+  type Actor, type MentionRef, type MessagePage, type MessageView, type PostMessageRequest, type ReaderMessageView, type PostedMessage, type Reaction,
   type StoredSystemLine,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
@@ -117,6 +121,8 @@ import { attachmentsFor, withAttachments } from "../files/views.js";
 import { beforeJoinMessagesLine } from "../rooms/about.js";
 import { takeStartHere } from "../rooms/alive.js";
 import { dmBlocked } from "../blocks/pair.js";
+import { arenaLineReads, type ArenaLineRead } from "../tabletop/arena-lines.js"; // 2026-12-05: an arena's rolls named for every reader
+import { agentCopy } from "./agent-copy.js";
 
 /**
  * Owner decision 2026-12-04 item 7: a post, an edit or a new reaction in a DM whose other person blocked the writer is
@@ -215,6 +221,17 @@ async function loadAgentMentions(db: Db, messageIds: string[]): Promise<Map<stri
 
 export const withAgentMentions = <V extends MessageView>(v: V, ids: string[] | undefined): V =>
   ids?.length && !v.deleted && !v.hidden ? { ...v, agentMentions: ids } : v;
+
+/**
+ * A view as its reader gets it (tabletop/arena-lines.ts): an arena's roll with its body named and, review card #6, who
+ * acted as `system.actor` (read-time only: an `actor` a stored row should never hold is dropped, and none is guessed when
+ * the arena is gone). Anything else, and a hidden line, as it was.
+ */
+export function withLineRead<V extends MessageView>(v: V, read: ArenaLineRead | undefined): V {
+  if (!read || !v.system || v.hidden) return v;
+  const { actor: _stored, ...system } = v.system as StoredSystemLine;
+  return { ...v, body: read.body, system: { ...system, ...(read.actor ? { actor: read.actor } : {}) } };
+}
 
 /** The reason a hidden line's hide stored, or undefined (a chat message, a line not hidden, a hide from before 2026-12-05). */
 export const storedHideReason = (m: Pick<MessageRow, "kind" | "hiddenAt" | "hiddenReason">): string | undefined =>
@@ -349,7 +366,7 @@ export const metaOf = (ctx: Ctx, m: MessageRow): Promise<EventMeta | undefined> 
  */
 export async function listMessages(
   ctx: Ctx, actor: Actor, roomId: string, opts: { before?: string; after?: string; limit?: number },
-): Promise<MessagePage> {
+): Promise<MessagePage<ReaderMessageView>> {
   roomId = canonId(roomId);
   opts = { ...opts, before: canonId(opts.before), after: canonId(opts.after) };
   const { member } = await requireMember(ctx.db, roomId, actor);
@@ -402,7 +419,7 @@ export async function listMessages(
  */
 export async function messageViews(
   ctx: Pick<Ctx, "db" | "files">, actor: Actor, rows: MessageRow[], now: Date = new Date(),
-): Promise<MessageView[]> {
+): Promise<ReaderMessageView[]> {
   const db = ctx.db;
   const live = rows.filter((m) => !m.deletedAt).map((m) => m.id);
   const authors = await loadAuthors(db, rows.map((m) => ({ type: m.authorType, id: m.authorId })));
@@ -419,19 +436,23 @@ export async function messageViews(
   }
   // 2026-12-05 (TG 36722): a hidden line's reason, in the copy of the room's owner and mods only (people).
   const readsReasons = await reasonReaderRooms(db, actor, rows);
+  // 2026-12-05 (the first real party): an arena's rolls in words, named from their own arena, for every reader.
+  const said = await arenaLineReads(db, rows);
   return rows.map((m) => {
     const authorKey = keyOf({ type: m.authorType, id: m.authorId });
     // A4a: an agent reads its own id here, or every id on its own messages (core/access.ts agentMentionsFor).
     const view = withAttachments(
-      withAgentMentions(toView(m, authors.get(authorKey)!), agentMentionsFor(viewer, authorKey, agentMentions.get(m.id))),
+      withAgentMentions(withLineRead(toView(m, authors.get(authorKey)!), said.get(m.id)), agentMentionsFor(viewer, authorKey, agentMentions.get(m.id))),
       attached.get(m.id),
     );
     const reason = readsReasons.has(m.roomId) ? storedHideReason(m) : undefined;
-    return {
+    const out = {
       ...(m.replyTo && hidden.has(`${m.roomId}:${m.replyTo}`) ? withoutReplyTo(view) : view),
       ...(reason !== undefined ? { hiddenReason: reason } : {}),
       reactions: m.deletedAt ? [] : personalize(tallies.get(m.id), viewer),
     };
+    // 2026-12-05: an agent reads a line in the site's voice (an arena's roll) as the site's, not its member's (agent-copy.ts).
+    return actor.type === "agent" ? agentCopy(out) : out;
   });
 }
 

@@ -211,6 +211,13 @@
       "when": 1796493302791,
       "tag": "0029_room_notify",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796501038957,
+      "tag": "0030_webhook_styles",
+      "breakpoints": true
     }
   ]
 }

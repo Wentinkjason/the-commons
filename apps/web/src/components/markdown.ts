@@ -4,8 +4,8 @@
 // whole, rather than linking its first part; nothing in a link's label is a link, so no link holds another). Nothing in
 // a document is ever HTML: raw tags show as the characters typed (markdown-it's html:false), an image is never an <img>
 // but a link that says "Image: <alt>", and only http, https and mailto addresses are live links (anything else,
-// javascript: included, stays text). Fenced `mermaid` and `vega-lite` blocks show as code with a line saying drawings
-// come later (D6b, D7).
+// javascript: included, stays text). Fenced `mermaid` and `vega-lite` blocks are a <pre> marked `drawing`: a doc's
+// preview draws them (DESIGN-TOOLS-SPEC D1, MarkdownView's `drawings`), anywhere else they show as code under a line.
 // Why: the spec names markdown-it 15.0.3 for this; this slice may not add it (the build brief allows one new web
 // package, yjs, and lists markdown-it as a decision for the owner). A tree of plain nodes, built here and drawn by
 // React, can't carry an attribute or a tag that isn't in MD_TAGS, so the preview is safe by construction rather than by
@@ -13,14 +13,15 @@
 // How to tell it works: components/markdown.test.ts (a hostile corpus: the tree holds only MD_TAGS, no on* attribute,
 // no href outside http, https and mailto; pathological inputs end quickly); e2e/docs.mjs reads the real preview DOM.
 // What makes it stale: markdown-it arriving (then this file goes, and the tests move to its output), tables or
-// footnotes wanted (not parsed: they show as text), D6b and D7 drawing fenced diagrams and charts.
+// footnotes wanted (not parsed: they show as text), drawings wanted outside a doc's preview (forums, the Library).
 
 /** Every element the preview can contain. */
 export const MD_TAGS = [
   "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "pre", "code", "blockquote", "hr", "strong", "em", "del", "a", "br", "span",
 ] as const;
 export type MdTag = (typeof MD_TAGS)[number];
-export interface MdAttrs { href?: string; className?: string; start?: number }
+/** `drawing` marks a fenced ```mermaid or ```vega-lite block's <pre> (DESIGN-TOOLS-SPEC D1); it never reaches the DOM. */
+export interface MdAttrs { href?: string; className?: string; start?: number; drawing?: "mermaid" | "chart" }
 export interface MdElement { tag: MdTag; attrs?: MdAttrs; children: MdNode[] }
 export type MdNode = string | MdElement;
 
@@ -68,10 +69,10 @@ function blocks(lines: string[], depth: number): MdNode[] {
       i++;
       while (i < lines.length && !new RegExp(`^ {0,3}${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`).test(lines[i])) body.push(lines[i++]);
       i++; // the closing fence (or the end)
-      if (lang === "mermaid" || lang === "vega-lite") {
-        out.push(el("p", [el("span", [lang === "mermaid" ? "A Mermaid diagram's source. Drawings come in a later update." : "A chart's source (Vega-Lite). Drawings come in a later update."], { className: "md-note" })]));
-      }
-      out.push(el("pre", [el("code", [body.join("\n")], lang ? { className: `lang-${lang}` } : undefined)]));
+      // A diagram or chart is still a code block here, marked: MarkdownView draws it (a doc's preview) or shows the
+      // code under a line naming what it is (everywhere else).
+      const drawing = lang === "mermaid" ? "mermaid" : lang === "vega-lite" ? "chart" : undefined;
+      out.push(el("pre", [el("code", [body.join("\n")], lang ? { className: `lang-${lang}` } : undefined)], drawing ? { drawing } : undefined));
       continue;
     }
     const h = HEADING.exec(line);

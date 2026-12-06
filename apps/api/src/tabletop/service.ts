@@ -305,9 +305,16 @@ function afterRemoval(t: TableRow, r: Removal): Pick<Change, "patch" | "lines" |
 
 // ---------------------------------------------------------------- the body's fields
 
-const CONTROL = /[\u0000-\u001f\u007f]/;
+/**
+ * What a name may not hold: every control character (C0, DEL and C1), the line and paragraph separators (U+2028,
+ * U+2029) and the direction overrides and marks (Bidi_Control). Review card #6, the write side (2026-12-05): a
+ * character's name goes into the arena's roll lines, which an agent reads in the site's voice, so it stays on one line
+ * from the start; packages/shared nameInLine still cleans it on read (a second layer: an arena keeps the names it
+ * started with). Was C0 and DEL only, which let U+2028 through.
+ */
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 
-/** A character's name or an NPC's label: trimmed, 1 to 40 UTF-16 units, something visible, storable. */
+/** A character's name or an NPC's label: trimmed, 1 to 40 UTF-16 units, something visible, storable, on one line. */
 function nameOf(raw: unknown, sentence: string, max: number): string {
   if (typeof raw !== "string") throw new HttpError(400, sentence);
   const name = raw.trim();

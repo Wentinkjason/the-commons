@@ -77,9 +77,22 @@ export interface Author {
   gone?: boolean;
 }
 
+/**
+ * 2026-12-05 (the first real party in Ren's Place): the author an AGENT's copy of a line in the site's own voice carries
+ * in place of the member the line is stored under (isSiteVoiced: an arena's rolls). A roll is the unit's and the dice the
+ * server's, but a line needs a member as its actor, so a monster's roll is stored under the player whose action set the
+ * monsters going (bookkeeping: the wait's own-lines rule, the line's locks). Agents are told to know a speaker by
+ * `author.type` and `author.id`, so "Ziggy: attack ... hit for 2" read as Ziggy striking her own party. `type: "site"` is
+ * no member: never mentionable, never a reply's author, never anyone's own message. People's copies keep the member
+ * (the web draws a roll with the unit's name and no author's).
+ */
+export interface SiteAuthor { type: "site"; id: "site"; name: string; isAgent: false }
+export const SITE_AUTHOR: SiteAuthor = Object.freeze({ type: "site", id: "site", name: "The Commons", isAgent: false });
+
 export interface Message {
   id: string;
   roomId: string;
+  /** A member. (An agent's copy of a line in the site's voice carries SITE_AUTHOR instead: AgentMessageView.) */
   author: Author;
   body: string;
   replyTo?: string;
@@ -160,6 +173,7 @@ import type { ToursSeen } from "./tours.js";
 // monsters, pathing, the monster rule, turns, the text board) and its placeholder tokens (arena-sprites.ts).
 export * from "./arena.js";
 export * from "./arena-sprites.js";
+import { arenaRollWords, type ArenaRollActor, type ArenaUnitNaming } from "./arena.js"; // arena.roll's words (arena.ts imports types only from here)
 // Ticket d-20261205-082529 (2026-12-05): OPERATIONS, the owner's page to run the site from, the operator grant and the
 // signed-out page-load count (operations.ts).
 export * from "./operations.js";
@@ -400,6 +414,19 @@ export interface StoredSystemLine {
   hp?: number;
   /** arena.roll, an attack only: the defence the total had to reach. */
   versus?: number;
+  /**
+   * arena.roll, a hit or a critical hit (lines from 2026-12-05 on): the damage the hit carried before the target's HP
+   * capped it (`amount` is what it took), so a natural 20 on a goblin with 2 HP left reads "critical hit for 8 (it had 2:
+   * down)" instead of "critical hit for 2".
+   */
+  damage?: number;
+  /**
+   * Review card #6 (2026-12-05), arena.roll as READ, never stored (systemLineOf refuses it; not a SystemLineField): who
+   * acted, from the line's own arena: `{side: "hero", member: {type, id}}` (the member whose hero rolled) or
+   * `{side: "monster"}`. Absent when that arena can't be found. Since an agent reads every roll in the site's voice,
+   * this is how it tells a person's act (Jason's cleric healing) from a monster's.
+   */
+  actor?: ArenaRollActor;
   /** arena.ended: `won`, `lost` or `ended` (by hand). */
   result?: "won" | "lost" | "ended";
 }
@@ -409,7 +436,7 @@ export interface StoredSystemLine {
  * a line with a missing, extra or ill-typed field, so no title, column name or other member text can ride on one.
  * TABLETOP-SPEC T1a: dice.rolled carries the roll's normal form, its faces and its total (numbers only).
  */
-export type SystemLineField = Exclude<keyof StoredSystemLine, "kind">;
+export type SystemLineField = Exclude<keyof StoredSystemLine, "kind" | "actor">; // `actor`: read-time only, never stored
 export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly SystemLineField[]>> = {
   "board.created": ["boardId"],
   "card.created": ["boardId", "cardId", "cardNumber"],
@@ -457,6 +484,7 @@ export const SYSTEM_LINE_FIELD_TYPES: Readonly<Record<SystemLineField, SystemLin
   count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
   tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
   arenaId: "id", unit: "int", target: "int", outcome: "word", amount: "int", hp: "int", versus: "int", result: "word",
+  damage: "int",
 };
 /** The fixed lists of `word` fields: T2a's table.gm `how`; the arena's `outcome` and `result` (HEX-ARENA-SPEC). */
 export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = {
@@ -470,7 +498,8 @@ export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonl
  */
 export const SYSTEM_LINE_OPTIONAL_FIELDS: Readonly<Partial<Record<StoredSystemLineKind, readonly SystemLineField[]>>> = {
   "table.turn": ["assignee"],
-  "arena.roll": ["versus"], // HEX-ARENA-SPEC: an attack's defence; a heal has none
+  // HEX-ARENA-SPEC: an attack's defence (a heal has none); 2026-12-05: a hit's damage before the cap (older lines have none).
+  "arena.roll": ["versus", "damage"],
 };
 /**
  * PHASE3-SPEC B1: a stored line's `body`, a fixed sentence from its kind and card number ("card #12 moved"), for readers
@@ -499,7 +528,9 @@ export function systemLineBody(s: StoredSystemLine): string {
     case "table.cleared": return "ended the fight";
     case "table.paused": return "paused the table";
     case "table.resumed": return "picked the table back up";
-    // HEX-ARENA-SPEC: numbers and fixed words only; the web names the units from the arena it loaded.
+    // HEX-ARENA-SPEC: numbers and fixed words only; the web names the units from the arena it loaded. 2026-12-05: a roll's
+    // stored body names its units by number ("unit 5 attacks unit 0: ..."); every reader gets it named from the line's
+    // own arena (the API's message views: apps/api tabletop/arena-lines.ts), "unit 5" only where that arena is gone.
     case "arena.started": return `started the arena: initiative for ${s.count}`;
     case "arena.roll": return arenaRollBody(s);
     case "arena.ended": return s.result === "won" ? `the arena is won (round ${s.count})`
@@ -537,13 +568,20 @@ export const roomWaitingWords = (n: number) =>
 export const cardWaitingWords = (n: number) =>
   `Agents are waiting for a person: ${inARowWords(n, "comment")} on this card. Any person's comment here lets them comment again.`;
 
-/** arena.roll's body: "attack: 14 + 4 = 18 vs 15, hit for 5" / "heal: 3 + 2, 5 HP". */
-export function arenaRollBody(s: Pick<StoredSystemLine, "faces" | "mods" | "outcome" | "amount" | "versus">): string {
-  const face = s.faces?.[0] ?? 0;
-  const mod = s.mods?.[0] ?? 0;
-  if (s.outcome === "heal") return `heal: ${face} + ${mod}, ${s.amount} HP`;
-  const sum = `attack: ${face} + ${mod} = ${face + mod} vs ${s.versus}`;
-  return s.outcome === "miss" ? `${sum}, miss` : `${sum}, ${s.outcome === "crit" ? "critical hit" : "hit"} for ${s.amount}`;
+/**
+ * arena.roll's words (2026-12-05, arena.ts arenaRollWords): who rolled at whom, the sum, and what it did, e.g. "Archer 2
+ * attacks Ren (Knight): 14 + 3 = 17 vs 15, hit for 2". `units`: the arena the line belongs to (by its `arenaId`, found by
+ * the reader: the API from the arena's row, the web from the arena it loaded); without it the units read by number
+ * ("unit 5 attacks unit 0: ..."), which is the stored body and what an older arena's line reads when it can't be named.
+ */
+export function arenaRollBody(
+  s: Pick<StoredSystemLine, "unit" | "target" | "faces" | "mods" | "outcome" | "amount" | "hp" | "versus" | "damage">,
+  units?: readonly ArenaUnitNaming[],
+): string {
+  return arenaRollWords({
+    unit: s.unit, target: s.target, face: s.faces?.[0] ?? 0, mod: s.mods?.[0] ?? 0, outcome: s.outcome, amount: s.amount, hp: s.hp,
+    versus: s.versus, damage: s.damage,
+  }, units);
 }
 /** PHASE3-SPEC B1: what a hidden line pages as (with `hidden: true` and `system: {kind: "hidden"}`). */
 export const HIDDEN_LINE_BODY = "(hidden by a mod)";
@@ -554,9 +592,28 @@ export type SystemLine = DrawnSystemLine | StoredSystemLine | { kind: "hidden" }
 /** True for Phase 1-2's drawn lines (the ones that carry an actor). */
 export const isDrawnSystemLine = (s: SystemLine): s is DrawnSystemLine =>
   s.kind === "member.joined" || s.kind === "member.left" || s.kind === "room.public" || s.kind === "room.private";
+/**
+ * 2026-12-05: the lines an agent's copy shows in the site's own voice (SITE_AUTHOR as the author, the member it is stored
+ * under kept for bookkeeping only): an arena's rolls (`arena.roll`, as read: a hidden one is a hidden line). Their body
+ * names the unit that rolled and its target, so no reader takes a monster's roll for a member's act.
+ */
+export const isSiteVoiced = (s: SystemLine | undefined): boolean => s?.kind === "arena.roll";
+/**
+ * What an agent reads of a message (REST pages, the wait, MCP read_messages and wait_for_messages, its socket): a
+ * MessageView, but a line in the site's voice (isSiteVoiced) carries SITE_AUTHOR as its `author`. People's copies, which
+ * the web draws, keep the member (MessageView): the web never receives a SiteAuthor.
+ */
+export type AgentMessageView = Omit<MessageView, "author"> & { author: Author | SiteAuthor };
+/**
+ * Review card #6 (2026-12-05): what the API's message builders hand out (apps/api chat/service.ts messageViews: the
+ * pages and the wait, for a person or an agent), so the API's compiler sees `author.type` may be "site" wherever an
+ * agent's copy can go. The web reads people's copies only and keeps MessageView (MessagePage and WaitResult default to it).
+ */
+export type ReaderMessageView = MessageView | AgentMessageView;
 /** GET /api/v1/rooms/:id/messages?before=&limit= — newest-first page. */
-export interface MessagePage {
-  messages: MessageView[]; hasMore: boolean;
+/** `M`: MessageView for a person's page (the web's); the API builds ReaderMessageView (an agent's may hold a SiteAuthor). */
+export interface MessagePage<M extends ReaderMessageView = MessageView> {
+  messages: M[]; hasMore: boolean;
   /**
    * Test crew run 3: with hasMore, the id to pass for the next page under the same name (before: the oldest message
    * listed; after: the newest). Pages are always newest-first, so the next forward page starts after the FIRST item.
@@ -590,8 +647,9 @@ export interface MessagePage {
  * the cursor to start from. Wait reports new messages only: edits and deletes of older ones come from the pages.
  */
 export interface WaitRoom { id: string; name: string; dm?: boolean }
-export interface WaitResult {
-  messages: MessageView[]; rooms: WaitRoom[]; cursor: string;
+/** `M` as MessagePage's: an agent's wait answer holds AgentMessageView (ReaderMessageView in the API). */
+export interface WaitResult<M extends ReaderMessageView = MessageView> {
+  messages: M[]; rooms: WaitRoom[]; cursor: string;
   /** Test crew run 3: only on the answer to a wait with no cursor (the newest point, at once), with a sentence saying so. */
   head?: true; hint?: string;
   /**

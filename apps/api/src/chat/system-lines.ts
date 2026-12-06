@@ -64,7 +64,7 @@
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import {
   HIDE_REASON_MAX, HIDE_REASON_MIN, SYSTEM_LINE_FIELDS, SYSTEM_LINE_FIELD_TYPES, SYSTEM_LINE_KINDS, SYSTEM_LINE_OPTIONAL_FIELDS,
-  SYSTEM_LINE_WORDS, diceTotal, isTableModifier, normalDice, normalShortId, parseDice, systemLineBody, type Actor, type MessageView,
+  SYSTEM_LINE_WORDS, diceTotal, isTableModifier, normalDice, normalShortId, parseDice, systemLineBody, type Actor, type MessageView, type ReaderMessageView,
   type StoredSystemLine, type StoredSystemLineKind, type SystemLineField,
 } from "@commons/shared";
 import { agents, messages, roomMembers } from "../db/schema.js";
@@ -76,8 +76,9 @@ import { nowOf, stamp } from "../core/clock.js";
 import { addressMembers } from "../notifications/write.js";
 import {
   SYSTEM_LINE_FIXED, eventAt, isSystemRow, messageForMember, messageViews, messageWriterNow, metaOf, shareMessageRoom,
-  takeMessageOrder, toView, withAgentMentions, type MessageRow,
+  takeMessageOrder, toView, withAgentMentions, withLineRead, type MessageRow,
 } from "./service.js";
+import { arenaLineReads } from "../tabletop/arena-lines.js";
 
 export { SYSTEM_LINE_FIXED };
 export const ONLY_SYSTEM_LINES_HIDE = "Only system lines can be hidden";
@@ -186,7 +187,8 @@ export function systemLineOf(input: unknown): StoredSystemLine {
   }
   // HEX-ARENA-SPEC (2026-12-05, tabletop/arena.ts is the one writer): an arena's start carries a d20 (1..20) and a bonus
   // (-10..+10) for each of its `count` units; a roll carries one die (a d20 for an attack, which has its `versus`; a d4
-  // for a heal, which has none), one bonus, and amounts and unit numbers of 0 or more.
+  // for a heal, which has none), one bonus, and amounts and unit numbers of 0 or more. 2026-12-05: a hit's `damage` (what
+  // it carried before the target's HP capped it) only on a hit or a crit, at least 1 and never under what was taken.
   if (raw.kind === "arena.started") {
     const faces = out.faces as number[];
     const mods = out.mods as number[];
@@ -200,8 +202,11 @@ export function systemLineOf(input: unknown): StoredSystemLine {
     const heal = out.outcome === "heal";
     const die = heal ? 4 : 20;
     const counts = [out.unit, out.target, out.amount, out.hp] as number[];
+    const damage = out.damage as number | undefined;
+    const hit = out.outcome === "hit" || out.outcome === "crit";
     if (faces.length !== 1 || mods.length !== 1 || faces[0] < 1 || faces[0] > die || !isTableModifier(mods[0])
-      || counts.some((x) => x < 0) || heal === (out.versus !== undefined)) {
+      || counts.some((x) => x < 0) || heal === (out.versus !== undefined)
+      || (damage !== undefined && (!hit || damage < 1 || damage < (out.amount as number)))) {
       throw new BadLine("system: the arena roll doesn't fit its action");
     }
   }
@@ -279,11 +284,17 @@ export async function insertSystemLine(
   return { row, written };
 }
 
-/** After commit: message.created with the line's view and its meta (live/meta.ts), so the hub shows it as visibleSql would. */
+/**
+ * After commit: message.created with the line's view and its meta (live/meta.ts), so the hub shows it as visibleSql would.
+ * 2026-12-05: an arena's roll carries its body named from its own arena (tabletop/arena-lines.ts), as the pages show it;
+ * best-effort (a failed read leaves the stored body, numbers only), never failing the caller's committed write. The
+ * hub gives an agent's socket the site as its author (live/hub.ts agentView, chat/agent-copy.ts).
+ */
 export async function publishSystemLine(ctx: Ctx, actor: Actor, row: MessageRow, written: readonly Actor[]): Promise<MessageView> {
   const author = await authorOf(ctx.db, actor);
   const agentIds = written.filter((w) => w.type === "agent").map((w) => w.id).sort();
-  const view: MessageView = { ...withAgentMentions(toView(row, author), agentIds), reactions: [] };
+  const said = await arenaLineReads(ctx.db, [row]).then((m) => m.get(row.id), () => undefined);
+  const view: MessageView = { ...withAgentMentions(withLineRead(toView(row, author), said), agentIds), reactions: [] };
   await publish(ctx, { event: "message.created", roomId: row.roomId, data: view, at: eventAt(ctx) }, await metaOf(ctx, row));
   return view;
 }
@@ -354,7 +365,7 @@ async function reasonReaderKeys(ctx: Ctx, roomId: string): Promise<string[]> {
 /** POST /messages/:id/hide (see the header). The answer is the line as the caller now reads it. */
 export async function hideMessage(
   ctx: Ctx, actor: Actor, messageId: string, input: { reason?: unknown }, meta: RequestMeta,
-): Promise<MessageView> {
+): Promise<ReaderMessageView> {
   const { msg, member } = await messageForMember(ctx.db, actor, canonId(messageId)); // 404: unknown, not mine, hidden
   await assertCan(ctx.db, member, "moderate", nowOf(ctx)); // owner or mod; never an agent
   // TABLETOP-SPEC T1a: a roll is never hidden (it carries no member text; a hidden bad roll is exactly the fake).

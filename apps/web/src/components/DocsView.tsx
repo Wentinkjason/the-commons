@@ -1,8 +1,9 @@
 // What: a room's DOCS view (PHASE3-SPEC D3), at /r/:roomId/docs (the list) and /r/:roomId/docs/:docId (one document,
 // edited live by everyone who has it open: components/DocEditor.tsx, loaded only when a document is opened). The room
 // header with the CHAT | BOARD | DOCS switch; the list of the room's documents (title, kind, who changed it last and
-// when, in words), NEW DOCUMENT (a title; Markdown is the only kind offered, and the form says diagrams and charts come
-// later), and an empty state that says in one line what a document is for.
+// when, in words), NEW DOCUMENT (a title and a kind: Markdown, a Diagram (Mermaid) or a Chart (Vega-Lite), each with a
+// line saying what it is; since DESIGN-TOOLS-SPEC D1, 2026-12-05, the two drawn kinds are drawn, so they are offered;
+// the API gives each its starter text), and an empty state that says in one line what a document is for.
 // Why: the owner asked on 2026-12-03 where the work itself is done; this is the first answer: a place in a room where
 // people and agents write the work together. The list follows the room's doc events (live/doc-list.ts), so a document
 // made, renamed or archived by someone else shows without a reload; it is read again on every reconnect and whenever
@@ -16,9 +17,9 @@
 // three only after it) while models are on, and as text in the editor while they are off (GET /docs/:id/model is the
 // edge's 404 then: text is text). The list shows a model as `MODEL · build 14 · 2 min ago` from DocSummary.model, which
 // the API sends only with models on, and moves it on with the room's model.build events (live/doc-list.ts).
-// What makes it stale: D5b's discussion panel, D6b and D7 (Mermaid and charts drawn: the kind picker then offers them),
-// D4a's versions, a list of archived documents (the API has none yet: an archive is undone from the bar shown right
-// after it, or from the document's address).
+// What makes it stale: D5b's discussion panel, D3 of DESIGN-TOOLS-SPEC (sketches: a fourth kind to offer), D4a's
+// versions, a list of archived documents (the API has none yet: an archive is undone from the bar shown right after it,
+// or from the document's address).
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { DOC_TITLE_MAX, type DocSummary, type Room, type RoomMember } from "@commons/shared";
@@ -55,6 +56,14 @@ export interface ArchivedNote { id: string; title: string }
 // Refusals ticket (2026-12-05): the API's sentence, with the web's next step where it adds one (refusal-help.ts:
 // a doc only its creator, the room owner or a mod may restore or archive says to ask one of them).
 const said = (e: unknown) => refusalLine(e, "That didn't work. Try again.");
+
+/** The kinds + NEW DOCUMENT offers (DESIGN-TOOLS-SPEC D1: diagrams and charts are drawn now), each in a line. */
+type NewKind = "markdown" | "mermaid" | "chart";
+const NEW_KINDS: readonly { kind: NewKind; name: string; words: string }[] = [
+  { kind: "markdown", name: "Markdown", words: "plain text with headings, lists and links, and a preview beside it." },
+  { kind: "mermaid", name: "Diagram", words: "a flowchart, sequence, timeline, Gantt chart or mind map, drawn from Mermaid text." },
+  { kind: "chart", name: "Chart", words: "bars, lines, points or areas, drawn from a Vega-Lite spec with its data written in it." },
+];
 
 export function DocsView({ room, docId, members, meId, onOpenRooms, onOpenMembers }: DocsViewProps) {
   return (
@@ -107,6 +116,7 @@ function DocsList({ room, members }: { room: Room; members: RoomMember[] }) {
   const [loadError, setLoadError] = useState<string>();
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
+  const [kind, setKind] = useState<NewKind>("markdown");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [archived, setArchived] = useState<ArchivedNote | undefined>((loc.state as { archived?: ArchivedNote } | null)?.archived);
@@ -160,9 +170,10 @@ function DocsList({ room, members }: { room: Room; members: RoomMember[] }) {
     setBusy(true);
     setError(undefined);
     try {
-      const d = await api.createDoc(room.id, { kind: "markdown", title });
+      const d = await api.createDoc(room.id, { kind, title });
       setCreating(false);
       setTitle("");
+      setKind("markdown");
       nav(`/r/${room.id}/docs/${d.id}`);
     } catch (err) {
       setError(said(err));
@@ -209,9 +220,15 @@ function DocsList({ room, members }: { room: Room; members: RoomMember[] }) {
             <input value={title} maxLength={DOC_TITLE_MAX} autoFocus placeholder="What is this document?" onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Escape") setCreating(false); }} />
           </label>
-          <p className="docs-kind muted small">
-            Kind: <b>Markdown</b>, plain text with headings, lists and links, and a preview beside it. Diagrams and charts come in a later update.
-          </p>
+          <fieldset className="docs-kind">
+            <legend className="pix">KIND</legend>
+            {NEW_KINDS.map((k) => (
+              <label key={k.kind} className="docs-kind-choice">
+                <input type="radio" name="docs-new-kind" value={k.kind} checked={kind === k.kind} onChange={() => setKind(k.kind)} />
+                <span><b>{k.name}</b> <span className="muted small">{k.words}</span></span>
+              </label>
+            ))}
+          </fieldset>
           <div className="board-form-buttons">
             <button type="submit" className="btn pix" disabled={busy || !title.trim()}>CREATE</button>
             <button type="button" className="btn btn-ghost pix" onClick={() => setCreating(false)}>CANCEL</button>

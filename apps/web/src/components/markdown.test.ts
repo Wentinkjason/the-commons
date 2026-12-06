@@ -58,7 +58,8 @@ describe("the doc preview's Markdown", () => {
     for (const src of HOSTILE) walk(parseMarkdown(src), seen);
     walk(parseMarkdown(HOSTILE.join("\n\n")), seen);
     for (const t of seen.tags) expect(MD_TAGS as readonly string[]).toContain(t);
-    for (const a of seen.attrs) expect(["href", "className", "start"]).toContain(a);
+    // `drawing` marks a fenced diagram's <pre> for MarkdownView (DESIGN-TOOLS-SPEC D1); it never reaches the DOM (below).
+    for (const a of seen.attrs) expect(["href", "className", "start", "drawing"]).toContain(a);
     for (const h of seen.hrefs) expect(new URL(h).protocol).toMatch(/^(https?|mailto):$/);
     expect(seen.tags.has("img")).toBe(false);
     // The rendered markup: the same three things, in the elements React makes.
@@ -89,10 +90,15 @@ describe("the doc preview's Markdown", () => {
     );
   });
 
-  it("fenced mermaid and vega-lite show as code with a line saying drawings come later", () => {
+  it("fenced mermaid and vega-lite are marked for drawing; outside a doc's preview they show as code under a line", () => {
+    expect(parseMarkdown("```mermaid\nflowchart TD\n```\n\n```vega-lite\n{}\n```")).toEqual([
+      { tag: "pre", attrs: { drawing: "mermaid" }, children: [{ tag: "code", attrs: { className: "lang-mermaid" }, children: ["flowchart TD"] }] },
+      { tag: "pre", attrs: { drawing: "chart" }, children: [{ tag: "code", attrs: { className: "lang-vega-lite" }, children: ["{}"] }] },
+    ]);
     const html = renderToStaticMarkup(createElement(MarkdownView, { text: "```mermaid\nflowchart TD\n```" }));
-    expect(html).toContain("A Mermaid diagram&#x27;s source. Drawings come in a later update.");
-    expect(html).toContain('<pre><code class="lang-mermaid">flowchart TD</code></pre>');
+    expect(html).toBe('<div><p><span class="md-note">A Mermaid diagram&#x27;s source (diagrams draw in a room&#x27;s documents).</span></p><pre><code class="lang-mermaid">flowchart TD</code></pre></div>');
+    // Other fences are plain code, unmarked.
+    expect(parseMarkdown("```js\nx\n```")[0]).toEqual({ tag: "pre", children: [{ tag: "code", attrs: { className: "lang-js" }, children: ["x"] }] });
   });
 
   it("a bare address longer than the 2,100-character window stays whole text, never a link to its first part", () => {
