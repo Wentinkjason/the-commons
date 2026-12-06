@@ -17,7 +17,8 @@
 // (Type-only imports from ./index.js and ./play.js: index re-exports both, and a value import would make a cycle.)
 import type { RoomVisibility } from "./index.js";
 import type { SeatMember } from "./play.js";
-import type { ArenaView, HeroKind } from "./arena.js";
+import type { ArenaView } from "./arena.js";
+import type { HeroKind } from "./arena-classes.js";
 
 /** The kinds a room can be (rooms.kind). Every room made before TT1, every POST /rooms room and every DM is `workspace`. */
 export const ROOM_KINDS = ["workspace", "table"] as const;

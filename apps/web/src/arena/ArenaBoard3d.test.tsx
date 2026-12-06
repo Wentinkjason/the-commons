@@ -13,20 +13,23 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { arenaView, cloneArena, legalFor, moveHero, startArena, type ArenaLegal, type ArenaState, type ArenaView } from "@commons/shared";
 import type { Arena3DOptions, Arena3DScene } from "./arena3d";
+import type { AnimEvent } from "./arena-anim";
 import { HexMap } from "./HexMap";
 
 const stage = vi.hoisted(() => ({
-  boards: [] as { opts: Arena3DOptions; shown: Arena3DScene[]; disposed: boolean }[],
+  boards: [] as { opts: Arena3DOptions; shown: Arena3DScene[]; events: AnimEvent[][]; motion: boolean[]; disposed: boolean }[],
   failToStart: false,
 }));
 vi.mock("../model/rules", () => ({ webgl2Available: () => true }));
 vi.mock("./arena3d", () => ({
   createArena3D: (_canvas: HTMLCanvasElement, opts: Arena3DOptions) => {
     if (stage.failToStart) throw new Error("no WebGL context after all");
-    const b = { opts, shown: [] as Arena3DScene[], disposed: false };
+    const b = { opts, shown: [] as Arena3DScene[], events: [] as AnimEvent[][], motion: [] as boolean[], disposed: false };
     stage.boards.push(b);
     return {
-      show: (s: Arena3DScene) => { b.shown.push(s); }, view() {}, resize() {}, screenPoint: () => undefined, hexPoints: () => [],
+      show: (s: Arena3DScene, ev: AnimEvent[] = []) => { b.shown.push(s); b.events.push([...ev]); },
+      setMotion: (on: boolean) => { b.motion.push(on); }, pauseAt() {}, resume() {},
+      view() {}, resize() {}, screenPoint: () => undefined, hexPoints: () => [],
       pickAt: () => ({ kind: "none" }), coveredPoint: () => undefined, figureAt: () => undefined, placed: () => [],
       marks: () => ({ lit: [], targets: [] }), stats: () => undefined, dispose: () => { b.disposed = true; },
     };
@@ -38,13 +41,15 @@ const { ArenaBoard } = await import("./ArenaBoard");
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} };
 
 let coarse = false;
+let prefersReduce = false;
 let root: Root | undefined;
 beforeEach(() => {
   stage.boards.length = 0;
   stage.failToStart = false;
   coarse = false;
+  prefersReduce = false;
   localStorage.clear();
-  window.matchMedia = ((q: string) => ({ matches: q === "(pointer: coarse)" ? coarse : false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  window.matchMedia = ((q: string) => ({ matches: q === "(pointer: coarse)" ? coarse : q === "(prefers-reduced-motion: reduce)" ? prefersReduce : false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
 });
 afterEach(() => {
   act(() => root?.unmount());
@@ -73,7 +78,8 @@ async function mount(view: ArenaView, legal: ArenaLegal, extra: { healing?: bool
   return { host, render };
 }
 const confirmText = (host: HTMLElement) => host.querySelector(".arena-confirm-q")?.textContent;
-const click = async (el: Element | null) => { await act(async () => { (el as HTMLElement).click(); }); };
+// (An SVG element has no click() in jsdom: a bubbling click event, as a tap gives.)
+const click = async (el: Element | null) => { await act(async () => { el!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 40 })); }); };
 
 describe("the 3D board's taps (rule 5: CONFIRM on a coarse pointer for every pick)", () => {
   it("a move, an attack and a heal each wait for CONFIRM on a phone; UNDO sends nothing", async () => {
@@ -189,4 +195,72 @@ describe("rule 7: the flat map's target ring pulses only on my turn, never under
     expect([...host.querySelectorAll(".token.target")].map((e) => e.getAttribute("data-unit"))).toEqual(["3"]);
   });
   // (Arena.css: the pulse is the ring's alone, off under reduced motion and in the twin: arena-css.test.ts.)
+});
+
+describe("phase 2 (2026-12-06): the log's new entries played, REDUCE MOTION, the unit card", () => {
+  it("the first view plays nothing; a move then an attack hand the board a walk then a swing, each once", async () => {
+    const s = fixture();
+    const legal = legalFor(s)!;
+    const { render } = await mount(viewOf(s), legal);
+    const board = stage.boards[0];
+    expect(board.events.flat()).toEqual([]);
+    const next = cloneArena(s);
+    const mv = legal.moves.find((m) => m.cost >= 2) ?? legal.moves[0];
+    expect(moveHero(next, 0, { q: mv.q, r: mv.r })).toBeNull();
+    await render(viewOf(next), legalFor(next));
+    expect(board.events.flat().map((e) => e.kind)).toEqual(["walk"]);
+    const walk = board.events.flat()[0] as Extract<AnimEvent, { kind: "walk" }>;
+    expect(walk.path[0]).toEqual({ q: s.units[0].q, r: s.units[0].r });
+    expect(walk.path[walk.path.length - 1]).toEqual({ q: mv.q, r: mv.r });
+    // The same view again (a repeated game.state): nothing plays twice.
+    await render(viewOf(next), legalFor(next));
+    expect(board.events.flat()).toHaveLength(1);
+  });
+  it("REDUCE MOTION: the browser's setting until pressed, then the switch's word, remembered, handed to the board", async () => {
+    prefersReduce = true;
+    const s = fixture();
+    const { host } = await mount(viewOf(s), legalFor(s)!);
+    const btn = host.querySelector<HTMLButtonElement>(".arena-tools button[data-motion]")!;
+    expect(btn.textContent).toBe("REDUCE MOTION");
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(stage.boards[0].opts.reducedMotion).toBe(true);
+    await click(btn);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem("commons.arena.motion")).toBe("full");
+    expect(stage.boards[0].motion.at(-1)).toBe(false);
+    expect(stage.boards).toHaveLength(1); // the switch doesn't make a new board
+    await click(btn);
+    expect(localStorage.getItem("commons.arena.motion")).toBe("reduce");
+    expect(stage.boards[0].motion.at(-1)).toBe(true);
+  });
+  it("3D: a hover shows the card, a leave hides it; a tap pins it, a tap off every figure hides it", async () => {
+    const s = fixture();
+    const { host } = await mount(viewOf(s), legalFor(s)!);
+    const board = stage.boards[0];
+    await act(async () => { board.opts.onHover!(3, 100, 100); });
+    expect(host.querySelector(".unit-card")?.getAttribute("data-unit-card")).toBe("3");
+    expect(host.querySelector(".unit-card-name")?.textContent).toBe("Goblin 2");
+    expect(host.querySelector(".unit-card-hpnum")?.textContent).toBe("6/6 HP");
+    await act(async () => { board.opts.onHover!(undefined, 0, 0); });
+    expect(host.querySelector(".unit-card")).toBeNull();
+    await act(async () => { board.opts.onInspect!(0, 50, 50); });
+    expect(host.querySelector(".unit-card-name")?.textContent).toBe("Mara");
+    await act(async () => { board.opts.onHover!(undefined, 0, 0); }); // pinned: a hover leaving doesn't hide it
+    expect(host.querySelector(".unit-card")).not.toBeNull();
+    await act(async () => { board.opts.onInspect!(undefined, 10, 10); });
+    expect(host.querySelector(".unit-card")).toBeNull();
+  });
+  it("FLAT: a tap on a unit shows its card (a target's tap still attacks), a tap on the map off every unit hides it", async () => {
+    localStorage.setItem("commons.arena.view", "flat");
+    const s = fixture();
+    const onTarget = vi.fn();
+    const { host } = await mount(viewOf(s), { ...legalFor(s)!, attack: [3] }, { onTarget });
+    expect(host.querySelector(".arena-board")?.getAttribute("data-mode")).toBe("flat");
+    await click(host.querySelector('.hexmap .token[data-unit="3"] polygon'));
+    expect(onTarget).toHaveBeenCalledWith(3);
+    const cardEl = host.querySelector(".unit-card")!;
+    expect(cardEl.getAttribute("data-unit-card")).toBe("3");
+    await click(host.querySelector(".hexmap .tile polygon"));
+    expect(host.querySelector(".unit-card")).toBeNull();
+  });
 });

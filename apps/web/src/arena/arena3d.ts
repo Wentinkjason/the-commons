@@ -21,13 +21,21 @@
 // How to tell it works: e2e/arena.mjs (the 3D steps: taps through the canvas on a lit hex and a target, a lit hex behind
 // a figure, rotating and switching keep units and lit hexes, the ☰ drawer at 390 under a 6x CPU throttle with no idle
 // frames, draw calls and triangles beside chess's, pictures of every map); arena3d-math.test.ts for the pure half.
-// What makes it stale: three upgrades (model/three.d.ts lists what this touches), phase 2 (spell effects and the fight
-// camera: they add their own reasons to draw, through the scheduler's `moving`), sprites with frames (only the first is
-// drawn), more than CAPACITY units of one kind.
+// Phase 2 (2026-12-06, the owner: "We really got to focus on the animations... spell graphics"): show() takes the
+// events the server's log added (arena-anim.ts) and plays them in order, drawn from the final state with what is still
+// to play held back (arena-anim.ts drawnState): a walk hops hex to hex along its path; a swing lunges and tilts toward
+// its target and back; a hit knocks the target back and flashes it hot, a miss sidesteps it with a grey puff; a fall
+// topples the figure over and greys it; a heal warms it green. The effects are one instanced mesh of small cubes (one
+// draw call): a bolt's trail and its burst in the caster's colour, a shot's dart, rising light on a heal, a ring for an
+// area, dust where a unit falls. The fight camera leans in on an exchange, holds, eases back, moved for the render only
+// (the person's own camera and every tap untouched), never under reduced motion or while a finger is down. My lit hexes
+// wait while blows still play. Each of these is a reason to draw through the scheduler's `moving`, and stops when done.
+// What makes it stale: three upgrades (model/three.d.ts lists what this touches), sprites with frames (only the first is
+// drawn), more than CAPACITY units of one kind, new log entries (arena-anim.ts).
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DataTexture, DirectionalLight, HemisphereLight,
+  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DataTexture, DirectionalLight, HemisphereLight,
   InstancedMesh, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, PCFShadowMap,
-  PerspectiveCamera, Quaternion, Raycaster, RepeatWrapping, Scene, Vector2, Vector3, WebGLRenderer,
+  PerspectiveCamera, PointLight, Quaternion, Raycaster, RepeatWrapping, Scene, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { ARENA_COLOURS, ARENA_SPRITES, PALETTE, UNIT_STATS, hexKey, type ArenaMapKey, type ArenaUnitKind } from "@commons/shared";
@@ -37,10 +45,24 @@ import { watchHolds } from "../games/board-holds";
 import { createTapTracker } from "../games/tap";
 import {
   APOTHEM, BASE_H, BOTTOM_Y, HEX_R, VOXEL, arenaLayout, boardMeshes, drawnUnits, brickTexture, hexWorld, letterColour, pickArena, rayFigure, rayHex,
-  leanFor, leanOffset, spriteFigure, stoneTexture, waterTexture, TEX_SIZE, type ArenaLayout, type ArenaPick, type MeshArrays, type PickFigure, type SpriteFigure, type V3,
+  leanFor, leanOffset, spriteFigure, RUN_MARGIN, stoneTexture, waterTexture, TEX_SIZE, type ArenaLayout, type ArenaPick, type MeshArrays, type PickFigure, type SpriteFigure, type V3,
 } from "./arena3d-math";
+import {
+  CAMERA_HOLD_MS, cameraWeight, createAnimQueue, drawnState, effectLight, effectVoxels, flinch, hop, isExchange, kindColour, lunge, topple, IMPACT,
+  type AnimEvent, type AnimNow, type DrawnState, type P3,
+} from "./arena-anim";
 
-export interface Arena3DUnit { kind: ArenaUnitKind; side: "hero" | "monster"; q: number; r: number; hp: number; down?: boolean; out?: boolean }
+type DrawnUnitLike = DrawnState["units"][number];
+
+export interface Arena3DUnit {
+  kind: ArenaUnitKind; side: "hero" | "monster"; q: number; r: number; hp: number; down?: boolean; out?: boolean;
+  /** Standing statuses (arena v2, arena-anim.ts statusLooks): vanished (drawn dim, sparkling), shielded (a ring of light). */
+  vanished?: boolean; shielded?: boolean;
+  /** Arena v2's other standing effects: pinned (an arrow at its feet), chilled (frost), marked (a reticle), elixir. */
+  pinned?: boolean; chilled?: boolean; marked?: boolean; elixir?: boolean;
+  /** Where it faces (arena v2's backstab), as a direction {q, r}: a small arrow at its base. */
+  facing?: { q: number; r: number };
+}
 export interface Arena3DScene {
   map: ArenaMapKey;
   /** Every unit by its number (the arena's `units`). */
@@ -55,12 +77,36 @@ export interface Arena3DScene {
   cursor?: string;
   /** A tap waiting for CONFIRM (a hex key). */
   pending?: string;
+  /** On a backstabber's turn: the hex behind each monster in reach (hex keys), ringed in violet. */
+  behind?: readonly string[];
 }
 export interface Arena3DOptions {
+  /** Reduced motion (the setting or the browser's): animations near instant, no camera moves. setMotion changes it. */
   reducedMotion: boolean;
   /** A tap that means something (a lit hex, a target). */
   onPick: (p: Exclude<ArenaPick, { kind: "none" }>) => void;
   onContextLost: () => void;
+  /** A mouse over a unit's figure (undefined: over none), with the pointer's client point: the unit card. */
+  onHover?: (unit: number | undefined, x: number, y: number) => void;
+  /** A tap (a press that didn't drag) on a unit's figure, or off every figure (undefined): pin or hide the unit card. */
+  onInspect?: (unit: number | undefined, x: number, y: number) => void;
+  /** Everything handed to play has played (or was dropped): the finished arena's summary may show (card #23 (4)). */
+  onIdle?: () => void;
+}
+/** What is playing (the browser check and the tests read it). */
+export interface Arena3DAnim {
+  playing?: AnimEvent["kind"];
+  t: number;
+  pending: number;
+  skipped: number;
+  /** How far the fight camera leans in (0..1). */
+  camera: number;
+  /** Effect voxels drawn in the last frame, and the most in any frame so far. */
+  voxels: number;
+  maxVoxels: number;
+  paused: boolean;
+  /** Event kinds played so far (begun), in order (the last 40). */
+  played: AnimEvent["kind"][];
 }
 export interface Arena3DStats {
   frames: number; drawCalls: number; frameTriangles: number;
@@ -69,9 +115,16 @@ export interface Arena3DStats {
   figures: number; holds: Hold[]; reducedMotion: boolean; view: "player" | "top";
   /** The camera's turn about the board (radians, 0 = from the south) and its angle from straight down. */
   azimuth: number; polar: number;
+  anim: Arena3DAnim;
 }
 export interface Arena3D {
-  show(scene: Arena3DScene): void;
+  /** The scene as the server has it now, and the events (arena-anim.ts) its log added since the last show, to play. */
+  show(scene: Arena3DScene, events?: readonly AnimEvent[]): void;
+  /** Reduced motion on or off (REDUCE MOTION, or the browser's setting changing). */
+  setMotion(reduced: boolean): void;
+  /** For the browser check's pictures: freeze the next `kind` event at `t` (0..1) until resume(). */
+  pauseAt(kind: AnimEvent["kind"], t: number): void;
+  resume(): void;
   view(name: "player" | "top"): void;
   resize(): void;
   /** Where a hex's top centre is on screen (client px). */
@@ -95,9 +148,20 @@ export interface Arena3D {
 const ACCENT = 0xf2a541;
 const PINK = 0xef6f8c;
 const CREAM = 0xf3e9d2;
+const VIOLET = 0x9a7dff;
+/** Attack looks drawn in their action's own colour (a firebolt's orange, frost's ice), not the attacker's. */
+const ACTION_COLOURED = new Set(["bolt", "frost", "splash", "lob", "pin", "backstab"]);
 const GREEN = 0x7bd389;
-const HOP_MS = 420;
-const HOP_UP = 8;
+const HOP_UP = 5;
+/** A swing's lunge toward its target and a hit's knock back (world units: a hex is 2 x APOTHEM, about 19). */
+const LUNGE = 6.5;
+const KNOCK = 2.6;
+const SIDESTEP = 4;
+/** The most effect voxels one frame draws (one instanced mesh: one draw call, whatever is playing). */
+const VOXELS = 500;
+const GLOW_VOXELS = 1200;
+/** The impact flash's brightest (a point light; its strength 0..1 from arena-anim.ts effectLight). */
+const FLASH = 5200;
 /** Units of one kind a mesh holds before it is made again bigger. */
 const CAPACITY = 8;
 const MARKS = 260;
@@ -288,6 +352,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
   }
   const WHITE = new Color(0xffffff);
   const DOWN = new Color(0x6b6f86);
+  const VANISHED = new Color(0x2a2f5c);
 
   const baseMat = own(new MeshLambertMaterial({ vertexColors: true }));
   const baseHero = new InstancedMesh(own(baseGeometry(16, 6.2, BASE_H)), baseMat, 16);
@@ -313,11 +378,35 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
   const rings = new InstancedMesh(own(flatHex(HEX_R - 0.7, HEX_R - 2.1)), own(new MeshBasicMaterial()), MARKS);
   for (const m of [fills, rings]) { m.count = 0; m.frustumCulled = false; owned.push(m); scene.add(m); }
 
+  // ---------------------------------------------------------------- effects (arena-anim.ts effectVoxels: bolts, bursts, light)
+  // Two meshes of small cubes, two draw calls whatever plays: solid (debris, droplets, dust) and glow (added to what is
+  // behind: trails, bursts, light; a glow cube fades by going dark). Plus one point light for an impact's flash, always in
+  // the scene at strength 0 (adding a light later would rebuild every material's shader mid-fight).
+  const fxBox = own(new BoxGeometry(1, 1, 1));
+  const fx = new InstancedMesh(fxBox, own(new MeshLambertMaterial({ vertexColors: false })), VOXELS);
+  const fxGlow = new InstancedMesh(fxBox, own(new MeshBasicMaterial({ toneMapped: false, transparent: true, depthWrite: false, blending: AdditiveBlending })), GLOW_VOXELS);
+  for (let i = 0; i < VOXELS; i++) fx.setColorAt(i, WHITE);
+  for (let i = 0; i < GLOW_VOXELS; i++) fxGlow.setColorAt(i, WHITE);
+  for (const m of [fx, fxGlow]) { m.count = 0; m.frustumCulled = false; owned.push(m); scene.add(m); }
+  fx.castShadow = true;
+  const flashLight = new PointLight(0xffffff, 0, 140, 1.6);
+  scene.add(flashLight);
+  const fxColour = new Color();
+
   // ---------------------------------------------------------------- state
   let current: Arena3DScene | undefined;
-  /** Where each unit is drawn: its hex now, and a hop under way. */
+  /** Where each unit is drawn (its hex as the server has it): what placed() reports. */
   const drawnAt = new Map<number, { q: number; r: number }>();
-  const hops = new Map<number, { from: [number, number]; to: [number, number]; t0: number }>();
+  /** The animations (arena-anim.ts): the server's log entries played in order; the final state always wins. */
+  let reduced = opts.reducedMotion;
+  const queue = createAnimQueue({ reduced });
+  /** What plays this frame (set in draw, read by placeUnits). */
+  let animNow: AnimNow | undefined;
+  let paused: { kind: AnimEvent["kind"]; t: number; frozen?: AnimNow; frozenAt?: number } | undefined;
+  const played: AnimEvent["kind"][] = [];
+  let lastPlayed: AnimEvent | undefined;
+  let fxCount = 0;
+  let fxMax = 0;
   let figureTriangles = 0;
   let figureCount = 0;
   let marks: { lit: string[]; targets: string[]; now?: string; cursor?: string; pending?: string } = { lit: [], targets: [] };
@@ -342,13 +431,40 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     return { pos: new Vector3(x + off.x, feet + off.y, z + off.z), q };
   }
 
-  /** Every figure, base, bar and the gem at `yaw`; true while a hop is under way. */
-  function placeUnits(yaw: number, now: number): boolean {
+  /** A unit's feet as drawn now: between two hexes on a walk (its hop's lift), else on its hex. */
+  function feetOf(u: DrawnUnitLike): { x: number; z: number; floor: number; lift: number } {
+    const l = layout!;
+    const top = (h: { q: number; r: number }) => Math.max(0, l.byKey.get(hexKey(h))?.top ?? 0);
+    if (u.walk) {
+      const [ax, az] = hexWorld(l, u.walk.from);
+      const [bx, bz] = hexWorld(l, u.walk.to);
+      const k = u.walk.k;
+      const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      return { x: ax + (bx - ax) * e, z: az + (bz - az) * e, floor: top(u.walk.from) + (top(u.walk.to) - top(u.walk.from)) * e, lift: hop(k) * HOP_UP };
+    }
+    const [x, z] = hexWorld(l, u);
+    return { x, z, floor: top(u), lift: 0 };
+  }
+
+  /** A unit's chest as drawn now (where a bolt leaves and lands), and the floor under it. */
+  function chestOf(d: DrawnState["units"], i: number): { chest: P3; floor: P3 } {
+    const u = d[i];
+    const s = current!;
+    const f = feetOf(u);
+    const h = (kinds.get(s.units[i]?.kind)?.fig.height ?? 14) * VOXEL;
+    return { chest: [f.x, f.floor + BASE_H + h * 0.55, f.z], floor: [f.x, f.floor + 0.2, f.z] };
+  }
+
+  /**
+   * Every figure, base, bar and the gem at `yaw`, as drawn this moment (arena-anim.ts drawnState: the final state with the
+   * blows still to play held back), the current event's moves on its figures, and its effect's voxels.
+   */
+  function placeUnits(yaw: number): void {
     const s = current;
-    if (!s || !layout) return false;
-    let hopping = false;
+    if (!s || !layout) return;
     for (const km of kinds.values()) km.units = [];
-    const shown = visible(s);
+    const disp = drawnState(s.units, animNow, animNow ? queue.waiting() : []);
+    const shown = drawnUnits(disp.units);
     const need = new Map<ArenaUnitKind, number>();
     for (const i of shown) need.set(s.units[i].kind, (need.get(s.units[i].kind) ?? 0) + 1);
     for (const [k, n] of need) kindMesh(k, n);
@@ -359,21 +475,81 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     const yawQ = q4.setFromAxisAngle(UP, yaw);
     const one = s3.set(VOXEL, VOXEL, VOXEL);
     const lean = leanFor(camPolar());
+    const ev = animNow?.event;
+    const t = animNow?.t ?? 0;
+    /** Flat direction from unit a to unit b as drawn (unit length), or undefined on one hex. */
+    const towards = (a: number, b: number): Vector3 | undefined => {
+      const fa = feetOf(disp.units[a]);
+      const fb = feetOf(disp.units[b]);
+      const d = new Vector3(fb.x - fa.x, 0, fb.z - fa.z);
+      return d.lengthSq() > 1e-6 ? d.normalize() : undefined;
+    };
     for (const i of shown) {
-      const u = s.units[i];
+      const u = { ...s.units[i], ...disp.units[i] };
       const km = kinds.get(u.kind)!;
-      let [x, z] = hexWorld(layout, u);
-      let lift = 0;
-      const hop = hops.get(i);
-      if (hop) {
-        const k = Math.min(1, Math.max(0, (now - hop.t0) / HOP_MS));
-        const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-        x = hop.from[0] + (hop.to[0] - hop.from[0]) * e;
-        z = hop.from[1] + (hop.to[1] - hop.from[1]) * e;
-        lift = Math.sin(Math.PI * k) * HOP_UP;
-        if (k >= 1) hops.delete(i); else hopping = true;
-      }
-      const floor = Math.max(0, layout.byKey.get(hexKey(u))?.top ?? 0);
+      const f = feetOf(disp.units[i]);
+      let x = f.x, z = f.z;
+      const floor = f.floor;
+      let lift = f.lift;
+      // The current event's move on this figure: an offset of its feet, a tilt about them, a flash of its colour.
+      let tilt: Quaternion | undefined;
+      let flash = 0;
+      let fall = 0;
+      let glow = 0;
+      const vanished = !!s.units[i].vanished;
+      let fade = vanished ? 1 : 0;
+      if (ev && ev.kind === "swap" && (ev.unit === i || ev.other === i)) {
+        // Intercept: the two pass each other, each stepping a little aside (opposite sides) at the middle.
+        const w = disp.units[i].walk;
+        if (w && layout) {
+          const [ax, az] = hexWorld(layout, w.from);
+          const [bx, bz] = hexWorld(layout, w.to);
+          const d = new Vector3(bx - ax, 0, bz - az);
+          if (d.lengthSq() > 1e-6) {
+            d.normalize();
+            const side = (ev.unit === i ? 1 : -1) * SIDESTEP * Math.sin(Math.PI * w.k);
+            x += -d.z * side;
+            z += d.x * side;
+          }
+        }
+      } else if (ev && ev.kind === "blink" && ev.unit === i) fade = 1 - Math.abs(t - 0.5) * 2; // gone at the middle
+      else if (ev && ev.kind === "status" && ev.unit === i && ev.look.style === "vanish") fade = vanished ? Math.min(1, t * 1.4) : 1 - t;
+      else if (ev && ev.kind === "status" && ev.unit === i) glow = Math.sin(Math.PI * t) * 0.6;
+      if (ev && (ev.kind === "melee" || ev.kind === "shot" || ev.kind === "hit") && ev.unit === i && ev.target !== i) {
+        const dir = towards(i, ev.target);
+        if (dir) {
+          const k = ev.kind === "melee" ? lunge(t) : ev.kind === "hit" ? 0.25 * lunge(t, IMPACT.hit) : 0.35 * lunge(t, IMPACT.shot);
+          x += dir.x * LUNGE * k;
+          z += dir.z * LUNGE * k;
+          tilt = new Quaternion().setFromAxisAngle(new Vector3().crossVectors(UP, dir).normalize(), (ev.kind === "melee" ? 0.42 : 0.18) * k);
+        }
+        if (ev.kind === "shot") lift += 2.2 * Math.sin(Math.PI * Math.min(1, t / IMPACT.shot)); // the cast: up on its toes
+      } else if (ev && (ev.kind === "melee" || ev.kind === "shot" || (ev.kind === "hit" && ev.look.style !== "mark")) && ev.target === i) {
+        const I = IMPACT[ev.kind];
+        const dir = towards(ev.unit, i);
+        if (ev.kind !== "hit" && ev.blocked) {
+          // Blocked by its shield: it braces (a small push back), no hot flash.
+          const k = flinch(t, I);
+          if (dir) { x += dir.x * KNOCK * 0.5 * k; z += dir.z * KNOCK * 0.5 * k; }
+        } else if (ev.kind !== "hit" && ev.outcome === "miss") {
+          // A miss: a quick sidestep, out of the way and back.
+          const k = flinch(t, I - 0.12);
+          if (dir) { x += -dir.z * SIDESTEP * k; z += dir.x * SIDESTEP * k; }
+        } else {
+          const k = flinch(t, I);
+          flash = k;
+          if (dir) {
+            const crit = ev.kind !== "hit" && ev.outcome === "crit" ? 1.6 : 1;
+            x += dir.x * KNOCK * k * crit;
+            z += dir.z * KNOCK * k * crit;
+            tilt = new Quaternion().setFromAxisAngle(new Vector3().crossVectors(UP, dir).normalize(), 0.22 * k);
+          }
+        }
+      } else if (ev && ev.kind === "down" && ev.unit === i) {
+        fall = topple(t);
+        // Over to the camera's right, about its feet (where it then lies, head to the right).
+        tilt = new Quaternion().setFromAxisAngle(new Vector3(Math.sin(yaw), 0, Math.cos(yaw)), -fall * Math.PI / 2);
+      } else if (ev && ev.kind === "heal" && ev.target === i) glow = Math.sin(Math.PI * t);
       const slot = km.units.length;
       km.units.push(i);
       figureTriangles += km.triangles;
@@ -392,15 +568,30 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       }
       const feet = floor + BASE_H + lift;
       const pose = standPose(x, feet, z, km.fig, yaw, lean);
+      if (tilt) {
+        // Turned about its feet: the swing's lean in, the hit's rock back, the fall over.
+        const pivot = new Vector3(x, feet, z);
+        pose.pos.sub(pivot).applyQuaternion(tilt).add(pivot);
+        pose.q.premultiply(tilt);
+        if (fall) pose.pos.y -= fall * (BASE_H + lift); // and down onto the floor as it goes over
+      }
       km.mesh.setMatrixAt(slot, m4.compose(pose.pos, pose.q, one));
-      km.mesh.setColorAt(slot, WHITE);
+      // A hit flashes it hot white-red; a heal warms it green; a fall darkens it to the down grey.
+      const tint = fxColour.copy(WHITE);
+      if (flash) tint.setRGB(1 + 1.6 * flash, 1 + 0.5 * flash, 1 + 0.4 * flash);
+      else if (glow) tint.setRGB(1 + 0.25 * glow, 1 + 0.7 * glow, 1 + 0.35 * glow);
+      else if (fall) tint.lerp(DOWN, fall);
+      // Vanished (arena v2's Vanish): drawn dim and cold, as if half there (its shimmer is in the glow mesh).
+      if (fade) tint.lerp(VANISHED, 0.75 * fade);
+      km.mesh.setColorAt(slot, tint);
       // Its base: round for a hero, a hex for a monster, in its kind's colour.
       const base = u.side === "hero" ? baseHero : baseMonster;
       const bi = u.side === "hero" ? nb++ : nm++;
       base.setMatrixAt(bi, m4.compose(new Vector3(x, floor + lift + BASE_H / 2, z), new Quaternion(), new Vector3(1, 1, 1)));
       base.setColorAt(bi, new Color(PALETTE[ARENA_COLOURS[u.kind]]?.hex ?? "#8a8fb5").multiplyScalar(0.85));
+      if (fall > 0.3) continue; // going over: no bar, no gem
       // The HP bar over its head, turned (and leaned) with it to the camera: the back, then the fill from its left end.
-      const max = UNIT_STATS[u.kind].hp;
+      const max = UNIT_STATS[u.kind]?.hp ?? Math.max(1, u.hp);
       const frac = Math.max(0, Math.min(1, u.hp / max));
       const head = km.fig.height * VOXEL + 2.6;
       // (Lifted as the figure leans: lying face up from above, a bar by a low wall would sink under the wall's top.)
@@ -430,7 +621,126 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       km.mesh.instanceMatrix.needsUpdate = true;
       if (km.mesh.instanceColor) km.mesh.instanceColor.needsUpdate = true;
     }
-    return hopping;
+    placeEffects(disp);
+  }
+
+  /**
+   * The current event's effect (arena-anim.ts effectVoxels and effectLight) into the solid and glow meshes and the flash
+   * light; and what stands without playing (drawn on every frame the board draws anyway, never a reason to draw): a
+   * shield's ring of light, a vanished unit's few sparkles, a monster's facing (a small arrow at its base, arena v2).
+   */
+  function placeEffects(disp: DrawnState) {
+    const s = current;
+    let n = 0;
+    let g = 0;
+    const ident = new Quaternion();
+    const put = (x: number, y: number, z: number, size: number, colour: number, glow: boolean) => {
+      if (glow) {
+        if (g >= GLOW_VOXELS) return;
+        fxGlow.setMatrixAt(g, m4.compose(new Vector3(x, y, z), ident, new Vector3(size, size, size)));
+        fxGlow.setColorAt(g++, fxColour.setHex(colour));
+      } else {
+        if (n >= VOXELS) return;
+        fx.setMatrixAt(n, m4.compose(new Vector3(x, y, z), ident, new Vector3(size, size, size)));
+        fx.setColorAt(n++, fxColour.setHex(colour));
+      }
+    };
+    let light: ReturnType<typeof effectLight>;
+    const ev = animNow?.event;
+    const actor = ev ? (ev.kind === "swap" ? ev.unit : ev.unit) : undefined;
+    const drawsFx = ev && ev.kind !== "swap" && (ev.kind !== "walk" || ev.how === "dash");
+    if (s && ev && drawsFx && actor !== undefined && disp.units[actor]) {
+      const target = "target" in ev ? ev.target : ev.unit;
+      let a = chestOf(disp.units, actor);
+      let b = disp.units[target] ? chestOf(disp.units, target) : a;
+      if (ev.kind === "blink" && layout) {
+        // A blink's two ends are its hexes, not where the figure is drawn this moment.
+        const at = (h: { q: number; r: number }) => { const f = floorOfHex(h); return { chest: [f[0], f[1] + BASE_H + 9, f[2]] as P3, floor: f }; };
+        a = at(ev.from);
+        b = at(ev.to);
+      }
+      const places = {
+        from: a.chest, to: b.chest, floorFrom: a.floor, floorTo: b.floor, hex: APOTHEM * 2, colour: kindColour(s.units[actor]?.kind ?? ""),
+        ...(ev.kind === "area" && layout ? { floorAt: floorOfHex(ev.center), targets: ev.targets.filter((x) => disp.units[x]).map((x) => chestOf(disp.units, x).floor) } : {}),
+      };
+      if ((ev.kind === "area" || ev.kind === "status" || ev.kind === "hit") && ev.look.colour) places.colour = ev.look.colour;
+      if ((ev.kind === "shot" || ev.kind === "melee") && ACTION_COLOURED.has(ev.look.style)) places.colour = ev.look.colour;
+      for (const v of effectVoxels(ev, animNow!.t, places)) put(v.x, v.y, v.z, v.size, v.colour, !!v.glow);
+      light = effectLight(ev, animNow!.t, places);
+    }
+    fxCount = n + g;
+    fxMax = Math.max(fxMax, fxCount);
+    // Standing looks (no animation of their own: still while nothing plays).
+    if (s && layout) {
+      for (const i of drawnUnits(disp.units)) {
+        const u = s.units[i];
+        const d = disp.units[i];
+        if (d.down) continue;
+        const f = feetOf(d);
+        if (u.shielded) {
+          for (let k = 0; k < 18; k++) {
+            const a = (k / 18) * Math.PI * 2;
+            put(f.x + Math.cos(a) * 7.4, f.floor + BASE_H + 0.6 + (k % 2) * 0.5, f.z + Math.sin(a) * 7.4, 0.7, 0x4d86b0, true);
+          }
+        }
+        if (u.vanished) {
+          for (let k = 0; k < 10; k++) {
+            const a = k * 2.4;
+            put(f.x + Math.cos(a) * 4, f.floor + 3 + ((k * 5) % 15), f.z + Math.sin(a) * 4, 0.5, 0x5a4a9a, true);
+          }
+        }
+        if (u.pinned) {
+          // Pinned (Pinning Shot, until its next turn): the arrow standing in the floor at its feet.
+          for (let k = 0; k < 5; k++) put(f.x + 4, f.floor + 0.5 + k * 0.8, f.z + 3, 0.7, k === 4 ? 0xe8e2cf : 0x8a6d55, false);
+        }
+        if (u.chilled) {
+          // Chilled (Frost Ray): frost round its base.
+          for (let k = 0; k < 16; k++) {
+            const a = (k / 16) * Math.PI * 2;
+            put(f.x + Math.cos(a) * 6, f.floor + BASE_H + 0.3, f.z + Math.sin(a) * 6, k % 3 ? 0.8 : 1.1, k % 3 ? 0x4f8fb0 : 0xbfefff, true);
+          }
+        }
+        if (u.elixir) {
+          // Elixir (+1 to hit): a golden glow at its base.
+          for (let k = 0; k < 14; k++) {
+            const a = (k / 14) * Math.PI * 2 + 0.2;
+            put(f.x + Math.cos(a) * 6.6, f.floor + BASE_H + 1, f.z + Math.sin(a) * 6.6, 0.55, 0x8a6d1e, true);
+          }
+        }
+        if (u.marked) {
+          // Marked (Mark Target: heroes +2 to hit it): a red reticle over its head.
+          const top = f.floor + BASE_H + (kinds.get(u.kind)?.fig.height ?? 14) * VOXEL + 7;
+          for (let k = 0; k < 12; k++) {
+            const a = (k / 12) * Math.PI * 2;
+            put(f.x + Math.cos(a) * 2.6, top, f.z + Math.sin(a) * 2.6, 0.45, 0x8a2f45, true);
+          }
+          for (const [dx, dz] of [[3.6, 0], [-3.6, 0], [0, 3.6], [0, -3.6]] as const) put(f.x + dx, top, f.z + dz, 0.45, 0x8a2f45, true);
+        }
+        if (u.facing) {
+          // A small arrow on the floor at its base's edge, pointing where it faces.
+          const [hx, hz] = hexWorld(layout, d);
+          const [fx2, fz2] = hexWorld(layout, { q: d.q + u.facing.q, r: d.r + u.facing.r });
+          const dx = fx2 - hx, dz = fz2 - hz, len = Math.hypot(dx, dz) || 1;
+          const ux = dx / len, uz = dz / len;
+          for (const [along, across, size] of [[8.2, 0, 1.1], [7.2, 0.9, 0.8], [7.2, -0.9, 0.8], [6.4, 0, 0.8]] as const) {
+            put(f.x + ux * along - uz * across, f.floor + 0.5, f.z + uz * along + ux * across, size, 0xef6f8c, true);
+          }
+        }
+      }
+    }
+    flashLight.intensity = light && !reduced ? FLASH * light.strength : 0;
+    if (light) { flashLight.position.set(light.at[0], light.at[1], light.at[2]); flashLight.color.setHex(light.colour); }
+    fx.count = n;
+    fxGlow.count = g;
+    for (const m of [fx, fxGlow]) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+  }
+  /** A hex's floor point (an area's center). */
+  function floorOfHex(h: { q: number; r: number }): P3 {
+    const [x, z] = hexWorld(layout!, h);
+    return [x, Math.max(0, layout!.byKey.get(hexKey(h))?.top ?? 0) + 0.2, z];
   }
 
   function drawMarks(s: Arena3DScene) {
@@ -463,6 +773,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     if (nowKey) { ring(nowKey, ACCENT, 1, 0.12); ring(nowKey, ACCENT, 0.9, 0.12); }
     if (s.pending) { fill(s.pending, CREAM); ring(s.pending, CREAM, 0.8, 0.16); }
     if (s.cursor) ring(s.cursor, CREAM, 0.72, 0.18);
+    for (const k of s.behind ?? []) { ring(k, VIOLET, 0.86, 0.1); ring(k, VIOLET, 0.7, 0.1); }
     fills.count = nf;
     rings.count = nr;
     for (const m of [fills, rings]) {
@@ -535,16 +846,83 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
 
   // ---------------------------------------------------------------- drawing (on demand: frame-scheduler.ts)
   let lastFrame = { calls: 0, triangles: 0 };
+  // The fight camera: on an exchange (a swing, a shot, a heal of another) it leans in toward the two, holds, and eases
+  // back; drawn by moving the camera for the render only, so the person's own camera (and every tap) is untouched.
+  let camW = 0;
+  let focusUntil = -Infinity;
+  const focus = new Vector3();
+  let focusSep = 0;
+  let pressing = false;
+  let lastNow: number | undefined;
+  let wasBusy = false;
+  const saved = { pos: new Vector3(), q: new Quaternion() };
   const sched = createFrameScheduler({
     clock: { request: (cb) => requestAnimationFrame(cb), cancel: (id) => cancelAnimationFrame(id) },
     draw({ now }) {
+      const dt = lastNow === undefined ? 16 : Math.min(100, now - lastNow);
+      lastNow = now;
       drawing = true;
       const moved = controls.update(); // easing after a drag
       drawing = false;
-      const hopping = placeUnits(camYaw(), now);
+      // What plays: the queue at this moment, or the frozen moment the browser check asked for.
+      if (paused?.frozen) animNow = paused.frozen;
+      else {
+        animNow = queue.step(now);
+        if (paused && animNow && animNow.event.kind === paused.kind && animNow.t >= paused.t) { paused.frozen = animNow; paused.frozenAt = now; }
+      }
+      if (animNow && animNow.event !== lastPlayed) {
+        lastPlayed = animNow.event;
+        played.push(animNow.event.kind);
+        if (played.length > 40) played.shift();
+      }
+      if (wasBusy && !queue.busy() && !paused?.frozen) opts.onIdle?.();
+      wasBusy = queue.busy();
+      placeUnits(camYaw());
+      // (Card #23 (4): my lit hexes and targets show while blows still play: the backlog never delays a legal turn, and a
+      // tap always means the final state's move: picks never read the drawn units.)
+      // The fight camera's goal: in on an exchange (and CAMERA_HOLD_MS after), out otherwise; never under reduced
+      // motion, never while a finger or the mouse is down on the board (the person's camera wins).
+      const ex = animNow && isExchange(animNow.event) ? animNow.event : undefined;
+      const areaEv = animNow && animNow.event.kind === "area" ? animNow.event : undefined;
+      if (areaEv && current && layout) {
+        // An area: the camera leans in on its center, far enough back to hold its whole radius.
+        const c = floorOfHex(areaEv.center);
+        const mid = new Vector3(c[0], 0, c[2]);
+        if (camW < 0.01) focus.copy(mid); else focus.lerp(mid, Math.min(1, dt / 120));
+        focusSep = areaEv.radius * APOTHEM * 1.7; // its whole radius in frame, and close enough to read
+        focusUntil = now + CAMERA_HOLD_MS;
+      } else if (ex && current && layout) {
+        const d = drawnState(current.units, animNow, queue.waiting());
+        const a = chestOf(d.units, ex.unit).floor;
+        const b = d.units[ex.target] ? chestOf(d.units, ex.target).floor : a;
+        const mid = new Vector3((a[0] + b[0]) / 2, 0, (a[2] + b[2]) / 2);
+        if (camW < 0.01) focus.copy(mid); else focus.lerp(mid, Math.min(1, dt / 120));
+        focusSep = Math.hypot(a[0] - b[0], a[2] - b[2]);
+        focusUntil = now + CAMERA_HOLD_MS;
+      }
+      const goal = reduced ? 0 : paused?.frozen ? (ex || areaEv ? 1 : 0) : !pressing && now < focusUntil ? 1 : 0;
+      camW = reduced ? 0 : paused?.frozen ? goal : cameraWeight(camW, goal, dt);
+      if (camW > 0) {
+        saved.pos.copy(camera.position);
+        saved.q.copy(camera.quaternion);
+        const off = camera.position.clone().sub(controls.target);
+        const dist = off.length();
+        // In to about half the distance (never so close the pair leaves the frame), the aim most of the way to them.
+        const zoom = Math.max(0.5, Math.min(0.9, (focusSep * 2.4 + 100) / Math.max(1, dist)));
+        const aim = controls.target.clone().lerp(focus, 0.8 * camW);
+        camera.position.copy(aim).add(off.multiplyScalar(1 + (zoom - 1) * camW));
+        camera.lookAt(aim);
+        camera.updateMatrixWorld(true);
+      }
       renderer.render(scene, camera);
+      if (camW > 0) {
+        camera.position.copy(saved.pos);
+        camera.quaternion.copy(saved.q);
+        camera.updateMatrixWorld(true);
+      }
       lastFrame = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
-      return hopping || (controls.enableDamping && moved);
+      if (paused?.frozen) return false; // a frozen moment: one frame, then nothing until resume()
+      return queue.busy() || camW > 0 || (controls.enableDamping && moved);
     },
   });
   sched.setTurn(false); // never turns by itself
@@ -626,16 +1004,54 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
 
   // A tap (games/tap.ts): a press the browser cancels is forgotten, so its lift is never a move or an attack.
   const taps = createTapTracker();
-  const onDown = (e: PointerEvent) => taps.down(e);
-  const onCancel = () => taps.cancel();
+  const onDown = (e: PointerEvent) => { pressing = true; taps.down(e); };
+  const onCancel = () => { pressing = false; taps.cancel(); };
   const onUp = (e: PointerEvent) => {
+    pressing = false;
     if (!taps.up(e)) return;
     const p = pickAt(e.clientX, e.clientY);
     if (p.kind !== "none") opts.onPick(p);
+    // The unit card: a tap on a figure pins it, a tap anywhere else hides it (after the pick, which it never blocks).
+    opts.onInspect?.(figureAt(e.clientX, e.clientY), e.clientX, e.clientY);
+  };
+  /** The unit whose standing figure is drawn at this client point (its pixels, `margin` cubes round them), if any. */
+  function figureAt(x: number, y: number, margin = RUN_MARGIN): number | undefined {
+    const ray = rayAt(x, y);
+    if (!layout || !ray) return undefined;
+    const hit = rayHex(layout, ray.o, ray.d);
+    let best: { unit: number; t: number } | undefined;
+    for (const f of pickFigures()) {
+      const t = rayFigure(ray.o, ray.d, f, margin);
+      if (t !== undefined && (!hit || t < hit.t) && (!best || t < best.t)) best = { unit: f.unit, t };
+    }
+    return best?.unit;
+  }
+  // Hover (a mouse only, no button down): the figure under the pointer, once an animation frame at most.
+  let hoverAt: { x: number; y: number } | undefined;
+  let hoverFrame = 0;
+  let hovered: number | undefined;
+  const onMove = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse" || e.buttons || !opts.onHover) return;
+    hoverAt = { x: e.clientX, y: e.clientY };
+    if (hoverFrame) return;
+    hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0;
+      if (!hoverAt) return;
+      const u = figureAt(hoverAt.x, hoverAt.y);
+      if (u !== undefined || hovered !== undefined) opts.onHover?.(u, hoverAt.x, hoverAt.y);
+      hovered = u;
+    });
+  };
+  const onLeave = () => {
+    hoverAt = undefined;
+    if (hovered !== undefined) opts.onHover?.(undefined, 0, 0);
+    hovered = undefined;
   };
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointerup", onUp);
   canvas.addEventListener("pointercancel", onCancel);
+  canvas.addEventListener("pointermove", onMove);
+  canvas.addEventListener("pointerleave", onLeave);
   const lost = (e: Event) => { e.preventDefault(); opts.onContextLost(); };
   canvas.addEventListener("webglcontextlost", lost);
 
@@ -646,31 +1062,46 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
   }
 
-  function show(s: Arena3DScene) {
+  function show(s: Arena3DScene, events: readonly AnimEvent[] = []) {
     const prev = current;
     const first = !layout || layout.map !== s.map;
     if (first) buildBoard(s.map);
+    // A new map or a different roster: nothing to play (the board is drawn as it is now).
+    if (first || !prev || prev.units.length !== s.units.length) queue.clear();
     current = s;
-    // A unit on a new hex hops there from where it was drawn (never under reduced motion, never on the first draw).
-    const now = performance.now();
-    s.units.forEach((u, i) => {
-      const was = drawnAt.get(i);
-      if (prev && !first && was && (was.q !== u.q || was.r !== u.r) && !opts.reducedMotion && !u.down && !u.out) {
-        hops.set(i, { from: hexWorld(layout!, was), to: hexWorld(layout!, u), t0: now });
-      } else if (!was || was.q !== u.q || was.r !== u.r) hops.delete(i);
-      drawnAt.set(i, { q: u.q, r: u.r });
-    });
+    // The server's new log entries play in order (a walk hex to hex, a swing, a bolt, a fall); the final state wins.
+    if (!first && prev && events.length) queue.push(events.filter((e) => validEvent(e, s)), performance.now());
+    s.units.forEach((u, i) => drawnAt.set(i, { q: u.q, r: u.r }));
     for (const k of [...drawnAt.keys()]) if (k >= s.units.length) drawnAt.delete(k);
     drawMarks(s);
     if (first) { touched = false; goTo(seat()); }
-    placeUnits(camYaw(), now);
+    if (!queue.busy()) { animNow = undefined; placeUnits(camYaw()); }
     request();
   }
+  /** An event this scene can draw: every unit it names is on the board. */
+  const validEvent = (e: AnimEvent, s: Arena3DScene) =>
+    !!s.units[e.unit] && (!("target" in e) || !!s.units[e.target]) && (e.kind !== "area" || e.targets.every((t) => !!s.units[t]));
 
   resize();
 
   return {
     show,
+    setMotion(on) {
+      if (on === reduced) return;
+      reduced = on;
+      queue.setReduced(on);
+      controls.enableDamping = !on;
+      // Card #23 (5): turned on mid-queue, the camera snaps back, the effects stop, the board catches up at once.
+      if (on) { camW = 0; focusUntil = -Infinity; queue.clear(); paused = undefined; animNow = undefined; }
+      request();
+    },
+    pauseAt(kind, t) { paused = { kind, t }; },
+    resume() {
+      // Frozen: the queue goes on from the moment it stood at (nothing after it is skipped for the pause's length).
+      if (paused?.frozenAt !== undefined) queue.delay(performance.now() - paused.frozenAt);
+      paused = undefined;
+      request();
+    },
     view(name) {
       viewName = name;
       touched = false;
@@ -732,29 +1163,26 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       });
     },
     marks: () => ({ ...marks, lit: [...marks.lit], targets: [...marks.targets] }),
-    figureAt(x, y) {
-      const ray = rayAt(x, y);
-      if (!layout || !ray) return undefined;
-      const hit = rayHex(layout, ray.o, ray.d);
-      let best: { unit: number; t: number } | undefined;
-      for (const f of pickFigures()) {
-        const t = rayFigure(ray.o, ray.d, f, 0);
-        if (t !== undefined && (!hit || t < hit.t) && (!best || t < best.t)) best = { unit: f.unit, t };
-      }
-      return best?.unit;
-    },
+    figureAt: (x, y) => figureAt(x, y, 0),
     stats: () => ({
       frames: sched.frames(), drawCalls: lastFrame.calls, frameTriangles: lastFrame.triangles,
-      triangles: boardTriangles + figureTriangles, figures: figureCount, holds: sched.holds(), reducedMotion: opts.reducedMotion,
+      triangles: boardTriangles + figureTriangles, figures: figureCount, holds: sched.holds(), reducedMotion: reduced,
       view: viewName, azimuth: camYaw(), polar: Math.acos(Math.max(-1, Math.min(1, (camera.position.y - controls.target.y) / Math.max(1e-6, camera.position.clone().sub(controls.target).length())))),
+      anim: {
+        ...(animNow ? { playing: animNow.event.kind } : {}), t: animNow?.t ?? 0, pending: queue.pending().length, skipped: queue.skipped(),
+        camera: camW, voxels: fxCount, maxVoxels: fxMax, paused: !!paused?.frozen, played: [...played],
+      },
     }),
     dispose() {
       sched.dispose();
       stopHolds();
       ro?.disconnect();
+      if (hoverFrame) cancelAnimationFrame(hoverFrame);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("pointercancel", onCancel);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerleave", onLeave);
       canvas.removeEventListener("webglcontextlost", lost);
       controls.removeEventListener("change", onChange);
       controls.dispose();

@@ -28,6 +28,15 @@ export async function lockPair(tx: Tx, a: string, b: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(${sql.raw(String(PAIR_LOCK))}, hashtext(${pairKey(a, b)}))`);
 }
 
+/**
+ * Security review B-07 (2026-12-06): a count of block and unblock commits in this process. live/hub.ts caches dmBlocked
+ * per person and room for TYPING_THROTTLE_MS and reads again when this moved, so a block or an unblock acts on the very
+ * next typing frame (on this process; another process's cache runs out within the 3 seconds).
+ */
+let blockEpoch = 0;
+export const blocksChanged = (): void => { blockEpoch++; };
+export const blocksEpoch = (): number => blockEpoch;
+
 /** Is `roomId` a direct message whose other person has blocked `actor` (a person; an agent is never in a DM)? */
 export async function dmBlocked(db: Db | Tx, roomId: string, actor: Actor): Promise<boolean> {
   if (actor.type !== "user") return false;

@@ -20,14 +20,22 @@
 // heals as well as moves; the twin is the .sr-only clip and carries a live line saying each move (ArenaBoard3d.test.tsx).
 // What makes it stale: phase 2 (spell effects and the fight camera, a later builder: they draw through arena3d.ts and
 // leave this switch alone), a per-account preference, FULL SCREEN for the arena (chess has one; not asked for here).
-import { useEffect, useMemo, useRef, useState } from "react";
+// Phase 2 (2026-12-06, the owner: "We really got to focus on the animations... spell graphics... hover over or click on
+// an enemy monster and see what its health is"): the log entries each new view adds are handed to the 3D board to play
+// (arena/arena-anim.ts eventsFromLog: walks, swings, bolts, heals, falls; the board plays them in order and the final
+// state wins); REDUCE MOTION beside 3D | FLAT (remembered per device, the browser's setting until pressed: near-instant
+// animations, no fight camera); FLAT flashes a unit that's hit (not under reduced motion); and the UNIT CARD: hover a
+// unit (a mouse) or tap it (3D and FLAT) for its name, kind, HP with a bar, defence, attack, damage, reach and what is on
+// it; a tap elsewhere hides it, and it never takes a click (pointer-events: none), so moving and acting are as before.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { hexKey } from "@commons/shared";
 import { webgl2Available } from "../model/rules";
 import { ARENA_VIEW_KEY, browserStore, readBoardMode, writeBoardMode, type BoardMode } from "../games/view-pref";
 import type { Arena3D, Arena3DScene, Arena3DStats } from "./arena3d";
 import type { ArenaPick } from "./arena3d-math";
 import { HexMap, type HexMapProps } from "./HexMap";
-import { unitLabel } from "./arena-model";
+import { unitCard, unitLabel, type UnitCardData } from "./arena-model";
+import { ARENA_MOTION_KEY, eventsFromLog, facingOf, statusLooks, writeReducedMotion, type AnimEvent } from "./arena-anim";
 
 type View3D = "off" | "starting" | "ready" | "none" | "lost";
 type Act = Exclude<ArenaPick, { kind: "none" }>;
@@ -46,6 +54,13 @@ export interface ArenaBoardHook {
   /** FROM ABOVE or the player's seat, as the button does (and the camera back where it starts). */
   view(name: "player" | "top"): void;
   marks(): ReturnType<Arena3D["marks"]> | undefined;
+  /** Freeze the next `kind` animation at `t` (for pictures), and let it go. */
+  pauseAt(kind: AnimEvent["kind"], t: number): void;
+  resume(): void;
+  /** REDUCE MOTION as the board has it now. */
+  reduced: boolean;
+  /** The unit card's unit, if one shows. */
+  card?: number;
 }
 declare global { interface Window { __commonsArena?: ArenaBoardHook } }
 
@@ -61,12 +76,37 @@ function useMedia(query: string): boolean {
   return v;
 }
 
-export function ArenaBoard(props: HexMapProps) {
+export interface ArenaBoardProps extends HexMapProps {
+  /**
+   * Card #23 (4): the arena just ended live and its last blow should play before the summary: the board calls onSettled
+   * when everything handed to it has played (3D), or after FLAT's flash; at once under reduced motion.
+   */
+  finale?: boolean;
+  onSettled?: () => void;
+}
+
+export function ArenaBoard(allProps: ArenaBoardProps) {
+  const { finale, onSettled, ...props } = allProps;
   const { arena, legal, player, busy, onMove, onTarget, healing } = props;
   const webgl = useMemo(() => (typeof document === "undefined" ? false : webgl2Available()), []);
   const [mode, setMode] = useState<BoardMode>(() => readBoardMode(browserStore(), webgl, ARENA_VIEW_KEY));
-  const reduced = useMedia("(prefers-reduced-motion: reduce)");
+  const prefersReduce = useMedia("(prefers-reduced-motion: reduce)");
+  // REDUCE MOTION: the switch's word on this device once pressed, else the browser's setting.
+  const [motionSaved, setMotionSaved] = useState<string | null>(() => { try { return browserStore()?.getItem(ARENA_MOTION_KEY) ?? null; } catch { return null; } });
+  const reduced = motionSaved === "reduce" ? true : motionSaved === "full" ? false : prefersReduce;
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
+  const toggleMotion = () => { writeReducedMotion(browserStore(), !reduced); setMotionSaved(!reduced ? "reduce" : "full"); };
   const coarse = useMedia("(pointer: coarse)");
+  // The unit card: which unit, where (client px), pinned by a tap or shown by a hover.
+  const [card, setCard] = useState<{ unit: number; x: number; y: number; pinned: boolean }>();
+  const inspect = (unit: number | undefined, x: number, y: number, how: "hover" | "tap") => {
+    if (how === "tap") { setCard(unit === undefined ? undefined : { unit, x, y, pinned: true }); return; }
+    setCard((c) => (c?.pinned ? c : unit === undefined ? undefined : { unit, x, y, pinned: false }));
+  };
+  const inspectRef = useRef(inspect);
+  inspectRef.current = inspect;
+  const [flash, setFlash] = useState<{ unit: number; n: number }>();
   const [view3d, setView3d] = useState<View3D>("off");
   const [viewKey, setViewKey] = useState(0);
   const [top, setTop] = useState(false);
@@ -117,9 +157,12 @@ export function ArenaBoard(props: HexMapProps) {
       if (gone) return;
       try {
         board.current = createArena3D(canvas, {
-          reducedMotion: reduced,
+          reducedMotion: reducedRef.current,
           onPick: (p) => tapRef.current(p),
           onContextLost: () => setView3d("lost"),
+          onHover: (u, x, y) => inspectRef.current(u, x, y, "hover"),
+          onInspect: (u, x, y) => inspectRef.current(u, x, y, "tap"),
+          onIdle: () => settledRef.current?.(),
         });
         setTop(false);
         setView3d("ready");
@@ -132,25 +175,87 @@ export function ArenaBoard(props: HexMapProps) {
       board.current?.dispose();
       board.current = undefined;
     };
-  }, [show3d, viewKey, reduced]);
+  }, [show3d, viewKey]);
+  useEffect(() => { board.current?.setMotion?.(reduced); }, [reduced, view3d]);
 
+  // Arena v2's backstab: on a rogue's turn, the hex behind each monster it could strike this turn (where it faces is the
+  // view's, shared backHex).
+  const behind = legal && arena.units[legal.unit]?.kind === "rogue"
+    ? [...new Set([...legal.attack, ...legal.moves.flatMap((m) => m.targets)])].flatMap((t) => {
+      const u = arena.units[t];
+      const f = u && u.side === "monster" ? facingOf(u) : undefined;
+      return f ? [hexKey(f.behind)] : [];
+    })
+    : [];
   const pendingKey = pending ? (pending.kind === "move" ? hexKey(pending) : arena.units[pending.unit] ? hexKey(arena.units[pending.unit]) : undefined) : undefined;
   // The scene as data, and a key of it: the board is shown again (one frame) only when something in it changed.
   const scene: Arena3DScene = {
     map: arena.map,
-    units: arena.units.map((u) => ({ kind: u.kind, side: u.side, q: u.q, r: u.r, hp: u.hp, ...(u.down ? { down: true } : {}), ...(u.out ? { out: true } : {}) })),
+    units: arena.units.map((u) => {
+      // Arena v2's standing effects (by kind: arena-anim.ts statusLooks) and a monster's facing (facingOf, shared backHex).
+      const st = statusLooks(u);
+      const face = u.side === "monster" ? facingOf(u) : undefined;
+      return {
+        kind: u.kind, side: u.side, q: u.q, r: u.r, hp: u.hp, ...(u.down ? { down: true } : {}), ...(u.out ? { out: true } : {}),
+        ...(st.vanished ? { vanished: true } : {}), ...(st.shielded ? { shielded: true } : {}), ...(st.pinned ? { pinned: true } : {}),
+        ...(st.chilled ? { chilled: true } : {}), ...(st.marked ? { marked: true } : {}), ...(st.elixir ? { elixir: true } : {}), ...(face ? { facing: face.dir } : {}),
+      };
+    }),
     ...(arena.status === "playing" && arena.turn ? { now: arena.turn.unit } : {}),
     moves: (legal?.moves ?? []).map((m) => ({ q: m.q, r: m.r, reach: m.targets.length > 0 })),
     targets,
+    ...(behind.length ? { behind } : {}),
     ...(cursor ? { cursor } : {}),
     ...(pendingKey ? { pending: pendingKey } : {}),
   };
   const sceneKey = JSON.stringify(scene);
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
+  const arenaRef = useRef(arena);
+  arenaRef.current = arena;
+  /** The last log entry handed to the board, by arena: only entries after it play (never a replay of the past). */
+  const playedTo = useRef<{ id: string; n: number }>();
+  const lastN = arena.log.length ? arena.log[arena.log.length - 1].n : 0;
   useEffect(() => {
-    board.current?.show(sceneRef.current);
-  }, [view3d, sceneKey]);
+    const a = arenaRef.current;
+    const held = playedTo.current;
+    const events = held && held.id === a.id ? eventsFromLog(a.log, held.n, a.units, a.map) : [];
+    playedTo.current = { id: a.id, n: Math.max(lastN, held && held.id === a.id ? held.n : 0) };
+    board.current?.show(sceneRef.current, events);
+    // FLAT: a unit that's hit flashes once (not under reduced motion).
+    const hit = [...events].reverse().find((e) => (e.kind === "melee" || e.kind === "shot") && e.outcome !== "miss");
+    if (hit && "target" in hit && !reducedRef.current) setFlash({ unit: hit.target, n: hit.n });
+  }, [view3d, sceneKey, lastN]);
+  useEffect(() => {
+    if (!flash) return;
+    const t = setTimeout(() => setFlash(undefined), 500);
+    return () => clearTimeout(t);
+  }, [flash]);
+  // Card #23 (4): the finale. 3D: settled when the board has played what it was handed (onIdle); FLAT: after its flash;
+  // reduced motion: at once. (The panel also gives up after FINALE_MAX_MS, and on any key or press.)
+  const settledRef = useRef<(() => void) | undefined>();
+  settledRef.current = finale ? onSettled : undefined;
+  useEffect(() => {
+    if (!finale) return;
+    if (reduced) { onSettled?.(); return; }
+    if (show3d && view3d === "ready") {
+      const s = board.current?.stats();
+      if (s && !s.anim.pending) { const t = setTimeout(() => settledRef.current?.(), 250); return () => clearTimeout(t); }
+      return;
+    }
+    if (!show3d) { const t = setTimeout(() => settledRef.current?.(), 900); return () => clearTimeout(t); }
+    return;
+  }, [finale, reduced, show3d, view3d, lastN]);
+  // A pinned card goes when the press lands anywhere off the board (on the board, the board's own tap decides).
+  const boardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!card?.pinned) return;
+    const off = (e: PointerEvent) => { if (!boardRef.current?.contains(e.target as Node)) setCard(undefined); };
+    document.addEventListener("pointerdown", off);
+    return () => document.removeEventListener("pointerdown", off);
+  }, [card?.pinned]);
+  // The board switched: the card's place was the old board's.
+  useEffect(() => { setCard(undefined); }, [show3d]);
 
   useEffect(() => {
     window.__commonsArena = {
@@ -165,9 +270,13 @@ export function ArenaBoard(props: HexMapProps) {
       view: (name) => board.current?.view(name),
       placed: () => board.current?.placed() ?? [],
       marks: () => board.current?.marks(),
+      pauseAt: (kind, t) => board.current?.pauseAt(kind, t),
+      resume: () => board.current?.resume(),
+      reduced,
+      ...(card ? { card: card.unit } : {}),
     };
     return () => { delete window.__commonsArena; };
-  }, [show3d, view3d]);
+  }, [show3d, view3d, reduced, card]);
 
   // The hidden map's live line (3D only): each move in words as it lands, the hex as the flat map's buttons name it.
   const lastMove = [...arena.log].reverse().find((e) => e.t === "move");
@@ -187,7 +296,7 @@ export function ArenaBoard(props: HexMapProps) {
   }
 
   return (
-    <div className={`arena-board${show3d ? " is-3d" : " is-flat"}`} data-mode={show3d ? "3d" : "flat"}>
+    <div className={`arena-board${show3d ? " is-3d" : " is-flat"}`} data-mode={show3d ? "3d" : "flat"} ref={boardRef}>
       <div className="arena-tools" role="group" aria-label="Map view">
         <span className="seg">
           <button type="button" className="pix" aria-pressed={show3d} disabled={!webgl} onClick={() => choose("3d")} data-view3d="3d"
@@ -197,6 +306,8 @@ export function ArenaBoard(props: HexMapProps) {
         {show3d && view3d === "ready" && (
           <button type="button" className="pix tool" aria-pressed={top} onClick={() => { const t = !top; setTop(t); board.current?.view(t ? "top" : "player"); }}>FROM ABOVE</button>
         )}
+        <button type="button" className="pix tool" aria-pressed={reduced} onClick={toggleMotion} data-motion={reduced ? "reduce" : "full"}
+          title={reduced ? "Animations are near instant and the camera stays put. Press for full motion." : "Press to make animations near instant and keep the camera still."}>REDUCE MOTION</button>
       </div>
       {!webgl && <p className="muted small arena-note">This device can't draw 3D here, so the map is flat.</p>}
       {mode === "3d" && webgl && view3d === "none" && <p className="muted small arena-note">The 3D map wouldn't start here, so it's flat for now.</p>}
@@ -212,7 +323,8 @@ export function ArenaBoard(props: HexMapProps) {
             <p className="arena-said" aria-live="polite" data-said>{said}</p>
           </div>
         </div>
-      ) : <HexMap {...props} />}
+      ) : <HexMap {...props} {...(flash && !reduced ? { flash: flash.unit } : {})} onInspect={(u, x, y, how) => inspect(u, x, y, how)} />}
+      {card && <UnitCard data={unitCard(arena, card.unit, player)} x={card.x} y={card.y} host={boardRef} />}
       {pending && show3d && (
         <div className="arena-confirm" role="group" aria-label="Confirm">
           <span className="arena-confirm-q">{ask}</span>
@@ -220,6 +332,49 @@ export function ArenaBoard(props: HexMapProps) {
           <button type="button" className="btn btn-ghost pix" onClick={() => setPending(undefined)} data-confirm="undo">UNDO</button>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The unit card: over the board at the pointer (kept inside the board), never taking a click (pointer-events: none, so a
+ * lit hex or a target under it is still tapped). Its words are the unit's own numbers (arena-model.ts unitCard).
+ */
+function UnitCard({ data, x, y, host }: { data: UnitCardData | undefined; x: number; y: number; host: RefObject<HTMLDivElement> }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number }>();
+  useLayoutEffect(() => {
+    const h = host.current?.getBoundingClientRect();
+    const c = ref.current?.getBoundingClientRect();
+    if (!h || !c) return;
+    const gap = 14;
+    // Right of and below the pointer; flipped to the left or above where the board's edge would cut it.
+    let left = x - h.left + gap;
+    let top = y - h.top + gap;
+    if (left + c.width > h.width) left = Math.max(0, x - h.left - gap - c.width);
+    if (top + c.height > h.height) top = Math.max(0, y - h.top - gap - c.height);
+    setAt({ left, top });
+  }, [x, y, data?.unit, host]);
+  if (!data) return null;
+  return (
+    <div ref={ref} className={`unit-card side-${data.side}`} role="note" aria-label={`${data.name}: ${data.hp} of ${data.max} HP`}
+      data-unit-card={data.unit} style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: "hidden" }}>
+      <div className="unit-card-head">
+        <b className="unit-card-name">{data.name}</b>
+        <span className="unit-card-kind pix">{data.kind.toUpperCase()}</span>
+      </div>
+      <div className="unit-card-hp">
+        <span className="unit-card-bar" aria-hidden="true"><span className={data.low ? "low" : ""} style={{ width: `${data.frac * 100}%` }} /></span>
+        <span className="unit-card-hpnum">{data.hp}/{data.max} HP</span>
+      </div>
+      <dl className="unit-card-stats">
+        <div><dt>DEF</dt><dd>{data.defense}</dd></div>
+        <div><dt>ATK</dt><dd>{data.attack}</dd></div>
+        <div><dt>DMG</dt><dd>{data.damage}</dd></div>
+        <div><dt>MOVE</dt><dd>{data.speed}</dd></div>
+      </dl>
+      <p className="unit-card-reach">Reach: {data.reach}</p>
+      {data.effects.length > 0 && <ul className="unit-card-effects">{data.effects.map((e) => <li key={e}>{e}</li>)}</ul>}
     </div>
   );
 }

@@ -97,7 +97,7 @@ import { writeRawError } from "../core/edge.js";
 import { HttpError } from "../errors.js";
 import { AGENT_LIMITS, RateLimitError, type AgentLimits } from "../core/limits.js";
 import { msOf } from "../core/clock.js";
-import { dmBlocked } from "../blocks/pair.js";
+import { blocksEpoch, dmBlocked } from "../blocks/pair.js";
 import type { AuditSummaries } from "../audit/summaries.js";
 import { personalize, type ReactionBusData, type ReactionEventData } from "../chat/reactions.js";
 import { agentCopy } from "../chat/agent-copy.js";
@@ -899,11 +899,13 @@ export class LiveHub {
       if (refusal) return this.send(conn, { op: "error", error: refusal });
       // Owner decision 2026-12-04 item 7: typing in a DM whose other person blocked this person reaches nobody, and the
       // typist is told nothing (blocks/pair.ts dmBlocked; blocks/blocks.test.ts). People only: no agent is in a DM.
-      if (await dmBlocked(this.ctx.db, roomId, conn.actor)) return;
+      // Security review B-07 (2026-12-06): the throttle first (a throttled frame asks nothing), then the block check from
+      // a cache (typingBlocked); a frame dropped for a block sets no throttle, so the first frame after an unblock goes.
       const k = `${conn.key}:${roomId}`;
       const t = this.nowMs();
       const last = this.lastTyping.get(k);
       if (last !== undefined && t - last < TYPING_THROTTLE_MS) return; // dropped silently
+      if (await this.typingBlocked(conn, roomId, t)) return;
       this.lastTyping.set(k, t);
       if (this.lastTyping.size > 10_000) this.pruneTyping(t);
       // Bug 20: the name as it is now. A name cached at connect missed renames made while in no room (no
@@ -991,6 +993,32 @@ export class LiveHub {
   private pruneTyping(t: number) {
     for (const [k, at] of this.lastTyping) if (t - at >= TYPING_THROTTLE_MS) this.lastTyping.delete(k);
   }
+
+  /**
+   * B-07: is this typing frame in a DM whose other person blocked the typist (blocks/pair.ts dmBlocked)? The answer is
+   * kept per person and room for TYPING_THROTTLE_MS, and read again sooner when a block or unblock committed on this
+   * process (blocksEpoch), so a socket sending frames as fast as it may costs one three-table read per 3 seconds.
+   */
+  private async typingBlocked(conn: Conn, roomId: string, t: number): Promise<boolean> {
+    if (conn.actor.type !== "user") return false; // no agent is in a DM (dmBlocked's own answer)
+    const k = `${conn.key}:${roomId}`;
+    const epoch = blocksEpoch();
+    const had = this.dmBlocks.get(k);
+    if (had && had.epoch === epoch && t - had.at < TYPING_THROTTLE_MS && t >= had.at) return had.blocked;
+    const blocked = await dmBlocked(this.ctx.db, roomId, conn.actor);
+    this.dmBlocks.delete(k); // re-inserted: oldest first, so the prune below can stop at the first live one
+    this.dmBlocks.set(k, { at: t, epoch, blocked });
+    if (this.dmBlocks.size > 10_000) {
+      for (const [key, v] of this.dmBlocks) {
+        if (t - v.at < TYPING_THROTTLE_MS) break;
+        this.dmBlocks.delete(key);
+      }
+    }
+    return blocked;
+  }
+
+  /** B-07: typingBlocked's answers, by `${conn.key}:${roomId}`. */
+  private dmBlocks = new Map<string, { at: number; epoch: number; blocked: boolean }>();
 
   private deliver(busEv: BusEvent, meta?: BusMeta) {
     const { joins: hinted, ...ev } = busEv; // the routing hint never goes out to a client

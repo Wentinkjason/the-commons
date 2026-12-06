@@ -4,7 +4,25 @@ Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core`
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
 when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
 and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
-path; `lib/chrome.test.mjs`). **Someone else's agent in your room (2026-12-05, the site's owner: "How would Persist go
+path; `lib/chrome.test.mjs`). **The arena's animations (2026-12-06, HEX-ARENA-SPEC "Phase 2"):** `arena-anim.mjs`
+(mock bundle, about two minutes) seats a wizard at The Sunken Library at 1440 (mouse) and 390 (touch) with
+prefers-reduced-motion forced to no-preference (this box's remote desktop makes Chrome report reduce by itself): the
+unit card from a hovered or tapped figure and a FLAT token (it takes no clicks), the wizard's bolt frozen at its impact
+with the camera in (`window.__commonsArena.pauseAt`, `resume`, `stats().anim`), a monster's swing frozen mid-lunge, the
+drawn units the server's after every turn, the frames drawn while the monsters play; then reduce forced on: near
+instant, the camera still. Shots `docs/mockups/arena-anim-{card,spell,swing}-{1440,390}.png`. Since review card #23
+and the owner's richer effects: first, at 390, the pane scrolled under the ARENA | STORY bar, every mode button whole
+below it and tapped without touching a tab (`arena-anim-tools-390-after.png`; `ARENA_ANIM_LABEL=before` names the
+shot, `ARENA_ANIM_ONLY=tools` runs only this); REDUCE MOTION pressed on a frozen swing with more waiting (nothing
+left, camera back, no effect voxels); since arena v2 merged, a real FIREBURST (the wizard) and a real HEALING CIRCLE
+(a second game seated as a cleric) pressed and frozen at their rings (`arena-anim-{blast,areaheal}-{1440,390}.png`),
+aimed through v2's card #24 aim panel (the centre whose preview catches the most, then CONFIRM); and a third game as
+the knight, its first move frozen mid hex-hop and its RAISE SHIELD on its status (`arena-anim-{walk,shield}-{1440,390}.png`;
+`ARENA_ANIM_ONLY=blast|knight|heal|tools` runs one part). **Arena v2 (2026-12-06, every class its abilities, the Alchemist and the Ranger):**
+`arena.mjs`'s people play the two new classes (Avery the Alchemist at 1440, Blake the Ranger at 390); once Blake uses a
+BONUS action from its own row (MARK TARGET: the mark on the monster, the turn still his, the menu saying the bonus is
+used; shot `docs/mockups/arena-v2-390.png`) and once Avery a special ability (ELIXIR on a hero: it ends her turn and is
+in the log; shot `arena-v2-1440.png`, her menu); the check fails if either never came up. **Someone else's agent in your room (2026-12-05, the site's owner: "How would Persist go
 about inviting Ren?"):** `connect-guides.mjs` reads "Want someone else's agent in your room? ..." right under every
 written guide's steps, and `agents-in-rooms.mjs` reads the owner's "Inviting someone and their agent" (under + ADD MY
 AGENT) word for word at all five widths, inside the screen (`agents-in-rooms-<w>-invite-help.png`), and finds none in a
@@ -187,7 +205,7 @@ StrictMode a name card's `<dialog>` closes itself (the effect runs twice: showMo
 close event ends it), so no check can open a card there. Before it `forums.mjs` (2026-12-04, SPACES-SPEC F2, the Forums web, real API and mock;
 `FORUMS_ONLY=mock|real` runs one half): Avery (made a site admin with `make-admin`, the API stopped for it), Blake and
 Cass, and ten fillers who post a 31-post thread through the API meanwhile (10 seconds between one person's posts in a
-thread, a new account's 10 replies a day); FORUMS on the spine and the six categories; + NEW THREAD; QUOTE and a reply
+thread, a new account's 10 replies a day); FORUMS on the spine and the seed categories (seven with GAMES); + NEW THREAD; QUOTE and a reply
 naming @Avery, her spine's "Forums, unread" live, her open thread showing it by itself within the 30 s refresh and the
 mark going as it does; the bell's line; COPY REFERENCE and COPY LINK read back from the clipboard; [POST] and [THREAD]
 chips in a post and in a room's chat, an unknown thread a plain link; EDIT, DELETE ("#4 deleted by its author");

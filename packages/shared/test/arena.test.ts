@@ -32,7 +32,7 @@ function faces(...values: number[]): Draw {
   return (n) => {
     if (!q.length) throw new Error(`ran out of draws (asked for one of ${n})`);
     const v = q.shift()!;
-    return n === 20 || n === 4 ? v - 1 : v;
+    return n === 20 || n === 4 || n === 6 ? v - 1 : v; // arena v2: the cleric's Heal is a d6
   };
 }
 /** A seeded draw (mulberry32), for whole games. */
@@ -266,12 +266,13 @@ describe("the monster rule", () => {
 
 describe("turns", () => {
   it("initiative: one d20 a unit plus its bonus, high first; ties heroes first, then the lower number; monsters before the first hero play at once", () => {
-    // Heroes: knight (0), rogue (1, +3). Monsters: goblin 1 (2, +2), goblin 2 (3, +2), ogre (4, -2), archer (5).
-    // d20s: knight 10, rogue 7 (=10), goblin 1 18 (=20), goblin 2 8 (=10), ogre 12 (=10), archer 3.
-    const s = startArena([{ kind: "knight", name: "Mara" }, { kind: "rogue", name: "Pip" }], faces(10, 7, 18, 8, 12, 3));
-    expect(s.units.map((u) => u.name)).toEqual(["Mara", "Pip", "Goblin 1", "Goblin 2", "Ogre", "Archer"]);
-    expect(s.init).toEqual({ faces: [10, 7, 18, 8, 12, 3], mods: [0, 3, 2, 2, -2, 0] });
-    expect(s.order).toEqual([2, 0, 1, 3, 4, 5]);
+    // Heroes: knight (0), rogue (1, +3). Monsters (the 2-hero roster since the balance pass after card #24): goblin 1
+    // (2, +2), goblin 2 (3, +2), goblin 3 (4, +2), ogre (5, -2), archer (6).
+    // d20s: knight 10, rogue 7 (=10), goblin 1 18 (=20), goblin 2 8 (=10), goblin 3 5 (=7), ogre 12 (=10), archer 3.
+    const s = startArena([{ kind: "knight", name: "Mara" }, { kind: "rogue", name: "Pip" }], faces(10, 7, 18, 8, 5, 12, 3));
+    expect(s.units.map((u) => u.name)).toEqual(["Mara", "Pip", "Goblin 1", "Goblin 2", "Goblin 3", "Ogre", "Archer"]);
+    expect(s.init).toEqual({ faces: [10, 7, 18, 8, 5, 12, 3], mods: [0, 3, 2, 2, 2, -2, 0] });
+    expect(s.order).toEqual([2, 0, 1, 3, 5, 4, 6]);
     // Goblin 1 went first (it walked: the heroes are far), then the knight's turn.
     expect(currentUnit(s)).toBe(0);
     expect(s.log.map((e) => e.t)).toEqual(["start", "move"]);
@@ -285,8 +286,10 @@ describe("turns", () => {
       const s = startArena(heroes, seeded(n));
       expect(s.units.filter((u) => u.side === "monster").map((u) => u.kind)).toEqual(FLOODED_HALL.roster[n]);
     }
-    const four = startArena(ARENA_HEROES.map((k) => ({ kind: k, name: k })), seeded(9));
-    expect(four.units.slice(4).map((u) => u.name)).toEqual(["Goblin 1", "Goblin 2", "Goblin 3", "Ogre 1", "Ogre 2", "Archer 1", "Archer 2"]);
+    const four = startArena(ARENA_HEROES.slice(0, 4).map((k) => ({ kind: k, name: k })), seeded(9));
+    // Card #24: the 4-hero roster is the author's again (softened back so the curve rises with the party).
+    // The coordinator's balance pass (2026-12-06): the 4-hero roster gained an archer (the curve lowered, still monotonic).
+    expect(four.units.slice(4).map((u) => u.name)).toEqual(["Goblin 1", "Goblin 2", "Goblin 3", "Ogre 1", "Ogre 2", "Archer 1", "Archer 2", "Archer 3"]);
     expect(() => startArena([], seeded(1))).toThrow();
   });
 
@@ -342,10 +345,13 @@ describe("turns", () => {
     expect(reachable(s, 0).has(hexKey(H(3, 6)))).toBe(true); // its hex is free again
   });
 
-  it("the rogue's flank: +2 when another hero stands next to the target", () => {
+  // Arena v2 (the owner, 12/6): Backstab replaced the flank. Another hero beside the target adds nothing now; the hex
+  // behind the target (opposite its facing) adds 4 (test/arena-v2.test.ts has the rest).
+  it("the rogue's Backstab: +4 from the hex behind the target; a hero beside it adds nothing (the v1 flank is gone)", () => {
     const s = scene([{ kind: "rogue", at: H(3, 6) }, { kind: "ogre", at: H(4, 6) }, { kind: "knight", at: H(5, 6) }], [0, 2, 1]);
+    s.units[1].facing = 0; // the ogre faces east: its back is the rogue's hex
     expect(actHero(s, 0, "attack", 1, faces(15, 1, 1))).toBeNull();
-    expect(s.log[0]).toMatchObject({ outcome: "hit", amount: 6 });
+    expect(s.log[0]).toMatchObject({ outcome: "hit", amount: 8, behind: true });
     const alone = scene([{ kind: "rogue", at: H(3, 6) }, { kind: "ogre", at: H(4, 6) }, { kind: "knight", at: H(1, 4) }], [0, 2, 1]);
     expect(actHero(alone, 0, "attack", 1, faces(15, 1))).toBeNull();
     expect(alone.log[0]).toMatchObject({ outcome: "hit", amount: 4 });
@@ -441,7 +447,9 @@ describe("whole games", () => {
       expect(new Set(where).size).toBe(where.length);
     }
     const two = (results["2:won"] ?? 0) / 100;
-    expect(two, JSON.stringify(results)).toBeGreaterThan(0.3);
+    // The v1 bot uses no abilities; since the balance pass after card #24 the 2-hero roster is built for the kits, so
+    // this bot wins less there. The balance itself is arena-balance.test.ts's; this holds that games are won and lost.
+    expect(two, JSON.stringify(results)).toBeGreaterThan(0.05);
     expect(two, JSON.stringify(results)).toBeLessThan(0.98);
     expect(results["2:lost"] ?? 0, JSON.stringify(results)).toBeGreaterThan(0);
   });
@@ -449,7 +457,7 @@ describe("whole games", () => {
 
 describe("the text board (agents read the arena as text, as chess's board.text)", () => {
   it("the legend, every row with its first q, every unit with letter, hex and HP, the order with NOW, the legal moves and actions; the same arena, the same text", () => {
-    const s = startArena([{ kind: "knight", name: "Mara", member: { type: "user", id: "u1" } }, { kind: "wizard", name: "Bolt", member: { type: "agent", id: "a1" } }], faces(19, 5, 10, 9, 8, 7));
+    const s = startArena([{ kind: "knight", name: "Mara", member: { type: "user", id: "u1" } }, { kind: "wizard", name: "Bolt", member: { type: "agent", id: "a1" } }], faces(19, 5, 10, 9, 8, 7, 6));
     expect(currentUnit(s)).toBe(0);
     const text = arenaText(s, 7, 1);
     expect(text).toContain("The Flooded Hall. Round 1 of 20. Playing.");
@@ -461,7 +469,8 @@ describe("the text board (agents read the arena as text, as chess's board.text)"
     expect(text).toContain("A Mara (NOW)");
     expect(text).toContain("Turn number 7 (what arena_move and arena_act take as expectTurn): A Mara.");
     expect(text).toMatch(/Legal moves for A \(speed 3\): \(/);
-    expect(text).toContain("Actions now (the number is the unit number arena_act takes as target): wait.");
+    // Arena v2: the knight's Stand Guard needs no target, so it is open with nothing in reach.
+    expect(text).toContain("Actions now (the number is the unit number arena_act takes as target): shield (Raise Shield); intercept 1 (Intercept on B Bolt, 1 hexes away); wait.");
     expect(arenaText(cloneArena(s), 7, 1)).toBe(text);
     // Each grid row has 11 cells.
     for (const line of text.split("\n").filter((l) => /^r=\d/.test(l))) expect(line.slice(10).trim().split(" ")).toHaveLength(11);
@@ -493,7 +502,7 @@ describe("the arena's stored lines (numbers and fixed words only)", () => {
     expect(systemLineBody({ kind: "arena.ended", tableId: "ABCDEFGH", result: "won", count: 7 })).toBe("the arena is won (round 7)");
     expect(systemLineBody({ kind: "arena.ended", tableId: "ABCDEFGH", result: "lost", count: 20 })).toBe("the arena is lost (round 20)");
     expect(systemLineBody({ kind: "arena.ended", tableId: "ABCDEFGH", result: "ended", count: 2 })).toBe("ended the arena (round 2)");
-    expect(SYSTEM_LINE_WORDS.outcome).toEqual(["hit", "miss", "crit", "heal"]);
+    expect(SYSTEM_LINE_WORDS.outcome).toEqual(["hit", "miss", "crit", "heal", "blocked"]); // arena v2: Raise Shield
     expect(SYSTEM_LINE_WORDS.result).toEqual(["won", "lost", "ended"]);
   });
 });
@@ -672,7 +681,7 @@ describe("the end-of-game tally (arena.tally)", () => {
 describe("the tokens", () => {
   it("every kind (the contest's three too) has a valid 16x16 sprite in its own main colour; no two kinds share one", () => {
     const kinds = [...ARENA_HEROES, ...ARENA_MONSTERS];
-    expect(kinds).toHaveLength(10);
+    expect(kinds).toHaveLength(12); // arena v2: the Alchemist and the Ranger
     expect(Object.keys(ARENA_SPRITES).sort()).toEqual([...kinds].sort());
     for (const k of kinds) {
       const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });
@@ -708,7 +717,8 @@ describe("the tokens", () => {
       for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
       return h.toString(16).padStart(8, "0");
     };
-    const picks: Record<HeroKind, string> = { knight: "53f099b2", rogue: "60f82d53", wizard: "e85de5a3", cleric: "370ffade" };
+    // Arena v2 (2026-12-06): Ren's Ranger (the pick, 586e74e7) and the Alchemist drawn for Ren (no contest entry had one).
+    const picks: Record<HeroKind, string> = { knight: "53f099b2", rogue: "60f82d53", wizard: "e85de5a3", cleric: "370ffade", ranger: "586e74e7", alchemist: "d502bc6c" };
     for (const k of ARENA_HEROES) {
       expect(fnv(ARENA_SPRITES[k].join("\n")), k).toBe(picks[k]);
       const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });
@@ -758,7 +768,7 @@ describe("every map (the arena contest, 2026-12-05)", () => {
       expect(m.blurb, m.key).not.toMatch(/\n/);
     }
     // Scout keeps the Last Stop the gentle one on purpose: its card alone carries a tag.
-    expect(MAPS.filter((m) => m.tag).map((m) => [m.key, m.tag])).toEqual([["last-stop", "Good first map"]]);
+    expect(MAPS.filter((m) => m.tag).map((m) => [m.key, m.tag])).toEqual([["last-stop", "The map to learn on"]]); // card #24
     expect(isArenaMapKey("cairn-field")).toBe(true);
     expect(isArenaMapKey("elsewhere")).toBe(false);
     expect(isArenaMapKey(3)).toBe(false);
@@ -864,11 +874,12 @@ describe("every map (the arena contest, 2026-12-05)", () => {
       expect(unitWords(s.units, 1)).toBe(`"Sol 'the' Kind" (Cleric)`);
       expect(rollActor(s.units, 0)).toEqual({ side: "hero", member: { type: "user", id: "u1" } });
     }
-    const field = startArena(ARENA_HEROES.map((h) => ({ kind: h, name: h === "knight" ? "Mara" : h })), seeded(3), "cairn-field");
-    const w = field.units.findIndex((u) => u.name === "Lost Walker 1");
+    const field = startArena(ARENA_HEROES.slice(0, 4).map((h) => ({ kind: h, name: h === "knight" ? "Mara" : h })), seeded(3), "cairn-field");
+    // Card #24: the Cairn Field's 4-hero roster has one Lost Walker now, so it is plain "Lost Walker".
+    const w = field.units.findIndex((u) => u.kind === "walker");
     expect(w).toBeGreaterThan(3);
     expect(arenaRollWords({ unit: w, target: 0, face: 14, mod: 4, outcome: "hit", amount: 4, hp: 14, versus: 15, damage: 4 }, field.units))
-      .toBe('Lost Walker 1 attacks "Mara" (Knight): 14 + 4 = 18 vs 15, hit for 4');
+      .toBe(`${field.units[w].name} attacks "Mara" (Knight): 14 + 4 = 18 vs 15, hit for 4`);
   });
 
   /** Every move a log entry records, played onto who stands where: no unit ever ends a step on another's hex. */

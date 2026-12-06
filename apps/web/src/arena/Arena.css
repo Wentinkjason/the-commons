@@ -57,6 +57,7 @@
 @media (min-width: 768px) {
   .map-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .map-card[data-map="flooded-hall"] { grid-column: 1 / -1; }
+  .map-card[data-map="last-stop"] { grid-column: 1 / -1; } /* card #24: first, the whole row, no hole beside it */
 }
 .map-card { min-height: 44px; display: flex; align-items: flex-start; gap: 10px; padding: 10px; background: var(--panel); border: 3px solid var(--line);
   color: var(--cream); cursor: pointer; text-align: left; font: inherit; }
@@ -69,7 +70,7 @@
 .map-name { font-size: 9px; line-height: 1.5; color: var(--cream); }
 .map-card.on .map-name { color: var(--accent); }
 .map-by { color: var(--dim); }
-/* An author's tag on a card (the Last Stop's GOOD FIRST MAP): a small solid label over the name, a word, not colour alone. */
+/* An author's tag on a card (the Last Stop's THE MAP TO LEARN ON): a small solid label over the name, a word, not colour alone. */
 .map-tag { align-self: flex-start; padding: 3px 6px; font-size: 7px; line-height: 1.4; color: var(--navy); background: var(--green); }
 .map-blurb { color: var(--cream); line-height: 1.35; }
 .map-card > .scene { display: none; }
@@ -87,13 +88,24 @@
 .arena-actions .btn, .arena-start .btn, .arena-end .btn, .arena-seat .btn { min-height: 44px; }
 .arena-act.on { border-color: var(--green); color: var(--green); }
 .arena-act.heal { background: var(--green); }
+/* Arena v2 (2026-12-06): the bonus row (a bonus doesn't end the turn), what is cooling down, each unit's effects. */
+.arena-bonus { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-basis: 100%; padding-top: 4px; border-top: 2px dashed var(--line); }
+.arena-bonus .btn { min-height: 44px; }
+.arena-bonus-tag { font-size: 8px; color: var(--dim); }
+.arena-cooling { flex-basis: 100%; margin: 0; }
+/* Card #24: aiming an area ability: who it would catch, monsters and (Fire Flask) your own side told apart in words and colour. */
+.arena-aim .arena-hint, .arena-preview { flex-basis: 100%; margin: 0; }
+.arena-preview .preview-foes { color: var(--pink); }
+.arena-preview .preview-friends { color: var(--accent); }
+.unit-fx { font: 7px var(--font-pix); padding: 2px 4px; border: 1px solid var(--line); color: var(--cream); }
+.hero-card .hero-kit { color: var(--dim); line-height: 1.3; font-size: 11px; }
 .arena-start { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .arena-end { margin-top: 4px; }
 .arena-end-ask { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 /* hero cards: two across on a phone, four from 768 */
 .hero-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-@media (min-width: 768px) { .hero-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 768px) { .hero-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } } /* six classes since arena v2 */
 .hero-card { min-height: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; background: var(--panel);
   border: 3px solid var(--line); color: var(--cream); cursor: pointer; text-align: center; }
 .hero-card.on { background: var(--dialog-top); box-shadow: inset 0 0 0 2px var(--accent); }
@@ -174,6 +186,41 @@
 .arena3d-wait { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; font-size: 9px; color: var(--dim); pointer-events: none; }
 .arena-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .arena-sr .hexmap .token.target .token-ring { animation: none; }
+/* ---- phase 2 (2026-12-06, arena/ArenaBoard.tsx): REDUCE MOTION sits in .arena-tools as a .tool (44 px). The unit card
+   (hover or tap a unit, 3D and FLAT) floats over the board at the pointer and never takes a click (pointer-events:
+   none), so a lit hex or a target under it is still tapped. FLAT's one animation of its own: a unit just hit flashes
+   once (the class is never set under REDUCE MOTION, and the browser's reduced motion turns it off here too). */
+.arena-board { position: relative; }
+/* Card #23 (5): at 390 the arena pane scrolls under the ARENA | STORY bar, and the 3D | FLAT | FROM ABOVE | REDUCE
+   MOTION row went half under the bar's edge with it. The row now sticks to the top of the pane while its board is in
+   view (opaque, over the canvas), so every mode button stays whole and tappable; on a phone its buttons pack tighter so
+   the row stays one line. */
+.arena-tools { position: sticky; top: 0; z-index: 6; background: var(--navy); padding: 4px 0; }
+@media (max-width: 420px) {
+  .arena-tools { gap: 6px; }
+  .arena-tools button { padding: 0 8px; min-width: 44px; }
+}
+.unit-card { position: absolute; z-index: 5; pointer-events: none; width: 216px; max-width: calc(100% - 8px); padding: 10px 12px; background: var(--panel);
+  border: 2px solid var(--line); box-shadow: 4px 4px 0 rgba(0, 0, 0, .35); color: var(--cream); font-size: 13px; line-height: 1.35; }
+.unit-card.side-monster { border-color: var(--pink); }
+.unit-card.side-hero { border-color: var(--accent); }
+.unit-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
+.unit-card-name { overflow-wrap: anywhere; }
+.unit-card-kind { font-size: 7px; color: var(--dim); }
+.unit-card-hp { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.unit-card-bar { flex: 1; height: 8px; background: #0b0e24; border: 1px solid var(--line); }
+.unit-card-bar > span { display: block; height: 100%; background: var(--green); }
+.unit-card-bar > span.low { background: var(--pink); }
+.unit-card-hpnum { font-size: 12px; white-space: nowrap; }
+.unit-card-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 0; }
+.unit-card-stats div { text-align: center; background: rgba(11, 14, 36, .6); padding: 3px 0; }
+.unit-card-stats dt { font-size: 9px; color: var(--dim); }
+.unit-card-stats dd { margin: 0; font-weight: 700; }
+.unit-card-reach { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
+.unit-card-effects { margin: 4px 0 0; padding-left: 16px; font-size: 12px; }
+.hexmap .token.flash { animation: arena-flash .45s ease-out 1; }
+@keyframes arena-flash { 0% { filter: brightness(2.6) saturate(.4); } 100% { filter: none; } }
+@media (prefers-reduced-motion: reduce) { .hexmap .token.flash { animation: none; } }
 .arena-confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; border: 2px solid var(--accent); background: var(--panel); }
 .arena-confirm .btn { min-height: 44px; }
 .arena-confirm-q { flex-basis: 100%; }

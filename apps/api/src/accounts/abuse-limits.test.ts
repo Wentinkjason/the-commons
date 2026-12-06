@@ -173,6 +173,40 @@ describe("H2 login totals", () => {
     expect((await login(app, freshEmail(), "198.51.100.30")).statusCode).toBe(429);
     await app.close();
   });
+
+  it("B-06 (security review): a try the per-IP total refuses never reaches the ip|email limiter (no key, no eviction)", async () => {
+    const limiter = new LoginLimiter(10, 15 * 60_000, Date.now, 5);
+    const app = buildApp({ db, loginLimiter: limiter, loginTotals: new LoginTotals({ perIp: 2, perAccount: 1000 }) });
+    const victim = freshEmail();
+    expect((await login(app, victim, "198.51.100.40")).statusCode).toBe(401); // the victim's own counted try
+    for (let i = 0; i < 2; i++) expect((await login(app, freshEmail(), "198.51.100.41")).statusCode).toBe(401);
+    const held = limiter.size;
+    for (let i = 0; i < 10; i++) expect((await login(app, freshEmail(), "198.51.100.41")).statusCode).toBe(429);
+    expect(limiter.size).toBe(held); // the refused tries added no keys, so they evicted no one
+    expect(limiter.peek(LoginLimiter.key("198.51.100.40", victim))).toMatchObject({ allowed: true });
+    for (let i = 0; i < 9; i++) await login(app, victim, "198.51.100.40");
+    expect((await login(app, victim, "198.51.100.40")).statusCode).toBe(429); // its 10 tries were all still counted
+    await app.close();
+  });
+
+  it("B-06: a full LoginLimiter takes a new key in constant time (no scan of every live entry per key)", () => {
+    const T0 = Date.parse("2026-12-06T12:00:00Z"); // a real clock's numbers (the old prune's throttle compared to 0)
+    let t = T0;
+    const l = new LoginLimiter(10, 15 * 60_000, () => t);
+    for (let i = 0; i < 50_000; i++) l.hit(`fill-${i}`);
+    expect(l.size).toBe(50_000);
+    t = T0 + 1;
+    const t0 = performance.now();
+    for (let i = 0; i < 2_000; i++) l.hit(`new-${i}`);
+    const ms = performance.now() - t0;
+    expect(ms, `2,000 new keys into a full limiter took ${ms.toFixed(0)} ms`).toBeLessThan(100);
+    expect(l.size).toBe(50_000);
+    expect(l.peek("fill-0").allowed).toBe(true); // evicted, oldest first
+    expect(l.hit("new-1999").allowed).toBe(true);
+    t = T0 + 15 * 60_000; // every fill- key's window is over: they go, the new- ones stay
+    l.hit("after");
+    expect(l.size).toBeLessThanOrEqual(2_001);
+  });
 });
 
 describe("H2 argon2 work bound", () => {

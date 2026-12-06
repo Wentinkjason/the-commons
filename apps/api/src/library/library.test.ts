@@ -99,6 +99,32 @@ describe("drafts", () => {
     refused(await stranger.req("GET", `works/${aw.id}`), 404);
   });
 
+  it("B-03 (security review): a request of 80,000 distinct tags is refused quickly, never deduplicated tag by tag", async () => {
+    const a = await person(app);
+    const many = Array.from({ length: 80_000 }, (_, i) => `t${i.toString(36)}`);
+    const t0 = performance.now();
+    const res = await a.req("POST", "works", { title: "t", tags: many });
+    const ms = performance.now() - t0;
+    refused(res, 400);
+    expect(ms, `took ${ms.toFixed(0)} ms`).toBeLessThan(1_000);
+    // A short list with repeats is read as it always was: deduplicated, then held to the limit in the service's words.
+    const w = ok<WorkView>(await a.req("POST", "works", { title: unique("t"), tags: ["ab", "ab", "cd"] }), 201);
+    expect(w.tags).toEqual(["ab", "cd"]);
+  });
+
+  it("B-03: creating works is rate limited per author (a create-and-delete loop can't flood the store)", async () => {
+    const a = await person(app);
+    for (let i = 0; i < LIBRARY_LIMITS.createsPerHour; i++) {
+      const w = await draft(a);
+      ok(await a.req("DELETE", `works/${w.id}`), 204);
+    }
+    const res = await a.req("POST", "works", { title: unique("one too many") });
+    refused(res, 429, "Slow down");
+    refused(await a.req("POST", "works", { title: "  " }), 429); // over the limit, nothing is read
+    t += HOUR;
+    await draft(a);
+  });
+
   it("refuses bad values in their own words, every licence of owner decision 4 and nothing else", async () => {
     const a = await person(app);
     refused(await a.req("POST", "works", { title: "  " }), 400, S.titleEmpty);
@@ -432,6 +458,9 @@ describe("reports, buckets, notices", () => {
       "library.review.person": [20, 86_400_000, "person"],
       "library.review.agent": [3, 86_400_000, "agent"],
       "library.review_request.person": [20, 86_400_000, "person"],
+      // Security review B-03 (2026-12-06): new works, the builder's number.
+      "library.create.person": [60, 3_600_000, "person"],
+      "library.create.agent": [60, 3_600_000, "agent"],
     });
   });
 });

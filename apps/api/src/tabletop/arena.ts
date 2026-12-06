@@ -54,6 +54,9 @@ import { arenaViewOf, partsOf, type ArenaRow } from "./view.js";
 const STATUS: Readonly<Record<string, number>> = {
   [A.over]: 409, [A.notYourTurn]: 403, [A.moved]: 409, [A.cantReach]: 400, [A.needTarget]: 400, [A.notInReach]: 400,
   [A.clericOnly]: 400, [A.healWho]: 400,
+  // Arena v2 (2026-12-06): the abilities. A wrong ability or target is the caller's (400); one not ready, used up, a second
+  // bonus or Aimed Shot after a move is the turn's state (409), as `moved` is.
+  [A.notYours]: 400, [A.abilityTarget]: 400, [A.actionWord]: 400, [A.notReady]: 409, [A.noUses]: 409, [A.bonusUsed]: 409, [A.beforeMove]: 409,
 };
 function refuse(sentence: string | null): void {
   if (sentence) throw new HttpError(STATUS[sentence] ?? 400, sentence);

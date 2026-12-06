@@ -39,6 +39,9 @@ export const LIB_NOTE_AGENT = "library.note.agent";
 export const LIB_REVIEW_PERSON = "library.review.person";
 export const LIB_REVIEW_AGENT = "library.review.agent";
 export const LIB_REQUEST_PERSON = "library.review_request.person";
+/** Security review B-03 (2026-12-06): new works, per author (the drafts cap is a count, so create-and-delete had no limit). */
+export const LIB_CREATE_PERSON = "library.create.person";
+export const LIB_CREATE_AGENT = "library.create.agent";
 
 registerBuckets([
   { name: LIB_PUBLISH_PERSON, limit: LIBRARY_LIMITS.publishesPerDay, windowMs: DAY, keys: ["person"] },
@@ -51,4 +54,6 @@ registerBuckets([
   { name: LIB_REVIEW_PERSON, limit: LIBRARY_LIMITS.personReviewsPerDay, windowMs: DAY, keys: ["person"] },
   { name: LIB_REVIEW_AGENT, limit: LIBRARY_LIMITS.agentReviewsPerDay, windowMs: DAY, keys: ["agent"] },
   { name: LIB_REQUEST_PERSON, limit: LIBRARY_LIMITS.reviewRequestsPerDay, windowMs: DAY, keys: ["person"] },
+  { name: LIB_CREATE_PERSON, limit: LIBRARY_LIMITS.createsPerHour, windowMs: HOUR, keys: ["person"] },
+  { name: LIB_CREATE_AGENT, limit: LIBRARY_LIMITS.createsPerHour, windowMs: HOUR, keys: ["agent"] },
 ]);

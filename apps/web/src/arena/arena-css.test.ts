@@ -28,7 +28,12 @@ describe("review card #14 in Arena.css", () => {
   });
   it("7: the pulse is the target ring's alone, off under reduced motion and in the hidden twin", () => {
     const animated = [...arena.matchAll(/([^{}]+)\{[^}]*animation:\s*([^;}]+)/g)].filter((m) => m[2].trim() !== "none").map((m) => m[1].trim());
-    expect(animated).toEqual([".hexmap .token.target .token-ring"]);
+    // 2026-12-06 (phase 2): FLAT's hit flash, once, off under reduced motion (and never set in the twin: no prop there).
+    expect(animated).toEqual([".hexmap .token.target .token-ring", ".hexmap .token.flash"]);
+    expect(arena).toContain("@media (prefers-reduced-motion: reduce) { .hexmap .token.flash { animation: none; } }");
+    expect(arena).toMatch(/\.unit-card \{[^}]*pointer-events: none/);
+    // Card #23 (5): the mode row sticks to the top of the pane (never half under the ARENA | STORY bar), opaque.
+    expect(arena).toMatch(/\.arena-tools \{ position: sticky; top: 0; z-index: \d+; background: var\(--navy\)/);
     expect(arena).toContain("@media (prefers-reduced-motion: reduce) { .hexmap .token.target .token-ring { animation: none; } }");
     expect(arena).toContain(".arena-sr .hexmap .token.target .token-ring { animation: none; }");
   });

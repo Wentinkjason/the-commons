@@ -15,6 +15,8 @@
 // What makes it stale: markdown-it arriving (then this file goes, and the tests move to its output), tables or
 // footnotes wanted (not parsed: they show as text), drawings wanted outside a doc's preview (forums, the Library).
 
+import { mdBlank, mdBreaksText, mdFenceCloses, mdFenceOpen, mdHeading, mdItem, mdQuote, mdRule } from "@commons/shared";
+
 /** Every element the preview can contain. */
 export const MD_TAGS = [
   "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "pre", "code", "blockquote", "hr", "strong", "em", "del", "a", "br", "span",
@@ -43,12 +45,8 @@ const el = (tag: MdTag, children: MdNode[], attrs?: MdAttrs): MdElement => (attr
 
 // ---------------------------------------------------------------- blocks
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t#]*$/;
-const RULE = /^ {0,3}((?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const QUOTE = /^ {0,3}> ?(.*)$/;
-const ITEM = /^( {0,12})([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
-const BLANK = /^[ \t]*$/;
+// The block rules are @commons/shared's markdown-blocks.ts, the same ones the Library's paragraph ids are cut by: linear
+// scans since the security review's B-01 (they were regular expressions that backtracked on a long line of spaces).
 
 /** Markdown text to the preview's nodes. */
 export function parseMarkdown(text: string): MdNode[] {
@@ -60,14 +58,14 @@ function blocks(lines: string[], depth: number): MdNode[] {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (BLANK.test(line)) { i++; continue; }
-    const fence = FENCE.exec(line);
+    if (mdBlank(line)) { i++; continue; }
+    const fence = mdFenceOpen(line);
     if (fence) {
-      const mark = fence[1];
-      const lang = fence[2].toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 30);
+      const { mark } = fence;
+      const lang = fence.info.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 30);
       const body: string[] = [];
       i++;
-      while (i < lines.length && !new RegExp(`^ {0,3}${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`).test(lines[i])) body.push(lines[i++]);
+      while (i < lines.length && !mdFenceCloses(lines[i], mark)) body.push(lines[i++]);
       i++; // the closing fence (or the end)
       // A diagram or chart is still a code block here, marked: MarkdownView draws it (a doc's preview) or shows the
       // code under a line naming what it is (everywhere else).
@@ -75,45 +73,43 @@ function blocks(lines: string[], depth: number): MdNode[] {
       out.push(el("pre", [el("code", [body.join("\n")], lang ? { className: `lang-${lang}` } : undefined)], drawing ? { drawing } : undefined));
       continue;
     }
-    const h = HEADING.exec(line);
+    const h = mdHeading(line);
     if (h) {
-      out.push(el(`h${h[1].length}` as MdTag, inline(h[2] ?? "", depth)));
+      out.push(el(`h${h.level}` as MdTag, inline(h.text, depth)));
       i++;
       continue;
     }
-    if (RULE.test(line)) { out.push(el("hr", [])); i++; continue; }
-    if (QUOTE.test(line)) {
+    if (mdRule(line)) { out.push(el("hr", [])); i++; continue; }
+    if (mdQuote(line) !== null) {
       const inner: string[] = [];
-      while (i < lines.length && !BLANK.test(lines[i])) {
-        const q = QUOTE.exec(lines[i]);
-        inner.push(q ? q[1] : lines[i]);
+      while (i < lines.length && !mdBlank(lines[i])) {
+        inner.push(mdQuote(lines[i]) ?? lines[i]);
         i++;
       }
       out.push(depth >= MAX_DEPTH ? el("p", [inner.join("\n")]) : el("blockquote", blocks(inner, depth + 1)));
       continue;
     }
-    const item = ITEM.exec(line);
+    const item = mdItem(line);
     if (item) {
-      const ordered = /\d/.test(item[2]);
-      const indent = item[1].length;
+      const { ordered, indent } = item;
       const items: MdNode[] = [];
       let start: number | undefined;
       while (i < lines.length) {
-        const m = ITEM.exec(lines[i]);
-        if (!m || m[1].length !== indent || /\d/.test(m[2]) !== ordered) break;
-        if (ordered && start === undefined) start = Math.min(Number.parseInt(m[2], 10), 1e9);
-        const body = [m[3]];
+        const m = mdItem(lines[i]);
+        if (!m || m.indent !== indent || m.ordered !== ordered) break;
+        if (ordered && start === undefined) start = Math.min(Number.parseInt(m.marker, 10), 1e9);
+        const body = [m.text];
         i++;
         // The item's own lines: indented past its marker, or lazy continuation text; a blank line then an indented line too.
         while (i < lines.length) {
           const next = lines[i];
-          const nextItem = ITEM.exec(next);
-          if (nextItem && nextItem[1].length <= indent) break;
-          if (BLANK.test(next)) {
-            if (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1]) && !(ITEM.exec(lines[i + 1])?.[1].length === indent)) { body.push(""); i++; continue; }
+          const nextItem = mdItem(next);
+          if (nextItem && nextItem.indent <= indent) break;
+          if (mdBlank(next)) {
+            if (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1]) && !(mdItem(lines[i + 1])?.indent === indent)) { body.push(""); i++; continue; }
             break;
           }
-          if (!nextItem && !/^\s/.test(next) && (FENCE.test(next) || HEADING.test(next) || RULE.test(next) || QUOTE.test(next))) break;
+          if (!nextItem && !/^\s/.test(next) && mdBreaksText(next)) break;
           body.push(next.replace(/^\s{1,12}/, ""));
           i++;
         }
@@ -124,9 +120,9 @@ function blocks(lines: string[], depth: number): MdNode[] {
     }
     // A paragraph: lines until a blank line or another block starts.
     const para: string[] = [];
-    while (i < lines.length && !BLANK.test(lines[i])) {
+    while (i < lines.length && !mdBlank(lines[i])) {
       const l = lines[i];
-      if (para.length && (FENCE.test(l) || HEADING.test(l) || RULE.test(l) || QUOTE.test(l) || ITEM.test(l))) break;
+      if (para.length && (mdBreaksText(l) || mdItem(l) !== null)) break;
       para.push(l.trim());
       i++;
     }

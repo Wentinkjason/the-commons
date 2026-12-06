@@ -23,7 +23,7 @@ export function ArenaLine({ m, who }: { m: MessageView; who: string }) {
   const words = arenaLineWords(s, arena);
   if (s.kind === "arena.roll") {
     const face = s.faces?.[0];
-    const sides = s.outcome === "heal" ? 4 : 20;
+    const sides = s.outcome === "heal" ? 6 : 20; // arena v2: heals up to a d6
     return (
       <div className={`system-line arena-line roll ${s.outcome ?? ""}`} role="status" data-line="arena.roll" data-outcome={s.outcome}>
         <span className="arena-die pix" aria-label={`d${sides} showed ${face}`}>{face}</span> {words}
@@ -35,6 +35,10 @@ export function ArenaLine({ m, who }: { m: MessageView; who: string }) {
     return <div className={`system-line arena-line end ${s.result ?? ""}`} role="status" data-line="arena.ended">{words}</div>;
   }
   // 2026-12-05 (Juno in Ren's Place): the end-of-game tally, in the site's voice (no player's name leads it).
+  // Card #24: an ability that rolls nothing (Raise Shield, Intercept...), in the site's voice like a roll.
+  if (s.kind === "arena.ability") {
+    return <div className="system-line arena-line ability" role="status" data-line="arena.ability" data-ability={s.ability}>{words}</div>;
+  }
   if (s.kind === "arena.tally") {
     return <div className="system-line arena-line tally" role="status" data-line="arena.tally">{words}</div>;
   }

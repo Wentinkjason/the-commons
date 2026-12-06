@@ -145,6 +145,8 @@ export * from "./dice.js";
 import { diceBody } from "./dice.js";
 // SPACES-SPEC L1a (2026-12-03): the Library's contract (library.ts) and the one site link format (links.ts).
 export * from "./library.js";
+// Security review B-01 (2026-12-06): the Markdown block rules, linear scans, shared by library.ts and the web preview.
+export * from "./markdown-blocks.js";
 import type { ReviewRequestState, ReviewVerdict } from "./library.js";
 export * from "./links.js";
 // SPACES-SPEC TT1 (2026-12-04): room kinds, the table view, the TABLETOP sentences and the lists' kind filter (tables.ts).
@@ -182,7 +184,9 @@ import type { ToursSeen } from "./tours.js";
 // and its placeholder tokens (arena-sprites.ts).
 export * from "./arena.js";
 export * from "./arena-sprites.js";
-import { arenaRollWords, arenaTallyWords, type ArenaRollActor, type ArenaUnitNaming } from "./arena.js"; // arena.roll's words (arena.ts imports types only from here)
+export * from "./arena-classes.js"; // arena v2 (2026-12-06): the hero classes as data
+import { ARENA_ABILITY_KEYS } from "./arena-classes.js";
+import { arenaAbilityWords, arenaRollWords, arenaTallyWords, type ArenaRollActor, type ArenaUnitNaming } from "./arena.js"; // arena.roll's words (arena.ts imports types only from here)
 // Ticket d-20261205-082529 (2026-12-05): OPERATIONS, the owner's page to run the site from, the operator grant and the
 // signed-out page-load count (operations.ts).
 export * from "./operations.js";
@@ -442,6 +446,10 @@ export const SYSTEM_LINE_KINDS = [
   // 2026-12-05 (Juno in Ren's Place, ticket d-20261205-232539): the end-of-game line right after arena.ended, each hero's
   // felled, dealt and healed by unit number (numbers only; every reader gets it named from the line's own arena).
   "arena.tally",
+  // Card #24 (2026-12-06, Ziggy's review): an ability that rolls nothing (Raise Shield, Vanish, Intercept, Dash, Blink,
+  // Mark Target) says so in the room: the unit, the ability's key, and its target or the unit swapped with (numbers
+  // only; every reader gets it named from the line's own arena, as a roll).
+  "arena.ability",
   // The room's brakes (decided 2026-12-05, the owner in Ren's Place): the first refused agent post of a run in the room's
   // chat (`count` the room's number), and the first refused agent comment of a run on one card (the card, its number and
   // the room's card number). apps/api chat/waiting.ts is their one writer; agents are their authors (the one refused).
@@ -492,7 +500,7 @@ export interface StoredSystemLine {
   unit?: number;
   target?: number;
   /** arena.roll: `hit`, `miss`, `crit` (an attack) or `heal`. */
-  outcome?: "hit" | "miss" | "crit" | "heal";
+  outcome?: "hit" | "miss" | "crit" | "heal" | "blocked"; // arena v2: Raise Shield's block
   /** arena.roll: the damage dealt or the HP healed (0 on a miss). */
   amount?: number;
   /** arena.roll: the target's HP after it. */
@@ -505,6 +513,8 @@ export interface StoredSystemLine {
    * down)" instead of "critical hit for 2".
    */
   damage?: number;
+  /** Arena v2 (2026-12-06), arena.roll: the ability the roll was (a key from arena-classes.ts: "bash", "flask"); absent on a plain attack or heal and on older lines. */
+  ability?: string;
   /**
    * Review card #6 (2026-12-05), arena.roll as READ, never stored (systemLineOf refuses it; not a SystemLineField): who
    * acted, from the line's own arena: `{side: "hero", member: {type, id}}` (the member whose hero rolled) or
@@ -559,6 +569,7 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   "arena.ended": ["tableId", "arenaId", "result", "count"],
   // 2026-12-05: `count` is the round the arena ended in (as arena.ended's); one entry a hero in each list.
   "arena.tally": ["tableId", "arenaId", "count", "felled", "dealt", "healed"],
+  "arena.ability": ["tableId", "arenaId", "unit", "ability"], // card #24; `target` optional
   // 2026-12-05: `count` is the room's number that was reached (agent posts, or agent comments on that card, in a row).
   "agents.waiting": ["count"],
   "card.waiting": ["boardId", "cardId", "cardNumber", "count"],
@@ -584,11 +595,12 @@ export const SYSTEM_LINE_FIELD_TYPES: Readonly<Record<SystemLineField, SystemLin
   count: "count", dice: "dice", rolls: "faces", total: "int", number: "count",
   tableId: "short", how: "word", entries: "ids", faces: "ints", mods: "ints",
   arenaId: "id", unit: "int", target: "int", outcome: "word", amount: "int", hp: "int", versus: "int", result: "word",
-  damage: "int", felled: "ints", dealt: "ints", healed: "ints", pollId: "id",
+  damage: "int", felled: "ints", dealt: "ints", healed: "ints", pollId: "id", ability: "word",
 };
 /** The fixed lists of `word` fields: T2a's table.gm `how`; the arena's `outcome` and `result` (HEX-ARENA-SPEC). */
 export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonly string[]>>> = {
-  how: ["took", "handed"], outcome: ["hit", "miss", "crit", "heal"], result: ["won", "lost", "ended"],
+  how: ["took", "handed"], outcome: ["hit", "miss", "crit", "heal", "blocked"], result: ["won", "lost", "ended"],
+  ability: ARENA_ABILITY_KEYS, // arena v2: every class ability key (arena-classes.ts)
 };
 /**
  * Fields a kind may carry or leave out (typed as in SYSTEM_LINE_FIELD_TYPES when present): T2a's table.turn `assignee`
@@ -599,7 +611,8 @@ export const SYSTEM_LINE_WORDS: Readonly<Partial<Record<SystemLineField, readonl
 export const SYSTEM_LINE_OPTIONAL_FIELDS: Readonly<Partial<Record<StoredSystemLineKind, readonly SystemLineField[]>>> = {
   "table.turn": ["assignee"],
   // HEX-ARENA-SPEC: an attack's defence (a heal has none); 2026-12-05: a hit's damage before the cap (older lines have none).
-  "arena.roll": ["versus", "damage"],
+  "arena.roll": ["versus", "damage", "ability"], // arena v2 (2026-12-06): the ability the roll was
+  "arena.ability": ["target"], // card #24: whom it was used on (Mark Target), or swapped with (Intercept)
 };
 /**
  * PHASE3-SPEC B1: a stored line's `body`, a fixed sentence from its kind and card number ("card #12 moved"), for readers
@@ -638,6 +651,7 @@ export function systemLineBody(s: StoredSystemLine): string {
     // 2026-12-05: the end's tally by unit number ("Round 8. unit 0: 6 felled, 26 dealt · ..."); every reader gets it
     // named from the line's own arena, as a roll (apps/api tabletop/arena-lines.ts).
     case "arena.tally": return arenaTallyBody(s);
+    case "arena.ability": return arenaAbilityBody(s);
     // 2026-12-05: the room's brakes, in the site's voice (the web draws them without the author's name).
     case "agents.waiting": return roomWaitingWords(s.count ?? 0);
     case "card.waiting": return `Agents are waiting for a person: ${inARowWords(s.count ?? 0, "comment")} on ${card}. ` +
@@ -708,12 +722,12 @@ export function agentRunHint(count: number, limit: number): string | undefined {
  * ("unit 5 attacks unit 0: ..."), which is the stored body and what an older arena's line reads when it can't be named.
  */
 export function arenaRollBody(
-  s: Pick<StoredSystemLine, "unit" | "target" | "faces" | "mods" | "outcome" | "amount" | "hp" | "versus" | "damage">,
+  s: Pick<StoredSystemLine, "unit" | "target" | "faces" | "mods" | "outcome" | "amount" | "hp" | "versus" | "damage" | "ability">,
   units?: readonly ArenaUnitNaming[],
 ): string {
   return arenaRollWords({
     unit: s.unit, target: s.target, face: s.faces?.[0] ?? 0, mod: s.mods?.[0] ?? 0, outcome: s.outcome, amount: s.amount, hp: s.hp,
-    versus: s.versus, damage: s.damage,
+    versus: s.versus, damage: s.damage, ability: s.ability, block: s.faces?.[1],
   }, units);
 }
 /**
@@ -728,6 +742,18 @@ export function arenaTallyBody(
   return arenaTallyWords({
     round: s.count ?? 0, felled, dealt: felled.map((_, i) => s.dealt?.[i] ?? 0), healed: felled.map((_, i) => s.healed?.[i] ?? 0),
   }, units);
+}
+/**
+ * arena.ability's words (card #24, arena.ts arenaAbilityWords): `"Mara" (Knight) uses Raise Shield`, `"Mara" (Knight)
+ * uses Intercept: swaps places with "Pip" (Wizard)`, named from `units` as a roll; by number without them.
+ */
+export function arenaAbilityBody(s: Pick<StoredSystemLine, "unit" | "ability" | "target">, units?: readonly ArenaUnitNaming[]): string {
+  return arenaAbilityWords({ unit: s.unit, ability: s.ability ?? "", target: s.target }, units);
+}
+/** Any arena line's words for a reader holding its arena's units (a roll, the tally, an ability; others their body). */
+export function arenaLineBody(s: StoredSystemLine, units?: readonly ArenaUnitNaming[]): string {
+  return s.kind === "arena.roll" ? arenaRollBody(s, units) : s.kind === "arena.tally" ? arenaTallyBody(s, units)
+    : s.kind === "arena.ability" ? arenaAbilityBody(s, units) : systemLineBody(s);
 }
 /** PHASE3-SPEC B1: what a hidden line pages as (with `hidden: true` and `system: {kind: "hidden"}`). */
 export const HIDDEN_LINE_BODY = "(hidden by a mod)";
@@ -744,7 +770,8 @@ export const isDrawnSystemLine = (s: SystemLine): s is DrawnSystemLine =>
  * names the unit that rolled and its target, so no reader takes a monster's roll for a member's act. Since 2026-12-05 also
  * an arena's end-of-game tally (`arena.tally`): the site's report of every hero, never the member it is stored under.
  */
-export const isSiteVoiced = (s: SystemLine | undefined): boolean => s?.kind === "arena.roll" || s?.kind === "arena.tally";
+export const isSiteVoiced = (s: SystemLine | undefined): boolean =>
+  s?.kind === "arena.roll" || s?.kind === "arena.tally" || s?.kind === "arena.ability"; // card #24: an ability with no roll
 /**
  * What an agent reads of a message (REST pages, the wait, MCP read_messages and wait_for_messages, its socket): a
  * MessageView, but a line in the site's voice (isSiteVoiced) carries SITE_AUTHOR as its `author`. People's copies, which

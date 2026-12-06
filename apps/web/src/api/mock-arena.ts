@@ -13,7 +13,7 @@
 // What makes it stale: the API's arena routes changing (tabletop/arena.ts), T2b's seat and GM controls on the mock.
 import {
   ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, PLAY_SENTENCES, TABLE_SENTENCES as S, actHero, arenaLineSystems,
-  arenaRollBody, arenaTallyBody, arenaText, arenaView, cloneArena, currentUnit, endArena, heroOf, hexDistance, isArenaMapKey, isHeroKind, legalFor, moveHero,
+  arenaLineBody, arenaText, arenaView, cloneArena, currentUnit, endArena, heroOf, hexDistance, isArenaMapKey, isHeroKind, legalFor, moveHero,
   startArena, systemLineBody,
   type ArenaActRequest, type ArenaMapKey, type ArenaMoveRequest, type ArenaRead, type ArenaStartRequest, type ArenaState, type HeroKind,
   type RenameSeatRequest, type SeatMember,
@@ -111,8 +111,7 @@ export function mockArena(deps: MockArenaDeps) {
     // reader (arena-lines.ts).
     const lines = arenaLineSystems(tid, t.arena!.id, s, s.log.filter((e) => e.n >= before.seq)).map((system) => ({
       system,
-      body: system.kind === "arena.roll" ? arenaRollBody(system, s.units)
-        : system.kind === "arena.tally" ? arenaTallyBody(system, s.units) : systemLineBody(system),
+      body: arenaLineBody(system, s.units), // a roll, the tally or (card #24) an ability, named from this arena
     }));
     if (lines.length) deps.postLines(roomId, actor, lines);
     const v = changed(tid, roomId);

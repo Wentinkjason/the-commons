@@ -52,7 +52,10 @@ export interface LibraryOptions {
 }
 
 const str = { type: "string" } as const;
-const strs = { type: "array", items: { type: "string" } } as const;
+// Security review B-03: the tags list is bounded at the edge (50, as MCP's tagsArg; each string at most 64), so a 1 MiB
+// body of tags is refused before the service reads it. The service's own words still answer 7 to 50 tags (S.tagsMany)
+// and a bad tag up to 64 characters (S.tagRule).
+const strs = { type: "array", maxItems: 50, items: { type: "string", maxLength: 64 } } as const;
 const VERSION = { type: "integer", minimum: 1, maximum: 1_000_000 } as const;
 const workFields = { title: str, kind: str, abstract: str, body: str, tags: strs, licence: str } as const;
 

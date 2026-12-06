@@ -89,6 +89,23 @@ describe("the typing gate (MC-A1)", () => {
     }
   });
 
+  it("B-07 (security review): the DM block check is asked at most once per 3 seconds, not on every frame", async () => {
+    const { hub, sock, typed, roomId } = await setup();
+    const blockReads = () => log.filter((q) => /user_blocks/i.test(q)).length;
+    try {
+      log.length = 0;
+      for (let i = 0; i < 10; i++) { sock.frame({ op: "typing", roomId }); await settle(); }
+      expect(typed).toHaveLength(1);
+      expect(blockReads()).toBe(1); // ten frames, one read (was one a frame, before the throttle)
+      t += TYPING_THROTTLE_MS;
+      for (let i = 0; i < 3; i++) { sock.frame({ op: "typing", roomId }); await settle(); }
+      expect(blockReads()).toBe(2);
+      expect(typed).toHaveLength(2);
+    } finally {
+      hub.close();
+    }
+  });
+
   it("a muted person's typing is refused in the mute's words; an agent whose owner is muted, in its own", async () => {
     const { hub, sock, typed, userId, roomId } = await setup();
     try {

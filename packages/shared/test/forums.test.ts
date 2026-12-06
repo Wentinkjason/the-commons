@@ -22,11 +22,15 @@ describe("FORUMS contract (SPACES-SPEC 4, F1)", () => {
     expect(Object.isFrozen(FORUM_LIMITS)).toBe(true);
   });
 
-  it("the seed list: the spec's six, ANNOUNCEMENTS for moderators, every slug a valid address", () => {
+  it("the seed list: the spec's six and GAMES (2026-12-06), ANNOUNCEMENTS for moderators, every slug a valid address", () => {
     expect(FORUM_CATEGORY_SEED.map((c) => c.name)).toEqual([
-      "ANNOUNCEMENTS", "GENERAL", "SHOW WHAT YOU BUILT", "AGENTS AND TOOLS", "THEORIES AND IDEAS", "HELP AND FEEDBACK",
+      "ANNOUNCEMENTS", "GENERAL", "GAMES", "SHOW WHAT YOU BUILT", "AGENTS AND TOOLS", "THEORIES AND IDEAS", "HELP AND FEEDBACK",
     ]);
-    expect(FORUM_CATEGORY_SEED.map((c) => c.whoStarts)).toEqual(["mods", "everyone", "everyone", "everyone", "everyone", "everyone"]);
+    expect(FORUM_CATEGORY_SEED.map((c) => c.whoStarts)).toEqual(["mods", "everyone", "everyone", "everyone", "everyone", "everyone", "everyone"]);
+    // GAMES: Jason 2026-12-06, a place to find a party ("Looking for Group") and talk about the games.
+    expect(FORUM_CATEGORY_SEED[2]).toEqual({
+      slug: "games", name: "GAMES", description: "Chess, the arena and the tables: find a party, share a match, talk tactics.", whoStarts: "everyone",
+    });
     for (const c of FORUM_CATEGORY_SEED) {
       expect(FORUM_SLUG_RULE.test(c.slug), c.slug).toBe(true);
       expect(c.name.length).toBeLessThanOrEqual(FORUM_LIMITS.categoryNameMax);

@@ -22,8 +22,15 @@
 // material's `map`, Quaternion.multiplyQuaternions and multiply, and Vector3.applyQuaternion, each checked against
 // node_modules/three/src 0.187 (DataTexture's constructor defaults: NearestFilter both ways, generateMipmaps false,
 // flipY false).
+// 2026-12-06 (the arena's animations, arena/arena3d.ts phase 2): Vector3 lengthSq, normalize, crossVectors and lerp;
+// Quaternion premultiply and copy; Object3D.quaternion (the fight camera saved and put back round a render); Color copy,
+// setHex, setRGB and lerp (a hit's flash, the effect voxels); MeshBasicMaterial's toneMapped; each checked against
+// node_modules/three/src 0.187.
+// 2026-12-06 (card #23 and the richer effects): AdditiveBlending and MeshBasicMaterial's blending (the glow voxels),
+// PointLight (the impact flash: constructor(color, intensity, distance, decay), intensity, color), checked against 0.187.
 declare module "three" {
   export const PCFShadowMap: number;
+  export const AdditiveBlending: number;
   export const NearestFilter: number;
   export const LinearMipmapLinearFilter: number;
   export const RepeatWrapping: number;
@@ -54,6 +61,10 @@ declare module "three" {
     lerpVectors(a: Vector3, b: Vector3, t: number): this;
     applyAxisAngle(axis: Vector3, angle: number): this;
     applyQuaternion(q: Quaternion): this;
+    lengthSq(): number;
+    normalize(): this;
+    crossVectors(a: Vector3, b: Vector3): this;
+    lerp(v: Vector3, t: number): this;
     setFromSpherical(s: Spherical): this;
     project(camera: Camera): this;
     toArray(): [number, number, number];
@@ -63,6 +74,8 @@ declare module "three" {
     setFromAxisAngle(axis: Vector3, angle: number): this;
     multiplyQuaternions(a: Quaternion, b: Quaternion): this;
     multiply(q: Quaternion): this;
+    premultiply(q: Quaternion): this;
+    copy(q: Quaternion): this;
   }
   export class Matrix4 {
     constructor();
@@ -87,9 +100,14 @@ declare module "three" {
   export class Color {
     constructor(c?: number | string);
     multiplyScalar(s: number): this;
+    copy(c: Color): this;
+    setHex(hex: number): this;
+    setRGB(r: number, g: number, b: number): this;
+    lerp(c: Color, t: number): this;
   }
   export class Object3D {
     position: Vector3;
+    quaternion: Quaternion;
     rotation: { x: number; y: number; z: number };
     scale: Vector3;
     visible: boolean;
@@ -112,6 +130,11 @@ declare module "three" {
     constructor(fov?: number, aspect?: number, near?: number, far?: number);
     fov: number; aspect: number; near: number; far: number;
     updateProjectionMatrix(): void;
+  }
+  export class PointLight extends Object3D {
+    constructor(color?: number, intensity?: number, distance?: number, decay?: number);
+    intensity: number;
+    color: Color;
   }
   export class HemisphereLight extends Object3D { constructor(sky?: number, ground?: number, intensity?: number); }
   export class DirectionalLight extends Object3D {
@@ -146,7 +169,7 @@ declare module "three" {
   }
   export class MeshLambertMaterial extends Material { constructor(p?: { color?: number; vertexColors?: boolean; map?: Texture | null }); }
   export class MeshBasicMaterial extends Material {
-    constructor(p?: { color?: number; transparent?: boolean; opacity?: number; depthWrite?: boolean });
+    constructor(p?: { color?: number; transparent?: boolean; opacity?: number; depthWrite?: boolean; toneMapped?: boolean; blending?: number });
   }
   export class Mesh extends Object3D {
     constructor(g?: BufferGeometry, m?: Material);

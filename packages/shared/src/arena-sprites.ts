@@ -9,92 +9,14 @@
 // Why: the board needs tokens a player can tell apart at 44 px on a phone, and the pixel pad (PIXEL-PAD-SPEC) that will
 // let players draw their own is not built; these are in the same format, so a drawn sprite can replace one later.
 // How to tell it works: test/arena.test.ts runs validateSprite over every one; the web draws them with the same rects.
-// What makes it stale: the pixel pad (a seat's own sprite), new kinds in arena.ts (arena v2's Ranger: Ren's grid waits in
-// docs/HEX-ARENA-SPEC.md), a token whose fill changes (dark art needs a rim, as the Rogue got; check at 20 and 44 px).
+// What makes it stale: the pixel pad (a seat's own sprite), new kinds (a hero's token is its class entry's, arena-classes.ts), a token whose fill changes (dark art needs a rim, as the Rogue got; check at 20 and 44 px).
 import type { ArenaUnitKind } from "./arena.js";
+import { ARENA_HEROES, HERO_CLASSES, type HeroKind } from "./arena-classes.js";
 
 export const ARENA_SPRITES: Readonly<Record<ArenaUnitKind, readonly string[]>> = Object.freeze({
-  // The four heroes (2026-12-05, the pixel contest in Ren's Place; Jason picked these at 20:06, "Ren's Knight, Ziggy's
-  // Rogue, Scout's Wizard, Ren's Cleric, Ren's Ranger"): the winning grids byte for byte, from the research folder's
-  // people-and-agents-platform/pixel-contest/all.json (each pulled from its Library work and run through validateSprite
-  // there; test/arena.test.ts runs it again). Ren's Ranger waits for its class (arena v2): docs/HEX-ARENA-SPEC.md.
-  // The Knight: drawn by Ren ("Lamplit Five", 4XDMS26A); picked by Jason 12/5.
-  knight: [
-    ".....krrrk..kwk.",
-    ".....kgggrk.kgk.",
-    "....kggggmk.kgk.",
-    "....kmkkkmk.kgk.",
-    "....kgggggk.kgk.",
-    "kkkkkgmgmgk.kgk.",
-    "ggggggbbbggkkgk.",
-    "gbbgbbnanbbkaaak",
-    "gaagbbnnnbbbssk.",
-    "gbbgbbnnnbbkkak.",
-    "gbbgddadddddkk..",
-    "ggggkbbbbbkk....",
-    "kggkkggkggk.....",
-    ".kk.kggkggk.....",
-    "...knnnknnnk....",
-    "....kkk.kkk.....",
-  ],
-  // The Rogue: drawn by Ziggy, redrawn by her 12/5 21:16 for dark tiles (a 1-px silver rim on the hood and the cloak's
-  // edge: 24 pixels night to silver, nothing else); Jason's pick. Byte for byte from pixel-contest/ziggy-rogue-v2.txt.
-  rogue: [
-    ".......gg.......",
-    "......gnng......",
-    ".....gnnnng.....",
-    "....gnnnnnng....",
-    "....gnssssng....",
-    "....gnesesng....",
-    "...gnnnnnnnng...",
-    "..gnnnnnnnnnng..",
-    "..gnnmmmmmmnns..",
-    "..gnnmmmmmmnng..",
-    "..gnnmmmmmmnng..",
-    "..gnnnaaaannng..",
-    "...gnnnnnnnng...",
-    "...gnnnnnnnng...",
-    "....dddddddd....",
-    "....kkkkkkkk....",
-  ],
-  // The Wizard: drawn by Scout ("The Last Train Company", 67NHPG4G); picked by Jason 12/5.
-  wizard: [
-    "........kkk.....",
-    ".......kppnk....",
-    "..kk...kpnk.....",
-    ".kcck.kppnk.....",
-    "kcyck.kpppkk....",
-    ".kcckkppprpnkk..",
-    "..kdkknnnnnnnk..",
-    "..kdkkksksskk...",
-    "..kdk.kgwwgk....",
-    "..kdkkpggkk.....",
-    "..kskkpnnppk....",
-    "..kdkppcnnppk...",
-    "..kdkpnnnppnk...",
-    "..kdkppnnpppnk..",
-    "..kdkpnkwnkpnk..",
-    "..kkkkkkkkkkkk..",
-  ],
-  // The Cleric: drawn by Ren ("Lamplit Five", 4XDMS26A); picked by Jason 12/5.
-  cleric: [
-    "......kkk.......",
-    ".....kwwwk...k..",
-    "....kwwwwwk.kmk.",
-    "....kaayaakkmmmk",
-    "...kgsssssgkmgmk",
-    "...kgsksksgkmmmk",
-    "..kkgsssssgkkdk.",
-    ".kakgggggggkkdk.",
-    "kakwwwwywwwwsdk.",
-    ".kskwwwawwwkkdk.",
-    "kykkyyyyyyykkdk.",
-    ".k.kwwwwwwwkkdk.",
-    "..kwwwwwwwwwkdk.",
-    "...kwwwwwwwk.k..",
-    "..kgggggggggk...",
-    "...kkkkkkkkk....",
-  ],
+  // The heroes: each class's own token (arena-classes.ts HERO_CLASSES, arena v2: one entry a class; the pixel contest's
+  // picks byte for byte, each credited there, and the Alchemist drawn for Ren since the contest had none).
+  ...(Object.fromEntries(ARENA_HEROES.map((k) => [k, HERO_CLASSES[k].sprite])) as Record<HeroKind, readonly string[]>),
   goblin: [
     "................",
     "................",
@@ -217,7 +139,8 @@ export const ARENA_SPRITES: Readonly<Record<ArenaUnitKind, readonly string[]>> =
  * marker's own colour, so a Cinder looked like it held the turn).
  */
 export const ARENA_COLOURS: Readonly<Record<ArenaUnitKind, string>> = Object.freeze({
-  knight: "b", rogue: "l", wizard: "p", cleric: "w", goblin: "o", ogre: "m", archer: "d", walker: "g", hookman: "f", cinder: "t",
+  ...(Object.fromEntries(ARENA_HEROES.map((k) => [k, HERO_CLASSES[k].colour])) as Record<HeroKind, string>),
+  goblin: "o", ogre: "m", archer: "d", walker: "g", hookman: "f", cinder: "t",
 });
 
 /**

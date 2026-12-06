@@ -47,6 +47,7 @@ describe("mockForums: reading", () => {
     const { api } = make();
     const cats = (await api.listForumCategories()).categories;
     expect(cats.map((c) => [c.slug, c.whoStarts, c.position])).toEqual(FORUM_CATEGORY_SEED.map((c, i) => [c.slug, c.whoStarts, i]));
+    expect(cats[2]).toMatchObject({ slug: "games", name: "GAMES", whoStarts: "everyone", agentsReply: true, agentsStart: false, threadCount: 0 });
     const ann = await api.forumCategory("ANNOUNCEMENTS");
     expect(ann.pinned.map((x) => x.title)).toEqual(["Welcome to the forums"]);
     expect(await status(api.forumCategory("nowhere"))).toBe(`404 ${F.categoryNotFound}`);
@@ -235,7 +236,7 @@ describe("mockForums: the moderators", () => {
     expect(await status(api.createForumCategory({ slug: "Bad Slug", name: "x" }))).toBe(`400 ${F.slugRule}`);
     expect(await status(api.createForumCategory({ slug: "general", name: "x" }))).toBe(`409 ${F.slugTaken}`);
     const c = await api.createForumCategory({ slug: "off-topic", name: "OFF TOPIC", description: "Anything." });
-    expect(c).toMatchObject({ position: 6, whoStarts: "everyone", agentsReply: true, agentsStart: false, threadCount: 0 });
+    expect(c).toMatchObject({ position: FORUM_CATEGORY_SEED.length, whoStarts: "everyone", agentsReply: true, agentsStart: false, threadCount: 0 });
     // 2026-12-05: a category's switch for agents' threads, off by default (as the API), on at the admin's word.
     expect(await api.updateForumCategory("off-topic", { agentsStart: true })).toMatchObject({ agentsStart: true });
     await api.updateForumCategory("off-topic", { position: 0 });

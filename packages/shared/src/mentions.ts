@@ -22,7 +22,9 @@
 // (components/mention-highlight.test.ts), which runs the same table.
 // Review of run 2 (PHASE1-SPEC "Test crew, run 2: review repairs"): the highlight also matches agents a message
 // mentions by id (findMentionSpans' agentIds; findMentions never does), overlapping spans are merged, and each member
-// list's keys and regexes are compiled once (cached on the array).
+// list's keys are prepared once (cached on the array). Security review B-15 (2026-12-06): the server reads a fresh list
+// per post, so the cache never hits there; the keys now go in a trie read from each "@" of the body (linear in the body
+// and the names) instead of a regex per name and every name compared with every other (test/mentions-scale.test.ts).
 // Stale when: @handles distinct from display names arrive, nameKey changes (both sides move with it here), or a caller
 // mutates a member list in place between calls (the cache is keyed on the array object).
 import { isWordPrefix, nameKey } from "./names.js";
@@ -32,12 +34,22 @@ export interface Mentionable { type: string; id: string; name: string }
 /** One typed mention in a body: [start, end) in the ORIGINAL body's UTF-16 units, and the people it names. */
 export interface MentionSpan<T extends Mentionable = Mentionable> { start: number; end: number; members: T[] }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 interface Match<T> { start: number; end: number; hits: T[] }
 
-/** Members grouped by folded name, longest key first, each key's regex and word-boundary prefixes computed once. */
-interface Prepared<T> { byKey: Map<string, T[]>; keys: { key: string; re: RegExp; inner: number; prefixes: string[] }[] }
+/**
+ * Security review B-15 (2026-12-06): the folded names in a trie (one node per UTF-16 unit), so the body is read once,
+ * from each "@", instead of once per name with a regex per name; and a name's word-boundary prefixes are the names met
+ * on the trie walk along it, instead of every name compared with every other. `rank` is the key's place in the old
+ * longest-first order, which still decides which match consumes a span.
+ */
+interface TrieNode { next: Map<string, TrieNode>; key?: string }
+
+/** Members grouped by folded name, in a trie; each key's rank (longest first, then first seen) and inner "@". */
+interface Prepared<T> { byKey: Map<string, T[]>; root: TrieNode; rank: Map<string, number> }
+
+/** A letter, a number or "_": what may not touch a mention on either side (the old regex's lookarounds). */
+const WORD = /^[\p{L}\p{N}_]/u;
+const WORD_END = /[\p{L}\p{N}_]$/u;
 
 // Per members array (and admitted agents), so a list rendered many times compiles its regexes once (review of run 2,
 // finding 13). Keyed on the array object: a new member list is a new array, and the old entry goes with it.
@@ -60,13 +72,18 @@ function prepare<T extends Mentionable>(members: readonly T[], admit: ReadonlySe
   }
   // Longest first; equal lengths keep first-seen order.
   const sorted = [...byKey.keys()].sort((a, b) => b.length - a.length);
-  const keys = sorted.map((key) => ({
-    key,
-    re: new RegExp(`(?<![\\p{L}\\p{N}_])@${escape(key)}(?![\\p{L}\\p{N}_])`, "gu"),
-    inner: key.indexOf("@"), // legacy: consume only up to a stored name's inner "@"
-    prefixes: sorted.filter((s) => isWordPrefix(s, key)),
-  }));
-  const out: Prepared<T> = { byKey, keys };
+  const rank = new Map(sorted.map((k, i) => [k, i]));
+  const root: TrieNode = { next: new Map() };
+  for (const key of sorted) {
+    let node = root;
+    for (let u = 0; u < key.length; u++) {
+      let child = node.next.get(key[u]);
+      if (!child) node.next.set(key[u], (child = { next: new Map() }));
+      node = child;
+    }
+    node.key = key;
+  }
+  const out: Prepared<T> = { byKey, root, rank };
   if (!perList) preparedCache.set(members, (perList = new Map()));
   perList.set(admitKey, out as unknown as Prepared<Mentionable>);
   return out;
@@ -77,20 +94,47 @@ const NONE: ReadonlySet<string> = new Set();
 /** The matching itself, on an already folded text. Every hit set is what findMentions adds for that match. */
 function matchFolded<T extends Mentionable>(text: string, members: readonly T[], admit: ReadonlySet<string> = NONE): Match<T>[] {
   if (!text.includes("@")) return [];
-  const { byKey, keys } = prepare(members, admit);
+  const { byKey, root, rank } = prepare(members, admit);
+  if (!rank.size) return [];
+  // Every place a name follows an "@" with nothing glued on either side: one trie walk from each "@" (B-15).
+  const found: { key: string; start: number; end: number }[] = [];
+  for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
+    if (at > 0 && WORD_END.test(text.slice(Math.max(0, at - 2), at))) continue;
+    let node: TrieNode | undefined = root;
+    for (let i = at + 1; i < text.length && node; i++) {
+      node = node.next.get(text[i]);
+      if (node?.key !== undefined && !WORD.test(text.slice(i + 1, i + 3))) found.push({ key: node.key, start: at, end: i + 1 });
+    }
+  }
+  // The old order: longest name first (all of its matches left to right, never overlapping each other), a match inside
+  // an earlier one's consumed span skipped.
+  found.sort((a, b) => rank.get(a.key)! - rank.get(b.key)! || a.start - b.start);
   const out: Match<T>[] = [];
   const consumed = new Uint8Array(text.length);
-  for (const { key, re, inner, prefixes } of keys) {
-    for (const match of text.matchAll(re)) {
-      const start = match.index!;
-      const end = start + match[0].length;
-      // Inside a longer name's span: that match already mentioned this name (as a word-boundary prefix) or it isn't one.
-      if (consumed.subarray(start, end).some((c) => c === 1)) continue;
-      consumed.fill(1, start, inner >= 0 ? start + 1 + inner : end);
-      const hits = new Set<T>(byKey.get(key)!);
-      for (const s of prefixes) for (const m of byKey.get(s)!) hits.add(m);
-      out.push({ start, end, hits: [...hits] });
-    }
+  let lastKey = "";
+  let lastEnd = 0;
+  for (const { key, start, end } of found) {
+    if (key !== lastKey) { lastKey = key; lastEnd = 0; }
+    if (start < lastEnd) continue; // a regex's matchAll never overlapped its own matches
+    lastEnd = end;
+    // Inside a longer name's span: that match already mentioned this name (as a word-boundary prefix) or it isn't one.
+    if (consumed.subarray(start, end).some((c) => c === 1)) continue;
+    const inner = key.indexOf("@"); // legacy: consume only up to a stored name's inner "@"
+    consumed.fill(1, start, inner >= 0 ? start + 1 + inner : end);
+    const hits = new Set<T>(byKey.get(key)!);
+    for (const s of wordPrefixes(root, key)) for (const m of byKey.get(s)!) hits.add(m);
+    out.push({ start, end, hits: [...hits] });
+  }
+  return out;
+}
+
+/** The names that are word-boundary prefixes of `key` (names.ts isWordPrefix): the keys met walking the trie along it. */
+function wordPrefixes(root: TrieNode, key: string): string[] {
+  const out: string[] = [];
+  let node: TrieNode | undefined = root;
+  for (let i = 0; i < key.length - 1 && node; i++) {
+    node = node.next.get(key[i]);
+    if (node?.key !== undefined && isWordPrefix(node.key, key)) out.push(node.key);
   }
   return out;
 }
@@ -106,9 +150,11 @@ export function findMentions<T extends Mentionable>(body: string, members: T[]):
   return members.filter((m) => hits.has(m));
 }
 
+// B-15: one Segmenter for the module (it holds no state between segment() calls), not a new one per body.
+const SEGMENTER = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 const graphemes: ((s: string) => Iterable<{ segment: string; index: number }>) =
-  typeof Intl !== "undefined" && "Segmenter" in Intl
-    ? (s) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)
+  SEGMENTER
+    ? (s) => SEGMENTER.segment(s)
     : (s) => {
         const out: { segment: string; index: number }[] = [];
         let i = 0;

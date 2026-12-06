@@ -357,13 +357,14 @@ export async function addNote(ctx: Ctx, actor: Actor, wid: string, rawN: string,
   const v = await versionOf(ctx.db, pre.work, rawN);
   if (isAuthorSide(pre.work, actor)) throw new HttpError(403, S.ownWork);
   await mayWrite(ctx, actor, pre);
-  const block = typeof req.block === "string" ? req.block.trim().toLowerCase() : "";
-  if (!paragraphIds(v.body).includes(block)) throw new HttpError(400, S.blockUnknown);
-  const body = textOf(req.body, LIBRARY_LIMITS.noteMax, S.noteEmpty, S.marginNoteLong);
-  const author = workAuthor(pre.work);
+  // Security review B-01: the note is counted before the version's body is split (a refused note is refunded below).
   const slot: Slot = noteSlot(ctx, actor);
   let out: Written<NoteRow>;
+  const author = workAuthor(pre.work);
   try {
+    const block = typeof req.block === "string" ? req.block.trim().toLowerCase() : "";
+    if (!paragraphIds(v.body).includes(block)) throw new HttpError(400, S.blockUnknown);
+    const body = textOf(req.body, LIBRARY_LIMITS.noteMax, S.noteEmpty, S.marginNoteLong);
     out = await ctx.db.transaction(async (tx) => {
       const { found, setting } = await lockFor(ctx, tx, actor, wid, pre.work.stage === "room" ? pre.work.roomId : null, [author]);
       const w = found.work;

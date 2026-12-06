@@ -13,10 +13,16 @@
 // How to tell it works: e2e/arena.mjs (real API and mock, 344 to 1440 px, 44 px controls on a phone, keyboard alone;
 // the Cairn Field picked at START and its name on the board at 1440 and 390); e2e/art.mjs (the cover at 1440, none at
 // 390).
+// Arena v2 (2026-12-06, the owner: "every class have some special abilities... at least two more classes up ASAP"):
+// six hero cards (the Alchemist and the Ranger joined), each card naming its abilities; on my turn one button an ability
+// and target (as ATTACK's), the BONUS actions in their own row (a bonus doesn't end the turn), what is cooling down
+// greyed with its turns left; the unit list shows each unit's effects. The rules and the lists are the shared engine's
+// (legalFor's `abilities`, unitKit); this page only draws them.
 // What makes it stale: an editor or a level shelf, campaigns, T2b's table panel (seats and the GM seat), T5.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  ARENA_COLOURS, ARENA_MAPS, ARENA_SPRITES, PALETTE, UNIT_STATS, isActive, isArenaMapKey, type ArenaMapKey, type HeroKind, type Room,
+  ARENA_ABILITIES, ARENA_COLOURS, ARENA_EFFECTS, ARENA_LIMITS, ARENA_MAPS, ARENA_SPRITES, HERO_CLASSES, PALETTE, UNIT_STATS, isActive,
+  isArenaMapKey, unitKit, type ArenaAbilityOption, type ArenaMapKey, type HeroKind, type Room,
   type RoomMember, type SeatMember, type TableView,
 } from "@commons/shared";
 import { api } from "../api/client";
@@ -26,7 +32,12 @@ import { MapPicker } from "./MapPicker"; // the five maps (2026-12-05, the arena
 import {
   HERO_CARDS, canEnd, canStart, lastWords, myOptions, myUnit, pickedMap, summaryOf, turnStrip, unitLabel, type PlayerName,
 } from "./arena-model";
+import { finaleFor, readReducedMotion } from "./arena-anim";
+import { browserStore } from "../games/view-pref";
 import "./Arena.css";
+
+/** The longest the finished arena's board waits for its last blow before the summary (card #23 (4)). */
+export const FINALE_MAX_MS = 4000;
 
 /** A sprite as a small inline SVG (the cards, the unit list). */
 export function SpriteIcon({ rows, size = 32, label }: { rows: readonly string[]; size?: number; label?: string }) {
@@ -72,9 +83,53 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
   const [name, setName] = useState("");
   const [pick, setPick] = useState<HeroKind>();
   const [healing, setHealing] = useState(false);
+  // Card #24 (Ziggy's review): an area ability is AIMED: pick its centre (on the map or from the list), see who it would
+  // catch, then CONFIRM. Kept with the turn number it was started on, so a new turn drops it.
+  const [aim, setAim] = useState<{ key: string; turn: number; centre?: number }>();
   const [askEnd, setAskEnd] = useState(false);
   const [mapPick, setMapPick] = useState<ArenaMapKey>();
   const player = playerNames(members);
+  // Card #23 (4): an arena that ends LIVE keeps its board up for the last blow (the same ArenaBoard, still mounted), then
+  // the summary; a reconnect into a finished arena, the same view again, or reduced motion: the summary at once.
+  const view = table?.arena;
+  const [seen, setSeen] = useState<{ id: string; status: string }>();
+  const [finale, setFinale] = useState<string>();
+  const paneRef = useRef<HTMLDivElement>(null);
+  if (view && (seen?.id !== view.id || seen?.status !== view.status)) {
+    const reduce = readReducedMotion(browserStore(), typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (finaleFor(seen, view, reduce)) setFinale(view.id);
+    else if (view.status === "playing" || seen?.id !== view.id) setFinale(undefined);
+    setSeen({ id: view.id, status: view.status });
+  }
+  const holding = !!view && finale === view.id && view.status !== "playing";
+  useEffect(() => {
+    if (!holding) return;
+    const end = () => setFinale(undefined);
+    const t = setTimeout(end, FINALE_MAX_MS);
+    // Any key or press skips to the summary.
+    const skip = () => end();
+    document.addEventListener("keydown", skip);
+    document.addEventListener("pointerdown", skip);
+    return () => { clearTimeout(t); document.removeEventListener("keydown", skip); document.removeEventListener("pointerdown", skip); };
+  }, [holding]);
+
+  /**
+   * After an action pressed from the menu (2026-12-06, arena-anim-areaheal-390.png): on a phone the menu sits under the
+   * board, so the pane is scrolled to the button and the board mostly above the pane's top, and the action plays out of
+   * sight. When less than 60% of the board is inside the pane, bring it back, centred (at once under reduced motion).
+   */
+  function boardIntoView() {
+    const pane = paneRef.current?.closest<HTMLElement>(".arena-pane") ?? paneRef.current?.parentElement;
+    const board = paneRef.current?.querySelector<HTMLElement>(".arena3d, .hexmap-box");
+    if (!pane || !board) return;
+    const p = pane.getBoundingClientRect();
+    const b = board.getBoundingClientRect();
+    const top = Math.max(p.top, 0), bottom = Math.min(p.bottom, window.innerHeight || p.bottom);
+    const inView = Math.max(0, Math.min(b.bottom, bottom) - Math.max(b.top, top));
+    if (b.height <= 0 || inView / Math.min(b.height, Math.max(1, bottom - top)) >= 0.6) return;
+    const reduce = readReducedMotion(browserStore(), typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    board.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+  }
 
   if (!table) {
     return (
@@ -95,6 +150,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
     try {
       take(await call());
       setHealing(false);
+      setAim(undefined);
     } catch (e) {
       setError(said(e));
       if (e instanceof ApiRequestError && (e.status === 409 || e.status === 403)) void reload();
@@ -104,18 +160,44 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
   }
 
   // ---------------------------------------------------------------- playing
-  if (arena && playing) {
-    const legal = myOptions(arena, meId);
+  if (arena && (playing || holding)) {
+    const legal = playing ? myOptions(arena, meId) : undefined;
     const mine = myUnit(arena, meId);
-    const turn = arena.turn!;
+    const turn = arena.turn ?? { unit: -1, number: 0, moved: false };
     const holder = arena.units[turn.unit];
     const runsTurns = !legal && holder?.side === "hero" && (table.gm ? table.gm.type === "user" && table.gm.id === meId : room.myRole === "owner" || room.myRole === "mod");
-    const act = (action: "attack" | "heal" | "wait", target?: number) =>
-      run(action, () => api.arenaAct(tid, { action, ...(target !== undefined ? { target } : {}), expectTurn: turn.number }));
+    const act = async (action: string, target?: number) => {
+      await run(action, () => api.arenaAct(tid, { action, ...(target !== undefined ? { target } : {}), expectTurn: turn.number }));
+      boardIntoView();
+    };
     const cleric = mine !== undefined && !!UNIT_STATS[arena.units[mine].kind].heal;
     const author = isArenaMapKey(arena.map) ? ARENA_MAPS[arena.map].author : undefined;
+    /** The area ability being aimed now (this turn's), and its option. */
+    const aiming = aim && legal && aim.turn === turn.number ? legal.abilities.find((a) => a.key === aim.key && a.preview) : undefined;
+    /** One button an ability and target (as ATTACK's); one for an ability that takes none; one AIM button for an area. */
+    const abilityButtons = (a: ArenaAbilityOption, bonus: boolean) => {
+      const title = ARENA_ABILITIES[a.key]?.words;
+      const cls = `btn${bonus ? " btn-ghost" : ""} pix arena-act ability${bonus ? " bonus" : ""}`;
+      if (a.preview) {
+        return [
+          <button key={a.key} type="button" className={`${cls}${aiming?.key === a.key ? " on" : ""}`} title={title} disabled={!!busy}
+            aria-pressed={aiming?.key === a.key} onClick={() => setAim(aiming?.key === a.key ? undefined : { key: a.key, turn: turn.number })}
+            data-act={a.key} data-kind={a.kind} data-aim>
+            {a.name.toUpperCase()}…
+          </button>,
+        ];
+      }
+      if (!a.targets.length) {
+        return [<button key={a.key} type="button" className={cls} title={title} disabled={!!busy} onClick={() => void act(a.key)} data-act={a.key} data-kind={a.kind}>{a.name.toUpperCase()}</button>];
+      }
+      return a.targets.map((t) => (
+        <button key={`${a.key}${t}`} type="button" className={cls} title={title} disabled={!!busy} onClick={() => void act(a.key, t)} data-act={a.key} data-kind={a.kind} data-target={t}>
+          {a.name.toUpperCase()} {t === mine ? "YOURSELF" : unitLabel(arena, t, player, false).toUpperCase()}
+        </button>
+      ));
+    };
     return (
-      <div className="arena-pane-body" data-arena="playing">
+      <div className="arena-pane-body" data-arena={holding ? "finale" : "playing"} ref={paneRef}>
         <h3 className="pix arena-h arena-map-name" data-map={arena.map}>
           {arena.mapName.toUpperCase()}{author && <span className="map-by small"> by {author}</span>}
         </h3>
@@ -125,15 +207,28 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
           {legal && <b className="your-turn">YOUR TURN</b>}
         </p>
         <ArenaBoard
-          arena={arena} legal={legal} player={player} busy={!!busy} healing={healing}
+          arena={arena} legal={aiming && legal ? { ...legal, moves: [], attack: aiming.targets, heal: [] } : legal} player={player} busy={!!busy}
+          healing={!aiming && healing}
           onMove={(q, r) => run("move", () => api.arenaMove(tid, { to: { q, r }, expectTurn: turn.number }))}
-          onTarget={(u) => act(healing ? "heal" : "attack", u)}
+          onTarget={(u) => (aiming ? setAim({ key: aiming.key, turn: turn.number, centre: u }) : act(healing ? "heal" : "attack", u))}
+          finale={holding} onSettled={() => setFinale(undefined)}
         />
         {error && <p className="form-error arena-error" role="alert">{error}</p>}
-        {legal ? (
+        {!holding && legal && aiming && (
+          <AimPanel arena={arena} option={aiming} centre={aim?.centre} mine={mine} player={player} busy={!!busy}
+            onCentre={(c) => setAim({ key: aiming.key, turn: turn.number, centre: c })}
+            onConfirm={(c) => void act(aiming.key, c)} onCancel={() => setAim(undefined)} />
+        )}
+        {holding ? (
+          <div className="arena-actions" role="group" aria-label="The last blow" data-finale>
+            <p className="muted small arena-hint">{arena.status === "won" ? "The last blow lands..." : arena.status === "lost" ? "The last hero falls..." : "The arena ends..."}</p>
+            <button type="button" className="btn pix arena-act" onClick={() => setFinale(undefined)} data-act="summary">SEE THE RESULT</button>
+          </div>
+        ) : legal && !aiming ? (
           <div className="arena-actions" role="group" aria-label="Your action">
             <p className="muted small arena-hint">
-              {turn.moved || !legal.moves.length ? "Now act: attack, heal or wait. That ends your turn." : "Move: tap a lit hex (or skip it), then act. The action ends your turn."}
+              {legal.moveKind === "dash" ? "Dash: tap a lit hex for your extra move." : legal.moveKind === "blink" ? "Blink: tap a lit hex to jump there."
+                : turn.moved || !legal.moves.length ? "Now act: attack, an ability, heal or wait. That ends your turn." : "Move: tap a lit hex (or skip it), then act. The action ends your turn."}
             </p>
             {legal.attack.map((t) => (
               <button key={`a${t}`} type="button" className="btn pix arena-act" disabled={!!busy} onClick={() => void act("attack", t)} data-act="attack" data-target={t}>
@@ -150,9 +245,17 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
                 {healing ? "TAP A HERO TO HEAL" : "HEAL ON THE MAP"}
               </button>
             )}
+            {legal.abilities.filter((a) => a.kind === "action").flatMap((a) => abilityButtons(a, false))}
             <button type="button" className="btn btn-ghost pix arena-act" disabled={!!busy} onClick={() => void act("wait")} data-act="wait">WAIT</button>
+            {legal.abilities.some((a) => a.kind === "bonus") && (
+              <div className="arena-bonus" role="group" aria-label="Bonus action (doesn't end your turn)">
+                <span className="pix arena-bonus-tag">BONUS</span>
+                {legal.abilities.filter((a) => a.kind === "bonus").flatMap((a) => abilityButtons(a, true))}
+              </div>
+            )}
+            <Cooling arena={arena} unit={legal.unit} bonusUsed={!legal.bonus} />
           </div>
-        ) : (
+        ) : legal ? null : (
           <div className="arena-actions" role="group" aria-label="The turn">
             <p className="muted small arena-hint">
               {mine === undefined ? "You're watching: your hero isn't in this arena." : !isActive(arena.units[mine]) ? "Your hero is out of this arena." : `Waiting for ${unitLabel(arena, turn.unit, player)}.`}
@@ -212,7 +315,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
       )}
       <div className="arena-intro">
         <h3 className="pix arena-h">THE ARENA</h3>
-        <p className="small muted arena-blurb">1 to 4 heroes against monsters the server plays, on the map you pick. A turn: move, then attack, heal or wait. The server rolls every die. About twenty minutes.</p>
+        <p className="small muted arena-blurb">1 to {ARENA_LIMITS.heroesMax} heroes against monsters the server plays, on the map you pick. A turn: move, a bonus action, then attack, use an ability, heal or wait. Every class has its own abilities. The server rolls every die. About twenty minutes.</p>
       </div>
       <h4 className="pix arena-h4">PICK A MAP</h4>
       <MapPicker value={map} onPick={setMapPick} disabled={!!busy} />
@@ -228,6 +331,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
             <span className="hero-name pix">{c.name.toUpperCase()}</span>
             <span className="hero-role small">{c.role}</span>
             <span className="hero-nums small muted">HP {c.hp} · move {c.speed} · reach {c.reach}</span>
+            <span className="hero-kit small" data-kit={c.kind}>{HERO_CLASSES[c.kind].abilities.map((a) => `${a.name}${a.kind === "bonus" ? " (bonus)" : ""}`).join(" · ")}</span>
           </button>
         ))}
       </div>
@@ -262,7 +366,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
           </button>
           <span className="small muted arena-start-map">on {ARENA_MAPS[map].name}</span>
           {!heroes.length && <span className="small muted">Someone seated needs a hero first.</span>}
-          {heroes.length > 4 && <span className="small muted">The first four seats with a hero play.</span>}
+          {heroes.length > ARENA_LIMITS.heroesMax && <span className="small muted">The first {ARENA_LIMITS.heroesMax} seats with a hero play.</span>}
         </div>
       )}
     </div>
@@ -281,11 +385,68 @@ function UnitList({ table, player }: { table: TableView; player: PlayerName }) {
             <SpriteIcon rows={ARENA_SPRITES[u.kind]} size={20} />
             <span className="unit-name">{unitLabel(a, i, player)}</span>
             <span className="unit-hp small">{u.down ? "down" : u.out ? "left" : `${u.hp}/${max} HP`}</span>
+            {isActive(u) && (u.effects ?? []).map((e) => (
+              <span key={`${e.kind}${e.by}`} className="unit-fx small" data-effect={e.kind} title={ARENA_EFFECTS[e.kind]?.name}>
+                {(ARENA_EFFECTS[e.kind]?.name ?? e.kind).split(" (")[0]}
+              </span>
+            ))}
           </li>
         );
       })}
     </ul>
   );
+}
+
+/**
+ * Card #24: aiming an area ability. Pick its centre (a lit target on the map, or one of these), see every unit it would
+ * catch (heroes marked apart: Fire Flask hits them too), then CONFIRM, or CANCEL back to the menu.
+ */
+function AimPanel({ arena, option, centre, mine, player, busy, onCentre, onConfirm, onCancel }: {
+  arena: NonNullable<TableView["arena"]>; option: ArenaAbilityOption; centre?: number; mine?: number; player: PlayerName; busy: boolean;
+  onCentre: (c: number) => void; onConfirm: (c: number) => void; onCancel: () => void;
+}) {
+  const hit = centre !== undefined ? option.preview?.[centre] ?? [] : undefined;
+  const name = (i: number) => (i === mine ? "you" : unitLabel(arena, i, player, false));
+  const foes = hit?.filter((i) => arena.units[i].side === "monster") ?? [];
+  const friends = hit?.filter((i) => arena.units[i].side === "hero") ?? [];
+  const healing = option.key === "circle";
+  return (
+    <div className="arena-actions arena-aim" role="group" aria-label={`Aim ${option.name}`} data-aiming={option.key}>
+      <p className="muted small arena-hint">
+        {option.name}: pick its centre on the map or below (radius {option.radius}), then CONFIRM.
+      </p>
+      {option.targets.map((t) => (
+        <button key={t} type="button" className={`btn btn-ghost pix arena-act${centre === t ? " on" : ""}`} aria-pressed={centre === t}
+          disabled={busy} onClick={() => onCentre(t)} data-centre={t}>
+          {t === mine ? "ON YOU" : `ON ${unitLabel(arena, t, player, false).toUpperCase()}`}
+        </button>
+      ))}
+      {hit && (
+        <p className="arena-preview small" data-preview aria-live="polite">
+          {hit.length === 0 ? "It would catch nobody." : healing ? <>It would heal: <b>{friends.map(name).join(", ")}</b>.</> : <>
+            It would hit: {foes.length ? <b className="preview-foes">{foes.map(name).join(", ")}</b> : "no monster"}
+            {friends.length > 0 && <> and <b className="preview-friends" data-friends>{friends.map(name).join(", ")} (your side!)</b></>}.
+          </>}
+        </p>
+      )}
+      <button type="button" className="btn pix arena-act" disabled={busy || centre === undefined} onClick={() => centre !== undefined && onConfirm(centre)} data-confirm-area>
+        CONFIRM {option.name.toUpperCase()}
+      </button>
+      <button type="button" className="btn btn-ghost pix arena-act" onClick={onCancel} data-cancel-area>CANCEL</button>
+    </div>
+  );
+}
+
+/** My abilities that can't be used now: cooling down (turns left), used up, or a bonus already spent this turn. */
+function Cooling({ arena, unit, bonusUsed }: { arena: NonNullable<TableView["arena"]>; unit: number; bonusUsed: boolean }) {
+  const waits = unitKit(arena.units[unit]).flatMap((k) => {
+    if (k.usesLeft === 0) return [`${k.name}: used up`];
+    if (k.cooldown) return [`${k.name}: ready in ${k.cooldown} ${k.cooldown === 1 ? "turn" : "turns"}`];
+    if (k.kind === "bonus" && bonusUsed) return [`${k.name}: bonus used this turn`];
+    return [];
+  });
+  if (!waits.length) return null;
+  return <p className="muted small arena-cooling" data-cooling>{waits.join(" · ")}</p>;
 }
 
 function LastRolls({ table }: { table: TableView }) {

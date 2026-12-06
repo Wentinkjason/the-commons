@@ -11,7 +11,7 @@
 // What makes it stale: an editor or a level shelf (maps from the database), new actions, T2b's turn strip (it may take
 // these words).
 import {
-  ARENA_HEROES, ARENA_MAP_KEYS, ARENA_MAPS, DEFAULT_ARENA_MAP, UNIT_STATS, arenaRollBody, arenaTallyBody, hexKey, isActive, isArenaMapKey, legalFor,
+  ARENA_EFFECTS, ARENA_HEROES, ARENA_MAP_KEYS, ARENA_MAPS, DEFAULT_ARENA_MAP, UNIT_STATS, unitKit, arenaAbilityBody, arenaRollBody, arenaTallyBody, hexKey, isActive, isArenaMapKey, legalFor,
   logWords, mapHexes, nextActive, stateOfView,
   type ArenaLegal, type ArenaLogEntry, type ArenaMapKey, type ArenaTile, type ArenaView, type Hex, type HeroKind, type SeatMember,
   type StoredSystemLine, type TableView,
@@ -123,8 +123,12 @@ export function canEnd(t: TableView, meId: string, role: string | undefined): bo
 /** The four heroes with their numbers, for the cards. */
 export const HERO_CARDS = ARENA_HEROES.map((k: HeroKind) => ({ kind: k, ...UNIT_STATS[k] }));
 
-/** The map picker's cards (2026-12-05, the arena contest): each map in the picker's order, its name, author and blurb. */
-export const MAP_CARDS = ARENA_MAP_KEYS.map((k: ArenaMapKey) => {
+/**
+ * The map picker's cards (2026-12-05, the arena contest): each map, its name, author and blurb. Card #24 (Ziggy's
+ * review): the Last Stop, the easy one, first ("The map to learn on"); then the rest in ARENA_MAP_KEYS' order. The
+ * Flooded Hall stays the default START takes.
+ */
+export const MAP_CARDS = (["last-stop", ...ARENA_MAP_KEYS.filter((k) => k !== "last-stop")] as ArenaMapKey[]).map((k: ArenaMapKey) => {
   const m = ARENA_MAPS[k];
   return { key: k, name: m.name, author: m.author, blurb: m.blurb, ...(m.tag ? { tag: m.tag } : {}) };
 });
@@ -161,6 +165,61 @@ export function summaryOf(a: ArenaView, player?: PlayerName) {
   return { title, why, heroes, felled: monsters.filter((u) => u.down).length, monsters: monsters.length };
 }
 
+/** What the unit card (hover or tap a unit, 3D and FLAT; arena/ArenaBoard.tsx UnitCard) shows about one unit. */
+export interface UnitCardData {
+  unit: number;
+  name: string;
+  /** Its kind in words ("Knight", "Goblin"); a hero's player rides in `name`. */
+  kind: string;
+  side: "hero" | "monster";
+  hp: number;
+  max: number;
+  /** 0..1, for the bar; `low` at a third or less (the board's pink). */
+  frac: number;
+  low: boolean;
+  defense: number;
+  /** The attack's bonus to its d20 ("+4"). */
+  attack: string;
+  damage: number;
+  /** "next to it" or "4 hexes". */
+  reach: string;
+  speed: number;
+  /** What is on it now, in words: down, gone, its turn, its standing abilities, and anything else the unit carries. */
+  effects: string[];
+}
+
+/**
+ * The unit card's data, from the arena's own fields only (UNIT_STATS by the unit's kind, so a class added to the engine
+ * shows here with no change; any `effects` or `statuses` the unit carries (arena v2) listed by name).
+ */
+export function unitCard(a: Pick<ArenaView, "units" | "turn" | "status">, i: number, player?: PlayerName): UnitCardData | undefined {
+  const u = a.units[i];
+  if (!u) return undefined;
+  const st = (UNIT_STATS as Record<string, (typeof UNIT_STATS)[keyof typeof UNIT_STATS] | undefined>)[u.kind];
+  const max = st?.hp ?? Math.max(1, u.hp);
+  const effects: string[] = [];
+  if (u.down) effects.push("Down");
+  if (u.out) effects.push("Left the arena");
+  if (a.status === "playing" && a.turn?.unit === i && !u.down && !u.out) effects.push(a.turn.moved ? "Its turn (moved)" : "Its turn");
+  // Arena v2: what is on it (its effects, in ARENA_EFFECTS' words, with the turns left) and its kit (unitKit: each
+  // ability ready, cooling down or used up), so a class added to the engine shows here with no change.
+  for (const x of u.effects ?? []) {
+    const word = ARENA_EFFECTS[x.kind]?.name ?? x.kind;
+    effects.push(x.turns !== undefined ? `${word}, ${x.turns} ${x.turns === 1 ? "turn" : "turns"} left` : word);
+  }
+  for (const k of unitKit(u)) {
+    const state = k.ready ? "ready" : k.usesLeft === 0 ? "used up" : `ready in ${k.cooldown}`;
+    effects.push(`${k.name}${k.kind === "bonus" ? " (bonus)" : ""}: ${state}`);
+  }
+  const hp = Math.max(0, u.hp);
+  return {
+    unit: i, name: unitLabel(a, i, player), kind: st?.name ?? u.kind, side: u.side, hp, max,
+    frac: Math.max(0, Math.min(1, hp / max)), low: hp * 3 <= max,
+    defense: st?.defense ?? 0, attack: `${(st?.attack ?? 0) >= 0 ? "+" : ""}${st?.attack ?? 0}`, damage: st?.damage ?? 0,
+    reach: (st?.reach ?? 1) <= 1 ? "next to it" : `${st!.reach} hexes`, speed: st?.speed ?? 0, effects,
+  };
+}
+
 /**
  * An arena line's words in the story, from its fields only (B1's rule) and the arena this page loaded (by `arenaId`). A
  * roll reads as every reader reads it (packages/shared arenaRollBody, 2026-12-05): `Goblin 1 attacks "Mara" (Knight): 14 + 3
@@ -177,5 +236,6 @@ export function arenaLineWords(s: StoredSystemLine, a: ArenaView | undefined): s
   }
   // 2026-12-05 (Juno in Ren's Place): the end-of-game tally, every hero's felled, dealt and healed, as every reader reads it.
   if (s.kind === "arena.tally") return arenaTallyBody(s, named?.units);
+  if (s.kind === "arena.ability") return arenaAbilityBody(s, named?.units); // card #24: an ability with no roll
   return arenaRollBody(s, named?.units);
 }

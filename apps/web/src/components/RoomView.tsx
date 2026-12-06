@@ -20,7 +20,7 @@
 // PHASE3-SPEC M1 (2026-12-05): + INVITE moved to InviteButton.tsx and says what a new link will be (7 days, 25 uses)
 // before MAKE LINK makes it; the ⚙ / ⋯ menus hold INVITES… (RoomInvites.tsx: the room's links with REVOKE).
 import type { Room, RoomMember } from "@commons/shared";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DmTitle } from "./DmList";
 import { NotificationBell } from "./NotificationBell";
 import { RoomMenu } from "./RoomDelete";
@@ -42,6 +42,7 @@ import { ArenaPanel, playerNames } from "../arena/ArenaPanel";
 import { ArenaContext } from "../arena/ArenaLine";
 import { turnStrip } from "../arena/arena-model";
 import { useTable } from "../arena/use-table";
+import { rememberArena, remembersArena } from "../arena/table-memory"; // ticket d-20261205-164250
 import { InviteButton } from "./InviteButton"; // PHASE3-SPEC M1 (2026-12-05): its own file
 
 export interface RoomViewProps {
@@ -142,6 +143,8 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
  * at a time, the switch choosing, ARENA first while one plays. The STORY carries the turn strip; tapping it opens ARENA.
  * While the table's view is loading (2026-12-05) the bar holds its place with an unseen switch of the same size, the
  * STORY showing meanwhile (e2e/arena.mjs: the bar is there from the first look and doesn't move when a slow view lands).
+ * A table this browser has seen with an arena (arena/table-memory.ts; ticket d-20261205-164250, 2026-12-06) loads in
+ * the side-by-side layout from 1280, so the STORY's box doesn't move when the view lands (arena.mjs step 2d at 1440).
  */
 function TableSplit({ room, members, meId, t, children }: {
   room: Room; members: RoomMember[]; meId: string; t: ReturnType<typeof useTable>; children: ReactNode;
@@ -154,12 +157,18 @@ function TableSplit({ room, members, meId, t, children }: {
   // its place with an unseen switch of the same size, so nothing under it moves when the view lands; the STORY shows and
   // takes messages meanwhile, as before (holding it back too hid the composer from a person, and from tabletop.mjs).
   const loading = !t.table && !t.error;
+  // Ticket d-20261205-164250 (2026-12-06): a table this browser has seen with an arena is drawn in that layout while its
+  // view loads (from 1280: no bar, the ARENA's pane loading beside the STORY), so the STORY doesn't jump to its column
+  // when the view lands. The STORY is still the one view shown below 1280 meanwhile.
+  const remembered = useMemo(() => remembersArena(room.tableId), [room.tableId]);
+  useEffect(() => { if (hasArena && room.tableId) rememberArena(room.tableId); }, [hasArena, room.tableId]);
+  const arenaLive = hasArena || (loading && remembered);
   const [chosen, setChosen] = useState<"arena" | "story">();
   const view = chosen ?? (hasArena ? "arena" : "story");
   const player = playerNames(members);
   return (
     <ArenaContext.Provider value={t.table?.arena}>
-      <div className={`table-bar${hasArena ? " arena-live" : ""}${loading ? " is-loading" : ""}`}>
+      <div className={`table-bar${arenaLive ? " arena-live" : ""}${loading ? " is-loading" : ""}`}>
         {loading ? (
           <div className="table-switch is-loading" aria-hidden="true" data-switch="loading"><span /><span /></div>
         ) : (
@@ -175,7 +184,7 @@ function TableSplit({ room, members, meId, t, children }: {
           </button>
         )}
       </div>
-      <div className={`table-split show-${view}${hasArena ? " arena-live" : ""}`}>
+      <div className={`table-split show-${view}${arenaLive ? " arena-live" : ""}`}>
         <div className="arena-pane" aria-label="The arena">
           <ArenaPanel room={room} table={t.table} take={t.take} reload={t.reload} meId={meId} members={members} loadError={t.error} />
         </div>

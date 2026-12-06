@@ -137,10 +137,12 @@ describe("the widened field model (T1a)", () => {
       felled: "ints", dealt: "ints", healed: "ints",
       // POLLS (2026-12-05): poll.created's poll (polls.test.ts).
       pollId: "id",
+      // Arena v2 (2026-12-06): a roll's ability, one word from the classes' ability keys (arena-v2.test.ts).
+      ability: "word",
     });
     // T2a: table.turn's assignee (an NPC's turn names nobody). dice.rolled keeps its three (a roll happens only in its
     // table's own room since SPACES-SPEC TT1, so no tableId); T3 adds `check`. 2026-12-05: arena.roll's `damage` (a hit's,
     // and absent on lines from before it was kept).
-    expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({ "table.turn": ["assignee"], "arena.roll": ["versus", "damage"] });
+    expect(SYSTEM_LINE_OPTIONAL_FIELDS).toEqual({ "table.turn": ["assignee"], "arena.roll": ["versus", "damage", "ability"], "arena.ability": ["target"] }); // card #24 // arena v2: a roll's ability
   });
 });

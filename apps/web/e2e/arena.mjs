@@ -4,9 +4,9 @@
 // 1. Avery (1440 x 900, a mouse) makes a table and invites Blake (390 x 844, a touch phone); Avery's agents Bolt and
 //    Juno join the room and, each by its own key over MCP, take a seat and pick the rogue and the cleric (take_seat,
 //    choose_hero), so all four heroes play.
-// 2. On the table's page each person opens ARENA, types a character's name, picks a hero card (Avery the knight, Blake
-//    the wizard) and TAKES A SEAT; each sees the other's seat appear live. The MAP picker (2026-12-05, the arena
-//    contest): five cards, the Flooded Hall picked first, the Last Stop's alone tagged GOOD FIRST MAP (Scout's word),
+// 2. On the table's page each person opens ARENA, types a character's name, picks a hero card (arena v2, 2026-12-06:
+//    Avery the Alchemist, Blake the Ranger, the two new classes) and TAKES A SEAT; each sees the other's seat appear live. The MAP picker (2026-12-05, the arena
+//    contest): five cards, the Flooded Hall picked first, the Last Stop's (first since card #24) alone tagged THE MAP TO LEARN ON,
 //    each 44 px or more on the phone; Avery picks the Cairn Field
 //    by keyboard, Blake by tap (shots arena-maps-1440.png, arena-maps-390.png). Avery presses START THE ARENA: both pages
 //    draw the Cairn Field's hex map, its name over the board ("THE CAIRN FIELD by Ren", at 1440 and 390) and the turn
@@ -17,7 +17,8 @@
 //    stays FLAT after a reload. Nothing moves, so Avery's board draws no frame in a second (render on demand).
 //    2d. The table's view held back 5 s, past the load screen (rule 5, the polish ticket): the ARENA | STORY bar is
 //    there in every frame with the header, its place held while the view loads, the STORY showing meanwhile; at 390 its
-//    box never moves (RoomView.tsx TableSplit).
+//    box never moves (RoomView.tsx TableSplit); at 1440 (ticket d-20261205-164250) the page draws the playing arena's
+//    layout from the first frame (no bar, the ARENA's pane loading beside the STORY), so the STORY's box never moves.
 // 3. At 344, 390, 768, 1024 and 1440 px (Avery's page, the arena playing), FLAT and 3D: no sideways page scroll, the map
 //    inside its box (FLAT: hexes at least 45 px across at the phone widths; 3D: the canvas inside the window, drawn),
 //    every arena control 44 px tall (3D | FLAT included); shots docs/mockups/arena-<width>.png (FLAT).
@@ -28,7 +29,13 @@
 //    flat twin does, and each lit hex and target is the same hex and the same unit in 3D and FLAT (Scout's acceptance
 //    test). Once: a lit hex with a figure drawn in front of it is clicked AT a pixel of that figure and the move lands
 //    (rule 2, review card #4's lesson); once: the camera turned by a drag, then FLAT and back to 3D, keeps every unit on
-//    its hex and every lit hex lit. The other person's page shows the move live. Bolt and Juno play by text: get_arena's
+//    its hex and every lit hex lit. Arena v2 (2026-12-06): once Blake (the Ranger, 390) uses a BONUS action from its
+//    row (MARK TARGET on a monster: the mark is on that unit, the turn stays his, the menu says the bonus is used; shot
+//    docs/mockups/arena-v2-390.png) and then acts as before; once Avery (the Alchemist, 1440) uses a special ability,
+//    ELIXIR on a hero (shot arena-v2-1440.png first, the menu with her abilities), which ends her turn and is in the log.
+//    Card #24: before it, she AIMS a Fire Flask: one FIRE FLASK… button, then a centre picked, the preview naming who it
+//    would catch (her own side marked apart), shot arena-v2-aim-1440.png, then CANCEL back to the menu. After the game the
+//    story holds the arena.ability line of Blake's MARK TARGET (an ability that rolls nothing says so in the room). The other person's page shows the move live. Bolt and Juno play by text: get_arena's
 //    `text` and `legal`, then arena_move to one of `legal.moves` and arena_act. The monsters move by themselves between
 //    heroes, the rolls land as arena.roll lines in the STORY, and the game ends won or lost: the summary on both pages
 //    and an arena.ended line, then (2026-12-05, Juno in Ren's Place) the arena.tally line naming every hero with its
@@ -417,7 +424,7 @@ async function realFlow({ base, apiBase }) {
   log(`1: Avery made "${tableName}" (${tid}) and invited Blake; her agents Bolt and Juno took seats and picked the rogue and the cleric over MCP (take_seat, choose_hero)`);
 
   // 2. Seats with heroes from the page; START.
-  for (const [P, name, hero] of [[A, "Mara", "knight"], [B, "Pip", "wizard"]]) {
+  for (const [P, name, hero] of [[A, "Mara", "alchemist"], [B, "Pip", "ranger"]]) {
     await gotoReady(P.page, `${base}/tabletop/${tid}`);
     await P.page.waitForSelector(".table-bar .table-switch button");
     await P.page.evaluate(() => { window.__noReload = true; });
@@ -429,7 +436,7 @@ async function realFlow({ base, apiBase }) {
     await clickText(P.page, ".arena-seat button", "TAKE A SEAT");
     await P.page.waitForFunction((n) => [...document.querySelectorAll(".arena-seats li")].some((li) => li.textContent.includes(n)), { timeout: T }, name);
   }
-  await A.page.waitForFunction(() => [...document.querySelectorAll(".arena-seats li")].some((li) => li.textContent.includes("Pip") && li.textContent.includes("Wizard")), { timeout: T });
+  await A.page.waitForFunction(() => [...document.querySelectorAll(".arena-seats li")].some((li) => li.textContent.includes("Pip") && li.textContent.includes("Ranger")), { timeout: T });
   await A.page.screenshot({ path: join(outDir, "arena-lobby-1440.png") });
   await B.page.screenshot({ path: join(outDir, "arena-lobby-390.png") });
 
@@ -439,14 +446,15 @@ async function realFlow({ base, apiBase }) {
   for (const P of [A, B]) {
     await P.page.waitForSelector(".map-cards .map-card", { visible: true });
     const cards = await P.page.$$eval(".map-card", (els) => els.map((e) => [e.dataset.map, e.getAttribute("aria-pressed")]));
-    if (JSON.stringify(cards) !== JSON.stringify([["flooded-hall", "true"], ["cairn-field", "false"], ["last-stop", "false"], ["bellfounders-floor", "false"], ["ashen-stacks", "false"]])) {
+    // Card #24: the Last Stop's card first (the map to learn on); the Flooded Hall still the one picked (the default).
+    if (JSON.stringify(cards) !== JSON.stringify([["last-stop", "false"], ["flooded-hall", "true"], ["cairn-field", "false"], ["bellfounders-floor", "false"], ["ashen-stacks", "false"]])) {
       throw new Error(`${P.label}'s map cards: ${JSON.stringify(cards)}`);
     }
     const byRen = await P.page.$eval('.map-card[data-map="cairn-field"]', (e) => [e.getAttribute("aria-label"), e.querySelector(".map-by")?.textContent, !!e.querySelector("svg.map-thumb polygon")]);
     if (byRen[0] !== "The Cairn Field, by Ren" || byRen[1] !== "by Ren" || !byRen[2]) throw new Error(`${P.label}'s Cairn Field card: ${JSON.stringify(byRen)}`);
-    // Scout's Last Stop is the gentle one on purpose: its card alone says GOOD FIRST MAP, drawn on the card.
+    // Scout's Last Stop is the gentle one on purpose: its card alone says THE MAP TO LEARN ON, and it comes first (card #24).
     const tags = await P.page.$$eval(".map-card .map-tag", (els) => els.filter((e) => e.getClientRects().length).map((e) => [e.closest(".map-card").dataset.map, e.textContent]));
-    if (JSON.stringify(tags) !== JSON.stringify([["last-stop", "GOOD FIRST MAP"]])) throw new Error(`${P.label}'s map tags: ${JSON.stringify(tags)}`);
+    if (JSON.stringify(tags) !== JSON.stringify([["last-stop", "THE MAP TO LEARN ON"]])) throw new Error(`${P.label}'s map tags: ${JSON.stringify(tags)}`);
   }
   if ((await tall(B.page, ".map-card", 44, "390 map cards")) !== 5) throw new Error("Blake's page: not five map cards to measure");
   await A.page.$eval('.map-card[data-map="cairn-field"]', (el) => el.focus());
@@ -461,7 +469,7 @@ async function realFlow({ base, apiBase }) {
   await sleep(300);
   await A.page.screenshot({ path: join(outDir, "arena-maps-1440.png") });
   await B.page.screenshot({ path: join(outDir, "arena-maps-390.png") });
-  log("2b: the map picker: five cards on both pages (the Flooded Hall picked first, the Last Stop's alone tagged GOOD FIRST MAP, each card 44 px or more on the phone); Avery picked the Cairn Field by keyboard, Blake by tap");
+  log("2b: the map picker: five cards on both pages (the Flooded Hall picked first, the Last Stop's card first and alone tagged THE MAP TO LEARN ON, each card 44 px or more on the phone); Avery picked the Cairn Field by keyboard, Blake by tap");
 
   await A.page.click(".arena-start button[data-start]");
   for (const P of [A, B]) {
@@ -479,7 +487,7 @@ async function realFlow({ base, apiBase }) {
   if (startedOn.arena.units.filter((u) => u.side === "hero").length !== 4) throw new Error(`not four heroes: ${JSON.stringify(startedOn.arena.units.map((u) => u.kind))}`);
   const strip = await B.page.$eval(".arena-strip", (e) => [...e.children].filter((c) => getComputedStyle(c).display !== "none").map((c) => c.textContent).join(" "));
   if (!/NOW:/.test(strip)) throw new Error(`Blake's turn strip: ${strip}`);
-  log(`2: Avery (knight) and Blake (wizard, on the phone) took seats from the hero cards, each seeing the other's live; START on the Cairn Field drew its map on both pages with no reload, "THE CAIRN FIELD by Ren" over the board at 1440 and 390 (the API's arena and its text board say so too); four heroes; Blake's strip: "${strip.trim()}"`);
+  log(`2: Avery (alchemist) and Blake (ranger, on the phone) took seats from the hero cards, each seeing the other's live; START on the Cairn Field drew its map on both pages with no reload, "THE CAIRN FIELD by Ren" over the board at 1440 and 390 (the API's arena and its text board say so too); four heroes; Blake's strip: "${strip.trim()}"`);
 
   // 2c. 3D first on both pages, every unit standing; Blake picks FLAT, and it stays FLAT after a reload. Nothing moves:
   // no frame on Avery's board for a second.
@@ -505,8 +513,10 @@ async function realFlow({ base, apiBase }) {
   // 2d. Rule 5 (2026-12-05, the polish ticket: the ARENA | STORY switch popped in ~1.5 s late at 1440): GET /tables/:tid
   // held back 5 s, past the load screen's 4 s cap, so it lands after the page shows. The bar is on the page in every frame
   // the header is (once the load screen has gone), the switch's place held by an unseen one while the view loads, and the
-  // STORY shows meanwhile (the chat isn't held back); at 390 the bar's box never moves. (At 1440 a playing arena sits
-  // beside the STORY with no bar, as before: there the check is that the bar never popped in late.)
+  // STORY shows meanwhile (the chat isn't held back); at 390 the bar's box never moves. At 1440 (ticket d-20261205-164250,
+  // 2026-12-06) a playing arena sits beside the STORY with no bar; this page has seen that table's arena, so it draws
+  // that layout from the first frame (the bar unseen, the ARENA's pane loading beside the STORY): the bar's display and
+  // the STORY's box never change when the view lands.
   const HOLD_MS = 5000;
   for (const [label, viewport] of [["390", { width: 390, height: 844, isMobile: true, hasTouch: true }], ["1440", { width: 1440, height: 900 }]]) {
     const page = A.page;
@@ -527,7 +537,9 @@ async function realFlow({ base, apiBase }) {
         const loading = !!document.querySelector(".table-bar.is-loading");
         const shown = [...document.querySelectorAll(".table-split > .arena-pane, .table-split > .story-pane")]
           .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").map((e) => e.className);
-        if (head && !document.querySelector(".loadscreen")) window.__barLog.push({ t: Math.round(performance.now() - t0), bar: !!bar, top: r?.top, h: r?.height, display: bar ? getComputedStyle(bar).display : "none", loading, shown });
+        const sr = document.querySelector(".table-split > .story-pane")?.getBoundingClientRect();
+        const story = sr ? { l: sr.left, t: sr.top, w: sr.width } : undefined;
+        if (head && !document.querySelector(".loadscreen")) window.__barLog.push({ t: Math.round(performance.now() - t0), bar: !!bar, top: r?.top, h: r?.height, display: bar ? getComputedStyle(bar).display : "none", loading, shown, story });
         if (performance.now() - t0 < 10000) requestAnimationFrame(look);
       };
       requestAnimationFrame(look);
@@ -543,16 +555,20 @@ async function realFlow({ base, apiBase }) {
     if (!during.length || !after.length) throw new Error(`2d ${label}: the view didn't load late after the load screen, or never landed (${during.length} frames loading, ${after.length} after)`);
     const noBar = barLog.find((e) => !e.bar);
     if (noBar) throw new Error(`2d ${label}: a frame with the header and no bar (the switch popping in late): ${JSON.stringify(noBar)}`);
-    const held = during.find((e) => e.display === "none" || Math.abs(e.h - after[after.length - 1].h) > 0.5 && after[after.length - 1].display !== "none");
-    if (held) throw new Error(`2d ${label}: the bar wasn't holding its place while the view loaded: ${JSON.stringify(held)}`);
+    const last = after[after.length - 1];
+    const held = during.find((e) => e.display !== last.display || last.display !== "none" && Math.abs(e.h - last.h) > 0.5);
+    if (held) throw new Error(`2d ${label}: the bar wasn't holding its final place while the view loaded: ${JSON.stringify(held)} vs ${JSON.stringify(last)}`);
     const noStory = during.find((e) => !e.shown.some((c) => c.includes("story-pane")));
     if (noStory) throw new Error(`2d ${label}: the STORY wasn't shown while the view loaded: ${JSON.stringify(noStory)}`);
-    const last = after[after.length - 1];
     if (label === "390") {
       const moved = barLog.filter((e) => Math.abs(e.top - last.top) > 0.5 || Math.abs(e.h - last.h) > 0.5);
       if (moved.length) throw new Error(`2d 390: the bar moved while the view loaded: ${JSON.stringify(moved[0])} vs ${JSON.stringify(last)}`);
+    } else {
+      // 1440: the STORY's box (left, top, width) in every frame is the one it has once the view has landed.
+      const moved = barLog.filter((e) => !e.story || ["l", "t", "w"].some((k) => Math.abs(e.story[k] - last.story[k]) > 0.5));
+      if (moved.length) throw new Error(`2d 1440: the STORY moved when the view landed: ${JSON.stringify(moved[0])} vs ${JSON.stringify(last)}`);
     }
-    log(`2d (${label}): GET /tables/${tid} held ${HOLD_MS / 1000} s: the bar in every frame with the header (${during.length} frames while the view loaded, the switch's place held, the STORY showing)${label === "390" ? ", its box never moved" : ""}; once the view landed: ${last.display === "none" ? "no bar (a playing arena beside the STORY from 1280)" : "the bar"} and ${last.shown.join(" + ")}`);
+    log(`2d (${label}): GET /tables/${tid} held ${HOLD_MS / 1000} s: the bar in every frame with the header (${during.length} frames while the view loaded, its final place held, the STORY showing), ${label === "390" ? "its box never moved" : "the STORY's box never moved"}; once the view landed: ${last.display === "none" ? "no bar (a playing arena beside the STORY from 1280)" : "the bar"} and ${last.shown.join(" + ")}`);
   }
   await A.page.setViewport({ width: 1440, height: 900 });
   await showArena(A.page);
@@ -603,6 +619,8 @@ async function realFlow({ base, apiBase }) {
   let targetChecks = 0;
   let covered;
   let scoutDone = false;
+  let bonusCast = false; // arena v2: Blake's MARK TARGET from the BONUS row
+  let specialCast = false; // arena v2: Avery's ELIXIR
   const monsterHexes = (arena) => arena.units.filter((u) => u.side === "monster" && !u.down).map((u) => `${u.q},${u.r}`).join("|");
   for (let guard = 0; r.arena.status === "playing"; guard++) {
     if (guard > 300) throw new Error("the game didn't end in 300 turns");
@@ -687,7 +705,7 @@ async function realFlow({ base, apiBase }) {
             await A.page.mouse.click(covered.x, covered.y);
             movedTo = { q, r: rr };
             mv = undefined;
-            log(`4 (rule 2, turn ${n}): the lit hex ${covered.hex} stood behind ${covered.by}'s figure (camera: ${covered.pose}); a click on a pixel of that figure moved Avery's knight there`);
+            log(`4 (rule 2, turn ${n}): the lit hex ${covered.hex} stood behind ${covered.by}'s figure (camera: ${covered.pose}); a click on a pixel of that figure moved Avery's alchemist there`);
           }
           await A.page.evaluate(() => window.__commonsArena.view("player"));
           await settled(A.page);
@@ -744,9 +762,53 @@ async function realFlow({ base, apiBase }) {
         }
       }
       await P.page.waitForSelector(".arena-actions button[data-act]:not([disabled])");
+      // Arena v2: a bonus action from its own row, once (Blake's MARK TARGET): the turn stays his.
+      if (P === B && !bonusCast) {
+        const mark = await P.page.$('.arena-bonus button[data-act="mark"]:not([disabled])');
+        if (mark) {
+          const on = Number(await mark.evaluate((b) => b.dataset.target));
+          await mark.tap();
+          await P.page.waitForFunction(() => /bonus used this turn/.test(document.querySelector("[data-cooling]")?.textContent ?? ""), { timeout: T });
+          const v = (await read()).arena;
+          if (v.turn?.number !== n || !v.turn.bonus) throw new Error(`the bonus ended the turn or wasn't kept: ${JSON.stringify(v.turn)}`);
+          if (!(v.units[on].effects ?? []).some((e) => e.kind === "mark" && e.by === a.turn.unit)) throw new Error(`MARK TARGET: no mark on unit ${on}: ${JSON.stringify(v.units[on])}`);
+          await P.page.waitForSelector(`.arena-units [data-effect="mark"]`, { timeout: T });
+          if (await P.page.$('.arena-bonus button[data-act]')) throw new Error("a second bonus is still offered");
+          await P.page.screenshot({ path: join(outDir, "arena-v2-390.png") });
+          bonusCast = true;
+          log(`4 (arena v2, turn ${n}): Blake's Ranger used MARK TARGET from the BONUS row on unit ${on} (${v.units[on].name}): the mark is on it, the turn stayed his, the menu says the bonus is used; shot arena-v2-390.png`);
+        }
+      }
       legal = (await api(P.page, "GET", `tables/${tid}/arena`)).body.legal;
       const attack = await P.page.$('.arena-actions button[data-act="attack"]');
-      if (attack && P === A && keyboardUsed && legal?.attack.length) {
+      let fury = P === A && keyboardUsed && !specialCast ? await P.page.$('.arena-actions button[data-act="elixir"]:not([disabled])') : null;
+      if (fury) {
+        // Card #24: an area ability is aimed, never ten buttons: one FIRE FLASK… button, a centre, a preview, CANCEL.
+        const aimBtn = await A.page.$('.arena-actions button[data-act="flask"][data-aim]');
+        if (aimBtn) {
+          const flaskButtons = await A.page.$$eval('.arena-actions button[data-act="flask"]', (els) => els.length);
+          if (flaskButtons !== 1) throw new Error(`card #24: ${flaskButtons} FIRE FLASK buttons, wanted one aim button`);
+          await aimBtn.click();
+          await A.page.waitForSelector(".arena-aim [data-centre]", { timeout: T });
+          await (await A.page.$(".arena-aim [data-centre]")).click();
+          await A.page.waitForSelector(".arena-aim [data-preview]", { timeout: T });
+          const preview = await A.page.$eval(".arena-aim [data-preview]", (e) => e.textContent.trim());
+          if (!/It would (hit|catch)/.test(preview)) throw new Error(`card #24: the preview says "${preview}"`);
+          await A.page.screenshot({ path: join(outDir, "arena-v2-aim-1440.png") });
+          await (await A.page.$(".arena-aim [data-cancel-area]")).click();
+          fury = await A.page.waitForSelector('.arena-actions button[data-act="elixir"]:not([disabled])', { timeout: T });
+          log(`4 (card #24, turn ${n}): Avery aimed a Fire Flask: one aim button, a centre picked, the preview "${preview}", CANCEL back to the menu; shot arena-v2-aim-1440.png`);
+        }
+        // Arena v2: a special ability, once (Avery's ELIXIR on a hero): it ends her turn and is in the arena's log.
+        await A.page.screenshot({ path: join(outDir, "arena-v2-1440.png") });
+        const names = await A.page.$$eval(".arena-actions button[data-act]", (els) => els.map((e) => e.textContent.trim()));
+        await fury.click();
+        for (let k = 0; k < 60 && (await read()).arena.turn?.number === n; k++) await sleep(150);
+        const v = (await read()).arena;
+        if (!v.log.some((e) => e.ability === "elixir" && e.unit === a.turn.unit)) throw new Error("ELIXIR isn't in the log");
+        specialCast = true;
+        log(`4 (arena v2, turn ${n}): Avery's Alchemist used ELIXIR from her menu (${names.join(" | ")}); it ended her turn and is in the log; shot arena-v2-1440.png`);
+      } else if (attack && P === A && keyboardUsed && legal?.attack.length) {
         // Avery attacks through the canvas: the target's hex and figure mean that target, in 3D as in FLAT.
         const now = (await read()).arena;
         await ready3d(A.page);
@@ -779,6 +841,12 @@ async function realFlow({ base, apiBase }) {
   if (!liveSeen || !agentMoved || !monsterMoved) throw new Error(`live ${liveSeen}, an agent moved ${agentMoved}, a monster moved ${monsterMoved}`);
   if (!covered) throw new Error("rule 2: no lit hex of Avery's ever stood behind a figure, in three camera poses a turn");
   if (!scoutDone || !litChecks) throw new Error(`Scout's test didn't run (lit checks ${litChecks})`);
+  if (!bonusCast || !specialCast) throw new Error(`arena v2: the bonus (${bonusCast}) or the special ability (${specialCast}) was never cast`);
+  // Card #24: an ability that rolls nothing says so in the room (Blake's MARK TARGET), named from the arena.
+  await showArena(A.page);
+  const abilityLines = await A.page.$$eval('.story-pane .arena-line[data-line="arena.ability"]', (els) => els.map((e) => e.textContent.trim()));
+  if (!abilityLines.some((t) => /uses Mark Target on /.test(t))) throw new Error(`card #24: no MARK TARGET line in the story: ${JSON.stringify(abilityLines)}`);
+  log(`4 (card #24): the story says each ability that rolls nothing: ${abilityLines.slice(0, 3).join(" | ")}`);
   log(`4 (card #14, ruling 4): lit hexes with a target's figure in front of them, from the player's seat, each tapped on its own uncovered pixels: ${targetsInFront.length ? targetsInFront.join("; ") : "none came up this game (arena3d-math.test.ts proves it for every kind from both seats)"}`);
   for (const P of [A, B]) {
     await showArena(P.page);
@@ -793,7 +861,7 @@ async function realFlow({ base, apiBase }) {
   await A.page.waitForSelector('.story-pane .arena-line[data-line="arena.tally"]', { visible: true, timeout: T });
   const story = await A.page.$$eval(".story-pane .arena-line[data-line]", (els) => els.map((e) => [e.getAttribute("data-line"), e.textContent.trim()]));
   const [tallyKind, tallyText] = story.at(-1);
-  const heroWords = ['"Bolt" (Rogue): ', '"Juno" (Cleric): ', '"Mara" (Knight): ', '"Pip" (Wizard): '];
+  const heroWords = ['"Bolt" (Rogue): ', '"Juno" (Cleric): ', '"Mara" (Alchemist): ', '"Pip" (Ranger): '];
   const parts = tallyText.split(" · ");
   if (tallyKind !== "arena.tally" || story.at(-2)[0] !== "arena.ended" || !tallyText.startsWith(`Round ${end.round}. "Bolt" (Rogue): `)
     || parts.length !== 4 || !heroWords.every((h, i) => parts[i].includes(h))) {
@@ -813,10 +881,12 @@ async function realFlow({ base, apiBase }) {
   // merely an arena. The rosters are packages/shared CAIRN_FIELD.roster's, written out here so the check is a second
   // reading, not the code's own.
   const CAIRN_ROSTER = {
+    // The balance pass after card #24 (lower, still monotonic): 2 to 5 heroes meet more.
     1: ["goblin", "goblin", "archer"],
-    2: ["goblin", "goblin", "walker", "archer"],
-    3: ["goblin", "goblin", "goblin", "walker", "archer", "archer"],
-    4: ["goblin", "goblin", "ogre", "walker", "walker", "archer", "archer"],
+    2: ["goblin", "goblin", "walker", "archer", "goblin"],
+    3: ["goblin", "goblin", "goblin", "walker", "archer", "archer", "goblin"],
+    4: ["goblin", "goblin", "ogre", "walker", "walker", "archer", "archer", "goblin"],
+    5: ["goblin", "goblin", "ogre", "walker", "walker", "archer", "archer", "ogre", "ogre"],
   };
   await showArena(A.page);
   const lobby = await A.page.evaluate(() => ({

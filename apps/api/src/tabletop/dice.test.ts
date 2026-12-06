@@ -614,6 +614,8 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
       felled: [2, 0], dealt: [9, 0], healed: [0, 5],
       // POLLS (2026-12-05): poll.created's poll.
       pollId: B,
+      // Card #24: arena.ability's ability (one of the classes' keys).
+      ability: "shield",
     };
     // HEX-ARENA-SPEC: an arena.roll carries one die: a heal's d4 (an attack would carry its `versus`, optional here).
     const arenaRoll: Record<string, unknown> = { ...value, faces: [3], mods: [2], outcome: "heal" };
@@ -634,12 +636,19 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
     expect(systemLineOf(attack)).toEqual(attack);
     bad({ ...attack, versus: undefined });
     bad({ ...attack, faces: [21] });
-    bad({ ...attack, faces: [14, 2] });
+    // Arena v2: a hit on a raised shield carries the shield's d20 as a second face; blocked needs it; a miss or a heal never has one.
+    expect(systemLineOf({ ...attack, faces: [14, 2] })).toEqual({ ...attack, faces: [14, 2] });
+    expect(systemLineOf({ ...attack, faces: [14, 12], outcome: "blocked", amount: 0, hp: 18 })).toMatchObject({ outcome: "blocked" });
+    bad({ ...attack, faces: [14, 12], outcome: "blocked", amount: 0, hp: 18, damage: 2 }); // a block carries no damage
+    bad({ ...attack, outcome: "blocked", amount: 0 }); // blocked without its shield roll
+    bad({ ...attack, faces: [14, 21] });
+    bad({ ...attack, faces: [3, 2], outcome: "miss", amount: 0 });
+    bad({ ...attack, faces: [14, 2, 3] });
     bad({ ...attack, outcome: "heal" }); // a heal has no versus
     bad({ ...attack, outcome: "parry" });
     bad({ ...attack, hp: -1 });
     bad({ ...attack, mods: [11] });
-    bad({ kind: "arena.roll", tableId: "7KQ2M9AB", arenaId: B, unit: 0, target: 0, faces: [5], mods: [2], outcome: "heal", amount: 4, hp: 14 }); // a d4 is 1..4
+    bad({ kind: "arena.roll", tableId: "7KQ2M9AB", arenaId: B, unit: 0, target: 0, faces: [7], mods: [2], outcome: "heal", amount: 4, hp: 14 }); // arena v2: a heal die is at most a d6
     // 2026-12-05: a hit's `damage` before the target's HP capped it: a hit's or a crit's only, at least 1 and what was taken.
     const overkill = { ...attack, faces: [20], outcome: "crit", amount: 2, hp: 0, damage: 8 };
     expect(systemLineOf(overkill)).toEqual(overkill);
@@ -660,7 +669,22 @@ describe("systemLineOf with dice.rolled and the typed fields (T1a)", () => {
     expect(systemLineOf(tally)).toEqual(tally);
     bad({ ...tally, healed: [0, 0, 24] }); // a list short
     bad({ ...tally, felled: [], dealt: [], healed: [] });
-    bad({ ...tally, felled: [1, 1, 1, 1, 1], dealt: [1, 1, 1, 1, 1], healed: [1, 1, 1, 1, 1] }); // five heroes
+    bad({ ...tally, felled: [1, 1, 1, 1, 1, 1], dealt: [1, 1, 1, 1, 1, 1], healed: [1, 1, 1, 1, 1, 1] }); // six heroes (arena v2 plays five)
+    expect(systemLineOf({ ...tally, felled: [1, 1, 1, 1, 1], dealt: [1, 1, 1, 1, 1], healed: [1, 1, 1, 1, 1] })).toMatchObject({ kind: "arena.tally" });
+    // Arena v2 (2026-12-06): a roll may name its ability, one word from the classes' ability keys; nothing else rides.
+    const bashed = { kind: "arena.roll", tableId: "7KQ2M9AB", arenaId: B, unit: 0, target: 4, faces: [15], mods: [4], outcome: "hit", amount: 5, hp: 1, versus: 12, ability: "volley" };
+    expect(systemLineOf(bashed)).toEqual(bashed);
+    bad({ ...bashed, ability: "fly" });
+    // Card #24: an ability with no roll: a unit, its ability, and (optional) whom; no dice, nothing else.
+    const used = { kind: "arena.ability", tableId: "7KQ2M9AB", arenaId: B, unit: 0, ability: "shield" };
+    expect(systemLineOf(used)).toEqual(used);
+    expect(systemLineOf({ ...used, ability: "intercept", target: 1 })).toEqual({ ...used, ability: "intercept", target: 1 });
+    bad({ ...used, ability: "Raise Shield" });
+    bad({ ...used, target: -1 });
+    bad({ ...used, unit: -1 });
+    bad({ ...used, faces: [3] });
+    bad({ kind: "arena.ability", tableId: "7KQ2M9AB", arenaId: B, ability: "shield" }); // whose?
+    bad({ ...bashed, ability: "Shield Bash" });
     bad({ ...tally, dealt: [26, -1, 16, 3] });
     bad({ ...tally, dealt: [26, 15, 16, "3"] });
     bad({ ...tally, names: ["Jason"] }); // no field for a name

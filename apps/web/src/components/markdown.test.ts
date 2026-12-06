@@ -159,4 +159,34 @@ describe("the doc preview's Markdown", () => {
     expect(() => parseMarkdown(nested)).not.toThrow();
     expect(() => parseMarkdown(">".repeat(5000) + " deep")).not.toThrow();
   });
+
+  it("B-01: a line of spaces ending where the block rules can't follow doesn't freeze the tab", () => {
+    parseMarkdown("# warm\n\n- up");
+    const review = ("# " + " ".repeat(2500) + " \n\n").repeat(4); // the security review's body
+    let t = performance.now();
+    parseMarkdown(review);
+    expect(performance.now() - t).toBeLessThan(50);
+    const n = 10_000;
+    for (const head of ["# ", "###### ", "```", "~~~", "- ", "1. ", "> ", "***"]) {
+      for (const run of [" ".repeat(n), "\t".repeat(n), " \t".repeat(n / 2), "#".repeat(n), "`".repeat(n), "~".repeat(n)]) {
+        for (const end of [" ", " ", "`", "x"]) {
+          const src = `para\n${head}${run}${end}\n\n${head}${run}${end}`;
+          t = performance.now();
+          parseMarkdown(src);
+          expect(performance.now() - t, JSON.stringify(src.slice(0, 12))).toBeLessThan(150);
+        }
+      }
+    }
+  });
+
+  it("B-01: headings, fences and items read as before the rules were rewritten", () => {
+    const html = (src: string) => renderToStaticMarkup(createElement(MarkdownView, { text: src }));
+    expect(parseMarkdown("## Title ##")).toEqual([{ tag: "h2", children: ["Title"] }]);
+    expect(parseMarkdown("####### x")).toEqual([{ tag: "p", children: ["####### x"] }]);
+    expect(parseMarkdown("#######")).toEqual([{ tag: "h6", children: [] }]);
+    expect(parseMarkdown("# a b")).toEqual([{ tag: "p", children: ["# a b"] }]);
+    expect(parseMarkdown("``` Mermaid x\na\n```")).toEqual([{ tag: "pre", attrs: { drawing: "mermaid" }, children: [{ tag: "code", attrs: { className: "lang-mermaid" }, children: ["a"] }] }]);
+    expect(parseMarkdown("3. c\n4. d")).toEqual([{ tag: "ol", attrs: { start: 3 }, children: [{ tag: "li", children: ["c"] }, { tag: "li", children: ["d"] }] }]);
+    expect(html("> q\n- a\n\n~~~\nx\n~~~~")).toContain("<blockquote>");
+  });
 });

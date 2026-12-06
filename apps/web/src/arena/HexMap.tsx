@@ -51,9 +51,16 @@ export interface HexMapProps {
    * visually hidden twin this map is (arena/ArenaBoard.tsx), rings it. Nothing else changes on the flat map.
    */
   onFocusHex?: (key: string | undefined) => void;
+  /**
+   * The unit card (2026-12-06, arena/ArenaBoard.tsx): a mouse over a unit ("hover", undefined when it leaves), a tap on a
+   * unit or anywhere else on the map ("tap", undefined off every unit). A target's tap still attacks as before.
+   */
+  onInspect?: (unit: number | undefined, x: number, y: number, how: "hover" | "tap") => void;
+  /** A unit just hit: its token flashes once (FLAT only, never under reduced motion). */
+  flash?: number;
 }
 
-export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex }: HexMapProps) {
+export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash }: HexMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -91,7 +98,13 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
   return (
     <div className="hexmap-box" ref={box} data-hex-size={size}>
       <svg className="hexmap" width={Math.ceil(w)} height={Math.ceil(h)} viewBox={`0 0 ${w.toFixed(1)} ${h.toFixed(1)}`}
-        role="group" aria-label={`${arena.mapName}: the arena's map`}>
+        role="group" aria-label={`${arena.mapName}: the arena's map`}
+        {...(onInspect ? {
+          onClick: (e: React.MouseEvent<SVGSVGElement>) => {
+            const t = (e.target as Element).closest?.("[data-unit]");
+            onInspect(t ? Number((t as HTMLElement).dataset.unit) : undefined, e.clientX, e.clientY, "tap");
+          },
+        } : {})}>
         <g aria-hidden="true">
           {tiles.map(({ hex, tile }) => {
             const c = at(hex.q, hex.r);
@@ -130,8 +143,12 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
           const act = () => !busy && onTarget?.(i);
           return (
             <g
-              key={`u${i}`} className={`token side-${u.side}${i === now ? " now" : ""}${isTarget ? " target" : ""}`}
+              key={`u${i}`} className={`token side-${u.side}${i === now ? " now" : ""}${isTarget ? " target" : ""}${flash === i ? " flash" : ""}`}
               data-unit={i} data-hex={hexKey(u)}
+              {...(onInspect ? {
+                onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === "mouse") onInspect(i, e.clientX, e.clientY, "hover"); },
+                onPointerLeave: (e: React.PointerEvent) => { if (e.pointerType === "mouse") onInspect(undefined, e.clientX, e.clientY, "hover"); },
+              } : {})}
               {...(isTarget ? {
                 role: "button", tabIndex: 0, "aria-label": `${healing ? "Heal" : "Attack"} ${label}`, onClick: act, onKeyDown: key(act),
                 ...focusOf(hexKey(u)),

@@ -309,7 +309,10 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       const key = LoginLimiter.key(req.ip, email);
       // H2 (outside review 2026-12-02): then the per-IP and per-account totals, counted only when ip|email allowed the
       // try; every rule answers the same 429, so none of them says whether the email has an account.
-      const ipEmail = limiter.hit(key);
+      // Security review B-06 (2026-12-06): the totals are asked first, counting nothing, so a try they refuse never adds
+      // an ip|email key (a full limiter would evict someone else's failed-login count for it).
+      const totalsFirst = totals.check(req.ip, email);
+      const ipEmail = totalsFirst.allowed ? limiter.hit(key) : totalsFirst;
       const gate = ipEmail.allowed ? totals.take(req.ip, email) : ipEmail;
       if (!gate.allowed) {
         return reply

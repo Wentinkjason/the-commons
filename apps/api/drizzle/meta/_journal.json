@@ -260,6 +260,13 @@
       "when": 1796544281227,
       "tag": "0036_reset_revoke",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796563364102,
+      "tag": "0037_arena_v2_heroes",
+      "breakpoints": true
     }
   ]
 }

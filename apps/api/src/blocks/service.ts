@@ -36,7 +36,7 @@ import { audit, canonId, isUuid, type Ctx, type RequestMeta, type Tx } from "../
 import { stamp } from "../core/clock.js";
 import { sharedAvatar } from "../accounts/avatar.js";
 import { dmKeyOf, knownSql } from "../dms/service.js";
-import { lockPair } from "./pair.js";
+import { blocksChanged, lockPair } from "./pair.js";
 
 const nobody = () => new HttpError(404, BLOCK_SENTENCES.nobody);
 const rowsOf = <T>(res: unknown): T[] => (res as { rows?: T[] }).rows ?? (res as T[]);
@@ -68,7 +68,7 @@ export async function blockPerson(ctx: Ctx, actor: Actor, rawId: string, meta: R
   const them = canonId(rawId);
   if (!isUuid(them)) throw nobody();
   if (them === actor.id) throw new HttpError(400, BLOCK_SENTENCES.self);
-  return ctx.db.transaction(async (tx) => {
+  const made = await ctx.db.transaction(async (tx) => {
     await lockPair(tx, actor.id, them);
     const f = await linkFacts(tx, actor.id, them);
     if (!f.known || !(f.shares || f.dm_room || f.asked)) throw nobody();
@@ -91,6 +91,8 @@ export async function blockPerson(ctx: Ctx, actor: Actor, rawId: string, meta: R
     await audit(tx, ctx, actor, "block.add", meta, undefined, `user:${them}`);
     return true;
   });
+  if (made) blocksChanged(); // B-07: live/hub.ts reads the DM's block again on the next typing frame
+  return made;
 }
 
 /** DELETE /blocks/:userId: the row only (no request comes back). Again, or for an id never blocked: 204, nothing written. */
@@ -98,7 +100,7 @@ export async function unblockPerson(ctx: Ctx, actor: Actor, rawId: string, meta:
   if (actor.type !== "user") throw new HttpError(403, "Agents can't use this route");
   const them = canonId(rawId);
   if (!isUuid(them)) return false;
-  return ctx.db.transaction(async (tx) => {
+  const removed = await ctx.db.transaction(async (tx) => {
     const gone = await tx.delete(userBlocks)
       .where(and(eq(userBlocks.blockerId, actor.id), eq(userBlocks.blockedId, them)))
       .returning({ id: userBlocks.blockedId });
@@ -106,6 +108,8 @@ export async function unblockPerson(ctx: Ctx, actor: Actor, rawId: string, meta:
     await audit(tx, ctx, actor, "block.remove", meta, undefined, `user:${them}`);
     return true;
   });
+  if (removed) blocksChanged(); // B-07: as blockPerson
+  return removed;
 }
 
 /** GET /blocks: mine, newest first. */

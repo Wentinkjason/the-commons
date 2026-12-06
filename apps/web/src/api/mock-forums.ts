@@ -1,5 +1,5 @@
 // What: SPACES-SPEC F2, the mock API's FORUMS (every page works in mock mode, the house rule), with F1's rules and
-// sentences as built (apps/api/src/forums/*.ts): the six seed categories; a category's threads (pinned first on its first
+// sentences as built (apps/api/src/forums/*.ts): the seed categories (FORUM_CATEGORY_SEED); a category's threads (pinned first on its first
 // page, then by newest post, 30 a page with a cursor); start a thread (who starts, the title and body sentences, 5 an
 // hour, a new account's 2); a thread 30 posts a page (`page`, `post`), numbered posts that keep their number when deleted,
 // QUOTE (`#7 by Sam`, `gone` once deleted or hidden), the moderators' lines; reply (locked 409, 10 seconds apart in one

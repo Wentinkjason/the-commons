@@ -44,6 +44,7 @@ describe("stored system lines (B1)", () => {
       "arena.ended": ["tableId", "arenaId", "result", "count"],
       // 2026-12-05 (Juno): the end-of-game tally, numbers only (each hero's by unit number).
       "arena.tally": ["tableId", "arenaId", "count", "felled", "dealt", "healed"],
+      "arena.ability": ["tableId", "arenaId", "unit", "ability"], // card #24; `target` optional
       // The room's brakes (2026-12-05): the room's number reached, and for a card the card itself.
       "agents.waiting": ["count"],
       "card.waiting": ["boardId", "cardId", "cardNumber", "count"],

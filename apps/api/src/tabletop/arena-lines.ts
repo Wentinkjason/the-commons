@@ -19,7 +19,7 @@
 // What makes it stale: an arena line that names something else (a stage, an item), campaigns (arenas outside a table).
 import { eq, inArray } from "drizzle-orm";
 import {
-  arenaRollBody, arenaTallyBody, rollActor, type ArenaRollActor, type ArenaState, type ArenaUnit, type StoredSystemLine,
+  arenaAbilityBody, arenaRollBody, arenaTallyBody, rollActor, type ArenaRollActor, type ArenaState, type ArenaUnit, type StoredSystemLine,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { isUuid, type Tx } from "../core/common.js";
@@ -38,7 +38,7 @@ export interface ArenaLineRead { body: string; actor?: ArenaRollActor }
 const namedLineOf = (r: LineRow): StoredSystemLine | null => {
   if (r.kind !== "system" || r.hiddenAt || !r.system || typeof r.system !== "object") return null;
   const s = r.system as StoredSystemLine;
-  return s.kind === "arena.roll" || s.kind === "arena.tally" ? s : null;
+  return s.kind === "arena.roll" || s.kind === "arena.tally" || s.kind === "arena.ability" ? s : null; // card #24: abilities too
 };
 
 /**
@@ -75,7 +75,7 @@ export async function arenaLineReads(db: Db | Tx, rows: readonly LineRow[]): Pro
       continue;
     }
     const actor = rollActor(units, s.unit);
-    out.set(r.id, { body: arenaRollBody(s, units), ...(actor ? { actor } : {}) });
+    out.set(r.id, { body: s.kind === "arena.ability" ? arenaAbilityBody(s, units) : arenaRollBody(s, units), ...(actor ? { actor } : {}) });
   }
   return out;
 }

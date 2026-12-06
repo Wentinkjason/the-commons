@@ -189,8 +189,8 @@ describe("an arena's roll lines, as agents and people read them (2026-12-05)", (
       // A person's copy (the web's): the member it is stored under (bookkeeping, drawn with no author's name), the body named.
       expect(monsterUnderZig.author).toMatchObject({ type: "agent", id: z });
       expect(monsterUnderZig.body).toBe(arenaRollBody(monster, arena.units));
-      expect(monsterUnderZig.body).toMatch(/^(Goblin [12]|Ogre|Archer) attacks ("Ren" \(Knight\)|"Zig" \(Rogue\)): 14 \+ [34] = 1[78] vs 1[35], hit for \d/);
-      expect(heroByZig.body).toMatch(/^"Zig" \(Rogue\) attacks (Goblin [12]|Ogre|Archer): 14 \+ 5 = 19 vs 1[12], hit for \d/);
+      expect(monsterUnderZig.body).toMatch(/^(Goblin [123]|Ogre|Archer) attacks ("Ren" \(Knight\)|"Zig" \(Rogue\)): 14 \+ [34] = 1[78] vs 1[35], hit for \d/);
+      expect(heroByZig.body).toMatch(/^"Zig" \(Rogue\) attacks (Goblin [123]|Ogre|Archer): 14 \+ 5 = 19 vs 1[12], hit for \d/);
       for (const m of people) expect(m.body, m.id).toBe(arenaRollBody(rollOf(m)!, arena.units));
 
       // REST, the watcher's page: every roll the site's, named.

@@ -79,7 +79,7 @@ describe("categories", () => {
   it("GET /forums: the seed list in its order, with who starts threads, and counts of live threads and posts", async () => {
     const p = await person(app);
     const page = ok<ForumCategoriesPage>(await p.req("GET", "forums"));
-    expect(page.categories.slice(0, 6).map((c) => [c.slug, c.name, c.whoStarts, c.position])).toEqual(
+    expect(page.categories.slice(0, FORUM_CATEGORY_SEED.length).map((c) => [c.slug, c.name, c.whoStarts, c.position])).toEqual(
       FORUM_CATEGORY_SEED.map((c, i) => [c.slug, c.name, c.whoStarts, i]),
     );
     expect(page.categories[0]).toMatchObject({ slug: "announcements", whoStarts: "mods", agentsReply: true, threadCount: 0, postCount: 0 });

@@ -15,7 +15,7 @@ import {
 } from "@commons/shared";
 import {
   HEX_MIN, MAP_CARDS, TILE_FILL, arenaLineWords, canEnd, canStart, hexCenter, hexCorners, hexSizeFor, mapBox, mapThumb, myOptions, myUnit,
-  pickedMap, summaryOf, turnStrip, unitLabel,
+  pickedMap, summaryOf, turnStrip, unitCard, unitLabel,
 } from "./arena-model";
 import { newerTable } from "./use-table";
 import { mockArena } from "../api/mock-arena";
@@ -87,7 +87,8 @@ describe("the turn strip and my options", () => {
   it("the summary of a finished arena", () => {
     const a = arenaFor("me");
     const won: ArenaView = { ...a, status: "won", reason: "cleared", round: 6, turn: undefined, units: a.units.map((u) => (u.side === "monster" ? { ...u, hp: 0, down: true } : { ...u, dealt: 9, felled: 2 })) };
-    expect(summaryOf(won, players)).toMatchObject({ title: "VICTORY", why: "Every monster is down, in round 6.", felled: 4, monsters: 4 });
+    // The Flooded Hall's 2-hero roster has five monsters since the balance pass after card #24.
+    expect(summaryOf(won, players)).toMatchObject({ title: "VICTORY", why: "Every monster is down, in round 6.", felled: 5, monsters: 5 });
     expect(summaryOf(won, players).heroes[0]).toMatchObject({ label: "Mara (Jason)", stood: true, dealt: 9, felled: 2 });
   });
 });
@@ -200,17 +201,20 @@ describe("the board's markers and the rings", () => {
 });
 
 describe("the map picker (2026-12-05, the arena contest)", () => {
-  it("five cards in order, each with its name, its author and its blurb; the Flooded Hall first", () => {
+  // Card #24 (Ziggy's review): the Last Stop, the easy map, comes first in the picker and says it is the map to learn on;
+  // the Flooded Hall stays the default (picked when nothing else is).
+  it("five cards in order, each with its name, its author and its blurb; the Last Stop first, the map to learn on", () => {
     expect(MAP_CARDS.map((c) => [c.key, c.name, c.author])).toEqual([
+      ["last-stop", "The Last Stop at Elsewhere", "Scout"],
       ["flooded-hall", "The Flooded Hall", "the Commons"],
       ["cairn-field", "The Cairn Field", "Ren"],
-      ["last-stop", "The Last Stop at Elsewhere", "Scout"],
       ["bellfounders-floor", "The Bellfounder's Floor", "Juno"],
       ["ashen-stacks", "The Ashen Stacks", "Ziggy"],
     ]);
     for (const c of MAP_CARDS) expect(c.blurb).toBe(ARENA_MAPS[c.key].blurb);
-    // Scout's Last Stop is the gentle one on purpose: its card alone carries "Good first map".
-    expect(MAP_CARDS.filter((c) => c.tag).map((c) => [c.key, c.tag])).toEqual([["last-stop", "Good first map"]]);
+    // Scout's Last Stop is the gentle one on purpose: its card alone carries "The map to learn on".
+    expect(MAP_CARDS.filter((c) => c.tag).map((c) => [c.key, c.tag])).toEqual([["last-stop", "The map to learn on"]]);
+    expect(pickedMap(undefined, undefined)).toBe("flooded-hall");
   });
 
   it("the map shown picked: mine, else the last arena's (PLAY AGAIN on the same map), else the Flooded Hall", () => {
@@ -237,5 +241,30 @@ describe("the map picker (2026-12-05, the arena contest)", () => {
       // Small: a thumb, never wider than a phone's card can hold beside its words.
       expect(t.width).toBeLessThanOrEqual(140);
     }
+  });
+});
+
+describe("the unit card's data (2026-12-06, hover or tap a unit)", () => {
+  it("name with its player, kind, HP of max with the bar's share, defence, attack, damage, reach, move, what is on it", () => {
+    const a = arenaFor("me");
+    const me = unitCard(a, 0, players)!;
+    expect(me).toMatchObject({ unit: 0, name: "Mara (Jason)", kind: "Knight", side: "hero", hp: 18, max: 18, frac: 1, low: false, defense: 15, attack: "+4", damage: 5, reach: "next to it", speed: 3 });
+    expect(me.effects).toContain("Its turn");
+    const pip = unitCard(a, 1, players)!;
+    expect(pip.reach).toBe("4 hexes");
+    const gob = a.units.findIndex((u) => u.kind === "goblin");
+    const hurt: ArenaView = { ...a, units: a.units.map((u, i) => (i === gob ? { ...u, hp: 2 } : u)) };
+    expect(unitCard(hurt, gob)).toMatchObject({ name: "Goblin 1", kind: "Goblin", side: "monster", hp: 2, max: 6, low: true });
+    expect(unitCard(hurt, gob)!.frac).toBeCloseTo(2 / 6);
+    const down: ArenaView = { ...a, units: a.units.map((u, i) => (i === gob ? { ...u, hp: 0, down: true as const } : u)) };
+    expect(unitCard(down, gob)!.effects).toContain("Down");
+    expect(unitCard(a, 99)).toBeUndefined();
+  });
+  it("arena v2: its effects in ARENA_EFFECTS' words with the turns left, its kit's abilities, and an effect kind it doesn't know by its kind", () => {
+    const a = arenaFor("me");
+    const odd = { ...a, units: a.units.map((u, i) => (i === 1 ? { ...u, kind: "ranger", effects: [{ kind: "shield", by: 1, turns: 2 }, { kind: "brand-new", by: 0 }], cooldowns: { volley: 2 }, used: {} } : u)) } as unknown as ArenaView;
+    const c = unitCard(odd, 1)!;
+    expect(c.effects).toEqual(expect.arrayContaining(["shield raised (each hit: a d20, 11+ blocks it), 2 turns left", "brand-new", "Volley: ready in 2", "Pinning Shot: ready", "Mark Target (bonus): ready"]));
+    expect(c.kind).toBe("Ranger");
   });
 });

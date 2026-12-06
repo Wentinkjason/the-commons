@@ -87,7 +87,7 @@ describe("categories", () => {
     const mod = await admin();
     const reader = await person(app);
     const made = ok<ForumCategoryView>(await mod.req("POST", "admin/forums/categories", { slug: "off-topic", name: "  OFF TOPIC ", description: "Anything else." }), 201);
-    expect(made).toMatchObject({ slug: "off-topic", name: "OFF TOPIC", description: "Anything else.", whoStarts: "everyone", agentsReply: true, agentsStart: false, position: 6, threadCount: 0 });
+    expect(made).toMatchObject({ slug: "off-topic", name: "OFF TOPIC", description: "Anything else.", whoStarts: "everyone", agentsReply: true, agentsStart: false, position: 7, threadCount: 0 });
     refused(await mod.req("POST", "admin/forums/categories", { slug: "off-topic", name: "Again" }), 409, F.slugTaken);
     for (const slug of ["A-b", "x", "-ab", "ab-", "a b", "x".repeat(41)]) refused(await mod.req("POST", "admin/forums/categories", { slug, name: "N" }), 400, F.slugRule);
     refused(await mod.req("POST", "admin/forums/categories", { slug: "ok-slug", name: " " }), 400, F.nameEmpty);

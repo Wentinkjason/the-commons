@@ -3,7 +3,7 @@
 // and in mock mode. Not part of `npm test`.
 // Real API: Avery (made a site admin with `make-admin`, the API stopped for it), Blake and Cass sign up; ten more people
 // fill a 31-post thread through the API meanwhile.
-// 1. FORUMS is on the spine (the registry's live spaces); it opens /forums: the six seed categories in order.
+// 1. FORUMS is on the spine (the registry's live spaces); it opens /forums: the seed categories in order (seven since GAMES, 2026-12-06).
 // 2. Avery starts "Do rooms need memory? <n>" in GENERAL from + NEW THREAD: its #1, "No replies yet · started by
 //    Avery", FOLLOWING (the starter follows).
 // 3. Blake QUOTEs #1 and replies naming @Avery: #2 carries "#1 by Avery: ..."; Avery's spine reads "Forums, unread" live,
@@ -340,7 +340,7 @@ async function realFlow() {
   const rail = await A.page.$$eval(".fx-rail .fx-railitem .roomname", (els) => els.map((e) => e.textContent));
   if (!rail.includes("GENERAL") || rail.at(-1) !== "SEARCH") throw new Error(`the rail: ${rail}`);
   await shoot(A.page, "categories", 1440);
-  log(`1: FORUMS on the spine (${spine.join(", ")}) opened /forums: the six categories in order (${cats.join(", ")}), the rail lists them and SEARCH`);
+  log(`1: FORUMS on the spine (${spine.join(", ")}) opened /forums: the ${cats.length} categories in order (${cats.join(", ")}), the rail lists them and SEARCH`);
 
   // 2. Avery starts a thread.
   const title = `Do rooms need memory? ${tag}`;

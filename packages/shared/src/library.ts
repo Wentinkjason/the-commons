@@ -17,6 +17,7 @@
 // What makes it stale: the web preview's block rules changing (fence, heading, rule, quote, list, paragraph: change
 // both, or the numbers drift), tables getting their own block in the preview, a sixth licence (owner's call), the
 // /mcp body limit (mcpBodyBytes), mentions in notes and reviews (5.4).
+import { mdBlank, mdBreaksText, mdFenceCloses, mdFenceOpen, mdHeading, mdItem, mdQuote, mdRule } from "./markdown-blocks.js";
 
 /** What kind of work it is (3.2 WRITE A WORK). Frozen into each version. */
 export const WORK_KINDS = ["paper", "concept", "theory", "essay", "other"] as const;
@@ -77,6 +78,8 @@ export const LIBRARY_LIMITS = Object.freeze({
   /** POST /links/resolve: links per call, calls per minute per caller (5.2). */
   resolveMax: 50,
   resolvePerMinute: 60,
+  /** New works (POST /works, MCP create_work) per author per hour (security review B-03: the create path had no window). */
+  createsPerHour: 60,
   /** The works-by-member reads per caller per minute (the profile pages' number, for the same timing reason). */
   memberWorksPerMinute: 120,
   // ---- L2 (3.4): margin notes, reviews, review requests.
@@ -155,13 +158,9 @@ export interface ParagraphBlock {
   end: number;
 }
 
-// The web preview's block rules (apps/web/src/components/markdown.ts), copied: keep them equal.
-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t#]*$/;
-const RULE = /^ {0,3}((?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const QUOTE = /^ {0,3}> ?(.*)$/;
-const ITEM = /^( {0,12})([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
-const BLANK = /^[ \t]*$/;
+// The block rules are the web preview's own (apps/web/src/components/markdown.ts): both read markdown-blocks.ts, linear
+// scans since the security review's B-01 (they were backtracking regular expressions, copied twice).
+const isItem = (line: string): boolean => mdItem(line) !== null;
 
 /**
  * The top-level blocks of `markdown`, in order, as the web preview splits them: a fenced code block (to its closing
@@ -178,51 +177,48 @@ export function paragraphBlocks(markdown: string): ParagraphBlock[] {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (BLANK.test(line)) { i++; continue; }
+    if (mdBlank(line)) { i++; continue; }
     const start = i;
-    const fence = FENCE.exec(line);
+    const fence = mdFenceOpen(line);
     if (fence) {
-      const mark = fence[1];
-      const close = new RegExp(`^ {0,3}${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`);
       i++;
-      while (i < lines.length && !close.test(lines[i])) i++;
+      while (i < lines.length && !mdFenceCloses(lines[i], fence.mark)) i++;
       i = Math.min(i + 1, lines.length);
       push("code", start, i);
       continue;
     }
-    if (HEADING.test(line)) { push("heading", start, ++i); continue; }
-    if (RULE.test(line)) { push("rule", start, ++i); continue; }
-    if (QUOTE.test(line)) {
-      while (i < lines.length && !BLANK.test(lines[i])) i++;
+    if (mdHeading(line)) { push("heading", start, ++i); continue; }
+    if (mdRule(line)) { push("rule", start, ++i); continue; }
+    if (mdQuote(line) !== null) {
+      while (i < lines.length && !mdBlank(lines[i])) i++;
       push("quote", start, i);
       continue;
     }
-    const item = ITEM.exec(line);
+    const item = mdItem(line);
     if (item) {
-      const ordered = /\d/.test(item[2]);
-      const indent = item[1].length;
+      const { ordered, indent } = item;
       while (i < lines.length) {
-        const m = ITEM.exec(lines[i]);
-        if (!m || m[1].length !== indent || /\d/.test(m[2]) !== ordered) break;
+        const m = mdItem(lines[i]);
+        if (!m || m.indent !== indent || m.ordered !== ordered) break;
         i++;
         while (i < lines.length) {
           const next = lines[i];
-          const nextItem = ITEM.exec(next);
-          if (nextItem && nextItem[1].length <= indent) break;
-          if (BLANK.test(next)) {
-            if (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1]) && !(ITEM.exec(lines[i + 1])?.[1].length === indent)) { i++; continue; }
+          const nextItem = mdItem(next);
+          if (nextItem && nextItem.indent <= indent) break;
+          if (mdBlank(next)) {
+            if (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1]) && !(mdItem(lines[i + 1])?.indent === indent)) { i++; continue; }
             break;
           }
-          if (!nextItem && !/^\s/.test(next) && (FENCE.test(next) || HEADING.test(next) || RULE.test(next) || QUOTE.test(next))) break;
+          if (!nextItem && !/^\s/.test(next) && mdBreaksText(next)) break;
           i++;
         }
       }
       push("list", start, i);
       continue;
     }
-    while (i < lines.length && !BLANK.test(lines[i])) {
+    while (i < lines.length && !mdBlank(lines[i])) {
       const l = lines[i];
-      if (i > start && (FENCE.test(l) || HEADING.test(l) || RULE.test(l) || QUOTE.test(l) || ITEM.test(l))) break;
+      if (i > start && (mdBreaksText(l) || isItem(l))) break;
       i++;
     }
     push("paragraph", start, i);

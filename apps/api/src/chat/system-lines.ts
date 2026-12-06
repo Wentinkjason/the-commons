@@ -200,14 +200,24 @@ export function systemLineOf(input: unknown): StoredSystemLine {
     const faces = out.faces as number[];
     const mods = out.mods as number[];
     const heal = out.outcome === "heal";
-    const die = heal ? 4 : 20;
+    // Arena v2: heals roll up to a d6 (the cleric's Heal), and a hit on a raised shield carries the shield's d20 as a
+    // second face (outcome `blocked` when it blocked).
+    const die = heal ? 6 : 20;
+    const blockable = out.outcome === "hit" || out.outcome === "crit" || out.outcome === "blocked";
     const counts = [out.unit, out.target, out.amount, out.hp] as number[];
     const damage = out.damage as number | undefined;
     const hit = out.outcome === "hit" || out.outcome === "crit";
-    if (faces.length !== 1 || mods.length !== 1 || faces[0] < 1 || faces[0] > die || !isTableModifier(mods[0])
+    if (!(faces.length === 1 || (faces.length === 2 && blockable)) || (out.outcome === "blocked" && faces.length !== 2)
+      || faces.some((f, i) => f < 1 || f > (i ? 20 : die)) || mods.length !== 1 || !isTableModifier(mods[0])
       || counts.some((x) => x < 0) || heal === (out.versus !== undefined)
       || (damage !== undefined && (!hit || damage < 1 || damage < (out.amount as number)))) {
       throw new BadLine("system: the arena roll doesn't fit its action");
+    }
+  }
+  // Card #24: an ability with no roll: no dice, a unit and (when present) a target, none below 0.
+  if (raw.kind === "arena.ability") {
+    if ((out.unit as number) < 0 || (out.target !== undefined && (out.target as number) < 0)) {
+      throw new BadLine("system: the arena ability doesn't fit its units");
     }
   }
   // 2026-12-05 (the end-of-game tally): one entry a hero in each list (1 to ARENA_LIMITS.heroesMax), none below 0.

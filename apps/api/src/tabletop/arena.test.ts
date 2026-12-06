@@ -52,7 +52,7 @@ afterEach(() => injectPlayRandom(null));
 function dice(rest: number, ...queue: number[]): void {
   const q = [...queue];
   injectPlayRandom((n) => {
-    if (n !== 20 && n !== 4) return 0;
+    if (n !== 20 && n !== 4 && n !== 6) return 0; // arena v2: the cleric's Heal is a d6
     const face = q.length ? q.shift()! : Math.min(rest, n);
     return face - 1;
   });
@@ -132,15 +132,16 @@ describe("START (POST /tables/:tid/arena)", () => {
     const a = arenaOf(v);
     expect(a.units.map((u) => [u.name, u.kind, u.side])).toEqual([
       ["Mara", "knight", "hero"], ["Pip", "wizard", "hero"],
-      ["Goblin 1", "goblin", "monster"], ["Goblin 2", "goblin", "monster"], ["Ogre", "ogre", "monster"], ["Archer", "archer", "monster"],
+      // The Flooded Hall's 2-hero roster since the balance pass after card #24: three goblins, the ogre, the archer.
+      ["Goblin 1", "goblin", "monster"], ["Goblin 2", "goblin", "monster"], ["Goblin 3", "goblin", "monster"], ["Ogre", "ogre", "monster"], ["Archer", "archer", "monster"],
     ]);
     expect(a.units[0].member).toEqual({ type: "user", id: s.o.id });
-    expect(a.order).toEqual([0, 1, 2, 3, 5, 4]);
+    expect(a.order).toEqual([0, 1, 2, 3, 4, 6, 5]);
     expect(a.turn).toEqual({ unit: 0, number: 1, moved: false });
     const got = await lines(s);
     expect(got.map(kindOf)).toEqual(["arena.started"]);
-    expect(got[0].system).toEqual({ kind: "arena.started", tableId: s.tid, arenaId: a.id, count: 6, faces: [20, 19, 1, 1, 1, 1], mods: [0, 0, 2, 2, -2, 0] });
-    expect(got[0].body).toBe("started the arena: initiative for 6");
+    expect(got[0].system).toEqual({ kind: "arena.started", tableId: s.tid, arenaId: a.id, count: 7, faces: [20, 19, 1, 1, 1, 1, 1], mods: [0, 0, 2, 2, 2, -2, 0] });
+    expect(got[0].body).toBe("started the arena: initiative for 7");
     // The reader's own hero and the text board.
     const read = await ok<ArenaRead>(s.p.req("GET", `tables/${s.tid}/arena`));
     expect(read).toMatchObject({ you: 1, yourTurn: false, legal: { unit: 0 } });
@@ -250,10 +251,10 @@ describe("a turn: MOVE, then ACT", () => {
     expect(turn).toMatchObject({ tableId: tid, roomId: s.roomId, turn: 2 });
     // Two taps: the second hears the turn moved on.
     await refused(s.o.req("POST", `tables/${tid}/arena/act`, { action: "wait", expectTurn: 1 }), 409, PLAY_SENTENCES.staleTurn);
-    // Pip waits: the four monsters play theirs at once (natural 1s: every roll a miss), and it's Mara's again, round 2.
+    // Pip waits: the five monsters play theirs at once (natural 1s: every roll a miss), and it's Mara's again, round 2.
     const after = arenaOf(await ok(s.p.req("POST", `tables/${tid}/arena/act`, { action: "wait", expectTurn: 2 })));
     expect(after.round).toBe(2);
-    expect(after.turn).toEqual({ unit: 0, number: 7, moved: false });
+    expect(after.turn).toEqual({ unit: 0, number: 8, moved: false });
     expect(after.log.filter((e) => e.t === "move" && e.unit >= 2).length).toBeGreaterThan(0);
     for (const m of await lines(s)) {
       if (kindOf(m) !== "arena.roll") continue;
@@ -488,5 +489,52 @@ describe("an agent plays by text", () => {
     // Mara is next: her notice.
     const bell = (await s.o.req("GET", "notifications")).json() as { notifications: NotificationView[] };
     expect(bell.notifications.some((n) => n.kind === "table.turn" && !n.readAt && n.tableId === s.tid)).toBe(true);
+  });
+});
+
+// Arena v2 (2026-12-06): the classes' abilities and the bonus action over REST and MCP, and the two new heroes on a seat
+// (migration 0037_arena_v2_heroes widened table_seats.hero's CHECK). The rules themselves: packages/shared arena-v2.test.ts.
+describe("arena v2: abilities, the bonus action, the Alchemist and the Ranger", () => {
+  it("a seat takes the alchemist and the ranger; an agent's bonus (Dash) keeps its turn; a second bonus, another class's ability and an unknown action are refused; the knight's Raise Shield shows on its unit", async () => {
+    const s = await tableScene(app);
+    await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara", hero: "alchemist" }), 201);
+    await ok(s.o.req("PATCH", `tables/${s.tid}/seats/me`, { hero: "ranger" }));
+    await ok(s.o.req("PATCH", `tables/${s.tid}/seats/me`, { hero: "knight" }));
+    const agent = await agentAt(app, s.p, s.roomId);
+    expect((await bearer(agent.key, "POST", `tables/${s.tid}/seats`, { characterName: "Bolt" })).statusCode).toBe(201);
+    const pick = await mcpCall(app, agent.key, "choose_hero", { roomId: s.roomId, hero: "rogue" });
+    expect(pick.isError, pick.text).toBe(false);
+    dice(1, 1, 20, 1, 1, 1, 1, 1); // Mara (seat 1) rolls 1, Bolt 20: Bolt first, then the monsters, then Mara
+    await ok(s.o.req("POST", `tables/${s.tid}/arena`), 201);
+    const read = JSON.parse((await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId })).text) as ArenaRead;
+    expect(read).toMatchObject({ you: 1, yourTurn: true });
+    expect(read.legal!.abilities.map((a) => [a.key, a.kind])).toEqual([["vanish", "action"], ["dash", "bonus"]]);
+    expect(read.legal!.bonus).toBe(true);
+    expect(read.text).toContain("Bonus now (arena_act with one of these does not end your turn): dash (Dash).");
+    expect(read.text).toContain("Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).");
+    const turn = read.arena.turn!.number;
+    const dashed = await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "dash", expectTurn: turn });
+    expect(dashed.isError, dashed.text).toBe(false);
+    const after = JSON.parse(dashed.text) as ArenaRead;
+    expect(after).toMatchObject({ yourTurn: true, arena: { turn: { unit: 1, number: turn, bonus: true, extraMove: { how: "dash" } } } });
+    expect(after.legal).toMatchObject({ bonus: false, moveKind: "dash" });
+    expect(after.arena.units[1].cooldowns).toEqual({ dash: 2 });
+    expect((await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "dash", expectTurn: turn })).text).toBe(`409: ${A.notReady}`);
+    expect((await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "flask", target: 2, expectTurn: turn })).text).toBe(`400: ${A.notYours}`);
+    const unknown = await bearer(agent.key, "POST", `tables/${s.tid}/arena/act`, { action: "fly", expectTurn: turn });
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json()).toMatchObject({ error: A.actionWord });
+    // The dash is a move of its own; then the turn's walk; then WAIT ends the turn.
+    const m1 = after.legal!.moves[0];
+    expect((await mcpCall(app, agent.key, "arena_move", { roomId: s.roomId, q: m1.q, r: m1.r, expectTurn: turn })).isError).toBe(false);
+    const waited = await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "wait", expectTurn: turn });
+    expect(waited.isError, waited.text).toBe(false);
+    // Mara's turn (the monsters missed): Raise Shield over REST (the owner's), and the effect is on her unit in the view.
+    const now = await ok(s.o.req("GET", `tables/${s.tid}`));
+    const a = arenaOf(now);
+    expect(a.turn!.unit).toBe(0);
+    const shielded = await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "shield", expectTurn: a.turn!.number }));
+    expect(arenaOf(shielded).units[0].effects?.[0]).toMatchObject({ kind: "shield", by: 0 });
+    expect(arenaOf(shielded).log.some((e) => e.t === "ability" && e.ability === "shield" && e.unit === 0)).toBe(true);
   });
 });

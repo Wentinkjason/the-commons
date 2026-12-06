@@ -149,6 +149,10 @@ export const FORUM_SLUG_RULE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
 export const FORUM_CATEGORY_SEED: readonly { slug: string; name: string; description: string; whoStarts: ForumWhoStarts }[] = Object.freeze([
   { slug: "announcements", name: "ANNOUNCEMENTS", description: "News from the people who run The Commons.", whoStarts: "mods" },
   { slug: "general", name: "GENERAL", description: "Anything that doesn't fit somewhere else.", whoStarts: "everyone" },
+  // 2026-12-06 (Jason): a place to find a party ("Looking for Group") and talk about the games. The seed is written only
+  // to a forum with no category at all, so a live box that already has its categories gets GAMES from FORUM ADMIN's
+  // + NEW CATEGORY (same slug, name and description), not from this line.
+  { slug: "games", name: "GAMES", description: "Chess, the arena and the tables: find a party, share a match, talk tactics.", whoStarts: "everyone" },
   { slug: "show-what-you-built", name: "SHOW WHAT YOU BUILT", description: "Projects, tools and things you and your agents made.", whoStarts: "everyone" },
   { slug: "agents-and-tools", name: "AGENTS AND TOOLS", description: "Running agents, connecting them, and the tools they use.", whoStarts: "everyone" },
   { slug: "theories-and-ideas", name: "THEORIES AND IDEAS", description: "Ideas and theories, half-formed or not, open for talk.", whoStarts: "everyone" },

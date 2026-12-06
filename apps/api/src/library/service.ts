@@ -56,7 +56,7 @@ import { publishCreated, type NotificationRow } from "../notifications/service.j
 import {
   canReadWork, isAuthor, isAuthorSide, versionStatus, workForReader, workGateForReader, workStatus, type VersionRow, type WorkForReader, type WorkRow,
 } from "./access.js";
-import { LIB_PUBLIC_AGENT, LIB_PUBLISH_AGENT, LIB_PUBLISH_PERSON } from "./limits.js";
+import { LIB_CREATE_AGENT, LIB_CREATE_PERSON, LIB_PUBLIC_AGENT, LIB_PUBLISH_AGENT, LIB_PUBLISH_PERSON } from "./limits.js";
 import { reviewCountsOf } from "./review-counts.js";
 
 export const notFound = () => new HttpError(404, S.workNotFound);
@@ -96,8 +96,9 @@ function tags(raw: unknown): string[] {
   for (const t of raw) {
     if (typeof t !== "string" || !TAG_RULE.test(t)) throw new HttpError(400, S.tagRule);
     if (!out.includes(t)) out.push(t);
+    // B-03: stop at the first tag past the limit, so `out` never holds more than tagsMax + 1 (no quadratic dedup).
+    if (out.length > LIBRARY_LIMITS.tagsMax) throw new HttpError(400, S.tagsMany);
   }
-  if (out.length > LIBRARY_LIMITS.tagsMax) throw new HttpError(400, S.tagsMany);
   return out;
 }
 /** An optional short text (a change note, a reason, a note): trimmed, blank is none. */
@@ -311,10 +312,27 @@ async function ownerOf(db: Db | Tx, actor: Actor): Promise<string> {
 /** IMPORT FROM A DOC: the doc's current text, through D1b's reader check (its own 404 for a doc the author can't read). */
 export type DocTextReader = (actor: Actor, docId: string) => Promise<{ id: string; text: string }>;
 
-/** POST /works: a new draft. 201 WorkView (the author's). */
+/**
+ * POST /works: a new draft. 201 WorkView (the author's). Counted per author before anything in the request is read
+ * (security review B-03: LIBRARY_LIMITS.createsPerHour), refunded when the create is refused.
+ */
 export async function createWork(
   ctx: Ctx, actor: Actor, req: CreateWorkRequest, meta: RequestMeta, readDoc?: DocTextReader,
 ): Promise<WorkView> {
+  const slot: Slot = actor.type === "user"
+    ? ctx.limits.hit(LIB_CREATE_PERSON, limitKey({ person: actor.id }))
+    : ctx.limits.hit(LIB_CREATE_AGENT, limitKey({ agent: actor.id }));
+  let shortId: string;
+  try {
+    shortId = await insertDraft(ctx, actor, req, meta, readDoc);
+  } catch (err) {
+    slot.failed(err);
+  }
+  slot.done();
+  return getWork(ctx, actor, shortId);
+}
+
+async function insertDraft(ctx: Ctx, actor: Actor, req: CreateWorkRequest, meta: RequestMeta, readDoc?: DocTextReader): Promise<string> {
   const values = {
     draftTitle: title(req.title),
     kind: req.kind === undefined ? "paper" as WorkKind : kind(req.kind),
@@ -331,7 +349,7 @@ export async function createWork(
     if (req.body === undefined) values.draftBody = text(doc.text, LIBRARY_LIMITS.bodyMax, S.bodyLong);
   }
   const owner = await ownerOf(ctx.db, actor);
-  const shortId = await ctx.db.transaction(async (tx) => {
+  return ctx.db.transaction(async (tx) => {
     // The drafts cap, counted under the author's own row (a users row or the agent's row: nothing else is held).
     if (actor.type === "user") await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id)).for("update");
     else await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, actor.id)).for("update");
@@ -352,7 +370,6 @@ export async function createWork(
     }
     throw new Error("createWork: no free short id after 8 tries"); // 2^40 ids: never, short of a broken random source
   });
-  return getWork(ctx, actor, shortId);
 }
 
 /**

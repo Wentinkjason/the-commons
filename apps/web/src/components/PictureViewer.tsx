@@ -8,7 +8,8 @@
 // mod's adds "Why? ..." and REMOVE AND REPORT TO THE SITE'S ADMIN), and the describe sheet.
 // Why: F1g "The viewer" and "Removing". It shows the stored picture (the content address), never only the thumbnail.
 // How to tell it works: e2e/files.mjs (opens, "2 / 3", the arrows move, Esc closes, DOWNLOAD saves a file, REMOVE and its
-// undo; every button on screen at 344 to 1440); attach/feed-rules.test.ts for the words.
+// undo; every button on screen at 344 to 1440); attach/feed-rules.test.ts for the words; picture-viewer-history.test.tsx
+// for the history entry (taken back on every close, never by a back() that would leave a page the app moved to).
 // What makes it stale: F1i (an animated GIF plays only here), F2 (files that aren't pictures open elsewhere).
 import { isRemovedFile, type FileView, type LiveFileView, type RemoveFileRequest } from "@commons/shared";
 import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -39,9 +40,36 @@ export interface ViewerProps {
   onReport(fileId: string): void;
 }
 
-/** Viewers mounted now, and whether our history entry is on top (one entry however many mounts). */
+/**
+ * Viewers mounted now, and our history entry's token while it is ours to take back (one entry however many mounts).
+ * The emoji picker's sheet's way (card #18): closing takes the entry back with history.back() only while it is still
+ * on top. If the app moved to another page meanwhile, back() would take the person off that page, so the spent entry
+ * is left and passed over instead (one Back from the new page lands on it and goes straight on).
+ */
 let viewers = 0;
-let entry = false;
+let entry: string | undefined;
+const stateToken = () => (history.state as { commonsViewer?: unknown } | null)?.commonsViewer;
+function passOver(token: string) {
+  const onPop = () => {
+    if (stateToken() !== token) return;
+    removeEventListener("popstate", onPop);
+    history.back();
+  };
+  addEventListener("popstate", onPop);
+}
+function pushEntry() {
+  if (entry !== undefined && stateToken() === entry) return;
+  entry = `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  history.pushState({ ...(history.state ?? {}), commonsViewer: entry }, "");
+}
+/** After the last viewer closes: take the entry back if it is on top, or pass over it later. */
+function dropEntry() {
+  if (viewers || entry === undefined) return;
+  const token = entry;
+  entry = undefined;
+  if (stateToken() === token) history.back();
+  else passOver(token);
+}
 
 const focusables = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], textarea, input, [tabindex]:not([tabindex='-1'])")].filter((e) => e.offsetParent !== null || e === document.activeElement);
@@ -59,19 +87,20 @@ export function PictureViewer(p: ViewerProps) {
   props.current = p;
   const titleId = useId();
 
-  // The phone's back button: an entry of our own while open; going back closes. CLOSE and Esc take that entry back
-  // (a moment later, so React's dev double mount reuses the entry instead of going back and closing itself).
+  // The phone's back button: an entry of our own while open; going back off it closes. CLOSE and Esc take that entry
+  // back while it is on top (a moment later, so React's dev double mount reuses the entry instead of going back and
+  // closing itself).
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     closeBtn.current?.focus();
     viewers++;
-    if (!entry) { history.pushState({ ...(history.state ?? {}), commonsViewer: true }, ""); entry = true; }
-    const onPop = () => { if (!entry) return; entry = false; props.current.onClose(); };
+    pushEntry();
+    const onPop = () => { if (entry === undefined || stateToken() === entry) return; entry = undefined; props.current.onClose(); };
     addEventListener("popstate", onPop);
     return () => {
       viewers--;
       removeEventListener("popstate", onPop);
-      setTimeout(() => { if (!viewers && entry) { entry = false; history.back(); } }, 0);
+      setTimeout(dropEntry, 0);
       back?.focus?.();
     };
   }, []);

@@ -16,7 +16,6 @@ export const LIMITER_MAX_ENTRIES = 50_000;
 
 export class LoginLimiter {
   private hits = new Map<string, { count: number; resetAt: number }>();
-  private lastPrune = 0;
 
   constructor(
     private readonly max = 10,
@@ -102,21 +101,26 @@ export class LoginLimiter {
     if (entry && entry.count > 0) entry.count -= 1;
   }
 
+  /**
+   * Expired entries go from the head of the Map. Security review B-06 (2026-12-06): every window here is the same
+   * length and an entry is re-inserted when its window starts, so the Map's order is resetAt order and the expired ones
+   * are all at the head: walking from the head until a live entry is O(entries removed), never a scan of every live key
+   * (the old full scan ran on every new key once the Map was full, a stall per unauthenticated login).
+   */
   private prune(t: number): void {
-    if (t - this.lastPrune < 60_000) return;
-    this.lastPrune = t;
-    for (const [k, v] of this.hits) if (v.resetAt <= t) this.hits.delete(k);
-  }
-
-  /** H2: make room for one new key: expired entries first, then the oldest live ones. */
-  private evictFor(t: number): void {
-    if (this.hits.size < this.maxEntries) return;
-    this.lastPrune = 0;
-    this.prune(t);
-    for (const k of this.hits.keys()) {
-      if (this.hits.size < this.maxEntries) break;
+    for (const [k, v] of this.hits) {
+      if (v.resetAt > t) break;
       this.hits.delete(k);
     }
+  }
+
+  /** H2: make room for one new key: expired entries first, then the oldest live one (the head): O(1) a key. */
+  private evictFor(t: number): void {
+    if (this.hits.size < this.maxEntries) return;
+    this.prune(t);
+    if (this.hits.size < this.maxEntries) return;
+    const oldest = this.hits.keys().next();
+    if (!oldest.done) this.hits.delete(oldest.value);
   }
 }
 
@@ -159,14 +163,22 @@ export class LoginTotals {
     this.accounts = new LoginLimiter(o.perAccount ?? 50, windowMs, o.now ?? Date.now, o.maxEntries);
   }
 
-  /** One try from `ip` at `email`: counted against both totals only when both allow it. */
-  take(ip: string, email: string): { allowed: boolean; retryAfterSec: number } {
+  /**
+   * Would both totals allow one more try, counting nothing (security review B-06: asked before the ip|email limiter is
+   * touched, so a try the totals refuse adds no key there and evicts no one's counter).
+   */
+  check(ip: string, email: string): { allowed: boolean; retryAfterSec: number } {
     const byIp = this.ips.peek(ipBucket(ip));
     const byAccount = this.accounts.peek(email);
-    if (!byIp.allowed || !byAccount.allowed) {
-      const waits = [byIp, byAccount].filter((g) => !g.allowed).map((g) => g.retryAfterSec);
-      return { allowed: false, retryAfterSec: Math.max(...waits) };
-    }
+    if (byIp.allowed && byAccount.allowed) return { allowed: true, retryAfterSec: 0 };
+    const waits = [byIp, byAccount].filter((g) => !g.allowed).map((g) => g.retryAfterSec);
+    return { allowed: false, retryAfterSec: Math.max(...waits) };
+  }
+
+  /** One try from `ip` at `email`: counted against both totals only when both allow it. */
+  take(ip: string, email: string): { allowed: boolean; retryAfterSec: number } {
+    const ok = this.check(ip, email);
+    if (!ok.allowed) return ok;
     this.ips.hit(ipBucket(ip));
     this.accounts.hit(email);
     return { allowed: true, retryAfterSec: 0 };
