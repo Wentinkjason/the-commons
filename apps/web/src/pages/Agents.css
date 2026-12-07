@@ -100,7 +100,7 @@
    colour by state), the address and SAVE on one row (wrapping on a phone), TEST / ROTATE SECRET / CLEAR, TEST's result,
    RECENT as wrapping rows (no table: nothing may scroll sideways at 344 px), and the secret box (the key box's look). */
 .agent-webhook { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-top: 2px dashed var(--line); padding-top: 12px; }
-.agent-webhook-title { font-size: 8px; color: var(--accent); margin: 0; font-weight: normal; }
+.agent-webhook-title { font-size: 8px; color: var(--accent); margin: 0; font-weight: normal; overflow-wrap: anywhere; }
 .webhook-what { color: var(--cream); overflow-wrap: anywhere; }
 .webhook-state { font-size: 13px; color: var(--cream); border-left: 3px solid var(--green); padding-left: 10px; overflow-wrap: anywhere; }
 .webhook-state.webhook-failing { border-left-color: var(--accent); }

@@ -671,9 +671,12 @@ async function cardsSettled(page) {
     const library = [...document.querySelectorAll("li.agent-card .agent-library select")];
     // SPACES-SPEC F3 (2026-12-05): and its FORUMS setting read too (a third select, under LIBRARY).
     const forums = [...document.querySelectorAll("li.agent-card .agent-forums select")];
+    // Glossary (2026-12-06): and its GLOSSARY setting read too (its own class, .agent-glossary).
+    const glossary = [...document.querySelectorAll("li.agent-card .agent-glossary select")];
     return location.pathname === "/agents" && cards.length >= 2 && selects.length === cards.length && selects.every((s) => !s.disabled)
       && library.length === cards.length && library.every((s) => !s.disabled)
-      && forums.length === cards.length && forums.every((s) => !s.disabled);
+      && forums.length === cards.length && forums.every((s) => !s.disabled)
+      && glossary.length === cards.length && glossary.every((s) => !s.disabled);
   }, { timeout: T });
 }
 

@@ -24,7 +24,7 @@
 // password" (a sign-in, a role).
 // LOCK ORDER (core/common.ts "Outside the chain"): a use takes its password_resets row (the conditional UPDATE), then the
 // person's users row (UPDATE), then their sessions rows (DELETE), then an audit row; a make deletes and inserts
-// password_resets rows and an audit row; a revoke (card #20) takes one password_resets row (the conditional UPDATE), then
+// password_resets rows, an audit row and (review B-11) the person's notifications row, last; a revoke (card #20) takes one password_resets row (the conditional UPDATE), then
 // an audit row. None touches a step 1-3 row, and nothing holding a users or sessions row waits
 // on a password_resets row (CHANGE PASSWORD takes the users row, then sessions), so no cycle can close.
 import { and, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
@@ -42,6 +42,8 @@ import { codeHashOf, hashInviteCode, newInviteCode } from "../beta/site-invites.
 import { hashPassword, sharedPasswordWork, type PasswordWork } from "./password.js";
 import { checkPassword, EMAIL_LONG, normalizeEmail } from "./service.js";
 import { deleteUserSessions } from "./sessions.js";
+import { addressMembers } from "../notifications/write.js";
+import type { NotificationRow } from "../notifications/service.js";
 
 export const RESET_CODE_MS = RESET_CODE_HOURS * 60 * 60 * 1000;
 export const RESET_EMAIL_EMPTY = "Type the email address the person signs in with";
@@ -55,26 +57,49 @@ const rowsOf = <T>(res: unknown): T[] => (res as { rows?: T[] }).rows ?? (res as
  * admin may know; the route is 404 to everyone else). The person's unused codes go first; the code is returned this once.
  */
 export async function makeResetCode(db: Db, admin: Actor, rawEmail: unknown, now: number, meta: RequestMeta = {}): Promise<CreatedResetCode> {
+  return (await makeResetCodeNoticed(db, admin, rawEmail, now, meta)).made;
+}
+
+/**
+ * makeResetCode, with the notification rows it wrote (the route publishes them after commit). Review B-11 (2026-12-06):
+ * another site admin's account is refused (403 resetCodeAdmin: one admin can't take over another; the shell's
+ * cli/reset-code.ts makes theirs), and the person's bell gets `account.reset_code` (from the admin, a kind no block
+ * stops: notifications/can-notify.ts ALWAYS_WRITTEN), so an admin's reset is never silent. `admin` null: the shell made it
+ * (cli/reset-code.ts: any account, created_by NULL, no audit row since the shell is the record; the bell line is written).
+ */
+export async function makeResetCodeNoticed(
+  db: Db, admin: Actor | null, rawEmail: unknown, now: number, meta: RequestMeta = {},
+): Promise<{ made: CreatedResetCode; created: NotificationRow[] }> {
   const email = normalizeEmail(typeof rawEmail === "string" ? rawEmail : "");
   if (!email) throw new HttpError(400, RESET_EMAIL_EMPTY);
   if (email.length > EMAIL_MAX) throw new HttpError(400, EMAIL_LONG);
-  const [person] = await db.select({ id: users.id, name: users.displayName, email: users.email }).from(users).where(eq(users.email, email)).limit(1);
-  if (!person) throw new HttpError(404, ACCOUNT_SENTENCES.noAccount);
+  const [found] = await db.select({ id: users.id, name: users.displayName, email: users.email, admin: users.isSiteAdmin })
+    .from(users).where(eq(users.email, email)).limit(1);
+  if (!found) throw new HttpError(404, ACCOUNT_SENTENCES.noAccount);
+  if (admin && found.admin && found.id !== admin.id) throw new HttpError(403, ACCOUNT_SENTENCES.resetCodeAdmin);
+  const person = { id: found.id, name: found.name, email: found.email };
   const expiresAt = new Date(now + RESET_CODE_MS);
   for (let attempt = 0; ; attempt++) {
     const code = newInviteCode();
     try {
-      await db.transaction(async (tx) => {
+      const created = await db.transaction(async (tx) => {
         await tx.delete(passwordResets).where(and(eq(passwordResets.userId, person.id), isNull(passwordResets.usedAt)));
         const [row] = await tx.insert(passwordResets).values({
-          userId: person.id, codeHash: hashInviteCode(code), createdBy: admin.id, createdAt: new Date(now), expiresAt,
+          userId: person.id, codeHash: hashInviteCode(code), createdBy: admin?.id ?? null, createdAt: new Date(now), expiresAt,
         }).returning({ id: passwordResets.id });
-        await tx.insert(auditLog).values({
-          actorType: admin.type, actorId: admin.id, action: "auth.reset_code.create", target: `user:${person.id}`, ip: meta.ip, at: stampAt(now),
+        if (admin) {
+          await tx.insert(auditLog).values({
+            actorType: admin.type, actorId: admin.id, action: "auth.reset_code.create", target: `user:${person.id}`, ip: meta.ip, at: stampAt(now),
+          });
+        }
+        // Review B-11: the person hears of it, whoever made it (an admin, themselves, the shell).
+        const from: Actor = admin ?? { type: "user", id: person.id };
+        const told = await addressMembers(tx, { now: () => new Date(now) }, from, [{ type: "user", id: person.id }], {
+          kind: "account.reset_code", payload: { resetId: row.id },
         });
-        return row;
+        return told.created;
       });
-      return { code: formatInviteCode(code), expiresAt: expiresAt.toISOString(), user: person };
+      return { made: { code: formatInviteCode(code), expiresAt: expiresAt.toISOString(), user: person }, created };
     } catch (err) {
       const e = err as { code?: string; cause?: { code?: string } };
       if (attempt === 0 && (e?.code === "23505" || e?.cause?.code === "23505")) continue; // two codes, one hash: 2^-100

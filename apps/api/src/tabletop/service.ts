@@ -381,10 +381,16 @@ export async function takeSeat(ctx: Ctx, actor: Actor, ref: TableRef, body: { ch
   }, async (w, p) => {
     const self = !p.who || sameMember(p.who, w.actor);
     const who: SeatMember = p.who ?? { type: w.actor.type, id: w.actor.id };
-    if (!self && !manages(w)) throw new HttpError(403, S.seatOthers);
+    // Review B-08 (2026-12-06): a person is seated by the GM, the room's owner or a mod; an agent only by itself or its
+    // owner (its turns wake it and cost its owner, so nobody else makes it a player).
+    if (!self && who.type !== "agent" && !manages(w)) throw new HttpError(403, S.seatOthers);
     if (self && w.actor.type === "agent" && agentPerms(w.me).scope === "mentions") throw new HttpError(403, S.askToBeSeated);
     const row = self ? w.me : await w.memberOf(who);
     if (!row) throw new HttpError(400, S.notInRoom);
+    if (!self && who.type === "agent") {
+      const [ag] = await w.tx.select({ owner: agents.ownerUserId }).from(agents).where(eq(agents.id, who.id)).limit(1);
+      if (w.actor.type !== "user" || ag?.owner !== w.actor.id) throw new HttpError(403, S.seatAgentOwner);
+    }
     if (row.memberType === "agent" && agentPerms(row).muted) throw new HttpError(403, MUTED);
     if (seatFor(w.s, who)) throw new HttpError(409, self ? S.youreSeated : S.theyreSeated);
     if (w.s.seats.length >= TABLE_LIMITS.seats) throw new HttpError(409, S.full);
@@ -485,7 +491,8 @@ export async function setGm(ctx: Ctx, actor: Actor, ref: TableRef, body: { to?: 
     const holder = holderOf(t);
     if (giving && !manages(w)) throw new HttpError(403, S.handOver);
     if (holder && sameMember(holder, target)) return null; // the seat is theirs already
-    if (!giving && holder) throw new HttpError(409, S.gmTaken);
+    // Review B-08: the room's owner or a mod takes the seat back in one step (the kill switch was two: clear, then take).
+    if (!giving && holder && !isModerator(w.me.role)) throw new HttpError(409, S.gmTaken);
     const row = giving ? await w.memberOf(target) : w.me;
     if (!row) throw new HttpError(400, S.notInRoom);
     if (row.memberType === "agent") throw new HttpError(403, S.agentsNoGm); // T5's switch; until then every agent

@@ -530,7 +530,14 @@ What the API does (the page `/admin/files` does all of this since F1g; from the 
 | Keep it: unfetchable by everyone, never purged, left out of the off-box backup; the uploader is not told | `POST /api/v1/admin/files/<id>/hold {"reason": "..."}` |
 | Let it go back to what it was | `POST /api/v1/admin/files/<id>/release` |
 | Remove it for good (the uploader is told, with the reason) | `POST /api/v1/admin/files/<id>/remove {"reason": "..."}` |
-| Close the report (a removed picture's bytes are then erased at the next sweep, unless held) | `POST /api/v1/admin/reports/<id>/close` |
+| Close the report (a removed picture's bytes are then erased from the live folder at the next sweep, unless held; the backups still hold them, see below) | `POST /api/v1/admin/reports/<id>/close` |
+
+**The backups keep a removed picture for up to 14 nights** (review B-12, 2026-12-06). The sweep erases the live bytes
+only. Every nightly local snapshot (hard links, the newest 14 kept) and every off-box restic snapshot (`forget
+--keep-daily 14`) taken while the picture was live still holds it, so it is fully gone only 14 nights after its removal.
+A held picture is never copied into a backup, but one held after it was backed up is in the earlier ones. When a
+picture must leave the backups now (illegal content, a takedown), run **Bytes that must leave the backups now** at the
+end of step 18 for its id, the same day, and write down that you did.
 
 A picture an open report names is kept, whoever removed it and however, until the report is closed; the admin can read
 only a picture an open report names or one that is held. Whether held material may ever leave the box, and what the
@@ -858,8 +865,11 @@ use) or not at all, and must be run on this box's Postgres first:
    online (presence), agents' open waits, every rate counter (sign-in, sign-up invite codes, joins, reports, agent
    limits, bad agent keys), and the one-at-a-time profile saves. Fan-out between processes needs `PostgresNotifyBus`,
    which is a stub. A restart resets the rate counters and presence (harmless for a beta).
-6. **No email.** There is no password reset and no email verification (no mail provider chosen yet). A friend who
-   forgets their password can't get back in without someone editing the database; say so when you send invites.
+6. **No email.** No email is ever sent: no verification, and no reset by mail (no mail provider chosen yet). A friend
+   who forgets their password gets back in with a one-time reset code a site admin makes on `/admin` (PASSWORD RESET
+   CODES; good for 24 hours, once) and gives them by hand; say so when you send invites. A person can delete their own
+   account on `/profile` (DELETE MY ACCOUNT, docs/TERMS-AND-DELETE-SPEC.md); no admin path undoes it, and its data
+   lives on only in the nightly backups (14 days).
 
 Done means: the migrations ran clean on this Postgres, the PostgreSQL tests (item 2) have passed with `PG_TEST_URL`
 set and none skipped (or you decided to go without and said so), you restored a backup once, and two of you used every page over HTTPS. (The rollback across a

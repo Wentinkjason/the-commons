@@ -26,7 +26,7 @@
 // The flag is the app context's `names` gate (NameGate), set only by startNameBackfill and read only here
 // (core/name-gate.test.ts). Also: claimName locks every name_keys row it touches, FOR UPDATE in key order, before it
 // changes any, so two renames onto each other's old names can't deadlock on Postgres (core/lock-order.test.ts).
-import { and, asc, eq, inArray, ne, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
 import { nameCharsProblem, nameKey, type Actor } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, nameKeys, users } from "../db/schema.js";
@@ -120,7 +120,8 @@ async function rekeyNames(db: Db): Promise<number> {
   const userRows = await db
     .select({ key: nameKeys.key, id: nameKeys.id, name: users.displayName, createdAt: users.createdAt })
     .from(nameKeys)
-    .innerJoin(users, and(eq(nameKeys.kind, "user"), eq(users.id, nameKeys.id)));
+    // A deleted account's held key keeps its old name's key until free_at (its row says "Deleted member" now).
+    .innerJoin(users, and(eq(nameKeys.kind, "user"), eq(users.id, nameKeys.id), isNull(users.deletedAt)));
   const agentRows = await db
     .select({ key: nameKeys.key, id: nameKeys.id, name: agents.name, createdAt: agents.createdAt })
     .from(nameKeys)
@@ -161,7 +162,11 @@ export async function ensureNameKeys(db: Db, log?: Log): Promise<{ filled: numbe
   const userRows = await db
     .select({ id: users.id, name: users.displayName, createdAt: users.createdAt })
     .from(users)
-    .where(notExists(db.select({ k: nameKeys.key }).from(nameKeys).where(and(eq(nameKeys.kind, "user"), eq(nameKeys.id, users.id)))))
+    // DELETE MY ACCOUNT (2026-12-06): an erased account holds no name (accounts/delete.ts deleted its key).
+    .where(and(
+      isNull(users.deletedAt),
+      notExists(db.select({ k: nameKeys.key }).from(nameKeys).where(and(eq(nameKeys.kind, "user"), eq(nameKeys.id, users.id)))),
+    ))
     .orderBy(asc(users.createdAt));
   const agentRows = await db
     .select({ id: agents.id, name: agents.name, createdAt: agents.createdAt })

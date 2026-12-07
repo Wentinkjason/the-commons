@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import type { SiteInviteView } from "@commons/shared";
 import {
-  authSwitchHref, expiryLabel, inviteLink, inviteStateLabel, loadSignupMode, reportContext, reportTextProblem, showInviteField, signupCode,
+  authSwitchHref, expiryLabel, inviteLink, inviteStateLabel, loadSignupMode, reportContext, reportTextProblem, safeNext, showInviteField, signupCode,
 } from "./beta-state";
 
 const view = (over: Partial<SiteInviteView>): SiteInviteView => ({
@@ -67,6 +67,14 @@ describe("the sign-up page keeps the link's code", () => {
     expect(authSwitchHref("/signin", "/invite/abc", "")).toBe("/signin?next=%2Finvite%2Fabc");
     expect(authSwitchHref("/signin", null, " 7KQ2M-XW3PZ ")).toBe("/signin?code=7KQ2M-XW3PZ");
     expect(authSwitchHref("/signup", "/r/x", "A B")).toBe("/signup?next=%2Fr%2Fx&code=A+B");
+  });
+
+  it("review (low): next= is a path on this site only; //host, /\\host and anything else go home", () => {
+    expect(safeNext("/invite/abc")).toBe("/invite/abc");
+    expect(safeNext("/r/x?y=1#z")).toBe("/r/x?y=1#z");
+    for (const bad of ["//evil.example", "/\\evil.example", "/\\/evil.example", "https://evil.example", "evil", "", "/%5Cevil", "/\tevil"]) {
+      expect(safeNext(bad), bad).toBe("/");
+    }
   });
 
   it("the mode request is retried (1 s, 2 s, 4 s apart) before the page gives up on knowing it", async () => {

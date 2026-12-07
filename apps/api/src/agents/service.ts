@@ -40,6 +40,7 @@ import { announceReleased, releaseSeat } from "../boards/release.js";
 import { announceDropped, dropMember, type Dropped } from "../tabletop/seats.js"; // TABLETOP-SPEC T2a: beside each releaseSeat
 import type { CardRow } from "../boards/service.js";
 import { normalizeCidrs } from "./cidr.js";
+import { endAgentFriendships } from "../friends/service.js";
 
 export const AGENT_LIVE_CAP = 5;
 export const AGENT_DAILY_CAP = 5;
@@ -308,11 +309,16 @@ export async function revokeKey(ctx: Ctx, actor: Actor, id: string, meta: Reques
 const ROOM_SET_RETRIES = 4;
 export const ROOMS_CHANGED = "That agent's rooms changed while it was being deleted; try again";
 
-/** Tombstone. Leaves every room (member.left each, after commit); the name stays held NAME_HOLD_DAYS. */
-export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: RequestMeta): Promise<void> {
+/**
+ * Tombstone. Leaves every room (member.left each, after commit); the name stays held NAME_HOLD_DAYS.
+ * DELETE MY ACCOUNT (2026-12-06, accounts/delete.ts) passes `ownerGone`: the owner's account is going, so a suspended
+ * agent goes too (a suspension holds the owner's hands, not the account's end; nothing of the agent is left to suspend).
+ */
+export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: RequestMeta, opts: { ownerGone?: boolean } = {}): Promise<void> {
   id = canonId(id);
   const before = await ownAgent(ctx, actor, id);
-  if (before.status === "suspended") throw new HttpError(409, SUSPENDED_NO_DELETE);
+  const deletable = (status: string | undefined) => status === "active" || (opts.ownerGone === true && status === "suspended");
+  if (!deletable(before.status)) throw new HttpError(409, SUSPENDED_NO_DELETE);
   // LOCK ORDER (core/common.ts): every room the agent is in (ascending id), THEN the agent row, then its member rows.
   // Before 2026-12-02 the agent row came first and its member rows were deleted under no room lock: against a post
   // that mentioned it (member row FOR SHARE, then the notification's FK lock on the agent) that was a deadlock.
@@ -331,7 +337,7 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       // Repair 2: the agent row next. An add in flight holds it FOR SHARE (rooms/agents.ts), so this waits for that add
       // to commit, and the membership read below (a new statement, READ COMMITTED) sees the row it inserted.
       const [locked] = await tx.select({ status: agents.status }).from(agents).where(eq(agents.id, id)).for("update");
-      if (locked?.status !== "active") throw new HttpError(409, SUSPENDED_NO_DELETE); // suspended (or deleted) since the read above
+      if (!deletable(locked?.status)) throw new HttpError(409, SUSPENDED_NO_DELETE); // suspended (or deleted) since the read above
       // RoomMember views are built before the delete, so member.left shows the agent as members last saw it.
       const memberships = await tx
         .select()
@@ -354,6 +360,9 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       for (const g of gone) if (!views.some((v) => v.roomId === g.roomId)) views.push({ roomId: g.roomId, view: await memberView(tx, g) });
       // A2: a removal deletes the agent's notifications for the room; a tombstone leaves every room.
       await tx.delete(notifications).where(eq(notifications.agentId, id));
+      // FRIENDS (2026-12-06): a tombstone fires no cascade (friendships' pairs have no foreign key): its friendships end
+      // and its live friend requests close here.
+      await endAgentFriendships(tx, ctx, id);
       // B5: every room it leaves lets go of its cards: board locks come after the rooms, the agent row and its member
       // rows (LOCK ORDER step 3b; every one of those rooms is locked FOR UPDATE above, so no board write of theirs is
       // in flight), and before holdName, which stays the last lock this transaction waits for.

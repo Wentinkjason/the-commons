@@ -115,7 +115,7 @@ export async function roomsPlugin(app: FastifyInstance, opts: Ctx & { listening?
   );
 
   // No session needed: the code itself is the secret that reveals the room's name.
-  app.get<{ Params: { code: string } }>("/api/v1/invites/:code", async (req) => previewInvite(ctx, req.params.code));
+  app.get<{ Params: { code: string } }>("/api/v1/invites/:code", async (req) => previewInvite(ctx, req.params.code, req.actor));
 
   app.post<{ Params: { code: string } }>("/api/v1/invites/:code/accept", { onRequest: requireActor }, async (req) =>
     acceptInvite(ctx, req.actor!, req.params.code, meta(req.ip)),

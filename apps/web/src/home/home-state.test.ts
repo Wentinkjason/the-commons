@@ -110,6 +110,15 @@ describe("WHO'S ONLINE", () => {
     expect(applyPresence(l, { member: who("u1", "Me"), online: true }, "u1")).toBe(l);
     expect(applyPresence(l, { member: who("u9", "Never"), online: false }, "u1")).toBe(l);
   });
+  // FRIENDS (2026-12-06, FRIENDS-SPEC FR1b's two): an event sent only because we're friends isn't WHO'S ONLINE's.
+  it("a room: false online event leaves WHO'S ONLINE alone", () => {
+    const l = applyPresence(none, { member: who("u2", "Zed"), online: true, room: true, friend: true }, "u1");
+    expect(applyPresence(l, { member: who("u4", "Friend"), online: true, room: false, friend: true }, "u1")).toBe(l);
+  });
+  it("a room: false offline event leaves it alone too", () => {
+    const l = applyPresence(none, { member: who("u2", "Zed"), online: true }, "u1");
+    expect(applyPresence(l, { member: who("u2", "Zed"), online: false, room: false, friend: true }, "u1")).toBe(l);
+  });
   it("says how many, counting past the cap", () => {
     expect(onlineSummary(none)).toBe("Nobody else is here right now");
     expect(onlineSummary({ people: [who("u2", "A")], agents: [who("a", "B", true)], more: { people: 4, agents: 0 } })).toBe("5 people · 1 agent online");

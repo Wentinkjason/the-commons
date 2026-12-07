@@ -108,7 +108,7 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
         {inVoice > 0 && (
           <button type="button" className="voice pix" title="Voice arrives in a later phase">▶ VOICE · {inVoice} IN</button>
         )}
-        {!room.dm && room.myRole !== "guest" && <InviteButton roomId={room.id} />}
+        {!room.dm && room.myRole !== "guest" && <InviteButton roomId={room.id} roomName={room.name} />}
         {!room.dm && room.myRole === "owner" && onDeleted && (
           <RoomMenu roomId={room.id} roomName={room.name} onDeleted={onDeleted} visibility={room.visibility} onVisibility={onVisibility} onAbout={onAbout} meId={meId}
             notify={room.myNotify ?? "all"} onNotify={onNotify} />

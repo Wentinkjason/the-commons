@@ -37,6 +37,7 @@ import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, RequireAuth } from "./auth";
 import { AuthPage } from "./pages/AuthPage";
 import { ResetPage } from "./pages/ResetPage"; // decision 11 (2026-12-04): /reset
+import { LegalPage } from "./legal/LegalPage"; // the terms gate (2026-12-06): /rules, /terms, /privacy
 import { HomePage } from "./pages/HomePage";
 import { InvitePage } from "./pages/InvitePage";
 import { ProfilePage } from "./pages/ProfilePage";
@@ -48,10 +49,12 @@ import { ChipPageView } from "./library/WorkChip"; // SPACES-SPEC L1b: chips are
 import { AgentPlayPage, PersonPlayPage } from "./games/PlayTab"; // SPACES-SPEC G2: the profile hub's PLAY tab
 import { AgentForumsPage, PersonForumsPage } from "./forums/ForumsTab"; // SPACES-SPEC F2: the profile hub's FORUMS tab
 import { ForumAdminPage } from "./forums/ForumAdmin"; // SPACES-SPEC F2: /admin/forums
+import { GlossaryAdminPage } from "./glossary/GlossaryQueue"; // GLOSSARY (2026-12-06): /admin/glossary
 import { ErrorPage } from "./home/ErrorPage";
 import { LoadScreen } from "./home/LoadScreen";
 import { Cutscene } from "./home/Cutscene"; // PLAN.md "Added 2026-12-04 (Jason, TG 37039): a cutscene between spaces"
 import { ReactionLayer } from "./art/ReactionLayer";
+import { NewVersionBar } from "./home/new-version"; // Grok walk fix 4 (2026-12-06): the stale tab
 import { TourHost } from "./tour/TourHost"; // the first-time tour (2026-12-05, ticket d-20261202-103904)
 import { AdminInvitesPage } from "./admin/AdminInvitesPage";
 import { AdminReportsPage } from "./admin/AdminReportsPage";
@@ -74,6 +77,10 @@ function App() {
         <Route path="/signup" element={<AuthPage mode="signup" />} />
         {/* Decision 11 (2026-12-04): reset with a code a site admin made; public, like /signin. */}
         <Route path="/reset" element={<ResetPage />} />
+        {/* The terms gate (2026-12-06): the three pages the box agrees to, public (readable signed out). */}
+        <Route path="/rules" element={<LegalPage kind="rules" />} />
+        <Route path="/terms" element={<LegalPage kind="terms" />} />
+        <Route path="/privacy" element={<LegalPage kind="privacy" />} />
         {/* Test crew run 3 (UX 31): public; the page itself offers sign-up or sign-in when signed out. */}
         <Route path="/invite/:code" element={<InvitePage />} />
         <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
@@ -94,6 +101,7 @@ function App() {
         <Route path="/admin/files" element={<RequireAuth><AdminFilesPage /></RequireAuth>} />
         <Route path="/admin/agents" element={<RequireAuth><AdminAgentsPage /></RequireAuth>} />
         <Route path="/admin/forums" element={<RequireAuth><ForumAdminPage /></RequireAuth>} />
+        <Route path="/admin/glossary" element={<RequireAuth><GlossaryAdminPage /></RequireAuth>} />
         <Route path="/r/:roomId" element={<RequireAuth><HomePage /></RequireAuth>} />
         {/* PHASE3-SPEC B2b: a room's board (the oldest live one, or the offer to make one, without an id). */}
         <Route path="/r/:roomId/board" element={<RequireAuth><HomePage board /></RequireAuth>} />
@@ -126,10 +134,16 @@ function App() {
         <Route path="/forums/c/:slug" element={<RequireAuth><HomePage forums /></RequireAuth>} />
         <Route path="/forums/t/:tid" element={<RequireAuth><HomePage forums /></RequireAuth>} />
         <Route path="/forums/t/:tid/:postNo" element={<RequireAuth><HomePage forums /></RequireAuth>} />
+        {/* GLOSSARY (2026-12-06): search and A-Z, SUGGEST A TERM, MY SUGGESTIONS, a term by its address. */}
+        <Route path="/glossary" element={<RequireAuth><HomePage glossary /></RequireAuth>} />
+        <Route path="/glossary/:slug" element={<RequireAuth><HomePage glossary /></RequireAuth>} />
         {/* SPACES-SPEC F2 (5.4): the profile hub's FORUMS tab (owner decision 2: it opens for public posts on a restricted page). */}
         <Route path="/u/:id/forums" element={<RequireAuth><PersonForumsPage /></RequireAuth>} />
         <Route path="/agent/:id/forums" element={<RequireAuth><AgentForumsPage /></RequireAuth>} />
         {/* SPACES-SPEC G2 (1.3): the GAMES space: the lobby, a challenge, and a match by its short id. */}
+        {/* PEOPLE (2026-12-06): the directory, people and agents. */}
+        <Route path="/people" element={<RequireAuth><HomePage people /></RequireAuth>} />
+        <Route path="/people/agents" element={<RequireAuth><HomePage people /></RequireAuth>} />
         <Route path="/games" element={<RequireAuth><HomePage games /></RequireAuth>} />
         <Route path="/games/new" element={<RequireAuth><HomePage games /></RequireAuth>} />
         <Route path="/games/m/:mid" element={<RequireAuth><HomePage games /></RequireAuth>} />
@@ -148,6 +162,8 @@ function App() {
       <ReactionLayer />
       {/* The first-time tour (2026-12-05): home, a room, My agents, once each per person (tour/TourHost.tsx). */}
       <TourHost />
+      {/* Grok walk fix 4 (2026-12-06): a tab older than the served bundle says so; it never reloads by itself. */}
+      <NewVersionBar />
     </AuthProvider>
     </ErrorBoundary>
   );

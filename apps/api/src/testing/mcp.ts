@@ -14,7 +14,7 @@
 // Models on the MCP door (2026-12-05, ticket d-20261205-220722): add_model_build on the room's doc.
 // Stale when: a tool is added to mcp/routes.ts MCP_TOOLS (give it a line below), or the doors' world changes shape.
 import { expect } from "vitest";
-import { AGENT_TABLE_SENTENCES, FORUM_SENTENCES, MATCH_SENTENCES } from "@commons/shared";
+import { AGENT_TABLE_SENTENCES, FORUM_SENTENCES, FRIEND_SENTENCES, GLOSSARY_SENTENCES, MATCH_SENTENCES } from "@commons/shared";
 import type { buildApp } from "../app.js";
 import { MCP_PATH, MCP_TOOLS } from "../mcp/routes.js";
 import { TRI } from "./models.js";
@@ -89,6 +89,8 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         list_matches: [{}, null],
         // The players' leaderboard (2026-12-05): no room in it; it answers and never names the room.
         get_leaderboard: [{}, null],
+        // PEOPLE (2026-12-06): the directory names no room.
+        list_people: [{}, null],
         // TABLETOP-SPEC T2a: the table tools name a table by its room: the deleted room is the unknown room, as REST's.
         get_table: [room, "404: Room not found"],
         take_seat: [{ ...room, characterName: "after the end" }, "404: Room not found"],
@@ -123,6 +125,11 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         reply_in_thread: [{ tid: "ZZZZZZZZ", body: "after the end" }, `404: ${FORUM_SENTENCES.threadNotFound}`],
         // 2026-12-05: set to reply, the doors' agent starts no thread: its owner's words, naming no room.
         start_thread: [{ category: "general", title: "after the end", body: "after the end" }, `403: ${FORUM_SENTENCES.agentCantStart}`],
+        // GLOSSARY (2026-12-06): no room's. A lookup answers; the doors' agent is on `read`, so a suggestion is its
+        // owner's words; its own list answers. None names the room.
+        lookup_term: [{ term: "token" }, null],
+        suggest_term: [{ kind: "fix", term: "token", meaning: "after the end" }, `403: ${GLOSSARY_SENTENCES.agentReadOnly}`],
+        my_suggestions: [{}, null],
         // PHASE3-SPEC D4b: the doc tools answer as their REST twins: the deleted room is the unknown room, and its doc
         // the unknown doc.
         list_docs: [room, "404: Room not found"],
@@ -138,6 +145,12 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         list_polls: [room, "404: Room not found"],
         read_poll: [{ pollId: w.pollId }, "404: Poll not found"],
         vote_poll: [{ pollId: w.pollId, optionId: w.pollOptionId }, "404: Poll not found"],
+        // FRIENDS (2026-12-06): no room in them. The doors' agent has its owner's switch at `no` (the default): asking and
+        // accepting are the switch's 403, a decline of nothing the request's 404, its own list answers.
+        list_friends: [{}, null],
+        ask_friend: [{ userId: w.msgId }, `403: ${FRIEND_SENTENCES.agentOff}`],
+        accept_friend: [{ requestId: w.msgId }, `403: ${FRIEND_SENTENCES.agentOff}`],
+        decline_friend: [{ requestId: w.msgId }, `404: ${FRIEND_SENTENCES.requestNotFound}`],
         // No room in them: they answer and never name the room. set_my_avatar (2026-12-05): the agent's own picture,
         // answered with who it is (its rooms' member.updated goes nowhere: it is in none now).
         set_my_avatar: [{ rows: Array.from({ length: 16 }, (_, i) => (i % 2 ? "kbkbkbkbkbkbkbkb" : "bkbkbkbkbkbkbkbk")) }, null],

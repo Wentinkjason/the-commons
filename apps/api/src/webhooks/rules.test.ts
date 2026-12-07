@@ -32,6 +32,8 @@ describe("the address rules at save (WEBHOOK-SPEC 3.1), in order", () => {
     const key = `cmn_0123456789ab_${"A".repeat(43)}`;
     const cases: [unknown, string][] = [
       ["not a url", S.notAnAddress], // 1
+      ["https://h. example.com/hook", S.addressSpace], // 1, Grok walk fix 2: says what is wrong
+      ["h.example.com/hook", S.notHttps],
       [42, S.notAnAddress],
       [`https://h.example.com/${"a".repeat(1000)}`, S.tooLong], // 2: 1001+ characters
       ["http://h.example.com/hook", S.notHttps], // 3

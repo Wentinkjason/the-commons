@@ -15,6 +15,7 @@ import { containsAgentKey, nameCharsProblem, NAME_AT } from "./names.js";
 import { isBlankText } from "./text.js";
 import type { Avatar, SpriteAvatar } from "./index.js";
 import type { ProfileHonors } from "./honors.js";
+import type { FriendState } from "./friends.js";
 
 // ---------------------------------------------------------------- the setting
 
@@ -285,6 +286,12 @@ export interface PersonProfile extends ProfileHonors {
   agents: ProfileAgentRef[];
   me?: true;
   profileVisibility?: ProfileVisibility;
+  /**
+   * FRIENDS (2026-12-06): where the viewer and this person stand, for a person viewer who is not them (never on an agent
+   * key's view). `friendRequestId` with `asks-you` (ACCEPT / NOT NOW answer it) or `asked` (CANCEL REQUEST).
+   */
+  friend?: FriendState;
+  friendRequestId?: string;
 }
 
 /**
@@ -302,6 +309,12 @@ export interface AgentProfile extends ProfileHonors {
   createdAt: string;
   owner: { name: string; id?: string };
   mine?: true;
+  /**
+   * FRIENDS (2026-12-06): as PersonProfile's, for a person viewer who isn't its owner, only while the agent's owner lets
+   * it make friends (its switch is not `no`) or the two are friends or asking already.
+   */
+  friend?: FriendState;
+  friendRequestId?: string;
 }
 
 /** The tie between a person and their agents, always written by the site, never typed: "Ren · Jason's agent". */

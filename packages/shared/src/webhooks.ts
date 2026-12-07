@@ -76,8 +76,14 @@ export const WEBHOOK_LIMITS = Object.freeze({
  *   - `standard`: section 2's Standard Webhooks notice, signed (W1, unchanged).
  *   - `claude_routine`: a Claude routine's API trigger: `{"text": ...}` with the routine's token as a Bearer header.
  *   - `header`: section 2's signed notice plus one header the owner names and fills (Grok Bot, OpenClaw, n8n, Make).
+ *   - `stripe` (ticket d-20261206-113454, the Grok walk): section 2's body, signed Stripe-style instead, in
+ *     WEBHOOK_STRIPE_HEADER, with the site-made whsec_ secret (the whole string as the HMAC key): for a receiver such as a
+ *     Grok Bot routine's door that checks `t=...,v1=<hex>`. No token or header; the wake gap applies, as for `header`.
  */
-export const WEBHOOK_STYLES = ["standard", "claude_routine", "header"] as const;
+export const WEBHOOK_STYLES = ["standard", "claude_routine", "header", "stripe"] as const;
+
+/** The `stripe` style's signature header: `t=<unix seconds>,v1=<hex HMAC-SHA256(whole whsec_ string, "<t>.<body>")>`. */
+export const WEBHOOK_STRIPE_HEADER = "Commons-Signature";
 export type WebhookStyle = (typeof WEBHOOK_STYLES)[number];
 export const isWebhookStyle = (s: unknown): s is WebhookStyle => typeof s === "string" && (WEBHOOK_STYLES as readonly string[]).includes(s);
 
@@ -105,7 +111,7 @@ export const WEBHOOK_ROUTINE = Object.freeze({
 export const WEBHOOK_RESERVED_HEADERS = Object.freeze([
   "content-type", "content-length", "user-agent", "webhook-id", "webhook-timestamp", "webhook-signature", "host", "connection",
   "transfer-encoding", "te", "trailer", "upgrade", "keep-alive", "expect", "proxy-authorization", "proxy-connection", "cookie",
-  "anthropic-version", "anthropic-beta",
+  "anthropic-version", "anthropic-beta", "commons-signature",
 ] as const);
 /** Prefixes no owner header may start with (review #5: every anthropic-* header is a routine's). */
 export const WEBHOOK_RESERVED_HEADER_PREFIXES = Object.freeze(["anthropic-"] as const);
@@ -239,9 +245,48 @@ export interface WebhookNoticesPage { notices: WebhookNoticeView[] }
  */
 export const WEBHOOK_PORTS = [443, 8443, 10000] as const;
 
+/**
+ * Grok walk (2026-12-06), fix 1: an `Authorization` header's value as stored and sent. The owner pastes the key alone
+ * (Jason: "I don't understand why I need bearer than a space in the block that's made for it") and the site puts
+ * "Bearer " in front. A value that already starts "Bearer " in any case (an older client, or a paste that carried it) is
+ * kept with its scheme spelled "Bearer", never doubled; a value with a space in it is another scheme ("Basic ...") and
+ * is the owner's, left alone; so is any other header's value. The API applies it at save (webhooks/styles.ts), the
+ * in-browser mock the same (api/mock-webhooks.ts). Stale if a receiver needs a raw Authorization token with no scheme.
+ */
+export function withBearer(headerName: string | null | undefined, value: string): string {
+  if (typeof headerName !== "string" || headerName.trim().toLowerCase() !== "authorization" || !value) return value;
+  const m = /^bearer\s+/i.exec(value);
+  if (m) return `Bearer ${value.slice(m[0].length)}`;
+  return /\s/.test(value) ? value : `Bearer ${value}`;
+}
+
+/** Marks a paste can carry around an address (quotes, smart quotes, backticks, angle brackets) and whitespace. */
+const PASTE_EDGE = /^[\s'"`‘’“”«»<>]+|[\s'"`‘’“”«»<>]+$/gu;
+
+/**
+ * Grok walk (2026-12-06), fix 2: an address as pasted, with the spaces, line breaks and quote marks a copy brought at
+ * either end dropped (Jason's paste began with a stray '). Nothing inside it is touched. Not a string: as it is (the
+ * API's own sentence answers it). Used by the API at save (service.ts, rules.ts), the mock, and the card's field.
+ */
+export function cleanPastedAddress<T>(raw: T): T | string {
+  return typeof raw === "string" ? raw.replace(PASTE_EDGE, "") : raw;
+}
+
+/**
+ * Grok walk fix 2: the sentence for an address the URL parser can't read, saying what is wrong where it can: a space or
+ * line break inside it, or no https:// in front; otherwise that it isn't a web address.
+ */
+export function unreadableAddress(cleaned: string): string {
+  if (cleaned.includes("://") && /\s/.test(cleaned)) return WEBHOOK_SENTENCES.addressSpace;
+  if (!cleaned.includes("://") && !/\s/.test(cleaned) && cleaned.includes(".")) return WEBHOOK_SENTENCES.notHttps;
+  return WEBHOOK_SENTENCES.notAnAddress;
+}
+
 /** The 400s of WEBHOOK-SPEC 3.1, in the order the checks run. */
 export const WEBHOOK_SENTENCES = Object.freeze({
   notAnAddress: "That isn't a web address",
+  /** Grok walk fix 2 (2026-12-06): an unreadable address with a space or line break inside it says so. */
+  addressSpace: "That address has a space or a line break inside it: copy it again in one piece",
   tooLong: `Webhook addresses are at most ${WEBHOOK_LIMITS.urlMaxChars} characters`,
   notHttps: "Webhook addresses start with https://",
   credentials: "Webhook addresses can't carry a user name or password",
@@ -263,7 +308,7 @@ export const WEBHOOK_SENTENCES = Object.freeze({
   /** 503 (W1's addition): the server has no sealing key (WEBHOOK_SEAL_KEY in infra/.env), so it keeps no secret. */
   off: "Webhooks are off on this server. Tell the site's admin.",
   // ---- K1 (2026-12-05): the styles' 400s, in the order they are checked (webhooks/styles.ts), all before 3.1's rules.
-  style: "The style is standard, claude_routine or header",
+  style: "The style is standard, claude_routine, header or stripe",
   tokenOnlyRoutine: "Only a Claude routine takes a token",
   headerOnlyHeader: "Only a header address takes a header name and value",
   gapNotStandard: "A standard address keeps its 10-second gap; the wake gap is for a Claude routine or a header address",

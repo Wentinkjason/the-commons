@@ -32,12 +32,21 @@ const die = (why) => {
 };
 if (!base || !room || !file) die("usage: COMMONS_SESSION=... node tools/files-upload.mjs --base https://<domain> --room <id> --file <picture> [--thumb <small picture>] [--message <words>] [--no-message]");
 if (!sid) die("set COMMONS_SESSION to your commons_session cookie's value (read -r -s COMMONS_SESSION; export COMMONS_SESSION)");
+// Review B-02 (2026-12-06): the session cookie goes over plain http:// only to this machine, and never follows a redirect.
+{
+  let u;
+  try { u = new URL(base); } catch { die(`--base isn't a URL: use https://<domain>`); }
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const loopback = host === "localhost" || host === "::1" || /^127\./.test(host);
+  if (!(u.protocol === "https:" || (u.protocol === "http:" && loopback))) die(`use https:// for ${host || base} (over http:// the session would travel in the clear; http:// is for this machine only)`);
+}
 
 const PIECE = 512 * 1024;
 const headers = { cookie: `commons_session=${sid}`, "x-commons": "1" };
 async function call(method, path, { json, bytes } = {}) {
   const res = await fetch(`${base}/api/v1${path}`, {
     method,
+    redirect: "error",
     headers: { ...headers, ...(json ? { "content-type": "application/json" } : {}), ...(bytes ? { "content-type": "application/octet-stream" } : {}) },
     body: json ? JSON.stringify(json) : bytes,
   });
@@ -48,7 +57,7 @@ async function call(method, path, { json, bytes } = {}) {
 
 const data = readFileSync(file);
 const started = await call("POST", `/rooms/${encodeURIComponent(room)}/uploads`, { json: { size: data.length } });
-const id = started.id;
+const id = encodeURIComponent(started.id); // one path segment, whatever the answer says (review B-02)
 for (let off = 0; off < data.length; off += PIECE) {
   await call("PUT", `/uploads/${id}/bytes?offset=${off}`, { bytes: data.subarray(off, off + PIECE) });
 }

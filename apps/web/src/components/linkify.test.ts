@@ -19,6 +19,15 @@ describe("linkPieces", () => {
     expect(p[2]).toEqual({ text: "!" });
   });
 
+  it("review M-11: an address on this site whose path starts // or /\\ is never an in-app path (it would leave the site)", () => {
+    for (const url of ["https://commons.test//evil.example/x", "https://commons.test/%2F%2Fevil.example", "https://commons.test/\\evil.example"]) {
+      const p = linkPieces(`see ${url}`, "https://commons.test");
+      const link = p.find((x) => x.href)!;
+      expect(link.inApp, url).toBeUndefined();
+      expect(link.href).toBe(url);
+    }
+  });
+
   it("no address, other schemes and a bare scheme stay text", () => {
     expect(linkPieces("plain words")).toEqual([{ text: "plain words" }]);
     expect(linkPieces("javascript:alert(1) ftp://x")).toEqual([{ text: "javascript:alert(1) ftp://x" }]);

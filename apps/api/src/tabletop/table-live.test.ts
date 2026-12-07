@@ -98,7 +98,7 @@ describe("game.state (TABLETOP-SPEC T2a Live, SPACES-SPEC 2.2's rule 6)", () => 
     try {
       for (const sock of Object.values(socks)) await subscribe(sock, s.roomId);
       expect(socks.outsider.received.find((m) => m.op === "subscribed" && !m.auto).refused).toEqual([s.roomId]);
-      await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: seatedMentions.agent.id } }), 201);
+      await ok(s.m.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: seatedMentions.agent.id } }), 201); // its owner seats it (review B-08)
       const last = await ok(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara" }), 201);
       for (const key of ["person", "full", "seated", "lone", "since"] as const) {
         const got = await socks[key].next((m) => m.event === "game.state" && m.data.rev === last.rev);

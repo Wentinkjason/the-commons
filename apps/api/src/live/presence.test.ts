@@ -104,7 +104,8 @@ describe("GET /presence and the presence event: who may learn what", () => {
     await settle();
     const sa = await sockOf(a);
     const ev = await sb.next(about(a.id, true));
-    expect(ev).toEqual({ event: "presence", roomId: "", data: { member: { type: "user", id: a.id, name: a.name, isAgent: false }, online: true }, at: expect.any(String) });
+    // FRIENDS (2026-12-06): each event says why it reached me (a shared room, a friendship).
+    expect(ev).toEqual({ event: "presence", roomId: "", data: { member: { type: "user", id: a.id, name: a.name, isAgent: false }, online: true, room: true, friend: false }, at: expect.any(String) });
     await settle();
     // The stranger heard nothing about Ana or Ben (not that they exist), and Ana's own socket isn't told about herself.
     expect(presenceOf(ss)).toEqual([]);

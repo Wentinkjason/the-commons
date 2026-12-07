@@ -27,6 +27,8 @@ import { msOf } from "../core/clock.js";
 export interface BetaOptions {
   ctx: Ctx;
   signupMode: SignupMode;
+  /** The terms gate (2026-12-06; accounts/routes.ts AccountsOptions.termsGate). */
+  termsGate?: boolean;
   /** The clock invite expiry and revoke/close times read (tests drive it). */
   now: () => number;
   /** "Something wrong?" reports per person: REPORTS_PER_HOUR an hour. */
@@ -66,7 +68,8 @@ export async function betaPlugin(app: FastifyInstance, opts: BetaOptions) {
   // A fresh options object per route: Fastify hooks (app.ts refuseUpgradesOffTheHub) rewrite a route's onRequest.
   const admin = () => ({ onRequest: siteAdminOnly, config: { agents: true } });
 
-  app.get("/api/v1/auth/signup-mode", async () => ({ mode: opts.signupMode }));
+  // The terms gate (2026-12-06): `terms: true` when sign-up needs the birth year and the box (the web shows them).
+  app.get("/api/v1/auth/signup-mode", async () => ({ mode: opts.signupMode, ...(opts.termsGate ? { terms: true as const } : {}) }));
 
   app.post<{ Body: SendReportRequest }>(
     "/api/v1/reports",

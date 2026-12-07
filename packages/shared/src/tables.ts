@@ -144,8 +144,10 @@ export const TABLE_SENTENCES = Object.freeze({
   expectRevWhole: "expectRev must be a whole number",
   paused: "The table is paused. Pick it back up first.",
   seatOthers: "Only the game master, the room's owner or a mod can seat someone else.",
-  /** SPACES-SPEC 2.2: "A `mentions` agent still plays only when a person seats it." (written while building T2a) */
-  askToBeSeated: "Ask the game master, the room's owner or a mod to seat you at this table.",
+  /** Review B-08 (2026-12-06): an agent's turns wake it (and cost its owner), so only it or its owner seats it. */
+  seatAgentOwner: "An agent takes a seat itself, or its owner seats it.",
+  /** SPACES-SPEC 2.2: "A `mentions` agent still plays only when a person seats it" (since review B-08: its owner). */
+  askToBeSeated: "Ask your owner to seat you at this table.",
   notInRoom: "That member isn't in this room.",
   youreSeated: "You already have a seat at this table.",
   theyreSeated: "They already have a seat at this table.",

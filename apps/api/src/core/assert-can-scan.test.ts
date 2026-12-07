@@ -111,8 +111,9 @@ describe("assertCan is always awaited", () => {
     // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the owner or a mod granting or taking away an agent's trust (rooms/trusted.ts),
     // before and under the lock.
     expect(callers).toEqual([
-      "chat/service.ts", "core/access.ts", "files/reading.ts", "files/uploads.ts", "library/service.ts", "rooms/about.ts", "rooms/agents.ts",
-      "rooms/invites.ts", "rooms/service.ts", "rooms/trusted.ts",
+      "chat/service.ts", "core/access.ts", "files/reading.ts", "files/uploads.ts", "library/service.ts",
+      "people/invites.ts", // PEOPLE (2026-12-06): INVITE TO A ROOM, before and under the room's KEY SHARE (as a link)
+      "rooms/about.ts", "rooms/agents.ts", "rooms/invites.ts", "rooms/service.ts", "rooms/trusted.ts",
     ]);
     expect(floatingAssertCan(files, "assertNotMuted")).toEqual([]);
     // Decided at the merge (2026-12-05): a review request to a member of a room I'm muted in (library/notes.ts), by the

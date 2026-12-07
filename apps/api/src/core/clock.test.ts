@@ -338,6 +338,8 @@ describe("every timestamp column a write fills comes from the app clock", () => 
       "forum_posts.created_at", "forum_posts.deleted_at", "forum_posts.edited_at", "forum_posts.hidden_at", "forum_thread_lines.at",
       "forum_threads.created_at", "forum_threads.deleted_at", "forum_threads.last_post_at", "forum_threads.locked_at",
       "forum_threads.pinned_at",
+      // GLOSSARY (2026-12-06): the starting list's terms and also-called names, written at start on the app clock.
+      "glossary_aliases.added_at", "glossary_terms.added_at", "glossary_terms.changed_at",
       "invites.expires_at",
       "link_refs.created_at", // SPACES-SPEC F1: a forum post's site links
       "message_revisions.replaced_at",

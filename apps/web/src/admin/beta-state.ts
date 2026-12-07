@@ -73,6 +73,15 @@ export function signupCode(code: string): { inviteCode?: string } {
   return c ? { inviteCode: c } : {};
 }
 
+/**
+ * Where to go after signing in: `next` when it is a path on this site, else "/". Review (low, 2026-12-06): a path
+ * starting // or /\ (or their escapes) is another host to the browser or the router, and a control character is never
+ * part of one of our paths.
+ */
+export function safeNext(next: string): string {
+  return /^\/(?![/\\]|%2f|%5c)/i.test(next) && !/[\u0000-\u001f\u007f\\]/.test(next) ? next : "/";
+}
+
 /** The other auth page's link (/signin <-> /signup), carrying next= (already made safe) and the code across. */
 export function authSwitchHref(path: string, next: string | null, code: string): string {
   const q = new URLSearchParams();

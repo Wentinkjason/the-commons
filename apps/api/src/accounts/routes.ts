@@ -19,7 +19,7 @@
 // together per person (accounts/tours.ts; tests accounts/tours.test.ts).
 import type { FastifyInstance, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
-import { ACCOUNT_SENTENCES, CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, PROFILE_SAVES_PER_HOUR, SESSION_COOKIE, TOUR_SENTENCES, TOUR_WRITES_PER_HOUR, checkToursPatch, type Actor, type SignupMode } from "@commons/shared";
+import { ACCOUNT_SENTENCES, CSRF_HEADER, EMAIL_MAX, INVITE_CODE_INVALID, PROFILE_SAVES_PER_HOUR, SESSION_COOKIE, TERMS_SENTENCES, TERMS_VERSION, TOUR_SENTENCES, TOUR_WRITES_PER_HOUR, checkToursPatch, type Actor, type SignupMode } from "@commons/shared";
 import { SIGNUP_TOO_FAST } from "../beta/config.js";
 import type { Db } from "../db/index.js";
 import type { NameGate } from "../core/names.js";
@@ -30,7 +30,7 @@ import { sweepResetCodes } from "./reset.js";
 import { markTours, resetTours } from "./tours.js";
 import type { EventBus } from "../live/bus.js";
 import {
-  EMAIL_LONG, changePassword, login, logout, logoutEverywhere, normalizeEmail, profileChanged, signup, toMe, touchesProfileFields,
+  EMAIL_LONG, acceptTerms, changePassword, login, logout, logoutEverywhere, normalizeEmail, profileChanged, signup, toMe, touchesProfileFields,
   updateProfileChange, type SignupGate,
 } from "./service.js";
 import { NOT_SIGNED_IN, publishMemberUpdated, requireActor } from "../core/common.js";
@@ -50,6 +50,9 @@ declare module "fastify" {
 }
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+/** Card #25 point 3: the writes a person who hasn't agreed yet may still make (with every /api/v1/auth/ route). */
+const TERMS_OPEN = new Set(["/api/v1/me/terms", "/api/v1/me/delete"]);
+const LIVE_PATH = "/ws"; // live/hub.ts LIVE_PATH, spelled here as READY_URL is
 const HEALTH_URL = "/api/v1/health";
 const READY_URL = "/api/v1/ready"; // core/ready.ts (M18); spelled here so accounts doesn't import core/ready's fs read
 
@@ -91,6 +94,13 @@ export interface AccountsOptions {
    * no sweep at all (tests that count statements; accounts/session-cap.test.ts calls sweepSessions itself).
    */
   sessionSweepMs?: number;
+  /**
+   * The terms gate (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md): sign-up needs a birth year (18 or older) and the box, and
+   * GET /me says termsNeeded to a member who hasn't agreed to TERMS_VERSION. Default off HERE (tests keep S1's sign-up);
+   * server.ts turns it on always (no switch), dev-server.ts only with TERMS_GATE=on (so the browser checks written
+   * before it keep signing up as they do; e2e/terms-and-delete.mjs turns it on).
+   */
+  termsGate?: boolean;
 }
 
 /** Decision 11: CHANGE PASSWORD's wrong-current-password limit, per person, and how many checks may run at once. */
@@ -215,6 +225,16 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     req.sessionId = s.sessionId;
     req.sessionExpiresAt = s.expiresAt;
     if (s.slid) setSessionCookie(reply, s.token, s.expiresAt); // M1: the cookie carries the token; s.sessionId is its stored hash
+    // The terms gate on the server (card #25 point 3): until this person has agreed to TERMS_VERSION, every write of
+    // theirs is refused in words, and so is the live socket (it carries writes); reads, agreeing, signing out (and in)
+    // and DELETE MY ACCOUNT stay open. Their agents are left as they are (docs/TERMS-AND-DELETE-SPEC.md).
+    if (termsGate && s.user.termsVersion !== TERMS_VERSION) {
+      const path = req.url.split("?")[0];
+      const writes = MUTATING.has(req.method) || path === LIVE_PATH;
+      if (writes && !TERMS_OPEN.has(path) && !path.startsWith("/api/v1/auth/")) {
+        return reply.code(403).send({ error: TERMS_SENTENCES.termsFirst });
+      }
+    }
     // Run by core/edge.ts after a write's body is read, on routes that need a caller: the session may have ended (a
     // logout, an expiry) while the body was on its way. The user row is re-read too, so the handler sees it as of now.
     req.reauth = async () => {
@@ -255,8 +275,12 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
   // good code (taken first, in the transaction), so refunding it told a good code from a bad one (400) for free, with
   // an argon2 run nobody counted; and a name's characters are checked before any hashing (accounts/service.ts
   // displayNameOf), so the form errors still refunded cost nothing.
-  const gate: SignupGate = { mode: opts.signupMode ?? "open", now: opts.now ?? msClock(clock) };
-  app.post<{ Body: { email: string; password: string; displayName: string; inviteCode?: string } }>(
+  // The terms gate (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md): with it on, sign-up needs a birth year (18 or older by
+  // this year minus it; the year is never stored) and the box; GET /me says termsNeeded to a member whose stored version
+  // isn't TERMS_VERSION. A refusal for age is the service's 403 before any work: refunded below like any form error.
+  const termsGate = opts.termsGate === true;
+  const gate: SignupGate = { mode: opts.signupMode ?? "open", now: opts.now ?? msClock(clock), terms: termsGate };
+  app.post<{ Body: { email: string; password: string; displayName: string; inviteCode?: string; birthYear?: number | string; hadBirthday?: boolean; acceptTerms?: string } }>(
     "/api/v1/auth/signup",
     {
       schema: {
@@ -266,6 +290,9 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
           additionalProperties: false,
           properties: {
             email: { type: "string" }, password: { type: "string" }, displayName: { type: "string" }, inviteCode: { type: "string" },
+            // Types only: the service words every rule (checkBirthYear), as for the other fields (run 2, bugs 10-12).
+            // (birthYear takes any JSON value: a number or a string of digits; ajv's strict mode refuses a number|string union.)
+            birthYear: {}, hadBirthday: {}, acceptTerms: { type: "string" },
           },
         },
       },
@@ -281,7 +308,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         if (gate.mode === "invite") limiter.refund(key);
         await endSockets(ended); // decision 11: the session this browser had before is gone
         setSessionCookie(reply, session.id);
-        return reply.code(201).send(toMe(user));
+        return reply.code(201).send(toMe(user, termsGate));
       } catch (err) {
         const counted = err instanceof HttpError && (err.message === INVITE_CODE_INVALID || err.status === 409); // M3
         if (gate.mode === "invite" && !counted) limiter.refund(key);
@@ -326,7 +353,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
       totals.refund(req.ip, email); // H2: a login that worked gives its try back to the totals
       await endSockets(ended);
       setSessionCookie(reply, session.id);
-      return reply.code(200).send(toMe(user));
+      return reply.code(200).send(toMe(user, termsGate));
     },
   );
 
@@ -397,9 +424,20 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
     return reply.code(204).send();
   });
 
-  app.get("/api/v1/me", { onRequest: requireActor }, async (req) => toMe(req.user!));
+  app.get("/api/v1/me", { onRequest: requireActor }, async (req) => toMe(req.user!, termsGate));
 
-  app.patch<{ Body: { displayName?: string; avatar?: unknown; bio?: string | null; profileVisibility?: string; links?: unknown[]; signature?: string | null } }>(
+  // The terms gate (2026-12-06): the existing member's one-time box. People only: an agent's key is the hook's 403 (no
+  // `agents` flag), and no MCP tool calls acceptTerms, so an agent can never agree for its owner. Answers Me.
+  app.post<{ Body: { version: string } }>(
+    "/api/v1/me/terms",
+    {
+      onRequest: requireActor,
+      schema: { body: { type: "object", required: ["version"], additionalProperties: false, properties: { version: { type: "string" } } } },
+    },
+    async (req) => toMe(await acceptTerms(db, req.actor!, req.body.version, { ip: req.ip }, clocked), termsGate),
+  );
+
+  app.patch<{ Body: { displayName?: string; avatar?: unknown; bio?: string | null; profileVisibility?: string; links?: unknown[]; signature?: string | null; friendRequests?: string } }>(
     "/api/v1/me",
     {
       onRequest: requireActor,
@@ -416,6 +454,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
             profileVisibility: { type: "string" },
             links: { type: "array" },
             signature: { type: ["string", "null"] },
+            friendRequests: { type: "string" }, // FRIENDS (2026-12-06): worded by the service
           },
         },
       },
@@ -458,7 +497,7 @@ async function accounts(app: FastifyInstance, opts: AccountsOptions) {
         if (opts.bus && profileChanged(before, user)) {
           await publishMemberUpdated({ db, bus: opts.bus, names, now: clock }, req.actor!, { ownerRenamed: before.displayName !== user.displayName });
         }
-        return toMe(user);
+        return toMe(user, termsGate);
       });
     },
   );

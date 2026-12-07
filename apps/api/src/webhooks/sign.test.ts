@@ -2,7 +2,7 @@
 // changed byte of body, id or timestamp fails; a second `v1,` entry beside a wrong one still passes. And the body: these
 // four keys in this order, nothing else, under 512 bytes; the secret's and the event id's shapes.
 import { describe, expect, it } from "vitest";
-import { noticeBody, noticeHeaders, newEventId, newSecret, signature } from "./sign.js";
+import { noticeBody, noticeHeaders, newEventId, newSecret, signature, stripeHeaders, stripeSignature, STRIPE_SIGNATURE_HEADER } from "./sign.js";
 import { verifyNotice } from "../testing/hooks.js";
 
 // The spec's text (2026-12-04) prints this secret with one "BwcH" group missing (46 characters, 29 bytes); its own words
@@ -66,5 +66,32 @@ describe("the notice's signature (WEBHOOK-SPEC 2)", () => {
     expect(Buffer.from(s.slice(6), "base64")).toHaveLength(32);
     expect(newEventId()).toMatch(/^evt_[A-Za-z0-9_-]{22}$/);
     expect(newSecret()).not.toBe(s);
+  });
+});
+
+// Ticket d-20261206-113454 (Grok walk, Sunny's door checks Stripe-style signatures): the `stripe` style's header,
+// Commons-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">, keyed by the whole whsec_ string as
+// UTF-8 bytes (what Stripe's own libraries do with their whsec_ secrets). The vector below was worked out with Python's
+// hmac module, not this code.
+describe("the Stripe-style signature (style `stripe`)", () => {
+  const S2 = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw/BwQUiNgTPk=";
+  it("a fixed t and body give the known hex, keyed by the whole whsec_ string", () => {
+    expect(stripeSignature(S2, 1700000000, '{"type":"ping"}')).toBe("t=1700000000,v1=ea068ad26dba2bff5a77e16ea132410bddc92edcf1d9627c9360d16a29d2a21e");
+    expect(STRIPE_SIGNATURE_HEADER).toBe("Commons-Signature");
+  });
+  it("one changed byte of body or time changes it; a non-whsec_ secret is refused", () => {
+    const good = stripeSignature(S2, 1700000000, '{"type":"ping"}');
+    expect(stripeSignature(S2, 1700000001, '{"type":"ping"}')).not.toBe(good);
+    expect(stripeSignature(S2, 1700000000, '{"type":"pinG"}')).not.toBe(good);
+    expect(() => stripeSignature("sk_live_x", 1, "{}")).toThrow();
+  });
+  it("its headers: the Stripe-style signature and the event id; the Standard Webhooks pair is off (one scheme per address)", () => {
+    const h = stripeHeaders(S2, ID, 1700000000, '{"type":"ping"}');
+    expect(h["commons-signature"]).toBe(stripeSignature(S2, 1700000000, '{"type":"ping"}'));
+    expect(h["webhook-id"]).toBe(ID);
+    expect(h).not.toHaveProperty("webhook-signature");
+    expect(h).not.toHaveProperty("webhook-timestamp");
+    expect(h["content-type"]).toBe("application/json");
+    expect(h["content-length"]).toBe("15");
   });
 });

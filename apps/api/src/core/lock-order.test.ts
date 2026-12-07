@@ -120,6 +120,7 @@ import { ModelsRuntime } from "../models/runtime.js";
 import { sha256, stl } from "../testing/models.js";
 import { mcpCall } from "../testing/mcp.js"; // 2026-12-05: add_model_build's case
 import { PAIR_LOCK } from "../blocks/pair.js";
+import { FRIENDS_LOCK } from "../friends/service.js"; // FRIENDS (2026-12-06)
 import { FORUM_THREADS_LOCK } from "../forums/service.js";
 import { blockPerson, unblockPerson } from "../blocks/service.js";
 import { openDm } from "../dms/service.js";
@@ -1284,7 +1285,8 @@ describe("lock order: the forums (SPACES-SPEC F1, step 3f)", () => {
 describe("lock order: passwords and sessions (owner decision 2026-12-04 item 11)", () => {
   // Outside the chain (core/common.ts): CHANGE PASSWORD updates its own users row, then deletes its sessions rows; SIGN
   // OUT EVERYWHERE deletes sessions rows; a reset by code takes its password_resets row (the conditional UPDATE), then
-  // the person's users row, then their sessions rows; making a code deletes and inserts password_resets rows. No room,
+  // the person's users row, then their sessions rows; making a code deletes and inserts password_resets rows (and since
+  // review B-11 inserts the person's notifications row). No room,
   // agent, standing or member row, and no explicit lock at all.
   const writes = () => log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase()).filter((s) => /^(update|delete|insert)/.test(s))
     .map((s) => /^(update|delete from|insert into) "([a-z_]+)"/.exec(s)!.slice(1).join(" "));
@@ -1307,7 +1309,9 @@ describe("lock order: passwords and sessions (owner decision 2026-12-04 item 11)
     log.length = 0;
     const made = await admin.req("POST", "admin/password-resets", { email });
     expect(made.statusCode, made.body).toBe(201);
-    expect(writes()).toEqual(["delete from password_resets", "insert into password_resets", "insert into audit_log"]);
+    // Review B-11 (2026-12-06): then the person's bell row (a notifications INSERT, last; it takes no lock).
+    expect(writes()).toEqual(["delete from password_resets", "insert into password_resets", "insert into audit_log", "insert into notifications"]);
+    expect(locks(log)).toEqual([]);
     log.length = 0;
     const used = await app.inject({
       method: "POST", url: "/api/v1/auth/reset", headers: { "x-commons": "1" },
@@ -1408,5 +1412,41 @@ describe("lock order: polls (POLLS 2026-12-05, step 3h)", () => {
       });
       expect(pollSteps(), name).toEqual(want);
     }
+  });
+});
+
+describe("lock order: friends (FRIENDS 2026-12-06, step 3i)", () => {
+  // Every friends write takes the principals' pair lock first; an ask then the asker's own FRIENDS_LOCK; an agent's ask or
+  // accept then its own agents row FOR SHARE; then only step-4 rows. No ranked row (no room, standing or member row).
+  const normal = () => log.map((raw) => raw.replace(/\s+/g, " ").toLowerCase());
+  const at = (q: string[], cls: number) => q.findIndex((s) => s.includes("pg_advisory_xact_lock") && s.includes(String(cls)));
+  it("a person's ask and accept; an agent's ask: the pair lock, then the asker's lock, then its switch FOR SHARE", async () => {
+    const a = await person(app, unique("Asker"));
+    const b = await person(app, unique("Asked"));
+    const roomId = await roomWith(a, [b], unique("friends"));
+    log.length = 0;
+    const asked = await a.req("POST", "friends/requests", { userId: b.id });
+    expect(asked.statusCode, asked.body).toBe(201);
+    let q = normal();
+    expect(at(q, PAIR_LOCK), "ask: the pair lock").toBeGreaterThanOrEqual(0);
+    expect(at(q, FRIENDS_LOCK), "ask: the asker's lock after it").toBeGreaterThan(at(q, PAIR_LOCK));
+    expect(locks(log)).toEqual([]);
+    log.length = 0;
+    expect((await b.req("POST", `friends/requests/${asked.json().request.id}/accept`)).statusCode).toBe(200);
+    q = normal();
+    expect(at(q, PAIR_LOCK), "accept: the pair lock").toBeGreaterThanOrEqual(0);
+    expect(at(q, FRIENDS_LOCK), "accept: no asker's lock").toBe(-1);
+    expect(locks(log)).toEqual([]);
+    // An agent (ALWAYS) asks: its agents row FOR SHARE after both advisory locks.
+    const made = (await a.req("POST", "agents", { name: unique("Kit") })).json();
+    await a.req("POST", `rooms/${roomId}/agents`, { agentId: made.agent.id });
+    await a.req("PUT", `agents/${made.agent.id}/friends`, { friends: "always" });
+    log.length = 0;
+    const r = await app.inject({ method: "POST", url: "/api/v1/friends/requests", headers: { authorization: `Bearer ${made.key}` }, payload: { userId: b.id } });
+    expect(r.statusCode, r.body).toBe(201);
+    q = normal();
+    const share = q.findIndex((s) => /from "agents"/.test(s) && / for share$/.test(s));
+    expect(share, "its switch FOR SHARE").toBeGreaterThan(at(q, FRIENDS_LOCK));
+    expect(at(q, FRIENDS_LOCK)).toBeGreaterThan(at(q, PAIR_LOCK));
   });
 });

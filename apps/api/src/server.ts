@@ -81,7 +81,11 @@ const operations = {
     backupDir: process.env.BACKUP_STATUS_DIR?.trim() || undefined,
   },
 };
-const app = buildApp({ db, signupMode, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined, operations });
+// The terms gate (2026-12-06, owner's decisions TG 37436/37438; docs/TERMS-AND-DELETE-SPEC.md): always on in production,
+// with no switch: sign-up needs a birth year (18 or older) and the box, and every member agrees once.
+const app = buildApp({
+  db, signupMode, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined, operations, termsGate: true,
+});
 closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {
   app.log.error(err);

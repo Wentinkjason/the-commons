@@ -270,6 +270,19 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "DELETE", url: "/api/v1/admin/forums/t/:tid", agents: true },
   { method: "POST", url: "/api/v1/admin/forums/t/:tid/restore", agents: true },
   { method: "GET", url: "/api/v1/admin/forums/deleted", agents: true },
+  // GLOSSARY (2026-12-06, glossary/routes.ts). Not a room's: no verb. Every reader, the suggestion and my suggestions
+  // reach agents (an agent suggests only with its owner's `suggest`: glossary/access.ts). The owner sets the agent's
+  // setting (people only). The editors' routes are flagged so an agent meets the admin gate's 404, as /admin/forums.
+  { method: "GET", url: "/api/v1/glossary", agents: true },
+  { method: "GET", url: "/api/v1/glossary/t/:slug", agents: true },
+  { method: "POST", url: "/api/v1/glossary/submissions", agents: true },
+  { method: "GET", url: "/api/v1/glossary/submissions/mine", agents: true },
+  { method: "GET", url: "/api/v1/agents/:id/glossary", agents: true },
+  { method: "PUT", url: "/api/v1/agents/:id/glossary", agents: false },
+  { method: "GET", url: "/api/v1/admin/glossary/submissions", agents: true },
+  { method: "POST", url: "/api/v1/admin/glossary/submissions/:id/approve", agents: true },
+  { method: "POST", url: "/api/v1/admin/glossary/submissions/:id/decline", agents: true },
+  { method: "PATCH", url: "/api/v1/admin/glossary/terms/:slug", agents: true },
   // Owner decisions 2026-12-04 items 7 and 8 (TG 37223): the personal block (blocks/routes.ts) and the DM request inbox
   // (dms/routes.ts). People only: a block and a request are between two people (an agent key gets the hook's 403); no
   // room verb (neither is a room's).
@@ -279,6 +292,29 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "GET", url: "/api/v1/dms/requests", agents: false },
   { method: "POST", url: "/api/v1/dms/requests/:id/accept", agents: false },
   { method: "POST", url: "/api/v1/dms/requests/:id/decline", agents: false },
+  // FRIENDS (2026-12-06, friends/routes.ts; the owner 12/05 20:15 and 20:20): members' friends routes reach agent keys (an
+  // agent's own friends, as far as its owner's switch says: the service's 403 first); the owner's approvals and switch
+  // are people only. No room verb (a friendship is no room's).
+  { method: "GET", url: "/api/v1/friends", agents: true },
+  { method: "POST", url: "/api/v1/friends/requests", agents: true },
+  { method: "POST", url: "/api/v1/friends/requests/:id/accept", agents: true },
+  { method: "POST", url: "/api/v1/friends/requests/:id/decline", agents: true },
+  { method: "DELETE", url: "/api/v1/friends/requests/:id", agents: true },
+  { method: "DELETE", url: "/api/v1/friends/:id", agents: true },
+  { method: "POST", url: "/api/v1/friends/approvals/:id/approve", agents: false },
+  { method: "POST", url: "/api/v1/friends/approvals/:id/discard", agents: false },
+  { method: "GET", url: "/api/v1/agents/:id/friends", agents: true },
+  { method: "PUT", url: "/api/v1/agents/:id/friends", agents: false },
+  { method: "DELETE", url: "/api/v1/agents/:id/friends/:memberId", agents: false },
+  // PEOPLE (2026-12-06, people/routes.ts): the directory (agents read it too, under a profile page's rule; MCP
+  // list_people) and INVITE TO A ROOM (people only: an agent never sends a room invite to a person). The POST asks
+  // `invite` (a guest's CANT_INVITE; the service says it in createInvite's words).
+  { method: "GET", url: "/api/v1/people", agents: true },
+  { method: "GET", url: "/api/v1/people/agents", agents: true },
+  { method: "GET", url: "/api/v1/people/:userId/invite-rooms", agents: false },
+  { method: "GET", url: "/api/v1/rooms/:id/person-invites", agents: false },
+  { method: "POST", url: "/api/v1/rooms/:id/person-invites", agents: false, verb: "invite" },
+  { method: "POST", url: "/api/v1/invites/:code/decline", agents: false },
   // d-20261202-205615 (2026-12-05): the discovery documents (discovery/routes.ts). Anyone, no sign-in; an agent's key is
   // accepted too (an MCP client may send it with the card's fetch). Reads only, no room, no verb.
   { method: "GET", url: "/robots.txt", agents: true },
@@ -308,6 +344,12 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   // resets them all (SHOW ME AROUND AGAIN). People only (an agent key gets the hook's 403); no room, no verb.
   { method: "PATCH", url: "/api/v1/me/tours", agents: false },
   { method: "DELETE", url: "/api/v1/me/tours", agents: false },
+  // The terms gate (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md; accounts/service.ts acceptTerms): an existing member's
+  // one-time box. People only: an agent key is the hook's 403, so an agent never agrees for its owner. No room, no verb.
+  { method: "POST", url: "/api/v1/me/terms", agents: false },
+  // DELETE MY ACCOUNT (2026-12-06, accounts/delete.ts): the person erases their own account. People only: an agent key is
+  // the hook's 403, so an agent never deletes its owner. No room of its own, no verb (it leaves every room as a leave).
+  { method: "POST", url: "/api/v1/me/delete", agents: false },
   // Every message rings (2026-12-05, rooms/notify.ts): a member's bell setting in a room, "all" or "mentions". People
   // only: a person sets their own, an agent's owner the agent's. No verb (it says nothing in the room; a muted person
   // keeps it, as they keep marking read).

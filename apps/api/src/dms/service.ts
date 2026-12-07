@@ -17,13 +17,17 @@
 //   4. they blocked me: the stranger's 404, the same body after the same statements as an unknown id (the timing twin,
 //      blocks/twins.test.ts);
 //   5. they asked me (open or declined, not lapsed): my open is my yes; the DM is made and their request accepted (201);
-//   6. we share a private group room (any visibility but public): the DM is made at once (201), as before;
+//   6. we share a private group room (any visibility but public), or (FRIENDS, 2026-12-06, FRIENDS-SPEC question 4's
+//      default) we are friends: the DM is made at once (201). Unfriending later leaves the DM as it is;
 //   7. we share only a public room: a request (202 DmRequested; dms/requests.ts): one row a pair, a `dm.request`
 //      notification to them through addressMembers (so canNotify's block rule holds there too);
+//   7b. PEOPLE (2026-12-06): we share no room, but their page is open to everyone (so they're in my PEOPLE directory):
+//      a request, the same as 7. Someone whose page is "people I share a room with" stays the stranger's 404;
 //   8. anything else: the stranger's 404.
 // A new DM or a new request counts against the opener's PERSON_LIMITS.newDmsPerHour (decision 9, core/limits.ts
 // reservePersonWrite), taken where it is made; re-opening, asking again while it waits and every 404 never meet it.
-// What makes it stale (beyond the above): FRIENDS-SPEC FR1b (friends may DM without a shared room: one more rule here).
+// What makes it stale (beyond the above): DMs with agents (an agent friend's "direct line" is not built: rooms.created_by
+// is a person, and a DM's rules here are two people's).
 import { eq, sql } from "drizzle-orm";
 import { BLOCK_SENTENCES, DM_REQUEST_LAPSE_DAYS, type Actor, type DmRequested, type Room } from "@commons/shared";
 import type { Db } from "../db/index.js";
@@ -65,6 +69,8 @@ interface PairFacts {
   known: boolean;
   private_room: boolean;
   public_room: boolean;
+  friends: boolean;
+  open_page: boolean;
   blocked: boolean;
   mine_id: string | null;
   mine_state: string | null;
@@ -84,6 +90,14 @@ interface PairFacts {
 export const knownSql = (them: string) => sql`coalesce((select u.id = ${them}::uuid from (
     (select id from users where id >= ${them}::uuid order by id limit 1)
     union all (select id from users order by id limit 1)) u limit 1), false)`;
+
+/**
+ * PEOPLE (2026-12-06): "is this person's page open to everyone", read the way knownSql reads (the row at or after the id,
+ * else the first one), so an unknown id and a real one cost the same.
+ */
+export const openPageSql = (them: string) => sql`coalesce((select u.id = ${them}::uuid and u.profile_visibility = 'everyone' from (
+    (select id, profile_visibility from users where id >= ${them}::uuid order by id limit 1)
+    union all (select id, profile_visibility from users order by id limit 1)) u limit 1), false)`;
 
 /**
  * "Has `blocker` blocked `blocked`", read the same way (the row at or after the pair in the primary key, else the first):
@@ -112,6 +126,9 @@ async function pairFacts(tx: Tx, me: string, them: string, cutoff: Date): Promis
       ${knownSql(them)} as known,
       ${shared(false)} as private_room,
       ${shared(true)} as public_room,
+      exists (select 1 from friendships where a_type = 'user' and b_type = 'user'
+        and a_id = least(${me}::uuid, ${them}::uuid) and b_id = greatest(${me}::uuid, ${them}::uuid)) as friends,
+      ${openPageSql(them)} as open_page,
       ${blockedSql(them, me)} as blocked,
       m.id as mine_id, m.state as mine_state, m.created_at as mine_at, m.created_at > ${cut} as mine_live,
       t.id as theirs_id, t.state as theirs_state, t.created_at > ${cut} as theirs_live
@@ -212,7 +229,7 @@ export async function openDm(ctx: Ctx, actor: Actor, target: Actor, meta: Reques
     }
     if (f.blocked) throw new HttpError(404, DM_NOBODY);
     const theirs = f.theirs_id && waiting(f.theirs_state, f.theirs_live) ? f.theirs_id : null;
-    if (theirs || f.private_room) {
+    if (theirs || f.private_room || f.friends) {
       slot = reservePersonWrite(ctx, actor, "dms");
       const made = await insertDm(tx, ctx, actor, target, dmKey);
       if (!made) {
@@ -229,7 +246,9 @@ export async function openDm(ctx: Ctx, actor: Actor, target: Actor, meta: Reques
       await audit(tx, ctx, actor, "dm.open", meta, made.roomId, keyOf(target));
       return { kind: "created", ...made };
     }
-    if (!f.public_room) throw new HttpError(404, DM_NOBODY);
+    // PEOPLE (2026-12-06): someone found in the directory with no room shared (their page is open to everyone) gets a
+    // request too, never a DM at once: the directory's MESSAGE is a knock, and they answer it.
+    if (!f.public_room && !f.open_page) throw new HttpError(404, DM_NOBODY);
     // Decision 8: we share only a public room. One row a pair: a lapsed, withdrawn or old answered one opens again.
     slot = reservePersonWrite(ctx, actor, "dms");
     const at = stamp(ctx);

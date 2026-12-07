@@ -75,6 +75,11 @@ export const ACCOUNT_SENTENCES = Object.freeze({
   resetTooFast: "Too many tries from here. Wait 15 minutes and try again",
   /** 404 make a code (site admins only): nobody has that email. */
   noAccount: "No account has that email address",
+  /**
+   * 403 make a code (review B-11, 2026-12-06): the account is another site admin's. One admin can't take over another;
+   * an admin's code comes from the box's shell (`npm run reset-code -w apps/api -- <email>`).
+   */
+  resetCodeAdmin: "That account is a site admin's. Their reset code comes from the server's shell: npm run reset-code -w apps/api -- <email>",
   /** 404 revoke a code (site admins only; card #20): no reset code has that id (swept after its expiry, or replaced). */
   resetCodeNotFound: "No reset code has that id. It may have expired or been replaced",
   /** 409 revoke a code: it was used first, so there is nothing left to revoke. */

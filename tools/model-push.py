@@ -3,6 +3,10 @@
 # `people-and-agents-platform/MODEL-DOCS-SPEC.md`). It runs on the maker's own machine: pull a model's source text,
 # push it back with the mesh the maker built from it, post step notes, and watch a source file to rebuild and push on
 # every save. The Commons never runs a member's code; this helper runs the maker's own command, on the maker's machine.
+# That command builds text anyone who can edit the doc wrote, so (review B-02, 2026-12-06) it runs without a shell,
+# without any COMMONS_* variable, with a timeout and a cap on what is read of its output; docs/AGENTS.md says to run
+# `watch` in a sandbox. Toward the site: https:// unless loopback, no redirects, the STL only to a build's own file
+# address, ids as one path segment, answers capped, no write through a link, credential shapes redacted from errors.
 #
 # Why: two agents on one part must never overwrite each other's text (the spec's critic finding 1), and the server's
 # "Matches the text" badge is a SHA-256 of the text's exact UTF-8 bytes, so the file must go up byte for byte.
@@ -35,10 +39,13 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
+import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 API_PREFIX = "/api/v1"
@@ -63,6 +70,21 @@ NO_KEY = "No key: give --key-file or set COMMONS_KEY."
 NO_API = "No API: give --api or set COMMONS_API."
 NOT_UTF8 = "{name} isn't UTF-8 text"
 OTHER_DOC = "{record} is for doc {other}, not {doc}. " + PULL_FIRST
+# Review B-02 (2026-12-06): a hostile or mistaken server, and the maker's command.
+BAD_UPLOAD_PATH = "The API named an upload address that isn't a build's file; nothing was sent there."
+TOO_BIG = "The API's answer was too big to be one of its own."
+HTTPS_ONLY = "Use https:// for {host}: over http:// the key would travel in the clear (http:// is for this machine only)."
+LINKED = "{name} is a link; write to a plain file."
+RUN_TIMEOUT = "The command ran longer than {s} s and was stopped."
+# The biggest answer the helper reads (a doc's text is at most 200,000 characters; JSON at most 6 bytes each).
+ANSWER_MAX = 4 * 1024 * 1024
+# What the helper keeps of the command's output (the last line is all it posts).
+OUTPUT_KEEP = 64 * 1024
+RUN_TIMEOUT_S = 600
+# An upload address as the API writes it (apps/api/src/models/service.ts buildPath).
+UPLOAD_PATH = re.compile(r"(?:/api/v1)?/model-builds/[A-Za-z0-9-]{1,64}/files/[a-z0-9]{1,8}")
+# Environment the maker's command never sees: the helper's own key and any other Commons credential.
+_HIDDEN_ENV = re.compile(r"COMMONS_.*", re.IGNORECASE)
 
 
 class Stop(Exception):
@@ -97,8 +119,15 @@ def read_source(path):
     return text
 
 
+def refuse_link(path):
+    """A file the helper writes is never a link (review B-02: a link would carry the room's text somewhere else)."""
+    if os.path.islink(path):
+        raise Stop(LINKED.format(name=os.path.basename(path)), 2)
+
+
 def write_source(path, text):
     """Writes the text byte for byte (newline="" turns no \n into \r\n, or back)."""
+    refuse_link(path)
     with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(text)
 
@@ -122,6 +151,7 @@ def read_record(source, doc_id):
 
 
 def write_record(source, doc_id, version, sha):
+    refuse_link(record_path(source))
     with open(record_path(source), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"docId": doc_id, "version": version, "sha256": sha}, f)
         f.write("\n")
@@ -144,10 +174,46 @@ _POSIX = re.compile(
 )
 
 
+# Review B-02 (2026-12-06): shapes of a credential, replaced by <secret> (the API refuses only a Commons key itself).
+_SECRET_SHAPES = (
+    re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}"),
+    re.compile(r"(?i)\b((?:api[_-]?key|access[_-]?key|secret|token|password|passwd|pwd|auth)[A-Za-z0-9_-]*)(\s*[=:]\s*)['\"]?[^\s'\",;]{4,}"),
+    re.compile(r"\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\bcmn_[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"),
+)
+# An environment variable whose name says it holds a credential: its value never goes out.
+_SECRET_ENV_NAME = re.compile(r"(?i)(key|token|secret|passw|pwd|credential|auth|session|cookie)")
+
+
+def redact(line, env):
+    """`line` with anything shaped like a credential, and the value of any credential-named variable, as <secret>."""
+    out = line
+    for name, val in env.items():
+        val = (val or "").strip()
+        if len(val) >= 8 and _SECRET_ENV_NAME.search(name):
+            out = out.replace(val, "<secret>")
+    for i, rx in enumerate(_SECRET_SHAPES):
+        if i == 0:
+            out = rx.sub(lambda m: m.group(1) + " <secret>", out)
+        elif i == 1:
+            out = rx.sub(lambda m: m.group(1) + m.group(2) + "<secret>", out)
+        else:
+            out = rx.sub("<secret>", out)
+    return out
+
+
 def scrub(line, env=None):
-    """One line with anything shaped like an absolute path, and the user's home and name, replaced by <path>."""
+    """
+    One line with anything shaped like an absolute path, and the user's home and name, replaced by <path>, and anything
+    shaped like a credential by <secret> (review B-02).
+    """
     env = os.environ if env is None else env
-    out = line.replace("\x00", "")
+    out = redact(line.replace("\x00", ""), env)
     out = _QUOTED.sub(lambda m: m.group(1) + "<path>" + m.group(1), out)
     for rx in (_UNC, _WIN, _TILDE, _ENVVAR, _POSIX):
         out = rx.sub("<path>", out)
@@ -177,8 +243,39 @@ def last_error_line(stderr, stdout, code):
 # ------------------------------------------------------------------ the API
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Review B-02: a redirect is answered as it stands, never followed (the key would go with it)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def check_base(base):
+    """https://, or http:// to this machine only (review B-02: a key over plain http travels in the clear)."""
+    try:
+        u = urllib.parse.urlsplit(base)
+        host = (u.hostname or "").lower()
+    except ValueError:
+        raise Stop(NO_API, 2)
+    if u.scheme == "https" and host:
+        return
+    if u.scheme == "http" and (host in _LOOPBACK or host.startswith("127.")):
+        return
+    raise Stop(HTTPS_ONLY.format(host=host or base), 2)
+
+
+def seg(value):
+    """An id as one path segment (review B-02: `../agents/me` stays inside its own route)."""
+    return urllib.parse.quote(str(value), safe="")
+
+
 class Api:
     def __init__(self, base, key, timeout=60):
+        check_base(base)
         self.base = base.rstrip("/")
         self.key = key
         self.timeout = timeout
@@ -196,12 +293,20 @@ class Api:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as res:
-                text = res.read()
+            with _OPENER.open(req, timeout=self.timeout) as res:
+                text = _read_capped(res)
                 return res.status, _json(text), dict(res.headers)
         except urllib.error.HTTPError as err:
-            text = err.read()
+            text = _read_capped(err)
             return err.code, _json(text), dict(err.headers or {})
+
+
+def _read_capped(res):
+    """The answer's bytes, at most ANSWER_MAX (review B-02: a hostile server's endless answer stops here)."""
+    text = res.read(ANSWER_MAX + 1) if res is not None else b""
+    if len(text) > ANSWER_MAX:
+        raise Stop(TOO_BIG, 1)
+    return text
 
 
 def _json(text):
@@ -244,7 +349,7 @@ def parse_params(pairs):
 
 
 def pull(api, doc_id, out):
-    status, data, _ = api.call("GET", "/docs/{}".format(doc_id))
+    status, data, _ = api.call("GET", "/docs/{}".format(seg(doc_id)))
     if status != 200:
         raise Stop(refusal(status, data), 1)
     text = data["text"]
@@ -259,7 +364,7 @@ def sync_source(api, doc_id, source, text, rec, build_only):
     sha = sha256_text(text)
     if build_only or sha == rec["sha256"]:
         return rec
-    status, data, _ = api.call("PUT", "/docs/{}/text".format(doc_id), {"text": text, "baseVersion": rec["version"]})
+    status, data, _ = api.call("PUT", "/docs/{}/text".format(seg(doc_id)), {"text": text, "baseVersion": rec["version"]})
     if status == 409:
         raise Stop(CHANGED_SINCE.format(v=rec["version"]), 3)
     if status != 200:
@@ -280,13 +385,16 @@ def post_build(api, doc_id, text, rec, stl_bytes=None, error=None, note=None, pa
         body["error"] = error
     else:
         body["files"] = [{"format": "stl", "size": len(stl_bytes), "sha256": hashlib.sha256(stl_bytes).hexdigest()}]
-    status, data, _ = api.call("POST", "/docs/{}/builds".format(doc_id), body)
+    status, data, _ = api.call("POST", "/docs/{}/builds".format(seg(doc_id)), body)
     if status != 201:
         raise Stop(refusal(status, data), 1)
     build = data["build"]
     if error is not None:
         return build["number"]
-    path = data["uploads"][0]["path"]
+    path = (data.get("uploads") or [{}])[0].get("path") if isinstance(data, dict) else None
+    # Review B-02: the key goes only to a build's own file address, whatever the answer names.
+    if not isinstance(path, str) or not UPLOAD_PATH.fullmatch(path):
+        raise Stop(BAD_UPLOAD_PATH, 1)
     if path.startswith(API_PREFIX):
         path = path[len(API_PREFIX):]
     try:
@@ -325,7 +433,7 @@ def note(api, args):
     body = {"text": args.text}
     if args.source:
         body["sourceVersion"] = read_record(args.source, args.doc)["version"]
-    status, data, _ = api.call("POST", "/docs/{}/steps".format(args.doc), body)
+    status, data, _ = api.call("POST", "/docs/{}/steps".format(seg(args.doc)), body)
     if status != 201:
         raise Stop(refusal(status, data), 1)
     print("step noted")
@@ -337,6 +445,43 @@ def _digest(path):
             return hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return None
+
+
+def command_env(env=None):
+    """The maker's environment without any COMMONS_* variable (review B-02: the command never holds the key)."""
+    env = os.environ if env is None else env
+    return {k: v for k, v in env.items() if not _HIDDEN_ENV.fullmatch(k)}
+
+
+def command_argv(cmd):
+    """
+    The command as arguments, run without a shell (review B-02): on Windows the line goes to CreateProcess as typed
+    (its own quoting rules); elsewhere it is split like a POSIX shell would, but `&&`, `|` and `;` are only words.
+    """
+    return cmd if os.name == "nt" else shlex.split(cmd)
+
+
+def run_command(cmd, timeout):
+    """(exit code or None on a timeout, the last OUTPUT_KEEP of stdout, of stderr), each as text."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen(command_argv(cmd), shell=False, stdout=out, stderr=err, stdin=subprocess.DEVNULL, env=command_env())
+        except (OSError, ValueError) as e:
+            return 127, "", "The command couldn't start: {}".format(e)
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            code = None
+        return code, _tail(out), _tail(err)
+
+
+def _tail(f):
+    f.seek(0, os.SEEK_END)
+    size = f.tell()
+    f.seek(max(0, size - OUTPUT_KEEP))
+    return f.read().decode("utf-8", "replace")
 
 
 def build_once(api, args, last_push):
@@ -354,16 +499,16 @@ def build_once(api, args, last_push):
         os.remove(args.stl)  # so a command that fails quietly can't push the last run's mesh
     except OSError:
         pass
-    run = subprocess.run(args.run, shell=True, capture_output=True)
+    code, stdout, stderr = run_command(args.run, args.timeout)
     # The file changed while the command ran: the mesh may be from either text, so build again on the next pass.
     if sha256_text(read_source(args.source)) != before:
         return None, before
-    stderr = run.stderr.decode("utf-8", "replace")
-    stdout = run.stdout.decode("utf-8", "replace")
     error = None
     stl = None
-    if run.returncode != 0:
-        error = NO_ERROR_TEXT if args.no_error_text else scrub(last_error_line(stderr, stdout, run.returncode))
+    if code is None:
+        error = RUN_TIMEOUT.format(s=args.timeout)
+    elif code != 0:
+        error = NO_ERROR_TEXT if args.no_error_text else scrub(last_error_line(stderr, stdout, code))
     else:
         try:
             with open(args.stl, "rb") as f:
@@ -450,7 +595,8 @@ def parser():
     s = sub.add_parser("watch", help="on each save, run your command and push (at most once every 10 s)")
     s.add_argument("--doc", required=True)
     s.add_argument("--source", required=True)
-    s.add_argument("--run", required=True, help="your own build command, run on this machine")
+    s.add_argument("--run", required=True, help="your own build command, run on this machine without a shell and without "
+                   "any COMMONS_* variable; it runs code anyone who can edit the doc wrote: run it in a sandbox")
     s.add_argument("--stl", required=True)
     s.add_argument("--note")
     s.add_argument("--param", action="append", default=[])
@@ -458,6 +604,7 @@ def parser():
     s.add_argument("--no-error-text", action="store_true", help="a failed build carries no text of the error")
     s.add_argument("--once", action="store_true", help="build and push once now, then stop")
     s.add_argument("--max-builds", type=int, default=0, help="stop after this many pushes")
+    s.add_argument("--timeout", type=int, default=RUN_TIMEOUT_S, help="stop a command running longer than this many seconds")
     return p
 
 

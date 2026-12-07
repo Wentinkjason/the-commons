@@ -176,7 +176,20 @@ class Stub:
         self.thread.start()
         self.base = "http://127.0.0.1:{}".format(self.server.server_address[1])
 
+    # Review B-02 (2026-12-06): a hostile server's moves, set per test.
+    upload_path = None  # the uploads[0].path a build answer names (None: the real shape)
+    redirect_to = None  # GET /docs/D answers 307 to this URL
+    big_answer = 0  # GET /docs/D answers this many bytes of text
+
     def route(self, h, method, path, raw):
+        if method == "GET" and path == "/api/v1/docs/D" and self.redirect_to:
+            h.send_response(307)
+            h.send_header("Location", self.redirect_to)
+            h.send_header("Content-Length", "0")
+            h.end_headers()
+            return None
+        if method == "GET" and path == "/api/v1/docs/D" and self.big_answer:
+            return h._send(200, {"id": "D", "kind": "model", "text": "x" * self.big_answer, "version": self.version})
         if method == "GET" and path == "/api/v1/docs/D":
             return h._send(200, {"id": "D", "kind": "model", "text": self.text, "version": self.version})
         if method == "PUT" and path == "/api/v1/docs/D/text":
@@ -193,7 +206,7 @@ class Stub:
             if "error" in body:
                 return h._send(201, {"build": {"id": "B{}".format(n), "number": n, "state": "failed"}, "uploads": []})
             return h._send(201, {"build": {"id": "B{}".format(n), "number": n, "state": "uploading"},
-                                 "uploads": [{"format": "stl", "path": "/api/v1/model-builds/B{}/files/stl".format(n)}]})
+                                 "uploads": [{"format": "stl", "path": self.upload_path or "/api/v1/model-builds/B{}/files/stl".format(n)}]})
         m = re.fullmatch(r"/api/v1/model-builds/B(\d+)/files/stl", path)
         if method == "PUT" and m:
             n = int(m.group(1))
@@ -430,6 +443,106 @@ class WatchTest(StubCase):
         self.assertIn("Someone changed the doc since you pulled version 5. Pull, merge your change, and push again.", out.decode())
         self.assertEqual(self.stub.text, "theirs\n")
         self.assertEqual(len(self.stub.files), 2)
+
+
+class ReviewB02Test(StubCase):
+    """Review B-02 (2026-12-06): the maker's command never gets the key, a hostile server can't steer the key, and the
+    error text carries no secret."""
+
+    script = WatchTest.script
+    MAKE_STL = WatchTest.MAKE_STL
+
+    def test_the_command_runs_without_the_key_and_without_a_shell(self):
+        self.helper("pull", "--doc", "D", "--out", self.src)
+        self.write(b"v = 2\n")
+        probe = os.path.join(self.dir, "env.json")
+        body = ("import json, os\n"
+                "json.dump(sorted(k for k in os.environ if k.startswith('COMMONS_')), open({!r}, 'w'))\n".format(probe)
+                + self.MAKE_STL)
+        self.env["COMMONS_SESSION"] = "s3ss10n-value"
+        code, out = self.helper("watch", "--doc", "D", "--source", self.src, "--run", self.script(body), "--stl", self.stl, "--once")
+        self.assertEqual(code, 0, out)
+        with open(probe, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), [])
+        # No shell: `&&` is an argument, never a second command.
+        marker = os.path.join(self.dir, "second-command-ran")
+        run = self.script(self.MAKE_STL) + " && " + '"{}" -c "open({!r},\'w\')"'.format(sys.executable, marker)
+        self.helper("watch", "--doc", "D", "--source", self.src, "--run", run, "--stl", self.stl, "--once")
+        self.assertFalse(os.path.exists(marker))
+
+    def test_a_command_that_runs_too_long_is_stopped_and_posted_as_failed(self):
+        self.helper("pull", "--doc", "D", "--out", self.src)
+        code, out = self.helper("watch", "--doc", "D", "--source", self.src, "--run", self.script("import time\ntime.sleep(60)\n"),
+                                "--stl", self.stl, "--once", "--timeout", "2", timeout=40)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.stub.builds[0]["error"], mp.RUN_TIMEOUT.format(s=2))
+
+    def test_an_upload_path_that_isnt_a_build_file_is_refused_before_the_key_goes(self):
+        self.helper("pull", "--doc", "D", "--out", self.src)
+        self.stub.upload_path = "/api/v1/agents/A/key"
+        code, out = self.helper("push", "--doc", "D", "--source", self.src, "--stl", self.stl)
+        self.assertEqual(code, 1, out)
+        self.assertIn(mp.BAD_UPLOAD_PATH, out)
+        self.assertFalse([r for r in self.stub.requests if r[1] == "/api/v1/agents/A/key"])
+
+    def test_a_redirect_is_never_followed(self):
+        other = Stub()
+        try:
+            self.stub.redirect_to = other.base + "/api/v1/docs/D"
+            code, out = self.helper("pull", "--doc", "D", "--out", self.src)
+            self.assertEqual(code, 1, out)
+            self.assertEqual(other.requests, [])
+        finally:
+            other.close()
+
+    def test_the_doc_id_is_one_path_segment(self):
+        code, out = self.helper("pull", "--doc", "../agents/me", "--out", self.src)
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r[1] for r in self.stub.requests], ["/api/v1/docs/..%2Fagents%2Fme"])
+
+    def test_an_oversized_answer_is_refused(self):
+        self.stub.big_answer = mp.ANSWER_MAX + 10
+        code, out = self.helper("pull", "--doc", "D", "--out", self.src)
+        self.assertEqual(code, 1, out)
+        self.assertIn(mp.TOO_BIG, out)
+        self.assertFalse(os.path.exists(self.src))
+
+    def test_plain_http_only_to_this_machine(self):
+        self.env["COMMONS_API"] = "http://commons.example.com"
+        code, out = self.helper("pull", "--doc", "D", "--out", self.src)
+        self.assertEqual(code, 2, out)
+        self.assertIn(mp.HTTPS_ONLY.format(host="commons.example.com"), out)
+        self.assertEqual(self.stub.requests, [])
+
+    def test_the_pulled_file_is_never_written_through_a_link(self):
+        target = os.path.join(self.dir, "elsewhere.txt")
+        with open(target, "w") as f:
+            f.write("keep")
+        try:
+            os.symlink(target, self.src)
+        except (OSError, NotImplementedError):
+            self.skipTest("this machine can't make a symlink")
+        code, out = self.helper("pull", "--doc", "D", "--out", self.src)
+        self.assertEqual(code, 2, out)
+        with open(target) as f:
+            self.assertEqual(f.read(), "keep")
+
+    def test_secrets_in_the_error_line_are_redacted(self):
+        env = {"MY_API_TOKEN": "tok-9f8e7d6c5b4a", "HOME": "/home/x"}
+        cases = [
+            "auth failed with Bearer abc.def-ghi_123 at host",
+            "KeyError: tok-9f8e7d6c5b4a",
+            "openai.AuthenticationError: key sk-proj-ABCDEFGHIJKLMNOPQRST rejected",
+            "git: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 bad",
+            "aws AKIAABCDEFGHIJKLMNOP denied",
+            "config password=hunter2hunter2 api_key: zzzzzzzzzz",
+        ]
+        for line in cases:
+            out = mp.scrub(line, env)
+            for secret in ("abc.def-ghi_123", "tok-9f8e7d6c5b4a", "ABCDEFGHIJKLMNOPQRST", "ghp_ABCDEF", "AKIAABCDEFGHIJKLMNOP", "hunter2", "zzzzzzzzzz"):
+                self.assertNotIn(secret, out, line)
+            self.assertIn("<secret>", out, line)
+        self.assertEqual(mp.scrub("ValueError: token count 3 too small", env), "ValueError: token count 3 too small")
 
 
 # ====================================================================== the real API (COMMONS_TEST_API)

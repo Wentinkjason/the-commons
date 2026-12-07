@@ -56,7 +56,7 @@
 export type Shape = "tall" | "wide" | "square" | "landscape";
 
 /** The site's spaces, as packages/shared's SPACES names them (a plain list here: this file imports nothing). */
-export const CUT_SPACES = ["work", "library", "forums", "tables", "games"] as const;
+export const CUT_SPACES = ["work", "library", "forums", "glossary", "tables", "games", "people"] as const; // people: PEOPLE (2026-12-06)
 export type CutSpace = (typeof CUT_SPACES)[number];
 /** A space's cutscene place. */
 export type CutPlace = `cut-${CutSpace}`;
@@ -138,12 +138,12 @@ export const SCENES: SceneEntry[] = [
   {
     id: "robot-wave", file: "/art/robot-wave.webp", still: "/art/robot-wave-still.webp", width: 408, height: 408, shape: "square",
     alt: "A small robot in a reading room, waving hello.",
-    places: ["empty-home", "cut-library"], // LIBRARY's cutscene: a placeholder until the owner's art
+    places: ["empty-home", "cut-library", "cut-glossary"], // LIBRARY's cutscene: a placeholder until the owner's art; GLOSSARY's too (2026-12-06), a reading room
   },
   {
     id: "friends-laughing", file: "/art/friends-laughing.webp", still: "/art/friends-laughing-still.webp", width: 720, height: 237, shape: "wide",
     alt: "A girl and a small robot side by side, laughing together.",
-    places: ["signin"],
+    places: ["signin", "cut-people"], // PEOPLE's cutscene (2026-12-06): a placeholder until the owner's art
   },
   // The owner's first drawings (2026-12-02), still pictures: they stay in the rotation beside the new animations.
   {
@@ -271,7 +271,9 @@ export const PLACE_RULES: Record<Place, PlaceRule[]> = {
   "cut-work": [{ shapes: ANY_SHAPE }],
   "cut-library": [{ shapes: ANY_SHAPE }],
   "cut-forums": [{ shapes: ANY_SHAPE }],
+  "cut-glossary": [{ shapes: ANY_SHAPE }],
   "cut-tables": [{ shapes: ANY_SHAPE }],
+  "cut-people": [{ shapes: ANY_SHAPE }], // PEOPLE (2026-12-06)
   "cut-games": [{ shapes: ANY_SHAPE }],
   "cut-games-chess": [{ shapes: ANY_SHAPE }],
   // The dead-space places (2026-12-05). The Library shelf's foot: a strip or a landscape scene, centred, up to 880 px

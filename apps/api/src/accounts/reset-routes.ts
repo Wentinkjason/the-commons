@@ -24,7 +24,8 @@ import { refuseUnknownKeys } from "../rooms/routes.js";
 import { msOf } from "../core/clock.js";
 import { ipBucket, LoginLimiter } from "./rate-limit.js";
 import { sharedPasswordWork, type PasswordWork } from "./password.js";
-import { listResetCodes, makeResetCode, resetWithCode, revokeResetCode } from "./reset.js";
+import { listResetCodes, makeResetCodeNoticed, resetWithCode, revokeResetCode } from "./reset.js";
+import { publishCreated } from "../notifications/service.js";
 
 /** Refused reset codes per address (its /64 for IPv6) in 15 minutes, then 429 for the rest of the window. */
 export const RESET_TRIES = 10;
@@ -64,7 +65,12 @@ export async function accountResetPlugin(app: FastifyInstance, opts: ResetOption
         body: { type: "object", required: ["email"], additionalProperties: false, properties: { email: { type: "string" } } },
       },
     },
-    async (req, reply) => reply.code(201).send(await makeResetCode(ctx.db, req.actor!, req.body.email, now(), { ip: req.ip })),
+    async (req, reply) => {
+      // Review B-11: the person's bell line goes out after commit.
+      const { made, created } = await makeResetCodeNoticed(ctx.db, req.actor!, req.body.email, now(), { ip: req.ip });
+      await publishCreated(ctx, created);
+      return reply.code(201).send(made);
+    },
   );
 
   // The Admin home (2026-12-05): the list beside MAKE RESET CODE. A read; the same gate and flag as the make.

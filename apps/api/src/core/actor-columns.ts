@@ -105,4 +105,15 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   keep("polls", "created_by"),
   keep("polls", "closed_by"),
   keep("poll_votes", "voter"),
+  // FRIENDS (2026-12-06): who is friends with whom, and who asked whom. Who someone IS: flip.
+  flip("friendships", "a"),
+  flip("friendships", "b"),
+  flip("friend_requests", "from"),
+  flip("friend_requests", "to"),
+  // GLOSSARY (2026-12-06, migration <n>_glossary): all KEEP. Each records a past act (who added a term or an also-called
+  // name, who last changed a term, who sent a suggestion), shown on the term's page as history.
+  keep("glossary_terms", "added_by"),
+  keep("glossary_terms", "changed_by"),
+  keep("glossary_aliases", "added_by"),
+  { table: "glossary_submissions", type: "by_type", id: "by_id", onConvert: "keep" },
 ];

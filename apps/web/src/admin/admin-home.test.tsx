@@ -75,6 +75,8 @@ function stubAdminReads() {
   stub("deletedForumThreads", async () => ({ threads: [] }));
   stub("filesStorage", async () => ({ enabled: true }));
   stub("adminFilesUsage", async () => ({ bytes: 2 * 1024 * 1024, maxBytes: 1024 ** 3, files: 4, state: "ok" }) as never);
+  // GLOSSARY (2026-12-06): the queue's own panel reads the suggestions waiting (none here).
+  stub("glossaryQueue", async () => ({ submissions: [] }));
 }
 
 async function mount(isSiteAdmin: boolean) {
@@ -120,7 +122,9 @@ describe("the Admin home: a site admin's screen", () => {
     stubAdminReads();
     await mount(true);
     const parts = [...document.querySelectorAll(".ah-part > h2")].map((h) => h.textContent);
-    expect(parts).toEqual(["▶ ACCESS CODES", "▶ PEOPLE AND AGENTS", "▶ WATCH"]);
+    expect(parts).toEqual(["▶ ACCESS CODES", "▶ PEOPLE AND AGENTS", "▶ WATCH", "▶ GLOSSARY SUGGESTIONS"]);
+    // GLOSSARY (2026-12-06): its own panel, the queue's line once read.
+    await vi.waitFor(() => expect(document.querySelector(".gl-queue-line")?.textContent).toMatch(/^Nothing waiting/));
     const panels = [...document.querySelectorAll(".ah-codes > [data-kind]")].map((p) => p.getAttribute("data-kind"));
     expect(panels).toEqual([...ACCESS_CODE_KINDS.map((k) => k.key), "more"]);
     for (const k of ACCESS_CODE_KINDS) {

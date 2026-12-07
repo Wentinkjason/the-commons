@@ -57,13 +57,27 @@ export class Presence {
   private readonly shown = new Set<string>();
   private readonly grace = new Map<string, () => void>();
   private readonly listeners = new Set<(key: string, online: boolean) => void>();
+  /** FRIENDS (2026-12-06): when each member was last announced offline (ms), for the agents' "came online" ping. */
+  private readonly offAt = new Map<string, number>();
   private closed = false;
   readonly graceMs: number;
   private readonly setTimer: PresenceTimer;
+  /** The clock offAt is read on (tests pass their own). */
+  readonly nowMs: () => number;
 
-  constructor(opts: { graceMs?: number; setTimer?: PresenceTimer } = {}) {
+  constructor(opts: { graceMs?: number; setTimer?: PresenceTimer; nowMs?: () => number } = {}) {
     this.graceMs = opts.graceMs ?? PRESENCE_GRACE_MS;
     this.setTimer = opts.setTimer ?? realTimer;
+    this.nowMs = opts.nowMs ?? Date.now;
+  }
+
+  /**
+   * FRIENDS: how long `key` had been away when it came online, read by an online edge's listener while it runs (the edge
+   * clears it right after): undefined when this process never saw it offline (since start, as good as long away).
+   */
+  awayFor(key: string): number | undefined {
+    const at = this.offAt.get(key);
+    return at === undefined ? undefined : this.nowMs() - at;
   }
 
   socketOpened(key: string) {
@@ -121,6 +135,7 @@ export class Presence {
       if (!this.shown.has(key)) {
         this.shown.add(key);
         this.emit(key, true);
+        this.offAt.delete(key);
       }
       return;
     }
@@ -129,6 +144,7 @@ export class Presence {
       this.grace.delete(key);
       if (this.closed || this.up(key) || !this.shown.has(key)) return;
       this.shown.delete(key);
+      this.offAt.set(key, this.nowMs());
       this.emit(key, false);
     }, this.graceMs));
   }

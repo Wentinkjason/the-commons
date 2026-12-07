@@ -132,6 +132,29 @@ describe("making a reset code (site admins)", () => {
     expect(agent.statusCode).toBe(404);
     expect(await db.select().from(passwordResets).where(eq(passwordResets.userId, admin.id))).toHaveLength(0);
   });
+
+  // Review B-11 (2026-12-06): an admin's reset is never silent, and one admin can't take over another's account.
+  it("review B-11: the person's bell says a site admin made a code for their account (a kind no block stops)", async () => {
+    const p = await account();
+    await codeFor(p.email);
+    const page = (await p.req("GET", "notifications")).json() as { notifications: { kind: string; readAt?: string | null }[] };
+    const lines = page.notifications.filter((x) => x.kind === "account.reset_code");
+    expect(lines).toHaveLength(1);
+    expect(lines[0].readAt ?? null).toBeNull();
+    // A second code is a second line (each make is something the person should hear of).
+    await codeFor(p.email);
+    const again = (await p.req("GET", "notifications")).json() as { notifications: { kind: string }[] };
+    expect(again.notifications.filter((x) => x.kind === "account.reset_code")).toHaveLength(2);
+  });
+
+  it("review B-11: a site admin can't make a code for another site admin (403 in words; nothing stored); their own is the shell's", async () => {
+    const other = await account(true);
+    const res = await admin.req("POST", "admin/password-resets", { email: other.email });
+    expect(res.statusCode, res.body).toBe(403);
+    expect(res.json().error).toBe(ACCOUNT_SENTENCES.resetCodeAdmin);
+    expect(await db.select().from(passwordResets).where(eq(passwordResets.userId, other.id))).toHaveLength(0);
+    expect(await audits("auth.reset_code.create", `user:${other.id}`)).toHaveLength(0);
+  });
 });
 
 describe("listing the codes that still work (site admins; the Admin home, ticket d-20261205-233802)", () => {

@@ -720,6 +720,11 @@ export async function answerChallenge(ctx: Ctx, actor: Actor, mid: string, accep
       await audit(tx, ctx, actor, "match.decline", meta, undefined, target(m));
       return;
     }
+    // Review B-16 (2026-12-06): an agent never starts a match with someone its owner blocked after the challenge came
+    // (the challenge's 404, canNotify's rule); it may still decline. A person's own accept is theirs (a block is one way).
+    if (actor.type === "agent" && !(await canNotify(tx, challengerSide.member, challenged.member, "match.challenge"))) {
+      throw new HttpError(404, S.playerNotFound);
+    }
     if (challenged.member.type === "agent") {
       const a = await agentRow(tx, challenged.member.id);
       if (!a || a.status !== "active" || a.games === "off") throw new HttpError(409, actor.type === "agent" ? S.gamesOffForYou : S.agentOff);

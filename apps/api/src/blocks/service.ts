@@ -26,22 +26,30 @@
 // stamped with one time. An unblock is one DELETE and its audit row (`block.remove`); it brings back no request.
 // Why: the owner's word (decision 7), and the outside review's M8: a person had no way to stop someone pestering them.
 // How to tell it works: blocks/blocks.test.ts, blocks/twins.test.ts, core/lock-order.test.ts ("blocks and DM requests").
-// What makes it stale: FRIENDS-SPEC FR1b and FR2 (a block also ends a friendship and revokes friend invites; their rows
-// join this transaction), MOD-CONTROLS-SPEC (its notices are canNotify's `moderation`).
-import { and, desc, eq, sql } from "drizzle-orm";
+// FRIENDS (2026-12-06, FRIENDS-SPEC FR1a as built; friends/service.ts endFriendsForBlock): a block also ends every
+// friendship between the two people's sides (each person and their agents), declines the blocked side's open friend
+// requests to the blocker's side (they read as waiting, as after a decline), withdraws the blocker's side's (and the
+// blocked side's unsent drafts), and their friend.request bell rows go; after commit friend.updated to both. A friendship
+// or a friend request either way is a "link" too (a requester from outside my rooms can be blocked).
+// Since ship 39 (2026-12-06) a block also revokes every open person-locked room invite between the two (PEOPLE's).
+// What makes it stale: MOD-CONTROLS-SPEC (its notices are canNotify's `moderation`).
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { BLOCK_SENTENCES, MAX_BLOCKS, type Actor, type BlocksList } from "@commons/shared";
-import { dmRequests, notifications, rooms, userBlocks, users } from "../db/schema.js";
+import { dmRequests, invites, notifications, rooms, userBlocks, users } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, canonId, isUuid, type Ctx, type RequestMeta, type Tx } from "../core/common.js";
 import { stamp } from "../core/clock.js";
 import { sharedAvatar } from "../accounts/avatar.js";
 import { dmKeyOf, knownSql } from "../dms/service.js";
 import { blocksChanged, lockPair } from "./pair.js";
+import { announceFriends, endFriendsForBlock, friendLinkSql } from "../friends/service.js";
 
 const nobody = () => new HttpError(404, BLOCK_SENTENCES.nobody);
 const rowsOf = <T>(res: unknown): T[] => (res as { rows?: T[] }).rows ?? (res as T[]);
 
-interface LinkFacts { known: boolean; shares: boolean; dm_room: string | null; asked: boolean; blocked: boolean; count: number }
+interface LinkFacts {
+  known: boolean; shares: boolean; dm_room: string | null; asked: boolean; blocked: boolean; friendly: boolean; invited: boolean; count: number;
+}
 
 /** Every fact a block decides on, in ONE statement, the same for every id (the timing twin). */
 async function linkFacts(tx: Tx, me: string, them: string): Promise<LinkFacts> {
@@ -58,6 +66,9 @@ async function linkFacts(tx: Tx, me: string, them: string): Promise<LinkFacts> {
       exists (select 1 from dm_requests where (from_user_id = ${me}::uuid and to_user_id = ${them}::uuid)
                                            or (from_user_id = ${them}::uuid and to_user_id = ${me}::uuid)) as asked,
       exists (select 1 from user_blocks where blocker_id = ${me}::uuid and blocked_id = ${them}::uuid) as blocked,
+      ${friendLinkSql(me, them)} as friendly,
+      exists (select 1 from invites where for_user_id is not null and ((created_by = ${me}::uuid and for_user_id = ${them}::uuid)
+                                                                   or (created_by = ${them}::uuid and for_user_id = ${me}::uuid))) as invited,
       (select count(*)::int from user_blocks where blocker_id = ${me}::uuid) as count`));
   return f;
 }
@@ -68,11 +79,13 @@ export async function blockPerson(ctx: Ctx, actor: Actor, rawId: string, meta: R
   const them = canonId(rawId);
   if (!isUuid(them)) throw nobody();
   if (them === actor.id) throw new HttpError(400, BLOCK_SENTENCES.self);
-  const made = await ctx.db.transaction(async (tx) => {
+  const out = await ctx.db.transaction(async (tx) => {
     await lockPair(tx, actor.id, them);
     const f = await linkFacts(tx, actor.id, them);
-    if (!f.known || !(f.shares || f.dm_room || f.asked)) throw nobody();
-    if (f.blocked) return false;
+    // A link: a shared group room, a DM, a DM request, a friendship or friend request (FRIENDS), a person-locked room
+    // invite either way (PEOPLE, ship 39: someone who invited me from the directory can be blocked).
+    if (!f.known || !(f.shares || f.dm_room || f.asked || f.friendly || f.invited)) throw nobody();
+    if (f.blocked) return { made: false, touched: [] };
     if (f.count >= MAX_BLOCKS) throw new HttpError(409, BLOCK_SENTENCES.full);
     // LOCK ORDER (core/common.ts, "blocks and DM requests"): the DM's room row FOR UPDATE, so a post, edit or reaction
     // holding its KEY SHARE finishes first, and one that starts after reads the block in its own transaction.
@@ -88,11 +101,19 @@ export async function blockPerson(ctx: Ctx, actor: Actor, rawId: string, meta: R
     for (const r of [...theirs, ...mine]) {
       await tx.delete(notifications).where(sql`${notifications.kind} = 'dm.request' and ${notifications.payload}->>'requestId' = ${r.id}`);
     }
+    const touched = await endFriendsForBlock(tx, ctx, actor.id, them); // FRIENDS: friendships, requests, their bell rows
+    // PEOPLE x FRIENDS (2026-12-06, ship 39): every open person-locked room invite between the two, either way, is revoked
+    // (the code then answers as expired, and its room.invite row reads closed). Agents never send one.
+    await tx.update(invites).set({ revokedAt: at, revokedBy: actor.id }).where(and(
+      isNull(invites.revokedAt), isNull(invites.declinedAt),
+      or(and(eq(invites.createdBy, actor.id), eq(invites.forUserId, them)), and(eq(invites.createdBy, them), eq(invites.forUserId, actor.id))),
+    ));
     await audit(tx, ctx, actor, "block.add", meta, undefined, `user:${them}`);
-    return true;
+    return { made: true, touched };
   });
-  if (made) blocksChanged(); // B-07: live/hub.ts reads the DM's block again on the next typing frame
-  return made;
+  if (out.made) blocksChanged(); // B-07: live/hub.ts reads the DM's block again on the next typing frame
+  await announceFriends(ctx, [{ to: actor, with: { type: "user", id: them } }, ...out.touched]);
+  return out.made;
 }
 
 /** DELETE /blocks/:userId: the row only (no request comes back). Again, or for an id never blocked: 204, nothing written. */

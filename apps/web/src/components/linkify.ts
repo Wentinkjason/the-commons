@@ -35,7 +35,10 @@ export function linkPieces(text: string, origin?: string): Piece[] {
     let inApp: string | undefined;
     try {
       const u = new URL(url);
-      if (origin && u.origin === origin) inApp = `${u.pathname}${u.search}${u.hash}`;
+      // Review M-11 (2026-12-06): a path starting // or /\ (or their escapes) would be read by the router as another
+      // host, so such an address stays an outside link.
+      const path = `${u.pathname}${u.search}${u.hash}`;
+      if (origin && u.origin === origin && /^\/(?![/\\]|%2f|%5c)/i.test(path)) inApp = path;
     } catch { /* not a URL after all: still a link to what was written */ }
     out.push({ text: url, href: url, ...(inApp ? { inApp } : {}) });
     at = start + url.length;

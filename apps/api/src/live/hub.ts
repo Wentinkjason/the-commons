@@ -103,6 +103,7 @@ import { personalize, type ReactionBusData, type ReactionEventData } from "../ch
 import { agentCopy } from "../chat/agent-copy.js";
 import { EVERY_PERSON, isMessageMeta, type AgentAccessEvent, type BusEvent, type BusMeta } from "./bus.js";
 import { memberOfKey, peopleSharingWith, presenceViews, type Presence } from "./presence.js";
+import { friendsAmong } from "../friends/service.js";
 
 /** The hub's path: the only route that may upgrade to a websocket (app.ts refuses an upgrade anywhere else, bug 9). */
 export const LIVE_PATH = "/ws";
@@ -465,12 +466,18 @@ export class LiveHub {
     if (!listening.size) return;
     const member = memberOfKey(key);
     const sharers = await peopleSharingWith(this.ctx.db, member, [...listening]);
-    if (!sharers.size) return;
+    // FRIENDS (2026-12-06): a friend hears it too, room or no room (read now: an unfriend or a block stops it at once).
+    const friends = await friendsAmong(this.ctx.db, member, [...listening].filter((id) => !(member.type === "user" && id === member.id)));
+    if (!sharers.size && !friends.size) return;
     const [view] = await presenceViews(this.ctx.db, [member]);
     if (!view) return;
-    const ev: ServerEvent<PresenceEvent> = { event: "presence", roomId: "", data: { member: view, online }, at: new Date(this.nowMs()).toISOString() };
+    const at = new Date(this.nowMs()).toISOString();
     for (const c of this.conns) {
-      if (c.actor.type !== "user" || !sharers.has(c.actor.id) || c.checking || !this.alive(c)) continue;
+      if (c.actor.type !== "user" || c.checking || !this.alive(c)) continue;
+      const room = sharers.has(c.actor.id);
+      const friend = friends.has(c.actor.id);
+      if (!room && !friend) continue;
+      const ev: ServerEvent<PresenceEvent> = { event: "presence", roomId: "", data: { member: view, online, room, friend }, at };
       this.send(c, ev);
     }
   }

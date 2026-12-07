@@ -141,6 +141,9 @@ const byName = (a: PresenceMember, b: PresenceMember) => a.name.localeCompare(b.
 export function applyPresence(list: PresenceList, ev: PresenceEvent, meId?: string): PresenceList {
   const m = ev.member;
   if (m.type === "user" && m.id === meId) return list;
+  // FRIENDS (2026-12-06): an event sent because we're friends (room: false) is FRIENDS' (friends/friends-state.ts), not
+  // WHO'S ONLINE's: that list is "people who share a room with you".
+  if (ev.room === false) return list;
   const key = m.isAgent ? "agents" : "people";
   const rest = list[key].filter((x) => !(x.type === m.type && x.id === m.id));
   if (!ev.online && rest.length === list[key].length) return list;

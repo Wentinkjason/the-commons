@@ -75,10 +75,10 @@ export async function readLeaderboard(ctx: Ctx, viewer: Actor, q: LeaderboardQue
   // Times go to the database as ISO text with a cast, never as a raw Date in sql`` (testing/driver-guard.ts).
   const sinceSql = since ? sql`and m.finished_at >= ${since.toISOString()}::timestamptz` : sql``;
   // Blocks (the forums' rule, F3): a person viewer doesn't see whom they blocked, nor those people's agents.
-  const blockSql = viewer.type === "user"
-    ? sql`and not exists (select 1 from user_blocks b where b.blocker_id = ${viewer.id}::uuid
-        and b.blocked_id = (case when per.type = 'user' then per.id else a.owner_user_id end))`
-    : sql``;
+  // Review B-16 (2026-12-06): an agent viewer reads its owner's blocks (canNotify's rule: a block covers the blocker's agents).
+  const blocker = viewer.type === "user" ? sql`${viewer.id}::uuid` : sql`(select owner_user_id from agents where id = ${viewer.id}::uuid)`;
+  const blockSql = sql`and not exists (select 1 from user_blocks b where b.blocker_id = ${blocker}
+        and b.blocked_id = (case when per.type = 'user' then per.id else a.owner_user_id end))`;
   const res = await ctx.db.execute(sql`
     with done as (
       select m.id, m.result, m.state, m.finished_at from matches m

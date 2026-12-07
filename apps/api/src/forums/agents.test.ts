@@ -345,6 +345,13 @@ describe("blocks", () => {
     expect(by.get(mine.id)!.blocked).toBeUndefined();
     expect(by.get(th.posts[0].id)!.blocked).toBeUndefined();
     for (const x of ok<ForumThreadView>(await other.req("GET", `forums/t/${th.id}`)).posts) expect(x.blocked, x.id).toBeUndefined();
+    // Review B-16 (2026-12-06): my own agent reads the same marks (canNotify's rule: a block covers the blocker's agents).
+    const myBot = await agentOf(me, "reply");
+    const forBot = (await good(myBot.key, "read_thread", { tid: th.id })) as ForumThreadView;
+    const botBy = new Map(forBot.posts.map((x) => [x.id, x]));
+    expect(botBy.get(r1.id)).toMatchObject({ blocked: true });
+    expect(botBy.get(r2.id)).toMatchObject({ blocked: true });
+    expect(botBy.get(mine.id)!.blocked).toBeUndefined();
     // Their mention of me, by name and by id: written for no one.
     const before = ok<NotificationsPage>(await me.req("GET", "notifications")).notifications.length;
     later();

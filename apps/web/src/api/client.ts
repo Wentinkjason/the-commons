@@ -106,6 +106,8 @@ import { httpGames, type GamesApi } from "./games"; // SPACES-SPEC G2
 import { httpWebhooks, type WebhooksApi } from "./webhooks"; // WEBHOOK-SPEC W2
 import { httpForums, type ForumsApi } from "./forums"; // SPACES-SPEC F2
 import { httpBlocks, type BlocksApi } from "./blocks"; // decisions 7 and 8 (2026-12-04)
+import { httpFriends, type FriendsApi } from "./friends"; // FRIENDS (2026-12-06)
+import { httpPeople, type PeopleApi } from "./people"; // PEOPLE (2026-12-06): the directory and INVITE TO A ROOM
 import { httpAccount, type AccountApi } from "./account"; // decision 11 (2026-12-04)
 import { httpAdminAgents, type AdminAgentsApi } from "./admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
 import { httpTours, type ToursApi } from "./tours"; // the first-time tour (2026-12-05)
@@ -113,6 +115,7 @@ import { httpArena, type ArenaApi } from "./arena"; // HEX-ARENA-SPEC (2026-12-0
 import { httpOperations, type OperationsApi } from "./operations"; // d-20261205-082529 (2026-12-05): OPERATIONS
 import { httpHonors, type HonorsApi } from "./honors"; // honors (2026-12-05): the founding badge and titles
 import { httpPolls, type PollsApi } from "./polls"; // POLLS (2026-12-05)
+import { httpGlossary, type GlossaryApi } from "./glossary"; // GLOSSARY (2026-12-06)
 
 export const API_BASE = `/api/${API_VERSION}`;
 
@@ -144,7 +147,7 @@ export type LiveHandler = (ev: LiveEvent) => void;
 /** An op frame from the hub (anything with a string `op` other than the subscribe acks). */
 export type OpFrame = { op: string } & Record<string, unknown>;
 
-export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, AccountApi, AdminAgentsApi, ToursApi, ArenaApi, OperationsApi, HonorsApi, PollsApi {
+export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, GamesApi, WebhooksApi, ForumsApi, BlocksApi, FriendsApi, AccountApi, AdminAgentsApi, ToursApi, ArenaApi, OperationsApi, HonorsApi, PollsApi, GlossaryApi, PeopleApi {
   readonly isMock: boolean;
   // S1 accounts
   signup(req: SignupRequest): Promise<Me>;
@@ -294,6 +297,16 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
   // Closed beta gate (PHASE1-SPEC "Closed beta gate", 2026-12-02). Refusals carry the API's sentence.
   /** GET /auth/signup-mode (no session): "open" or "invite"; the sign-up page shows the code field in invite mode. */
   signupMode(): Promise<SignupModeView>;
+  /**
+   * The terms gate (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md): POST /me/terms, an existing member's one-time box (the
+   * version is TERMS_VERSION). Answers my Me, without termsNeeded.
+   */
+  acceptTerms(version: string): Promise<Me>;
+  /**
+   * DELETE MY ACCOUNT (2026-12-06): POST /me/delete {confirm: "DELETE"} (204). Everything of mine is erased and every
+   * session of mine ends, this one too. No admin can undo it.
+   */
+  deleteAccount(confirm: string): Promise<void>;
   /** Site admins only (anyone else: 404). A minted code comes back ONCE; the page shows it and keeps it nowhere else. */
   listSiteInvites(): Promise<SiteInviteView[]>;
   createSiteInvite(req: CreateSiteInviteRequest): Promise<CreatedSiteInvite>;
@@ -645,7 +658,8 @@ export class LiveSocket {
       const newRoom = ev.event !== "notification.created" && !!ev.roomId && !this.wanted().includes(ev.roomId);
       // Member-channel events (no room) reach every handler: a notification, and (TG 37158) a match made public or
       // private, which the GAMES lists and the match page re-read on.
-      const anyRoom = ev.event === "notification.created" || ev.event === "match.visibility";
+      // FRIENDS (2026-12-06): friend.updated too (home's FRIENDS reads its list again).
+      const anyRoom = ev.event === "notification.created" || ev.event === "match.visibility" || ev.event === "friend.updated";
       this.handlers.forEach((h) => {
         if (anyRoom || newRoom || h.rooms.has(ev.roomId)) h.fn(ev);
       });
@@ -884,7 +898,9 @@ export const httpApi: CommonsApi = {
   ...httpGames(API_BASE, request), // SPACES-SPEC G2: G1's routes (api/games.ts)
   ...httpWebhooks(request), // WEBHOOK-SPEC W2: W1's owner routes (api/webhooks.ts)
   ...httpForums(API_BASE), // SPACES-SPEC F2: F1's routes (api/forums.ts)
+  ...httpPeople(request), // PEOPLE (2026-12-06, api/people.ts)
   ...httpBlocks(request), // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (api/blocks.ts)
+  ...httpFriends(request), // FRIENDS (2026-12-06): ask, accept, the list, an agent's switch (api/friends.ts)
   ...httpAccount(request), // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (api/account.ts)
   ...httpAdminAgents(request), // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (api/admin-agents.ts)
   ...httpTours(request), // the first-time tour (2026-12-05): PATCH and DELETE /me/tours (api/tours.ts)
@@ -892,6 +908,7 @@ export const httpApi: CommonsApi = {
   ...httpOperations(request), // d-20261205-082529 (2026-12-05): OPERATIONS, the operator grant, page loads (api/operations.ts)
   ...httpHonors(request), // honors (2026-12-05): the site admin's founding badge and titles (api/honors.ts)
   ...httpPolls(request), // POLLS (2026-12-05): a room's polls, the vote and the close (api/polls.ts)
+  ...httpGlossary(API_BASE), // GLOSSARY (2026-12-06): the terms, suggestions, the editors' queue (api/glossary.ts)
   isMock: false,
   signup: (req) => request("POST", "/auth/signup", req),
   login: (req) => request("POST", "/auth/login", req),
@@ -1088,6 +1105,8 @@ export const httpApi: CommonsApi = {
   getPresence: () => request("GET", "/presence"),
   onPresence: (fn) => live.onPresence(fn),
   signupMode: () => request("GET", "/auth/signup-mode"),
+  acceptTerms: (version) => request("POST", "/me/terms", { version }),
+  deleteAccount: (confirm) => request("POST", "/me/delete", { confirm }),
   listSiteInvites: () => request("GET", "/admin/invites"),
   createSiteInvite: (req) => request("POST", "/admin/invites", req),
   revokeSiteInvite: (id) => request("POST", `/admin/invites/${enc(id)}/revoke`),

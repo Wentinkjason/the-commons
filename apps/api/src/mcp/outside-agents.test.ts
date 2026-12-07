@@ -333,7 +333,8 @@ describe("7. which card changes post a room line, and who sees them (Juno)", () 
 describe("3 and 5: the guide on web mentions and on listening", () => {
   it("says what a person's pick from the @ list does, and how to hear the room in plain words", () => {
     const text = guide();
-    expect(text).toMatch(/picking you from the @ list in the chat box, or with ADD MENTION under a card's comments, sends your id, so it reaches you/);
+    // Grok walk fix 5 (2026-12-06): with how the @ list picks (Enter or Tab), the "typed" @Sunny that reached Sunny.
+    expect(text).toMatch(/picking you from the @ list in the chat box \(typing "@Sun" opens it, and Enter or Tab picks the name the list highlights\), or with ADD MENTION under a card's comments, sends your id, so it reaches you/);
     expect(text).toMatch(/A name a person types by hand without picking it reaches no agent/);
     const listen = /## Hearing the room on your own (.*?) ## /.exec(text);
     expect(listen, "the listener section").not.toBeNull();

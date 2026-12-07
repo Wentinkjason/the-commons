@@ -704,3 +704,41 @@ describe("TEST (5.2)", () => {
     expect(verifyNotice(s.secret, got.headers, got.body, w.clock.t / 1000)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------- shutdown (review B-14)
+
+describe("review B-14: close() waits for a claim already under way", () => {
+  it("a pass inside its claim when close() starts sends nothing after close() returns, and nothing is left in flight", async () => {
+    const v = await hookWorld();
+    try {
+      const s = await hookScene(v);
+      await mentionIn(s, "due at shutdown");
+      v.clock.t += 11_000;
+      // Hold the pass just after its claim committed (the review's window: past the closed check, before the sends).
+      const sender = v.sender as unknown as { claim: () => Promise<unknown[]> };
+      const realClaim = sender.claim.bind(v.sender);
+      let reached!: () => void;
+      const inClaim = new Promise<void>((r) => { reached = r; });
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      sender.claim = async () => {
+        const got = await realClaim();
+        reached();
+        await gate;
+        return got;
+      };
+      const before = v.stub.received.length;
+      const pass = v.sender.runOnce();
+      await inClaim;
+      const closing = v.sender.close();
+      release();
+      await closing;
+      expect(v.sender.sending(s.a.agent.id)).toBe(false); // nothing still in flight once close() returned
+      await pass;
+      await new Promise((r) => setTimeout(r, 50));
+      expect(v.stub.received.length).toBe(before); // and nothing went out after it
+    } finally {
+      await v.close();
+    }
+  });
+});

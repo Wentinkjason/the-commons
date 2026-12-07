@@ -278,6 +278,175 @@ describe("review card #9 on the page", () => {
   });
 });
 
+/** A paste of `text` into `el`, the way the browser hands it to React (clipboardData on the native event). */
+async function paste(el: HTMLInputElement | null, text: string) {
+  if (!el) throw new Error("no such field");
+  await act(async () => {
+    el.focus();
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: { getData: () => text } });
+    if (el.dispatchEvent(ev)) {
+      // Not prevented: the browser would insert the text as it is.
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      set.call(el, el.value + text);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+}
+const valueBox = () => $<HTMLInputElement>(".webhook-field-headerValue input");
+const tokenBox = () => $<HTMLInputElement>(".webhook-field-token input");
+
+describe("Grok walk 2026-12-06, fix 1: the header value takes the key alone, with an eye to check it", () => {
+  it("GROK BOT · OPENCLAW: the hint says paste the routine's key alone (not the agent's Commons key) and that The Commons adds Bearer; MAKE's doesn't", async () => {
+    await draw({ ...base });
+    await click(styleRadio("header"));
+    await click(button("GROK BOT · OPENCLAW"));
+    const hint = () => $(".webhook-field-headerValue .webhook-hint")?.textContent ?? "";
+    expect(hint()).toContain("The key your Bot's webhook routine gave you, not this agent's Commons key.");
+    expect(hint()).toContain('The Commons puts "Bearer " in front of it');
+    expect(valueBox()?.placeholder).not.toMatch(/Bearer/);
+    await click(button("MAKE"));
+    expect(hint()).not.toContain("Bearer");
+    expect(hint()).toContain("Kept sealed");
+  });
+
+  it("the key alone goes out as pasted (the API puts Bearer in front); a paste's surrounding spaces and line breaks are trimmed", async () => {
+    fake.setWebhook.mockImplementation(async () => ({
+      agent: { ...base, webhook: { ...standard, url: "https://hooks.example.com/grok", style: "header", gapSec: 300, headerName: "Authorization", headerHint: "9f3a" } },
+    }));
+    await draw({ ...base });
+    await click(styleRadio("header"));
+    await click(button("GROK BOT · OPENCLAW"));
+    await type($<HTMLInputElement>("input.webhook-url[type=url]"), "https://hooks.example.com/grok");
+    await paste(valueBox(), "  grok-routine-key-9f3a \n");
+    expect(valueBox()?.value).toBe("grok-routine-key-9f3a");
+    await click(button("SAVE"));
+    expect(fake.setWebhook).toHaveBeenLastCalledWith("a_juno", {
+      url: "https://hooks.example.com/grok", style: "header", headerName: "Authorization", headerValue: "grok-routine-key-9f3a", gapSec: 300,
+    });
+  });
+
+  it("SHOW/HIDE: hidden by default; SHOW lets the owner read what they pasted (it stays in its own field only); after SAVE neither the value nor the eye remains", async () => {
+    const KEY = "grok-routine-key-77QQ";
+    fake.setWebhook.mockImplementation(async () => ({
+      agent: { ...base, webhook: { ...standard, url: "https://hooks.example.com/grok", style: "header", gapSec: 300, headerName: "Authorization", headerHint: "77QQ" } },
+    }));
+    await draw({ ...base });
+    await click(styleRadio("header"));
+    await click(button("GROK BOT · OPENCLAW"));
+    await type($<HTMLInputElement>("input.webhook-url[type=url]"), "https://hooks.example.com/grok");
+    await type(valueBox(), KEY);
+    expect(valueBox()?.type).toBe("password");
+    const eye = () => $<HTMLButtonElement>(".webhook-field-headerValue .webhook-eye");
+    expect(eye()?.textContent).toBe("SHOW");
+    expect(eye()?.getAttribute("aria-pressed")).toBe("false");
+    await click(eye());
+    expect(valueBox()?.type).toBe("text");
+    expect(valueBox()?.value).toBe(KEY); // the same text, now readable
+    expect(eye()?.textContent).toBe("HIDE");
+    expect(eye()?.getAttribute("aria-pressed")).toBe("true");
+    expect(leaks(KEY)).toEqual(["input " + valueBox()!.id]); // still only its own field: never markup, text or storage
+    await click(eye());
+    expect(valueBox()?.type).toBe("password");
+    await click(eye());
+    await click(button("SAVE"));
+    expect(valueBox()).toBeNull();
+    expect(eye()).toBeNull();
+    expect(leaks(KEY)).toEqual([]);
+    // REPLACE opens the field hidden again, empty.
+    await click(button("REPLACE"));
+    expect(valueBox()?.type).toBe("password");
+    expect(valueBox()?.value).toBe("");
+  });
+
+  it("a routine's token has the same eye, hidden by default, and its paste is trimmed too", async () => {
+    await draw({ ...base, webhook: standard });
+    await click(styleRadio("claude_routine"));
+    await paste(tokenBox(), ` ${TOKEN}\t`);
+    expect(tokenBox()?.value).toBe(TOKEN);
+    expect(tokenBox()?.type).toBe("password");
+    await click($(".webhook-field-token .webhook-eye"));
+    expect(tokenBox()?.type).toBe("text");
+  });
+});
+
+describe("ticket d-20261206-113454: the Stripe-style signature on the card", () => {
+  it("GROK BOT · OPENCLAW recommends it in one line, and its button switches the style; no header or key fields then", async () => {
+    await draw({ ...base });
+    await click(styleRadio("header"));
+    await click(button("GROK BOT · OPENCLAW"));
+    expect($(".webhook-grok-stripe")?.textContent).toContain("Switch your Grok routine to check a site-made secret, then pick this; no routine key needed.");
+    await click(button("USE STRIPE-STYLE SIGNATURE"));
+    expect(styleRadio("stripe")?.checked).toBe(true);
+    expect(valueBox()).toBeNull();
+    expect($(".webhook-field-headerName")).toBeNull();
+    expect($(".webhook-style-hint")?.textContent).toContain("the whole secret, whsec_ and all, as the key");
+    // The checking steps and snippet are on the card too, not only in the once-only secret box (a header address that
+    // becomes Stripe-style keeps its secret, so no box opens).
+    await click(button("HOW A RECEIVER CHECKS IT"));
+    expect($(".webhook-stripe-check")?.textContent).toContain("Commons-Signature");
+    expect($(".webhook-stripe-check .cmd-text")?.textContent).toContain('h["commons-signature"]');
+  });
+
+  it("SAVE sends the address, the style and the gap only; the secret box shows the Stripe-style checking steps and snippet", async () => {
+    const secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw/BwQUiNgTPk=";
+    let shown: Parameters<SecretGate["end"]>[0] = null;
+    const g: SecretGate = { ...gate, end: (s) => { shown = s; }, get shown() { return shown; } };
+    fake.setWebhook.mockImplementation(async () => ({
+      agent: { ...base, name: "Sunny", webhook: { ...standard, url: "https://hooks.example.com/sunny", style: "stripe", gapSec: 300 } }, secret,
+    }));
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    let current: AgentView = { ...base, name: "Sunny" };
+    const render = () => root!.render(<AgentWebhook agent={current} ownerName="Jason" gate={g} onChanged={(a) => { current = a; render(); }} onReread={() => undefined} />);
+    await act(async () => { render(); });
+    await settle();
+    await click(styleRadio("stripe"));
+    await type($<HTMLInputElement>("input.webhook-url[type=url]"), "https://hooks.example.com/sunny");
+    await click(button("SAVE"));
+    expect(fake.setWebhook).toHaveBeenLastCalledWith("a_juno", { url: "https://hooks.example.com/sunny", style: "stripe", gapSec: 300 });
+    await act(async () => { render(); });
+    const box = $(".secretbox");
+    expect(box?.textContent).toContain("Commons-Signature");
+    expect(box?.textContent).not.toContain("Standard Webhooks v1 scheme");
+    expect(box?.querySelector(".cmd-text")?.textContent).toContain('h["commons-signature"]');
+  });
+});
+
+describe("Grok walk 2026-12-06, fix 3: the section names its agent", () => {
+  it("the heading is the agent's (SUNNY'S WEBHOOK), so the wrong card can't be mistaken for the right one", async () => {
+    await draw({ ...base, name: "Sunny" });
+    expect($(".agent-webhook-title")?.textContent).toBe("SUNNY'S WEBHOOK");
+    // The section's label says it too (screen readers); CSS lets a long name wrap rather than widen a phone screen.
+    expect($("section.agent-webhook")?.getAttribute("aria-label")).toBe("Webhook for Sunny");
+    act(() => root?.unmount());
+    host?.remove();
+    await draw({ ...base, name: "Atlas" });
+    expect($(".agent-webhook-title")?.textContent).toBe("ATLAS'S WEBHOOK");
+  });
+});
+
+describe("Grok walk 2026-12-06, fix 2: the address as pasted", () => {
+  it("a stray quote mark or whitespace that came with a paste is dropped from the field and from what SAVE sends", async () => {
+    fake.setWebhook.mockImplementation(async () => ({ agent: { ...base, webhook: { ...standard, url: "https://hooks.example.com/grok" } } }));
+    await draw({ ...base });
+    const url = () => $<HTMLInputElement>("input.webhook-url[type=url]");
+    await type(url(), "'https://hooks.example.com/grok\"\n");
+    expect(url()?.value).toBe("https://hooks.example.com/grok");
+    await click(button("SAVE"));
+    expect(fake.setWebhook).toHaveBeenLastCalledWith("a_juno", { url: "https://hooks.example.com/grok", style: "standard" });
+  });
+
+  it("anything else wrong: the API's exact sentence under the address (a space inside, no https://)", async () => {
+    await draw({ ...base });
+    await type($<HTMLInputElement>("input.webhook-url[type=url]"), "https://hooks. example.com/grok");
+    fake.setWebhook.mockRejectedValueOnce(new ApiRequestError(400, S.addressSpace));
+    await click(button("SAVE"));
+    expect($(".webhook-field-url .webhook-err-url")?.textContent).toBe("That address has a space or a line break inside it: copy it again in one piece");
+  });
+});
+
 describe("K3: a header's value on the page", () => {
   it("the preset fills the name; SAVE sends the value once; then only its last 4 characters show, and nothing kept or logged", async () => {
     fake.setWebhook.mockImplementation(async () => ({

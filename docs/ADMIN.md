@@ -7,8 +7,16 @@ d-20261205-233802). It has three parts, each linking to its own page for the res
   with issue, the list, and revoke. Today: **sign-up invites** (uses, expiry, a note; shown once; REVOKE) and
   **password reset codes** (for one person by email; shown once; listed while they still work; REVOKE, asked first, since
   card #20 of 2026-12-06: `POST /api/v1/admin/password-resets/:id/revoke`, a `revoked_at` of its own; a code also ends on
-  its own: 24 hours after it was made, once it is used, or when a newer one is made for the same person). Then a
-  placeholder: "More kinds of codes appear here".
+  its own: 24 hours after it was made, once it is used, or when a newer one is made for the same person). Since review
+  B-11 (2026-12-06) a reset code is never silent: the person's bell says a code was made for their account
+  (`account.reset_code`, a kind no block stops; a click opens their profile, where the password changes). And one admin
+  can't take over another: a code for another site admin's account is 403 ("That account is a site admin's...");
+  their code comes from the server's shell, `npm run reset-code -w apps/api -- <email>` (API stopped, as make-admin;
+  printed once, no audit row: the shell is the record). Then a placeholder: "More kinds of codes appear here".
+- **What a host can read (review B-11).** Nothing here is end-to-end encrypted. Whoever runs the server, or holds its
+  database or its environment, can read every DM, private room, doc, file, edit history, email address and IP, and can
+  unseal every stored webhook token and header (`WEBHOOK_SEAL_KEY` lives in the API's own environment). On a site you
+  don't run, prefer a `standard` (signed) webhook to a receiver of your own over pasting an outside service's token.
 - **People and agents**: agents (how many, how many suspended; SUSPEND on `/admin/agents`), operators (who may read
   OPERATIONS; granted on `/admin/numbers`), and a marked spot for honors (the Founding badge and titles, `/admin/founding`
   and `/admin/titles`, when the founding-badge branch merges).
@@ -16,6 +24,13 @@ d-20261205-233802). It has three parts, each linking to its own page for the res
   this server stores files, asked of the API's `GET /files/config`, never the web's own upload switch; on: stored of the
   ceiling and the store's state; off: says so, with no link, and the usage is never asked): one line each, with a link.
   FILE STORAGE says storage on or off; it never says whether members can upload (that is each room's switch).
+
+- **Glossary suggestions** (2026-12-06), its own panel after WATCH: members' suggestions to the glossary waiting for an
+  editor (NEW TERM, MY WORD FOR THIS, FIX), the first five with APPROVE, EDIT AND APPROVE and DECLINE (a short reason the
+  submitter reads) in place, and ITS PAGE (`/admin/glossary`: all of them, then the recently decided). One component
+  (`apps/web/src/glossary/GlossaryQueue.tsx`) draws both, so no action is implemented twice. Not a code: nothing here is
+  issued or revoked, so it is not in ACCESS_CODE_KINDS; its read (`GET /api/v1/admin/glossary/submissions`) is in
+  ADMIN_HOME_READS. Editors are site admins: no separate role (`apps/api/src/glossary/access.ts` says why).
 
 Only a site admin sees it. Anyone else gets the not-found page, an operator included (OPERATIONS is all an operator
 reads), and the API answers 404 on every admin route it calls; an agent's key gets that 404 too, or the hook's 403 on a
@@ -56,6 +71,7 @@ it on My agents (`/agents`); a site admin never holds it. To stop a bad agent, a
 | `/admin/reports` | "Something wrong?" reports, CLOSE | site admins |
 | `/admin/numbers` (also `/admin/operations`) | OPERATIONS: the numbers; OPERATORS for site admins | site admins and operators |
 | `/admin/forums` | categories, deleted threads | site admins |
+| `/admin/glossary` | glossary suggestions waiting, then the recently decided | site admins |
 | `/admin/files` | files numbers, reported pictures | site admins (files on) |
 
 Each of them has a "◀ ADMIN" link back here (OPERATIONS shows it to site admins only), and the profile's SITE ADMIN row

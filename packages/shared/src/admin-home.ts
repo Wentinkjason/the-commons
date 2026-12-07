@@ -70,6 +70,8 @@ export const ADMIN_HOME_READS: readonly string[] = Object.freeze([
   "GET /api/v1/admin/reports",
   "GET /api/v1/admin/forums/deleted",
   "GET /api/v1/admin/files/usage",
+  // GLOSSARY (2026-12-06): the suggestions waiting for an editor, the home's own GLOSSARY panel (approve, edit, decline).
+  "GET /api/v1/admin/glossary/submissions",
 ]);
 
 /** Every admin route the Admin home calls: the access codes' and the summaries'. */

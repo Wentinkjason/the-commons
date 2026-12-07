@@ -94,6 +94,9 @@ import { loadRoomLists, rememberable, tableRedirect, tableRoomOf } from "../comp
 import { FloatChatContext, FloatingChat, useFloatChatState } from "../components/FloatingChat";
 import { GamesList } from "../games/GamesList"; // SPACES-SPEC G2
 import { ForumsList, ForumsView } from "../forums/ForumsView"; // SPACES-SPEC F2
+import { PeopleRail, PeopleView } from "../people/PeopleView"; // PEOPLE (2026-12-06)
+import { ROOM_JOINED_EVENT } from "../people/people-rules";
+import { GlossaryList, GlossaryView } from "../glossary/GlossaryView"; // GLOSSARY (2026-12-06)
 import { useUnreadKinds } from "../components/unread-kinds";
 // MOD-CONTROLS-SPEC (2026-12-04): the mod controls around the centre and the right rail; a suspension's or ban's words in
 // place of "You left"; ROOMS YOU ARE OUT OF on home; coming back by itself (ModControls.tsx, ModHome.tsx).
@@ -105,7 +108,7 @@ import { withNotify } from "../components/RoomNotify"; // every message rings (2
 
 const GamesCenter = lazy(() => import("../games/GamesCenter"));
 
-export function HomePage({ browse = false, board = false, docs = false, polls = false, workspace = false, tabletop = false, library = false, games = false, forums = false }: { browse?: boolean; board?: boolean; docs?: boolean; polls?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean; forums?: boolean } = {}) {
+export function HomePage({ browse = false, board = false, docs = false, polls = false, workspace = false, tabletop = false, library = false, games = false, forums = false, glossary = false, people = false }: { browse?: boolean; board?: boolean; docs?: boolean; polls?: boolean; workspace?: boolean; tabletop?: boolean; library?: boolean; games?: boolean; forums?: boolean; glossary?: boolean; people?: boolean } = {}) {
   const { me, refreshMe } = useAuth();
   const params = useParams();
   const roomId = canonId(params.roomId); // the URL is the edge: every compare below sees the API's spelling
@@ -161,8 +164,8 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
   const [tableLookup, setTableLookup] = useState<{ tid: string; roomId?: string; missing?: boolean }>();
   const tableRoom = tid ? tableRoomOf(rooms, tid) : undefined;
   const tableRoomId = tid ? tableRoom?.id ?? (tableLookup?.tid === tid ? tableLookup.roomId : undefined) : undefined;
-  const home = !browse && !workspace && !tabletop && !library && !games && !forums && !roomId;
-  const activeId = browse || home || workspace || library || games || forums ? undefined : tabletop ? tableRoomId : roomId;
+  const home = !browse && !workspace && !tabletop && !library && !games && !forums && !glossary && !people && !roomId;
+  const activeId = browse || home || workspace || library || games || forums || glossary || people ? undefined : tabletop ? tableRoomId : roomId;
   const workRooms = useMemo(() => (rooms ? roomsOfKind(rooms, "workspace") : undefined), [rooms]);
   const onMemberUpdated = useMyProfileSync(me, setMembers, refreshMe); // S7: my own entry = my newest profile
   // Floating chat: its state, and the room it shows right now (read by the socket handler below through a ref).
@@ -343,7 +346,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
   // page is loading while its room list, the open room (a room, its board or docs, a table) or a table it is still
   // looking up is out; a failed load is not loading (the error page shows). The Library's pages say so themselves.
   const tableMissing = !!tid && tableLookup?.tid === tid && !!tableLookup.missing;
-  usePageLoading(!library && !forums && ((!rooms && !loadFailed) || !!redirectTo || (!!tid && !tableRoomId && !tableMissing) || (!!activeId && room?.id !== activeId && !error)));
+  usePageLoading(!library && !forums && !glossary && !people && ((!rooms && !loadFailed) || !!redirectTo || (!!tid && !tableRoomId && !tableMissing) || (!!activeId && room?.id !== activeId && !error)));
 
   // The load screen's first data (home/load-gate.ts): the room list and, on a room's own address, that room (its read
   // answered, or failed and the page says so), so what the picture uncovers is the page that stays. A table room's /r/
@@ -482,6 +485,16 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
     setRooms((prev) => (prev?.some((x) => x.id === r.id) ? prev : [r, ...(prev ?? [])]));
     nav(tableHref(r) ?? `/r/${r.id}`); // TT1: a joined public table opens its table page
   }, [nav]);
+  // PEOPLE (2026-12-06): the bell's JOIN on a room invite: list the room (the bell then opens it).
+  useEffect(() => {
+    if (typeof window === "undefined") return; // HomePage.test.ts draws the shell without a DOM
+    const on = (e: Event) => {
+      const r = (e as CustomEvent<Room>).detail;
+      if (r?.id) setRooms((prev) => (prev?.some((x) => x.id === r.id) ? prev : [r, ...(prev ?? [])]));
+    };
+    window.addEventListener(ROOM_JOINED_EVENT, on);
+    return () => window.removeEventListener(ROOM_JOINED_EVENT, on);
+  }, []);
   // The owner's switch answered: the tag changes at once here (room.updated tells every other tab).
   const onVisibility = useCallback((r: Room) => {
     const d = { roomId: r.id, visibility: r.visibility };
@@ -510,7 +523,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
     <SpineContext.Provider value={spine}>
     <FloatChatContext.Provider value={float}>
     <ModProvider room={room} meId={me?.id} onRoomStale={refreshOpenRoom}>
-    <div className={`app${library || games || forums ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
+    <div className={`app${library || games || forums || glossary || people ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
       <aside className="rail-left">
         <Spine
           me={me ?? undefined}
@@ -531,6 +544,8 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
           )}
           {listSpace === "library" && <LibraryList onNavigate={() => setDrawer(null)} />}
           {listSpace === "forums" && <ForumsList onNavigate={() => setDrawer(null)} />}
+          {listSpace === "people" && <PeopleRail onNavigate={() => setDrawer(null)} />}
+          {listSpace === "glossary" && <GlossaryList onNavigate={() => setDrawer(null)} />}
           {listSpace === "games" && <GamesList me={me ?? undefined} onNavigate={() => setDrawer(null)} />}
         </div>
       </aside>
@@ -556,9 +571,15 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
         {library ? (
           // SPACES-SPEC L1b: the Library's pages (library/LibraryView.tsx), with no member panel beside them.
           <LibraryView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
+        ) : people ? (
+          // PEOPLE (2026-12-06): the directory and its AGENTS tab (people/PeopleView.tsx), no member panel.
+          <PeopleView onOpenRooms={() => setDrawer("rooms")} />
         ) : forums ? (
           // SPACES-SPEC F2: the categories, a category, a thread, search (forums/ForumsView.tsx), no member panel.
           <ForumsView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
+        ) : glossary ? (
+          // GLOSSARY (2026-12-06): search, A-Z, a term, suggestions (glossary/GlossaryView.tsx), no member panel.
+          <GlossaryView me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} />
         ) : games ? (
           // SPACES-SPEC G2: the lobby, NEW GAME and a match's page (games/GamesCenter.tsx, its own chunk).
           <Suspense fallback={<div className="empty"><p className="pix muted">LOADING…</p></div>}>
@@ -656,7 +677,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
         )}
         </ErrorBoundary>
       </main>
-      {!library && !games && !forums && (
+      {!library && !games && !forums && !glossary && !people && (
         <aside className="rail-right">
           <MemberPanel members={members} meId={me?.id} onMessage={room?.dm ? undefined : onMessage} room={room} onStale={refreshOpenRoom} />
         </aside>

@@ -55,7 +55,7 @@ const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820,
 const SIZES = { 344: 740, 390: 844, 768: 1024, 1024: 768, 1440: 900 };
 const WIDTHS = [344, 390, 768, 1024, 1440];
 const PASSWORD = "tour-password-123";
-const HOME_STEPS = 13;
+const HOME_STEPS = 15; // 2026-12-06: GLOSSARY's step after FORUMS, and PEOPLE's after GAMES
 const RAIL = new Set(["home.newroom", "home.browse"]); // the left drawer's marks besides the spine's
 
 const children = [];

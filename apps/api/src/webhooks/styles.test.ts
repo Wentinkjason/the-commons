@@ -187,6 +187,23 @@ describe("a header address at save (5.1)", () => {
     await refusedWith(s, { url: ROUTINE, style: "claude_routine", token: TOKEN, headerName: "Authorization", headerValue: "Bearer x" }, S.headerOnlyHeader);
   });
 
+  it("review B-04: a header address's value never follows a new URL unretyped (it would carry the owner's credential to another host)", async () => {
+    const s = await hookScene(w);
+    const ok = await put(s, { url: "https://hooks.test/n8n", style: "header", headerName: "Authorization", headerValue: HEADER_VALUE });
+    expect(ok.statusCode, ok.body).toBe(200);
+    // Another URL without the value: refused, and the stored address and value are untouched.
+    await refusedWith(s, { url: "https://hooks.test/elsewhere" }, S.headerValueNeeded, "new URL, no value");
+    await refusedWith(s, { url: "https://hooks.test/elsewhere", headerName: "x-key" }, S.headerValueNeeded, "new URL and name, no value");
+    const row = await rowOf(s);
+    expect(row.url).toBe("https://hooks.test/n8n");
+    expect(unseal(w.sealKey, s.a.agent.id, row.headerValueSealed!)).toBe(HEADER_VALUE);
+    // The same URL (as stored or as typed, the way the address rules spell it) keeps the value; a new URL with a value saves.
+    expect((await put(s, { url: "https://HOOKS.test/n8n", gapSec: 600 })).statusCode).toBe(200);
+    const moved = await put(s, { url: "https://hooks.test/elsewhere", headerValue: "Bearer new-value-1234" });
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(moved.json().agent.webhook).toMatchObject({ url: "https://hooks.test/elsewhere", headerHint: "1234" });
+  });
+
   it("a first header address: its signing secret is shown once (the signed notice goes with the header)", async () => {
     const s = await hookScene(w);
     expect((await s.o.req("DELETE", `agents/${s.a.agent.id}/webhook`)).statusCode).toBe(200);
@@ -204,6 +221,45 @@ describe("a header address at save (5.1)", () => {
     await refusedWith(s, { url: "https://127.0.0.1/hook", style: "header", headerName: "x-key", headerValue: "v" }, S.ipLiteral);
     await refusedWith(s, { url: "http://hooks.test/hook", style: "header", headerName: "x-key", headerValue: "v" }, S.notHttps);
     expect(await rowOf(s)).toMatchObject({ style: "standard", url: s.url, headerName: null });
+  });
+
+  it("Grok walk fix 1: an Authorization value takes the key alone and is stored with 'Bearer ' in front; an older client's full 'Bearer xxx' is kept, never doubled; other headers untouched", async () => {
+    const s = await hookScene(w);
+    const KEY = "grok-KEYONLYcanary-0123456789-5432";
+    const sealed = async () => unseal(w.sealKey, s.a.agent.id, (await rowOf(s)).headerValueSealed!);
+    // The key alone (the card's GROK BOT · OPENCLAW box since 2026-12-06): stored and sent as "Bearer <key>".
+    let res = await put(s, { url: "https://hooks.test/grok", style: "header", headerName: "Authorization", headerValue: KEY });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await sealed()).toBe(`Bearer ${KEY}`);
+    expect(res.json().agent.webhook.headerHint).toBe("5432");
+    // An older client's whole value, as before: kept as it is.
+    res = await put(s, { url: "https://hooks.test/grok", headerValue: `Bearer ${KEY}x` });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await sealed()).toBe(`Bearer ${KEY}x`);
+    // Lower case and extra spaces: one "Bearer ", never two. The saved name counts when this request names none.
+    res = await put(s, { url: "https://hooks.test/grok", headerValue: `bearer   ${KEY}` });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await sealed()).toBe(`Bearer ${KEY}`);
+    // Another scheme is the owner's; another header's value is never touched.
+    expect((await put(s, { url: "https://hooks.test/grok", headerValue: "Basic dXNlcjpwdw==" })).statusCode).toBe(200);
+    expect(await sealed()).toBe("Basic dXNlcjpwdw==");
+    expect((await put(s, { url: "https://hooks.test/grok", headerName: "x-make-apikey", headerValue: KEY })).statusCode).toBe(200);
+    expect(await sealed()).toBe(KEY);
+    // Grok walk fix 2: a paste's stray quote marks and spaces around the address are dropped, on every style.
+    // (Review B-04, merged after: a new URL needs the header's value again, and the cleaned URL is what's compared.)
+    await refusedWith(s, { url: " 'https://hooks.test/grok2\"\n" }, S.headerValueNeeded);
+    res = await put(s, { url: " 'https://hooks.test/grok2\"\n", headerValue: KEY });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().agent.webhook.url).toBe("https://hooks.test/grok2");
+    res = await put(s, { url: `"${ROUTINE}"`, style: "claude_routine", token: TOKEN });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().agent.webhook.url).toBe(ROUTINE);
+    await refusedWith(s, { url: "https://hooks .test/grok", style: "header", headerName: "x-key", headerValue: "v" }, S.addressSpace);
+    await refusedWith(s, { url: "hooks.test/grok", style: "header", headerName: "x-key", headerValue: "v" }, S.notHttps);
+    res = await put(s, { url: "https://hooks.test/grok", style: "header", headerName: "Authorization", headerValue: KEY });
+    expect(res.statusCode, res.body).toBe(200);
+    // An agent key is still refused with the Bearer put in front of it.
+    await refusedWith(s, { url: "https://hooks.test/grok", headerName: "Authorization", headerValue: s.a.key }, S.agentKeyInHeader);
   });
 });
 

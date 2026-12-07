@@ -50,6 +50,10 @@ import { EmptyState } from "../home/EmptyState";
 import { bellSeed, reduceBell, relativeTime, rememberBell } from "./notification-state";
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from "./unread-kinds";
 import { bellWords } from "./mod-rules";
+import { friendActions, friendHref, friendLine } from "../friends/friend-bell"; // FRIENDS (2026-12-06)
+import { friendsChanged } from "../friends/FriendButton";
+import { refusalWords } from "./block-words";
+import { announceRoomJoined, roomInviteLine } from "../people/people-rules"; // PEOPLE (2026-12-06)
 
 const PAGE = 30;
 
@@ -67,6 +71,9 @@ function line(n: NotificationView): { who: string; did: string; where: string; t
   if (n.kind.startsWith("forum.")) return forumNoticeLine(n); // SPACES-SPEC F2
   if (n.kind === "dm.request") return dmRequestLine(n); // decision 8 (2026-12-04)
   if (n.kind === "message") return roomMessageLine(n); // every message rings (2026-12-05)
+  if (n.kind === "account.reset_code") return resetCodeLine(n); // review B-11 (2026-12-06)
+  if (n.kind === "room.invite") return roomInviteLine(n); // PEOPLE (2026-12-06): JOIN / NO THANKS under it
+  if (n.kind.startsWith("friend.")) return friendLine(n); // FRIENDS (2026-12-06)
   const assigned = n.kind === "card.assigned";
   const onCard = n.kind === "card.mention" ? "mentioned you on" : n.kind === "card.comment" ? "commented on" : undefined; // B6
   if (!n.roomId) {
@@ -95,6 +102,18 @@ export function roomMessageLine(n: NotificationView): { who: string; did: string
   const where = count > 1 ? `${room} · ${count} new` : room;
   if (!n.excerpt && n.pictures) return { who: n.by.name, did: `${sentPictures(n.pictures)} in`, where };
   return { who: n.by.name, did: "wrote in", where, ...(n.excerpt ? { text: n.excerpt } : {}) };
+}
+
+/**
+ * Review B-11 (2026-12-06): a password reset code was made for my account (by a site admin at /admin, or at the
+ * server's shell). Never silent: if I didn't ask, I change my password (PROFILE) and tell the admins. A click opens
+ * /profile.
+ */
+export function resetCodeLine(_n: NotificationView): { who: string; did: string; where: string; text: string } {
+  return {
+    who: "A password reset code", did: "was made for", where: "your account",
+    text: "If you didn't ask for one, change your password on your profile and tell the site's admins.",
+  };
 }
 
 /**
@@ -255,9 +274,35 @@ export function NotificationBell({ meId }: { meId: string }) {
     } catch { /* the next open re-syncs from the server */ }
   }
 
+  // FRIENDS (2026-12-06): a friend request's ACCEPT / NOT NOW, and an agent's approval's APPROVE / DISCARD, right in the
+  // bell (buttons beside the row, never inside it); then the list reads again and home's FRIENDS hears it.
+  const [answering, setAnswering] = useState<string>();
+  const [answerError, setAnswerError] = useState<{ id: string; text: string }>();
+  async function answer(n: NotificationView, yes: boolean) {
+    const id = n.friendRequestId!;
+    setAnswering(n.id);
+    setAnswerError(undefined);
+    try {
+      if (n.kind === "friend.request") await (yes ? api.acceptFriend(id) : api.declineFriend(id));
+      else await (yes ? api.approveFriendAction(id) : api.discardFriendAction(id));
+      if (!n.readAt) await markRead([n.id]);
+      friendsChanged();
+      await load();
+    } catch (e) {
+      setAnswerError({ id: n.id, text: refusalWords(e) });
+    } finally {
+      setAnswering(undefined);
+    }
+  }
+
   async function openOne(n: NotificationView) {
     // Wait for the mark before navigating: the room view (and this bell inside it) remounts and re-reads the count.
     if (!n.readAt) await markRead([n.id]);
+    if (n.kind.startsWith("friend.")) {
+      const href = friendHref(n); // FRIENDS: their page, or My agents for an approval
+      if (href) { setOpen(false); nav(href); }
+      return;
+    }
     if (n.kind === "library.publish_request" && n.workId && !n.closed) {
       setOpen(false);
       nav(`/library/${n.workId}`); // L1b: APPROVE / DECLINE on the work's page
@@ -276,6 +321,15 @@ export function NotificationBell({ meId }: { meId: string }) {
     if (n.kind === "agent.webhook_paused" && !n.closed) {
       setOpen(false);
       nav("/agents"); // W2: the agent's card says why and what to do
+      return;
+    }
+    if (n.kind === "account.reset_code") {
+      setOpen(false);
+      nav("/profile"); // review B-11: where the password is changed
+      return;
+    }
+    if (n.kind === "room.invite") { // PEOPLE: an open one is answered by its buttons; a joined one opens the room
+      if (n.inviteState === "joined" && n.roomId) { setOpen(false); nav(`/r/${n.roomId}`); }
       return;
     }
     if (n.kind === "dm.request") {
@@ -323,13 +377,28 @@ export function NotificationBell({ meId }: { meId: string }) {
           <ul className="nbell-list">
             {items.map((n) => {
               const { who, did, where, text } = line(n);
+              const acts = friendActions(n); // FRIENDS (2026-12-06)
               return (
-                <li key={n.id}>
-                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused" || n.kind === "moderation" || n.dmRequest === "open") && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
+                <li key={n.id} data-kind={n.kind}>
+                  <button type="button" className={`nbell-item${n.readAt ? "" : " unread"}${n.roomId || ((n.workId || n.matchId || n.threadId || n.kind === "agent.webhook_paused" || n.kind === "account.reset_code" || n.kind === "moderation" || n.dmRequest === "open" || n.inviteState === "open" || n.kind.startsWith("friend.")) && !n.closed) ? "" : " gone"}`} onClick={() => void openOne(n)}>
                     <span className="nbell-line"><b>{who}</b>{n.roomId && n.by?.isAgent && <AgentBadge who={n.by} showOwner={false} focusable={false} />} {did} <b>{where}</b>{text ? ":" : ""}</span>
                     {text && <span className="nbell-excerpt">{text}</span>}
                     <time className="nbell-time" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>
                   </button>
+                  {n.kind === "room.invite" && n.inviteState === "open" && n.inviteCode && !n.closed && (
+                    <InviteAnswer n={n} onJoined={(roomId) => { setOpen(false); nav(`/r/${roomId}`); }} onAnswered={(next) => dispatch({ type: "live", n: next })} />
+                  )}
+                  {acts && (
+                    <div className="nbell-actions">
+                      <button type="button" className="btn pix" disabled={answering === n.id} onClick={() => void answer(n, true)}>
+                        {acts === "answer" ? "ACCEPT" : "APPROVE"}
+                      </button>
+                      <button type="button" className="btn btn-ghost pix" disabled={answering === n.id} onClick={() => void answer(n, false)}>
+                        {acts === "answer" ? "NOT NOW" : "DISCARD"}
+                      </button>
+                    </div>
+                  )}
+                  {answerError?.id === n.id && <p className="form-error nbell-actions" role="alert">{answerError.text}</p>}
                 </li>
               );
             })}
@@ -341,5 +410,55 @@ export function NotificationBell({ meId }: { meId: string }) {
         </div>
       )}
     </span>
+  );
+}
+
+/**
+ * PEOPLE (2026-12-06): JOIN / NO THANKS under an open room.invite row. JOIN accepts the code (POST /invites/:code/accept)
+ * and opens the room; NO THANKS declines it (POST /invites/:code/decline, quiet: the inviter isn't told). Either way the
+ * row is rewritten in place (read, joined or declined) so the count follows at once.
+ */
+function InviteAnswer({ n, onJoined, onAnswered }: { n: NotificationView; onJoined: (roomId: string) => void; onAnswered: (next: NotificationView) => void }) {
+  const [busy, setBusy] = useState<"join" | "no">();
+  const [error, setError] = useState<string>();
+  const code = n.inviteCode!;
+  const done = (patch: Partial<NotificationView>) => {
+    const rest: NotificationView = { ...n };
+    delete rest.inviteCode;
+    onAnswered({ ...rest, ...patch, readAt: n.readAt ?? new Date().toISOString() });
+    notificationsChanged();
+  };
+  async function join() {
+    setBusy("join"); setError(undefined);
+    try {
+      const room = await api.acceptInvite(code);
+      done({ inviteState: "joined", roomId: room.id });
+      announceRoomJoined(room); // the shell lists it before the room opens
+      onJoined(room.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't join.");
+      setBusy(undefined);
+    }
+  }
+  async function no() {
+    setBusy("no"); setError(undefined);
+    try {
+      await api.declineInvite(code);
+      done({ inviteState: "declined" });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't answer.");
+      setBusy(undefined);
+    }
+  }
+  return (
+    <div className="nbell-answer">
+      <button type="button" className="btn pix" disabled={!!busy} onClick={() => void join()} aria-label={`Join #${n.roomName ?? "the room"}`}>
+        {busy === "join" ? "JOINING…" : "JOIN"}
+      </button>
+      <button type="button" className="btn btn-ghost pix" disabled={!!busy} onClick={() => void no()} aria-label={`No thanks to #${n.roomName ?? "the room"}`}>
+        NO THANKS
+      </button>
+      {error && <span className="compose-error" role="alert">{error}</span>}
+    </div>
   );
 }

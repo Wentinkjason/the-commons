@@ -1,5 +1,5 @@
 // What: SPACES-SPEC S1 (research folder `people-and-agents-platform/SPACES-SPEC.md` 1.2-1.4), the spaces registry: the
-// site's top-level parts (WORK, LIBRARY, FORUMS, TABLES, GAMES, in the owner's order), which of them are built (`live`),
+// site's top-level parts (WORK, LIBRARY, FORUMS, GLOSSARY since 2026-12-06, TABLES, GAMES, in the owner's order), which of them are built (`live`),
 // their address roots, their pixel icons, and the one function that says which space a notification belongs to
 // (`spaceOfNotification`), plus the pure rules the spine draws from (`spaceOfPath`, `spaceMarks`, `badgeText`).
 // Why: the owner (TG 36902/36904/36906/36908, PLAN "Decided 2026-12-03 evening") wants separate spaces instead of every
@@ -10,7 +10,7 @@
 // notification kind (map it in spaceOfNotification: its prefix names its space; anything unmapped is WORK).
 // (No import from ./index.js: index re-exports this file, and a cycle would read its constants before they exist.)
 
-export type SpaceId = "work" | "library" | "forums" | "tables" | "games";
+export type SpaceId = "work" | "library" | "forums" | "glossary" | "tables" | "games" | "people";
 
 /** How a space's unread mark reads on the spine (spec 1.2): a number for WORK, a word or a dot for the others. */
 export type SpaceMarkStyle = { kind: "count" } | { kind: "word"; word: string } | { kind: "dot" };
@@ -91,8 +91,29 @@ export const SPACES: readonly Space[] = [
     ],
   },
   {
+    // GLOSSARY (2026-12-06, the owner: "a terminology tab"): live (search, A-Z, a term's page, suggestions:
+    // apps/web/src/glossary/). Beside LIBRARY and FORUMS, the other places people read. No unread mark: nothing in it
+    // notifies (a decided suggestion shows on MY SUGGESTIONS).
+    id: "glossary", label: "GLOSSARY", name: "Glossary", root: "/glossary", paths: ["/glossary"], order: 4, live: true,
+    mark: { kind: "dot" },
+    icon: [
+      "............",
+      "...####.....",
+      "..#....#....",
+      ".#..##..#...",
+      ".#.#....#...",
+      ".#......#...",
+      "..#....#....",
+      "...####.#...",
+      ".........#..",
+      "..........#.",
+      "...........#",
+      "............",
+    ],
+  },
+  {
     // SPACES-SPEC TT1 (2026-12-04): live (the TABLETOP list and the table page, apps/web/src/components/Tabletop*.tsx).
-    id: "tables", label: "TABLES", name: "Tables", root: "/tabletop", paths: ["/tabletop"], order: 4, live: true,
+    id: "tables", label: "TABLES", name: "Tables", root: "/tabletop", paths: ["/tabletop"], order: 5, live: true,
     mark: { kind: "word", word: "TURN" },
     icon: [
       ".....##.....",
@@ -111,7 +132,7 @@ export const SPACES: readonly Space[] = [
   },
   {
     // SPACES-SPEC G2 (2026-12-04): live (the lobby, NEW GAME and the match page, apps/web/src/games/).
-    id: "games", label: "GAMES", name: "Games", root: "/games", paths: ["/games"], order: 5, live: true,
+    id: "games", label: "GAMES", name: "Games", root: "/games", paths: ["/games"], order: 6, live: true,
     mark: { kind: "word", word: "MOVE" },
     icon: [
       "............",
@@ -125,6 +146,27 @@ export const SPACES: readonly Space[] = [
       "....####....",
       "...######...",
       "..########..",
+      "............",
+    ],
+  },
+  {
+    // PEOPLE (2026-12-06, the owner: "There's no listing of people that are on ... A directory or something"): live
+    // (the directory, its AGENTS tab and INVITE TO A ROOM, apps/web/src/people/). Last in the menu: the owner's five keep
+    // their order.
+    id: "people", label: "PEOPLE", name: "People", root: "/people", paths: ["/people"], order: 7, live: true,
+    mark: { kind: "dot" },
+    icon: [
+      "............",
+      "..##....##..",
+      ".####..####.",
+      ".####..####.",
+      "..##....##..",
+      "............",
+      ".####..####.",
+      "######.#####",
+      "######.#####",
+      "######.#####",
+      "............",
       "............",
     ],
   },

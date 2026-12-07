@@ -15,14 +15,14 @@ import {
 } from "../src/index.js";
 
 describe("SPACES registry", () => {
-  it("holds the five spaces in the owner's order, WORK, LIBRARY, FORUMS, TABLES, GAMES", () => {
-    expect([...SPACES].sort((a, b) => a.order - b.order).map((s) => s.label)).toEqual(["WORK", "LIBRARY", "FORUMS", "TABLES", "GAMES"]);
-    expect(new Set(SPACES.map((s) => s.id)).size).toBe(5);
+  it("holds the seven spaces in the owner's order, WORK, LIBRARY, FORUMS, GLOSSARY, TABLES, GAMES, then PEOPLE (2026-12-06)", () => {
+    expect([...SPACES].sort((a, b) => a.order - b.order).map((s) => s.label)).toEqual(["WORK", "LIBRARY", "FORUMS", "GLOSSARY", "TABLES", "GAMES", "PEOPLE"]);
+    expect(new Set(SPACES.map((s) => s.id)).size).toBe(7);
   });
 
-  it("no space appears before it is built: WORK (S1), LIBRARY (L1b), FORUMS (F2), TABLES (TT1) and GAMES (G2) are live", () => {
+  it("no space appears before it is built: WORK (S1), LIBRARY (L1b), FORUMS (F2), GLOSSARY (2026-12-06), TABLES (TT1), GAMES (G2) and PEOPLE (2026-12-06) are live", () => {
     const live = liveSpaces().map((s) => s.id);
-    expect(live).toEqual(["work", "library", "forums", "tables", "games"]);
+    expect(live).toEqual(["work", "library", "forums", "glossary", "tables", "games", "people"]);
     expect(SPACES.every((s) => s.live)).toBe(true);
   });
 
@@ -35,7 +35,7 @@ describe("SPACES registry", () => {
 
   it("liveSpaces sorts by order and drops the unbuilt", () => {
     const fake: Space[] = SPACES.map((s) => ({ ...s, live: s.id !== "forums" }));
-    expect(liveSpaces([...fake].reverse()).map((s) => s.id)).toEqual(["work", "library", "tables", "games"]);
+    expect(liveSpaces([...fake].reverse()).map((s) => s.id)).toEqual(["work", "library", "glossary", "tables", "games", "people"]);
   });
 });
 
@@ -50,6 +50,8 @@ describe("spaceOfPath", () => {
     expect(spaceOfPath("/forums/t/9F3KQ2W1/14")).toBe("forums");
     expect(spaceOfPath("/tabletop/AB12CD34")).toBe("tables");
     expect(spaceOfPath("/games/m/XY")).toBe("games");
+    expect(spaceOfPath("/people")).toBe("people");
+    expect(spaceOfPath("/people/agents")).toBe("people");
   });
   it("Home and the personal pages are no space; a look-alike prefix is not a space", () => {
     for (const p of ["/", "/profile", "/agents", "/u/1", "/agent/2", "/rooms", "/browsers", "/workspaces", "/librarything"]) {

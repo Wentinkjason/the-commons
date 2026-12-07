@@ -1,0 +1,34 @@
+/* The terms gate (2026-12-06): the box at sign-up and on the one-time box, the three legal pages, and DELETE MY
+   ACCOUNT's dialog. Colours and borders are the site's (styles.css variables). */
+.terms-box { display: flex; flex-direction: column; gap: 6px; }
+.terms-check { display: flex; gap: 10px; align-items: center; min-height: 40px; font-size: 14px; line-height: 1.45; cursor: pointer; }
+.terms-check input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.terms-check a { color: var(--accent); }
+.terms-region { margin: 0 0 0 30px; }
+.terms-gate { max-width: 460px; }
+.birthday-field { border: 0; padding: 0; margin: 0; }
+.birthday-field legend { font-size: 8px; color: var(--dim); margin-bottom: 6px; padding: 0; }
+.birthday-choices { display: flex; gap: 10px; }
+.birthday-choice { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 2px solid var(--line); cursor: pointer; }
+.birthday-choice input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.birthday-choice:has(input:checked) { border-color: var(--accent); }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+
+.legal-page { min-height: 100vh; min-height: 100dvh; display: flex; justify-content: center; padding: 24px 16px 48px; }
+.legal-box { max-width: 760px; gap: 10px; }
+.legal-draft { margin: 0; padding: 10px 12px; font-size: 9px; line-height: 1.7; color: var(--navy); background: var(--accent); }
+.legal-text { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.legal-text h1 { font-size: 22px; margin: 6px 0 4px; }
+.legal-text h2 { font-size: 17px; margin: 18px 0 4px; }
+.legal-text ul { padding-left: 22px; }
+.legal-nav { border-top: 2px solid var(--line); padding-top: 10px; }
+.legal-nav a { color: var(--accent); }
+
+/* DELETE MY ACCOUNT (2026-12-06): the section on /profile and its dialog over the page. */
+.acct-delete { display: flex; flex-direction: column; gap: 10px; border-top: 2px solid var(--line); padding-top: 14px; }
+.acct-delete .btn-danger, .delete-dialog .btn-danger { background: var(--pink); color: var(--navy); min-height: 40px; }
+.delete-dialog .btn { min-height: 40px; }
+.delete-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(8, 8, 24, 0.78); }
+.delete-dialog { max-width: 480px; max-height: calc(100dvh - 32px); overflow-y: auto; }
+.delete-lines { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.45; }
+.delete-lines li:last-child { color: var(--pink); font-weight: 600; }

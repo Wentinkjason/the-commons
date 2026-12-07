@@ -208,6 +208,12 @@ describe("blocks: the forums' rule (a person viewer doesn't see whom they blocke
     expect(ids(await board(cc)).filter((id) => four.includes(id)).sort()).toEqual([...four].sort());
     const asAgent = (await bearer(bBot.key, "GET", "games/leaderboard")).json() as LeaderboardView;
     expect(asAgent.rows.filter((r) => four.includes(r.member.id))).toHaveLength(4);
+    // Review B-16 (2026-12-06): the blocker's own agent reads the board as its owner does (canNotify's rule).
+    const aBot = await gameAgent(a, { roomId, games: "rooms", name: "Blk Own" });
+    const asAgentOfA = (await bearer(aBot.key, "GET", "games/leaderboard")).json() as LeaderboardView;
+    expect(rowOf(asAgentOfA, b.id)).toBeUndefined();
+    expect(rowOf(asAgentOfA, bBot.agent.id)).toBeUndefined();
+    expect(rowOf(asAgentOfA, cc.id)).toBeDefined();
     // Unblocked: back.
     expect((await a.req("DELETE", `blocks/${b.id}`)).statusCode).toBe(204);
     expect(rowOf(await board(a), b.id)).toBeDefined();

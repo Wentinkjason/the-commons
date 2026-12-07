@@ -44,6 +44,8 @@ import "../admin/Admin.css";
 import "../components/Profiles.css";
 import { useFilesOn } from "../components/RoomFiles"; // UPLOADS-SPEC F1g: FILES among the admin links while files are on
 import { tourStore } from "../tour/tour-store"; // the first-time tour (2026-12-05): SHOW ME AROUND AGAIN
+import { FriendRequestsSetting } from "../friends/FriendRequestsSetting"; // FRIENDS (2026-12-06)
+import { DeleteAccount } from "../legal/DeleteAccount"; // DELETE MY ACCOUNT (2026-12-06)
 
 /** A link field a refusal points at: that row's key and field (aria-invalid, the sentence under it). */
 type Invalid = { key: string; field: "label" | "kind" | "url"; text: string };
@@ -150,6 +152,7 @@ export function ProfilePage() {
             Everyone signed in here
           </label>
         </fieldset>
+        <FriendRequestsSetting />
         <LinksEditor draft={draft} setDraft={setDraft} invalid={invalid} clearInvalid={() => setInvalid(undefined)} />
         <div className="field">
           <span className="pix">AVATAR</span>
@@ -169,6 +172,7 @@ export function ProfilePage() {
         <Celebrations userId={me.id} />
         <BlockedPeople />
         <DeletedRooms />
+        <DeleteAccount />{/* DELETE MY ACCOUNT (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md section 2) */}
         {me.isSiteAdmin && (
           // Closed beta gate (2026-12-02): shown only to a site admin (the routes are 404 to everyone else anyway).
           <section className="profile-admin" aria-label="Site admin">

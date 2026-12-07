@@ -40,7 +40,7 @@ import { limitKey, RateLimitError } from "../core/limits.js";
 import { addressMembers } from "../notifications/write.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
 import { attempt as realAttempt, realDial, realTimer, systemResolve, type AttemptOptions, type AttemptResult, type Dialer, type Resolver, type SetTimer } from "./send.js";
-import { noticeBody, noticeHeaders } from "./sign.js";
+import { noticeBody, noticeHeaders, stripeHeaders } from "./sign.js";
 import { unseal } from "./seal.js";
 import { mergeKinds } from "./queue.js";
 import { badRequestReason, routineBody, routineHeaders, routineText, sessionUrlOf } from "./routine.js";
@@ -123,6 +123,8 @@ export function requestFor(sealKey: Buffer, a: StyledAddress, n: NoticeFields, u
       type: n.ping ? "ping" : n.kinds[0], timestamp: n.firstAt.toISOString(), eventId: n.eventId, agentId: a.agentId,
       kinds: n.ping ? [] : n.kinds, count: n.ping ? 0 : n.count,
     });
+    // Ticket d-20261206-113454: a Stripe-style address gets Commons-Signature instead of the Standard Webhooks pair.
+    if (a.style === "stripe") return { body, headers: stripeHeaders(secret, n.eventId, unixSeconds, body), keepBody: false };
     const headers = noticeHeaders(secret, n.eventId, unixSeconds, body);
     if (a.style === "header") {
       const value = unseal(sealKey, a.agentId, a.headerSealed ?? "");
@@ -250,13 +252,16 @@ export class WebhookSender {
     clearInterval(this.timer);
     this.offMembers?.();
     this.offAccess?.();
-    const all = [...this.inFlight.values()];
-    for (const f of all) {
-      f.why = "shutdown";
-      f.controller.abort();
-    }
-    await Promise.allSettled(all.map((f) => f.done));
+    // Review B-14 (2026-12-06): the claim under way first (a pass past its closed check starts nothing once it sees
+    // `closed`), then every send in flight, again until none is left.
     await this.claiming.catch(() => undefined);
+    for (let all = [...this.inFlight.values()]; all.length; all = [...this.inFlight.values()]) {
+      for (const f of all) {
+        f.why = "shutdown";
+        f.controller.abort();
+      }
+      await Promise.allSettled(all.map((f) => f.done));
+    }
   }
 
   /** One pass now: put back stale sends, keep the results short (hourly), claim what is due, send it, record it. */
@@ -329,6 +334,9 @@ export class WebhookSender {
       await this.retention();
       if (this.closed) return [];
       const claims = await this.claim();
+      // Review B-14: closed while claiming: send nothing. The claimed rows stay `sending` and the stale sweep puts them
+      // back (4.5), so they go at the next start with the same ids (at-least-once, as after a crash).
+      if (this.closed) return [];
       return claims.map((c) => this.send(c));
     });
     this.claiming = run.catch(() => undefined);

@@ -40,7 +40,7 @@ import {
   FORUM_SENTENCES, GAMES_LIMITS, TABLE_LIMITS, WAITING_MAX, forumAccessAllows,
   type Actor, type AgentWhoami, type WaitingItem, type WaitingKind, type YourTurnGame,
 } from "@commons/shared";
-import { agents, forumThreads, matches, matchSeats, notifications, roomMembers, rooms, tables, tableSeats, workReviewRequests, works } from "../db/schema.js";
+import { agents, forumThreads, matches, matchSeats, notifications, roomMembers, rooms, tables, tableSeats, userBlocks, workReviewRequests, works } from "../db/schema.js";
 import type { Ctx } from "../core/common.js";
 import { isUuid } from "../core/common.js";
 import { nowOf } from "../core/clock.js";
@@ -102,6 +102,8 @@ async function reviewRequests(ctx: Ctx, agent: AgentRow, actor: Actor): Promise<
       isNull(works.deletedAt), isNull(works.removedAt), isNull(works.withdrawnAt), sql`${works.latestVersion} > 0`,
       workVisibleSql("works", "room_members", actor),
       setting === "public" ? undefined : ne(works.stage, "public"),
+      // Review B-16: never from someone the agent's owner blocked (canNotify's rule; asked_by is always a person).
+      sql`not exists (select 1 from user_blocks b where b.blocker_id = ${agent.ownerUserId}::uuid and b.blocked_id = ${workReviewRequests.askedBy})`,
     ))
     .orderBy(desc(workReviewRequests.createdAt), desc(workReviewRequests.id))
     .limit(WAITING_MAX);
@@ -145,13 +147,18 @@ async function chess(ctx: Ctx, agent: AgentRow): Promise<Dated[]> {
       .where(and(inArray(matchSeats.matchId, invited.map((r) => r.m.id)), or(ne(matchSeats.memberType, "agent"), ne(matchSeats.memberId, agent.id))));
     const challengerOf = new Map(others.map((o) => [o.matchId, o]));
     const agentIds = [...new Set(others.filter((o) => o.type === "agent").map((o) => o.id))];
-    const live = new Set(agentIds.length
-      ? (await ctx.db.select({ id: agents.id }).from(agents)
-        .where(and(inArray(agents.id, agentIds), eq(agents.status, "active"), ne(agents.games, "off")))).map((a) => a.id)
-      : []);
+    const liveRows = agentIds.length
+      ? await ctx.db.select({ id: agents.id, owner: agents.ownerUserId }).from(agents)
+        .where(and(inArray(agents.id, agentIds), eq(agents.status, "active"), ne(agents.games, "off")))
+      : [];
+    const live = new Map(liveRows.map((a) => [a.id, a.owner]));
+    // Review B-16: a challenge from someone the owner blocked (or their agent) is never handed over (accepting is refused).
+    const blocked = new Set((await ctx.db.select({ id: userBlocks.blockedId }).from(userBlocks)
+      .where(eq(userBlocks.blockerId, agent.ownerUserId))).map((b) => b.id));
     for (const r of invited) {
       const by = challengerOf.get(r.m.id);
       if (!by || (by.type === "agent" && !live.has(by.id))) continue; // an agent challenger turned off: accepting answers 409
+      if (blocked.has(by.type === "agent" ? live.get(by.id)! : by.id)) continue;
       const who = by.type === "agent" ? "An agent" : by.id === agent.ownerUserId ? "Your owner" : "A person";
       out.push({
         at: r.m.createdAt,
@@ -196,7 +203,7 @@ async function openSeats(ctx: Ctx, agent: AgentRow): Promise<Dated[]> {
   const out: Dated[] = [];
   const now = nowOf(ctx);
   for (const r of rows) {
-    if (agentPerms(r.member).scope === "mentions") continue; // take_seat: a person seats a `mentions` agent
+    if (agentPerms(r.member).scope === "mentions") continue; // take_seat: its owner seats a `mentions` agent (review B-08)
     if (!(await mayPost(ctx, r.member, now))) continue;
     out.push({
       at: r.lastPlayedAt ?? r.createdAt,

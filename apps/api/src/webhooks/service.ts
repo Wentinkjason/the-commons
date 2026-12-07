@@ -16,7 +16,7 @@
 // What makes it stale: W2's controls needing another field (packages/shared first), a second address per agent.
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
-  WEBHOOK_SENTENCES as S, type Actor, type AgentView, type RotateWebhookSecretResult, type SetWebhookResult, type WebhookNoticesPage,
+  WEBHOOK_SENTENCES as S, cleanPastedAddress, type Actor, type AgentView, type RotateWebhookSecretResult, type SetWebhookResult, type WebhookNoticesPage,
   type WebhookStyle, type WebhookTestResult,
 } from "@commons/shared";
 import { agentWebhookNotices, agentWebhooks, agents } from "../db/schema.js";
@@ -92,7 +92,9 @@ export async function setWebhook(deps: WebhookDeps, actor: Actor, id: string, bo
   const key = sealKeyOr503(deps);
   hitOr429(ctx, WEBHOOK_SAVE_PERSON, limitKey({ person: actor.id }), S.tooManyChanges);
   const had0 = await addressOf(ctx.db, a0.id);
-  const wanted = checkStyle(body, had0 ? { url: had0.url, style: had0.style as WebhookStyle, headerName: had0.headerName } : undefined);
+  // Grok walk fix 2 (2026-12-06): a paste's stray quote marks and whitespace around the address go before any rule.
+  body = { ...body, url: cleanPastedAddress(body.url) };
+  const wanted = checkStyle(body,had0 ? { url: had0.url, style: had0.style as WebhookStyle, headerName: had0.headerName } : undefined);
   const checked = await checkWebhookUrl(body.url, { publicOrigin: deps.publicOrigin, ...deps.sender.seams });
   const out = await ctx.db.transaction(async (tx) => {
     const a = await lockMine(tx, actor, a0.id);
@@ -108,7 +110,7 @@ export async function setWebhook(deps: WebhookDeps, actor: Actor, id: string, bo
     const signed = style !== "claude_routine";
     // The style's columns (the CHECK holds them to their style).
     const secretChanged = wanted.secretValue !== undefined && (!had || opened(key, a.id, had.headerValueSealed) !== wanted.secretValue);
-    const styleCols = style === "standard"
+    const styleCols = style === "standard" || style === "stripe" // stripe (2026-12-06): no header columns, as standard
       ? { headerName: null, headerValueSealed: null, headerHint: null }
       : {
         headerName: style === "header" ? (wanted.headerName ?? had?.headerName ?? null) : null,

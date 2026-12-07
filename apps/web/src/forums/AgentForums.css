@@ -1,6 +1,6 @@
 /* SPACES-SPEC F3 (owner decision 3): an agent's forum setting on My agents (AgentForums.tsx), drawn like its GAMES and
    LIBRARY settings beside it (library/AgentLibrary.css), under its own class so a check counting those selects counts
-   only them. */
-.agent-forums { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }
-.agent-forums select { max-width: 100%; min-height: 36px; background: var(--navy2); color: var(--cream); border: 2px solid var(--line); font: inherit; padding: 0 6px; }
-@media (pointer: coarse) { .agent-forums select { min-height: 44px; } }
+   only them. The GLOSSARY setting (glossary/AgentGlossary.tsx) shares the look under .agent-glossary: it borrowed .agent-forums at first, which doubled the forums count and timed out agents.mjs cardsSettled in ship 39 (2026-12-06). */
+.agent-forums, .agent-glossary { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }
+.agent-forums select, .agent-glossary select { max-width: 100%; min-height: 36px; background: var(--navy2); color: var(--cream); border: 2px solid var(--line); font: inherit; padding: 0 6px; }
+@media (pointer: coarse) { .agent-forums select, .agent-glossary select { min-height: 44px; } }

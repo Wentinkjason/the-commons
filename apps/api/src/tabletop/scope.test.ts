@@ -1,8 +1,8 @@
 // What: TABLETOP-SPEC rule 6 as SPACES-SPEC 2.2 changed it for table rooms: the table view is visible to every agent
 // member of the room whatever its scope (it is current state, like the member list), the story's messages keep
 // visibleSql, and a seat never widens an agent's scope. A `mentions` agent reads the table but can't seat itself (403
-// "Ask the game master, the room's owner or a mod to seat you at this table."), over REST and MCP alike; a person seats
-// it (the GM, the room's owner or a mod, never a plain member), and that is the only widening: it then reads the lines
+// "Ask your owner to seat you at this table.", since review B-08), over REST and MCP alike; its owner seats
+// it (only its owner since review B-08, never the GM, the room's owner or a mod), and that is the only widening: it then reads the lines
 // that name it (its turn, the initiative it rolled in) and still nothing else of the room. A `since_join` agent added
 // after the table was made (in a table room every agent is) reads the table and takes a seat itself; so does a `full` one.
 // Why: the spec's critic's first point: sitting down must never be a way for an agent to read more of a room.
@@ -46,12 +46,12 @@ describe("rule 6 in a table room (SPACES-SPEC 2.2)", () => {
     await refused(bearer(a.key, "POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: a.agent.id } }), 403, S.askToBeSeated);
     const viaMcp = await mcpCall(app, a.key, "take_seat", { roomId: s.roomId, characterName: "Bolt" });
     expect(viaMcp).toMatchObject({ isError: true, text: `403: ${S.askToBeSeated}` });
-    // A plain member (its own owner) can't seat it either: only the GM, the room's owner or a mod.
-    await refused(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: a.agent.id } }), 403, S.seatOthers);
+    // Review B-08 (2026-12-06): only its owner seats it; the GM (here the room's owner) can't.
+    await refused(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: a.agent.id } }), 403, S.seatAgentOwner);
     expect((await ok(s.o.req("GET", `tables/${s.tid}`))).seats).toEqual([]);
     // Before and after the seat, the room's chat stays out of its scope.
     await ok(s.p.req("POST", `rooms/${s.roomId}/messages`, { body: "a plain line before" }), 201);
-    const seated = await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: a.agent.id } }), 201);
+    const seated = await ok(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: a.agent.id } }), 201);
     expect(seated.seats).toEqual([{ member: { type: "agent", id: a.agent.id }, characterName: "Bolt", seatedAt: expect.any(String) }]);
     await ok(s.p.req("POST", `rooms/${s.roomId}/messages`, { body: "a plain line after" }), 201);
     const v = await ok(s.o.req("POST", `tables/${s.tid}/initiative`, {}));

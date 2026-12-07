@@ -40,7 +40,7 @@
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 		# The web app is one origin: its scripts, styles (React sets style attributes, hence 'unsafe-inline' for styles
 		# only), fonts and the API. Photo avatars may be https images from elsewhere. Nothing may frame the site.
-		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' wss://{$COMMONS_DOMAIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{$COMMONS_DOMAIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 		-Server
 	}
 

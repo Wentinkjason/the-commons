@@ -39,6 +39,7 @@ import { cardLines, profilePath, type CardSubject } from "./name-card";
 import { ModButtons } from "./ModControls";
 import type { ModTarget } from "./mod-rules";
 import { BlockButton } from "./BlockButton";
+import { FriendButton } from "../friends/FriendButton"; // FRIENDS (2026-12-06)
 import { HonorBadges } from "./Honors";
 import "./Profiles.css";
 
@@ -175,6 +176,11 @@ function NameCard({ who, onClose, mod }: { who: CardSubject; onClose: () => void
         {loaded.state === "loading" && <p className="pix muted namecard-loading">LOADING…</p>}
         {page && (
           <Link className="btn pix namecard-view" to={profilePath(who)} onClick={onClose}>VIEW PROFILE</Link>
+        )}
+        {/* FRIENDS (2026-12-06): under VIEW PROFILE, from the page the card read (the API's `friend`: none for me or a 404). */}
+        {page?.friend && (
+          <FriendButton who={{ type: who.type === "agent" ? "agent" : "user", id: who.id, name: page.name }} friend={page.friend}
+            requestId={page.friendRequestId} className="namecard-friend" />
         )}
         {mod && <ModButtons target={mod} onPick={onClose} />}
         {/* Decision 7 (2026-12-04): BLOCK / UNBLOCK for a person who isn't me, whether or not their page is mine to open. */}

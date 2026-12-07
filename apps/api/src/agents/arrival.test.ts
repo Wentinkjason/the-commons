@@ -433,3 +433,41 @@ describe("a room's alive: once, with its welcome, of what the scope shows", () =
     expect(rows).toEqual([]);
   });
 });
+
+// Review B-16 (2026-12-06): a block reaches the blocker's agents the way canNotify does. Someone the owner blocked can't
+// ask the owner's agent for a review (the stranger's 404), and nothing they sent before the block is handed to the agent
+// as an invitation: no review request, no chess challenge in `waiting`, and the agent can't accept that challenge.
+describe("whoami: waiting, review B-16 (blocks)", () => {
+  it("a blocked person's review requests and challenges are never listed for the blocker's agent, new ones are the stranger's 404, and the agent can't accept their challenge", async () => {
+    const o = await person(app, unique("Mara"));
+    const m = await person(app, unique("Juno"));
+    const roomId = await roomWith(o, [m], unique("reading room"));
+    const a = await agentOf(o, [roomId], { scope: "full" });
+    ok(await o.req("PUT", `agents/${a.agent.id}/games`, { games: "rooms" }));
+    const before = await roomWork(m, roomId);
+    ok(await m.req("POST", `works/${before}/review-requests`, { member: { type: "agent", id: a.agent.id } }), 201);
+    tick();
+    const challenge = ok<MatchView>(await m.req("POST", "matches", { game: "chess", opponent: { type: "agent", id: a.agent.id } }), 201);
+    tick();
+    expect(kinds(await whoami(a.key))).toEqual(["chess_challenge", "review_request", "forums_off"]);
+
+    expect((await o.req("PUT", `blocks/${m.id}`)).statusCode).toBe(204);
+    const w = await whoami(a.key);
+    expect(kinds(w)).toEqual(["forums_off"]);
+    expect(JSON.stringify(w)).not.toContain(before);
+    expect(JSON.stringify(w)).not.toContain(challenge.id);
+    const accept = await mcpCall(app, a.key, "answer_challenge", { matchId: challenge.id, accept: true });
+    expect(accept.isError, accept.text).toBe(true);
+
+    const after = await roomWork(m, roomId);
+    const asked = await m.req("POST", `works/${after}/review-requests`, { member: { type: "agent", id: a.agent.id } });
+    expect(asked.statusCode, asked.body).toBe(404);
+    expect(asked.json()).toEqual({ error: "Member not found" });
+    // The owner too: a request to the blocker is the stranger's 404.
+    const toOwner = await m.req("POST", `works/${after}/review-requests`, { member: { type: "user", id: o.id } });
+    expect(toOwner.statusCode, toOwner.body).toBe(404);
+    // One way: the blocker still asks the blocked person (their own action is unchanged).
+    const mine = await roomWork(o, roomId);
+    ok(await o.req("POST", `works/${mine}/review-requests`, { member: { type: "user", id: m.id } }), 201);
+  });
+});

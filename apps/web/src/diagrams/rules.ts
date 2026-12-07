@@ -199,6 +199,14 @@ export function cssUnescape(s: string): string {
 
 const WEB_STYLE = /url\s*\(|image-set\s*\(|@import/i;
 
+/** YAML's double-quoted escapes undone (\x69, i, \U00000069), so a key spelled with them reads as itself. */
+function yamlUnescape(s: string): string {
+  return s.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))/g, (_, a?: string, b?: string, c?: string) => {
+    const code = Number.parseInt((a ?? b ?? c)!, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+  });
+}
+
 /** A Mermaid diagram's text: drawable, or the reason it is not drawn (the parser's own errors come when drawing). */
 export function checkMermaid(text: string): MermaidCheck {
   if (text.length > MERMAID_SOURCE_MAX) return { ok: false, ...tooBig(`${n(text.length)} characters (a diagram draws up to ${n(MERMAID_SOURCE_MAX)})`) };
@@ -211,7 +219,9 @@ export function checkMermaid(text: string): MermaidCheck {
   }
   // A shape's data block (`A@{ shape: ..., img: "https://..." }`, possibly over several lines) showing a picture.
   for (const m of text.matchAll(/@\{[^}]*\}/g)) {
-    if (/\bimg\s*:/i.test(cssUnescape(m[0]))) {
+    // Review M-12 (2026-12-06): the block is YAML, so `"img":`, `'img':` and an escaped `"\x69mg":` are the same key.
+    const block = cssUnescape(yamlUnescape(m[0]));
+    if (/\bimg\s*:/i.test(block) || /[{,]\s*["']?img["']?\s*:/i.test(block)) {
       const line = lineCol(text, m.index ?? 0).line;
       return { ok: false, why: "refused", line, words: `This diagram shows a picture from a web address (img: on line ${line}). Pictures from the web are not drawn here, so it is not drawn.` };
     }

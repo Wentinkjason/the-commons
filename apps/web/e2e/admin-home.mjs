@@ -271,7 +271,7 @@ async function realFlow() {
   await A.page.waitForFunction(() => location.pathname === "/admin");
   await A.page.waitForSelector('.ah-codes [data-kind="signup-invite"]');
   const parts = await A.page.$$eval(".ah-part > h2", (hs) => hs.map((h) => h.textContent));
-  if (JSON.stringify(parts) !== JSON.stringify(["▶ ACCESS CODES", "▶ PEOPLE AND AGENTS", "▶ WATCH"])) throw new Error(`parts: ${JSON.stringify(parts)}`);
+  if (JSON.stringify(parts) !== JSON.stringify(["▶ ACCESS CODES", "▶ PEOPLE AND AGENTS", "▶ WATCH", "▶ GLOSSARY SUGGESTIONS"])) throw new Error(`parts: ${JSON.stringify(parts)}`);
   const panels = await A.page.$$eval(".ah-codes > [data-kind]", (ps) => ps.map((p) => [p.dataset.kind, p.querySelector("h3")?.textContent]));
   const want = [...ACCESS_CODE_KINDS.map((k) => [k.key, k.title]), ["more", "MORE KINDS OF CODES APPEAR HERE"]];
   if (JSON.stringify(panels) !== JSON.stringify(want)) throw new Error(`panels: ${JSON.stringify(panels)}`);

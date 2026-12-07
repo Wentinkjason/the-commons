@@ -1,7 +1,7 @@
 // What: the home page, in the room shell's centre at "/" (PHASE1-SPEC "Home page", 2026-12-02): YOUR ROOMS (cards with
 // a cover, the name, PUBLIC / PRIVATE and the room list's own unread count; DIRECT in its own row), WHAT'S HOT and NEW
 // ROOMS (the public list by activity and by creation, JOIN or OPEN), WHO'S ONLINE (people, then agents with the AGENT
-// tag, among those who share a room with me, live), and a marked "Friends are coming" placeholder.
+// tag, among those who share a room with me, live), and FRIENDS (2026-12-06, friends/FriendsSection.tsx).
 // Why: Jason (2026-12-02): "When you log in you go to a home page and it shows chats that are available to you, like a
 // what's hot page ... topics that are getting a lot of attraction, new things, who's online, friends list".
 // Repair (2026-12-02, reviewers): YOUR ROOMS' activity order comes from the shell (home/room-activity.ts), WHO'S ONLINE
@@ -10,7 +10,9 @@
 // How to tell it works: home/home-state.test.ts (every rule), home/online-sync.test.ts, e2e/home.mjs (two people, a
 // third who shares nothing; the order after a room visit, the list after a socket gap, a refused JOIN on a phone).
 // What makes it stale: GET /rooms gaining who spoke last (show it on the card), rooms gaining a cover (covers.ts), a
-// friends design (replace the placeholder), or BrowseRooms' JOIN changing (live/join-room.ts is shared).
+// BrowseRooms' JOIN changing (live/join-room.ts is shared). FRIENDS (2026-12-06): the placeholder is gone; FRIENDS is
+// friends/FriendsSection.tsx, after YOUR ROOMS.
+import { PasteInvite } from "../people/PasteInvite"; // PEOPLE (2026-12-06)
 import type { Me, PresenceMember, PublicRoom, Room, RoomSummary } from "@commons/shared";
 import { ROOM_NAME_MAX } from "@commons/shared";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -32,6 +34,7 @@ import {
 } from "./home-state";
 import { OnlineFollower, type OnlineState } from "./online-sync";
 import "./Home.css";
+import { FriendsSection } from "../friends/FriendsSection"; // FRIENDS (2026-12-06)
 import { MenuButton } from "../components/Spine"; // SPACES-SPEC S1: the ☰ carries a dot when another space has unread
 import { slowDownOr } from "../components/block-words";
 
@@ -310,6 +313,11 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
           )}
         </section>
 
+        {/* PEOPLE (2026-12-06, the owner: "have a place to actually paste the link"): a room link or code goes to its join page. */}
+        <PasteInvite className="in-home" />
+        {/* FRIENDS (2026-12-06, FRIENDS-SPEC FR1c, question 11): right after YOUR ROOMS, above WHAT'S HOT. */}
+        <FriendsSection />
+
         <div className="home-pair">
           <PublicSection
             list="hot" title="WHAT'S HOT" rooms={hot} empty="No public rooms yet. An owner can make a room public from its ⚙ menu."
@@ -342,10 +350,7 @@ export function HomeView({ rooms, activity, me, onOpenRooms, onJoined, onCreateR
           )}
         </section>
 
-        <section className="home-section home-friends" aria-labelledby="home-friends">
-          <h2 id="home-friends" className="pix home-h">FRIENDS</h2>
-          <p className="muted">Friends are coming: a list of the people you choose, not just the ones you share a room with. It isn't built yet.</p>
-        </section>
+
       </div>
     </section>
   );

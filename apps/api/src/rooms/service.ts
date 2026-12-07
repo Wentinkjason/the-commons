@@ -53,6 +53,7 @@ import { announceDropped, dropMember } from "../tabletop/seats.js"; // TABLETOP-
 import { agentPerms, assertNotMuted, openMute, visibleSql } from "../core/access.js";
 import { barFor, standingOf, takeSavedSeat } from "../moderation/seats.js";
 import { inviteStatus } from "./invites.js"; // M1 (2026-12-05): the invite list's one status rule
+import { settleInviteNotices } from "../people/settle.js"; // PEOPLE (2026-12-06): JOIN settles the room.invite row
 import { nowOf, stamp } from "../core/clock.js";
 import { reservePersonWrite } from "../core/limits.js";
 import { presenceIn } from "../agents/presence.js"; // PRESENCE-TURNS (2026-12-05): an agent's presence in listMembers
@@ -333,7 +334,7 @@ export async function createInvite(
 }
 
 /** Public preview (no session needed): holding the code is what lets you see the room's name. */
-export async function previewInvite(ctx: Ctx, code: string): Promise<InvitePreview> {
+export async function previewInvite(ctx: Ctx, code: string, viewer?: Actor | null): Promise<InvitePreview> {
   const [row] = await ctx.db
     .select({ invite: invites, room: rooms, invitedBy: users.displayName })
     .from(invites)
@@ -342,11 +343,15 @@ export async function previewInvite(ctx: Ctx, code: string): Promise<InvitePrevi
     .where(eq(invites.code, code))
     .limit(1);
   if (!row) throw new HttpError(404, INVITE_NOT_FOUND);
+  // PEOPLE (2026-12-06, people/invites.ts): a code made for one person is unknown to anyone else (signed in or not).
+  const forOne = row.invite.forUserId != null;
+  if (forOne && !(viewer?.type === "user" && viewer.id === row.invite.forUserId)) throw new HttpError(404, INVITE_NOT_FOUND);
   // Room delete (2026-12-02): a deleted room's code says what an expired one says, and names no room.
   if (row.room.deletedAt) throw new HttpError(410, INVITE_GONE);
   return {
     code,
-    room: { id: row.room.id, name: row.room.name, ...(row.room.description ? { description: row.room.description } : {}) },
+    // PEOPLE: the person invited sees the room's name and who asked, never its description (room privacy).
+    room: { id: row.room.id, name: row.room.name, ...(row.room.description && !forOne ? { description: row.room.description } : {}) },
     ...(row.invitedBy ? { invitedBy: row.invitedBy } : {}),
     valid: inviteValid(row.invite, nowOf(ctx)),
   };
@@ -358,6 +363,8 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
   const result = await ctx.db.transaction(async (tx) => {
     const [inv] = await tx.select().from(invites).where(eq(invites.code, code)).limit(1);
     if (!inv) throw new HttpError(404, INVITE_NOT_FOUND);
+    // PEOPLE (2026-12-06): a person-locked code is unknown to anyone but its person (people/invites.ts).
+    if (inv.forUserId != null && inv.forUserId !== actor.id) throw new HttpError(404, INVITE_NOT_FOUND);
     // Room delete (2026-12-02): the room row FOR KEY SHARE (what the member insert's foreign key takes anyway, taken
     // first), so a delete waits for this accept and then parks its new member too, or committed first and the code is
     // expired. A deleted room's former member is no member either (their row is parked): the same 410.
@@ -392,6 +399,7 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
       })
       .returning();
     await audit(tx, ctx, actor, "invite.accept", meta, inv.roomId, `invite:${code}`);
+    if (inv.forUserId != null) await settleInviteNotices(tx, ctx, code); // PEOPLE: JOIN settles its bell row
     return { roomId: inv.roomId, joined };
   });
   if (result.joined) {

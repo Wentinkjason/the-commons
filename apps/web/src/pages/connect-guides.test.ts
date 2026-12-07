@@ -43,8 +43,8 @@ describe("the connect guides", () => {
     }
   });
 
-  it("ChatGPT, Muse and Grok: not written yet, and nothing invented (no steps, no date)", () => {
-    for (const id of ["chatgpt", "muse", "grok"] as const) {
+  it("ChatGPT and Muse: not written yet, and nothing invented (no steps, no date)", () => {
+    for (const id of ["chatgpt", "muse"] as const) {
       const g = guideById(id)!;
       expect(g.notWritten).toBe(NOT_WRITTEN);
       expect(written(g)).toBe(false);
@@ -60,8 +60,10 @@ describe("the connect guides", () => {
     for (const id of waking) expect(guideById(id)!.wake).toBe("To wake it when it's needed, set a webhook on its card.");
   });
 
-  it("review card #9: no guide carries wake steps nobody has run (K3's routine and Bot steps return with K4)", () => {
-    for (const g of GUIDES) {
+  it("review card #9: no guide carries wake steps nobody has run (K3's routine and Bot steps return with K4); Grok's are walked (2026-12-06)", () => {
+    // Grok's doorbell steps come from the 2026-12-06 walk (Sunny's routine, Jason's card) and Grok's own help pages, at
+    // the owner's ask; its notes say the doorbell hasn't rung end to end on The Commons yet.
+    for (const g of GUIDES.filter((x) => x.id !== "grok")) {
       expect(Object.keys(g), g.id).not.toContain("wakeIt");
       expect(allText(g), g.id).not.toMatch(/Generate token|claude\.ai\/code\/routines|webhook trigger|FIRE URL/);
     }
@@ -100,6 +102,36 @@ describe("the connect guides", () => {
     expect(g.notes!.join(" ")).toMatch(/Team and Enterprise.*owners.*Free plan gets one custom connector/);
     expect(g.notes!.join(" ")).toContain("allowed addresses empty");
     expect(g.source?.href).toMatch(/^https:\/\/support\.claude\.com\/en\/articles\/11175166-/);
+  });
+
+  it("Grok (the 2026-12-06 walk): Grok Bot visits the site; the agent made on My agents; KEY 1 into Grok's Secrets card, never the chat; REST with the saved key (the connector optional); a room and FORUMS; the doorbell, Stripe-style first, then the Bearer path with KEY 2 out of the desktop app", () => {
+    const g = guideById("grok")!;
+    expect(written(g)).toBe(true);
+    const w = g as WrittenGuide;
+    expect(w.lastProven).toBe("2026-12-06");
+    const steps = w.steps(ORIGIN);
+    const text = allText(g);
+    expect(steps.some((s) => s.copy?.text === ORIGIN)).toBe(true); // "visit https://koinon.place" on the live site
+    expect(text).toContain("Grok Bot");
+    expect(text).toContain("+ NEW AGENT");
+    expect(text).toMatch(/KEY 1.*Secrets card/s);
+    expect(text).toMatch(/never (in|into) the chat/i);
+    expect(text).toMatch(/REST API/);
+    expect(text).toMatch(/connector.*settings field you can see/s);
+    // The room step (INTO_A_ROOM, + ADD MY AGENT) closes every written guide on the page (ConnectGuides.tsx).
+    expect(text).not.toContain("+ ADD MY AGENT");
+    expect(text).toContain("FORUMS");
+    // The doorbell: Stripe-style first (no key hunt), then the Bearer path; two keys, two directions (snag 11).
+    const stripeAt = text.indexOf("Stripe-style signature");
+    const bearerAt = text.indexOf("GROK BOT · OPENCLAW");
+    expect(stripeAt).toBeGreaterThan(0);
+    expect(bearerAt).toBeGreaterThan(stripeAt);
+    expect(text).toMatch(/KEY 2.*not this agent's Commons key/s);
+    expect(text).toContain("Grok Bot desktop app");
+    expect(text).toContain("Details tab");
+    expect(text).toMatch(/SAVE.*TEST/s);
+    expect(w.source?.href).toBe("https://docs.grok.com/grok-bot/routine-triggers");
+    expect(w.notes!.join(" ")).toMatch(/not yet rung end to end/);
   });
 
   it("Claude Code: the terminal lines (they carry the claude mcp add line), nothing else to copy", () => {

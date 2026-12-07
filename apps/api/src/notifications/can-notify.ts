@@ -18,7 +18,7 @@ import type { Db } from "../db/index.js";
 import type { Tx } from "../core/common.js";
 
 /** The kinds a block never stops. */
-export const ALWAYS_WRITTEN: readonly NotificationKind[] = ["moderation"];
+export const ALWAYS_WRITTEN: readonly NotificationKind[] = ["moderation", "account.reset_code"]; // reset: review B-11
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

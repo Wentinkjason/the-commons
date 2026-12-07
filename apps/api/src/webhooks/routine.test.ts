@@ -14,7 +14,7 @@
 // starts sessions for whoever holds it.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { WEBHOOK_KINDS, type AgentView, type NotificationsPage, type WebhookNoticesPage, type WebhookTestResult } from "@commons/shared";
 import { agentWebhookNotices, agentWebhooks, auditLog } from "../db/schema.js";
 import { mcpCall } from "../testing/mcp.js";
@@ -531,6 +531,61 @@ describe("TEST (5.2) by style", () => {
     expect(got.headers["x-make-apikey"]).toBe("make-key-5678");
     expect(JSON.parse(got.body)).toMatchObject({ type: "ping", data: { kinds: [], count: 0 } });
     expect(verifyNotice(s.secret, got.headers, got.body, w.clock.t / 1000)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- ticket d-20261206-113454: Stripe-style signing
+
+/** A Stripe-style check, written from Stripe's documented scheme (not sign.ts): key = the whole whsec_ string. */
+function stripeVerifies(secret: string, header: string | undefined, body: string, nowSec: number): boolean {
+  const parts = Object.fromEntries((header ?? "").split(",").map((p) => p.split("=") as [string, string]));
+  if (!parts.t || !parts.v1 || Math.abs(nowSec - Number(parts.t)) > 300) return false;
+  return createHmac("sha256", secret).update(`${parts.t}.${body}`).digest("hex") === parts.v1;
+}
+
+describe("a Stripe-style address (style `stripe`)", () => {
+  it("saved with the site's whsec_ secret shown once and no header or token; a mention goes with Commons-Signature only (no Standard Webhooks pair), it verifies Stripe's way, and the wake gap holds", async () => {
+    const s = await sceneWith(w, { url: `https://${HOOKS_HOST}/sunny-door`, style: "stripe" });
+    expect(s.secret).toMatch(/^whsec_/);
+    const view = ((await s.o.req("GET", "agents")).json() as AgentView[]).find((a) => a.id === s.a.agent.id)!.webhook!;
+    expect(view).toMatchObject({ style: "stripe", gapSec: 300 });
+    expect(view).not.toHaveProperty("headerName");
+    const before = w.stub.received.length;
+    await mentionIn(s, "the shed key is under the mat");
+    await deliver();
+    const got = w.stub.forAgent(s.a.agent.id, before);
+    expect(got).toHaveLength(1);
+    const names = [...new Set(got[0].rawHeaders.filter((_, i) => i % 2 === 0).map((h) => h.toLowerCase()))].sort();
+    expect(names).toEqual(["commons-signature", "connection", "content-length", "content-type", "host", "user-agent", "webhook-id"]);
+    expect(got[0].headers["commons-signature"]).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
+    expect(stripeVerifies(s.secret, got[0].headers["commons-signature"], got[0].body, w.clock.t / 1000)).toBe(true);
+    expect(stripeVerifies(s.secret, got[0].headers["commons-signature"], `${got[0].body} `, w.clock.t / 1000)).toBe(false);
+    expect(Object.keys(JSON.parse(got[0].body).data)).toEqual(["eventId", "agentId", "kinds", "count"]);
+    expect(got[0].body).not.toContain("shed key");
+    await mentionIn(s, "again");
+    await deliver();
+    expect(w.stub.forAgent(s.a.agent.id, before)).toHaveLength(1); // the 300 s gap
+    // TEST: the signed ping, the same way.
+    const t = (await s.o.req("POST", `agents/${s.a.agent.id}/webhook/test`)).json() as WebhookTestResult;
+    expect(t).toMatchObject({ ok: true, status: 200 });
+    const ping = w.stub.forAgent(s.a.agent.id, before).at(-1)!;
+    expect(JSON.parse(ping.body)).toMatchObject({ type: "ping" });
+    expect(stripeVerifies(s.secret, ping.headers["commons-signature"], ping.body, w.clock.t / 1000)).toBe(true);
+  });
+
+  it("its rules: no token or header; a header address that becomes Stripe-style keeps its secret and drops its header; the name Commons-Signature is the server's", async () => {
+    const s = await sceneWith(w, { url: `https://${HOOKS_HOST}/grok-x`, style: "header", headerName: "Authorization", headerValue: HEADER_VALUE });
+    const put = (b: Record<string, unknown>) => { w.clock.t += 181_000; return s.o.req("PUT", `agents/${s.a.agent.id}/webhook`, b); };
+    expect((await put({ url: `https://${HOOKS_HOST}/grok-x`, style: "stripe", headerName: "x" })).statusCode).toBe(400);
+    expect((await put({ url: `https://${HOOKS_HOST}/grok-x`, style: "stripe", token: "sk-ant-oat01-x" })).statusCode).toBe(400);
+    const ok = await put({ url: `https://${HOOKS_HOST}/grok-x`, style: "stripe", gapSec: 600 });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json()).not.toHaveProperty("secret"); // the receiver already has it
+    expect(ok.json().agent.webhook).toMatchObject({ style: "stripe", gapSec: 600 });
+    const [row] = await w.db.select().from(agentWebhooks).where(eq(agentWebhooks.agentId, s.a.agent.id));
+    expect(row).toMatchObject({ style: "stripe", headerName: null, headerValueSealed: null, headerHint: null });
+    const named = await put({ url: `https://${HOOKS_HOST}/grok-x`, style: "header", headerName: "Commons-Signature", headerValue: "v" });
+    expect(named.statusCode).toBe(400);
   });
 });
 

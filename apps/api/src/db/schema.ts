@@ -72,9 +72,28 @@ export const users = pgTable("users", {
   // `{ [tourId]: { how: "done" | "skipped", at: ISO, v: 1 } }`, one small JSON object read whole with the row (never
   // queried by field: a column, not a table). Written only through accounts/tours.ts; read through readTours.
   tours: jsonb("tours").notNull().default({}),
+  // FRIENDS (FRIENDS-SPEC FR1, 2026-12-06, migration `0042_friends`; friends/service.ts): who may ask me to be friends.
+  // 'rooms' (the default: people and agents I share a group room with), 'everyone' (anyone who may open my page),
+  // 'nobody'. Set by PATCH /me.
+  friendRequests: text("friend_requests").notNull().default("rooms"),
+  // The terms gate (2026-12-06, migration 0038_terms_and_delete; docs/TERMS-AND-DELETE-SPEC.md): the version of the
+  // House Rules, Terms and Privacy the person's box agreed to and when (both null: never; every account made before
+  // this, until its next visit), and the box's "I'm 16 or older; if I'm under 18, a parent or guardian knows and agrees"
+  // (min_age_attested: named for no age, so the owner moving MIN_AGE again, 18 then 16 on TG 37491, needs no migration;
+  // which age it attested is the terms version's box). The birth year asked at sign-up is checked and never stored: the
+  // attested answer is all the site needs, and fewer facts about a person is better.
+  termsVersion: text("terms_version"),
+  termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
+  minAgeAttested: boolean("min_age_attested").notNull().default(false),
+  // DELETE MY ACCOUNT (2026-12-06, same migration; accounts/delete.ts): when the person deleted their account. The row
+  // stays as a tombstone (messages, rooms and audit rows name its id), with the email, password, name and profile
+  // erased; nobody can sign in to it and no admin path brings it back.
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
 }, (t) => [
   check("users_profile_visibility", sql`${t.profileVisibility} in ('rooms', 'everyone')`),
+  check("users_friend_requests", sql`${t.friendRequests} in ('rooms', 'everyone', 'nobody')`),
   check("users_tours_object", sql`jsonb_typeof(${t.tours}) = 'object'`),
+  check("users_terms_pair", sql`(${t.termsVersion} is null) = (${t.termsAcceptedAt} is null)`),
 ]);
 
 export const sessions = pgTable("sessions", {
@@ -128,6 +147,16 @@ export const agents = pgTable("agents", {
   // Founding members (2026-12-05, migration `<n>_founding_members`): the FOUNDING AGENT badge, as users.founding_granted_at
   // (its "since" is the agent's created_at).
   foundingGrantedAt: timestamp("founding_granted_at", { withTimezone: true }),
+  // FRIENDS (2026-12-06, migration `0042_friends`; the owner, Ren's Place 12/05 20:15 and 20:20: agents have friends of
+  // their own, and "the switch have three positions: no, with permission, always"): may the agent send or accept friend
+  // requests. 'no' (the default, every agent made before too: it can't ask, accept or be asked), 'permission' (each ask
+  // or accept waits on its owner's yes in the owner's bell), 'always' (it acts at once). Set by its owner only
+  // (PUT /agents/:id/friends, friends/agent-switch.ts).
+  friends: text("friends").notNull().default("no"),
+  // GLOSSARY (2026-12-06, migration <n>_glossary): may the agent send glossary suggestions. 'read' (the default, every
+  // agent made before too: looking a word up is harmless) or 'suggest' (and suggestions, into the editors' queue). Set by
+  // its owner only (PUT /agents/:id/glossary, glossary/access.ts).
+  glossaryAccess: text("glossary_access").notNull().default("read"),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
   index("agents_owner").on(t.ownerUserId, t.createdAt),
@@ -135,6 +164,8 @@ export const agents = pgTable("agents", {
   check("agents_games", sql`${t.games} in ('off', 'owner', 'rooms')`),
   check("agents_library_notes", sql`${t.libraryNotes} in ('off', 'rooms', 'public')`),
   check("agents_forum_access", sql`${t.forumAccess} in ('off', 'read', 'reply', 'threads')`),
+  check("agents_friends", sql`${t.friends} in ('no', 'permission', 'always')`),
+  check("agents_glossary_access", sql`${t.glossaryAccess} in ('read', 'suggest')`),
 ]);
 
 // One row per person and per live agent: the nameKey() of their display name (packages/shared). A deleted agent's
@@ -270,7 +301,14 @@ export const invites = pgTable("invites", {
   // Phase 3 (C0b; M1 writes them): a revoked code is kept, never deleted (accept 410, preview valid: false).
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
   revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
-});
+  // PEOPLE (2026-12-06, migration `0040_person_invites`, people/invites.ts): INVITE TO A ROOM makes a code locked to one
+  // person (anyone else holding it reads it as unknown), one use; NO THANKS stamps declined_at (and revoked_at), and
+  // that person isn't invited to that room again for PEOPLE_LIMITS.declineQuietDays (quietly). NULL on link codes.
+  forUserId: uuid("for_user_id").references(() => users.id, { onDelete: "cascade" }),
+  declinedAt: timestamp("declined_at", { withTimezone: true }),
+}, (t) => [
+  index("invites_for_user").on(t.forUserId, t.roomId).where(sql`${t.forUserId} is not null`),
+]);
 
 export const messages = pgTable("messages", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -1538,7 +1576,7 @@ export const matchEvents = pgTable("match_events", {
 // `uncertain` notices (a routine's fire with no answer: never sent again), and the address's style columns below.
 export const WEBHOOK_PAUSE_REASON_LIST = ["failing", "gone", "token"] as const;
 export const WEBHOOK_NOTICE_STATE_LIST = ["queued", "sending", "retry", "delivered", "failed", "skipped", "superseded", "uncertain"] as const;
-export const WEBHOOK_STYLE_LIST = ["standard", "claude_routine", "header"] as const;
+export const WEBHOOK_STYLE_LIST = ["standard", "claude_routine", "header", "stripe"] as const;
 
 /**
  * One row per agent with an address. `url` is shown to the owner only and never logged; `host` (lower-cased) is what
@@ -1580,8 +1618,10 @@ export const agentWebhooks = pgTable("agent_webhooks", {
   check("agent_webhooks_fail_count", sql`${t.failCount} >= 0`),
   check("agent_webhooks_style", sql`${t.style} in (${inList(WEBHOOK_STYLE_LIST)})`),
   // Each style's columns: standard none; a routine its sealed token and hint, no name; a header address all three.
+  // Ticket d-20261206-113454: a Stripe-style address (`stripe`) none, as standard (its key is the signing secret).
   check("agent_webhooks_style_fields", sql`case ${t.style}
     when 'standard' then ${t.headerName} is null and ${t.headerValueSealed} is null and ${t.headerHint} is null
+    when 'stripe' then ${t.headerName} is null and ${t.headerValueSealed} is null and ${t.headerHint} is null
     when 'claude_routine' then ${t.headerName} is null and ${t.headerValueSealed} is not null and ${t.headerHint} is not null
     else ${t.headerName} is not null and ${t.headerValueSealed} is not null and ${t.headerHint} is not null end`),
   check("agent_webhooks_header_hint", sql`${t.headerHint} is null or char_length(${t.headerHint}) <= 4`),
@@ -1977,6 +2017,165 @@ export const pollVotes = pgTable("poll_votes", {
   uniqueIndex("poll_votes_one").on(t.pollId, t.voterType, t.voterId),
   index("poll_votes_option").on(t.optionId),
   index("poll_votes_voter").on(t.roomId, t.voterType, t.voterId),
+]);
+
+// ================================================================================================================
+// FRIENDS (FRIENDS-SPEC FR1a-c, 2026-12-06, migration `0042_friends`; friends/service.ts). Both sides agree: one asks, the
+// other accepts. A friend is a member: a person or (the owner, 12/05 20:15) an agent, so both tables carry actor pairs
+// (core/actor-columns.ts), no foreign key: an agent's delete (a tombstone) and a person's (none yet) end its rows in
+// code (agents/service.ts deleteAgent calls friends/service.ts endAgentFriendships). Phase 3's rules: no timestamp
+// default (every write stamps from ctx.now()), every CHECK named `<table>_<what>`.
+// ================================================================================================================
+
+/**
+ * One row a friendship, the pair in one order: `a` is the member whose key ("user:<id>" / "agent:<id>") sorts first, so
+ * a pair can't be stored twice and "friends with X" is one lookup each way.
+ */
+export const friendships = pgTable("friendships", {
+  aType: memberType("a_type").notNull(),
+  aId: uuid("a_id").notNull(),
+  bType: memberType("b_type").notNull(),
+  bId: uuid("b_id").notNull(),
+  createdAt: ts("created_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.aType, t.aId, t.bType, t.bId] }),
+  index("friendships_b").on(t.bType, t.bId),
+  // COLLATE "C": byte order, the order JavaScript's `<` gives the keys (a locale collation may skip the punctuation).
+  check("friendships_order", sql`(${t.aType}::text || ':' || ${t.aId}::text) collate "C" < (${t.bType}::text || ':' || ${t.bId}::text) collate "C"`),
+]);
+
+/** A friend request's states. `draft`: an agent's ask waiting on its owner's yes (the switch's WITH PERMISSION). */
+export const FRIEND_REQUEST_STATE_LIST = ["draft", "open", "accepted", "declined", "cancelled", "lapsed"] as const;
+
+/**
+ * A friend request, `from` asking `to` (each a person or an agent). Rows are kept (the 30-day pair rule and the daily
+ * count read them). One live row a direction a pair (`draft` or `open`). `accept_asked_at`: the agent asked (`to`, with
+ * WITH PERMISSION) asked its owner to accept, at that time; the owner's yes accepts, a no clears it.
+ */
+export const friendRequests = pgTable("friend_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  fromType: memberType("from_type").notNull(),
+  fromId: uuid("from_id").notNull(),
+  toType: memberType("to_type").notNull(),
+  toId: uuid("to_id").notNull(),
+  state: text("state").notNull(),
+  createdAt: ts("created_at").notNull(),
+  answeredAt: ts("answered_at"),
+  acceptAskedAt: ts("accept_asked_at"),
+}, (t) => [
+  uniqueIndex("friend_requests_live").on(t.fromType, t.fromId, t.toType, t.toId).where(sql`${t.state} in ('draft', 'open')`),
+  index("friend_requests_to_time").on(t.toType, t.toId, t.createdAt),
+  index("friend_requests_from_time").on(t.fromType, t.fromId, t.createdAt),
+  check("friend_requests_not_self", sql`(${t.fromType}, ${t.fromId}) <> (${t.toType}, ${t.toId})`),
+  check("friend_requests_state", sql`${t.state} in (${inList(FRIEND_REQUEST_STATE_LIST)})`),
+  check("friend_requests_answered", sql`(${t.state} in ('draft', 'open')) = (${t.answeredAt} is null)`),
+  check("friend_requests_accept_asked", sql`${t.acceptAskedAt} is null or (${t.state} = 'open' and ${t.toType} = 'agent')`),
+]);
+
+// ---------------------------------------------------------------- GLOSSARY (2026-12-06, migration <n>_glossary)
+// The owner: "a terminology tab... one place where you could have a list of commonly used words in AI across all the
+// different communities" (glossary/service.ts). Four tables: the terms, their also-called names, their related links,
+// and members' suggestions waiting for an editor. Every length matches packages/shared GLOSSARY_LIMITS.
+
+/**
+ * A term: its address (`slug`, never changed once made, so the starting list never brings back a term an editor retired:
+ * glossary/seed.ts inserts only missing slugs), its name, plain meaning, example and "not to be confused with". Who added
+ * it (`added_by_*`: null for the starting list) and who last changed it (`changed_by_*`: null until someone does).
+ * `retired_at`: an editor took it out (only editors see it then).
+ */
+export const glossaryTerms = pgTable("glossary_terms", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  slug: text("slug").notNull(),
+  name: text("name").notNull(),
+  meaning: text("meaning").notNull(),
+  example: text("example").notNull().default(""),
+  notConfused: text("not_confused").notNull().default(""),
+  addedByType: memberType("added_by_type"),
+  addedById: uuid("added_by_id"),
+  addedAt: ts("added_at").notNull(),
+  changedByType: memberType("changed_by_type"),
+  changedById: uuid("changed_by_id"),
+  changedAt: ts("changed_at").notNull(),
+  retiredAt: ts("retired_at"),
+}, (t) => [
+  uniqueIndex("glossary_terms_slug").on(t.slug),
+  uniqueIndex("glossary_terms_name").on(sql`lower(${t.name})`),
+  check("glossary_terms_slug_form", sql`${t.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(${t.slug}) <= 60`),
+  check("glossary_terms_name_len", sql`char_length(${t.name}) between 1 and 60`),
+  check("glossary_terms_meaning_len", sql`char_length(${t.meaning}) between 1 and 500`),
+  check("glossary_terms_example_len", sql`char_length(${t.example}) <= 300`),
+  check("glossary_terms_not_confused_len", sql`char_length(${t.notConfused}) <= 300`),
+  check("glossary_terms_added_by", sql`(${t.addedByType} is null) = (${t.addedById} is null)`),
+  check("glossary_terms_changed_by", sql`(${t.changedByType} is null) = (${t.changedById} is null)`),
+]);
+
+/**
+ * An also-called name: another community's word for the SAME idea as its term, and that community (null: used widely).
+ * One name belongs to one term (`glossary_aliases_name`, case ignored). `added_by_*`: who suggested it (null: the
+ * starting list or an editor's own edit).
+ */
+export const glossaryAliases = pgTable("glossary_aliases", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  termId: uuid("term_id").notNull().references(() => glossaryTerms.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  community: text("community"),
+  position: integer("position").notNull(),
+  addedByType: memberType("added_by_type"),
+  addedById: uuid("added_by_id"),
+  addedAt: ts("added_at").notNull(),
+}, (t) => [
+  uniqueIndex("glossary_aliases_name").on(sql`lower(${t.name})`),
+  index("glossary_aliases_term").on(t.termId, t.position),
+  check("glossary_aliases_name_len", sql`char_length(${t.name}) between 1 and 60`),
+  check("glossary_aliases_community_len", sql`${t.community} is null or char_length(${t.community}) between 1 and 40`),
+  check("glossary_aliases_added_by", sql`(${t.addedByType} is null) = (${t.addedById} is null)`),
+]);
+
+/** Two related terms, stored once (`term_a` < `term_b`), shown on both terms' pages: related is two-sided. */
+export const glossaryRelated = pgTable("glossary_related", {
+  termA: uuid("term_a").notNull().references(() => glossaryTerms.id, { onDelete: "cascade" }),
+  termB: uuid("term_b").notNull().references(() => glossaryTerms.id, { onDelete: "cascade" }),
+}, (t) => [
+  primaryKey({ columns: [t.termA, t.termB] }),
+  index("glossary_related_b").on(t.termB),
+  check("glossary_related_order", sql`${t.termA} < ${t.termB}`),
+]);
+
+/**
+ * A member's suggestion (`kind`): `new_term` (name, meaning, example), `also_called` (name = their word, community) or
+ * `fix` (meaning, example) for a term (`term_id`). Pending until an editor (a site admin, `decided_by_user_id`) approves
+ * it (`result_term_id`: the term it went into) or declines it with `reason`, which its submitter sees.
+ */
+export const glossarySubmissions = pgTable("glossary_submissions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind").notNull(),
+  status: text("status").notNull().default("pending"),
+  termId: uuid("term_id").references(() => glossaryTerms.id),
+  name: text("name").notNull().default(""),
+  meaning: text("meaning").notNull().default(""),
+  example: text("example").notNull().default(""),
+  community: text("community"),
+  note: text("note").notNull().default(""),
+  byType: memberType("by_type").notNull(),
+  byId: uuid("by_id").notNull(),
+  at: ts("at").notNull(),
+  decidedAt: ts("decided_at"),
+  decidedByUserId: uuid("decided_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  resultTermId: uuid("result_term_id").references(() => glossaryTerms.id),
+}, (t) => [
+  check("glossary_submissions_kind", sql`${t.kind} in ('new_term', 'also_called', 'fix')`),
+  check("glossary_submissions_status", sql`${t.status} in ('pending', 'approved', 'declined')`),
+  check("glossary_submissions_term", sql`${t.kind} = 'new_term' or ${t.termId} is not null`),
+  check("glossary_submissions_name_len", sql`char_length(${t.name}) <= 60`),
+  check("glossary_submissions_meaning_len", sql`char_length(${t.meaning}) <= 500`),
+  check("glossary_submissions_example_len", sql`char_length(${t.example}) <= 300`),
+  check("glossary_submissions_community_len", sql`${t.community} is null or char_length(${t.community}) between 1 and 40`),
+  check("glossary_submissions_note_len", sql`char_length(${t.note}) <= 500`),
+  check("glossary_submissions_reason_len", sql`${t.reason} is null or char_length(${t.reason}) between 1 and 200`),
+  check("glossary_submissions_decided", sql`(${t.status} = 'pending') = (${t.decidedAt} is null)`),
+  index("glossary_submissions_queue").on(t.status, t.at),
+  index("glossary_submissions_by").on(t.byType, t.byId, t.at),
 ]);
 
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements

@@ -68,12 +68,26 @@ const FILTER_PX_MAX = 20;
  * containment is Drawing.css's); blur() and drop-shadow() lengths at most 20px (other units 0px).
  */
 export function cleanCss(css: string): string {
-  return cssUnescape(css.replace(/\/\*[\s\S]*?\*\//g, ""))
-    .replace(/\\/g, "")
-    .replace(/@import[^;{}]*;?/gi, "")
+  // Review B-05 (2026-12-06): one pass let a token taken out late rejoin what an earlier step had checked
+  // ("urjavascript:l(" became "url("). Every removal now leaves a space, and the pass runs until nothing changes
+  // (at most CSS_PASSES; text that never settles is dropped whole: fail closed).
+  let out = css;
+  for (let i = 0; i < CSS_PASSES; i++) {
+    const next = cleanCssOnce(out);
+    if (next === out) return out;
+    out = next;
+  }
+  return "";
+}
+const CSS_PASSES = 8;
+
+function cleanCssOnce(css: string): string {
+  return cssUnescape(css.replace(/\/\*[\s\S]*?\*\//g, " "))
+    .replace(/\\/g, " ")
+    .replace(/@import[^;{}]*;?/gi, " ")
     .replace(LOADING_CALL, (call: string, fn: string, arg: string) => (fn.toLowerCase() === "url" && /^\s*['"]?\s*#/.test(arg) ? call : "none"))
-    .replace(/javascript\s*:|vbscript\s*:|-moz-binding|behavior\s*:/gi, "")
-    .replace(PLACING, "")
+    .replace(/javascript\s*:|vbscript\s*:|-moz-binding|behavior\s*:/gi, " ")
+    .replace(PLACING, " ")
     .replace(/:host(?:-context)?/gi, ":not(*)")
     .replace(FILTER_CALL, (_: string, fn: string, args: string) => `${fn}(${args.replace(
       /(-?\d*\.?\d+(?:e[+-]?\d+)?)(px|em|rem|vw|vh|vmin|vmax|%|cm|mm|in|pt|pc|ex|ch|q)(?![a-z])/gi,

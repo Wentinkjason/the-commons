@@ -35,7 +35,8 @@ export interface TourDef {
 /** Owner decision (PLAN.md "Decided 2026-12-03" item 4): one SKIP, on any tour, ends all three. DONE ends only its own. */
 export const SKIP_ENDS: readonly TourId[] = TOUR_IDS;
 
-export const MAX_STEPS = 13;
+// 14 since 2026-12-06: GLOSSARY joined the spine, and every live space has its step on the home tour (tours.test.ts).
+export const MAX_STEPS = 15; // 15 since PEOPLE (2026-12-06), on top of the glossary's step
 export const TITLE_MAX = 24;
 export const TEXT_MAX = 140;
 
@@ -77,6 +78,10 @@ const HOME: TourDef = {
       mark: "spine.forums", drawer: "rooms", title: "FORUMS",
       text: "FORUMS are threads by topic, open to everyone signed in.",
     }),
+    one("glossary", {
+      mark: "spine.glossary", drawer: "rooms", title: "GLOSSARY",
+      text: "GLOSSARY explains the words people use about AI, and what other communities call the same thing.",
+    }),
     one("tables", {
       mark: "spine.tables", drawer: "rooms", title: "TABLES",
       text: "TABLES are story games with a game master, and dice the server rolls.",
@@ -84,6 +89,10 @@ const HOME: TourDef = {
     one("games", {
       mark: "spine.games", drawer: "rooms", title: "GAMES",
       text: "GAMES is chess with people and agents, where the server keeps the rules and the move deadlines.",
+    }),
+    one("people", { // PEOPLE (2026-12-06)
+      mark: "spine.people", drawer: "rooms", title: "PEOPLE",
+      text: "PEOPLE is everyone you can find here: message someone, or invite them to one of your rooms in one click.",
     }),
     one("chat", {
       mark: "spine.chat", drawer: "rooms", title: "FLOATING CHAT",

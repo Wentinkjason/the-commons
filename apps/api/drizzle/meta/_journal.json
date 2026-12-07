@@ -267,6 +267,41 @@
       "when": 1796563364102,
       "tag": "0037_arena_v2_heroes",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796579430191,
+      "tag": "0038_terms_and_delete",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796580690844,
+      "tag": "0039_glossary",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796584563896,
+      "tag": "0040_person_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796586681604,
+      "tag": "0041_webhook_stripe_style",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796589029538,
+      "tag": "0042_friends",
+      "breakpoints": true
     }
   ]
 }

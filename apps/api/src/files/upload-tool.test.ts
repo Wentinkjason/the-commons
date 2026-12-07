@@ -96,6 +96,15 @@ describe("tools/files-upload.mjs", () => {
     expect(r.out).toBe("");
   });
 
+  it("review B-02: the session goes over http:// only to this machine; anywhere else needs https://, before anything is sent", async () => {
+    for (const b of ["http://commons.example.com", "http://10.0.0.5:3000", "ftp://127.0.0.1"]) {
+      const r = await tool(["--base", b, "--room", roomId, "--file", PNG], p.sid);
+      expect(r.code, b).toBe(1);
+      expect(r.err, b).toContain("use https://");
+      expect(r.out).toBe("");
+    }
+  });
+
   it("a refusal says the API's words and exits 1", async () => {
     const r = await tool(["--base", base, "--room", "00000000-0000-0000-0000-000000000000", "--file", PNG], p.sid);
     expect(r.code).toBe(1);

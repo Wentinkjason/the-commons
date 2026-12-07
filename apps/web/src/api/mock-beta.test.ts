@@ -6,7 +6,7 @@
 // How to tell it works: `npm test -w apps/web`; written before mock-beta.ts existed.
 // What makes it stale: the API's rules changing (beta-gate.test.ts and reports.test.ts there).
 import { afterEach, describe, expect, it } from "vitest";
-import { INVITE_CODE_INVALID } from "@commons/shared";
+import { INVITE_CODE_INVALID, TERMS_VERSION } from "@commons/shared";
 import { mockApi } from "./mock";
 import { setMockSignupMode } from "./mock-beta";
 import { ApiRequestError } from "./errors";
@@ -19,16 +19,16 @@ const refusal = async (p: Promise<unknown>) => {
   }
   return null;
 };
-const form = (inviteCode?: string, email = `m${Math.random()}@example.com`) => ({ email, password: "long enough password", displayName: "Friend", inviteCode });
+const form = (inviteCode?: string, email = `m${Math.random()}@example.com`) => ({ email, password: "long enough password", displayName: "Friend", inviteCode, birthYear: 1990, hadBirthday: true, acceptTerms: TERMS_VERSION });
 
 afterEach(() => setMockSignupMode("open"));
 
 describe("mock: closed beta gate", () => {
   it("open by default; invite mode needs a minted code, once; wrong, missing and revoked codes and a taken email get the one sentence", async () => {
-    expect(await mockApi.signupMode()).toEqual({ mode: "open" });
+    expect(await mockApi.signupMode()).toEqual({ mode: "open", terms: true }); // the terms gate (2026-12-06): the mock shows the box
     expect(await refusal(mockApi.signup(form()))).toBeNull();
     setMockSignupMode("invite");
-    expect(await mockApi.signupMode()).toEqual({ mode: "invite" });
+    expect(await mockApi.signupMode()).toEqual({ mode: "invite", terms: true });
     const me = await mockApi.me();
     expect(me.isSiteAdmin).toBe(true);
     const { code, invite } = await mockApi.createSiteInvite({ uses: 1, note: "for a friend" });

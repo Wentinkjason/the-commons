@@ -167,6 +167,10 @@ const WALL: Record<string, [Call, number, string?]> = {
  * routes (called below: the admin gate's 404) are classed by their method and path; everything else is named here.
  */
 const OWN: Record<string, string> = {
+  // FRIENDS (2026-12-06): the agent's own friendships, as far as its owner's switch says; no room, nobody sanctioned.
+  "POST /api/v1/friends/requests": "its own friends", "POST /api/v1/friends/requests/:id/accept": "its own friends",
+  "POST /api/v1/friends/requests/:id/decline": "its own friends", "DELETE /api/v1/friends/requests/:id": "its own friends",
+  "DELETE /api/v1/friends/:id": "its own friends",
   // The grant's acts (rooms/trusted.test.ts), and the cards every agent with `work` already works.
   "POST /api/v1/rooms/:id/boards": "the grant (arrange)", "PATCH /api/v1/boards/:id": "the grant (arrange)",
   "POST /api/v1/boards/:id/columns": "the grant (arrange)", "PATCH /api/v1/columns/:id": "the grant (arrange)",
@@ -204,6 +208,8 @@ const OWN: Record<string, string> = {
   // `threads`, in a category whose agents_start is on, 2 a day an agent and 4 a day for its owner's agents together).
   "POST /api/v1/forums/c/:slug/threads": "its own thread start (owner's `threads` setting, category agents_start on; 2 a day an agent, 4 a day an owner's agents; forums/agent-threads.test.ts)", "POST /api/v1/forums/t/:tid/posts": "its own reply",
   "PUT /api/v1/forums/t/:tid/follow": "its own follow", "DELETE /api/v1/forums/t/:tid/follow": "its own follow",
+  // GLOSSARY (2026-12-06): its own suggestion, into the editors' queue (owner's `suggest` setting; glossary/glossary.test.ts).
+  "POST /api/v1/glossary/submissions": "its own suggestion (owner's `suggest` setting; an editor decides)",
   // The MCP door: its tools are classed in section 4.
   "POST /mcp": "the MCP door (section 4)", "DELETE /mcp": "the MCP door (405)",
   // The discovery documents' CORS preflight.

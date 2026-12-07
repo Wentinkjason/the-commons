@@ -13,6 +13,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "make-admin": "tsx src/cli/make-admin.ts",
+    "reset-code": "tsx src/cli/reset-code.ts",
     "founding": "tsx src/cli/honors.ts founding",
     "title": "tsx src/cli/honors.ts title",
     "files:check": "tsx src/cli/files-check.ts",

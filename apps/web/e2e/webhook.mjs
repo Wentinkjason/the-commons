@@ -31,6 +31,9 @@
 // MAKE preset's header address and its secret box, a header made unsendable ("bad header") and mended, a 2-minute gap's
 // cost line; the token in no storage, URL or console; every control at least 32 px tall and the primary ones 44 on a
 // phone, and nothing wider than the screen.
+// The Grok walk (2026-12-06): the header step pastes the key alone (trimmed; the stub gets "Bearer <key>"), checks the
+// Grok hint, SHOW/HIDE, a quoted address landing clean and the agent-named heading, then switches to the Stripe-style
+// signature (Commons-Signature verified with the whole whsec_ string); the mock half ends with the stale-tab bar.
 // How: like agents.mjs, it binds NO fixed port (free ephemeral ports, never a protected one), Chrome runs headless on
 // throwaway profiles in temp folders, and at the end it stops only the processes it started, by pid.
 // Run:   node apps/web/e2e/webhook.mjs [--mockups]    (needs Chrome at CHROME_PATH; builds the web app itself)
@@ -43,7 +46,7 @@
 // 5.4's wording (webhook-state.ts), W1's and K1's sentences (packages/shared WEBHOOK_SENTENCES), the mock's pretend
 // receiver and routine, or the stub server's control port.
 import { spawn, execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -612,14 +615,37 @@ async function realRoutine(page, real, width, agentName, made) {
 
 async function realHeader(page, real, width, agentName) {
   const { stub } = real;
-  const value = `Bearer grok-${rand(24)}Q7w9`;
+  // Grok walk fix 1 (2026-12-06): the box takes the routine's key ALONE; the site puts "Bearer " in front.
+  const value = `grok-${rand(24)}Q7w9`;
   const url = `https://hooks.test/grok-${width}`;
   await pickStyle(page, agentName, "URL + secret header");
   await clickText(page, `${card(agentName)} .webhook-presets button`, "GROK BOT · OPENCLAW");
   if ((await page.$eval(nameField(agentName), (e) => e.value)) !== "Authorization") throw new Error(`${width}: the Grok preset didn't fill Authorization`);
-  await setField(page, urlField(agentName), url);
+  const hint = await page.$eval(`${card(agentName)} .webhook-field-headerValue .webhook-hint`, (e) => e.textContent);
+  if (!hint.includes("The key your Bot's webhook routine gave you, not this agent's Commons key.") || !hint.includes('The Commons puts "Bearer " in front of it')) throw new Error(`${width}: the Grok value hint: "${hint}"`);
+  const recommend = await page.$eval(`${card(agentName)} .webhook-grok-stripe`, (e) => e.textContent).catch(() => "");
+  if (!recommend.includes("Switch your Grok routine to check a site-made secret, then pick this; no routine key needed.")) throw new Error(`${width}: the Stripe-style recommendation: "${recommend}"`);
+  // Grok walk fix 2: an address pasted with a stray quote at each end lands clean in the field.
+  await setField(page, urlField(agentName), `'${url}"`);
+  if ((await page.$eval(urlField(agentName), (e) => e.value)) !== url) throw new Error(`${width}: the stray quotes stayed in the address`);
+  // Fix 1: a paste's spaces and line breaks around the key are trimmed (a real paste event, as Chrome sends one).
+  await page.$eval(valueField(agentName), (el, v) => {
+    el.focus();
+    const dt = new DataTransfer();
+    dt.setData("text/plain", `  ${v} \n`);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, value);
+  if ((await page.$eval(valueField(agentName), (e) => e.value)) !== value) throw new Error(`${width}: the pasted key wasn't trimmed`);
+  // The eye: hidden by default; SHOW reads it; HIDE hides it again.
+  const eye = `${card(agentName)} .webhook-field-headerValue .webhook-eye`;
+  if ((await page.$eval(eye, (e) => e.textContent)) !== "SHOW") throw new Error(`${width}: no SHOW beside the header value`);
+  if (SHOTS.has(width)) await (await page.$(card(agentName))).screenshot({ path: join(outDir, `webhook-grok-preset-${width}.png`) });
+  await page.click(eye);
+  const shown = await page.$eval(`${card(agentName)} .webhook-field-headerValue input`, (e) => ({ type: e.type, value: e.value }));
+  if (shown.type !== "text" || shown.value !== value || (await page.$eval(eye, (e) => e.textContent)) !== "HIDE") throw new Error(`${width}: SHOW: ${JSON.stringify({ type: shown.type })}`);
+  await page.click(eye);
+  if ((await page.$eval(`${card(agentName)} .webhook-field-headerValue input`, (e) => e.type)) !== "password") throw new Error(`${width}: HIDE didn't hide`);
   await setField(page, nameField(agentName), "Content-Type");
-  await page.type(valueField(agentName), value);
   await clickSave(page, agentName);
   await refusedUnder(page, agentName, "headerName", S.headerReserved, `${width}: Content-Type`);
   await clickText(page, `${card(agentName)} .webhook-presets button`, "GROK BOT · OPENCLAW");
@@ -636,19 +662,42 @@ async function realHeader(page, real, width, agentName) {
   await clickText(page, `${card(agentName)} .webhook-actions button`, "TEST");
   await page.waitForFunction((s) => /^Delivered in \d+ ms \(200\)$/.test(document.querySelector(s)?.textContent ?? ""), { timeout: T }, `${card(agentName)} .webhook-test`);
   const got = (await stub.received()).slice(from).find((r) => r.url === `/grok-${width}`);
-  if (got?.headers.authorization !== value || !got.headers["webhook-signature"] || !got.headers["webhook-id"]) throw new Error(`${width}: the header TEST at the stub: ${JSON.stringify(Object.keys(got?.headers ?? {}))}`);
+  // Fix 1: the key alone went in; the receiver gets "Bearer <key>".
+  if (got?.headers.authorization !== `Bearer ${value}` || !got.headers["webhook-signature"] || !got.headers["webhook-id"]) throw new Error(`${width}: the header TEST at the stub: ${JSON.stringify(Object.keys(got?.headers ?? {}))} ${got?.headers.authorization === value ? "(no Bearer)" : ""}`);
   const where = await tokenLeaks(page, value);
   if (where.length) throw new Error(`${width}: the header value is in ${where.join(", ")}`);
   const listed = await page.evaluate(async () => (await fetch("/api/v1/agents")).text());
   if (listed.includes(value) || !listed.includes(`"headerHint":"${value.slice(-4)}"`)) throw new Error(`${width}: GET /agents and the header value`);
+  // Fix 3: the section's heading names the agent.
+  const heading = await page.$eval(`${card(agentName)} .agent-webhook-title`, (e) => e.textContent);
+  if (heading !== `${agentName.toUpperCase()}'S WEBHOOK`) throw new Error(`${width}: the webhook heading "${heading}"`);
   await noSidewaysScroll(page, `${width}: the header address`);
   await bigEnough(page, "the header address", width);
   if (SHOTS.has(width)) await (await page.$(card(agentName))).screenshot({ path: join(outDir, `webhook-styles-header-${width}.png`) });
+  // Ticket d-20261206-113454: USE STRIPE-STYLE SIGNATURE (the Grok preset's recommendation); the header address becomes
+  // Stripe-style, keeping its secret (no box); TEST carries Commons-Signature only, and it verifies Stripe's way.
+  await clickText(page, `${card(agentName)} .webhook-grok-stripe button`, "USE STRIPE-STYLE SIGNATURE");
+  await page.waitForFunction((sel) => document.querySelector(sel)?.checked === true, { timeout: T }, `${card(agentName)} .webhook-style input[value="stripe"]`);
+  if (await page.$(`${card(agentName)} .webhook-field-headerValue`)) throw new Error(`${width}: a header value field on a Stripe-style address`);
+  await clickSave(page, agentName);
+  await saved(page, agentName);
+  if (await page.$(`${card(agentName)} .secretbox`)) throw new Error(`${width}: a header address becoming Stripe-style showed a new secret`);
+  const from2 = (await stub.received()).length;
+  await clickText(page, `${card(agentName)} .webhook-actions button`, "TEST");
+  await page.waitForFunction((s) => /^Delivered in \d+ ms \(200\)$/.test(document.querySelector(s)?.textContent ?? ""), { timeout: T }, `${card(agentName)} .webhook-test`);
+  const got2 = (await stub.received()).slice(from2).find((r) => r.url === `/grok-${width}`);
+  const sig = got2?.headers["commons-signature"] ?? "";
+  const m = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(sig);
+  if (!m || got2.headers["webhook-signature"] || got2.headers.authorization) throw new Error(`${width}: the Stripe-style TEST at the stub: ${JSON.stringify(Object.keys(got2?.headers ?? {}))}`);
+  if (createHmac("sha256", box.secret).update(`${m[1]}.${got2.body}`).digest("hex") !== m[2]) throw new Error(`${width}: Commons-Signature doesn't verify with the whole whsec_ string`);
+  await noSidewaysScroll(page, `${width}: the Stripe-style address`);
+  await bigEnough(page, "the Stripe-style address", width);
+  if (SHOTS.has(width)) await (await page.$(card(agentName))).screenshot({ path: join(outDir, `webhook-stripe-${width}.png`) });
   // CLEAR, so nothing is left ringing.
   await clickText(page, `${card(agentName)} .webhook-actions button`, "CLEAR");
   await clickText(page, `${card(agentName)} .agent-webhook .confirm button`, "CLEAR");
   await page.waitForFunction((s) => !document.querySelector(s), { timeout: T }, `${card(agentName)} .webhook-state`);
-  log(`${width}: URL + secret header: the Grok preset filled Authorization; Content-Type refused under the name; saved: a new secret box (it was a routine), only "ending in ${value.slice(-4)}"; TEST delivered with the header and the signature at the stub; the value in no field, page, storage or GET /agents; CLEAR`);
+  log(`${width}: URL + secret header: the Grok hint (the routine's key alone, not the Commons key), the Stripe-style recommendation, quotes stripped from a pasted address, a pasted key trimmed, SHOW/HIDE; Content-Type refused under the name; saved: a new secret box (it was a routine), only "ending in ${value.slice(-4)}"; TEST delivered with "Bearer <key>" and the signature at the stub; the heading "${heading}"; then Stripe-style: no new secret, TEST with Commons-Signature only, verified with the whole whsec_ string; CLEAR`);
   return { value, secret: box.secret };
 }
 
@@ -914,7 +963,46 @@ async function mockFlow() {
   const browser = await launch("mock");
   const { page, errors, consoleLines } = await pageIn(browser, mbase, 1440);
   for (const w of WIDTHS) await mockAt(page, mbase, w, consoleLines);
+  await staleTab(page, mbase);
   if (errors.length) throw new Error(`mock browser errors:\n${errors.join("\n")}`);
+}
+
+/**
+ * Grok walk fix 4 (2026-12-06): the build serves /version.json with the bundle's own version, so a fresh tab shows no
+ * bar; once the site serves another version (here the request is answered by hand), the tab says so when it comes back
+ * into view, never reloads by itself (a typed address stays in its field), and LATER hides it.
+ */
+async function staleTab(page, mbase) {
+  const served = await page.evaluate(async () => (await fetch("/version.json", { cache: "no-store" })).json());
+  if (typeof served.version !== "string" || !served.version) throw new Error(`/version.json: ${JSON.stringify(served)}`);
+  for (const width of [1440, 390]) {
+    await page.setViewport({ width, height: 900 });
+    await gotoReady(page, `${mbase}/agents`);
+    await cardsSettled(page);
+    if (await page.$(".new-version-bar")) throw new Error(`${width}: the new-version bar on a fresh tab`);
+    await setField(page, urlField("Ren"), "https://hooks.example.com/unsaved");
+    await page.evaluate(() => { window.__staleMark = 1; });
+    await page.setRequestInterception(true);
+    const answer = (req) => {
+      if (new URL(req.url()).pathname === "/version.json") req.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ version: "a-newer-build" }) });
+      else req.continue();
+    };
+    page.on("request", answer);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForSelector(".new-version-bar", { timeout: T });
+    const bar = await page.$eval(".new-version-bar", (e) => ({ text: e.textContent, role: e.getAttribute("role"), r: e.getBoundingClientRect().toJSON() }));
+    if (!bar.text.startsWith("A new version of The Commons is live.") || !bar.text.includes("RELOAD") || bar.role !== "status") throw new Error(`${width}: the bar: ${JSON.stringify(bar)}`);
+    if (bar.r.left < 0 || bar.r.right > width) throw new Error(`${width}: the bar is wider than the screen: ${JSON.stringify(bar.r)}`);
+    if (SHOTS.has(width)) await page.screenshot({ path: join(outDir, `stale-tab-bar-${width}.png`) });
+    // Never by itself: the page and the typed address are still here.
+    await sleep(1500);
+    if ((await page.evaluate(() => window.__staleMark)) !== 1 || (await page.$eval(urlField("Ren"), (e) => e.value)) !== "https://hooks.example.com/unsaved") throw new Error(`${width}: the tab reloaded by itself`);
+    await clickText(page, ".new-version-bar button", "LATER");
+    await page.waitForFunction(() => !document.querySelector(".new-version-bar"), { timeout: T });
+    page.off("request", answer);
+    await page.setRequestInterception(false);
+    log(`${width}: stale tab: no bar on a fresh tab (/version.json "${served.version}"); a newer served version brings "A new version of The Commons is live. RELOAD" on coming back into view; no reload by itself (the typed address stays); LATER hides it`);
+  }
 }
 
 let failed = false;

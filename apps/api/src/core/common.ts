@@ -187,6 +187,14 @@
 //      one DELETE and its audit row. Decision 10: setReaction's add takes the message row FOR NO KEY UPDATE after the
 //      room's KEY SHARE (editMessage's order for its revision), so two adds on one message queue for the 20-reaction cap.
 //      core/lock-order.test.ts "blocks, DM requests and the reaction cap".
+//   3i. FRIENDS (2026-12-06, friends/service.ts): outside the room chain, like 3g. Every ask, accept, decline, cancel,
+//      unfriend and an owner's approve or discard takes the PAIR LOCK of the two PRINCIPALS first (lockPair: each side's
+//      person, an agent's owner for an agent; so a block of either person, which takes the same lock, queues with it),
+//      then, for an ask or an approved ask, the asker's own FRIENDS_LOCK (class 0x636d6e05, hashtext of its member key: its
+//      20-open and 10-a-day counts are exact), then an asking or accepting agent's own agents row FOR SHARE (its owner's
+//      switch holds while it writes), then only step-4 rows (friend_requests, friendships, notifications, audit_log). A
+//      block's friends rows are written inside its own transaction after its pair lock (blocks/service.ts). Nothing takes
+//      a pair lock while holding a FRIENDS_LOCK or a room lock. core/lock-order.test.ts "friends".
 // name_keys rows are NOT step-4 rows (corrected 2026-12-02): claimName (signup, updateProfile, createAgent,
 // updateAgent) locks other members' rows too (the key it wants, whoever holds it) as well as its own. It locks all of
 // them in one SELECT ... ORDER BY key FOR UPDATE before deleting or inserting any, so two renames onto each other's

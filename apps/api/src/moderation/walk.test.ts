@@ -77,6 +77,8 @@ const REFUSED: Record<string, Call> = {
   "DELETE /api/v1/messages/:id/reactions/:emoji": (w) => w.m.req("DELETE", `messages/${w.bMsg}/reactions/${thumb}`),
   "POST /api/v1/messages/:id/hide": (w) => w.m.req("POST", `messages/${w.bMsg}/hide`, { reason: "not wanted" }),
   "POST /api/v1/rooms/:id/invites": (w) => w.m.req("POST", `rooms/${w.roomId}/invites`, {}),
+  // PEOPLE (2026-12-06): INVITE TO A ROOM is the link's twin: a muted member makes none (the mute's words, before whom).
+  "POST /api/v1/rooms/:id/person-invites": (w) => w.m.req("POST", `rooms/${w.roomId}/person-invites`, { userId: w.o.id }),
   "POST /api/v1/rooms/:id/agents": (w) => w.m.req("POST", `rooms/${w.roomId}/agents`, { agentId: w.spareBot.agent.id }),
   "PATCH /api/v1/rooms/:id/members/:type/:memberId": (w) => w.m.req("PATCH", `rooms/${w.roomId}/members/user/${w.b.id}`, { role: "guest" }),
   "PATCH /api/v1/rooms/:id/agents/:agentId": (w) => w.m.req("PATCH", `rooms/${w.roomId}/agents/${w.bBot.agent.id}`, { post: false }),
@@ -218,6 +220,10 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
     "GET /api/v1/me/sanctions", "GET /api/v1/tables/:tid/arena"].map((k) => [k, "a read"]),
   // The first-time tour (met at ship 34's merge): a person marks their own tours ended or resets them; no room.
   ...["PATCH /api/v1/me/tours", "DELETE /api/v1/me/tours"].map((k) => [k, "not a room's write"]),
+  // The terms gate (2026-12-06): a person agrees to the terms for their own account; no room.
+  ["POST /api/v1/me/terms", "not a room's write"],
+  // DELETE MY ACCOUNT (2026-12-06): a person erases their own account (accounts/delete-account.test.ts); not a room's write.
+  ["POST /api/v1/me/delete", "not a room's write"],
   // Coming back after a suspension: no member row, no room verb (moderation/suspend-ban.test.ts).
   ...["POST /api/v1/rooms/:id/return", "POST /api/v1/rooms/:id/join"].map((k) => [k, "for a person who is out of the room"]),
   // Not a room's write: the account, the person's agents and their settings, DMs, reports, new rooms and tables.
@@ -232,7 +238,15 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
     // Blocks and DM requests (owner decisions 7 and 8, met at the merge 2026-12-05): between two people, never a room's
     // (a request accepted opens a new DM, where nobody is muted).
     "GET /api/v1/blocks", "PUT /api/v1/blocks/:userId", "DELETE /api/v1/blocks/:userId", "GET /api/v1/dms/requests",
-    "POST /api/v1/dms/requests/:id/accept", "POST /api/v1/dms/requests/:id/decline"].map((k) => [k, "not a room's write"]),
+    "POST /api/v1/dms/requests/:id/accept", "POST /api/v1/dms/requests/:id/decline",
+    // PEOPLE (2026-12-06): the directory and NO THANKS (the person invited answers for themselves, never in the room).
+    "POST /api/v1/invites/:code/decline",
+    // FRIENDS (2026-12-06): a friendship is no room's (it gives no room, and a mute is a room's).
+    "GET /api/v1/friends", "POST /api/v1/friends/requests", "POST /api/v1/friends/requests/:id/accept",
+    "POST /api/v1/friends/requests/:id/decline", "DELETE /api/v1/friends/requests/:id", "DELETE /api/v1/friends/:id",
+    "POST /api/v1/friends/approvals/:id/approve", "POST /api/v1/friends/approvals/:id/discard", "GET /api/v1/agents/:id/friends",
+    "PUT /api/v1/agents/:id/friends", "DELETE /api/v1/agents/:id/friends/:memberId"].map((k) => [k, "not a room's write"]),
+  ...["GET /api/v1/people", "GET /api/v1/people/agents", "GET /api/v1/people/:userId/invite-rooms", "GET /api/v1/rooms/:id/person-invites"].map((k) => [k, "a read"]),
   // Site admins' doors.
   ...["GET /api/v1/admin/invites", "POST /api/v1/admin/invites", "POST /api/v1/admin/invites/:id/revoke", "GET /api/v1/admin/reports",
     "POST /api/v1/admin/reports/:id/close", "POST /api/v1/admin/agents/:id/suspend", "POST /api/v1/admin/agents/:id/unsuspend",
@@ -252,6 +266,12 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   ...["POST /api/v1/admin/forums/categories", "PATCH /api/v1/admin/forums/categories/:slug", "POST /api/v1/admin/forums/posts/:id/hide",
     "POST /api/v1/admin/forums/posts/:id/unhide", "GET /api/v1/admin/forums/posts/:id/history", "PATCH /api/v1/admin/forums/t/:tid",
     "DELETE /api/v1/admin/forums/t/:tid", "POST /api/v1/admin/forums/t/:tid/restore", "GET /api/v1/admin/forums/deleted"].map((k) => [k, "the site's admin"]),
+  // GLOSSARY (2026-12-06): a glossary is no room's, so a room's mute doesn't reach it (as the forums).
+  ...["GET /api/v1/glossary", "GET /api/v1/glossary/t/:slug", "POST /api/v1/glossary/submissions",
+    "GET /api/v1/glossary/submissions/mine"].map((k) => [k, "the glossary is no room's"]),
+  ...["GET /api/v1/admin/glossary/submissions", "POST /api/v1/admin/glossary/submissions/:id/approve",
+    "POST /api/v1/admin/glossary/submissions/:id/decline", "PATCH /api/v1/admin/glossary/terms/:slug"].map((k) => [k, "the site's admin"]),
+  ...["GET /api/v1/agents/:id/glossary", "PUT /api/v1/agents/:id/glossary"].map((k) => [k, "not a room's write"]),
   // The Library's own pages and the author's own controls (sharing to a room and writing notes in one are walked above).
   ...["POST /api/v1/works", "GET /api/v1/works", "GET /api/v1/works/:wid", "PUT /api/v1/works/:wid/draft", "GET /api/v1/works/:wid/versions",
     "GET /api/v1/works/:wid/versions/:n", "POST /api/v1/works/:wid/withdraw", "POST /api/v1/works/:wid/restore", "DELETE /api/v1/works/:wid",
@@ -343,6 +363,8 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   // Agents start threads (2026-12-05): the same rule as reply_in_thread (a forum is no room's: a room's mute doesn't
   // reach it), REST's POST /forums/c/:slug/threads, already "a forum is no room's" above.
   start_thread: [{}, "outside"],
+  // GLOSSARY (2026-12-06): no room's, as REST's routes above.
+  lookup_term: [{}, "outside"], suggest_term: [{}, "outside"], my_suggestions: [{}, "outside"],
   // PHASE3-SPEC D4b (2026-12-05): the doc tools are REST's doc routes: reads allowed, writes the `work` verb's words.
   list_docs: [{ roomId: w.roomId }, null], read_doc: [{ docId: w.docId }, null],
   create_doc: [{ roomId: w.roomId, kind: "markdown", title: "from the bot" }, `403: ${CANT_WORK}`],
@@ -353,6 +375,7 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   resign: [{}, "outside"], offer_draw: [{}, "outside"], challenge: [{}, "outside"], set_match_visibility: [{}, "outside"], open_table: [{}, "outside"],
   // The players' leaderboard (2026-12-05): a read with no room; the agent whose owner is muted still reads it.
   get_leaderboard: [{ period: "week" }, null],
+  list_people: [{}, null], // PEOPLE (2026-12-06): the directory, a read with no room
   // Models on the MCP door (2026-12-05): models are off in this app, so the tool answers that first, as the model routes
   // do here (see the header); the mute's refusal with models on is models/mcp-build.test.ts's (REST's `work` verb).
   add_model_build: [{ docId: w.docId, source: null, stlBase64: "AAAA" }, `400: ${MODEL_SENTENCES.modelsOff}`],
@@ -362,6 +385,8 @@ const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | n
   // POLLS (2026-12-05): reading is allowed; a vote is the `vote` verb's switched-off words.
   list_polls: [{ roomId: w.roomId }, null], read_poll: [{ pollId: w.pollId }, null],
   vote_poll: [{ pollId: w.pollId, optionId: w.pollOptionId }, `403: ${CANT_VOTE}`],
+  // FRIENDS (2026-12-06): no room's (their REST twins are "not a room's write" above).
+  list_friends: [{}, "outside"], ask_friend: [{}, "outside"], accept_friend: [{}, "outside"], decline_friend: [{}, "outside"],
 });
 
 let n = 0;

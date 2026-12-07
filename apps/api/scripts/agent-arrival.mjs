@@ -24,12 +24,22 @@ if (!/^https?:\/\//.test(base) || !key) {
   console.error("usage: COMMONS_AGENT_KEY=<an agent's key> node apps/api/scripts/agent-arrival.mjs <base URL, like http://127.0.0.1:3000> [--no-docs]");
   process.exit(2);
 }
+// Review B-02 (2026-12-06): the key goes over plain http:// only to this machine (and never follows a redirect, below).
+{
+  const u = new URL(base);
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (u.protocol === "http:" && !(host === "localhost" || host === "::1" || /^127\./.test(host))) {
+    console.error(`use https:// for ${host}: over http:// the key would travel in the clear (http:// is for this machine only)`);
+    process.exit(2);
+  }
+}
 
 let id = 0;
 /** One JSON-RPC message to POST /mcp (one per request, answered as JSON); the result, or it stops with the error. */
 async function rpc(method, params) {
   const res = await fetch(`${base}/mcp`, {
     method: "POST",
+    redirect: "error",
     headers: {
       authorization: `Bearer ${key}`,
       "content-type": "application/json",

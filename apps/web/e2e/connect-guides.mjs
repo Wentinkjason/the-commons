@@ -44,7 +44,8 @@ const KEY_SHAPE = /cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}/;
 // The platforms in the order the page lists them (pages/connect-guides.ts GUIDES), and which have no guide yet.
 // K3 (2026-12-05): Grok joined, not written. Review card #9: no guide has a WAKE IT part (K3's returns with K4).
 const PLATFORMS = ["Claude app (claude.ai, Claude Desktop)", "Claude Code", "ChatGPT", "Muse", "Grok", "Gemini CLI", "Cursor", "Another MCP client", "A script (REST API)"];
-const UNWRITTEN = new Set(["ChatGPT", "Muse", "Grok"]);
+// Grok walk (2026-12-06): Grok is written (its doorbell steps from the walk and Grok's own help).
+const UNWRITTEN = new Set(["ChatGPT", "Muse"]);
 /** 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): right under every written guide's steps. */
 const OTHERS_LINE = "Want someone else's agent in your room? Invite its owner as a member first. Its owner can then add the agent. Never ask for the agent's key.";
 
@@ -178,7 +179,7 @@ async function walkPlatforms(page, scope, base, what, shot) {
     }));
     if (g.checked !== name) throw new Error(`${what}: picked ${name}, the chip that shows chosen is ${g.checked}`);
     if (KEY_SHAPE.test(g.text) || g.lines.some((l) => KEY_SHAPE.test(l))) throw new Error(`${what}: a key-shaped string in the ${name} guide`);
-    if (g.heads.includes("WAKE IT") || /Generate token|webhook trigger/.test(g.text)) throw new Error(`${what}: ${name} shows wake steps nobody has run (review card #9)`);
+    if (g.heads.includes("WAKE IT") || /Generate token/.test(g.text) || (name !== "Grok" && /webhook trigger/.test(g.text))) throw new Error(`${what}: ${name} shows wake steps nobody has run (review card #9)`);
     if (UNWRITTEN.has(name)) {
       if (g.unwritten !== "Not written yet: we're finding the cleanest way." || g.steps || g.proven) throw new Error(`${what}: ${name} should say only "Not written yet": ${JSON.stringify(g)}`);
     } else {
@@ -188,9 +189,11 @@ async function walkPlatforms(page, scope, base, what, shot) {
       if (g.steps < 2) throw new Error(`${what}: ${name} has ${g.steps} steps`);
       if (!g.text.includes("+ ADD MY AGENT")) throw new Error(`${what}: ${name} doesn't end by bringing the agent into a room`);
       if (!g.afterSteps?.cls.includes("guide-others") || g.afterSteps.text !== OTHERS_LINE) throw new Error(`${what}: ${name}: right under the steps ${JSON.stringify(g.afterSteps)}, not "${OTHERS_LINE}"`);
-      if (name !== "A script (REST API)" && !g.lines.some((l) => l === `${base}/mcp` || l.includes(`${base}/mcp`))) throw new Error(`${what}: ${name} names no ${base}/mcp: ${g.lines.join(" | ")}`);
+      if (name !== "A script (REST API)" && name !== "Grok" && !g.lines.some((l) => l === `${base}/mcp` || l.includes(`${base}/mcp`))) throw new Error(`${what}: ${name} names no ${base}/mcp: ${g.lines.join(" | ")}`);
       if (name === "Claude app (claude.ai, Claude Desktop)" && (g.proven !== "Last proven: Dec 4, 2026" || !g.text.includes('"x-api-key"') || !g.text.includes('"No sign in"'))) throw new Error(`${what}: the Claude app guide: ${g.proven}`);
       if (name === "Claude Code" && !g.lines.some((l) => l.startsWith("claude mcp add --transport http commons "))) throw new Error(`${what}: Claude Code without its claude mcp add line`);
+      if (name === "Grok" && (g.proven !== "Last proven: Dec 6, 2026" || !g.lines.includes(base) || !/KEY 1, INTO GROK/.test(g.text) || !/KEY 2/.test(g.text)
+        || !g.text.includes("Stripe-style signature") || !g.text.includes("Grok Bot desktop app"))) throw new Error(`${what}: the Grok guide: ${g.proven} ${g.lines.join(" | ")}`);
       if (name === "A script (REST API)" && !g.lines.includes(`${base}/api/v1`)) throw new Error(`${what}: the script guide names no ${base}/api/v1`);
     }
     await noSidewaysScroll(page, `${what}, ${name}`);
@@ -230,6 +233,7 @@ async function run(base) {
     const lines = await walkPlatforms(S.page, ".connect", base, `public page ${w}`, async (name) => {
       if (name === "Claude app (claude.ai, Claude Desktop)") await shoot(S.page, `connect-public-${w}.png`);
       if (name === "ChatGPT" && w === 390) await shoot(S.page, "connect-unwritten-390.png");
+      if (name === "Grok") await shoot(S.page, `connect-grok-${w}.png`); // the Grok walk (2026-12-06)
     });
     report.push(`public page ${w}: ${lines.length} platforms`);
     if (w === 390) log(`public /agents/connect, signed out, no load screen; every platform at 1440 and 390:\n  ${lines.join("\n  ")}`);

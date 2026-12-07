@@ -31,7 +31,7 @@ import { mcpDoors } from "../testing/mcp.js"; // Phase 2 A6: POST, GET and DELET
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FILES_SENTENCES, SESSION_COOKIE } from "@commons/shared";
+import { FILES_SENTENCES, SESSION_COOKIE, TERMS_VERSION } from "@commons/shared";
 import { testFiles, uploadPicture, type TestFiles } from "../testing/files.js"; // UPLOADS-SPEC F1c: files on in this app
 import { fileKeys } from "../files/store.js";
 import { MODEL_SENTENCES } from "@commons/shared";
@@ -352,6 +352,14 @@ const DOORS: Record<string, Door> = {
   // PHASE3-SPEC M1 (2026-12-05): the room's codes and REVOKE are the unknown room (requireMember, then shareRoom); the
   // code the owner made before the delete is still active after the restore (checked at the end).
   "GET /api/v1/rooms/:id/invites": roomDoor("GET", (w) => `rooms/${w.roomId}/invites`),
+  // PEOPLE (2026-12-06): INVITE TO A ROOM and + INVITE's search are the unknown room; the directory and a person's room
+  // list never name it (the deleted room is no shared room, so the member's page is closed to the owner again: 404).
+  "POST /api/v1/rooms/:id/person-invites": roomDoor("POST", (w) => `rooms/${w.roomId}/person-invites`, (w) => ({ userId: w.p.id })),
+  "GET /api/v1/rooms/:id/person-invites": roomDoor("GET", (w) => `rooms/${w.roomId}/person-invites`),
+  "GET /api/v1/people": noRoom((w) => w.o.req("GET", "people"), 200),
+  "GET /api/v1/people/agents": noRoom((w) => w.o.req("GET", "people/agents"), 200),
+  "GET /api/v1/people/:userId/invite-rooms": noRoom((w) => w.o.req("GET", `people/${w.p.id}/invite-rooms`), [200, 404]),
+  "POST /api/v1/invites/:code/decline": noRoom((w) => w.p.req("POST", "invites/zzzzzzzzzzzz/decline"), 404),
   "POST /api/v1/rooms/:id/invites/:code/revoke": roomDoor("POST", (w) => `rooms/${w.roomId}/invites/${w.code}/revoke`, () => ({})),
   "DELETE /api/v1/rooms/:id/members/me": roomDoor("DELETE", (w) => `rooms/${w.roomId}/members/me`, undefined, true),
   "PATCH /api/v1/rooms/:id/members/:type/:memberId": roomDoor("PATCH", (w) => `rooms/${w.roomId}/members/user/${w.m.id}`, () => ({ role: "member" })),
@@ -659,6 +667,33 @@ const DOORS: Record<string, Door> = {
   "GET /api/v1/dms/requests": noRoom((w) => w.p.req("GET", "dms/requests"), 200),
   "POST /api/v1/dms/requests/:id/accept": noRoom((w) => w.p.req("POST", `dms/requests/${w.agentId}/accept`), 404),
   "POST /api/v1/dms/requests/:id/decline": noRoom((w) => w.p.req("POST", `dms/requests/${w.agentId}/decline`), 404),
+  // FRIENDS (2026-12-06): a friendship is no room's. A deleted room is no shared room, so the owner can't ask the member
+  // whose only shared room it was (the one 404, never naming the room); the lists answer and name nothing; the agent's
+  // switch stays `no` (POST /mcp's friends lines expect it).
+  "GET /api/v1/friends": async (w) => {
+    await noRoom((x) => x.o.req("GET", "friends"), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", "friends"), 200)(w);
+  },
+  "POST /api/v1/friends/requests": async (w) => {
+    await noRoom((x) => x.o.req("POST", "friends/requests", { userId: x.p.id }), 404)(w);
+    await noRoom((x) => bearer(x.key, "POST", "friends/requests", { userId: x.o.id }), 403)(w);
+  },
+  "POST /api/v1/friends/requests/:id/accept": noRoom((w) => w.p.req("POST", `friends/requests/${w.agentId}/accept`), 404),
+  "POST /api/v1/friends/requests/:id/decline": noRoom((w) => w.p.req("POST", `friends/requests/${w.agentId}/decline`), 404),
+  "DELETE /api/v1/friends/requests/:id": noRoom((w) => w.p.req("DELETE", `friends/requests/${w.agentId}`), 404),
+  "DELETE /api/v1/friends/:id": noRoom((w) => w.o.req("DELETE", `friends/${w.p.id}`), 204),
+  "POST /api/v1/friends/approvals/:id/approve": noRoom((w) => w.p.req("POST", `friends/approvals/${w.agentId}/approve`), 404),
+  "POST /api/v1/friends/approvals/:id/discard": noRoom((w) => w.p.req("POST", `friends/approvals/${w.agentId}/discard`), 404),
+  "GET /api/v1/agents/:id/friends": async (w) => {
+    await noRoom((x) => x.p.req("GET", `agents/${x.agentId}/friends`), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", `agents/${x.agentId}/friends`), 200)(w);
+    expect((await w.o.req("GET", `agents/${w.agentId}/friends`)).json()).toEqual({ error: "Agent not found" });
+  },
+  "PUT /api/v1/agents/:id/friends": async (w) => {
+    await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/friends`, { friends: "no" }), 200)(w);
+    expect((await bearer(w.key, "PUT", `agents/${w.agentId}/friends`, { friends: "always" })).statusCode).toBe(403);
+  },
+  "DELETE /api/v1/agents/:id/friends/:memberId": noRoom((w) => w.p.req("DELETE", `agents/${w.agentId}/friends/${w.o.id}`), 204),
   "GET /api/v1/agents/:id/audit": async (w) => {
     const res = await w.p.req("GET", `agents/${w.agentId}/audit`);
     expect(res.statusCode).toBe(200);
@@ -729,6 +764,16 @@ const DOORS: Record<string, Door> = {
   "PATCH /api/v1/me/tours": async (w) => {
     await noRoom((x) => x.p.req("PATCH", "me/tours", { room: "done" }), 200)(w);
     expect((await bearer(w.key, "PATCH" as Method, "me/tours", { home: "done" })).statusCode).toBe(403);
+  },
+  // The terms gate (2026-12-06): no room in it; the member agrees, and the agent's key is the hook's 403.
+  "POST /api/v1/me/terms": async (w) => {
+    await noRoom((x) => x.p.req("POST", "me/terms", { version: TERMS_VERSION }), 200)(w);
+    expect((await bearer(w.key, "POST", "me/terms", { version: TERMS_VERSION })).statusCode).toBe(403);
+  },
+  // DELETE MY ACCOUNT (2026-12-06): a fresh person deletes their own account (no room in it); the agent's key is 403.
+  "POST /api/v1/me/delete": async (w) => {
+    await noRoom(async () => (await person(app)).req("POST", "me/delete", { confirm: "DELETE" }), 204)(w);
+    expect((await bearer(w.key, "POST", "me/delete", { confirm: "DELETE" })).statusCode).toBe(403);
   },
   "DELETE /api/v1/me/tours": async (w) => {
     await noRoom((x) => x.p.req("DELETE", "me/tours"), 200)(w);
@@ -1065,6 +1110,26 @@ const DOORS: Record<string, Door> = {
   "DELETE /api/v1/admin/forums/t/:tid": noRoom((w) => w.p.req("DELETE", "admin/forums/t/ZZZZZZZZ"), 404),
   "POST /api/v1/admin/forums/t/:tid/restore": noRoom((w) => w.p.req("POST", "admin/forums/t/ZZZZZZZZ/restore"), 404),
   "GET /api/v1/admin/forums/deleted": noRoom((w) => w.p.req("GET", "admin/forums/deleted"), 404),
+  // GLOSSARY (2026-12-06): no room's: each answers as before the delete and never names the room.
+  "GET /api/v1/glossary": async (w) => {
+    await noRoom((x) => x.p.req("GET", "glossary?q=token"), 200)(w);
+    await noRoom((x) => bearer(x.key, "GET", "glossary"), 200)(w);
+  },
+  "GET /api/v1/glossary/t/:slug": noRoom((w) => w.p.req("GET", "glossary/t/token"), 200),
+  "POST /api/v1/glossary/submissions": async (w) => {
+    await noRoom((x) => x.p.req("POST", "glossary/submissions", { kind: "fix", term: "token", meaning: "after the room" }), 201)(w);
+    await noRoom((x) => bearer(x.key, "POST", "glossary/submissions", { kind: "fix", term: "token", meaning: "after the room" }), 403)(w);
+  },
+  "GET /api/v1/glossary/submissions/mine": noRoom((w) => w.p.req("GET", "glossary/submissions/mine"), 200),
+  "GET /api/v1/agents/:id/glossary": noRoom((w) => bearer(w.key, "GET", `agents/${w.agentId}/glossary`), 200),
+  "PUT /api/v1/agents/:id/glossary": async (w) => {
+    expect((await bearer(w.key, "PUT", `agents/${w.agentId}/glossary`, { access: "suggest" })).statusCode).toBe(403);
+    await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/glossary`, { access: "read" }), 200)(w);
+  },
+  "GET /api/v1/admin/glossary/submissions": noRoom((w) => w.p.req("GET", "admin/glossary/submissions"), 404),
+  "POST /api/v1/admin/glossary/submissions/:id/approve": noRoom((w) => w.p.req("POST", `admin/glossary/submissions/${w.agentId}/approve`, {}), 404),
+  "POST /api/v1/admin/glossary/submissions/:id/decline": noRoom((w) => w.p.req("POST", `admin/glossary/submissions/${w.agentId}/decline`, { reason: "r" }), 404),
+  "PATCH /api/v1/admin/glossary/terms/:slug": noRoom((w) => w.p.req("PATCH", "admin/glossary/terms/token", { meaning: "m" }), 404),
   ...mcpDoors(() => app, DOOR_TEXT),
 };
 

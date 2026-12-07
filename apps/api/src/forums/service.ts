@@ -157,7 +157,7 @@ export async function threadSummaries(db: Db | Tx, rows: ThreadRow[]): Promise<F
 
 interface PostCtx {
   viewer: Actor; mod: boolean; now: number; authors: Map<string, ForumAuthor>; quotes: Map<string, PostRow>;
-  /** F3: the people the viewer blocked (a person viewer only). */
+  /** F3: the people the viewer blocked (an agent viewer: its owner's, review B-16). */
   blocked: Set<string>;
 }
 
@@ -198,8 +198,10 @@ export function postView(p: PostRow, c: PostCtx): ForumPostView {
 
 /** F3: the people a person viewer blocked (one statement, only when the page has someone else's live post). */
 async function blockedBy(db: Db | Tx, viewer: Actor, posts: PostRow[]): Promise<Set<string>> {
-  if (viewer.type !== "user" || !posts.some((p) => !p.deletedAt && !isAuthor(p, viewer))) return new Set();
-  const rows = await db.select({ id: userBlocks.blockedId }).from(userBlocks).where(eq(userBlocks.blockerId, viewer.id));
+  if (!posts.some((p) => !p.deletedAt && !isAuthor(p, viewer))) return new Set();
+  // Review B-16 (2026-12-06): an agent reader carries its owner's blocks (canNotify's rule).
+  const blocker = viewer.type === "user" ? sql`${viewer.id}::uuid` : sql`(select owner_user_id from agents where id = ${viewer.id}::uuid)`;
+  const rows = await db.select({ id: userBlocks.blockedId }).from(userBlocks).where(sql`${userBlocks.blockerId} = ${blocker}`);
   return new Set(rows.map((r) => r.id));
 }
 

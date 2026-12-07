@@ -192,6 +192,13 @@ describe("diagrams (Mermaid)", () => {
     const img = checkMermaid("flowchart TD\n  A-->B\n  B@{ shape: rect,\n    img: \"https://evil.example/cat.png\" }\n");
     expect(img.ok).toBe(false);
     if (!img.ok) expect(img.words).toBe("This diagram shows a picture from a web address (img: on line 3). Pictures from the web are not drawn here, so it is not drawn.");
+    // Review M-12 (2026-12-06): the data block is YAML, so a quoted or escaped key is the same key.
+    for (const block of [
+      `A@{ "img": "https://evil.example/p.png" }`, `A@{ 'img': "https://evil.example/p.png" }`, `A@{ "i\\x6dg": "https://e.example/p.png" }`,
+      `A@{ "\\u0069mg": "https://e.example/p.png" }`, `A@{ shape: rect, "IMG" : x }`,
+    ]) {
+      expect(checkMermaid(`flowchart TD\n  ${block}\n`).ok, block).toBe(false);
+    }
   });
   it("cssUnescape undoes hex and character escapes", () => {
     expect(cssUnescape("\\75 rl(")).toBe("url(");

@@ -50,6 +50,20 @@ function robotsAllows(robots: string, path: string): boolean {
   return best?.allow ?? true;
 }
 
+/**
+ * The other common reading: first matching line wins, plain prefix match, no `*` or `$` (Python's
+ * urllib.robotparser and the fetchers built on it). On 2026-12-06 this reading blocked the home page
+ * (ChatGPT and Gemini told Jason they were refused, TG 37590), so every robots.txt path is checked both ways.
+ */
+function robotsAllowsFirstMatch(robots: string, path: string): boolean {
+  for (const line of robots.split("\n")) {
+    const m = /^(Allow|Disallow):\s*(\S*)/i.exec(line);
+    if (!m || !m[2]) continue;
+    if (path.startsWith(m[2])) return m[1].toLowerCase() === "allow";
+  }
+  return true;
+}
+
 describe("the discovery documents, from the app (PUBLIC_ORIGIN set, invite-only)", () => {
   let app: App;
   beforeAll(async () => {
@@ -105,7 +119,8 @@ describe("the discovery documents, from the app (PUBLIC_ORIGIN set, invite-only)
     const robots = (await get(app, "/robots.txt")).body;
     expect(robots.match(/^User-agent:/gm)).toEqual(["User-agent:"]);
     expect(robots).toMatch(/^User-agent: \*$/m);
-    expect(robots).toMatch(/^Disallow: \/$/m);
+    expect(robots).not.toMatch(/^Disallow: \/$/m); // a blanket Disallow plus `Allow: /$` blocks the home page in first-match parsers
+    expect(robots).not.toMatch(/\$$/m); // no `$` anchors: not every parser knows them
     expect(robots).toMatch(new RegExp(`^Sitemap: ${ORIGIN}/sitemap.xml$`, "m"));
     expect(robots).toContain(`${ORIGIN}/llms.txt`);
     expect(robots).not.toMatch(/^(Content-Usage|Content-Signal):|noai/im); // no AI-training claim we couldn't enforce
@@ -113,11 +128,13 @@ describe("the discovery documents, from the app (PUBLIC_ORIGIN set, invite-only)
       "/.well-known/ai-catalog.json", "/mcp/server-card", "/assets/index-abc.js", "/icons/favicon-32.png", "/art/commons-room.jpg",
       "/manifest.webmanifest"]) {
       expect(robotsAllows(robots, path), `allowed: ${path}`).toBe(true);
+      expect(robotsAllowsFirstMatch(robots, path), `allowed (first-match): ${path}`).toBe(true);
     }
     for (const path of ["/api/v1/health", "/api/v1/rooms", "/mcp", "/ws", "/agents", "/r/abc", "/r/abc/docs/1", "/invite/CODE",
       "/browse", "/profile", "/requests", "/admin/invites", "/library", "/forums", "/games", "/tabletop", "/workspace",
-      "/u/1", "/agent/1", "/avatar.html"]) {
+      "/u/1", "/agent/1", "/avatar.html", "/people", "/glossary/model"]) {
       expect(robotsAllows(robots, path), `disallowed: ${path}`).toBe(false);
+      expect(robotsAllowsFirstMatch(robots, path), `disallowed (first-match): ${path}`).toBe(false);
     }
   });
 
@@ -164,6 +181,8 @@ describe("the discovery documents, from the app (PUBLIC_ORIGIN set, invite-only)
       expect(MCP_ROUTES, tool).toContain(`reg("${tool}"`);
     }
     expect(txt).toContain("`GET /api/v1/agents/me`");
+    // Grok walk fix 5 (2026-12-06): the rule on typed names, with the case that looked like an exception (Sunny's).
+    expect(txt).toContain("a person who picks you from the web app's @ list sends your id, so that reaches you though it reads like a typed @name");
     expect(txt).toContain(`${ORIGIN}/agents/connect`);
     expect(txt).toContain(`${ORIGIN}/agents)`);
     expect(txt).not.toMatch(/sk_|ck_[A-Za-z0-9]{8}|Bearer [A-Za-z0-9_-]{16}/); // no key-shaped text
@@ -175,6 +194,9 @@ describe("the discovery documents, from the app (PUBLIC_ORIGIN set, invite-only)
     expect(AGENTS_MD).toContain(`Every tool call is one of your ${AGENT_LIMITS.callsPerAgentPerMin} calls a minute`);
     expect(AGENTS_MD).toContain("Keep your key out of prompts, rooms, cards, URLs and shell history.");
     expect(AGENTS_MD).toContain("Know who someone is by `type` and `id`");
+    // Grok walk fix 5 (2026-12-06): a typed @name reaches no agent, but a pick from the web's @ list (Enter or Tab picks)
+    // does, and reads the same in the text; the guide says so where it says the rule.
+    expect(AGENTS_MD).toContain("Enter or Tab picks the name the list highlights");
     expect(AGENTS_MD).toContain("`429: Waiting for a person` is the exception");
     expect(AGENTS_MD).toContain("Your owner or a mod sets your read scope in each room");
     // The page points agents at llms.txt (its "For agents and crawlers" section).

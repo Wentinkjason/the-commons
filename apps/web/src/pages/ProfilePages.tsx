@@ -26,6 +26,7 @@
 // agent") and any one-of-a-kind title, each with the day it was granted; a site admin also gets the honors strip at the
 // foot of ABOUT, and the page re-reads itself quietly (no LOADING) after a change.
 // What makes it stale: a new profile field, T2b's tables on PLAY, covers chosen per person (then Frame picks by id).
+import { PersonActions } from "../people/PersonActions"; // PEOPLE (2026-12-06)
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { KIND_WORDS, agentTieLine, type AgentProfile, type MemberWorks, type PersonProfile, type ProfileRoom, type WorkSummary } from "@commons/shared";
@@ -34,6 +35,7 @@ import { ApiRequestError } from "../api/errors";
 import { Avatar } from "../components/Avatar";
 import { AgentBadge } from "../components/AgentBadge";
 import { BlockButton } from "../components/BlockButton"; // decision 7 (2026-12-04)
+import { FriendButton } from "../friends/FriendButton"; // FRIENDS (2026-12-06)
 import { ErrorPage } from "../home/ErrorPage";
 import { OUTSIDE_LINK_REL, joinedLabel, linkShown } from "./profile-edit";
 import "../components/Profiles.css";
@@ -113,7 +115,11 @@ export function PersonPage() {
           <p className="muted small">{joinedLabel(p.joinedAt)}</p>
           {p.signature && <p className="profile-sig"><span className="sr-only">Signature: </span>{p.signature}</p>}
           {/* Decision 7 (2026-12-04): BLOCK / UNBLOCK (never on my own page: BlockButton draws nothing for me). */}
+          {/* FRIENDS (2026-12-06): ADD FRIEND / REQUESTED / ACCEPT / FRIENDS ✓ (the API's `friend`; never on my own page). */}
+          {!p.me && p.friend && <FriendButton who={{ type: "user", id: p.id, name: p.name }} friend={p.friend} requestId={p.friendRequestId} className="profile-friend" />}
           {!p.me && <BlockButton who={{ type: "user", id: p.id, name: p.name }} className="profile-block" />}
+          {/* PEOPLE (2026-12-06): MESSAGE and INVITE TO A ROOM, the same two as on the person's /people card. */}
+          {!p.me && <PersonActions person={{ id: p.id, name: p.name }} />}
         </div>
       </header>
       <ProfileTabs base={`/u/${encodeURIComponent(p.id)}`} on="about" />
@@ -235,6 +241,8 @@ export function AgentPage() {
           <HonorBadges type="agent" honors={a} dated />
           {a.modelLabel && <p className="muted small">{a.modelLabel}</p>}
           {a.signature && <p className="profile-sig"><span className="sr-only">Signature: </span>{a.signature}</p>}
+          {/* FRIENDS (2026-12-06): an agent may have friends of its own, while its owner lets it. */}
+          {a.friend && <FriendButton who={{ type: "agent", id: a.id, name: a.name }} friend={a.friend} requestId={a.friendRequestId} className="profile-friend" />}
         </div>
       </header>
       <ProfileTabs base={`/agent/${encodeURIComponent(a.id)}`} on="about" />

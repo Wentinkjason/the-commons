@@ -14,6 +14,29 @@ function appVersion(): string {
   }
 }
 
+/**
+ * Grok walk fix 4 (2026-12-06): /version.json, {"version": appVersion()}, written into the bundle and answered by the
+ * dev server, so an open tab can tell the site now serves a newer bundle (src/home/new-version.tsx). The production
+ * Caddy serves it as a plain file from the image, like the bundle itself.
+ */
+export function versionFilePlugin(version: string): Plugin {
+  const source = JSON.stringify({ version });
+  return {
+    name: "commons-version-file",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "version.json", source });
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.split("?")[0] !== "/version.json") return next();
+        res.setHeader("content-type", "application/json");
+        res.setHeader("cache-control", "no-store");
+        res.end(source);
+      });
+    },
+  };
+}
+
 // Outside review 2026-12-02, M23: the in-browser mock is opt-in. VITE_MOCK=1 turns it on, and only these modes carry it:
 // development (`npm run dev`, .env.development), test (vitest, .env.test) and mock (`vite build --mode mock`, .env.mock,
 // what the browser checks build for their mock-mode steps). A production-mode build (`npm run build`, the Dockerfile) has
@@ -67,9 +90,10 @@ export const ELK_OFF_MODULE = fileURLToPath(new URL("./src/diagrams/elk-off.ts",
 
 export default defineConfig(({ mode }) => {
   const mock = mockIsOn(mode, loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_").VITE_MOCK);
+  const version = appVersion();
   return {
-    plugins: [react(), mockOffPlugin(mock)],
-    define: { __APP_VERSION__: JSON.stringify(appVersion()), "import.meta.env.VITE_MOCK": JSON.stringify(mock ? "1" : "0") },
+    plugins: [react(), mockOffPlugin(mock), versionFilePlugin(version)],
+    define: { __APP_VERSION__: JSON.stringify(version), "import.meta.env.VITE_MOCK": JSON.stringify(mock ? "1" : "0") },
     resolve: { alias: [{ find: /^elkjs\/lib\/elk\.bundled\.js$/, replacement: ELK_OFF_MODULE }] },
     // D1: the chart worker (src/diagrams/chart-worker.ts) is an ES module worker, so it may share chunks and import().
     worker: { format: "es" },

@@ -29,7 +29,7 @@
 // What makes it stale: a rule, sentence, state or reason of apps/api/src/webhooks changing.
 import {
   containsAgentKey, isWebhookStyle, WEBHOOK_LIMITS as L, WEBHOOK_PORTS, WEBHOOK_RESERVED_HEADER_PREFIXES, WEBHOOK_RESERVED_HEADERS,
-  WEBHOOK_ROUTINE, WEBHOOK_SENTENCES as S,
+  WEBHOOK_ROUTINE, WEBHOOK_SENTENCES as S, cleanPastedAddress, unreadableAddress, withBearer,
   type AgentView, type AgentWebhookView, type Author, type NotificationView, type SetWebhookRequest, type WebhookError, type WebhookKind,
   type WebhookNoticeState, type WebhookNoticeView, type WebhookPauseReason, type WebhookStyle,
 } from "@commons/shared";
@@ -166,7 +166,8 @@ interface Wanted { style: WebhookStyle; value?: string; headerName?: string; gap
 /** checkStyle: WEBHOOK-SPEC 11.1's rules 1-14, in order, against the address as it stands (`had`). */
 function checkStyle(body: SetWebhookRequest, had: Hook | undefined): Wanted {
   const refuse = (s: string): never => { throw new ApiRequestError(400, s); };
-  const { url, token, headerName, headerValue, gapSec } = body;
+  const { url, token, headerName, gapSec } = body;
+  let { headerValue } = body;
   if (body.style !== undefined && !isWebhookStyle(body.style)) refuse(S.style);
   const style: WebhookStyle = body.style ?? had?.style ?? "standard";
   if (token !== undefined && style !== "claude_routine") refuse(S.tokenOnlyRoutine);
@@ -193,8 +194,10 @@ function checkStyle(body: SetWebhookRequest, had: Hook | undefined): Wanted {
       if (p) refuse(p);
       name = headerName;
     }
-    if (headerValue === undefined && !already) refuse(S.headerValueNeeded);
+    if (headerValue === undefined && !(already && had!.url === rawUrl)) refuse(S.headerValueNeeded); // review B-04: a new URL needs the value again
     if (headerValue !== undefined) {
+      // Grok walk fix 1 (as the API's styles.ts): an Authorization value may be the key alone; "Bearer " goes in front.
+      if (typeof headerValue === "string") headerValue = withBearer(name ?? (already ? had?.headerName : undefined), headerValue);
       const p = headerValueProblem(headerValue);
       if (p) refuse(p);
     }
@@ -267,11 +270,12 @@ export function mockWebhooks(deps: MockWebhooksDeps) {
   }
 
   /** The rules of 3.1 in order (rules.ts), with the pretend DNS for 11 and 12. */
-  function checkUrl(raw: unknown): { url: string; host: string } {
+  function checkUrl(given: unknown): { url: string; host: string } {
     const refuse = (s: string): never => { throw new ApiRequestError(400, s); };
-    if (typeof raw !== "string") return refuse(S.notAnAddress);
+    if (typeof given !== "string") return refuse(S.notAnAddress);
+    const raw: string = cleanPastedAddress(given); // Grok walk fix 2, as rules.ts
     let u: URL;
-    try { u = new URL(raw.trim()); } catch { return refuse(S.notAnAddress); }
+    try { u = new URL(raw); } catch { return refuse(unreadableAddress(raw)); }
     if (raw.trim().length > L.urlMaxChars || u.href.length > L.urlMaxChars) refuse(S.tooLong);
     if (u.protocol !== "https:") refuse(S.notHttps);
     if (u.username || u.password) refuse(S.credentials);
@@ -415,7 +419,8 @@ export function mockWebhooks(deps: MockWebhooksDeps) {
     async setWebhook(agentId, req) {
       await deps.wait(); deps.requireSession();
       const a = mine(agentId);
-      const body = (req ?? {}) as SetWebhookRequest & Record<string, unknown>;
+      const asked = (req ?? {}) as SetWebhookRequest & Record<string, unknown>;
+      const body = ("url" in asked ? { ...asked, url: cleanPastedAddress(asked.url) } : asked) as SetWebhookRequest & Record<string, unknown>; // Grok walk fix 2
       for (const k of Object.keys(body)) if (!PUT_FIELDS.includes(k)) throw new ApiRequestError(400, `Unknown field: ${k}`);
       if (a.status === "suspended") throw new ApiRequestError(403, S.suspended);
       hit(changes, L.changesPerPersonPerHour, S.tooManyChanges); // a refused address counts (W1 decision 12)
@@ -448,7 +453,7 @@ export function mockWebhooks(deps: MockWebhooksDeps) {
         ...(wanted.gapSec !== undefined ? { gapSec: wanted.gapSec } : {}),
         ...(secret ? { secret, secretCreatedAt: Date.now() } : {}),
       });
-      if (style === "standard") Object.assign(had, { headerName: undefined, value: undefined, hint: undefined, broken: undefined });
+      if (style === "standard" || style === "stripe") Object.assign(had, { headerName: undefined, value: undefined, hint: undefined, broken: undefined }); // stripe: as standard (2026-12-06)
       else {
         if (style === "header") had.headerName = wanted.headerName ?? had.headerName;
         else had.headerName = undefined;

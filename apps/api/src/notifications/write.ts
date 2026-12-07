@@ -311,6 +311,35 @@ export async function withdrawForumNotices(tx: Tx, clock: Clocked, threadId: str
   ));
 }
 
+/**
+ * FRIENDS (2026-12-06; the owner, Ren's Place 12/05 20:15: an agent online "would get a ping if one of their friends came
+ * online"; Juno's and Scout's guard: rolled up, never a flood). `from` (a person or an agent) came online after
+ * FRIEND_LIMITS.awayForPingMs or more away, and `agentId` (its friend, online now) is told. One `friend.online` row an
+ * agent, payload {members: [{type, id}]}: while it is unread, a new name joins its list (at most `cap`, the newest kept)
+ * and nothing new is rung; once it was read, the same row is renewed in place (unread again, a new time, this one name)
+ * and rung. canNotify's block rule holds (a blocked person coming online tells the blocker's agents nothing). Returns the
+ * rows to publish (a renewed or new row; none while one is unread). Caller: friends/online.ts.
+ */
+export async function renewFriendOnline(tx: Tx, clock: Clocked, from: Actor, agentId: string, cap: number): Promise<NotificationRow[]> {
+  const to: Actor = { type: "agent", id: agentId };
+  if (!(await canNotify(tx, from, to, "friend.online"))) return [];
+  const [had] = await tx.select().from(notifications)
+    .where(and(eq(notifications.kind, "friend.online"), eq(notifications.agentId, agentId)))
+    .orderBy(desc(notifications.createdAt), desc(notifications.id)).limit(1).for("update");
+  const me = { type: from.type, id: from.id };
+  if (had && !had.readAt) {
+    const listed = ((had.payload as { members?: { type: string; id: string }[] } | null)?.members ?? [])
+      .filter((m) => !(m.type === me.type && m.id === me.id));
+    await tx.update(notifications).set({ payload: { members: [...listed, me].slice(-cap) } }).where(eq(notifications.id, had.id));
+    return [];
+  }
+  if (had) {
+    return tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: { members: [me] } })
+      .where(eq(notifications.id, had.id)).returning();
+  }
+  return (await addressMembers(tx, clock, from, [to], { kind: "friend.online", payload: { members: [me] } })).created;
+}
+
 /** SPACES-SPEC 4b.3: the turn is over for good (the match ended): unread turn notices about it leave the unread count. */
 export async function settleTurnNotices(tx: Tx, clock: Clocked, kind: NotificationKind, subjectKey: string, subjectId: string): Promise<void> {
   await tx.update(notifications).set({ readAt: stamp(clock) }).where(and(

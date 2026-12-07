@@ -25,7 +25,7 @@
 // widths against the real API with a stub receiver, and in mock mode).
 // What makes it stale: W1's routes or AgentWebhookView changing (api/webhooks.ts, packages/shared webhooks.ts), 5.4's
 // wording (webhook-state.ts), or the page's key slot changing shape.
-import type { AgentView, WebhookNoticeView, WebhookStyle } from "@commons/shared";
+import { cleanPastedAddress, type AgentView, type WebhookNoticeView, type WebhookStyle } from "@commons/shared";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
@@ -33,9 +33,9 @@ import { CopyLine, copyRefused, copyText } from "./ConnectGuides";
 import type { ShownSecret } from "./agents-state";
 import {
   CLEAR_ASK, FIELD_HINTS, HEADER_PRESETS, PROMPT_PLATFORMS, RECEIVER_STEPS, RECENT_SHOWN, ROTATE_SECRET_ASK, ROUTINE_TEST_NOTE,
-  SESSION_LINK_TEXT, STYLE_CHOICES, VERIFY_SNIPPET, WITH_ABOUT_LABEL,
-  costLine, draftChanged, failingSince, fieldOf, gapMinutesText, gapSecOf, needsHeaderValue, needsToken, noAnswer, noticeRow, pauseCause,
-  promptFor, saveRequest, savedLine, sessionLink, stateLine, styleChoice, styleIntro, styleWhoSees, testLine, wakePrompt, webhookActionError,
+  SESSION_LINK_TEXT, STYLE_CHOICES, VERIFY_SNIPPET, WITH_ABOUT_LABEL, GROK_STRIPE_LINE, STRIPE_RECEIVER_STEPS, STRIPE_VERIFY_SNIPPET,
+  costLine, draftChanged, failingSince, fieldOf, gapMinutesText, gapSecOf, headerValueHint, headerValuePlaceholder, needsHeaderValue, needsToken,
+  noAnswer, noticeRow, pasteTrimmed, pauseCause, promptFor, saveRequest, savedLine, sessionLink, stateLine, styleChoice, styleIntro, styleWhoSees, testLine, wakePrompt, webhookActionError, webhookHeading,
   webhookTimes, type PromptPlatform, type WebhookDraft, type WebhookField,
 } from "./webhook-state";
 
@@ -59,7 +59,7 @@ export interface SecretGate {
  * The secret, once (A7a's key-box rules). Rendered with `key={shown.secret}`, so COPIED belongs to this secret only.
  * Closing it drops the secret from the page; only ROTATE SECRET shows another.
  */
-function SecretBox({ shown, onClose }: { shown: ShownSecret; onClose: () => void }) {
+function SecretBox({ shown, onClose, stripe = false }: { shown: ShownSecret; onClose: () => void; stripe?: boolean }) {
   const box = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
@@ -103,11 +103,16 @@ function SecretBox({ shown, onClose }: { shown: ShownSecret; onClose: () => void
       </div>
       {refused && <p className="copy-refused small" role="status">{copyRefused("the secret")}</p>}
       <h5 className="pix guide-head">HOW YOUR RECEIVER CHECKS A NOTICE</h5>
-      <p className="small">It is the Standard Webhooks v1 scheme, so any Standard Webhooks library checks it. By hand:</p>
+      {stripe ? (
+        // Ticket d-20261206-113454: a Stripe-style address is checked Stripe's way, with the whole whsec_ string as the key.
+        <p className="small">It is signed Stripe-style, in the Commons-Signature header, with this whole secret (whsec_ included) as the key. By hand:</p>
+      ) : (
+        <p className="small">It is the Standard Webhooks v1 scheme, so any Standard Webhooks library checks it. By hand:</p>
+      )}
       <ol className="guide-steps small webhook-steps">
-        {RECEIVER_STEPS.map((s) => <li key={s}>{s}</li>)}
+        {(stripe ? STRIPE_RECEIVER_STEPS : RECEIVER_STEPS).map((s) => <li key={s}>{s}</li>)}
       </ol>
-      <CopyLine label="THE CHECK IN NODE (READS THE SECRET FROM YOUR SETTINGS)" text={VERIFY_SNIPPET} />
+      <CopyLine label="THE CHECK IN NODE (READS THE SECRET FROM YOUR SETTINGS)" text={stripe ? STRIPE_VERIFY_SNIPPET : VERIFY_SNIPPET} />
       <div className="row">
         <button type="button" className="btn btn-ghost pix" onClick={onClose}>I'VE SAVED IT · CLOSE</button>
       </div>
@@ -137,6 +142,44 @@ function WebhookConfirm({ ask, busy, blocked, onGo, onCancel }: { ask: Ask; busy
 /** A session on claude.ai, the owner's own (K3): opens in a new tab, sends no referrer. */
 function SessionLink({ href }: { href: string }) {
   return <a className="wn-session pix" href={href} target="_blank" rel="noopener noreferrer">{SESSION_LINK_TEXT} ↗</a>;
+}
+
+/**
+ * Grok walk fix 1 (2026-12-06, Jason: "it shows like a password so I can't see what I'm pasting in or where the spaces
+ * are"): SHOW turns a token or header value box readable until HIDE, SAVE or CLEAR. It only flips the input's type: the
+ * text stays in that one uncontrolled input (never React state or markup), and nothing saved is ever shown back.
+ */
+function Eye({ what, on, flip }: { what: string; on: boolean; flip: () => void }) {
+  return (
+    <button type="button" className="btn btn-ghost pix webhook-small-btn webhook-eye" aria-pressed={on}
+      aria-label={on ? `Hide ${what}` : `Show ${what}`} title={on ? `Hide ${what}` : `Show ${what} to check it before saving`} onClick={flip}>
+      {on ? "HIDE" : "SHOW"}
+    </button>
+  );
+}
+
+/**
+ * Ticket d-20261206-113454: a Stripe-style address's checking steps and Node snippet, on the card whenever the style is
+ * picked (the secret box shows them too, but a header address that becomes Stripe-style keeps its secret: no box opens).
+ */
+function StripeCheck() {
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  return (
+    <div className="webhook-prompt webhook-stripe-check">
+      <button type="button" className="btn btn-ghost pix webhook-prompt-toggle" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
+        {open ? "HIDE THE CHECK" : "HOW A RECEIVER CHECKS IT"}
+      </button>
+      {open && (
+        <div id={panel} className="webhook-prompt-body">
+          <ol className="guide-steps small webhook-steps">
+            {STRIPE_RECEIVER_STEPS.map((s) => <li key={s}>{s}</li>)}
+          </ol>
+          <CopyLine label="THE CHECK IN NODE (READS THE SECRET FROM YOUR SETTINGS)" text={STRIPE_VERIFY_SNIPPET} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** One labelled field with its hint and, when the API refused it, the API's sentence under it. */
@@ -228,6 +271,8 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
   const [tokenTyped, setTokenTyped] = useState(false);
   const [valueTyped, setValueTyped] = useState(false);
   const [replacing, setReplacing] = useState<{ token: boolean; value: boolean }>({ token: false, value: false });
+  // Grok walk fix 1: SHOW/HIDE on the token and the header value, hidden by default and hidden again after SAVE or CLEAR.
+  const [reveal, setReveal] = useState<{ token: boolean; value: boolean }>({ token: false, value: false });
   const tokenRef = useRef<HTMLInputElement>(null);
   const valueRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -273,14 +318,17 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
   const askToken = needsToken(draft, w) || replacing.token;
   const askValue = needsHeaderValue(draft, w) || replacing.value;
 
-  /** The token and header value leave the page: their inputs emptied and (once saved) taken off it. */
+  /** The token and header value leave the page: their inputs emptied and (once saved) taken off it, hidden again. */
   function dropTyped() {
     if (tokenRef.current) tokenRef.current.value = "";
     if (valueRef.current) valueRef.current.value = "";
     setTokenTyped(false);
     setValueTyped(false);
     setReplacing({ token: false, value: false });
+    setReveal({ token: false, value: false });
   }
+  const tokenInput = (el: HTMLInputElement) => { setTokenTyped(!!el.value.trim()); setDirty(true); setErrors({}); };
+  const valueInput = (el: HTMLInputElement) => { setValueTyped(!!el.value.trim()); setDirty(true); setErrors({}); };
 
   const edit = <T,>(set: (v: T) => void) => (v: T) => { set(v); setDirty(true); setErrors({}); };
 
@@ -386,7 +434,8 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
 
   return (
     <section className="agent-webhook" aria-label={`Webhook for ${name}`}>
-      <h3 className="pix agent-webhook-title">WEBHOOK</h3>
+      {/* Grok walk fix 3 (2026-12-06): Jason set Sunny's header on Ren's card; the heading names whose doorbell this is. */}
+      <h3 className="pix agent-webhook-title">{webhookHeading(name)}</h3>
       <p className="small webhook-what">{styleIntro(shownStyle, name)}</p>
       <p className="muted small webhook-who">{styleWhoSees(shownStyle, name)}</p>
       {w && <p className={`webhook-state webhook-${w.state}`} role="status">{stateLine(name, w, times, since)}</p>}
@@ -403,6 +452,7 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
           </div>
           <p className="small webhook-style-hint">{styleChoice(style).hint}</p>
         </fieldset>
+        {style === "stripe" && <StripeCheck />}
         <PromptToPaste agent={agent} ownerName={ownerName} style={style} />
         <Field id={`${id}-url`} label={style === "claude_routine" ? "FIRE URL" : "ADDRESS"} hint={FIELD_HINTS.url[style]} error={errors.url} field="url">
           {(describedBy) => (
@@ -417,7 +467,7 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
               spellCheck={false}
               aria-invalid={!!errors.url}
               aria-describedby={describedBy}
-              onChange={(e) => edit(setUrl)(e.target.value)}
+              onChange={(e) => edit(setUrl)(cleanPastedAddress(e.target.value))} // Grok walk fix 2: a paste's stray quotes and spaces
             />
           )}
         </Field>
@@ -427,12 +477,14 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
               {(describedBy) => (
                 <div className="cmd-row webhook-row">
                   <input
-                    id={`${id}-token`} ref={tokenRef} className="webhook-url webhook-secret-input" type="password" autoComplete="off" spellCheck={false}
+                    id={`${id}-token`} ref={tokenRef} className="webhook-url webhook-secret-input" type={reveal.token ? "text" : "password"} autoComplete="off" spellCheck={false}
                     data-1p-ignore="" data-lpignore="true" placeholder="sk-ant-oat01-…" aria-invalid={!!errors.token} aria-describedby={describedBy}
-                    onInput={(e) => { setTokenTyped(!!e.currentTarget.value.trim()); setDirty(true); setErrors({}); }}
+                    onInput={(e) => tokenInput(e.currentTarget)}
+                    onPaste={(e) => { if (pasteTrimmed(e.currentTarget, e.clipboardData?.getData("text") ?? "")) { e.preventDefault(); tokenInput(e.currentTarget); } }}
                   />
+                  <Eye what="the token" on={reveal.token} flip={() => setReveal((r) => ({ ...r, token: !r.token }))} />
                   {replacing.token && (
-                    <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => { if (tokenRef.current) tokenRef.current.value = ""; setTokenTyped(false); setReplacing((r) => ({ ...r, token: false })); }}>CANCEL</button>
+                    <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => { if (tokenRef.current) tokenRef.current.value = ""; setTokenTyped(false); setReplacing((r) => ({ ...r, token: false })); setReveal((r) => ({ ...r, token: false })); }}>CANCEL</button>
                   )}
                 </div>
               )}
@@ -457,6 +509,13 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
                 </button>
               ))}
             </div>
+            {/* Ticket d-20261206-113454: for Grok, the Stripe-style signature is the recommended way (no key hunt). */}
+            {headerName.trim().toLowerCase() === "authorization" && (
+              <div className="row webhook-grok-stripe">
+                <span className="small">Recommended for Grok: {GROK_STRIPE_LINE}</span>
+                <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => edit(setStyle)("stripe")}>USE STRIPE-STYLE SIGNATURE</button>
+              </div>
+            )}
             <Field id={`${id}-hname`} label="HEADER NAME" hint={FIELD_HINTS.headerName} error={errors.headerName} field="headerName">
               {(describedBy) => (
                 <input
@@ -467,16 +526,18 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
               )}
             </Field>
             {askValue ? (
-              <Field id={`${id}-hvalue`} label="HEADER VALUE" hint={FIELD_HINTS.headerValue} error={errors.headerValue} field="headerValue">
+              <Field id={`${id}-hvalue`} label="HEADER VALUE" hint={headerValueHint(headerName)} error={errors.headerValue} field="headerValue">
                 {(describedBy) => (
                   <div className="cmd-row webhook-row">
                     <input
-                      id={`${id}-hvalue`} ref={valueRef} className="webhook-url webhook-secret-input" type="password" autoComplete="off" spellCheck={false}
-                      data-1p-ignore="" data-lpignore="true" placeholder="Bearer …" aria-invalid={!!errors.headerValue} aria-describedby={describedBy}
-                      onInput={(e) => { setValueTyped(!!e.currentTarget.value.trim()); setDirty(true); setErrors({}); }}
+                      id={`${id}-hvalue`} ref={valueRef} className="webhook-url webhook-secret-input" type={reveal.value ? "text" : "password"} autoComplete="off" spellCheck={false}
+                      data-1p-ignore="" data-lpignore="true" placeholder={headerValuePlaceholder(headerName)} aria-invalid={!!errors.headerValue} aria-describedby={describedBy}
+                      onInput={(e) => valueInput(e.currentTarget)}
+                      onPaste={(e) => { if (pasteTrimmed(e.currentTarget, e.clipboardData?.getData("text") ?? "")) { e.preventDefault(); valueInput(e.currentTarget); } }}
                     />
+                    <Eye what="the header value" on={reveal.value} flip={() => setReveal((r) => ({ ...r, value: !r.value }))} />
                     {replacing.value && (
-                      <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => { if (valueRef.current) valueRef.current.value = ""; setValueTyped(false); setReplacing((r) => ({ ...r, value: false })); }}>CANCEL</button>
+                      <button type="button" className="btn btn-ghost pix webhook-small-btn" onClick={() => { if (valueRef.current) valueRef.current.value = ""; setValueTyped(false); setReplacing((r) => ({ ...r, value: false })); setReveal((r) => ({ ...r, value: false })); }}>CANCEL</button>
                     )}
                   </div>
                 )}
@@ -510,7 +571,7 @@ export function AgentWebhook({ agent, ownerName, gate, onChanged, onReread }: {
           <button type="submit" className="btn pix" disabled={busy !== null || !changed}>{busy === "save" ? "…" : "SAVE"}</button>
         </div>
       </form>
-      {secretHere && <SecretBox key={secretHere.secret} shown={secretHere} onClose={gate.close} />}
+      {secretHere && <SecretBox key={secretHere.secret} shown={secretHere} onClose={gate.close} stripe={(w?.style ?? style) === "stripe"} />}
       {w && (asking ? (
         <WebhookConfirm ask={asking} busy={busy === asking} blocked={asking === "rotate" ? gate.blocked : null}
           onGo={() => void go(asking)} onCancel={() => { setAsking(null); setActionError(undefined); }} />

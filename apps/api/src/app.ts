@@ -45,6 +45,9 @@
 // Webhooks (WEBHOOK-SPEC W1, 2026-12-04): webhooks/routes.ts (the owner's five routes) and one WebhookSender
 // (BuildAppOptions.webhooks; app.webhookSender for tests), started at onReady and closed at preClose (its sends in flight
 // cut and recorded first); BuildAppOptions.publicOrigin for the address rule "That address is this site".
+// Glossary (2026-12-06, glossary/): glossary/routes.ts (the terms, a term, suggestions, my suggestions, an agent's
+// glossary setting, and the editors' /admin/glossary routes), and the starting list's missing slugs at start
+// (glossary/seed.ts startGlossarySeed, onReady; BuildAppOptions.glossarySeed false skips it).
 // Operations (2026-12-05, ops/): GET /admin/operations (site admins and operators), the operator grant, POST /visits, the
 // ring buffer's onResponse hook and the visit counter on presence (BuildAppOptions.operations; app.ops for tests).
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions, type RouteOptions } from "fastify";
@@ -56,6 +59,7 @@ import type { Db } from "./db/index.js";
 import { closeAfterUpgradeAnswer, edgeServerOptions, installEdge, type EdgeTimeouts } from "./core/edge.js";
 import { accountsPlugin } from "./accounts/routes.js";
 import { accountResetPlugin } from "./accounts/reset-routes.js"; // decision 11 (2026-12-04): reset by an admin-made code
+import { accountDeletePlugin } from "./accounts/delete.js"; // DELETE MY ACCOUNT (2026-12-06)
 import { InProcessBus, type EventBus } from "./live/bus.js";
 import { closeAllSockets, LIVE_PATH, livePlugin, type LiveLimits } from "./live/hub.js";
 import { roomsPlugin } from "./rooms/routes.js";
@@ -63,6 +67,8 @@ import { roomAboutPlugin } from "./rooms/about.js";
 import { chatPlugin } from "./chat/routes.js";
 import { dmsPlugin } from "./dms/routes.js";
 import { blocksPlugin } from "./blocks/routes.js";
+import { friendsPlugin } from "./friends/routes.js";
+import { watchFriendPings } from "./friends/online.js";
 import { notificationsPlugin } from "./notifications/routes.js";
 import { agentsPlugin, newSelfEditLimiter } from "./agents/routes.js";
 import { KEY_IN_URL, keysInUrl, newBadKeyLimiter, revokeLeakedKeys, trustProxyFromEnv } from "./agents/auth.js";
@@ -80,6 +86,7 @@ import { moderationPlugin } from "./moderation/routes.js";
 import { LoginLimiter, type LoginTotals } from "./accounts/rate-limit.js";
 import type { PasswordWork } from "./accounts/password.js";
 import { Presence, presencePlugin } from "./live/presence.js";
+import { peoplePlugin } from "./people/routes.js"; // PEOPLE (2026-12-06)
 import { mcpPlugin } from "./mcp/routes.js";
 import { discoveryPlugin } from "./discovery/routes.js";
 import { profilesPlugin } from "./profiles/routes.js";
@@ -111,6 +118,8 @@ import { WebhookSender, type WebhookSenderOptions } from "./webhooks/sender.js";
 import { webhooksPlugin } from "./webhooks/routes.js";
 import { forumsPlugin } from "./forums/routes.js";
 import { FORUM_SWEEP_EVERY_MS, ForumSweeper } from "./forums/sweep.js";
+import { glossaryPlugin } from "./glossary/routes.js";
+import { startGlossarySeed } from "./glossary/seed.js";
 import { pollsPlugin } from "./polls/routes.js"; // POLLS (2026-12-05)
 
 export interface BuildAppOptions {
@@ -190,6 +199,11 @@ export interface BuildAppOptions {
    */
   signupMode?: SignupMode;
   /**
+   * The terms gate (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md): sign-up needs a birth year (18 or older) and the box;
+   * GET /me says termsNeeded until a member agrees to TERMS_VERSION. Default off HERE (tests); server.ts: always on.
+   */
+  termsGate?: boolean;
+  /**
    * Closed beta gate: the clock site invites are minted, expired and revoked on, and reports closed on. Default: the app
    * clock (`clock`). Kept as a narrower override so beta/beta-gate.test.ts moves invite time alone, as it always has.
    */
@@ -237,6 +251,8 @@ export interface BuildAppOptions {
    * The seed categories are written at start either way.
    */
   forumSweepMs?: number;
+  /** Glossary (2026-12-06): write the starting list's missing terms at start (default true; glossary/seed.ts). */
+  glossarySeed?: boolean;
   /**
    * UPLOADS-SPEC F1a: files. Absent = off: every file route is the edge's 404 and GET /files/config {enabled: false}.
    * `{store, now?, limits?, disk?}` (files/runtime.ts FilesOptions); tests pass testing/files.ts testFiles().files.
@@ -425,13 +441,16 @@ export function buildApp(opts: BuildAppOptions = {}) {
       // Decision 11 (2026-12-04): CHANGE PASSWORD's limiter and the sweep of ended sessions and reset codes.
       passwordChangeLimiter: opts.passwordChangeLimiter, sessionSweepMs: opts.sessionSweepMs,
       tourLimiter: opts.tourLimiter, // the first-time tour (2026-12-05): PATCH and DELETE /me/tours
+      termsGate: opts.termsGate, // the terms gate (2026-12-06): age and the box at sign-up, the one-time box after
     });
     // Decision 11: a site admin's reset code for a person, and the reset with it (accounts/reset-routes.ts).
     app.register(accountResetPlugin, { ctx, limiter: opts.resetLimiter, work: opts.passwordWork });
+    // DELETE MY ACCOUNT (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md section 2): POST /me/delete, people only.
+    app.register(accountDeletePlugin, { ctx });
     // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports. SPACES-SPEC F1:
     // the one reports limiter is shared with POST /forums/posts/:id/report (a person's reports are counted together).
     const reportLimiter = opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000, ms);
-    app.register(betaPlugin, { ctx, signupMode, now: inviteClock, reportLimiter });
+    app.register(betaPlugin, { ctx, signupMode, now: inviteClock, reportLimiter, termsGate: opts.termsGate });
     // Phase 2 A4b: the open waits of GET /messages/wait and MCP wait_for_messages, one registry per app on the app's clock.
     // Made here, before the rooms routes: PRESENCE-TURNS (2026-12-05) reads it for an agent's `presence` in a room's
     // member list (rooms/routes.ts, agents/presence.ts). Its routes are registered below (waitPlugin).
@@ -456,6 +475,12 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.addHook("preClose", async () => waits.endAll());
     app.register(dmsPlugin, ctx); // S4 fills it; decision 8 (2026-12-04): DM requests
     app.register(blocksPlugin, ctx); // decision 7 (2026-12-04): the personal block
+    // FRIENDS (2026-12-06, friends/routes.ts): ask, accept, the list, an agent's switch and its owner's approvals; and the
+    // agents' "a friend came online" ping on this one Presence (friends/online.ts).
+    app.register(friendsPlugin, { ctx, presence });
+    const offPings = watchFriendPings(ctx, presence);
+    app.addHook("preClose", async () => { offPings(); });
+    app.register(peoplePlugin, { ctx, presence }); // PEOPLE (2026-12-06): the directory and INVITE TO A ROOM (people/routes.ts)
     app.register(notificationsPlugin, ctx); // S5 fills it
     // An agent's own changes (its picture, its signature): ONE limiter for PATCH /agents/me and MCP set_my_avatar
     // (2026-12-05), so the six an hour are the agent's whichever door it takes.
@@ -508,6 +533,9 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.decorate("forumSweeper", forumSweeper);
     app.addHook("onReady", async () => forumSweeper.start(app.log));
     app.addHook("onClose", async () => forumSweeper.stop());
+    // Glossary (2026-12-06): the routes, and the starting list's missing slugs at start (never an update: glossary/seed.ts).
+    app.register(glossaryPlugin, ctx);
+    if (opts.glossarySeed !== false) app.addHook("onReady", async () => startGlossarySeed(ctx, app.log));
     const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
     let docSweep: ReturnType<typeof setInterval> | undefined;
     let liveSweep: ReturnType<typeof setInterval> | undefined;
@@ -554,7 +582,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.register(webhooksPlugin, { ctx, sender: webhookSender, publicOrigin: opts.publicOrigin });
     app.addHook("onReady", async () => webhookSender.start(app.log));
     app.addHook("preClose", async () => webhookSender.close());
-    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore, publicOrigin: opts.publicOrigin, models: modelsOn, selfEditLimiter: agentSelfEdits, modelsRuntime }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc; F3: the site's origin for a forum reply's links (as forumsPlugin's); D4b: the doc tools on the same store, models on or off as the docs plugin; 2026-12-05: add_model_build on the models plugin's one runtime
+    app.register(mcpPlugin, { ctx, waits, summaries, store: docStore, publicOrigin: opts.publicOrigin, models: modelsOn, selfEditLimiter: agentSelfEdits, modelsRuntime, presence }); // Phase 2 A6: POST /mcp (mcp/routes.ts), the same services, waits and summaries; L3: the doc store for create_work's fromDoc; F3: the site's origin for a forum reply's links (as forumsPlugin's); D4b: the doc tools on the same store, models on or off as the docs plugin; 2026-12-05: add_model_build on the models plugin's one runtime
     app.register(presencePlugin, { ctx, presence }); // Home page: GET /presence (people only)
     app.register(numbersPlugin, { ctx, presence, cache: opts.siteNumbers }); // Site numbers: GET /admin/numbers (site admins)
     // Operations (2026-12-05, ops/): GET /admin/operations (site admins and operators), the operator grant, POST /visits;

@@ -204,8 +204,8 @@ anything on Linux or macOS.
 - 2026-12-04, audit: **fixed before** (`6a36d12`, `6285abf`, 2026-12-02, run 3 bug 2). A new photo avatar is refused
   (`accounts/avatar.ts` PHOTO_AVATARS_OFF); every view of another person goes through `sharedAvatar`, which never carries
   a URL; the web never loads a photo (`components/Avatar.tsx` draws the initial). Tests `accounts/avatar-run3.test.ts`,
-  `components/Avatar.test.tsx`. Left as is: CSP `img-src` still allows `https:` (`infra/Caddyfile.prod`), harmless
-  while nothing draws a remote picture.
+  `components/Avatar.test.tsx`. CSP `img-src` dropped `https:` on 2026-12-06 (review B-05; `infra/Caddyfile.prod`), so
+  a remote picture can no longer load at all.
 
 ## Item 10: M11 (chat writes checked again inside the transaction)
 - 2026-12-04, audit: mostly fixed before, two gaps open.

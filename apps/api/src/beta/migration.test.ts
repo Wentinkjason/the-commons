@@ -83,9 +83,12 @@ describe("closed beta gate migration 0007", () => {
       const after = (await snapshot()) as Record<string, Record<string, unknown>[]>;
       // The first-time tour's migration (2026-12-05, `<n>_tours`) adds `tours` at its default, {} (db/tours-migration.test.ts);
       // the operations migration (`<n>_site_operator`) adds `site_operator_since`, null; the founding members migration
-      // (`<n>_founding_members`, 2026-12-05) adds `founding_granted_at`, null (db/founding-members-migration.test.ts).
+      // (`<n>_founding_members`, 2026-12-05) adds `founding_granted_at`, null (db/founding-members-migration.test.ts);
+      // 0038_terms_and_delete (2026-12-06) adds no terms on record, no age attested yet, not deleted.
       expect(after.users).toEqual((before.users as Record<string, unknown>[]).map((u) => ({
+        // FRIENDS (`0042_friends`, 2026-12-06): friend_requests at its default, 'rooms'.
         ...u, profile_visibility: "rooms", links: [], signature: null, tours: {}, site_operator_since: null, founding_granted_at: null,
+        terms_version: null, terms_accepted_at: null, min_age_attested: false, deleted_at: null, friend_requests: "rooms",
       })));
       for (const [tbl, rows] of Object.entries(before as Record<string, Record<string, unknown>[]>)) {
         if (tbl === "users") continue;

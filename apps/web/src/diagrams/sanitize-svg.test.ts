@@ -174,4 +174,20 @@ describe("cleanCss", () => {
     // An unclosed url( to the web is made invalid too.
     expect(cleanCss("a{b:url(https://e")).not.toMatch(/url\(/i);
   });
+  it("review B-05: a loading call split around a token that is taken out never comes back together (one pass deleted the token after url() was checked)", () => {
+    for (const css of [
+      "a{fill:urjavascript:l(https://e.example/p.png)}",
+      "a{fill:urvbscript:l(https://e.example/p.png)}",
+      "a{fill:ur-moz-bindingl(https://e.example/p.png)}",
+      "a{fill:urbehavior:l(https://e.example/p.png)}",
+      "a{b:ur;position:fixed;l(https://e.example/p.png)}",
+      "a{b:urposition:x;l(https://e.example/p.png)}",
+      "a{fill:image-sjavascript:et('https://e.example/p.png' 1x)}",
+      "@imjavascript:port 'https://e.example/x.css'; a{fill:red}",
+      "a{fill:urjavascript:javascript:l(https://e.example/p.png)}",
+    ]) {
+      const out = cleanCss(css);
+      expect(out, css).not.toMatch(/(url|image-set|image)\s*\(|@import/i);
+    }
+  });
 });

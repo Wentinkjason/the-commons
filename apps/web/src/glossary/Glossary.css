@@ -1,0 +1,63 @@
+/* What: the GLOSSARY pages (glossary/*.tsx, 2026-12-06): the rail's letters, the search box over the A-Z list, a term's
+   page (meaning, ALSO CALLED chips, example, related), the suggestion forms, MY SUGGESTIONS and the editors' queue.
+   Built on the forums' look (Forums.css: .fx-body, .fx-h, .fx-field, .fx-newthread) so the spaces read as one site.
+   How to tell it works: e2e/glossary.mjs at 390 and 1440 (no sideways scroll; every control 44 px tall on a phone).
+   What makes it stale: the house's colour names (styles.css :root), the shell's breakpoints. */
+
+/* The rail. */
+.gl-rail-letters { display: flex; flex-wrap: wrap; gap: 2px; padding: 8px 10px; border-top: 2px solid var(--line); margin-top: 8px; }
+.gl-letter { font-size: 8px; color: var(--accent); text-decoration: none; min-width: 22px; min-height: 22px; display: inline-flex; align-items: center; justify-content: center; }
+.gl-letter:hover { background: var(--navy2); }
+
+/* /glossary. */
+.gl-home, .gl-term { max-width: 860px; }
+.gl-intro { margin: 0 0 12px; overflow-wrap: anywhere; }
+.gl-search input { font-size: 16px; min-height: 44px; }
+.gl-letters { display: flex; flex-wrap: wrap; gap: 4px; margin: 14px 0 4px; }
+.gl-letters .gl-letter { min-width: 30px; min-height: 30px; border: 2px solid var(--line); }
+.gl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.gl-row { background: var(--navy2); border: 2px solid var(--line); padding: 9px 12px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.gl-row-name { color: var(--accent); font-weight: 700; text-decoration: none; overflow-wrap: anywhere; align-self: flex-start; padding: 2px 0; }
+.gl-row-name:hover { text-decoration: underline; }
+.gl-row-also { overflow-wrap: anywhere; }
+.gl-row-meaning { margin: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.gl-hits { margin-top: 10px; }
+.gl-none { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 8px 0; }
+.gl-foot { margin-top: 16px; }
+
+/* A term. */
+.gl-name { font-size: 26px; line-height: 1.2; margin: 6px 0 8px; overflow-wrap: anywhere; }
+.gl-meaning { font-size: 17px; line-height: 1.5; margin: 0 0 6px; overflow-wrap: anywhere; }
+.gl-part { margin-top: 4px; }
+.gl-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.gl-chip { border: 2px solid var(--cyan); padding: 5px 10px; background: var(--navy2); overflow-wrap: anywhere; }
+.gl-chip-name { font-weight: 700; }
+.gl-example { margin: 0; padding: 6px 12px; border-left: 3px solid var(--accent); font-style: italic; overflow-wrap: anywhere; }
+.gl-not { margin: 0; overflow-wrap: anywhere; }
+.gl-related { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.gl-related-link { color: var(--accent); display: inline-block; padding: 6px 0; }
+.gl-prov { margin: 16px 0 10px; }
+.gl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.gl-actions .btn { min-height: 44px; }
+.gl-form { margin-top: 10px; }
+.gl-form-h { font-size: 10px; color: var(--accent); margin: 0; overflow-wrap: anywhere; }
+.gl-sent { margin: 8px 0; border-left: 3px solid var(--cyan); padding: 2px 8px; }
+
+/* MY SUGGESTIONS and the queue. */
+.gl-sub-line { overflow-wrap: anywhere; }
+.gl-status-pending { color: var(--cyan); }
+.gl-status-approved { color: var(--accent); }
+.gl-status-declined { color: var(--pink); }
+.gl-kind { margin-left: 0; margin-right: 4px; }
+.gl-q-what, .gl-q-note, .gl-q-example { margin: 2px 0; overflow-wrap: anywhere; }
+.gl-queue-line { margin: 4px 0 8px; }
+.gl-admin .gl-list { margin-bottom: 12px; }
+.gl-admin nav.row { display: flex; justify-content: space-between; }
+
+@media (max-width: 760px) {
+  .gl-name { font-size: 22px; }
+  .gl-meaning { font-size: 16px; }
+  .gl-letters .gl-letter { min-width: 36px; min-height: 36px; }
+  /* The queue's links on the Admin home, a tap target each (e2e/admin-home.mjs: every control 44 px on a phone). */
+  .gl-qitem a, .gl-queue a, .gl-sent a { display: inline-flex; align-items: center; min-height: 44px; }
+}

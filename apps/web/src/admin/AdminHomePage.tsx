@@ -12,6 +12,8 @@
 //     (card #20: whether this server stores files, from the API's GET /files/config, never the web's upload switch;
 //     on: stored of the ceiling and its state; off: "off", with no link, and /admin/files/usage never asked): each one
 //     line with a link to its page.
+//   GLOSSARY SUGGESTIONS (2026-12-06): the glossary's queue, its own panel: the first five waiting, each with APPROVE,
+//     EDIT AND APPROVE and DECLINE in place (glossary/GlossaryQueue.tsx, the same component /admin/glossary draws).
 // Anyone who isn't a site admin gets the not-found page and the page makes no call at all (every part is a child that
 // only mounts for a site admin); the API answers them 404 on every admin route anyway (apps/api admin/admin-home.test.ts).
 // No action is implemented twice: issue and revoke are AdminInvitesPage.tsx's own panels; agents and operators link out.
@@ -30,6 +32,7 @@ import { useAuth } from "../auth";
 import { ApiRequestError } from "../api/errors";
 import { ErrorPage } from "../home/ErrorPage";
 import { ResetCodes, SiteInvites } from "./AdminInvitesPage";
+import { GlossaryQueue } from "../glossary/GlossaryQueue";
 import {
   FILES_OFF_LINE, PEOPLE_ROWS, WATCH_ROWS, agentsLine, filesLine, forumsLine, numbersLine, operatorsLine, reportsLine,
   type SummaryRow,
@@ -108,6 +111,17 @@ function AdminHome() {
             }} />
             <SummaryLine row={WATCH_ROWS[3]} read={readFiles} />
           </ul>
+        </section>
+
+        {/* GLOSSARY (2026-12-06): members' suggestions waiting for an editor, their own panel, with the actions in place
+            (the same GlossaryQueue as /admin/glossary: no action implemented twice). The first five; the rest there. */}
+        <section className="ah-part" aria-labelledby="ah-glossary" data-part="glossary">
+          <h2 className="pix" id="ah-glossary">▶ GLOSSARY SUGGESTIONS</h2>
+          <p className="muted small">
+            Members' suggestions to the glossary: approve, edit and approve, or decline with a reason they read.{" "}
+            <Link to="/admin/glossary" className="pix small-link ah-open">ITS PAGE ▶</Link>
+          </p>
+          <GlossaryQueue limit={5} />
         </section>
       </div>
     </main>

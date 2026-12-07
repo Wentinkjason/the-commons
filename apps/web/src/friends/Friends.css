@@ -1,0 +1,33 @@
+/* FRIENDS (2026-12-06): the friend button (FriendButton.tsx), home's FRIENDS (FriendsSection.tsx), the bell's friend
+   rows' buttons, the agent switch on My agents (AgentFriends.tsx). Phone widths: 44 px touch targets, rows never wrap
+   under their buttons, names ellipsize. */
+.friend-ctl { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 4px; max-width: 100%; }
+.friend-line { font-size: 13px; margin: 0; max-width: 34em; overflow-wrap: anywhere; }
+.friend-row { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.friend-btn { min-height: 36px; }
+.friend-small { font-size: 9px; background: none; border: 0; padding: 4px 0; color: var(--dim); cursor: pointer; min-height: 32px; }
+.friend-small:hover, .friend-small:focus-visible { color: var(--accent); }
+.friend-menu { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 2px solid var(--line); background: var(--panel, var(--bg)); max-width: 100%; }
+.friend-error { margin: 0; }
+
+.home-friends-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.friend-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border: 2px solid var(--line); }
+.friend-item-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.friend-item-name > * { max-width: 100%; }
+.friend-item .btn { flex: none; min-height: 36px; }
+.friend-dot { flex: none; width: 10px; height: 10px; border: 2px solid var(--ok, #3fb950); border-radius: 0; }
+.friend-dot.on { background: var(--ok, #3fb950); }
+.friend-dot.off { background: transparent; border-color: var(--dim); }
+.friend-sent summary { cursor: pointer; font-size: 9px; color: var(--dim); min-height: 32px; display: flex; align-items: center; }
+.friend-sent-when { font-size: 12px; color: var(--dim); flex: none; }
+.agent-friends { display: flex; flex-direction: column; gap: 6px; }
+.agent-friends-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-friends-row .btn[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.nbell-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; }
+.nbell-actions .btn { min-height: 36px; }
+
+@media (max-width: 480px) {
+  .friend-btn, .friend-item .btn, .nbell-actions .btn, .agent-friends-row .btn { min-height: 44px; }
+  .friend-item .btn-label { display: none; }
+  .friend-sent-when { display: none; }
+}

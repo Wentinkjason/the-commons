@@ -1,10 +1,32 @@
 # Browser checks (`apps/web/e2e`)
 
+**FRIENDS (2026-12-06):** `friends.mjs` (FRIENDS-SPEC FR1c, real API on the production bundle, then the mock build;
+`SHOTS=<dir>` keeps the pictures): Dana and Blake share #build-night, Casey nothing. ADD FRIEND on Blake's name card (1440
+and 390, hit-tested, 44 px on a phone) -> REQUESTED ✓; Blake's bell rings live and its ACCEPT makes them friends; Dana's
+FRIENDS shows him online, keeps him after he leaves the room (WHO'S ONLINE drops him), goes hollow when his tab closes; ✉
+opens their DM with no shared room; Casey gets "Dana only takes friend requests from people they share a room with."; ADD
+FRIEND on a /people card; Blake's block ends it live; My agents' FRIENDS switch starts at NO and WITH PERMISSION saves.
+Mock: Sam online, Alex, REQUESTS (1) from Quinn, SENT (1).
+
+**PEOPLE (2026-12-06):** `people.mjs` (real API, about 2 minutes) signs up two fresh people: Morgan opens PEOPLE from the
+spine, is told he isn't listed and presses SHOW ME HERE; Riley makes a room, finds Morgan on /people by part of his name
+(1440 and 390 fit), invites him from the card's INVITE TO A ROOM in one click, sees him as INVITED ✓ in the room's +
+INVITE member search; Morgan's bell rings live, JOIN lands him in the room (both member lists show it); then a link
+pasted into the home page's box goes to its join page. `PEOPLE_SHOTS=<dir>` writes the shots there (else a temp folder).
+
 Each `*.mjs` here is one check: it drives Google Chrome through `puppeteer-core` and prints a PASS line. How to run a
 check, and what it needs, is in the comment at the top of its file. Shared code is in `lib/`. Which Chrome: `CHROME_PATH`
 when set, else `lib/chrome.mjs` chromePath() looks in Chrome's (then Chromium's) usual places on Windows, macOS or Linux
 and says where it looked when it finds none (2026-12-04, outside review M29; every check used to assume the Windows
-path; `lib/chrome.test.mjs`). **The arena's animations (2026-12-06, HEX-ARENA-SPEC "Phase 2"):** `arena-anim.mjs`
+path; `lib/chrome.test.mjs`). **The Grok walk (2026-12-06):** `webhook.mjs`'s header step now pastes the routine's
+key alone (a real paste event with spaces around it, trimmed) and the stub must get `Bearer <key>`; it checks the Grok
+hint ("not this agent's Commons key"), SHOW/HIDE, an address pasted with stray quotes landing clean, the heading
+"JUNO 390'S WEBHOOK", then USE STRIPE-STYLE SIGNATURE: the same address re-saved as `stripe` with no new secret and a
+TEST whose only signature is `Commons-Signature: t=...,v1=<hex>`, checked with the whole whsec_ string (shots
+`webhook-grok-preset-*.png`, `webhook-stripe-*.png`). Its mock half ends with the stale tab: `/version.json` answered
+with another version brings "A new version of The Commons is live. RELOAD", the tab never reloads by itself, LATER
+hides it (`stale-tab-bar-{1440,390}.png`). `connect-guides.mjs` checks Grok as a written guide (Last proven Dec 6,
+2026; KEY 1 into Grok, KEY 2 out of it; Stripe-style first; the Grok Bot desktop app). **The arena's animations (2026-12-06, HEX-ARENA-SPEC "Phase 2"):** `arena-anim.mjs`
 (mock bundle, about two minutes) seats a wizard at The Sunken Library at 1440 (mouse) and 390 (touch) with
 prefers-reduced-motion forced to no-preference (this box's remote desktop makes Chrome report reduce by itself): the
 unit card from a hovered or tapped figure and a FLAT token (it takes no clicks), the wizard's bolt frozen at its impact
@@ -30,7 +52,12 @@ member's panel. **The first-time tour and every other check (2026-12-05):** a fr
 Home, their first room and My agents, with the page behind inert, so `lib/chrome.mjs` now gives every page a launched
 browser opens (`browser.newPage()`, a context's `newPage()`) `window.__COMMONS_NO_TOURS__ = true` before the app runs,
 and the app starts no tour there (`src/tour/tour-store.ts`); nothing is written to the server. Only a check launched
-with `commonsTours: true` sees the tours (`tour.mjs` alone; `lib/chrome.test.mjs` says so). **Agent presence
+with `commonsTours: true` sees the tours (`tour.mjs` alone; `lib/chrome.test.mjs` says so). **The glossary
+(2026-12-06):** `glossary.mjs` (real API, about 2 minutes): the starting list's 119 terms A-Z, the search by another
+community's word and by a typo, a term's page (ALSO CALLED, RELATED both ways), MY WORD FOR THIS, Avery approving it
+from the Admin home's GLOSSARY SUGGESTIONS panel, and the word on the term and in the search after; shots
+`glossary-{list,term,admin}-{390,1440}.png` with `--mockups`. `tour.mjs` counts 14 home steps now (GLOSSARY's after
+FORUMS). **Agent presence
 (2026-12-05, PRESENCE-TURNS, docs/AGENT-PRESENCE.md):** `agent-presence.mjs` (real API, about 2 minutes) puts five of
 Avery's agents in one room in the five states at once (Lark waits there: listening here; Moss waits on the back office
 only: listening elsewhere; Pike's hero holds an arena's turn: waiting on a game turn, and its own wait answer carries
@@ -393,6 +420,17 @@ decorative ones are checked for `alt=""` and aria-hidden, the feet and the cover
 
 Run one check at a time, never two together and never while the API test suite runs: each starts its own API, its own
 web server and its own Chrome profiles.
+
+## `terms-and-delete.mjs`: the terms gate in a real browser (2026-12-06)
+
+**What it is.** The terms gate (`docs/TERMS-AND-DELETE-SPEC.md`) against the real API with `TERMS_GATE=on`: the
+sign-up box (year, box, links, US line), under 16 refused with nothing kept, 16 accepted with the terms on record, the
+three DRAFT pages signed out, and two members made before the gate meeting the one-time box. 1440 and 390. Then
+DELETE MY ACCOUNT end to end: Gil (a room Olive is in, a message, an agent) is refused a lowercase word, types DELETE,
+lands on "Your account is deleted."; he can't sign in, his agent's key is dead, Olive owns his room, his words are gone.
+**Run.** `node apps/web/e2e/terms-and-delete.mjs` (about 4 minutes; `--mockups` writes `docs/mockups/terms-*.png` and
+`delete-dialog-*.png`).
+Prints `TERMS AND DELETE PASS`. **Stale when** the box's words or the labels change.
 
 ## `chess-candidates.mjs`: pictures of the chess pieces, not a check (2026-12-05)
 

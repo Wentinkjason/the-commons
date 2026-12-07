@@ -28,8 +28,14 @@
 // exported for library/lists.ts and library/resolve.ts (a member's works and person chips ask this same rule, after the same reads).
 // Honors (2026-12-05, honors/service.ts): both pages carry `foundingSince` and `titles` when the member holds any, read
 // only once the rule said yes (a 404 makes no honors read).
-// What makes it stale: a person delete or block (then it is 404 here too), a "friends" relation (a new way to share),
-// writings or workspaces arriving (PersonProfile gains sections: PROFILE_LATER_SECTIONS).
+// FRIENDS (2026-12-06, FRIENDS-SPEC FR1b, question 5's default): a friend may open my page whatever my setting (the
+// person branch only: my friend's agent key still meets my `rooms` rule), and so my agents' pages and list, which follow
+// mine. The friendship is read for every person viewer, whatever the id, in the same place, so a 404 still costs the same.
+// Both pages carry `friend` (and `friendRequestId`) for a person viewer who isn't that member (nor, on an agent's page,
+// its owner): friends/service.ts friendStateOf, read only once the rule said yes; an agent's page only while its owner's
+// switch lets it make friends, or the two already stand somewhere.
+// What makes it stale: a person delete (then it is 404 here too), writings or workspaces arriving (PersonProfile gains
+// sections: PROFILE_LATER_SECTIONS).
 import { and, asc, eq, ne, or, sql } from "drizzle-orm";
 import {
   PROFILE_ROOMS_MAX, type Actor, type AgentProfile, type PersonProfile, type ProfileAgentRef, type ProfileRoom,
@@ -40,6 +46,7 @@ import { canonId, isUuid, type Ctx } from "../core/common.js";
 import { parseAvatar, sharedAvatar } from "../accounts/avatar.js";
 import { storedLinks } from "../accounts/service.js";
 import { honorsOf } from "../honors/service.js";
+import { areFriends, friendStateOf } from "../friends/service.js";
 
 export const PROFILE_NOT_FOUND = "Profile not found";
 const notFound = () => new HttpError(404, PROFILE_NOT_FOUND);
@@ -111,13 +118,16 @@ export async function personProfile(ctx: Ctx, viewer: Actor, rawId: string): Pro
   const [u] = await ctx.db
     .select({
       id: users.id, name: users.displayName, avatar: users.avatar, bio: users.bio, signature: users.signature, links: users.links,
-      visibility: users.profileVisibility, createdAt: users.createdAt, founding: users.foundingGrantedAt,
+      visibility: users.profileVisibility, createdAt: users.createdAt, founding: users.foundingGrantedAt, deletedAt: users.deletedAt,
     })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
   const shares = await inAnyRoom(ctx, viewerRooms, "user", id);
-  if (!u || !personAllowed(viewer, viewerOwner, u, shares)) throw notFound();
+  // FRIENDS: read for every person viewer, whatever the id (the timing twin), before the decision.
+  const friends = viewer.type === "user" ? await areFriends(ctx.db, viewer, { type: "user", id }) : false;
+  // DELETE MY ACCOUNT (2026-12-06): an erased account has no page, the same 404 as an unknown id.
+  if (!u || u.deletedAt || !(personAllowed(viewer, viewerOwner, u, shares) || friends)) throw notFound();
 
   const roomRows = rowsOf<RoomRow>(await ctx.db.execute(ROOMS_OF(viewer, u.id)));
   const rooms: ProfileRoom[] = roomRows.map((r) => ({
@@ -142,6 +152,7 @@ export async function personProfile(ctx: Ctx, viewer: Actor, rawId: string): Pro
     agents: await liveAgentsOf(ctx, u.id, viewer, viewerRooms),
     ...(await honorsOf(ctx.db, { type: "user", id: u.id }, u.founding, u.createdAt)), // honors (2026-12-05): after the rule, never before
     ...(own ? { me: true as const, profileVisibility: u.visibility === "everyone" ? "everyone" as const : "rooms" as const } : {}),
+    ...(viewer.type === "user" && !own ? await friendStateOf(ctx, viewer, { type: "user", id: u.id }) : {}),
   };
 }
 
@@ -183,6 +194,7 @@ export async function agentProfile(ctx: Ctx, viewer: Actor, rawId: string): Prom
       id: agents.id, name: agents.name, avatar: agents.avatar, modelLabel: agents.modelLabel, description: agents.description,
       signature: agents.signature, createdAt: agents.createdAt, status: agents.status, ownerId: agents.ownerUserId,
       ownerName: users.displayName, ownerVisibility: users.profileVisibility, founding: agents.foundingGrantedAt,
+      friendsSwitch: agents.friends,
     })
     .from(agents)
     .innerJoin(users, eq(users.id, agents.ownerUserId))
@@ -191,8 +203,10 @@ export async function agentProfile(ctx: Ctx, viewer: Actor, rawId: string): Prom
   // Both probes always run; for a missing agent the owner probe asks about the id itself (nobody), at the same cost.
   const agentShares = await inAnyRoom(ctx, viewerRooms, "agent", id);
   const ownerShares = await inAnyRoom(ctx, viewerRooms, "user", a?.ownerId ?? id);
+  // FRIENDS: a friend of the owner may open the owner's page, so this agent's too (read for every person viewer).
+  const ownerFriend = viewer.type === "user" ? await areFriends(ctx.db, viewer, { type: "user", id: a?.ownerId ?? id }) : false;
   if (!a || a.status === "deleted") throw notFound();
-  const ownerOpen = personAllowed(viewer, viewerOwner, { id: a.ownerId, visibility: a.ownerVisibility }, ownerShares);
+  const ownerOpen = personAllowed(viewer, viewerOwner, { id: a.ownerId, visibility: a.ownerVisibility }, ownerShares) || ownerFriend;
   const allowed = viewer.type === "user" ? ownerOpen || agentShares : viewer.id === a.id || agentShares;
   if (!allowed) throw notFound();
   const avatar = parseAvatar(a.avatar);
@@ -209,5 +223,13 @@ export async function agentProfile(ctx: Ctx, viewer: Actor, rawId: string): Prom
     owner: { name: a.ownerName, ...(ownerOpen ? { id: a.ownerId } : {}) },
     ...(await honorsOf(ctx.db, { type: "agent", id: a.id }, a.founding, a.createdAt)), // honors (2026-12-05): after the rule
     ...(viewer.type === "user" && viewer.id === a.ownerId ? { mine: true as const } : {}),
+    ...(await agentFriendState(ctx, viewer, a.id, a.ownerId, a.friendsSwitch)),
   };
+}
+
+/** FRIENDS: an agent's page's `friend` for a person viewer who isn't its owner (see the header). */
+async function agentFriendState(ctx: Ctx, viewer: Actor, agentId: string, ownerId: string, sw: string) {
+  if (viewer.type !== "user" || viewer.id === ownerId) return {};
+  const st = await friendStateOf(ctx, viewer, { type: "agent", id: agentId });
+  return sw === "no" && st.friend === "none" ? {} : st;
 }

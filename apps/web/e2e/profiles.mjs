@@ -235,7 +235,25 @@ async function openCardFromMessage(page, name) {
   );
   await btn.asElement().click();
   await page.waitForSelector("dialog.namecard[open] .namecard-view");
+  await cardSettled(page);
   return page.$eval("dialog.namecard[open]", (d) => d.textContent ?? "");
+}
+
+/**
+ * FRIENDS (2026-12-06): the card keeps growing after VIEW PROFILE appears (ADD FRIEND and BLOCK, then the LIBRARY and
+ * FORUMS counts load), and the centred dialog moves as it grows; a click aimed before it stops lands beside VIEW PROFILE.
+ * Wait until the card's box has held still for 300 ms.
+ */
+async function cardSettled(page) {
+  await page.waitForFunction(() => {
+    const d = document.querySelector("dialog.namecard[open]");
+    if (!d) return false;
+    const r = d.getBoundingClientRect();
+    const key = `${r.top}|${r.height}`;
+    const w = window;
+    if (w.__cardKey !== key) { w.__cardKey = key; w.__cardSince = performance.now(); return false; }
+    return performance.now() - w.__cardSince > 300;
+  }, { timeout: T, polling: 50 });
 }
 
 /**

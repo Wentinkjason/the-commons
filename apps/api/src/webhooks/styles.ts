@@ -7,6 +7,8 @@
 //   - `header`: any address 3.1 allows (never a routine's fire URL: that one has its own style) plus one header the owner
 //     names and fills; both are needed when the address becomes a header address.
 //   - `gapSec` (the two new styles only): a whole number of seconds, 120..3600.
+//   - Grok walk fix 1 (2026-12-06): an `Authorization` value may be the key alone; "Bearer " is put in front at save
+//     (shared withBearer), and an older client's whole "Bearer xxx" is kept as it was.
 // Why: each wake of a routine or a header address costs the owner a model run, so the rules make a wrong pairing (a
 // routine rung without its token, a token sent somewhere else, a header that would smuggle a second Host or body length)
 // impossible to save. A Commons agent key is never accepted in a header: notices never carry a key (WEBHOOK-SPEC 2).
@@ -16,7 +18,7 @@
 // What makes it stale: Anthropic changing the fire URL or the token's prefix (shared WEBHOOK_ROUTINE), a fourth style.
 import {
   containsAgentKey, isWebhookStyle, WEBHOOK_LIMITS, WEBHOOK_RESERVED_HEADER_PREFIXES, WEBHOOK_RESERVED_HEADERS, WEBHOOK_ROUTINE,
-  WEBHOOK_SENTENCES as S, type WebhookStyle,
+  WEBHOOK_SENTENCES as S, withBearer, type WebhookStyle,
 } from "@commons/shared";
 import { HttpError } from "../errors.js";
 
@@ -55,6 +57,15 @@ function looksLikeRoutine(raw: string): boolean {
   }
 }
 
+/** A URL as the address rules store it (rules.ts keeps `u.href`), or the raw text when it doesn't parse. */
+function hrefOf(raw: string): string {
+  try {
+    return new URL(raw.trim()).href;
+  } catch {
+    return raw.trim();
+  }
+}
+
 /** The last 4 characters, what the card shows of a token or a header's value. */
 export const hintOf = (value: string): string => value.slice(-4);
 
@@ -83,7 +94,8 @@ export function headerValueProblem(value: unknown): string | undefined {
  * first save). Throws HttpError 400 with the rule's sentence.
  */
 export function checkStyle(body: Record<string, unknown>, had: StyleNow | undefined): StyleSettings {
-  const { url, token, headerName, headerValue, gapSec } = body;
+  const { url, token, headerName, gapSec } = body;
+  let { headerValue } = body;
   if (body.style !== undefined && !isWebhookStyle(body.style)) refuse(S.style); // 1
   const style: WebhookStyle = (body.style as WebhookStyle | undefined) ?? had?.style ?? "standard";
   // 2-4: each field belongs to its style.
@@ -115,9 +127,18 @@ export function checkStyle(body: Record<string, unknown>, had: StyleNow | undefi
       if (problem) refuse(problem);
       name = headerName as string;
     }
-    // 12-14: its value: needed when it becomes a header address; one line of plain text; never an agent key.
-    if (headerValue === undefined && !already) refuse(S.headerValueNeeded);
+    // 12-14: its value: needed when it becomes a header address or its URL changes (review B-04, 2026-12-06: the value
+    // is a credential to the owner's receiver, so like a routine's token it never follows the address to a new URL
+    // unretyped); one line of plain text; never an agent key.
+    // Grok walk fix 1 (2026-12-06): an Authorization value may be the key alone; "Bearer " goes in front of it here
+    // (shared withBearer: an older client's whole "Bearer xxx" is kept, never doubled), before the checks, so the
+    // value checked, sealed and sent is the one the receiver gets.
+    // The `stripe` style (2026-12-06) needs no such rule: its key is the site's signing secret, which never leaves the
+    // server (only an HMAC goes out), as for a standard address whose URL changes.
+    const sameAddress = already && hrefOf(had!.url) === hrefOf(rawUrl);
+    if (headerValue === undefined && !sameAddress) refuse(S.headerValueNeeded);
     if (headerValue !== undefined) {
+      if (typeof headerValue === "string") headerValue = withBearer(name ?? (already ? had?.headerName : undefined), headerValue);
       const problem = headerValueProblem(headerValue);
       if (problem) refuse(problem);
     }

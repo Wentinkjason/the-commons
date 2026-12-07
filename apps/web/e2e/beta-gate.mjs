@@ -147,6 +147,16 @@ async function fillSignup(page, name, email, code) {
   await page.type('input[autocomplete="nickname"]', name);
   await page.type('input[type="email"]', email);
   await page.type('input[type="password"]', PASSWORD);
+  // The terms gate (0038, card #25) adds the birth year, the birthday question and the I-agree box when it's on
+  // (always in mock mode and production; on the dev API only with TERMS_GATE=on). Fill them when the form has them,
+  // so this check still tests the invite code and not the age box (ship 39's run caught the gap, 12/06).
+  if (await page.$('input[name="birthYear"]')) {
+    await page.click('input[name="birthYear"]', { clickCount: 3 });
+    await page.keyboard.press("Backspace");
+    await page.type('input[name="birthYear"]', "1990");
+    await page.click('input[name="hadBirthday"][value="yes"]');
+    if (!(await page.$eval('input[name="acceptTerms"]', (el) => el.checked))) await page.click('input[name="acceptTerms"]');
+  }
   await clickText(page, "button", "CREATE ACCOUNT");
 }
 

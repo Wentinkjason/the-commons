@@ -89,7 +89,8 @@ export async function countSiteNumbers(db: Db, presence: Presence, now: number):
   const week = new Date(utcDayStart(now) - 6 * DAY_MS);
   const at = new Date(now);
 
-  const [people] = await db.select({ total: int(sql`count(*)`) }).from(users);
+  // DELETE MY ACCOUNT (card #25 point 5): an erased account is nobody; it isn't counted among the people.
+  const [people] = await db.select({ total: int(sql`count(*)`) }).from(users).where(isNull(users.deletedAt));
   const signups = await db
     .select({ day: utcDay(users.createdAt), n: int(sql`count(*)`) })
     .from(users)

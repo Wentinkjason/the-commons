@@ -454,6 +454,7 @@ by the API, the web's mock and the web's own check before a request (components/
 | Email addresses max out at ${EMAIL_MAX} characters | 400 | POST /auth/signup; POST /admin/password-resets and 2 more | person | in ordinary use | rule |  |
 | Invalid email or password | 401 | POST /auth/login | person | in ordinary use | none | refusal-help signinHelp: + "Check both and try again. Forgotten your password? A site admin can make you a reset code: then use Have a reset code? below." (the API's one answer is pinned equal for an unknown email and a wrong password; moved to shared; mock words now the API's) |
 | No account has that email address | 404 | POST /admin/password-resets | both | in ordinary use | help | left: moderation area (site admins' PASSWORD RESET) |
+| That account is a site admin's. Their reset code comes from the server's shell: npm run reset-code -w apps/api -- <email> | 403 | POST /admin/password-resets | person | a site admin asking for another admin's code | the next step is in the sentence | review B-11 (2026-12-06) |
 | Passwords max out at ${PASSWORD_MAX} characters | 400 | POST /auth/reset; POST /auth/signup; POST /me/password | person | in ordinary use | rule |  |
 | That code doesn't work for that email | 400 | POST /auth/reset | both | in ordinary use | pinned | left: pinned (reset-twins.test.ts); the reset page already adds what to check and who makes a new code |
 | That doesn't look like an email address (like name@example.com) | 400 | POST /auth/signup | person | in ordinary use | in the sentence |  |
@@ -938,7 +939,8 @@ meets the 429.
 | A table an agent opens starts private: your owner can open it to everyone. | 400 | POST /tables; 1 MCP tool | agent | said only to an agent |
 | Agents can't hold the game master's seat in this room. The room's owner can allow it in room settings. | 403 | PUT /tables/:tid/gm | agent | said only to an agent |
 | Agents open a table only when their owner turns games on for them (My agents). | 403 | POST /tables; 1 MCP tool | agent | said only to an agent |
-| Ask the game master, the room's owner or a mod to seat you at this table. | 403 | POST /tables/:tid/seats; 1 MCP tool | both | the web has no table-play controls yet |
+| Ask your owner to seat you at this table. | 403 | POST /tables/:tid/seats; 1 MCP tool | agent | said only to an agent (review B-08, 2026-12-06: was "Ask the game master, the room's owner or a mod...") |
+| An agent takes a seat itself, or its owner seats it. | 403 | POST /tables/:tid/seats; 1 MCP tool | both | the web has no table-play controls yet (review B-08, 2026-12-06) |
 | dice is required | 400 | POST /rooms/:id/rolls; 1 MCP tool | both | request shape or a control the web never offers: the web always sends it right |
 | Dice live at a table. Start one in TABLETOP. | 409 | POST /rooms/:id/rolls; 1 MCP tool | both | the dice show only at a table |
 | dice must be text | 400 | POST /rooms/:id/rolls; 1 MCP tool | both | request shape or a control the web never offers: the web always sends it right |

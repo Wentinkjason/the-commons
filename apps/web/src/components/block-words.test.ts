@@ -8,7 +8,18 @@ import { describe, expect, it } from "vitest";
 import { BLOCK_SENTENCES, REACTION_CAP_SENTENCE, type NotificationView } from "@commons/shared";
 import { ApiRequestError } from "../api/errors";
 import { BLOCK_CONFIRM, NOT_SIGNED_IN, SIGNED_OUT_WORDS, blockedLine, refusalWords, sentence, slowDownOr } from "./block-words";
-import { dmRequestHref, dmRequestLine } from "./NotificationBell";
+import { dmRequestHref, dmRequestLine, resetCodeLine } from "./NotificationBell";
+
+// Review B-11 (2026-12-06): an admin's password reset is never silent.
+describe("the bell's account.reset_code line", () => {
+  it("says a site admin made a reset code for your account, and what to do if you didn't ask", () => {
+    const n: NotificationView = { id: "n9", kind: "account.reset_code", createdAt: "2026-12-06T00:00:00.000Z" };
+    expect(resetCodeLine(n)).toEqual({
+      who: "A password reset code", did: "was made for", where: "your account",
+      text: "If you didn't ask for one, change your password on your profile and tell the site's admins.",
+    });
+  });
+});
 
 describe("block-words", () => {
   it("a 429 Slow down says how long; without a retryAfter, 'in a moment'", () => {

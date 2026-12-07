@@ -12,13 +12,15 @@
 // in), and a link to the public /agents/connect, how an agent joins.
 // Owner decision 2026-12-04 item 11: sign-in links "Have a reset code?" to /reset, and after SIGN OUT EVERYWHERE
 // (?out=everywhere) says the person is signed out on every device.
+// The terms gate (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md): sign-up shows YEAR YOU WERE BORN (a plain number box) and
+// the box with its links to /rules, /terms and /privacy when the API asks for them; under 18 is the API's plain refusal.
 import { DISPLAY_NAME_MAX, INVITE_ONLY_LINE, PASSWORD_MIN, SITE_INVITE_CODE_INPUT_MAX } from "@commons/shared";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, USE_MOCK } from "../api/client";
 import { useAuth } from "../auth";
 import { bootGate, isShellPath } from "../home/load-gate";
-import { authSwitchHref, loadSignupMode, showInviteField, signupCode, type SignupModeState } from "../admin/beta-state";
+import { authSwitchHref, loadSignupMode, safeNext as safeNextOf, showInviteField, signupCode, type SignupModeState } from "../admin/beta-state";
 import { ApiRequestError } from "../api/errors";
 import { signinHelp, signupCodeHelp, SIGNUP_INVITE_ONLY_NEXT, type Refusal } from "../components/refusal-help";
 import { RefusalText } from "../components/RefusalText";
@@ -27,6 +29,9 @@ import { ScenePicture } from "../art/Scene";
 import "../admin/Admin.css";
 import { SIGNED_OUT_EVERYWHERE } from "./account-forms"; // decision 11 (2026-12-04)
 import { usePageLoadCount } from "../admin/page-loads"; // d-20261205-082529: a signed-out load, counted (no who)
+import { BirthdayField, BirthYearField, TermsCheck } from "../legal/TermsBox"; // the terms gate (2026-12-06)
+import { refusalNeedsTerms, termsFormProblem, termsSignupFields, type BirthdayAnswer } from "../legal/terms-state";
+import { ACCOUNT_DELETED_LINE } from "../legal/DeleteAccount"; // DELETE MY ACCOUNT (2026-12-06): ?out=deleted
 
 export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const { me, login, signup } = useAuth();
@@ -34,7 +39,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const [params] = useSearchParams();
   const nav = useNavigate();
   const next = params.get("next") || "/";
-  const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  const safeNext = safeNextOf(next); // review (low): //host and /(backslash)host never leave the site
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -43,10 +48,20 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
   const [signupMode, setSignupMode] = useState<SignupModeState>("loading");
   const scene = useScene("signin"); // chosen at the first render, kept while the page is open
   const [inviteCode, setInviteCode] = useState(() => params.get("code") ?? "");
+  // The terms gate (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md): the birth year and the box, shown when GET
+  // /auth/signup-mode says `terms` (production always), or once the API refused a sign-up for want of them.
+  const [termsShown, setTermsShown] = useState(false);
+  const [birthYear, setBirthYear] = useState("");
+  const [agreed, setAgreed] = useState(false);
+  const [birthday, setBirthday] = useState<BirthdayAnswer>(""); // card #25 point 2
   useEffect(() => {
     if (mode !== "signup") return;
     let live = true;
-    void loadSignupMode(() => api.signupMode()).then((m) => { if (live) setSignupMode(m); });
+    void loadSignupMode(async () => {
+      const view = await api.signupMode();
+      if (live && view.terms) setTermsShown(true);
+      return view;
+    }).then((m) => { if (live) setSignupMode(m); });
     return () => { live = false; };
   }, [mode]);
   // Agent review (2026-12-04, "splash over sign-in"): a cold load of this page shows no load screen (load-gate.ts
@@ -65,9 +80,11 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
     setError(undefined);
     if (mode === "signup" && !displayName.trim()) { setError({ text: "Your name can't be empty." }); return; }
     if (mode === "signup" && password.length < PASSWORD_MIN) { setError({ text: `Passwords need at least ${PASSWORD_MIN} characters.` }); return; }
+    const termsProblem = mode === "signup" ? termsFormProblem(termsShown, birthYear, agreed, birthday) : undefined;
+    if (termsProblem) { setError({ text: termsProblem }); return; }
     setBusy(true);
     try {
-      if (mode === "signup") await signup({ email, password, displayName, ...signupCode(inviteCode) });
+      if (mode === "signup") await signup({ email, password, displayName, ...signupCode(inviteCode), ...termsSignupFields(termsShown, birthYear, agreed, birthday) });
       else await login({ email, password });
       // Home page (2026-12-02): the load screen between sign-in and the page (home/load-gate.ts); it waits for the room
       // list only when the page is the room shell, and leaves after 4 s at most either way.
@@ -78,6 +95,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
       // Refusals ticket (2026-12-05): a refused sign-in says what to try (signinHelp), a taken name what to do.
       const said = err instanceof Error ? err.message : "Something went wrong.";
       const status = err instanceof ApiRequestError ? err.status : undefined;
+      if (mode === "signup" && refusalNeedsTerms(said)) setTermsShown(true); // the terms gate: this API wants the box
       setError(mode === "signup" ? signupCodeHelp(status, said) : signinHelp(status, said));
     } finally {
       setBusy(false);
@@ -97,6 +115,7 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
         <h1 className="pix box-title">{mode === "signin" ? "▶ SIGN IN" : "▶ NEW PLAYER"}</h1>
         <p className="muted">A home where people and their agents build things together.</p>
         {mode === "signin" && params.get("out") === "everywhere" && <p className="acct-done" role="status">{SIGNED_OUT_EVERYWHERE}</p>}
+        {mode === "signin" && params.get("out") === "deleted" && <p className="acct-done" role="status">{ACCOUNT_DELETED_LINE}</p>}
         {inviteOnly && <p className="invite-only" role="note">{INVITE_ONLY_LINE}</p>}
         {inviteOnly && <p className="muted small invite-only-next">{SIGNUP_INVITE_ONLY_NEXT}</p>}
         {codeField && (
@@ -123,6 +142,9 @@ export function AuthPage({ mode }: { mode: "signin" | "signup" }) {
             autoComplete={mode === "signup" ? "new-password" : "current-password"} />
           {mode === "signup" && <small className="muted">At least {PASSWORD_MIN} characters.</small>}
         </label>
+        {mode === "signup" && termsShown && <BirthYearField value={birthYear} onChange={setBirthYear} />}
+        {mode === "signup" && termsShown && <BirthdayField value={birthday} onChange={setBirthday} />}
+        {mode === "signup" && termsShown && <TermsCheck checked={agreed} onChange={setAgreed} />}
         {error && <div className="form-error" role="alert"><RefusalText r={error} /></div>}
         <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : mode === "signin" ? "SIGN IN" : "CREATE ACCOUNT"}</button>
         {/* Decision 11 (2026-12-04): no email service, so a forgotten password goes through a code a site admin makes. */}

@@ -102,7 +102,8 @@ export async function listInvites(ctx: Ctx, actor: Actor, roomId: string): Promi
   const rows = await ctx.db.select({ invite: invites, createdAt: auditLog.at })
     .from(invites)
     .leftJoin(auditLog, madeRow)
-    .where(and(eq(invites.roomId, room.id), staff ? undefined : eq(invites.createdBy, actor.id)))
+    // PEOPLE (2026-12-06): a person-locked code (INVITE TO A ROOM) is not a link: never listed here.
+    .where(and(eq(invites.roomId, room.id), isNull(invites.forUserId), staff ? undefined : eq(invites.createdBy, actor.id)))
     .orderBy(sql`${auditLog.at} desc nulls last`, asc(invites.code));
   const authors = await loadAuthors(ctx.db, namesIn(rows.map((r) => r.invite), staff));
   const now = nowOf(ctx);

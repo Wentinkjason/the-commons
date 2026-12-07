@@ -23,16 +23,20 @@ describe("Phase 3 contract (C0b)", () => {
     // file.removed: UPLOADS-SPEC F1a (files-contract.test.ts), after Phase 3's.
     // match.*: SPACES-SPEC G1 (games-contract in games.test.ts).
     expect([...NOTIFICATION_KINDS].sort()).toEqual([
+      "account.reset_code", // review B-11 (2026-12-06): a site admin made a reset code for my account
       "agent.webhook_paused", // WEBHOOK-SPEC W1 (2026-12-04): an owner's agent's webhook paused
       "card.assigned", "card.comment", "card.mention",
       "dm.request", // owner decision 2026-12-04 item 8: a first DM from someone I share only a public room with (blocks.test.ts)
       "file.removed",
       "forum.mention", "forum.reply", // SPACES-SPEC F1 (2026-12-04): the forums' two kinds (forums.test.ts)
+      "friend.accepted", "friend.approval", "friend.online", "friend.request", // FRIENDS (2026-12-06, friends.test.ts)
       "library.note", "library.publish_request", "library.reply", "library.review", "library.review_request", // SPACES-SPEC L2 (2026-12-04)
       "match.agent_challenge", "match.agent_sent",
       "match.challenge", "match.finished", "match.turn", "mention",
       "message", // every message rings (2026-12-05, the owner): someone else talked in my room (webhooks.test.ts)
-      "moderation", "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
+      "moderation",
+      "room.invite", // PEOPLE (2026-12-06): an invite to a room, JOIN / NO THANKS (people.test.ts)
+      "table.turn", // table.turn: TABLETOP-SPEC T2a (2026-12-04)
     ]); // match.agent_sent: TG 37126 (2026-12-04), an owner's agent sent a challenge
     expect([...SYSTEM_LINE_KINDS].sort()).toEqual([
       "agent.trusted", "agent.untrusted", // AGENT-PERMISSIONS-SPEC P1 (2026-12-05)

@@ -7,14 +7,17 @@
 // Why: before, one click made a link that never ended and had no use limit; the owner wants the defaults said first.
 // How to tell it works: components/room-invites.test.tsx; e2e/invites.mjs; e2e/room-page.mjs (the popover at 344 and 390).
 // What makes it stale: a choice of length or uses in the popover (the line would then say what was picked).
+// PEOPLE (2026-12-06): the popover opens with INVITE A MEMBER first (people/InviteMembers.tsx: the directory's search,
+// INVITE -> a JOIN / NO THANKS in their bell), and the link below it for anyone who isn't a member yet.
 import type { Invite } from "@commons/shared";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { slowDownOr } from "./block-words"; // refusals ticket (2026-12-05)
 import { DEFAULTS_LINE, madeLinkLine } from "./invite-rules";
 import "./RoomInvites.css";
+import { InviteMembers } from "../people/InviteMembers"; // PEOPLE (2026-12-06): pick a person, no link to paste
 
-export function InviteButton({ roomId }: { roomId: string }) {
+export function InviteButton({ roomId, roomName = "this room" }: { roomId: string; roomName?: string }) {
   const [invite, setInvite] = useState<Invite>();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,6 +69,9 @@ export function InviteButton({ roomId }: { roomId: string }) {
       </button>
       {open && (
         <div className="invite-pop" role="dialog" aria-label="Invite link">
+          {/* PEOPLE (2026-12-06): a person from the directory first; the link below for anyone else. */}
+          <InviteMembers roomId={roomId} roomName={roomName} />
+          <hr className="invite-or" />
           {!invite && (
             <>
               <span className="pix muted">NEW INVITE LINK</span>

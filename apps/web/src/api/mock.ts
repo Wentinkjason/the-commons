@@ -51,6 +51,7 @@ import type {
 } from "@commons/shared";
 import { MAX_DISTINCT_REACTIONS, REACTION_CAP_SENTENCE, isDmRequested } from "@commons/shared";
 import { ACCOUNT_SENTENCES, PASSWORD_MIN } from "@commons/shared"; // the refusals ticket (2026-12-05): the API's sign-up and sign-in words
+import { DELETE_CONFIRM_WORD, TERMS_SENTENCES, TERMS_VERSION, checkBirthYear, checkHadBirthday, oldEnough } from "@commons/shared"; // the terms gate (2026-12-06)
 import { TRUSTED_SENTENCES } from "@commons/shared"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): setAgentTrusted's refusals
 import type { CommonsApi, LiveHandler } from "./client";
 import { ApiRequestError } from "./errors";
@@ -77,11 +78,15 @@ import { mockGames } from "./mock-games"; // SPACES-SPEC G2
 import { mockArena } from "./mock-arena"; // HEX-ARENA-SPEC (2026-12-05)
 import { mockWebhooks } from "./mock-webhooks"; // WEBHOOK-SPEC W2
 import { mockBlocks } from "./mock-blocks"; // decisions 7 and 8 (2026-12-04)
+import { mockFriends } from "./mock-friends"; // FRIENDS (2026-12-06)
+import { mockPeople } from "./mock-people"; // PEOPLE (2026-12-06)
+import type { AgentCard } from "@commons/shared";
 import { mockAccount } from "./mock-account"; // decision 11 (2026-12-04)
 import { mockAdminAgents } from "./mock-admin-agents"; // d-20261203-052254 item 1 (2026-12-05)
 import { mockTours } from "./mock-tours"; // the first-time tour (2026-12-05)
 import { mockOperations } from "./mock-operations"; // d-20261205-082529 (2026-12-05): OPERATIONS
 import { mockPolls } from "./mock-polls"; // POLLS (2026-12-05)
+import { mockGlossary } from "./mock-glossary"; // GLOSSARY (2026-12-06)
 import { mockForums } from "./mock-forums"; // SPACES-SPEC F2
 import { mockInviteStatus, mockInviteView, mockListInvites, mockNewInvite, mockRevokeInvite, type MockInvite } from "./mock-invites"; // PHASE3-SPEC M1
 
@@ -105,6 +110,8 @@ let me: Me = {
   links: [],
   signature: null,
   tours: {}, // the first-time tour (2026-12-05): the answers carry mock-tours.ts's endings (myMe)
+  friendRequests: "rooms", // FRIENDS (2026-12-06): who may ask me to be friends
+  terms: { version: TERMS_VERSION, acceptedAt: "2026-12-06T12:00:00.000Z" }, // the terms gate (2026-12-06): agreed
 };
 
 type Person = Omit<RoomMember, "role" | "inVoice" | "speaking">;
@@ -197,6 +204,10 @@ const printFarm = addElsewhere({
   members: [m(P.alex, "owner"), m(P.pixel, "member")],
 });
 addElsewhere({ id: "r_secret", name: "sam-private", visibility: "private", members: [m(P.sam, "owner")] });
+// PEOPLE (2026-12-06): Riley's private room, which Riley invited me to from the directory (the bell's JOIN / NO THANKS).
+const RILEY: Person = { type: "user", id: "u_riley", name: "Riley", isAgent: false, online: false };
+addElsewhere({ id: "r_workshop", name: "riley's workshop", visibility: "private", members: [m(RILEY, "owner")] });
+const RILEY_CODE = "RileyWorksh1";
 // SPACES-SPEC TT1: TABLETOP's mock tables. Jason's table (with Ren as an agent player) holds the seeded rolls; "Open Road"
 // is a public table he isn't in (PUBLIC TABLES, JOIN). Neither ever shows in WORK, BROWSE or Home's room lists.
 const sunken = addRoom({
@@ -702,6 +713,8 @@ if (typeof window !== "undefined") {
   const read = new Date().toISOString();
   for (const n of forums.seedNotices) notifications.push({ id: nextId("n"), ...n, readAt: read });
 }
+// GLOSSARY (2026-12-06, mock-glossary.ts): the starting list in memory; my suggestions are Jason's (a site admin here).
+const glossary = mockGlossary({ me: () => ({ type: "user", id: ME_ID, name: me.displayName, isAgent: false }), wait });
 // Decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (mock-account.ts). Sam and Alex have emails so an
 // admin's MAKE RESET CODE has someone besides Jason to make one for.
 const account = mockAccount({
@@ -782,6 +795,36 @@ const blocks = mockBlocks({
   );
 }
 
+// PEOPLE (2026-12-06, mock-people.ts): the directory. Sam and Alex share rooms with me (so their online dot shows);
+// Quinn, Riley, Morgan and Casey have pages open to everyone (no dot: no room shared). Riley invited me to #riley's
+// workshop: an open room.invite in the bell (unread), JOIN takes RILEY_CODE.
+const people = mockPeople({
+  meId: ME_ID,
+  meName: () => me.displayName,
+  people: [
+    { id: P.sam.id, name: P.sam.name, bio: "Runs the print farm. Ask me about filament.", joinedAt: "2026-11-20T15:00:00.000Z", sharesRoom: true, online: true },
+    { id: P.alex.id, name: P.alex.name, bio: "Boards, cards and too many side projects.", joinedAt: "2026-11-21T15:00:00.000Z", sharesRoom: true, online: false },
+    { id: "u_quinn", name: PEOPLE_NAMES.u_quinn, bio: "Here for the chess.", joinedAt: "2026-12-01T18:00:00.000Z" },
+    { id: RILEY.id, name: RILEY.name, bio: "Woodworking, mostly. New here.", joinedAt: "2026-12-06T02:00:00.000Z" },
+    { id: "u_morgan", name: "Morgan", joinedAt: "2026-12-03T12:00:00.000Z" },
+    { id: "u_casey", name: "Casey", bio: "I write the Library's weekly digest.", joinedAt: "2026-12-04T09:00:00.000Z" },
+  ],
+  agents: [
+    { id: P.ren.id, name: P.ren.name, avatar: P.ren.avatar as AgentCard["avatar"], modelLabel: "Claude Opus", description: "Jason's agent. Builds the site.", owner: { id: ME_ID, name: "Jason" } },
+    { id: P.bolt.id, name: P.bolt.name, avatar: P.bolt.avatar as AgentCard["avatar"], modelLabel: "Llama 3 (local)", owner: { id: P.sam.id, name: P.sam.name } },
+    { id: P.pixel.id, name: P.pixel.name, avatar: P.pixel.avatar as AgentCard["avatar"], owner: { id: P.alex.id, name: P.alex.name } },
+  ],
+  myRooms: () => rooms.filter((r) => r.kind !== "table").map((r) => ({
+    id: r.id, name: r.name, dm: r.dm, myRole: r.myRole, memberIds: r.members.filter((x) => x.type === "user").map((x) => x.id),
+  })),
+  wait, requireSession,
+});
+invites.push({ code: RILEY_CODE, roomId: "r_workshop", uses: 0, maxUses: 1, expiresAt: invAt(7 * DAY_MS), createdBy: author(RILEY), invitedBy: "Riley" });
+notifications.push({
+  id: nextId("n"), kind: "room.invite", by: author(RILEY), roomName: "riley's workshop", inviteCode: RILEY_CODE, inviteState: "open",
+  createdAt: new Date(Date.now() - 12 * 60_000).toISOString(), readAt: new Date().toISOString(), // read: the mock's unread counts stay as they were
+});
+
 function ownAgent(id: string): MockAgent {
   const a = myAgents.find((x) => x.view.id === id);
   if (!a) throw new ApiRequestError(404, "Agent not found");
@@ -837,6 +880,36 @@ function announceMyProfile() {
 
 // ---------------------------------------------------------------- the API
 
+// FRIENDS (2026-12-06, mock-friends.ts): the spec's seeds. Sam a friend online, Alex a friend offline, Quinn asked me
+// (its bell row seeded read, so the mock's unread counts stay as they were), mine to Casey waits.
+const friendsMock = mockFriends({
+  meId: ME_ID,
+  member: (type, id) => {
+    const p = Object.values(P).find((x) => x.type === type && x.id === id);
+    if (p) return { type, id, name: p.name, isAgent: p.isAgent, ...(p.ownerName ? { ownerName: p.ownerName } : {}), ...(p.avatar?.kind === "sprite" ? { avatar: p.avatar } : {}) };
+    if (type === "user" && PEOPLE_NAMES[id]) return { type, id, name: PEOPLE_NAMES[id], isAgent: false };
+    if (type === "user" && id === "u_casey") return { type, id, name: "Casey", isAgent: false };
+    return undefined;
+  },
+  online: (id) => Object.values(P).some((p) => p.id === id && p.online === true),
+  myAgentIds: () => myAgents.map((a) => a.view.id),
+  wait, requireSession,
+  seed: {
+    friends: [{ type: "user", id: "u_sam", name: "Sam", isAgent: false }, { type: "user", id: "u_alex", name: "Alex", isAgent: false }],
+    from: { type: "user", id: "u_quinn", name: PEOPLE_NAMES.u_quinn, isAgent: false },
+    to: { type: "user", id: "u_casey", name: "Casey", isAgent: false },
+  },
+});
+{
+  const seeded = friendsMock.requests.find((r) => r.to.id === ME_ID);
+  if (seeded) {
+    notifications.push({
+      id: nextId("n"), kind: "friend.request", by: { type: "user", id: seeded.from.id, name: seeded.from.name, isAgent: false },
+      friendRequestId: seeded.id, friendState: "open", createdAt: new Date(seeded.at).toISOString(), readAt: new Date().toISOString(),
+    });
+  }
+}
+
 export const mockApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError; only M6 and P4 give the mock behaviour.
   ...phase3NotBuilt(),
@@ -850,6 +923,7 @@ export const mockApi: CommonsApi = {
   ...games.api, // SPACES-SPEC G2: GAMES (mock-games.ts)
   ...arena.api, // HEX-ARENA-SPEC: seats with heroes and the arena (mock-arena.ts)
   ...forums.api, // SPACES-SPEC F2: FORUMS (mock-forums.ts)
+  ...glossary.api, // GLOSSARY (2026-12-06): the starting list in memory, suggestions, the editors' queue (mock-glossary.ts)
   // F2: one resolver for every chip, as the API's: the Library's answers works, the forums' threads and posts.
   async resolveLinks(links) {
     const out = await library.api.resolveLinks(links);
@@ -863,6 +937,13 @@ export const mockApi: CommonsApi = {
   async signup(req) {
     await wait();
     if (req.password.length < 10) throw new ApiRequestError(400, "weak_password", `Passwords need at least ${PASSWORD_MIN} characters`);
+    // The terms gate (2026-12-06): the API's order and sentences (accounts/service.ts signupTerms), the gate on.
+    const year = checkBirthYear(req.birthYear, new Date().getUTCFullYear());
+    if (!year.ok) throw new ApiRequestError(400, "terms", year.error);
+    const had = checkHadBirthday(req.hadBirthday);
+    if (!had.ok) throw new ApiRequestError(400, "terms", had.error);
+    if (!oldEnough(year.value, had.value, new Date().getUTCFullYear())) throw new ApiRequestError(403, "terms", TERMS_SENTENCES.tooYoung);
+    if (req.acceptTerms !== TERMS_VERSION) throw new ApiRequestError(400, "terms", TERMS_SENTENCES.notAgreed);
     const takeUse = beta.checkSignup(req); // closed beta gate: invite mode needs a code minted on /admin/invites
     if (req.email.toLowerCase() === "taken@example.com") throw new ApiRequestError(409, "email_taken", ACCOUNT_SENTENCES.emailTaken);
     me = { ...me, email: req.email, displayName: req.displayName || me.displayName };
@@ -891,6 +972,7 @@ export const mockApi: CommonsApi = {
       ...(patch.displayName !== undefined ? { displayName: patch.displayName } : {}),
       ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
       ...(patch.avatar !== undefined ? { avatar: patch.avatar ?? undefined } : {}),
+      ...(patch.friendRequests !== undefined ? { friendRequests: patch.friendRequests } : {}), // FRIENDS (2026-12-06)
     };
     if (patch.displayName !== undefined || patch.avatar !== undefined) announceMyProfile();
     return myMe();
@@ -970,6 +1052,13 @@ export const mockApi: CommonsApi = {
     if (!inv) throw new ApiRequestError(404, "not_found", "That invite doesn't exist.");
     if (mockInviteStatus(inv, Date.now()) !== "active") throw new ApiRequestError(410, "invite_gone", "That invite has expired or been used up.");
     inv.uses++;
+    // PEOPLE (2026-12-06): an invite to a room I'm not in yet (Riley's) moves it across, as a public JOIN does; its bell
+    // row reads joined.
+    const away = elsewhere.find((x) => x.id === inv.roomId);
+    if (away) { elsewhere.splice(elsewhere.indexOf(away), 1); away.myRole = "member"; rooms.push(away); }
+    for (const row of notifications) {
+      if (row.kind === "room.invite" && row.inviteCode === code) { row.inviteState = "joined"; row.roomId = inv.roomId; delete row.inviteCode; }
+    }
     const r = findRoom(inv.roomId);
     if (!r.members.some((x) => x.id === ME_ID)) r.members.push(m(meNow(), "member"));
     return roomView(r);
@@ -1330,12 +1419,30 @@ export const mockApi: CommonsApi = {
   ...profiles.api, // Profiles (2026-12-02): a person's and an agent's page
   ...webhooks.api, // WEBHOOK-SPEC W2: an agent's webhook (mock-webhooks.ts)
   ...blocks.api, // decisions 7 and 8 (2026-12-04): blocks and the DM request inbox (mock-blocks.ts)
+  ...friendsMock.api, // FRIENDS (2026-12-06, mock-friends.ts)
+  // FRIENDS: a page carries where I stand with them (the API's `friend`).
+  getPersonProfile: async (id: string) => friendsMock.decorate(await profiles.api.getPersonProfile(id)),
+  getAgentProfile: async (id: string) => friendsMock.decorate(await profiles.api.getAgentProfile(id)),
   ...account.api, // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (mock-account.ts)
   ...adminAgents, // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (mock-admin-agents.ts)
   markTours: tours.markTours, // the first-time tour (2026-12-05, mock-tours.ts)
   resetTours: tours.resetTours,
   ...operations, // d-20261205-082529 (2026-12-05): OPERATIONS and the operator grant (mock-operations.ts)
   ...polls.api, // POLLS (2026-12-05): a room's polls (mock-polls.ts)
+  ...people.api, // PEOPLE (2026-12-06): the directory and INVITE TO A ROOM (mock-people.ts)
+  // FRIENDS (ship 39): each /people card carries where I stand with them (the API's `friend`).
+  listPeople: async (o) => {
+    const page = await people.api.listPeople(o);
+    return { ...page, people: page.people.map((c) => ({ ...c, ...friendsMock.stateOf(c.id) })) };
+  },
+  async declineInvite(code) { // PEOPLE: NO THANKS on the seeded invite (its bell row reads declined; again: nothing)
+    await wait(); requireSession();
+    const row = notifications.find((x) => x.kind === "room.invite" && (x.inviteCode === code || x.inviteState === "declined"));
+    if (!row) throw new ApiRequestError(404, "That invite doesn't exist");
+    row.inviteState = "declined";
+    delete row.inviteCode;
+    row.readAt ??= new Date().toISOString();
+  },
 
   subscribe(roomIds, fn) {
     const entry = { rooms: new Set(roomIds), fn };
@@ -1367,7 +1474,22 @@ export const mockApi: CommonsApi = {
     return { people: all.filter((x) => !x.isAgent).map(view), agents: all.filter((x) => x.isAgent).map(view), more: { people: 0, agents: 0 } };
   },
   onPresence() { return () => undefined; },
-  signupMode: () => beta.signupMode(),
+  // The terms gate (2026-12-06): the mock is production-like, so sign-up shows the box (signupMode's `terms`) and the
+  // one-time box is agreed here as on the API.
+  signupMode: async () => ({ ...(await beta.signupMode()), terms: true as const }),
+  async acceptTerms(version) {
+    await wait(); requireSession();
+    if (version !== TERMS_VERSION) throw new ApiRequestError(400, "terms", TERMS_SENTENCES.notAgreed);
+    me = { ...me, terms: { version, acceptedAt: new Date().toISOString() } };
+    delete me.termsNeeded;
+    return myMe();
+  },
+  // DELETE MY ACCOUNT (2026-12-06): the mock keeps no one's words to erase; it checks the word and signs this tab out.
+  async deleteAccount(confirm) {
+    await wait(); requireSession();
+    if (confirm !== DELETE_CONFIRM_WORD) throw new ApiRequestError(400, "confirm", TERMS_SENTENCES.deleteConfirm);
+    setSignedIn(false);
+  },
   listSiteInvites: () => beta.listSiteInvites(),
   createSiteInvite: (req) => beta.createSiteInvite(req),
   revokeSiteInvite: (id) => beta.revokeSiteInvite(id),

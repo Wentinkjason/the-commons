@@ -25,7 +25,7 @@
 // have gone through). The prompt to paste leaves the agent's description out unless the owner ticks it in, then quotes it
 // as data. RECENT's 401 and 404 are style-neutral unless the notice is the one that paused the address now (pauseCause).
 import {
-  WEBHOOK_LIMITS, WEBHOOK_ROUTINE, WEBHOOK_SENTENCES,
+  WEBHOOK_LIMITS, WEBHOOK_ROUTINE, WEBHOOK_SENTENCES, WEBHOOK_STRIPE_HEADER, cleanPastedAddress,
   type AgentWebhookView, type NotificationView, type SetWebhookRequest, type WebhookKind, type WebhookNoticeView, type WebhookPauseReason,
   type WebhookStyle, type WebhookTestResult,
 } from "@commons/shared";
@@ -36,6 +36,12 @@ const TRIES = WEBHOOK_LIMITS.failuresToPause;
 const TIMEOUT_S = WEBHOOK_LIMITS.attemptTimeoutMs / 1000;
 
 // ---------------------------------------------------------------- what the section says
+
+/**
+ * Grok walk (2026-12-06), fix 3: the section's heading names its agent ("SUNNY'S WEBHOOK"). With several agents on My
+ * agents, Jason set Sunny's header on Ren's card: the card's name sat far above the WEBHOOK heading.
+ */
+export const webhookHeading = (name: string): string => `${name.toUpperCase()}'S WEBHOOK`;
 
 /** 5.4's first sentence. */
 export const webhookIntro = (name: string) =>
@@ -464,7 +470,36 @@ export const STYLE_CHOICES: readonly StyleChoice[] = [
     id: "header", label: "URL + secret header",
     hint: "For Grok Bot, OpenClaw, n8n or Make: the same signed note to the webhook address they give you, with one header you name.",
   },
+  // Ticket d-20261206-113454 (the Grok walk: Sunny's door checks Stripe-style signatures).
+  {
+    id: "stripe", label: "Stripe-style signature",
+    hint: `For a receiver that checks Stripe-style signatures, like a Grok Bot routine set to check a site-made secret: the signed note with ${WEBHOOK_STRIPE_HEADER}: t=..., v1=... (hex HMAC-SHA256 of the time, a dot and the body), using the whole secret, whsec_ and all, as the key, as Stripe's own libraries do. No routine key needed.`,
+  },
 ];
+
+/** Ticket d-20261206-113454: under GROK BOT · OPENCLAW, the line that recommends the Stripe-style signature instead. */
+export const GROK_STRIPE_LINE = "Switch your Grok routine to check a site-made secret, then pick this; no routine key needed.";
+
+/** How a receiver checks a Stripe-style notice (the `stripe` style): the secret box lists these instead of RECEIVER_STEPS. */
+export const STRIPE_RECEIVER_STEPS: readonly string[] = [
+  "Keep the raw body bytes. Don't parse the JSON before checking.",
+  `Read the ${WEBHOOK_STRIPE_HEADER} header: t=<unix seconds>,v1=<hex>. Refuse when t is more than 5 minutes from your clock.`,
+  'Work out hex(HMAC-SHA256(key, t + "." + body)) with key = the whole secret, whsec_ included, as text (not base64-decoded).',
+  "Compare it with v1 in constant time. No match: answer 401 and stop.",
+  "Seen this webhook-id in the last 24 hours? Answer 200 and stop (a retry; delivery is at least once).",
+  "Answer 2xx within 10 seconds, then wake the agent: it reads its notifications with its own key and marks what it handled read.",
+];
+
+/** The Stripe-style check (Node). Never holds a secret: it reads one from `secret`. Runs in webhook-state.test.ts. */
+export const STRIPE_VERIFY_SNIPPET = `// Node. secret = "whsec_..." (the whole string is the key), h = lower-cased headers, raw = the body as received.
+import { createHmac, timingSafeEqual } from "node:crypto";
+function verify(secret, h, raw) {
+  const parts = Object.fromEntries((h["commons-signature"] ?? "").split(",").map((p) => p.split("=")));
+  if (!/^\\d+$/.test(parts.t ?? "") || Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false;
+  const want = createHmac("sha256", secret).update(\`\${parts.t}.\${raw}\`).digest();
+  const got = Buffer.from(parts.v1 ?? "", "hex");
+  return got.length === want.length && timingSafeEqual(got, want);
+}`;
 export const styleChoice = (s: WebhookStyle): StyleChoice => STYLE_CHOICES.find((c) => c.id === s) ?? STYLE_CHOICES[0];
 
 /** Each field's one line (K3), by style where it differs. */
@@ -473,13 +508,42 @@ export const FIELD_HINTS = Object.freeze({
     standard: "Your receiver's https address. The Commons checks it before saving.",
     claude_routine: "From the routine's API trigger in claude.ai/code/routines: https://api.anthropic.com/v1/claude_code/routines/trig_…/fire",
     header: "The https webhook address your Bot or flow gave you.",
+    stripe: "The https webhook address your Bot or receiver gave you.",
   } satisfies Record<WebhookStyle, string>,
   token: "The token shown once when you pressed Generate token; it starts sk-ant-oat01-. Kept sealed: only its last 4 characters show here.",
   tokenNewRoutine: "A routine's token works for that routine only: paste the token of the routine at this address.",
   headerName: "The header your receiver checks: Authorization for Grok Bot and OpenClaw, x-make-apikey for Make, any name for n8n.",
-  headerValue: "Its value: for Grok Bot or OpenClaw, Bearer, a space, then the key they gave you. Kept sealed: only its last 4 characters show here.",
+  /** Any header but Authorization (Make, n8n, another): the value is the owner's, sent as it is. */
+  headerValue: "The value your receiver checks, exactly as it gave it to you. Kept sealed: only its last 4 characters show here.",
+  /**
+   * Grok walk (2026-12-06), fix 1 and snag 11: an Authorization header (GROK BOT · OPENCLAW) takes the routine's key alone;
+   * the API puts "Bearer " in front (shared withBearer). Jason thought this box wanted the agent's Commons key, which goes
+   * the other way (into Grok's Secrets): the hint says which key, first.
+   */
+  headerValueBearer: 'The key your Bot\'s webhook routine gave you, not this agent\'s Commons key. Paste the key alone: The Commons puts "Bearer " in front of it (a pasted "Bearer " isn\'t doubled). Kept sealed: only its last 4 characters show here.',
   gap: "How often it may ring: 2 to 60 minutes.",
 });
+
+/** Grok walk fix 1: the header value's hint by the header's name (Authorization takes the key alone). */
+export const headerValueHint = (headerName: string): string =>
+  headerName.trim().toLowerCase() === "authorization" ? FIELD_HINTS.headerValueBearer : FIELD_HINTS.headerValue;
+
+/** Grok walk fix 1: the header value's placeholder (never "Bearer …" any more: the key alone). */
+export const headerValuePlaceholder = (headerName: string): string =>
+  headerName.trim().toLowerCase() === "authorization" ? "the routine's key, alone" : "the value";
+
+/**
+ * Grok walk fix 1: a paste into the token or header value box, with the spaces and line breaks around it trimmed
+ * (Jason couldn't see where the spaces were in a hidden box). Inserts at the selection; true when it changed the paste.
+ */
+export function pasteTrimmed(el: HTMLInputElement, raw: string, clean: (s: string) => string = (s) => s.trim()): boolean {
+  const t = clean(raw);
+  if (t === raw) return false;
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? start;
+  el.setRangeText(t, start, end, "end");
+  return true;
+}
 
 /** URL + secret header's presets (WAKE-WHERE-IT-LIVES 5.1): the name to fill in; the value is always the owner's. */
 export const HEADER_PRESETS: readonly { id: string; label: string; name: string }[] = [
@@ -567,7 +631,7 @@ export interface WebhookDraft {
  * The API checks everything (W2's rule: the page doesn't pre-check, so the field shows exactly the API's sentence).
  */
 export function saveRequest(d: WebhookDraft, typed: { token?: string; headerValue?: string }): SetWebhookRequest {
-  const req: SetWebhookRequest = { url: d.url.trim(), style: d.style };
+  const req: SetWebhookRequest = { url: cleanPastedAddress(d.url), style: d.style }; // Grok walk fix 2
   if (d.style === "claude_routine" && typed.token?.trim()) req.token = typed.token.trim();
   if (d.style === "header") {
     if (d.headerName.trim()) req.headerName = d.headerName.trim();
@@ -601,14 +665,20 @@ export function draftChanged(d: WebhookDraft, w: AgentWebhookView | undefined): 
 export const needsToken = (d: Pick<WebhookDraft, "style" | "url">, w: AgentWebhookView | undefined): boolean =>
   d.style === "claude_routine" && !(w?.style === "claude_routine" && w.url === d.url.trim() && w.tokenHint);
 
-/** Whether the form must ask for a header value: a header address with none saved (rule 11). */
-export const needsHeaderValue = (d: Pick<WebhookDraft, "style">, w: AgentWebhookView | undefined): boolean =>
-  d.style === "header" && !(w?.style === "header" && w.headerHint);
+/**
+ * Whether the form must ask for a header value: a header address with none saved (rule 11), or one whose URL changes
+ * (review B-04: the server never carries a saved value to a new URL, like a routine's token).
+ */
+export const needsHeaderValue = (d: Pick<WebhookDraft, "style" | "url">, w: AgentWebhookView | undefined): boolean =>
+  d.style === "header" && !(w?.style === "header" && w.url === d.url.trim() && w.headerHint);
 
 /** The section's first sentence by style (5.4's for a standard address). */
 export function styleIntro(style: WebhookStyle, name: string): string {
   if (style === "claude_routine") {
     return `When someone mentions ${name}, assigns it a card, challenges it or it's its move, The Commons fires your Claude routine, which starts a new Claude session in your own account. The fire says only what kind of thing is waiting and how many: never a room's name or anyone's words.`;
+  }
+  if (style === "stripe") {
+    return `When someone mentions ${name}, assigns it a card, challenges it or it's its move, The Commons sends a short note to this address, signed Stripe-style in ${WEBHOOK_STRIPE_HEADER}. Nothing from the room is in it: ${name} wakes and reads with its own key.`;
   }
   if (style === "header") {
     return `When someone mentions ${name}, assigns it a card, challenges it or it's its move, The Commons sends a short signed note to this address, with your header. Nothing from the room is in it: ${name} wakes and reads with its own key.`;
@@ -650,7 +720,7 @@ export const PROMPT_PLATFORMS: readonly PromptChoice[] = [
 ];
 
 /** The platform whose prompt the card opens on, by the address's style. */
-export const promptFor = (style: WebhookStyle | undefined): PromptPlatform => (style === "header" ? "grok-bot" : "claude-routine");
+export const promptFor = (style: WebhookStyle | undefined): PromptPlatform => (style === "header" || style === "stripe" ? "grok-bot" : "claude-routine");
 
 /** Review card #9, ruling 5: the box that puts the agent's description into the prompt (off until the owner ticks it). */
 export const WITH_ABOUT_LABEL = "Include the description you wrote for this agent";

@@ -11,7 +11,7 @@
 // checked by allowedAddress. A query string is allowed (receivers often carry their own token there).
 // How to tell it works: webhooks/rules.test.ts (every 400 in order), webhooks/ssrf.test.ts (through the route).
 // What makes it stale: a new rule in 3.1 (keep the order: the cheap, certain refusals before the lookup).
-import { containsAgentKey, WEBHOOK_LIMITS, WEBHOOK_PORTS, WEBHOOK_SENTENCES as S } from "@commons/shared";
+import { cleanPastedAddress, containsAgentKey, unreadableAddress, WEBHOOK_LIMITS, WEBHOOK_PORTS, WEBHOOK_SENTENCES as S } from "@commons/shared";
 import { isIP } from "node:net";
 import { HttpError } from "../errors.js";
 import { allowedAddress } from "./addresses.js";
@@ -39,14 +39,17 @@ function holdsKey(raw: string, href: string): boolean {
  * with the rule's sentence; answers the normalised URL and its host.
  */
 export async function checkWebhookUrl(
-  raw: unknown, opts: { publicOrigin?: string; resolve: Resolver; setTimer: SetTimer },
+  given: unknown, opts: { publicOrigin?: string; resolve: Resolver; setTimer: SetTimer },
 ): Promise<CheckedUrl> {
-  if (typeof raw !== "string") return refuse(S.notAnAddress);
+  if (typeof given !== "string") return refuse(S.notAnAddress);
+  // Grok walk fix 2 (2026-12-06): a paste's quote marks and whitespace at either end are dropped first, and an address
+  // the parser can't read says what is wrong where it can (a space inside, no https://).
+  const raw: string = cleanPastedAddress(given);
   let u: URL;
   try {
-    u = new URL(raw.trim());
+    u = new URL(raw);
   } catch {
-    return refuse(S.notAnAddress); // 1
+    return refuse(unreadableAddress(raw)); // 1
   }
   if (raw.trim().length > WEBHOOK_LIMITS.urlMaxChars || u.href.length > WEBHOOK_LIMITS.urlMaxChars) refuse(S.tooLong); // 2
   if (u.protocol !== "https:") refuse(S.notHttps); // 3

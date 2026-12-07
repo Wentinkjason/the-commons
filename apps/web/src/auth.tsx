@@ -15,6 +15,8 @@ import { api } from "./api/client";
 import { firstMe, recheckSession, signIn, signOut, watchSessionEnd, type SessionWatch } from "./api/session";
 import { ErrorPage } from "./home/ErrorPage"; // outside review 2026-12-02, M26: a boot with no answer
 import { currentAppFiles, endAppFiles } from "./attach/app-files";
+import { TermsGate } from "./legal/TermsGate"; // the terms gate (2026-12-06): the existing member's one-time box
+import { termsGateShown } from "./legal/terms-state";
 
 interface AuthState {
   me?: Me;
@@ -43,6 +45,13 @@ interface AuthState {
    * still the person `forId` names (a late answer after a sign-out changes nothing).
    */
   setTours: (forId: string, tours: ToursSeen) => void;
+  /** The terms gate (2026-12-06): the one-time box agreed (POST /me/terms); `me` becomes the answer (no termsNeeded). */
+  acceptTerms: (version: string) => Promise<void>;
+  /**
+   * DELETE MY ACCOUNT (2026-12-06): POST /me/delete, then this tab signs out exactly as logout does (uploads, drafts and
+   * remembered state forgotten). Throws the API's refusal and changes nothing then.
+   */
+  deleteAccount: (confirm: string) => Promise<void>;
 }
 
 const Ctx = createContext<AuthState | null>(null);
@@ -101,7 +110,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setTours = useCallback((forId: string, tours: ToursSeen) => {
     if (meRef.current?.id === forId) setMe({ ...meRef.current, tours });
   }, [setMe]);
-  return <Ctx.Provider value={{ me, ready, login, signup, logout, logoutEverywhere, updateMe, refreshMe, recheckMe, bootError, retryBoot, setTours }}>{children}</Ctx.Provider>;
+  const acceptTerms = useCallback(async (version: string) => setMe(await api.acceptTerms(version)), [setMe]);
+  const deleteAccount = useCallback(async (confirm: string) => {
+    await signOut({ logout: () => api.deleteAccount(confirm) }, watch, setMe);
+    await endAppFiles(0);
+  }, [watch, setMe]);
+  return <Ctx.Provider value={{ me, ready, login, signup, logout, logoutEverywhere, updateMe, refreshMe, recheckMe, bootError, retryBoot, setTours, acceptTerms, deleteAccount }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthState {
@@ -120,5 +134,8 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   // M26: the server didn't say whether I'm signed in: say so and offer to try again, never the sign-in page.
   if (!me && bootError) return <ErrorPage kind="load" detail={bootError} onRetry={retryBoot} />;
   if (!me) return <Navigate to={`/signin?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
+  // The terms gate (2026-12-06): a member who hasn't agreed to the current terms meets the one-time box on every
+  // signed-in page until they do (the three pages it links to are public routes, outside RequireAuth).
+  if (termsGateShown(me)) return <TermsGate />;
   return <>{children}</>;
 }

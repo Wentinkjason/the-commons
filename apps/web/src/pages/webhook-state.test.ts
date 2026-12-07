@@ -18,7 +18,7 @@ import {
 import { ApiRequestError, SERVER_AWAY, TIMED_OUT, UNREADABLE } from "../api/errors";
 import {
   CLEAR_ASK, FIELD_HINTS, HEADER_PRESETS, PROMPT_PLATFORMS, RECEIVER_STEPS, ROTATE_SECRET_ASK, SECRET_SHAPE, STYLE_CHOICES, VERIFY_SNIPPET,
-  WAKE_LINE,
+  WAKE_LINE, GROK_STRIPE_LINE, STRIPE_RECEIVER_STEPS, STRIPE_VERIFY_SNIPPET,
   costLine, draftChanged, failingSince, fieldOf, gapMinutesText, gapSecOf, kindWords, needsHeaderValue, needsToken, noAnswer, noticeRow, pauseCause,
   pauseReasonWords, promptFor, reasonWords, saveRequest, savedLine, sessionLink, skipWords, stateLine, styleIntro, styleWhoSees, testLine, wakePrompt,
   webhookActionError, webhookIntro, webhookPausedLine, webhookTimes, webhookWhoSees, withholdSecrets, type WebhookDraft, type WebhookTimes,
@@ -218,10 +218,37 @@ const ROUTINE_URL = "https://api.anthropic.com/v1/claude_code/routines/trig_juno
 const draft = (o: Partial<WebhookDraft> = {}): WebhookDraft => ({ style: "standard", url: "", headerName: "", gapMin: "5", tokenTyped: false, valueTyped: false, ...o });
 const routineHook = (o: Partial<AgentWebhookView> = {}) => hook({ url: ROUTINE_URL, host: "api.anthropic.com", style: "claude_routine", gapSec: 300, tokenHint: "WXYZ", ...o });
 
+describe("ticket d-20261206-113454: the Stripe-style snippet runs", () => {
+  it("accepts a fresh Commons-Signature made with the whole whsec_ string, and refuses a changed body, an old time or the wrong key", async () => {
+    const { createHmac, timingSafeEqual } = await import("node:crypto");
+    const verify = new Function("createHmac", "timingSafeEqual", "Buffer", `${STRIPE_VERIFY_SNIPPET.replace(/^import .*$/m, "")}\nreturn verify;`)(
+      createHmac, timingSafeEqual, Buffer,
+    ) as (secret: string, h: Record<string, string>, raw: string) => boolean;
+    const secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw/BwQUiNgTPk=";
+    const raw = '{"type":"ping"}';
+    const sign = (t: number, key = secret, body = raw) => `t=${t},v1=${createHmac("sha256", key).update(`${t}.${body}`).digest("hex")}`;
+    const now = Math.floor(Date.now() / 1000);
+    expect(verify(secret, { "commons-signature": sign(now) }, raw)).toBe(true);
+    expect(verify(secret, { "commons-signature": sign(now) }, `${raw} `)).toBe(false);
+    expect(verify(secret, { "commons-signature": sign(now - 3600) }, raw)).toBe(false);
+    expect(verify(secret, { "commons-signature": sign(now, secret.slice(6)) }, raw)).toBe(false);
+    expect(verify(secret, {}, raw)).toBe(false);
+  });
+});
+
 describe("K3: the style choice and each field's line", () => {
-  it("three styles, in WEBHOOK_STYLES' order, each with a label and one line for a person; each field has its hint", () => {
+  it("four styles (Stripe-style since 2026-12-06), in WEBHOOK_STYLES' order, each with a label and one line for a person; each field has its hint", () => {
     expect(STYLE_CHOICES.map((c) => c.id)).toEqual([...WEBHOOK_STYLES]);
-    expect(STYLE_CHOICES.map((c) => c.label)).toEqual(["Standard webhook", "Claude routine", "URL + secret header"]);
+    expect(STYLE_CHOICES.map((c) => c.label)).toEqual(["Standard webhook", "Claude routine", "URL + secret header", "Stripe-style signature"]);
+    // The key, said plainly on the card: the whole whsec_ string, as Stripe's own libraries use theirs.
+    expect(STYLE_CHOICES[3].hint).toContain("Commons-Signature: t=..., v1=...");
+    expect(STYLE_CHOICES[3].hint).toContain("the whole secret, whsec_ and all, as the key");
+    expect(FIELD_HINTS.url.stripe).toContain("https");
+    expect(STRIPE_RECEIVER_STEPS.join(" ")).toContain("HMAC-SHA256");
+    expect(STRIPE_VERIFY_SNIPPET).toContain('createHmac("sha256", secret)');
+    expect(STRIPE_VERIFY_SNIPPET).toContain('h["commons-signature"]');
+    expect(GROK_STRIPE_LINE).toBe("Switch your Grok routine to check a site-made secret, then pick this; no routine key needed.");
+    expect(promptFor("stripe")).toBe("grok-bot");
     for (const c of STYLE_CHOICES) expect(c.hint.length, c.id).toBeGreaterThan(40);
     expect(STYLE_CHOICES[2].hint).toMatch(/Grok Bot, OpenClaw, n8n or Make/);
     expect(FIELD_HINTS.url.claude_routine).toContain("claude.ai/code/routines");
@@ -297,7 +324,10 @@ describe("K3: what SAVE sends, and when it may", () => {
     expect(needsToken(draft({ style: "claude_routine", url: ROUTINE_URL }), hook({}))).toBe(true);
     expect(needsToken(draft({ style: "claude_routine", url: ROUTINE_URL }), undefined)).toBe(true);
     expect(needsToken(draft({ style: "standard", url: ROUTINE_URL }), undefined)).toBe(false);
-    expect(needsHeaderValue(draft({ style: "header" }), hook({ style: "header", headerName: "A", headerHint: "1234" }))).toBe(false);
+    const hh = hook({ style: "header", headerName: "A", headerHint: "1234" });
+    expect(needsHeaderValue(draft({ style: "header", url: hh.url }), hh)).toBe(false);
+    // Review B-04: a new URL asks for the value again (the server refuses to carry it to another address).
+    expect(needsHeaderValue(draft({ style: "header", url: "https://other.example.com/hook" }), hh)).toBe(true);
     expect(needsHeaderValue(draft({ style: "header" }), r)).toBe(true);
   });
 });

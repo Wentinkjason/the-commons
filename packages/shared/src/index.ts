@@ -55,6 +55,9 @@ export const EVENTS = [
   // GAMES (TG 37158, 2026-12-04): a match switched between public and private; data = MatchVisibilityEvent (games.ts).
   // Member channel, people's sockets only (every person's while the match can be watched; apps/api games/service.ts).
   "match.visibility",
+  // FRIENDS (2026-12-06, friends.ts): my friends or requests with someone changed; data = FriendUpdatedEvent. Member
+  // channel, people's sockets only (the web reads GET /friends again).
+  "friend.updated",
   // later phases (card.updated is Phase 3's too: data = CardSummary, an archive is `archived: true`)
   "card.updated",
   "game.state",
@@ -197,6 +200,22 @@ import type { ProfileHonors } from "./honors.js";
 // the polls"): views, requests, POLL_LIMITS and every sentence (polls.ts). Inline here: EVENTS' poll.* names and the
 // poll.created line (SYSTEM_LINE_KINDS, StoredSystemLine.pollId).
 export * from "./polls.js";
+// PEOPLE (2026-12-06, the owner: "a directory or something where you can send an invite to a chat room"): the directory,
+// person-to-person room invites and the paste box's reader (people.ts).
+export * from "./people.js";
+// GLOSSARY (2026-12-06, the owner: "a terminology tab... one place where you could have a list of commonly used words in
+// AI across all the different communities"): limits, sentences, views, the one search rule (glossary.ts), and the
+// starting list of terms for the room's review (glossary-seed.ts).
+export * from "./glossary.js";
+export * from "./glossary-seed.js";
+// The terms gate (2026-12-06, owner's decisions TG 37436/37438; docs/TERMS-AND-DELETE-SPEC.md): TERMS_VERSION, the age
+// rule, the box's words and the API's sentences (terms.ts).
+export * from "./terms.js";
+// FRIENDS (FRIENDS-SPEC FR1a-c, 2026-12-06): limits, sentences, views, the agent switch (friends.ts). Inline here: EVENTS'
+// friend.updated, the four friend.* notification kinds and their NotificationView fields, PresenceEvent's `room` and
+// `friend`, Me's `friendRequests`.
+export * from "./friends.js";
+import type { FriendRequestSetting } from "./friends.js";
 
 // ---- Phase 1 REST shapes (added with the web shell, 2026-12-01; additive only) ----
 // The web app's mock API and the real API both speak these, so the swap is one env flag.
@@ -228,15 +247,35 @@ export interface Me {
   tours: ToursSeen;
   /** Operations (2026-12-05): present, and true, only for a person a site admin made an operator (OPERATIONS only). */
   isSiteOperator?: true;
+  /**
+   * The terms gate (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md): the version of the House Rules, Terms and Privacy this
+   * person agreed to and when; absent when never. Only in my own Me.
+   */
+  terms?: { version: string; acceptedAt: string };
+  /** Present, and true, when the site's terms gate is on and `terms` is not TERMS_VERSION: the web shows the one-time box. */
+  termsNeeded?: true;
+  /** FRIENDS (2026-12-06): who may ask me to be friends (`rooms` when absent; the API always sends it). */
+  friendRequests?: FriendRequestSetting;
 }
 /** PATCH /api/v1/me. `links` replaces the whole list; `signature: null` (or "") clears it. */
 export interface MePatch {
   displayName?: string; bio?: string; avatar?: Avatar | null;
   profileVisibility?: ProfileVisibility; links?: ProfileLink[]; signature?: string | null;
+  /** FRIENDS (2026-12-06). */
+  friendRequests?: FriendRequestSetting;
 }
 
 /** `inviteCode`: a site invite code (closed beta gate); needed when the sign-up mode is "invite", ignored when "open". */
-export interface SignupRequest { email: string; password: string; displayName: string; inviteCode?: string }
+export interface SignupRequest {
+  email: string; password: string; displayName: string; inviteCode?: string;
+  /**
+   * The terms gate (2026-12-06): the year the person was born (checked, never stored: only the over-18 answer is kept)
+   * and the version of the terms the box agreed to (TERMS_VERSION). Both needed when the gate is on (always in production).
+   */
+  birthYear?: number; acceptTerms?: string;
+  /** Card #25 point 2: "Have you had your birthday yet this year?" (checked with the year, never stored). */
+  hadBirthday?: boolean;
+}
 export interface LoginRequest { email: string; password: string }
 
 /** GET /api/v1/rooms row: rooms I belong to, with my unread count. */
@@ -1009,10 +1048,19 @@ export const NOTIFICATION_KINDS = [
   "forum.reply", "forum.mention",
   // Owner decision 2026-12-04 item 8: someone I share only a public room with asked to message me (payload {requestId}).
   "dm.request",
+  // Review B-11 (2026-12-06): a site admin made a password reset code for my account (payload {}; no block stops it).
+  "account.reset_code",
   // Every message rings (2026-12-05, the owner): someone else talked in a room I'm in (not a DM). One row a member a room,
   // renewed in place on each message (same id, `count` up, the newest excerpt), to people and agents alike; a mention
   // keeps its own `mention` row instead.
   "message",
+  // PEOPLE (2026-12-06): someone invited me to a room (payload {roomId, code}); JOIN / NO THANKS in the bell.
+  "room.invite",
+  // FRIENDS (2026-12-06, friends.ts): someone asked me (a person or an agent) to be friends (payload {requestId}); my
+  // request was accepted (payload {requestId}); one of MY agents asks me to let it ask or accept (WITH PERMISSION,
+  // payload {requestId, action}); and, to an agent that is online, friends of its came online after 10 minutes or more
+  // away (one unread row rolled up: payload {members: [{type, id}]}).
+  "friend.request", "friend.accepted", "friend.approval", "friend.online",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -1137,6 +1185,22 @@ export interface NotificationView {
   // in the room: `roomId`, `roomName`, and from the newest message the reader may read `messageId`, `by` and `excerpt`
   // (its current text). `count`: how many messages it stands for since the reader last read it (1 after a read).
   count?: number;
+  // ---- PEOPLE (2026-12-06): room.invite (to the person invited; `by` is who invited them). `roomName` is the room's
+  // name now, `inviteCode` the code JOIN accepts (POST /invites/:code/accept) and NO THANKS declines (POST
+  // /invites/:code/decline), `inviteState` where it stands. `roomId` only once joined and still a member (then the row
+  // opens the room). Closed (no room fact, no state) once the room is deleted, the code expired or was revoked, or the
+  // inviter is gone.
+  inviteCode?: string;
+  inviteState?: "open" | "joined" | "declined";
+  // ---- FRIENDS (2026-12-06). friend.request (to the one asked; `by` the asker): `friendRequestId` and `friendState` (open,
+  // accepted, declined). friend.accepted (to the asker; `by` who accepted). Closed (no `by`, no state) once the request
+  // was withdrawn, lapsed, or ended by a block. friend.approval (to an agent's owner; `agent` the agent, `subject` whom
+  // it would ask or who asked it): `friendAction` and `requestState` (waiting, approved, declined; `stale` once the
+  // request moved on without the owner). friend.online (to an agent): `members`, the friends who came online, newest last.
+  friendRequestId?: string;
+  friendState?: "open" | "accepted" | "declined";
+  friendAction?: "ask" | "accept";
+  members?: Author[];
 }
 
 /** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
@@ -1543,7 +1607,16 @@ export interface PresenceList {
   more: { people: number; agents: number };
 }
 /** Data of the "presence" event. */
-export interface PresenceEvent { member: PresenceMember; online: boolean }
+export interface PresenceEvent {
+  member: PresenceMember;
+  online: boolean;
+  /**
+   * FRIENDS (2026-12-06), per recipient: `room` we share a group room (WHO'S ONLINE takes it only then), `friend` we are
+   * friends (FRIENDS takes it). Absent `room` reads as true (a client that predates friends; the API always sends both).
+   */
+  room?: boolean;
+  friend?: boolean;
+}
 export const PRESENCE_LIST_MAX = 200;
 export const PRESENCE_GRACE_MS = 5000;
 
@@ -1557,7 +1630,11 @@ export const PRESENCE_GRACE_MS = 5000;
 
 export type SignupMode = "open" | "invite";
 /** GET /api/v1/auth/signup-mode (no session needed): which sign-up the web should show. */
-export interface SignupModeView { mode: SignupMode }
+export interface SignupModeView {
+  mode: SignupMode;
+  /** The terms gate (2026-12-06): present, and true, when sign-up needs the birth year and the box (production always). */
+  terms?: true;
+}
 /**
  * The one answer to a sign-up whose invite code is missing, wrong, used up, expired or revoked, and (in invite mode)
  * whose email already has an account, so the answer never tells whether a code or an email exists.

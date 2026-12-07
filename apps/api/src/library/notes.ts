@@ -54,6 +54,7 @@ import { isBlankText, refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { limitKey, type Slot } from "../core/limits.js";
 import { addressMembers } from "../notifications/write.js";
+import { canNotify } from "../notifications/can-notify.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
 import { inAnyRoom, viewerGroupRooms } from "../profiles/service.js";
 import { canReadWork, isAuthorSide, versionStatus, workStatus, type MemberRow, type VersionRow, type WorkForReader, type WorkRow } from "./access.js";
@@ -777,7 +778,10 @@ export async function askForReview(ctx: Ctx, actor: Actor, wid: string, req: Ask
       ? await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, member.id)).limit(1)
       : await ctx.db.select({ id: agents.id }).from(agents).where(and(eq(agents.id, member.id), sql`${agents.status} <> 'deleted'`)).limit(1)
     : [];
-  if (!shares || !alive) throw new HttpError(404, S.memberNotFound);
+  // Review B-16 (2026-12-06): someone who blocked the asker (or whose owner did) reads as nobody, as an assignment does
+  // (boards/assignees.ts): asked for every id, so a block costs what a stranger costs. The one writer asks again below.
+  const reachable = await canNotify(ctx.db, actor, member, "library.review_request");
+  if (!shares || !alive || !reachable) throw new HttpError(404, S.memberNotFound);
   // MOD-CONTROLS-SPEC (the coordinator's decision at the merge, 2026-12-05): a request to a member of a room I'm muted in
   // is speech into that room: 403 in the mute's words. Asked only after the 404 above, so an id that names nobody (or
   // nobody I share a room with) reads exactly what it read before; again under the rooms' KEY SHARE in the write.
@@ -808,7 +812,8 @@ export async function askForReview(ctx: Ctx, actor: Actor, wid: string, req: Ask
       const [row] = await tx.insert(workReviewRequests).values({
         workId: w.id, version: v.n, askedBy: actor.id, memberType: member.type, memberId: member.id, createdAt: stamp(ctx),
       }).returning();
-      const { created } = await addressMembers(tx, ctx, actor, [member], { kind: "library.review_request", payload: { workId: w.id, requestId: row.id } });
+      const { written, created } = await addressMembers(tx, ctx, actor, [member], { kind: "library.review_request", payload: { workId: w.id, requestId: row.id } });
+      if (!written.length) throw new HttpError(404, S.memberNotFound); // a block that committed since the check: nothing is written
       await audit(tx, ctx, actor, "work.review_request", meta, undefined, target(w));
       return { row, created };
     });

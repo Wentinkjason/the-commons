@@ -106,6 +106,9 @@ const operations = {
 const app = buildApp({
   db: pg as unknown as Db, signupMode, clock, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined,
   operations,
+  // The terms gate (2026-12-06): on in production always (server.ts); here only with TERMS_GATE=on, so the browser checks
+  // written before it keep signing up as they do (e2e/terms-and-delete.mjs turns it on).
+  termsGate: process.env.TERMS_GATE === "on",
 });
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";

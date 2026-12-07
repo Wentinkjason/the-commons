@@ -88,7 +88,10 @@ describe("the spine", () => {
     const forums = links.find((a) => a.getAttribute("aria-label") === "Forums")!;
     expect(forums.getAttribute("href")).toBe("/forums");
     expect(forums.getAttribute("aria-current")).toBeNull();
-    expect(links.map((a) => a.dataset.space).filter(Boolean)).toEqual(["work", "library", "forums", "tables", "games"]);
+    // GLOSSARY (2026-12-06): after FORUMS, beside the other places people read.
+    const glossary = links.find((a) => a.getAttribute("aria-label") === "Glossary")!;
+    expect(glossary.getAttribute("href")).toBe("/glossary");
+    expect(links.map((a) => a.dataset.space).filter(Boolean)).toEqual(["work", "library", "forums", "glossary", "tables", "games", "people"]); // PEOPLE (2026-12-06)
     expect(errors).toEqual([]);
   });
 

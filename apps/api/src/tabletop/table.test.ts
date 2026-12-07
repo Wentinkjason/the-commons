@@ -217,19 +217,39 @@ describe("seats", () => {
     expect((await ok(s.p.req("PATCH", `tables/${s.tid}/seats/me`, { characterName: fine }))).seats[0].characterName).toBe(fine);
   });
 
-  it("the GM, the owner or a mod seat a member (a person or an agent); a member can't; not a member, a muted agent", async () => {
+  it("review B-08: an agent is seated only by itself or its owner (never by a GM or mod who isn't), so no one can make another's agent a player whose turns wake it; the room's owner or a mod takes the GM seat back in one step", async () => {
+    const s = await tableScene(app);
+    const pBot = await agentAt(app, s.p, s.roomId, { scope: "full" }, s.o);
+    const oBot = await agentAt(app, s.o, s.roomId, { scope: "full" });
+    // A plain member takes the empty GM seat: still nobody else's agent.
+    await ok(s.p.req("PUT", `tables/${s.tid}/gm`, {}));
+    await refused(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: oBot.agent.id } }), 403, S.seatAgentOwner);
+    await refused(s.m.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: pBot.agent.id } }), 403, S.seatAgentOwner);
+    await refused(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Bolt", member: { type: "agent", id: pBot.agent.id } }), 403, S.seatAgentOwner);
+    // Its owner seats it (a GM or not); persons are still the managers' to seat.
+    await ok(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip", member: { type: "agent", id: pBot.agent.id } }), 201);
+    await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Oak", member: { type: "agent", id: oBot.agent.id } }), 201);
+    await ok(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Mod", member: { type: "user", id: s.m.id } }), 201);
+    // The room's owner takes the GM seat back in one step; a plain member still can't.
+    const back = await ok(s.o.req("PUT", `tables/${s.tid}/gm`, {}));
+    expect(back.gm).toMatchObject({ type: "user", id: s.o.id });
+    await refused(s.p.req("PUT", `tables/${s.tid}/gm`, {}), 409, S.gmTaken);
+  });
+
+  it("the GM, the owner or a mod seat a person, an agent's owner seats it (review B-08); a member can't seat a person; not a member, a muted agent", async () => {
     const s = await tableScene(app);
     const a = await agentAt(app, s.p, s.roomId);
     const muted = await agentAt(app, s.p, s.roomId, { muted: true }, s.o);
     await refused(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip", member: { type: "user", id: s.m.id } }), 403, S.seatOthers);
-    await ok(s.m.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip", member: { type: "agent", id: a.agent.id } }), 201);
-    await refused(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip", member: { type: "agent", id: a.agent.id } }), 409, S.theyreSeated);
+    await refused(s.m.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip", member: { type: "agent", id: a.agent.id } }), 403, S.seatAgentOwner);
+    await ok(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip", member: { type: "agent", id: a.agent.id } }), 201);
+    await refused(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Pip", member: { type: "agent", id: a.agent.id } }), 409, S.theyreSeated);
     await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara", member: { type: "user", id: s.p.id.toUpperCase() } }), 201);
     await refused(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Out", member: { type: "user", id: s.x.id } }), 400, S.notInRoom);
     await refused(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Out", member: { type: "agent", id: "11111111-1111-4111-8111-111111111111" } }), 400, S.notInRoom);
     await refused(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Out", member: { type: "robot", id: s.x.id } }), 400, S.notInRoom);
     await refused(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Out", member: "me" }), 400, S.notInRoom);
-    await refused(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Hush", member: { type: "agent", id: muted.agent.id } }), 403, MUTED);
+    await refused(s.p.req("POST", `tables/${s.tid}/seats`, { characterName: "Hush", member: { type: "agent", id: muted.agent.id } }), 403, MUTED);
     // The GM (a member, not a mod) seats someone too.
     await ok(s.g.req("POST", `tables/${s.tid}/seats`, { characterName: "Wren" }), 201);
     const gmRoom = await tableScene(app);
@@ -275,11 +295,12 @@ describe("the game master's seat", () => {
     const took = await ok(s.p.req("PUT", `tables/${s.tid}/gm`, {}));
     expect(took.gm).toEqual({ type: "user", id: s.p.id });
     expect((await ok(s.p.req("PUT", `tables/${s.tid}/gm`, {}))).rev).toBe(took.rev); // mine already: nothing written
-    await refused(s.m.req("PUT", `tables/${s.tid}/gm`, {}), 409, S.gmTaken);
-    await refused(s.o.req("PUT", `tables/${s.tid}/gm`, { to: { type: "user", id: s.o.id } }), 409, S.gmTaken); // taking, not giving
     const q = await person(app, uniqueName("Member"));
     const inv = (await s.o.req("POST", `rooms/${s.roomId}/invites`, {})).json().code as string;
     await ok(q.req("POST", `invites/${inv}/accept`));
+    // Held: 409 to a member (review B-08: the room's owner or a mod takes it back in one step, its own test above).
+    await refused(q.req("PUT", `tables/${s.tid}/gm`, {}), 409, S.gmTaken);
+    await refused(q.req("PUT", `tables/${s.tid}/gm`, { to: { type: "user", id: q.id } }), 409, S.gmTaken); // taking, not giving
     await refused(q.req("PUT", `tables/${s.tid}/gm`, { to: { type: "user", id: s.m.id } }), 403, S.handOver);
     const handed = await ok(s.p.req("PUT", `tables/${s.tid}/gm`, { to: { type: "user", id: q.id } }));
     expect(handed.gm).toEqual({ type: "user", id: q.id });

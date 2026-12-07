@@ -20,7 +20,8 @@ import { and, eq } from "drizzle-orm";
 import {
   ACCOUNT_SENTENCES, BIO_MAX, DISPLAY_NAME_MAX, EMAIL_MAX, INVITE_CODE_INVALID, PASSWORD_MAX, PASSWORD_MIN, PROFILE_VISIBILITIES, VISIBILITY_BAD,
   nameCharsProblem, nameKey, normalizeSignature, readTours, validateLinks, type Actor, type Me, type ProfileLink, type ProfileVisibility,
-  type SignupMode,
+  FRIEND_REQUEST_SETTINGS, FRIEND_SENTENCES, type FriendRequestSetting,
+  type SignupMode, TERMS_SENTENCES, TERMS_VERSION, checkBirthYear, checkHadBirthday, oldEnough,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { auditLog, users } from "../db/schema.js";
@@ -92,7 +93,11 @@ export function checkPassword(password: string) {
   if (password.length > PASSWORD_MAX) throw new AccountError(400, PASSWORD_LONG);
 }
 
-export function toMe(u: UserRow): Me {
+/**
+ * GET /me's view of my own row. `termsGate` (the site's terms gate, on in production): when on and my stored terms
+ * version isn't TERMS_VERSION, `termsNeeded` tells the web to show the one-time box (docs/TERMS-AND-DELETE-SPEC.md).
+ */
+export function toMe(u: UserRow, termsGate = false): Me {
   return {
     id: u.id,
     email: u.email,
@@ -106,7 +111,56 @@ export function toMe(u: UserRow): Me {
     ...(u.isSiteAdmin ? { isSiteAdmin: true as const } : {}), // closed beta gate: the web's admin links
     tours: readTours(u.tours), // the first-time tour (2026-12-05, accounts/tours.ts): only ever in my own Me
     ...(u.siteOperatorSince ? { isSiteOperator: true as const } : {}), // Operations (2026-12-05): the OPERATIONS link
+    friendRequests: u.friendRequests === "everyone" || u.friendRequests === "nobody" ? u.friendRequests : "rooms", // FRIENDS (2026-12-06)
+    ...(u.termsVersion && u.termsAcceptedAt ? { terms: { version: u.termsVersion, acceptedAt: u.termsAcceptedAt.toISOString() } } : {}),
+    ...(termsGate && u.termsVersion !== TERMS_VERSION ? { termsNeeded: true as const } : {}),
   };
+}
+
+/**
+ * The terms gate at sign-up (2026-12-06; owner's decisions TG 37436/37438/37491; card #25 point 2). With the gate on: the
+ * birth year and "had your birthday yet this year?" (checked whole; the age is this year minus the year, less one before
+ * the birthday, and must be MIN_AGE or more, else a plain 403) and the box (acceptTerms = TERMS_VERSION). Both age
+ * answers are local to this function and gone when it returns: never stored, logged or queued.
+ * With it off (tests, dev by default): whatever was sent is checked the same way and the box recorded if ticked, so a
+ * web that sends them never meets a different rule. Nothing here is stored: the caller keeps the version and the
+ * over-18 answer, never the year. Called before any argon2 work, invite lookup or name claim, so a refusal costs and
+ * keeps nothing.
+ */
+export function signupTerms(
+  input: { birthYear?: unknown; hadBirthday?: unknown; acceptTerms?: unknown }, termsGate: boolean, now: Date,
+): { version: string } | null {
+  const thisYear = now.getUTCFullYear();
+  if (termsGate || input.birthYear !== undefined) {
+    const year = checkBirthYear(input.birthYear, thisYear);
+    if (!year.ok) throw new AccountError(400, year.error);
+    const had = checkHadBirthday(input.hadBirthday);
+    if (!had.ok) throw new AccountError(400, had.error);
+    if (!oldEnough(year.value, had.value, thisYear)) throw new AccountError(403, TERMS_SENTENCES.tooYoung);
+  }
+  if (input.acceptTerms === TERMS_VERSION) return { version: TERMS_VERSION };
+  if (termsGate || input.acceptTerms !== undefined) throw new AccountError(400, TERMS_SENTENCES.notAgreed);
+  return null;
+}
+
+/**
+ * POST /me/terms: the existing member's one-time box (docs/TERMS-AND-DELETE-SPEC.md). People only; `version` must be
+ * TERMS_VERSION. Records the version, the time and the box's "18 or older" with one audit row (`auth.terms_accept`,
+ * target `terms:<version>`); agreeing again to the version already stored writes nothing. The row as stored now.
+ */
+export async function acceptTerms(db: Db, actor: Actor, version: unknown, meta: RequestMeta, clock: Clocked = {}): Promise<UserRow> {
+  if (actor.type !== "user") throw new AccountError(403, TERMS_SENTENCES.peopleOnly);
+  if (version !== TERMS_VERSION) throw new AccountError(400, TERMS_SENTENCES.notAgreed);
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(users).where(eq(users.id, actor.id)).for("update");
+    if (!before) throw new AccountError(404, "No such user");
+    if (before.termsVersion === TERMS_VERSION && before.minAgeAttested) return before;
+    const [user] = await tx.update(users)
+      .set({ termsVersion: TERMS_VERSION, termsAcceptedAt: stamp(clock), minAgeAttested: true })
+      .where(eq(users.id, actor.id)).returning();
+    await audit(tx, clock, actor, "auth.terms_accept", meta, `terms:${TERMS_VERSION}`);
+    return user;
+  });
 }
 
 /**
@@ -141,13 +195,17 @@ async function audit(tx: Tx | Db, clock: Clocked, actor: Actor, action: string, 
  * spent). "invite": the code is taken first, in the same transaction (beta/site-invites.ts takeSiteInvite), so a
  * refused sign-up (a wrong, used-up, expired or revoked code, or an email already used) changes nothing and spends no use.
  */
-export interface SignupGate { mode: SignupMode; now: () => number }
+export interface SignupGate {
+  mode: SignupMode; now: () => number;
+  /** The terms gate (2026-12-06): sign-up needs the birth year and the box. On in production (server.ts). */
+  terms?: boolean;
+}
 export const EMAIL_TAKEN = ACCOUNT_SENTENCES.emailTaken;
 
 export async function signup(
   db: Db,
   names: Readonly<NameGate>,
-  input: { email: string; password: string; displayName: string; inviteCode?: string },
+  input: { email: string; password: string; displayName: string; inviteCode?: string; birthYear?: unknown; hadBirthday?: unknown; acceptTerms?: unknown },
   meta: RequestMeta,
   gate: SignupGate = { mode: "open", now: Date.now },
   work: PasswordWork = sharedPasswordWork,
@@ -158,6 +216,8 @@ export async function signup(
   const email = signupEmail(input.email);
   checkPassword(input.password);
   const displayName = displayNameOf(input.displayName);
+  // The terms gate (2026-12-06): the age and the box, before any work, code or name is touched.
+  const terms = signupTerms(input, gate.terms === true, nowOf(clock));
   // Hashed before the code is looked at, so a wrong code and a good one cost the same time up to the lookup.
   // Outside review 2026-12-02, H2: inside the bounded argon2 work (503 + Retry-After when it is full).
   const passwordHash = await work.run(() => hashPassword(input.password));
@@ -173,7 +233,10 @@ export async function signup(
       await claimName(tx, names, actor, displayName, clock); // Phase 2: one name per person or live agent (409 when taken)
       const [user] = await tx
         .insert(users)
-        .values({ id: actor.id, email, passwordHash, displayName, createdAt: stamp(clock) })
+        .values({
+          id: actor.id, email, passwordHash, displayName, createdAt: stamp(clock),
+          ...(terms ? { termsVersion: terms.version, termsAcceptedAt: stamp(clock), minAgeAttested: true } : {}),
+        })
         .returning();
       const ended = previous && (await deleteSession(tx, previous)) ? [previous] : [];
       const session = await createSession(tx, user.id, nowOf(clock));
@@ -199,7 +262,10 @@ export async function login(
   previous?: string | null,
 ) {
   const email = normalizeEmail(input.email);
-  const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  // DELETE MY ACCOUNT (2026-12-06): an erased account is no account (its email is deleted-<id>@deleted.invalid and its
+  // hash is no argon2 hash), answered exactly as an unknown email.
+  const [found] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  const user = found && !found.deletedAt ? found : undefined;
   // Outside review 2026-12-02, H2: both branches take the same bounded argon2 work, so a full queue answers 503 alike
   // for a known and an unknown email.
   const ok = await work.run(() => (user ? verifyPassword(user.passwordHash, input.password) : burnVerify(input.password)));
@@ -267,10 +333,12 @@ export async function changePassword(
 type ProfilePatch = {
   displayName?: string; avatar?: unknown; bio?: string | null;
   profileVisibility?: string; links?: unknown; signature?: unknown;
+  /** FRIENDS (2026-12-06): who may ask me to be friends. */
+  friendRequests?: string;
 };
 
 /** Profiles (2026-12-02): the PATCH /me fields that are rate-limited (PROFILE_SAVES_PER_HOUR) and no-ops when unchanged. */
-export const PROFILE_FIELDS = ["profileVisibility", "links", "signature"] as const;
+export const PROFILE_FIELDS = ["profileVisibility", "links", "signature", "friendRequests"] as const;
 export const touchesProfileFields = (patch: object) => PROFILE_FIELDS.some((k) => k in patch);
 
 /** PATCH /me's write; the new row. */
@@ -301,7 +369,11 @@ export async function updateProfileChange(
   }
   if (patch.bio !== undefined) set.bio = patch.bio;
   // Profiles (2026-12-02): worded by the shared validator (packages/shared/src/profile.ts), the web's own check.
-  const profile: { profileVisibility?: ProfileVisibility; links?: ProfileLink[]; signature?: string | null } = {};
+  const profile: { profileVisibility?: ProfileVisibility; links?: ProfileLink[]; signature?: string | null; friendRequests?: FriendRequestSetting } = {};
+  if (patch.friendRequests !== undefined) { // FRIENDS (2026-12-06)
+    if (!(FRIEND_REQUEST_SETTINGS as readonly string[]).includes(patch.friendRequests)) throw new AccountError(400, FRIEND_SENTENCES.settingRule);
+    profile.friendRequests = patch.friendRequests as FriendRequestSetting;
+  }
   if (patch.profileVisibility !== undefined) {
     if (!(PROFILE_VISIBILITIES as readonly string[]).includes(patch.profileVisibility)) throw new AccountError(400, VISIBILITY_BAD);
     profile.profileVisibility = patch.profileVisibility as ProfileVisibility;
@@ -318,7 +390,7 @@ export async function updateProfileChange(
   }
   // Fastify's ajv strips unknown keys (removeAdditional) after minProperties passed, so {email} arrives as {}.
   if (Object.keys(set).length === 0 && Object.keys(profile).length === 0) {
-    throw new AccountError(400, "Nothing to update (displayName, avatar, bio, profileVisibility, links, signature)");
+    throw new AccountError(400, "Nothing to update (displayName, avatar, bio, profileVisibility, links, signature, friendRequests)");
   }
   return db.transaction(async (tx) => {
     // The whole row, under the lock: PATCH /me compares it with the result to decide whether to announce (run 2, bug 6;
@@ -340,6 +412,7 @@ export async function updateProfileChange(
     if (profile.profileVisibility !== undefined && profile.profileVisibility !== before.profileVisibility) set.profileVisibility = profile.profileVisibility;
     if (profile.links !== undefined && JSON.stringify(profile.links) !== JSON.stringify(storedLinks(before.links))) set.links = profile.links;
     if (profile.signature !== undefined && profile.signature !== before.signature) set.signature = profile.signature;
+    if (profile.friendRequests !== undefined && profile.friendRequests !== before.friendRequests) set.friendRequests = profile.friendRequests;
     if (Object.keys(set).length === 0) return { before, user: before };
     const [user] = await tx.update(users).set(set).where(eq(users.id, actor.id)).returning();
     if (!user) throw new AccountError(404, "No such user");
