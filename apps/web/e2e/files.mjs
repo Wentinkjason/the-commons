@@ -1,6 +1,11 @@
 // What: the browser check for UPLOADS-SPEC F1f part 2 (the composer's pictures) and F1g (the feed, the viewer, removal),
-// in MOCK mode only (the real API's files stay off in the web until F1h's gate passes: api/client.ts HTTP_FILES_READY,
-// the owner's switch). Not `npm test`. The spec's steps run against the real API are NOT here yet (see the README).
+// first against the REAL dev API (DEPLOY step 18 part C: api/client.ts HTTP_FILES_READY is true, so the web asks the
+// API's GET /files/config, and dev-server.ts has files on), then in MOCK mode for everything else. Not `npm test`.
+//  R. The real API, files on (its own FILES_DIR in a temp folder): sign up, a new room, a phone's screen; + opens the
+//     sheet, PHOTO LIBRARY the chooser; one still PNG (drawn by Chrome) goes to READY; SEND; the message draws the
+//     picture from the API, and again after a reload; the viewer opens it; DOWNLOAD's address answers 200, image/png,
+//     an attachment. The files-OFF path against the real API is e2e/f0-pictures.mjs (FILES_ENABLED=0).
+// Then the mock:
 //  0. files OFF (the default): no + button, and a pasted picture still says F0's sentence.
 //  1. files ON (localStorage commons.mock.files = "1"): the + (44 px, "Add pictures") opens the file chooser; three
 //     pictures (a big JPEG that is shrunk, a PNG screenshot sent as it is, a WebP the web converts) go RESIZING…,
@@ -22,13 +27,15 @@
 // 13. The owner removes Sam's picture: a reason is required; REMOVE AND REPORT TO THE SITE'S ADMIN; no undo.
 // 14. A DM: "Picture from Sam. SHOW", then the picture.  15. /admin/files: instruction, numbers, LOOK, SHOW PICTURE,
 //     HOLD, RELEASE; five widths.
-// Binds NO fixed ports (a free ephemeral port, the protected list skipped), throwaway Chrome profiles only (through
-// lib/chrome.mjs, via load-screen.mjs). Stops only what it started.
+// Binds NO fixed ports (free ephemeral ports, the protected list skipped), throwaway Chrome profiles only (through
+// lib/chrome.mjs, via load-screen.mjs). Stops only what it started (the dev API child, by its own pid).
 // Run:   node apps/web/e2e/files.mjs [--mockups]   (needs Chrome at CHROME_PATH; builds the web app itself)
 // Output: with --mockups, docs/mockups/files-{tray,feed,viewer,admin}-{390,1440}.png and files-remove-390.png.
 // Prints "FILES PASS" or "FILES FAIL: ...".
 // How to tell it works: it prints FILES PASS. Stale when: the tray's or the pictures' markup (.attach-*, .pic-*, .viewer*,
-// .pic-dialog, .adm-file) or words change, the mock's seeds change, or HTTP_FILES_READY flips (then add the real-API run).
+// .pic-dialog, .adm-file) or words change, the mock's seeds change, dev-server.ts stops having files on by default, or
+// HTTP_FILES_READY goes back to false (step R then sees no + button).
+import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -36,11 +43,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { chromePath } from "./lib/chrome.mjs"; // outside review 2026-12-02, M29: Chrome on any OS (CHROME_PATH first)
-import { gotoReady, loadScreenGone } from "./lib/load-screen.mjs";
+import { gotoReady, loadScreenGone, signedIn } from "./lib/load-screen.mjs";
 import { build, preview } from "vite";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
+const apiDir = join(repo, "apps", "api");
 const outDir = process.argv.includes("--mockups") ? join(repo, "docs", "mockups") : mkdtempSync(join(tmpdir(), "commons-files-shots-"));
 const CHROME = chromePath();
 const T = 20_000;
@@ -52,6 +60,7 @@ const F0_SENTENCE = "Pictures are coming soon; paste a link for now.";
 const GIF_SENTENCE = "Animated pictures are coming soon. Add a still picture or share a link.";
 const TOO_MANY = "A message can carry up to 10 files. Send the rest in another message.";
 
+const children = [];
 const servers = [];
 const browsers = [];
 const temps = [];
@@ -165,7 +174,134 @@ const draftOf = (page) => page.evaluate(() => {
   return k ? JSON.parse(localStorage.getItem(k)) : null;
 });
 
-// ------------------------------------------------------------------ the steps
+// ------------------------------------------------------------------ R: the real API, files on
+
+async function waitFor(url, ms = 180_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
+    await sleep(300);
+  }
+  throw new Error(`timed out waiting for ${url}`);
+}
+
+/** The dev API (files on, its default; its own PGlite and files folders) behind a real-mode build. Returns the web's base. */
+async function startReal() {
+  const apiPort = await freePort();
+  const webPort = await freePort();
+  const child = spawn(process.execPath, ["--import", "tsx", "src/dev-server.ts"], {
+    cwd: apiDir, env: { ...process.env, PGLITE_DIR: tmp("pglite"), FILES_DIR: tmp("files-dir"), PORT: String(apiPort), FILES_ENABLED: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { out += d; });
+  child.on("exit", (code) => { if (code && !child.stopping) log(`api exited ${code}`, out.slice(-2000)); });
+  children.push(child);
+  const dist = tmp("dist-real");
+  await build({ root: webDir, mode: "real", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // .env.real: VITE_MOCK=0
+  const server = await preview({
+    root: webDir, configFile: false, logLevel: "warn", build: { outDir: dist },
+    preview: {
+      port: webPort, strictPort: true, host: "127.0.0.1",
+      proxy: { "/api": `http://127.0.0.1:${apiPort}`, "/ws": { target: `ws://127.0.0.1:${apiPort}`, ws: true } },
+    },
+  });
+  servers.push(server);
+  const base = `http://127.0.0.1:${webPort}`;
+  await waitFor(`http://127.0.0.1:${apiPort}/api/v1/health`);
+  await waitFor(`${base}/api/v1/health`);
+  log(`R. api :${apiPort} (files on) + preview :${webPort} up`);
+  return base;
+}
+
+async function clickText(page, selector, text) {
+  const h = await page.waitForFunction(
+    (sel, t) => [...document.querySelectorAll(sel)].find((el) => el.textContent?.includes(t)), { timeout: T }, selector, text,
+  );
+  await h.asElement().click();
+}
+
+const REAL_TEXT = "from the real darkroom";
+/** The sent message's picture has drawn (its bytes came back from the API). */
+const realPictureDrawn = (page) => page.waitForFunction((t) => [...document.querySelectorAll(".msg")].some((m) => m.textContent.includes(t)
+  && [...m.querySelectorAll(".pic-tile img")].some((i) => i.complete && i.naturalWidth > 0)), { timeout: 30_000 }, REAL_TEXT);
+
+async function realApi(base) {
+  const { page, errors } = await browserAt("real", { width: 1280, height: 800 });
+  await gotoReady(page, `${base}/signup`);
+  await loadScreenGone(page);
+  await page.waitForSelector('input[autocomplete="nickname"]');
+  await page.type('input[autocomplete="nickname"]', "Avery");
+  await page.type('input[type="email"]', `avery-files-${Date.now()}@example.test`);
+  await page.type('input[type="password"]', "files-password-123");
+  await clickText(page, "button", "CREATE ACCOUNT");
+  await signedIn(page);
+  await clickText(page, "button", "+ NEW ROOM");
+  await page.type('input[aria-label="Room name"]', "darkroom");
+  await clickText(page, "button", "CREATE");
+  await page.waitForFunction(() => /\/r\/[0-9a-f-]{36}$/.test(location.pathname));
+  if (await page.$(".mock-tag")) throw new Error("R: the web app is on the MOCK api");
+  const roomPath = new URL(page.url()).pathname;
+  const config = await page.evaluate(async () => (await fetch("/api/v1/files/config", { credentials: "include" })).json());
+  if (config.enabled !== true) throw new Error(`R: the dev API's files config is ${JSON.stringify(config)}, not on`);
+  const pics = await makePictures(page);
+
+  // A phone's screen: + opens the sheet, PHOTO LIBRARY the chooser (a change of touch reloads the page).
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await loadScreenGone(page);
+  await page.waitForSelector(".attach-plus");
+  await page.tap(".compose textarea");
+  await page.keyboard.type(REAL_TEXT);
+  await page.tap(".attach-plus");
+  await page.waitForSelector(".attach-sheet");
+  const rows = await page.$$eval(".attach-sheet-row", (bs) => bs.map((b) => b.textContent));
+  if (JSON.stringify(rows) !== JSON.stringify(["PHOTO LIBRARY", "TAKE A PHOTO"])) throw new Error(`R: the sheet's rows ${JSON.stringify(rows)}`);
+  const [chooser] = await Promise.all([page.waitForFileChooser(), page.tap(".attach-sheet-row")]);
+  await chooser.accept([pics.png]);
+  await waitReady(page, 1);
+  const tile = (await tiles(page))[0].words;
+  if (!/^READY · kept until \d{1,2}:\d\d (AM|PM)$/.test(tile)) throw new Error(`R: the tile reads "${tile}"`);
+  log(`R. 390 px touch: + opened PHOTO LIBRARY / TAKE A PHOTO; PHOTO LIBRARY's chooser took a PNG; the tile reads "${tile}"`);
+
+  // SEND: the message draws the picture, its bytes from the real API; a reload shows it again.
+  await page.waitForFunction(() => !document.querySelector(".compose .send")?.disabled);
+  await page.tap(".compose .send");
+  await page.waitForFunction(() => !document.querySelector(".attach-tile"));
+  await realPictureDrawn(page);
+  const src = await page.$$eval(".msg", (ms, t) => ms.find((m) => m.textContent.includes(t)).querySelector(".pic-tile img").getAttribute("src"), REAL_TEXT);
+  if (!/^\/api\/v1\/files\/[^/]+\/(thumb|content)$/.test(src ?? "")) throw new Error(`R: the picture's address is "${src}"`);
+  log(`R. SEND: the message shows its text and the picture (${src})`);
+  await page.reload();
+  await loadScreenGone(page);
+  await realPictureDrawn(page);
+  if (!page.url().endsWith(roomPath)) throw new Error(`R: a reload left the room: ${page.url()}`);
+  log("R. after a reload the room still shows the picture (the API's, not the tab's)");
+
+  // The viewer and DOWNLOAD.
+  const opener = await page.evaluateHandle((t) => {
+    const b = [...document.querySelectorAll(".msg")].find((m) => m.textContent.includes(t)).querySelector(".pic-open");
+    b.scrollIntoView({ block: "center" });
+    return b;
+  }, REAL_TEXT);
+  await opener.asElement().tap();
+  await page.waitForSelector(".viewer");
+  await page.waitForFunction(() => { const i = document.querySelector(".viewer-stage img"); return i && i.complete && i.naturalWidth > 0; }, { timeout: 15_000 });
+  const dl = await page.$eval(".viewer-actions a", (a) => ({ href: a.getAttribute("href"), name: a.getAttribute("download") }));
+  if (!/^\/api\/v1\/files\/[^/]+\/content\?download=1$/.test(dl.href ?? "") || !/^picture-[0-9a-f]{8}$/.test(dl.name ?? "")) throw new Error(`R: DOWNLOAD is ${JSON.stringify(dl)}`);
+  const got = await page.evaluate(async (href) => {
+    const r = await fetch(href, { credentials: "include" });
+    const b = new Uint8Array(await r.arrayBuffer());
+    return { status: r.status, type: r.headers.get("content-type"), disp: r.headers.get("content-disposition"), bytes: b.length, png: b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 };
+  }, dl.href);
+  if (got.status !== 200 || got.type !== "image/png" || !/^attachment/.test(got.disp ?? "") || !got.png || got.bytes < 100) throw new Error(`R: DOWNLOAD answered ${JSON.stringify(got)}`);
+  log(`R. the viewer drew the picture; DOWNLOAD (${dl.href}, "${dl.name}") answered ${got.status} ${got.type}, ${got.disp}, ${got.bytes} bytes of PNG`);
+  const errs = errors.filter((e) => !/401 \(Unauthorized\)/.test(e)); // the signed-out /me check before sign-up
+  if (errs.length) throw new Error(`R: browser errors:\n${errs.join("\n")}`);
+  await page.browser().close();
+}
+
+// ------------------------------------------------------------------ the steps (mock)
 
 async function filesOff(base) {
   const { page, errors } = await browserAt("off", { width: 1280, height: 800 });
@@ -640,6 +776,7 @@ async function atWidth(page, width, roomName) {
 
 let failed = false;
 try {
+  await realApi(await startReal());
   const port = await freePort();
   const dist = tmp("dist-mock");
   await build({ root: webDir, mode: "mock", logLevel: "warn", build: { outDir: dist, emptyOutDir: true } }); // mode mock: .env.mock, VITE_MOCK=1 (the mock is opt-in since M23)
@@ -649,13 +786,20 @@ try {
   await filesOff(base);
   await filesOn(base);
   await seeded(base);
-  console.log(`FILES PASS: files off shows no + and F0's sentence; with the mock's files on, the + opens the chooser, three pictures go RESIZING, SENDING, CHECKING to READY while SEND waits, a GIF is refused, X, a reload keeps text and tiles, another room mid-upload shows "1 picture uploading", ten tiles at five widths with the description and touch sheets and the drop overlay from 768, the eleventh refused, SEND attaches as four squares with +6; F1g: the viewer, DOWNLOAD, REMOVE and UNDO, a failed load recovering, the removed tiles, the room's files, the bell, the mod's REMOVE AND REPORT, the DM cover and /admin/files at five widths (shots in ${outDir})`);
+  console.log(`FILES PASS: the real API (files on): + and PHOTO LIBRARY on a phone's screen, a PNG to READY, SEND, the picture in the room and after a reload, the viewer, DOWNLOAD answers 200 image/png as an attachment; the mock: files off shows no + and F0's sentence; with the mock's files on, the + opens the chooser, three pictures go RESIZING, SENDING, CHECKING to READY while SEND waits, a GIF is refused, X, a reload keeps text and tiles, another room mid-upload shows "1 picture uploading", ten tiles at five widths with the description and touch sheets and the drop overlay from 768, the eleventh refused, SEND attaches as four squares with +6; F1g: the viewer, DOWNLOAD, REMOVE and UNDO, a failed load recovering, the removed tiles, the room's files, the bell, the mod's REMOVE AND REPORT, the DM cover and /admin/files at five widths (shots in ${outDir})`);
 } catch (e) {
   failed = true;
   console.error("FILES FAIL:", e instanceof Error ? e.stack : e);
 } finally {
   for (const b of browsers) await b.close().catch(() => undefined);
   for (const s of servers) await s.close().catch(() => undefined);
+  for (const c of children) {
+    c.stopping = true;
+    if (c.exitCode === null && c.pid) {
+      if (process.platform === "win32") { try { execFileSync("taskkill", ["/pid", String(c.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* gone */ } }
+      else c.kill("SIGTERM");
+    }
+  }
   await sleep(500);
   for (const d of temps) { try { rmSync(d, { recursive: true, force: true }); } catch { /* chrome may hold a file briefly */ } }
 }

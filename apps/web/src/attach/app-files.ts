@@ -11,7 +11,8 @@
 // upload running, and the room list reads "2 pictures uploading" from the same queue.
 // How to tell it works: attach/app-files.test.ts (a fake window: online and visible wake, hidden and pagehide flush,
 // one per person, sign-out cancels and forgets, a failed config is "off" and is asked again).
-// What makes it stale: F1h (the real API's files on: client.ts's HTTP_FILES_READY), sign-out moving out of auth.tsx.
+// What makes it stale: sign-out moving out of auth.tsx; the files config coming from anywhere but the API (since DEPLOY
+// step 18 part C, client.ts's HTTP_FILES_READY is true: the real API's FILES_ENABLED decides whether the + shows).
 import type { FilesConfig } from "@commons/shared";
 import type { FilesApi } from "../api/files";
 import { createDraftBook, deviceStore, type DraftBook, type DraftStorage } from "./draft";

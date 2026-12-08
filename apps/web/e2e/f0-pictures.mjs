@@ -11,8 +11,10 @@
 // Binds NO fixed ports (free ephemeral ports, the protected list skipped), throwaway Chrome profiles only.
 // Run:   node apps/web/e2e/f0-pictures.mjs [--mockups]   (needs Chrome at CHROME_PATH; builds the web app itself)
 // Output (a temp folder; with --mockups, docs/mockups): f0-390.png, f0-1440.png, f0-mock.png. Prints "F0 PASS" or "F0 FAIL".
-// Works when: it prints F0 PASS. Stale when: F1 ships uploads (the sentence goes), or the composer's markup
-// (.compose, .compose-pictures, textarea[aria-label^="Message #"]) changes.
+// Since pictures went live (DEPLOY step 18 part C, HTTP_FILES_READY true) the sentence is what a server with files OFF
+// shows: the real API here starts with FILES_ENABLED=0, and the mock keeps its files switch off (commons.mock.files).
+// Works when: it prints F0 PASS. Stale when: the files-off path loses the sentence, dev-server.ts stops reading
+// FILES_ENABLED, or the composer's markup (.compose, .compose-pictures, textarea[aria-label^="Message #"]) changes.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
@@ -194,7 +196,9 @@ async function startReal() {
   const apiPort = await freePort();
   const webPort = await freePort();
   const child = spawn(process.execPath, ["--import", "tsx", "src/dev-server.ts"], {
-    cwd: apiDir, env: { ...process.env, PGLITE_DIR: tmp("pglite"), PORT: String(apiPort) }, stdio: ["ignore", "pipe", "pipe"],
+    // FILES_ENABLED=0 (DEPLOY step 18 part C): dev-server.ts has files on by default and the web asks the real API since
+    // HTTP_FILES_READY flipped, so F0's sentence is the off path now: the server's own config says off.
+    cwd: apiDir, env: { ...process.env, PGLITE_DIR: tmp("pglite"), PORT: String(apiPort), FILES_ENABLED: "0" }, stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
   child.stdout.on("data", (d) => { out += d; });

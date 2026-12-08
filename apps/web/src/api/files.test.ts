@@ -8,7 +8,7 @@
 // F1g (2026-12-03): every method is built on both, HTTP (api/files-http.ts) and mock (api/mock-files.ts): none of them
 // is the stub any more.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { httpApi } from "./client";
+import { HTTP_FILES_READY, httpApi } from "./client";
 import { mockApi } from "./mock";
 import { httpFiles } from "./files-http";
 import { FILES_METHODS, FILES_SYNC_METHODS, FilesNotBuiltError, filesNotBuilt } from "./files";
@@ -24,13 +24,27 @@ describe("files stubs (UPLOADS-SPEC F1a)", () => {
     expect(FILES_METHODS.length).toBe(22); // card #20 (2026-12-06): filesStorage, the Admin home's FILE STORAGE row
   });
 
-  it("card #20: filesStorage asks the API's GET /files/config even while the web's upload switch is off", async () => {
+  it("card #20: filesStorage asks the API's GET /files/config", async () => {
     const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ enabled: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchSpy);
     expect(await httpApi.filesStorage()).toEqual({ enabled: true });
     expect(String((fetchSpy.mock.calls[0] as unknown[])[0])).toMatch(/\/api\/v1\/files\/config$/);
-    expect(await httpApi.filesConfig()).toEqual({ enabled: false }); // HTTP_FILES_READY false: no + button
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("DEPLOY step 18 part C: HTTP_FILES_READY is on, so filesConfig is the API's own answer, off when the server says off", async () => {
+    expect(HTTP_FILES_READY).toBe(true);
+    // The server's files ON: the config says on (the + button shows).
+    const on = { enabled: true, maxBytes: 10_485_760 };
+    const fetchOn = vi.fn(async () => new Response(JSON.stringify(on), { status: 200 }));
+    vi.stubGlobal("fetch", fetchOn);
+    expect(await httpApi.filesConfig()).toEqual(on);
+    expect(fetchOn).toHaveBeenCalledTimes(1);
+    expect(String((fetchOn.mock.calls[0] as unknown[])[0])).toMatch(/\/api\/v1\/files\/config$/);
+    // The server's files OFF (FILES_ENABLED=0, part C's rollback): the config says off, so no + button.
+    const fetchOff = vi.fn(async () => new Response(JSON.stringify({ enabled: false }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchOff);
+    expect(await httpApi.filesConfig()).toEqual({ enabled: false });
+    expect(fetchOff).toHaveBeenCalledTimes(1);
   });
 
   it("a stub rejects (or, for an address, throws) FilesNotBuiltError and sends nothing", async () => {
@@ -47,7 +61,7 @@ describe("files stubs (UPLOADS-SPEC F1a)", () => {
   it("F1g: no file method is a stub on the HTTP client or on the mock", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Not found" }), { status: 404 })));
     for (const name of FILES_METHODS) {
-      // filesConfig is client.ts's own (asked only once HTTP_FILES_READY); every other is files-http.ts's call.
+      // filesConfig is client.ts's own (behind HTTP_FILES_READY, true since part C); every other is files-http.ts's call.
       if (name !== "filesConfig") expect((httpApi as unknown as Record<string, unknown>)[name], name).toBe((httpFiles as unknown as Record<string, unknown>)[name]);
       for (const impl of [httpApi, mockApi]) {
         const fn = (impl as unknown as Record<string, (...a: unknown[]) => unknown>)[name];

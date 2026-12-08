@@ -1,5 +1,12 @@
 # Browser checks (`apps/web/e2e`)
 
+**PICTURES ON (2026-12-07, DEPLOY step 18 part C):** `api/client.ts` `HTTP_FILES_READY` is true, so every check that
+starts the dev API (files on by default) now sees the + button. `files.mjs` gained its real-API half first (step R: its
+own PGlite and FILES_DIR; sign up, a room, 390 px touch: + opens PHOTO LIBRARY / TAKE A PHOTO, a Chrome-drawn PNG goes
+to READY, SEND, the picture draws from the API and again after a reload, the viewer, DOWNLOAD's `?download=1` answers
+200 image/png as an attachment), then its mock steps as before. `f0-pictures.mjs` starts its API with `FILES_ENABLED=0`,
+so F0's sentence now proves the files-off path (the server's own config says off).
+
 **FRIENDS (2026-12-06):** `friends.mjs` (FRIENDS-SPEC FR1c, real API on the production bundle, then the mock build;
 `SHOTS=<dir>` keeps the pictures): Dana and Blake share #build-night, Casey nothing. ADD FRIEND on Blake's name card (1440
 and 390, hit-tested, 44 px on a phone) -> REQUESTED ✓; Blake's bell rings live and its ACCEPT makes them friends; Dana's

@@ -892,12 +892,14 @@ const live = new LiveSocket();
 if (typeof addEventListener === "function") watchPage(live, globalThis as unknown as Window, typeof document === "undefined" ? undefined : document);
 
 /**
- * UPLOADS-SPEC F1f part 2: whether the web asks the REAL API for its files config. False until F1d (a message can't
- * carry `attachments` yet: the API answers "Unknown field: attachments") and F1h (the box's gate) are on main.
- * dev-server.ts turns the API's files on by default, so without this the + button would show against it and every
- * picture SEND would fail. The mock has its own switch (localStorage commons.mock.files).
+ * UPLOADS-SPEC F1f part 2: whether the web asks the REAL API for its files config. It was false until F1d (messages
+ * carry `attachments`) and F1h (the box's gate, docs/FILES-GATE.md) were on main; true since DEPLOY step 18 part C
+ * (2026-12-07), so the + button shows exactly when the API's GET /files/config says `enabled: true`. The server's
+ * FILES_ENABLED is the site's switch now: FILES_ENABLED=0 makes the config say off and the web offers no picture (part C's
+ * rollback). Setting this back to false hides the + everywhere whatever the API says. The mock has its own switch
+ * (localStorage commons.mock.files).
  */
-export const HTTP_FILES_READY = false;
+export const HTTP_FILES_READY = true;
 
 export const httpApi: CommonsApi = {
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError until its slice replaces it below.
@@ -906,8 +908,9 @@ export const httpApi: CommonsApi = {
   ...modelsNotBuilt(),
   ...httpModels, // CAD1d: the CAD1c routes (api/models-http.ts); the claim stays a stub until CAD2
   // UPLOADS-SPEC F1a: every file method rejects with FilesNotBuiltError until F1f replaces it. F1f part 1: F1c's upload
-  // calls (api/files-http.ts). F1g: reading, describing, removing, the undo, the room's switch and the admin's too. With
-  // HTTP_FILES_READY false the config says off, so nothing offers a picture; a message's pictures still draw.
+  // calls (api/files-http.ts). F1g: reading, describing, removing, the undo, the room's switch and the admin's too. The
+  // config is the API's own while HTTP_FILES_READY is true; were it false the config would say off, so nothing would
+  // offer a picture (a message's pictures still draw).
   ...filesNotBuilt(),
   ...httpFiles,
   filesConfig: () => (HTTP_FILES_READY ? httpFiles.filesConfig() : Promise.resolve({ enabled: false })),
