@@ -41,7 +41,7 @@ describe("room kinds (SPACES-SPEC TT1)", () => {
   });
 
   it("the dice refusal's words (SPACES-SPEC 2.1)", () => {
-    expect(DICE_AT_A_TABLE).toBe("Dice live at a table. Start one in TABLETOP.");
+    expect(DICE_AT_A_TABLE).toBe("Dice live at a table. Start one in TABLES.");
   });
 });
 

@@ -23,10 +23,10 @@ export function WorkspaceView({ rooms, me, onOpenRooms, onCreateRoom }: {
   const groups = rooms?.filter((r) => !r.dm) ?? [];
   const dms = rooms?.filter((r) => r.dm) ?? [];
   return (
-    <section className="workspace" aria-label="Work">
+    <section className="workspace" aria-label="Workspace">
       <header className="roomhead">
         <MenuButton onClick={onOpenRooms} />
-        <span className="name pix">WORK</span>
+        <span className="name pix">WORKSPACE</span>
         <span className="desc">Your rooms and direct messages.</span>
         <span className="head-spacer" />
         {me && <NotificationBell meId={me.id} />}

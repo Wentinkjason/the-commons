@@ -60,7 +60,7 @@ describe("the tours as data", () => {
   });
 
   it("every live space on the spine has its step on the home tour, in the spine's order", () => {
-    const home = TOURS.home.steps.map((s) => s.variants[0].mark).filter((m): m is string => !!m && m.startsWith("spine.") && m !== "spine.chat" && m !== "spine.me");
+    const home = TOURS.home.steps.map((s) => s.variants[0].mark).filter((m): m is string => !!m && m.startsWith("spine.") && m !== "spine.chat" && m !== "spine.me" && m !== "spine.corner");
     expect(home).toEqual(liveSpaces().map((s) => `spine.${s.id}`));
   });
 

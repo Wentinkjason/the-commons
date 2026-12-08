@@ -6,6 +6,8 @@
 // the ☰'s name when another space has unread. console.error is spied: no "Cannot update a component while rendering a
 // different component" (tonight's bug class) and no other React warning.
 // Why: the spine is the site's top-level menu; these are the parts a browser check sees only at one moment each.
+// YOUR CORNER (2026-12-08, Jason TG 37955/37957): right after HOME, my own /u/<id> (encoded), current there; WORK's
+// word reads WORKSPACE, stacked WORK over SPACE.
 // How to tell it works: `npm test -w apps/web`. What makes it stale: a third space going live (L1b made LIBRARY the second), or a personal page
 // (IDEA INBOX, PIXEL PAD) joining the me menu.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -70,11 +72,12 @@ describe("the spine", () => {
     const nav = q('nav[aria-label="Spaces"]')!;
     const links = [...nav.querySelectorAll("a")].filter((a) => !a.closest(".me-menu"));
     const labels = links.map((a) => a.getAttribute("aria-label"));
-    expect(labels.slice(0, 2)).toEqual(["Home", "Work"]);
+    expect(labels.slice(0, 3)).toEqual(["Home", "Your corner", "Work"]);
     expect(labels).toContain("Tables");
-    expect(links[1].textContent).toContain("WORK");
-    expect(links[1].getAttribute("aria-current")).toBe("page");
+    expect(links[2].textContent).toContain("WORKSPACE");
+    expect(links[2].getAttribute("aria-current")).toBe("page");
     expect(links[0].getAttribute("aria-current")).toBeNull();
+    expect(links[1].getAttribute("aria-current")).toBeNull();
     const tables = links.find((a) => a.getAttribute("aria-label") === "Tables")!;
     expect(tables.getAttribute("href")).toBe("/tabletop");
     expect(tables.getAttribute("aria-current")).toBeNull();
@@ -116,6 +119,51 @@ describe("the spine", () => {
       expect(tables.getAttribute("aria-current"), path).toBe("page");
       expect(q('nav[aria-label="Spaces"] a[data-space="work"]')!.getAttribute("aria-current"), path).toBeNull();
     }
+  });
+
+  it("YOUR CORNER (2026-12-08): right after HOME, to /u/<my id> encoded, current on my Corner and its tabs only", () => {
+    mount("/", { me: { ...me, id: "u 1/x" } as Me });
+    const home = q<HTMLAnchorElement>('nav[aria-label="Spaces"] > a.spine-mark')!;
+    expect(home.getAttribute("href")).toBe("/");
+    expect(home.getAttribute("aria-label")).toBe("Home");
+    const corner = q<HTMLAnchorElement>('a[aria-label="Your corner"]')!;
+    expect(home.nextElementSibling).toBe(corner);
+    expect(corner.getAttribute("href")).toBe(`/u/${encodeURIComponent("u 1/x")}`);
+    expect(corner.dataset.space).toBeUndefined();
+    expect(corner.getAttribute("aria-current")).toBeNull();
+    // Stacked: YOUR over CORNER, one word to the page's text.
+    const word = corner.querySelector(".spine-word")!;
+    expect(word.textContent).toBe("YOURCORNER");
+    expect(word.querySelectorAll("br").length).toBe(1);
+    act(() => root!.unmount()); host.remove();
+    mount("/u/u1");
+    expect(q('a[aria-label="Your corner"]')!.getAttribute("aria-current")).toBe("page");
+    expect(q('a[aria-label="Home"]')!.getAttribute("aria-current")).toBeNull();
+    act(() => root!.unmount()); host.remove();
+    mount("/u/u1/library");
+    expect(q('a[aria-label="Your corner"]')!.getAttribute("aria-current")).toBe("page");
+    act(() => root!.unmount()); host.remove();
+    mount("/u/u2");
+    expect(q('a[aria-label="Your corner"]')!.getAttribute("aria-current")).toBeNull();
+    act(() => root!.unmount()); host.remove();
+    mount("/u/u10");
+    expect(q('a[aria-label="Your corner"]')!.getAttribute("aria-current")).toBeNull();
+    act(() => root!.unmount()); host.remove();
+    mount("/", { me: undefined });
+    expect(q('a[aria-label="Your corner"]')).toBeNull();
+    expect(errors).toEqual([]);
+  });
+
+  it("the work space's word is WORKSPACE, stacked WORK over SPACE; its id, name and address are unchanged", () => {
+    mount("/");
+    const work = q<HTMLAnchorElement>('a[data-space="work"]')!;
+    const word = work.querySelector(".spine-word")!;
+    expect(word.textContent).toBe("WORKSPACE");
+    expect([...word.children].map((c) => c.textContent)).toEqual(["WORK", "SPACE"]);
+    expect(word.classList.contains("spine-word-stack")).toBe(true);
+    expect(work.getAttribute("aria-label")).toBe("Work");
+    expect(work.getAttribute("href")).toBe("/workspace");
+    expect(work.dataset.tour).toBe("spine.work");
   });
 
   it("marks Home current on /, and no space", () => {

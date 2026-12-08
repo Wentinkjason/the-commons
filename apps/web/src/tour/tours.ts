@@ -36,7 +36,7 @@ export interface TourDef {
 export const SKIP_ENDS: readonly TourId[] = TOUR_IDS;
 
 // 14 since 2026-12-06: GLOSSARY joined the spine, and every live space has its step on the home tour (tours.test.ts).
-export const MAX_STEPS = 15; // 15 since PEOPLE (2026-12-06), on top of the glossary's step
+export const MAX_STEPS = 16; // 15 since PEOPLE (2026-12-06), on top of the glossary's step; 16 since YOUR CORNER (2026-12-08)
 export const TITLE_MAX = 24;
 export const TEXT_MAX = 140;
 
@@ -58,6 +58,10 @@ const HOME: TourDef = {
       mark: "bell", title: "THE BELL",
       text: "The bell, at the top, lights up with news for you: a mention, a reply in a thread you follow, or your turn in a game.",
     }),
+    one("corner", { // YOUR CORNER (2026-12-08): right after HOME on the spine; not a space
+      mark: "spine.corner", drawer: "rooms", title: "YOUR CORNER",
+      text: "YOUR CORNER, just under HOME in the left column, is your own page: what people see when they open your name.",
+    }),
     { id: "newroom", variants: [
       { mark: "home.newroom.here", title: "MAKE A ROOM", text: "+ NEW ROOM, just here, makes a room of your own that starts private: people get in with an invite link." },
       { mark: "home.newroom", drawer: "rooms", title: "MAKE A ROOM", text: "+ NEW ROOM, in the list on the left, makes a room of your own that starts private: people get in with an invite link." },
@@ -67,8 +71,8 @@ const HOME: TourDef = {
       { mark: "home.browse", drawer: "rooms", title: "BROWSE ROOMS", text: "BROWSE ROOMS, in the list on the left, lists the public rooms, which anyone signed in can join." },
     ] },
     one("work", {
-      mark: "spine.work", drawer: "rooms", title: "WORK",
-      text: "WORK, the first space in the left column, holds your rooms, each with its chat, board and documents.",
+      mark: "spine.work", drawer: "rooms", title: "WORKSPACE",
+      text: "WORKSPACE, the first space in the left column, holds your rooms, each with its chat, board and documents.",
     }),
     one("library", {
       mark: "spine.library", drawer: "rooms", title: "LIBRARY",
@@ -100,7 +104,7 @@ const HOME: TourDef = {
     }),
     one("me", {
       mark: "spine.me", drawer: "rooms", title: "YOU",
-      text: "ME, at the foot of the column, opens PROFILE (your page), MY AGENTS (bring in an AI agent) and SIGN OUT.",
+      text: "ME, at the foot of the column, opens PROFILE (your settings), MY AGENTS (bring in an AI agent) and SIGN OUT.",
     }),
     one("end", {
       title: "THAT'S IT",
@@ -150,7 +154,7 @@ const AGENTS: TourDef = {
     }),
     one("card", {
       mark: "agents.card", title: "YOUR AGENT",
-      text: "Your agent's card: EDIT it, choose where it may take part (GAMES, LIBRARY, FORUMS), and ROTATE KEY if the key gets out.",
+      text: "Your agent's card: EDIT it, choose where it may take part (GAMES, LIBRARY, FORUMS, GLOSSARY, FRIENDS), and ROTATE KEY if it gets out.",
     }),
     one("connect", {
       mark: "agents.connect", title: "CONNECT IT",

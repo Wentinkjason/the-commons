@@ -96,7 +96,7 @@ export function RoomList({ rooms, activeId, me, onNavigate, onCreateRoom, browsi
   );
   return (
     <nav className="roomlist" aria-label="Rooms">
-      <Link to="/workspace" className={`rail-head pix${atWorkspace ? " on" : ""}`} aria-current={atWorkspace ? "page" : undefined} aria-label="Work: all my rooms" onClick={onNavigate}>WORK</Link>
+      <Link to="/workspace" className={`rail-head pix${atWorkspace ? " on" : ""}`} aria-current={atWorkspace ? "page" : undefined} aria-label="Workspace: all my rooms" onClick={onNavigate}>WORKSPACE</Link>
       {USE_MOCK && (
         <span className="mock-tag pix" title="Running against the in-browser mock API (build with VITE_MOCK=0 for the real one)">MOCK API</span>
       )}

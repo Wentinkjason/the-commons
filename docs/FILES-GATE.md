@@ -20,8 +20,9 @@ session, his passwords and his DigitalOcean account. Nothing here needs money.
 
 1. `docs/DEPLOY.md` step 18, part A, is done: the box runs F1h's code with files **off**, `infra/files-setup.sh --check`
    says "files folder ok" and the nightly backup line has a `files:` part.
-2. Files on for the gate's box steps (1 to 5, 7). The web does not offer pictures yet (`HTTP_FILES_READY` is still
-   false in `apps/web/src/api/client.ts`), so nobody sees a + button: only these commands add pictures.
+2. Files on for the gate's box steps (1 to 5, 7). (Historical, as walked on 2026-12-06: the web did not offer
+   pictures then, `HTTP_FILES_READY` being false in `apps/web/src/api/client.ts`, so nobody saw a + button and only
+   these commands added pictures. Since 2026-12-07, 346aac27, it is true and the + button shows for everyone.)
 
    ```sh
    cd ~/commons/infra && alias dc='docker compose -f docker-compose.prod.yml'
@@ -171,7 +172,8 @@ PASS when: every box says yes. **If DOWNLOAD fails on a real phone** (the writte
 `?download=1` drop `sandbox` from their policy (keeping `default-src 'none'`, `attachment`, `nosniff` and the image
 type) and `files/headers.test.ts` holds that exact set. That is a code change; after it, step 1 and this row again.
 
-Result: ____
+Result: still owed. The web switch went on 2026-12-07 (346aac27) before this step was walked; no phone result is
+recorded yet.
 
 ## 7. The races on real Postgres
 

@@ -19,8 +19,9 @@ The visitor projection is private and not cacheable. An open web tab rechecks on
 ## Pictures
 
 Corner pictures are opt-in and follow the site's existing file gates. The web uses `filesConfig().enabled`
-(the real client still honors `HTTP_FILES_READY`); the API uses the same live Files runtime as chat. This patch
-does not enable either gate. Use the physical-phone checklist in [FILES-GATE.md](FILES-GATE.md) before turning them on.
+(the real client still honors `HTTP_FILES_READY`); the API uses the same live Files runtime as chat. The patch itself
+enabled neither gate; the web switch has been on since 2026-12-07 (346aac27), so Corner pictures follow the API's
+`FILES_ENABLED`. The physical-phone checklist is step 6 of [FILES-GATE.md](FILES-GATE.md).
 
 A person uploads through their own private Corner staging room, with the same quotas, image walkers, GPS/EXIF
 stripping, tombstones, backup and response headers as chat files. Only a clean, finished picture uploaded there by

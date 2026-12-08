@@ -16,7 +16,7 @@ import {
 
 describe("SPACES registry", () => {
   it("holds the seven spaces in the owner's order, WORK, LIBRARY, FORUMS, GLOSSARY, TABLES, GAMES, then PEOPLE (2026-12-06)", () => {
-    expect([...SPACES].sort((a, b) => a.order - b.order).map((s) => s.label)).toEqual(["WORK", "LIBRARY", "FORUMS", "GLOSSARY", "TABLES", "GAMES", "PEOPLE"]);
+    expect([...SPACES].sort((a, b) => a.order - b.order).map((s) => s.label)).toEqual(["WORKSPACE", "LIBRARY", "FORUMS", "GLOSSARY", "TABLES", "GAMES", "PEOPLE"]);
     expect(new Set(SPACES.map((s) => s.id)).size).toBe(7);
   });
 

@@ -10,7 +10,7 @@
 // 3. At the table, Avery types `/roll 2d6+3`: a roll line whose two faces add up with the 3; the DICE button sits left of
 //    SEND at 1440. Blake's tab at the public table sees Avery's roll there live.
 // 4. In the workspace room: no DICE button, no `/roll` hint; `/roll 1d20` is sent as plain chat text; the API answers a
-//    roll there 409 "Dice live at a table. Start one in TABLETOP.". /r/<the table's room id> goes to /tabletop/<tid>.
+//    roll there 409 "Dice live at a table. Start one in TABLES.". /r/<the table's room id> goes to /tabletop/<tid>.
 // 5. At 390 and 1440 px: /tabletop and the table page fit (no sideways scroll; every START/JOIN/list row 44 px; the
 //    composer's textarea at least 180 px); at 390 typing `/` shows the hint with a 44 px DICE button, and the ☰ drawer
 //    shows the spine with TABLES current beside the TABLETOP list; the workspace room has no DICE at either width.
@@ -48,7 +48,7 @@ const T = 15_000;
 const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820, 8080, 8790, 8792, 8796]);
 const WIDTHS = [390, 1440];
 const BOX = 'textarea[aria-label^="Message #"]';
-const AT_A_TABLE = "Dice live at a table. Start one in TABLETOP."; // packages/shared DICE_AT_A_TABLE
+const AT_A_TABLE = "Dice live at a table. Start one in TABLES."; // packages/shared DICE_AT_A_TABLE
 
 const children = [];
 const servers = [];

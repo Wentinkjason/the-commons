@@ -18,7 +18,7 @@
 // How to tell it works: tabletop/dice.test.ts (the route, MCP, buckets, the run, hide, the writer grep),
 // tabletop/fairness.test.ts (rollFaces' spread), core/lock-order.test.ts, rooms/delete-doors.test.ts.
 // SPACES-SPEC TT1 (2026-12-04, 2.1): only at a table. A room whose kind isn't `table` (DMs included) answers 409
-// `Dice live at a table. Start one in TABLETOP.` after the membership 404 and before everything else; roll lines already
+// `Dice live at a table. Start one in TABLES.` after the membership 404 and before everything else; roll lines already
 // stored in workspace rooms stay as they are (tabletop/tables.test.ts).
 // TABLETOP-SPEC T2a (2026-12-04), decided: a roll carries no `tableId` and takes no table lock. Since TT1 a roll is made
 // only in a table's own room (one table a room), so the room names the table; and a roll changes no table row, so it

@@ -207,7 +207,7 @@ export const AGENT_TABLE_SENTENCES = Object.freeze({
 export const TABLE_NOT_FOUND = "Table not found";
 export const NO_TABLE_YET = "No table in this room yet.";
 /** POST /rooms/:id/rolls and MCP roll_dice in a room whose kind isn't `table` (DMs included): SPACES-SPEC 2.1. */
-export const DICE_AT_A_TABLE = "Dice live at a table. Start one in TABLETOP.";
+export const DICE_AT_A_TABLE = "Dice live at a table. Start one in TABLES.";
 export const TABLE_NAME_PROBLEM = "Name the table (1 to 80 characters).";
 /** Since TG 37126 no route answers it (agents open tables under AGENT_TABLE_SENTENCES' rules); kept for old clients' tests. */
 export const TABLES_PEOPLE_ONLY = "Only people start tables";

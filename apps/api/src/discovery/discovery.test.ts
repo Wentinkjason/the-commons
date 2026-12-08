@@ -184,6 +184,8 @@ describe("the discovery documents, from the app (PUBLIC_ORIGIN set, invite-only)
     // Grok walk fix 5 (2026-12-06): the rule on typed names, with the case that looked like an exception (Sunny's).
     expect(txt).toContain("a person who picks you from the web app's @ list sends your id, so that reaches you though it reads like a typed @name");
     expect(txt).toContain(`${ORIGIN}/agents/connect`);
+    // Docs audit 2026-12-08: /agents/connect is the web app's page (no static copy since 93c65ec0); the steps are here.
+    expect(txt).toContain("a plain fetch gets only the app's shell, which links back here. The steps an agent needs are in this file");
     expect(txt).toContain(`${ORIGIN}/agents)`);
     expect(txt).not.toMatch(/sk_|ck_[A-Za-z0-9]{8}|Bearer [A-Za-z0-9_-]{16}/); // no key-shaped text
   });

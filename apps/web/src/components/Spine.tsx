@@ -11,6 +11,8 @@
 // the left (FIRST-TIME-TOUR-SPEC is written around it), or IDEA INBOX / PIXEL PAD being built (they join the me menu).
 // Floating chat (2026-12-04, PLAN.md "Added 2026-12-04 (Jason, TG 36999)"): CHAT above my avatar opens or closes the
 // floating chat (FloatingChat.tsx) over whatever page is open; a button, not a space (spaces.mjs counts links only).
+// YOUR CORNER (2026-12-08, Jason TG 37955/37957): right after HOME, a link to my own Corner (/u/<my id>, PersonPage);
+// not a space (no data-space). WORK's word reads WORKSPACE, stacked WORK over SPACE (too wide for the column on one line).
 import { badgeText, liveSpaces, spaceOfPath, spineTapAction, type Me, type SpaceId, type SpaceMark } from "@commons/shared";
 import { createContext, useContext, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
@@ -33,6 +35,39 @@ const MARK = [
   "................",
   "................",
 ];
+
+/** YOUR CORNER's icon: one person, 12 x 12 like the spaces' icons (PEOPLE's figure, alone). */
+const CORNER_ICON = [
+  "............",
+  "....####....",
+  "...######...",
+  "...######...",
+  "....####....",
+  "............",
+  "..########..",
+  ".##########.",
+  ".##########.",
+  ".##########.",
+  "............",
+  "............",
+];
+
+/**
+ * Spine words too wide for the 56 px drawer column on one line (7 px Press Start 2P is ~7.5 px a letter: 8 letters
+ * is the most that fits), drawn as stacked lines. The label itself stays one word (textContent, the tour, the cutscene).
+ */
+const STACKED: Record<string, readonly string[]> = { WORKSPACE: ["WORK", "SPACE"], "YOUR CORNER": ["YOUR", "CORNER"] };
+
+/** A spine entry's word, stacked when it is in STACKED. */
+function SpineWord({ label }: { label: string }) {
+  const lines = STACKED[label];
+  if (!lines) return <span className="spine-word pix" aria-hidden="true">{label}</span>;
+  return (
+    <span className="spine-word spine-word-stack pix" aria-hidden="true">
+      {lines.map((l, i) => <span key={l}>{i > 0 && <br />}{l}</span>)}
+    </span>
+  );
+}
 
 /** A pixel icon from sprite text ("#" drawn, anything else empty), crisp at any whole multiple, in currentColor. */
 export function PixelIcon({ rows, width }: { rows: readonly string[]; width: number }) {
@@ -78,6 +113,9 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
   const chat = useFloatChat(); // floating chat: CHAT at the spine's foot, inside the shell only
   const current = spaceOfPath(pathname);
   const home = pathname === "/";
+  const cornerHref = me ? `/u/${encodeURIComponent(me.id)}` : undefined;
+  // My Corner is current on its page and its own tabs (/u/<me>/library, /forums, /play).
+  const atCorner = !!cornerHref && (pathname === cornerHref || pathname.startsWith(`${cornerHref}/`));
   function tap(space: SpaceId, e: MouseEvent) {
     if (spineTapAction({ inDrawer, tapped: space, listSpace }) === "switch") {
       e.preventDefault();
@@ -92,6 +130,14 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
         <PixelIcon rows={MARK} width={32} />
         <span className="spine-word pix" aria-hidden="true">HOME</span>
       </Link>
+      {cornerHref && (
+        // YOUR CORNER (2026-12-08): my own Corner, not a space (no data-space, so the spaces' rules skip it); the home
+        // tour has its own step for it (tour/tours.ts "corner").
+        <Link to={cornerHref} className="spine-link spine-corner" aria-label="Your corner" aria-current={atCorner ? "page" : undefined} onClick={onNavigate} data-tour="spine.corner">
+          <PixelIcon rows={CORNER_ICON} width={24} />
+          <SpineWord label="YOUR CORNER" />
+        </Link>
+      )}
       <div className="spine-spaces">
         {liveSpaces().map((s) => {
           const m = marks[s.id];
@@ -107,7 +153,7 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
               onClick={(e) => tap(s.id, e)}
             >
               <PixelIcon rows={s.icon} width={24} />
-              <span className="spine-word pix" aria-hidden="true">{s.label}</span>
+              <SpineWord label={s.label} />
               {m?.count ? (
                 <span className="spine-badge pix" aria-hidden="true">{badgeText(m.count)}</span>
               ) : m ? (

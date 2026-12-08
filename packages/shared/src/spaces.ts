@@ -36,7 +36,9 @@ export interface Space {
 
 export const SPACES: readonly Space[] = [
   {
-    id: "work", label: "WORK", name: "Work", root: "/workspace", paths: ["/workspace", "/r/", "/browse"], order: 1, live: true,
+    // The word reads WORKSPACE since 2026-12-08 (Jason TG 37955/37957; the spine stacks it WORK over SPACE); id, routes,
+    // name and data-space stay "work".
+    id: "work", label: "WORKSPACE", name: "Work", root: "/workspace", paths: ["/workspace", "/r/", "/browse"], order: 1, live: true,
     mark: { kind: "count" },
     icon: [
       "............",

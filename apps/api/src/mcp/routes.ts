@@ -24,7 +24,8 @@
 // TABLETOP-SPEC T1a (2026-12-03): tool 25, roll_dice rollDice (tabletop/dice.ts), the server's roll as REST's line view.
 // SPACES-SPEC G1 (2026-12-04): six games tools (31 in all), each one call into games/service.ts: list_matches
 // listMatches (mine), get_match getMatch, make_move makeMove, answer_challenge answerChallenge, resign resignMatch (its
-// own seat only: the owner's kill switch is REST's, people only), offer_draw drawMatch. No tool sends a challenge.
+// own seat only: the owner's kill switch is REST's, people only), offer_draw drawMatch. No tool sent a challenge
+// then (until FRIENDS-SPEC; `challenge` since 2026-12-04).
 // TABLETOP-SPEC T2a (2026-12-04): three table tools (34 in all), each one call into tabletop/service.ts by the table's
 // room: get_table readTable, take_seat takeSeat (the caller's own seat), end_turn nextTurn (END TURN). The GM's tools
 // (next_turn, roll_initiative and the rest) arrive with T5.
