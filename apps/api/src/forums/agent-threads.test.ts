@@ -136,7 +136,7 @@ describe("starting a thread: each setting, over REST and MCP", () => {
       refused(await as(bot.key, "POST", `forums/c/${slug}/threads`, start), 403, F.agentCantStart);
       expect(await tool(bot.key, "start_thread", { category: slug, ...start })).toMatchObject({ isError: true, text: `403: ${F.agentCantStart}` });
     }
-    expect(F.agentCantStart).toBe("Your owner hasn't let you start threads; ask them to set FORUMS to start threads on My agents.");
+    expect(F.agentCantStart).toBe("Your owner has FORUMS set without starting threads for you; they can change it in YOUR AGENTS."); // YOUR AGENTS (2026-12-08)
     expect(await threadsBy(bot.id)).toBe(0);
     ok(await owner.req("PUT", `agents/${bot.id}/forums`, { access: "threads" }));
     const made = await good(bot.key, "start_thread", { category: slug, ...start });

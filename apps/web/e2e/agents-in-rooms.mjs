@@ -784,6 +784,20 @@ async function realFlow({ base, api }, width) {
       .catch(async () => { throw new Error(`after ${press} the row says "${await rowNow()}"`); });
   }
   log(`${width}px: the popover's WORK switch: off draws "${agentName} can no longer work on boards and docs" for both people and the row says so; on again draws "... again"`);
+  // 8c. YOUR AGENTS (2026-12-08, Beta card #31, decision b): the room's owner gets ROLE in the popover (Member / Guest,
+  //     PATCH /rooms/:id/members/agent/:id); guest, then member again, each read back from the room after the change.
+  const roleSel = `${pop} .ra-role select`;
+  const roleNow = await A.page.$eval(roleSel, (s) => [s.value, ...[...s.options].map((o) => o.value)].join());
+  if (roleNow !== "member,member,guest") throw new Error(`the popover's ROLE: ${roleNow} (want member, of member and guest)`);
+  for (const role of ["guest", "member"]) {
+    await A.page.select(roleSel, role);
+    await A.page.waitForFunction((s, r) => { const el = document.querySelector(s); return el?.value === r && !el.disabled; }, { timeout: T }, roleSel, role)
+      .catch(async () => { throw new Error(`ROLE ${role} didn't hold: ${await A.page.$eval(pop, (e) => e.querySelector(".ra-error")?.textContent ?? "no error shown")}`); });
+    // The select is controlled by the member row (agent.role): it holds `role` only once the API's answer came back.
+    const said = await A.page.$eval(`${pop} .ra-role-means`, (e) => e.textContent);
+    if (!said.startsWith(role === "guest" ? "A guest agent" : "A member agent")) throw new Error(`ROLE ${role}: the line under it says "${said}"`);
+  }
+  log(`${width}px: the popover's ROLE: Member, then Guest (its line says it only talks), then Member again, each held from the API's answer`);
   if (width === 1440) { await closeMembers(A.page); await shot(B.page, "line"); }
 
   // 9. Blake is made a mod (no role control in the web yet; through the API), mutes it; its next post is 403.

@@ -211,8 +211,16 @@ async function followAndBack(page, base, selector, wantPath, wantHeading, inView
     await page.waitForFunction((s) => { const b = document.querySelector(s)?.getBoundingClientRect(); return !!b && b.top >= 0 && b.top < innerHeight; }, { timeout: T }, inView);
     await page.evaluate(() => window.scrollTo(0, 0)); // ◀ ADMIN sits at the top
   }
-  await clickText(page, "main a", "◀ ADMIN");
-  await page.waitForFunction(() => location.pathname === "/admin", { timeout: T });
+  // 2026-12-08 (ship 43): the small ◀ ADMIN link can be replaced by a re-render between finding and clicking it
+  // ("Node is either not clickable", or a click that never navigates; 2 of 3 runs alone). Find and click it in the
+  // page itself, and try again until the address really changes.
+  for (let tries = 0; ; tries++) {
+    await page.waitForFunction(() => [...document.querySelectorAll("main a")].some((a) => a.textContent?.includes("◀ ADMIN")), { timeout: T });
+    await page.evaluate(() => [...document.querySelectorAll("main a")].find((a) => a.textContent?.includes("◀ ADMIN"))?.click());
+    const back = await page.waitForFunction(() => location.pathname === "/admin", { timeout: 3000 }).then(() => true, () => false);
+    if (back) break;
+    if (tries >= 4) throw new Error(`◀ ADMIN didn't bring her back to /admin from ${wantPath} in 5 tries`);
+  }
   await page.waitForSelector('.ah-codes [data-kind="signup-invite"]');
 }
 

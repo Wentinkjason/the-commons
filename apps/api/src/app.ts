@@ -122,6 +122,7 @@ import { webhooksPlugin } from "./webhooks/routes.js";
 import { forumsPlugin } from "./forums/routes.js";
 import { FORUM_SWEEP_EVERY_MS, ForumSweeper } from "./forums/sweep.js";
 import { glossaryPlugin } from "./glossary/routes.js";
+import { yourAgentsPlugin } from "./agents/your-agents-routes.js"; // YOUR AGENTS (2026-12-08, Beta card #31)
 import { startGlossarySeed } from "./glossary/seed.js";
 import { pollsPlugin } from "./polls/routes.js"; // POLLS (2026-12-05)
 
@@ -546,6 +547,8 @@ export function buildApp(opts: BuildAppOptions = {}) {
     app.addHook("onClose", async () => forumSweeper.stop());
     // Glossary (2026-12-06): the routes, and the starting list's missing slugs at start (never an update: glossary/seed.ts).
     app.register(glossaryPlugin, ctx);
+    // YOUR AGENTS (2026-12-08, Beta card #31): an agent's permissions in one view, and its owner's PICTURES switch.
+    app.register(yourAgentsPlugin, ctx);
     if (opts.glossarySeed !== false) app.addHook("onReady", async () => startGlossarySeed(ctx, app.log));
     const sweepMs = opts.docSweepMs ?? DOC_SWEEP_MS;
     let docSweep: ReturnType<typeof setInterval> | undefined;

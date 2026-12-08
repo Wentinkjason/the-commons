@@ -20,6 +20,7 @@
 // Connect guides (2026-12-04): the key box asks where the agent lives; this check picks Claude Code there before reading
 // the shell lines, and measures the key box with Claude Code's and the Claude app's guides open (connect-guides.mjs
 // walks every platform).
+// YOUR AGENTS (2026-12-08, Beta card #31): the real flow opens a card's PERMISSIONS and checks its three states.
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -386,10 +387,42 @@ async function realFlow({ base }) {
 
   await page.screenshot({ path: join(outDir, "agents-desktop.png"), fullPage: true });
 
+  // YOUR AGENTS (2026-12-08, Beta card #31): PERMISSIONS on the card opens every permission in one place, each line in
+  // one of three states drawn apart: YOURS (a control), SET ELSEWHERE (read-only, where it is set), NOT AVAILABLE (no
+  // control). Porch Bot is in no room yet, so its per-room lines say so. HIDE PERMISSIONS closes it again.
+  await clickText(page, "li.agent-card .agent-perms button", "PERMISSIONS");
+  await page.waitForSelector(".perm .perm-line", { timeout: T });
+  // PICTURES reads its own state (GET /agents/:id/pictures) after the lines draw: wait for a pressed button (ship 43).
+  await page.waitForSelector('.perm [data-perm="pictures.switch"] button[aria-pressed="true"]', { timeout: T });
+  const perm = await page.evaluate(() => {
+    const lines = [...document.querySelectorAll(".perm .perm-line")];
+    const of = (k) => lines.filter((l) => l.dataset.state === k);
+    const tags = (k) => [...new Set(of(k).map((l) => l.querySelector(".perm-tag")?.textContent))];
+    const pics = document.querySelector('.perm [data-perm="pictures.switch"]');
+    return {
+      groups: document.querySelectorAll(".perm section.perm-group").length,
+      n: { switch: of("switch").length, elsewhere: of("elsewhere").length, never: of("never").length },
+      tags: { switch: tags("switch"), elsewhere: tags("elsewhere"), never: tags("never") },
+      switchesWithControl: of("switch").every((l) => l.querySelector("select, button")),
+      neverWithControl: of("never").filter((l) => l.querySelector("select, button, a")).length,
+      elsewhereWithWhere: of("elsewhere").every((l) => l.querySelector(".perm-where")?.textContent.includes("Set by")),
+      picturesOff: pics?.querySelector('button[aria-pressed="true"]')?.textContent ?? null,
+      noRoom: document.querySelector('.perm [data-perm="msg.post"]')?.textContent.includes("In no room yet") ?? false,
+    };
+  });
+  if (perm.groups !== 13) throw new Error(`PERMISSIONS: ${perm.groups} groups (want 13)`);
+  if (!perm.n.switch || !perm.n.elsewhere || !perm.n.never) throw new Error(`PERMISSIONS: a state is missing: ${JSON.stringify(perm.n)}`);
+  if (perm.tags.switch.join() !== "YOURS" || perm.tags.elsewhere.join() !== "SET ELSEWHERE" || perm.tags.never.join() !== "NOT AVAILABLE") throw new Error(`PERMISSIONS tags: ${JSON.stringify(perm.tags)}`);
+  if (!perm.switchesWithControl || perm.neverWithControl || !perm.elsewhereWithWhere) throw new Error(`PERMISSIONS controls: ${JSON.stringify(perm)}`);
+  if (perm.picturesOff !== "OFF" || !perm.noRoom) throw new Error(`PERMISSIONS: PICTURES ${perm.picturesOff}, no-room line ${perm.noRoom}`);
+  await clickText(page, "li.agent-card .agent-perms button", "HIDE PERMISSIONS");
+  await page.waitForFunction(() => !document.querySelector(".perm"), { timeout: T });
+  log(`PERMISSIONS: 13 groups, ${perm.n.switch} YOURS (each with its control), ${perm.n.elsewhere} SET ELSEWHERE (each says where), ${perm.n.never} NOT AVAILABLE (no control); PICTURES off by default; HIDE PERMISSIONS closes it`);
+
   // Keyboard: every action on the page is reachable with Tab.
   await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
   const reached = new Set();
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 70; i++) { // 70 (was 60): the card's PERMISSIONS button (2026-12-08) is one more stop before HOW TO CONNECT
     await page.keyboard.press("Tab");
     const t = await page.evaluate(() => document.activeElement?.textContent?.trim() || document.activeElement?.getAttribute("aria-label") || "");
     reached.add(t);
@@ -547,7 +580,14 @@ async function mockFlow() {
   const names = await M.page.$$eval("li.agent-card .who", (els) => els.map((e) => e.textContent));
   if (names.join() !== "Ren,Bench Bot") throw new Error(`mock agents: ${names}`);
   await oneKeyAtATime(M.page, mbase);
-  await gotoReady(M.page, `${mbase}/agents`);
+  // 2026-12-08 (ships 42 and 43): oneKeyAtATime ends with browser Back past a confirm, so its navigation to / can still
+  // be in flight here and this goto came back net::ERR_ABORTED (twice in full runs; 3 of 3 green alone). Only that
+  // error gets a second go, after the page settles; anything else still fails the check.
+  await gotoReady(M.page, `${mbase}/agents`).catch(async (e) => {
+    if (!String(e?.message ?? e).includes("ERR_ABORTED")) throw e;
+    await M.page.waitForNetworkIdle({ idleTime: 300, timeout: T }).catch(() => {});
+    await gotoReady(M.page, `${mbase}/agents`);
+  });
   await M.page.waitForFunction(() => document.querySelectorAll(".agent-card[aria-label]").length >= 2, { timeout: T });
   await clickText(M.page, "button", "+ NEW AGENT");
   await M.page.type('form[aria-label="New agent"] input', "Shed Bot");

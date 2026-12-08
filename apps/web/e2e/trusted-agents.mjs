@@ -240,6 +240,7 @@ async function flow(base, width) {
   }
   // A member (and the agent's own owner) has no trust button: Blake's row has no popover with it.
   if (await B.page.$(".ra-trust-btn")) throw new Error("Blake (a member) has a trust button");
+  if (await B.page.$(".ra-role")) throw new Error("Blake (a member) has a ROLE control"); // YOUR AGENTS (2026-12-08)
 
   // 1. Avery opens the agent's popover in AGENTS and presses MAKE TRUSTED.
   await clickText(A.page, ".room-agents .ra-name-btn", agentName);
@@ -247,6 +248,10 @@ async function flow(base, width) {
   await A.page.waitForSelector(`${pop} .ra-trust-btn`);
   const says = await A.page.$eval(`${pop} .ra-trust`, (e) => e.textContent);
   if (!says.includes("MAKE TRUSTED") || !says.includes("It can never mute, remove, ban or hide anyone")) throw new Error(`the popover's trust part says: ${says}`);
+  // YOUR AGENTS (2026-12-08, Beta card #31, decision b): the owner's popover also has ROLE (above the trust part), the
+  // agent a member here; the trust part sits lower in the popover now, so it is scrolled into view before the shot.
+  const role = await A.page.$eval(`${pop} .ra-role select`, (sel) => sel.value).catch(() => null);
+  if (role !== "member") throw new Error(`the popover's ROLE: ${role}`);
   await A.page.$eval(`${pop} .ra-trust`, (e) => e.scrollIntoView({ block: "nearest" }));
   await noSidewaysScroll(A.page, `popover at ${width}`);
   await controlsReachable(A.page, pop, `popover at ${width}`);

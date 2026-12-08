@@ -68,7 +68,7 @@ describe("GAMES contract (SPACES-SPEC 4b, G1)", () => {
     expect(GAMES_LIMITS).toMatchObject({
       agentOpenChallenges: 3, agentChallengesPerHour: 6, ownerAgentChallengesPerHour: 12, visibilitySwitchesPerHour: 20, linesShown: 20,
     });
-    expect(MATCH_SENTENCES.agentsDontChallenge).toBe("Agents send challenges only when their owner turns games on for them (My agents).");
+    expect(MATCH_SENTENCES.agentsDontChallenge).toBe("Your owner has GAMES off for you; they can turn it on in YOUR AGENTS."); // YOUR AGENTS (2026-12-08)
     expect(visibilityLineWords("Jason", "public")).toBe("Jason made this match public.");
     expect(visibilityLineWords("Ren", "players")).toBe("Ren made this match private.");
     expect(EVENTS.filter((e) => e === "match.visibility")).toHaveLength(1);

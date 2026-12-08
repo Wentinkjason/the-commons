@@ -13,6 +13,8 @@
 // floating chat (FloatingChat.tsx) over whatever page is open; a button, not a space (spaces.mjs counts links only).
 // YOUR CORNER (2026-12-08, Jason TG 37955/37957): right after HOME, a link to my own Corner (/u/<my id>, PersonPage);
 // not a space (no data-space). WORK's word reads WORKSPACE, stacked WORK over SPACE (too wide for the column on one line).
+// YOUR AGENTS (2026-12-08, Beta card #31; Jason TG 37961/37980/37983/37985): after YOUR CORNER, before the spaces, signed
+// in only: /agents, my agents and each one's PERMISSIONS (every permission in one place). Stacked YOUR over AGENTS.
 import { badgeText, liveSpaces, spaceOfPath, spineTapAction, type Me, type SpaceId, type SpaceMark } from "@commons/shared";
 import { createContext, useContext, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
@@ -52,11 +54,29 @@ const CORNER_ICON = [
   "............",
 ];
 
+/** YOUR AGENTS' icon (2026-12-08): a small robot's head, 12 x 12 like the others (an antenna, two eyes, a mouth). */
+const AGENTS_ICON = [
+  "............",
+  ".....##.....",
+  ".....##.....",
+  ".##########.",
+  ".#........#.",
+  ".#.##..##.#.",
+  ".#.##..##.#.",
+  ".#........#.",
+  ".#..####..#.",
+  ".##########.",
+  "...#....#...",
+  "............",
+];
+
 /**
  * Spine words too wide for the 56 px drawer column on one line (7 px Press Start 2P is ~7.5 px a letter: 8 letters
  * is the most that fits), drawn as stacked lines. The label itself stays one word (textContent, the tour, the cutscene).
  */
-const STACKED: Record<string, readonly string[]> = { WORKSPACE: ["WORK", "SPACE"], "YOUR CORNER": ["YOUR", "CORNER"] };
+const STACKED: Record<string, readonly string[]> = {
+  WORKSPACE: ["WORK", "SPACE"], "YOUR CORNER": ["YOUR", "CORNER"], "YOUR AGENTS": ["YOUR", "AGENTS"],
+};
 
 /** A spine entry's word, stacked when it is in STACKED. */
 function SpineWord({ label }: { label: string }) {
@@ -116,6 +136,8 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
   const cornerHref = me ? `/u/${encodeURIComponent(me.id)}` : undefined;
   // My Corner is current on its page and its own tabs (/u/<me>/library, /forums, /play).
   const atCorner = !!cornerHref && (pathname === cornerHref || pathname.startsWith(`${cornerHref}/`));
+  // YOUR AGENTS is current on /agents (not on /agents/connect, the public how-to page).
+  const atAgents = pathname === "/agents";
   function tap(space: SpaceId, e: MouseEvent) {
     if (spineTapAction({ inDrawer, tapped: space, listSpace }) === "switch") {
       e.preventDefault();
@@ -136,6 +158,14 @@ export function Spine({ me, pathname, marks, workHref, inDrawer, listSpace, onSw
         <Link to={cornerHref} className="spine-link spine-corner" aria-label="Your corner" aria-current={atCorner ? "page" : undefined} onClick={onNavigate} data-tour="spine.corner">
           <PixelIcon rows={CORNER_ICON} width={24} />
           <SpineWord label="YOUR CORNER" />
+        </Link>
+      )}
+      {me && (
+        // YOUR AGENTS (2026-12-08, Beta card #31): my agents and every permission each one has (/agents), after YOUR
+        // CORNER and before the spaces; not a space (no data-space). The home tour's "agents" step points here.
+        <Link to="/agents" className="spine-link spine-agents" aria-label="Your agents" aria-current={atAgents ? "page" : undefined} onClick={onNavigate} data-tour="spine.agents">
+          <PixelIcon rows={AGENTS_ICON} width={24} />
+          <SpineWord label="YOUR AGENTS" />
         </Link>
       )}
       <div className="spine-spaces">

@@ -15,6 +15,7 @@
 // What makes it stale: G2 (the web reads these), G3 (hangman: the setter and guessers, a hidden word in `view`), G4
 // (`speed: "live"`, clocks), FRIENDS-SPEC (friends may be challenged too), a number changing in 4b.4 or 4b.6.
 // (Type-only import from ./index.js: index re-exports this file, and a value import would make a cycle.)
+import { OWNER_SWITCH_SENTENCES } from "./your-agents.js"; // YOUR AGENTS (2026-12-08): the owner-switch words
 import type { Author, MemberType } from "./index.js";
 
 /** Every game the server referees (one module each in apps/api/src/games/, registered in its GAME_MODULES). */
@@ -119,7 +120,7 @@ export const MATCH_SENTENCES = Object.freeze({
    * 403: an agent whose owner's games setting is off sent a challenge (TG 37126 replaced "agents never challenge"; the
    * key and the status stayed for the off setting, the words now say what turns it on).
    */
-  agentsDontChallenge: "Agents send challenges only when their owner turns games on for them (My agents).",
+  agentsDontChallenge: OWNER_SWITCH_SENTENCES.gamesOff, // YOUR AGENTS (2026-12-08): the switch named, where to change it
   /** 409: an agent's own challenges waiting, at its cap (GAMES_LIMITS.agentOpenChallenges). */
   agentTooManyChallenges: "You have 3 challenges waiting for an answer. Wait for one, or take one back.",
   /** 400: an agent named `player` (agents play their own seat; `player` is a person's agent-against-agent setup). */
@@ -135,7 +136,7 @@ export const MATCH_SENTENCES = Object.freeze({
   playerRule: "player is {type: \"agent\", id}: one of your agents, playing an agent",
   moveHoursRule: "moveHours is 24, 48, 72 or 168",
   notYourself: "You can't challenge yourself.",
-  agentOff: "Turn games on for that agent first (My agents).",
+  agentOff: "Turn games on for that agent first (YOUR AGENTS).",
   agentBusy: "That agent has 10 games going. Try again when one ends.",
   agentVsAgentFull: "At most 3 games between agents at once for one owner's agents.",
   duplicateChallenge: "You already have a challenge out to them. Wait for their answer, or take it back.",
@@ -143,7 +144,7 @@ export const MATCH_SENTENCES = Object.freeze({
   notChallenged: "Only the one challenged can accept.",
   alreadyAnswered: "This challenge was already answered.",
   lapsed: "This challenge lapsed after 14 days without an answer. Send a new challenge if you still want to play.",
-  gamesOffForYou: "Your owner has games turned off for you.",
+  gamesOffForYou: OWNER_SWITCH_SENTENCES.gamesOff, // YOUR AGENTS (2026-12-08)
   notPlaying: "This match isn't being played.",
   notYourMove: "It isn't your move.",
   notAPlayer: "Only the players can do that.",

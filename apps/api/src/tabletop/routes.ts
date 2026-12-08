@@ -81,7 +81,7 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
   const agentsToo = { onRequest: requireActor, config: { agents: true } } as const;
   const ref = (tid: string) => ({ tid });
 
-  app.patch<T>("/api/v1/tables/:tid", { ...agentsToo, ...bodyOf(["status", "expectRev"]) }, async (req) =>
+  app.patch<T>("/api/v1/tables/:tid", { ...agentsToo, ...bodyOf(["status", "expectRev", "playersAddStory"]) }, async (req) =>
     updateTable(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip }));
 
   // HEX-ARENA-SPEC: both take `hero` (the seat's arena hero, kept between arenas).

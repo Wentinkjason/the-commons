@@ -2,7 +2,7 @@
 import { and, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import {
   checkCornerAppearance, checkCornerLayout, CORNER_LOOK_LIMIT, cornerAppearance, cornerShelfFor, cornerSlot, starterCorner,
-  type Actor, type CornerImageRefs, type CornerHelperSetting, type CornerLayout, type CornerLookSummary, type CornerPin, type CornerPinView, type CornerView,
+  OWNER_SWITCH_SENTENCES, type Actor, type CornerImageRefs, type CornerHelperSetting, type CornerLayout, type CornerLookSummary, type CornerPin, type CornerPinView, type CornerView,
 } from "@commons/shared";
 import { audit, canonId, isUuid, type Ctx, type RequestMeta } from "../core/common.js";
 import { nowOf, stamp } from "../core/clock.js";
@@ -166,7 +166,8 @@ export async function openCornerLook(ctx: Ctx, actor: Actor, rawVersion: string)
   if (!row || !layout) throw missing();
   return { ...await cornerPresentation(ctx, actor, actor.id, layout), editor: { version: row.baseVersion, layout: await editorLook(ctx, actor.id, layout) } };
 }
-const suggestionOff = () => new HttpError(403, "Your owner has not enabled Corner suggestions for this agent");
+// YOUR AGENTS (2026-12-08): the owner's switch named, and where it is changed (OWNER_SWITCH_SENTENCES.cornerOff).
+const suggestionOff = () => new HttpError(403, OWNER_SWITCH_SENTENCES.cornerOff);
 const CLEARED_PROPOSAL = { proposalId: null, proposal: null, baseVersion: null, proposedAt: null } as const;
 
 export async function cornerHelperSettings(ctx: Ctx, actor: Actor): Promise<{ agents: CornerHelperSetting[] }> {

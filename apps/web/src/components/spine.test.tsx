@@ -7,7 +7,7 @@
 // different component" (tonight's bug class) and no other React warning.
 // Why: the spine is the site's top-level menu; these are the parts a browser check sees only at one moment each.
 // YOUR CORNER (2026-12-08, Jason TG 37955/37957): right after HOME, my own /u/<id> (encoded), current there; WORK's
-// word reads WORKSPACE, stacked WORK over SPACE.
+// word reads WORKSPACE, stacked WORK over SPACE. YOUR AGENTS (2026-12-08, Beta card #31): after YOUR CORNER, /agents.
 // How to tell it works: `npm test -w apps/web`. What makes it stale: a third space going live (L1b made LIBRARY the second), or a personal page
 // (IDEA INBOX, PIXEL PAD) joining the me menu.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,12 +72,13 @@ describe("the spine", () => {
     const nav = q('nav[aria-label="Spaces"]')!;
     const links = [...nav.querySelectorAll("a")].filter((a) => !a.closest(".me-menu"));
     const labels = links.map((a) => a.getAttribute("aria-label"));
-    expect(labels.slice(0, 3)).toEqual(["Home", "Your corner", "Work"]);
+    expect(labels.slice(0, 4)).toEqual(["Home", "Your corner", "Your agents", "Work"]); // YOUR AGENTS (2026-12-08)
     expect(labels).toContain("Tables");
-    expect(links[2].textContent).toContain("WORKSPACE");
-    expect(links[2].getAttribute("aria-current")).toBe("page");
+    expect(links[3].textContent).toContain("WORKSPACE");
+    expect(links[3].getAttribute("aria-current")).toBe("page");
     expect(links[0].getAttribute("aria-current")).toBeNull();
     expect(links[1].getAttribute("aria-current")).toBeNull();
+    expect(links[2].getAttribute("aria-current")).toBeNull();
     const tables = links.find((a) => a.getAttribute("aria-label") === "Tables")!;
     expect(tables.getAttribute("href")).toBe("/tabletop");
     expect(tables.getAttribute("aria-current")).toBeNull();
@@ -119,6 +120,32 @@ describe("the spine", () => {
       expect(tables.getAttribute("aria-current"), path).toBe("page");
       expect(q('nav[aria-label="Spaces"] a[data-space="work"]')!.getAttribute("aria-current"), path).toBeNull();
     }
+  });
+
+  it("YOUR AGENTS (2026-12-08, Beta card #31): after YOUR CORNER, to /agents, stacked YOUR over AGENTS, current on /agents only; not a space", () => {
+    mount("/");
+    const corner = q<HTMLAnchorElement>('a[aria-label="Your corner"]')!;
+    const agents = q<HTMLAnchorElement>('a[aria-label="Your agents"]')!;
+    expect(corner.nextElementSibling).toBe(agents);
+    expect(agents.nextElementSibling?.classList.contains("spine-spaces")).toBe(true);
+    expect(agents.getAttribute("href")).toBe("/agents");
+    expect(agents.dataset.space).toBeUndefined();
+    expect(agents.dataset.tour).toBe("spine.agents");
+    expect(agents.getAttribute("aria-current")).toBeNull();
+    const word = agents.querySelector(".spine-word")!;
+    expect(word.textContent).toBe("YOURAGENTS");
+    expect(word.querySelectorAll("br").length).toBe(1);
+    act(() => root!.unmount()); host.remove();
+    mount("/agents");
+    expect(q('a[aria-label="Your agents"]')!.getAttribute("aria-current")).toBe("page");
+    act(() => root!.unmount()); host.remove();
+    mount("/agents/connect");
+    expect(q('a[aria-label="Your agents"]')!.getAttribute("aria-current")).toBeNull();
+    act(() => root!.unmount()); host.remove();
+    // Signed out: no YOUR AGENTS (nor YOUR CORNER).
+    mount("/", { me: undefined });
+    expect(q('a[aria-label="Your agents"]')).toBeNull();
+    expect(errors).toEqual([]);
   });
 
   it("YOUR CORNER (2026-12-08): right after HOME, to /u/<my id> encoded, current on my Corner and its tabs only", () => {

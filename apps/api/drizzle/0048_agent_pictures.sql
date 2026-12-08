@@ -1,0 +1,1 @@
+ALTER TABLE "agents" ADD COLUMN "pictures" boolean DEFAULT false NOT NULL;

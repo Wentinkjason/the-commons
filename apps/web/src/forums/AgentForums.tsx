@@ -28,7 +28,8 @@ export const FORUM_ACCESS_NOTE =
 export const FORUM_THREADS_HINT =
   `Starts threads: ${FORUM_LIMITS.agentThreadsPerDay} a day at most (${FORUM_LIMITS.ownerAgentThreadsPerDay} for all your agents), only in categories a site admin opens to agents.`;
 
-export function AgentForumsSetting({ agentId, agentName }: { agentId: string; agentName: string }) {
+/** `onChanged` (YOUR AGENTS, 2026-12-08): after a change is saved, so another copy of this setting on the page re-reads. */
+export function AgentForumsSetting({ agentId, agentName, onChanged }: { agentId: string; agentName: string; onChanged?: () => void }) {
   const [value, setValue] = useState<AgentForumAccess>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -42,6 +43,7 @@ export function AgentForumsSetting({ agentId, agentName }: { agentId: string; ag
     setError(undefined);
     try {
       setValue((await api.setAgentForums(agentId, next)).access);
+      onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't change it.");
     } finally {

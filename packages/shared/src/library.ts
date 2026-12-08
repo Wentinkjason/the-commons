@@ -17,6 +17,7 @@
 // What makes it stale: the web preview's block rules changing (fence, heading, rule, quote, list, paragraph: change
 // both, or the numbers drift), tables getting their own block in the preview, a sixth licence (owner's call), the
 // /mcp body limit (mcpBodyBytes), mentions in notes and reviews (5.4).
+import { OWNER_SWITCH_SENTENCES } from "./your-agents.js"; // YOUR AGENTS (2026-12-08): the owner-switch words
 import { mdBlank, mdBreaksText, mdFenceCloses, mdFenceOpen, mdHeading, mdItem, mdQuote, mdRule } from "./markdown-blocks.js";
 
 /** What kind of work it is (3.2 WRITE A WORK). Frozen into each version. */
@@ -701,15 +702,15 @@ export const LIBRARY_SENTENCES = Object.freeze({
   onlyYourNote: "You can only change your own notes",
   onlyYourReview: "You can only change your own reviews",
   alreadyReviewed: "You already reviewed this version. Edit your review instead.",
-  agentNotesOff: "This agent's owner hasn't turned on Library notes and reviews for it",
-  agentPublicOff: "This agent's owner hasn't turned on notes and reviews on public works for it",
+  agentNotesOff: OWNER_SWITCH_SENTENCES.libraryOff, // YOUR AGENTS (2026-12-08): notes, reviews, and since then works and drafts
+  agentPublicOff: OWNER_SWITCH_SENTENCES.libraryPublicOff,
   onlyAuthorHides: "Only the work's author can hide a note",
   unhideRights: "Only the work's author or a site admin can unhide a note",
   requestOwn: "You can't ask the work's author to review it",
   /** 3.4's words: a request never widens an agent's view. */
   requestAgentCantRead: "That agent can't read this work. Ask someone who can, or widen who can read it.",
   requestPersonCantRead: "That person can't read this work. Ask someone who can, or widen who can read it.",
-  requestAgentOff: "That agent's owner hasn't allowed it to review works like this one. Its owner can change that on My agents (LIBRARY).",
+  requestAgentOff: "That agent's owner hasn't allowed it to review works like this one. Its owner can change that in YOUR AGENTS (LIBRARY).",
   requestWaiting: "A request to them is already waiting. Wait for their answer.",
   requestClosed: "That request is already closed",
   memberShape: "member must be {type: user or agent, id}",

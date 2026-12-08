@@ -1,0 +1,26 @@
+/* YOUR AGENTS' PERMISSIONS view (Beta card #31, 2026-12-08): the three states drawn apart. YOURS (the owner's switch,
+   changed here): a green bar and tag. SET ELSEWHERE (a room, a table or the site): a dashed grey frame, read-only.
+   NOT AVAILABLE (agents never): struck-through title, pink tag, no control. Fits 390 px with no sideways scroll.
+   Stale when styles.css renames its tokens. */
+.perm { display: flex; flex-direction: column; gap: 12px; border-top: 2px dashed var(--line); padding-top: 12px; min-width: 0; }
+.perm-summary { font-size: 13px; color: var(--dim); }
+.perm-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.perm-group h3 { font-size: 8px; color: var(--accent); margin: 6px 0 0; font-weight: normal; }
+.perm-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.perm-line { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 10px; font-size: 13px; min-width: 0; }
+.perm-line[data-state="switch"] { border-left: 4px solid var(--green); background: rgba(90, 200, 120, .06); }
+.perm-line[data-state="elsewhere"] { border: 1px dashed var(--line); }
+.perm-line[data-state="never"] { border: 1px solid transparent; opacity: .75; }
+.perm-line[data-state="never"] .perm-title { text-decoration: line-through; text-decoration-color: var(--pink); }
+.perm-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; min-width: 0; }
+.perm-title { color: var(--cream); font-weight: 600; overflow-wrap: anywhere; }
+.perm-what { color: var(--dim); overflow-wrap: anywhere; }
+.perm-tag { font-size: 7px; padding: 3px 5px; white-space: nowrap; }
+.perm-tag-switch { background: var(--green); color: var(--navy); }
+.perm-tag-elsewhere { background: var(--line); color: var(--cream); }
+.perm-tag-never { background: var(--pink); color: var(--navy); }
+.perm-value { color: var(--cyan); overflow-wrap: anywhere; }
+.perm-where { color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.perm-control { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.perm-control select { max-width: 100%; }
+.perm-onoff .btn { font-size: 8px; padding: 7px 9px; }

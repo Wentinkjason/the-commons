@@ -43,6 +43,7 @@ import { pendingView, uploadView, type FileRow } from "./views.js";
 import { fileKeys } from "./store.js";
 import { walkPicture, walkThumbnail, type WalkResult } from "./sniff.js";
 import { isFileRefusal } from "./refusal.js";
+import { assertAgentPictures } from "../agents/pictures-gate.js"; // YOUR AGENTS (2026-12-08): the owner's PICTURES switch
 
 const S = FILES_SENTENCES;
 const uploadNotFound = () => new HttpError(404, S.uploadNotFound);
@@ -72,6 +73,9 @@ function declaredSize(body: unknown, limits: FilesRuntime["limits"]): number {
 export async function startUpload(ctx: Ctx, rt: FilesRuntime, actor: Actor, roomIdIn: string, body: unknown, meta: RequestMeta, log?: FastifyBaseLogger): Promise<UploadView> {
   const roomId = canonId(roomIdIn);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
+  // YOUR AGENTS (2026-12-08, decision c): an agent meets its owner's PICTURES switch first, then "not yet" (F3 unbuilt).
+  // No agent reaches this route today (people only at the door); the gate holds for when F3 flags it.
+  await assertAgentPictures(ctx.db, actor);
   const size = declaredSize(body, rt.limits);
   assertMayAddFiles(room, member);
   // MOD-CONTROLS-SPEC (2026-12-04): a muted person adds no file (after the room's switch, which keeps its words).

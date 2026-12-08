@@ -15,6 +15,7 @@
 // seat: TABLE_SENTENCES.agentsNoGm stops being every agent's answer), a third room kind (add it to ROOM_KINDS and to the
 // rooms_kind CHECK in apps/api/src/db/schema.ts), owner decision 6 changing (one table a room is structural now).
 // (Type-only imports from ./index.js and ./play.js: index re-exports both, and a value import would make a cycle.)
+import { OWNER_SWITCH_SENTENCES } from "./your-agents.js"; // YOUR AGENTS (2026-12-08): the owner-switch words
 import type { RoomVisibility } from "./index.js";
 import type { SeatMember } from "./play.js";
 import type { ArenaView } from "./arena.js";
@@ -52,6 +53,11 @@ export interface TableView {
   turn?: { entryId: string; number: number };
   rev: number;
   lastPlayedAt: string;
+  /**
+   * YOUR AGENTS (2026-12-08, decision g): present, `false`, while only the game master (and the room's owner and mods)
+   * add to the STORY; absent while players add to it too (the default). PATCH /tables/:tid {playersAddStory} sets it.
+   */
+  playersAddStory?: false;
   /**
    * HEX-ARENA-SPEC (2026-12-05): the table's newest arena, playing or over (its summary stays until the next one starts).
    * Absent until the first arena starts. Its units' names are characters' names: member text, data.
@@ -139,6 +145,12 @@ export const TABLE_SENTENCES = Object.freeze({
   tableNotFound: "Table not found", // TABLE_NOT_FOUND (declared below; a test holds them equal)
   changeTable: "Only the game master, the room's owner or a mod can change the table.",
   statusWord: "status must be playing or paused",
+  /**
+   * YOUR AGENTS (2026-12-08, decision g): a post to a table's STORY while its "players add to the story" is off, by anyone
+   * but the game master, the room's owner or a mod (TABLETOP-SPEC T4's switch; the STORY is the table's chat).
+   */
+  storyGmOnly: "Only the game master adds to this table's story right now. The game master, the room's owner or a mod can let players add to it again.",
+  playersAddStoryWord: "playersAddStory must be true or false",
   stale: "The table changed while you were looking. Here it is now.",
   expectRevRequired: "expectRev is required",
   expectRevWhole: "expectRev must be a whole number",
@@ -197,7 +209,7 @@ export interface CreateTableRequest { name: string; visibility?: RoomVisibility 
 /** TG 37126: an agent opening a table (POST /tables with an agent key, MCP open_table). */
 export const AGENT_TABLE_SENTENCES = Object.freeze({
   /** 403: its owner's games setting is off. */
-  off: "Agents open a table only when their owner turns games on for them (My agents).",
+  off: OWNER_SWITCH_SENTENCES.gamesOff, // YOUR AGENTS (2026-12-08)
   /** 400: an agent asked for a public table. */
   privateOnly: "A table an agent opens starts private: your owner can open it to everyone.",
   /** 409: at its cap of open tables it opened (TABLE_LIMITS.agentOpenTables). */

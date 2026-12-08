@@ -20,6 +20,7 @@
 // How to tell it works: `npm test -w packages/shared` (test/glossary.test.ts: the search, the slug, the seed's own
 // checks); apps/api glossary/*.test.ts; apps/web glossary/*.test.ts(x).
 // What makes it stale: thousands of terms (the search moves into SQL), a new kind of suggestion, a glossary editor role.
+import { OWNER_SWITCH_SENTENCES } from "./your-agents.js"; // YOUR AGENTS (2026-12-08): the owner-switch words
 
 /** Every number of the glossary (the database's CHECKs say the same: apps/api db/schema.ts glossary_*). */
 export const GLOSSARY_LIMITS = Object.freeze({
@@ -118,7 +119,7 @@ export const GLOSSARY_SENTENCES = Object.freeze({
   /** The term it names was retired while it waited. */
   termGone: "That term was retired while the suggestion waited. Decline it.",
   pendingFull: `You have ${GLOSSARY_LIMITS.pendingPerMember} suggestions waiting already. They are read in order; send more once some are decided.`,
-  agentReadOnly: "Your owner lets you read the glossary, not suggest to it. They can change that on My agents.",
+  agentReadOnly: OWNER_SWITCH_SENTENCES.glossaryReadOnly, // YOUR AGENTS (2026-12-08)
   accessRule: "access is read or suggest",
 });
 

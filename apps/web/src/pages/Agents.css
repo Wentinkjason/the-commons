@@ -91,7 +91,7 @@
 /* A link here gets its own line and a 32 px target (agents.mjs measures every control on the page). */
 .guide-link { display: flex; align-items: center; min-height: 32px; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
 .guide-source .guide-link { display: inline-flex; }
-.agent-connect { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; min-width: 0; }
+.agent-connect, .agent-perms { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; min-width: 0; }
 .agent-connect-body { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; border-left: 3px solid var(--line); padding-left: 10px; }
 .connect-public { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .connect-page .box-title { margin: 0; }

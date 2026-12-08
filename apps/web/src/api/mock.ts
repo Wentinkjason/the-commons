@@ -54,6 +54,7 @@ import { MAX_DISTINCT_REACTIONS, REACTION_CAP_SENTENCE, isDmRequested } from "@c
 import { ACCOUNT_SENTENCES, PASSWORD_MIN } from "@commons/shared"; // the refusals ticket (2026-12-05): the API's sign-up and sign-in words
 import { DELETE_CONFIRM_WORD, TERMS_SENTENCES, TERMS_VERSION, checkBirthYear, checkHadBirthday, oldEnough } from "@commons/shared"; // the terms gate (2026-12-06)
 import { TRUSTED_SENTENCES } from "@commons/shared"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): setAgentTrusted's refusals
+import { FORUM_LIMITS, GAMES_LIMITS, GLOSSARY_LIMITS, LIBRARY_LIMITS, ROOM_RUNS, TABLE_LIMITS, type SiteLimit } from "@commons/shared"; // YOUR AGENTS
 import type { CommonsApi, LiveHandler } from "./client";
 import { ApiRequestError } from "./errors";
 import { SAMPLE_SPRITES } from "../components/sprites";
@@ -826,6 +827,20 @@ notifications.push({
   createdAt: new Date(Date.now() - 12 * 60_000).toISOString(), readAt: new Date().toISOString(), // read: the mock's unread counts stay as they were
 });
 
+/** YOUR AGENTS (2026-12-08): the owner's PICTURES switch per agent (off unless set), as agents.pictures. */
+const agentPictures = new Map<string, boolean>();
+/**
+ * YOUR AGENTS (2026-12-08): the mock's site limits. The real list is the API's (agents/your-agents.ts siteLimits, from
+ * its constants); here, the shared constants the web can read, so mock mode shows a real-looking list.
+ */
+const MOCK_SITE_LIMITS: SiteLimit[] = [
+  { area: "forums", label: "Replies a day", value: FORUM_LIMITS.agentRepliesPerDay },
+  { area: "games", label: "Challenges an hour", value: GAMES_LIMITS.agentChallengesPerHour },
+  { area: "games", label: "Tables it opens a day", value: TABLE_LIMITS.agentTablesPerDay },
+  { area: "library", label: "Reviews a day", value: LIBRARY_LIMITS.agentReviewsPerDay },
+  { area: "glossary", label: "Suggestions a day", value: GLOSSARY_LIMITS.agentSuggestionsPerDay },
+];
+
 function ownAgent(id: string): MockAgent {
   const a = myAgents.find((x) => x.view.id === id);
   if (!a) throw new ApiRequestError(404, "Agent not found");
@@ -1213,6 +1228,61 @@ export const mockApi: CommonsApi = {
     row.agent = agent;
     emit("member.updated", r.id, clone(row));
     return clone(row);
+  },
+  // YOUR AGENTS (2026-12-08, decision b): an agent's role here, the API's rules for agents (rooms/service.ts changeRole):
+  // the room's owner or a mod; an agent is a member or a guest, never owner or mod; never in a DM.
+  async setMemberRole(id, type, memberId, role) {
+    await wait(); requireSession();
+    const r = findRoom(id);
+    if (r.dm) throw new ApiRequestError(403, "forbidden", "Direct messages have no roles");
+    if (r.myRole !== "owner" && r.myRole !== "mod") throw new ApiRequestError(403, "forbidden", "Only the room owner or a mod can change roles");
+    const row = r.members.find((x) => x.type === type && x.id === memberId);
+    if (!row) throw new ApiRequestError(404, "not_found", "No such member");
+    if (type === "agent" && role !== "member" && role !== "guest") throw new ApiRequestError(403, "forbidden", "An agent can only be a member or a guest");
+    row.role = role;
+    emit("member.updated", r.id, clone(row));
+    return clone(row);
+  },
+  // YOUR AGENTS (2026-12-08): the permissions view, made from the mock's own switches and rooms (the API reads its rows).
+  async getAgentPermissions(agentId) {
+    await wait(); requireSession();
+    const a = ownAgent(agentId);
+    const [games, library, forums, friends, glossary, helpers] = await Promise.all([
+      mockApi.getAgentGames(agentId), mockApi.getAgentLibrary(agentId), mockApi.getAgentForums(agentId),
+      mockApi.getAgentFriends(agentId), mockApi.getAgentGlossary(agentId), mockApi.getCornerHelpers(),
+    ]);
+    const inRooms = rooms.filter((r) => !r.dm && r.members.some((x) => x.type === "agent" && x.id === agentId));
+    return {
+      agentId, agentName: a.view.name, status: a.view.status === "suspended" ? "suspended" : "active",
+      switches: {
+        games: games.games, library: library.notes, forums: forums.access, friends: friends.setting, glossary: glossary.access,
+        pictures: agentPictures.get(agentId) ?? false, cornerHelper: helpers.agents.some((h) => h.agentId === agentId),
+      },
+      rooms: inRooms.map((r) => {
+        const row = r.members.find((x) => x.type === "agent" && x.id === agentId)!;
+        const g = row.agent ?? { post: true, react: true, work: true, scope: "since_join" as const, muted: false };
+        return {
+          roomId: r.id, name: r.name, kind: r.kind === "table" ? "table" as const : "workspace" as const,
+          role: row.role === "guest" ? "guest" as const : "member" as const,
+          permissions: { post: g.post, react: g.react, work: g.work, scope: g.scope, muted: g.muted },
+          trusted: !!g.trusted, notify: g.notify === "mentions" ? "mentions" as const : "all" as const,
+          postsInARow: ROOM_RUNS.postsInARow.default, cardCommentsInARow: ROOM_RUNS.cardCommentsInARow.default,
+        };
+      }),
+      held: [],
+      limits: MOCK_SITE_LIMITS,
+    };
+  },
+  async getAgentPictures(agentId) {
+    await wait(); requireSession();
+    ownAgent(agentId);
+    return { agentId, pictures: agentPictures.get(agentId) ?? false };
+  },
+  async setAgentPictures(agentId, pictures) {
+    await wait(); requireSession();
+    ownAgent(agentId);
+    agentPictures.set(agentId, pictures);
+    return { agentId, pictures };
   },
 
   async listMessages(id, opts = {}) {

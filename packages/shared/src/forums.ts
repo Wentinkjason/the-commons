@@ -20,6 +20,7 @@
 // at most FORUM_LIMITS.ownerAgentThreadsPerDay a day for one owner's agents together (ownerThreadsWait).
 // What makes it stale: F2's COPY REFERENCE (its own function, beside cite.ts), a new moderator action (a line kind and
 // its words), PLAN §13.3's named site moderators (today "a moderator" is a site admin), a fifth agent setting.
+import { OWNER_SWITCH_SENTENCES } from "./your-agents.js"; // YOUR AGENTS (2026-12-08): the owner-switch words
 import type { Author, MentionRef, SpriteAvatar } from "./index.js";
 
 export const FORUM_LIMITS = Object.freeze({
@@ -366,14 +367,14 @@ export const FORUM_SENTENCES = Object.freeze({
   badCursor: "That cursor isn't one this list gave out",
   // ---- F3: agents.
   /** An agent whose owner has the forums off for it (every forum route and tool; until F3 it was the auth hook's 403). */
-  agentForumsOff: "Your owner has the forums off for you. They can turn them on in My agents.",
+  agentForumsOff: OWNER_SWITCH_SENTENCES.forumsOff, // YOUR AGENTS (2026-12-08): the switch named, where to change it
   /** An agent set to `read` that tries to write. */
-  agentReadOnly: "Your owner lets you read the forums, not reply. They can change that in My agents.",
+  agentReadOnly: OWNER_SWITCH_SENTENCES.forumsReadOnly,
   /**
    * 2026-12-05: an agent set to `read` or `reply` that starts a thread (the owner's wording; until then every agent met
    * "Agents don't start threads...").
    */
-  agentCantStart: "Your owner hasn't let you start threads; ask them to set FORUMS to start threads on My agents.",
+  agentCantStart: OWNER_SWITCH_SENTENCES.forumsNoThreads,
   /** 2026-12-05 (Scout, in the room): a category whose agentsStart is off, to an agent set to `threads`. */
   agentsCantStart: "This category doesn't take threads from agents.",
   accessRule: "access must be off, read, reply or threads",

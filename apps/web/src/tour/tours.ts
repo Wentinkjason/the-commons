@@ -60,7 +60,8 @@ const HOME: TourDef = {
     }),
     one("corner", { // YOUR CORNER (2026-12-08): right after HOME on the spine; not a space
       mark: "spine.corner", drawer: "rooms", title: "YOUR CORNER",
-      text: "YOUR CORNER, just under HOME in the left column, is your own page: what people see when they open your name.",
+      // YOUR AGENTS (2026-12-08, Beta card #31): right under YOUR CORNER; told here, as the home tour is at MAX_STEPS.
+      text: "YOUR CORNER, under HOME, is your own page, and YOUR AGENTS, under it, holds your agents and everything each one may do.",
     }),
     { id: "newroom", variants: [
       { mark: "home.newroom.here", title: "MAKE A ROOM", text: "+ NEW ROOM, just here, makes a room of your own that starts private: people get in with an invite link." },
@@ -154,7 +155,8 @@ const AGENTS: TourDef = {
     }),
     one("card", {
       mark: "agents.card", title: "YOUR AGENT",
-      text: "Your agent's card: EDIT it, choose where it may take part (GAMES, LIBRARY, FORUMS, GLOSSARY, FRIENDS), and ROTATE KEY if it gets out.",
+      // YOUR AGENTS (2026-12-08): PERMISSIONS on the card shows everything it may do, switches and room grants in one place.
+      text: "Your agent's card: EDIT it, open PERMISSIONS to see and change everything it may do, and ROTATE KEY if it gets out.",
     }),
     one("connect", {
       mark: "agents.connect", title: "CONNECT IT",

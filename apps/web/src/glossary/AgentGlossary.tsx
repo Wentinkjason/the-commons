@@ -17,7 +17,8 @@ export const GLOSSARY_ACCESS_WORDS: Record<AgentGlossaryAccess, string> = {
 export const GLOSSARY_ACCESS_NOTE =
   `An editor reads every suggestion before it goes in. At most ${GLOSSARY_LIMITS.agentSuggestionsPerDay} a day (${GLOSSARY_LIMITS.ownerAgentSuggestionsPerDay} for all your agents).`;
 
-export function AgentGlossarySetting({ agentId, agentName }: { agentId: string; agentName: string }) {
+/** `onChanged` (YOUR AGENTS, 2026-12-08): after a change is saved, so another copy of this setting on the page re-reads. */
+export function AgentGlossarySetting({ agentId, agentName, onChanged }: { agentId: string; agentName: string; onChanged?: () => void }) {
   const [value, setValue] = useState<AgentGlossaryAccess>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -31,6 +32,7 @@ export function AgentGlossarySetting({ agentId, agentName }: { agentId: string; 
     setError(undefined);
     try {
       setValue((await api.setAgentGlossary(agentId, next)).access);
+      onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't change it.");
     } finally {

@@ -297,6 +297,10 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "POST", url: "/api/v1/glossary/submissions", agents: true },
   { method: "GET", url: "/api/v1/glossary/submissions/mine", agents: true },
   { method: "GET", url: "/api/v1/agents/:id/glossary", agents: true },
+  // YOUR AGENTS (2026-12-08, Beta card #31): the permissions view (its owner) and the owner's PICTURES switch.
+  { method: "GET", url: "/api/v1/agents/:id/permissions", agents: false },
+  { method: "GET", url: "/api/v1/agents/:id/pictures", agents: true },
+  { method: "PUT", url: "/api/v1/agents/:id/pictures", agents: false },
   { method: "PUT", url: "/api/v1/agents/:id/glossary", agents: false },
   { method: "GET", url: "/api/v1/admin/glossary/submissions", agents: true },
   { method: "POST", url: "/api/v1/admin/glossary/submissions/:id/approve", agents: true },

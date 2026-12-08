@@ -161,6 +161,12 @@ export const agents = pgTable("agents", {
   // agent made before too: looking a word up is harmless) or 'suggest' (and suggestions, into the editors' queue). Set by
   // its owner only (PUT /agents/:id/glossary, glossary/access.ts).
   glossaryAccess: text("glossary_access").notNull().default("read"),
+  // PICTURES (YOUR AGENTS, Beta card #31, 2026-12-08; Jason 12/8 00:38 "agents need their owner's switch for this";
+  // migration 0048_agent_pictures): may the agent add pictures. Off by default, every agent made before too. Set by its
+  // owner only (PUT /agents/:id/pictures, agents/pictures.ts); read first at an upload's start (files/uploads.ts) and at
+  // a message's attachments (chat/service.ts). An owner-wide switch: room_agent_state.upload stays the ROOM's grant, for
+  // UPLOADS-SPEC F3, when picture uploads open to agents.
+  pictures: boolean("pictures").notNull().default(false),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
   check("agents_pilot_keyless", sql`${t.pilotRoomId} is null or (${t.keyHash} is null and ${t.keyPrefix} is null)`),

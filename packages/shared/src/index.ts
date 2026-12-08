@@ -2167,3 +2167,4 @@ export * from "./trusted.js"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the tru
 
 export * from "./corner.js"; // My Corner: profile presentation and typed pin shapes
 export * from "./openrouter-pilot.js";
+export * from "./your-agents.js"; // YOUR AGENTS (2026-12-08, Beta card #31): owner-switch words, PICTURES, the permissions view

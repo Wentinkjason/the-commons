@@ -1,5 +1,17 @@
 # Browser checks (`apps/web/e2e`)
 
+**ADMIN HOME's ◀ ADMIN click, hardened (2026-12-08, ship 43):** `admin-home.mjs` failed 2 of 3 runs alone at
+`followAndBack`'s ◀ ADMIN click ("Node is either not clickable", or a click that never left the page): the small link was
+replaced by a re-render between being found and being clicked. It now finds and clicks the link inside the page and tries
+again (up to 5) until the address is `/admin`. 3 of 3 green after.
+
+**YOUR AGENTS (2026-12-08, Beta card #31; edited, not yet run):** `spaces.mjs` expects YOUR AGENTS (`/agents`) third on
+the spine, after YOUR CORNER, so WORK is fourth. `agents.mjs`'s real flow opens a card's PERMISSIONS: 13 groups, each line
+YOURS (with its control) / SET ELSEWHERE (says where) / NOT AVAILABLE (no control), PICTURES off, then HIDE PERMISSIONS;
+its Tab walk is 70 presses (one more stop). `agents-in-rooms.mjs` step 8c sets the agent's ROLE to Guest and back from the
+owner's popover; `trusted-agents.mjs` reads ROLE (member) in the owner's popover and none for a member. `library.mjs`
+reads the LIBRARY switch's three new choices (works and drafts too). `forums-agents.mjs` expects the owner-switch words.
+
 **PICTURES ON (2026-12-07, DEPLOY step 18 part C):** `api/client.ts` `HTTP_FILES_READY` is true, so every check that
 starts the dev API (files on by default) now sees the + button. `files.mjs` gained its real-API half first (step R: its
 own PGlite and FILES_DIR; sign up, a room, 390 px touch: + opens PHOTO LIBRARY / TAKE A PHOTO, a Chrome-drawn PNG goes

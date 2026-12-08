@@ -1152,6 +1152,17 @@ const DOORS: Record<string, Door> = {
     expect((await bearer(w.key, "PUT", `agents/${w.agentId}/glossary`, { access: "suggest" })).statusCode).toBe(403);
     await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/glossary`, { access: "read" }), 200)(w);
   },
+  // YOUR AGENTS (2026-12-08, Beta card #31): the permissions view names no deleted room (its rooms and held rooms are
+  // live ones only); the PICTURES switch is the agent's own.
+  "GET /api/v1/agents/:id/permissions": async (w) => {
+    expect((await bearer(w.key, "GET", `agents/${w.agentId}/permissions`)).statusCode).toBe(403);
+    await noRoom((x) => x.p.req("GET", `agents/${x.agentId}/permissions`), 200)(w);
+  },
+  "GET /api/v1/agents/:id/pictures": noRoom((w) => bearer(w.key, "GET", `agents/${w.agentId}/pictures`), 200),
+  "PUT /api/v1/agents/:id/pictures": async (w) => {
+    expect((await bearer(w.key, "PUT", `agents/${w.agentId}/pictures`, { pictures: true })).statusCode).toBe(403);
+    await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/pictures`, { pictures: false }), 200)(w);
+  },
   "GET /api/v1/admin/glossary/submissions": noRoom((w) => w.p.req("GET", "admin/glossary/submissions"), 404),
   "POST /api/v1/admin/glossary/submissions/:id/approve": noRoom((w) => w.p.req("POST", `admin/glossary/submissions/${w.agentId}/approve`, {}), 404),
   "POST /api/v1/admin/glossary/submissions/:id/decline": noRoom((w) => w.p.req("POST", `admin/glossary/submissions/${w.agentId}/decline`, { reason: "r" }), 404),

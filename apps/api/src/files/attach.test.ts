@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { and, eq } from "drizzle-orm";
 import {
-  FILES_SENTENCES as S, SESSION_COOKIE, attachmentNotYours, type CreatedAgentKey, type FileView, type LiveFileView,
+  FILES_SENTENCES as S, OWNER_SWITCH_SENTENCES, SESSION_COOKIE, attachmentNotYours, type CreatedAgentKey, type FileView, type LiveFileView,
   type MessagePage, type MessageView, type NotificationsPage,
 } from "@commons/shared";
 import { buildApp } from "../app.js";
@@ -192,6 +192,11 @@ describe("POST /rooms/:id/messages with attachments", () => {
     const roomId = await roomWith(o, [m]);
     const a = await agentIn(o, roomId);
     const mine = await pic(m, roomId);
+    // YOUR AGENTS (2026-12-08, decision c): its owner's PICTURES switch first (off by default: 403, the same for any id).
+    const switchOff = await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: "look", attachments: [mine.id] });
+    expect(switchOff.statusCode, switchOff.body).toBe(403);
+    expect(switchOff.json()).toEqual({ error: OWNER_SWITCH_SENTENCES.picturesOff });
+    expect((await o.req("PUT", `agents/${a.agent.id}/pictures`, { pictures: true })).statusCode).toBe(200);
     const byAgent = await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: "look", attachments: [mine.id] });
     expect(byAgent.statusCode, byAgent.body).toBe(400);
     expect(byAgent.json()).toEqual({ error: attachmentNotYours(0) });

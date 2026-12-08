@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { WEBHOOK_LIMITS } from "@commons/shared";
 import { agentWebhookNotices, agentWebhooks } from "../db/schema.js";
-import { hookScene, hookWorld, mentionIn, type HookScene, type HookWorld } from "../testing/hooks.js";
+import { HOOKS_HOST, hookScene, hookWorld, mentionIn, sceneWith, verifyNotice, type HookScene, type HookWorld } from "../testing/hooks.js";
 import { backoffMs, nextRetryAt, retryAfterMs } from "./sender.js";
 import type { AttemptResult } from "./send.js";
 
@@ -45,11 +45,20 @@ describe("the states, through the sender (attempts chosen by the test)", () => {
   /** The next outcomes per agent (by the body's agentId), else a 200: other tests' leftovers never take one. */
   const outcomes = new Map<string, AttemptResult[]>();
   const next = (s: HookScene, ...r: AttemptResult[]) => outcomes.set(s.a.agent.id, [...(outcomes.get(s.a.agent.id) ?? []), ...r]);
+  /** Review 21: what each attempt carried, per agent, and a step a test runs while an attempt is out (once). */
+  const seen = new Map<string, { body: string; headers: Record<string, string> }[]>();
+  const during = new Map<string, () => Promise<void>>();
   beforeAll(async () => {
     w = await hookWorld({ options: {} });
     // The attempt itself is the test's: the next queued outcome, or a 200.
-    (w.sender as unknown as { attemptFn: (o: { body: string }) => Promise<AttemptResult> }).attemptFn = async (o) =>
-      outcomes.get(JSON.parse(o.body).data.agentId)?.shift() ?? { status: 200, ms: 5 };
+    (w.sender as unknown as { attemptFn: (o: { body: string; headers: Record<string, string> }) => Promise<AttemptResult> }).attemptFn = async (o) => {
+      const id = JSON.parse(o.body).data.agentId as string;
+      seen.set(id, [...(seen.get(id) ?? []), { body: o.body, headers: o.headers }]);
+      const step = during.get(id);
+      during.delete(id);
+      if (step) await step();
+      return outcomes.get(id)?.shift() ?? { status: 200, ms: 5 };
+    };
   }, 60_000);
   afterAll(async () => { await w?.close(); });
 
@@ -148,5 +157,84 @@ describe("the states, through the sender (attempts chosen by the test)", () => {
     // Pending when the sweep ran (the sweep comes before the claim in a pass): kept; the claim then finds the agent has
     // nothing unread, so it ends skipped rather than sent.
     expect(others.find((r) => r.eventId === `evt_keep_${old.a.agent.id.slice(0, 8)}_1`)).toMatchObject({ state: "skipped", lastError: "nothing_unread" });
+  });
+
+  it("review 21 WH01: a secret rotated after the claim and before the POST is never signed with the old secret; the notice goes again, signed with the new one", async () => {
+    const s = await hookScene(w);
+    await mentionIn(s);
+    w.clock.t += 11_000;
+    const sender = w.sender as unknown as { claim: () => Promise<unknown[]> };
+    const realClaim = sender.claim;
+    let rotated = "";
+    sender.claim = async function (this: unknown) {
+      const out = await realClaim.call(this);
+      if (!rotated) {
+        const r = await s.o.req("POST", `agents/${s.a.agent.id}/webhook/secret`);
+        expect(r.statusCode, r.body).toBe(200);
+        rotated = (r.json() as { secret: string }).secret;
+      }
+      return out;
+    };
+    try {
+      await w.sender.runOnce();
+    } finally {
+      sender.claim = realClaim;
+    }
+    expect(rotated).toMatch(/^whsec_/);
+    w.clock.t += 11_000;
+    await w.sender.runOnce();
+    const sent = seen.get(s.a.agent.id) ?? [];
+    expect(sent.length).toBeGreaterThan(0);
+    for (const a of sent) expect(verifyNotice(rotated, a.headers, a.body, w.clock.t / 1000)).toBe(true);
+    expect((await rows(s)).at(-1)).toMatchObject({ state: "delivered" });
+    expect(await address(s)).toMatchObject({ failCount: 0 });
+  });
+
+  it("review 21 WH02: an outcome from the address as it was at the claim never lands on the address the owner saved meanwhile (no pause, no failure counted); the notice goes again to the new one", async () => {
+    const s = await sceneWith(w, { url: `https://${HOOKS_HOST}/wh02`, style: "header", headerName: "Authorization", headerValue: "Bearer old-0123456789" });
+    await mentionIn(s);
+    w.clock.t += 11_000;
+    next(s, { status: 410, ms: 2 });
+    during.set(s.a.agent.id, async () => {
+      // The owner fixes the header while the old one is out (same URL: nothing stops the send in flight).
+      const r = await s.o.req("PUT", `agents/${s.a.agent.id}/webhook`, { url: `https://${HOOKS_HOST}/wh02`, style: "header", headerName: "Authorization", headerValue: "Bearer new-9876543210" });
+      expect(r.statusCode, r.body).toBe(200);
+    });
+    await w.sender.runOnce();
+    const a = await address(s);
+    expect(a).toMatchObject({ pausedAt: null, pauseReason: null, failCount: 0 });
+    w.clock.t += 11_000;
+    await w.sender.runOnce();
+    const sent = seen.get(s.a.agent.id) ?? [];
+    expect(sent.at(-1)!.headers.Authorization).toBe("Bearer new-9876543210");
+    expect((await rows(s)).at(-1)).toMatchObject({ state: "delivered" });
+  });
+
+  it("review 21 WH05: wakes while a pass is stuck on a slow database queue at most ONE more pass, not one each", async () => {
+    const sx = w.sender as unknown as { wake: () => void; reclaimStale: () => Promise<void>; claiming: Promise<unknown> };
+    const realReclaim = sx.reclaimStale;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    let passes = 0;
+    sx.reclaimStale = async function (this: unknown) {
+      passes++;
+      await gate; // the database answering slowly
+      return realReclaim.call(this);
+    };
+    const tick = () => new Promise((r) => setImmediate(r));
+    try {
+      for (let i = 0; i < 10; i++) {
+        sx.wake(); // a notification.created, the 5 s sweep, a send finishing...
+        await tick();
+      }
+      open();
+      for (let i = 0; i < 40; i++) {
+        await sx.claiming;
+        await tick();
+      }
+    } finally {
+      sx.reclaimStale = realReclaim;
+    }
+    expect(passes).toBe(2);
   });
 });

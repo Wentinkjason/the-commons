@@ -133,7 +133,7 @@ export interface LineOut { system: Record<string, unknown>; named: SeatMember[] 
 /** What one write changed (null from a step: a same-value write, nothing written). */
 export interface Change {
   /** The tables row's new values; rev, updated_at and last_played_at are set on every change. */
-  patch?: Partial<Pick<TableRow, "status" | "gmType" | "gmId" | "gmAddressed" | "round" | "turnEntryId" | "turnNumber">>;
+  patch?: Partial<Pick<TableRow, "status" | "gmType" | "gmId" | "gmAddressed" | "round" | "turnEntryId" | "turnNumber" | "playersAddStory">>;
   lines?: LineOut[];
   /** The turn moved: the seat's member whose turn it now is, or null (an NPC's turn, or the fight ended). */
   turnTo?: SeatMember | null;
@@ -344,19 +344,28 @@ function assertRev(w: Work, expectRev: number): void {
 
 // ---------------------------------------------------------------- PATCH /tables/:tid
 
-/** PATCH /tables/:tid {status?, expectRev}: pause or pick the table back up (the GM, the room's owner or a mod). */
-export async function updateTable(ctx: Ctx, actor: Actor, ref: TableRef, body: { status?: unknown; expectRev?: unknown }, meta: RequestMeta) {
+/**
+ * PATCH /tables/:tid {status?, playersAddStory?, expectRev}: pause or pick the table back up (the GM, the room's owner or
+ * a mod). YOUR AGENTS (2026-12-08, decision g): `playersAddStory` (tables.players_add_story, tabletop/story.ts) rides the
+ * same PATCH, by the same people; a change of it alone writes no room line (the table's view shows it), only the audit row.
+ */
+export async function updateTable(
+  ctx: Ctx, actor: Actor, ref: TableRef, body: { status?: unknown; expectRev?: unknown; playersAddStory?: unknown }, meta: RequestMeta,
+) {
   return writeTable(ctx, actor, ref, "work", meta, () => {
     const expectRev = expectRevOf(body.expectRev);
     if (body.status !== undefined && !(TABLE_STATUSES as readonly unknown[]).includes(body.status)) throw new HttpError(400, S.statusWord);
-    return { expectRev, status: body.status as TableStatus | undefined };
+    if (body.playersAddStory !== undefined && typeof body.playersAddStory !== "boolean") throw new HttpError(400, S.playersAddStoryWord);
+    return { expectRev, status: body.status as TableStatus | undefined, playersAddStory: body.playersAddStory as boolean | undefined };
   }, async (w, p) => {
     if (!manages(w)) throw new HttpError(403, S.changeTable);
     assertRev(w, p.expectRev);
-    if (!p.status || p.status === w.s.table.status) return null;
+    const status = p.status && p.status !== w.s.table.status ? p.status : undefined;
+    const story = p.playersAddStory !== undefined && p.playersAddStory !== w.s.table.playersAddStory ? p.playersAddStory : undefined;
+    if (!status && story === undefined) return null;
     return {
-      patch: { status: p.status },
-      lines: [{ system: { kind: p.status === "paused" ? "table.paused" : "table.resumed", tableId: w.s.table.shortId }, named: [] }],
+      patch: { ...(status ? { status } : {}), ...(story !== undefined ? { playersAddStory: story } : {}) },
+      lines: status ? [{ system: { kind: status === "paused" ? "table.paused" : "table.resumed", tableId: w.s.table.shortId }, named: [] }] : [],
       audit: { action: "table.update", target: tableTarget(w.s.table) },
     };
   });

@@ -72,6 +72,28 @@ export const realDial: Dialer = (t, opts) => tls.connect({
   ...(opts.ca ? { ca: opts.ca } : {}),
 });
 
+/**
+ * Review 21 WH03 (2026-12-08, outside review 21): resolveWithin's deadline ends the attempt, not the lookup (getaddrinfo
+ * can't be cancelled and holds a libuv pool thread until it gives up). This wraps a resolver so at most `max` of its
+ * lookups are really outstanding, counted until each one settles; past that a lookup fails at once (the attempt is `dns`,
+ * the ladder retries it), so a dead DNS server can't pile lookups up behind the sender's 8 sends.
+ */
+export function boundedResolver(resolve: Resolver, max: number): Resolver {
+  let outstanding = 0;
+  return (host) => {
+    if (outstanding >= max) return Promise.reject(new Error("dns lookups busy"));
+    outstanding++;
+    let p: Promise<ResolvedAddress[]>;
+    try {
+      p = Promise.resolve(resolve(host)); // called now, as before the bound: no extra tick before the lookup starts
+    } catch (err) {
+      p = Promise.reject(err);
+    }
+    p.then(() => { outstanding--; }, () => { outstanding--; });
+    return p;
+  };
+}
+
 export type ResolveOutcome = { answers: ResolvedAddress[] } | { failed: "timeout" | "none" };
 
 /** Resolve within WEBHOOK_LIMITS.dnsTimeoutMs. No answer (or an error) is "none"; the clock running out is "timeout". */

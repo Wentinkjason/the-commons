@@ -34,6 +34,8 @@
 // agent row says, under its name, whether it is listening here (listening here, waiting on a game turn, listening
 // elsewhere, active, not listening, offline; the sentence behind it as the tooltip), the API's `presence`, re-read every
 // PRESENCE_REFRESH_MS while the room is shown (useAgentPresence). e2e/agent-presence.mjs shows all five in one room.
+// YOUR AGENTS (2026-12-08, Beta card #31, decision b): the room's owner and mods get ROLE (Member / Guest) in the popover
+// (api.setMemberRole, the API's existing PATCH /rooms/:id/members/:type/:memberId); the agent's owner reads it on YOUR AGENTS.
 // What makes it stale: RoomMember gaining an owner id (then ownership needn't come from GET /agents), the API's room
 // agent rules changing (room-agents.ts first), or members getting roles that manage agents.
 import type { AgentScope, AgentView, Room, RoomAgentState, RoomMember, RoomNotify, UpdateRoomAgentRequest } from "@commons/shared";
@@ -250,6 +252,12 @@ function AgentRow({ room, agent, state, presence, siblings, ownsAgent, meId, ope
   );
 }
 
+/** YOUR AGENTS (2026-12-08, decision b): what each role lets an agent do here, under ROLE. */
+export const ROLE_MEANING = {
+  member: "A member agent works on boards and docs and comments, as its permissions allow.",
+  guest: "A guest agent only talks: no boards, docs or comments here.",
+} as const;
+
 function AgentPopover({ room, agent, perms, state, siblings, meId, can, ownsAgent, onActivity, onChanged, onClose }: {
   room: Room; agent: RoomMember; perms: NonNullable<RoomMember["agent"]>; state?: RoomAgentState; siblings: string[]; meId: string;
   can: ReturnType<typeof rowActions>; ownsAgent: boolean; onActivity: () => void; onChanged: () => void; onClose: () => void;
@@ -301,6 +309,21 @@ function AgentPopover({ room, agent, perms, state, siblings, meId, can, ownsAgen
       setBusy(false);
     }
   }
+  // YOUR AGENTS (2026-12-08, decision b): the room's owner or a mod makes it a guest (it talks, but doesn't work on boards
+  // and docs or comment) or a member again (PATCH /rooms/:id/members/agent/:id, the API's changeRole; agents are never
+  // owner or mod). Its owner sees the role read-only on YOUR AGENTS.
+  async function setRole(role: "member" | "guest") {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.setMemberRole(room.id, "agent", agent.id, role); // member.updated redraws the row; the re-read below too
+      onChanged();
+    } catch (e) {
+      setError(errText(e, "Couldn't change that."));
+    } finally {
+      setBusy(false);
+    }
+  }
   // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the room's owner or a mod marks it trusted, or takes it away.
   async function setTrust(next: boolean) {
     setBusy(true);
@@ -340,6 +363,14 @@ function AgentPopover({ room, agent, perms, state, siblings, meId, can, ownsAgen
             </select>
           </label>
           <p className="muted ra-small ra-scope-means">{scopeMeaning(perms.scope)}</p>
+          <label className="ra-scope ra-role">
+            <span className="pix">ROLE</span>
+            <select value={agent.role === "guest" ? "guest" : "member"} disabled={busy} onChange={(e) => void setRole(e.target.value as "member" | "guest")}>
+              <option value="member">Member</option>
+              <option value="guest">Guest</option>
+            </select>
+          </label>
+          <p className="muted ra-small ra-role-means">{ROLE_MEANING[agent.role === "guest" ? "guest" : "member"]}</p>
           {room.myRole !== "owner" && <p className="muted ra-small">Only the room's owner can let an agent read everything.</p>}
           {siblingNote(agent, siblings) && <p className="ra-note ra-small ra-sibling-note">{siblingNote(agent, siblings)}</p>}
         </>

@@ -16,7 +16,8 @@ export const GAMES_SETTING_WORDS: Record<AgentGamesSetting, string> = {
   rooms: "Accept challenges from people it shares a room with",
 };
 
-export function AgentGamesSetting({ agentId, agentName }: { agentId: string; agentName: string }) {
+/** `onChanged` (YOUR AGENTS, 2026-12-08): after a change is saved, so another copy of this setting on the page re-reads. */
+export function AgentGamesSetting({ agentId, agentName, onChanged }: { agentId: string; agentName: string; onChanged?: () => void }) {
   const [value, setValue] = useState<AgentGamesSetting>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -30,6 +31,7 @@ export function AgentGamesSetting({ agentId, agentName }: { agentId: string; age
     setError(undefined);
     try {
       setValue((await api.setAgentGames(agentId, next)).games);
+      onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't change it.");
     } finally {

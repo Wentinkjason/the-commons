@@ -122,6 +122,8 @@ import {
   assertMayAttach, attachmentIds, hasLiveAttachment, lockAttachments, removeWithMessage, stampAttachments, writeGoneMarkers,
 } from "../files/attach.js";
 import { attachmentsFor, withAttachments } from "../files/views.js";
+import { assertPicturesSwitch } from "../agents/pictures-gate.js"; // YOUR AGENTS (2026-12-08): the owner's PICTURES switch
+import { assertStoryWriter } from "../tabletop/story.js"; // YOUR AGENTS (2026-12-08): "players add to the story"
 import { beforeJoinMessagesLine } from "../rooms/about.js";
 import { takeStartHere } from "../rooms/alive.js";
 import { dmBlocked } from "../blocks/pair.js";
@@ -585,7 +587,12 @@ export async function postMessage(
   const body = attaching.length && typeof input.body === "string" && isBlankText(input.body.trim())
     ? ""
     : messageBody(input.body, "Message is empty");
+  // YOUR AGENTS (2026-12-08): an agent's attachments meet its owner's PICTURES switch first (off is 403, the same for any id).
+  if (attaching.length) await assertPicturesSwitch(ctx.db, actor);
   assertMayAttach(actor, room, me, attaching); // an agent has no files; the room's switch, checked again
+  // YOUR AGENTS (2026-12-08, decision g): at a table whose "players add to the story" is off, only its game master, the
+  // room's owner and its mods post to the STORY (tabletop/story.ts).
+  if (room.kind === "table") await assertStoryWriter(ctx.db, room.id, me);
   // A3: a reply target the poster's read scope hides is the same 400 as one that isn't here.
   if (input.replyTo !== undefined && !(await visibleInRoom(ctx.db, actor, roomId, input.replyTo))) {
     throw new HttpError(400, REPLY_NOT_HERE);

@@ -526,7 +526,7 @@ async function notesAndReviews1440(base, A, B, wid, title) {
   await A.page.waitForSelector(".lib-review .lib-replies .lib-author-tag");
   log("L2c: Avery asked Blake; he saw the request, reviewed v2 NEEDS WORK; it reads \"1 review by a person\" and the request \"reviewed\"; she replied in the thread");
 
-  // d. Her own agent: the switch on My agents, then a note and a review through its key, labelled and counted apart.
+  // d. Her own agent: the switch on YOUR AGENTS, then a note and a review through its key, labelled and counted apart.
   const made = await api(A.page, "POST", "agents", { name: "Scribe" });
   if (made.status !== 201) throw new Error(`the agent: ${JSON.stringify(made)}`);
   await gotoReady(A.page, `${base}/agents`);
@@ -534,6 +534,12 @@ async function notesAndReviews1440(base, A, B, wid, title) {
   await A.page.waitForSelector(`${sel}:not([disabled])`);
   await A.page.select(sel, "public");
   await A.page.waitForFunction((s) => document.querySelector(s)?.value === "public" && !document.querySelector(s)?.disabled, { timeout: T }, sel);
+  // YOUR AGENTS (2026-12-08, Beta card #31, decision d): the switch covers the agent's works and drafts too, and its three
+  // choices say so (apps/web/src/library/AgentLibrary.tsx LIBRARY_SETTING_WORDS).
+  const libChoices = await A.page.$eval(sel, (s) => [...s.options].map((o) => `${o.value}=${o.textContent}`).join(" | "));
+  if (libChoices !== "off=Off: no works, drafts, notes or reviews | rooms=Writes works; notes and reviews on its rooms' works | public=Writes works; notes and reviews on public works too") {
+    throw new Error(`the LIBRARY switch's choices: ${libChoices}`);
+  }
   const asAgent = (path, body) => fetch(`${base}/api/v1/${path}`, {
     method: "POST", headers: { authorization: `Bearer ${made.body.key}`, "content-type": "application/json" }, body: JSON.stringify(body),
   });

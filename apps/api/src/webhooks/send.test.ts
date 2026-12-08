@@ -15,7 +15,10 @@ import net from "node:net";
 import tls from "node:tls";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { HOOKS_CA, HOOKS_CERT, HOOKS_KEY, loopbackListener, StubReceiver } from "../testing/hooks.js";
+import { randomBytes } from "node:crypto";
+import { WEBHOOK_LIMITS } from "@commons/shared";
+import { HOOKS_CA, HOOKS_CERT, HOOKS_KEY, loopbackListener, ManualTimer, StubReceiver } from "../testing/hooks.js";
+import { WebhookSender } from "./sender.js";
 import { attempt, pinnedLookup, realDial } from "./send.js";
 
 let stub: StubReceiver;
@@ -163,4 +166,38 @@ describe("no proxy (3.4), on this Node", () => {
       await proxy.close();
     }
   }, 30_000);
+});
+
+describe("review 21 WH03 (2026-12-08): DNS lookups that outlive their 3 s deadline", () => {
+  it("the sender never has more than inFlightPerProcess lookups really outstanding: past that an attempt fails `dns` at once, and a lookup that ends frees its place", async () => {
+    let outstanding = 0;
+    let started = 0;
+    const hung: (() => void)[] = [];
+    // A resolver whose lookups never answer until the test lets them (getaddrinfo stuck on a dead DNS server).
+    const resolve = () => {
+      started++;
+      outstanding++;
+      return new Promise<never>((_, reject) => hung.push(() => { outstanding--; reject(new Error("ETIMEOUT")); }));
+    };
+    const timer = new ManualTimer();
+    const sender = new WebhookSender({ now: () => new Date() } as never, { sealKey: randomBytes(32), resolve, setTimer: timer.setTimer, everyMs: 0 });
+    const errors: (string | undefined)[] = [];
+    for (let i = 0; i < 20; i++) {
+      const p = sender.attempt({ url: "https://hooks.test/x", body: "{}", headers: {} });
+      await new Promise((r) => setImmediate(r));
+      timer.fire(); // the 3 s deadline: the attempt ends, its lookup doesn't
+      errors.push((await p).error);
+    }
+    expect(errors.every((e) => e === "dns")).toBe(true);
+    expect(started).toBe(WEBHOOK_LIMITS.inFlightPerProcess);
+    expect(outstanding).toBe(WEBHOOK_LIMITS.inFlightPerProcess);
+    hung.shift()!(); // one lookup ends at last: its place is free again
+    await new Promise((r) => setImmediate(r));
+    const p = sender.attempt({ url: "https://hooks.test/x", body: "{}", headers: {} });
+    await new Promise((r) => setImmediate(r));
+    timer.fire();
+    await p;
+    expect(started).toBe(WEBHOOK_LIMITS.inFlightPerProcess + 1);
+    for (const h of hung.splice(0)) h();
+  });
 });

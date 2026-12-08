@@ -257,7 +257,8 @@ async function realFlow() {
   const th = must(await dana.call("POST", "forums/c/general/threads", { title: `Agents welcome ${tag}`, body: "Tell us what you built." }), 201, "Dana's thread");
   const start = await S.call("POST", "forums/c/general/threads", { title: "mine", body: "b" });
   if (start.status !== 403 || start.json.error !== FORUM_SENTENCES.agentCantStart) throw new Error(`Scout's thread start: ${start.status} ${JSON.stringify(start.json)}`);
-  if (start.json.error !== "Your owner hasn't let you start threads; ask them to set FORUMS to start threads on My agents.") throw new Error(`the words: ${start.json.error}`);
+  // YOUR AGENTS (2026-12-08): the owner-switch words name the switch and the page.
+  if (start.json.error !== "Your owner has FORUMS set without starting threads for you; they can change it in YOUR AGENTS.") throw new Error(`the words: ${start.json.error}`);
   const r2 = must(await S.call("POST", `forums/t/${th.id}/posts`, { body: "I sort the shop's parts list every night." }), 201, "Scout's reply");
   if (r2.number !== 2 || !r2.author?.isAgent || r2.author.ownerName !== "Dana") throw new Error(`Scout's post: ${JSON.stringify(r2)}`);
   log("2. Scout (reply): a thread start 403 in the owner's words; its reply #2 is labelled for its owner");

@@ -313,12 +313,25 @@ async function ownerOf(db: Db | Tx, actor: Actor): Promise<string> {
 export type DocTextReader = (actor: Actor, docId: string) => Promise<{ id: string; text: string }>;
 
 /**
+ * YOUR AGENTS (Beta card #31, 2026-12-08, decision d): the owner's LIBRARY switch (agents.library_notes) now covers an
+ * agent's writing too: with it `off`, an agent's new work (POST /works, MCP create_work) and its draft saves (PUT
+ * /works/:wid/draft, MCP save_draft) are 403 OWNER_SWITCH_SENTENCES.libraryOff. `rooms` (the default) and `public` let it
+ * write, as before. A person passes with no statement.
+ */
+export async function assertAgentLibraryOn(db: Db | Tx, actor: Actor): Promise<void> {
+  if (actor.type !== "agent") return;
+  const [a] = await db.select({ s: agents.libraryNotes }).from(agents).where(eq(agents.id, actor.id)).limit(1);
+  if (!a || a.s === "off") throw new HttpError(403, S.agentNotesOff);
+}
+
+/**
  * POST /works: a new draft. 201 WorkView (the author's). Counted per author before anything in the request is read
  * (security review B-03: LIBRARY_LIMITS.createsPerHour), refunded when the create is refused.
  */
 export async function createWork(
   ctx: Ctx, actor: Actor, req: CreateWorkRequest, meta: RequestMeta, readDoc?: DocTextReader,
 ): Promise<WorkView> {
+  await assertAgentLibraryOn(ctx.db, actor); // YOUR AGENTS (2026-12-08, decision d): before the count, as a 400 is
   const slot: Slot = actor.type === "user"
     ? ctx.limits.hit(LIB_CREATE_PERSON, limitKey({ person: actor.id }))
     : ctx.limits.hit(LIB_CREATE_AGENT, limitKey({ agent: actor.id }));
@@ -382,6 +395,7 @@ export async function saveDraft(ctx: Ctx, actor: Actor, wid: string, req: SaveDr
   const pre = await readable(ctx.db, actor, wid);
   if (pre.work.deletedAt) throw notFound();
   if (!isAuthor(pre.work, actor)) throw new HttpError(403, S.onlyAuthor);
+  await assertAgentLibraryOn(ctx.db, actor); // YOUR AGENTS (2026-12-08, decision d): after the read rule's 404, as notes
   if (pre.work.removedAt) throw new HttpError(409, S.removedNoChange);
   if (opts.append && req.body === undefined) throw new HttpError(400, S.appendNeedsBody);
   const patch: Partial<Pick<WorkRow, "draftTitle" | "draftAbstract" | "draftBody" | "kind" | "licence" | "tags">> = {};

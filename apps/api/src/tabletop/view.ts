@@ -87,6 +87,7 @@ export function toTableView(s: TableState): TableView {
     ...(current ? { turn: { entryId: current.id, number: t.turnNumber } } : {}),
     rev: t.rev,
     lastPlayedAt: (t.lastPlayedAt ?? t.createdAt).toISOString(),
+    ...(t.playersAddStory ? {} : { playersAddStory: false as const }), // YOUR AGENTS (2026-12-08, decision g)
     ...(s.arena ? { arena: arenaViewOf(s.arena, t.turnNumber) } : {}),
   };
 }

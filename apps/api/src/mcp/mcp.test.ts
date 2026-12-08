@@ -247,7 +247,7 @@ describe("A6 MCP: the tools", () => {
       for (const name of ["list_forum_categories", "read_thread", "search_forums", "reply_in_thread", "start_thread"]) {
         const d = tools.find((t) => t.name === name)!.description!;
         expect(d, name).toContain(FORUM_AGENT_NOTICE);
-        expect(d, name).toContain("Your own forum setting, your owner's choice on My agents, governs this tool");
+        expect(d, name).toContain("Your own forum setting, your owner's FORUMS switch on YOUR AGENTS, governs this tool");
       }
       // list_notifications names the two forum kinds an agent hears.
       const bell = tools.find((t) => t.name === "list_notifications")!.description!;

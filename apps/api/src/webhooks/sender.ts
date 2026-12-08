@@ -26,6 +26,11 @@
 // the connection cut after the request went) is `uncertain`: final, never sent again, since a second fire would start a
 // second session. The two new styles also wait at claim for the owner's wake gap (from `last_wake_at`) and for the awake
 // rule (no ring while the agent's key was used in the last 3 minutes); the notice keeps folding meanwhile.
+// Review 21 WH01 (2026-12-08, outside review 21): the address as claimed (URL, style, sealed secret, header) is read
+// again just before the POST; any change since the claim (a rotate, a new header or token) is `moved`: nothing is sent
+// with the old credential, the notice goes again with the address as it is, nothing counted.
+// Review 21 WH02 (2026-12-08, outside review 21): an outcome lands on the address only if it is still the one claimed
+// (same check); one the owner replaced meanwhile is never counted, retried on or paused by the old one's answer.
 // How to tell it works: webhooks/delivery.test.ts, webhooks/state.test.ts, webhooks/ssrf.test.ts, webhooks/routine.test.ts.
 // What makes it stale: a second API process (claims are safe with SKIP LOCKED; the wake-up needs PostgresNotifyBus's
 // member channel, the 5 s sweep works without it; buckets count per process), a new outcome in 4.4, a fourth style.
@@ -39,7 +44,7 @@ import { nowOf, stamp } from "../core/clock.js";
 import { limitKey, RateLimitError } from "../core/limits.js";
 import { addressMembers } from "../notifications/write.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
-import { attempt as realAttempt, realDial, realTimer, systemResolve, type AttemptOptions, type AttemptResult, type Dialer, type Resolver, type SetTimer } from "./send.js";
+import { attempt as realAttempt, boundedResolver, realDial, realTimer, systemResolve, type AttemptOptions, type AttemptResult, type Dialer, type Resolver, type SetTimer } from "./send.js";
 import { noticeBody, noticeHeaders, stripeHeaders } from "./sign.js";
 import { unseal } from "./seal.js";
 import { mergeKinds } from "./queue.js";
@@ -92,6 +97,12 @@ interface Claim {
   headerName: string | null;
   headerSealed: string | null;
 }
+
+/** The address as a claim saw it (review 21): any of these changed since is a different address. */
+type ClaimedAddress = Pick<Claim, "url" | "style" | "sealed" | "headerName" | "headerSealed">;
+/** True when the row (agent_webhooks) is still the address `c` was claimed against: same URL, style and credentials. */
+const sameAddress = (c: ClaimedAddress, w: { url: string | null; style: string | null; secretSealed: string | null; headerName: string | null; headerValueSealed: string | null }): boolean =>
+  w.url === c.url && w.style === c.style && w.secretSealed === c.sealed && w.headerName === c.headerName && w.headerValueSealed === c.headerSealed;
 
 interface InFlight { controller: AbortController; url: string; why?: StopReason; done: Promise<void> }
 
@@ -199,6 +210,8 @@ export function failureOf(r: AttemptResult): WebhookError | undefined {
 export class WebhookSender {
   readonly on: boolean;
   private readonly resolve: Resolver;
+  /** The resolver sends and TESTs use: `resolve`, at most inFlightPerProcess lookups really outstanding (WH03). */
+  private readonly sendResolve: Resolver;
   private readonly dial: Dialer;
   private readonly setTimer: SetTimer;
   private readonly everyMs: number;
@@ -211,6 +224,8 @@ export class WebhookSender {
   private offAccess: (() => void) | undefined;
   private claiming: Promise<unknown> = Promise.resolve();
   private wakeQueued = false;
+  private passing = false; // WH05: a woken pass is claiming
+  private passAgain = false; // WH05: woken meanwhile: one more pass after it
   private closed = false;
   private lastRetention = -Infinity;
 
@@ -222,6 +237,7 @@ export class WebhookSender {
     this.everyMs = opts.everyMs ?? WEBHOOK_LIMITS.sweepMs;
     this.random = opts.random ?? Math.random;
     this.attemptFn = opts.attempt ?? realAttempt;
+    this.sendResolve = boundedResolver(this.resolve, WEBHOOK_LIMITS.inFlightPerProcess); // WH03 (review 21)
   }
 
   /** The sealing key (service.ts seals and unseals with it); undefined while webhooks are off. */
@@ -293,7 +309,7 @@ export class WebhookSender {
   /** One attempt with this sender's seams (TEST uses it: webhooks/service.ts). */
   attempt(o: Pick<AttemptOptions, "url" | "body" | "headers" | "signal" | "keepBody">): Promise<AttemptResult> {
     return this.attemptFn({
-      ...o, resolve: this.resolve, dial: this.dial, setTimer: this.setTimer, now: () => nowOf(this.ctx).getTime(),
+      ...o, resolve: this.sendResolve, dial: this.dial, setTimer: this.setTimer, now: () => nowOf(this.ctx).getTime(),
       ca: this.opts.ca, port: this.opts.port,
     });
   }
@@ -318,12 +334,35 @@ export class WebhookSender {
 
   // ---------------------------------------------------------------- internals
 
+  /**
+   * Review 21 WH05 (2026-12-08, outside review 21): one woken pass at a time, and at most one more pending. A wake while
+   * a pass is still claiming (a slow database) only marks `passAgain`, so wakes can't stack passes on `claiming`.
+   */
   private wake(): void {
-    if (this.wakeQueued || this.closed || !this.on) return;
+    if (this.closed || !this.on) return;
+    if (this.passing) {
+      this.passAgain = true;
+      return;
+    }
+    if (this.wakeQueued) return;
     this.wakeQueued = true;
     setImmediate(() => {
       this.wakeQueued = false;
-      void this.runOnce().catch((err) => this.log.error({ err }, "webhook sender: pass failed"));
+      if (this.closed) return;
+      if (this.passing) {
+        this.passAgain = true;
+        return;
+      }
+      this.passing = true;
+      this.pass()
+        .catch((err) => this.log.error({ err }, "webhook sender: pass failed"))
+        .finally(() => {
+          this.passing = false;
+          if (this.passAgain) {
+            this.passAgain = false;
+            this.wake();
+          }
+        });
     });
   }
 
@@ -506,12 +545,12 @@ export class WebhookSender {
 
   /** 4.3 steps 2-3: the stop conditions once more, just before the POST; the secret unsealed; the notice signed and sent. */
   private async post(c: Claim, f: InFlight): Promise<AttemptResult> {
-    const why = await this.stopReason(this.ctx.db, c.agentId, c.url);
+    const why = await this.stopReason(this.ctx.db, c.agentId, c.url, c); // WH01: the credentials as claimed, too
     if (why) {
       f.why = why;
       return { error: "aborted", ms: 0 };
     }
-    // Every attempt is signed afresh (this attempt's time, the agent's secret as it is now); K1: by the address's style.
+    // Every attempt is signed afresh (this attempt's time, the agent's secret as checked just above); K1: by the style.
     const req = requestFor(this.opts.sealKey!, c, { ping: false, eventId: c.eventId, kinds: c.kinds, count: c.count, firstAt: c.firstAt },
       Math.floor(nowOf(this.ctx).getTime() / 1000));
     if ("error" in req) return { error: req.error, ms: 0 }; // fail closed: never unsigned, never another key, never a bad header
@@ -520,11 +559,15 @@ export class WebhookSender {
 
   /**
    * What stops a send to this agent now, if anything (4.6): `agent_off` (suspended, deleted, no key), `no_address`,
-   * `paused`, or `moved` when the address is no longer `url`. `db` is the transaction when called inside one.
+   * `paused`, or `moved` when the address is no longer `url` (review 21 WH01: or, given `claimed`, its style, secret or
+   * header changed since the claim). `db` is the transaction when called inside one.
    */
-  private async stopReason(db: Ctx["db"] | Tx, agentId: string, url: string): Promise<StopReason | undefined> {
+  private async stopReason(db: Ctx["db"] | Tx, agentId: string, url: string, claimed?: ClaimedAddress): Promise<StopReason | undefined> {
     const [row] = await db
-      .select({ status: agents.status, hasKey: sql<boolean>`${agents.keyHash} is not null`, url: agentWebhooks.url, pausedAt: agentWebhooks.pausedAt })
+      .select({
+        status: agents.status, hasKey: sql<boolean>`${agents.keyHash} is not null`, url: agentWebhooks.url, pausedAt: agentWebhooks.pausedAt,
+        style: agentWebhooks.style, secretSealed: agentWebhooks.secretSealed, headerName: agentWebhooks.headerName, headerValueSealed: agentWebhooks.headerValueSealed,
+      })
       .from(agents)
       .leftJoin(agentWebhooks, eq(agentWebhooks.agentId, agents.id))
       .where(eq(agents.id, agentId));
@@ -532,6 +575,7 @@ export class WebhookSender {
     if (row.url === null) return "no_address";
     if (row.pausedAt) return "paused";
     if (row.url !== url) return "moved";
+    if (claimed && !sameAddress(claimed, row)) return "moved";
     return undefined;
   }
 
@@ -616,6 +660,17 @@ export class WebhookSender {
         return ok ? "delivered" : "no_address";
       }
       const at = stamp(this.ctx);
+      if (!sameAddress(c, w)) {
+        // WH02: the owner saved a new URL, style or credential while this one was out. A 2xx still woke the agent (its
+        // wake gap starts); anything else goes again to the address as it is now. The new address's counters stay.
+        if (ok) {
+          await this.finish(tx, c.noticeId, "delivered", { ...shared, lastError: null, sessionUrl });
+          await tx.update(agentWebhooks).set({ lastWakeAt: at }).where(eq(agentWebhooks.agentId, c.agentId));
+          return "delivered";
+        }
+        await this.backToRetry(tx, c.noticeId, c.agentId, { fields: { lastStatus: r.status ?? null, lastError: error ?? null, lastMs: r.ms } });
+        return "moved";
+      }
       if (ok) {
         await this.finish(tx, c.noticeId, "delivered", { ...shared, lastError: null, sessionUrl });
         await tx.update(agentWebhooks).set({

@@ -125,13 +125,14 @@ const api = (page, method, path, body) => page.evaluate(async (m, p, b) => {
 /** The spine as the page shows it: its links (outside the me menu), their names, words, current flag and href. */
 const spineLinks = (page) => page.$$eval('nav[aria-label="Spaces"] a', (as) => as.filter((a) => !a.closest(".me-menu")).map((a) => ({
   name: a.getAttribute("aria-label"), text: a.textContent.trim(), current: a.getAttribute("aria-current"), href: a.getAttribute("href"),
-  space: a.dataset.space ?? null, corner: a.classList.contains("spine-corner"), badge: a.querySelector(".spine-badge")?.textContent ?? null,
+  space: a.dataset.space ?? null, corner: a.classList.contains("spine-corner"), agents: a.classList.contains("spine-agents"), badge: a.querySelector(".spine-badge")?.textContent ?? null,
 })));
 
 async function spineIsWorkAlone(page, what) {
   const links = await spineLinks(page);
-  const names = links.map((l) => l.space ?? (l.corner ? "corner" : "mark")); // YOUR CORNER (2026-12-08) right after HOME
-  if (names.join(",") !== ["mark", "corner", ...LIVE].join(",")) throw new Error(`${what}: the spine holds ${JSON.stringify(links)} (want mark,corner,${LIVE.join(",")})`);
+  // YOUR CORNER (2026-12-08) right after HOME; YOUR AGENTS (2026-12-08, Beta card #31) right after it.
+  const names = links.map((l) => l.space ?? (l.corner ? "corner" : l.agents ? "agents" : "mark"));
+  if (names.join(",") !== ["mark", "corner", "agents", ...LIVE].join(",")) throw new Error(`${what}: the spine holds ${JSON.stringify(links)} (want mark,corner,agents,${LIVE.join(",")})`);
   const words = await page.$eval('nav[aria-label="Spaces"]', (n) => n.textContent);
   for (const w of UNBUILT) if (words.includes(w)) throw new Error(`${what}: the spine shows ${w}, which isn't built`);
   return links;
@@ -278,7 +279,8 @@ async function realFlow(base) {
   let links = await spineIsWorkAlone(A.page, "fresh account");
   if (links[0].name !== "Home" || links[0].current !== "page") throw new Error(`the mark on "/": ${JSON.stringify(links[0])}`);
   if (links[1].name !== "Your corner" || !links[1].href?.startsWith("/u/") || links[1].current) throw new Error(`YOUR CORNER on "/": ${JSON.stringify(links[1])}`);
-  if (links[2].name !== "Work" || links[2].href !== "/workspace" || links[2].current) throw new Error(`WORK with no room: ${JSON.stringify(links[2])}`);
+  if (links[2].name !== "Your agents" || links[2].href !== "/agents" || links[2].current) throw new Error(`YOUR AGENTS on "/": ${JSON.stringify(links[2])}`);
+  if (links[3].name !== "Work" || links[3].href !== "/workspace" || links[3].current) throw new Error(`WORK with no room: ${JSON.stringify(links[3])}`);
   await A.page.click('a[data-space="work"]');
   await A.page.waitForFunction(() => location.pathname === "/workspace");
   await A.page.waitForFunction(() => document.querySelector(".workspace .ws-empty")?.textContent.includes("You're not in any rooms yet"), { timeout: T });
@@ -288,7 +290,7 @@ async function realFlow(base) {
   await A.page.waitForFunction(() => /\/r\/[0-9a-f-]{36}$/.test(location.pathname));
   const roomId = A.page.url().split("/r/")[1];
   links = await spineLinks(A.page);
-  if (links[2].current !== "page" || links[0].current || links[1].current) throw new Error(`in a room, WORK isn't the current one: ${JSON.stringify(links)}`);
+  if (links[3].current !== "page" || links[0].current || links[1].current || links[2].current) throw new Error(`in a room, WORK isn't the current one: ${JSON.stringify(links)}`);
   log(`1: the spine holds the mark and the live spaces ${LIVE.join(", ")} (${UNBUILT.length ? `no ${UNBUILT.join(", ")}` : "every space is built"}); the mark is current on "/"; WORK opened /workspace ("You're not in any rooms yet"), + NEW ROOM there made #${roomName}; WORK is current in the room`);
 
   // 2. Blake joins and posts three while Avery is on Home: WORK reads "Work, 3 unread"; WORK goes back to the room.
@@ -317,7 +319,7 @@ async function realFlow(base) {
   if (badge !== "3") throw new Error(`WORK's badge reads ${badge}`);
   if (!(await A.page.evaluate(() => window.__noReload === true))) throw new Error("Avery's tab reloaded");
   links = await spineLinks(A.page);
-  if (links[2].href !== `/r/${roomId}`) throw new Error(`WORK's address after a room: ${links[2].href} (want the last room)`);
+  if (links[3].href !== `/r/${roomId}`) throw new Error(`WORK's address after a room: ${links[3].href} (want the last room)`);
   await A.page.click('a[data-space="work"]');
   await A.page.waitForFunction((id) => location.pathname === `/r/${id}`, {}, roomId);
   await A.page.waitForFunction(() => !document.querySelector('a[data-space="work"] .spine-badge') && document.querySelector('a[data-space="work"]')?.getAttribute("aria-label") === "Work", { timeout: T });
@@ -366,7 +368,7 @@ async function mockFlow() {
   await gotoReady(M.page, `${mbase}/`);
   await M.page.waitForSelector(".mock-tag");
   const links = await spineIsWorkAlone(M.page, "mock");
-  const work = links[2]; // after HOME and YOUR CORNER (2026-12-08)
+  const work = links[3]; // after HOME, YOUR CORNER and YOUR AGENTS (2026-12-08)
   if (!/^Work(, \d+ unread)?$/.test(work.name)) throw new Error(`mock WORK: ${JSON.stringify(work)}`);
   await meMenuItems(M.page);
   await M.page.click('.me-menu [data-item="agents"]');

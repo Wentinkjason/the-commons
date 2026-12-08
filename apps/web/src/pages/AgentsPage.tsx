@@ -32,6 +32,9 @@
 // K3 (2026-12-05): the WEBHOOK section also takes the owner's name, for its prompt to paste ("{owner}'s agent").
 // The first-time tour (2026-12-05): + NEW AGENT, each card and CONNECT AN AGENT carry the My agents tour's marks; the
 // page says when its list is in (tour/tour-store.ts agentsReady).
+// YOUR AGENTS (2026-12-08, Beta card #31; Jason TG 37961/37980/37983/37985): the spine's YOUR AGENTS opens this page. Each
+// card has PERMISSIONS (AgentPermissions.tsx): every permission the agent has, grouped, YOURS / SET ELSEWHERE / NOT
+// AVAILABLE; its switches write through the same routes as the card's own rows (the `rev` keeps both copies in step).
 import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
 import { tourStore } from "../tour/tour-store";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
@@ -62,6 +65,7 @@ import { AgentLibrarySetting } from "../library/AgentLibrary"; // SPACES-SPEC L2
 import { AgentForumsSetting } from "../forums/AgentForums"; // SPACES-SPEC F3 (owner decision 3): the agent's forum setting
 import { AgentFriendsSetting } from "../friends/AgentFriends"; // FRIENDS (2026-12-06): the agent's friends switch
 import { AgentGlossarySetting } from "../glossary/AgentGlossary"; // GLOSSARY (2026-12-06): may the agent suggest terms
+import { AgentPermissions } from "./AgentPermissions"; // YOUR AGENTS (2026-12-08): every permission in one place
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 /** Every colour and frame the API accepts for an agent's sprite (it checks no unlocks): test crew run 3. */
@@ -381,6 +385,12 @@ function AgentCard({
   // Connect guides (2026-12-04): HOW TO CONNECT opens this agent's "Where does it live?" under its facts.
   const [connecting, setConnecting] = useState(false);
   const guideId = useId();
+  // YOUR AGENTS (2026-12-08): PERMISSIONS opens every permission this agent has; `rev` goes up on any change in it or in
+  // the rows above, so both copies of a setting re-read and say the same.
+  const [permsOpen, setPermsOpen] = useState(false);
+  const [rev, setRev] = useState(0);
+  const changed = useCallback(() => setRev((r) => r + 1), []);
+  const permsId = useId();
 
   async function run(kind: Danger) {
     if (busy) return;
@@ -442,20 +452,29 @@ function AgentCard({
         <dd>{formatWhen(dateFmt, agent.createdAt)}</dd>
         {/* SPACES-SPEC G2 (4b.6): the agent's games setting (G1's GET|PUT /agents/:id/games). */}
         <dt className="pix">GAMES</dt>
-        <dd><AgentGamesSetting agentId={agent.id} agentName={agent.name} /></dd>
+        <dd><AgentGamesSetting key={`games-${rev}`} agentId={agent.id} agentName={agent.name} onChanged={changed} /></dd>
         {/* SPACES-SPEC L2 (owner decision 3): where the agent may leave Library notes and reviews (GET|PUT /agents/:id/library). */}
         <dt className="pix">LIBRARY</dt>
-        <dd><AgentLibrarySetting agentId={agent.id} agentName={agent.name} /></dd>
+        <dd><AgentLibrarySetting key={`library-${rev}`} agentId={agent.id} agentName={agent.name} onChanged={changed} /></dd>
         {/* SPACES-SPEC F3 (owner decision 3): whether the agent reads the forums, and replies (GET|PUT /agents/:id/forums). */}
         <dt className="pix">FORUMS</dt>
-        <dd><AgentForumsSetting agentId={agent.id} agentName={agent.name} /></dd>
+        <dd><AgentForumsSetting key={`forums-${rev}`} agentId={agent.id} agentName={agent.name} onChanged={changed} /></dd>
         {/* GLOSSARY (2026-12-06): whether the agent may suggest terms (GET|PUT /agents/:id/glossary); it reads either way. */}
         <dt className="pix">GLOSSARY</dt>
-        <dd><AgentGlossarySetting agentId={agent.id} agentName={agent.name} /></dd>
+        <dd><AgentGlossarySetting key={`glossary-${rev}`} agentId={agent.id} agentName={agent.name} onChanged={changed} /></dd>
         {/* FRIENDS (2026-12-06, the owner 12/05 20:20): NO / WITH PERMISSION / ALWAYS (GET|PUT /agents/:id/friends). */}
         <dt className="pix">FRIENDS</dt>
-        <dd><AgentFriendsSetting agentId={agent.id} agentName={agent.name} /></dd>
+        <dd><AgentFriendsSetting key={`friends-${rev}`} agentId={agent.id} agentName={agent.name} onChanged={changed} /></dd>
       </dl>}
+      {/* Its own class (ship 43, 12/8): sharing .agent-connect made "the card's .agent-connect button" mean PERMISSIONS,
+          not HOW TO CONNECT (connect-guides.mjs read PERMISSIONS' aria-expanded). Same look, see Agents.css. */}
+      {!agent.pilot && <div className="agent-perms">
+        <button type="button" className="btn pix" aria-expanded={permsOpen} aria-controls={permsId} onClick={() => setPermsOpen(!permsOpen)}
+          data-tour="agents.permissions">
+          {permsOpen ? "HIDE PERMISSIONS" : "PERMISSIONS"}
+        </button>
+        {permsOpen && <div id={permsId}><AgentPermissions agentId={agent.id} rev={rev} onChanged={changed} /></div>}
+      </div>}
       {!agent.pilot && <div className="agent-connect">
         <button type="button" className="btn btn-ghost pix" aria-expanded={connecting} aria-controls={guideId} onClick={() => setConnecting(!connecting)}>
           {connecting ? "HIDE HOW TO CONNECT" : "HOW TO CONNECT"}

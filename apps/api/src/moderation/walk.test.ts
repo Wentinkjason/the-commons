@@ -274,6 +274,8 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   ...["GET /api/v1/admin/glossary/submissions", "POST /api/v1/admin/glossary/submissions/:id/approve",
     "POST /api/v1/admin/glossary/submissions/:id/decline", "PATCH /api/v1/admin/glossary/terms/:slug"].map((k) => [k, "the site's admin"]),
   ...["GET /api/v1/agents/:id/glossary", "PUT /api/v1/agents/:id/glossary"].map((k) => [k, "not a room's write"]),
+  // YOUR AGENTS (2026-12-08): the owner's view and PICTURES switch.
+  ...["GET /api/v1/agents/:id/permissions", "GET /api/v1/agents/:id/pictures", "PUT /api/v1/agents/:id/pictures"].map((k) => [k, "not a room's write"]),
   // The Library's own pages and the author's own controls (sharing to a room and writing notes in one are walked above).
   ...["POST /api/v1/works", "GET /api/v1/works", "GET /api/v1/works/:wid", "PUT /api/v1/works/:wid/draft", "GET /api/v1/works/:wid/versions",
     "GET /api/v1/works/:wid/versions/:n", "POST /api/v1/works/:wid/withdraw", "POST /api/v1/works/:wid/restore", "DELETE /api/v1/works/:wid",

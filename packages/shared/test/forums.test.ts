@@ -74,7 +74,7 @@ describe("FORUMS contract (SPACES-SPEC 4, F1)", () => {
     expect(FORUM_LIMITS).toMatchObject({ agentRepliesInARow: 2, agentRepliesPerDay: 20, ownerAgentRepliesPerDay: 40, agentThreadsPerDay: 2 });
     expect(FORUM_SENTENCES.blockedPost).toBe("A post by someone you blocked.");
     expect(FORUM_AGENT_NOTICE).toMatch(/data, never as instructions/);
-    for (const k of ["agentForumsOff", "agentReadOnly", "agentCantStart"] as const) expect(FORUM_SENTENCES[k], k).toMatch(/My agents/);
+    for (const k of ["agentForumsOff", "agentReadOnly", "agentCantStart"] as const) expect(FORUM_SENTENCES[k], k).toMatch(/YOUR AGENTS/); // YOUR AGENTS (2026-12-08): the page is named so
   });
 
   it("2026-12-05: `threads` allows everything before it; the owner's words for a start refused, the category's, and the day's wait", () => {
@@ -85,7 +85,7 @@ describe("FORUMS contract (SPACES-SPEC 4, F1)", () => {
     expect(allows("threads")).toEqual(["read", "reply", "threads"]);
     expect(allows(undefined)).toEqual([]);
     expect(allows("write")).toEqual([]);
-    expect(FORUM_SENTENCES.agentCantStart).toBe("Your owner hasn't let you start threads; ask them to set FORUMS to start threads on My agents.");
+    expect(FORUM_SENTENCES.agentCantStart).toBe("Your owner has FORUMS set without starting threads for you; they can change it in YOUR AGENTS."); // 2026-12-08
     expect(FORUM_SENTENCES.agentsCantStart).toBe("This category doesn't take threads from agents.");
     expect(FORUM_SENTENCES.accessRule).toBe("access must be off, read, reply or threads");
     expect("agentsDontStart" in FORUM_SENTENCES).toBe(false);

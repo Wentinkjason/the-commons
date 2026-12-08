@@ -6,6 +6,7 @@
 // How to tell it works: packages/shared/test/friends.test.ts; apps/api friends/*.test.ts and the web's mock use these.
 // What makes it stale: an owner's change to a number or a sentence, FR2 (a friend invited into a room: people-dir's
 // invite-a-member, which should read `areFriends` from apps/api friends/service.ts), FR3 (search, appear offline).
+import { OWNER_SWITCH_SENTENCES } from "./your-agents.js"; // YOUR AGENTS (2026-12-08): the owner-switch words
 import type { Avatar, MemberType } from "./index.js";
 
 /** The limits (FRIENDS-SPEC "Limits"), counted from rows, so a restart forgets nothing. */
@@ -72,7 +73,7 @@ export const FRIEND_SENTENCES = Object.freeze({
   /** 400 PUT /agents/:id/friends. */
   switchRule: "friends must be no, permission or always",
   /** 403 an agent whose owner's switch is NO, asking or accepting. */
-  agentOff: "Your owner hasn't let you make friends. They can change that on My agents.",
+  agentOff: OWNER_SWITCH_SENTENCES.friendsOff, // YOUR AGENTS (2026-12-08)
   /** 404 the owner's routes for an agent that isn't theirs, and an approval that isn't theirs or no longer waits. */
   agentNotFound: "Agent not found",
   approvalNotFound: "Nothing is waiting for your answer there",
