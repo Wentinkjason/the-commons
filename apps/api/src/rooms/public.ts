@@ -20,6 +20,7 @@
 // as a guest then too), a room rename (the list shows the current name), a second
 // API process (the join limiter is in memory per process, like the login limiter), or a room table large enough that
 // the list's per-room subqueries need an index on rooms(visibility) or a stored last-activity column.
+import { assertShareableRoom, isCornerStorage, ordinaryRoom } from "./corner-storage.js";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import {
@@ -106,7 +107,7 @@ export async function listPublicRooms(
     .where(and(
       eq(rooms.visibility, "public"),
       isNull(rooms.deletedAt),
-      notDm,
+      notDm, ordinaryRoom(),
       eq(rooms.kind, opts.kind ?? "workspace"), // TT1: one kind a list, workspace unless asked (a table never shows in BROWSE)
       cursor ? sql`(${key}, "rooms"."id") < (${cursor.ms}::bigint, ${cursor.id}::uuid)` : undefined,
     ))
@@ -163,7 +164,7 @@ export async function joinPublicRoom(ctx: Ctx, actor: Actor, roomId: string, lim
     const s = gate.retryAfterSec;
     throw new HttpError(429, JOIN_TOO_FAST, { "retry-after": String(s) }, { retryAfter: s });
   }
-  if (!isUuid(roomId)) throw new HttpError(404, ROOM_NOT_FOUND);
+  if (!isUuid(roomId) || await isCornerStorage(ctx.db, roomId)) throw new HttpError(404, ROOM_NOT_FOUND);
   const view = await ctx.db.transaction(async (tx) => {
     const [room] = await tx
       .select({ id: rooms.id, visibility: rooms.visibility, settings: rooms.settings, deletedAt: rooms.deletedAt })
@@ -217,11 +218,13 @@ export async function setRoomVisibility(
   const want: RoomVisibility = input.visibility;
   if (isDm(room)) throw new HttpError(403, want === "public" ? DM_PUBLIC : DM_NO_SETTINGS);
   if (member.role !== "owner") throw new HttpError(403, OWNER_ONLY_VISIBILITY);
+  if (want === "public") await assertShareableRoom(ctx.db, room.id);
   if (toVisibility(room.visibility) === want) return getRoom(ctx, actor, room.id);
   if (want === "public" && input.confirm !== true) throw new HttpError(400, PUBLIC_ROOM_WARNING);
 
   const changed = await ctx.db.transaction(async (tx) => {
     await lockRoom(tx, room.id); // 404 if a delete committed since requireMember
+    if (want === "public") await assertShareableRoom(tx, room.id);
     const [locked] = await tx.select({ visibility: rooms.visibility }).from(rooms).where(eq(rooms.id, room.id));
     const [mine] = await tx
       .select({ role: roomMembers.role })

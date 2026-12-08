@@ -145,7 +145,9 @@ function NameCard({ who, onClose, mod }: { who: CardSubject; onClose: () => void
       ref={ref}
       className="namecard"
       aria-labelledby={titleId}
-      onClose={onClose}
+      // An effect cleanup can queue a close event and immediately reopen in StrictMode.
+      // That event belongs to the previous opening, not the dialog now in the top layer.
+      onClose={(e) => { if (!e.currentTarget.open) onClose(); }}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       // The portal keeps React's tree: stop the card's clicks and keys from reaching the row that opened it.
       onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}

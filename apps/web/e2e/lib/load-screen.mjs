@@ -20,12 +20,13 @@ const WAIT_MS = 15_000;
  * "Drawn" means #root's first child is the APP's, not index.html's plain lines for no-script readers (`.static-front`,
  * 2026-12-05 09facca): those sit in #root until createRoot replaces them, so "#root has a child" alone passed before the
  * app mounted, and art.mjs clicked a switch that wasn't there yet (ship 35's walk, 16:1x; found by a probe).
+ * `.static-connect` is the same kind of placeholder on /agents/connect (Beta #28, 2026-12-07).
  */
 export async function loadScreenGone(page, timeout = WAIT_MS) {
   await page.waitForFunction(
     () => {
       const first = document.getElementById("root")?.firstElementChild;
-      return !!first && !first.classList.contains("static-front") && !document.querySelector(".loadscreen");
+      return !!first && !first.classList.contains("static-front") && !first.classList.contains("static-connect") &&!document.querySelector(".loadscreen");
     },
     { timeout },
   );

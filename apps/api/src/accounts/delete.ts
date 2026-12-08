@@ -30,7 +30,7 @@ import type { FastifyInstance } from "fastify";
 import { DELETE_CONFIRM_WORD, SESSION_COOKIE, TERMS_SENTENCES, type Actor, type RoomMember } from "@commons/shared";
 import {
   agents, auditLog, dmRequests, forumFollows, friendRequests, friendships, forumPostRevisions, forumPosts, forumThreads, messageRevisions, messages, nameKeys,
-  notifications, passwordResets, reports, roomMembers, roomSanctions, rooms, siteInviteUses, userBlocks, users,
+  notifications, passwordResets, profileCornerHelpers, profileCornerLooks, profileCornerMediaRooms, profileCorners, reports, roomMembers, roomSanctions, rooms, siteInviteUses, userBlocks, users,
 } from "../db/schema.js";
 import { NAME_HOLD_DAYS } from "../core/names.js";
 import { HttpError } from "../errors.js";
@@ -149,6 +149,10 @@ async function eraseInPlace(ctx: Ctx, tx: Tx, userId: string, agentIds: string[]
       ? or(and(eq(typeCol, "user"), eq(idCol, userId)), and(eq(typeCol, "agent"), inArray(idCol, agentIds)))
       : and(eq(typeCol, "user"), eq(idCol, userId));
   const at = stamp(ctx);
+  await tx.delete(profileCornerHelpers).where(eq(profileCornerHelpers.userId, userId));
+  await tx.delete(profileCornerMediaRooms).where(eq(profileCornerMediaRooms.userId, userId));
+  await tx.delete(profileCornerLooks).where(eq(profileCornerLooks.userId, userId));
+  await tx.delete(profileCorners).where(eq(profileCorners.userId, userId));
 
   await eraseAuthorWorks(ctx, tx, userId); // the Library: theirs and their agents' (works.owner_user_id)
 
@@ -246,7 +250,7 @@ export async function deleteAccount(ctx: Ctx, actor: Actor, confirm: unknown, me
  * POST /api/v1/me/delete {confirm}. People only: an agent key is the auth hook's 403 (no `agents` flag) and no MCP tool
  * calls deleteAccount. 204; this browser's cookie is cleared and every session's sockets are closed on every process.
  */
-export async function accountDeletePlugin(app: FastifyInstance, opts: { ctx: Ctx }) {
+export async function accountDeletePlugin(app: FastifyInstance, opts: { ctx: Ctx; onDeleted?: (ownerId: string) => void }) {
   const { ctx } = opts;
   const secure = process.env.NODE_ENV === "production"; // as accounts/routes.ts's cookie
   app.post<{ Body: { confirm: string } }>(
@@ -257,6 +261,7 @@ export async function accountDeletePlugin(app: FastifyInstance, opts: { ctx: Ctx
     },
     async (req, reply) => {
       const { endedSessions } = await deleteAccount(ctx, req.actor!, req.body.confirm, { ip: req.ip });
+      opts.onDeleted?.(req.actor!.id);
       for (const id of endedSessions) {
         try {
           await ctx.bus.publishSessionEnded(id);

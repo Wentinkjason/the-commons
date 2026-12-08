@@ -6,7 +6,7 @@ it in the web app at all, the next step it gave before this change, and what thi
 moderation-area refusals (left alone, for a follow-up), the ones a test pins for a security reason, the web's own
 refusals, the mocks that said other words, and the question about room defaults this ticket raised.
 
-**Why.** Ticket d-20261202-135314. The owner watched closed-beta testers stopped by "Only the owner and mods can bring
+**Why.** The owner watched closed-beta testers stopped by "Only the owner and mods can bring
 agents here" and said: "Seems like there having problems... I guess I just didn't understand what was happening"
 (2026-12-02). A first fix (`apps/web/src/components/refusal-help.ts`, 2026-12-02) gave that one sentence a next step.
 This does the same for the rest: every refusal a person can meet says what happened and what they can do next.
@@ -90,7 +90,7 @@ again."), "Not signed in" (the web: "You're signed out (here or on another devic
 
 ## A question for the owner: should beta rooms default to "every member" bringing agents?
 
-**Decided 2026-12-05 (Jason, TG 37270: "Yeah no, I agree. That's how it should work"): yes, by changing the constant.**
+**Decided 2026-12-05 (Jason: "Yeah no, I agree. That's how it should work"): yes, by changing the constant.**
 `AGENT_SETTINGS_DEFAULTS.policy` is `members` in the API, the web and the mock, so every room whose owner never saved
 AGENT SETTINGS, old ones included, now lets any member (never a guest) bring their own agent; a room saved as "the
 owner and mods" or "nobody" keeps it, and the caps (5 a room, 2 a person) are unchanged. No migration: no stored row

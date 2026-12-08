@@ -29,6 +29,7 @@
 // (window.__commonsMockForums.postAs) for someone else's reply arriving.
 // PHASE3-SPEC M1 (2026-12-05): room invite codes (mock-invites.ts): 7 days and 25 uses by default, the list and REVOKE
 // with the API's rules; #hand-project is seeded with a code of each status.
+import { createMockCorner } from "./mock-corner";
 import { MAX_MENTIONS, PUBLIC_ROOM_WARNING, ROOM_RESTORE_DAYS, agentNameProblem, nameKey, normalizeSignature, roomConfirmMatches, validateSprite } from "@commons/shared";
 import { ROOM_DESCRIPTION_MAX, ROOM_WELCOME_MAX } from "@commons/shared"; // start here (2026-12-04): updateRoomAbout's caps
 import { DICE_AT_A_TABLE, NO_TABLE_YET, ROOM_NAME_MAX, TABLE_NAME_PROBLEM, TABLE_NOT_FOUND, normalShortId, roomKindOf, type TableView } from "@commons/shared";
@@ -910,7 +911,13 @@ const friendsMock = mockFriends({
   }
 }
 
+const cornerMock = createMockCorner((id) => profiles.api.getPersonProfile(id));
+
 export const mockApi: CommonsApi = {
+  async getOpenRouterPilot() { return { enabled: false, connected: false }; },
+  async startOpenRouterPilot() { throw new ApiRequestError(404, "OpenRouter pilot is off"); },
+  async createOpenRouterAgent() { throw new ApiRequestError(404, "OpenRouter pilot is off"); },
+  async disconnectOpenRouter() { throw new ApiRequestError(404, "OpenRouter pilot is off"); },
   // PHASE3-SPEC C0b: every Phase 3 method rejects with NotBuiltError; only M6 and P4 give the mock behaviour.
   ...phase3NotBuilt(),
   ...modelsNotBuilt(), // MODEL-DOCS-SPEC CAD1a: stubs; CAD1d builds CAD1c's calls (the claim stays a stub until CAD2)
@@ -1422,6 +1429,7 @@ export const mockApi: CommonsApi = {
   ...friendsMock.api, // FRIENDS (2026-12-06, mock-friends.ts)
   // FRIENDS: a page carries where I stand with them (the API's `friend`).
   getPersonProfile: async (id: string) => friendsMock.decorate(await profiles.api.getPersonProfile(id)),
+  ...cornerMock,
   getAgentProfile: async (id: string) => friendsMock.decorate(await profiles.api.getAgentProfile(id)),
   ...account.api, // decision 11 (2026-12-04): passwords, sign out everywhere, reset codes (mock-account.ts)
   ...adminAgents, // d-20261203-052254 item 1 (2026-12-05): the site admin's AGENTS page (mock-admin-agents.ts)

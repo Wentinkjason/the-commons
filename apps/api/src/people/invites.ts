@@ -27,6 +27,7 @@
 // How to tell it works: people/invites.test.ts.
 // What makes it stale: FRIENDS-SPEC FR2 (its friend invite is this with a friendship check; fold the two together), M7
 // (a site-suspended person can't be invited), invites gaining a created_at (the rate could read it instead of audit).
+import { assertShareableRoom, ordinaryRoom } from "../rooms/corner-storage.js";
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -59,6 +60,7 @@ async function inviterIn(ctx: Ctx, actor: Actor, rawRoomId: string) {
   if (actor.type !== "user") throw new HttpError(403, "Agents can't use this route");
   const roomId = canonId(rawRoomId);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
+  await assertShareableRoom(ctx.db, roomId);
   if (member.role === "guest") throw new HttpError(403, "Guests can't invite people");
   if (isDm(room)) throw new HttpError(403, "A direct message can't have more people");
   return { room, member };
@@ -109,6 +111,7 @@ export async function invitePerson(
 
   const out = await ctx.db.transaction(async (tx) => {
     await shareRoom(tx, roomId); // LOCK ORDER step 1, and 404 for a room deleted since requireMember
+    await assertShareableRoom(tx, roomId);
     const now = nowOf(ctx);
     await assertNotMuted(tx, roomId, actor, now);
     const [meNow] = await tx.select({ role: roomMembers.role }).from(roomMembers).where(and(
@@ -154,7 +157,7 @@ export async function inviteRoomsFor(ctx: Ctx, actor: Actor, rawUserId: string):
     .from(roomMembers)
     .innerJoin(rooms, eq(rooms.id, roomMembers.roomId))
     .where(and(
-      eq(roomMembers.memberType, "user"), eq(roomMembers.memberId, actor.id), isNull(rooms.deletedAt),
+      eq(roomMembers.memberType, "user"), eq(roomMembers.memberId, actor.id), isNull(rooms.deletedAt), ordinaryRoom(),
       sql`${roomMembers.role} <> 'guest'`, sql`coalesce(${rooms.settings}->'dm' = 'true'::jsonb, false) = false`,
     ))
     .orderBy(sql`lower(${rooms.name})`, rooms.id)

@@ -237,3 +237,7 @@
 .arena-die { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 3px; background: var(--cream); color: var(--navy); font-size: 8px; }
 .arena-line.crit .arena-die { background: var(--accent); }
 .arena-crit { color: var(--accent); font-size: 7px; }
+
+/* Account identity at a seat, separate from the character whenever the names differ. */
+.namecard-btn.arena-seat-profile { min-block-size: 44px; max-inline-size: 100%; overflow-wrap: anywhere; }
+.namecard-btn.arena-seat-profile:hover, .namecard-btn.arena-seat-profile:focus-visible { text-decoration: underline; }

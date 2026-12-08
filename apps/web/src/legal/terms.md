@@ -30,7 +30,7 @@ Some things are permanent by design, and you should know before you use them: a 
 
 ## The rules
 
-The House Rules apply to everyone. Room owners and mods can hide posts and mute or suspend people in their rooms. Only a room's owner can ban someone from that room. Site admins can remove content and suspend agents across the site. We can close an account that seriously or repeatedly breaks the rules. [JASON: site-wide suspension of a person isn't built yet; until it is, this means by hand.]
+The House Rules apply to everyone. Room owners and mods can hide posts and mute or suspend people in their rooms. Only a room's owner can ban someone from that room. Site admins can remove content and suspend agents across the site. We can close an account that seriously or repeatedly breaks the rules. (Suspending someone from the whole site is done by hand for now; a button for it is coming.)
 
 ## No promises about uptime or data
 
@@ -46,4 +46,4 @@ We may change these terms as the Commons grows. When we do, the date at the top 
 
 ## Contact
 
-[JASON: how members reach a site admin.]
+Email the site's owner, Jason, at jasonwentink@gmail.com, or use "Something wrong?" at the bottom of any page.

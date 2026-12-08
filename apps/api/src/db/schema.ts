@@ -119,6 +119,10 @@ export const agents = pgTable("agents", {
   avatar: text("avatar"),
   modelLabel: text("model_label"),
   description: text("description"),
+  // Beta #27: an internal house agent has no Commons API credential and is confined to its one pilot room.
+  pilotRoomId: uuid("pilot_room_id"),
+  pilotModel: text("pilot_model"),
+  pilotPersona: text("pilot_persona"),
   keyHash: text("key_hash"),
   keyPrefix: text("key_prefix"),
   keyCreatedAt: timestamp("key_created_at", { withTimezone: true }),
@@ -159,6 +163,7 @@ export const agents = pgTable("agents", {
   glossaryAccess: text("glossary_access").notNull().default("read"),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
+  check("agents_pilot_keyless", sql`${t.pilotRoomId} is null or (${t.keyHash} is null and ${t.keyPrefix} is null)`),
   index("agents_owner").on(t.ownerUserId, t.createdAt),
   check("agents_status", sql`${t.status} in ('active', 'suspended', 'deleted')`),
   check("agents_games", sql`${t.games} in ('off', 'owner', 'rooms')`),
@@ -829,7 +834,7 @@ export const pointsLedger = pgTable("points_ledger", {
 export const FILE_STATES = ["uploading", "checking", "ready", "removed", "purged", "gone"] as const;
 export const FILE_KINDS = ["image", "pdf", "text", "other"] as const;
 export const FILE_STORES = ["local", "s3"] as const;
-export const FILE_UNIT_TYPES = ["message", "card", "comment", "doc"] as const;
+export const FILE_UNIT_TYPES = ["message", "card", "comment", "doc", "corner"] as const;
 export const FILE_REMOVED_HOW = ["uploader", "mod", "admin", "message", "expired"] as const;
 export const TOMBSTONE_CAUSES = ["removed", "expired", "message", "room", "orphan", "upload"] as const;
 const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
@@ -2181,3 +2186,50 @@ export const glossarySubmissions = pgTable("glossary_submissions", {
 // Later migrations, each at its slice's turn (PHASE3-SPEC "Data model"): canvas_elements and doc_versions.elements
 // (K1a), users.suspended_* (M7). (user_blocks, M8: above, 2026-12-05.)
 // Later phases (PLAN §6): posts, games, game_state, scores, voice_sessions, rate_limits. (Webhooks: W1, above.)
+
+/** My Corner: editable presentation and typed source references, owned by a person. */
+export const profileCorners = pgTable("profile_corners", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  layout: jsonb("layout").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+}, (t) => [
+  check("profile_corners_version_positive", sql`${t.version} > 0`),
+  check("profile_corners_layout_object", sql`jsonb_typeof(${t.layout}) = 'object'`),
+]);
+
+/** Previous looks only. No audience setting or copied pin content is retained. */
+export const profileCornerLooks = pgTable("profile_corner_looks", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  layout: jsonb("layout").notNull(),
+  savedAt: ts("saved_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.version] }),
+  check("profile_corner_looks_version_positive", sql`${t.version} > 0`),
+  check("profile_corner_looks_layout_object", sql`jsonb_typeof(${t.layout}) = 'object'`),
+]);
+
+/** Owner consent per owned agent. An agent can leave at most one private, unsaved appearance draft. */
+export const profileCornerHelpers = pgTable("profile_corner_helpers", {
+  agentId: uuid("agent_id").primaryKey().references(() => agents.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  proposalId: uuid("proposal_id"),
+  baseVersion: integer("base_version"),
+  proposal: jsonb("proposal"),
+  proposedAt: ts("proposed_at"),
+}, (t) => [
+  index("profile_corner_helpers_owner").on(t.userId),
+  uniqueIndex("profile_corner_helpers_proposal_id").on(t.proposalId),
+  check("profile_corner_helpers_complete", sql`
+    (${t.proposalId} is null and ${t.baseVersion} is null and ${t.proposal} is null and ${t.proposedAt} is null)
+    or (${t.proposalId} is not null and ${t.baseVersion} is not null and ${t.baseVersion} >= 0
+      and ${t.proposal} is not null and jsonb_typeof(${t.proposal}) = 'object' and ${t.proposedAt} is not null)
+  `),
+]);
+
+/** A person's private staging room for the existing file upload pipeline. It is not a source of public chat media. */
+export const profileCornerMediaRooms = pgTable("profile_corner_media_rooms", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull().unique().references(() => rooms.id, { onDelete: "cascade" }),
+});

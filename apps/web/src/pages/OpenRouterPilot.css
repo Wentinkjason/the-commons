@@ -1,0 +1,10 @@
+.openrouter-pilot { margin: 14px 0; min-inline-size: 0; overflow-wrap: anywhere; display: grid; gap: 9px; }
+.openrouter-pilot h2, .openrouter-pilot p { margin: 0; }
+.openrouter-form, .openrouter-fieldset { display: grid; gap: 8px; min-inline-size: 0; }
+.openrouter-form label { display: grid; gap: 4px; }
+.openrouter-form input, .openrouter-form select, .openrouter-form textarea { width: 100%; min-width: 0; max-width: 100%; }
+.agents-page .openrouter-pilot .btn { min-height: 44px; white-space: normal; justify-self: start; }
+.openrouter-fieldset label { display: flex; gap: 5px; align-items: start; }
+.openrouter-fieldset input { flex: none; margin-block-start: 4px; }
+.openrouter-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.openrouter-spend { display: grid; gap: 4px; }

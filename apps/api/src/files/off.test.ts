@@ -76,8 +76,18 @@ describe("files off (no BuildAppOptions.files)", () => {
   });
 
   it("the app registers exactly FILE_ROUTES (and no file route beyond them)", () => {
-    const fileish = appRoutes(app).filter((r) => /\/(files|uploads)\b/.test(r.url) && !r.url.includes("/model-builds/")).map(routeKey).sort();
+    // My Corner's picture routes (profiles/routes.ts) reuse the file pipeline behind their own gate
+    // (corner-media.ts cornerFiles: no runtime = 404); they are checked dark below, not listed in FILE_ROUTES.
+    const fileish = appRoutes(app).filter((r) => /\/(files|uploads)\b/.test(r.url) && !r.url.includes("/model-builds/")
+      && !r.url.includes("/corner/")).map(routeKey).sort();
     expect(fileish).toEqual(FILE_ROUTES.map(routeKey).sort());
+  });
+
+  it("My Corner's picture upload is dark too when files are off", async () => {
+    // A well-formed request, so the files gate answers (body validation runs before it and would say 400).
+    const res = await o.req("POST", "me/corner/uploads", { size: 1000 });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: "Not found" });
   });
 
   it("every file route is the edge's 404 `Not found`, config is {enabled: false}; HEADs too (no body)", async () => {

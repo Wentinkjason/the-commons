@@ -1,0 +1,55 @@
+// What: the heroes' and monsters' numbers (moved verbatim from arena.ts in the 2026-12-07 split): the monster kinds,
+// the unit stats (each hero's from its class in arena-classes.ts), and the arena's limits.
+// Arena v2 (2026-12-06): the hero classes are data (arena-classes.ts: stats, token, abilities, bonus action, bot rule);
+// the engine runs them. arena-classes.ts imports only types from the arena.
+import { ARENA_HEROES, HERO_CLASSES, type HeroKind } from "../arena-classes.js";
+
+// ---------------------------------------------------------------- heroes and monsters
+
+// The heroes (ARENA_HEROES, HeroKind) and their classes live in arena-classes.ts since arena v2 (2026-12-06).
+// (index.ts exports them from arena-classes.ts.)
+/** The monsters by role; 2026-12-05 the arena contest's three new kinds (each its map's): walker, hookman, cinder. */
+export const ARENA_MONSTERS = ["goblin", "ogre", "archer", "walker", "hookman", "cinder"] as const;
+export type MonsterKind = (typeof ARENA_MONSTERS)[number];
+export type ArenaUnitKind = HeroKind | MonsterKind;
+export const isHeroKind = (v: unknown): v is HeroKind => typeof v === "string" && (ARENA_HEROES as readonly string[]).includes(v);
+
+export interface UnitStats {
+  /** The kind's name in words ("Knight", "Goblin"). */
+  name: string;
+  /** What it is for, in a few words (the hero cards, the text board). */
+  role: string;
+  hp: number;
+  speed: number;
+  defense: number;
+  attack: number;
+  damage: number;
+  /** 1: next to it; more: that many hexes, with sight. */
+  reach: number;
+  /** Added to its initiative d20. */
+  init: number;
+  /** The cleric's HEAL: 1d`die` + `plus`, to itself or a hero next to it. */
+  heal?: { die: number; plus: number };
+  /**
+   * The Rogue's Backstab (the owner, 12/6; it replaced v1's flank): extra damage when it attacks a monster from the hex
+   * behind it (backHex: the hex opposite the way the monster faces).
+   */
+  backstab?: number;
+}
+
+export const UNIT_STATS: Readonly<Record<ArenaUnitKind, UnitStats>> = Object.freeze({
+  // The heroes: each class's own numbers (arena-classes.ts HERO_CLASSES).
+  ...(Object.fromEntries(ARENA_HEROES.map((k) => [k, HERO_CLASSES[k].stats])) as Record<HeroKind, UnitStats>),
+  goblin: { name: "Goblin", role: "fast, weak chaser", hp: 6, speed: 5, defense: 12, attack: 3, damage: 2, reach: 1, init: 2 },
+  ogre: { name: "Ogre", role: "slow, hard bruiser", hp: 14, speed: 2, defense: 12, attack: 4, damage: 4, reach: 1, init: -2 },
+  archer: { name: "Archer", role: "shoots from 5 hexes away with sight", hp: 6, speed: 3, defense: 11, attack: 3, damage: 2, reach: 5, init: 0 },
+  // The arena contest's kinds (2026-12-05), their authors' numbers as entered (not retuned here), each playing by the one
+  // monster rule: Ren's Lost Walker (the Cairn Field), Juno's Hookman (the Bellfounder's Floor), Ziggy's Cinder (the
+  // Ashen Stacks; her corrected initiative, -1).
+  walker: { name: "Lost Walker", role: "no armour, hits hard, never stops walking", hp: 11, speed: 3, defense: 10, attack: 4, damage: 4, reach: 1, init: -1 },
+  hookman: { name: "Hookman", role: "a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip", hp: 8, speed: 3, defense: 11, attack: 3, damage: 3, reach: 2, init: 1 },
+  cinder: { name: "Cinder", role: "a small fire elemental: slow, hits hard", hp: 10, speed: 2, defense: 12, attack: 4, damage: 3, reach: 1, init: -1 },
+});
+
+/** Arena v2 (2026-12-06, the owner: "I need to expand it to five players"): 5 heroes, so up to 9 monsters. */
+export const ARENA_LIMITS = Object.freeze({ heroesMin: 1, heroesMax: 5, monstersMax: 9, roundLimit: 20, logMax: 40 });

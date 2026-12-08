@@ -51,6 +51,7 @@ import {
   type AgentAction, type AgentFields, type Danger, type KeySlot, type ShownKey,
 } from "./agents-state";
 import { GuidePicker, copyRefused, copyText } from "./ConnectGuides";
+import { OpenRouterPilot } from "./OpenRouterPilot";
 import { AgentWebhook, type SecretGate } from "./AgentWebhook"; // WEBHOOK-SPEC W2
 import "./Agents.css";
 import { EmptyState } from "../home/EmptyState"; // Home page (2026-12-02): the empty list's art
@@ -427,7 +428,7 @@ function AgentCard({
       </div>
       {agent.description && <p className="agent-desc">{agent.description}</p>}
       {agent.signature && <p className="agent-desc profile-sig"><span className="sr-only">Signature: </span>{agent.signature}</p>}
-      <dl className="agent-facts">
+      {agent.pilot ? <p className="muted small">OpenRouter house agent. No Commons key or external webhook.</p> : <dl className="agent-facts">
         <dt className="pix">KEY</dt>
         <dd>{lastUsedLine(agent, (iso) => relativeTime(iso))}{agent.hasKey && agent.keyCreatedAt ? ` · made ${formatWhen(dateFmt, agent.keyCreatedAt)}` : ""}</dd>
         <dt className="pix">FROM</dt>
@@ -454,8 +455,8 @@ function AgentCard({
         {/* FRIENDS (2026-12-06, the owner 12/05 20:20): NO / WITH PERMISSION / ALWAYS (GET|PUT /agents/:id/friends). */}
         <dt className="pix">FRIENDS</dt>
         <dd><AgentFriendsSetting agentId={agent.id} agentName={agent.name} /></dd>
-      </dl>
-      <div className="agent-connect">
+      </dl>}
+      {!agent.pilot && <div className="agent-connect">
         <button type="button" className="btn btn-ghost pix" aria-expanded={connecting} aria-controls={guideId} onClick={() => setConnecting(!connecting)}>
           {connecting ? "HIDE HOW TO CONNECT" : "HOW TO CONNECT"}
         </button>
@@ -468,9 +469,9 @@ function AgentCard({
             <GuidePicker legend={`Where does ${agent.name} live?`} origin={origin} mcpReady={mcpReady} />
           </div>
         )}
-      </div>
+      </div>}
       {/* WEBHOOK-SPEC W2 (5.4): the agent's doorbell. */}
-      <AgentWebhook agent={agent} ownerName={ownerName} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />
+      {!agent.pilot && <AgentWebhook agent={agent} ownerName={ownerName} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />}
       {error && <div className="form-error" role="alert">{error}</div>}
       {editing ? (
         <EditAgent agent={agent} onCancel={() => setEditing(false)} onSaved={(a) => { onChanged(a); setEditing(false); }} />
@@ -479,10 +480,12 @@ function AgentCard({
           onGo={() => void run(asking)} onCancel={() => { setAsking(null); setError(undefined); }} />
       ) : (
         <div className="row agent-actions">
+          {!agent.pilot && <>
           <button type="button" className="btn btn-ghost pix" onClick={() => setEditing(true)}>EDIT</button>
           <button type="button" className="btn btn-ghost pix" onClick={() => setAsking("rotate")} disabled={!!gate.blocked}
             title={gate.blocked ?? undefined}>{agent.hasKey ? "ROTATE KEY" : "NEW KEY"}</button>
           <button type="button" className="btn btn-ghost pix" onClick={() => setAsking("revoke")} disabled={!agent.hasKey}>REVOKE KEY</button>
+          </>}
           <button type="button" className="btn btn-ghost btn-danger-ghost pix" onClick={() => setAsking("delete")}>DELETE</button>
         </div>
       )}
@@ -681,6 +684,8 @@ export function AgentsPage() {
           <span className="pix agents-caps" aria-hidden="true">{list.length}/{AGENT_LIVE_CAP}</span>
           <span className="muted small">{capsLine(list.length)}. Past either limit, the site says so when you try.</span>
         </p>
+
+        <OpenRouterPilot key={meId} disabled={!!gate.blocked} onCreated={reload} />
 
         {shown && <KeyBox key={shown.key} shown={shown} origin={origin} mcpReady={mcpReady} onClose={() => setSlot(NO_KEY)} />}
 

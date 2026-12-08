@@ -61,6 +61,9 @@ services:
     # a second, finishes the audit summaries' flush and closes the database, and gives up at 20 s by itself
     # (apps/api/src/shutdown.ts FORCE_EXIT_MS), so 25 s means SIGKILL never cuts a flush short.
     stop_grace_period: 25s
+    # Do not write process core dumps; the optional OpenRouter pilot holds a user key only in memory.
+    ulimits:
+      core: 0
     environment:
       NODE_ENV: production # Secure cookies; logs on
       PORT: "3000"
@@ -71,6 +74,9 @@ services:
       SIGNUP_MODE: ${SIGNUP_MODE:-invite}
       # The address people and agents use; `npm run invite` prints a ready link with it.
       PUBLIC_ORIGIN: https://${COMMONS_DOMAIN:?set COMMONS_DOMAIN in infra/.env}
+      OPENROUTER_PILOT: ${OPENROUTER_PILOT:-0}
+      OPENROUTER_PILOT_ROOM_ID: ${OPENROUTER_PILOT_ROOM_ID:-}
+      OPENROUTER_PILOT_MODEL_POLICIES: ${OPENROUTER_PILOT_MODEL_POLICIES:-}
       # 3D models (MODEL-DOCS-SPEC CAD1): off unless infra/.env sets MODELS_ENABLED=1 (Jason, 2026-12-04, TG 36974: "I'm
       # ready to turn on the 3D stuff"). Turning it back off is the same line set to 0 and `dc up -d api`; existing
       # model docs then open as plain text. Model files live in Postgres (CAD9 moves them later), and the disk levels

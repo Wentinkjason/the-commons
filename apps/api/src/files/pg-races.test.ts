@@ -133,7 +133,9 @@ describe.skipIf(!hasPg)("files races on PostgreSQL (skipped without PG_TEST_URL)
     } else {
       expect(posted.statusCode).toBe(400);
       expect(row.unitId).toBeNull();
-      expect(row.state).toBe("removed");
+      // A cancel leaves it removed; the sweeper's expiry removes and purges in the same run (sweep.test pass 3), so
+      // against the sweeper the loser reads purged. First run on real Postgres (files gate step 7, 2026-12-06) found it.
+      expect(["removed", "purged"]).toContain(row.state);
     }
   }
 

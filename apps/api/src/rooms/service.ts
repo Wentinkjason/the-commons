@@ -30,6 +30,7 @@
 // PHASE3-SPEC M1, invites (2026-12-05, the owner's decision 5 of 2026-12-04, TG 37223): createInvite gives a code with no
 // maxUses 25 uses and with no expiresIn 7 days; the list and REVOKE are rooms/invites.ts, whose inviteStatus is the one
 // rule inviteValid reads (rooms/invites.test.ts).
+import { assertShareableRoom, isCornerStorage, ordinaryRoom } from "./corner-storage.js";
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -232,7 +233,7 @@ export async function listMyRooms(ctx: Ctx, actor: Actor, kind?: RoomKind): Prom
     .select({ room: rooms, member: roomMembers, unread: unreadSql(), tableId: tableIdSql })
     .from(roomMembers)
     .innerJoin(rooms, and(eq(rooms.id, roomMembers.roomId), isNull(rooms.deletedAt))) // a deleted room has no members anyway
-    .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id), kind ? eq(rooms.kind, kind) : undefined))
+    .where(and(eq(roomMembers.memberType, actor.type), eq(roomMembers.memberId, actor.id), ordinaryRoom(), kind ? eq(rooms.kind, kind) : undefined))
     .orderBy(...order);
   return withDmPeers(ctx.db, actor, rows.map((r) => toSummary(r.room, r.member, r.unread, r.tableId)));
 }
@@ -306,6 +307,7 @@ export async function createInvite(
 ): Promise<Invite> {
   roomId = canonId(roomId);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
+  await assertShareableRoom(ctx.db, roomId);
   if (member.role === "guest") throw new HttpError(403, "Guests can't invite people");
   await assertNotMuted(ctx.db, roomId, actor, nowOf(ctx)); // MC-A1: after the role check, which keeps its words
   if (isDm(room)) throw new HttpError(403, "A direct message can't have more people");
@@ -320,6 +322,7 @@ export async function createInvite(
     // key takes the same lock anyway), and a delete that committed since requireMember is the unknown-room 404 here
     // instead of a new invite in the deleted room.
     await shareRoom(tx, roomId);
+    await assertShareableRoom(tx, roomId);
     // MC-A1: the mute again under the room's KEY SHARE (a mute takes the room FOR UPDATE first, so one that committed
     // since the check above is seen here, and none can commit while this holds).
     await assertNotMuted(tx, roomId, actor, nowOf(ctx));
@@ -342,7 +345,7 @@ export async function previewInvite(ctx: Ctx, code: string, viewer?: Actor | nul
     .leftJoin(users, eq(users.id, invites.createdBy))
     .where(eq(invites.code, code))
     .limit(1);
-  if (!row) throw new HttpError(404, INVITE_NOT_FOUND);
+  if (!row || await isCornerStorage(ctx.db, row.room.id)) throw new HttpError(404, INVITE_NOT_FOUND);
   // PEOPLE (2026-12-06, people/invites.ts): a code made for one person is unknown to anyone else (signed in or not).
   const forOne = row.invite.forUserId != null;
   if (forOne && !(viewer?.type === "user" && viewer.id === row.invite.forUserId)) throw new HttpError(404, INVITE_NOT_FOUND);
@@ -370,6 +373,7 @@ export async function acceptInvite(ctx: Ctx, actor: Actor, code: string, meta: R
     // expired. A deleted room's former member is no member either (their row is parked): the same 410.
     const [room] = await tx.select({ deletedAt: rooms.deletedAt }).from(rooms).where(eq(rooms.id, inv.roomId)).for("key share");
     if (!room || room.deletedAt) throw new HttpError(410, INVITE_GONE);
+    if (await isCornerStorage(tx, inv.roomId)) throw new HttpError(404, INVITE_NOT_FOUND);
     const already = await tx
       .select()
       .from(roomMembers)

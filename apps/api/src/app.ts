@@ -89,6 +89,9 @@ import { Presence, presencePlugin } from "./live/presence.js";
 import { peoplePlugin } from "./people/routes.js"; // PEOPLE (2026-12-06)
 import { mcpPlugin } from "./mcp/routes.js";
 import { discoveryPlugin } from "./discovery/routes.js";
+import { OpenRouterPilot, type OpenRouterPilotOptions } from "./openrouter/pilot.js";
+import { openRouterPlugin } from "./openrouter/routes.js";
+import { startPilotWorker } from "./openrouter/worker.js";
 import { profilesPlugin } from "./profiles/routes.js";
 import { boardsPlugin } from "./boards/routes.js";
 import { cardsPlugin } from "./boards/card-routes.js";
@@ -123,6 +126,8 @@ import { startGlossarySeed } from "./glossary/seed.js";
 import { pollsPlugin } from "./polls/routes.js"; // POLLS (2026-12-05)
 
 export interface BuildAppOptions {
+  /** Beta #27: one private owner-opted-in OpenRouter test room. No config means off. */
+  openRouterPilot?: OpenRouterPilotOptions;
   db?: Db;
   /** Override for tests; default is 10 tries / 15 min per IP+email. */
   loginLimiter?: LoginLimiter;
@@ -417,6 +422,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // UPLOADS-SPEC F1a: files. F1d (2026-12-03): made here, before ctx, so postMessage, editMessage and deleteMessage see
     // whether files are on (ctx.files); started and stopped further down beside the sweeper.
     const filesRuntime = opts.files ? new FilesRuntime(opts.files, now) : undefined;
+    const openRouterPilot = opts.openRouterPilot ? new OpenRouterPilot(opts.openRouterPilot, opts.publicOrigin, now) : undefined;
     const ctx: Ctx = { db: opts.db, bus, names, limits, now, files: filesRuntime ?? null };
     app.register(cookie);
     // Outside review 2026-12-02, M22: a stop asks every socket to close (1001) and cuts it after a second
@@ -446,7 +452,7 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // Decision 11: a site admin's reset code for a person, and the reset with it (accounts/reset-routes.ts).
     app.register(accountResetPlugin, { ctx, limiter: opts.resetLimiter, work: opts.passwordWork });
     // DELETE MY ACCOUNT (2026-12-06, docs/TERMS-AND-DELETE-SPEC.md section 2): POST /me/delete, people only.
-    app.register(accountDeletePlugin, { ctx });
+    app.register(accountDeletePlugin, { ctx, onDeleted: (ownerId) => openRouterPilot?.disconnect(ownerId) });
     // Closed beta gate: GET /auth/signup-mode, POST /reports, and the site admin's invites and reports. SPACES-SPEC F1:
     // the one reports limiter is shared with POST /forums/posts/:id/report (a person's reports are counted together).
     const reportLimiter = opts.reportLimiter ?? new LoginLimiter(REPORTS_PER_HOUR, 60 * 60 * 1000, ms);
@@ -486,6 +492,11 @@ export function buildApp(opts: BuildAppOptions = {}) {
     // (2026-12-05), so the six an hour are the agent's whichever door it takes.
     const agentSelfEdits = opts.agentSelfEditLimiter ?? newSelfEditLimiter(ms);
     app.register(agentsPlugin, { ...ctx, selfEditLimiter: agentSelfEdits, profileLimiter: profileSaves }); // Phase 2 A1a, A1b
+    app.register(openRouterPlugin, { ctx, pilot: openRouterPilot });
+    if (openRouterPilot) {
+      const offPilotWorker = startPilotWorker(ctx, openRouterPilot);
+      app.addHook("preClose", async () => { offPilotWorker(); openRouterPilot.destroy(); });
+    }
     app.register(profilesPlugin, { ...ctx, readLimiter: opts.profileReadLimiter }); // Profiles (2026-12-02): a person's and an agent's page
     // A4a meets A5b: one AuditSummaries for the onResponse hook and the hub (an upgrade that opens is counted there).
     const summaries = opts.auditSummaries ?? new AuditSummaries({ now: ms });

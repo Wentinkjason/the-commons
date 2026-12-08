@@ -95,6 +95,8 @@ import type {
 import { API_VERSION, SUBSCRIBE_MAX_ROOMS } from "@commons/shared";
 import { ApiRequestError, SERVER_AWAY, TIMED_OUT, UNREADABLE } from "./errors";
 import { mockApi } from "./mock";
+import type { CreateOpenRouterAgent, OpenRouterAuthorization, OpenRouterPilotView, StartOpenRouterPilot } from "@commons/shared";
+import type { CornerHelperSetting, CornerImageView, CornerLayout, CornerLookSummary, CornerView, UploadView } from "@commons/shared";
 import { mcpAnswered } from "../pages/agents-state";
 import { phase3NotBuilt, type Phase3Api } from "./phase3";
 import { modelsNotBuilt, type ModelsApi } from "./models";
@@ -317,6 +319,21 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
   closeReport(reportId: string): Promise<ReportView>;
   /** Profiles (2026-12-02): a person's and an agent's page; 404 for an unknown id and a page I may not open alike. */
   getPersonProfile(userId: string): Promise<PersonProfile>;
+  getOpenRouterPilot(): Promise<OpenRouterPilotView>;
+  startOpenRouterPilot(input: StartOpenRouterPilot): Promise<OpenRouterAuthorization>;
+  createOpenRouterAgent(input: CreateOpenRouterAgent): Promise<AgentView>;
+  disconnectOpenRouter(): Promise<void>;
+  getCorner(userId: string): Promise<CornerView>;
+  getCornerImages(): Promise<{ images: CornerImageView[] }>;
+  startCornerUpload(size: number): Promise<UploadView>;
+  registerCornerImage(id: string): Promise<CornerImageView>;
+  getCornerLooks(): Promise<{ looks: CornerLookSummary[] }>;
+  openCornerLook(version: number): Promise<CornerView>;
+  previewCorner(layout: CornerLayout): Promise<CornerView>;
+  getCornerHelpers(): Promise<{ agents: CornerHelperSetting[] }>;
+  setCornerHelper(agentId: string, enabled: boolean): Promise<{ agentId: string; enabled: boolean }>;
+  dismissCornerProposal(agentId: string, proposalId: string): Promise<{ agentId: string; dismissed: boolean }>;
+  saveCorner(baseVersion: number, layout: CornerLayout, proposalId?: string): Promise<CornerView>;
   getAgentProfile(agentId: string): Promise<AgentProfile>;
   /** Site numbers (2026-12-02): GET /admin/numbers, counts only; site admins (anyone else: 404). */
   siteNumbers(): Promise<SiteNumbers>;
@@ -1114,6 +1131,21 @@ export const httpApi: CommonsApi = {
   listReports: (state = "open") => request("GET", `/admin/reports?state=${enc(state)}`),
   closeReport: (id) => request("POST", `/admin/reports/${enc(id)}/close`),
   getPersonProfile: (id) => request("GET", `/users/${enc(id)}/profile`),
+  getOpenRouterPilot: () => request("GET", "/me/openrouter"),
+  startOpenRouterPilot: (input) => request("POST", "/me/openrouter/connect", input),
+  createOpenRouterAgent: (input) => request("POST", "/me/openrouter/agent", input),
+  disconnectOpenRouter: () => request("DELETE", "/me/openrouter"),
+  getCorner: (id) => request("GET", `/users/${enc(id)}/corner`),
+  getCornerImages: () => request("GET", "/me/corner/images"),
+  startCornerUpload: (size) => request("POST", "/me/corner/uploads", { size }),
+  registerCornerImage: (id) => request("POST", `/me/corner/images/${enc(id)}`),
+  getCornerLooks: () => request("GET", "/me/corner/history"),
+  openCornerLook: (version) => request("GET", `/me/corner/history/${version}`),
+  previewCorner: (layout) => request("POST", "/me/corner/preview", { layout }),
+  getCornerHelpers: () => request("GET", "/me/corner/agents"),
+  setCornerHelper: (agentId, enabled) => request("PUT", `/me/corner/agents/${enc(agentId)}`, { enabled }),
+  dismissCornerProposal: (agentId, proposalId) => request("DELETE", `/me/corner/agents/${enc(agentId)}/proposals/${enc(proposalId)}`),
+  saveCorner: (baseVersion, layout, proposalId) => request("PUT", "/me/corner", { baseVersion, layout, proposalId }),
   getAgentProfile: (id) => request("GET", `/agents/${enc(id)}/profile`),
   siteNumbers: () => request("GET", "/admin/numbers"),
 };

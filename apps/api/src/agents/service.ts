@@ -68,6 +68,7 @@ export function toAgentView(a: AgentRow, webhook?: AgentWebhookView): AgentView 
     status: a.status === "suspended" ? "suspended" : "active",
     allowedCidrs: a.allowedCidrs,
     hasKey: a.keyHash != null,
+    ...(a.pilotRoomId ? { pilot: true as const } : {}),
     ...(a.keyCreatedAt && a.keyHash ? { keyCreatedAt: a.keyCreatedAt.toISOString() } : {}),
     ...(a.keyLastUsedAt ? { keyLastUsedAt: a.keyLastUsedAt.toISOString() } : {}),
     ...(a.keyLastUsedIp ? { keyLastUsedIp: a.keyLastUsedIp } : {}),
@@ -147,22 +148,30 @@ export async function listAgents(ctx: Ctx, actor: Actor): Promise<AgentView[]> {
 
 // ---------------------------------------------------------------- writes
 
-export async function createAgent(
+type NewAgentInput = { name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null };
+type PilotIdentity = { roomId: string; model: string; persona?: string };
+async function makeAgentRow(
   ctx: Ctx,
   actor: Actor,
-  input: { name: string; avatar?: SpriteAvatar | null; modelLabel?: string | null; description?: string | null },
-  meta: RequestMeta,
-): Promise<CreatedAgentKey> {
+  input: NewAgentInput,
+  meta: RequestMeta, k?: ReturnType<typeof newKey>, pilot?: PilotIdentity,
+): Promise<AgentRow> {
   requirePerson(actor);
   const name = cleanName(input.name);
   const avatar = input.avatar === undefined ? null : cleanAvatar(input.avatar);
   const modelLabel = cleanText(input.modelLabel ?? null, MODEL_LABEL_MAX, "Model labels");
   const description = cleanText(input.description ?? null, DESCRIPTION_MAX, "Descriptions");
-  const k = newKey();
 
   const row = await ctx.db.transaction(async (tx) => {
     // Serialize this owner's creates: the caps below read, then insert, and two racing creates must not both pass.
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, actor.id)).for("update");
+    const [owner] = await tx.select({ deletedAt: users.deletedAt }).from(users).where(eq(users.id, actor.id)).for("update");
+    if (!owner || owner.deletedAt) throw new HttpError(404, "No such user");
+    if (pilot) {
+      const [existing] = await tx.select({ id: agents.id }).from(agents).where(and(
+        eq(agents.ownerUserId, actor.id), eq(agents.pilotRoomId, pilot.roomId), ne(agents.status, "deleted"),
+      )).limit(1);
+      if (existing) throw new HttpError(409, "You already have a house agent in this pilot room");
+    }
     const created = stamp(ctx); // the agent and its first key, one time (the app clock's, PHASE3-SPEC C0a)
     const dayAgo = new Date(nowOf(ctx).getTime() - 24 * 60 * 60 * 1000).toISOString();
     const [c] = await tx
@@ -180,14 +189,25 @@ export async function createAgent(
       .insert(agents)
       .values({
         ownerUserId: actor.id, name, avatar, modelLabel, description,
-        keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: created, createdAt: created,
+        ...(k ? { keyHash: k.hash, keyPrefix: k.prefix, keyCreatedAt: created } : {}),
+        ...(pilot ? { pilotRoomId: pilot.roomId, pilotModel: pilot.model, pilotPersona: pilot.persona ?? null } : {}),
+        createdAt: created,
       })
       .returning();
     await claimName(tx, ctx.names, { type: "agent", id: row.id }, name, ctx);
     await audit(tx, ctx, actor, "agent.create", meta, undefined, `agent:${row.id}`);
     return row;
   });
-  return { agent: toAgentView(row), key: k.key };
+  return row;
+}
+
+
+export async function createAgent(ctx: Ctx, actor: Actor, input: NewAgentInput, meta: RequestMeta): Promise<CreatedAgentKey> {
+  const k = newKey();
+  return { agent: toAgentView(await makeAgentRow(ctx, actor, input, meta, k)), key: k.key };
+}
+export async function createPilotAgent(ctx: Ctx, actor: Actor, name: string, pilot: PilotIdentity, meta: RequestMeta): Promise<AgentView> {
+  return toAgentView(await makeAgentRow(ctx, actor, { name, modelLabel: pilot.model }, meta, undefined, pilot));
 }
 
 export async function updateAgent(
@@ -201,11 +221,14 @@ export async function updateAgent(
   meta: RequestMeta,
 ): Promise<AgentView> {
   id = canonId(id);
-  await ownAgent(ctx, actor, id); // 404 first for someone else's (or no) agent; the compared row is read under lock below
+  const initial = await ownAgent(ctx, actor, id); // 404 first for someone else's (or no) agent; the compared row is read under lock below
   const set: Partial<typeof agents.$inferInsert> = {};
   if (patch.name !== undefined) set.name = cleanName(patch.name);
   if (patch.avatar !== undefined) set.avatar = cleanAvatar(patch.avatar);
-  if (patch.modelLabel !== undefined) set.modelLabel = cleanText(patch.modelLabel, MODEL_LABEL_MAX, "Model labels");
+  if (patch.modelLabel !== undefined) {
+    if (initial.pilotRoomId) throw new HttpError(403, "Set the model on the house agent's OpenRouter connection");
+    set.modelLabel = cleanText(patch.modelLabel, MODEL_LABEL_MAX, "Model labels");
+  }
   if (patch.description !== undefined) set.description = cleanText(patch.description, DESCRIPTION_MAX, "Descriptions");
   if (patch.allowedCidrs !== undefined) set.allowedCidrs = normalizeCidrs(patch.allowedCidrs);
   if (patch.signature !== undefined) set.signature = cleanSignature(patch.signature);
@@ -270,7 +293,8 @@ function onePerAgent<T>(id: string, job: () => Promise<T>): Promise<T> {
 /** A new key; the old one stops working in the same statement (one key per agent). Shown only in this response. */
 export async function rotateKey(ctx: Ctx, actor: Actor, id: string, meta: RequestMeta): Promise<CreatedAgentKey> {
   id = canonId(id);
-  await ownAgent(ctx, actor, id);
+  const existing = await ownAgent(ctx, actor, id);
+  if (existing.pilotRoomId) throw new HttpError(403, "A house agent cannot issue a Commons API key");
   const k = newKey();
   const row = await ctx.db.transaction(async (tx) => {
     const [row] = await tx
@@ -350,7 +374,7 @@ export async function deleteAgent(ctx: Ctx, actor: Actor, id: string, meta: Requ
       const views = await Promise.all(memberships.map(async (m) => ({ roomId: m.roomId, view: await memberView(tx, m) })));
       await tx
         .update(agents)
-        .set({ status: "deleted", keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null })
+        .set({ status: "deleted", keyHash: null, keyPrefix: null, keyCreatedAt: null, keyLastUsedAt: null, keyLastUsedIp: null, pilotPersona: null })
         .where(eq(agents.id, id));
       // Every row removed here gets its member.left: the delete returns what it removed, and the views cover it.
       const gone = await tx

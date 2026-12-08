@@ -1,0 +1,120 @@
+// What: the arena's state (moved verbatim from arena.ts in the 2026-12-07 split): its statuses, a unit and its facing,
+// an effect, the state itself, the draw, and the small readers every other part uses (statsOf, unitHex, isActive,
+// mapOf, currentUnit). The log entries' shape is in events.ts; startArena is in turns.ts.
+import type { SeatMember } from "../play.js";
+import type { HeroKind } from "../arena-classes.js";
+import { HEX_DIRECTIONS, hexLine, sameHex, type Hex } from "./hex.js";
+import { ARENA_MAPS, type ArenaMap, type ArenaMapKey } from "./maps.js";
+import { UNIT_STATS, type ArenaUnitKind, type UnitStats } from "./units.js";
+import type { ArenaLogEntry } from "./events.js";
+
+// ---------------------------------------------------------------- the state
+
+export const ARENA_STATUSES = ["playing", "won", "lost", "ended"] as const;
+export type ArenaStatus = (typeof ARENA_STATUSES)[number];
+/** Why it ended: every monster down, every hero down or gone, round 20 over, or ended by hand. */
+export type ArenaReason = "cleared" | "fallen" | "time" | "ended";
+export type ArenaSide = "hero" | "monster";
+
+export interface ArenaUnit {
+  kind: ArenaUnitKind;
+  side: ArenaSide;
+  /** Heroes: the character's name (member text). Monsters: "Goblin 1", "Ogre" (ours). */
+  name: string;
+  /** Heroes: whose hero it is. */
+  member?: SeatMember;
+  q: number;
+  r: number;
+  hp: number;
+  /** HP 0: off the board. */
+  down?: true;
+  /** A hero whose player left the seat or the room: out of this arena. */
+  out?: true;
+  /** The tally for the summary: damage dealt, units felled, HP healed. */
+  dealt: number;
+  felled: number;
+  healed: number;
+  /**
+   * Arena v2 (2026-12-06), every field optional and additive (absent on older arenas and on units that never used one):
+   * `cooldowns`, an ability's key to the hero's own turns left before it is ready again (0 or absent: ready); `used`, an
+   * ability's key to the uses spent this arena; `effects`, what is on this unit now (Raise Shield, Vanish, Pinned,
+   * Chilled, Mark, Elixir: arena-classes.ts ARENA_EFFECTS), each with the unit number that gave it.
+   */
+  cooldowns?: Record<string, number>;
+  used?: Record<string, number>;
+  effects?: ArenaEffect[];
+  /**
+   * Arena v2 (the owner's Backstab, 12/6): the way the unit faces, an index into HEX_DIRECTIONS (0 east, 1 west, 2
+   * north-west, 3 north-east, 4 south-west, 5 south-east). A unit faces the way it last stepped (the last step of its
+   * walk) or, when it attacks, toward its target; a shove, a swap or a blink keeps it. Monsters start facing west (the
+   * heroes' side on every map); a hero gets one once it moves or strikes. backHex(unit) is the hex behind it.
+   */
+  facing?: number;
+}
+
+/** The direction words for `facing` (HEX_DIRECTIONS' order). */
+export const FACING_WORDS = Object.freeze(["east", "west", "north-west", "north-east", "south-west", "south-east"]);
+/** The hex directly behind a unit (opposite its facing), or undefined while it faces no way. */
+export function backHex(u: Pick<ArenaUnit, "q" | "r" | "facing">): Hex | undefined {
+  if (u.facing === undefined) return undefined;
+  const d = HEX_DIRECTIONS[u.facing];
+  return { q: u.q - d.q, r: u.r - d.r };
+}
+/** The facing (HEX_DIRECTIONS index) of the first step on the line from `a` toward `b`; undefined when they are one hex. */
+export function facingToward(a: Hex, b: Hex): number | undefined {
+  if (sameHex(a, b)) return undefined;
+  const step = hexLine(a, b)[1];
+  const i = HEX_DIRECTIONS.findIndex((d) => d.q === step.q - a.q && d.r === step.r - a.r);
+  return i < 0 ? undefined : i;
+}
+
+/** An effect on a unit (arena v2): its kind (ARENA_EFFECTS) and who gave it (a unit number). */
+export interface ArenaEffect {
+  kind: string;
+  by: number;
+  /** An effect that lasts its holder's turns (Raise Shield, Vanish): how many of the holder's next turns are left. */
+  turns?: number;
+  /** Card #24: put on its holder during the holder's own turn, which doesn't count (gone once that turn ends). */
+  fresh?: true;
+}
+
+export interface ArenaState {
+  v: 1;
+  map: ArenaMapKey;
+  status: ArenaStatus;
+  reason?: ArenaReason;
+  round: number;
+  /** Unit numbers in initiative order: the order of every round. */
+  order: number[];
+  /** Where in `order` the turn is. */
+  at: number;
+  /** The unit whose turn it is has moved. */
+  moved: boolean;
+  /** Turn changes so far (the API adds them to the table's turn number). */
+  turns: number;
+  /** Arena v2: the unit whose turn it is has used its bonus action. */
+  bonus?: boolean;
+  /** Arena v2: one more move granted this turn (Dash: a walk at its speed; Blink: a jump within `reach`, in sight). */
+  extraMove?: { how: string; reach?: number };
+  units: ArenaUnit[];
+  /** The initiative roll, by unit number: each d20 and each bonus. */
+  init: { faces: number[]; mods: number[] };
+  /** The last ARENA_LIMITS.logMax entries, oldest first. */
+  log: ArenaLogEntry[];
+  /** The next log entry's number. */
+  seq: number;
+}
+
+/** A whole number from 0 to n - 1. */
+export type Draw = (n: number) => number;
+
+export interface ArenaHeroInput { kind: HeroKind; name: string; member?: SeatMember }
+
+export const cloneArena = (s: ArenaState): ArenaState => JSON.parse(JSON.stringify(s)) as ArenaState;
+export const statsOf = (u: Pick<ArenaUnit, "kind">): UnitStats => UNIT_STATS[u.kind];
+export const unitHex = (u: Pick<ArenaUnit, "q" | "r">): Hex => ({ q: u.q, r: u.r });
+/** On the board and playing: not down, not out. */
+export const isActive = (u: ArenaUnit): boolean => !u.down && !u.out;
+export const mapOf = (s: Pick<ArenaState, "map">): ArenaMap => ARENA_MAPS[s.map];
+/** The unit whose turn it is (while playing). */
+export const currentUnit = (s: ArenaState): number | undefined => (s.status === "playing" ? s.order[s.at] : undefined);

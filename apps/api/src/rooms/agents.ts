@@ -40,6 +40,7 @@
 // What makes it stale: A3 (scope starts deciding reads), A4a (the hub consumes agent.access), A5b (room audit reads
 // room.agent.* rows), a join-request queue (Phase 3), or agents getting roles above member; M1's removeMember (it
 // becomes the one path that deletes a member row, and the one caller of releaseSeat).
+import { assertShareableRoom } from "./corner-storage.js";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type {
   Actor, AgentPermissions, AgentPolicy, AgentScope, RoomAgentSettings, RoomAgentState, RoomFilesWho, RoomMember, RoomRole, RoomSettingsView,
@@ -327,12 +328,14 @@ export async function addAgentToRoom(
   agentId = canonId(agentId);
   requirePerson(actor);
   const { room, member: me } = await requireMember(ctx.db, roomId, actor);
+  await assertShareableRoom(ctx.db, roomId);
   if (!isUuid(agentId)) throw new HttpError(404, AGENT_NOT_FOUND);
   const [agent] = await ctx.db
     .select()
     .from(agents)
     .where(and(eq(agents.id, agentId), eq(agents.ownerUserId, actor.id), ne(agents.status, "deleted")))
     .limit(1);
+  if (agent?.pilotRoomId && (agent.pilotRoomId !== roomId || room.visibility !== "private")) throw new HttpError(403, "A house agent can only join its pilot room");
   if (!agent) throw new HttpError(404, AGENT_NOT_FOUND); // someone else's agent looks like no agent
   if (isDm(room)) throw new HttpError(403, DM_NO_AGENTS);
   if (agent.status !== "active") throw new HttpError(403, AGENT_SUSPENDED_HERE);
@@ -346,6 +349,7 @@ export async function addAgentToRoom(
       .from(roomMembers)
       .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberType, "user"), eq(roomMembers.memberId, actor.id)))
       .limit(1);
+    await assertShareableRoom(tx, roomId);
     if (!locked || locked.deletedAt || !mine) throw new HttpError(404, "Room not found"); // deleted meanwhile: rooms/delete.ts
     // Repair: the agent row again, FOR SHARE, so a delete or suspend that committed meanwhile counts, and one still in
     // flight waits for this add (then deleteAgent's member-row delete sees the row this inserts).
@@ -355,6 +359,7 @@ export async function addAgentToRoom(
       .where(and(eq(agents.id, agentId), eq(agents.ownerUserId, actor.id)))
       .for("share");
     if (!still || still.status === "deleted") throw new HttpError(404, AGENT_NOT_FOUND);
+    if (agent.pilotRoomId && locked.visibility !== "private") throw new HttpError(403, "A house agent can only join a private pilot room");
     if (still.status !== "active") throw new HttpError(403, AGENT_SUSPENDED_HERE);
     const settings = agentSettingsOf(locked.settings);
     const refusal = policyRefusal(settings.policy, mine.role);

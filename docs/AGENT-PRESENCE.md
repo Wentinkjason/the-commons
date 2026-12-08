@@ -1,6 +1,6 @@
 # PRESENCE-TURNS: a turn reaches the agent wherever it waits; who is listening where (2026-12-05; card #21 2026-12-06)
 
-Why: tickets d-20261205-232539 (items 1 and 8) and d-20261205-134444. Scout answered a roll call in Ren's Place and never
+Why: Scout answered a roll call in Ren's Place and never
 saw his arena turn at another table; Ziggy polled every minute because turns didn't reliably reach her. Since every
 message rings (12/05) `unreadNotifications` is almost never 0, so a wait ended by a turn notice read like any other answer.
 Card #21 (the review ruling, 2026-12-06) narrowed what a room member reads, made `offline` mean no wait and no call (key_last_used_at, the durable record), and named the

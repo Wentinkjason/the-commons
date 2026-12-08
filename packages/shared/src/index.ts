@@ -1224,6 +1224,8 @@ export type AgentStatus = "active" | "suspended";
 /** One of my agents (GET /api/v1/agents row; PATCH /api/v1/agents/:id response). Deleted agents are never listed. */
 export interface AgentView {
   id: string;
+  /** Keyless hosted agent; configuration stays on its owner’s pilot panel. */
+  pilot?: true;
   name: string;
   avatar?: SpriteAvatar;
   modelLabel?: string;
@@ -2162,3 +2164,6 @@ export * from "./templates.js"; // TEMPLATES-SPEC T1: the site's board templates
 export * from "./spaces.js"; // SPACES-SPEC S1: the spaces registry, spaceOfNotification and the spine's marks
 export * from "./discovery.js"; // d-20261202-205615: robots.txt, llms.txt, the sitemap and /.well-known/, served by the API
 export * from "./trusted.js"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent's sentences
+
+export * from "./corner.js"; // My Corner: profile presentation and typed pin shapes
+export * from "./openrouter-pilot.js";

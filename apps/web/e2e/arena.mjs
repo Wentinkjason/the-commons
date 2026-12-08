@@ -437,6 +437,14 @@ async function realFlow({ base, apiBase }) {
     await P.page.waitForFunction((n) => [...document.querySelectorAll(".arena-seats li")].some((li) => li.textContent.includes(n)), { timeout: T }, name);
   }
   await A.page.waitForFunction(() => [...document.querySelectorAll(".arena-seats li")].some((li) => li.textContent.includes("Pip") && li.textContent.includes("Ranger")), { timeout: T });
+  // The character is still visible, but the player's separate account name opens the standard profile card.
+  await clickText(A.page, ".arena-seats .arena-seat-profile", "Blake");
+  await A.page.waitForSelector("dialog.namecard[open] .namecard-view[href^='/u/']", { visible: true });
+  if (await A.page.$eval("dialog.namecard .namecard-name", (heading) => heading.textContent) !== "Blake") {
+    throw new Error("the arena seat opened a different person");
+  }
+  await A.page.click("dialog.namecard .namecard-close");
+  await A.page.waitForFunction(() => document.activeElement?.matches(".arena-seats .arena-seat-profile"), { timeout: T });
   await A.page.screenshot({ path: join(outDir, "arena-lobby-1440.png") });
   await B.page.screenshot({ path: join(outDir, "arena-lobby-390.png") });
 

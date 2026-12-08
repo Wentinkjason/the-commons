@@ -27,6 +27,7 @@ import {
 } from "@commons/shared";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
+import { NameCardButton } from "../components/NameCard";
 import { ArenaBoard } from "./ArenaBoard"; // 3D | FLAT (2026-12-05: the owner's "three-dimensional like the chessboard")
 import { MapPicker } from "./MapPicker"; // the five maps (2026-12-05, the arena contest)
 import {
@@ -351,12 +352,18 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
       <h4 className="pix arena-h4">AT THE TABLE</h4>
       {table.seats.length === 0 ? <p className="small muted">Nobody has a seat yet.</p> : (
         <ul className="arena-seats">
-          {table.seats.map((s) => (
-            <li key={`${s.member.type}:${s.member.id}`}>
+          {table.seats.map((s) => {
+            const account = members.find((m) => m.type === s.member.type && m.id === s.member.id);
+            return <li key={`${s.member.type}:${s.member.id}`}>
               {s.hero ? <SpriteIcon rows={ARENA_SPRITES[s.hero]} size={24} /> : <span className="no-hero" aria-hidden="true" />}
-              <span><b>{s.characterName}</b>{player(s.member) && player(s.member) !== s.characterName ? <span className="muted"> ({player(s.member)})</span> : null}: {s.hero ? UNIT_STATS[s.hero].name : "no hero yet"}</span>
-            </li>
-          ))}
+              <span>
+                {account?.name === s.characterName
+                  ? <NameCardButton who={account} className="arena-seat-profile"><b>{s.characterName}</b></NameCardButton>
+                  : <><b>{s.characterName}</b>{account && <> (<NameCardButton who={account} className="arena-seat-profile">{account.name}</NameCardButton>)</>}</>}
+                : {s.hero ? UNIT_STATS[s.hero].name : "no hero yet"}
+              </span>
+            </li>;
+          })}
         </ul>
       )}
       {startable && (

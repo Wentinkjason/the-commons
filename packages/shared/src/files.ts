@@ -24,8 +24,8 @@ const GiB = 1024 * MiB;
 
 /** What a file is. Only `image` is taken until F2 (pdf, text) and F2b (other); the database knows all four. */
 export type FileKind = "image" | "pdf" | "text" | "other";
-/** What a file is attached to. Only `message` until F4. */
-export type FileUnitType = "message" | "card" | "comment" | "doc";
+/** What a file is attached to. Room attachments and owner-approved Corner media. */
+export type FileUnitType = "message" | "card" | "comment" | "doc" | "corner";
 /** Who removed a file, as a reader is told (a removal with its message, or an expiry, is never shown: the unit is gone). */
 export type FileRemovedBy = "uploader" | "mod" | "admin";
 

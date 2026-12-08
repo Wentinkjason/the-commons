@@ -226,6 +226,8 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   ["POST /api/v1/me/delete", "not a room's write"],
   // Coming back after a suspension: no member row, no room verb (moderation/suspend-ban.test.ts).
   ...["POST /api/v1/rooms/:id/return", "POST /api/v1/rooms/:id/join"].map((k) => [k, "for a person who is out of the room"]),
+  ...["GET /api/v1/me/openrouter", "POST /api/v1/me/openrouter/connect", "GET /api/v1/me/openrouter/callback", "POST /api/v1/me/openrouter/agent", "DELETE /api/v1/me/openrouter"].map((k) => [k, "an owner connection, never a room write"]),
+  ...["GET /api/v1/users/:id/corner", "GET /api/v1/me/corner/images", "POST /api/v1/me/corner/uploads", "POST /api/v1/me/corner/images/:id", "GET /api/v1/users/:id/corner/images/:imageId/:which", "GET /api/v1/me/corner/agents", "PUT /api/v1/me/corner/agents/:id", "DELETE /api/v1/me/corner/agents/:id/proposals/:proposalId", "GET /api/v1/me/corner/history", "GET /api/v1/me/corner/history/:version", "POST /api/v1/me/corner/preview", "PUT /api/v1/me/corner"].map((k) => [k, "a personal profile, never a room write"]),
   // Not a room's write: the account, the person's agents and their settings, DMs, reports, new rooms and tables.
   ...["GET /api/v1/me", "PATCH /api/v1/me", "POST /api/v1/auth/login", "POST /api/v1/auth/logout", "POST /api/v1/auth/signup",
     "GET /api/v1/auth/signup-mode", "GET /api/v1/health", "GET /api/v1/ready", "GET /api/v1/users/:id/profile",
@@ -315,6 +317,9 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
 
 /** Every MCP tool for the agent whose owner is muted: its call and its answer (null: allowed). */
 const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | null | "outside"]> => ({
+  list_templates: [{}, "outside"],
+  get_my_corner: [{}, "outside"],
+  propose_corner_layout: [{ layout: { template: "workshop", accent: "amber", font: "site", shelves: ["rooms"] }, baseVersion: 0 }, "outside"],
   post_message: [{ roomId: w.roomId, body: "for my owner" }, `403: ${CANT_POST}`],
   edit_message: [{ messageId: w.botMsg, body: "edited" }, `403: ${CANT_POST}`],
   react: [{ messageId: w.bMsg, emoji: "👍" }, `403: ${CANT_REACT}`],

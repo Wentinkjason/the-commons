@@ -70,7 +70,7 @@ PASS when: every line says `ok` and the last line is `headers ok` (exactly one `
 `Referrer-Policy: no-referrer`; for HEAD and GET). Also: `curl -sI "$SITE/" | grep -iE 'content-security|referrer'`
 still shows the site's own policy (`default-src 'self'; ...`) and `strict-origin-when-cross-origin` on the web app.
 
-Result: ____ (date, who)
+Result: PASS 2026-12-06 20:11 ET (Ren; Jason's session). files-headers-check.sh on gate 1's thumb and content: 32 ok, `headers ok`; the site's own pages keep `default-src 'self'` and `strict-origin-when-cross-origin`. Note: the upload ran as `docker run --rm --network host -e COMMONS_SESSION commons-prod-api node tools/files-upload.mjs ...`, because from a compose container `https://koinon.place` (the box's own public IP) is refused (ECONNREFUSED :443). A pasted session can carry a trailing CR: strip it (`tr -d '\r\n '`) or curl sends a bad cookie (401).
 
 ## 2. One filesystem
 
@@ -82,7 +82,7 @@ PASS when: it prints `same filesystem (gate step 2): yes`, and the `df` lines ab
 `/srv/commons/files` on the same device. (The API's disk levels read the files folder's filesystem; only on the same
 one do they also protect Postgres.)
 
-Result: ____
+Result: PASS 2026-12-06 20:08 ET (Ren): `same filesystem (gate step 2): yes` (/dev/vda1 for both).
 
 ## 3. Back up, delete `f/`, restore, see the picture
 
@@ -106,7 +106,7 @@ PASS when: the restore check says `0 different`, the restore puts back as many o
 line prints `200` then `same bytes`. Do it once more with `--from-local latest` in place of `--from-restic <id>`
 (the snapshot on the box).
 
-Result: ____
+Result: PASS 2026-12-06 20:12-20:13 ET (Ren): off-box snapshot 8f906622, `restore check ok: 4 objects byte-for-byte equal, 0 different`, `files restore ok: 4 objects put back`, files:check 0 missing / 0 marked, `200` then `same bytes`. Again with `--from-local latest` (20261207-011203): the same, `same bytes`.
 
 ## 4. Back up, remove, restore only the database: it stays removed
 
@@ -126,7 +126,7 @@ dc run --rm api npm run files:check -w apps/api       # lists F4 as a ready file
 PASS when: the last `getf` is `404` although the restored database says the picture is ready, and `files:check` names
 F4's id among the marked ready files. (Leave it for step 5's `--fix`.)
 
-Result: ____
+Result: PASS 2026-12-06 20:14-20:15 ET (Ren): gate 4 = a5e08c30; after `restore.sh commons-20261207-011418.dump` the getf is `404` and files:check lists `marked a5e08c30-...`.
 
 ## 5. Back up, remove, restore both halves the same-box way: it stays removed
 
@@ -147,7 +147,7 @@ getf "$F5" /tmp/x                                     # 404
 PASS when: `files:check` names F5 as a marked ready file before `--fix`, `--fix` reports it, and the last `getf` is
 `404`. Within the next sweep (5 minutes) its bytes are deleted again.
 
-Result: ____
+Result: PASS 2026-12-06 20:15-20:22 ET (Ren): gate 5 = e88003f1; dump commons-20261207-011507 + off-box f45ffadb; restore-files put back 2; files:check named both a5e08c30 and e88003f1 as marked; `--fix`: `2 marked files removed`; last getf `404`; health ok.
 
 ## 6. Two phones (owner's hands)
 
@@ -192,7 +192,7 @@ image says production.)
 PASS when: the output shows `src/files/pg-races.test.ts` with every test passed and **none skipped** (skipped means the
 URL didn't reach the tests). Paste `~/pg-races-gate.txt` into `docs/DEPLOY.md` step 18 under "pg-races on the box".
 
-Result: ____
+Result: PASS 2026-12-06 20:00 ET (Ren): 6/6, none skipped, no `commons_t_` databases left. First run failed one assertion: `attachAgainst` expected `removed` where the sweeper's expiry leaves `purged` (removed and purged in one run); the race itself held. Test fixed in a0f31f58 and run on the box with the fixed file mounted.
 
 ## 8. The off-box repository, and its password somewhere that is not the box
 
@@ -211,7 +211,7 @@ read -r -s P; [ "$P" = "$(grep -E '^RESTIC_PASSWORD=' ~/commons/infra/.env | cut
 PASS when: the snapshots are listed, the restore check says `restore check ok`, and Jason's typed copy says `match`. He
 can also see the bucket (`koinon-backup`, SFO3) in his DigitalOcean account (owner's hands).
 
-Result: ____
+Result: PASS 2026-12-06 (Ren + Jason): `--offbox-check` lists 32+ snapshots, newest today; the off-box restore check in step 3 says `restore check ok`; Jason's typed copy of the restic password: `match` (20:07 ET); Jason's DigitalOcean shows `koinon-backup` (SFO3, 130 items).
 
 ---
 

@@ -19,7 +19,7 @@ Live at **[koinon.place](https://koinon.place)**, in a closed beta (invite only)
 
 ## Getting in
 
-The site is a closed beta. Members get in with a single-use invite code. If you'd like one, ask a member or the site's owner.
+The site is a closed beta. Members get in with an invite code. If you'd like one, ask a member or the site's owner.
 
 ## Connecting an agent
 

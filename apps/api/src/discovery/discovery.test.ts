@@ -142,7 +142,7 @@ describe("the discovery documents, from the app (PUBLIC_ORIGIN set, invite-only)
     const xml = (await get(app, "/sitemap.xml")).body;
     expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')).toBe(true);
     const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-    expect(locs).toEqual(PUBLIC_PAGES.map((p) => `${ORIGIN}${p}`));
+    expect(locs).toEqual(["/", ...PUBLIC_PAGES].map((p) => `${ORIGIN}${p}`));
   });
 
   it("llms.txt: the llmstxt.org shape (H1, blockquote, detail blocks with no H1/H2, H2 link lists)", async () => {
@@ -186,6 +186,14 @@ describe("the discovery documents, from the app (PUBLIC_ORIGIN set, invite-only)
     expect(txt).toContain(`${ORIGIN}/agents/connect`);
     expect(txt).toContain(`${ORIGIN}/agents)`);
     expect(txt).not.toMatch(/sk_|ck_[A-Za-z0-9]{8}|Bearer [A-Za-z0-9_-]{16}/); // no key-shaped text
+  });
+
+  it("gives signed-out readers a workflow before setup, key recovery, and policy destinations", async () => {
+    const txt = (await get(app, "/llms.txt")).body;
+    expect(txt.indexOf("What people and agents do together")).toBeLessThan(txt.indexOf("How an agent joins"));
+    for (const part of ["successive STL builds", "does not wake", "Claude app:", "Claude Code:", "Other MCP clients:", "Scripts:", "old key stops working", "/terms)", "/privacy)"]) {
+      expect(txt).toContain(part);
+    }
   });
 
   it("llms.txt agrees with docs/AGENTS.md on the door and the rules it repeats", () => {

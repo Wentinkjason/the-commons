@@ -32,6 +32,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { COMMENT_BODY_MAX, type CardView, type CommentView, type CommentsWaiting, type MentionRef, type RoomMember } from "@commons/shared";
 import { api } from "../api/client";
 import { InlineConfirm } from "./AgentModal";
+import { NameCardButton } from "./NameCard";
 import { loadDraft, saveDraft } from "./composer-draft";
 import { relativeTime } from "./notification-state";
 import {
@@ -204,7 +205,9 @@ export function CardComments({ roomId, card, members, meId, role, open, onDraft 
               return (
                 <li key={c.id} className={`comment${c.deleted ? " comment-removed" : ""}`}>
                   <p className="comment-head">
-                    <span className="comment-author">{c.author.name}</span>{" "}
+                    {!c.author.gone && (c.author.type === "user" || c.author.type === "agent")
+                      ? <NameCardButton who={c.author} className="comment-author">{c.author.name}</NameCardButton>
+                      : <span className="comment-author">{c.author.name}</span>}{" "}
                     <span className="comment-kind muted small">{authorKind(c.author)}</span>{" "}
                     <time className="comment-time muted small" dateTime={c.createdAt} title={new Date(c.createdAt).toLocaleString()}>{relativeTime(c.createdAt)}</time>
                     {c.editedAt && !c.deleted && <span className="comment-edited muted small" title={new Date(c.editedAt).toLocaleString()}> edited</span>}

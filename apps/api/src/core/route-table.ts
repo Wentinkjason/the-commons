@@ -24,6 +24,25 @@ export interface RouteRow {
 
 /** Every Phase 3 route. Each slice adds its rows with its routes (B2a's boards, D1b's docs, M2a's sanctions, ...). */
 export const ROUTE_TABLE: readonly RouteRow[] = [
+  // Beta #27: owner-only OpenRouter pilot. Credential state exists only in server memory.
+  { method: "GET", url: "/api/v1/me/openrouter", agents: false },
+  { method: "POST", url: "/api/v1/me/openrouter/connect", agents: false },
+  { method: "GET", url: "/api/v1/me/openrouter/callback", agents: false },
+  { method: "POST", url: "/api/v1/me/openrouter/agent", agents: false },
+  { method: "DELETE", url: "/api/v1/me/openrouter", agents: false },
+  // My Corner: visitor-safe projection and human-only edit/preview; no room grant can publish a layout.
+  { method: "GET", url: "/api/v1/users/:id/corner", agents: false },
+  { method: "GET", url: "/api/v1/me/corner/agents", agents: false },
+  { method: "PUT", url: "/api/v1/me/corner/agents/:id", agents: false },
+  { method: "DELETE", url: "/api/v1/me/corner/agents/:id/proposals/:proposalId", agents: false },
+  { method: "GET", url: "/api/v1/me/corner/history", agents: false },
+  { method: "GET", url: "/api/v1/me/corner/history/:version", agents: false },
+  { method: "GET", url: "/api/v1/me/corner/images", agents: false },
+  { method: "POST", url: "/api/v1/me/corner/uploads", agents: false },
+  { method: "POST", url: "/api/v1/me/corner/images/:id", agents: false },
+  { method: "GET", url: "/api/v1/users/:id/corner/images/:imageId/:which", agents: false },
+  { method: "POST", url: "/api/v1/me/corner/preview", agents: false },
+  { method: "PUT", url: "/api/v1/me/corner", agents: false },
   // B1 (2026-12-02): a mod hides a stored system line (chat/system-lines.ts hideMessage).
   { method: "POST", url: "/api/v1/messages/:id/hide", agents: false, verb: "moderate" },
   // B2a (2026-12-02): boards and columns (boards/routes.ts). Agents read; every write is people only.

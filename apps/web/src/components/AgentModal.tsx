@@ -19,7 +19,11 @@ export function AgentModal({ title, onClose, children, label, className }: { tit
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     box.current?.focus();
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !box.current?.querySelector("[role='alertdialog']")) close.current(); };
+    const esc = (e: KeyboardEvent) => {
+      // A native NameCard can open above this modal. Escape belongs to the top dialog.
+      if (e.target instanceof Element && e.target.closest("dialog[open]")) return;
+      if (e.key === "Escape" && !box.current?.querySelector("[role='alertdialog']")) close.current();
+    };
     document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("keydown", esc); back?.focus?.(); };
   }, []);

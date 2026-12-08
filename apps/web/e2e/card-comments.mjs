@@ -410,6 +410,11 @@ async function realFlow({ base }) {
   await bodiesAre(A.page, ["Blake, can you take this?"]);
   const first = (await thread(A.page))[0];
   if (first.author !== "Avery" || first.kind !== "person" || first.mentions !== "Mentions Blake (person)" || first.edited || first.removed) throw new Error(`the first comment reads ${JSON.stringify(first)}`);
+  // Open the author card from inside the already-open work card. Close restores keyboard focus without closing the thread.
+  await A.page.click(".modal .comment-author.namecard-btn");
+  await A.page.waitForSelector("dialog.namecard[open] .namecard-view[href^='/u/']", { visible: true });
+  await A.page.keyboard.press("Escape");
+  await A.page.waitForFunction(() => document.activeElement?.matches(".modal .comment-author.namecard-btn"), { timeout: T });
   const body = JSON.parse(sent[0]);
   const blakeId = blakeChoice.value.split(":")[1];
   if (JSON.stringify(body) !== JSON.stringify({ body: "Blake, can you take this?", mentions: [{ type: "user", id: blakeId }] })) throw new Error(`what was sent: ${sent[0]}`);

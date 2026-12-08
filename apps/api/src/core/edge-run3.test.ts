@@ -57,6 +57,8 @@ describe("test crew run 3, bug 3: unknown body keys are refused on every write r
       for (const k of r.body?.required ?? []) payload[k] = sample(r.body?.properties?.[k]?.type);
       payload.zzJunk = 1;
       const res = await p.req(r.method as "POST", url, payload);
+      // A house agent is not exposed when the pilot worker is off; its gate-on contract is tested separately.
+      if (r.url === "/api/v1/me/openrouter/agent" && res.statusCode === 404 && res.json().error === "Not found") continue;
       const ok = res.statusCode === 400 && res.json().error === "Unknown field: zzJunk";
       // PATCH /agents/me is the agent's own route: a person is 404 there before the body is read (A1b).
       const agentOnly = r.url === "/api/v1/agents/me" && res.statusCode === 404;
@@ -70,7 +72,12 @@ describe("test crew run 3, bug 3: unknown body keys are refused on every write r
       // they answer the room's 404 here. Their unknown keys are 400 `Unknown field: ...` in moderation/mute.test.ts.
       const modOrder = (r.url === "/api/v1/rooms/:id/sanctions" || r.url === "/api/v1/rooms/:id/sanctions/:sid/lift")
         && res.statusCode === 404 && res.json().error === "Room not found";
-      if (!ok && !agentOnly && !filesOff && !modelsOff && !modOrder) missed.push(`${r.method} ${r.url}: ${res.statusCode} ${res.body}`);
+      // My Corner's picture upload (files off here) and the OpenRouter pilot's connect (pilot off here) answer their
+      // gate's 404 before the body is read, like F1's file routes. With the gate on, both refuse unknown keys through
+      // refuseUnknownKeys (profiles/routes.ts, openrouter/routes.ts); a gate-on unknown-key test for each is owed (Scout).
+      const gatedOff = (r.url === "/api/v1/me/corner/uploads" || r.url === "/api/v1/me/openrouter/connect")
+        && res.statusCode === 404 && res.json().error === "Not found";
+      if (!ok && !agentOnly && !filesOff && !modelsOff && !modOrder && !gatedOff) missed.push(`${r.method} ${r.url}: ${res.statusCode} ${res.body}`);
     }
     expect(missed).toEqual([]);
   });

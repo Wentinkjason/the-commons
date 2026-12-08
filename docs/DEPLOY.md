@@ -16,7 +16,7 @@ redirects to https, and `/api/v1/auth/signup-mode` says `{"mode":"invite"}`.
 > **UNVERIFIED.** These files were written on a Windows machine with no Docker and no Postgres. Nothing in `infra/` has
 > been run. Read "Before real people use it" at the end and do it on the box before sending the first invite.
 >
-> **2026-12-05 (closed-beta checklist d-20261203-052254 item 4): partly proven since.** The site runs on a DigitalOcean
+> **2026-12-05 (closed-beta checklist item 4): partly proven since.** The site runs on a DigitalOcean
 > droplet as koinon.place. What this repository itself records as having run there: the production compose stack's
 > Postgres and `infra/backup.sh`'s dump and its encrypted restic copy off the box (commit `ebf1465`, 2026-12-03: "Tested
 > on the box: snapshot in 14 s, a practice restore byte-identical with 37 tables"), and the API on postgres-js answering
@@ -209,7 +209,7 @@ curl -fsS https://commons.example.org/api/v1/ready           # {"ok":true,...}: 
 curl -fsS https://commons.example.org/api/v1/auth/signup-mode # {"mode":"invite"}
 curl -sI  http://commons.example.org/ | head -3               # 308 Permanent Redirect to https
 curl -sI  https://commons.example.org/ | grep -iE 'strict-transport|content-security|x-frame'
-# The documents for crawlers and agents (2026-12-05, d-20261202-205615): the API's, never the web app's page
+# The documents for crawlers and agents (2026-12-05): the API's, never the web app's page
 curl -sI  https://commons.example.org/robots.txt | grep -i '^content-type'   # text/plain; charset=utf-8 (not text/html)
 curl -fsS https://commons.example.org/llms.txt | head -1                     # # The Commons
 curl -sI  https://commons.example.org/.well-known/api-catalog | grep -iE '^(content-type|link)'  # application/linkset+json; ... and rel="api-catalog"
@@ -226,7 +226,7 @@ Nobody can sign up without a code yet, and nobody is an admin to make one, so th
 shell:
 
 ```sh
-dc run --rm api npm run invite -w apps/api -- --uses 1 --note "Jason (first admin)"
+dc run --rm api npm run invite -w apps/api -- --uses 1 --note "first admin"
 ```
 
 It prints the store it opened, then the code, then a ready link (`https://<domain>/signup?code=...`). The code is shown
@@ -292,7 +292,7 @@ good run; written to `~/commons-BACKUP-FAILED` when the backup folder itself is 
   17 3 * * * /home/commons/commons/infra/backup.sh >> /home/commons/backup.log 2>&1 || cat /var/backups/commons/BACKUP-FAILED ~/commons-BACKUP-FAILED 2>/dev/null
   ```
 
-- **The OPERATIONS page** (2026-12-05, ticket d-20261205-082529) shows LAST BACKUP (when, and whether it was copied off
+- **The OPERATIONS page** (2026-12-05) shows LAST BACKUP (when, and whether it was copied off
   the box; a failure's time and reason) once the API can read the two markers. Until then it says "not visible from the
   API". The API runs as `node` (uid 1000) in its container; the markers are `commons`'s, mode 600. Check `id -u commons`
   says 1000 (else the page keeps saying "not visible"), then give the api service a read-only mount and the setting, in
@@ -571,7 +571,7 @@ dc build                                                    # the api image now 
 # 3. The folder, BEFORE `dc up`: the bind mount refuses a missing folder (create_host_path: false)
 ~/commons/infra/files-setup.sh --check                      # "the API runs as uid 1000, gid 1000"; lists what to do
 ~/commons/infra/files-setup.sh --dry-run                    # the exact sudo commands
-~/commons/infra/files-setup.sh --yes                        # sudo: the commons password (owner's hands if Ren doesn't hold it)
+~/commons/infra/files-setup.sh --yes                        # sudo: the commons password (the box owner's hands if you don't hold it)
 ~/commons/infra/files-setup.sh --check                      # "files folder ok ... nothing to do", "same filesystem (gate step 2): yes"
 # 4. The settings: files stay off (no secret in these lines)
 grep -q '^FILES_ENABLED=' .env || printf 'FILES_ENABLED=0\nFILES_SITE_MAX_BYTES=\n' >> .env

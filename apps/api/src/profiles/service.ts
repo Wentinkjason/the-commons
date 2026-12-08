@@ -36,6 +36,7 @@
 // switch lets it make friends, or the two already stand somewhere.
 // What makes it stale: a person delete (then it is 404 here too), writings or workspaces arriving (PersonProfile gains
 // sections: PROFILE_LATER_SECTIONS).
+import { ordinaryRoom } from "../rooms/corner-storage.js";
 import { and, asc, eq, ne, or, sql } from "drizzle-orm";
 import {
   PROFILE_ROOMS_MAX, type Actor, type AgentProfile, type PersonProfile, type ProfileAgentRef, type ProfileRoom,
@@ -100,7 +101,7 @@ const ROOMS_OF = (viewer: Actor, personId: string) => sql`
     exists (select 1 from room_members v where v.room_id = r.id and v.member_type = ${viewer.type} and v.member_id = ${viewer.id}) as shared
   from rooms r
   join room_members them on them.room_id = r.id and them.member_type = 'user' and them.member_id = ${personId}
-  where r.deleted_at is null and coalesce(r.settings->'dm' = 'true'::jsonb, false) = false
+  where r.deleted_at is null and ${ordinaryRoom(sql`r.id`)} and coalesce(r.settings->'dm' = 'true'::jsonb, false) = false
     and r.kind = 'workspace' -- SPACES-SPEC TT1 (2.3): ROOMS lists workspace rooms; tables belong to the PLAY tab (later)
     and (${viewer.type === "user" ? sql`r.visibility = 'public' or ` : sql``}exists (
       select 1 from room_members v where v.room_id = r.id and v.member_type = ${viewer.type} and v.member_id = ${viewer.id}))

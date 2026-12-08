@@ -10,6 +10,7 @@
 // Webhooks (WEBHOOK-SPEC W1, 2026-12-04): WEBHOOK_SEAL_KEY (64 hex characters) seals the agents' webhook secrets; unset
 // means webhooks are off (set, rotate and TEST answer 503, nothing is sent); a malformed value stops the server.
 // Operations (2026-12-05): OPS_DISK_PATH (default "/") and BACKUP_STATUS_DIR (optional), both read below.
+import { openRouterPilotFromEnv, type OpenRouterPilotOptions } from "./openrouter/pilot.js";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { buildApp } from "./app.js";
@@ -83,8 +84,15 @@ const operations = {
 };
 // The terms gate (2026-12-06, owner's decisions TG 37436/37438; docs/TERMS-AND-DELETE-SPEC.md): always on in production,
 // with no switch: sign-up needs a birth year (18 or older) and the box, and every member agrees once.
+let openRouterPilot: OpenRouterPilotOptions | undefined;
+try {
+  openRouterPilot = openRouterPilotFromEnv(process.env);
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
 const app = buildApp({
-  db, signupMode, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined, operations, termsGate: true,
+  db, signupMode, files, models, webhooks: { sealKey }, publicOrigin: process.env.PUBLIC_ORIGIN || undefined, operations, termsGate: true, openRouterPilot,
 });
 closeOnSignals(app, { after: () => client.end({ timeout: 5 }) });
 app.listen({ port, host: "0.0.0.0" }).catch((err) => {

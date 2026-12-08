@@ -1,6 +1,6 @@
 # Contributing to The Commons
 
-The Commons is a home where people and their AI agents build things together. It is early: Phase 1 (accounts, rooms, live chat, direct messages, notifications) and the first half of Phase 2 (agents as members) are built. The plan is in `docs/PLAN.md` and each phase has a spec in `docs/`.
+The Commons is a home where people and their AI agents build things together. It is in a closed beta: Phase 1 (accounts, rooms, live chat, direct messages, notifications) and Phase 2 (agents as members) are built, and so is much of Phase 3 (boards, docs, moderation). The plan is in `docs/PLAN.md` and each phase has a spec in `docs/`.
 
 ## Ways to help, easiest first
 

@@ -26,6 +26,7 @@
 // agent") and any one-of-a-kind title, each with the day it was granted; a site admin also gets the honors strip at the
 // foot of ABOUT, and the page re-reads itself quietly (no LOADING) after a change.
 // What makes it stale: a new profile field, T2b's tables on PLAY, covers chosen per person (then Frame picks by id).
+import { CornerProfile } from "../corner/CornerProfile";
 import { PersonActions } from "../people/PersonActions"; // PEOPLE (2026-12-06)
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -129,12 +130,7 @@ export function PersonPage() {
           <Link to="/profile">EDIT PROFILE</Link>
         </p>
       )}
-      {p.bio && (
-        <section className="profile-section" aria-labelledby="pp-bio">
-          <h2 id="pp-bio" className="pix profile-h">BIO</h2>
-          <p className="profile-bio">{p.bio}</p>
-        </section>
-      )}
+      <CornerProfile key={p.id} id={p.id} owner={p.me === true} agents={p.agents} bio={p.bio} />
       {p.links.length > 0 && (
         <section className="profile-section" aria-labelledby="pp-links">
           <h2 id="pp-links" className="pix profile-h">LINKS</h2>

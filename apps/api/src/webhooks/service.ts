@@ -88,6 +88,7 @@ const opened = (key: Buffer, agentId: string, sealed: string | null): string | u
 export async function setWebhook(deps: WebhookDeps, actor: Actor, id: string, body: Record<string, unknown>, meta: RequestMeta): Promise<SetWebhookResult> {
   const { ctx } = deps;
   const a0 = await ownAgent(ctx, actor, id);
+  if (a0.pilotRoomId) throw new HttpError(403, "House agents cannot set external webhooks");
   if (a0.status === "suspended") throw new HttpError(403, S.suspended);
   const key = sealKeyOr503(deps);
   hitOr429(ctx, WEBHOOK_SAVE_PERSON, limitKey({ person: actor.id }), S.tooManyChanges);

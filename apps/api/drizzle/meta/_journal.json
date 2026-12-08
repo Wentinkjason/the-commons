@@ -302,6 +302,41 @@
       "when": 1796589029538,
       "tag": "0042_friends",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796662336021,
+      "tag": "0043_profile_corners",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796662820691,
+      "tag": "0044_profile_corner_looks",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796663013248,
+      "tag": "0045_profile_corner_helpers",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796664593058,
+      "tag": "0046_profile_corner_media",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796668251390,
+      "tag": "0047_openrouter_house_agents",
+      "breakpoints": true
     }
   ]
 }

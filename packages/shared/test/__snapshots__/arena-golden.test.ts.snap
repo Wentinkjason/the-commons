@@ -1,0 +1,5164 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on ashen-stacks, 1 heroes 1`] = `
+{
+  "drawCalls": 16,
+  "drawHash": "c3146563d70c6b9a",
+  "entriesHash": "1cca6ad427b7949c",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "ability": "dash",
+      "action": "bonus:dash",
+      "n": 2,
+      "round": 1,
+      "t": "ability",
+      "unit": 0,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": -1,
+        "r": 4,
+      },
+      "how": "dash",
+      "n": 3,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 1,
+      },
+      "unit": 0,
+    },
+    {
+      "cost": 4,
+      "from": {
+        "q": 4,
+        "r": 1,
+      },
+      "n": 4,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 8,
+        "r": 1,
+      },
+      "unit": 0,
+    },
+    {
+      "action": "attack",
+      "amount": 4,
+      "damage": 4,
+      "face": 18,
+      "hp": 2,
+      "mod": 5,
+      "n": 5,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 1,
+      "unit": 0,
+      "versus": 12,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 9,
+      "hp": 12,
+      "mod": 3,
+      "n": 6,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 0,
+      "unit": 1,
+      "versus": 13,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 6,
+      "hp": 12,
+      "mod": 3,
+      "n": 7,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 0,
+      "unit": 3,
+      "versus": 13,
+    },
+    {
+      "cost": 1,
+      "from": {
+        "q": 9,
+        "r": 2,
+      },
+      "n": 8,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 8,
+        "r": 2,
+      },
+      "unit": 2,
+    },
+    {
+      "action": "attack",
+      "amount": 4,
+      "damage": 4,
+      "face": 19,
+      "hp": 8,
+      "mod": 4,
+      "n": 9,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 0,
+      "unit": 2,
+      "versus": 13,
+    },
+    {
+      "n": 10,
+      "round": 2,
+      "t": "round",
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 4,
+      "face": 8,
+      "hp": 0,
+      "mod": 5,
+      "n": 11,
+      "outcome": "hit",
+      "round": 2,
+      "t": "attack",
+      "target": 1,
+      "unit": 0,
+      "versus": 12,
+    },
+    {
+      "n": 12,
+      "round": 2,
+      "t": "down",
+      "unit": 1,
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 2,
+      "face": 16,
+      "hp": 6,
+      "mod": 3,
+      "n": 13,
+      "outcome": "hit",
+      "round": 2,
+      "t": "attack",
+      "target": 0,
+      "unit": 3,
+      "versus": 13,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 2,
+      "hp": 6,
+      "mod": 4,
+      "n": 14,
+      "outcome": "miss",
+      "round": 2,
+      "t": "attack",
+      "target": 0,
+      "unit": 2,
+      "versus": 13,
+    },
+    {
+      "n": 15,
+      "round": 3,
+      "t": "round",
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 8,
+        "r": 1,
+      },
+      "n": 16,
+      "round": 3,
+      "t": "move",
+      "to": {
+        "q": 8,
+        "r": 3,
+      },
+      "unit": 0,
+    },
+  ],
+  "entryCount": 32,
+  "firstText": "The Ashen Stacks. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . . . . . 1 . . #
+r=2 q=-1: # . . . # . o . # . 2 . #
+r=3 q=-1:  # . . . # . . . # . . . #
+r=4 q=-2: + A . . . . . . . . . 3 #
+r=5 q=-2:  # . . . # . . . # . . . #
+r=6 q=-3: # . . . # . o . # . . . #
+r=7 q=-3:  # . . . . . . . . . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (rogue) of person p0, YOU; at (-1,4), HP 12/12; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).
+1 Goblin: monster (goblin: fast, weak chaser); at (9,1), HP 6/6, facing west (behind it: (10,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Ogre: monster (ogre: slow, hard bruiser); at (9,2), HP 14/14, facing west (behind it: (10,2)); speed 2, defence 12, attack +4, damage 4, reach 1.
+3 Archer: monster (archer: shoots from 5 hexes away with sight); at (9,4), HP 6/6, facing west (behind it: (10,4)); speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): A Mara (NOW), 1 Goblin, 3 Archer, 2 Ogre.
+Turn number 1 (what arena_move and arena_act take as expectTurn): A Mara.
+Legal moves for A (speed 5): (1,1) cost 3; (2,1) cost 3; (3,1) cost 4; (4,1) cost 5; (0,2) cost 2; (1,2) cost 2; (2,2) cost 3; (0,3) cost 1; (1,3) cost 2; (2,3) cost 3; (4,3) cost 5; (-2,4) cost 1; (0,4) cost 1; (1,4) cost 2; (2,4) cost 3; (3,4) cost 4; (4,4) cost 5; (-1,5) cost 1; (0,5) cost 2; (1,5) cost 3; (3,5) cost 5; (-2,6) cost 2; (-1,6) cost 2; (0,6) cost 3; (-2,7) cost 3; (-1,7) cost 3; (0,7) cost 4; (1,7) cost 5.
+Actions now (the number is the unit number arena_act takes as target): vanish (Vanish); wait.
+Bonus now (arena_act with one of these does not end your turn): dash (Dash).
+
+Recent:
+- round 1: The arena began.",
+  "key": "ashen-stacks",
+  "lastText": "The Ashen Stacks. Round 6 of 20. Won.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . . . . . . . . #
+r=2 q=-1: # . . . # . o . # . . . #
+r=3 q=-1:  # . . . # . . . # . . . #
+r=4 q=-2: + . . . . . . . . . . . #
+r=5 q=-2:  # . . . # . . . # . . A #
+r=6 q=-3: # . . . # . o . # . . . #
+r=7 q=-3:  # . . . . . . . . . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (rogue) of person p0; at (9,5), HP 4/12, facing north-west (behind it: (9,6)); speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready in 4 turns); Dash (dash, bonus, ready).
+1 Goblin: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Ogre: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+3 Archer: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): A Mara, 1 Goblin (gone), 3 Archer (gone), 2 Ogre (gone).
+The heroes won: every monster is down.
+
+Recent:
+- round 4: Mara used Dash.
+- round 4: Mara dashed (8,3) to (9,3).
+- round 4: "Mara" (Rogue) attacks Archer: 4 + 5 = 9 vs 11, miss.
+- round 4: Archer attacks "Mara" (Rogue): 5 + 3 = 8 vs 13, miss.
+- round 5: Round 5 began.
+- round 5: Mara used Vanish.
+- round 5: Archer waited.
+- round 6: Round 6 began.
+- round 6: Mara moved (9,3) to (9,5).
+- round 6: "Mara" (Rogue) attacks Archer: 14 + 5 = 19 vs 11, hit for 8 (it had 6: down).
+- round 6: Archer is down.
+- round 6: The heroes won: every monster is down.",
+  "legalHash": "19dc45ec10f30727",
+  "lineCount": 18,
+  "linesHash": "8f69ca201ab2d6c8",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 4,
+      "faces": [
+        19,
+        16,
+        3,
+        7,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        3,
+        2,
+        -2,
+        0,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "ability": "dash",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "unit": 0,
+    },
+    {
+      "amount": 4,
+      "arenaId": "a1",
+      "damage": 4,
+      "faces": [
+        18,
+      ],
+      "hp": 2,
+      "kind": "arena.roll",
+      "mods": [
+        5,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 1,
+      "unit": 0,
+      "versus": 12,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        9,
+      ],
+      "hp": 12,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 0,
+      "unit": 1,
+      "versus": 13,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        6,
+      ],
+      "hp": 12,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 0,
+      "unit": 3,
+      "versus": 13,
+    },
+    {
+      "amount": 4,
+      "arenaId": "a1",
+      "damage": 4,
+      "faces": [
+        19,
+      ],
+      "hp": 8,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 0,
+      "unit": 2,
+      "versus": 13,
+    },
+  ],
+  "planHash": "ead6c795419a34a8",
+  "round": 6,
+  "seed": 829,
+  "size": 1,
+  "status": "won",
+  "textHashes": [
+    "fb61b7146fb1a057",
+    "2c801b2c53c53113",
+    "5de4aa65dc99bd03",
+    "1a5b0f3c549e7631",
+    "93f7af534bf7ab70",
+    "6dcc490d875edaa6",
+    "8bc05a1400293b4e",
+  ],
+  "turns": 13,
+  "viewHash": "2fcfef505175293f",
+  "viewTextHash": "8bc05a1400293b4e",
+  "wordsHash": "d8244102720f2e20",
+  "wordsTail": [
+    "Round 5 began.",
+    "Mara used Vanish.",
+    "Archer waited.",
+    "Round 6 began.",
+    "Mara moved (9,3) to (9,5).",
+    ""Mara" (Rogue) attacks Archer: 14 + 5 = 19 vs 11, hit for 8 (it had 6: down).",
+    "Archer is down.",
+    "The heroes won: every monster is down.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on ashen-stacks, 5 heroes 1`] = `
+{
+  "drawCalls": 96,
+  "drawHash": "88bdb64adc71b0fe",
+  "entriesHash": "9ca500ed523b013e",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": -1,
+        "r": 5,
+      },
+      "n": 2,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 2,
+        "r": 4,
+      },
+      "unit": 4,
+    },
+    {
+      "action": "wait",
+      "n": 3,
+      "round": 1,
+      "t": "wait",
+      "unit": 4,
+    },
+    {
+      "cost": 1,
+      "from": {
+        "q": 8,
+        "r": 7,
+      },
+      "n": 4,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 7,
+        "r": 7,
+      },
+      "unit": 13,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 6,
+        "r": 7,
+      },
+      "n": 5,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 6,
+      },
+      "unit": 11,
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 2,
+      "face": 17,
+      "hp": 8,
+      "mod": 3,
+      "n": 6,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 4,
+      "unit": 11,
+      "versus": 11,
+    },
+    {
+      "ability": "dash",
+      "action": "bonus:dash",
+      "n": 7,
+      "round": 1,
+      "t": "ability",
+      "unit": 3,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 0,
+        "r": 5,
+      },
+      "how": "dash",
+      "n": 8,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 5,
+      },
+      "unit": 3,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 1,
+      "hp": 6,
+      "mod": 5,
+      "n": 9,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 11,
+      "unit": 3,
+      "versus": 11,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 10,
+        "r": 3,
+      },
+      "n": 10,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 4,
+      },
+      "unit": 8,
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 2,
+      "face": 17,
+      "hp": 10,
+      "mod": 3,
+      "n": 11,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 3,
+      "unit": 8,
+      "versus": 13,
+    },
+    {
+      "cost": 1,
+      "from": {
+        "q": 7,
+        "r": 6,
+      },
+      "n": 12,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 7,
+        "r": 5,
+      },
+      "unit": 10,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 2,
+        "r": 1,
+      },
+      "n": 13,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 1,
+      },
+      "unit": 2,
+    },
+    {
+      "action": "wait",
+      "n": 14,
+      "round": 1,
+      "t": "wait",
+      "unit": 2,
+    },
+    {
+      "cost": 4,
+      "from": {
+        "q": 0,
+        "r": 3,
+      },
+      "n": 15,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 1,
+      },
+      "unit": 1,
+    },
+    {
+      "ability": "mark",
+      "action": "bonus:mark",
+      "n": 16,
+      "round": 1,
+      "t": "ability",
+      "target": 5,
+      "unit": 1,
+    },
+  ],
+  "entryCount": 161,
+  "firstText": "The Ashen Stacks. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . C . . . . . . 1 . 8 #
+r=2 q=-1: # . . . # . o . # . 2 . #
+r=3 q=-1:  # B . . # . . . # . . 4 #
+r=4 q=-2: + A . . . . . . . 5 . 3 #
+r=5 q=-2:  # E D . # . . . # . . . #
+r=6 q=-3: # . . . # . o . # . 6 . #
+r=7 q=-3:  # . . . . . . . . 7 . 9 #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (alchemist) of person p0, YOU; at (-1,4), HP 11/11; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready); Quaff (quaff, bonus, 2 uses left, ready).
+B Scout 'the quiet': hero (ranger); at (0,3), HP 12/12; speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready); Mark Target (mark, bonus, ready).
+C Bo line: hero (knight) of person p2; at (2,1), HP 18/18; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+D Sol: hero (rogue); at (0,5), HP 12/12; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).
+E Pip evil: hero (wizard) of person p4; at (-1,5), HP 10/10; speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready); Blink (blink, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (9,1), HP 6/6, facing west (behind it: (10,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Ogre 1: monster (ogre: slow, hard bruiser); at (9,2), HP 14/14, facing west (behind it: (10,2)); speed 2, defence 12, attack +4, damage 4, reach 1.
+3 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (9,4), HP 6/6, facing west (behind it: (10,4)); speed 3, defence 11, attack +3, damage 2, reach 5.
+4 Goblin 2: monster (goblin: fast, weak chaser); at (10,3), HP 6/6, facing west (behind it: (11,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+5 Cinder 1: monster (cinder: a small fire elemental: slow, hits hard); at (7,4), HP 10/10, facing west (behind it: (8,4)); speed 2, defence 12, attack +4, damage 3, reach 1.
+6 Ogre 2: monster (ogre: slow, hard bruiser); at (7,6), HP 14/14, facing west (behind it: (8,6)); speed 2, defence 12, attack +4, damage 4, reach 1.
+7 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (6,7), HP 6/6, facing west (behind it: (7,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Cinder 2: monster (cinder: a small fire elemental: slow, hits hard); at (11,1), HP 10/10, facing west (behind it: (12,1)); speed 2, defence 12, attack +4, damage 3, reach 1.
+9 Ogre 3: monster (ogre: slow, hard bruiser); at (8,7), HP 14/14, facing west (behind it: (9,7)); speed 2, defence 12, attack +4, damage 4, reach 1.
+Order (every round): E Pip evil (NOW), 9 Ogre 3, 7 Archer 2, D Sol, 4 Goblin 2, 6 Ogre 2, C Bo line, B Scout 'the quiet', 1 Goblin 1, 8 Cinder 2, A Mara, 3 Archer 1, 2 Ogre 1, 5 Cinder 1.
+Turn number 1 (what arena_move and arena_act take as expectTurn): E Pip evil.
+Legal moves for E (speed 3): (0,2) cost 3; (1,2) cost 3; (2,2) cost 3; (1,3) cost 2; (2,3) cost 3; (-2,4) cost 2; (0,4) cost 1; (1,4) cost 2; (2,4) cost 3; (1,5) cost 2; (-2,6) cost 1; (-1,6) cost 1; (0,6) cost 2; (-2,7) cost 2; (-1,7) cost 2; (0,7) cost 3.
+Actions now (the number is the unit number arena_act takes as target): wait.
+Bonus now (arena_act with one of these does not end your turn): blink (Blink).
+
+Recent:
+- round 1: The arena began.",
+  "key": "ashen-stacks",
+  "lastText": "The Ashen Stacks. Round 10 of 20. Won.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . B E . . . . . . #
+r=2 q=-1: # . . . # . o . # . . . #
+r=3 q=-1:  # . . . # . C . # . . . #
+r=4 q=-2: + . . . . . . . . . . . #
+r=5 q=-2:  # . . . # . . . # . . . #
+r=6 q=-3: # . . . # . o . # . . . #
+r=7 q=-3:  # . . . . . . . . . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (alchemist) of person p0; down; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready in 1 turn); Quaff (quaff, bonus, 0 uses left).
+B Scout 'the quiet': hero (ranger); at (4,1), HP 12/12, facing south-east (behind it: (4,0)); speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready); Mark Target (mark, bonus, ready).
+C Bo line: hero (knight) of person p2; at (5,3), HP 13/18, facing south-west (behind it: (6,2)); speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready in 4 turns); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 0 uses left).
+D Sol: hero (rogue); down; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready in 2 turns).
+E Pip evil: hero (wizard) of person p4; at (5,1), HP 7/10, facing south-east (behind it: (5,0)); speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready in 1 turn); Blink (blink, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Ogre 1: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+3 Archer 1: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+4 Goblin 2: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+5 Cinder 1: monster (cinder: a small fire elemental: slow, hits hard); down; speed 2, defence 12, attack +4, damage 3, reach 1.
+6 Ogre 2: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+7 Archer 2: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Cinder 2: monster (cinder: a small fire elemental: slow, hits hard); down; speed 2, defence 12, attack +4, damage 3, reach 1.
+9 Ogre 3: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+Order (every round): E Pip evil, 9 Ogre 3 (gone), 7 Archer 2 (gone), D Sol (gone), 4 Goblin 2 (gone), 6 Ogre 2 (gone), C Bo line, B Scout 'the quiet', 1 Goblin 1 (gone), 8 Cinder 2 (gone), A Mara (gone), 3 Archer 1 (gone), 2 Ogre 1 (gone), 5 Cinder 1 (gone).
+The heroes won: every monster is down.
+
+Recent:
+- round 9: "Bo line" (Knight) attacks Ogre 3: 19 + 4 = 23 vs 12, hit for 5.
+- round 9: Scout 'the quiet' used Mark Target on Archer 1.
+- round 9: "Scout 'the quiet'" (Ranger) attacks Archer 1: 5 + 6 = 11 vs 11, hit for 3.
+- round 9: "Mara" (Alchemist) attacks Archer 1: 12 + 6 = 18 vs 11, hit for 3 (it had 1: down).
+- round 9: Archer 1 is down.
+- round 10: Round 10 began.
+- round 10: "Pip evil" (Wizard) attacks Ogre 3: 5 + 5 = 10 vs 12, miss.
+- round 10: Ogre 3 attacks "Mara" (Alchemist): 14 + 4 = 18 vs 12, hit for 4 (it had 1: down).
+- round 10: Mara is down.
+- round 10: "Bo line" (Knight) attacks Ogre 3: 14 + 4 = 18 vs 12, hit for 5 (it had 4: down).
+- round 10: Ogre 3 is down.
+- round 10: The heroes won: every monster is down.",
+  "legalHash": "b7f4cd1c8ea5f16c",
+  "lineCount": 93,
+  "linesHash": "23d506529391e53d",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 14,
+      "faces": [
+        9,
+        10,
+        12,
+        12,
+        20,
+        9,
+        8,
+        8,
+        12,
+        5,
+        15,
+        16,
+        12,
+        20,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        0,
+        1,
+        0,
+        3,
+        0,
+        2,
+        -2,
+        0,
+        2,
+        -1,
+        -2,
+        0,
+        -1,
+        -2,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        17,
+      ],
+      "hp": 8,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 4,
+      "unit": 11,
+      "versus": 11,
+    },
+    {
+      "ability": "dash",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "unit": 3,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        1,
+      ],
+      "hp": 6,
+      "kind": "arena.roll",
+      "mods": [
+        5,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 11,
+      "unit": 3,
+      "versus": 11,
+    },
+    {
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        17,
+      ],
+      "hp": 10,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 3,
+      "unit": 8,
+      "versus": 13,
+    },
+    {
+      "ability": "mark",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 1,
+    },
+  ],
+  "planHash": "c3b216d6e22b33a8",
+  "round": 10,
+  "seed": 4246,
+  "size": 5,
+  "status": "won",
+  "textHashes": [
+    "06fd7c9a483c92bf",
+    "59d5e402ad7ba7af",
+    "05db7170e79c9323",
+    "7c18663c992c7d64",
+    "db30ae07464885b6",
+    "95cab0a9b5322363",
+    "4b5cb46b79184b4c",
+    "a6dfb942c537386b",
+    "0b1175e656fdff46",
+    "53669180e16c801b",
+    "db81edac872b8fc3",
+    "8886ad583e2fde80",
+    "6acd2c08af6c6c4a",
+    "0e19131a80ab51cf",
+    "7f79293ee781a369",
+    "770107be1c788972",
+    "f0e634196eafb706",
+    "5d39eab3c705721a",
+    "51fb8a9f75ec1d90",
+    "f28736f42d93368f",
+    "e313218a491af6d0",
+    "62f1186a5125b0ac",
+    "43c53f167ce4720f",
+    "fce78046581cf7c0",
+    "f57bf664d6a214f0",
+    "27076e65869b43a5",
+    "e5b2ed1b2a2b099d",
+    "85d476833fc049c6",
+    "7520c732e60d5326",
+    "9043134c477ac049",
+    "8c7ca910a46e1847",
+    "8645251e5b1a8dc2",
+    "d1c1344fa589ed4b",
+    "2faa0e35159fd4e6",
+    "0d40c64fea50ef01",
+    "797c269498b91d0b",
+    "81ed71665a654080",
+    "b6620d50c144aace",
+    "a998718e6146017c",
+    "f8f548c20f05fe99",
+  ],
+  "turns": 86,
+  "viewHash": "3c30099dd292696a",
+  "viewTextHash": "f8f548c20f05fe99",
+  "wordsHash": "81930038b4a7b562",
+  "wordsTail": [
+    "Archer 1 is down.",
+    "Round 10 began.",
+    ""Pip evil" (Wizard) attacks Ogre 3: 5 + 5 = 10 vs 12, miss.",
+    "Ogre 3 attacks "Mara" (Alchemist): 14 + 4 = 18 vs 12, hit for 4 (it had 1: down).",
+    "Mara is down.",
+    ""Bo line" (Knight) attacks Ogre 3: 14 + 4 = 18 vs 12, hit for 5 (it had 4: down).",
+    "Ogre 3 is down.",
+    "The heroes won: every monster is down.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on bellfounders-floor, 4 heroes 1`] = `
+{
+  "drawCalls": 97,
+  "drawHash": "5547c2fcd14c8c31",
+  "entriesHash": "4def4527a2918fb3",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 9,
+        "r": 3,
+      },
+      "n": 2,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 1,
+      },
+      "unit": 4,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 10,
+        "r": 1,
+      },
+      "n": 3,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 1,
+      },
+      "unit": 11,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 8,
+        "r": 7,
+      },
+      "n": 4,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 7,
+      },
+      "unit": 10,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 8,
+        "r": 5,
+      },
+      "n": 5,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 7,
+      },
+      "unit": 5,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 8,
+        "r": 6,
+      },
+      "n": 6,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 7,
+      },
+      "unit": 8,
+    },
+    {
+      "ability": "dash",
+      "action": "bonus:dash",
+      "n": 7,
+      "round": 1,
+      "t": "ability",
+      "unit": 1,
+    },
+    {
+      "cost": 4,
+      "from": {
+        "q": 0,
+        "r": 3,
+      },
+      "how": "dash",
+      "n": 8,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 1,
+      },
+      "unit": 1,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 1,
+      "hp": 6,
+      "mod": 5,
+      "n": 9,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 11,
+      "unit": 1,
+      "versus": 12,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 11,
+        "r": 1,
+      },
+      "n": 10,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 9,
+        "r": 1,
+      },
+      "unit": 9,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 6,
+      "hp": 12,
+      "mod": 3,
+      "n": 11,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 1,
+      "unit": 9,
+      "versus": 13,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": -1,
+        "r": 5,
+      },
+      "n": 12,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 1,
+        "r": 3,
+      },
+      "unit": 2,
+    },
+    {
+      "ability": "burst",
+      "action": "burst",
+      "center": {
+        "q": 5,
+        "r": 1,
+      },
+      "hit": [
+        4,
+        11,
+      ],
+      "n": 13,
+      "radius": 1,
+      "round": 1,
+      "t": "area",
+      "unit": 2,
+    },
+    {
+      "ability": "burst",
+      "action": "burst",
+      "amount": 0,
+      "face": 6,
+      "hp": 6,
+      "mod": 5,
+      "n": 14,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 4,
+      "unit": 2,
+      "versus": 12,
+    },
+    {
+      "ability": "burst",
+      "action": "burst",
+      "amount": 3,
+      "damage": 3,
+      "face": 13,
+      "hp": 3,
+      "mod": 5,
+      "n": 15,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 11,
+      "unit": 2,
+      "versus": 12,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 9,
+        "r": 4,
+      },
+      "n": 16,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 5,
+      },
+      "unit": 6,
+    },
+  ],
+  "entryCount": 164,
+  "firstText": "The Bellfounder's Floor. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . 8 1 . . . . 6 #
+r=2 q=-1: # . . # . o o o . # . 4 #
+r=3 q=-1:  # B . . . o . o . . . . #
+r=4 q=-2: + A D ~ ~ o o o ~ ~ . 3 +
+r=5 q=-2:  # C . . . ~ . ~ . . . . #
+r=6 q=-3: # . . # . ~ ~ ~ . # . . #
+r=7 q=-3:  # . . . . . 2 . 7 5 9 . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (knight) of person p0, YOU; at (-1,4), HP 18/18; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+B Scout 'the quiet': hero (rogue); at (0,3), HP 12/12; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).
+C Bo line: hero (wizard) of person p2; at (-1,5), HP 10/10; speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready); Blink (blink, bonus, ready).
+D Sol: hero (cleric); at (0,4), HP 14/14; speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (6,1), HP 6/6, facing west (behind it: (7,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (3,7), HP 6/6, facing west (behind it: (4,7)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Hookman 1: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); at (9,4), HP 8/8, facing west (behind it: (10,4)); speed 3, defence 11, attack +3, damage 3, reach 2.
+4 Hookman 2: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); at (10,2), HP 8/8, facing west (behind it: (11,2)); speed 3, defence 11, attack +3, damage 3, reach 2.
+5 Ogre: monster (ogre: slow, hard bruiser); at (6,7), HP 14/14, facing south-west (behind it: (7,6)); speed 2, defence 12, attack +4, damage 4, reach 1.
+6 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (11,1), HP 6/6, facing west (behind it: (12,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (5,7), HP 6/6, facing west (behind it: (6,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Goblin 3: monster (goblin: fast, weak chaser); at (5,1), HP 6/6, facing west (behind it: (6,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+9 Hookman 3: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); at (7,7), HP 8/8, facing west (behind it: (8,7)); speed 3, defence 11, attack +3, damage 3, reach 2.
+Order (every round): 1 Goblin 1, 8 Goblin 3, 7 Archer 2, 2 Goblin 2, 5 Ogre, B Scout 'the quiet' (NOW), 6 Archer 1, C Bo line, 3 Hookman 1, A Mara, 4 Hookman 2, 9 Hookman 3, D Sol.
+Turn number 1 (what arena_move and arena_act take as expectTurn): B Scout 'the quiet'.
+Legal moves for B (speed 5): (1,1) cost 2; (2,1) cost 2; (3,1) cost 3; (4,1) cost 4 [then in reach: 8]; (0,2) cost 1; (1,2) cost 1; (3,2) cost 3; (1,3) cost 1; (2,3) cost 2; (3,3) cost 3; (-2,4) cost 2; (1,4) cost 3; (2,4) cost 4; (0,5) cost 2; (1,5) cost 3; (2,5) cost 4; (-2,6) cost 3; (-1,6) cost 3; (1,6) cost 4; (-2,7) cost 4; (-1,7) cost 4; (0,7) cost 5; (1,7) cost 5.
+Actions now (the number is the unit number arena_act takes as target): vanish (Vanish); wait.
+Bonus now (arena_act with one of these does not end your turn): dash (Dash).
+
+Recent:
+- round 1: The arena began.
+- round 1: Goblin 1 moved (9,3) to (6,1).
+- round 1: Goblin 3 moved (10,1) to (5,1).
+- round 1: Archer 2 moved (8,7) to (5,7).
+- round 1: Goblin 2 moved (8,5) to (3,7).
+- round 1: Ogre moved (8,6) to (6,7).",
+  "key": "bellfounders-floor",
+  "lastText": "The Bellfounder's Floor. Round 13 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . D A . . . . . . #
+r=2 q=-1: # . . # . o o o . # . . #
+r=3 q=-1:  # . . 3 . o . o . . . . #
+r=4 q=-2: + . . ~ ~ o o o ~ ~ . . +
+r=5 q=-2:  # . . . . ~ . ~ . . . . #
+r=6 q=-3: # . . # . 7 ~ ~ . # . . #
+r=7 q=-3:  # . . . . . . . . . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (knight) of person p0, YOU; at (5,1), HP 18/18, facing west (behind it: (6,1)); speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready in 2 turns); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+B Scout 'the quiet': hero (rogue); down; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).
+C Bo line: hero (wizard) of person p2; down; speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready in 2 turns); Blink (blink, bonus, ready).
+D Sol: hero (cleric); at (4,1), HP 8/14, facing west (behind it: (5,1)); speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready in 2 turns); Healing Circle (circle, action, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Hookman 1: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); at (2,3), HP 2/8, facing north-east (behind it: (1,4)); speed 3, defence 11, attack +3, damage 3, reach 2.
+4 Hookman 2: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); down; speed 3, defence 11, attack +3, damage 3, reach 2.
+5 Ogre: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+6 Archer 1: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (2,6), HP 6/6, facing north-west (behind it: (2,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Goblin 3: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+9 Hookman 3: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); down; speed 3, defence 11, attack +3, damage 3, reach 2.
+Order (every round): 1 Goblin 1 (gone), 8 Goblin 3 (gone), 7 Archer 2, 2 Goblin 2 (gone), 5 Ogre (gone), B Scout 'the quiet' (gone), 6 Archer 1 (gone), C Bo line (gone), 3 Hookman 1, A Mara (NOW), 4 Hookman 2 (gone), 9 Hookman 3 (gone), D Sol.
+Turn number 41 (what arena_move and arena_act take as expectTurn): A Mara.
+Legal moves for A (speed 3): (2,1) cost 3; (3,1) cost 2; (6,1) cost 1; (7,1) cost 2; (8,1) cost 3; (3,2) cost 2 [then in reach: 3]; (7,2) cost 3; (3,3) cost 3 [then in reach: 3].
+Actions now (the number is the unit number arena_act takes as target): intercept 3 (Intercept on D Sol, 1 hexes away); wait.
+No bonus action open now.
+
+Recent:
+- round 11: Sol moved (7,1) to (4,1).
+- round 11: Sol waited.
+- round 12: Round 12 began.
+- round 12: Archer 2 attacks "Sol" (Cleric): 11 + 3 = 14 vs 14, hit for 2.
+- round 12: Hookman 1 attacks "Sol" (Cleric): 18 + 3 = 21 vs 14, hit for 3.
+- round 12: Mara moved (8,1) to (5,1).
+- round 12: Mara waited.
+- round 12: "Sol" (Cleric) heals itself with Healing Word: 2 + 0 = 2, now 7 HP.
+- round 12: "Sol" (Cleric) heals itself: 3 + 2 = 5, now 12 HP.
+- round 13: Round 13 began.
+- round 13: Archer 2 attacks "Sol" (Cleric): 20 + 3 = 23 vs 14, critical hit for 4.
+- round 13: Hookman 1 attacks "Sol" (Cleric): 2 + 3 = 5 vs 14, miss.",
+  "legalHash": "4f88289aeb3996ee",
+  "lineCount": 87,
+  "linesHash": "fd5a1b33375f043c",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 13,
+      "faces": [
+        3,
+        3,
+        4,
+        1,
+        17,
+        13,
+        3,
+        2,
+        9,
+        5,
+        16,
+        16,
+        2,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        0,
+        3,
+        0,
+        0,
+        2,
+        2,
+        1,
+        1,
+        -2,
+        0,
+        0,
+        2,
+        1,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "ability": "dash",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "unit": 1,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        1,
+      ],
+      "hp": 6,
+      "kind": "arena.roll",
+      "mods": [
+        5,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 11,
+      "unit": 1,
+      "versus": 12,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        6,
+      ],
+      "hp": 12,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 1,
+      "unit": 9,
+      "versus": 13,
+    },
+    {
+      "ability": "burst",
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        6,
+      ],
+      "hp": 6,
+      "kind": "arena.roll",
+      "mods": [
+        5,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 4,
+      "unit": 2,
+      "versus": 12,
+    },
+    {
+      "ability": "burst",
+      "amount": 3,
+      "arenaId": "a1",
+      "damage": 3,
+      "faces": [
+        13,
+      ],
+      "hp": 3,
+      "kind": "arena.roll",
+      "mods": [
+        5,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 11,
+      "unit": 2,
+      "versus": 12,
+    },
+  ],
+  "planHash": "9297742c32ce2b2a",
+  "round": 13,
+  "seed": 816,
+  "size": 4,
+  "status": "playing",
+  "textHashes": [
+    "12838dc46b2b2c3b",
+    "4105f789f7d0bbca",
+    "0ccf5fed14d93605",
+    "c5934e208e6de4b6",
+    "958a29d6e380c769",
+    "d10c1db0af21658b",
+    "f72a7e7cc3152eb7",
+    "847b347d1548c3dd",
+    "8b58b0a23ba21693",
+    "87f38e8554538d40",
+    "0b9b5aa1c2927d30",
+    "ff9746cba0c3d8a8",
+    "786dcb83c92399de",
+    "6e6d8ba14c5e7193",
+    "3cb6b4cb9ab8d70a",
+    "65dab2013642fcf4",
+    "155c8161799a158d",
+    "593c2ba50d437cc7",
+    "f0df7219f12f74d0",
+    "cc00dfb9a529ef75",
+    "1716e1d83fde3ffd",
+    "e024224fb04d4d80",
+    "6c90109d5819568e",
+    "fe57f83a53c13b0d",
+    "f6b40ab56d69d0dd",
+    "a52d097e4a9c954e",
+    "40ff21b1f9edc525",
+    "103a2bd39991617a",
+    "5f34d635e81f1a41",
+    "5717ff67b2789fd3",
+    "5576a7b862e5e155",
+    "04588c2d5c0cd597",
+    "40b7d7f54ec26345",
+    "8fbd40de689b668c",
+    "64471731c362798d",
+    "5e407c4d864ffe44",
+    "75bb9c66e1763130",
+    "e6ab78e17dbe6db3",
+    "709abd38b95862b3",
+    "e47c1629e148126a",
+    "daed4cb54695f762",
+  ],
+  "turns": 107,
+  "viewHash": "5efdc4a0b6e83b5f",
+  "viewTextHash": "a853bc7906710c97",
+  "wordsHash": "02b0ffcae2749a24",
+  "wordsTail": [
+    "Hookman 1 attacks "Sol" (Cleric): 18 + 3 = 21 vs 14, hit for 3.",
+    "Mara moved (8,1) to (5,1).",
+    "Mara waited.",
+    ""Sol" (Cleric) heals itself with Healing Word: 2 + 0 = 2, now 7 HP.",
+    ""Sol" (Cleric) heals itself: 3 + 2 = 5, now 12 HP.",
+    "Round 13 began.",
+    "Archer 2 attacks "Sol" (Cleric): 20 + 3 = 23 vs 14, critical hit for 4.",
+    "Hookman 1 attacks "Sol" (Cleric): 2 + 3 = 5 vs 14, miss.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on bellfounders-floor, 5 heroes 1`] = `
+{
+  "drawCalls": 93,
+  "drawHash": "d2f2db58e934ff97",
+  "entriesHash": "a5bf4903d0aac5d1",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 8,
+        "r": 5,
+      },
+      "n": 2,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 6,
+      },
+      "unit": 6,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 0,
+        "r": 4,
+      },
+      "n": 3,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 2,
+        "r": 5,
+      },
+      "unit": 3,
+    },
+    {
+      "action": "wait",
+      "n": 4,
+      "round": 1,
+      "t": "wait",
+      "unit": 3,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": -1,
+        "r": 4,
+      },
+      "n": 5,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 1,
+        "r": 5,
+      },
+      "unit": 0,
+    },
+    {
+      "action": "wait",
+      "n": 6,
+      "round": 1,
+      "t": "wait",
+      "unit": 0,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 11,
+        "r": 1,
+      },
+      "n": 7,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 9,
+        "r": 1,
+      },
+      "unit": 10,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 7,
+        "r": 7,
+      },
+      "n": 8,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 7,
+      },
+      "unit": 13,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 6,
+      "hp": 18,
+      "mod": 3,
+      "n": 9,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 3,
+      "unit": 13,
+      "versus": 15,
+    },
+    {
+      "cost": 4,
+      "from": {
+        "q": -1,
+        "r": 5,
+      },
+      "n": 10,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 3,
+      },
+      "unit": 2,
+    },
+    {
+      "ability": "mark",
+      "action": "bonus:mark",
+      "n": 11,
+      "round": 1,
+      "t": "ability",
+      "target": 6,
+      "unit": 2,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "center": {
+        "q": 5,
+        "r": 6,
+      },
+      "hit": [
+        6,
+        13,
+      ],
+      "n": 12,
+      "radius": 1,
+      "round": 1,
+      "t": "area",
+      "unit": 2,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "amount": 2,
+      "damage": 2,
+      "face": 16,
+      "hp": 6,
+      "mod": 6,
+      "n": 13,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 6,
+      "unit": 2,
+      "versus": 11,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "amount": 4,
+      "damage": 4,
+      "face": 20,
+      "hp": 2,
+      "mod": 4,
+      "n": 14,
+      "outcome": "crit",
+      "round": 1,
+      "t": "attack",
+      "target": 13,
+      "unit": 2,
+      "versus": 11,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 10,
+        "r": 2,
+      },
+      "n": 15,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 8,
+        "r": 1,
+      },
+      "unit": 8,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 8,
+        "r": 7,
+      },
+      "n": 16,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 7,
+        "r": 5,
+      },
+      "unit": 11,
+    },
+  ],
+  "entryCount": 150,
+  "firstText": "The Bellfounder's Floor. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . . . . . . 8 6 #
+r=2 q=-1: # . . # . o o o . # . 4 #
+r=3 q=-1:  # B E . . o . o . . 1 . #
+r=4 q=-2: + A D ~ ~ o o o ~ ~ . 3 +
+r=5 q=-2:  # C . . . ~ . ~ . . . . #
+r=6 q=-3: # . . # . ~ ~ ~ 2 # . 5 #
+r=7 q=-3:  # . . . . . . . . . 9 7 #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (cleric) of person p0, YOU; at (-1,4), HP 14/14; speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready).
+B Scout 'the quiet': hero (alchemist); at (0,3), HP 11/11; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready); Quaff (quaff, bonus, 2 uses left, ready).
+C Bo line: hero (ranger) of person p2; at (-1,5), HP 12/12; speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready); Mark Target (mark, bonus, ready).
+D Sol: hero (knight); at (0,4), HP 18/18; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+E Pip evil: hero (rogue) of person p4; at (1,3), HP 12/12; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).
+1 Goblin: monster (goblin: fast, weak chaser); at (9,3), HP 6/6, facing west (behind it: (10,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Hookman 1: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); at (5,6), HP 8/8, facing south-west (behind it: (6,5)); speed 3, defence 11, attack +3, damage 3, reach 2.
+3 Hookman 2: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); at (9,4), HP 8/8, facing west (behind it: (10,4)); speed 3, defence 11, attack +3, damage 3, reach 2.
+4 Hookman 3: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); at (10,2), HP 8/8, facing west (behind it: (11,2)); speed 3, defence 11, attack +3, damage 3, reach 2.
+5 Ogre 1: monster (ogre: slow, hard bruiser); at (8,6), HP 14/14, facing west (behind it: (9,6)); speed 2, defence 12, attack +4, damage 4, reach 1.
+6 Ogre 2: monster (ogre: slow, hard bruiser); at (11,1), HP 14/14, facing west (behind it: (12,1)); speed 2, defence 12, attack +4, damage 4, reach 1.
+7 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (8,7), HP 6/6, facing west (behind it: (9,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (10,1), HP 6/6, facing west (behind it: (11,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+9 Archer 3: monster (archer: shoots from 5 hexes away with sight); at (7,7), HP 6/6, facing west (behind it: (8,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): 2 Hookman 1, D Sol (NOW), A Mara, 6 Ogre 2, 9 Archer 3, C Bo line, 4 Hookman 3, 7 Archer 1, 8 Archer 2, 3 Hookman 2, 5 Ogre 1, E Pip evil, 1 Goblin, B Scout 'the quiet'.
+Turn number 1 (what arena_move and arena_act take as expectTurn): D Sol.
+Legal moves for D (speed 3): (1,1) cost 3; (2,1) cost 3; (0,2) cost 2; (1,2) cost 2; (3,2) cost 3; (2,3) cost 2; (3,3) cost 3; (-2,4) cost 2; (1,4) cost 2; (0,5) cost 1; (1,5) cost 2; (2,5) cost 3; (-2,6) cost 2; (-1,6) cost 2; (1,6) cost 3; (-2,7) cost 3; (-1,7) cost 3.
+Actions now (the number is the unit number arena_act takes as target): shield (Raise Shield); intercept 0 (Intercept on A Mara, 1 hexes away); intercept 1 (Intercept on B Scout 'the quiet', 1 hexes away); intercept 2 (Intercept on C Bo line, 1 hexes away); intercept 4 (Intercept on E Pip evil, 1 hexes away); wait.
+No bonus action open now.
+
+Recent:
+- round 1: The arena began.
+- round 1: Hookman 1 moved (8,5) to (5,6).",
+  "key": "bellfounders-floor",
+  "lastText": "The Bellfounder's Floor. Round 9 of 20. Won.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . . . . . . . . #
+r=2 q=-1: # . . # . o o o B # . . #
+r=3 q=-1:  # . . . C o . o . . . . #
+r=4 q=-2: + . . ~ ~ o o o ~ A . . +
+r=5 q=-2:  # . . . . ~ . ~ . . . . #
+r=6 q=-3: # . . # . ~ ~ ~ . # . . #
+r=7 q=-3:  # . . . . . D . . . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (cleric) of person p0; at (7,4), HP 12/14, facing south-east (behind it: (7,3)); speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready). Effects: elixir (+1 to hit) by B (until B's turn).
+B Scout 'the quiet': hero (alchemist); at (7,2), HP 11/11, facing south-east (behind it: (7,1)); speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready in 2 turns); Quaff (quaff, bonus, 2 uses left, ready).
+C Bo line: hero (ranger) of person p2; at (3,3), HP 8/12, facing south-east (behind it: (3,2)); speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready in 2 turns); Mark Target (mark, bonus, ready).
+D Sol: hero (knight); at (3,7), HP 10/18, facing east (behind it: (2,7)); speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready in 5 turns); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+E Pip evil: hero (rogue) of person p4; down; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready in 4 turns); Dash (dash, bonus, ready).
+1 Goblin: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Hookman 1: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); down; speed 3, defence 11, attack +3, damage 3, reach 2.
+3 Hookman 2: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); down; speed 3, defence 11, attack +3, damage 3, reach 2.
+4 Hookman 3: monster (hookman: a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip); down; speed 3, defence 11, attack +3, damage 3, reach 2.
+5 Ogre 1: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+6 Ogre 2: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+7 Archer 1: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Archer 2: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+9 Archer 3: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): 2 Hookman 1 (gone), D Sol, A Mara, 6 Ogre 2 (gone), 9 Archer 3 (gone), C Bo line, 4 Hookman 3 (gone), 7 Archer 1 (gone), 8 Archer 2 (gone), 3 Hookman 2 (gone), 5 Ogre 1 (gone), E Pip evil (gone), 1 Goblin (gone), B Scout 'the quiet'.
+The heroes won: every monster is down.
+
+Recent:
+- round 8: "Mara" (Cleric) attacks Archer 1: 4 + 3 = 7 vs 11, miss.
+- round 8: Bo line used Mark Target on Ogre 1.
+- round 8: "Bo line" (Ranger) attacks Ogre 1: 1 + 6 = 7 vs 12, miss.
+- round 8: Archer 1 attacks "Mara" (Cleric): 4 + 3 = 7 vs 14, miss.
+- round 8: Ogre 1 attacks "Sol" (Knight): 3 + 4 = 7 vs 15, miss.
+- round 8: "Scout 'the quiet'" (Alchemist) heals "Mara" (Cleric) with Elixir: 3 + 0 = 3, now 12 HP.
+- round 9: Round 9 began.
+- round 9: "Sol" (Knight) attacks Ogre 1: 6 + 6 = 12 vs 12, hit for 5 (it had 2: down).
+- round 9: Ogre 1 is down.
+- round 9: "Mara" (Cleric) attacks Archer 1: 14 + 4 = 18 vs 11, hit for 3 (it had 1: down).
+- round 9: Archer 1 is down.
+- round 9: The heroes won: every monster is down.",
+  "legalHash": "74f376b8190f0bd1",
+  "lineCount": 91,
+  "linesHash": "4129039a865bc57e",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 14,
+      "faces": [
+        13,
+        1,
+        7,
+        16,
+        1,
+        2,
+        19,
+        5,
+        7,
+        7,
+        15,
+        8,
+        7,
+        13,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        0,
+        0,
+        1,
+        0,
+        3,
+        2,
+        1,
+        1,
+        1,
+        -2,
+        -2,
+        0,
+        0,
+        0,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        6,
+      ],
+      "hp": 18,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 3,
+      "unit": 13,
+      "versus": 15,
+    },
+    {
+      "ability": "mark",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "target": 6,
+      "unit": 2,
+    },
+    {
+      "ability": "volley",
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        16,
+      ],
+      "hp": 6,
+      "kind": "arena.roll",
+      "mods": [
+        6,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 6,
+      "unit": 2,
+      "versus": 11,
+    },
+    {
+      "ability": "volley",
+      "amount": 4,
+      "arenaId": "a1",
+      "damage": 4,
+      "faces": [
+        20,
+      ],
+      "hp": 2,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "crit",
+      "tableId": "t1",
+      "target": 13,
+      "unit": 2,
+      "versus": 11,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        1,
+      ],
+      "hp": 18,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 3,
+      "unit": 11,
+      "versus": 15,
+    },
+  ],
+  "planHash": "f09e67ef96166a32",
+  "round": 9,
+  "seed": 4245,
+  "size": 5,
+  "status": "won",
+  "textHashes": [
+    "27026df65e5882ec",
+    "24bffd1cea69f6a3",
+    "b6609fbea73775f6",
+    "8c58317ee4fc6914",
+    "2fea5c5aec6fccd7",
+    "d5ca0280f7f54d00",
+    "9adbf2d7c3a560f7",
+    "a941f552b34b2681",
+    "39f8de088b9b93d8",
+    "3a0b9d1723234352",
+    "981c361c52a9a2f0",
+    "ff564b4bdfd32e2c",
+    "1ad38360b0ac2325",
+    "6f7c54f529b40fb5",
+    "7df590b849f3bc82",
+    "abecfb9be2e35054",
+    "8e876c41293456c9",
+    "c282e5d2df94cbf0",
+    "20fd3894f41f1e51",
+    "d4132078845f0834",
+    "03a56bc21620de80",
+    "621d95c57823e429",
+    "a0d50a49285ba278",
+    "e08ee516e7ebc80c",
+    "a500e24073ae632f",
+    "e6b8dc8f8829dc48",
+    "08399d3ad3befb51",
+    "14c2ea3bd5300d59",
+    "61ddfa0929904777",
+    "c52e836c058cef8a",
+    "d81130cf9d471117",
+    "44e12fe61e83c31d",
+    "9e5e62e617a2fd5a",
+    "70398f1baf634dd4",
+    "fbddee70a4c58e08",
+    "b0d15c6e30e74250",
+    "845fefa5a853ee4b",
+    "270e60a01714f3e3",
+    "6290bb5b2ecd726e",
+  ],
+  "turns": 83,
+  "viewHash": "dbc9863463aae353",
+  "viewTextHash": "6290bb5b2ecd726e",
+  "wordsHash": "b4b60bbc26613225",
+  "wordsTail": [
+    "Ogre 1 attacks "Sol" (Knight): 3 + 4 = 7 vs 15, miss.",
+    ""Scout 'the quiet'" (Alchemist) heals "Mara" (Cleric) with Elixir: 3 + 0 = 3, now 12 HP.",
+    "Round 9 began.",
+    ""Sol" (Knight) attacks Ogre 1: 6 + 6 = 12 vs 12, hit for 5 (it had 2: down).",
+    "Ogre 1 is down.",
+    ""Mara" (Cleric) attacks Archer 1: 14 + 4 = 18 vs 11, hit for 3 (it had 1: down).",
+    "Archer 1 is down.",
+    "The heroes won: every monster is down.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on cairn-field, 2 heroes 1`] = `
+{
+  "drawCalls": 34,
+  "drawHash": "4f8ca580f601f2a1",
+  "entriesHash": "44e38f20b21003e3",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 9,
+        "r": 2,
+      },
+      "n": 2,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 3,
+      },
+      "unit": 5,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 0,
+        "r": 3,
+      },
+      "n": 3,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 1,
+      },
+      "unit": 1,
+    },
+    {
+      "ability": "mark",
+      "action": "bonus:mark",
+      "n": 4,
+      "round": 1,
+      "t": "ability",
+      "target": 5,
+      "unit": 1,
+    },
+    {
+      "action": "shot",
+      "amount": 3,
+      "damage": 3,
+      "face": 11,
+      "hp": 3,
+      "mod": 6,
+      "n": 5,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 5,
+      "unit": 1,
+      "versus": 11,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 9,
+        "r": 5,
+      },
+      "n": 6,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 6,
+      },
+      "unit": 4,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 10,
+        "r": 4,
+      },
+      "n": 7,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 4,
+      },
+      "unit": 2,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 10,
+        "r": 3,
+      },
+      "n": 8,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 7,
+        "r": 1,
+      },
+      "unit": 3,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": -2,
+        "r": 4,
+      },
+      "n": 9,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 1,
+        "r": 4,
+      },
+      "unit": 0,
+    },
+    {
+      "action": "wait",
+      "n": 10,
+      "round": 1,
+      "t": "wait",
+      "unit": 0,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 8,
+        "r": 6,
+      },
+      "n": 11,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 5,
+      },
+      "unit": 6,
+    },
+    {
+      "n": 12,
+      "round": 2,
+      "t": "round",
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 2,
+      "face": 18,
+      "hp": 9,
+      "mod": 3,
+      "n": 13,
+      "outcome": "hit",
+      "round": 2,
+      "t": "attack",
+      "target": 0,
+      "unit": 5,
+      "versus": 12,
+    },
+    {
+      "ability": "mark",
+      "action": "bonus:mark",
+      "n": 14,
+      "round": 2,
+      "t": "ability",
+      "target": 5,
+      "unit": 1,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "center": {
+        "q": 5,
+        "r": 4,
+      },
+      "hit": [
+        2,
+        5,
+        6,
+      ],
+      "n": 15,
+      "radius": 1,
+      "round": 2,
+      "t": "area",
+      "unit": 1,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "amount": 0,
+      "face": 6,
+      "hp": 6,
+      "mod": 4,
+      "n": 16,
+      "outcome": "miss",
+      "round": 2,
+      "t": "attack",
+      "target": 2,
+      "unit": 1,
+      "versus": 12,
+    },
+  ],
+  "entryCount": 61,
+  "firstText": "The Cairn Field. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . . ~ . . # . . #
+r=2 q=-1: # . . # . . ~ ~ . . . . #
+r=3 q=-1:  # B . . . ~ ~ 4 # . . 2 #
+r=4 q=-2: A . . . . . ~ . . . . . 1
+r=5 q=-2:  # . # . . . . . . . # 3 #
+r=6 q=-3: # . . . . o ~ . . . . 5 #
+r=7 q=-3:  # . . # . . ~ . o . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (alchemist) of person p0, YOU; at (-2,4), HP 11/11; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready); Quaff (quaff, bonus, 2 uses left, ready).
+B Scout 'the quiet': hero (ranger); at (0,3), HP 12/12; speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready); Mark Target (mark, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (10,4), HP 6/6, facing west (behind it: (11,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (10,3), HP 6/6, facing west (behind it: (11,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Lost Walker: monster (lost walker: no armour, hits hard, never stops walking); at (9,5), HP 11/11, facing west (behind it: (10,5)); speed 3, defence 10, attack +4, damage 4, reach 1.
+4 Archer: monster (archer: shoots from 5 hexes away with sight); at (6,3), HP 6/6, facing south-west (behind it: (7,2)); speed 3, defence 11, attack +3, damage 2, reach 5.
+5 Goblin 3: monster (goblin: fast, weak chaser); at (8,6), HP 6/6, facing west (behind it: (9,6)); speed 5, defence 12, attack +3, damage 2, reach 1.
+Order (every round): 4 Archer, B Scout 'the quiet' (NOW), 3 Lost Walker, 1 Goblin 1, 2 Goblin 2, A Mara, 5 Goblin 3.
+Turn number 1 (what arena_move and arena_act take as expectTurn): B Scout 'the quiet'.
+Legal moves for B (speed 4): (1,1) cost 2; (2,1) cost 2; (3,1) cost 3 [then in reach: 4]; (4,1) cost 4 [then in reach: 4]; (0,2) cost 1; (1,2) cost 1; (3,2) cost 3 [then in reach: 4]; (4,2) cost 4 [then in reach: 4]; (1,3) cost 1 [then in reach: 4]; (2,3) cost 2 [then in reach: 4]; (3,3) cost 3 [then in reach: 4]; (-1,4) cost 1; (0,4) cost 1; (1,4) cost 2 [then in reach: 4]; (2,4) cost 3 [then in reach: 4]; (3,4) cost 4 [then in reach: 4]; (-1,5) cost 2; (1,5) cost 3 [then in reach: 4]; (2,5) cost 4 [then in reach: 4]; (-2,6) cost 3; (-1,6) cost 3; (0,6) cost 4; (1,6) cost 4 [then in reach: 4]; (-2,7) cost 4; (-1,7) cost 4.
+Actions now (the number is the unit number arena_act takes as target): wait.
+No bonus action open now.
+
+Recent:
+- round 1: The arena began.
+- round 1: Archer moved (9,2) to (6,3).",
+  "key": "cairn-field",
+  "lastText": "The Cairn Field. Round 5 of 20. Lost.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . 5 . 2 . ~ . . # . . #
+r=2 q=-1: # . . # 1 . ~ ~ . . . . #
+r=3 q=-1:  # . . 3 . ~ ~ . # . . . #
+r=4 q=-2: + . . . . . ~ . . . . . +
+r=5 q=-2:  # . # . . . . . . . # . #
+r=6 q=-3: # . . . . o ~ . . . . . #
+r=7 q=-3:  # . . # . . ~ . o . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (alchemist) of person p0; down; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready in 1 turn); Quaff (quaff, bonus, 2 uses left, ready).
+B Scout 'the quiet': hero (ranger); down; speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready in 3 turns); Mark Target (mark, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (3,2), HP 2/6, facing north-west (behind it: (3,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (4,1), HP 4/6, facing west (behind it: (5,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Lost Walker: monster (lost walker: no armour, hits hard, never stops walking); at (2,3), HP 5/11, facing south-west (behind it: (3,2)); speed 3, defence 10, attack +4, damage 4, reach 1.
+4 Archer: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+5 Goblin 3: monster (goblin: fast, weak chaser); at (2,1), HP 2/6, facing east (behind it: (1,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+Order (every round): 4 Archer (gone), B Scout 'the quiet' (gone), 3 Lost Walker, 1 Goblin 1, 2 Goblin 2, A Mara (gone), 5 Goblin 3.
+The heroes lost: every hero is down or gone.
+
+Recent:
+- round 4: Goblin 3 moved (2,4) to (2,1).
+- round 4: Goblin 3 attacks "Scout 'the quiet'" (Ranger): 7 + 3 = 10 vs 12, miss.
+- round 5: Round 5 began.
+- round 5: Scout 'the quiet' used Mark Target on Goblin 3.
+- round 5: Scout 'the quiet' used Volley on (3,2) (radius 1): Goblin 1, Goblin 2, Lost Walker caught.
+- round 5: "Scout 'the quiet'" (Ranger) attacks Goblin 1 with Volley: 19 + 4 = 23 vs 12, hit for 2.
+- round 5: "Scout 'the quiet'" (Ranger) attacks Goblin 2 with Volley: 16 + 4 = 20 vs 12, hit for 2.
+- round 5: "Scout 'the quiet'" (Ranger) attacks Lost Walker with Volley: 20 + 4 = 24 vs 10, critical hit for 4.
+- round 5: Lost Walker waited.
+- round 5: Goblin 1 attacks "Scout 'the quiet'" (Ranger): 11 + 3 = 14 vs 12, hit for 2 (down).
+- round 5: Scout 'the quiet' is down.
+- round 5: The heroes lost: every hero is down or gone.",
+  "legalHash": "a7fbc7f7d044e886",
+  "lineCount": 35,
+  "linesHash": "3c0ec53eb126a448",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 7,
+      "faces": [
+        7,
+        13,
+        10,
+        7,
+        14,
+        19,
+        1,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        0,
+        1,
+        2,
+        2,
+        -1,
+        0,
+        2,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "ability": "mark",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 1,
+    },
+    {
+      "amount": 3,
+      "arenaId": "a1",
+      "damage": 3,
+      "faces": [
+        11,
+      ],
+      "hp": 3,
+      "kind": "arena.roll",
+      "mods": [
+        6,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 1,
+      "versus": 11,
+    },
+    {
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        18,
+      ],
+      "hp": 9,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 0,
+      "unit": 5,
+      "versus": 12,
+    },
+    {
+      "ability": "mark",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 1,
+    },
+    {
+      "ability": "volley",
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        6,
+      ],
+      "hp": 6,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 2,
+      "unit": 1,
+      "versus": 12,
+    },
+  ],
+  "planHash": "f950d50ab124d044",
+  "round": 5,
+  "seed": 790,
+  "size": 2,
+  "status": "lost",
+  "textHashes": [
+    "4d0ecf1de2cc30fb",
+    "606c003bba5ad618",
+    "754185a4cacf2893",
+    "333a6c96a41cb2bf",
+    "38a09afb66ed8cbd",
+    "432a9ca53ae77fd7",
+    "05a8788dead0e9ca",
+    "72832b9e9354b604",
+    "4801a4e818d200bf",
+  ],
+  "turns": 28,
+  "viewHash": "e86db0252bacd167",
+  "viewTextHash": "4801a4e818d200bf",
+  "wordsHash": "8be932c22ff94e4d",
+  "wordsTail": [
+    "Scout 'the quiet' used Volley on (3,2) (radius 1): Goblin 1, Goblin 2, Lost Walker caught.",
+    ""Scout 'the quiet'" (Ranger) attacks Goblin 1 with Volley: 19 + 4 = 23 vs 12, hit for 2.",
+    ""Scout 'the quiet'" (Ranger) attacks Goblin 2 with Volley: 16 + 4 = 20 vs 12, hit for 2.",
+    ""Scout 'the quiet'" (Ranger) attacks Lost Walker with Volley: 20 + 4 = 24 vs 10, critical hit for 4.",
+    "Lost Walker waited.",
+    "Goblin 1 attacks "Scout 'the quiet'" (Ranger): 11 + 3 = 14 vs 12, hit for 2 (down).",
+    "Scout 'the quiet' is down.",
+    "The heroes lost: every hero is down or gone.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on cairn-field, 5 heroes 1`] = `
+{
+  "drawCalls": 127,
+  "drawHash": "862452f4f54a53eb",
+  "entriesHash": "952e895c87402795",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 10,
+        "r": 4,
+      },
+      "n": 2,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 4,
+      },
+      "unit": 5,
+    },
+    {
+      "cost": 4,
+      "from": {
+        "q": 10,
+        "r": 3,
+      },
+      "n": 3,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 4,
+      },
+      "unit": 6,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 8,
+        "r": 7,
+      },
+      "n": 4,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 6,
+      },
+      "unit": 11,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": -1,
+        "r": 4,
+      },
+      "n": 5,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 2,
+        "r": 4,
+      },
+      "unit": 3,
+    },
+    {
+      "ability": "flask",
+      "action": "flask",
+      "center": {
+        "q": 5,
+        "r": 4,
+      },
+      "hit": [
+        5,
+        6,
+      ],
+      "n": 6,
+      "radius": 1,
+      "round": 1,
+      "t": "area",
+      "unit": 3,
+    },
+    {
+      "ability": "flask",
+      "action": "flask",
+      "amount": 2,
+      "damage": 2,
+      "face": 17,
+      "hp": 4,
+      "mod": 4,
+      "n": 7,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 5,
+      "unit": 3,
+      "versus": 12,
+    },
+    {
+      "ability": "flask",
+      "action": "flask",
+      "amount": 2,
+      "damage": 2,
+      "face": 8,
+      "hp": 4,
+      "mod": 4,
+      "n": 8,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 6,
+      "unit": 3,
+      "versus": 12,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 9,
+        "r": 2,
+      },
+      "n": 9,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 3,
+      },
+      "unit": 8,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 9,
+        "r": 5,
+      },
+      "n": 10,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 7,
+        "r": 6,
+      },
+      "unit": 7,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 8,
+        "r": 6,
+      },
+      "n": 11,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 6,
+      },
+      "unit": 9,
+    },
+    {
+      "cost": 1,
+      "from": {
+        "q": 7,
+        "r": 7,
+      },
+      "n": 12,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 7,
+      },
+      "unit": 13,
+    },
+    {
+      "ability": "mark",
+      "action": "bonus:mark",
+      "n": 13,
+      "round": 1,
+      "t": "ability",
+      "target": 5,
+      "unit": 4,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "center": {
+        "q": 5,
+        "r": 4,
+      },
+      "hit": [
+        5,
+        6,
+        8,
+      ],
+      "n": 14,
+      "radius": 1,
+      "round": 1,
+      "t": "area",
+      "unit": 4,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "amount": 2,
+      "damage": 2,
+      "face": 12,
+      "hp": 2,
+      "mod": 6,
+      "n": 15,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 5,
+      "unit": 4,
+      "versus": 12,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "amount": 0,
+      "face": 7,
+      "hp": 4,
+      "mod": 4,
+      "n": 16,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 6,
+      "unit": 4,
+      "versus": 12,
+    },
+  ],
+  "entryCount": 224,
+  "firstText": "The Cairn Field. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . . ~ . . # 6 8 #
+r=2 q=-1: # . . # . . ~ ~ . . 4 . #
+r=3 q=-1:  # B . . . ~ ~ . # . . . #
+r=4 q=-2: A D E . . . ~ 1 2 . . . +
+r=5 q=-2:  # C # . . . . . . . # 3 #
+r=6 q=-3: # . . . . o ~ . . 7 . 5 #
+r=7 q=-3:  # . . # . . ~ . o . 9 . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (rogue) of person p0, YOU; at (-2,4), HP 12/12; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).
+B Scout 'the quiet': hero (wizard); at (0,3), HP 10/10; speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready); Blink (blink, bonus, ready).
+C Bo line: hero (cleric) of person p2; at (-1,5), HP 14/14; speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready).
+D Sol: hero (alchemist); at (-1,4), HP 11/11; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready); Quaff (quaff, bonus, 2 uses left, ready).
+E Pip evil: hero (ranger) of person p4; at (0,4), HP 12/12; speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready); Mark Target (mark, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (5,4), HP 6/6, facing west (behind it: (6,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (6,4), HP 6/6, facing west (behind it: (7,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Ogre 1: monster (ogre: slow, hard bruiser); at (9,5), HP 14/14, facing west (behind it: (10,5)); speed 2, defence 12, attack +4, damage 4, reach 1.
+4 Lost Walker 1: monster (lost walker: no armour, hits hard, never stops walking); at (9,2), HP 11/11, facing west (behind it: (10,2)); speed 3, defence 10, attack +4, damage 4, reach 1.
+5 Lost Walker 2: monster (lost walker: no armour, hits hard, never stops walking); at (8,6), HP 11/11, facing west (behind it: (9,6)); speed 3, defence 10, attack +4, damage 4, reach 1.
+6 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (10,1), HP 6/6, facing west (behind it: (11,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (6,6), HP 6/6, facing north-west (behind it: (6,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Ogre 2: monster (ogre: slow, hard bruiser); at (11,1), HP 14/14, facing west (behind it: (12,1)); speed 2, defence 12, attack +4, damage 4, reach 1.
+9 Ogre 3: monster (ogre: slow, hard bruiser); at (7,7), HP 14/14, facing west (behind it: (8,7)); speed 2, defence 12, attack +4, damage 4, reach 1.
+Order (every round): 1 Goblin 1, 2 Goblin 2, 7 Archer 2, D Sol (NOW), 4 Lost Walker 1, 3 Ogre 1, 5 Lost Walker 2, 9 Ogre 3, E Pip evil, B Scout 'the quiet', 6 Archer 1, A Mara, C Bo line, 8 Ogre 2.
+Turn number 1 (what arena_move and arena_act take as expectTurn): D Sol.
+Legal moves for D (speed 3): (1,1) cost 3; (2,1) cost 3; (0,2) cost 2; (1,2) cost 2; (1,3) cost 2; (2,3) cost 3; (1,4) cost 2; (2,4) cost 3 [then in reach: 1]; (1,5) cost 3; (-2,6) cost 2; (-1,6) cost 2; (0,6) cost 3; (-2,7) cost 3; (-1,7) cost 3.
+Actions now (the number is the unit number arena_act takes as target): flask 0 (Fire Flask centred on A Mara, 1 hexes away; radius 1, would catch A Mara (a hero), D Sol (a hero)); flask 1 (Fire Flask centred on B Scout 'the quiet', 1 hexes away; radius 1, would catch B Scout 'the quiet' (a hero), D Sol (a hero), E Pip evil (a hero)); flask 2 (Fire Flask centred on C Bo line, 1 hexes away; radius 1, would catch C Bo line (a hero), D Sol (a hero), E Pip evil (a hero)); flask 3 (Fire Flask centred on yourself; radius 1, would catch A Mara (a hero), B Scout 'the quiet' (a hero), C Bo line (a hero), D Sol (a hero), E Pip evil (a hero)); flask 4 (Fire Flask centred on E Pip evil, 1 hexes away; radius 1, would catch B Scout 'the quiet' (a hero), C Bo line (a hero), D Sol (a hero), E Pip evil (a hero)); elixir 0 (Elixir on A Mara, 1 hexes away); elixir 1 (Elixir on B Scout 'the quiet', 1 hexes away); elixir 2 (Elixir on C Bo line, 1 hexes away); elixir 3 (Elixir on yourself); elixir 4 (Elixir on E Pip evil, 1 hexes away); wait.
+No bonus action open now.
+
+Recent:
+- round 1: The arena began.
+- round 1: Goblin 1 moved (10,4) to (5,4).
+- round 1: Goblin 2 moved (10,3) to (6,4).
+- round 1: Archer 2 moved (8,7) to (6,6).",
+  "key": "cairn-field",
+  "lastText": "The Cairn Field. Round 17 of 20. Lost.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . . ~ . . # . . #
+r=2 q=-1: # . . # . 3 ~ ~ . . . . #
+r=3 q=-1:  # . . . . ~ ~ . # . . . #
+r=4 q=-2: + . . . . . ~ . . . . . +
+r=5 q=-2:  # . # . . . . . . . # . #
+r=6 q=-3: # . . . . o ~ . . . . . #
+r=7 q=-3:  # . . # . . ~ . o . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (rogue) of person p0; down; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready in 4 turns); Dash (dash, bonus, ready).
+B Scout 'the quiet': hero (wizard); down; speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready in 3 turns); Frost Ray (frost, action, ready); Blink (blink, bonus, ready in 2 turns).
+C Bo line: hero (cleric) of person p2; down; speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready in 1 turn).
+D Sol: hero (alchemist); down; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready in 1 turn); Quaff (quaff, bonus, 0 uses left).
+E Pip evil: hero (ranger) of person p4; down; speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready); Mark Target (mark, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Ogre 1: monster (ogre: slow, hard bruiser); at (4,2), HP 8/14, facing north-west (behind it: (4,3)); speed 2, defence 12, attack +4, damage 4, reach 1.
+4 Lost Walker 1: monster (lost walker: no armour, hits hard, never stops walking); down; speed 3, defence 10, attack +4, damage 4, reach 1.
+5 Lost Walker 2: monster (lost walker: no armour, hits hard, never stops walking); down; speed 3, defence 10, attack +4, damage 4, reach 1.
+6 Archer 1: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Archer 2: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Ogre 2: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+9 Ogre 3: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+Order (every round): 1 Goblin 1 (gone), 2 Goblin 2 (gone), 7 Archer 2 (gone), D Sol (gone), 4 Lost Walker 1 (gone), 3 Ogre 1, 5 Lost Walker 2 (gone), 9 Ogre 3 (gone), E Pip evil (gone), B Scout 'the quiet' (gone), 6 Archer 1 (gone), A Mara (gone), C Bo line (gone), 8 Ogre 2 (gone).
+The heroes lost: every hero is down or gone.
+
+Recent:
+- round 15: Pip evil used Mark Target on Archer 2.
+- round 15: "Pip evil" (Ranger) attacks Archer 2: 10 + 6 = 16 vs 11, hit for 3.
+- round 16: Round 16 began.
+- round 16: Archer 2 attacks "Pip evil" (Ranger): 12 + 3 = 15 vs 12, hit for 2.
+- round 16: Ogre 1 attacks "Pip evil" (Ranger): 5 + 4 = 9 vs 12, miss.
+- round 16: Pip evil used Mark Target on Archer 2.
+- round 16: "Pip evil" (Ranger) attacks Archer 2: 18 + 6 = 24 vs 11, hit for 3 (down).
+- round 16: Archer 2 is down.
+- round 17: Round 17 began.
+- round 17: Ogre 1 attacks "Pip evil" (Ranger): 18 + 4 = 22 vs 12, hit for 4 (it had 3: down).
+- round 17: Pip evil is down.
+- round 17: The heroes lost: every hero is down or gone.",
+  "legalHash": "bdb2699f277d4672",
+  "lineCount": 135,
+  "linesHash": "bd39139efde1f7b9",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 14,
+      "faces": [
+        1,
+        6,
+        3,
+        17,
+        6,
+        18,
+        16,
+        16,
+        16,
+        12,
+        6,
+        18,
+        1,
+        11,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        3,
+        0,
+        0,
+        0,
+        1,
+        2,
+        2,
+        -2,
+        -1,
+        -1,
+        0,
+        0,
+        -2,
+        -2,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "ability": "flask",
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        17,
+      ],
+      "hp": 4,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 3,
+      "versus": 12,
+    },
+    {
+      "ability": "flask",
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        8,
+      ],
+      "hp": 4,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 6,
+      "unit": 3,
+      "versus": 12,
+    },
+    {
+      "ability": "mark",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 4,
+    },
+    {
+      "ability": "volley",
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        12,
+      ],
+      "hp": 2,
+      "kind": "arena.roll",
+      "mods": [
+        6,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 4,
+      "versus": 12,
+    },
+    {
+      "ability": "volley",
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        7,
+      ],
+      "hp": 4,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 6,
+      "unit": 4,
+      "versus": 12,
+    },
+  ],
+  "planHash": "25b0041bbca03ac9",
+  "round": 17,
+  "seed": 4243,
+  "size": 5,
+  "status": "lost",
+  "textHashes": [
+    "91ca30b09045ce3e",
+    "3ab441c87bb7a145",
+    "acd28c14e559fa9e",
+    "75ad6368368bf0db",
+    "4971e5c4ff595c80",
+    "0582179681454572",
+    "4077380756550a4d",
+    "117583a39fcd4c84",
+    "d4fe4682252f2f70",
+    "6e30c29d7f83c7b5",
+    "c33acea7e90c424e",
+    "ab2c89c2bb7978e9",
+    "1fbdb30c7bef14cf",
+    "32773afbdb5bff9c",
+    "bac97c9f74b911ed",
+    "f3a7593c2a8017a6",
+    "04c482521fa60ddf",
+    "35f9ca226cfe4eb7",
+    "7a2661350bf503f5",
+    "65c8a8f8cafcefde",
+    "f1f7398aa77a4543",
+    "c98b58e6a6354f45",
+    "d713abb114ab9019",
+    "cfe466e7dc7be8b9",
+    "e17bb643eb8da378",
+    "3548d41174ca99fe",
+    "48d4134d14cf6aaf",
+    "8fec8f4810ac75db",
+    "8ed41af45f623a61",
+    "3870ad3d16aabd04",
+    "0a6165f5f55cadde",
+    "87c2d448f4c6e558",
+    "c52e153f67bf5f38",
+    "ea4d049a6d6c170a",
+    "1d820042aae8b302",
+    "b80f53d4ab7685b8",
+    "89fdc2aeb4ea8880",
+    "8b1ec3b933ca3dc7",
+    "99a70630e00c7256",
+    "64b18e9fa94385b0",
+    "d424e66296b4469c",
+    "9a0d462060781979",
+    "c1979850163740cc",
+    "45c2a3c7483c3c4a",
+    "1e642c3447cb6ca3",
+    "6869a71c999263de",
+  ],
+  "turns": 117,
+  "viewHash": "3d4a75081d1739cf",
+  "viewTextHash": "6869a71c999263de",
+  "wordsHash": "7396e0be58affff0",
+  "wordsTail": [
+    "Ogre 1 attacks "Pip evil" (Ranger): 5 + 4 = 9 vs 12, miss.",
+    "Pip evil used Mark Target on Archer 2.",
+    ""Pip evil" (Ranger) attacks Archer 2: 18 + 6 = 24 vs 11, hit for 3 (down).",
+    "Archer 2 is down.",
+    "Round 17 began.",
+    "Ogre 1 attacks "Pip evil" (Ranger): 18 + 4 = 22 vs 12, hit for 4 (it had 3: down).",
+    "Pip evil is down.",
+    "The heroes lost: every hero is down or gone.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on flooded-hall, 1 heroes 1`] = `
+{
+  "drawCalls": 45,
+  "drawHash": "466ee738ac8f4fe5",
+  "entriesHash": "1cd599eaaeb80ad0",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 0,
+        "r": 3,
+      },
+      "n": 2,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 2,
+        "r": 2,
+      },
+      "unit": 0,
+    },
+    {
+      "action": "wait",
+      "n": 3,
+      "round": 1,
+      "t": "wait",
+      "unit": 0,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 6,
+        "r": 4,
+      },
+      "n": 4,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 2,
+      },
+      "unit": 2,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 7,
+        "r": 2,
+      },
+      "n": 5,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 1,
+      },
+      "unit": 1,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 8,
+        "r": 3,
+      },
+      "n": 6,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 3,
+      },
+      "unit": 3,
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 2,
+      "face": 13,
+      "hp": 12,
+      "mod": 3,
+      "n": 7,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 0,
+      "unit": 3,
+      "versus": 14,
+    },
+    {
+      "n": 8,
+      "round": 2,
+      "t": "round",
+    },
+    {
+      "cost": 1,
+      "from": {
+        "q": 2,
+        "r": 2,
+      },
+      "n": 9,
+      "round": 2,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 1,
+      },
+      "unit": 0,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 8,
+      "hp": 6,
+      "mod": 3,
+      "n": 10,
+      "outcome": "miss",
+      "round": 2,
+      "t": "attack",
+      "target": 1,
+      "unit": 0,
+      "versus": 12,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 4,
+        "r": 2,
+      },
+      "n": 11,
+      "round": 2,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 2,
+      },
+      "unit": 2,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 6,
+      "hp": 12,
+      "mod": 3,
+      "n": 12,
+      "outcome": "miss",
+      "round": 2,
+      "t": "attack",
+      "target": 0,
+      "unit": 2,
+      "versus": 14,
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 2,
+      "face": 15,
+      "hp": 10,
+      "mod": 3,
+      "n": 13,
+      "outcome": "hit",
+      "round": 2,
+      "t": "attack",
+      "target": 0,
+      "unit": 1,
+      "versus": 14,
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 2,
+      "face": 13,
+      "hp": 8,
+      "mod": 3,
+      "n": 14,
+      "outcome": "hit",
+      "round": 2,
+      "t": "attack",
+      "target": 0,
+      "unit": 3,
+      "versus": 14,
+    },
+    {
+      "n": 15,
+      "round": 3,
+      "t": "round",
+    },
+    {
+      "action": "attack",
+      "amount": 3,
+      "damage": 3,
+      "face": 16,
+      "hp": 3,
+      "mod": 3,
+      "n": 16,
+      "outcome": "hit",
+      "round": 3,
+      "t": "attack",
+      "target": 1,
+      "unit": 0,
+      "versus": 12,
+    },
+  ],
+  "entryCount": 69,
+  "firstText": "The Flooded Hall. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # #
+r=1 q=0:   # . . . . # . . . . #
+r=2 q=-1: # . . . ~ ~ . . 1 . #
+r=3 q=-1:  + A . ~ ~ o ~ . . 3 +
+r=4 q=-2: # . . . ~ ~ ~ . 2 . #
+r=5 q=-2:  # . # . . ~ . . # . #
+r=6 q=-3: # . . . . . . . . . #
+r=7 q=-3:  # . . . # . . . . . #
+r=8 q=-4: # # # # # # # # # # #
+
+Units:
+A Mara: hero (cleric) of person p0, YOU; at (0,3), HP 14/14; speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (7,2), HP 6/6, facing west (behind it: (8,2)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (6,4), HP 6/6, facing west (behind it: (7,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Archer: monster (archer: shoots from 5 hexes away with sight); at (8,3), HP 6/6, facing west (behind it: (9,3)); speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): A Mara (NOW), 2 Goblin 2, 1 Goblin 1, 3 Archer.
+Turn number 1 (what arena_move and arena_act take as expectTurn): A Mara.
+Legal moves for A (speed 3): (1,1) cost 2; (2,1) cost 2; (3,1) cost 3; (0,2) cost 1; (1,2) cost 1; (2,2) cost 2; (-1,3) cost 1; (1,3) cost 1; (2,3) cost 3; (-1,4) cost 1; (0,4) cost 1; (1,4) cost 2; (-1,5) cost 2; (1,5) cost 3; (-2,6) cost 3; (-1,6) cost 3.
+Actions now (the number is the unit number arena_act takes as target): wait.
+No bonus action open now.
+
+Recent:
+- round 1: The arena began.",
+  "key": "flooded-hall",
+  "lastText": "The Flooded Hall. Round 14 of 20. Won.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # #
+r=1 q=0:   # . . . . # . . . . #
+r=2 q=-1: # . . . ~ ~ . A . . #
+r=3 q=-1:  + . . ~ ~ o ~ . . . +
+r=4 q=-2: # . . . ~ ~ ~ . . . #
+r=5 q=-2:  # . # . . ~ . . # . #
+r=6 q=-3: # . . . . . . . . . #
+r=7 q=-3:  # . . . # . . . . . #
+r=8 q=-4: # # # # # # # # # # #
+
+Units:
+A Mara: hero (cleric) of person p0; at (6,2), HP 8/14, facing south-east (behind it: (6,1)); speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Archer: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): A Mara, 2 Goblin 2 (gone), 1 Goblin 1 (gone), 3 Archer (gone).
+The heroes won: every monster is down.
+
+Recent:
+- round 12: Round 12 began.
+- round 12: Mara moved (3,1) to (4,2).
+- round 12: Mara waited.
+- round 12: Archer attacks "Mara" (Cleric): 19 + 3 = 22 vs 14, hit for 2.
+- round 13: Round 13 began.
+- round 13: Mara moved (4,2) to (6,2).
+- round 13: "Mara" (Cleric) attacks Archer: 13 + 3 = 16 vs 11, hit for 3.
+- round 13: Archer attacks "Mara" (Cleric): 3 + 3 = 6 vs 14, miss.
+- round 14: Round 14 began.
+- round 14: "Mara" (Cleric) attacks Archer: 16 + 3 = 19 vs 11, hit for 3 (down).
+- round 14: Archer is down.
+- round 14: The heroes won: every monster is down.",
+  "legalHash": "36cf33f2864e1934",
+  "lineCount": 44,
+  "linesHash": "f33f1076b5898cf4",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 4,
+      "faces": [
+        14,
+        1,
+        4,
+        3,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        0,
+        2,
+        2,
+        0,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        13,
+      ],
+      "hp": 12,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 0,
+      "unit": 3,
+      "versus": 14,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        8,
+      ],
+      "hp": 6,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 1,
+      "unit": 0,
+      "versus": 12,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        6,
+      ],
+      "hp": 12,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 0,
+      "unit": 2,
+      "versus": 14,
+    },
+    {
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        15,
+      ],
+      "hp": 10,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 0,
+      "unit": 1,
+      "versus": 14,
+    },
+    {
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        13,
+      ],
+      "hp": 8,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 0,
+      "unit": 3,
+      "versus": 14,
+    },
+  ],
+  "planHash": "7419f4987190be1c",
+  "round": 14,
+  "seed": 777,
+  "size": 1,
+  "status": "won",
+  "textHashes": [
+    "8bb576e72cf34aa7",
+    "a386e19cb1bd1251",
+    "dfa9a194f233aaf4",
+    "b2f5a0bda2f68c0d",
+    "dadddd3c550a4951",
+    "667d391ca9de6929",
+    "503fd31dc0461f3d",
+    "804482d85a789c8a",
+    "e7068e80cc6ab582",
+    "a0bb9bfd3805e47d",
+    "d31b40816afd3e05",
+    "3e8c0d5c94334628",
+    "1d8342d80c054e29",
+    "79f5d7a2ad6cd009",
+    "a5266fa65917f243",
+  ],
+  "turns": 40,
+  "viewHash": "39dc9b82b6dec7fe",
+  "viewTextHash": "a5266fa65917f243",
+  "wordsHash": "b3e224c3d3162903",
+  "wordsTail": [
+    "Round 13 began.",
+    "Mara moved (4,2) to (6,2).",
+    ""Mara" (Cleric) attacks Archer: 13 + 3 = 16 vs 11, hit for 3.",
+    "Archer attacks "Mara" (Cleric): 3 + 3 = 6 vs 14, miss.",
+    "Round 14 began.",
+    ""Mara" (Cleric) attacks Archer: 16 + 3 = 19 vs 11, hit for 3 (down).",
+    "Archer is down.",
+    "The heroes won: every monster is down.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on flooded-hall, 5 heroes 1`] = `
+{
+  "drawCalls": 106,
+  "drawHash": "4afaba12df160915",
+  "entriesHash": "baf2104803e6d584",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 4,
+        "r": 7,
+      },
+      "n": 2,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 2,
+        "r": 7,
+      },
+      "unit": 13,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 7,
+      "hp": 14,
+      "mod": 3,
+      "n": 3,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 3,
+      "unit": 13,
+      "versus": 14,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": -1,
+        "r": 4,
+      },
+      "n": 4,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 1,
+        "r": 4,
+      },
+      "unit": 2,
+    },
+    {
+      "ability": "frost",
+      "action": "frost",
+      "amount": 2,
+      "damage": 2,
+      "face": 16,
+      "hp": 4,
+      "mod": 5,
+      "n": 5,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 13,
+      "unit": 2,
+      "versus": 11,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 6,
+        "r": 7,
+      },
+      "n": 6,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 7,
+      },
+      "unit": 11,
+    },
+    {
+      "action": "attack",
+      "amount": 2,
+      "damage": 2,
+      "face": 18,
+      "hp": 8,
+      "mod": 3,
+      "n": 7,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 2,
+      "unit": 11,
+      "versus": 11,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 9,
+        "r": 1,
+      },
+      "n": 8,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 1,
+      },
+      "unit": 10,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 5,
+      "hp": 8,
+      "mod": 3,
+      "n": 9,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 2,
+      "unit": 10,
+      "versus": 11,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 1,
+        "r": 2,
+      },
+      "n": 10,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 1,
+        "r": 5,
+      },
+      "unit": 4,
+    },
+    {
+      "ability": "flask",
+      "action": "flask",
+      "center": {
+        "q": 2,
+        "r": 7,
+      },
+      "hit": [
+        11,
+        13,
+      ],
+      "n": 11,
+      "radius": 1,
+      "round": 1,
+      "t": "area",
+      "unit": 4,
+    },
+    {
+      "ability": "flask",
+      "action": "flask",
+      "amount": 2,
+      "damage": 2,
+      "face": 13,
+      "hp": 4,
+      "mod": 4,
+      "n": 12,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 11,
+      "unit": 4,
+      "versus": 11,
+    },
+    {
+      "ability": "flask",
+      "action": "flask",
+      "amount": 0,
+      "face": 3,
+      "hp": 4,
+      "mod": 4,
+      "n": 13,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 13,
+      "unit": 4,
+      "versus": 11,
+    },
+    {
+      "cost": 1,
+      "from": {
+        "q": 7,
+        "r": 1,
+      },
+      "n": 14,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 2,
+      },
+      "unit": 12,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 4,
+      "hp": 8,
+      "mod": 3,
+      "n": 15,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 2,
+      "unit": 12,
+      "versus": 11,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 0,
+        "r": 3,
+      },
+      "n": 16,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 1,
+      },
+      "unit": 0,
+    },
+  ],
+  "entryCount": 164,
+  "firstText": "The Flooded Hall. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # #
+r=1 q=0:   # . . . . # . 8 . 6 #
+r=2 q=-1: # B E . ~ ~ . . 1 . #
+r=3 q=-1:  + A D ~ ~ o ~ . . 3 +
+r=4 q=-2: # C . . ~ ~ ~ . 2 . #
+r=5 q=-2:  # . # . . ~ . . # . #
+r=6 q=-3: # . . . . . . . 5 4 #
+r=7 q=-3:  # . . . # 9 . . . 7 #
+r=8 q=-4: # # # # # # # # # # #
+
+Units:
+A Mara: hero (knight) of person p0, YOU; at (0,3), HP 18/18; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+B Scout 'the quiet': hero (rogue); at (0,2), HP 12/12; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).
+C Bo line: hero (wizard) of person p2; at (-1,4), HP 10/10; speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready); Blink (blink, bonus, ready).
+D Sol: hero (cleric); at (1,3), HP 14/14; speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready).
+E Pip evil: hero (alchemist) of person p4; at (1,2), HP 11/11; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready); Quaff (quaff, bonus, 2 uses left, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (7,2), HP 6/6, facing west (behind it: (8,2)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (6,4), HP 6/6, facing west (behind it: (7,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Ogre 1: monster (ogre: slow, hard bruiser); at (8,3), HP 14/14, facing west (behind it: (9,3)); speed 2, defence 12, attack +4, damage 4, reach 1.
+4 Ogre 2: monster (ogre: slow, hard bruiser); at (6,6), HP 14/14, facing west (behind it: (7,6)); speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Ogre 3: monster (ogre: slow, hard bruiser); at (5,6), HP 14/14, facing west (behind it: (6,6)); speed 2, defence 12, attack +4, damage 4, reach 1.
+6 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (9,1), HP 6/6, facing west (behind it: (10,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (6,7), HP 6/6, facing west (behind it: (7,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Archer 3: monster (archer: shoots from 5 hexes away with sight); at (7,1), HP 6/6, facing west (behind it: (8,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+9 Archer 4: monster (archer: shoots from 5 hexes away with sight); at (2,7), HP 6/6, facing north-west (behind it: (2,8)); speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): 9 Archer 4, C Bo line (NOW), 7 Archer 2, 6 Archer 1, E Pip evil, 8 Archer 3, A Mara, D Sol, 5 Ogre 3, B Scout 'the quiet', 1 Goblin 1, 2 Goblin 2, 3 Ogre 1, 4 Ogre 2.
+Turn number 1 (what arena_move and arena_act take as expectTurn): C Bo line.
+Legal moves for C (speed 3): (1,1) cost 3; (2,1) cost 3; (2,2) cost 3; (-1,3) cost 1; (0,4) cost 1; (1,4) cost 2 [then in reach: 9]; (-1,5) cost 1; (1,5) cost 3 [then in reach: 9]; (-2,6) cost 2; (-1,6) cost 2; (0,6) cost 3; (-2,7) cost 3; (-1,7) cost 3.
+Actions now (the number is the unit number arena_act takes as target): wait.
+Bonus now (arena_act with one of these does not end your turn): blink (Blink).
+
+Recent:
+- round 1: The arena began.
+- round 1: Archer 4 moved (4,7) to (2,7).
+- round 1: Archer 4 attacks "Sol" (Cleric): 7 + 3 = 10 vs 14, miss.",
+  "key": "flooded-hall",
+  "lastText": "The Flooded Hall. Round 11 of 20. Lost.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # #
+r=1 q=0:   # . . . . # 6 . . . #
+r=2 q=-1: # . . . ~ 5 . 8 . . #
+r=3 q=-1:  + . . ~ 4 o 3 . . . +
+r=4 q=-2: # . . . ~ ~ ~ . . . #
+r=5 q=-2:  # . # . . ~ . . # . #
+r=6 q=-3: # . . . . . . . . . #
+r=7 q=-3:  # . . . # . . . . . #
+r=8 q=-4: # # # # # # # # # # #
+
+Units:
+A Mara: hero (knight) of person p0; down; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready in 5 turns); Intercept (intercept, action, ready in 2 turns); Second Wind (secondwind, bonus, 1 use left, ready).
+B Scout 'the quiet': hero (rogue); down; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready in 4 turns); Dash (dash, bonus, ready).
+C Bo line: hero (wizard) of person p2; down; speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready in 3 turns); Frost Ray (frost, action, ready in 1 turn); Blink (blink, bonus, ready).
+D Sol: hero (cleric); down; speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready in 2 turns); Healing Circle (circle, action, ready).
+E Pip evil: hero (alchemist) of person p4; down; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready); Quaff (quaff, bonus, 1 use left, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Ogre 1: monster (ogre: slow, hard bruiser); at (5,3), HP 9/14, facing north-west (behind it: (5,4)); speed 2, defence 12, attack +4, damage 4, reach 1.
+4 Ogre 2: monster (ogre: slow, hard bruiser); at (3,3), HP 7/14, facing north-east (behind it: (2,4)); speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Ogre 3: monster (ogre: slow, hard bruiser); at (4,2), HP 9/14, facing east (behind it: (3,2)); speed 2, defence 12, attack +4, damage 4, reach 1.
+6 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (6,1), HP 6/6, facing south-west (behind it: (7,0)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Archer 2: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+8 Archer 3: monster (archer: shoots from 5 hexes away with sight); at (6,2), HP 3/6, facing west (behind it: (7,2)); speed 3, defence 11, attack +3, damage 2, reach 5.
+9 Archer 4: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): 9 Archer 4 (gone), C Bo line (gone), 7 Archer 2 (gone), 6 Archer 1, E Pip evil (gone), 8 Archer 3, A Mara (gone), D Sol (gone), 5 Ogre 3, B Scout 'the quiet' (gone), 1 Goblin 1 (gone), 2 Goblin 2 (gone), 3 Ogre 1, 4 Ogre 2.
+The heroes lost: every hero is down or gone.
+
+Recent:
+- round 10: Archer 3 attacks "Sol" (Cleric): 15 + 3 = 18 vs 14, hit for 2.
+- round 10: "Sol" (Cleric) heals itself with Healing Word: 1 + 0 = 1, now 5 HP.
+- round 10: "Sol" (Cleric) heals itself: 5 + 2 = 7, now 12 HP.
+- round 10: Ogre 3 moved (3,2) to (4,2).
+- round 10: Ogre 3 attacks "Sol" (Cleric): 17 + 4 = 21 vs 14, hit for 4.
+- round 10: Ogre 1 attacks "Sol" (Cleric): 18 + 4 = 22 vs 14, hit for 4.
+- round 10: Ogre 2 waited.
+- round 11: Round 11 began.
+- round 11: Archer 1 attacks "Sol" (Cleric): 14 + 3 = 17 vs 14, hit for 2.
+- round 11: Archer 3 attacks "Sol" (Cleric): 11 + 3 = 14 vs 14, hit for 2 (down).
+- round 11: Sol is down.
+- round 11: The heroes lost: every hero is down or gone.",
+  "legalHash": "c07e42d0651b24cb",
+  "lineCount": 99,
+  "linesHash": "4c8654c2451499b7",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 14,
+      "faces": [
+        11,
+        6,
+        19,
+        11,
+        14,
+        6,
+        6,
+        9,
+        7,
+        12,
+        15,
+        16,
+        13,
+        20,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        0,
+        3,
+        0,
+        0,
+        0,
+        2,
+        2,
+        -2,
+        -2,
+        -2,
+        0,
+        0,
+        0,
+        0,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        7,
+      ],
+      "hp": 14,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 3,
+      "unit": 13,
+      "versus": 14,
+    },
+    {
+      "ability": "frost",
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        16,
+      ],
+      "hp": 4,
+      "kind": "arena.roll",
+      "mods": [
+        5,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 13,
+      "unit": 2,
+      "versus": 11,
+    },
+    {
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        18,
+      ],
+      "hp": 8,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 2,
+      "unit": 11,
+      "versus": 11,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        5,
+      ],
+      "hp": 8,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 2,
+      "unit": 10,
+      "versus": 11,
+    },
+    {
+      "ability": "flask",
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        13,
+      ],
+      "hp": 4,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 11,
+      "unit": 4,
+      "versus": 11,
+    },
+  ],
+  "planHash": "bde85e453abd3e39",
+  "round": 11,
+  "seed": 4242,
+  "size": 5,
+  "status": "lost",
+  "textHashes": [
+    "03823306823810c5",
+    "636068050ae09b48",
+    "da8ff91f6723a8cb",
+    "432d1b6466362af9",
+    "26832d93f5616d5d",
+    "2160626575236d92",
+    "a958d755801b853d",
+    "86d0ab726bc322cb",
+    "1b89eff4a26029ed",
+    "07119ac54364a9a8",
+    "10c73c770ae8ae81",
+    "357447f4ec0c7ce9",
+    "ca61ba77eda3a485",
+    "60bf0ac1f046f24e",
+    "65157c3013de3a52",
+    "b97507aba03a574c",
+    "86da9fbf13e13c62",
+    "8b1602ea4106da39",
+    "23ade771824d97a4",
+    "25fcaccd53ff8a1f",
+    "a0c202b6016a1ee4",
+    "48562c75db528b6b",
+    "6cfc2d3ab6e72f38",
+    "1b270527786172ab",
+    "e7f1cbd4d4a18e3a",
+    "2b3821127b8abe20",
+    "b2f7cfea72731031",
+    "7d34a48753426d28",
+    "36ddd7da12f03786",
+    "9cae97f7253428d9",
+    "85adbb65df1024d2",
+  ],
+  "turns": 90,
+  "viewHash": "55b7355fdf18dfd7",
+  "viewTextHash": "85adbb65df1024d2",
+  "wordsHash": "344865d4b5569441",
+  "wordsTail": [
+    "Ogre 3 attacks "Sol" (Cleric): 17 + 4 = 21 vs 14, hit for 4.",
+    "Ogre 1 attacks "Sol" (Cleric): 18 + 4 = 22 vs 14, hit for 4.",
+    "Ogre 2 waited.",
+    "Round 11 began.",
+    "Archer 1 attacks "Sol" (Cleric): 14 + 3 = 17 vs 14, hit for 2.",
+    "Archer 3 attacks "Sol" (Cleric): 11 + 3 = 14 vs 14, hit for 2 (down).",
+    "Sol is down.",
+    "The heroes lost: every hero is down or gone.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on last-stop, 3 heroes 1`] = `
+{
+  "drawCalls": 58,
+  "drawHash": "8d42ef11a10a9e8c",
+  "entriesHash": "fe07ba1a106458c1",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 6,
+        "r": 7,
+      },
+      "n": 2,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 6,
+      },
+      "unit": 7,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 5,
+        "r": 4,
+      },
+      "n": 3,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 1,
+        "r": 6,
+      },
+      "unit": 4,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": 8,
+        "r": 2,
+      },
+      "n": 4,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 4,
+        "r": 2,
+      },
+      "unit": 9,
+    },
+    {
+      "ability": "mark",
+      "action": "bonus:mark",
+      "n": 5,
+      "round": 1,
+      "t": "ability",
+      "target": 3,
+      "unit": 0,
+    },
+    {
+      "ability": "pin",
+      "action": "pin",
+      "amount": 1,
+      "damage": 1,
+      "face": 15,
+      "hp": 5,
+      "mod": 4,
+      "n": 6,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 4,
+      "unit": 0,
+      "versus": 12,
+    },
+    {
+      "ability": "dash",
+      "action": "bonus:dash",
+      "n": 7,
+      "round": 1,
+      "t": "ability",
+      "unit": 2,
+    },
+    {
+      "cost": 5,
+      "from": {
+        "q": -2,
+        "r": 7,
+      },
+      "how": "dash",
+      "n": 8,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 1,
+        "r": 2,
+      },
+      "unit": 2,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 1,
+        "r": 2,
+      },
+      "n": 9,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 3,
+        "r": 2,
+      },
+      "unit": 2,
+    },
+    {
+      "action": "attack",
+      "amount": 6,
+      "behind": true,
+      "damage": 8,
+      "face": 9,
+      "hp": 0,
+      "mod": 7,
+      "n": 10,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 3,
+      "unit": 2,
+      "versus": 12,
+    },
+    {
+      "n": 11,
+      "round": 1,
+      "t": "down",
+      "unit": 3,
+    },
+    {
+      "cost": 1,
+      "from": {
+        "q": -1,
+        "r": 6,
+      },
+      "n": 12,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 0,
+        "r": 6,
+      },
+      "unit": 1,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 2,
+      "hp": 5,
+      "mod": 4,
+      "n": 13,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 4,
+      "unit": 1,
+      "versus": 12,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 9,
+        "r": 4,
+      },
+      "n": 14,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 8,
+        "r": 2,
+      },
+      "unit": 8,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 4,
+        "r": 4,
+      },
+      "n": 15,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 2,
+      },
+      "unit": 6,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 5,
+      "hp": 12,
+      "mod": 3,
+      "n": 16,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 2,
+      "unit": 5,
+      "versus": 13,
+    },
+  ],
+  "entryCount": 94,
+  "firstText": "The Last Stop at Elsewhere. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . # . 3 . . . . #
+r=2 q=-1: # . . 1 . 7 . . # . . . #
+r=3 q=-1:  # . . o o o . o o o . . #
+r=4 q=-2: # . . o . . 4 . . o . 6 #
+r=5 q=-2:  # . . o o o . o o o . . #
+r=6 q=-3: # A B . 2 . 5 . + . . . #
+r=7 q=-3:  # C . . # ~ ~ ~ . . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (ranger) of person p0, YOU; at (-2,6), HP 12/12; speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready); Mark Target (mark, bonus, ready).
+B Scout 'the quiet': hero (knight); at (-1,6), HP 18/18; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+C Bo line: hero (rogue) of person p2; at (-2,7), HP 12/12; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (2,2), HP 6/6, facing west (behind it: (3,2)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (1,6), HP 6/6, facing west (behind it: (2,6)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (7,1), HP 6/6, facing west (behind it: (8,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+4 Ogre: monster (ogre: slow, hard bruiser); at (4,4), HP 14/14, facing west (behind it: (5,4)); speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Goblin 3: monster (goblin: fast, weak chaser); at (3,6), HP 6/6, facing west (behind it: (4,6)); speed 5, defence 12, attack +3, damage 2, reach 1.
+6 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (9,4), HP 6/6, facing west (behind it: (10,4)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Goblin 4: monster (goblin: fast, weak chaser); at (4,2), HP 6/6, facing west (behind it: (5,2)); speed 5, defence 12, attack +3, damage 2, reach 1.
+Order (every round): 5 Goblin 3, 2 Goblin 2, 7 Goblin 4, A Mara (NOW), C Bo line, B Scout 'the quiet', 1 Goblin 1, 6 Archer 2, 4 Ogre, 3 Archer 1.
+Turn number 1 (what arena_move and arena_act take as expectTurn): A Mara.
+Legal moves for A (speed 4): (0,2) cost 4 [then in reach: 1 2 7]; (1,2) cost 4 [then in reach: 1 2 4 7]; (0,3) cost 3 [then in reach: 1 2 4 7]; (1,3) cost 3 [then in reach: 1 2 4 5 7]; (-1,4) cost 2 [then in reach: 1 2 4 7]; (0,4) cost 2 [then in reach: 1 2 4 5 7]; (-1,5) cost 1 [then in reach: 1 2 4 5 7]; (0,5) cost 2 [then in reach: 1 2 4 5 7]; (0,6) cost 2 [then in reach: 1 2 4 5 7]; (-1,7) cost 2 [then in reach: 1 2 4 5 7]; (0,7) cost 3 [then in reach: 1 2 4 7].
+Actions now (the number is the unit number arena_act takes as target): attack 3 (1 Goblin 1, 4 hexes away); attack 4 (2 Goblin 2, 3 hexes away); attack 7 (5 Goblin 3, 5 hexes away); pin 3 (Pinning Shot on 1 Goblin 1, 4 hexes away); pin 4 (Pinning Shot on 2 Goblin 2, 3 hexes away); pin 7 (Pinning Shot on 5 Goblin 3, 5 hexes away); volley 3 (Volley centred on 1 Goblin 1, 4 hexes away; radius 1, would catch 1 Goblin 1); volley 4 (Volley centred on 2 Goblin 2, 3 hexes away; radius 1, would catch 2 Goblin 2); volley 7 (Volley centred on 5 Goblin 3, 5 hexes away; radius 1, would catch 5 Goblin 3); wait.
+Bonus now (arena_act with one of these does not end your turn): mark 3 (Mark Target on 1 Goblin 1, 4 hexes away); mark 4 (Mark Target on 2 Goblin 2, 3 hexes away); mark 7 (Mark Target on 5 Goblin 3, 5 hexes away).
+
+Recent:
+- round 1: The arena began.
+- round 1: Goblin 3 moved (6,7) to (3,6).
+- round 1: Goblin 2 moved (5,4) to (1,6).
+- round 1: Goblin 4 moved (8,2) to (4,2).",
+  "key": "last-stop",
+  "lastText": "The Last Stop at Elsewhere. Round 8 of 20. Won.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . A . . # . . . . . . #
+r=2 q=-1: # . . . . + B . # . . . #
+r=3 q=-1:  # . . o o o . o o o . . #
+r=4 q=-2: # . . o . . . . . o . . #
+r=5 q=-2:  # . . o o o . o o o . . #
+r=6 q=-3: # . . . . . ~ . + . . . #
+r=7 q=-3:  # . . . # ~ ~ ~ . . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (ranger) of person p0; at (2,1), HP 12/12, facing east (behind it: (1,1)); speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready in 2 turns); Mark Target (mark, bonus, ready).
+B Scout 'the quiet': hero (knight); at (5,2), HP 14/18, facing south-east (behind it: (5,1)); speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready in 4 turns); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 0 uses left).
+C Bo line: hero (rogue) of person p2; down; speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready in 4 turns); Dash (dash, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Archer 1: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+4 Ogre: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Goblin 3: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+6 Archer 2: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Goblin 4: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+Order (every round): 5 Goblin 3 (gone), 2 Goblin 2 (gone), 7 Goblin 4 (gone), A Mara, C Bo line (gone), B Scout 'the quiet', 1 Goblin 1 (gone), 6 Archer 2 (gone), 4 Ogre (gone), 3 Archer 1 (gone).
+The heroes won: every monster is down.
+
+Recent:
+- round 7: "Scout 'the quiet'" (Knight) attacks Archer 2: 5 + 6 = 11 vs 11, hit for 5 (it had 4: down).
+- round 7: Archer 2 is down.
+- round 7: Archer 1 attacks "Scout 'the quiet'" (Knight): 15 + 3 = 18 vs 15, hit for 2.
+- round 8: Round 8 began.
+- round 8: Mara moved (0,2) to (2,1).
+- round 8: Mara used Mark Target on Archer 1.
+- round 8: "Mara" (Ranger) attacks Archer 1: 13 + 6 = 19 vs 11, hit for 3.
+- round 8: "Scout 'the quiet'" (Knight) heals itself with Second Wind: 4 + 2 = 6, now 14 HP.
+- round 8: Scout 'the quiet' moved (4,2) to (5,2).
+- round 8: "Scout 'the quiet'" (Knight) attacks Archer 1: 5 + 6 = 11 vs 11, hit for 5 (it had 1: down).
+- round 8: Archer 1 is down.
+- round 8: The heroes won: every monster is down.",
+  "legalHash": "3de238decb367338",
+  "lineCount": 58,
+  "linesHash": "89107f5839cd7d10",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 10,
+      "faces": [
+        12,
+        11,
+        9,
+        6,
+        18,
+        1,
+        6,
+        20,
+        7,
+        13,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        1,
+        0,
+        3,
+        2,
+        2,
+        0,
+        -2,
+        2,
+        0,
+        2,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "ability": "mark",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "target": 3,
+      "unit": 0,
+    },
+    {
+      "ability": "pin",
+      "amount": 1,
+      "arenaId": "a1",
+      "damage": 1,
+      "faces": [
+        15,
+      ],
+      "hp": 5,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 4,
+      "unit": 0,
+      "versus": 12,
+    },
+    {
+      "ability": "dash",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "unit": 2,
+    },
+    {
+      "amount": 6,
+      "arenaId": "a1",
+      "damage": 8,
+      "faces": [
+        9,
+      ],
+      "hp": 0,
+      "kind": "arena.roll",
+      "mods": [
+        7,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 3,
+      "unit": 2,
+      "versus": 12,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        2,
+      ],
+      "hp": 5,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 4,
+      "unit": 1,
+      "versus": 12,
+    },
+  ],
+  "planHash": "9f84b52f96797f32",
+  "round": 8,
+  "seed": 803,
+  "size": 3,
+  "status": "won",
+  "textHashes": [
+    "478d5170fc8eb24d",
+    "4e5212428206bd0c",
+    "9cce562b8170b629",
+    "abaabc7142814d2a",
+    "184a211091da62be",
+    "0208f414f0dcb9a6",
+    "a8db03c2a13a49a4",
+    "ed1c4d0c0040ca15",
+    "e7c67f7c33ff2c5d",
+    "596393a4b2e1e79b",
+    "8b2b8a0c108111cd",
+    "5a1084328bb4fa79",
+    "23712776b22dc0a0",
+    "27601d61423583e1",
+    "551e515ad680dcfc",
+    "7427aaee7e261622",
+    "a99c5ae954fa45f3",
+    "8304482c714db08c",
+    "969f51a9e73f0ab7",
+    "5f55e360d8e10e75",
+    "60effb586101cacc",
+    "85741a9c1cfbe73f",
+  ],
+  "turns": 48,
+  "viewHash": "02f7bd57e4aae477",
+  "viewTextHash": "85741a9c1cfbe73f",
+  "wordsHash": "b6f9eeca0490ef96",
+  "wordsTail": [
+    "Mara moved (0,2) to (2,1).",
+    "Mara used Mark Target on Archer 1.",
+    ""Mara" (Ranger) attacks Archer 1: 13 + 6 = 19 vs 11, hit for 3.",
+    ""Scout 'the quiet'" (Knight) heals itself with Second Wind: 4 + 2 = 6, now 14 HP.",
+    "Scout 'the quiet' moved (4,2) to (5,2).",
+    ""Scout 'the quiet'" (Knight) attacks Archer 1: 5 + 6 = 11 vs 11, hit for 5 (it had 1: down).",
+    "Archer 1 is down.",
+    "The heroes won: every monster is down.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > a seeded bot game on last-stop, 5 heroes 1`] = `
+{
+  "drawCalls": 93,
+  "drawHash": "59e0a69e01b048c1",
+  "entriesHash": "6f8c2398807284f8",
+  "entriesHead": [
+    {
+      "n": 1,
+      "round": 1,
+      "t": "start",
+    },
+    {
+      "ability": "mark",
+      "action": "bonus:mark",
+      "n": 2,
+      "round": 1,
+      "t": "ability",
+      "target": 5,
+      "unit": 3,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "center": {
+        "q": 4,
+        "r": 4,
+      },
+      "hit": [
+        6,
+        8,
+      ],
+      "n": 3,
+      "radius": 1,
+      "round": 1,
+      "t": "area",
+      "unit": 3,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "amount": 0,
+      "face": 4,
+      "hp": 6,
+      "mod": 4,
+      "n": 4,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 6,
+      "unit": 3,
+      "versus": 12,
+    },
+    {
+      "ability": "volley",
+      "action": "volley",
+      "amount": 2,
+      "damage": 2,
+      "face": 13,
+      "hp": 12,
+      "mod": 4,
+      "n": 5,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 8,
+      "unit": 3,
+      "versus": 12,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": -1,
+        "r": 6,
+      },
+      "n": 6,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 1,
+        "r": 3,
+      },
+      "unit": 1,
+    },
+    {
+      "action": "attack",
+      "amount": 3,
+      "damage": 3,
+      "face": 17,
+      "hp": 3,
+      "mod": 5,
+      "n": 7,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 5,
+      "unit": 1,
+      "versus": 12,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 8,
+        "r": 6,
+      },
+      "n": 8,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 6,
+      },
+      "unit": 13,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 9,
+      "hp": 18,
+      "mod": 3,
+      "n": 9,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 4,
+      "unit": 13,
+      "versus": 15,
+    },
+    {
+      "action": "firebolt",
+      "amount": 3,
+      "damage": 4,
+      "face": 15,
+      "hp": 0,
+      "mod": 7,
+      "n": 10,
+      "outcome": "hit",
+      "round": 1,
+      "t": "attack",
+      "target": 5,
+      "unit": 0,
+      "versus": 12,
+    },
+    {
+      "n": 11,
+      "round": 1,
+      "t": "down",
+      "unit": 5,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 4,
+        "r": 4,
+      },
+      "n": 12,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 5,
+        "r": 2,
+      },
+      "unit": 8,
+    },
+    {
+      "cost": 1,
+      "from": {
+        "q": 7,
+        "r": 1,
+      },
+      "n": 13,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 2,
+      },
+      "unit": 7,
+    },
+    {
+      "action": "attack",
+      "amount": 0,
+      "face": 2,
+      "hp": 14,
+      "mod": 3,
+      "n": 14,
+      "outcome": "miss",
+      "round": 1,
+      "t": "attack",
+      "target": 1,
+      "unit": 7,
+      "versus": 14,
+    },
+    {
+      "cost": 3,
+      "from": {
+        "q": 9,
+        "r": 4,
+      },
+      "n": 15,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 6,
+        "r": 6,
+      },
+      "unit": 10,
+    },
+    {
+      "cost": 2,
+      "from": {
+        "q": 0,
+        "r": 6,
+      },
+      "n": 16,
+      "round": 1,
+      "t": "move",
+      "to": {
+        "q": 2,
+        "r": 6,
+      },
+      "unit": 4,
+    },
+  ],
+  "entryCount": 145,
+  "firstText": "The Last Stop at Elsewhere. Round 1 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . # . 3 . . 8 . #
+r=2 q=-1: # . . 1 . + . . # 7 . . #
+r=3 q=-1:  # . . o o o . o o o . . #
+r=4 q=-2: # . . o . . 4 2 . o . 6 #
+r=5 q=-2:  # . . o o o . o o o . . #
+r=6 q=-3: # A B E . . ~ . + . . 9 #
+r=7 q=-3:  # C D . # ~ ~ ~ . 5 . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (wizard) of person p0, YOU; at (-2,6), HP 10/10; speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready); Blink (blink, bonus, ready).
+B Scout 'the quiet': hero (cleric); at (-1,6), HP 14/14; speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready).
+C Bo line: hero (alchemist) of person p2; at (-2,7), HP 11/11; speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready); Quaff (quaff, bonus, 2 uses left, ready).
+D Sol: hero (ranger); at (-1,7), HP 12/12; speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready); Mark Target (mark, bonus, ready).
+E Pip evil: hero (knight) of person p4; at (0,6), HP 18/18; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (2,2), HP 6/6, facing west (behind it: (3,2)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (5,4), HP 6/6, facing west (behind it: (6,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (7,1), HP 6/6, facing west (behind it: (8,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+4 Ogre 1: monster (ogre: slow, hard bruiser); at (4,4), HP 14/14, facing west (behind it: (5,4)); speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Ogre 2: monster (ogre: slow, hard bruiser); at (6,7), HP 14/14, facing west (behind it: (7,7)); speed 2, defence 12, attack +4, damage 4, reach 1.
+6 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (9,4), HP 6/6, facing west (behind it: (10,4)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Goblin 3: monster (goblin: fast, weak chaser); at (8,2), HP 6/6, facing west (behind it: (9,2)); speed 5, defence 12, attack +3, damage 2, reach 1.
+8 Ogre 3: monster (ogre: slow, hard bruiser); at (10,1), HP 14/14, facing west (behind it: (11,1)); speed 2, defence 12, attack +4, damage 4, reach 1.
+9 Archer 3: monster (archer: shoots from 5 hexes away with sight); at (8,6), HP 6/6, facing west (behind it: (9,6)); speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): D Sol (NOW), B Scout 'the quiet', 9 Archer 3, A Mara, 4 Ogre 1, 3 Archer 1, 6 Archer 2, E Pip evil, 8 Ogre 3, 2 Goblin 2, 7 Goblin 3, 1 Goblin 1, C Bo line, 5 Ogre 2.
+Turn number 1 (what arena_move and arena_act take as expectTurn): D Sol.
+Legal moves for D (speed 4): (0,3) cost 4 [then in reach: 1 4]; (1,3) cost 4 [then in reach: 1 2 4]; (-1,4) cost 3 [then in reach: 1 4]; (0,4) cost 3 [then in reach: 1 2 4]; (-1,5) cost 2 [then in reach: 1 4]; (0,5) cost 2 [then in reach: 1 2 4]; (1,6) cost 2 [then in reach: 1 2 4]; (2,6) cost 3 [then in reach: 1 2 3 4 5]; (0,7) cost 1 [then in reach: 1 2 4].
+Actions now (the number is the unit number arena_act takes as target): attack 5 (1 Goblin 1, 5 hexes away); attack 8 (4 Ogre 1, 5 hexes away); pin 5 (Pinning Shot on 1 Goblin 1, 5 hexes away); pin 8 (Pinning Shot on 4 Ogre 1, 5 hexes away); volley 5 (Volley centred on 1 Goblin 1, 5 hexes away; radius 1, would catch 1 Goblin 1); volley 8 (Volley centred on 4 Ogre 1, 5 hexes away; radius 1, would catch 2 Goblin 2, 4 Ogre 1); wait.
+Bonus now (arena_act with one of these does not end your turn): mark 5 (Mark Target on 1 Goblin 1, 5 hexes away); mark 8 (Mark Target on 4 Ogre 1, 5 hexes away).
+
+Recent:
+- round 1: The arena began.",
+  "key": "last-stop",
+  "lastText": "The Last Stop at Elsewhere. Round 8 of 20. Won.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # # # #
+r=1 q=0:   # . . . . # D . . . . . #
+r=2 q=-1: # . . . . + . A # . . . #
+r=3 q=-1:  # . . o o o . o o o . . #
+r=4 q=-2: # . . o . . B C . o . . #
+r=5 q=-2:  # . . o o o . o o o . . #
+r=6 q=-3: # . . . . . ~ . E . . . #
+r=7 q=-3:  # . . . # ~ ~ ~ . . . . #
+r=8 q=-4: # # # # # # # # # # # # #
+
+Units:
+A Mara: hero (wizard) of person p0; at (6,2), HP 10/10, facing south-east (behind it: (6,1)); speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready in 2 turns); Frost Ray (frost, action, ready in 2 turns); Blink (blink, bonus, ready).
+B Scout 'the quiet': hero (cleric); at (4,4), HP 14/14, facing south-west (behind it: (5,3)); speed 3, defence 14, attack +3, damage 3, reach 1. Heal (an action): 1d6 + 2 to itself or a hero next to it. Abilities: Healing Word (healingword, bonus, ready); Healing Circle (circle, action, ready in 3 turns).
+C Bo line: hero (alchemist) of person p2; at (5,4), HP 9/11, facing south-east (behind it: (5,3)); speed 3, defence 12, attack +4, damage 3, reach 3. Abilities: Fire Flask (flask, action, ready); Elixir (elixir, action, ready); Quaff (quaff, bonus, 1 use left, ready).
+D Sol: hero (ranger); at (6,1), HP 12/12, facing south-east (behind it: (6,0)); speed 4, defence 12, attack +4, damage 3, reach 5. Abilities: Pinning Shot (pin, action, ready); Volley (volley, action, ready in 2 turns); Mark Target (mark, bonus, ready).
+E Pip evil: hero (knight) of person p4; at (5,6), HP 14/18, facing east (behind it: (4,6)); speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready in 6 turns); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 0 uses left). Effects: shield raised (each hit: a d20, 11+ blocks it) by E (its next turn).
+1 Goblin 1: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Archer 1: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+4 Ogre 1: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Ogre 2: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+6 Archer 2: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Goblin 3: monster (goblin: fast, weak chaser); down; speed 5, defence 12, attack +3, damage 2, reach 1.
+8 Ogre 3: monster (ogre: slow, hard bruiser); down; speed 2, defence 12, attack +4, damage 4, reach 1.
+9 Archer 3: monster (archer: shoots from 5 hexes away with sight); down; speed 3, defence 11, attack +3, damage 2, reach 5.
+Order (every round): D Sol, B Scout 'the quiet', 9 Archer 3 (gone), A Mara, 4 Ogre 1 (gone), 3 Archer 1 (gone), 6 Archer 2 (gone), E Pip evil, 8 Ogre 3 (gone), 2 Goblin 2 (gone), 7 Goblin 3 (gone), 1 Goblin 1 (gone), C Bo line, 5 Ogre 2 (gone).
+The heroes won: every monster is down.
+
+Recent:
+- round 8: "Sol" (Ranger) attacks Archer 2: 11 + 6 = 17 vs 11, hit for 3.
+- round 8: Scout 'the quiet' used Healing Circle on (4,4) (radius 2): Scout 'the quiet', Bo line, Pip evil caught.
+- round 8: "Scout 'the quiet'" (Cleric) heals itself with Healing Circle: 4 + 0 = 4, healed 2 (full, 14 HP).
+- round 8: "Scout 'the quiet'" (Cleric) heals "Bo line" (Alchemist) with Healing Circle: 1 + 0 = 1, now 9 HP.
+- round 8: "Scout 'the quiet'" (Cleric) heals "Pip evil" (Knight) with Healing Circle: 3 + 0 = 3, now 14 HP.
+- round 8: Mara moved (4,2) to (6,2).
+- round 8: "Mara" (Wizard) attacks Archer 2 with Frost Ray: 14 + 7 = 21 vs 11, hit for 2.
+- round 8: Archer 2 attacks "Bo line" (Alchemist): 6 + 3 = 9 vs 12, miss.
+- round 8: Pip evil moved (4,6) to (5,6).
+- round 8: "Pip evil" (Knight) attacks Archer 2: 13 + 6 = 19 vs 11, hit for 5 (it had 1: down).
+- round 8: Archer 2 is down.
+- round 8: The heroes won: every monster is down.",
+  "legalHash": "1624b6dc537b1810",
+  "lineCount": 89,
+  "linesHash": "abff95bf95950b0f",
+  "linesHead": [
+    {
+      "arenaId": "a1",
+      "count": 14,
+      "faces": [
+        16,
+        19,
+        1,
+        20,
+        9,
+        2,
+        4,
+        13,
+        18,
+        2,
+        11,
+        3,
+        11,
+        17,
+      ],
+      "kind": "arena.started",
+      "mods": [
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        2,
+        0,
+        -2,
+        -2,
+        0,
+        2,
+        -2,
+        0,
+      ],
+      "tableId": "t1",
+    },
+    {
+      "ability": "mark",
+      "arenaId": "a1",
+      "kind": "arena.ability",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 3,
+    },
+    {
+      "ability": "volley",
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        4,
+      ],
+      "hp": 6,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 6,
+      "unit": 3,
+      "versus": 12,
+    },
+    {
+      "ability": "volley",
+      "amount": 2,
+      "arenaId": "a1",
+      "damage": 2,
+      "faces": [
+        13,
+      ],
+      "hp": 12,
+      "kind": "arena.roll",
+      "mods": [
+        4,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 8,
+      "unit": 3,
+      "versus": 12,
+    },
+    {
+      "amount": 3,
+      "arenaId": "a1",
+      "damage": 3,
+      "faces": [
+        17,
+      ],
+      "hp": 3,
+      "kind": "arena.roll",
+      "mods": [
+        5,
+      ],
+      "outcome": "hit",
+      "tableId": "t1",
+      "target": 5,
+      "unit": 1,
+      "versus": 12,
+    },
+    {
+      "amount": 0,
+      "arenaId": "a1",
+      "faces": [
+        9,
+      ],
+      "hp": 18,
+      "kind": "arena.roll",
+      "mods": [
+        3,
+      ],
+      "outcome": "miss",
+      "tableId": "t1",
+      "target": 4,
+      "unit": 13,
+      "versus": 15,
+    },
+  ],
+  "planHash": "91fcc3ea2e0db869",
+  "round": 8,
+  "seed": 4244,
+  "size": 5,
+  "status": "won",
+  "textHashes": [
+    "7441972d0e061107",
+    "2f5b7c8e0f0aaecb",
+    "79bddef4d096b002",
+    "94dcf676cf82ac2b",
+    "526e428f7a6993c0",
+    "cf7b130afd45eb04",
+    "4036215b171abde5",
+    "071625cb855eaac5",
+    "5c49accf568578c5",
+    "a1a5e91e17b22aa2",
+    "49b24975e28e238a",
+    "cbc6c0fd3ec05b2f",
+    "1daf42be4085aa81",
+    "fddd96c9e4da264d",
+    "d04c4fd0f0ca866d",
+    "0a1114b82cb13468",
+    "a8c911a47c614735",
+    "26e9c0ed55c7cc47",
+    "c7115afdfcf07960",
+    "0bbdbba58192a242",
+    "e64a6ce025dcf989",
+    "6c518741ab8a7c3f",
+    "ae670eb23ea0193d",
+    "58e889f25eb1bcb6",
+    "fc1a5f821008c6c3",
+    "049091fb07f116cf",
+    "b22da4f0340299b6",
+    "ef9a72b32b56356e",
+    "fab11603ec337aea",
+    "87997e0c86ee06ba",
+    "cb525e815077a275",
+    "d8cfc9ea4de81767",
+    "e3c0b13dd09ce1f5",
+    "1c6d8d756eb39dde",
+    "e03039dc92a7face",
+    "263408179929db3b",
+    "e38156825053ab97",
+    "50378be76575466c",
+    "2bd889f037462a20",
+    "9e165f3d40e0f94a",
+  ],
+  "turns": 75,
+  "viewHash": "b7106e695472ac3c",
+  "viewTextHash": "9e165f3d40e0f94a",
+  "wordsHash": "c00f3817710b8f7b",
+  "wordsTail": [
+    ""Scout 'the quiet'" (Cleric) heals "Pip evil" (Knight) with Healing Circle: 3 + 0 = 3, now 14 HP.",
+    "Mara moved (4,2) to (6,2).",
+    ""Mara" (Wizard) attacks Archer 2 with Frost Ray: 14 + 7 = 21 vs 11, hit for 2.",
+    "Archer 2 attacks "Bo line" (Alchemist): 6 + 3 = 9 vs 12, miss.",
+    "Pip evil moved (4,6) to (5,6).",
+    ""Pip evil" (Knight) attacks Archer 2: 13 + 6 = 19 vs 11, hit for 5 (it had 1: down).",
+    "Archer 2 is down.",
+    "The heroes won: every monster is down.",
+  ],
+}
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > exports the same names 1`] = `
+[
+  "ARENA_ACTIONS",
+  "ARENA_CORE_ACTIONS",
+  "ARENA_LIMITS",
+  "ARENA_MAPS",
+  "ARENA_MAP_KEYS",
+  "ARENA_MONSTERS",
+  "ARENA_NAME_MAX",
+  "ARENA_SENTENCES",
+  "ARENA_STATUSES",
+  "ARENA_TILES",
+  "ASHEN_STACKS",
+  "BELLFOUNDERS_FLOOR",
+  "CAIRN_FIELD",
+  "DEFAULT_ARENA_MAP",
+  "FACING_WORDS",
+  "FLOODED_HALL",
+  "HEX_DIRECTIONS",
+  "LAST_STOP",
+  "TILE_CHAR",
+  "TILE_CHARS",
+  "TILE_COST",
+  "UNIT_STATS",
+  "actHero",
+  "actionId",
+  "arenaAbilityWords",
+  "arenaLineSystems",
+  "arenaRollWords",
+  "arenaTallyWords",
+  "arenaText",
+  "arenaView",
+  "attackActionOf",
+  "axialToOffset",
+  "backHex",
+  "blocksSight",
+  "canStrike",
+  "cloneArena",
+  "currentUnit",
+  "endArena",
+  "engineApi",
+  "exitHeroes",
+  "healTargets",
+  "heroOf",
+  "hexDistance",
+  "hexKey",
+  "hexLine",
+  "isActive",
+  "isArenaMapKey",
+  "isHeroKind",
+  "jumpable",
+  "legalFor",
+  "lineOfSight",
+  "logWords",
+  "mapHexes",
+  "mapOf",
+  "monsterPlan",
+  "moveHero",
+  "nameInLine",
+  "neighbours",
+  "nextActive",
+  "offsetToAxial",
+  "pathCosts",
+  "playBotTurn",
+  "reachable",
+  "rollActor",
+  "runMonsters",
+  "sameHex",
+  "speedOf",
+  "startArena",
+  "stateOfView",
+  "statsOf",
+  "targetsFrom",
+  "tileAt",
+  "unitHex",
+  "unitKit",
+  "unitLetter",
+  "unitWords",
+]
+`;
+
+exports[`arena golden record (byte-identical across the 2026-12-07 split) > refusals, a hero leaving, and END, in words and state 1`] = `
+[
+  "It isn't your hero's turn.",
+  "Your hero can't reach that hex this turn. Pick one of the lit hexes (legal.moves).",
+  "Say whom: target is a unit's number (legal.attack or legal.heal).",
+  "That target isn't in reach. Pick one of legal.attack.",
+  "Only a cleric can heal.",
+  "action must be attack, heal, wait or one of your hero's abilities (legal.abilities, by its key)",
+  "action must be attack, heal, wait or one of your hero's abilities (legal.abilities, by its key)",
+  null,
+  {
+    "at": 0,
+    "log": [
+      {
+        "action": "wait",
+        "n": 13,
+        "round": 1,
+        "t": "wait",
+        "unit": 0,
+      },
+      {
+        "cost": 2,
+        "from": {
+          "q": 6,
+          "r": 4,
+        },
+        "n": 14,
+        "round": 1,
+        "t": "move",
+        "to": {
+          "q": 6,
+          "r": 2,
+        },
+        "unit": 4,
+      },
+      {
+        "action": "attack",
+        "amount": 0,
+        "face": 6,
+        "hp": 10,
+        "mod": 3,
+        "n": 15,
+        "outcome": "miss",
+        "round": 1,
+        "t": "attack",
+        "target": 1,
+        "unit": 4,
+        "versus": 13,
+      },
+      {
+        "action": "attack",
+        "amount": 0,
+        "face": 4,
+        "hp": 10,
+        "mod": 3,
+        "n": 16,
+        "outcome": "miss",
+        "round": 1,
+        "t": "attack",
+        "target": 1,
+        "unit": 7,
+        "versus": 13,
+      },
+      {
+        "cost": 2,
+        "from": {
+          "q": 6,
+          "r": 6,
+        },
+        "n": 17,
+        "round": 1,
+        "t": "move",
+        "to": {
+          "q": 5,
+          "r": 5,
+        },
+        "unit": 6,
+      },
+      {
+        "n": 18,
+        "round": 2,
+        "t": "round",
+      },
+    ],
+    "status": "playing",
+    "turns": 10,
+  },
+  "The Flooded Hall. Round 2 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # #
+r=1 q=0:   # . . . . # . B 3 6 #
+r=2 q=-1: # . . . ~ ~ . 2 1 . #
+r=3 q=-1:  + A C ~ ~ o ~ 7 . . +
+r=4 q=-2: # . . . ~ ~ ~ . . . #
+r=5 q=-2:  # . # . . ~ . 4 # . #
+r=6 q=-3: # . . . . . . . 5 . #
+r=7 q=-3:  # . . . # . . . . . #
+r=8 q=-4: # # # # # # # # # # #
+
+Units:
+A Mara: hero (knight) of person p0; at (0,3), HP 18/18; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+B Scout 'the quiet': hero (rogue); at (7,1), HP 10/12, facing south-east (behind it: (7,0)); speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready in 1 turn).
+C Bo line: hero (wizard) of person p2; at (1,3), HP 10/10, facing east (behind it: (0,3)); speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready); Blink (blink, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (7,2), HP 2/6, facing north-west (behind it: (7,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (6,2), HP 6/6, facing north-east (behind it: (5,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Goblin 3: monster (goblin: fast, weak chaser); at (8,1), HP 6/6, facing west (behind it: (9,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+4 Ogre: monster (ogre: slow, hard bruiser); at (5,5), HP 14/14, facing north-west (behind it: (5,6)); speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (5,6), HP 6/6, facing north-west (behind it: (5,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+6 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (9,1), HP 6/6, facing west (behind it: (10,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Goblin 4: monster (goblin: fast, weak chaser); at (6,3), HP 6/6, facing north-east (behind it: (5,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+Order (every round): B Scout 'the quiet' (NOW), 3 Goblin 3, 1 Goblin 1, 7 Goblin 4, C Bo line, 6 Archer 2, A Mara, 2 Goblin 2, 5 Archer 1, 4 Ogre.
+Turn number 5 (what arena_move and arena_act take as expectTurn): B Scout 'the quiet'.
+Legal moves for B (speed 5): (4,1) cost 5; (6,1) cost 1 [then in reach: 2]; (4,2) cost 4; (5,2) cost 2 [then in reach: 2]; (5,3) cost 4 [then in reach: 2 7] [behind: 2]; (5,4) cost 5 [then in reach: 4 7] [behind: 7].
+Actions now (the number is the unit number arena_act takes as target): attack 3 (1 Goblin 1, 1 hexes away); attack 4 (2 Goblin 2, 1 hexes away); attack 5 (3 Goblin 3, 1 hexes away); vanish (Vanish); wait.
+No bonus action open now.
+
+Recent:
+- round 1: Goblin 3 attacks "Scout 'the quiet'" (Rogue): 2 + 3 = 5 vs 13, miss.
+- round 1: Goblin 1 attacks "Scout 'the quiet'" (Rogue): 7 + 3 = 10 vs 13, miss.
+- round 1: Goblin 4 moved (6,7) to (6,3).
+- round 1: Bo line moved (-1,4) to (1,3).
+- round 1: Bo line waited.
+- round 1: Archer 2 attacks "Scout 'the quiet'" (Rogue): 15 + 3 = 18 vs 13, hit for 2.
+- round 1: Mara waited.
+- round 1: Goblin 2 moved (6,4) to (6,2).
+- round 1: Goblin 2 attacks "Scout 'the quiet'" (Rogue): 6 + 3 = 9 vs 13, miss.
+- round 1: Archer 1 attacks "Scout 'the quiet'" (Rogue): 4 + 3 = 7 vs 13, miss.
+- round 1: Ogre moved (6,6) to (5,5).
+- round 2: Round 2 began.",
+  true,
+  {
+    "at": 0,
+    "log": [
+      {
+        "cost": 2,
+        "from": {
+          "q": 6,
+          "r": 4,
+        },
+        "n": 14,
+        "round": 1,
+        "t": "move",
+        "to": {
+          "q": 6,
+          "r": 2,
+        },
+        "unit": 4,
+      },
+      {
+        "action": "attack",
+        "amount": 0,
+        "face": 6,
+        "hp": 10,
+        "mod": 3,
+        "n": 15,
+        "outcome": "miss",
+        "round": 1,
+        "t": "attack",
+        "target": 1,
+        "unit": 4,
+        "versus": 13,
+      },
+      {
+        "action": "attack",
+        "amount": 0,
+        "face": 4,
+        "hp": 10,
+        "mod": 3,
+        "n": 16,
+        "outcome": "miss",
+        "round": 1,
+        "t": "attack",
+        "target": 1,
+        "unit": 7,
+        "versus": 13,
+      },
+      {
+        "cost": 2,
+        "from": {
+          "q": 6,
+          "r": 6,
+        },
+        "n": 17,
+        "round": 1,
+        "t": "move",
+        "to": {
+          "q": 5,
+          "r": 5,
+        },
+        "unit": 6,
+      },
+      {
+        "n": 18,
+        "round": 2,
+        "t": "round",
+      },
+      {
+        "n": 19,
+        "round": 2,
+        "t": "out",
+        "unit": 0,
+      },
+    ],
+    "status": "playing",
+    "turns": 10,
+  },
+  "The Flooded Hall. Round 2 of 20. Playing.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # #
+r=1 q=0:   # . . . . # . B 3 6 #
+r=2 q=-1: # . . . ~ ~ . 2 1 . #
+r=3 q=-1:  + . C ~ ~ o ~ 7 . . +
+r=4 q=-2: # . . . ~ ~ ~ . . . #
+r=5 q=-2:  # . # . . ~ . 4 # . #
+r=6 q=-3: # . . . . . . . 5 . #
+r=7 q=-3:  # . . . # . . . . . #
+r=8 q=-4: # # # # # # # # # # #
+
+Units:
+A Mara: hero (knight) of person p0; left the arena; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+B Scout 'the quiet': hero (rogue); at (7,1), HP 10/12, facing south-east (behind it: (7,0)); speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready in 1 turn).
+C Bo line: hero (wizard) of person p2; at (1,3), HP 10/10, facing east (behind it: (0,3)); speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready); Blink (blink, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (7,2), HP 2/6, facing north-west (behind it: (7,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (6,2), HP 6/6, facing north-east (behind it: (5,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Goblin 3: monster (goblin: fast, weak chaser); at (8,1), HP 6/6, facing west (behind it: (9,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+4 Ogre: monster (ogre: slow, hard bruiser); at (5,5), HP 14/14, facing north-west (behind it: (5,6)); speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (5,6), HP 6/6, facing north-west (behind it: (5,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+6 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (9,1), HP 6/6, facing west (behind it: (10,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Goblin 4: monster (goblin: fast, weak chaser); at (6,3), HP 6/6, facing north-east (behind it: (5,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+Order (every round): B Scout 'the quiet' (NOW), 3 Goblin 3, 1 Goblin 1, 7 Goblin 4, C Bo line, 6 Archer 2, A Mara (gone), 2 Goblin 2, 5 Archer 1, 4 Ogre.
+Turn number 6 (what arena_move and arena_act take as expectTurn): B Scout 'the quiet'.
+Legal moves for B (speed 5): (4,1) cost 5; (6,1) cost 1 [then in reach: 2]; (4,2) cost 4; (5,2) cost 2 [then in reach: 2]; (5,3) cost 4 [then in reach: 2 7] [behind: 2]; (5,4) cost 5 [then in reach: 4 7] [behind: 7].
+Actions now (the number is the unit number arena_act takes as target): attack 3 (1 Goblin 1, 1 hexes away); attack 4 (2 Goblin 2, 1 hexes away); attack 5 (3 Goblin 3, 1 hexes away); vanish (Vanish); wait.
+No bonus action open now.
+
+Recent:
+- round 1: Goblin 1 attacks "Scout 'the quiet'" (Rogue): 7 + 3 = 10 vs 13, miss.
+- round 1: Goblin 4 moved (6,7) to (6,3).
+- round 1: Bo line moved (-1,4) to (1,3).
+- round 1: Bo line waited.
+- round 1: Archer 2 attacks "Scout 'the quiet'" (Rogue): 15 + 3 = 18 vs 13, hit for 2.
+- round 1: Mara waited.
+- round 1: Goblin 2 moved (6,4) to (6,2).
+- round 1: Goblin 2 attacks "Scout 'the quiet'" (Rogue): 6 + 3 = 9 vs 13, miss.
+- round 1: Archer 1 attacks "Scout 'the quiet'" (Rogue): 4 + 3 = 7 vs 13, miss.
+- round 1: Ogre moved (6,6) to (5,5).
+- round 2: Round 2 began.
+- round 2: Mara left the arena.",
+  true,
+  false,
+  {
+    "at": 0,
+    "log": [
+      {
+        "action": "attack",
+        "amount": 0,
+        "face": 6,
+        "hp": 10,
+        "mod": 3,
+        "n": 15,
+        "outcome": "miss",
+        "round": 1,
+        "t": "attack",
+        "target": 1,
+        "unit": 4,
+        "versus": 13,
+      },
+      {
+        "action": "attack",
+        "amount": 0,
+        "face": 4,
+        "hp": 10,
+        "mod": 3,
+        "n": 16,
+        "outcome": "miss",
+        "round": 1,
+        "t": "attack",
+        "target": 1,
+        "unit": 7,
+        "versus": 13,
+      },
+      {
+        "cost": 2,
+        "from": {
+          "q": 6,
+          "r": 6,
+        },
+        "n": 17,
+        "round": 1,
+        "t": "move",
+        "to": {
+          "q": 5,
+          "r": 5,
+        },
+        "unit": 6,
+      },
+      {
+        "n": 18,
+        "round": 2,
+        "t": "round",
+      },
+      {
+        "n": 19,
+        "round": 2,
+        "t": "out",
+        "unit": 0,
+      },
+      {
+        "n": 20,
+        "reason": "ended",
+        "result": "ended",
+        "round": 2,
+        "t": "end",
+      },
+    ],
+    "status": "ended",
+    "turns": 10,
+  },
+  "The Flooded Hall. Round 2 of 20. Ended.
+Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.
+Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.
+A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.
+
+r=0 q=0:  # # # # # # # # # # #
+r=1 q=0:   # . . . . # . B 3 6 #
+r=2 q=-1: # . . . ~ ~ . 2 1 . #
+r=3 q=-1:  + . C ~ ~ o ~ 7 . . +
+r=4 q=-2: # . . . ~ ~ ~ . . . #
+r=5 q=-2:  # . # . . ~ . 4 # . #
+r=6 q=-3: # . . . . . . . 5 . #
+r=7 q=-3:  # . . . # . . . . . #
+r=8 q=-4: # # # # # # # # # # #
+
+Units:
+A Mara: hero (knight) of person p0; left the arena; speed 3, defence 15, attack +4, damage 5, reach 1. Abilities: Raise Shield (shield, action, ready); Intercept (intercept, action, ready); Second Wind (secondwind, bonus, 1 use left, ready).
+B Scout 'the quiet': hero (rogue); at (7,1), HP 10/12, facing south-east (behind it: (7,0)); speed 5, defence 13, attack +5, damage 4, reach 1. Backstab: +4 damage when it attacks a monster from the hex behind it (the hex opposite the way the monster faces). Abilities: Vanish (vanish, action, ready); Dash (dash, bonus, ready in 1 turn).
+C Bo line: hero (wizard) of person p2; at (1,3), HP 10/10, facing east (behind it: (0,3)); speed 3, defence 11, attack +5, damage 4, reach 4. Abilities: Fireburst (burst, action, ready); Frost Ray (frost, action, ready); Blink (blink, bonus, ready).
+1 Goblin 1: monster (goblin: fast, weak chaser); at (7,2), HP 2/6, facing north-west (behind it: (7,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+2 Goblin 2: monster (goblin: fast, weak chaser); at (6,2), HP 6/6, facing north-east (behind it: (5,3)); speed 5, defence 12, attack +3, damage 2, reach 1.
+3 Goblin 3: monster (goblin: fast, weak chaser); at (8,1), HP 6/6, facing west (behind it: (9,1)); speed 5, defence 12, attack +3, damage 2, reach 1.
+4 Ogre: monster (ogre: slow, hard bruiser); at (5,5), HP 14/14, facing north-west (behind it: (5,6)); speed 2, defence 12, attack +4, damage 4, reach 1.
+5 Archer 1: monster (archer: shoots from 5 hexes away with sight); at (5,6), HP 6/6, facing north-west (behind it: (5,7)); speed 3, defence 11, attack +3, damage 2, reach 5.
+6 Archer 2: monster (archer: shoots from 5 hexes away with sight); at (9,1), HP 6/6, facing west (behind it: (10,1)); speed 3, defence 11, attack +3, damage 2, reach 5.
+7 Goblin 4: monster (goblin: fast, weak chaser); at (6,3), HP 6/6, facing north-east (behind it: (5,4)); speed 5, defence 12, attack +3, damage 2, reach 1.
+Order (every round): B Scout 'the quiet', 3 Goblin 3, 1 Goblin 1, 7 Goblin 4, C Bo line, 6 Archer 2, A Mara (gone), 2 Goblin 2, 5 Archer 1, 4 Ogre.
+The arena was ended.
+
+Recent:
+- round 1: Goblin 4 moved (6,7) to (6,3).
+- round 1: Bo line moved (-1,4) to (1,3).
+- round 1: Bo line waited.
+- round 1: Archer 2 attacks "Scout 'the quiet'" (Rogue): 15 + 3 = 18 vs 13, hit for 2.
+- round 1: Mara waited.
+- round 1: Goblin 2 moved (6,4) to (6,2).
+- round 1: Goblin 2 attacks "Scout 'the quiet'" (Rogue): 6 + 3 = 9 vs 13, miss.
+- round 1: Archer 1 attacks "Scout 'the quiet'" (Rogue): 4 + 3 = 7 vs 13, miss.
+- round 1: Ogre moved (6,6) to (5,5).
+- round 2: Round 2 began.
+- round 2: Mara left the arena.
+- round 2: The arena was ended.",
+  [
+    {
+      "arenaId": "a",
+      "count": 2,
+      "kind": "arena.ended",
+      "result": "ended",
+      "tableId": "t",
+    },
+    {
+      "arenaId": "a",
+      "count": 2,
+      "dealt": [
+        0,
+        4,
+        0,
+      ],
+      "felled": [
+        0,
+        0,
+        0,
+      ],
+      "healed": [
+        0,
+        0,
+        0,
+      ],
+      "kind": "arena.tally",
+      "tableId": "t",
+    },
+  ],
+]
+`;

@@ -142,7 +142,9 @@
 .comment { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px; background: var(--navy); border: 2px solid var(--line); }
 .comment-removed { border-style: dashed; }
 .comment-head { margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
-.comment-author { font-weight: 600; }
+.comment-author, .namecard-btn.comment-author { font-weight: 600; }
+.namecard-btn.comment-author { min-block-size: 44px; max-inline-size: 100%; overflow-wrap: anywhere; }
+.namecard-btn.comment-author:hover, .namecard-btn.comment-author:focus-visible { text-decoration: underline; }
 .comment-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
 .comment-mentions { margin: 0; overflow-wrap: anywhere; }
 .comment-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }

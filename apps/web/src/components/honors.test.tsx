@@ -31,6 +31,9 @@ const fake = vi.hoisted(() => ({
   removeFounding: vi.fn(async () => undefined),
   grantTitle: vi.fn(async (r: { title: string }) => ({ slug: "architect", label: r.title, holder: {}, since: "2026-12-05T12:00:00.000Z" })),
   removeTitle: vi.fn(async () => undefined),
+  // My Corner (patches 1-7): the person page draws the bio from the Corner, so it reads the Corner and the pictures switch.
+  filesConfig: vi.fn(async () => ({ enabled: false })),
+  getCorner: vi.fn(async () => ({ template: "workshop", accent: "amber", font: "site", shelves: ["projects", "writings", "games", "agents", "rooms"], pins: [] })),
 }));
 vi.mock("../api/client", () => ({ api: fake }));
 

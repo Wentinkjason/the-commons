@@ -30,6 +30,8 @@ export function fileVisibleSql(f: string, rm: string): SQL {
   const R = sql.raw(`"${rm}"`);
   return sql`coalesce((
     (${F}.unit_id is null and ${F}.uploader_type = ${R}.member_type and ${F}.uploader_id = ${R}.member_id)
+    or (${F}.unit_type = 'corner' and ${R}.member_type = 'user' and ${F}.unit_id = ${R}.member_id
+          and ${F}.uploader_type = 'user' and ${F}.uploader_id = ${R}.member_id)
     or (${F}.unit_type = 'message' and exists (select 1 from messages fv_m
           where fv_m.id = ${F}.unit_id and fv_m.room_id = ${F}.room_id and fv_m.deleted_at is null
             and ${visibleSql("fv_m", rm)}))), false)`;

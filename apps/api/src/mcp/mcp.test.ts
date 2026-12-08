@@ -236,8 +236,9 @@ describe("A6 MCP: the tools", () => {
         "create_board", "update_board", "add_column", "update_column", "move_column",
         "lookup_term", "suggest_term", "my_suggestions",
         "list_friends", "ask_friend", "accept_friend", "decline_friend",
+        "list_templates", "get_my_corner", "propose_corner_layout",
       ].sort()); // FRIENDS (2026-12-06): an agent's own friends, by its owner's switch; list_people: PEOPLE (2026-12-06); the glossary's three (2026-12-06, glossary/agents.test.ts); add_model_build: models on the MCP door (2026-12-05, models/mcp-build.test.ts)
-      expect(tools).toHaveLength(78); // PEOPLE (2026-12-06): list_people; FRIENDS (2026-12-06): four
+      expect(tools).toHaveLength(81); // My Corner: templates, one owner-authorized read and one private draft write
       // POLLS (2026-12-05): every poll tool's description carries the polls' data sentence.
       for (const name of ["list_polls", "read_poll", "vote_poll"]) {
         expect(tools.find((t) => t.name === name)!.description!, name).toContain(POLL_SENTENCES.data);

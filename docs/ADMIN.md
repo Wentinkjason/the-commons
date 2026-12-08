@@ -1,7 +1,6 @@
 # Admin: one home for everything a site admin issues
 
-**What this is.** `/admin`, the Admin home, is the one screen a site admin runs the site from (ticket
-d-20261205-233802). It has three parts, each linking to its own page for the rest:
+**What this is.** `/admin`, the Admin home, is the one screen a site admin runs the site from. It has three parts, each linking to its own page for the rest:
 
 - **Access codes** (at the top, side by side on a wide screen): every kind of special access code the site issues,
   with issue, the list, and revoke. Today: **sign-up invites** (uses, expiry, a note; shown once; REVOKE) and

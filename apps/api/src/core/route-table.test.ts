@@ -149,7 +149,9 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
 
   it("UPLOADS-SPEC F1a's rows: every file route (files/routes.ts FILE_ROUTES), people only but the admin's", () => {
     // MODEL-DOCS-SPEC CAD1a: a build's /files/:format routes are the models test's below.
-    const f1 = ROUTE_TABLE.filter((r) => /\/(files|uploads)\b/.test(r.url) && !isModelRoute(r.method, r.url));
+    // Corner's start route is registered by profiles; the chunk and completion routes stay here.
+    const f1 = ROUTE_TABLE.filter((r) => /\/(files|uploads)\b/.test(r.url) &&
+      !isModelRoute(r.method, r.url) && r.url !== "/api/v1/me/corner/uploads");
     expect(f1.map(routeKey)).toEqual(FILE_ROUTES.map(routeKey));
     for (const r of f1) {
       expect(r.verb, routeKey(r)).toBeUndefined();

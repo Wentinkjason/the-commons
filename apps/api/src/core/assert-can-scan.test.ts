@@ -94,7 +94,7 @@ describe("assertCan is always awaited", () => {
     // moderate of the issuer and the lifter, before and again under the room lock; the agent welcome W1: agents/arrival.ts
     // asks post, a seat's floor, before listing a free table seat in whoami's `waiting`, so no invitation leads to a wall).
     // POLLS (2026-12-05): polls/service.ts asks post (a new poll, a close) and vote, before and again under the lock.
-    expect(callers).toEqual(["agents/arrival.ts", "boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "library/notes.ts", "library/service.ts", "live/hub.ts", "models/service.ts", "moderation/service.ts", "polls/service.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
+    expect(callers).toEqual(["agents/arrival.ts", "boards/assignees.ts", "boards/cards.ts", "boards/comments.ts", "boards/service.ts", "chat/service.ts", "chat/system-lines.ts", "core/access.ts", "docs/service.ts", "library/notes.ts", "library/service.ts", "live/hub.ts", "models/service.ts", "moderation/service.ts", "openrouter/worker.ts", "polls/service.ts", "tabletop/dice.ts", "tabletop/service.ts"]);
     expect(floatingAssertCan(files)).toEqual([]);
   });
 

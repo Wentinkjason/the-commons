@@ -823,6 +823,32 @@ const DOORS: Record<string, Door> = {
   "POST /api/v1/admin/reports/:id/close": noRoom((w) => w.p.req("POST", `admin/reports/${w.agentId}/close`), 404),
   // Profiles (2026-12-02): a deleted room is no shared room (the owner and the member share nothing else, so each other's
   // pages are the 404 again) and it is on nobody's page, their own included; the agent's key still reads its owner.
+  "GET /api/v1/me/openrouter": noRoom((w) => w.p.req("GET", "me/openrouter"), 200),
+  "POST /api/v1/me/openrouter/connect": noRoom((w) => w.p.req("POST", "me/openrouter/connect", { roomId: w.roomId, consent: true }), 404),
+  "GET /api/v1/me/openrouter/callback": noRoom((w) => w.p.req("GET", "me/openrouter/callback"), 404),
+  "POST /api/v1/me/openrouter/agent": noRoom((w) => w.p.req("POST", "me/openrouter/agent", { name: "Test agent", model: "test/model" }), 404),
+  "DELETE /api/v1/me/openrouter": noRoom((w) => w.p.req("DELETE", "me/openrouter"), 404),
+  "GET /api/v1/users/:id/corner": async (w) => {
+    expect((await w.o.req("GET", `users/${w.p.id}/corner`)).statusCode).toBe(404);
+    await noRoom((x) => x.p.req("GET", `users/${x.p.id}/corner`), 200)(w);
+  },
+  "GET /api/v1/me/corner/agents": noRoom((w) => w.p.req("GET", "me/corner/agents"), 200),
+  "PUT /api/v1/me/corner/agents/:id": noRoom((w) => w.p.req("PUT", `me/corner/agents/${w.agentId}`, { enabled: true }), 200),
+  "DELETE /api/v1/me/corner/agents/:id/proposals/:proposalId": noRoom((w) =>
+    w.p.req("DELETE", `me/corner/agents/${w.agentId}/proposals/${w.agentId}`), 404),
+  "GET /api/v1/me/corner/history": noRoom((w) => w.p.req("GET", "me/corner/history"), 200),
+  "GET /api/v1/me/corner/history/:version": noRoom((w) => w.p.req("GET", "me/corner/history/1"), 404),
+  "GET /api/v1/me/corner/images": noRoom((w) => w.p.req("GET", "me/corner/images"), 200),
+  "POST /api/v1/me/corner/uploads": noRoom((w) => w.p.req("POST", "me/corner/uploads", { size: 1 }), 201),
+  "POST /api/v1/me/corner/images/:id": noRoom((w) => w.p.req("POST", `me/corner/images/${w.agentId}`), 404),
+  "GET /api/v1/users/:id/corner/images/:imageId/:which": noRoom((w) =>
+    w.p.req("GET", `users/${w.p.id}/corner/images/${w.agentId}/content`), 404),
+  "POST /api/v1/me/corner/preview": noRoom((w) => w.p.req("POST", "me/corner/preview", {
+    layout: { template: "workshop", accent: "amber", shelves: ["rooms"], pins: [{ type: "room", id: w.roomId }] },
+  }), 200),
+  "PUT /api/v1/me/corner": noRoom((w) => w.p.req("PUT", "me/corner", {
+    baseVersion: 0, layout: { template: "workshop", accent: "amber", shelves: ["rooms"], pins: [] },
+  }), 200),
   "GET /api/v1/users/:id/profile": async (w) => {
     const res = await w.o.req("GET", `users/${w.p.id}/profile`);
     expect(res.statusCode).toBe(404);
