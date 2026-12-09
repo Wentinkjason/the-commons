@@ -400,7 +400,7 @@ exports[`arena golden record (byte-identical across the 2026-12-07 split) > a se
 {
   "drawCalls": 96,
   "drawHash": "88bdb64adc71b0fe",
-  "entriesHash": "9ca500ed523b013e",
+  "entriesHash": "003a6ff506f81e65",
   "entriesHead": [
     {
       "n": 1,
@@ -692,7 +692,7 @@ Recent:
 - round 10: The heroes won: every monster is down.",
   "legalHash": "b7f4cd1c8ea5f16c",
   "lineCount": 93,
-  "linesHash": "23d506529391e53d",
+  "linesHash": "f2b98617023550ab",
   "linesHead": [
     {
       "arenaId": "a1",
@@ -849,7 +849,7 @@ Recent:
     "f8f548c20f05fe99",
   ],
   "turns": 86,
-  "viewHash": "3c30099dd292696a",
+  "viewHash": "1fb4a432bd8804e5",
   "viewTextHash": "f8f548c20f05fe99",
   "wordsHash": "81930038b4a7b562",
   "wordsTail": [
@@ -869,7 +869,7 @@ exports[`arena golden record (byte-identical across the 2026-12-07 split) > a se
 {
   "drawCalls": 97,
   "drawHash": "5547c2fcd14c8c31",
-  "entriesHash": "4def4527a2918fb3",
+  "entriesHash": "8b03374e9e1cb2ba",
   "entriesHead": [
     {
       "n": 1,
@@ -1191,7 +1191,7 @@ Recent:
 - round 13: Hookman 1 attacks "Sol" (Cleric): 2 + 3 = 5 vs 14, miss.",
   "legalHash": "4f88289aeb3996ee",
   "lineCount": 87,
-  "linesHash": "fd5a1b33375f043c",
+  "linesHash": "69e26a376d193b23",
   "linesHead": [
     {
       "arenaId": "a1",
@@ -1377,7 +1377,7 @@ exports[`arena golden record (byte-identical across the 2026-12-07 split) > a se
 {
   "drawCalls": 93,
   "drawHash": "d2f2db58e934ff97",
-  "entriesHash": "a5bf4903d0aac5d1",
+  "entriesHash": "d34d5029826c4d2f",
   "entriesHead": [
     {
       "n": 1,
@@ -1680,7 +1680,7 @@ Recent:
 - round 9: The heroes won: every monster is down.",
   "legalHash": "74f376b8190f0bd1",
   "lineCount": 91,
-  "linesHash": "4129039a865bc57e",
+  "linesHash": "5ddebc1c9db6199a",
   "linesHead": [
     {
       "arenaId": "a1",
@@ -3744,7 +3744,7 @@ exports[`arena golden record (byte-identical across the 2026-12-07 split) > a se
 {
   "drawCalls": 58,
   "drawHash": "8d42ef11a10a9e8c",
-  "entriesHash": "fe07ba1a106458c1",
+  "entriesHash": "562b60741e5a20aa",
   "entriesHead": [
     {
       "n": 1,
@@ -4039,7 +4039,7 @@ Recent:
 - round 8: The heroes won: every monster is down.",
   "legalHash": "3de238decb367338",
   "lineCount": 58,
-  "linesHash": "89107f5839cd7d10",
+  "linesHash": "73607d9a6e1ff66a",
   "linesHead": [
     {
       "arenaId": "a1",
@@ -4171,7 +4171,7 @@ Recent:
     "85741a9c1cfbe73f",
   ],
   "turns": 48,
-  "viewHash": "02f7bd57e4aae477",
+  "viewHash": "60813c5252d9fdc3",
   "viewTextHash": "85741a9c1cfbe73f",
   "wordsHash": "b6f9eeca0490ef96",
   "wordsTail": [
@@ -4191,7 +4191,7 @@ exports[`arena golden record (byte-identical across the 2026-12-07 split) > a se
 {
   "drawCalls": 93,
   "drawHash": "59e0a69e01b048c1",
-  "entriesHash": "6f8c2398807284f8",
+  "entriesHash": "b4c34e75b416224e",
   "entriesHead": [
     {
       "n": 1,
@@ -4498,7 +4498,7 @@ Recent:
 - round 8: The heroes won: every monster is down.",
   "legalHash": "1624b6dc537b1810",
   "lineCount": 89,
-  "linesHash": "abff95bf95950b0f",
+  "linesHash": "32801e8fa7d2d3b8",
   "linesHead": [
     {
       "arenaId": "a1",

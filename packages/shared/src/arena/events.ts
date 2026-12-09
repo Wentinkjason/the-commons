@@ -61,7 +61,9 @@ export function arenaLineSystems(tableId: string, arenaId: string, s: ArenaState
       out.push({
         // Raise Shield's die, when one was rolled, is the line's second face (outcome `blocked` when it blocked).
         kind: "arena.roll", tableId, arenaId, unit: e.unit, target: e.target, faces: e.block !== undefined ? [e.face, e.block] : [e.face], mods: [e.mod], outcome: e.outcome, amount: e.amount, hp: e.hp, versus: e.versus,
-        ...(e.outcome !== "miss" && e.damage !== undefined ? { damage: e.damage } : {}), // 2026-12-05: the hit before the cap
+        // 2026-12-05: the hit before the cap; only on a hit or a crit (2026-12-09: a `blocked` entry carried `damage: 0`, in
+        // states saved before the engine's fix too, and its line was refused: systemLineOf, the act a 500, its dice re-rolled).
+        ...((e.outcome === "hit" || e.outcome === "crit") && e.damage !== undefined ? { damage: e.damage } : {}),
         ...(e.ability ? { ability: e.ability } : {}), // arena v2: the ability the roll was
       });
     } else if (e.t === "heal") {

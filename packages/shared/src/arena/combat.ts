@@ -90,7 +90,9 @@ export function strike(s: ArenaState, attacker: number, target: number, draw: Dr
   const credit = creditOf(s, attacker);
   if (foe) { a.dealt += amount; if (credit !== attacker) s.units[credit].dealt += amount; }
   log(s, {
-    t: "attack", unit: attacker, target, face, mod, versus, outcome, amount, hp: t.hp, ...(outcome !== "miss" ? { damage } : {}),
+    // 2026-12-09 (the 500s, ticket d-20261209-074631): `damage` only on a hit or a crit. A `blocked` hit landed nothing, and
+    // its `damage: 0` reached the room's line, which systemLineOf refuses (damage only on a hit, at least 1): the act 500'd.
+    t: "attack", unit: attacker, target, face, mod, versus, outcome, amount, hp: t.hp, ...(outcome === "hit" || outcome === "crit" ? { damage } : {}),
     ...(o.ability ? { ability: o.ability } : {}), ...(meant !== undefined ? { meant } : {}),
     action: o.ability ? actionId(o.ability) : attackActionOf(a), ...(block !== undefined ? { block } : {}), ...(behind ? { behind: true } : {}),
   });

@@ -442,14 +442,14 @@ describe("Necromancer: a unit added mid-fight", () => {
   const fallen = (s: ArenaState, ...down: number[]) => { for (const i of down) { s.units[i].down = true; s.units[i].hp = 0; } return s; };
   const last = (s: ArenaState) => s.units.length - 1;
 
-  it("Borrow Bones: a fallen monster within 3 in sight rises as a 1 HP skeleton on its hex and claws a foe next to it at once", () => {
+  it("Borrow Bones: a fallen monster within 3 in sight rises as a 4 HP skeleton on its hex and claws a foe next to it at once", () => {
     // 0 necromancer, 1 a dead goblin 2 hexes off, 2 a live goblin next to that corpse.
     const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }]), 1);
     expect(legalFor(s)!.abilities.find((a) => a.key === "bones")!.targets).toEqual([1]);
     expect(actHero(s, 0, "bones", 1, dice(15))).toBeNull();
     const k = last(s);
     expect(k).toBe(3);
-    expect(s.units[k]).toMatchObject({ kind: "skeleton", side: "hero", name: "Skeleton", hp: 1, q: H(5, 6).q, r: H(5, 6).r, summon: { by: 0, of: 1, ability: "bones", control: "caster", acts: 1, withCaster: true } });
+    expect(s.units[k]).toMatchObject({ kind: "skeleton", side: "hero", name: "Skeleton", hp: 4, q: H(5, 6).q, r: H(5, 6).r, summon: { by: 0, of: 1, ability: "bones", control: "caster", acts: 1, withCaster: true } });
     expect(s.order).toEqual([0, 1, 2]); // a caster-driven summon has no slot
     expect(s.log[0]).toMatchObject({ t: "summon", unit: 3, by: 0, of: 1, ability: "bones", action: "bones" });
     // Its claw the same turn: +3 against the goblin's 12, 2 damage, the lowest HP foe next to it.
@@ -512,7 +512,7 @@ describe("Necromancer: a unit added mid-fight", () => {
     expect(pathCosts(s, 2).has(k)).toBe(false); // the ogre can't enter its hex
   });
 
-  it("it crumbles when its caster goes down, and when hit (1 HP)", () => {
+  it("it falls at 0 HP (4 HP: a goblin's crit takes it), and crumbles when its caster goes down", () => {
     // The goblin hits the skeleton (20: a crit), then the necromancer at 1 HP falls to the other goblin.
     const s = fallen(scene([{ kind: "necromancer", at: H(3, 6), hp: 1 }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }, { kind: "goblin", at: H(2, 6) }]), 1);
     actHero(s, 0, "bones", 1, dice(1, 20, 20));

@@ -62,7 +62,7 @@ import { MUTED, agentPerms, assertCan, type Verb } from "../core/access.js";
 import { refuseText } from "../core/text.js";
 import { nowOf, stamp } from "../core/clock.js";
 import { limitKey, type Slot } from "../core/limits.js";
-import { insertSystemLine, lockLineParties, publishSystemLine, systemLineOf } from "../chat/system-lines.js";
+import { BadLine, insertSystemLine, lockLineParties, publishSystemLine, systemLineOf } from "../chat/system-lines.js";
 import { publishCreated, type NotificationRow } from "../notifications/service.js";
 import { assertTurn, readExpectTurn } from "../play/turns.js";
 import { playRandomInt } from "../play/random.js";
@@ -205,6 +205,25 @@ export async function writeTable<P>(
   return out.view;
 }
 
+/**
+ * A write's line as stored (systemLineOf), except that an ARENA line the check refuses is logged and left out instead of
+ * failing the write. Why (2026-12-09, ticket d-20261209-074631): an arena line is only the room's report of a roll the
+ * engine already made and keeps in the arena's own state and log; a refusal is the writer's bug, never the player's.
+ * Thrown, it rolled the whole act back (a 500) and the player's retry rolled the dice again, so some outcomes were
+ * silently re-rolled. The move stands; the missing line is in the server log. Every other kind still fails the write
+ * (a table's own lines, a roll, are the record itself).
+ */
+export function arenaLineOrSkip(system: unknown, tableId: string): ReturnType<typeof systemLineOf> | null {
+  try {
+    return systemLineOf(system);
+  } catch (err) {
+    const kind = (system as { kind?: unknown } | null)?.kind;
+    if (!(err instanceof BadLine) || typeof kind !== "string" || !kind.startsWith("arena.")) throw err;
+    console.error("arena line not posted (the move stands)", { tableId, err: err.message, system });
+    return null;
+  }
+}
+
 async function runLocked(
   ctx: Ctx, actor: Actor, f: Found, verb: Verb, meta: RequestMeta, step: (w: Work) => Promise<Change | null>, bodyNamed: SeatMember[],
 ) {
@@ -246,7 +265,8 @@ async function runLocked(
         const after: TableState = { table: updated, room: f.room, ...(await partsOf(tx, table.id)) };
         const lines: Awaited<ReturnType<typeof insertSystemLine>>[] = [];
         for (const line of change.lines ?? []) {
-          const system = systemLineOf(line.system);
+          const system = arenaLineOrSkip(line.system, f.table.shortId);
+          if (!system) continue;
           const names = new Set(line.named.map(keyOf));
           const addressed = found.filter((m) => keyOf(m) === keyOf(actor) || names.has(keyOf(m)));
           lines.push(await insertSystemLine(tx, ctx, { roomId: f.room.id, actor, system }, addressed));

@@ -586,9 +586,10 @@ const NECROMANCER: HeroClass = {
   abilities: [
     {
       // Scout's, changed 12/9: the skeleton swings the turn it is raised (on the raise), and once more at the end of the
-      // Necromancer's next turn, then crumbles; or sooner, when hit or when the Necromancer goes down.
+      // Necromancer's next turn, then crumbles; or sooner, at 0 HP or when the Necromancer goes down. HP 4 (1 in Scout's
+      // design; the owner's word after the Necro test game, 12/9 14:50).
       key: "bones", name: "Borrow Bones", kind: "action", uses: 1, nums: { range: 3, acts: 1 },
-      words: "once a fight, raise a fallen monster within 3 in sight as a skeleton on its hex (1 HP, defence 11, Claw +3 for 2): it claws a foe next to it now and at the end of your next turn, then crumbles",
+      words: "once a fight, raise a fallen monster within 3 in sight as a skeleton on its hex (4 HP, defence 11, Claw +3 for 2): it claws a foe next to it now and at the end of your next turn, then crumbles",
       targets: (api, s, me, n) => (mySummons(s, me, "player").length ? [] : corpses(api, s, me, n.range, s.units[me].side === "hero" ? "monster" : "hero")),
       run(api, s, me, t, n) {
         const k = api.summon(s, { kind: "skeleton", by: me, of: t!, ability: "bones", control: "caster", acts: n.acts, withCaster: true });

@@ -64,7 +64,9 @@ export const UNIT_STATS: Readonly<Record<ArenaUnitKind, UnitStats>> = Object.fre
   cinder: { name: "Cinder", role: "a small fire elemental: slow, hits hard", hp: 10, speed: 2, defense: 12, attack: 4, damage: 3, reach: 1, init: -1 },
   // The Necromancer's summons (2026-12-09; Scout's design, the owner's Raise Ally). Speed 0: Borrow Bones' skeleton never walks.
   // The risen skeleton's HP 6 (the brief's 4): Ren's balance pass, 12/9 (it lasted about one turn at 4).
-  skeleton: { name: "Skeleton", role: "raised bones: stands its hex, claws a foe next to it on its raiser's turns, then crumbles", hp: 1, speed: 0, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw" },
+  // Borrow Bones' skeleton HP 4 (1 in Scout's design): the owner's word after the Necro test game, 12/9 14:50 ("Yah").
+  // It goes down at 0 HP like any unit (no longer to the first blow), after its two claws, or with its caster.
+  skeleton: { name: "Skeleton", role: "raised bones: stands its hex, claws a foe next to it on its raiser's turns, then crumbles", hp: 4, speed: 0, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw" },
   risen: { name: "Risen Skeleton", role: "a fallen hero's bones, its own player's to play: Jump and Claw only", hp: 6, speed: 3, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw", moveName: "Jump" },
 });
 
