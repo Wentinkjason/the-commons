@@ -32,7 +32,7 @@ export function healTargets(s: ArenaState, healer: number): number[] {
   const h = s.units[healer];
   if (!statsOf(h).heal) return [];
   return s.units.flatMap((u, i) => (
-    isActive(u) && u.side === h.side && hexDistance(unitHex(u), unitHex(h)) <= 1 && u.hp < statsOf(u).hp ? [i] : []
+    isActive(u) && u.side === h.side && !u.summon && hexDistance(unitHex(u), unitHex(h)) <= 1 && u.hp < statsOf(u).hp ? [i] : []
   ));
 }
 
@@ -86,7 +86,9 @@ export function strike(s: ArenaState, attacker: number, target: number, draw: Dr
   }
   t.hp -= amount;
   const foe = a.side !== t.side;
-  if (foe) a.dealt += amount;
+  // 2026-12-09: a summon's blows count for itself and for the hero it belongs to (creditOf), so the tally holds them.
+  const credit = creditOf(s, attacker);
+  if (foe) { a.dealt += amount; if (credit !== attacker) s.units[credit].dealt += amount; }
   log(s, {
     t: "attack", unit: attacker, target, face, mod, versus, outcome, amount, hp: t.hp, ...(outcome !== "miss" ? { damage } : {}),
     ...(o.ability ? { ability: o.ability } : {}), ...(meant !== undefined ? { meant } : {}),
@@ -95,17 +97,75 @@ export function strike(s: ArenaState, attacker: number, target: number, draw: Dr
   const down = t.hp <= 0;
   if (down) {
     t.down = true;
-    if (foe) a.felled += 1;
+    if (foe) { a.felled += 1; if (credit !== attacker) s.units[credit].felled += 1; }
     log(s, { t: "down", unit: target });
     dropEffectsBy(s, target);
+    crumbleWith(s, target);
   }
+  if (amount > 0 && foe) healOnHit(s, attacker, amount);
   return { hit: outcome === "hit" || outcome === "crit", down, target };
+}
+
+/**
+ * 2026-12-09, the effect hook for damage DEALT (EffectDef.healOnHit, the Necromancer's Life Tap): after a hit that dealt
+ * damage, each such effect on the attacker heals it (never past full), logged as a heal by the effect's giver with the
+ * effect's key as its ability (no die: the heal's `face` is the amount the rule gave); `endsOnHit` takes the effect off.
+ */
+function healOnHit(s: ArenaState, attacker: number, dealt: number): void {
+  const a = s.units[attacker];
+  for (const e of [...(a.effects ?? [])]) {
+    const def = ARENA_EFFECTS[e.kind];
+    if (!def?.healOnHit || !isActive(a)) continue;
+    const give = def.healOnHit(dealt);
+    const amount = Math.max(0, Math.min(give, statsOf(a).hp - a.hp));
+    a.hp += amount;
+    if (s.units[e.by]) s.units[e.by].healed += amount;
+    log(s, { t: "heal", unit: e.by, target: attacker, face: give, mod: 0, amount, hp: a.hp, ability: e.kind, action: actionId(e.kind) });
+    if (def.endsOnHit) {
+      a.effects = (a.effects ?? []).filter((x) => x !== e);
+      if (!a.effects.length) delete a.effects;
+    }
+  }
+}
+
+/** Whose tally a unit's blows count for: its own, or a summon's hero (a caster-driven summon's caster, a player's its fallen hero). */
+export function creditOf(s: ArenaState, unit: number): number {
+  const m = s.units[unit].summon;
+  if (!m) return unit;
+  return m.control === "player" ? m.of : m.by;
+}
+
+/** A summon falls apart (2026-12-09): down without a blow, logged as a crumble. */
+export function crumble(s: ArenaState, unit: number): void {
+  const u = s.units[unit];
+  if (!isActive(u)) return;
+  u.down = true;
+  u.hp = 0;
+  log(s, { t: "down", unit, crumble: true });
+  dropEffectsBy(s, unit);
+}
+
+/** Every summon that goes with `caster` (withCaster) crumbles: its caster is down or gone. */
+export function crumbleWith(s: ArenaState, caster: number): void {
+  s.units.forEach((u, i) => { if (u.summon?.withCaster && u.summon.by === caster) crumble(s, i); });
+}
+
+/**
+ * One activation of a caster-driven summon (2026-12-09, Borrow Bones' skeleton): it strikes a foe it can reach (the
+ * lowest HP, then the lowest unit number), or with none it guards its hex and the activation is spent all the same.
+ */
+export function activate(s: ArenaState, unit: number, draw: Draw): void {
+  if (s.status !== "playing" || !isActive(s.units[unit])) return;
+  const foes = targetsFrom(s, unit).sort((a, b) => s.units[a].hp - s.units[b].hp || a - b);
+  if (foes.length) strike(s, unit, foes[0], draw);
+  else log(s, { t: "wait", unit, action: "guard" });
 }
 
 /** Card #23: an action's id on its log entries: an ability's key, a bonus ability's with "bonus:" before it. */
 export const actionId = (key: string): string => (ARENA_ABILITIES[key]?.kind === "bonus" ? `bonus:${key}` : key);
 /** Card #23: a plain attack's id: its class's (the wizard's "firebolt"), else "attack" (every monster's too). */
-export const attackActionOf = (u: Pick<ArenaUnit, "kind">): string => (isHeroKind(u.kind) ? HERO_CLASSES[u.kind].attackAction : undefined) ?? "attack";
+export const attackActionOf = (u: Pick<ArenaUnit, "kind">): string =>
+  (isHeroKind(u.kind) ? HERO_CLASSES[u.kind].attackAction : statsOf(u).attackAction) ?? "attack";
 
 /** A unit that went down takes its effects with it (Mark, Elixir, any it gave), and loses its own. */
 function dropEffectsBy(s: ArenaState, unit: number): void {

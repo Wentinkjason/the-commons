@@ -27,6 +27,19 @@
 
 /* /forums: the categories. */
 .fx-home, .fx-category, .fx-searchpage, .fx-thread { max-width: 860px; }
+/* Wide pages (2026-12-09, docs/UX-WALK.md: the lists stopped at 860 px with 274 px of bare navy beside them at 1440, 754
+   at 1920): the categories, a category's threads and search take up to 1100 px, and from 1100 px the category cards sit
+   two across so each card's lines stay a reading length. A thread (posts to read) keeps its 860 px column. */
+.fx-home, .fx-category, .fx-searchpage { max-width: 1100px; }
+.fx-cat-desc, .fx-audience { max-width: 78ch; }
+@media (min-width: 1100px) {
+  .fx-home .fx-cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
+/* A 1920 screen: 1100 px left 514 px bare on the right; 1320 px, the categories three across. */
+@media (min-width: 1700px) {
+  .fx-home, .fx-category, .fx-searchpage { max-width: 1320px; }
+  .fx-home .fx-cats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .fx-search { display: flex; gap: 8px; min-width: 0; }
 .fx-search input { flex: 1; min-width: 0; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 9px 10px; font: inherit; }
 .fx-cats, .fx-threads, .fx-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

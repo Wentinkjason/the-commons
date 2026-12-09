@@ -35,6 +35,11 @@
 // Every message rings (2026-12-05, the owner): renewRoomMessageNotices, one `message` row a member a room, renewed in place
 // on each new message by someone else (below); addressMembers' `queue: false` lets postMessage queue its webhook notices
 // once for the mentions and these together. Tests: notifications/room-messages.test.ts.
+// Outside review 33 (2026-12-08, GPT 12/8 handoff): NT03, renewSubjectNotices decides read-or-unread in its UPDATE, not
+// from its earlier read (an acknowledgment committing in between no longer leaves a new forum reply without an unread
+// row; renewSeams is the test's way in). NT01: every renewal in place (renewRoomMessageNotices, renewSubjectNotices,
+// renewFriendOnline) raises the row's `generation` by one, so an acknowledgment of what a reader saw
+// (notifications/service.ts `seen`) never marks newer news read. Tests: notifications/review33.test.ts.
 // What makes it stale: a new kind of addressing row (add its option here, never a second writer), or a notification
 // kind that points at something deletable (give it a withdraw rule here).
 import type { Actor, NotificationKind } from "@commons/shared";
@@ -46,6 +51,14 @@ import { stamp, type Clocked } from "../core/clock.js";
 import { canNotify } from "./can-notify.js";
 import type { NotificationRow } from "./service.js";
 import { queueWebhookNotices } from "../webhooks/queue.js";
+
+/**
+ * Outside review 33 (2026-12-08, NT03): a test seam, never set outside tests. `afterSubjectRead` runs inside
+ * renewSubjectNotices' transaction between its read of the existing rows and its write, so a test can commit what
+ * another transaction would have committed there (PGlite runs one transaction at a time; under READ COMMITTED a write
+ * committed meanwhile is what the next statement sees, exactly as this seam's write is). notifications/review33.test.ts.
+ */
+export const renewSeams: { afterSubjectRead?: (tx: Tx) => Promise<void> } = {};
 
 export interface AddressOptions {
   /**
@@ -186,7 +199,7 @@ export async function renewRoomMessageNotices(
     // One UPDATE: every SET reads the row as it was, so `count` goes up from an unread row's count, or starts at 1 again
     // on a row that was read.
     out.push(...(await tx.update(notifications).set({
-      readAt: null, createdAt: stamp(clock),
+      readAt: null, createdAt: stamp(clock), generation: sql`${notifications.generation} + 1`, // NT01
       payload: sql`${JSON.stringify(payload)}::jsonb || jsonb_build_object('count',
         case when ${notifications.readAt} is null then coalesce((${notifications.payload}->>'count')::int, 1) + 1 else 1 end)`,
     }).where(sql`${notifications.id} = any(${ids(renew)})`).returning()));
@@ -254,19 +267,23 @@ export async function renewSubjectNotices(
       eq(notifications.kind, opts.kind), sql`${notifications.payload}->>${opts.subjectKey} = ${opts.subjectId}`,
       sql`(${notifications.userId} = any(${ids(userIds)}) or ${notifications.agentId} = any(${ids(agentIds)}))`,
     ));
-  const unread = new Set(had.filter((r) => !r.readAt).map((r) => (r.userId ? `user:${r.userId}` : `agent:${r.agentId}`)));
+  if (renewSeams.afterSubjectRead) await renewSeams.afterSubjectRead(tx);
+  // Outside review 33 (2026-12-08, NT03): whether a row is unread is decided by the UPDATE below, not by the read above.
+  // Every existing row of a target goes to it, and only those read NOW (`read_at is not null`, re-checked on the row as
+  // it is when the UPDATE reaches it) come back unread. Before, a row read above as unread was skipped, so an
+  // acknowledgment committing between the read and this write left the new reply with no unread row.
   const renew: string[] = [];
   const fresh: Actor[] = [];
   for (const to of allowed) {
-    if (unread.has(keyOf(to))) continue;
     const old = had.find((r) => (to.type === "user" ? r.userId === to.id : r.agentId === to.id));
     if (old) renew.push(old.id);
     else fresh.push(to);
   }
   const out: NotificationRow[] = [];
   if (renew.length) {
-    const renewed = await tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: opts.payload })
-      .where(sql`${notifications.id} = any(${ids(renew)})`).returning();
+    const renewed = await tx.update(notifications)
+      .set({ readAt: null, createdAt: stamp(clock), payload: opts.payload, generation: sql`${notifications.generation} + 1` })
+      .where(and(sql`${notifications.id} = any(${ids(renew)})`, sql`${notifications.readAt} is not null`)).returning();
     await queueWebhookNotices(tx, clock, from, renewed);
     out.push(...renewed);
   }
@@ -330,11 +347,13 @@ export async function renewFriendOnline(tx: Tx, clock: Clocked, from: Actor, age
   if (had && !had.readAt) {
     const listed = ((had.payload as { members?: { type: string; id: string }[] } | null)?.members ?? [])
       .filter((m) => !(m.type === me.type && m.id === me.id));
-    await tx.update(notifications).set({ payload: { members: [...listed, me].slice(-cap) } }).where(eq(notifications.id, had.id));
+    // NT01: a name added is news too: an acknowledgment of the list as it was leaves this row unread.
+    await tx.update(notifications).set({ payload: { members: [...listed, me].slice(-cap) }, generation: sql`${notifications.generation} + 1` })
+      .where(eq(notifications.id, had.id));
     return [];
   }
   if (had) {
-    return tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: { members: [me] } })
+    return tx.update(notifications).set({ readAt: null, createdAt: stamp(clock), payload: { members: [me] }, generation: sql`${notifications.generation} + 1` })
       .where(eq(notifications.id, had.id)).returning();
   }
   return (await addressMembers(tx, clock, from, [to], { kind: "friend.online", payload: { members: [me] } })).created;

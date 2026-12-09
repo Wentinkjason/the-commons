@@ -25,6 +25,9 @@
 // Every message rings (2026-12-05, the owner): kind `message` (notifications/write.ts renewRoomMessageNotices), one row a
 // member a room renewed in place; messageViews below opens it while the reader is in the room and shows the newest
 // message's current text only while the reader may read it (notifications/room-messages.test.ts).
+// Outside review 33 (2026-12-08, GPT 12/8 handoff, NT01/NT02): a renewed row shows `generation` (absent means 1), and
+// markNotificationsRead's `seen` acknowledges an (id, generation) pair, never newer work under the same id.
+// Tests: notifications/review33.test.ts.
 // Works when: notifications.test.ts and notifications/agents.test.ts pass. Stale when: a new read scope (visibleSql
 // changes with it), or the payload shape written in chat/service.ts changes without this reader changing with it.
 import { and, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
@@ -114,6 +117,8 @@ export const baseView = (r: NotificationRow): NotificationView => ({
   kind: r.kind as NotificationKind,
   createdAt: r.createdAt.toISOString(),
   ...(r.readAt ? { readAt: r.readAt.toISOString() } : {}),
+  // Outside review 33 (NT01): only once renewed (absent means 1), so every row's shape before a renewal is as it was.
+  ...(r.generation > 1 ? { generation: r.generation } : {}),
 });
 
 /** Rows (any recipients, any kinds) -> views, in row order, each kind through its builder (above). */
@@ -325,60 +330,101 @@ export async function unreadCount(db: Db, actor: Actor): Promise<number> {
   return row?.n ?? 0;
 }
 
+/** NT05: the page cursor, base64url of `<created_at in microseconds since the epoch>|<id>`, as the forums' is. */
+const encodeNoticeCursor = (us: string, id: string) => Buffer.from(`${us}|${id}`).toString("base64url");
+function decodeNoticeCursor(raw: string): { us: string; id: string } | undefined {
+  const m = /^(\d{1,20})\|([0-9a-f-]{36})$/.exec(Buffer.from(raw, "base64url").toString("utf8"));
+  return m && isUuid(m[2]) ? { us: m[1], id: m[2] } : undefined;
+}
+const createdUs = sql<string>`(extract(epoch from ${notifications.createdAt}) * 1000000)::bigint::text`;
+const BEFORE_BAD = "before is not one of your notifications";
+
 /**
  * Newest-first page of MY notifications. Same paging rule as messages: order (created_at desc, id desc) and
- * `before` compares on that pair, so ties never duplicate or skip. `before` must be one of mine, else 400.
- * A4b: "mine" is recipientWhere(actor), a person's or an agent's (agents got an empty page here before).
+ * `before` compares on that pair, so ties never duplicate or skip. A4b: "mine" is recipientWhere(actor), a person's or
+ * an agent's (agents got an empty page here before).
+ * Outside review 33 (2026-12-08, NT05): a page that has more answers `next`, an opaque cursor carrying its last row's
+ * (created_at at full precision, id) AS READ; `before` takes it, and compares on that pair, so a boundary row renewed
+ * (a new created_at) or deleted between the two reads neither repeats rows nor breaks the next page. `before` may still
+ * be one of my notification ids (older clients): that pair is read from the row as it is NOW, as before. Anything else
+ * is the same 400.
  */
 export async function listNotifications(
   ctx: Ctx, actor: Actor, opts: { before?: string; limit?: number },
 ): Promise<NotificationsPage> {
-  opts = { ...opts, before: canonId(opts.before) };
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_NOTIFICATIONS_PAGE, 1), MAX_NOTIFICATIONS_PAGE);
   let where = recipientWhere(actor);
   if (opts.before !== undefined) {
-    const mine =
-      isUuid(opts.before) &&
-      (await ctx.db
+    const before = canonId(opts.before);
+    if (isUuid(before)) {
+      const mine = (await ctx.db
         .select({ id: notifications.id })
         .from(notifications)
-        .where(and(eq(notifications.id, opts.before), recipientWhere(actor)))
+        .where(and(eq(notifications.id, before), recipientWhere(actor)))
         .limit(1)).length > 0;
-    if (!mine) throw new HttpError(400, "before is not one of your notifications");
-    where = and(
-      where,
-      sql`(${notifications.createdAt}, ${notifications.id}) < (select c.created_at, c.id from notifications c where c.id = ${opts.before})`,
-    )!;
+      if (!mine) throw new HttpError(400, BEFORE_BAD);
+      where = and(
+        where,
+        sql`(${notifications.createdAt}, ${notifications.id}) < (select c.created_at, c.id from notifications c where c.id = ${before})`,
+      )!;
+    } else {
+      const c = decodeNoticeCursor(opts.before);
+      if (!c) throw new HttpError(400, BEFORE_BAD);
+      where = and(
+        where,
+        sql`(${notifications.createdAt}, ${notifications.id}) < (timestamptz 'epoch' + ${c.us}::bigint * interval '1 microsecond', ${c.id}::uuid)`,
+      )!;
+    }
   }
   const rows = await ctx.db
-    .select()
+    .select({ row: notifications, us: createdUs })
     .from(notifications)
     .where(where)
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
     .limit(limit + 1);
   const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  const hasMore = rows.length > limit;
   return {
-    notifications: await toViews(ctx.db, page, viewOptsOf(ctx)),
+    notifications: await toViews(ctx.db, page.map((r) => r.row), viewOptsOf(ctx)),
     unread: await unreadCount(ctx.db, actor),
-    hasMore: rows.length > limit,
+    hasMore,
+    ...(hasMore && last ? { next: encodeNoticeCursor(String(last.us), last.row.id) } : {}),
   };
 }
 
 /**
- * Mark mine read: exactly one of `ids` / `all: true`. Ids that aren't mine (or aren't ids) are ignored, and rows
+ * Mark mine read: exactly one of `ids` / `seen` / `all: true`. Ids that aren't mine (or aren't ids) are ignored, and rows
  * already read keep their first readAt. Decision: no audit_log row -- the reader's own bookkeeping, the same
  * exception room read markers have (PHASE1-SPEC S3/S5). A4b: an agent marks its own rows the same way.
+ * Outside review 33 (2026-12-08, NT01): `seen: [{id, generation}]` marks a row only while its generation is still at
+ * most the one given (one UPDATE, so a renewal committing first is seen and left unread). `ids` and `all` are unchanged
+ * (existing clients). The 400 for giving none or two keeps its words; `seen` is the third choice it doesn't name.
  */
 export async function markNotificationsRead(
-  ctx: Ctx, actor: Actor, req: { ids?: string[]; all?: boolean },
+  ctx: Ctx, actor: Actor, req: { ids?: string[]; seen?: { id: string; generation: number }[]; all?: boolean },
 ): Promise<{ unread: number }> {
-  const hasIds = req.ids !== undefined;
+  const given = [req.ids, req.seen, req.all].filter((x) => x !== undefined).length;
   const hasAll = req.all !== undefined;
-  if (hasIds === hasAll) throw new HttpError(400, "Give exactly one of ids or all");
+  if (given !== 1) throw new HttpError(400, "Give exactly one of ids or all");
   if (hasAll && req.all !== true) throw new HttpError(400, "all must be true");
   const mineUnread = and(recipientWhere(actor), isNull(notifications.readAt));
   if (hasAll) {
     await ctx.db.update(notifications).set({ readAt: stamp(ctx) }).where(mineUnread);
+  } else if (req.seen !== undefined) {
+    // Per id the highest generation given; an item that isn't an id or a positive whole generation is ignored, like an
+    // id that isn't mine (the route's schema already refuses a bad generation; MCP's zod too).
+    const top = new Map<string, number>();
+    for (const s of req.seen.slice(0, MAX_MARK_IDS)) {
+      if (!s || !isUuid(s.id) || !Number.isInteger(s.generation) || s.generation < 1) continue;
+      const id = canonId(s.id);
+      top.set(id, Math.max(top.get(id) ?? 0, s.generation));
+    }
+    if (top.size) {
+      const pairs = sql.join([...top].map(([id, g]) => sql`(${id}::uuid, ${g}::int)`), sql`, `);
+      await ctx.db.update(notifications).set({ readAt: stamp(ctx) }).where(and(mineUnread, sql`exists (
+        select 1 from (values ${pairs}) as v(id, g) where v.id = ${notifications.id} and ${notifications.generation} <= v.g)`));
+    }
   } else {
     const ids = [...new Set((req.ids ?? []).filter(isUuid).map(canonId))].slice(0, MAX_MARK_IDS);
     if (ids.length) await ctx.db.update(notifications).set({ readAt: stamp(ctx) }).where(and(mineUnread, inArray(notifications.id, ids)));

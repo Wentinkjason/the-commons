@@ -36,7 +36,9 @@ export type LookStyle =
   | "swing" | "bolt" | "dart" | "lob" | "frost" | "backstab" | "splash" | "pin" | "neutral"
   | "blast" | "healring"
   | "column" | "beam" | "elixir" | "quaff" | "secondwind"
-  | "shield" | "vanish" | "dash" | "blink" | "mark";
+  | "shield" | "vanish" | "dash" | "blink" | "mark"
+  // 2026-12-09 (the Necromancer): Life Tap (a thin green pulse: put on an ally, and paid out on its hit) and a raise.
+  | "lifetap" | "raise";
 /** `via`: how an area's missile gets to its center (a fire bolt, a thrown flask, a rain of arrows). */
 export interface Look { style: LookStyle; colour: number; via?: "bolt" | "lob" | "rain" }
 /** `keep`: the game-ending blow (and its fall): never dropped by the backlog rule (card #23 (4)). */
@@ -60,12 +62,18 @@ export type AnimEvent = Kept & (
   | { kind: "area"; n: number; unit: number; center: Hex; radius: number; targets: number[]; look: Look }
   /** Intercept: two units trade hexes, passing each other. */
   | { kind: "swap"; n: number; unit: number; other: number }
+  /**
+   * 2026-12-09, a unit added mid-fight (a `summon` entry: Borrow Bones, Raise Ally): `unit` the new unit rising at `at`
+   * (a red ring opens, chunky smoke, it rises through it, the ring fades once it is up); `by` its caster.
+   */
+  | { kind: "raise"; n: number; unit: number; by: number; at: Hex; look: Look }
 );
 
 /** Ms a walk takes a hex, and each other event's length; the impact's moment in a swing or a shot (0..1). */
 export const STEP_MS = 190;
 export const DURATION: Readonly<Record<Exclude<AnimEvent["kind"], "walk">, number>> = Object.freeze({
   melee: 560, shot: 760, heal: 900, down: 620, area: 1000, hit: 620, status: 800, swap: 420, blink: 460,
+  raise: 560, // Scout (12/9): about a swing's length, so it never holds up the next move
 });
 /** A splash (an area's blow on each unit it caught, after the area itself) and a heal of an area's run: short. */
 const SHORT_MS = 340;
@@ -114,11 +122,21 @@ export const ACTION_LOOKS: Readonly<Record<string, Look>> = Object.freeze({
   "bonus:dash": { style: "dash", colour: 0xf3e9d2 },
   "bonus:blink": { style: "blink", colour: 0xb9a3ff },
   "bonus:mark": { style: "mark", colour: 0xef6f8c },
+  // The Necromancer (2026-12-09): Grave Bolt a mint bolt; its skeletons' Claw a swing; Life Tap a thin green pulse (put
+  // on an ally, and paid out as a heal on that ally's hit); a raise (Borrow Bones, Raise Ally) a red ring and smoke.
+  gravebolt: { style: "bolt", colour: 0x59ff94 },
+  claw: { style: "swing", colour: 0xf3e9d2 },
+  "bonus:lifetap": { style: "lifetap", colour: 0x59ff94 },
+  bones: { style: "raise", colour: 0xc8141e },
+  raise: { style: "raise", colour: 0xc8141e },
+  // A Borrow Bones skeleton with nobody to claw guards its hex (a wait entry, action "guard"): a pale ward rising round it.
+  guard: { style: "shield", colour: 0xd8d0c0 },
 });
 /** A class's basic attack when its entry names none (monsters' `attack`, entries from before v2). */
 export const CLASS_LOOKS: Readonly<Record<string, LookStyle>> = Object.freeze({
   wizard: "bolt", cinder: "bolt", alchemist: "lob", archer: "dart", hookman: "dart", ranger: "dart",
   knight: "swing", rogue: "swing", cleric: "swing", goblin: "swing", ogre: "swing", walker: "swing",
+  necromancer: "bolt", skeleton: "swing", risen: "swing",
 });
 export const NEUTRAL_COLOUR = 0xd9dcef;
 /** Attacks whose look is a missile (a shot), not a lunge (a melee). */
@@ -233,6 +251,7 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
     const u = "unit" in e && typeof e.unit === "number" ? at[e.unit] : undefined;
     if (!u) continue;
     if (e.t === "move") { u.q = e.from.q; u.r = e.from.r; }
+    else if (e.t === "summon") u.out = true; // 2026-12-09: raised in this batch: not on the board before it
     else if (e.t === "down") u.down = false;
     else if (e.t === "out") u.out = false;
   }
@@ -269,7 +288,7 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
     } else if (e.t === "heal") {
       const resolved = resolveLook(units[e.unit]?.kind ?? "", action);
       const healLook: Look = area ? { style: "healring", colour: area.look.colour }
-        : ["column", "beam", "elixir", "quaff", "secondwind"].includes(resolved.style) ? resolved : { style: "column", colour: 0x9dffb0 };
+        : ["column", "beam", "elixir", "quaff", "secondwind", "lifetap"].includes(resolved.style) ? resolved : { style: "column", colour: 0x9dffb0 };
       out.push({ kind: "heal", n: e.n, unit: e.unit, target: e.target, amount: e.amount, hp: e.hp, look: healLook });
     } else if (e.t === "ability") {
       const look = resolveLook(units[e.unit]?.kind ?? "", action);
@@ -277,6 +296,12 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
       const shown: Look = known ? look : { style: "neutral", colour: NEUTRAL_COLOUR };
       if (e.target !== undefined && e.target !== e.unit) out.push({ kind: "hit", n: e.n, unit: e.unit, target: e.target, look: shown });
       else out.push({ kind: "status", n: e.n, unit: e.unit, look: shown });
+    } else if (e.t === "wait" && action === "guard") {
+      out.push({ kind: "status", n: e.n, unit: e.unit, look: resolveLook(units[e.unit]?.kind ?? "", action) });
+    } else if (e.t === "summon") {
+      // 2026-12-09: a unit added mid-fight rises on its hex.
+      out.push({ kind: "raise", n: e.n, unit: e.unit, by: e.by, at: e.at, look: resolveLook(units[e.by]?.kind ?? "", action) });
+      if (at[e.unit]) at[e.unit].out = false;
     } else if (e.t === "down") { out.push({ kind: "down", n: e.n, unit: e.unit }); if (at[e.unit]) at[e.unit].down = true; }
     else if (e.t === "out") { if (at[e.unit]) at[e.unit].out = true; }
     else if (e.t === "end") {
@@ -323,6 +348,18 @@ export function durationOf(e: AnimEvent, reduced: boolean): number {
   }
   if ((e.kind === "shot" && e.look.style === "splash") || (e.kind === "heal" && e.look.style === "healring")) return SHORT_MS;
   return DURATION[e.kind];
+}
+
+/**
+ * A raise (2026-12-09): how far under the floor the rising figure still is at `t`, 1 (all of it, while the ring opens)
+ * to 0 (standing, by 70%: the ring then fades); 0 under reduced motion (it is just there).
+ */
+export function riseOf(t: number, reduced = false): number {
+  if (reduced) return 0;
+  if (t <= 0.2) return 1;
+  if (t >= 0.7) return 0;
+  const k = (t - 0.2) / 0.5;
+  return 1 - k * k * (3 - 2 * k);
 }
 
 /** An event with its attacker and its target (the fight camera frames these). */
@@ -454,6 +491,7 @@ export function drawnState(
     else if (e.kind === "melee" || e.kind === "shot") u.hp = e.hp + e.amount;
     else if (e.kind === "heal") u.hp = e.hp - e.amount;
     else if (e.kind === "down") u.down = false;
+    else if (e.kind === "raise" && e !== now?.event) u.out = true; // still to rise: not drawn yet (rising now: drawn, arena3d lifts it)
   }
   if (now) {
     const e = now.event;
@@ -548,6 +586,8 @@ const dim = (c: number, k: number) => {
 export const HEAL_COLOURS = [0x9dffb0, 0xf3e9d2, 0x7bd389] as const;
 export const MISS_COLOUR = 0xb9bdd6;
 export const DUST_COLOUR = 0x8a7f72;
+/** A raise's smoke (2026-12-09): a pale ash grey, chunky pixels. */
+export const SMOKE_COLOUR = 0x9a93a8;
 const HIT_COLOUR = 0xffd27a;
 const SHIELD_COLOUR = 0x8fd8ff;
 const SHADOW_COLOUR = 0x9a7dff;
@@ -662,7 +702,10 @@ export function effectVoxels(e: AnimEvent, t: number, p: EffectPlaces): Voxel[] 
     const k = t >= I ? (t - I) / (1 - I) : 0;
     // Before the impact: the missile in flight.
     if (t < I && (style === "bolt" || style === "dart" || style === "lob" || style === "frost" || style === "pin")) missile(style, p.from, p.to, t / I, p.colour, 4);
-    if (style === "mark" && e.kind === "hit") {
+    if (style === "lifetap" && e.kind === "hit") {
+      // Life Tap put on an ally (2026-12-09): a thin green pulse ring tightening round its feet.
+      ring(p.floorTo, 1 - Math.min(0.99, t), 22, p.hex * 0.5, p.colour, 0.7);
+    } else if (style === "mark" && e.kind === "hit") {
       // Mark Target: a red reticle drops onto the monster and locks.
       const head: P3 = [p.to[0], p.to[1] + 12 - 8 * easeOut(Math.min(1, t * 1.6)), p.to[2]];
       const spin = t * 3;
@@ -737,7 +780,11 @@ export function effectVoxels(e: AnimEvent, t: number, p: EffectPlaces): Voxel[] 
     }
   } else if (e.kind === "heal") {
     const look = e.look.style;
-    if (look === "beam") {
+    if (look === "lifetap") {
+      // Life Tap paying out on the ally's hit (2026-12-09, Scout): a tiny green pulse at its feet, a few motes.
+      ring(p.floorTo, t / 0.5, 18, p.hex * 0.45, e.look.colour, 0.8);
+      motes(p.floorTo, 0.1, 0.7, 8, 3, 10, 84);
+    } else if (look === "beam") {
       // Healing Word: a thin beam from the healer to the healed, pulsing, then light rising off the healed.
       if (t < 0.6) {
         const k = t / 0.6;
@@ -887,6 +934,29 @@ export function effectVoxels(e: AnimEvent, t: number, p: EffectPlaces): Voxel[] 
     // The blink's move: an implosion of light where it was, then a burst where it lands.
     if (t < 0.5) shell(p.from, 1 - t * 2, 24, 6, 0xb9a3ff, 0.8, 160);
     else { shell(p.to, (t - 0.5) * 2, 30, 7, 0xb9a3ff, 0.9, 161); ring(p.floorTo, (t - 0.5) * 2, 22, p.hex * 0.45, 0xb9a3ff, 1); }
+  } else if (e.kind === "raise") {
+    // A raise (2026-12-09, the owner's and Scout's): a red ring opens under the hex, chunky smoke pixels curl up, the
+    // skeleton rises through them (arena3d.ts lifts the figure, riseOf), and the ring fades as soon as it is up.
+    const ringK = t < 0.2 ? t / 0.2 : 1;
+    const ringFade = t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.2);
+    if (ringFade > 0) {
+      for (let i = 0; i < 26; i++) {
+        const a = (i / 26) * Math.PI * 2;
+        const r = p.hex * 0.42 * easeOut(ringK);
+        // Solid (lit), never added on top of the glow, so it lands red and never the target ring's pink (Ren, 12/9); it
+        // shrinks away as it fades.
+        add(p.floorFrom[0] + Math.cos(a) * r, p.floorFrom[1] + 0.5, p.floorFrom[2] + Math.sin(a) * r, 1.1 * ringFade, e.look.colour, false);
+      }
+    }
+    for (let i = 0; i < 12; i++) {
+      // Chunky smoke: big solid pixels curling up and out, thinning away by the end.
+      const delay = rand01(n, i, 190) * 0.25;
+      const k = (t - 0.12 - delay) / 0.7;
+      if (k <= 0 || k >= 1) continue;
+      const a = rand01(n, i, 191) * Math.PI * 2 + k * 2.2;
+      const r = 3 + 4 * rand01(n, i, 192) + k * 2;
+      add(p.floorFrom[0] + Math.cos(a) * r, p.floorFrom[1] + 1 + easeOut(k) * 14, p.floorFrom[2] + Math.sin(a) * r, 2.2 * (1 - k) + 0.4, i % 3 ? SMOKE_COLOUR : 0x4a3d5e, false);
+    }
   } else if (e.kind === "walk" && e.how === "dash") {
     // A dash's sprint: dust kicked up behind.
     debris(p.floorFrom, p.floorFrom[1], t, 10, 10, DUST_COLOUR, 0.5, 170);
@@ -929,12 +999,13 @@ export function effectLight(e: AnimEvent, t: number, p: EffectPlaces): EffectLig
  * (`hidden`: drawn dim and sparkling), shielded (`shield`: a ring of light), pinned (a stake at its feet), chilled (frost
  * round its base), marked (a red reticle over it), elixir (a golden glow at its base). Unknown kinds are none of these.
  */
-export interface StandingLooks { vanished: boolean; shielded: boolean; pinned: boolean; chilled: boolean; marked: boolean; elixir: boolean }
+export interface StandingLooks { vanished: boolean; shielded: boolean; pinned: boolean; chilled: boolean; marked: boolean; elixir: boolean; lifetap: boolean }
 export function statusLooks(u: { effects?: readonly { kind: string }[] } | unknown): StandingLooks {
   const kinds = new Set(((u as { effects?: unknown }).effects as { kind?: unknown }[] | undefined ?? []).flatMap((x) => (x && typeof x.kind === "string" ? [x.kind] : [])));
   return {
     vanished: kinds.has("hidden"), shielded: kinds.has("shield"), pinned: kinds.has("pinned"),
     chilled: kinds.has("chilled"), marked: kinds.has("mark"), elixir: kinds.has("elixir"),
+    lifetap: kinds.has("lifetap"), // 2026-12-09: Life Tap waiting on its hit: a thin green glow at its feet
   };
 }
 

@@ -37,6 +37,10 @@
   .table-split.arena-live > .arena-pane, .table-split.arena-live > .story-pane { display: flex; }
   .table-split.arena-live > .story-pane { flex: 0 0 360px; border-left: var(--bar) solid var(--line); }
   .table-bar.arena-live { display: none; }
+  /* EXPAND (2026-12-09, arena/arena-wide.ts): while an arena plays, the STORY column is put away and the ARENA takes
+     the table's width; the board's EXPAND (drawn only here, beside the STORY) brings it back. */
+  .table-split.arena-live.arena-wide > .story-pane { display: none; }
+  .table-split.arena-live .arena-tools .wide-btn { display: inline-block; }
 }
 
 /* ---- the arena pane */
@@ -221,9 +225,50 @@
 .hexmap .token.flash { animation: arena-flash .45s ease-out 1; }
 @keyframes arena-flash { 0% { filter: brightness(2.6) saturate(.4); } 100% { filter: none; } }
 @media (prefers-reduced-motion: reduce) { .hexmap .token.flash { animation: none; } }
+.hexmap .raise-ring { /* the Necromancer (2026-12-09, FLAT): a raise flashes this red ring on its hex and fades the token in */ fill: none; stroke: #d8343c; stroke-width: 3; animation: arena-raise-ring .6s ease-out 1 forwards; }
+.hexmap .token.raising svg { animation: arena-raise-in .55s ease-out 1; }
+@keyframes arena-raise-ring { 0% { opacity: 0; transform-box: fill-box; transform-origin: center; transform: scale(.4); } 30% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1); } }
+@keyframes arena-raise-in { 0% { opacity: 0; transform: translateY(6px); } 100% { opacity: 1; transform: none; } }
+.hexmap .lifetap-glow { fill: none; stroke: #59ff94; stroke-width: 1.5; opacity: .85; filter: drop-shadow(0 0 2px #59ff94); pointer-events: none; }
+.hexmap .raise-ring.still { animation: none; }
+@media (prefers-reduced-motion: reduce) { .hexmap .raise-ring { animation: none; } .hexmap .token.raising svg { animation: none; } }
 .arena-confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; border: 2px solid var(--accent); background: var(--panel); }
 .arena-confirm .btn { min-height: 44px; }
 .arena-confirm-q { flex-basis: 100%; }
+
+/* ---- EXPAND and FULL SCREEN (2026-12-09, the owner: on a computer the board is "scaled for a phone"; ArenaBoard.tsx).
+   EXPAND is drawn only beside the STORY from 1280 (the media rule under "the split"). FULL SCREEN is the chess board's
+   (games/fullscreen.ts; Games.css's look): not on a phone's width, where the board already spans it. The element put full
+   screen is the playing pane (.arena-pane-body): the board on the left, the screen's height, its 3D box (or the flat
+   map) filling what its tools leave; on its right a 340 px column with the map's name, the turn strip, the action
+   buttons, the units and the last moves (it scrolls if they run long). Below 900 px wide the column goes under the
+   board instead. The board alone (no pane given) fills the screen the same way. */
+.arena-tools .wide-btn { display: none; }
+@media (max-width: 760px) { .arena-tools .fs-btn { display: none; } }
+/* The column's pieces take the first rows (eleven at most, each as tall as it is); the last row (1fr) takes what is left,
+   so the board, spanning them all, never stretches the column's rows apart. */
+.arena-pane-body:fullscreen {
+  width: 100vw; height: 100vh; margin: 0; padding: 16px; background: var(--navy); overflow-y: auto; overscroll-behavior: contain;
+  display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: repeat(11, min-content) 1fr; grid-auto-flow: row dense;
+  column-gap: 16px; row-gap: 0;
+}
+.arena-pane-body:fullscreen > * { grid-column: 2; min-width: 0; margin-bottom: 10px; }
+.arena-pane-body:fullscreen > .arena-board { grid-column: 1; grid-row: 1 / -1; margin: 0; position: sticky; top: 0; height: calc(100vh - 32px); }
+.arena-pane-body::backdrop, .arena-board::backdrop { background: var(--navy); }
+.arena-board:fullscreen { width: 100vw; height: 100vh; padding: 16px; background: var(--navy); }
+.arena-pane-body:fullscreen .arena-tools, .arena-board:fullscreen .arena-tools { position: static; }
+.arena-pane-body:fullscreen .arena-tools .wide-btn, .arena-board:fullscreen .arena-tools .wide-btn { display: none; }
+.arena-pane-body:fullscreen .arena3d, .arena-board:fullscreen .arena3d { flex: 1 1 0; min-height: 0; aspect-ratio: auto; max-height: none; }
+.arena-pane-body:fullscreen .arena-board > .hexmap-box, .arena-board:fullscreen > .hexmap-box { flex: 1 1 0; min-height: 0; overflow: auto; }
+.arena-pane-body:fullscreen .arena-confirm, .arena-board:fullscreen .arena-confirm {
+  position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(calc(100% - 32px), 520px); z-index: 7;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+}
+@media (max-width: 900px) {
+  .arena-pane-body:fullscreen { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .arena-pane-body:fullscreen > * { grid-column: 1; }
+  .arena-pane-body:fullscreen > .arena-board { grid-row: auto; position: relative; height: calc(100vh - 140px); }
+}
 
 /* ---- the arena's lines in the story */
 .arena-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

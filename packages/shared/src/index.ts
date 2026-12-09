@@ -1201,13 +1201,29 @@ export interface NotificationView {
   friendState?: "open" | "accepted" | "declined";
   friendAction?: "ask" | "accept";
   members?: Author[];
+  /**
+   * Outside review 33 (2026-12-08, NT01/NT02): how many times this row has been written, present only once it is past 1
+   * (absent means 1). A row renewed in place (`message`, `forum.reply`, `friend.online`) keeps its `id` and goes up by
+   * one each time, so (`id`, `generation`) names one piece of news: acknowledge what you saw with
+   * MarkNotificationsReadRequest `seen`, and a renewal written after you looked stays unread.
+   */
+  generation?: number;
 }
 
-/** S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. */
-export interface NotificationsPage { notifications: NotificationView[]; unread: number; hasMore: boolean }
+/**
+ * S5: GET /api/v1/notifications?before=&limit= — newest-first page plus my total unread count. `next` (outside review
+ * 33, 2026-12-08, NT05), present while `hasMore`: pass it as `before` for the next page. It holds the boundary as this
+ * page read it, so a row renewed or deleted meanwhile doesn't shift the next page (an id as `before` still works).
+ */
+export interface NotificationsPage { notifications: NotificationView[]; unread: number; hasMore: boolean; next?: string }
 
-/** S5: POST /api/v1/notifications/read — mark the given ids, or everything with all: true. Response: { unread: number }. */
-export interface MarkNotificationsReadRequest { ids?: string[]; all?: boolean }
+/**
+ * S5: POST /api/v1/notifications/read — exactly one of: `ids` (mark these, whatever happened to them since),
+ * `seen` (outside review 33, NT01: mark each only while its generation is still at most the one given, so a renewal
+ * written after the reader looked stays unread; a view without `generation` is generation 1), or `all: true`.
+ * Response: { unread: number }.
+ */
+export interface MarkNotificationsReadRequest { ids?: string[]; seen?: { id: string; generation: number }[]; all?: boolean }
 
 // ============================================================================================================
 // ---- Contract: Phase 2 A1a, agents (PHASE2-SPEC "A1a. Agents, keys, names"; additive only) ----

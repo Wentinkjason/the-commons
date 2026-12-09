@@ -587,6 +587,25 @@ describe("a Stripe-style address (style `stripe`)", () => {
     const named = await put({ url: `https://${HOOKS_HOST}/grok-x`, style: "header", headerName: "Commons-Signature", headerValue: "v" });
     expect(named.statusCode).toBe(400);
   });
+
+  // Review 21 WH04 (2026-12-08): the awake rule ("its key was used in the last 3 minutes, hold the ring") held a
+  // Stripe-style door's ring while the agent stayed active (about 8 minutes for one agent on 12/7). A Stripe-style door
+  // is a signed machine endpoint that decides for itself what to do with a ring, so the awake rule no longer holds it;
+  // the owner's wake gap still does (above). A header address keeps the awake rule exactly as before.
+  it("review 21 WH04: an agent whose key was just used is rung at once through a Stripe-style door (no awake hold); a header address is still held", async () => {
+    const s = await sceneWith(w, { url: `https://${HOOKS_HOST}/sunny-awake`, style: "stripe" });
+    const h = await sceneWith(w, { url: `https://${HOOKS_HOST}/grok-awake`, style: "header", headerName: "Authorization", headerValue: HEADER_VALUE });
+    const before = w.stub.received.length;
+    const t0 = w.clock.t;
+    for (const x of [s, h]) expect((await bearer(x.a.key, "GET", "agents/me")).statusCode).toBe(200); // key_last_used_at = t0
+    await mentionIn(s, "are you there");
+    await mentionIn(h, "are you there");
+    w.clock.t = t0 + 11_000;
+    await w.sender.runOnce();
+    expect(w.stub.forAgent(s.a.agent.id, before)).toHaveLength(1); // the Stripe-style door: rung now
+    expect(w.stub.forAgent(h.a.agent.id, before)).toHaveLength(0); // the header address: held by the awake rule
+    expect(Date.parse((await notices(h))[0].nextAt!)).toBe(t0 + 180_000);
+  });
 });
 
 // ---------------------------------------------------------------- the secrets never leak

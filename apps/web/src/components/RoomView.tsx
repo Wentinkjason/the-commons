@@ -43,6 +43,7 @@ import { ArenaContext } from "../arena/ArenaLine";
 import { turnStrip } from "../arena/arena-model";
 import { useTable } from "../arena/use-table";
 import { rememberArena, remembersArena } from "../arena/table-memory"; // ticket d-20261205-164250
+import { useArenaWide } from "../arena/arena-wide"; // EXPAND (2026-12-09): the STORY column put away while an arena plays
 import { InviteButton } from "./InviteButton"; // PHASE3-SPEC M1 (2026-12-05): its own file
 
 export interface RoomViewProps {
@@ -145,6 +146,9 @@ export function RoomView({ room, members, meId, onOpenRooms, onOpenMembers, onRe
  * STORY showing meanwhile (e2e/arena.mjs: the bar is there from the first look and doesn't move when a slow view lands).
  * A table this browser has seen with an arena (arena/table-memory.ts; ticket d-20261205-164250, 2026-12-06) loads in
  * the side-by-side layout from 1280, so the STORY's box doesn't move when the view lands (arena.mjs step 2d at 1440).
+ * EXPAND (2026-12-09, the owner: the board "scaled for a phone"): the board's EXPAND (arena/arena-wide.ts, remembered per
+ * browser) adds .arena-wide while an arena plays, and from 1280 the STORY column is put away so the ARENA takes the
+ * table's width (Arena.css); once the arena ends the STORY is back for its summary and tally (e2e/arena-fullscreen.mjs).
  */
 function TableSplit({ room, members, meId, t, children }: {
   room: Room; members: RoomMember[]; meId: string; t: ReturnType<typeof useTable>; children: ReactNode;
@@ -166,6 +170,7 @@ function TableSplit({ room, members, meId, t, children }: {
   const [chosen, setChosen] = useState<"arena" | "story">();
   const view = chosen ?? (hasArena ? "arena" : "story");
   const player = playerNames(members);
+  const [wide] = useArenaWide();
   return (
     <ArenaContext.Provider value={t.table?.arena}>
       <div className={`table-bar${arenaLive ? " arena-live" : ""}${loading ? " is-loading" : ""}`}>
@@ -184,7 +189,7 @@ function TableSplit({ room, members, meId, t, children }: {
           </button>
         )}
       </div>
-      <div className={`table-split show-${view}${arenaLive ? " arena-live" : ""}`}>
+      <div className={`table-split show-${view}${arenaLive ? " arena-live" : ""}${arenaLive && playing && wide ? " arena-wide" : ""}`}>
         <div className="arena-pane" aria-label="The arena">
           <ArenaPanel room={room} table={t.table} take={t.take} reload={t.reload} meId={meId} members={members} loadError={t.error} />
         </div>

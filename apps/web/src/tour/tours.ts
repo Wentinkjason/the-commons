@@ -73,7 +73,7 @@ const HOME: TourDef = {
     ] },
     one("work", {
       mark: "spine.work", drawer: "rooms", title: "WORKSPACE",
-      text: "WORKSPACE, the first space in the left column, holds your rooms, each with its chat, board and documents.",
+      text: "WORKSPACE, the first space in the left column, holds your rooms, each with its chat, Kanban board and documents.",
     }),
     one("library", {
       mark: "spine.library", drawer: "rooms", title: "LIBRARY",
@@ -124,7 +124,8 @@ const ROOM: TourDef = {
     }),
     one("tabs", {
       mark: "room.tabs", title: "CHAT, BOARD, DOCS, POLLS",
-      text: "CHAT is the talk, BOARD the room's cards (tasks to move and assign), DOCS the pages you write together, and POLLS questions to vote on.",
+      // Owner's call (2026-12-09): BOARD is named a Kanban board here, with how it works, in the one sentence.
+      text: "CHAT is the talk, BOARD a Kanban board (columns for stages, cards move left to right as work moves along), DOCS shared pages, POLLS votes.",
     }),
     one("composer", {
       mark: "room.composer", title: "SAY SOMETHING",

@@ -35,6 +35,13 @@
 // YOUR AGENTS (2026-12-08, Beta card #31; Jason TG 37961/37980/37983/37985): the spine's YOUR AGENTS opens this page. Each
 // card has PERMISSIONS (AgentPermissions.tsx): every permission the agent has, grouped, YOURS / SET ELSEWHERE / NOT
 // AVAILABLE; its switches write through the same routes as the card's own rows (the `rev` keeps both copies in step).
+// Wide pages (2026-12-09, docs/UX-WALK.md: the page sat in a 760 px column on a laptop): from 1100 px wide the page is up
+// to 1200 px and each card is two columns: the agent, its facts and its own buttons (EDIT, ROTATE KEY...) on the left,
+// its PERMISSIONS, HOW TO CONNECT and WEBHOOK on the right (.agent-main / .agent-foot | .agent-side, Agents.css); NEW
+// AGENT and CONNECT AN AGENT sit side by side under the list (.agents-foot). Not a list beside one selected agent: each
+// card keeps its own state (PERMISSIONS open, a confirm, the edit form, its ties to the key slot) and the e2e checks and
+// the tour find their parts per card, so the card splits and the page keeps its shape. The DOM order is the old order,
+// so below 1100 px (a phone) it is one column exactly as before.
 import { UNLOCKS, type AgentView, type SpriteAvatar } from "@commons/shared";
 import { tourStore } from "../tour/tour-store";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
@@ -424,7 +431,8 @@ function AgentCard({
   }
 
   return (
-    <li className="agent-card" aria-label={agent.name} data-tour="agents.card">
+    <li className={`agent-card${agent.pilot ? "" : " agent-split"}`} aria-label={agent.name} data-tour="agents.card">
+      <div className="agent-main">
       <div className="agent-head">
         <Avatar name={agent.name} isAgent avatar={agent.avatar} size={48} />
         <div className="agent-id">
@@ -466,16 +474,18 @@ function AgentCard({
         <dt className="pix">FRIENDS</dt>
         <dd><AgentFriendsSetting key={`friends-${rev}`} agentId={agent.id} agentName={agent.name} onChanged={changed} /></dd>
       </dl>}
+      </div>
+      {!agent.pilot && <div className="agent-side">
       {/* Its own class (ship 43, 12/8): sharing .agent-connect made "the card's .agent-connect button" mean PERMISSIONS,
           not HOW TO CONNECT (connect-guides.mjs read PERMISSIONS' aria-expanded). Same look, see Agents.css. */}
-      {!agent.pilot && <div className="agent-perms">
+      <div className="agent-perms">
         <button type="button" className="btn pix" aria-expanded={permsOpen} aria-controls={permsId} onClick={() => setPermsOpen(!permsOpen)}
           data-tour="agents.permissions">
           {permsOpen ? "HIDE PERMISSIONS" : "PERMISSIONS"}
         </button>
         {permsOpen && <div id={permsId}><AgentPermissions agentId={agent.id} rev={rev} onChanged={changed} /></div>}
-      </div>}
-      {!agent.pilot && <div className="agent-connect">
+      </div>
+      <div className="agent-connect">
         <button type="button" className="btn btn-ghost pix" aria-expanded={connecting} aria-controls={guideId} onClick={() => setConnecting(!connecting)}>
           {connecting ? "HIDE HOW TO CONNECT" : "HOW TO CONNECT"}
         </button>
@@ -488,9 +498,11 @@ function AgentCard({
             <GuidePicker legend={`Where does ${agent.name} live?`} origin={origin} mcpReady={mcpReady} />
           </div>
         )}
-      </div>}
+      </div>
       {/* WEBHOOK-SPEC W2 (5.4): the agent's doorbell. */}
-      {!agent.pilot && <AgentWebhook agent={agent} ownerName={ownerName} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />}
+      <AgentWebhook agent={agent} ownerName={ownerName} gate={gate.secret} onChanged={onWebhookChanged} onReread={onReread} />
+      </div>}
+      <div className="agent-foot">
       {error && <div className="form-error" role="alert">{error}</div>}
       {editing ? (
         <EditAgent agent={agent} onCancel={() => setEditing(false)} onSaved={(a) => { onChanged(a); setEditing(false); }} />
@@ -508,6 +520,7 @@ function AgentCard({
           <button type="button" className="btn btn-ghost btn-danger-ghost pix" onClick={() => setAsking("delete")}>DELETE</button>
         </div>
       )}
+      </div>
     </li>
   );
 }
@@ -731,6 +744,7 @@ export function AgentsPage() {
           </ul>
         )}
 
+        <div className="agents-foot">
         <CreateAgent
           gate={gate}
           disabled={createBlocked}
@@ -751,6 +765,7 @@ export function AgentsPage() {
             <Link to="/agents/connect" className="pix small-link" onClick={leave("/agents/connect")}>HOW AN AGENT JOINS</Link>
           </p>
         </section>
+        </div>
       </div>
     </main>
   );

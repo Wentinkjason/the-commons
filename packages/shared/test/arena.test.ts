@@ -14,7 +14,7 @@
 // What makes it stale: a new map, new actions, new kinds, a changed roster or stat (update the numbers here).
 import { describe, expect, it } from "vitest";
 import {
-  ARENA_COLOURS, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS, ARENA_MAPS, ARENA_MONSTERS, ARENA_SENTENCES as S, ARENA_SPRITES,
+  ARENA_COLOURS, ARENA_FIGURES, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS, ARENA_MAPS, ARENA_MONSTERS, ARENA_SUMMONS, ARENA_SENTENCES as S, ARENA_SPRITES,
   DEFAULT_ARENA_MAP, FLOODED_HALL, TILE_CHARS, TILE_COST, isArenaMapKey,
   HEX_DIRECTIONS, UNIT_STATS, actHero, arenaLineSystems, arenaRollBody, arenaRollWords, arenaTallyBody, arenaTallyWords, arenaText, arenaView, axialToOffset,
   canStrike, cloneArena, currentUnit, endArena, logWords, unitWords,
@@ -680,8 +680,8 @@ describe("the end-of-game tally (arena.tally)", () => {
 
 describe("the tokens", () => {
   it("every kind (the contest's three too) has a valid 16x16 sprite in its own main colour; no two kinds share one", () => {
-    const kinds = [...ARENA_HEROES, ...ARENA_MONSTERS];
-    expect(kinds).toHaveLength(12); // arena v2: the Alchemist and the Ranger
+    const kinds = [...ARENA_HEROES, ...ARENA_MONSTERS, ...ARENA_SUMMONS];
+    expect(kinds).toHaveLength(15); // arena v2: the Alchemist and the Ranger; 12/9 the Necromancer and its two skeletons
     expect(Object.keys(ARENA_SPRITES).sort()).toEqual([...kinds].sort());
     for (const k of kinds) {
       const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });
@@ -691,7 +691,27 @@ describe("the tokens", () => {
       if (k === "rogue") expect(ARENA_COLOURS.rogue).toBe("l");
       else expect(ARENA_SPRITES[k].join("")).toContain(ARENA_COLOURS[k]);
     }
-    expect(new Set(Object.values(ARENA_COLOURS)).size).toBe(kinds.length);
+    // 2026-12-09 (Ren, the coordinator's yes): exactly ONE shared ring, the Necromancer's forest with the Hookman's. No
+    // free palette letter reads on the dark floor, and they are a hero and a one-map monster (round base vs hex base).
+    // Any other repeat still fails.
+    const SHARED = [["necromancer", "hookman"]] as const;
+    expect(ARENA_COLOURS.necromancer).toBe(ARENA_COLOURS.hookman);
+    const rings = kinds.filter((k) => !SHARED.some(([a]) => a === k)).map((k) => ARENA_COLOURS[k]);
+    expect(new Set(rings).size).toBe(rings.length);
+  });
+
+  // 2026-12-09 (Ren's review): in 3D the Necromancer's leaf outline swamped its dark robe (a green figure beside the
+  // Hookman). Its 3D figure drops the outline, keeps the two green eyes and the pale scythe; its token keeps all of it.
+  it("the Necromancer's 3D figure: no outline, its two green eyes and its scythe kept; the token unchanged", () => {
+    const fig = ARENA_FIGURES.necromancer!;
+    const tok = ARENA_SPRITES.necromancer;
+    const count = (rows: readonly string[], ch: string) => rows.join("").split(ch).length - 1;
+    expect(count(fig, "f")).toBe(0);
+    expect(count(fig, "l")).toBe(2);
+    expect(fig[7][6] + fig[7][8]).toBe("ll");
+    for (const ch of ["g", "m", "d", "n", "p", "w", "k"]) expect(count(fig, ch), ch).toBe(count(tok, ch));
+    expect(validateSprite({ rows: [...fig] }).ok).toBe(true);
+    expect(Object.keys(ARENA_FIGURES)).toEqual(["necromancer"]);
   });
 
   // 2026-12-05 (review card #8's finding): the Cinder's ring was amber, #f2a541, the turn marker's own colour, so a
@@ -699,7 +719,7 @@ describe("the tokens", () => {
   it("no kind's ring is the turn marker's colour (the site accent) or a target's (the site pink)", () => {
     expect(ARENA_MARKER_COLOURS).toEqual({ turn: "#f2a541", target: "#ef6f8c" });
     const markers = Object.values(ARENA_MARKER_COLOURS).map((h) => h.toLowerCase());
-    for (const k of [...ARENA_HEROES, ...ARENA_MONSTERS]) {
+    for (const k of [...ARENA_HEROES, ...ARENA_MONSTERS, ...ARENA_SUMMONS]) {
       const ring = PALETTE[ARENA_COLOURS[k]].hex.toLowerCase();
       expect(markers, `${k}'s ring ${ring}`).not.toContain(ring);
     }
@@ -718,7 +738,7 @@ describe("the tokens", () => {
       return h.toString(16).padStart(8, "0");
     };
     // Arena v2 (2026-12-06): Ren's Ranger (the pick, 586e74e7) and the Alchemist drawn for Ren (no contest entry had one).
-    const picks: Record<HeroKind, string> = { knight: "53f099b2", rogue: "60f82d53", wizard: "e85de5a3", cleric: "370ffade", ranger: "586e74e7", alchemist: "d502bc6c" };
+    const picks: Record<HeroKind, string> = { knight: "53f099b2", rogue: "60f82d53", wizard: "e85de5a3", cleric: "370ffade", ranger: "586e74e7", alchemist: "d502bc6c", necromancer: "ac86102d" }; // 12/9: the Necromancer, its builder's reduction of Scout's 32x32
     for (const k of ARENA_HEROES) {
       expect(fnv(ARENA_SPRITES[k].join("\n")), k).toBe(picks[k]);
       const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });

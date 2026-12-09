@@ -70,7 +70,9 @@ export type CutRoomPlace = "cut-games-chess";
  *  "library-foot", "games-foot", "tables-foot", "empty-fight", "arena-cover", "profile-cover". */
 export type Place =
   | "load" | "signin" | "empty-home" | "empty-room" | "empty-tables" | "empty-table" | CutPlace | CutRoomPlace
-  | "library-foot" | "games-foot" | "tables-foot" | "empty-fight" | "arena-cover" | "profile-cover";
+  | "library-foot" | "games-foot" | "tables-foot" | "empty-fight" | "arena-cover" | "profile-cover"
+  // Wide pages (2026-12-09): a forum category with no threads yet (forums/ForumsView.tsx Category).
+  | "empty-forum";
 
 /** Places that always show a scene's still frame, motion or not: where people read or play (the art sheet's rule,
  *  2026-12-05). An animation listed here shows its still; under reduced motion nothing changes. */
@@ -171,7 +173,7 @@ export const SCENES: SceneEntry[] = [
   {
     id: "forums-quest-board", file: "/art/forums-quest-board.webp", still: "/art/forums-quest-board-still.webp", width: 439, height: 389, shape: "landscape",
     alt: "Adventurers and a small robot at a town notice board, the robot pinning up a note.",
-    places: ["cut-forums"],
+    places: ["cut-forums", "empty-forum"], // and a category with no threads (2026-12-09)
   },
   {
     id: "games-critical-roll-tavern", file: "/art/games-critical-roll-tavern.webp", still: "/art/games-critical-roll-tavern-still.webp", width: 436, height: 387, shape: "landscape",
@@ -292,6 +294,9 @@ export const PLACE_RULES: Record<Place, PlaceRule[]> = {
   // The profile card's cover strip (CROP_PLACES: about 3.8 to 1 at 1440, 3 to 1 on a phone, cropped): a square or a
   // landscape picture, never a tall one (the strip would show a sliver of it).
   "profile-cover": [{ shapes: ["square", "landscape"] }],
+  // A forum category with no threads (2026-12-09): the FORUMS picture (the notice board), landscape at every width,
+  // drawn up to 420 px wide (.empty-art-wide) above the sentence and + NEW THREAD.
+  "empty-forum": [{ shapes: ["landscape"] }],
 };
 
 /** The shapes a place accepts at this width (the first rule whose maxWidth covers it). */

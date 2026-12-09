@@ -514,7 +514,9 @@ export async function createComment(
     // Only a row still unread is moved (alreadyTold's lock keeps them so; this keeps a read row from ever being
     // rewritten), and a member whose row was not moved gets a fresh one below.
     const movedRows: NotificationRow[] = moved.length
-      ? await tx.update(notifications).set({ kind: "card.mention", payload })
+      // Outside review 33 (2026-12-08, NT01): rewritten in place is a new generation, so an acknowledgment of the row
+      // as it was (notifications/service.ts `seen`) leaves this mention unread.
+      ? await tx.update(notifications).set({ kind: "card.mention", payload, generation: sql`${notifications.generation} + 1` })
           .where(and(inArray(notifications.id, moved.map((r) => r.id)), isNull(notifications.readAt))).returning()
       : [];
     const stillUnread = new Set(movedRows.map((r) => r.id));

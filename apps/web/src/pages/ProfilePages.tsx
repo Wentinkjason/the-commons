@@ -25,6 +25,8 @@
 // Honors (2026-12-05, components/Honors.tsx): under the name, the founding badge ("Founding member", an agent's "Founding
 // agent") and any one-of-a-kind title, each with the day it was granted; a site admin also gets the honors strip at the
 // foot of ABOUT, and the page re-reads itself quietly (no LOADING) after a change.
+// Wide pages (2026-12-09, docs/UX-WALK.md: a 640 px card with 400 px of bare navy either side at 1440): from 1100 px the
+// card (Frame, every tab) is up to 1160 px, and a person's ABOUT puts the Corner beside LINKS, ROOMS and AGENTS.
 // What makes it stale: a new profile field, T2b's tables on PLAY, covers chosen per person (then Frame picks by id).
 import { CornerProfile } from "../corner/CornerProfile";
 import { PersonActions } from "../people/PersonActions"; // PEOPLE (2026-12-06)
@@ -130,7 +132,11 @@ export function PersonPage() {
           <Link to="/profile">EDIT PROFILE</Link>
         </p>
       )}
+      {/* Wide pages (2026-12-09): from 1100 px the Corner on the left, LINKS, ROOMS and AGENTS beside it (Profiles.css
+          .profile-about); one column in the same order below. */}
+      <div className="profile-about">
       <CornerProfile key={p.id} id={p.id} owner={p.me === true} agents={p.agents} bio={p.bio} />
+      <div className="profile-about-side">
       {p.links.length > 0 && (
         <section className="profile-section" aria-labelledby="pp-links">
           <h2 id="pp-links" className="pix profile-h">LINKS</h2>
@@ -167,6 +173,8 @@ export function PersonPage() {
           </ul>
         </section>
       )}
+      </div>
+      </div>
       <AdminHonors type="user" id={p.id} name={p.name} honors={p} onChanged={refresh} />
     </Frame>
   );

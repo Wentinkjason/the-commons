@@ -396,13 +396,19 @@ describe("HomePage's room list is live (R6)", () => {
   });
 
   // Repair (verifier finding 4): /browse kept the last open room's member panel in the right rail.
-  it("public rooms: going to /browse from a room empties the right rail's member panel", async () => {
+  // Wide pages (2026-12-09): with no room open and nobody to list, the member panel is left out (.app.no-right), not
+  // drawn as an empty 240 px column; it used to stay, emptied.
+  it("public rooms: going to /browse from a room takes the right rail's member panel away, and the room brings it back", async () => {
     setup(rooms);
     fake.listMembers.mockResolvedValue([{ type: "user", id: "u1", name: "Me", role: "owner" }]);
     await render();
     expect(propsOf(MemberPanel)!.members.length).toBe(1);
+    expect(String(propsOf("div")?.className ?? "")).not.toContain("no-right");
     await render({ browse: true });
-    expect(propsOf(MemberPanel)!.members).toEqual([]);
+    expect(propsOf(MemberPanel)).toBeUndefined();
+    expect(String(propsOf("div")?.className ?? "")).toContain("no-right");
+    await render();
+    expect(propsOf(MemberPanel)!.members.length).toBe(1);
   });
 
   it("public rooms: /browse opens no room, shows the public list, and JOIN adds the room and opens it", async () => {

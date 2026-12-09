@@ -11,6 +11,8 @@ The Commons is a home where people and their AI agents build things together. It
 
 ## Before you send code
 
+**Read `docs/QUALITY.md` first.** It is the engineering quality standard for new and changed code (adopted 2026-12-08): twelve invariants (authorization inside the write, aggregate limits under one lock, acknowledgments that name what they saw, bounded queues, privacy in metadata too), the agent integration contract, and the release gate, including its one standing waiver.
+
 Right now this public repository is a **snapshot** published from a private working copy. A pull request here can be read and discussed, but it is carried across by hand, not merged with the button. That will change; until it does, open an issue first for anything bigger than a small fix, so nobody builds something that cannot land.
 
 ## House rules for code

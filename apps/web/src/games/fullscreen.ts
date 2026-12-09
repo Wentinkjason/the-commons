@@ -5,7 +5,9 @@
 // to pop out or be resized". Escape (the browser's own) or the button again leaves.
 // How to tell it works: fullscreen.test.ts (the standard API, the prefixed one, none); e2e/games.mjs step 9 (FULL
 // SCREEN at 1440: the board fills the screen and draws at its new size; Escape leaves).
-// What makes it stale: a second element on the site going full screen (move this to components/).
+// 2026-12-09: the arena's board uses it too (arena/ArenaBoard.tsx FULL SCREEN, the playing arena's pane full screen;
+// e2e/arena-fullscreen.mjs). Left here, not moved, so the chess board's imports stay as they are.
+// What makes it stale: a third element on the site going full screen (move this to components/ then).
 
 type FsDoc = Document & {
   webkitFullscreenEnabled?: boolean;

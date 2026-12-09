@@ -162,6 +162,24 @@
 .dmr-name { overflow-wrap: anywhere; font-weight: 600; }
 .dmr-when { flex: 1 1 auto; }
 .dmr-actions { display: inline-flex; gap: 8px; margin-left: auto; }
+
+/* ---- Wide pages (2026-12-09, docs/UX-WALK.md: at 1440 the profile editor was a 420 px box, a Corner and MESSAGE
+   REQUESTS 640 px boxes, each with 400-500 px of bare navy either side). The wrappers are plain columns with the box's
+   gap, so under 1100 px nothing moves. From 1100 px: the boxes up to 1160 px; the editor in two columns (the card's
+   fields and SAVE | the account's sections, ProfilePage.tsx); a person's ABOUT with the Corner beside LINKS, ROOMS and
+   AGENTS (ProfilePages.tsx); the cover strip a little taller so the wider crop keeps both faces; running text kept to a
+   reading width. The sign-in card is .box too and stays 420 px (none of these classes is on it). */
+.profile-cols, .profile-col, .profile-about, .profile-about-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+@media (min-width: 1100px) {
+  .box.profile, .profile-box, .dm-requests { max-width: 1160px; }
+  .profile-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 36px; align-items: start; }
+  .profile-col-side { border-left: 2px dashed var(--line); padding-left: 34px; }
+  .profile-about:has(> .corner-panel) { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px 28px; align-items: start; }
+  .profile-cover .profile-cover-art { height: 220px; }
+  .dm-requests > p, .profile-box .profile-bio { max-width: 78ch; }
+}
+/* A 1920 screen: 1160 px was 0.60 of it. */
+@media (min-width: 1700px) { .box.profile, .profile-box, .dm-requests { max-width: 1400px; } }
 @media (max-width: 760px) {
   .block-btn, .blocked-row .btn, .dmr-actions .btn { min-height: 44px; }
   .dmr-actions { margin-left: 0; width: 100%; }

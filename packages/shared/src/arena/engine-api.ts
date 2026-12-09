@@ -4,9 +4,11 @@ import { ARENA_EFFECTS, HERO_CLASSES, type ArenaApi, type HeroKind } from "../ar
 import { hexDistance, hexKey, type Hex } from "./hex.js";
 import { TILE_COST, lineOfSight, tileAt } from "./maps.js";
 import { currentUnit, isActive, mapOf, statsOf, unitHex, type ArenaState, type Draw } from "./state.js";
+import { isHeroKind } from "./units.js";
 import { log } from "./events.js";
 import { occupancy } from "./pathing.js";
-import { actionId, canStrike, heal, strike, targetsFrom, walk } from "./combat.js";
+import { actionId, activate, canStrike, crumble, heal, strike, targetsFrom, walk } from "./combat.js";
+import { summon } from "./turns.js";
 import { actHero, moveHero } from "./hero-turn.js";
 import { legalFor } from "./legal.js";
 
@@ -48,7 +50,8 @@ export function engineApi(draw: Draw): ArenaApi {
     at: (s, h) => occupancy(s).get(hexKey(h)),
     active: isActive,
     stats: statsOf,
-    side: (s, side) => s.units.flatMap((u, i) => (u.side === side && isActive(u) ? [i] : [])),
+    // 2026-12-09: summoned units are left out: no class heals, swaps with or counts one as a hero.
+    side: (s, side) => s.units.flatMap((u, i) => (u.side === side && isActive(u) && !u.summon ? [i] : [])),
     canStrike,
     targetsFrom,
     strike: (s, a, t, o) => strike(s, a, t, draw, o),
@@ -75,6 +78,9 @@ export function engineApi(draw: Draw): ArenaApi {
     area(s, unit, ability, centre, radius, hit) {
       log(s, { t: "area", unit, ability, action: actionId(ability), center: { q: centre.q, r: centre.r }, radius, hit: [...hit] });
     },
+    summon: (s, spec) => summon(s, spec),
+    activate: (s, unit) => activate(s, unit, draw),
+    crumble,
     legal: (s) => legalFor(s)!,
     move(s, me, to) { const no = moveHero(s, me, to); if (no) throw new Error(`bot move: ${no}`); },
     act(s, me, action, target) { const no = actHero(s, me, action, target, draw); if (no) throw new Error(`bot ${action}: ${no}`); },
@@ -88,5 +94,12 @@ export function engineApi(draw: Draw): ArenaApi {
 export function playBotTurn(s: ArenaState, draw: Draw): void {
   const me = currentUnit(s);
   if (me === undefined || s.units[me].side !== "hero") return;
-  HERO_CLASSES[s.units[me].kind as HeroKind].bot(engineApi(draw), s, me);
+  const api = engineApi(draw);
+  const cls = isHeroKind(s.units[me].kind) ? HERO_CLASSES[s.units[me].kind as HeroKind] : undefined;
+  if (cls) return cls.bot(api, s, me);
+  // 2026-12-09: a unit with no class (a risen skeleton) plays the simple hero: move if nothing is in reach, then strike
+  // the weakest in reach, else wait.
+  simpleMove(s, me);
+  const now = api.legal(s).attack;
+  api.act(s, me, now.length ? "attack" : "wait", now.length ? api.weakest(s, now) : undefined);
 }

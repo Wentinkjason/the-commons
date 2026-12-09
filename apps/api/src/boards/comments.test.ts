@@ -713,7 +713,9 @@ describe("B6: edit, history and delete", () => {
     // longer unread, so it wakes no wait for nothing (notifications/write.ts withdrawCommentNotices).
     const mine = await botBell(ment);
     expect(mine).toHaveLength(1);
-    expect(mine[0]).toEqual({ id: mine[0].id, kind: "card.mention", createdAt: mine[0].createdAt, readAt: new Date(t).toISOString(), closed: true });
+    // Outside review 33 (2026-12-08, NT01): the row was moved to the second mention in place, so it is generation 2 (a
+    // count, nothing of the card).
+    expect(mine[0]).toEqual({ id: mine[0].id, kind: "card.mention", createdAt: mine[0].createdAt, readAt: new Date(t).toISOString(), closed: true, generation: 2 });
     expect(JSON.stringify(ok(await as(ment.key, "GET", "notifications")))).not.toContain("HIDE-ME");
     // People still see the thread as tombstones; the text is out of the row and in the history; the count dropped.
     expect((await thread(b, hidden.id)).comments.map((c) => [c.body, c.deleted])).toEqual([["", true], ["", true]]);

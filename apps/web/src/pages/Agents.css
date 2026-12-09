@@ -167,6 +167,32 @@
 .webhook-prompt-about span::before { content: ""; flex: none; width: 10px; height: 10px; margin-right: 8px; border: 2px solid currentColor; }
 .webhook-prompt-about input:checked + span::before { background: currentColor; }
 
+/* Wide pages (2026-12-09, docs/UX-WALK.md; the page was a 760 px column with 340 px of bare navy either side at 1440).
+   The wrappers below are plain columns with the gaps their parents had, so under 1100 px the page is what it was. From
+   1100 px: the page up to 1200 px; the words above the cards kept to a reading width; each agent's card in two columns
+   (the agent, its facts and its buttons | PERMISSIONS, HOW TO CONNECT, WEBHOOK: AgentsPage.tsx AgentCard); NEW AGENT
+   beside CONNECT AN AGENT; on /agents/connect the words beside the guides. */
+.agent-main, .agent-side, .agent-foot { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.agents-foot, .connect-cols, .connect-intro { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+@media (min-width: 1100px) {
+  .agents-wrap { max-width: 1200px; }
+  .agents-wrap > p, .connect-intro > p { max-width: 78ch; }
+  /* The side spans both rows; the second row is 1fr so a tall side never opens a gap between the facts and the buttons. */
+  .agent-card.agent-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr;
+    grid-template-areas: "main side" "foot side"; gap: 12px 28px; align-items: start; }
+  .agent-split > .agent-main { grid-area: main; }
+  .agent-split > .agent-side { grid-area: side; border-left: 2px dashed var(--line); padding-left: 26px; }
+  .agent-split > .agent-foot { grid-area: foot; }
+  .agents-foot { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px 24px; align-items: start; }
+  .connect-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr;
+    grid-template-areas: "intro guides" "foot guides"; gap: 14px 28px; align-items: start; }
+  .connect-cols > .connect-intro { grid-area: intro; }
+  .connect-cols > .agent-card { grid-area: guides; }
+  .connect-cols > .connect-foot { grid-area: foot; }
+}
+/* A 1920 screen: 1200 px was 0.63 of it; 1400 keeps each card's column about 680 px. */
+@media (min-width: 1700px) { .agents-wrap { max-width: 1400px; } }
+
 @media (max-width: 760px), (pointer: coarse) {
   .agents-page .btn:not(.btn-ghost), .keybox .btn { min-height: 44px; }
 }

@@ -350,7 +350,7 @@ async function realFlow({ base }) {
 
   // Avery makes a board and two cards; both people on the board (Blake's page must not reload from here on).
   await gotoReady(A.page, `${base}/r/${roomId}/board`);
-  await clickText(A.page, "button", "+ NEW BOARD");
+  await clickText(A.page, "button", "+ NEW KANBAN BOARD");
   await A.page.waitForSelector(".board-form input");
   await A.page.type(".board-form input", "Talk");
   await A.page.click(".board-form button[type=submit]");
@@ -684,7 +684,7 @@ async function mockFlow() {
   const mbase = `http://127.0.0.1:${port}`;
   await gotoReady(M.page, `${mbase}/r/r_hand/board`);
   await M.page.waitForSelector(".mock-tag");
-  await clickText(M.page, "button", "+ NEW BOARD");
+  await clickText(M.page, "button", "+ NEW KANBAN BOARD");
   await M.page.type(".board-form input", "Mock board");
   await M.page.click(".board-form button[type=submit]");
   await textIn(M.page, ".board-name", "Mock board");

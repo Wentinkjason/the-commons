@@ -48,13 +48,31 @@ export function mapBox(mapKey: ArenaView["map"], size: number) {
 export const HEX_MIN_FINE = 16;
 
 /**
+ * The height FLAT may fill (arena/ArenaBoard.tsx `fitHeight`): 72% of the window, as the 3D board's box (Arena.css
+ * .arena3d max-height); in FULL SCREEN the board's column (`boardH`, inside its padding) less its tool row, the 8 px gap
+ * and the map box's 2 px borders. 0 while nothing is measured (hexSizeFor then keeps HEX_MAX).
+ */
+export function flatFitHeight(full: boolean, windowH: number, boardH: number, toolsH: number): number {
+  if (full) return boardH > 0 ? Math.max(0, Math.floor(boardH - toolsH - 8 - 4)) : 0;
+  return windowH > 0 ? Math.round(windowH * 0.72) : 0;
+}
+
+/** The biggest hex when the map is fitted to a height as well (EXPAND, FULL SCREEN, a big screen): about 130 px across. */
+export const HEX_MAX_FIT = 75;
+
+/**
  * The hex size for a box `width` wide: as big as fits, up to HEX_MAX; never under HEX_MIN (45 px across) for a finger
  * (`touch`: a coarse pointer or a phone-wide window), never under HEX_MIN_FINE for a mouse.
+ * With `height` (2026-12-09, the owner: the board "scaled for a phone" on a computer): the map grows with its box, as
+ * the 3D board does, as big as fits BOTH the width and that height (up to HEX_MAX_FIT) instead of stopping at HEX_MAX;
+ * the floors are as before, so a phone's map is unchanged (it pans).
  */
-export function hexSizeFor(mapKey: ArenaView["map"], width: number, touch = true): number {
-  const cols = Math.max(...ARENA_MAPS[mapKey].rows.map((r) => r.length));
+export function hexSizeFor(mapKey: ArenaView["map"], width: number, touch = true, height?: number): number {
+  const map = ARENA_MAPS[mapKey];
+  const cols = Math.max(...map.rows.map((r) => r.length));
   const fit = Math.floor(width / ((cols + 0.5) * SQRT3));
-  return Math.max(touch ? HEX_MIN : HEX_MIN_FINE, Math.min(HEX_MAX, fit));
+  const cap = height && height > 0 ? Math.min(HEX_MAX_FIT, Math.floor(height / (map.rows.length * 1.5 + 0.5))) : HEX_MAX;
+  return Math.max(touch ? HEX_MIN : HEX_MIN_FINE, Math.min(cap, fit));
 }
 
 /** Each tile's colour: flat 16-bit tones in the site's navy family. */
@@ -72,9 +90,11 @@ export type PlayerName = (m: SeatMember) => string | undefined;
 export function unitLabel(a: Pick<ArenaView, "units">, i: number, player?: PlayerName, withPlayer = true): string {
   const u = a.units[i];
   if (!u) return `unit ${i}`;
-  if (u.side !== "hero" || !withPlayer || !u.member) return u.name;
+  // 2026-12-09: a fallen hero's risen skeleton keeps its name; the label says it is the skeleton.
+  const name = u.summon && u.member ? `${u.name}'s skeleton` : u.name;
+  if (u.side !== "hero" || !withPlayer || !u.member) return name;
   const who = player?.(u.member);
-  return who && who !== u.name ? `${u.name} (${who})` : u.name;
+  return who && who !== u.name ? `${name} (${who})` : name;
 }
 
 /** The turn strip: the round, who is NOW and who is NEXT; `narrow` folds it to NOW only (344 px). */
@@ -92,7 +112,10 @@ export function turnStrip(a: ArenaView, player?: PlayerName, narrow = false): st
 
 /** My hero's unit number in this arena, or undefined. */
 export function myUnit(a: ArenaView, meId: string): number | undefined {
-  const i = a.units.findIndex((u) => u.side === "hero" && u.member?.type === "user" && u.member.id === meId);
+  const mine = (u: ArenaView["units"][number]) => u.side === "hero" && u.member?.type === "user" && u.member.id === meId;
+  // 2026-12-09: a fallen hero a Necromancer raised is played as its skeleton (a second unit of mine): the one standing.
+  const live = a.units.findIndex((u) => mine(u) && isActive(u));
+  const i = live >= 0 ? live : a.units.findIndex(mine);
   return i < 0 ? undefined : i;
 }
 
@@ -156,7 +179,7 @@ export function lastWords(a: ArenaView, n = 5): { key: number; text: string; t: 
 
 /** The finished arena's summary: the outcome in words, each hero's tally, monsters left standing. */
 export function summaryOf(a: ArenaView, player?: PlayerName) {
-  const heroes = a.units.flatMap((u, i) => (u.side === "hero" ? [{ i, label: unitLabel(a, i, player), stood: isActive(u), out: !!u.out, dealt: u.dealt, felled: u.felled, healed: u.healed, kind: u.kind }] : []));
+  const heroes = a.units.flatMap((u, i) => (u.side === "hero" && !u.summon ? [{ i, label: unitLabel(a, i, player), stood: isActive(u), out: !!u.out, dealt: u.dealt, felled: u.felled, healed: u.healed, kind: u.kind }] : []));
   const monsters = a.units.filter((u) => u.side === "monster");
   const title = a.status === "won" ? "VICTORY" : a.status === "lost" ? "DEFEAT" : "ENDED";
   const why = a.reason === "cleared" ? `Every monster is down, in round ${a.round}.`

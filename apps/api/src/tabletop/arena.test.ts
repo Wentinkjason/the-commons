@@ -13,14 +13,14 @@
 // get_arena, the row's key), the default, and a map that isn't one refused with its sentence.
 // What makes it stale: an editor or a level shelf, campaigns, T5 (an agent GM may END and WAIT), new actions.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   ARENA_MAP_KEYS, ARENA_MAPS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, PLAY_SENTENCES, TABLE_SENTENCES as S,
   type ArenaRead, type MessagePage, type MessageView, type NotificationView, type ServerEvent, type TableView,
 } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
-import { tableArenas } from "../db/schema.js";
+import { tableArenas, tables } from "../db/schema.js";
 import { testDb } from "../testing/db.js";
 import { agentAt, bearerOf, ok, refused, tableScene, type TableScene } from "../testing/tables.js";
 import { mcpCall } from "../testing/mcp.js";
@@ -536,5 +536,45 @@ describe("arena v2: abilities, the bonus action, the Alchemist and the Ranger", 
     const shielded = await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "shield", expectTurn: a.turn!.number }));
     expect(arenaOf(shielded).units[0].effects?.[0]).toMatchObject({ kind: "shield", by: 0 });
     expect(arenaOf(shielded).log.some((e) => e.t === "ability" && e.ability === "shield" && e.unit === 0)).toBe(true);
+  });
+});
+
+// The Necromancer (2026-12-09, migration 0050_arena_necromancer widened table_seats.hero's CHECK): a seat takes it, and a
+// seat whose hero fell and was raised plays its skeleton over MCP (heroOf: the unit still standing). The rules:
+// packages/shared arena-v2.test.ts "Necromancer".
+describe("the Necromancer: Raise Ally over REST, the raised player's skeleton over MCP", () => {
+  it("a seat takes the necromancer; Raise Ally puts a fallen agent's hero back as a skeleton the agent plays with Jump, Claw and Wait", async () => {
+    const s = await tableScene(app);
+    await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara", hero: "necromancer" }), 201);
+    const agent = await agentAt(app, s.p, s.roomId);
+    expect((await bearer(agent.key, "POST", `tables/${s.tid}/seats`, { characterName: "Bolt", hero: "knight" })).statusCode).toBe(201);
+    dice(1, 20, 19, 1, 1, 1, 1, 1, 1);
+    await ok(s.o.req("POST", `tables/${s.tid}/arena`), 201);
+    // Set the board by hand: Bolt (unit 1) fell next to Mara, whose turn it is, with Bolt's slot right after hers.
+    const [table] = await db.select().from(tables).where(eq(tables.shortId, s.tid));
+    const [mine] = await db.select().from(tableArenas).where(and(eq(tableArenas.tableId, table.id), eq(tableArenas.status, "playing")));
+    const st = mine.state as { units: { q: number; r: number; hp: number; down?: boolean }[]; order: number[]; at: number; moved: boolean };
+    st.units[0].q = 0; st.units[0].r = 6; // the Flooded Hall's row 6, open floor
+    Object.assign(st.units[1], { q: 1, r: 6, hp: 0, down: true });
+    st.order = [0, 1, ...st.order.filter((i) => i > 1)];
+    st.at = 0; st.moved = false;
+    await db.update(tableArenas).set({ state: st }).where(eq(tableArenas.id, mine.id));
+    const before = arenaOf(await ok(s.o.req("GET", `tables/${s.tid}`)));
+    expect(before.turn!.unit).toBe(0);
+    const raised = await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "raise", target: 1, expectTurn: before.turn!.number }));
+    const a = arenaOf(raised);
+    const k = a.units.length - 1;
+    expect(a.units[k]).toMatchObject({ kind: "risen", side: "hero", name: "Bolt", member: { type: "agent" }, hp: 6 });
+    expect(a.turn!.unit).toBe(k);
+    const read = JSON.parse((await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId })).text) as ArenaRead;
+    expect(read).toMatchObject({ you: k, yourTurn: true });
+    expect(read.legal!.abilities).toEqual([]);
+    expect(read.legal!.heal).toEqual([]);
+    expect(read.text).toContain("(Jump)");
+    const waited = await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "wait", expectTurn: read.arena.turn!.number });
+    expect(waited.isError, waited.text).toBe(false);
+    // The raise said so in the room, named from the arena: Mara used Raise Ally on Bolt.
+    const said = (await lines(s)).filter((m) => kindOf(m) === "arena.ability").map((m) => m.body);
+    expect(said).toContain('"Mara" (Necromancer) uses Raise Ally on "Bolt" (Knight)');
   });
 });

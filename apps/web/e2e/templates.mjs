@@ -1,9 +1,9 @@
-// What: browser check for TEMPLATES-SPEC T1, site templates on + NEW BOARD, against the REAL API, plus mock mode. Two
-// people share a room that already has one board, so both pages show the board picker. Avery presses + NEW BOARD,
+// What: browser check for TEMPLATES-SPEC T1, site templates on + NEW KANBAN BOARD, against the REAL API, plus mock mode. Two
+// people share a room that already has one board, so both pages show the board picker. Avery presses + NEW KANBAN BOARD,
 // picks "Plan a build" under "Start from", sees the preview say its five columns and six cards, keeps the name the pick
 // filled in, presses CREATE, and sees five columns and cards #1 to #6. Blake, on the room's board page, sees the new
 // board in the picker without reloading, opens it and sees the same six cards. Avery opens card #2: its text is the
-// checklist as typed. The keyboard alone makes a board: Tab to + NEW BOARD, Enter, type a name, Tab to "Start from",
+// checklist as typed. The keyboard alone makes a board: Tab to + NEW KANBAN BOARD, Enter, type a name, Tab to "Start from",
 // arrow to "Run a campaign", Tab to CREATE, Enter. At Jason's five widths (344, 390, 768, 1024, 1440) the form, its
 // preview and the new board draw with no sideways scroll, and on a phone the five columns stack one across. Blake's
 // phone (390, touch) picks "Plan a print". Mock mode: /r/r_hand/board typed, a templated board made, its cards drawn.
@@ -19,7 +19,7 @@
 // "TEMPLATES FAIL: ...".
 // Stale when: the owner changes a template's words (the names, columns and card counts below come from
 // packages/shared templates.ts, read from its built copy), the form's classes or labels change (.board-new, its select,
-// .board-preview), or + NEW BOARD moves.
+// .board-preview), or + NEW KANBAN BOARD moves.
 import { spawn, execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -239,7 +239,7 @@ async function realFlow({ base }) {
     await textIn(P.page, ".board-empty", "start blank, or from a template like Plan a build");
   }
   await subscribed(B.page, roomId);
-  await clickText(A.page, "button", "+ NEW BOARD");
+  await clickText(A.page, "button", "+ NEW KANBAN BOARD");
   await A.page.waitForSelector(".board-new select");
   const firstOptions = await A.page.$$eval(".board-new select option", (els) => els.map((e) => e.textContent));
   if (firstOptions.join("|") !== "Blank: To do, Doing, Done|Plan a build|Run a campaign|Plan a print") throw new Error(`Start from offers ${firstOptions}`);
@@ -256,8 +256,8 @@ async function realFlow({ base }) {
   await B.page.evaluate(() => { window.__noReload = true; });
   log('Blank: Avery made "Notes" (To do, Doing, Done, no cards); Blake on it, with the picker');
 
-  // Avery: + NEW BOARD, "Plan a build", the preview, the filled name, CREATE.
-  await clickText(A.page, "button", "+ NEW BOARD");
+  // Avery: + NEW KANBAN BOARD, "Plan a build", the preview, the filled name, CREATE.
+  await clickText(A.page, "button", "+ NEW KANBAN BOARD");
   await A.page.waitForSelector(".board-new select");
   await A.page.select(".board-new select", "plan-a-build");
   await expectPreview(A.page, BUILD, "Plan a build");
@@ -293,9 +293,9 @@ async function realFlow({ base }) {
   await boardShows(A.page, colNames(BUILD), 6);
   log("card #2's text is the checklist as typed");
 
-  // The keyboard alone: Tab to + NEW BOARD, Enter, type a name, Tab to Start from, arrow to Run a campaign, Tab to
+  // The keyboard alone: Tab to + NEW KANBAN BOARD, Enter, type a name, Tab to Start from, arrow to Run a campaign, Tab to
   // CREATE, Enter.
-  const tabs = await tabTo(A.page, "+ NEW BOARD");
+  const tabs = await tabTo(A.page, "+ NEW KANBAN BOARD");
   await A.page.keyboard.press("Enter");
   await A.page.waitForSelector(".board-new input");
   if ((await focused(A.page)).tag !== "INPUT") throw new Error("the name box is not focused when the form opens");
@@ -312,7 +312,7 @@ async function realFlow({ base }) {
   await A.page.keyboard.press("Enter");
   await A.page.waitForFunction(() => document.querySelector(".board-name")?.textContent === "Launch week", { timeout: T });
   await boardShows(A.page, colNames(CAMPAIGN), CAMPAIGN.cards.length);
-  log(`keyboard: ${tabs} Tabs to + NEW BOARD, Enter, typed, Tab, arrows to Run a campaign, Tab, Enter: "Launch week" with ${CAMPAIGN.cards.length} cards`);
+  log(`keyboard: ${tabs} Tabs to + NEW KANBAN BOARD, Enter, typed, Tab, arrows to Run a campaign, Tab, Enter: "Launch week" with ${CAMPAIGN.cards.length} cards`);
 
   // The five widths: the form with Plan a build picked over the Plan a build board, then the board alone.
   mkdirSync(outDir, { recursive: true });
@@ -329,7 +329,7 @@ async function realFlow({ base }) {
       const tops = await A.page.$$eval(".board-col:not(.board-add)", (els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
       if (new Set(tops).size !== tops.length) throw new Error(`board ${w}: columns share a row (${tops})`);
     }
-    await clickText(A.page, "button", "+ NEW BOARD");
+    await clickText(A.page, "button", "+ NEW KANBAN BOARD");
     await A.page.waitForSelector(".board-new select");
     await A.page.select(".board-new select", "plan-a-build");
     await expectPreview(A.page, BUILD, `form ${w}`);
@@ -346,11 +346,11 @@ async function realFlow({ base }) {
   }
   log(`five widths (${report.join(", ")}): the form, its preview and the five-column board with no sideways scroll; one column across at 344 and 390`);
 
-  // Blake's phone (390, touch): + NEW BOARD, "Plan a print", CREATE with the filled name.
+  // Blake's phone (390, touch): + NEW KANBAN BOARD, "Plan a print", CREATE with the filled name.
   await B.page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
   await gotoReady(B.page, `${base}/r/${roomId}/board/${buildId}`);
   await boardShows(B.page, colNames(BUILD), 6);
-  const plus = await B.page.waitForFunction(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "+ NEW BOARD"), { timeout: T });
+  const plus = await B.page.waitForFunction(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "+ NEW KANBAN BOARD"), { timeout: T });
   await plus.asElement().tap();
   await B.page.waitForSelector(".board-new select");
   // A tap opens the native list; a tap on the name box closes it again (the pick itself is made with select(), as a
@@ -371,7 +371,7 @@ async function realFlow({ base }) {
   await boardShows(B.page, colNames(PRINT), PRINT.cards.length);
   await noSidewaysScroll(B.page, "Blake's phone, board");
   await B.page.screenshot({ path: join(outDir, "templates-phone-board.png") });
-  log(`Blake's phone: tapped + NEW BOARD, picked Plan a print, CREATE: ${colNames(PRINT)} and ${PRINT.cards.length} cards; controls 44 px; no sideways scroll`);
+  log(`Blake's phone: tapped + NEW KANBAN BOARD, picked Plan a print, CREATE: ${colNames(PRINT)} and ${PRINT.cards.length} cards; controls 44 px; no sideways scroll`);
 
   for (const who of [A, B]) {
     const errs = who.errors.filter((e) => !/401 \(Unauthorized\)/.test(e));
@@ -389,8 +389,8 @@ async function mockFlow() {
   const mbase = `http://127.0.0.1:${port}`;
   await gotoReady(M.page, `${mbase}/r/r_hand/board`);
   await M.page.waitForSelector(".mock-tag");
-  await textIn(M.page, ".board-empty", "NO BOARDS IN");
-  await clickText(M.page, "button", "+ NEW BOARD");
+  await textIn(M.page, ".board-empty", "NO KANBAN BOARDS IN");
+  await clickText(M.page, "button", "+ NEW KANBAN BOARD");
   await M.page.waitForSelector(".board-new select");
   await M.page.select(".board-new select", "plan-a-build");
   await expectPreview(M.page, BUILD, "mock");
@@ -411,7 +411,7 @@ try {
     mkdirSync(mockups, { recursive: true });
     for (const f of ["templates-desktop.png", "templates-phone.png"]) copyFileSync(join(outDir, f), join(mockups, f));
   }
-  console.log(`TEMPLATES PASS: Plan a build from + NEW BOARD (preview, filled name, five columns, cards #1..#6), seen live in the other person's picker and opened to the same cards; card #2's checklist as typed; Run a campaign by keyboard alone; five widths with no sideways scroll and one column across on a phone; Plan a print on a touch phone; mock mode. Screenshots in ${outDir}`);
+  console.log(`TEMPLATES PASS: Plan a build from + NEW KANBAN BOARD (preview, filled name, five columns, cards #1..#6), seen live in the other person's picker and opened to the same cards; card #2's checklist as typed; Run a campaign by keyboard alone; five widths with no sideways scroll and one column across on a phone; Plan a print on a touch phone; mock mode. Screenshots in ${outDir}`);
 } catch (e) {
   failed = true;
   console.error("TEMPLATES FAIL:", e instanceof Error ? e.stack : e);

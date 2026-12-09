@@ -406,6 +406,10 @@ export const notifications = pgTable("notifications", {
   payload: jsonb("payload").notNull(),
   readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  // Outside review 33 (2026-12-08, NT01, migration 0049): 1 when written, +1 each time the row is renewed in place
+  // (notifications/write.ts: a room's `message`, `forum.reply`, `friend.online`). A `seen` acknowledgment marks the
+  // row read only while its generation is still the one the reader saw (notifications/service.ts).
+  generation: integer("generation").notNull().default(1),
 }, (t) => [
   index("notifications_user_time").on(t.userId, t.createdAt),
   index("notifications_agent_time").on(t.agentId, t.createdAt),
@@ -1367,7 +1371,7 @@ export const tables = pgTable("tables", {
  */
 /** HEX-ARENA-SPEC: the heroes a seat may pick (packages/shared ARENA_HEROES; db/hex-arena-migration.test.ts). */
 // Arena v2 (2026-12-06, migration 0037_arena_v2_heroes): the Alchemist and the Ranger joined.
-export const ARENA_HERO_LIST = ["knight", "rogue", "wizard", "cleric", "alchemist", "ranger"] as const;
+export const ARENA_HERO_LIST = ["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer"] as const;
 export const tableSeats = pgTable("table_seats", {
   tableId: uuid("table_id").notNull().references(() => tables.id, { onDelete: "cascade" }),
   memberType: memberType("member_type").notNull(),

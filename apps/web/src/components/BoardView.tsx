@@ -39,6 +39,9 @@
 // Agent review (2026-12-04): a column's done switch read just "Done" (it looked like a button that finishes something,
 // and Jason's "new board" ended with every column done); it says "Make done column" / "Done column ✓" now
 // (components/column-done.ts says why).
+// Kanban words (owner's call 2026-12-09): where people read it, a board is a "Kanban board", so they know what it is
+// and how it works: + NEW KANBAN BOARD, KANBAN BOARD over the board's name, the empty states and the how-to line. The
+// picker label, the room tab and every code, API and agent name stay "board".
 // What makes it stale: the description's agent rule changing, DOCS joining the switch, drag (it must send the intents
 // the menu sends, and ask art/reaction-rules.ts the same question).
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
@@ -244,7 +247,7 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
             </label>
           )}
           {work && !creating && (
-            <button type="button" className="btn pix" onClick={() => { setCreating(true); setError(undefined); }}>+ NEW BOARD</button>
+            <button type="button" className="btn pix" onClick={() => { setCreating(true); setError(undefined); }}>+ NEW KANBAN BOARD</button>
           )}
           {!room.dm && (
             <button type="button" className="btn btn-ghost pix my-cards-toggle" aria-expanded={mineOpen} onClick={() => setMineOpen((o) => !o)}>MY CARDS</button>
@@ -262,9 +265,9 @@ export function BoardView({ room, boardId, cardId, members, meId, onOpenRooms, o
           <p className="board-empty pix muted">LOADING…</p>
         ) : !shownId ? (
           <div className="board-empty">
-            <p className="pix">NO BOARDS IN #{room.name.toUpperCase()} YET.</p>
+            <p className="pix">NO KANBAN BOARDS IN #{room.name.toUpperCase()} YET.</p>
             <p className="muted">
-              {work ? `Make one with + NEW BOARD: start blank, or from a template like ${siteTemplate("plan-a-build")?.name ?? "Plan a build"}.` : room.dm ? "A direct message has no boards." : "Guests can look at boards but can't make one."}
+              {work ? `Make one with + NEW KANBAN BOARD: start blank, or from a template like ${siteTemplate("plan-a-build")?.name ?? "Plan a build"}.` : room.dm ? "A direct message has no boards." : "Guests can look at boards but can't make one."}
             </p>
           </div>
         ) : !view ? (
@@ -333,9 +336,13 @@ function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArch
   }
 
   return (
-    <section className="board" aria-label={`Board ${board.name}`}>
+    <section className="board" aria-label={`Kanban board ${board.name}`}>
       <div className="board-title">
-        <h2 className="board-name">{board.name}</h2>
+        {/* Owner's call (2026-12-09): people see what this is; the board's own name stays the big line. */}
+        <div className="board-heading">
+          <span className="board-kind pix">KANBAN BOARD</span>
+          <h2 className="board-name">{board.name}</h2>
+        </div>
         {board.archived && <span className="board-tag pix">ARCHIVED</span>}
         {mayChange && !editing && !board.archived && (
           <span className="board-actions">
@@ -378,7 +385,7 @@ function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArch
           cards on the board, not the archived ones the state keeps so that nothing older can put them back. */}
       {!board.archived && !view.cards.some((k) => !k.archived) && (
         <p className="board-how muted">
-          A board tracks jobs. Each column is a stage of the work and each card is one job{work ? ": add one with + CARD under a column." : "."}
+          A Kanban board tracks jobs: each column is a stage, each card is one job, and cards move left to right as the work moves along.{work ? " Add one with + CARD under a column." : ""}
         </p>
       )}
 
@@ -526,7 +533,7 @@ function NewBoardForm({ busy, onSubmit, onCancel }: {
   const picked = templates.find((t) => t.key === key) ?? templates[0];
   return (
     <form
-      className="board-form board-new" aria-label="New board"
+      className="board-form board-new" aria-label="New Kanban board"
       onSubmit={(e) => { e.preventDefault(); void onSubmit(state.name, picked.key); }}
       onKeyDown={(e) => { if (e.key === "Escape") onCancel(); }}
     >

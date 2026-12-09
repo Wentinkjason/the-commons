@@ -18,6 +18,9 @@
 // and target (as ATTACK's), the BONUS actions in their own row (a bonus doesn't end the turn), what is cooling down
 // greyed with its turns left; the unit list shows each unit's effects. The rules and the lists are the shared engine's
 // (legalFor's `abilities`, unitKit); this page only draws them.
+// FULL SCREEN (2026-12-09, the owner: the board "scaled for a phone" on a computer): the board's FULL SCREEN puts this
+// playing pane full screen (ArenaBoard `fullHost`), the board on the left as tall as the screen and the strip, the
+// action buttons, the units and the last moves in a column on its right (Arena.css .arena-pane-body:fullscreen).
 // What makes it stale: an editor or a level shelf, campaigns, T2b's table panel (seats and the GM seat), T5.
 import { useEffect, useRef, useState } from "react";
 import {
@@ -172,6 +175,9 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
       boardIntoView();
     };
     const cleric = mine !== undefined && !!UNIT_STATS[arena.units[mine].kind].heal;
+    // 2026-12-09: a kind with its own words for the basics (a Necromancer's risen skeleton: JUMP, CLAW); heroes keep ATTACK.
+    const kindStats = mine !== undefined ? UNIT_STATS[arena.units[mine].kind] : undefined;
+    const attackWord = kindStats?.attackName?.toUpperCase() ?? "ATTACK";
     const author = isArenaMapKey(arena.map) ? ARENA_MAPS[arena.map].author : undefined;
     /** The area ability being aimed now (this turn's), and its option. */
     const aiming = aim && legal && aim.turn === turn.number ? legal.abilities.find((a) => a.key === aim.key && a.preview) : undefined;
@@ -213,6 +219,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
           onMove={(q, r) => run("move", () => api.arenaMove(tid, { to: { q, r }, expectTurn: turn.number }))}
           onTarget={(u) => (aiming ? setAim({ key: aiming.key, turn: turn.number, centre: u }) : act(healing ? "heal" : "attack", u))}
           finale={holding} onSettled={() => setFinale(undefined)}
+          fullHost={paneRef /* FULL SCREEN takes this pane: the strip and the action buttons come with the board */}
         />
         {error && <p className="form-error arena-error" role="alert">{error}</p>}
         {!holding && legal && aiming && (
@@ -229,11 +236,12 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
           <div className="arena-actions" role="group" aria-label="Your action">
             <p className="muted small arena-hint">
               {legal.moveKind === "dash" ? "Dash: tap a lit hex for your extra move." : legal.moveKind === "blink" ? "Blink: tap a lit hex to jump there."
+                : kindStats?.moveName ? (turn.moved || !legal.moves.length ? `Now ${attackWord} or WAIT. That ends your turn.` : `${kindStats.moveName.toUpperCase()}: tap a lit hex (or skip it), then ${attackWord} or WAIT.`)
                 : turn.moved || !legal.moves.length ? "Now act: attack, an ability, heal or wait. That ends your turn." : "Move: tap a lit hex (or skip it), then act. The action ends your turn."}
             </p>
             {legal.attack.map((t) => (
               <button key={`a${t}`} type="button" className="btn pix arena-act" disabled={!!busy} onClick={() => void act("attack", t)} data-act="attack" data-target={t}>
-                ATTACK {unitLabel(arena, t, player, false).toUpperCase()}
+                {attackWord} {unitLabel(arena, t, player, false).toUpperCase()}
               </button>
             ))}
             {cleric && legal.heal.map((t) => (
@@ -384,7 +392,8 @@ function UnitList({ table, player }: { table: TableView; player: PlayerName }) {
   const a = table.arena!;
   return (
     <ul className="arena-units" aria-label="Units">
-      {a.order.map((i) => {
+      {/* 2026-12-09: then a caster-driven summon (Borrow Bones' skeleton), which has no slot in the order, while it stands. */}
+      {[...a.order, ...a.units.flatMap((u, i) => (u.summon && !a.order.includes(i) && isActive(u) ? [i] : []))].map((i) => {
         const u = a.units[i];
         const max = UNIT_STATS[u.kind].hp;
         return (

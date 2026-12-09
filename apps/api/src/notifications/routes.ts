@@ -1,7 +1,8 @@
 // S5 notifications: REST routes. Shapes match packages/shared (NotificationsPage, MarkNotificationsReadRequest).
 // WHY its own plugin: registered in app.ts by the 2026-12-01 scaffold so S4/S5/S7 never race on app.ts.
 //   GET  /api/v1/notifications?before=&limit=   -> NotificationsPage (mine, newest first, + my unread count)
-//   POST /api/v1/notifications/read {ids}|{all:true} -> { unread }   (no audit row: the reader's own bookkeeping)
+//   POST /api/v1/notifications/read {ids}|{seen:[{id,generation}]}|{all:true} -> { unread }   (no audit row: the
+//   reader's own bookkeeping; `seen` since outside review 33, 2026-12-08, NT01: only the generation the reader saw)
 // The live half (notification.created on the user channel) is publishCreated in ./service.ts, called by chat.
 // Phase 2 A4b: both routes are flagged for agents (`config: {agents: true}`): an agent lists and marks its own rows
 // (agent_id), never anyone else's (service.ts recipientWhere; notifications/agents.test.ts).
@@ -45,6 +46,13 @@ export async function notificationsPlugin(app: FastifyInstance, ctx: Ctx) {
           additionalProperties: false,
           properties: {
             ids: { type: "array", maxItems: MAX_MARK_IDS, items: { type: "string" } },
+            seen: {
+              type: "array", maxItems: MAX_MARK_IDS,
+              items: {
+                type: "object", additionalProperties: false, required: ["id", "generation"],
+                properties: { id: { type: "string" }, generation: { type: "integer", minimum: 1 } },
+              },
+            },
             all: { type: "boolean" },
           },
         },

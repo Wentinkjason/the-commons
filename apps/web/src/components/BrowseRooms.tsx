@@ -5,7 +5,11 @@
 // How to tell it works: e2e/public-rooms.mjs (a second person finds the owner's room here and joins it; after MAKE
 // PRIVATE a third person doesn't see it); the row text is live/public-rooms.ts (unit-tested).
 // What makes it stale: the API's page shape (PublicRoomsPage) or join answers changing (apps/api/src/rooms/public.ts).
+// Wide pages (2026-12-09, docs/UX-WALK.md: one line of text, then 650 px of bare navy): with no public rooms the page
+// shows the empty-rooms picture and + NEW ROOM in a framed panel across the column (.empty-frame, Home.css).
 import { useCallback, useEffect, useState } from "react";
+import { EmptyState } from "../home/EmptyState";
+import { NewRoomForm } from "../home/HomeView";
 import type { PublicRoom, Room } from "@commons/shared";
 import { api } from "../api/client";
 import { browseSubtitle, mergePublicPages, publicRoomMeta } from "../live/public-rooms";
@@ -20,7 +24,9 @@ import { roomAction } from "../home/home-state";
 const PAGE = 30;
 const NONE: ReadonlySet<string> = new Set(); // BROWSE reads `joined` from the API itself
 
-export function BrowseRooms({ onJoined, onOpen, onOpenRooms, out }: {
+export function BrowseRooms({ onJoined, onOpen, onOpenRooms, out, onCreateRoom }: {
+  /** + NEW ROOM in the empty state (the shell's create: it opens the new room). */
+  onCreateRoom?: (name: string) => Promise<void>;
   /** JOIN answered: the parent adds the room to the list and opens it. */
   onJoined: (room: Room) => void;
   /** OPEN on a room I'm in already. */
@@ -34,6 +40,7 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms, out }: {
   const [next, setNext] = useState<string>();
   const [error, setError] = useState<Refusal>();
   const [busy, setBusy] = useState<string>(); // the room id a JOIN is in flight for, or "more"
+  const [making, setMaking] = useState(false); // the empty state's + NEW ROOM form is open
 
   // `keepError`: the re-read after a refused JOIN keeps its sentence on screen (repair 2026-12-02, verifier: the re-read
   // cleared "#name isn't open to join any more." the moment it was shown).
@@ -79,7 +86,14 @@ export function BrowseRooms({ onJoined, onOpen, onOpenRooms, out }: {
       <div className="browse-body">
         {error && <p className="form-error" role="alert"><RefusalText r={error} /></p>}
         {!rooms ? <p className="pix muted">LOADING…</p> : rooms.length === 0 ? (
-          <p className="browse-empty muted">No public rooms yet. An owner can make a room public from its ⚙ menu.</p>
+          <div className="empty-frame">
+            <EmptyState place="empty-home" titleClass="browse-empty"
+              title="No public rooms yet. An owner can make a room public from its ⚙ menu: make your own, then open it to everyone.">
+              {onCreateRoom && (making ? <NewRoomForm onCreate={onCreateRoom} onCancel={() => setMaking(false)} /> : (
+                <button type="button" className="btn pix" onClick={() => setMaking(true)}>+ NEW ROOM</button>
+              ))}
+            </EmptyState>
+          </div>
         ) : (
           <ul className="browse-list">
             {rooms.map((r) => {

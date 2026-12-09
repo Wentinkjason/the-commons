@@ -11,7 +11,7 @@ import {
   type ArenaLogEntry, type Draw, type HeroKind,
 } from "@commons/shared";
 import {
-  ACTION_LOOKS, createAnimQueue, drawnState, effectLight, effectVoxels, eventsFromLog, facingOf, resolveLook, statusLooks,
+  ACTION_LOOKS, DURATION, createAnimQueue, drawnState, effectLight, effectVoxels, eventsFromLog, facingOf, resolveLook, riseOf, statusLooks,
   type AnimEvent, type EffectPlaces,
 } from "./arena-anim";
 
@@ -123,11 +123,49 @@ describe("arena v2's looks, one test a real field shape", () => {
     expect(mid[0].walk).toEqual({ from: { q: 2, r: 2 }, to: { q: 3, r: 2 }, k: 0.5 });
     expect(mid[1].walk).toEqual({ from: { q: 3, r: 2 }, to: { q: 2, r: 2 }, k: 0.5 });
   });
+  // 2026-12-09, the Necromancer: a `summon` entry is a raise (the red ring, the smoke, the rise); Life Tap a standing
+  // green glow that clears with the effect, and a small pulse on its payout heal.
+  it("a summon entry is a raise: not drawn before it plays, rising while it plays, a red ring and chunky smoke; Grave Bolt and Claw have looks", () => {
+    const after: { kind: string; side: "hero" | "monster"; q: number; r: number; down?: boolean }[] = [...units, { kind: "necromancer", side: "hero", q: 1, r: 2 }, { kind: "skeleton", side: "hero", q: 5, r: 2 }];
+    after[4] = { ...after[4], down: true };
+    const ev = eventsFromLog([
+      { n: 7, t: "summon", round: 1, unit: 7, by: 6, of: 4, at: { q: 5, r: 2 }, ability: "bones", action: "bones" },
+      { n: 8, t: "attack", round: 1, unit: 7, target: 5, face: 15, mod: 3, versus: 12, outcome: "hit", amount: 2, hp: 4, action: "claw" },
+    ] as unknown as LogIn, 6, after, "flooded-hall");
+    expect(ev[0]).toEqual({ kind: "raise", n: 7, unit: 7, by: 6, at: { q: 5, r: 2 }, look: { style: "raise", colour: 0xc8141e } });
+    expect(ev[1]).toMatchObject({ kind: "melee", look: { style: "swing" } });
+    const us = after.map((u) => ({ ...u, hp: 9 }));
+    expect(drawnState(us, undefined, ev).units[7].out).toBe(true); // still to rise: not drawn
+    expect(drawnState(us, { event: ev[0], t: 0.4 }, [ev[1]]).units[7].out).toBe(false); // rising now
+    expect(riseOf(0.1)).toBe(1);
+    expect(riseOf(0.45)).toBeGreaterThan(0);
+    expect(riseOf(0.8)).toBe(0);
+    expect(riseOf(0.1, true)).toBe(0); // reduced motion: just there
+    const red = (v: { colour: number }) => ((v.colour >> 16) & 0xff) > ((v.colour >> 8) & 0xff) + 60;
+    // The ring: solid red (lit), never glow added on top (that read pink, Ren 12/9).
+    expect(effectVoxels(ev[0], 0.3, places).filter((v) => !v.glow && red(v) && v.y < 2).length).toBeGreaterThan(10);
+    expect(effectVoxels(ev[0], 0.3, places).filter((v) => v.glow && red(v)).length).toBe(0);
+    expect(effectVoxels(ev[0], 0.4, places).filter((v) => !v.glow && v.size > 1).length).toBeGreaterThan(3); // chunky smoke
+    expect(effectVoxels(ev[0], 0.95, places).filter((v) => red(v)).length).toBe(0); // the ring gone once it is up
+    expect(resolveLook("necromancer", "gravebolt").style).toBe("bolt");
+    expect(DURATION.raise).toBeLessThanOrEqual(DURATION.melee); // Scout: about a swing's length
+  });
+  it("Life Tap: a standing glow while the effect is on and none after; its ally's hit pays out as a small green pulse", () => {
+    expect(statusLooks({ effects: [{ kind: "lifetap", by: 6 }] }).lifetap).toBe(true);
+    expect(statusLooks({}).lifetap).toBe(false);
+    const ev = eventsFromLog([
+      { n: 1, t: "ability", round: 1, unit: 2, ability: "lifetap", action: "bonus:lifetap", target: 0 },
+      { n: 2, t: "heal", round: 1, unit: 2, target: 0, face: 2, mod: 0, amount: 2, hp: 12, ability: "lifetap", action: "bonus:lifetap" },
+    ] as unknown as LogIn, 0, units, "flooded-hall");
+    expect(ev.map((e) => [e.kind, style(e)])).toEqual([["hit", "lifetap"], ["heal", "lifetap"]]);
+    expect(effectVoxels(ev[1], 0.25, places).length).toBeGreaterThan(5);
+    expect(playThrough(ev, hp)).toBeGreaterThan(5);
+  });
   it("a unit's `effects` (by kind) and `facing` (a HEX_DIRECTIONS index, shared backHex)", () => {
     expect(statusLooks({ effects: [{ kind: "hidden", by: 1, turns: 2 }] })).toMatchObject({ vanished: true, shielded: false });
     expect(statusLooks({ effects: [{ kind: "shield", by: 0, turns: 4 }, { kind: "mark", by: 5 }] })).toMatchObject({ shielded: true, marked: true });
     expect(statusLooks({ effects: [{ kind: "pinned", by: 5 }, { kind: "chilled", by: 2 }, { kind: "elixir", by: 4 }] })).toMatchObject({ pinned: true, chilled: true, elixir: true });
-    expect(statusLooks({ effects: [{ kind: "something-new", by: 1 }] })).toEqual({ vanished: false, shielded: false, pinned: false, chilled: false, marked: false, elixir: false });
+    expect(statusLooks({ effects: [{ kind: "something-new", by: 1 }] })).toEqual({ vanished: false, shielded: false, pinned: false, chilled: false, marked: false, elixir: false, lifetap: false });
     for (let f = 0; f < 6; f++) {
       const d = HEX_DIRECTIONS[f];
       expect(facingOf({ q: 5, r: 2, facing: f })).toEqual({ dir: d, behind: { q: 5 - d.q, r: 2 - d.r } });

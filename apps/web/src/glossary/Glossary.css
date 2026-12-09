@@ -11,6 +11,25 @@
 
 /* /glossary. */
 .gl-home, .gl-term { max-width: 860px; }
+/* Wide pages (2026-12-09, docs/UX-WALK.md: the term list and a term stopped at 860 px, 274 px of bare navy beside them
+   at 1440): up to 1100 px; from 1100 px the term rows sit two across (each row's two lines a reading length) and a term's
+   page puts RELATED, who wrote it and the suggestion buttons in a panel beside the meaning. The wrappers are plain
+   columns below that, so a phone is unchanged. */
+.gl-home, .gl-term { max-width: 1100px; }
+.gl-intro { max-width: 78ch; }
+.gl-term-main, .gl-term-side { min-width: 0; }
+@media (min-width: 1100px) {
+  .gl-home .gl-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .gl-term { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); gap: 0 32px; align-items: start; }
+  .gl-term-main > .gl-meaning, .gl-term-main .gl-example, .gl-term-main .gl-not { max-width: 75ch; }
+  .gl-term-side { margin-top: 30px; background: var(--navy2); border: 2px solid var(--line); padding: 4px 16px 12px; }
+  .gl-term-side > .gl-prov { margin-top: 12px; }
+}
+/* A 1920 screen (as the forums): up to 1320 px, the term rows three across. */
+@media (min-width: 1700px) {
+  .gl-home, .gl-term { max-width: 1320px; }
+  .gl-home .gl-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .gl-intro { margin: 0 0 12px; overflow-wrap: anywhere; }
 .gl-search input { font-size: 16px; min-height: 44px; }
 .gl-letters { display: flex; flex-wrap: wrap; gap: 4px; margin: 14px 0 4px; }

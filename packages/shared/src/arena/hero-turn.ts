@@ -8,15 +8,19 @@ import { ARENA_SENTENCES } from "./sentences.js";
 import { currentUnit, isActive, statsOf, type ArenaState, type ArenaUnit, type Draw } from "./state.js";
 import { log } from "./events.js";
 import { movesNow } from "./pathing.js";
-import { canStrike, heal, healTargets, strike, walk } from "./combat.js";
-import { checkEnd, finish, nextTurn, runMonsters } from "./turns.js";
+import { canStrike, crumbleWith, heal, healTargets, strike, walk } from "./combat.js";
+import { checkEnd, endOfTurn, finish, nextTurn, runMonsters } from "./turns.js";
 import { engineApi } from "./engine-api.js";
 
 // ---------------------------------------------------------------- a hero's turn
 
 /** The unit number of a member's hero in this arena (active or not), or undefined. */
 export function heroOf(s: ArenaState, who: SeatMember): number | undefined {
-  const i = s.units.findIndex((u) => u.side === "hero" && u.member?.type === who.type && u.member.id === who.id);
+  const mine = (u: ArenaUnit) => u.side === "hero" && u.member?.type === who.type && u.member.id === who.id;
+  // 2026-12-09: a fallen hero raised by Raise Ally is played as its risen skeleton, a second unit of the same member: the
+  // one still standing is theirs to play.
+  const live = s.units.findIndex((u) => mine(u) && isActive(u));
+  const i = live >= 0 ? live : s.units.findIndex(mine);
   return i < 0 ? undefined : i;
 }
 
@@ -125,6 +129,7 @@ export function actHero(s: ArenaState, unit: number, action: ArenaAction, target
   } else if (action === "wait") {
     log(s, { t: "wait", unit, action: "wait" });
   } else return ARENA_SENTENCES.actionWord;
+  endOfTurn(s, unit, draw); // 2026-12-09: its caster-driven summons act as its turn ends
   checkEnd(s);
   nextTurn(s);
   runMonsters(s, draw);
@@ -145,6 +150,7 @@ export function exitHeroes(s: ArenaState, who: readonly SeatMember[], draw: Draw
   for (const i of gone) {
     s.units[i].out = true;
     log(s, { t: "out", unit: i });
+    crumbleWith(s, i); // 2026-12-09: its caster gone, a summon that goes with it crumbles
   }
   checkEnd(s);
   if (holder !== undefined && gone.includes(holder)) {

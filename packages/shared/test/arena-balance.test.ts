@@ -29,7 +29,7 @@ describe.skipIf(!GAMES)("arena v2 balance (ARENA_BALANCE games a cell)", () => {
     const only = process.env.ARENA_CLASSES ? process.env.ARENA_CLASSES.split(",") as HeroKind[] : [...ARENA_HEROES];
     const win: Record<string, number[]> = {};
     type Tally = { seats: number; dealt: number; felled: number; downed: number; wins: number };
-    const per: Record<HeroKind, Tally> = Object.fromEntries(ARENA_HEROES.map((k) => [k, { seats: 0, dealt: 0, felled: 0, downed: 0, wins: 0 }])) as Record<HeroKind, Tally>;
+    const perClass: Record<HeroKind, Tally> = Object.fromEntries(ARENA_HEROES.map((k) => [k, { seats: 0, dealt: 0, felled: 0, downed: 0, wins: 0 }])) as Record<HeroKind, Tally>;
     const per4: Record<HeroKind, Tally> = Object.fromEntries(ARENA_HEROES.map((k) => [k, { seats: 0, dealt: 0, felled: 0, downed: 0, wins: 0 }])) as Record<HeroKind, Tally>;
     let rounds = 0, timeouts = 0;
     // How often each action fires (every log entry an action makes, counted as it lands; the log keeps only 40), and
@@ -39,6 +39,14 @@ describe.skipIf(!GAMES)("arena v2 balance (ARENA_BALANCE games a cell)", () => {
     // Card #24: Raise Shield's uptime: of every Knight turn, how many began with its shield up.
     let knightTurns = 0, shieldedTurns = 0;
     let games = 0;
+    // 2026-12-09, the Necromancer's report (ticket d-20261209-084536): per party size, win rate with and without one;
+    // Borrow Bones skeletons (raised, claws swung and landed, attacks drawn and hits taken: "did we build a pet or just a
+    // better decoy"); Raise Ally skeletons (raised, claws swung and landed, turns taken); Life Tap's HP healed.
+    const necro: Record<number, { w: number; n: number; wo: number; no: number }> = {};
+    const nb = { raised: 0, swings: 0, landed: 0, drawn: 0, taken: 0, guards: 0 };
+    const nr = { raised: 0, swings: 0, landed: 0, turns: 0, drawn: 0, taken: 0 };
+    let tapHealed = 0, taps = 0, necroGames = 0;
+    const paired: Record<number, { w: number; alt: number; n: number }> = {};
     for (const key of ARENA_MAP_KEYS) {
       win[key] = [];
       for (const n of sizes) {
@@ -54,6 +62,18 @@ describe.skipIf(!GAMES)("arena v2 balance (ARENA_BALANCE games a cell)", () => {
           const count = () => {
             for (const e of s.log) {
               if (e.n <= seen) continue;
+              const sum = (i: number | undefined) => (i === undefined ? undefined : s.units[i]?.summon?.ability);
+              if (e.t === "summon") (e.ability === "bones" ? nb : nr).raised++;
+              if (e.t === "attack") {
+                const by = sum(e.unit), on = sum(e.target);
+                const landed = e.outcome === "hit" || e.outcome === "crit";
+                if (by) { const x = by === "bones" ? nb : nr; x.swings++; if (landed) x.landed++; }
+                if (on) { const x = on === "bones" ? nb : nr; x.drawn++; if (landed) x.taken++; }
+              }
+              if (e.t === "wait" && e.action === "guard") nb.guards++;
+              if (e.t === "heal" && e.ability === "lifetap") tapHealed += e.amount;
+              if (e.t === "ability" && e.ability === "lifetap") taps++;
+              if (s.units[(e as { unit?: number }).unit ?? -1]?.summon) { seen = e.n; continue; } // a summon's isn't a hero's use
               seen = e.n;
               if (s.units[(e as { unit?: number }).unit ?? -1]?.side !== "hero") continue;
               const a = (e as { action?: string }).action;
@@ -66,6 +86,7 @@ describe.skipIf(!GAMES)("arena v2 balance (ARENA_BALANCE games a cell)", () => {
           for (let guard = 0; s.status === "playing" && guard < 1000; guard++) {
             const before = s.seq;
             const who = s.units[s.order[s.at]];
+            if (who?.summon?.ability === "raise") nr.turns++;
             if (who?.kind === "knight") { knightTurns++; if (who.effects?.some((e) => e.kind === "shield")) shieldedTurns++; }
             playBotTurn(s, draw);
             for (const e of s.log) if (e.n >= before && e.t === "attack" && e.block !== undefined) { blockRolls++; if (e.outcome === "blocked") blocks++; }
@@ -73,11 +94,25 @@ describe.skipIf(!GAMES)("arena v2 balance (ARENA_BALANCE games a cell)", () => {
           }
           expect(s.status).not.toBe("playing");
           if (s.status === "won") w++;
+          const has = party.some((p) => p.kind === "necromancer");
+          const x = (necro[n] ??= { w: 0, n: 0, wo: 0, no: 0 });
+          if (has) { x.n++; if (s.status === "won") x.w++; necroGames++; } else { x.no++; if (s.status === "won") x.wo++; }
+          if (has) {
+            // Paired (Ren's balance pass, 12/9): the same game (seed, map, the other seats) with the Necromancer's seat
+            // given to another class (the six in turn by game number), so the comparison isn't the rotation's mix.
+            const others = ARENA_HEROES.filter((k) => k !== "necromancer");
+            const alt = party.map((p) => (p.kind === "necromancer" ? { ...p, kind: others[g % others.length] } : p));
+            const d2 = seeded(1000 + 7 * g + n);
+            const s2 = startArena(alt, d2, key);
+            for (let guard = 0; s2.status === "playing" && guard < 1000; guard++) playBotTurn(s2, d2);
+            const y = (paired[n] ??= { w: 0, alt: 0, n: 0 });
+            y.n++; if (s.status === "won") y.w++; if (s2.status === "won") y.alt++;
+          }
           if (s.reason === "time") timeouts++;
           rounds += s.round;
           s.units.forEach((u) => {
-            if (u.side !== "hero") return;
-            for (const t of n === 4 ? [per[u.kind as HeroKind], per4[u.kind as HeroKind]] : [per[u.kind as HeroKind]]) {
+            if (u.side !== "hero" || u.summon) return;
+            for (const t of n === 4 ? [perClass[u.kind as HeroKind], per4[u.kind as HeroKind]] : [perClass[u.kind as HeroKind]]) {
               t.seats++; t.dealt += u.dealt; t.felled += u.felled; t.downed += u.down ? 1 : 0; t.wins += s.status === "won" ? 1 : 0;
             }
             void isActive;
@@ -98,11 +133,19 @@ describe.skipIf(!GAMES)("arena v2 balance (ARENA_BALANCE games a cell)", () => {
         out.push(`| ${k} | ${x.seats} | ${(x.dealt / x.seats).toFixed(1)} | ${(x.felled / x.seats).toFixed(2)} | ${pct(x.downed / x.seats)} | ${pct(x.wins / x.seats)} |`);
       }
     };
-    table("Every party size:", per);
+    table("Every party size:", perClass);
     table("4 heroes:", per4);
     out.push("", "Uses a game (heroes' actions, every party size; an area counts once):", "", Object.entries(uses).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${(v / games).toFixed(2)}`).join(" · "));
     out.push("", `Backstabs ${(backstabs / games).toFixed(2)} a game; shield rolls ${(blockRolls / games).toFixed(2)} a game, ${blockRolls ? Math.round((100 * blocks) / blockRolls) : 0}% blocked; the Knight's shield was up at the start of ${knightTurns ? Math.round((100 * shieldedTurns) / knightTurns) : 0}% of its turns.`);
     out.push("", `${GAMES} games a cell; ${timeouts} ended on time; ${(rounds / (GAMES * sizes.length * ARENA_MAP_KEYS.length)).toFixed(1)} rounds a game on average.`);
+    out.push("", "The Necromancer (every map): the heroes won, parties with one vs without:", "", "| Heroes | With a Necromancer | Without |", "|---|---|---|");
+    for (const n of sizes) { const x = necro[n]; if (x) out.push(`| ${n} | ${x.n ? pct(x.w / x.n) : "-"} (${x.n} games) | ${x.no ? pct(x.wo / x.no) : "-"} (${x.no} games) |`); }
+    out.push("", "Paired (the same games, the Necromancer's seat given to another class instead):", "", "| Heroes | With the Necromancer | Another class in its seat | Difference |", "|---|---|---|---|");
+    for (const n of sizes) { const y = paired[n]; if (y) out.push(`| ${n} | ${pct(y.w / y.n)} | ${pct(y.alt / y.n)} | ${Math.round(100 * (y.w - y.alt) / y.n)} points (${y.n} games) |`); }
+    const per = (v: number) => (necroGames ? (v / necroGames).toFixed(2) : "0");
+    out.push("", `Borrow Bones skeletons: ${nb.raised} raised (${per(nb.raised)} a Necromancer game); claws ${nb.swings} swung, ${nb.landed} landed; ${nb.guards} activations guarded (nobody next to it); attacks drawn ${nb.drawn}, hits taken ${nb.taken}.`);
+    out.push(`Raise Ally skeletons: ${nr.raised} raised (${per(nr.raised)} a Necromancer game); claws ${nr.swings} swung, ${nr.landed} landed; ${nr.turns} turns taken (${nr.raised ? (nr.turns / nr.raised).toFixed(2) : 0} a skeleton); attacks drawn ${nr.drawn}, hits taken ${nr.taken}.`);
+    out.push(`Life Tap: ${taps} taps, ${tapHealed} HP healed (${per(tapHealed)} HP a Necromancer game, ${per(taps)} taps).`);
     console.log(out.join("\n"));
   }, 3_600_000);
 });

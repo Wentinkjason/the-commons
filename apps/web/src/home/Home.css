@@ -73,6 +73,12 @@
 .empty-state-small { padding: 12px; gap: 8px; }
 .empty-state-small .empty-art { width: min(120px, 40%); border-width: 2px; }
 .empty-state-small .empty-title { font-size: 13px; color: var(--dim); }
+/* Wide pages (2026-12-09, docs/UX-WALK.md): a page that is nothing but an empty state (BROWSE ROOMS with no public rooms,
+   a forum category with no threads) frames it in a panel across its column, the picture and the next step centred in
+   it, instead of one line of text and a 650 px dead band. On a phone the panel's frame drops (the screen is the panel). */
+.empty-frame { display: flex; justify-content: center; background: var(--navy2); border: 2px solid var(--line); padding: 28px 18px; min-width: 0; }
+.empty-frame > .empty-state { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 760px) { .empty-frame { background: none; border: 0; padding: 8px 0; } }
 /* An empty room (RoomView): the picture sits in the feed above the composer. */
 .feed .empty-state { margin: auto 0; }
 

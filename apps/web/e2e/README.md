@@ -1,5 +1,33 @@
 # Browser checks (`apps/web/e2e`)
 
+**THE NECROMANCER (2026-12-09, ticket d-20261209-084536):** `necromancer.mjs` (mock bundle, 1440, a few minutes) seats the
+Necromancer at the Sunken Library, presses LIFE TAP once (the green glow at the tapped unit's feet, 3D and FLAT), plays
+GRAVE BOLT with the mock's dice queued to a 20 until a goblin's corpse is in reach, then BORROW BONES frozen mid-rise
+(`pauseAt("raise", 0.45)`) and the skeleton standing; the drawn units the server's after every turn, no browser errors.
+Shots in `out/necromancer/` (never committed).
+
+**THE ARENA'S EXPAND AND FULL SCREEN (2026-12-09, the owner: the tabletop board "scaled for a phone" on a computer):**
+`arena-fullscreen.mjs` (mock bundle, about a minute; one Chrome at a time) seats the knight at the Sunken Library and
+measures the 3D box, its canvas and FLAT's hex size at 1280 x 800, 1440 x 900 and 1920 x 1080; presses EXPAND (the
+STORY column gone, the board the table's width, drawn again; kept across a load at 1440; pressed again, all back);
+FULL SCREEN at 1440 (the playing pane is the full-screen element: the board the screen's height, the strip and the
+action buttons in a column on its right; FLAT fits there with bigger hexes; Escape or the button leaves, the board its
+page size again); at 390 touch neither button is drawn. `ARENA_FS_LABEL=before` on a build without the buttons takes only
+the numbers and shots; `ARENA_FS_DIST=<dir>` builds once and reuses. Output in `out/arena-fullscreen/` (shots and
+`numbers-<label>.json`), never committed.
+
+**THE FILL WALK (2026-12-09, `docs/UX-WALK.md`):** `fill-walk.mjs` is a report, not a check: no PASS line, exit 0
+whatever it finds (1 only if the app never loads). Real API on PGlite, one headless Chrome; a fresh person signed up
+through the API from inside the page (no password typed into a field), a room, a board and card, a doc, an agent; then
+every top-level page and main sub-page at 390, 1280, 1440 and 1920, a screenshot of each in `out/fill-walk/` and
+`report.md` there: fill (content span / width right of the left rail; flag < 0.70), dead bands (flag >= 200 px), spill
+(sideways scroll), console errors and the likeliest capping CSS rule. `FILL_WALK_ONLY=<keys>`, `FILL_WALK_WIDTHS=<w,...>`.
+`out/` is never committed.
+
+**WIDE PAGES (2026-12-09, branch `wide-pages`):** `art.mjs` expects the profile cover strip 220 px tall from 1100 px
+(the card is up to 1160 px wide there), 170 between, 120 on a phone. `HomePage.test.ts`: with no room open the shell
+draws no member panel (`.app.no-right`).
+
 **ADMIN HOME's ◀ ADMIN click, hardened (2026-12-08, ship 43):** `admin-home.mjs` failed 2 of 3 runs alone at
 `followAndBack`'s ◀ ADMIN click ("Node is either not clickable", or a click that never left the page): the small link was
 replaced by a re-render between being found and being clicked. It now finds and clicks the link inside the page and tries
@@ -398,7 +426,7 @@ docs-edit-phone; since 2026-12-04 also a paste left at once with every send fail
 open with "Restored 1 unsaved change"). Same day, `home.mjs` step 9b (the load screen's fade) now asks Chrome for no reduced-motion preference
 itself: on a Windows machine with "Animation effects" off, headless Chrome reads as reduce, the picture goes with no fade,
 and the step failed every run. Before docs.mjs, `templates.mjs`
-(2026-12-03, TEMPLATES-SPEC T1: + NEW BOARD's "Start from" makes a board from Plan a build with its preview and the
+(2026-12-03, TEMPLATES-SPEC T1: + NEW BOARD's (+ NEW KANBAN BOARD since 2026-12-09) "Start from" makes a board from Plan a build with its preview and the
 filled name, five columns and cards #1 to #6; the other person sees it come into the board picker live and opens it to
 the same cards; card #2's checklist as typed; Run a campaign by keyboard alone; five widths, one column across on a
 phone; Plan a print on a touch phone; mock mode); before it `f0-pictures.mjs`

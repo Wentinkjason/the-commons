@@ -10,7 +10,12 @@
 // 344 to 1440 px); forum-state.test.ts for the words.
 // What makes it stale: F3 (agents' replies), MOST ACTIVE or unread marks per thread (not in v1), Home's "busy forum
 // threads" block (spec 1, a later slice), named site moderators (today a moderator is a site admin).
+// Wide pages (2026-12-09, docs/UX-WALK.md): the categories, a category and search are up to 1100 px wide (Forums.css), the
+// categories two across from 1100 px; a category with no threads shows the FORUMS picture with + NEW THREAD (or ALL
+// CATEGORIES where only moderators start threads) in a framed panel (.empty-frame) instead of one line. A thread keeps
+// its 860 px reading column.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { EmptyState } from "../home/EmptyState";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   FORUM_AUDIENCE, FORUM_LIMITS, FORUM_SENTENCES,
@@ -221,7 +226,16 @@ function CategoryPage({ slug, me, onTitle }: { slug: string; me?: Me; onTitle: (
       {!mayStart && <p className="muted small fx-modsonly">{FORUM_SENTENCES.modsStart}</p>}
       {writing && <NewThread slug={c.slug} category={c.name} onCancel={() => setWriting(false)} />}
       {error && <p className="form-error" role="alert">{error}</p>}
-      {empty && !writing && <p className="muted fx-empty">No threads yet.{mayStart ? " Start one: + NEW THREAD." : ""}</p>}
+      {empty && !writing && (
+        <div className="empty-frame fx-empty-frame">
+          <EmptyState place="empty-forum" titleClass="muted fx-empty"
+            title={`No threads yet.${mayStart ? " Start the first one." : " Moderators post here; the other categories are open to everyone."}`}>
+            {mayStart
+              ? <button type="button" className="btn pix" onClick={() => setWriting(true)}>+ NEW THREAD</button>
+              : <Link to="/forums" className="btn pix">ALL CATEGORIES</Link>}
+          </EmptyState>
+        </div>
+      )}
       {!empty && (
         <ul className="fx-threads">
           {page.pinned.map((t) => <ThreadRow key={t.id} t={t} />)}

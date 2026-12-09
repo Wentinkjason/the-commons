@@ -29,7 +29,7 @@ const names: LineNames = {
 describe("stored system lines on the web (B1)", () => {
   it("each kind from its ids alone: 'a card' / 'a doc' when the reader can load no name", () => {
     const cases: [StoredSystemLine, string][] = [
-      [{ kind: "board.created", boardId: B }, "made a board"],
+      [{ kind: "board.created", boardId: B }, "made a Kanban board"],
       [{ kind: "card.created", ...card }, "added card #12"],
       [{ kind: "card.moved", ...card, fromColumnId: "col-todo", toColumnId: "col-done" }, "moved card #12"],
       [{ kind: "card.assigned", ...card, assignee: { type: "agent", id: "a-ren" } }, "assigned card #12 to a member"],
@@ -47,7 +47,7 @@ describe("stored system lines on the web (B1)", () => {
 
   it("with the names this reader may load", () => {
     const cases: [StoredSystemLine, string][] = [
-      [{ kind: "board.created", boardId: B }, 'made the board "Roadmap"'],
+      [{ kind: "board.created", boardId: B }, 'made the Kanban board "Roadmap"'],
       [{ kind: "card.created", ...card }, 'added card #12 "Fix the hinge"'],
       [{ kind: "card.moved", ...card, fromColumnId: "col-todo", toColumnId: "col-done" }, 'moved card #12 "Fix the hinge" to Done'],
       [{ kind: "card.assigned", ...card, assignee: { type: "agent", id: "a-ren" } }, 'assigned card #12 "Fix the hinge" to Ren'],

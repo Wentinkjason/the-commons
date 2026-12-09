@@ -14,7 +14,7 @@ import {
   type ArenaView, type StoredSystemLine, type TableSeat, type TableView,
 } from "@commons/shared";
 import {
-  HEX_MIN, MAP_CARDS, TILE_FILL, arenaLineWords, canEnd, canStart, hexCenter, hexCorners, hexSizeFor, mapBox, mapThumb, myOptions, myUnit,
+  HEX_MAX, HEX_MAX_FIT, HEX_MIN, MAP_CARDS, TILE_FILL, arenaLineWords, canEnd, canStart, hexCenter, hexCorners, hexSizeFor, mapBox, mapThumb, myOptions, myUnit,
   pickedMap, summaryOf, turnStrip, unitCard, unitLabel,
 } from "./arena-model";
 import { newerTable } from "./use-table";
@@ -46,6 +46,23 @@ describe("the map's layout", () => {
     const box = mapBox("flooded-hall", 30);
     expect(box.width).toBeCloseTo(11.5 * Math.sqrt(3) * 30);
     expect(box.height).toBe(14 * 30);
+  });
+
+  it("with a height too, the map grows with its box (EXPAND, FULL SCREEN) and fits both ways; a phone's is unchanged", () => {
+    const w = (size: number) => Math.ceil(11.5 * Math.sqrt(3) * size); // the Flooded Hall: 11 across, 14 sizes tall
+    // Wide and tall enough: past HEX_MAX, as wide as fits.
+    expect(hexSizeFor("flooded-hall", w(55), false, 14 * 60)).toBe(55);
+    // The height is the tighter one: as tall as fits.
+    expect(hexSizeFor("flooded-hall", w(70), false, 14 * 48)).toBe(48);
+    // Never past HEX_MAX_FIT, however big the box.
+    expect(hexSizeFor("flooded-hall", 10_000, false, 10_000)).toBe(HEX_MAX_FIT);
+    // No height: HEX_MAX as before.
+    expect(hexSizeFor("flooded-hall", w(55), false)).toBe(HEX_MAX);
+    // A phone: the floors win (the map pans), height or not.
+    expect(hexSizeFor("flooded-hall", 362, true, 600)).toBe(HEX_MIN);
+    expect(hexSizeFor("flooded-hall", 300, false, 100)).toBe(16);
+    // A height of 0 (not measured yet) is no height.
+    expect(hexSizeFor("flooded-hall", 5000, false, 0)).toBe(HEX_MAX);
   });
 });
 

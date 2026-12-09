@@ -6,6 +6,11 @@
 // How to tell it works: admin/suspend.test.ts.
 // The same agent.access "status" closes the agent's sockets 4401 (A4a, live/agents-limits.test.ts) and ends its open
 // waits 403 "Agent suspended" (A4b, chat/wait.test.ts).
+// Outside review 33 (2026-12-08, GPT 12/8 handoff, MOD01): the admin flag is read again INSIDE the suspension's
+// transaction, the caller's users row FOR SHARE before the agent row's UPDATE, so a revocation (make-admin, or Delete
+// My Account clearing the flag) that commits after the first check stops it (404, as to anyone not an admin), and one
+// in flight waits for it. The first check stays, so a non-admin still costs no transaction. Test:
+// core/review33-races.test.ts (racingCtx puts the revocation between the two reads).
 // What makes it stale: an admin UI or more admin powers (Phase 3), a second way to set is_site_admin.
 import { eq, and } from "drizzle-orm";
 import type { Actor, AgentStatusChange } from "@commons/shared";
@@ -35,6 +40,9 @@ async function setStatus(ctx: Ctx, actor: Actor, id: string, to: "active" | "sus
   if (!isUuid(id)) throw new HttpError(404, AGENT_NOT_FOUND);
   const from = to === "suspended" ? "active" : "suspended";
   const changed = await ctx.db.transaction(async (tx) => {
+    // MOD01: still an admin, read under a share lock on the caller's own row (a revocation's UPDATE waits on it).
+    const [still] = await tx.select({ admin: users.isSiteAdmin }).from(users).where(eq(users.id, actor.id)).for("share");
+    if (!still?.admin) throw new HttpError(404, NOT_FOUND);
     const [row] = await tx
       .update(agents)
       .set({ status: to })

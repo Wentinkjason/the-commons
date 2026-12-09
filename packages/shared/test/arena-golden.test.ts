@@ -35,13 +35,15 @@ function recording(d: Draw, calls: number[]): Draw {
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+// The six classes the record was taken with (2026-12-07); a class added since (the Necromancer, 12/9) has its own tests.
+const V2_HEROES = ARENA_HEROES.slice(0, 6);
 const NAMES = ["Mara", "Scout \"the quiet\"", "Bo\nline", "Sol", "Pip‮evil"];
 
 function game(key: (typeof ARENA_MAP_KEYS)[number], size: number, seed: number, offset: number, steps: number) {
   const calls: number[] = [];
   const draw = recording(seeded(seed), calls);
   const party = Array.from({ length: size }, (_, i) => ({
-    kind: ARENA_HEROES[(offset + i) % ARENA_HEROES.length], name: NAMES[i],
+    kind: V2_HEROES[(offset + i) % V2_HEROES.length], name: NAMES[i],
     ...(i % 2 === 0 ? { member: { type: "person" as const, id: `p${i}` } } : {}),
   }));
   const s = startArena(party, draw, key);

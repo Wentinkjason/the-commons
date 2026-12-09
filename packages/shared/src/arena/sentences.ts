@@ -11,7 +11,7 @@ export const ARENA_SENTENCES = Object.freeze({
   noHeroes: "Pick a hero first: someone seated at the table needs one.",
   startWho: "Only someone seated at the table, the game master, the room's owner or a mod can start the arena.",
   endWho: "Only the game master, the room's owner, a mod or whoever started the arena can end it.",
-  heroWord: "hero must be knight, rogue, wizard, cleric, alchemist or ranger",
+  heroWord: "hero must be knight, rogue, wizard, cleric, alchemist, ranger or necromancer",
   /** START's `map` (2026-12-05): one of ARENA_MAP_KEYS (test/arena.test.ts holds this list to them). */
   mapWord: "map must be flooded-hall, cairn-field, last-stop, bellfounders-floor or ashen-stacks (leave it out for the Flooded Hall)",
   seatFields: "Give your character a name (1 to 40 characters), or pick a hero.",

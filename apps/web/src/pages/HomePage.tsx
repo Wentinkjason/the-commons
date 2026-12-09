@@ -55,6 +55,9 @@
 // ForumsList: the categories, SEARCH) and its pages in the centre (ForumsView), with no right rail (.app.no-right); the
 // spine's FORUMS dot comes from my unread forum.* notices, as GAMES' MOVE does.
 // The first-time tour (2026-12-05): the shell lends tour/TourHost.tsx its drawers and says when Home is drawn.
+// Wide pages (2026-12-09, docs/UX-WALK.md): with no room open and nobody to list (home, /workspace, /browse, the
+// TABLETOP landing) the member panel is left out (.app.no-right) instead of standing as an empty 240 px column; the
+// centre takes the width. A room, a board, a doc, a poll or a table keeps it.
 import { DM_REQUEST_SENTENCES, ROOM_RESTORE_DAYS, isDmRequested, roomKindOf, roomsOfKind, tableHref, otherSpacesUnread, spaceMarks, spaceOfPath, type SpaceId, type MessageView, type RoomMember, type Room, type RoomSummary, type RoomUpdatedEvent } from "@commons/shared";
 // A7b repair (2026-12-02): the open room's members and room are re-read after a reconnect and after my own agent change
 // (refreshOpenRoom), so agent rows and the @ list don't keep what a dropped socket missed.
@@ -519,11 +522,13 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
     return <ErrorPage kind="load" detail={error} onRetry={() => { setLoadFailed(false); setError(undefined); setTries((t) => t + 1); }} />;
   }
 
+  // Wide pages (2026-12-09): no member panel where nothing of a room is open and it would list nobody.
+  const noRight = library || games || forums || glossary || people || (!activeId && members.length === 0);
   return (
     <SpineContext.Provider value={spine}>
     <FloatChatContext.Provider value={float}>
     <ModProvider room={room} meId={me?.id} onRoomStale={refreshOpenRoom}>
-    <div className={`app${library || games || forums || glossary || people ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
+    <div className={`app${noRight ? " no-right" : ""}${drawer ? ` drawer-${drawer}` : ""}${float.open ? " chat-open" : ""}`}>
       <aside className="rail-left">
         <Spine
           me={me ?? undefined}
@@ -604,7 +609,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
           <WorkspaceView rooms={workRooms} me={me ?? undefined} onOpenRooms={() => setDrawer("rooms")} onCreateRoom={onCreateRoom} />
         ) : browse ? (
           // Keyed on the navigation: clicking BROWSE ROOMS again (already on /browse) reads the list afresh.
-          <BrowseRooms key={loc.key} onJoined={onJoined} onOpen={(id) => nav(`/r/${id}`)} onOpenRooms={() => setDrawer("rooms")} out={outMap} />
+          <BrowseRooms key={loc.key} onJoined={onJoined} onOpen={(id) => nav(`/r/${id}`)} onOpenRooms={() => setDrawer("rooms")} out={outMap} onCreateRoom={onCreateRoom} />
         ) : home ? (
           // Home page (2026-12-02): your rooms (this list, so the unread counts are the room list's), what's hot, new,
           // who's online. Keyed on the navigation so clicking HOME again reads the public lists afresh.
@@ -677,7 +682,7 @@ export function HomePage({ browse = false, board = false, docs = false, polls = 
         )}
         </ErrorBoundary>
       </main>
-      {!library && !games && !forums && !glossary && !people && (
+      {!noRight && (
         <aside className="rail-right">
           <MemberPanel members={members} meId={me?.id} onMessage={room?.dm ? undefined : onMessage} room={room} onStale={refreshOpenRoom} />
         </aside>

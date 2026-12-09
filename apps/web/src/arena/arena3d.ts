@@ -38,7 +38,7 @@ import {
   PerspectiveCamera, PointLight, Quaternion, Raycaster, RepeatWrapping, Scene, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { ARENA_COLOURS, ARENA_SPRITES, PALETTE, UNIT_STATS, hexKey, type ArenaMapKey, type ArenaUnitKind } from "@commons/shared";
+import { ARENA_COLOURS, ARENA_FIGURES, ARENA_SPRITES, PALETTE, UNIT_STATS, hexKey, type ArenaMapKey, type ArenaUnitKind } from "@commons/shared";
 import { mergedMesh } from "../games/voxels";
 import { createFrameScheduler, type Hold } from "../games/frame-scheduler";
 import { watchHolds } from "../games/board-holds";
@@ -48,7 +48,7 @@ import {
   leanFor, leanOffset, spriteFigure, RUN_MARGIN, stoneTexture, waterTexture, TEX_SIZE, type ArenaLayout, type ArenaPick, type MeshArrays, type PickFigure, type SpriteFigure, type V3,
 } from "./arena3d-math";
 import {
-  CAMERA_HOLD_MS, cameraWeight, createAnimQueue, drawnState, effectLight, effectVoxels, flinch, hop, isExchange, kindColour, lunge, topple, IMPACT,
+  CAMERA_HOLD_MS, cameraWeight, createAnimQueue, drawnState, effectLight, effectVoxels, flinch, hop, isExchange, kindColour, lunge, riseOf, topple, IMPACT,
   type AnimEvent, type AnimNow, type DrawnState, type P3,
 } from "./arena-anim";
 
@@ -60,6 +60,8 @@ export interface Arena3DUnit {
   vanished?: boolean; shielded?: boolean;
   /** Arena v2's other standing effects: pinned (an arrow at its feet), chilled (frost), marked (a reticle), elixir. */
   pinned?: boolean; chilled?: boolean; marked?: boolean; elixir?: boolean;
+  /** 2026-12-09: Life Tap waiting on its hit (a thin green glow round its feet). */
+  lifetap?: boolean;
   /** Where it faces (arena v2's backstab), as a direction {q, r}: a small arrow at its base. */
   facing?: { q: number; r: number };
 }
@@ -334,7 +336,8 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
     let km = kinds.get(kind);
     if (km && km.capacity >= need) return km;
     // The sprite as it is now (ARENA_SPRITES is read here, when the kind first stands on the board).
-    const fig = km?.fig ?? spriteFigure(ARENA_SPRITES[kind]);
+    // (2026-12-09: a kind's 3D figure grid where it differs from its token: the Necromancer's, its 2D outline dropped.)
+    const fig = km?.fig ?? spriteFigure(ARENA_FIGURES[kind] ?? ARENA_SPRITES[kind]);
     const merged = mergedMesh(fig.cubes, (c) => letterColour(c.ch, c.shade * FIGURE_LIFT));
     const g = km ? km.mesh.geometry : own(geometryOf(merged));
     if (km) { scene.remove(km.mesh); km.mesh.dispose(); }
@@ -496,6 +499,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       let flash = 0;
       let fall = 0;
       let glow = 0;
+      let tint0 = 0; // a raise: darker while it is still coming up
       const vanished = !!s.units[i].vanished;
       let fade = vanished ? 1 : 0;
       if (ev && ev.kind === "swap" && (ev.unit === i || ev.other === i)) {
@@ -550,6 +554,13 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
         // Over to the camera's right, about its feet (where it then lies, head to the right).
         tilt = new Quaternion().setFromAxisAngle(new Vector3(Math.sin(yaw), 0, Math.cos(yaw)), -fall * Math.PI / 2);
       } else if (ev && ev.kind === "heal" && ev.target === i) glow = Math.sin(Math.PI * t);
+      // 2026-12-09, a raise: the figure comes up out of the floor through its ring (the floor hides what is still under).
+      let sunk = 0;
+      if (ev && ev.kind === "raise" && ev.unit === i) {
+        sunk = riseOf(t, reduced);
+        lift -= sunk * (km.fig.height * VOXEL + BASE_H + 1);
+        if (sunk) tint0 = 0.55 * sunk;
+      }
       const slot = km.units.length;
       km.units.push(i);
       figureTriangles += km.triangles;
@@ -581,6 +592,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       if (flash) tint.setRGB(1 + 1.6 * flash, 1 + 0.5 * flash, 1 + 0.4 * flash);
       else if (glow) tint.setRGB(1 + 0.25 * glow, 1 + 0.7 * glow, 1 + 0.35 * glow);
       else if (fall) tint.lerp(DOWN, fall);
+      if (tint0) tint.lerp(DOWN, tint0);
       // Vanished (arena v2's Vanish): drawn dim and cold, as if half there (its shimmer is in the glow mesh).
       if (fade) tint.lerp(VANISHED, 0.75 * fade);
       km.mesh.setColorAt(slot, tint);
@@ -589,7 +601,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       const bi = u.side === "hero" ? nb++ : nm++;
       base.setMatrixAt(bi, m4.compose(new Vector3(x, floor + lift + BASE_H / 2, z), new Quaternion(), new Vector3(1, 1, 1)));
       base.setColorAt(bi, new Color(PALETTE[ARENA_COLOURS[u.kind]]?.hex ?? "#8a8fb5").multiplyScalar(0.85));
-      if (fall > 0.3) continue; // going over: no bar, no gem
+      if (fall > 0.3 || sunk > 0.2) continue; // going over, or still rising: no bar, no gem
       // The HP bar over its head, turned (and leaned) with it to the camera: the back, then the fill from its left end.
       const max = UNIT_STATS[u.kind]?.hp ?? Math.max(1, u.hp);
       const frac = Math.max(0, Math.min(1, u.hp / max));
@@ -705,6 +717,15 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
           for (let k = 0; k < 14; k++) {
             const a = (k / 14) * Math.PI * 2 + 0.2;
             put(f.x + Math.cos(a) * 6.6, f.floor + BASE_H + 1, f.z + Math.sin(a) * 6.6, 0.55, 0x8a6d1e, true);
+          }
+        }
+        if (u.lifetap) {
+          // Life Tap (2026-12-09, Scout): a thin neon green glow round its feet, gone once its hit pays out or it expires.
+          // (Ren, 12/9: brighter and thicker at the feet; two rings, still feet-only.)
+          for (let k = 0; k < 28; k++) {
+            const a = (k / 28) * Math.PI * 2;
+            put(f.x + Math.cos(a) * 5.6, f.floor + BASE_H + 0.5, f.z + Math.sin(a) * 5.6, 0.95, 0x3fd870, true);
+            if (k % 2 === 0) put(f.x + Math.cos(a) * 4.6, f.floor + BASE_H + 0.4, f.z + Math.sin(a) * 4.6, 0.7, 0x2a9a50, true);
           }
         }
         if (u.marked) {

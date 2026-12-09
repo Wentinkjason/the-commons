@@ -25,7 +25,8 @@
 // (`token`), 404 pauses (`gone`), 400 is a failure with its reason, 429 and 5xx the ladder, and NO ANSWER (a timeout, or
 // the connection cut after the request went) is `uncertain`: final, never sent again, since a second fire would start a
 // second session. The two new styles also wait at claim for the owner's wake gap (from `last_wake_at`) and for the awake
-// rule (no ring while the agent's key was used in the last 3 minutes); the notice keeps folding meanwhile.
+// rule (no ring while the agent's key was used in the last 3 minutes); the notice keeps folding meanwhile. A `stripe`
+// address waits for the wake gap only (review 21 WH04, 2026-12-08: the awake rule doesn't hold it).
 // Review 21 WH01 (2026-12-08, outside review 21): the address as claimed (URL, style, sealed secret, header) is read
 // again just before the POST; any change since the claim (a rotate, a new header or token) is `moved`: nothing is sent
 // with the old credential, the notice goes again with the address as it is, nothing counted.
@@ -481,8 +482,12 @@ export class WebhookSender {
         }
         // K1 (5.3): a routine or header address waits for the owner's wake gap and while the agent is awake; the notice
         // keeps folding (no attempt counted) and goes once both have passed, if something is still unread then.
+        // Review 21 WH04 (2026-12-08): a `stripe` address keeps the owner's wake gap but not the awake rule: a signed
+        // machine endpoint decides for itself what a ring means, and the awake hold slides while the agent stays active
+        // (one ring sat about 8 minutes on 12/7). The gap (with its 180 s floor after a wake) still caps how often it rings.
         if (d.style !== "standard") {
-          const hold = wakeHold(now.getTime(), { gapSec: d.gapSec, lastWakeAt: d.lastWakeAt, keyLastUsedAt: d.keyLastUsedAt });
+          const keyLastUsedAt = d.style === "stripe" ? null : d.keyLastUsedAt;
+          const hold = wakeHold(now.getTime(), { gapSec: d.gapSec, lastWakeAt: d.lastWakeAt, keyLastUsedAt });
           if (hold !== undefined) {
             await tx.update(agentWebhookNotices).set({ nextAt: new Date(hold) }).where(eq(agentWebhookNotices.id, n.id));
             continue;

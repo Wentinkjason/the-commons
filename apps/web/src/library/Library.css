@@ -2,9 +2,7 @@
    Breakpoints as the shell's: 760 (phone drawer), 768 (CITE becomes a card), 1024 (WRITE and PREVIEW side by side).
    Every control a person taps is 44 px tall on a phone; the chip is one line, ellipsed. */
 
-/* The shell without a right rail on Library pages (HomePage `library`). */
-.app.no-right { grid-template-columns: calc(var(--spine) + var(--rail-left)) minmax(0, 1fr); }
-@media (max-width: 760px) { .app.no-right { grid-template-columns: minmax(0, 1fr); } }
+/* The shell without a right rail (.app.no-right) lives in styles.css now (2026-12-09: home and the landings use it too). */
 
 .library { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .lib-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px 40px; }

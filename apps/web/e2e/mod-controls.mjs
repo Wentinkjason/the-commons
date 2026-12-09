@@ -208,7 +208,7 @@ async function startReal() {
 
 /**
  * (0) 2026-12-05, the owner's call of 2026-12-02 (TG 36722, "Keep it"): a hide keeps its reason for the room's owner and
- * mods. Blake makes a board (the room's "made a board" line is his); Mo (a mod) hides that line with a reason through the
+ * mods. Blake makes a board (the room's "made a Kanban board" line is his); Mo (a mod) hides that line with a reason through the
  * API from his own page (the page has no HIDE button yet). With no reload, Avery's page (the owner) and Mo's show
  * "reason: ..." under the placeholder, as text (the reason holds "<b>" and no element comes of it), at 1440 and, for
  * Avery, at 390 too; Blake's page (the line's author, 390) shows the placeholder alone and his own read of the room never
@@ -221,7 +221,7 @@ async function hideWithReason({ A, B, M, roomId }) {
   const LEAK = "Wrong board";
   const made = await call(B.page, "POST", `rooms/${roomId}/boards`, { name: "Blake's board" });
   if (made.status !== 201) throw new Error(`Blake's board: ${JSON.stringify(made)}`);
-  for (const p of [A, B, M]) await textIn(p.page, ".system-line", "made a board"); // live on every page first
+  for (const p of [A, B, M]) await textIn(p.page, ".system-line", "made a Kanban board"); // live on every page first
   const read = await call(M.page, "GET", `rooms/${roomId}/messages?limit=50`);
   const line = read.json?.messages?.find((m) => m.system?.kind === "board.created");
   if (!line) throw new Error(`no board line in the room: ${JSON.stringify(read)}`);

@@ -11,7 +11,7 @@ import {
   ARENA_ABILITIES, ARENA_ABILITY_KEYS, ARENA_ACTIONS, ARENA_COLOURS, ARENA_EFFECTS, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS,
   ARENA_MAPS, ARENA_SENTENCES as S, ARENA_SPRITES, HERO_CLASSES, SYSTEM_LINE_KINDS, SYSTEM_LINE_WORDS, UNIT_STATS, actHero, arenaAbilityBody, arenaLineSystems, isSiteVoiced,
   arenaText, arenaView, backHex, currentUnit, hexKey, isActive, legalFor, moveHero, offsetToAxial, playBotTurn, speedOf, startArena,
-  stateOfView, systemLineBody, unitKit, validateSprite,
+  stateOfView, systemLineBody, unitKit, validateSprite, engineApi, heroOf, healTargets, logWords, pathCosts,
   type ArenaState, type ArenaUnit, type ArenaUnitKind, type Draw, type Hex, type HeroKind,
 } from "../src/index.js";
 
@@ -47,8 +47,8 @@ const fx = (u: ArenaUnit) => (u.effects ?? []).map((e) => `${e.kind}:${e.by}`);
 const abilities = (s: ArenaState) => legalFor(s)!.abilities.map((a) => a.key);
 
 describe("the classes are data (arena-classes.ts)", () => {
-  it("six classes, one entry each: numbers, a valid token in its own ring colour, abilities with unique keys", () => {
-    expect([...ARENA_HEROES]).toEqual(["knight", "rogue", "wizard", "cleric", "alchemist", "ranger"]);
+  it("seven classes (the Necromancer 12/9), one entry each: numbers, a valid token in its own ring colour, abilities with unique keys", () => {
+    expect([...ARENA_HEROES]).toEqual(["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer"]);
     expect(Object.keys(HERO_CLASSES)).toEqual([...ARENA_HEROES]);
     const keys = ARENA_HEROES.flatMap((k) => HERO_CLASSES[k].abilities.map((a) => a.key));
     expect(new Set(keys).size).toBe(keys.length);
@@ -77,6 +77,9 @@ describe("the classes are data (arena-classes.ts)", () => {
     const nums = (k: HeroKind) => { const x = UNIT_STATS[k]; return [x.hp, x.speed, x.defense, x.attack, x.damage, x.reach, x.init]; };
     expect(nums("ranger")).toEqual([12, 4, 12, 4, 3, 5, 1]);
     expect(nums("alchemist")).toEqual([11, 3, 12, 4, 3, 3, 0]);
+    expect(nums("necromancer")).toEqual([12, 3, 12, 4, 4, 3, 0]); // the brief's (12/9), then Ren's balance passes: HP 10 -> 12, Grave Bolt 3 -> 4, defence 11 -> 12
+    expect(HERO_CLASSES.necromancer).toMatchObject({ attackName: "Grave Bolt", attackAction: "gravebolt", colour: "f" });
+    expect(HERO_CLASSES.necromancer.abilities.map((a) => [a.key, a.kind, a.uses])).toEqual([["bones", "action", 1], ["raise", "action", 1], ["lifetap", "bonus", undefined]]);
   });
 
   it("the Ranger's token is Ren's grid byte for byte (FNV-1a 586e74e7); every effect has a known hook", () => {
@@ -431,6 +434,258 @@ describe("what agents and readers see", () => {
     expect(legalFor(back)!.moveKind).toBe("blink");
   });
 });
+
+// The Necromancer (2026-12-09, ticket d-20261209-084536): Borrow Bones, Raise Ally, Command Bones, and the engine's one
+// hook for a unit added mid-fight (turns.ts summon). Row 6 of the Flooded Hall is open floor from column 1 to 9.
+describe("Necromancer: a unit added mid-fight", () => {
+  /** `scene`, with these unit numbers fallen (down, 0 HP) where they stand. */
+  const fallen = (s: ArenaState, ...down: number[]) => { for (const i of down) { s.units[i].down = true; s.units[i].hp = 0; } return s; };
+  const last = (s: ArenaState) => s.units.length - 1;
+
+  it("Borrow Bones: a fallen monster within 3 in sight rises as a 1 HP skeleton on its hex and claws a foe next to it at once", () => {
+    // 0 necromancer, 1 a dead goblin 2 hexes off, 2 a live goblin next to that corpse.
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }]), 1);
+    expect(legalFor(s)!.abilities.find((a) => a.key === "bones")!.targets).toEqual([1]);
+    expect(actHero(s, 0, "bones", 1, dice(15))).toBeNull();
+    const k = last(s);
+    expect(k).toBe(3);
+    expect(s.units[k]).toMatchObject({ kind: "skeleton", side: "hero", name: "Skeleton", hp: 1, q: H(5, 6).q, r: H(5, 6).r, summon: { by: 0, of: 1, ability: "bones", control: "caster", acts: 1, withCaster: true } });
+    expect(s.order).toEqual([0, 1, 2]); // a caster-driven summon has no slot
+    expect(s.log[0]).toMatchObject({ t: "summon", unit: 3, by: 0, of: 1, ability: "bones", action: "bones" });
+    // Its claw the same turn: +3 against the goblin's 12, 2 damage, the lowest HP foe next to it.
+    expect(s.log[1]).toMatchObject({ t: "attack", unit: 3, target: 2, face: 15, mod: 3, versus: 12, outcome: "hit", amount: 2, action: "claw" });
+    expect(s.units[0].used).toEqual({ bones: 1 });
+    // The line says it in the room (an ability line: the caster, the raise, the corpse), and the roll names the skeleton.
+    const lines = arenaLineSystems("ABCDEFGH", "a1", s, s.log.slice(0, 2));
+    expect(lines[0]).toEqual({ kind: "arena.ability", tableId: "ABCDEFGH", arenaId: "a1", unit: 0, ability: "bones", target: 1 });
+    expect(arenaAbilityBody(lines[0], s.units)).toBe('"necromancer 0" (Necromancer) uses Borrow Bones on goblin 1');
+    expect(systemLineBody(lines[1])).toBe("unit 3 attacks unit 2: 15 + 3 = 18 vs 12, hit for 2");
+  });
+
+  it("it acts once more at the end of the Necromancer's next turn, then crumbles; the monsters target it as any unit", () => {
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }]), 1);
+    actHero(s, 0, "bones", 1, dice(15)); // then the goblin's turn: its target is the skeleton next to it (a natural 1: miss)
+    const goblinsSwing = s.log.find((e) => e.t === "attack" && e.unit === 2);
+    expect(goblinsSwing).toMatchObject({ target: 3, outcome: "miss" });
+    expect(currentUnit(s)).toBe(0);
+    expect(s.units[3].summon!.fresh).toBeUndefined(); // the raise turn's end didn't count
+    expect(actHero(s, 0, "wait", undefined, dice(14))).toBeNull();
+    const tail = s.log.filter((e) => e.unit === 3 && (e.t === "attack" || e.t === "down"));
+    expect(tail.map((e) => e.t)).toEqual(["attack", "attack", "down"]);
+    expect(tail[1]).toMatchObject({ face: 14, outcome: "hit", amount: 2 });
+    expect(tail[2]).toMatchObject({ crumble: true });
+    expect(s.units[2].hp).toBe(2);
+    expect(isActive(s.units[3])).toBe(false);
+    expect(logWords(s, tail[2])).toBe("Skeleton crumbled.");
+  });
+
+  it("with nobody next to it, it guards and the activation is spent", () => {
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "ogre", at: H(9, 1) }]), 1);
+    actHero(s, 0, "bones", 1, dice());
+    expect(s.log[1]).toMatchObject({ t: "wait", unit: 3, action: "guard" });
+    expect(logWords(s, s.log[1])).toBe("Skeleton guarded its hex.");
+  });
+
+  it("no eligible corpse: the action isn't offered and isn't spent (too far, a hex taken, a hero's corpse, none at all)", () => {
+    const far = fallen(scene([{ kind: "necromancer", at: H(2, 6) }, { kind: "goblin", at: H(6, 6) }, { kind: "ogre", at: H(9, 1) }]), 1);
+    expect(abilities(far)).not.toContain("bones");
+    expect(actHero(far, 0, "bones", 1, dice())).toBe(S.abilityTarget);
+    expect(far.units[0].used).toBeUndefined();
+    expect(currentUnit(far)).toBe(0);
+    // A goblin stands on the corpse's hex.
+    const taken = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(5, 6) }]), 1);
+    expect(abilities(taken)).not.toContain("bones");
+    const none = scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }]);
+    expect(abilities(none)).not.toContain("bones");
+    expect(abilities(none)).not.toContain("raise");
+    expect(abilities(none)).not.toContain("command");
+  });
+
+  it("allies pass through it but can't stop on it; monsters can't pass through it", () => {
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(4, 6) }, { kind: "ogre", at: H(9, 1) }, { kind: "goblin", at: H(6, 6) }]), 1);
+    actHero(s, 0, "bones", 1, dice());
+    const k = hexKey(H(4, 6));
+    const mine = pathCosts(s, 0);
+    expect(mine.get(k)?.cost).toBe(1); // through
+    expect(legalFor(s)?.moves.some((m) => hexKey(m) === k) ?? false).toBe(false);
+    expect(pathCosts(s, 3).has(hexKey(H(5, 6)))).toBe(true);
+    expect(pathCosts(s, 2).has(k)).toBe(false); // the ogre can't enter its hex
+  });
+
+  it("it crumbles when its caster goes down, and when hit (1 HP)", () => {
+    // The goblin hits the skeleton (20: a crit), then the necromancer at 1 HP falls to the other goblin.
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6), hp: 1 }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }, { kind: "goblin", at: H(2, 6) }]), 1);
+    actHero(s, 0, "bones", 1, dice(1, 20, 20));
+    expect(s.log.filter((e) => e.t === "down").map((e) => [e.unit, e.t === "down" && !!e.crumble])).toEqual([[4, false], [0, false]]);
+    expect(s.status).toBe("lost");
+    // Caster down while it stands: it crumbles.
+    const c = fallen(scene([{ kind: "necromancer", at: H(3, 6), hp: 1 }, { kind: "knight", at: H(1, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(2, 6) }, { kind: "ogre", at: H(9, 1) }], [0, 3, 1, 4, 2]), 2);
+    actHero(c, 0, "bones", 2, dice(20)); // the skeleton guards (nobody next to it); goblin 3 crits the necromancer
+    const downs = c.log.filter((e) => e.t === "down");
+    expect(downs.map((e) => e.unit)).toEqual([0, 5]);
+    expect(downs[1]).toMatchObject({ crumble: true });
+  });
+
+  it("Raise Ally: a fallen hero rises as a skeleton its own player plays; its slot still ahead, it acts now, once this round", () => {
+    const mara = { type: "person" as const, id: "p-mara" };
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(4, 6) }, { kind: "goblin", at: H(9, 1) }], [0, 2, 1]), 1);
+    s.units[1].member = mara;
+    s.units[1].name = "Mara";
+    expect(legalFor(s)!.abilities.find((a) => a.key === "raise")!.targets).toEqual([1]);
+    expect(actHero(s, 0, "raise", 1, dice())).toBeNull();
+    const k = last(s);
+    expect(s.units[k]).toMatchObject({ kind: "risen", side: "hero", name: "Mara", member: mara, hp: 6, summon: { by: 0, of: 1, control: "player", home: 2 } });
+    expect(s.order).toEqual([0, k, 2]); // right after its caster this round
+    expect(currentUnit(s)).toBe(k); // it acts now
+    expect(heroOf(s, mara)).toBe(k); // its player plays it (the API's and MCP's own lookup)
+    const l = legalFor(s)!;
+    expect(l.abilities).toEqual([]);
+    expect(l.heal).toEqual([]);
+    expect(Math.max(...l.moves.map((m) => m.cost))).toBeLessThanOrEqual(3);
+    const text = arenaText(s, 4, k);
+    expect(text).toContain("Legal moves for S (Jump) (speed 3)");
+    expect(text).toContain("S Mara: risen skeleton");
+    expect(text).toContain("S-Z skeletons");
+    expect(actHero(s, k, "wait", undefined, dice())).toBeNull();
+    // The goblin plays, the round turns: its own slot is back, and the Necromancer leads round 2 (never twice a round).
+    expect(s.round).toBe(2);
+    expect(s.order).toEqual([0, 2, k]);
+    expect(currentUnit(s)).toBe(0);
+    expect(s.units[k].summon!.home).toBeUndefined();
+  });
+
+  it("Raise Ally with its slot already passed: it doesn't act now; it takes the slot from the next round", () => {
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(4, 6) }, { kind: "goblin", at: H(9, 1) }], [1, 0, 2]), 1);
+    s.at = 1;
+    actHero(s, 0, "raise", 1, dice());
+    const k = last(s);
+    expect(s.order).toEqual([k, 0, 2]);
+    expect(s.round).toBe(2);
+    expect(currentUnit(s)).toBe(k);
+    expect(s.units[k].summon!.home).toBeUndefined();
+  });
+
+  it("the one skeleton slot: Raise Ally replaces a Borrow Bones skeleton; Borrow Bones never replaces a player's", () => {
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(2, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "ogre", at: H(9, 1) }], [0, 1, 3]), 1, 2);
+    actHero(s, 0, "bones", 2, dice());
+    expect(isActive(s.units[4])).toBe(true);
+    s.at = 0; s.moved = false;
+    actHero(s, 0, "raise", 1, dice());
+    expect(s.units[4]).toMatchObject({ down: true });
+    expect(s.log.find((e) => e.t === "down" && e.unit === 4)).toMatchObject({ crumble: true });
+    // A Necromancer with a player's skeleton up: Borrow Bones has no target, so it isn't spent.
+    const t = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(2, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "ogre", at: H(9, 1) }], [0, 3, 1]), 1, 2);
+    actHero(t, 0, "raise", 1, dice());
+    t.at = 0;
+    expect(abilities(t)).not.toContain("bones");
+    expect(actHero(t, 0, "bones", 2, dice())).toBe(S.abilityTarget);
+    expect(t.units[0].used).toEqual({ raise: 1 });
+  });
+
+  it("a skeleton is never a survivor, never healed, never in the tally; a raised hero can't be raised again", () => {
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6), hp: 1 }, { kind: "knight", at: H(4, 6) }, { kind: "cleric", at: H(5, 7) }, { kind: "goblin", at: H(2, 6) }], [0, 2, 3, 1]), 1);
+    actHero(s, 0, "raise", 1, dice());
+    const k = last(s);
+    s.units[k].hp = 2; // hurt, next to the cleric
+    expect(healTargets(s, 2)).toEqual([]); // the cleric isn't hurt; the skeleton is no target
+    s.units[2].hp = 5;
+    expect(healTargets(s, 2)).toEqual([2]);
+    // A second Necromancer can't raise the same hero again.
+    s.units.push({ ...s.units[0], hp: 10, used: undefined, name: "n2" });
+    expect(ARENA_ABILITIES.raise.targets!(engineApiReadOnly(), s, s.units.length - 1, ARENA_ABILITIES.raise.nums)).toEqual([]);
+    s.units.pop();
+    // The cleric and the necromancer fall: the match is lost with the skeleton still standing.
+    s.units[2].down = true; s.units[2].hp = 0;
+    s.at = s.order.indexOf(2) - 1 >= 0 ? s.order.indexOf(3) : 0;
+    s.units[0].hp = 1;
+    s.at = s.order.indexOf(k);
+    actHero(s, k, "wait", undefined, dice(20)); // goblin 3 crits the necromancer
+    expect(s.units[0].down).toBe(true);
+    expect(isActive(s.units[k])).toBe(true);
+    expect(s.status).toBe("lost");
+    const tally = arenaLineSystems("ABCDEFGH", "a1", s, s.log.filter((e) => e.t === "end")).find((l) => l.kind === "arena.tally")!;
+    expect(tally.felled).toHaveLength(3); // the three heroes, not the skeleton
+  });
+
+  it("Life Tap (the bonus): another ally's next hit heals it a quarter of the damage, rounded up; then it is gone", () => {
+    // 0 necromancer, 1 knight (hurt) next to 2 a goblin; the order: the necromancer, then the knight.
+    const s = scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(5, 6), hp: 10 }, { kind: "goblin", at: H(6, 6) }, { kind: "ogre", at: H(9, 1) }]);
+    const tap = legalFor(s)!.abilities.find((a) => a.key === "lifetap")!;
+    expect(tap).toMatchObject({ kind: "bonus", targets: [0, 1] }); // itself (the owner, 11:02) and the knight; the ogre isn't an ally
+    expect(actHero(s, 0, "lifetap", 1, dice())).toBeNull();
+    expect(currentUnit(s)).toBe(0); // a bonus: the turn goes on
+    expect(s.units[1].effects).toEqual([{ kind: "lifetap", by: 0 }]);
+    expect(s.log.at(-1)).toMatchObject({ t: "ability", unit: 0, ability: "lifetap", target: 1, action: "bonus:lifetap" });
+    actHero(s, 0, "wait", undefined, dice());
+    expect(currentUnit(s)).toBe(1);
+    expect(actHero(s, 1, "attack", 2, dice(15))).toBeNull(); // 15 + 4 hits the goblin for 5: heals ceil(5 / 4) = 2
+    const heal = s.log.find((e) => e.t === "heal")!;
+    expect(heal).toMatchObject({ unit: 0, target: 1, face: 2, mod: 0, amount: 2, hp: 12, ability: "lifetap", action: "bonus:lifetap" });
+    expect(s.units[0].healed).toBe(2);
+    expect(s.units[1].effects).toBeUndefined(); // one hit uses it up
+    const line = arenaLineSystems("ABCDEFGH", "a1", s, [heal])[0];
+    expect(line).toMatchObject({ kind: "arena.roll", faces: [2], outcome: "heal", amount: 2, ability: "lifetap" });
+    expect(logWords(s, heal)).toBe('"necromancer 0" (Necromancer) heals "knight 1" (Knight) with Life Tap: 2 from its hit, now 12 HP.');
+  });
+
+  it("Life Tap: nothing on a miss (it stays until a hit), rounds up, at most 3, never past full; it ends with the holder's next turn; never stacks", () => {
+    expect([1, 3, 4, 5, 8, 10, 12, 20].map((d) => ARENA_EFFECTS.lifetap.healOnHit!(d))).toEqual([1, 1, 1, 2, 2, 3, 3, 3]);
+    // A Fireburst: the first goblin missed (no heal, the tap stays), the second hit for 3: heals 1.
+    const w = scene([{ kind: "necromancer", at: H(2, 6) }, { kind: "wizard", at: H(3, 6), hp: 5 }, { kind: "goblin", at: H(6, 6) }, { kind: "goblin", at: H(7, 6) }]);
+    actHero(w, 0, "lifetap", 1, dice());
+    actHero(w, 0, "lifetap", 1, dice()); // a bonus a turn
+    expect(w.units[1].effects).toEqual([{ kind: "lifetap", by: 0 }]);
+    actHero(w, 0, "wait", undefined, dice());
+    expect(actHero(w, 1, "burst", 2, dice(2, 15))).toBeNull();
+    const heals = w.log.filter((e) => e.t === "heal");
+    expect(heals).toHaveLength(1);
+    expect(heals[0]).toMatchObject({ target: 1, face: 1, amount: 1, hp: 6 });
+    // Never past full: a knight at 17 of 18 hits for 5: the rule gives 2, it takes 1.
+    const k = scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(5, 6), hp: 17 }, { kind: "ogre", at: H(6, 6) }]);
+    actHero(k, 0, "lifetap", 1, dice());
+    actHero(k, 0, "wait", undefined, dice());
+    actHero(k, 1, "attack", 2, dice(15));
+    expect(k.log.find((e) => e.t === "heal")).toMatchObject({ face: 2, amount: 1, hp: 18 });
+    // The expiry: a miss on its next turn, and the turn ends: gone; a later hit heals nothing.
+    const x = scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(5, 6), hp: 10 }, { kind: "ogre", at: H(6, 6) }]);
+    actHero(x, 0, "lifetap", 1, dice());
+    actHero(x, 0, "wait", undefined, dice());
+    actHero(x, 1, "attack", 2, dice(2));
+    expect(x.units[1].effects).toBeUndefined();
+    actHero(x, 0, "wait", undefined, dice());
+    actHero(x, 1, "attack", 2, dice(15));
+    expect(x.log.filter((e) => e.t === "heal")).toHaveLength(0);
+  });
+
+  it("Life Tap on himself (the owner, 11:02): it pays on his own next hit, even a turn later after a miss; it refreshes, never stacks", () => {
+    // 0 necromancer (hurt) 3 hexes from 1 an ogre.
+    const s = scene([{ kind: "necromancer", at: H(3, 6), hp: 6 }, { kind: "ogre", at: H(6, 6) }]);
+    expect(actHero(s, 0, "lifetap", 0, dice())).toBeNull();
+    expect(s.units[0].effects).toEqual([{ kind: "lifetap", by: 0, fresh: true }]);
+    actHero(s, 0, "attack", 1, dice(2)); // Grave Bolt misses: nothing paid, the tap stays through his next turn
+    expect(s.log.filter((e) => e.t === "heal")).toHaveLength(0);
+    expect(s.units[0].effects).toEqual([{ kind: "lifetap", by: 0 }]);
+    s.at = 0; s.moved = false; delete s.bonus;
+    expect(actHero(s, 0, "lifetap", 0, dice())).toBeNull(); // a new tap refreshes it
+    expect(s.units[0].effects!.filter((e) => e.kind === "lifetap")).toHaveLength(1);
+    actHero(s, 0, "attack", 1, dice(15)); // 15 + 4 hits for 4: heals ceil(4 / 4) = 1
+    expect(s.log.find((e) => e.t === "heal")).toMatchObject({ unit: 0, target: 0, face: 1, amount: 1, ability: "lifetap" });
+    expect(s.units[0].effects).toBeUndefined();
+  });
+
+  it("Life Tap reaches either skeleton (the owner named minions), and a skeleton's claw heals it; every other heal still can't", () => {
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }, { kind: "ogre", at: H(9, 1) }], [0, 2, 3]), 1);
+    actHero(s, 0, "bones", 1, dice(2)); // its first claw misses
+    s.at = 0; s.moved = false;
+    expect(legalFor(s)!.abilities.find((a) => a.key === "lifetap")!.targets).toEqual([0, 4]);
+    actHero(s, 0, "lifetap", 4, dice());
+    expect(actHero(s, 0, "wait", undefined, dice(15))).toBeNull(); // its last claw hits for 2: heals 1, capped at its 1 HP
+    expect(s.log.find((e) => e.t === "heal")).toMatchObject({ target: 4, face: 1, amount: 0 });
+  });
+});
+
+/** The engine's hands for reading only (no die is thrown). */
+function engineApiReadOnly() { return engineApi(() => 0); }
 
 describe("five heroes", () => {
   it.each(ARENA_MAP_KEYS)("%s: 5 hero and 9 monster spawns, all different, on open ground; a roster for 5", (key) => {

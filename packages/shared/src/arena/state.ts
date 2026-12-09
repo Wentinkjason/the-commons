@@ -50,6 +50,39 @@ export interface ArenaUnit {
    * heroes' side on every map); a hero gets one once it moves or strikes. backHex(unit) is the hex behind it.
    */
   facing?: number;
+  /**
+   * 2026-12-09 (the Necromancer, ticket d-20261209-084536): a unit added mid-fight (summon in turns.ts), never one
+   * startArena made. It is on its caster's side, so it passes and blocks as that side does and monsters target it as any
+   * unit; it is never a survivor (the match ends when the last REAL hero is down), never a heal target, and never in the
+   * end-of-game tally. Absent on every unit before.
+   */
+  summon?: ArenaSummon;
+}
+
+/**
+ * Who raised a summoned unit, from what, and who drives it (the one hook for a unit added mid-fight):
+ * - `control: "caster"`: no slot in the order; the engine acts it (activate) when its caster's rule says, and at the end
+ *   of each of its caster's turns while `acts` is left (the turn it was raised on doesn't count: `fresh`); at 0 it crumbles.
+ * - `control: "player"`: it takes the slot of the unit it was raised from (`of`), and its `member` plays it as a hero.
+ *   Raised while that slot is still ahead this round, it moves up to right after its caster for this round only
+ *   (`home`: its slot, put back when the round turns), so it acts at once and never twice in a round.
+ */
+export interface ArenaSummon {
+  /** The unit that raised it. */
+  by: number;
+  /** The ability that raised it (its key). */
+  ability: string;
+  /** The fallen unit it was raised from (on whose hex it rose). */
+  of: number;
+  control: "caster" | "player";
+  /** `caster` control: activations left at the end of its caster's turns. */
+  acts?: number;
+  /** Raised during its caster's current turn: that turn's end doesn't count. */
+  fresh?: true;
+  /** It crumbles when its caster goes down or leaves. */
+  withCaster?: true;
+  /** `player` control, moved up this round: its own slot in the order, put back when the round turns. */
+  home?: number;
 }
 
 /** The direction words for `facing` (HEX_DIRECTIONS' order). */
@@ -115,6 +148,8 @@ export const statsOf = (u: Pick<ArenaUnit, "kind">): UnitStats => UNIT_STATS[u.k
 export const unitHex = (u: Pick<ArenaUnit, "q" | "r">): Hex => ({ q: u.q, r: u.r });
 /** On the board and playing: not down, not out. */
 export const isActive = (u: ArenaUnit): boolean => !u.down && !u.out;
+/** A real hero still standing (2026-12-09): active, on the heroes' side, and not a summoned unit. Keeps the match alive. */
+export const isSurvivor = (u: ArenaUnit): boolean => u.side === "hero" && !u.summon && isActive(u);
 export const mapOf = (s: Pick<ArenaState, "map">): ArenaMap => ARENA_MAPS[s.map];
 /** The unit whose turn it is (while playing). */
 export const currentUnit = (s: ArenaState): number | undefined => (s.status === "playing" ? s.order[s.at] : undefined);

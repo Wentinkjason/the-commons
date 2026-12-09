@@ -163,7 +163,8 @@ function Who({ m }: { m: PresenceMember }) {
   );
 }
 
-function NewRoomForm({ onCreate, onCancel }: { onCreate: (name: string) => Promise<void>; onCancel: () => void }) {
+/** + NEW ROOM's form: Home's empty state, and BROWSE ROOMS' (wide pages, 2026-12-09). */
+export function NewRoomForm({ onCreate, onCancel }: { onCreate: (name: string) => Promise<void>; onCancel: () => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();

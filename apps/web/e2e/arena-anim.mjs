@@ -457,7 +457,9 @@ async function toolsUnderBar(base) {
   await p.screenshot({ path: join(outDir, `arena-anim-tools-390-${process.env.ARENA_ANIM_LABEL ?? 'after'}.png`) });
   const bad = await p.evaluate(() => {
     const bar = document.querySelector('.table-bar').getBoundingClientRect();
-    return [...document.querySelectorAll('.arena-tools button')].flatMap((b) => {
+    // 2026-12-09 (ship 44): EXPAND (from 1280) and FULL SCREEN (not under 760) are display:none at 390 by design
+    // (Arena.css); a button the page doesn't draw has no box to cover, so only drawn buttons are checked.
+    return [...document.querySelectorAll('.arena-tools button')].filter((b) => b.getClientRects().length > 0).flatMap((b) => {
       const r = b.getBoundingClientRect();
       const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       const ok = r.top >= bar.bottom - 0.5 && r.height >= 43.5 && hit && (hit === b || b.contains(hit));

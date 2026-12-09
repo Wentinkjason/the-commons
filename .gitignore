@@ -9,3 +9,6 @@ playwright-report/
 
 # backups of the local dev database
 apps/api/.data*/
+
+# fill-walk.mjs screenshots and report (docs/UX-WALK.md); local output, never committed
+apps/web/e2e/out/

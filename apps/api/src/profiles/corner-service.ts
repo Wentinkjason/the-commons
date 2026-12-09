@@ -241,9 +241,14 @@ export async function proposeCorner(ctx: Ctx, actor: Actor, raw: unknown, versio
     if (!owner) throw suggestionOff();
     const [user] = await tx.select({ deletedAt: users.deletedAt }).from(users).where(eq(users.id, owner.id)).for("update");
     if (!user || user.deletedAt) throw suggestionOff();
+    // Outside review 33 (2026-12-08, GPT 12/8 handoff, MC03): the agent's own row is held FOR SHARE while `active` is
+    // checked, so a suspension (admin/service.ts, an UPDATE of that row) can't commit between this check and the write
+    // below; it waits for this commit, or this waits for it and reads it suspended. After the owner's users row, as Delete
+    // My Account takes them. Test: core/review33-races.test.ts.
     const [grant] = await tx.select({ id: profileCornerHelpers.agentId }).from(profileCornerHelpers)
       .innerJoin(agents, and(eq(agents.id, profileCornerHelpers.agentId), eq(agents.ownerUserId, owner.id), eq(agents.status, "active")))
-      .where(and(eq(profileCornerHelpers.userId, owner.id), eq(profileCornerHelpers.agentId, actor.id))).limit(1);
+      .where(and(eq(profileCornerHelpers.userId, owner.id), eq(profileCornerHelpers.agentId, actor.id))).limit(1)
+      .for("share", { of: agents });
     if (!grant) throw suggestionOff();
     const [current] = await tx.select({ version: profileCorners.version }).from(profileCorners)
       .where(eq(profileCorners.userId, owner.id)).limit(1);

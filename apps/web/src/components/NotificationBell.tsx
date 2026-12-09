@@ -260,12 +260,15 @@ export function NotificationBell({ meId }: { meId: string }) {
     };
   }, [open, load]);
 
-  async function markRead(ids: string[] | "all") {
+  // Outside review 33 (2026-12-08, NT01): a row is marked as the bell saw it (`seen`: its id and generation), so a room
+  // that talked again after this copy came in stays unread on the server (the list read below shows it again).
+  async function markRead(list: NotificationView[] | "all") {
     const at = new Date().toISOString();
     const seen = liveSeen.current;
-    dispatch(ids === "all" ? { type: "read", all: true, at } : { type: "read", ids, at });
+    dispatch(list === "all" ? { type: "read", all: true, at } : { type: "read", ids: list.map((n) => n.id), at });
     try {
-      const { unread } = await api.markNotificationsRead(ids === "all" ? { all: true } : { ids });
+      const { unread } = await api.markNotificationsRead(list === "all" ? { all: true }
+        : { seen: list.map((n) => ({ id: n.id, generation: n.generation ?? 1 })) });
       // A notification that came live while the mark was out may or may not be in this count (it depends on when it
       // was written), so the count stays as the list shows it until the read below (notificationsChanged reaches this
       // bell's own listener, which reads the list and the count again).
@@ -285,7 +288,7 @@ export function NotificationBell({ meId }: { meId: string }) {
     try {
       if (n.kind === "friend.request") await (yes ? api.acceptFriend(id) : api.declineFriend(id));
       else await (yes ? api.approveFriendAction(id) : api.discardFriendAction(id));
-      if (!n.readAt) await markRead([n.id]);
+      if (!n.readAt) await markRead([n]);
       friendsChanged();
       await load();
     } catch (e) {
@@ -297,7 +300,7 @@ export function NotificationBell({ meId }: { meId: string }) {
 
   async function openOne(n: NotificationView) {
     // Wait for the mark before navigating: the room view (and this bell inside it) remounts and re-reads the count.
-    if (!n.readAt) await markRead([n.id]);
+    if (!n.readAt) await markRead([n]);
     if (n.kind.startsWith("friend.")) {
       const href = friendHref(n); // FRIENDS: their page, or My agents for an approval
       if (href) { setOpen(false); nav(href); }
@@ -405,7 +408,7 @@ export function NotificationBell({ meId }: { meId: string }) {
           </ul>
           {loading && <p className="nbell-empty pix muted">LOADING…</p>}
           {hasMore && !loading && (
-            <button type="button" className="older pix nbell-more" onClick={() => void load(items[items.length - 1]?.id)}>▼ OLDER</button>
+            <button type="button" className="older pix nbell-more" onClick={() => void load(state.next ?? items[items.length - 1]?.id)}>▼ OLDER</button>
           )}
         </div>
       )}

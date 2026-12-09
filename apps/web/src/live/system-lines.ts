@@ -61,7 +61,8 @@ export function storedLineWords(m: MessageView, names: LineNames = {}): string {
   switch (s.kind) {
     case "board.created": {
       const name = names.board?.(s.boardId ?? "");
-      return name ? `made the board ${quoted(name)}` : "made a board";
+      // "Kanban board" (owner's call 2026-12-09): the room reads what kind of thing was made.
+      return name ? `made the Kanban board ${quoted(name)}` : "made a Kanban board";
     }
     case "card.created": return `added ${cardWords(s, names)}`;
     case "card.moved": {

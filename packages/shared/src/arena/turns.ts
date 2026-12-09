@@ -4,11 +4,12 @@
 import { ARENA_EFFECTS } from "../arena-classes.js";
 import { hexDistance, hexKey } from "./hex.js";
 import { ARENA_MAPS, DEFAULT_ARENA_MAP, isArenaMapKey, type ArenaMapKey, type PartySize } from "./maps.js";
-import { ARENA_LIMITS, UNIT_STATS, type MonsterKind } from "./units.js";
-import { isActive, unitHex, type ArenaHeroInput, type ArenaReason, type ArenaState, type ArenaStatus, type ArenaUnit, type Draw } from "./state.js";
+import type { SeatMember } from "../play.js";
+import { ARENA_LIMITS, UNIT_STATS, type MonsterKind, type SummonKind } from "./units.js";
+import { isActive, isSurvivor, unitHex, type ArenaHeroInput, type ArenaReason, type ArenaState, type ArenaStatus, type ArenaUnit, type Draw } from "./state.js";
 import { log } from "./events.js";
 import { occupancy, pathCosts, pathTo, speedOf, type PathNode } from "./pathing.js";
-import { canStrike, strike, walk } from "./combat.js";
+import { actionId, activate, canStrike, crumble, strike, walk } from "./combat.js";
 
 /** Monster names: a kind met once is plain ("Ogre"); met more than once, numbered ("Goblin 1"). */
 function monsterNames(roster: readonly MonsterKind[]): string[] {
@@ -62,7 +63,84 @@ export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey
 export function checkEnd(s: ArenaState): void {
   if (s.status !== "playing") return;
   if (s.units.every((u) => u.side !== "monster" || !isActive(u))) finish(s, "won", "cleared");
-  else if (s.units.every((u) => u.side !== "hero" || !isActive(u))) finish(s, "lost", "fallen");
+  // 2026-12-09: a summoned unit is never a survivor: the match ends when the last REAL hero is down, skeletons or not.
+  else if (!s.units.some(isSurvivor)) finish(s, "lost", "fallen");
+}
+
+// ---------------------------------------------------------------- a unit added mid-fight (2026-12-09)
+
+/** What a summoning rule asks the engine for (arena-classes.ts calls it through ArenaApi.summon). */
+export interface SummonSpec {
+  kind: SummonKind;
+  /** Its caster (the unit whose turn it is). */
+  by: number;
+  /** The fallen unit it rises from: it stands on that unit's hex. */
+  of: number;
+  ability: string;
+  control: "caster" | "player";
+  /** Its name; absent: its kind's ("Skeleton"; "Skeleton 2" for a second of that kind). */
+  name?: string;
+  /** `player` control: the member who plays it. */
+  member?: SeatMember;
+  /** `caster` control: activations left at the end of its caster's turns. */
+  acts?: number;
+  withCaster?: boolean;
+}
+
+/**
+ * THE hook for a unit added mid-fight (the spec's "a unit added mid-fight, as the Necromancer's skeleton would"): a new
+ * unit on its caster's side, on the fallen `of`'s hex, appended to `units` (so every unit number before it stays), and
+ * one `summon` log entry. Who drives it (ArenaSummon): `caster`, no slot (activate, and endOfTurn at its caster's turn's
+ * end); `player`, it takes `of`'s slot in the order, moved up to right after its caster for this round when that slot
+ * is still ahead (so it acts now, never twice a round), the slot put back when the round turns (nextTurn).
+ * Returns its unit number.
+ */
+export function summon(s: ArenaState, spec: SummonSpec): number {
+  const caster = s.units[spec.by];
+  const from = s.units[spec.of];
+  const i = s.units.length;
+  const same = s.units.filter((u) => u.kind === spec.kind).length;
+  const st = UNIT_STATS[spec.kind];
+  const unit: ArenaUnit = {
+    kind: spec.kind, side: caster.side, name: spec.name ?? (same ? `${st.name} ${same + 1}` : st.name),
+    ...(spec.member ? { member: { type: spec.member.type, id: spec.member.id } } : {}),
+    q: from.q, r: from.r, hp: st.hp, dealt: 0, felled: 0, healed: 0,
+    ...(from.facing !== undefined ? { facing: from.facing } : {}),
+    summon: {
+      by: spec.by, ability: spec.ability, of: spec.of, control: spec.control,
+      ...(spec.acts !== undefined ? { acts: spec.acts } : {}), ...(spec.control === "caster" ? { fresh: true as const } : {}),
+      ...(spec.withCaster ? { withCaster: true as const } : {}),
+    },
+  };
+  s.units.push(unit);
+  if (spec.control === "player") {
+    const pos = s.order.indexOf(spec.of);
+    if (pos >= 0) {
+      s.order[pos] = i;
+      if (pos > s.at) { // its slot is still ahead this round: it goes right after its caster now, its slot skipped
+        s.order.splice(pos, 1);
+        s.order.splice(s.at + 1, 0, i);
+        unit.summon!.home = pos;
+      }
+    } else s.order.push(i); // never with a hero (every unit startArena made is in the order); kept total
+  }
+  log(s, { t: "summon", unit: i, by: spec.by, of: spec.of, at: { q: from.q, r: from.r }, ability: spec.ability, action: actionId(spec.ability) });
+  return i;
+}
+
+/**
+ * A turn that ends by an action (2026-12-09): each caster-driven summon of that unit acts once (activate) and spends one
+ * of its `acts`, crumbling at 0; the turn it was raised on doesn't count (`fresh`).
+ */
+export function endOfTurn(s: ArenaState, unit: number, draw: Draw): void {
+  s.units.forEach((u, i) => {
+    const m = u.summon;
+    if (!m || m.control !== "caster" || m.by !== unit || !isActive(u)) return;
+    if (m.fresh) { delete m.fresh; return; }
+    activate(s, i, draw);
+    m.acts = (m.acts ?? 1) - 1;
+    if (m.acts <= 0) crumble(s, i);
+  });
 }
 
 export function finish(s: ArenaState, result: Exclude<ArenaStatus, "playing">, reason: ArenaReason): void {
@@ -95,6 +173,16 @@ export function nextTurn(s: ArenaState): void {
     if (s.at >= s.order.length) {
       s.at = 0;
       s.round += 1;
+      // 2026-12-09: a player's summon moved up last round goes back to its own slot.
+      s.units.forEach((u, i) => {
+        if (u.summon?.home === undefined) return;
+        const home = u.summon.home;
+        delete u.summon.home;
+        const k = s.order.indexOf(i);
+        if (k < 0) return;
+        s.order.splice(k, 1);
+        s.order.splice(home, 0, i);
+      });
       if (s.round > ARENA_LIMITS.roundLimit) {
         s.round = ARENA_LIMITS.roundLimit;
         finish(s, "lost", "time");

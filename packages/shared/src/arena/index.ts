@@ -40,17 +40,17 @@ export {
   LAST_STOP, TILE_CHAR, TILE_CHARS, TILE_COST, axialToOffset, blocksSight, isArenaMapKey, lineOfSight, mapHexes,
   offsetToAxial, tileAt, type ArenaMap, type ArenaMapKey, type ArenaTile, type PartySize,
 } from "./maps.js";
-export { ARENA_LIMITS, ARENA_MONSTERS, UNIT_STATS, isHeroKind, type ArenaUnitKind, type MonsterKind, type UnitStats } from "./units.js";
+export { ARENA_LIMITS, ARENA_MONSTERS, ARENA_SUMMONS, UNIT_STATS, isHeroKind, type ArenaUnitKind, type MonsterKind, type SummonKind, type UnitStats } from "./units.js";
 export { ARENA_SENTENCES } from "./sentences.js";
 export {
-  ARENA_STATUSES, FACING_WORDS, backHex, cloneArena, currentUnit, isActive, mapOf, statsOf, unitHex,
+  ARENA_STATUSES, FACING_WORDS, backHex, cloneArena, currentUnit, isActive, isSurvivor, mapOf, statsOf, unitHex, type ArenaSummon,
   type ArenaEffect, type ArenaHeroInput, type ArenaReason, type ArenaSide, type ArenaState, type ArenaStatus,
   type ArenaUnit, type Draw,
 } from "./state.js";
 export { arenaLineSystems, type ArenaLogEntry } from "./events.js";
 export { jumpable, pathCosts, reachable, speedOf, type PathNode } from "./pathing.js";
 export { actionId, attackActionOf, canStrike, healTargets, targetsFrom } from "./combat.js";
-export { monsterPlan, runMonsters, startArena } from "./turns.js";
+export { monsterPlan, runMonsters, startArena, type SummonSpec } from "./turns.js";
 export {
   ARENA_ACTIONS, ARENA_CORE_ACTIONS, actHero, endArena, exitHeroes, heroOf, moveHero, unitKit,
   type ArenaAbilityState, type ArenaAction,

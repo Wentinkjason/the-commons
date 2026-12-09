@@ -32,7 +32,11 @@ export type ArenaLogEntry =
   | { n: number; t: "swap"; round: number; unit: number; other: number; from: Hex; to: Hex; ability: string; action: string }
   | { n: number; t: "area"; round: number; unit: number; ability: string; action: string; center: Hex; radius: number; hit: number[] }
   | { n: number; t: "wait"; round: number; unit: number; action?: string }
-  | { n: number; t: "down"; round: number; unit: number }
+  // 2026-12-09 (the Necromancer): a unit added mid-fight. `unit` the new unit, `by` its caster, `of` the fallen it rose
+  // from, `at` its hex (the fallen's), `ability` the raise. `crumble` on a down: a summon that fell apart (its time
+  // up, its caster down or gone, or replaced), not felled by a blow.
+  | { n: number; t: "summon"; round: number; unit: number; by: number; of: number; at: Hex; ability: string; action: string }
+  | { n: number; t: "down"; round: number; unit: number; crumble?: true }
   | { n: number; t: "out"; round: number; unit: number }
   | { n: number; t: "end"; round: number; result: Exclude<ArenaStatus, "playing">; reason: ArenaReason };
 
@@ -68,13 +72,18 @@ export function arenaLineSystems(tableId: string, arenaId: string, s: ArenaState
     } else if (e.t === "ability") {
       // Card #24: an ability that rolls nothing says so in the room.
       out.push({ kind: "arena.ability", tableId, arenaId, unit: e.unit, ability: e.ability, ...(e.target !== undefined ? { target: e.target } : {}) });
+    } else if (e.t === "summon") {
+      // 2026-12-09: a raise rolls nothing, so it says so as an ability line: the caster, the raise, the fallen it raised.
+      out.push({ kind: "arena.ability", tableId, arenaId, unit: e.by, ability: e.ability, target: e.of });
     } else if (e.t === "swap") {
       out.push({ kind: "arena.ability", tableId, arenaId, unit: e.unit, ability: e.ability, target: e.other });
     } else if (e.t === "end") {
       out.push({ kind: "arena.ended", tableId, arenaId, result: e.result, count: e.round });
       // 2026-12-05 (Juno in Ren's Place, ticket d-20261205-232539): one end-of-game line right after it, each hero's
       // tally by unit number (the heroes are units 0 to n - 1: startArena puts them first), numbers only.
-      const heroes = s.units.filter((u) => u.side === "hero");
+      // A summoned unit (2026-12-09) is never in it: it is appended after the monsters, and what it does is credited to
+      // the hero it belongs to (combat.ts strike).
+      const heroes = s.units.filter((u) => u.side === "hero" && !u.summon);
       out.push({
         kind: "arena.tally", tableId, arenaId, count: e.round,
         felled: heroes.map((u) => u.felled), dealt: heroes.map((u) => u.dealt), healed: heroes.map((u) => u.healed),

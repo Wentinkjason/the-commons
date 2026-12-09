@@ -1,5 +1,5 @@
 // What: browser check for PHASE3-SPEC B2b, boards in the browser, against the REAL API, plus mock mode. Two people share
-// a room; both switch to BOARD (the CHAT | BOARD switch in the room header); the first makes a board (+ NEW BOARD), adds
+// a room; both switch to BOARD (the CHAT | BOARD switch in the room header); the first makes a board (+ NEW KANBAN BOARD), adds
 // a column and renames it; the second sees the board, the new column and the new name without a reload. The first then
 // renames another column with the keyboard alone (Tab to its rename button, Enter, type, Enter). The board page is
 // measured at Jason's five widths (344, 390, 768, 1024, 1440): no sideways scroll, and the switch, the board's name,
@@ -212,15 +212,15 @@ async function realFlow({ base }) {
     await P.page.waitForSelector(".roomhead .room-tabs");
     await clickText(P.page, ".roomhead .room-tab", "BOARD");
     await P.page.waitForFunction((id) => location.pathname === `/r/${id}/board`, {}, roomId);
-    await textIn(P.page, ".board-empty", "NO BOARDS IN");
+    await textIn(P.page, ".board-empty", "NO KANBAN BOARDS IN");
   }
   await subscribed(B.page, roomId);
   await B.page.evaluate(() => { window.__noReload = true; }); // a reload would clear it
-  log("both on BOARD: NO BOARDS YET, + NEW BOARD offered");
+  log("both on BOARD: NO KANBAN BOARDS YET, + NEW KANBAN BOARD offered");
 
   // Avery makes a board.
   const boardName = `Sprint ${String(stamp).slice(-3)}`;
-  await clickText(A.page, "button", "+ NEW BOARD");
+  await clickText(A.page, "button", "+ NEW KANBAN BOARD");
   await A.page.waitForSelector(".board-form input");
   await A.page.type(".board-form input", boardName);
   await A.page.click(".board-form button[type=submit]");
@@ -258,7 +258,7 @@ async function realFlow({ base }) {
 
   // The keyboard alone: Tab to Doing's rename button, Enter, type, Enter.
   const path = await tabTo(A.page, "Rename column Doing");
-  for (const want of ["BOARD", "+ NEW BOARD", "Rename column To do"]) {
+  for (const want of ["BOARD", "+ NEW KANBAN BOARD", "Rename column To do"]) {
     if (!path.includes(want)) throw new Error(`keyboard: "${want}" was not on the way (saw: ${path.join(" | ")})`);
   }
   await A.page.keyboard.press("Enter");
@@ -268,7 +268,7 @@ async function realFlow({ base }) {
   await A.page.keyboard.press("Enter");
   await B.page.waitForFunction(() => [...document.querySelectorAll(".board-col .col-name")].some((e) => e.textContent === "In progress"), { timeout: T });
   await tabTo(A.page, "Column name"); // ADD COLUMN's field is reachable too
-  log(`keyboard: Tab reached the switch, + NEW BOARD and every column's controls (${path.length} Tabs to Doing's rename); Enter, type, Enter renamed it; Blake saw it`);
+  log(`keyboard: Tab reached the switch, + NEW KANBAN BOARD and every column's controls (${path.length} Tabs to Doing's rename); Enter, type, Enter renamed it; Blake saw it`);
 
   // Desktop screenshot (Avery), then the five widths (Avery's board), then the phone (Blake).
   mkdirSync(outDir, { recursive: true });
@@ -324,8 +324,8 @@ async function mockFlow() {
   await M.page.waitForSelector(".roomhead .name");
   if (await M.page.$(".roomhead .room-tabs")) throw new Error("mock mode shows the CHAT | BOARD switch (the spec hides it)");
   await gotoReady(M.page, `${mbase}/r/r_hand/board`);
-  await textIn(M.page, ".board-empty", "NO BOARDS IN");
-  await clickText(M.page, "button", "+ NEW BOARD");
+  await textIn(M.page, ".board-empty", "NO KANBAN BOARDS IN");
+  await clickText(M.page, "button", "+ NEW KANBAN BOARD");
   await M.page.type(".board-form input", "Mock board");
   await M.page.click(".board-form button[type=submit]");
   await textIn(M.page, ".board-name", "Mock board");

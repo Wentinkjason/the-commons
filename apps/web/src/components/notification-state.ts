@@ -21,6 +21,8 @@ export interface BellState {
   items: NotificationView[];
   unread: number;
   hasMore: boolean;
+  /** Outside review 33 (2026-12-08, NT05): the last page read's `next` cursor, what OLDER asks for (absent: its last id). */
+  next?: string;
   /** Ids of rows that came live and no first page has listed since: a first page read before them must not drop them. */
   liveOnly?: string[];
 }
@@ -45,7 +47,8 @@ const newer = (a: NotificationView, b: NotificationView) => a.createdAt > b.crea
  */
 function firstPage(s: BellState, page: NotificationsPage): BellState {
   const live = new Map(s.items.filter((n) => s.liveOnly?.includes(n.id)).map((n) => [n.id, n]));
-  if (!live.size) return { items: page.notifications, unread: page.unread, hasMore: page.hasMore };
+  const next = page.next ? { next: page.next } : {};
+  if (!live.size) return { items: page.notifications, unread: page.unread, hasMore: page.hasMore, ...next };
   const oldest = page.notifications.reduce<NotificationView | undefined>((m, n) => (!m || newer(m, n) ? n : m), undefined);
   let unread = page.unread;
   const still: string[] = [];
@@ -66,7 +69,7 @@ function firstPage(s: BellState, page: NotificationsPage): BellState {
   // A turn notice kept here may replace a row the page, read before it was written, still lists: that row is gone.
   const kept = dropReplaced(items, unread, items.filter((n) => still.includes(n.id)));
   kept.items.sort((a, b) => (newer(a, b) ? -1 : newer(b, a) ? 1 : 0));
-  return { items: kept.items, unread: Math.max(0, kept.unread), hasMore: page.hasMore, ...(still.length ? { liveOnly: still } : {}) };
+  return { items: kept.items, unread: Math.max(0, kept.unread), hasMore: page.hasMore, ...next, ...(still.length ? { liveOnly: still } : {}) };
 }
 
 /**
@@ -89,7 +92,8 @@ export function reduceBell(s: BellState, a: BellAction): BellState {
       // A later page read before a turn notice's replacement was deleted can still hold it: the newer one listed wins.
       const replaced = new Set(s.items.flatMap((n) => (n.replaces ? [n.replaces] : [])));
       const more = a.page.notifications.filter((n) => !known.has(n.id) && !replaced.has(n.id));
-      return { ...s, items: [...s.items, ...more], unread: a.page.unread, hasMore: a.page.hasMore };
+      const { next: _old, ...rest } = s;
+      return { ...rest, items: [...s.items, ...more], unread: a.page.unread, hasMore: a.page.hasMore, ...(a.page.next ? { next: a.page.next } : {}) };
     }
     case "live": {
       const had = s.items.find((n) => n.id === a.n.id);

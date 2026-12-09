@@ -15,6 +15,8 @@
 // 1440); glossary-state.test.ts for the words.
 // What makes it stale: an editor's own term edit on the page (the API has PATCH /admin/glossary/terms/:slug; the page
 // doesn't draw it yet), a notification when a suggestion is decided.
+// Wide pages (2026-12-09, docs/UX-WALK.md): up to 1100 px wide; the term rows two across and a term's page in two columns
+// from 1100 px (Glossary.css).
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -205,6 +207,9 @@ function TermPage({ slug, me, onTitle }: { slug: string; me?: Me; onTitle: (t: R
   if (!t) return <p className="pix muted">LOADING…</p>;
   return (
     <article className="gl-term" data-term={t.slug}>
+      {/* Wide pages (2026-12-09): from 1100 px the term reads in the left column and RELATED, who wrote it and the two
+          suggestion buttons sit in a panel on the right (.gl-term-main / .gl-term-side, Glossary.css); same order below. */}
+      <div className="gl-term-main">
       <Link to="/glossary" className="fx-crumb pix">◀ ALL TERMS</Link>
       <h1 className="gl-name">{t.name}</h1>
       {t.retired && <p className="tag pix fx-tag">RETIRED: ONLY EDITORS SEE IT</p>}
@@ -234,7 +239,9 @@ function TermPage({ slug, me, onTitle }: { slug: string; me?: Me; onTitle: (t: R
           <p className="gl-not">{t.notConfused}</p>
         </section>
       )}
+      </div>
 
+      <div className="gl-term-side">
       {t.related.length > 0 && (
         <section className="gl-part" aria-labelledby="gl-related">
           <h2 className="pix fx-h" id="gl-related">RELATED</h2>
@@ -252,6 +259,7 @@ function TermPage({ slug, me, onTitle }: { slug: string; me?: Me; onTitle: (t: R
       </div>
       {sent && <p className="gl-sent" role="status">Sent. An editor reads it next; see <Link to={GLOSSARY_MINE}>my suggestions</Link> for where it stands.</p>}
       {open && me && <SuggestForm key={open} kind={open} term={t} onSent={(s) => { setSent(s); setOpen(null); }} onCancel={() => setOpen(null)} />}
+      </div>
     </article>
   );
 }

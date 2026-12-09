@@ -19,7 +19,17 @@
 // canvas; 3D tries a fresh board), and a tap waiting for CONFIRM is then dropped, never sent; CONFIRM covers attacks and
 // heals as well as moves; the twin is the .sr-only clip and carries a live line saying each move (ArenaBoard3d.test.tsx).
 // What makes it stale: phase 2 (spell effects and the fight camera, a later builder: they draw through arena3d.ts and
-// leave this switch alone), a per-account preference, FULL SCREEN for the arena (chess has one; not asked for here).
+// leave this switch alone), a per-account preference.
+// FULL SCREEN and EXPAND (2026-12-09, the owner: on a computer the board is small, "scaled for a phone"; he wanted it to
+// pop out or expand). The board always grew with its pane (the 3D box is the pane's width at 16:10, at most 72% of the
+// window's height; FLAT's hexes stopped at HEX_MAX): the pane was small, 556 px at 1440 between the room list, the
+// STORY's 360 and the member panel. FULL SCREEN is the chess board's (games/fullscreen.ts, the same look in the tool row,
+// not drawn on a phone's width or where the browser can't): the element put full screen is `fullHost` (the playing
+// arena's pane, so the turn strip and the action buttons come along; ArenaPanel.tsx) or the board; Escape or the button
+// again leaves; the 3D board re-measures. EXPAND (from 1280, arena/arena-wide.ts, remembered per browser) puts the
+// STORY column away while the arena plays. FLAT now fits a height too (`fitHeight`: 72% of the window as the 3D box,
+// the screen less the tools in FULL SCREEN), so its hexes grow past HEX_MAX with the pane. A phone's board is unchanged.
+// How to tell: e2e/arena-fullscreen.mjs; arena/arena-wide.test.ts; arena-model.test.ts (hexSizeFor with a height).
 // Phase 2 (2026-12-06, the owner: "We really got to focus on the animations... spell graphics... hover over or click on
 // an enemy monster and see what its health is"): the log entries each new view adds are handed to the 3D board to play
 // (arena/arena-anim.ts eventsFromLog: walks, swings, bolts, heals, falls; the board plays them in order and the final
@@ -34,8 +44,10 @@ import { ARENA_VIEW_KEY, browserStore, readBoardMode, writeBoardMode, type Board
 import type { Arena3D, Arena3DScene, Arena3DStats } from "./arena3d";
 import type { ArenaPick } from "./arena3d-math";
 import { HexMap, type HexMapProps } from "./HexMap";
-import { unitCard, unitLabel, type UnitCardData } from "./arena-model";
+import { flatFitHeight, unitCard, unitLabel, type UnitCardData } from "./arena-model";
 import { ARENA_MOTION_KEY, eventsFromLog, facingOf, statusLooks, writeReducedMotion, type AnimEvent } from "./arena-anim";
+import { enterFullscreen, exitFullscreen, fullscreenAvailable, fullscreenElement, onFullscreenChange } from "../games/fullscreen";
+import { useArenaWide } from "./arena-wide";
 
 type View3D = "off" | "starting" | "ready" | "none" | "lost";
 type Act = Exclude<ArenaPick, { kind: "none" }>;
@@ -83,10 +95,15 @@ export interface ArenaBoardProps extends HexMapProps {
    */
   finale?: boolean;
   onSettled?: () => void;
+  /**
+   * FULL SCREEN's element (2026-12-09): the playing arena's pane, so the turn strip and the action buttons are full
+   * screen with the board (Arena.css .arena-pane-body:fullscreen). Not given: the board alone.
+   */
+  fullHost?: RefObject<HTMLElement>;
 }
 
 export function ArenaBoard(allProps: ArenaBoardProps) {
-  const { finale, onSettled, ...props } = allProps;
+  const { finale, onSettled, fullHost, ...props } = allProps;
   const { arena, legal, player, busy, onMove, onTarget, healing } = props;
   const webgl = useMemo(() => (typeof document === "undefined" ? false : webgl2Available()), []);
   const [mode, setMode] = useState<BoardMode>(() => readBoardMode(browserStore(), webgl, ARENA_VIEW_KEY));
@@ -107,6 +124,7 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
   const inspectRef = useRef(inspect);
   inspectRef.current = inspect;
   const [flash, setFlash] = useState<{ unit: number; n: number }>();
+  const [raising, setRaising] = useState<{ unit: number; n: number }>();
   const [view3d, setView3d] = useState<View3D>("off");
   const [viewKey, setViewKey] = useState(0);
   const [top, setTop] = useState(false);
@@ -198,7 +216,7 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
       return {
         kind: u.kind, side: u.side, q: u.q, r: u.r, hp: u.hp, ...(u.down ? { down: true } : {}), ...(u.out ? { out: true } : {}),
         ...(st.vanished ? { vanished: true } : {}), ...(st.shielded ? { shielded: true } : {}), ...(st.pinned ? { pinned: true } : {}),
-        ...(st.chilled ? { chilled: true } : {}), ...(st.marked ? { marked: true } : {}), ...(st.elixir ? { elixir: true } : {}), ...(face ? { facing: face.dir } : {}),
+        ...(st.chilled ? { chilled: true } : {}), ...(st.marked ? { marked: true } : {}), ...(st.elixir ? { elixir: true } : {}), ...(st.lifetap ? { lifetap: true } : {}), ...(face ? { facing: face.dir } : {}),
       };
     }),
     ...(arena.status === "playing" && arena.turn ? { now: arena.turn.unit } : {}),
@@ -225,7 +243,16 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
     // FLAT: a unit that's hit flashes once (not under reduced motion).
     const hit = [...events].reverse().find((e) => (e.kind === "melee" || e.kind === "shot") && e.outcome !== "miss");
     if (hit && "target" in hit && !reducedRef.current) setFlash({ unit: hit.target, n: hit.n });
+    // FLAT, a raise (2026-12-09): a red ring flashes on its hex and the token fades in (under reduced motion: just there,
+    // the ring for one beat).
+    const rise = [...events].reverse().find((e) => e.kind === "raise");
+    if (rise) setRaising({ unit: rise.unit, n: rise.n });
   }, [view3d, sceneKey, lastN]);
+  useEffect(() => {
+    if (!raising) return;
+    const t = setTimeout(() => setRaising(undefined), reducedRef.current ? 300 : 700);
+    return () => clearTimeout(t);
+  }, [raising]);
   useEffect(() => {
     if (!flash) return;
     const t = setTimeout(() => setFlash(undefined), 500);
@@ -256,6 +283,41 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
   }, [card?.pinned]);
   // The board switched: the card's place was the old board's.
   useEffect(() => { setCard(undefined); }, [show3d]);
+
+  // ---------------------------------------------------------------- FULL SCREEN and EXPAND (2026-12-09)
+  const canFull = useMemo(() => fullscreenAvailable(), []);
+  const [full, setFull] = useState(false);
+  const fullEl = () => fullHost?.current ?? boardRef.current;
+  const fullElRef = useRef(fullEl);
+  fullElRef.current = fullEl;
+  useEffect(() => onFullscreenChange(document, () => {
+    const el = fullElRef.current();
+    setFull(!!el && fullscreenElement() === el);
+    board.current?.resize(); // its ResizeObserver will too; this one doesn't wait for it
+  }), []);
+  // (A full-screen element taken out of the page, as the playing pane when the summary replaces it, leaves by itself.)
+  function toggleFull() {
+    if (full) { void exitFullscreen(); return; }
+    const el = fullEl();
+    if (el) void enterFullscreen(el);
+  }
+  const [wide, setWide] = useArenaWide();
+  // The height FLAT may fill: as the 3D box (72% of the window), or in FULL SCREEN the board's column less its tools.
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const [fitH, setFitH] = useState(0);
+  useEffect(() => {
+    const measure = () => {
+      const b = boardRef.current;
+      const cs = b && full ? getComputedStyle(b) : undefined;
+      const inner = b ? b.clientHeight - (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 0) : 0;
+      setFitH(flatFitHeight(full, window.innerHeight, inner, toolsRef.current?.offsetHeight ?? 0));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const ro = full && boardRef.current && typeof ResizeObserver === "function" ? new ResizeObserver(measure) : undefined;
+    if (ro && boardRef.current) ro.observe(boardRef.current);
+    return () => { window.removeEventListener("resize", measure); ro?.disconnect(); };
+  }, [full]);
 
   useEffect(() => {
     window.__commonsArena = {
@@ -296,8 +358,8 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
   }
 
   return (
-    <div className={`arena-board${show3d ? " is-3d" : " is-flat"}`} data-mode={show3d ? "3d" : "flat"} ref={boardRef}>
-      <div className="arena-tools" role="group" aria-label="Map view">
+    <div className={`arena-board${show3d ? " is-3d" : " is-flat"}${full ? " is-full" : ""}`} data-mode={show3d ? "3d" : "flat"} ref={boardRef}>
+      <div className="arena-tools" role="group" aria-label="Map view" ref={toolsRef}>
         <span className="seg">
           <button type="button" className="pix" aria-pressed={show3d} disabled={!webgl} onClick={() => choose("3d")} data-view3d="3d"
             title={webgl ? "The map in 3D: drag to turn it, pinch or scroll to zoom" : "This device can't draw 3D here"}>3D</button>
@@ -308,6 +370,13 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
         )}
         <button type="button" className="pix tool" aria-pressed={reduced} onClick={toggleMotion} data-motion={reduced ? "reduce" : "full"}
           title={reduced ? "Animations are near instant and the camera stays put. Press for full motion." : "Press to make animations near instant and keep the camera still."}>REDUCE MOTION</button>
+        {/* EXPAND: drawn from 1280 px beside the STORY only, never in FULL SCREEN (Arena.css). */}
+        <button type="button" className="pix tool wide-btn" aria-pressed={wide} onClick={() => setWide(!wide)} data-wide={wide ? "on" : "off"}
+          title={wide ? "Bring the story back beside the board" : "The board takes the story's column too (press again for the story)"}>EXPAND</button>
+        {canFull && (
+          <button type="button" className="pix tool fs-btn" aria-pressed={full} onClick={toggleFull}
+            title={full ? "Leave full screen (Esc)" : "The board fills the screen (Esc leaves)"}>FULL SCREEN</button>
+        )}
       </div>
       {!webgl && <p className="muted small arena-note">This device can't draw 3D here, so the map is flat.</p>}
       {mode === "3d" && webgl && view3d === "none" && <p className="muted small arena-note">The 3D map wouldn't start here, so it's flat for now.</p>}
@@ -323,7 +392,7 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
             <p className="arena-said" aria-live="polite" data-said>{said}</p>
           </div>
         </div>
-      ) : <HexMap {...props} {...(flash && !reduced ? { flash: flash.unit } : {})} onInspect={(u, x, y, how) => inspect(u, x, y, how)} />}
+      ) : <HexMap {...props} {...(flash && !reduced ? { flash: flash.unit } : {})} {...(raising ? { raising: raising.unit, raiseStill: reduced } : {})} fitHeight={fitH} onInspect={(u, x, y, how) => inspect(u, x, y, how)} />}
       {card && <UnitCard data={unitCard(arena, card.unit, player)} x={card.x} y={card.y} host={boardRef} />}
       {pending && show3d && (
         <div className="arena-confirm" role="group" aria-label="Confirm">

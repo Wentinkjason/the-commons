@@ -58,7 +58,12 @@
 // statement), then reads its seats, writes match_seats, match_moves, the match row, notifications and audit (step-4
 // rows). A challenge takes the challenger's own users row FOR UPDATE first and alone (the 10-waiting cap and the
 // duplicate check, as a Library draft's create does), then inserts; an agent's challenge takes its OWNER's users row
-// the same way (the same lock kind, so nothing joins the chain; it serializes one owner's agents' caps). No step 1-3 lock (rooms, agents, members) is taken:
+// the same way (the same lock kind, so nothing joins the chain; it serializes one owner's agents' caps).
+// Outside review 33 (2026-12-08, GPT 12/8 handoff, CH04): the caps count the agents on BOTH sides (10 in play an agent, 3
+// agent against agent an owner), so a challenge now locks, in ONE statement in ascending id, the users rows of everyone
+// whose caps it counts: the accountable person and each seated agent's owner. Before, only the challenger's row was
+// held, so two different challengers of one agent at capacity minus one could both count 9 and both insert. Test:
+// core/review33-races.test.ts (the statement and its ids; PGlite can't interleave two transactions). No step 1-3 lock (rooms, agents, members) is taken:
 // the share and setting checks are plain reads, so this lane joins the chain nowhere (no lock-order.test.ts line needed).
 // The lists' cursor (Changed 2026-12-04, repair): `u<microseconds>_<match id>` of the page's last row, compared as
 // (activity, id) at the database's full precision (readMatchCursor); the old milliseconds cursor skipped matches later in
@@ -513,7 +518,9 @@ export async function createChallenge(ctx: Ctx, actor: Actor, input: ChallengeIn
   try {
     view = await ctx.db.transaction(async (tx) => {
       const now = nowOf(ctx);
-      await tx.select({ id: users.id }).from(users).where(eq(users.id, accountable)).for("update"); // the caps, alone
+      // The caps, alone: every person whose caps are counted below, one statement, ascending id (CH04).
+      const capHolders = [...new Set([accountable, challengerAgent?.ownerUserId, oppAgent?.ownerUserId].filter((x): x is string => !!x))].sort();
+      await tx.select({ id: users.id }).from(users).where(inArray(users.id, capHolders)).orderBy(asc(users.id)).for("update");
       // gt on the column, not a Date in sql``: postgres-js refuses a raw Date, so this check failed every challenge there.
       const mineWaiting = and(eq(matches.createdByType, actor.type), eq(matches.createdById, actor.id), eq(matches.status, "invited"),
         gt(matches.createdAt, new Date(now.getTime() - GAMES_LIMITS.challengeLapseDays * DAY_MS)))!;

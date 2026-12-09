@@ -22,7 +22,8 @@ export function arenaText(s: ArenaState, turnNumber: number, you?: number): stri
   const st = s.status === "playing" ? "Playing." : s.status === "won" ? "Won." : s.status === "lost" ? "Lost." : "Ended.";
   L.push(`${map.name}. Round ${s.round} of ${ARENA_LIMITS.roundLimit}. ${st}`);
   L.push("Hexes are pointy-top, in axial coordinates (q,r). The neighbours of (q,r) are (q+1,r) (q-1,r) (q,r-1) (q+1,r-1) (q-1,r+1) (q,r+1). Each row below starts at the q given; odd rows sit half a hex to the right.");
-  L.push("Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters.");
+  // 2026-12-09: the summons' letters join the legend only in an arena that has had one (older text stays byte for byte).
+  L.push(`Legend: # wall (can't enter, blocks sight), . floor, + door, ~ water (costs 2 to enter), o pit (can't enter), A-E heroes, 1-9 monsters${s.units.some((u) => u.summon) ? ", S-Z skeletons (raised mid-fight, on the heroes' side; never a survivor)" : ""}.`);
   L.push("A turn: move up to your speed (once, optional), a bonus action (once, optional, before your action; it does not end your turn), then one action: attack (reach 1 is next to you; more needs sight), heal (cleric), one of your hero's abilities, or wait. The action ends your turn. You pass through your own side, never the other; you can't end on anyone. Every target is a unit number.");
   L.push("");
   const occ = new Map<string, number>();
@@ -41,7 +42,10 @@ export function arenaText(s: ArenaState, turnNumber: number, you?: number): stri
   L.push("Units:");
   s.units.forEach((u, i) => {
     const stt = statsOf(u);
-    const whose = u.side === "hero" ? `hero (${stt.name.toLowerCase()})${u.member ? ` of ${u.member.type} ${u.member.id}` : ""}${you === i ? ", YOU" : ""}` : `monster (${stt.name.toLowerCase()}: ${stt.role})`;
+    const m = u.summon;
+    const whose = m
+      ? `${stt.name.toLowerCase()} (${stt.role}) raised by ${unitText(s, m.by)} from ${unitText(s, m.of)}${u.member ? `, played by ${u.member.type} ${u.member.id}` : ""}${m.control === "caster" && isActive(u) ? `, ${m.acts ?? 0} claw left (at the end of ${unitLetter(s, m.by)}'s next turn; then it crumbles)` : ""}${you === i ? ", YOU" : ""}`
+      : u.side === "hero" ? `hero (${stt.name.toLowerCase()})${u.member ? ` of ${u.member.type} ${u.member.id}` : ""}${you === i ? ", YOU" : ""}` : `monster (${stt.name.toLowerCase()}: ${stt.role})`;
     const back = isActive(u) ? backHex(u) : undefined; // arena v2: which way it faces, and the hex behind it (Backstab)
     const where = u.down ? "down" : u.out ? "left the arena" : `at ${hexText(u)}, HP ${u.hp}/${stt.hp}${back && u.facing !== undefined ? `, facing ${FACING_WORDS[u.facing]} (behind it: ${hexText(back)})` : ""}`;
     // Arena v2: a hero's kit (each ability with its cooldown or uses) and every unit's effects.
@@ -58,14 +62,18 @@ export function arenaText(s: ArenaState, turnNumber: number, you?: number): stri
     const legal = legalFor(s);
     if (legal) {
       const sp = speedOf(s, now);
-      const kind = legal.moveKind === "dash" ? " (Dash: one more move)" : legal.moveKind === "blink" ? ` (Blink: a jump within ${s.extraMove?.reach ?? 3} in sight)` : "";
+      const stt0 = statsOf(s.units[now]);
+      const kind = legal.moveKind === "dash" ? " (Dash: one more move)" : legal.moveKind === "blink" ? ` (Blink: a jump within ${s.extraMove?.reach ?? 3} in sight)`
+        : stt0.moveName ? ` (${stt0.moveName})` : "";
       if (legal.moves.length) {
         L.push(`Legal moves for ${unitLetter(s, now)}${kind} (speed ${sp}): ${legal.moves.map((m) => `(${m.q},${m.r}) cost ${m.cost}${m.targets.length ? ` [then in reach: ${m.targets.map((t) => unitLetter(s, t)).join(" ")}]` : ""}${m.behind?.length ? ` [behind: ${m.behind.map((t) => unitLetter(s, t)).join(" ")}]` : ""}`).join("; ")}.`);
       } else {
         L.push(s.moved ? "No more moving this turn." : "No hex to move to this turn.");
       }
       const away = (t: number) => hexDistance(unitHex(s.units[now]), unitHex(s.units[t]));
-      const acts: string[] = legal.attack.map((t) => `attack ${t} (${unitText(s, t)}, ${away(t)} hexes away)`);
+      // A kind with its own attack's name (a risen skeleton's Claw) says it; arena_act's word is still `attack`.
+      const named = stt0.attackName && !isHeroKind(s.units[now].kind) ? `, ${stt0.attackName}` : "";
+      const acts: string[] = legal.attack.map((t) => `attack ${t} (${unitText(s, t)}, ${away(t)} hexes away${named})`);
       for (const t of legal.heal) acts.push(`heal ${t} (${unitText(s, t)}, HP ${s.units[t].hp}/${statsOf(s.units[t]).hp})`);
       // Card #24: an area ability names, for each centre, who it would catch (heroes marked: Fire Flask hits them too).
       const caughtText = (a: ArenaAbilityOption, t: number) => {

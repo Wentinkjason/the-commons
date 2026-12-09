@@ -17,10 +17,10 @@
 // map at 1 to 5 heroes), test/arena.test.ts (the sprites, the text board), test/arena-balance.test.ts (the sims).
 // What makes it stale: a class added or retuned (its entry and its tests), a new kind of effect hook (the engine reads
 // EffectDef's hooks in strike, canStrike and monsterPlan), the Necromancer (a unit added mid-fight: engine work).
-import type { ArenaLegal, ArenaState, ArenaUnit, Draw, Hex, UnitStats } from "./arena.js";
+import type { ArenaLegal, ArenaState, ArenaUnit, Draw, Hex, SummonSpec, UnitStats } from "./arena.js";
 
 /** The heroes a seat may pick, in the cards' order. Adding a class: its key here AND its entry in HERO_CLASSES. */
-export const ARENA_HEROES = ["knight", "rogue", "wizard", "cleric", "alchemist", "ranger"] as const;
+export const ARENA_HEROES = ["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer"] as const;
 export type HeroKind = (typeof ARENA_HEROES)[number];
 
 // ---------------------------------------------------------------- the engine's hands, given to every rule and bot
@@ -76,6 +76,16 @@ export interface ArenaApi {
    * radius in hexes, and every unit it catches, by number.
    */
   area(s: ArenaState, unit: number, ability: string, centre: Hex, radius: number, hit: readonly number[]): void;
+  /**
+   * 2026-12-09, a unit added mid-fight (the Necromancer): a new unit on the caster's side, standing on the fallen `of`'s
+   * hex, driven by its caster (`control: "caster"`: activate, and once at the end of each of the caster's turns while
+   * `acts` lasts) or by a player (`control: "player"`: it takes `of`'s slot in the order). Its unit number.
+   */
+  summon(s: ArenaState, spec: SummonSpec): number;
+  /** One activation of a caster-driven summon: it claws a foe in reach (lowest HP, then lowest number), else guards. */
+  activate(s: ArenaState, unit: number): void;
+  /** A summon falls apart (down, logged as a crumble). */
+  crumble(s: ArenaState, unit: number): void;
   // The bots' helpers.
   legal(s: ArenaState): ArenaLegal;
   /** Move (throws on a refusal: a bot bug). */
@@ -152,6 +162,13 @@ export interface EffectDef {
   untargetable?: true;
   /** The holder's own attack ends it (Vanish). */
   breaksOnAttack?: true;
+  /**
+   * 2026-12-09 (the Necromancer's Life Tap): a hit the holder lands that deals damage heals the holder this much (from
+   * the damage actually dealt; never past full), logged as a heal by the effect's giver. `endsOnHit`: that first hit
+   * uses it up (a miss leaves it).
+   */
+  healOnHit?(dealt: number): number;
+  endsOnHit?: true;
 }
 
 export const ARENA_EFFECTS: Readonly<Record<string, EffectDef>> = Object.freeze({
@@ -161,11 +178,15 @@ export const ARENA_EFFECTS: Readonly<Record<string, EffectDef>> = Object.freeze(
   chilled: { kind: "chilled", name: "chilled (next move 2 shorter)", lasts: "own", speed: (sp: number) => Math.max(1, sp - 2) },
   mark: { kind: "mark", name: "marked (heroes +2 to hit it)", lasts: "giver", toHitOn: 2 },
   elixir: { kind: "elixir", name: "elixir (+1 to hit)", lasts: "giver", toHitBy: 1 },
+  // The owner's Life Tap (12/9, as corrected 09:05): the holder's next hit before the end of its next turn heals it a
+  // quarter of the damage it dealt, rounded up, at most 3; then it is gone.
+  lifetap: { kind: "lifetap", name: "life tapped (its next hit heals it a quarter of the damage, rounded up, at most 3)", lasts: "own", healOnHit: (dealt: number) => Math.min(3, Math.ceil(dealt / 4)), endsOnHit: true },
 });
 
 /** An area's catch: every active unit within `radius` of `centre`'s hex (`side`: that side only). */
 function caught(api: ArenaApi, s: ArenaState, centre: Hex, radius: number, side?: "hero" | "monster"): number[] {
-  return s.units.flatMap((u, i) => (api.active(u) && api.dist(u, centre) <= radius && (!side || u.side === side) ? [i] : []));
+  // A side's catch leaves summoned units out (2026-12-09: Healing Circle never heals a skeleton); no side catches all.
+  return s.units.flatMap((u, i) => (api.active(u) && api.dist(u, centre) <= radius && (!side || (u.side === side && !u.summon)) ? [i] : []));
 }
 /** Active units within `range` of `me` that it can see, on a side. */
 function inSight(api: ArenaApi, s: ArenaState, me: number, range: number, side: "hero" | "monster"): number[] {
@@ -527,9 +548,128 @@ const RANGER: HeroClass = {
   },
 };
 
+// The Necromancer (2026-12-09, ticket d-20261209-084536): Scout's 12/6 design with the crew's and the owner's changes
+// (the owner said yes in Ren's Place, 08:40-08:46). Its two actions add a unit mid-fight through the engine's one hook
+// (ArenaApi.summon). ONE skeleton slot a Necromancer, one way: Raise Ally replaces a Borrow Bones skeleton still standing;
+// Borrow Bones never replaces a player's skeleton (while one stands it has no target, so it isn't spent).
+/** The Necromancer's summons still standing, by its own unit number. */
+const mySummons = (s: ArenaState, me: number, control?: "caster" | "player") =>
+  s.units.flatMap((u, i) => (u.summon?.by === me && !u.down && !u.out && (!control || u.summon.control === control) ? [i] : []));
+/** A fallen unit that has been raised before (by anyone) stays down. */
+const raisedBefore = (s: ArenaState, i: number) => s.units.some((u) => u.summon?.of === i);
+/** A fallen unit `me` could raise: down (not gone), never raised, within `range` in sight, its hex walkable and empty. */
+function corpses(api: ArenaApi, s: ArenaState, me: number, range: number, side: "hero" | "monster"): number[] {
+  const m = s.units[me];
+  return s.units.flatMap((u, i) => (
+    u.down && !u.out && !u.summon && u.side === side && !raisedBefore(s, i) && api.dist(u, m) <= range && api.sees(s, m, u)
+      && api.open(s, u) && api.at(s, u) === undefined ? [i] : []
+  ));
+}
+
+const NECROMANCER: HeroClass = {
+  key: "necromancer",
+  stats: { name: "Necromancer", role: "fragile caster at 3 hexes; raises the fallen: Borrow Bones a foe's, Raise Ally a friend's", hp: 12, speed: 3, defense: 12, attack: 4, damage: 4, reach: 3, init: 0 },
+  // The Grim Reaper: Scout's 32x32 (mint outline, the owner's pick 12/9; src/necromancer-32.json) reduced to 16x16, the eyes
+  // and the scythe's curve redrawn by hand. The site palette has no mint: leaf stands in for it (forest for the softer
+  // mint low on the right), night and plum for the robe, silver and slate for the blade, umber for the shaft.
+  sprite: [
+    ".lll............", ".ldllllllll.....", ".ldggggggggll...", ".ldmmmmmmmmggl..", ".ldlllpppllllmgl", ".ld.lpppppl.lml.",
+    ".ld.lnkkknl.lgl.", ".ld.lnlklnl..l..", ".ld.lnkkknl.....", ".lwwwnnnnnnl....", ".ldnnnpnnnpnl...", ".ldnnnpnnnpnnf..",
+    ".ldnnpnnnnnpnnf.", ".ldnnpnnnnnnpnnf", ".ldkkkkkkkkkkkkf", ".lllllffffffffff",
+  ],
+  // Its ring (Ren, 12/9): forest, in its art (the softer mint), SHARED with the Hookman's on the coordinator's word: no free
+  // palette letter reads on the dark floor (night was invisible); a hero vs a one-map monster, round base vs hex base.
+  colour: "f",
+  attackName: "Grave Bolt",
+  attackAction: "gravebolt",
+  credit: "art: Scout's 32x32 Grim Reaper (mint outline; the owner's pick, 12/9), reduced to 16x16 by the Necromancer builder; class: Scout (12/6), Raise Ally, Life Tap and Grave Bolt the owner's (12/9)",
+  abilities: [
+    {
+      // Scout's, changed 12/9: the skeleton swings the turn it is raised (on the raise), and once more at the end of the
+      // Necromancer's next turn, then crumbles; or sooner, when hit or when the Necromancer goes down.
+      key: "bones", name: "Borrow Bones", kind: "action", uses: 1, nums: { range: 3, acts: 1 },
+      words: "once a fight, raise a fallen monster within 3 in sight as a skeleton on its hex (1 HP, defence 11, Claw +3 for 2): it claws a foe next to it now and at the end of your next turn, then crumbles",
+      targets: (api, s, me, n) => (mySummons(s, me, "player").length ? [] : corpses(api, s, me, n.range, s.units[me].side === "hero" ? "monster" : "hero")),
+      run(api, s, me, t, n) {
+        const k = api.summon(s, { kind: "skeleton", by: me, of: t!, ability: "bones", control: "caster", acts: n.acts, withCaster: true });
+        api.activate(s, k);
+      },
+    },
+    {
+      // The owner's (12/9): a fallen friend back as a skeleton its own player plays, Jump and Claw only.
+      key: "raise", name: "Raise Ally", kind: "action", uses: 1, nums: { range: 3 },
+      words: "once a fight, a fallen hero within 3 in sight rises on its hex as a skeleton its own player plays (6 HP, defence 11, Jump 3, Claw +3 for 2) until destroyed; it replaces your Borrow Bones skeleton",
+      targets: (api, s, me, n) => corpses(api, s, me, n.range, s.units[me].side),
+      run(api, s, me, t) {
+        for (const k of mySummons(s, me, "caster")) api.crumble(s, k);
+        const fallen = s.units[t!];
+        api.summon(s, { kind: "risen", by: me, of: t!, ability: "raise", control: "player", name: fallen.name, ...(fallen.member ? { member: fallen.member } : {}) });
+      },
+    },
+    {
+      // The owner's bonus (Ren's Place 12/9 09:05, corrected the same hour): an ally within 3 in sight (a hero or either
+      // skeleton) or, since the owner's word at 11:02 ("Cast on him self"), the Necromancer itself: its next hit before the
+      // end of its next turn heals it a quarter of the damage dealt, rounded up, at most 3 (ARENA_EFFECTS.lifetap). No
+      // cooldown; a new tap refreshes, never stacks. On itself it is put on during its own turn, so it lasts through its
+      // next turn too (`fresh`): it pays on its own next hit.
+      key: "lifetap", name: "Life Tap", kind: "bonus", nums: { range: 3 },
+      words: "yourself or an ally within 3 in sight (a hero or a skeleton): its next hit before the end of its next turn heals it a quarter of the damage, rounded up, at most 3",
+      targets: (api, s, me, n) => [me, ...allies(api, s, me)].filter((i) => i === me || (api.dist(s.units[i], s.units[me]) <= n.range && api.sees(s, s.units[me], s.units[i]))),
+      run(api, s, me, t) { api.addEffect(s, t!, "lifetap", me); api.note(s, me, "lifetap", t); },
+    },
+  ],
+  botRule: "Life Tap, every turn, the ally most likely to hit this round: one next to a monster, the hardest hitter first; with none, itself. Raise Ally whenever an ally is down and in range. Otherwise Borrow Bones on the corpse nearest a monster that stands next to a hero; else on a corpse next to a monster within 2 of a hero (itself counted), else on a corpse next to itself while a monster is within 2. Otherwise, with a monster next to it, steps back to the lit hex farthest from the monsters (up to 3) that keeps a target in reach (kiting); else moves as the simple hero; then Grave Bolts the weakest in reach, else waits.",
+  bot(api, s, me) {
+    const foes = api.side(s, s.units[me].side === "hero" ? "monster" : "hero");
+    const tap = targetsOf(api, s, "lifetap");
+    const next = (i: number) => foes.some((m) => api.dist(s.units[m], s.units[i]) === 1);
+    // The owner (11:02): itself only when no ally is a better target (none next to a monster).
+    const close = tap.filter((i) => i !== me && next(i));
+    const pick = close.length ? close.sort((a, b) => api.stats(s.units[b]).damage - api.stats(s.units[a]).damage || a - b)[0]
+      : tap.includes(me) ? me : undefined;
+    if (pick !== undefined && usable(api, s, me, "lifetap")) api.act(s, me, "lifetap", pick);
+    const raise = () => {
+      const fallen = targetsOf(api, s, "raise");
+      if (fallen.length) { api.act(s, me, "raise", fallen[0]); return true; }
+      const threats = foes.filter((m) => api.side(s, "hero").some((h) => api.dist(s.units[h], s.units[m]) === 1));
+      const bones = targetsOf(api, s, "bones");
+      if (threats.length && bones.length) {
+        const near = (c: number) => Math.min(...threats.map((m) => api.dist(s.units[c], s.units[m])));
+        api.act(s, me, "bones", bones.slice().sort((a, b) => near(a) - near(b) || a - b)[0]);
+        return true;
+      }
+      // Ren's balance pass (12/9, step a): a solo or isolated Necromancer also raises on a corpse next to a monster within 2
+      // of an ally (itself counted), else on a corpse next to itself while a monster is within 2 of it.
+      const pals = [me, ...api.side(s, "hero")];
+      const close = foes.filter((m) => pals.some((h) => api.dist(s.units[h], s.units[m]) <= 2));
+      const byFoe = bones.filter((c) => close.some((m) => api.dist(s.units[c], s.units[m]) === 1));
+      const byMe = close.length ? bones.filter((c) => api.dist(s.units[c], s.units[me]) === 1) : [];
+      const pick = [...byFoe, ...byMe][0];
+      if (pick !== undefined) { api.act(s, me, "bones", pick); return true; }
+      return false;
+    };
+    if (raise()) return;
+    // Ren's balance pass (12/9, step e): kite. With a monster next to it, step back toward Grave Bolt's full reach first:
+    // the lit hex farthest from every monster (up to 3) that still has a target in reach; ties the cheaper, then the order.
+    const gap = (h: Hex) => Math.min(3, ...foes.map((m) => api.dist(h, s.units[m])));
+    if (gap(s.units[me]) <= 1) {
+      const away = api.legal(s).moves.filter((m) => m.targets.length && gap(m) > 1)
+        .sort((a, b) => gap(b) - gap(a) || a.cost - b.cost)[0];
+      if (away) api.move(s, me, away);
+    }
+    api.simpleMove(s, me);
+    if (raise()) return;
+    attackOrWait(api, s, me);
+  },
+};
+
+/** The Necromancer's allies other than itself: active units of its side, summons included (Life Tap's reach). */
+const allies = (api: ArenaApi, s: ArenaState, me: number) =>
+  s.units.flatMap((u, i) => (i !== me && u.side === s.units[me].side && api.active(u) ? [i] : []));
+
 /** Every class, by key (the order of ARENA_HEROES). */
 export const HERO_CLASSES: Readonly<Record<HeroKind, HeroClass>> = Object.freeze({
-  knight: KNIGHT, rogue: ROGUE, wizard: WIZARD, cleric: CLERIC, alchemist: ALCHEMIST, ranger: RANGER,
+  knight: KNIGHT, rogue: ROGUE, wizard: WIZARD, cleric: CLERIC, alchemist: ALCHEMIST, ranger: RANGER, necromancer: NECROMANCER,
 });
 
 /** Every ability of every class, by key (keys are unique across classes; test/arena-v2.test.ts holds them so). */

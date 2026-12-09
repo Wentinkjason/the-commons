@@ -1388,9 +1388,14 @@ export const mockApi: CommonsApi = {
   },
   async markNotificationsRead(req) {
     await wait(30); requireSession();
+    // Outside review 33 (NT01): `seen` marks a row only while its generation is still the one given (absent means 1).
     const ids = new Set(req.ids ?? []);
+    const seen = new Map((req.seen ?? []).map((s) => [s.id, s.generation]));
     const now = new Date().toISOString();
-    notifications.forEach((n) => { if (!n.readAt && (req.all || ids.has(n.id))) n.readAt = now; });
+    notifications.forEach((n) => {
+      const g = seen.get(n.id);
+      if (!n.readAt && (req.all || ids.has(n.id) || (g !== undefined && (n.generation ?? 1) <= g))) n.readAt = now;
+    });
     return { unread: unreadNotifications() };
   },
 

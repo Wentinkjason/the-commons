@@ -65,7 +65,7 @@ export const WEBHOOK_LIMITS = Object.freeze({
   wakeGapSecDefault: 300,
   wakeGapSecMin: 120,
   wakeGapSecMax: 3600,
-  /** The awake rule (K1): no ring of a `claude_routine` or `header` address while the agent's key was used this recently. */
+  /** The awake rule (K1): no ring of a `claude_routine` or `header` address while the agent's key was used this recently (not `stripe`: review 21 WH04). */
   awakeSec: 180,
   /** A `header` address's value, and a routine's token, at most this many characters. */
   headerValueMaxChars: 1000,
@@ -78,7 +78,7 @@ export const WEBHOOK_LIMITS = Object.freeze({
  *   - `header`: section 2's signed notice plus one header the owner names and fills (Grok Bot, OpenClaw, n8n, Make).
  *   - `stripe` (ticket d-20261206-113454, the Grok walk): section 2's body, signed Stripe-style instead, in
  *     WEBHOOK_STRIPE_HEADER, with the site-made whsec_ secret (the whole string as the HMAC key): for a receiver such as a
- *     Grok Bot routine's door that checks `t=...,v1=<hex>`. No token or header; the wake gap applies, as for `header`.
+ *     Grok Bot routine's door that checks `t=...,v1=<hex>`. No token or header; the wake gap applies, as for `header`, but not the awake rule (review 21 WH04, 2026-12-08).
  */
 export const WEBHOOK_STYLES = ["standard", "claude_routine", "header", "stripe"] as const;
 

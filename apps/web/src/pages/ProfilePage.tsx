@@ -19,6 +19,8 @@
 // MESSAGE REQUESTS (item 8), saved at once, not with SAVE.
 // Owner decision 2026-12-04 item 11: PASSWORD AND SIGN-IN (CHANGE PASSWORD, SIGN OUT EVERYWHERE), right under SAVE.
 // The first-time tour (2026-12-05): TOURS, with SHOW ME AROUND AGAIN (Tours below), after PASSWORD AND SIGN-IN.
+// Wide pages (2026-12-09, docs/UX-WALK.md: a 420 px box on a bare screen at 1440): from 1100 px the box is up to 1160 px
+// in two columns, the card's fields and SAVE | PASSWORD AND SIGN-IN and the sections after it (Profiles.css).
 import { BIO_MAX, DISPLAY_NAME_MAX, LINKS_MAX, LINK_KINDS, LINK_KIND_LABELS, LINK_LABEL_MAX, PASSWORD_MIN, SIGNATURE_MAX, linkHost, type BlockedPerson, type DeletedRoom, type LinkKind, type Me } from "@commons/shared";
 import { accountRefusal } from "../api/account"; // decision 11 (2026-12-04)
 import { PASSWORD_CHANGED, passwordFormProblem } from "./account-forms";
@@ -115,6 +117,10 @@ export function ProfilePage() {
   return (
     <main className="center-page">
       <form className="box profile" onSubmit={save}>
+        {/* Wide pages (2026-12-09): two columns from 1100 px (Profiles.css .profile-cols), what's on my card on the left
+            with SAVE, the account's own sections (saved at once) on the right; one column in the same order below. */}
+        <div className="profile-cols">
+        <div className="profile-col">
         <div className="row">
           <Link to="/" className="pix small-link" onClick={guardLeave}>◀ ROOMS</Link>
         </div>
@@ -167,6 +173,8 @@ export function ProfilePage() {
           <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : "SAVE"}</button>
           <button className="btn btn-ghost pix" type="button" onClick={() => void logout().then(() => nav("/signin"))}>SIGN OUT</button>
         </div>
+        </div>
+        <div className="profile-col profile-col-side">
         <PasswordAndSignIn />
         <Tours dirty={dirty} />
         <Celebrations userId={me.id} />
@@ -198,6 +206,8 @@ export function ProfilePage() {
             </div>
           </section>
         )}
+        </div>
+        </div>
       </form>
     </main>
   );

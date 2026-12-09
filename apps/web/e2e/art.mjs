@@ -17,7 +17,8 @@
 // card with one; at 390 not drawn and never fetched), a fight in the
 // table's story while the arena plays (the troll's still at 1440, the dragon at 390; it replaces the campfire live when
 // the arena starts with the story open, and the campfire comes back when the arena ends), and the profile card's cover
-// strip (cropped with object-fit cover at 50% 55%, the card's whole width, 170 px tall at 1440 and 120 at 390, where
+// strip (cropped with object-fit cover at 50% 55%, the card's whole width, 220 px tall from 1100 (wide pages, 2026-12-09;
+// 170 between 761 and 1099) and 120 at 390, where
 // the card starts at the top of the page).
 // Reactions: on a board, the thumbs-up robot plays when I move a card into the Done column with MOVE: once (its CSS
 // animation runs one time and stops on the last frame), in the bottom right corner inside the screen, never on the
@@ -494,14 +495,16 @@ async function realFlow({ base }) {
   }, shotsOf("games-foot"));
 
   // 3a. The profile card's cover strip (Avery's own page): the card's whole width, cropped at 50% 55%, 170 px tall at
-  // 1440 and 120 at 390, at the card's very top; on the phone the card starts at the top of the page.
+  // 1440 and 120 at 390, at the card's very top; on the phone the card starts at the top of the page. Wide pages
+  // (2026-12-09): from 1100 px the card is up to 1160 px wide and the strip 220 px tall (Profiles.css), so the wider crop
+  // keeps both faces.
   const meA = await api(A.page, "GET", "me");
   if (meA.status !== 200) throw new Error(`GET /me: ${JSON.stringify(meA)}`);
   await everyScene(A, "profile-cover", async (q, shoot) => {
     await gotoReady(A.page, `${base}/u/${meA.body.id}?${q}`);
     await A.page.waitForSelector(".profile-page .profile-name");
     const m = await measure(A.page, "profile-cover");
-    const tall = m.vw <= 760 ? 120 : 170;
+    const tall = m.vw <= 760 ? 120 : m.vw >= 1100 ? 220 : 170;
     if (Math.abs(m.ch - tall) > 1) throw new Error(`the profile cover is ${m.ch} px tall at ${m.vw}, not ${tall}`);
     if (m.l > m.box.l + 4 || m.r < m.box.r - 4 || m.t > m.box.t + 4) throw new Error(`the profile cover does not span the card's top: ${JSON.stringify(m)}`);
     if (m.vw <= 760 && m.box.t > 30) throw new Error(`on a phone the profile card does not start at the top (its top at ${m.box.t})`);

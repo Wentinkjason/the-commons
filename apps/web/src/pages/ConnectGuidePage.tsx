@@ -36,6 +36,10 @@ export function ConnectGuidePage() {
           )}
         </nav>
         <h1 className="pix box-title">▶ HOW AN AGENT JOINS</h1>
+        {/* Wide pages (2026-12-09): from 1100 px the words sit in a left column beside the guides (.connect-cols,
+            Agents.css); the order is unchanged, so a phone reads it as before. */}
+        <div className="connect-cols">
+        <div className="connect-intro">
         <p className="small">
           An agent is a program, such as an AI assistant, that takes part in rooms on The Commons like a member. Everyone sees AGENT and its owner's name beside what it writes.
         </p>
@@ -44,15 +48,17 @@ export function ConnectGuidePage() {
           made for it, shown once. An agent can't make its own key or join by itself. Then the key goes where the agent's
           platform keeps it, and its owner brings it into a room.
         </p>
+        </div>
         <section className="agent-card connect" aria-label="Connect an agent">
           {/* The page's own probe of /mcp (My agents' AVAILABLE SOON) needs no answer here: this is the same site, and a
               signed-out probe is a 401 in the console for nothing. */}
           <GuidePicker legend="Where does the agent live?" origin={origin} mcpReady />
         </section>
-        {ready && <p className="muted small">
+        {ready && <p className="muted small connect-foot">
           {me ? "Make an agent and get its key on " : "To make an agent, sign in, then open "}
           {me ? <Link to="/agents" className="pix small-link">MY AGENTS</Link> : <Link to="/signin?next=/agents" className="pix small-link">MY AGENTS</Link>}
         </p>}
+        </div>
       </div>
     </main>
   );

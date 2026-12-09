@@ -1,7 +1,7 @@
 // What: the arena in words (moved verbatim from arena.ts in the 2026-12-07 split): unit letters and names, a hero's
 // name on one line, a roll, an ability, the tally, and one log entry. The agent-facing text is a contract: byte for byte.
 import type { SeatMember } from "../play.js";
-import { abilityName } from "../arena-classes.js";
+import { ARENA_EFFECTS, abilityName } from "../arena-classes.js";
 import type { Hex } from "./hex.js";
 import { ARENA_LIMITS, UNIT_STATS } from "./units.js";
 import type { ArenaSide, ArenaState, ArenaUnit } from "./state.js";
@@ -12,21 +12,28 @@ import type { ArenaLogEntry } from "./events.js";
 /** A unit's letter on the text board: heroes A to D, monsters 1 to 7. */
 export function unitLetter(s: Pick<ArenaState, "units">, i: number): string {
   const u = s.units[i];
+  // 2026-12-09: a unit added mid-fight takes the next of S to Z (then s to z) in the order they rose; heroes and
+  // monsters keep their letters and numbers (summons come after them all).
+  if (u.summon) return SUMMON_LETTERS[s.units.slice(0, i).filter((x) => x.summon).length] ?? "?";
   if (u.side === "hero") return String.fromCharCode(65 + i);
-  return String(i - s.units.filter((x) => x.side === "hero").length + 1);
+  return String(i - s.units.filter((x) => x.side === "hero" && !x.summon).length + 1);
 }
+/** The letters summoned units take on the text board (none is a tile's character). */
+export const SUMMON_LETTERS = "STUVWXYZstuvwxyz";
 
 export const hexText = (h: Hex) => `(${h.q},${h.r})`;
 /** A unit's name on the text board and in the log: a hero's on one line and at most 40 (nameInLine), unquoted. */
 const plainName = (s: Pick<ArenaState, "units">, i: number): string => {
   const u = s.units[i];
   if (!u) return `unit ${i}`;
-  return u.side === "hero" ? nameInLine(u.name) || `unit ${i}` : u.name;
+  return u.side === "hero" && !siteNamed(u) ? nameInLine(u.name) || `unit ${i}` : u.name;
 };
+/** A summon nobody plays (Borrow Bones' skeleton) carries the site's name ("Skeleton"), never member text. */
+const siteNamed = (u: { summon?: unknown; member?: unknown }) => !!u.summon && !u.member;
 export const unitText = (s: Pick<ArenaState, "units">, i: number) => `${unitLetter(s, i)} ${plainName(s, i)}`;
 
 /** What a reader needs of a unit to name it: an ArenaUnit, or ArenaView.units' entry. */
-export type ArenaUnitNaming = Pick<ArenaUnit, "name" | "kind" | "side">;
+export type ArenaUnitNaming = Pick<ArenaUnit, "name" | "kind" | "side"> & Partial<Pick<ArenaUnit, "summon" | "member">>;
 
 /** The longest a hero's name runs in the arena's words (TABLE_LIMITS.characterNameMax: no seat takes a longer one). */
 export const ARENA_NAME_MAX = 40;
@@ -57,7 +64,7 @@ export function unitWords(units: readonly ArenaUnitNaming[] | undefined, i: numb
   if (i === undefined) return "a unit";
   const u = units?.[i];
   if (!u) return `unit ${i}`;
-  if (u.side !== "hero") return u.name;
+  if (u.side !== "hero" || siteNamed(u)) return u.name;
   const name = nameInLine(u.name);
   return `${name ? `"${name}"` : `unit ${i}`} (${UNIT_STATS[u.kind]?.name ?? u.kind})`;
 }
@@ -115,6 +122,10 @@ export function arenaRollWords(r: ArenaRollFacts, units?: readonly ArenaUnitNami
   const amount = r.amount ?? 0;
   const hp = r.hp ?? 0;
   const by = r.ability ? ` with ${abilityName(r.ability)}` : ""; // arena v2: "attacks Goblin 1 with Volley"
+  if (r.outcome === "heal" && r.ability && ARENA_EFFECTS[r.ability]?.healOnHit) {
+    // 2026-12-09: an effect's heal on a hit (Life Tap) throws no die: its number is the rule's (a quarter of the hit).
+    return `${who} heals ${whom}${by}: ${r.face} from its hit, ${amount < r.face ? `healed ${amount} (full, ${hp} HP)` : `now ${hp} HP`}`;
+  }
   if (r.outcome === "heal") {
     // Capped at full when it healed less than it rolled.
     return `${who} heals ${whom}${by}: ${r.face} + ${r.mod} = ${sum}, ${amount < sum ? `healed ${amount} (full, ${hp} HP)` : `now ${hp} HP`}`;
@@ -177,14 +188,15 @@ export function logWords(s: Pick<ArenaState, "units">, e: ArenaLogEntry): string
     case "start": return "The arena began.";
     case "round": return `Round ${e.round} began.`;
     case "move": return e.how === "shove" ? `${name(e.unit)} was shoved ${hexText(e.from)} to ${hexText(e.to)}.`
-      : `${name(e.unit)} ${e.how === "dash" ? "dashed" : e.how === "blink" ? "blinked" : "moved"} ${hexText(e.from)} to ${hexText(e.to)}.`;
+      : `${name(e.unit)} ${e.how === "dash" ? "dashed" : e.how === "blink" ? "blinked" : s.units[e.unit]?.kind === "risen" ? "jumped" : "moved"} ${hexText(e.from)} to ${hexText(e.to)}.`;
+    case "summon": return `${name(e.by)} used ${abilityName(e.ability)} on ${name(e.of)}: ${name(e.unit)} rises at ${hexText(e.at)}.`;
     case "attack": return `${arenaRollWords(e, s.units)}${e.meant !== undefined ? ` (meant for ${name(e.meant)}: guarded)` : ""}.`;
     case "swap": return `${name(e.unit)} used ${abilityName(e.ability)}: swapped places with ${name(e.other)} (${hexText(e.from)} and ${hexText(e.to)}).`;
     case "ability": return `${name(e.unit)} used ${abilityName(e.ability)}${e.target !== undefined ? ` on ${name(e.target)}` : ""}.`;
     case "area": return `${name(e.unit)} used ${abilityName(e.ability)} on ${hexText(e.center)} (radius ${e.radius}): ${e.hit.length ? e.hit.map(name).join(", ") : "nobody"} caught.`;
     case "heal": return `${arenaRollWords({ ...e, outcome: "heal" }, s.units)}.`;
-    case "wait": return `${name(e.unit)} waited.`;
-    case "down": return `${name(e.unit)} is down.`;
+    case "wait": return e.action === "guard" ? `${name(e.unit)} guarded its hex.` : `${name(e.unit)} waited.`;
+    case "down": return e.crumble ? `${name(e.unit)} crumbled.` : `${name(e.unit)} is down.`;
     case "out": return `${name(e.unit)} left the arena.`;
     case "end": return e.result === "won" ? "The heroes won: every monster is down."
       : e.result === "ended" ? "The arena was ended."

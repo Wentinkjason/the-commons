@@ -11,7 +11,13 @@ import { ARENA_HEROES, HERO_CLASSES, type HeroKind } from "../arena-classes.js";
 /** The monsters by role; 2026-12-05 the arena contest's three new kinds (each its map's): walker, hookman, cinder. */
 export const ARENA_MONSTERS = ["goblin", "ogre", "archer", "walker", "hookman", "cinder"] as const;
 export type MonsterKind = (typeof ARENA_MONSTERS)[number];
-export type ArenaUnitKind = HeroKind | MonsterKind;
+/**
+ * 2026-12-09 (the Necromancer): the kinds a unit added mid-fight can be, never a seat's pick nor a roster's: Borrow
+ * Bones' skeleton (stationary, its caster's turns drive it) and Raise Ally's risen skeleton (a fallen hero's player plays it).
+ */
+export const ARENA_SUMMONS = ["skeleton", "risen"] as const;
+export type SummonKind = (typeof ARENA_SUMMONS)[number];
+export type ArenaUnitKind = HeroKind | MonsterKind | SummonKind;
 export const isHeroKind = (v: unknown): v is HeroKind => typeof v === "string" && (ARENA_HEROES as readonly string[]).includes(v);
 
 export interface UnitStats {
@@ -35,6 +41,13 @@ export interface UnitStats {
    * behind it (backHex: the hex opposite the way the monster faces).
    */
   backstab?: number;
+  /**
+   * 2026-12-09, a kind with no class entry (the summons): its basic attack's name and log id ("Claw", "claw"), and its
+   * move's name ("Jump"); a hero's come from its class (HeroClass.attackName, attackAction).
+   */
+  attackName?: string;
+  attackAction?: string;
+  moveName?: string;
 }
 
 export const UNIT_STATS: Readonly<Record<ArenaUnitKind, UnitStats>> = Object.freeze({
@@ -49,6 +62,10 @@ export const UNIT_STATS: Readonly<Record<ArenaUnitKind, UnitStats>> = Object.fre
   walker: { name: "Lost Walker", role: "no armour, hits hard, never stops walking", hp: 11, speed: 3, defense: 10, attack: 4, damage: 4, reach: 1, init: -1 },
   hookman: { name: "Hookman", role: "a crane hook on a pole: reaches 2 hexes with sight, over a pit's lip", hp: 8, speed: 3, defense: 11, attack: 3, damage: 3, reach: 2, init: 1 },
   cinder: { name: "Cinder", role: "a small fire elemental: slow, hits hard", hp: 10, speed: 2, defense: 12, attack: 4, damage: 3, reach: 1, init: -1 },
+  // The Necromancer's summons (2026-12-09; Scout's design, the owner's Raise Ally). Speed 0: Borrow Bones' skeleton never walks.
+  // The risen skeleton's HP 6 (the brief's 4): Ren's balance pass, 12/9 (it lasted about one turn at 4).
+  skeleton: { name: "Skeleton", role: "raised bones: stands its hex, claws a foe next to it on its raiser's turns, then crumbles", hp: 1, speed: 0, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw" },
+  risen: { name: "Risen Skeleton", role: "a fallen hero's bones, its own player's to play: Jump and Claw only", hp: 6, speed: 3, defense: 11, attack: 3, damage: 2, reach: 1, init: 0, attackName: "Claw", attackAction: "claw", moveName: "Jump" },
 });
 
 /** Arena v2 (2026-12-06, the owner: "I need to expand it to five players"): 5 heroes, so up to 9 monsters. */

@@ -15,6 +15,7 @@ import {
   ARENA_COLOURS, ARENA_MAPS, ARENA_SPRITES, PALETTE, SPRITE_SIZE, UNIT_STATS, hexKey, isActive, mapHexes,
   type ArenaLegal, type ArenaView,
 } from "@commons/shared";
+import { statusLooks } from "./arena-anim";
 import { HEX_MIN, TILE_FILL, hexCenter, hexCorners, hexSizeFor, mapBox, unitLabel, type PlayerName } from "./arena-model";
 
 /** A sprite's rows as rects (horizontal runs merged), inside a 16x16 box. */
@@ -58,9 +59,19 @@ export interface HexMapProps {
   onInspect?: (unit: number | undefined, x: number, y: number, how: "hover" | "tap") => void;
   /** A unit just hit: its token flashes once (FLAT only, never under reduced motion). */
   flash?: number;
+  /** 2026-12-09: a unit just raised (a Necromancer's skeleton): a red ring flashes on its hex and its token fades in. */
+  raising?: number;
+  /** Under REDUCE MOTION: no fade, the ring drawn still for its one beat. */
+  raiseStill?: boolean;
+  /**
+   * 2026-12-09 (the owner: the board "scaled for a phone" on a computer): the height FLAT may fill (arena/ArenaBoard.tsx:
+   * most of the window, as the 3D board's box, or the screen less the tools in FULL SCREEN). Given, the hexes grow with
+   * the box past HEX_MAX to fit both ways (arena-model.ts hexSizeFor); not given (the 3D board's hidden twin), as before.
+   */
+  fitHeight?: number;
 }
 
-export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash }: HexMapProps) {
+export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash, raising, raiseStill, fitHeight }: HexMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -73,7 +84,7 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
     return () => ro.disconnect();
   }, []);
   const touch = typeof matchMedia === "function" && (matchMedia("(pointer: coarse)").matches || matchMedia("(max-width: 760px)").matches);
-  const size = width ? hexSizeFor(arena.map, width, touch) : HEX_MIN;
+  const size = width ? hexSizeFor(arena.map, width, touch, fitHeight) : HEX_MIN;
   const { width: w, height: h, x0, y0 } = mapBox(arena.map, size);
   const map = ARENA_MAPS[arena.map];
   const tiles = useMemo(() => mapHexes(map), [map]);
@@ -143,7 +154,7 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
           const act = () => !busy && onTarget?.(i);
           return (
             <g
-              key={`u${i}`} className={`token side-${u.side}${i === now ? " now" : ""}${isTarget ? " target" : ""}${flash === i ? " flash" : ""}`}
+              key={`u${i}`} className={`token side-${u.side}${i === now ? " now" : ""}${isTarget ? " target" : ""}${flash === i ? " flash" : ""}${raising === i && !raiseStill ? " raising" : ""}`}
               data-unit={i} data-hex={hexKey(u)}
               {...(onInspect ? {
                 onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === "mouse") onInspect(i, e.clientX, e.clientY, "hover"); },
@@ -156,7 +167,9 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
             >
               {/* The whole hex is the tap target (45 px across at the smallest size), the ring drawn inside it. */}
               {isTarget && <polygon points={hexCorners(c.x, c.y, size - 0.5)} className="token-hit" />}
+              {raising === i && <circle cx={c.x} cy={c.y} r={size * 0.7} className={`raise-ring${raiseStill ? " still" : ""}`} />}
               <polygon points={hexCorners(c.x, c.y, size - 4)} className="token-ring" stroke={PALETTE[ARENA_COLOURS[u.kind]].hex} />
+              {statusLooks(u).lifetap && <ellipse cx={c.x} cy={c.y + size * 0.5} rx={size * 0.42} ry={size * 0.12} className="lifetap-glow" data-lifetap />}
               <svg x={c.x - s / 2} y={c.y - s / 2 - size * 0.08} width={s} height={s} viewBox="0 0 16 16" shapeRendering="crispEdges">
                 <SpriteRects rows={ARENA_SPRITES[u.kind]} />
               </svg>

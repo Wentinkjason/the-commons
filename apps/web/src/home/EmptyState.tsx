@@ -23,7 +23,7 @@ import "./Home.css";
 
 export type EmptyArt = "empty-no-notifications" | "empty-no-agents";
 /** The registry's places an empty state can show. */
-export type EmptyPlace = Extract<Place, "empty-home" | "empty-room" | "empty-tables" | "empty-table" | "empty-fight">;
+export type EmptyPlace = Extract<Place, "empty-home" | "empty-room" | "empty-tables" | "empty-table" | "empty-fight" | "empty-forum">;
 
 export function EmptyState({ art, place, title, titleClass, children, size = "normal", lazy = false }: {
   /** One fixed drawing (the bell, My agents) ... */
