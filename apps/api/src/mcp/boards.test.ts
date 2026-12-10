@@ -293,7 +293,8 @@ describe("X1 board tools: the same as REST", () => {
       ["create", createdRest, createdMcp, ["card.created", "message.created"]],
       ["move", movedRest, movedMcp, ["card.updated", "message.created"]],
       ["take", takenRest, takenMcp, ["card.updated", "message.created"]],
-      ["comment", saidRest, saidMcp, ["comment.created", "card.updated", "notification.created"]],
+      // Beta card #8 (2026-12-10): a comment puts its card.commented line in the room too.
+      ["comment", saidRest, saidMcp, ["comment.created", "card.updated", "notification.created", "message.created"]],
     ] as const) {
       expect(shape(m.answer), what).toEqual(shape(r.answer));
       expect(events(r.frames), what).toEqual(want);
@@ -318,7 +319,8 @@ describe("X1 board tools: the same as REST", () => {
     expect(rx.events.map((e) => e.kind)).toEqual(["card.created", "card.moved", "card.assigned"]);
     expect(rx.audits.map((r) => r.action)).toEqual(["card.create", "card.move", "card.assign", "comment.create"]);
     expect(rx.notifications.map((r) => [r.kind, r.userId])).toEqual([["card.mention", w.p.id]]);
-    expect(rx.lines.map((r) => (r.system as { kind: string }).kind)).toEqual(["card.created", "card.moved", "card.assigned"]);
+    // Beta card #8 (2026-12-10): the comment's card.commented line too.
+    expect(rx.lines.map((r) => (r.system as { kind: string }).kind)).toEqual(["card.created", "card.moved", "card.assigned", "card.commented"]);
     expect(rx.assignees.map((r) => r.memberId)).toEqual([w.a.agent.id]);
     for (const k of Object.keys(rx) as (keyof typeof rx)[]) expect(shape(ry[k]), k).toEqual(shape(rx[k]));
     // Every audit row of the MCP twin is the agent's, with the room and the address, as REST's.

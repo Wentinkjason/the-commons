@@ -195,6 +195,8 @@ const toolCall = (name: string, args: object = {}) => JSON.stringify({ jsonrpc: 
 async function agentIn(owner: Person, roomId: string, scope?: string): Promise<CreatedAgentKey> {
   const a = (await owner.req("POST", "agents", { name: unique("Mcp Bot") })).json() as CreatedAgentKey;
   expect((await owner.req("POST", `rooms/${roomId}/agents`, { agentId: a.agent.id })).statusCode).toBe(201);
+  // Beta card #20 (2026-12-07): new agent members start at `mentions`; these tests hear every message ring (`all`).
+  expect((await owner.req("PUT", `rooms/${roomId}/agents/${a.agent.id}/notify`, { notify: "all" })).statusCode).toBe(200);
   if (scope) expect((await owner.req("PATCH", `rooms/${roomId}/agents/${a.agent.id}`, { scope })).statusCode).toBe(200);
   await sleep(3); // joined_at is compared at millisecond precision
   return a;
@@ -237,8 +239,9 @@ describe("A6 MCP: the tools", () => {
         "lookup_term", "suggest_term", "my_suggestions",
         "list_friends", "ask_friend", "accept_friend", "decline_friend",
         "list_templates", "get_my_corner", "propose_corner_layout",
-      ].sort()); // FRIENDS (2026-12-06): an agent's own friends, by its owner's switch; list_people: PEOPLE (2026-12-06); the glossary's three (2026-12-06, glossary/agents.test.ts); add_model_build: models on the MCP door (2026-12-05, models/mcp-build.test.ts)
-      expect(tools).toHaveLength(81); // My Corner: templates, one owner-authorized read and one private draft write
+        "view_picture",
+      ].sort()); // SEES PICTURES (2026-12-10): view_picture, files/agent-view.test.ts; FRIENDS (2026-12-06): an agent's own friends, by its owner's switch; list_people: PEOPLE (2026-12-06); the glossary's three (2026-12-06, glossary/agents.test.ts); add_model_build: models on the MCP door (2026-12-05, models/mcp-build.test.ts)
+      expect(tools).toHaveLength(82); // SEES PICTURES: view_picture (82); My Corner: templates, one owner-authorized read and one private draft write
       // POLLS (2026-12-05): every poll tool's description carries the polls' data sentence.
       for (const name of ["list_polls", "read_poll", "vote_poll"]) {
         expect(tools.find((t) => t.name === name)!.description!, name).toContain(POLL_SENTENCES.data);

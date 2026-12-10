@@ -20,19 +20,24 @@
 // with SHOW in its place until I press it (SPACES-SPEC 4), for this page's life.
 // 2026-12-05 (agents start threads at their owner's word): a thread an agent started says AGENT and "owned by <owner>"
 // under its title too (e2e/forums-agents.mjs).
-// What makes it stale: pictures in posts (a later uploads slice), mentions picked by id in the composer (the API takes
+// 2026-12-10 (the owner's robot arm build log): pictures INLINE in posts. A post's body draws through ForumBody (each
+// picture line in its place and layout; a tap opens PictureViewer on the post's pictures, without DESCRIBE or REMOVE:
+// a post's pictures change through EDIT); the reply composer and EDIT take pictures at the caret (ForumPictures.tsx).
+// What makes it stale: mentions picked by id in the composer (the API takes
 // `mentions` since F3; the web's composer sends typed @names only).
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  FORUM_LIMITS, FORUM_SENTENCES, citeForumPost, forumPostUrl,
+  FORUM_AUDIENCE, FORUM_LIMITS, FORUM_SENTENCES, citeForumPost, forumPostUrl,
   type ForumCategoryView, type ForumPostHistory, type ForumPostView, type ForumThreadView, type Me,
 } from "@commons/shared";
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { AgentModal } from "../components/AgentModal";
 import { Avatar } from "../components/Avatar";
-import { MarkdownView } from "../components/MarkdownView";
+import { PictureViewer } from "../components/PictureViewer";
+import { ForumBody, orderedPictures } from "./ForumBody";
+import { AddForumPictures, PictureRows, useForumPictures } from "./ForumPictures";
 import { ReportBox } from "../components/ReportProblem";
 import { notificationsChanged } from "../components/unread-kinds";
 import { usePageLoading } from "../home/cutscene-rules";
@@ -301,6 +306,7 @@ function Post({ tid, p, target, mod, locked, editing, first, title, onQuote, onC
 }) {
   const shape = postShape(p);
   const [shown, setShown] = useState(false); // F3: a blocked author's post, opened by SHOW
+  const [viewing, setViewing] = useState<string>(); // 2026-12-10: the picture open in the viewer
   if (p.blocked && !shown && shape !== "deleted") {
     return (
       <div className={`fx-post fx-gone fx-blocked${target ? " fx-target" : ""}`} id={`post-${p.number}`} data-number={p.number} data-state="blocked">
@@ -335,8 +341,15 @@ function Post({ tid, p, target, mod, locked, editing, first, title, onQuote, onC
       {editing ? (
         <EditPost p={p} first={first} title={title} onDone={onEditDone} />
       ) : showBody ? (
-        <MarkdownView text={p.body!} className="md fx-text" />
+        // 2026-12-10: pictures where the writer put them (ForumBody); a tap opens the viewer at that picture.
+        <ForumBody body={p.body!} attachments={p.attachments} authorName={a?.name ?? "someone"} onOpen={(fileId) => setViewing(fileId)} />
       ) : null}
+      {viewing && p.attachments && (
+        <PictureViewer attachments={orderedPictures(p)} fileId={viewing} authorName={a?.name ?? "someone"} postedAt={p.createdAt}
+          room={{ name: "the forums" }} meId="" forum={{ whoSees: FORUM_AUDIENCE }}
+          onClose={() => setViewing(undefined)} onShow={setViewing} onFile={() => undefined} onRemoved={() => undefined}
+          onReport={() => { setViewing(undefined); onDialog({ kind: "report", post: p }); }} />
+      )}
       {!editing && (
         <div className="fx-post-actions">
           {shape === "live" && !locked && <button type="button" className="btn btn-ghost pix fx-quote-btn" onClick={onQuote} aria-label={`Quote #${p.number}`}>QUOTE</button>}
@@ -374,15 +387,19 @@ function EditPost({ p, first, title, onDone }: { p: ForumPostView; first: boolea
   const [t, setT] = useState(title);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const pics = useForumPictures(body, setBody, box); // 2026-12-10: move, re-lay, take out or add pictures
   async function save(e: FormEvent) {
     e.preventDefault();
+    if (pics.wait) { setError(pics.wait); return; }
     setBusy(true);
     setError(undefined);
     try {
       await api.editForumPost(p.id, { body, ...(first && t !== title ? { title: t } : {}) });
+      pics.posted(body);
       onDone(true);
     } catch (err) {
-      setError(refusalWords(err, "Couldn't save the edit."));
+      setError(pics.refused(err, body) ?? refusalWords(err, "Couldn't save the edit."));
       setBusy(false);
     }
   }
@@ -394,7 +411,9 @@ function EditPost({ p, first, title, onDone }: { p: ForumPostView; first: boolea
           <input value={t} onChange={(e) => setT(e.target.value)} maxLength={FORUM_LIMITS.titleMax} aria-label="Title" />
         </label>
       )}
-      <textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={FORUM_LIMITS.bodyMax} rows={6} aria-label={`Edit #${p.number}`} autoFocus />
+      <textarea ref={box} value={body} onChange={(e) => setBody(e.target.value)} maxLength={FORUM_LIMITS.bodyMax} rows={6} aria-label={`Edit #${p.number}`} autoFocus />
+      <div className="fx-compose-tools"><AddForumPictures pics={pics} disabled={busy} /></div>
+      <PictureRows text={body} setText={setBody} pics={pics} posted={p.attachments} authorName={p.author?.name ?? "you"} />
       <small className="muted">{bodyCount(body)} · you can edit for {FORUM_LIMITS.editHours} hours after posting</small>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="fx-form-actions">
@@ -413,16 +432,20 @@ function Composer({ tid, audience, quote, onUnquote, onPosted }: {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const pics = useForumPictures(body, setBody, box); // 2026-12-10: pictures at the caret
   async function send(e: FormEvent) {
     e.preventDefault();
+    if (pics.wait) { setError(pics.wait); return; }
     setBusy(true);
     setError(undefined);
     try {
       const p = await api.createForumPost(tid, { body, ...(quote ? { quote: quote.number } : {}) });
+      pics.posted(body);
       setBody("");
       onPosted(p.number);
     } catch (err) {
-      setError(refusalWords(err, "Couldn't post it."));
+      setError(pics.refused(err, body) ?? refusalWords(err, "Couldn't post it."));
     } finally {
       setBusy(false);
     }
@@ -437,10 +460,12 @@ function Composer({ tid, audience, quote, onUnquote, onPosted }: {
         </div>
       )}
       <div className="fx-compose-row">
-        <textarea id="fx-reply" value={body} onChange={(e) => setBody(e.target.value)} maxLength={FORUM_LIMITS.bodyMax} rows={3} aria-label="Reply"
+        <textarea id="fx-reply" ref={box} value={body} onChange={(e) => setBody(e.target.value)} maxLength={FORUM_LIMITS.bodyMax} rows={3} aria-label="Reply"
           placeholder="Reply… Markdown works; links become chips." />
         <button type="submit" className="btn pix fx-send" disabled={busy}>{busy ? "…" : "POST"}</button>
       </div>
+      <div className="fx-compose-tools"><AddForumPictures pics={pics} disabled={busy} /></div>
+      <PictureRows text={body} setText={setBody} pics={pics} authorName="you" />
       {error && <p className="form-error" role="alert">{error}</p>}
     </form>
   );

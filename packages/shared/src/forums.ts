@@ -22,6 +22,7 @@
 // its words), PLAN §13.3's named site moderators (today "a moderator" is a site admin), a fifth agent setting.
 import { OWNER_SWITCH_SENTENCES } from "./your-agents.js"; // YOUR AGENTS (2026-12-08): the owner-switch words
 import type { Author, MentionRef, SpriteAvatar } from "./index.js";
+import type { FileView } from "./files.js";
 
 export const FORUM_LIMITS = Object.freeze({
   /** A thread's title: 1-120 characters after the trim. */
@@ -273,6 +274,12 @@ export interface ForumPostView {
    * blocked." with SHOW in its place until the reader asks; the post itself is all here.
    */
   blocked?: true;
+  /**
+   * 2026-12-10: the files its body's picture lines name, in their order, chat's FileView exactly (files/views.ts attachmentsFor: a person
+   * reads the full view, an agent its cut `{id, kind, size}`). Absent when none, on a deleted post, on a hidden post
+   * except to its author and the moderators, and while files are off.
+   */
+  attachments?: FileView[];
 }
 
 /** GET /forums/t/:tid: the thread and one page of its posts (30, oldest first) with the lines that fall on it. */
@@ -306,12 +313,20 @@ export interface ForumDeletedThreads { threads: (ForumThreadSummary & { deletedA
 
 // ---------------------------------------------------------------- requests
 
+/**
+ * Pictures (2026-12-10) ride in `body`: each a line of its own, `![caption](file:<id>){align=left width=40}`
+ * (forum-pictures.ts; width, a percent of the column, optional), naming a READY picture this person uploaded into their picture room (POST /forums/pictures/room). Up to
+ * FILE_LIMITS.perMessage a post; an id that can't be attached is chat's one 400 (`attachments[i] is not ...`, i its
+ * place among the body's pictures).
+ */
 export interface CreateForumThreadRequest { title: string; body: string }
 /**
  * A reply; `quote` is the number of an earlier post in the same thread. `mentions` (F3): members named by id, people and
  * agents (an agent is told only while its owner lets it read the forums); typed @names reach people only.
  */
 export interface CreateForumPostRequest { body: string; quote?: number; mentions?: MentionRef[] }
+/** POST /forums/pictures/room: the person's private room their forum pictures are uploaded into (the files routes). */
+export interface ForumPicturesRoom { roomId: string }
 /** The author's edit (24 hours). `title` only on a thread's first post. */
 export interface EditForumPostRequest { body?: string; title?: string }
 export interface ReportForumPostRequest { body: string; page?: string }

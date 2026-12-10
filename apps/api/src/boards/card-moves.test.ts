@@ -178,18 +178,24 @@ describe("B4a: where a card lands and what a move writes", () => {
     expect(reorder.data).toEqual({ fromColumnId: doing.id, toColumnId: doing.id });
     expect((await linesOf(roomId)).filter((l) => (l.system as any).cardId === c1.id && (l.system as any).kind === "card.moved")).toHaveLength(1);
 
-    // The skip rule (B3a's): the same actor and card within 60 s posts no second line; later it does. The history is whole.
+    // The skip rule (B3a's; per kind and, for a move, per column since beta card #8, 2026-12-10): the same actor, card
+    // and column within 60 s posts no second line; another column does; later the same column does. The history is whole.
     t += 61_000;
     ok(await move(a, c2.id, { columnId: done.id }));
     t += 10_000;
-    ok(await move(a, c2.id, { columnId: todo.id }));
+    ok(await move(a, c2.id, { columnId: todo.id })); // another column: its own line
     const c2Lines = async () => (await linesOf(roomId)).filter((l) => (l.system as any).cardId === c2.id && l.authorId === a.id);
-    expect(await c2Lines()).toHaveLength(1);
-    t += 61_000;
-    ok(await move(a, c2.id, { columnId: done.id }));
     expect(await c2Lines()).toHaveLength(2);
-    expect(await movedRows(c2.id)).toHaveLength(4);
-    for (const l of await linesOf(roomId)) expect(l.body).toMatch(/^(board created|card #\d+ (created|moved))$/);
+    t += 10_000;
+    ok(await move(a, c2.id, { columnId: done.id })); // to Done again within 60 s of that line: skipped
+    expect(await c2Lines()).toHaveLength(2);
+    t += 61_000;
+    ok(await move(a, c2.id, { columnId: todo.id }));
+    t += 1_000;
+    ok(await move(a, c2.id, { columnId: done.id }));
+    expect(await c2Lines()).toHaveLength(4);
+    expect(await movedRows(c2.id)).toHaveLength(6);
+    for (const l of await linesOf(roomId)) expect(l.body).toMatch(/^(board created|card #\d+ (created|moved|edited))$/);
   });
 
   it("a stale hint is not an error: a card that left, an unknown id, an archived card or the mover itself land it at the end", async () => {

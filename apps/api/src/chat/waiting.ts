@@ -3,8 +3,9 @@
 // whether the cap cut off an actual disagreement or a string of "good point" replies).
 //   - postRoomWaiting: the FIRST refused agent post of a room's chat run (core/limits.ts waitingTrip, thrown by
 //     AgentLimits.write once per run) puts ONE stored system line in the room, kind `agents.waiting` with `count` the
-//     room's number: "Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk
-//     again." (packages/shared roomWaitingWords). postMessage (chat/service.ts) calls it, then answers the 429 as before.
+//     room's number: "An agent is waiting for a person: it made 15 posts in a row. Any person's message lets it talk
+//     again." (packages/shared roomWaitingWords). Since beta card #21 (2026-12-07) each agent has its own run, so each
+//     agent's trip puts its own line (authored by it), and its audit row lists that agent's posts only. postMessage (chat/service.ts) calls it, then answers the 429 as before.
 //   - postCardWaiting: the same for a card's comment run (boards/comments.ts, once per run): kind `card.waiting`, naming
 //     the card (board, card, its number) and the room's card number; the card's comments page carries the line while it
 //     stands (cardWaiting below: "...4 agent comments in a row on this card...").
@@ -55,8 +56,9 @@ export async function postRoomWaiting(ctx: Ctx, actor: Actor, roomId: string, in
       // lock, under which the rows are read, so a second refusal waits and then finds this line standing.
       const found = await lockLineParties(tx, roomId, actor, []);
       await takeMessageOrder(tx);
-      if (await waitingLineStands(tx, roomId)) return null;
-      const run = await trailingAgentRun(tx, roomId, ROOM_RUNS.postsInARow.max);
+      // Beta card #21 (2026-12-07): the run and its line are the refused agent's own.
+      if (await waitingLineStands(tx, roomId, actor.id)) return null;
+      const run = await trailingAgentRun(tx, roomId, ROOM_RUNS.postsInARow.max, actor.id);
       if (!run.length) return null; // a person posted meanwhile: the run is over, nothing waits
       // Review card #3 (Juno): the run as it stood, never the room's number lowered under it. The limiter's count, or
       // the committed rows when they say more (a restart seeds only as far back as the room's number).

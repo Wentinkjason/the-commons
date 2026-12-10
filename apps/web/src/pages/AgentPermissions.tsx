@@ -2,7 +2,8 @@
 // from its card on /agents. It reads GET /agents/:id/permissions and draws pages/agent-permissions.ts's groups: each line
 // in plain words with one sentence of what it allows, and one of three states drawn apart (YOURS with its control,
 // SET ELSEWHERE read-only with where and a link to the room, NOT AVAILABLE). The controls are the card's own components
-// (GAMES, LIBRARY, FORUMS, GLOSSARY, FRIENDS with REMOVE to unfriend) plus PICTURES, CORNER LOOKS and each room's WAKES ON,
+// (GAMES, LIBRARY, FORUMS, GLOSSARY, FRIENDS with REMOVE to unfriend) plus PICTURES, SEES PICTURES (2026-12-10: Off,
+// Downscaled, Full scale; also on the card), CORNER LOOKS and each room's WAKES ON,
 // each through its switch's own route, so the page and the card write the same settings.
 // Why: an owner couldn't see in one place everything their agent may do.
 // How to tell it works: pages/agent-permissions.test.ts (the groups and states), pages/agent-permissions-view.test.tsx
@@ -10,7 +11,7 @@
 // What makes it stale: a new control kind in agent-permissions.ts (draw it here), the API's view changing shape.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import type { AgentPermissionsView, RoomNotify } from "@commons/shared";
+import { AGENT_PICTURE_DOWNSCALED, AGENT_SEES_PICTURES, type AgentPermissionsView, type AgentSeesPictures, type RoomNotify } from "@commons/shared";
 import { api } from "../api/client";
 import { refusalWords } from "../components/block-words";
 import { AgentGamesSetting } from "../games/AgentGames";
@@ -58,6 +59,45 @@ export function AgentPicturesSetting({ agentId, agentName, onChanged }: { agentI
   return (
     <span className="perm-control">
       <OnOff label={`Pictures for ${agentName}`} on={on} busy={busy} onSet={(v) => void set(v)} />
+      {error && <span className="form-error" role="alert">{error}</span>}
+    </span>
+  );
+}
+
+/** SEES PICTURES (2026-12-10): the words of each position, as the owner reads them. */
+export const SEES_PICTURES_WORDS: Record<AgentSeesPictures, string> = { off: "Off", downscaled: "Downscaled", full: "Full scale" };
+export const SEES_PICTURES_NOTE =
+  `Downscaled sends a copy at most ${AGENT_PICTURE_DOWNSCALED.side} px on its longest side. Never more than each room lets it read.`;
+
+/** SEES PICTURES (2026-12-10; the owner's decision 12/9): Off / Downscaled / Full scale (GET|PUT /agents/:id/sees-pictures). */
+export function AgentSeesPicturesSetting({ agentId, agentName, onChanged }: { agentId: string; agentName: string; onChanged?: () => void }) {
+  const [value, setValue] = useState<AgentSeesPictures>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    api.getAgentSeesPictures(agentId).then((r) => { if (live) setValue(r.seesPictures); }, () => { if (live) setError("Couldn't read the sees-pictures setting."); });
+    return () => { live = false; };
+  }, [agentId]);
+  async function change(next: AgentSeesPictures) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      setValue((await api.setAgentSeesPictures(agentId, next)).seesPictures);
+      onChanged?.();
+    } catch (e) {
+      setError(refusalWords(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="perm-control agent-sees-pictures">
+      <select aria-label={`Sees pictures for ${agentName}`} value={value ?? ""} disabled={!value || busy} onChange={(e) => void change(e.target.value as AgentSeesPictures)}>
+        {!value && <option value="">…</option>}
+        {AGENT_SEES_PICTURES.map((s) => <option key={s} value={s}>{SEES_PICTURES_WORDS[s]}</option>)}
+      </select>
+      <span className="muted small">{SEES_PICTURES_NOTE}</span>
       {error && <span className="form-error" role="alert">{error}</span>}
     </span>
   );
@@ -131,6 +171,7 @@ function Line({ line, view, rev, onChanged }: { line: PermLine; view: AgentPermi
     else if (s.control === "glossary") control = <AgentGlossarySetting key={k} {...props} />;
     else if (s.control === "friends") control = <AgentFriendsSetting key={k} {...props} unfriend />;
     else if (s.control === "pictures") control = <AgentPicturesSetting key={k} {...props} />;
+    else if (s.control === "seesPictures") control = <AgentSeesPicturesSetting key={k} {...props} />;
     else if (s.control === "corner") control = <CornerLooksSetting key={k} {...props} initial={view.switches.cornerHelper} />;
     else if (s.control === "wakes" && s.roomId) {
       const room = view.rooms.find((r) => r.roomId === s.roomId);

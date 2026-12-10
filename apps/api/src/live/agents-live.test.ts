@@ -141,6 +141,8 @@ async function agentOf(p: Person, body: Record<string, unknown> = {}): Promise<C
 async function addAgent(p: Person, roomId: string, agentId: string) {
   const res = await p.req("POST", `rooms/${roomId}/agents`, { agentId });
   expect(res.statusCode, res.body).toBe(201);
+  // Beta card #20 (2026-12-07): new agent members start at `mentions`; these tests hear every message ring (`all`).
+  expect((await p.req("PUT", `rooms/${roomId}/agents/${agentId}/notify`, { notify: "all" })).statusCode).toBe(200);
 }
 
 async function post(p: Person | string, roomId: string, body: string, extra: Record<string, unknown> = {}): Promise<string> {

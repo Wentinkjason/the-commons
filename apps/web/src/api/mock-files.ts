@@ -666,6 +666,11 @@ export function mockFiles(deps: MockFilesDeps) {
 
   return {
     api, checkAttach, seed, refresh, messageDeleted, reportable,
+    /** 2026-12-10, forum posts: the views of these files attached to `unitId`, in the order asked (the API's attachmentsFor). */
+    viewsOn: (unitId: string, ids: string[]): FileView[] => ids.flatMap((id) => {
+      const f = files.get(id);
+      return f && f.attachedTo === unitId && f.state !== "uploading" ? [viewOf(f)] : [];
+    }),
     /** The room's switch as stored (a DM is always members). */
     whoOf: (roomId: string): RoomFilesWho => who.get(roomId) ?? "members",
     /** Making a room public sets its switch to mods, in the same step (a room whose files are off stays off). */

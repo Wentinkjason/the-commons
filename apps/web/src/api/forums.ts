@@ -13,7 +13,7 @@ import type {
   CreateForumCategoryRequest, CreateForumPostRequest, CreateForumThreadRequest, EditForumPostRequest, ForumCategoriesPage,
   ForumCategoryThreads, ForumCategoryView, ForumDeletedThreads, ForumPostHistory, ForumPostView, ForumSearchPage,
   ForumThreadSummary, ForumThreadView, HideForumPostRequest, ModForumThreadRequest, ReportForumPostRequest, SentReport,
-  UpdateForumCategoryRequest, AgentForumAccess, AgentForumsView,
+  UpdateForumCategoryRequest, AgentForumAccess, AgentForumsView, ForumPicturesRoom,
 } from "@commons/shared";
 import { ApiRequestError } from "./errors";
 
@@ -23,6 +23,8 @@ export interface ForumsApi {
   listForumCategories(): Promise<ForumCategoriesPage>;
   forumCategory(slug: string, cursor?: string): Promise<ForumCategoryThreads>;
   createForumThread(slug: string, req: CreateForumThreadRequest): Promise<ForumThreadView>;
+  /** 2026-12-10: the room my forum pictures are uploaded into (the files routes take it as any room); files off: 404. */
+  forumPicturesRoom(): Promise<ForumPicturesRoom>;
   /** `page` (1 first), or `post`: the page that holds that number. */
   getForumThread(tid: string, at?: { page?: number; post?: number }): Promise<ForumThreadView>;
   createForumPost(tid: string, req: CreateForumPostRequest): Promise<ForumPostView>;
@@ -93,6 +95,7 @@ export function httpForums(base: string, fetchFn?: typeof fetch): ForumsApi {
     listForumCategories: () => req("GET", "/forums"),
     forumCategory: (slug, cursor) => req("GET", `/forums/c/${enc(slug)}${cursor ? `?cursor=${enc(cursor)}` : ""}`),
     createForumThread: (slug, body) => req("POST", `/forums/c/${enc(slug)}/threads`, body),
+    forumPicturesRoom: () => req("POST", "/forums/pictures/room", {}),
     getForumThread: (tid, at) => req("GET", `/forums/t/${enc(tid)}${threadQuery(at)}`),
     createForumPost: (tid, body) => req("POST", `/forums/t/${enc(tid)}/posts`, body),
     editForumPost: (id, body) => req("PATCH", `/forums/posts/${enc(id)}`, body),

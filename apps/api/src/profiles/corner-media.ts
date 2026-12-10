@@ -61,7 +61,21 @@ const viewOf = (r: FileRow): CornerImageView => ({
 export async function startCornerUpload(ctx: Ctx, actor: Actor, raw: unknown, meta: RequestMeta) {
   const rt = cornerFiles(ctx);
   person(actor);
-  const roomId = await ctx.db.transaction(async (tx) => {
+  const roomId = await pictureStorageRoom(ctx, actor, meta);
+  return startUpload(ctx, rt, actor, roomId, raw, meta);
+}
+
+/** A person's own registered picture storage room (no write; undefined when there is none or it isn't intact). */
+export const ownStorageRoom = (db: Db | Tx, ownerId: string): Promise<string | undefined> => stagingRoom(db, ownerId);
+
+/**
+ * The person's private picture storage room, made on first use (audit `profile.corner_storage`). 2026-12-10: the forums'
+ * pictures are uploaded here too (forums/pictures.ts), so one hidden room per person serves both, and every room list,
+ * invite and share already leaves it out (rooms/corner-storage.ts).
+ */
+export async function pictureStorageRoom(ctx: Ctx, actor: Actor, meta: RequestMeta): Promise<string> {
+  person(actor);
+  return ctx.db.transaction(async (tx) => {
     const [owner] = await tx.select({ deletedAt: users.deletedAt }).from(users).where(eq(users.id, actor.id)).for("update");
     if (!owner || owner.deletedAt) throw gone();
     const [registeredRoom] = await tx.select({ roomId: profileCornerMediaRooms.roomId }).from(profileCornerMediaRooms)
@@ -79,7 +93,6 @@ export async function startCornerUpload(ctx: Ctx, actor: Actor, raw: unknown, me
     await audit(tx, ctx, actor, "profile.corner_storage", meta);
     return room.id;
   });
-  return startUpload(ctx, rt, actor, roomId, raw, meta);
 }
 
 export async function registerCornerImage(ctx: Ctx, actor: Actor, rawId: string, meta: RequestMeta): Promise<CornerImageView> {

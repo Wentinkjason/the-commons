@@ -41,8 +41,8 @@ const pathFor = (url: string, roomId: string) => url.replace("/rooms/:id", `/roo
 const bodyFor = (method: M) => (method === "GET" || method === "DELETE" || method === "HEAD" ? undefined : {});
 /** Every route a test walks: the table, plus an explicit HEAD beside each byte route. */
 const walk = () => [
-  ...FILE_ROUTES.map((r) => ({ method: r.method as M, url: r.url, admin: !!r.admin })),
-  ...FILE_ROUTES.filter((r) => r.bytes).map((r) => ({ method: "HEAD" as M, url: r.url, admin: !!r.admin })),
+  ...FILE_ROUTES.map((r) => ({ method: r.method as M, url: r.url, admin: !!r.admin, agents: !!r.agents })),
+  ...FILE_ROUTES.filter((r) => r.bytes).map((r) => ({ method: "HEAD" as M, url: r.url, admin: !!r.admin, agents: !!r.agents })),
 ];
 
 async function setUp(files?: TestFiles) {
@@ -116,11 +116,11 @@ describe("files off (no BuildAppOptions.files)", () => {
     }
   });
 
-  it("an agent key: the hook's 403 on every people's route, the admin gate's 404 on the admin's", async () => {
+  it("an agent key: the hook's 403 on every people's route, the admin gate's 404 on the admin's, files off's 404 on SEES PICTURES' /view", async () => {
     for (const r of walk()) {
       const path = pathFor(r.url, roomId);
       const res = await call(app, null, r.method, path, { authorization: `Bearer ${key}` });
-      expect(res.statusCode, `${r.method} ${path}`).toBe(r.admin ? 404 : 403);
+      expect(res.statusCode, `${r.method} ${path}`).toBe(r.admin || r.agents ? 404 : 403);
     }
   });
 

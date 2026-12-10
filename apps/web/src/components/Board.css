@@ -50,14 +50,24 @@
 .col-head form { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .col-head .field input { width: 100%; min-width: 0; }
 .col-name { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.col-actions { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
-.col-actions .iconbtn { min-width: 32px; min-height: 32px; }
-.col-actions .iconbtn[aria-pressed="true"] { color: var(--green); }
-/* Words, not bare icons, on the three buttons whose icon said nothing (ticket d-20261202-234241); the arrows stay arrows. */
-.col-actions .wordbtn { font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+/* Beta card #38 (2026-12-10): the column's tools sit behind one ⋮ in its head (ColumnMenu.tsx), not in two rows over
+   the cards. The menu drops under ⋮, right-aligned in the column, so it never reaches past the column's right edge
+   (nothing scrolls sideways); it is drawn like the room menus (RoomDelete.css .roommenu-pop): a hard pixel shadow.
+   Items say what they do in words; a dimmed one (aria-disabled) keeps its place and its focus. */
+.col-tools { position: relative; flex: none; margin: -6px -6px 0 0; }
+.col-menu-btn { min-width: 32px; min-height: 32px; font-size: 18px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.col-menu-btn[aria-expanded="true"] { color: var(--accent); }
+.col-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 15; width: min(210px, 80vw); display: flex; flex-direction: column; gap: 6px;
+  background: var(--navy2); border: 2px solid var(--line); padding: 8px; box-shadow: 4px 4px 0 var(--navy); }
+.col-menu-item { background: none; border: 2px solid var(--line); color: var(--cream); font: 13px var(--font-body); padding: 8px 10px; min-height: 36px;
+  cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.col-menu-item:hover, .col-menu-item:focus-visible, .col-menu-item:focus { border-color: var(--accent); outline: none; }
+.col-menu-item[aria-checked="true"] { color: var(--green); }
+.col-menu-item.danger { border-color: var(--pink); color: var(--pink); }
+.col-menu-item.danger:hover, .col-menu-item.danger:focus { background: rgba(239, 111, 140, .12); }
+.col-menu-item[aria-disabled="true"] { opacity: .4; cursor: default; }
+.col-menu-ask { margin: 0; font-size: 13px; color: var(--cream); overflow-wrap: anywhere; }
 .board-how { margin: 0; font-size: 14px; }
-.col-actions .iconbtn:disabled { opacity: .35; cursor: default; }
-.col-confirm { padding: 8px 10px; }
 .col-empty { margin: 0; }
 .board-add form { display: flex; flex-direction: column; gap: 8px; }
 .board-add .field input { width: 100%; min-width: 0; }
@@ -101,6 +111,23 @@
 .card-move-col { font: 14px var(--font-body); padding: 8px 12px; }
 .card-move-step { padding: 8px 10px; }
 .card-move-step[aria-disabled="true"] { opacity: .4; cursor: default; }
+
+/* Beta card #38 (2026-12-10): drag. A card that can be dragged shows the grab hand on a mouse; the one being dragged is
+   dimmed in place; the column under it gets the accent border and a 4 px accent bar where the card would land (none when
+   the drop would change nothing), in the gap above the card it lands before or under the last card. The bar is
+   positioned, not laid out, so nothing moves under the pointer while it follows it (a laid-out bar pushed the cards down
+   and the drop landed in another gap). The marks are drawn only while a drag is on (BoardView.tsx ColumnBox). */
+@media (pointer: fine) {
+  .col-card[draggable="true"] .board-card { cursor: grab; }
+}
+.col-card { position: relative; }
+.col-card.dragging { opacity: .45; }
+.board-col.drop-target { border-color: var(--accent); }
+.col-card.drop-before::before, .col-card.drop-after::after {
+  content: ""; position: absolute; left: 0; right: 0; height: 4px; background: var(--accent); box-shadow: 0 0 0 1px var(--navy); pointer-events: none;
+}
+.col-card.drop-before::before { top: -5px; }
+.col-card.drop-after::after { bottom: -5px; }
 
 /* B5 (2026-12-03): assignees. On the board, a card's "Assigned to ..." line takes its own row under the card and its
    MOVE button (and above the open MOVE menu); a 40-character name wraps. In the card dialog (CardAssignees.tsx) each
@@ -194,7 +221,8 @@
 }
 @media (pointer: coarse) {
   .room-tab { min-height: 44px; display: inline-flex; align-items: center; }
-  .col-actions .iconbtn { min-width: 44px; min-height: 44px; }
+  .col-menu-btn { min-width: 44px; min-height: 44px; }
+  .col-menu-item { min-height: 44px; }
   .board-card, .card-add-btn { min-height: 44px; }
   .card-move-toggle, .card-move-menu .btn { min-height: 44px; }
   .card-assignee-remove, .card-assign select, .card-assign-go, .my-card, .my-cards-toggle { min-height: 44px; }

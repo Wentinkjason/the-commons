@@ -1,0 +1,2 @@
+ALTER TABLE "agents" ADD COLUMN "sees_pictures" text DEFAULT 'downscaled' NOT NULL;--> statement-breakpoint
+ALTER TABLE "agents" ADD CONSTRAINT "agents_sees_pictures" CHECK ("agents"."sees_pictures" in ('off', 'downscaled', 'full'));

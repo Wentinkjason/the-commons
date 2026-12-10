@@ -93,6 +93,8 @@ const check = (k: CreatedAgentKey, cursor: string) => waited(k, `cursor=${encode
 async function agentIn(owner: Person, roomId: string, scope?: string, by: Person = owner): Promise<CreatedAgentKey> {
   const k = (await by.req("POST", "agents", { name: unique("Outside Bot") })).json() as CreatedAgentKey;
   done(await by.req("POST", `rooms/${roomId}/agents`, { agentId: k.agent.id }), 201);
+  // Beta card #20 (2026-12-07): new agent members start at `mentions`; these tests hear every message ring (`all`).
+  done(await by.req("PUT", `rooms/${roomId}/agents/${k.agent.id}/notify`, { notify: "all" }));
   if (scope) done(await owner.req("PATCH", `rooms/${roomId}/agents/${k.agent.id}`, { scope }));
   tick();
   return k;
@@ -254,7 +256,9 @@ describe("4. notifications on a wake (Scout)", () => {
     done(await p.req("POST", `cards/${card.id}/comments`, { body: "can you look?", mentions: [{ type: "agent", id: a.agent.id }] }), 201);
     tick();
     const got = await check(a, start);
-    expect(ids(got.messages)).toEqual([plain.id]); // the comment posted no message
+    // The comment posted no chat message; since beta card #8 (2026-12-10) it puts one card.commented line in the room.
+    expect(ids(got.messages)[0]).toBe(plain.id);
+    expect(got.messages.slice(1).map((m) => (m.system as { kind?: string } | undefined)?.kind)).toEqual(["card.commented"]);
     // The card mention is only here; every message rings (2026-12-05), so the plain message's room line is counted too.
     expect(got.unreadNotifications).toBe(2);
     const notes = await ok(a, "list_notifications");
@@ -268,7 +272,8 @@ describe("4. notifications on a wake (Scout)", () => {
 });
 
 describe("7. which card changes post a room line, and who sees them (Juno)", () => {
-  it("made, moved to another column and archived post a line; an edit, a comment and a restore don't; the 60 s skip rule", async () => {
+  // Beta card #8 (2026-12-10): an edit and a comment post a line too, and the skip rule is per kind.
+  it("made, moved to another column, edited, commented on and archived post a line; a restore doesn't; the 60 s skip rule", async () => {
     const { o, roomId, board } = await world();
     const card = await personCard(o, board.board.id, "lines");
     tick(61_000);
@@ -288,11 +293,13 @@ describe("7. which card changes post a room line, and who sees them (Juno)", () 
     const kinds = async (cardId: string) => (await db.select({ kind: sql<string>`${messages.system}->>'kind'` }).from(messages)
       .where(and(eq(messages.roomId, roomId), sql`${messages.system}->>'cardId' = ${cardId}`))
       .orderBy(messages.seq)).map((r) => r.kind);
-    expect(await kinds(card.id)).toEqual(["card.created", "card.moved", "card.archived"]);
-    // The skip rule: a card made and archived by the same member within 60 s posts one line.
+    expect(await kinds(card.id)).toEqual(["card.created", "card.edited", "card.commented", "card.moved", "card.archived"]);
+    // The skip rule, per kind: a card made and archived at once posts both; a second archive within 60 s posts none.
     const quick = await personCard(o, board.board.id, "quick");
     done(await o.req("POST", `cards/${quick.id}/archive`));
-    expect(await kinds(quick.id)).toEqual(["card.created"]);
+    done(await o.req("POST", `cards/${quick.id}/restore`));
+    done(await o.req("POST", `cards/${quick.id}/archive`));
+    expect(await kinds(quick.id)).toEqual(["card.created", "card.archived"]);
   });
 
   it("full and since_join agents read the lines; a mentions agent reads only the line that names it", async () => {
@@ -318,15 +325,15 @@ describe("7. which card changes post a room line, and who sees them (Juno)", () 
     expect(kindsOf(wm)).toEqual(["card.assigned"]);
   });
 
-  it("the guide and the descriptions say which changes post a line and that an edit or a comment posts none", async () => {
+  it("the guide and the descriptions say which changes post a line and that a restore or a reorder posts none", async () => {
     const { o, roomId } = await world();
     const a = await agentIn(o, roomId, "full");
     const text = guide();
-    expect(text).toMatch(/On boards a line is posted when a board is made, and when a card is made, moved to another column, assigned or archived\. Editing a card, commenting on it, restoring it and reordering it within its column post no line/);
+    expect(text).toMatch(/On boards a line is posted when a board is made, and when a\s+card is made, moved to another column, edited \(`card\.edited`, "card #12 edited"\), commented on \(`card\.commented`,\s+"commented on card #12"\), assigned or archived\. Restoring a card and reordering it within its column post no line/);
     expect(text).toMatch(/`mentions` sees only a line that names you/);
     expect(text).not.toMatch(/a wait that comes back early with no messages and `unreadNotifications` means/);
     const by = await toolDescriptions(a);
-    for (const name of ["read_messages", "wait_for_messages"]) expect(by[name], name).toMatch(/an edit or a comment posts none/);
+    for (const name of ["read_messages", "wait_for_messages"]) expect(by[name], name).toMatch(/edited, commented on, assigned or archived; a restore or a reorder posts none/);
   });
 });
 

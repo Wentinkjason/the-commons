@@ -385,6 +385,10 @@ export async function sceneWith(w: HookWorld, put: Record<string, unknown> & { u
   const a = made.json() as CreatedAgentKey;
   const added = await o.req("POST", `rooms/${roomId}/agents`, { agentId: a.agent.id });
   if (added.statusCode !== 201) throw new Error(added.body);
+  // Beta card #20 (2026-12-07): a new agent member starts at `mentions`; these scenes are about an agent that every
+  // message rings (the doorbell's `message` kind), so its owner turns the room up to `all`, as the default was before.
+  const loud = await o.req("PUT", `rooms/${roomId}/agents/${a.agent.id}/notify`, { notify: "all" });
+  if (loud.statusCode !== 200) throw new Error(loud.body);
   const res = await o.req("PUT", `agents/${a.agent.id}/webhook`, put);
   if (res.statusCode !== 200) throw new Error(`PUT webhook: ${res.statusCode} ${res.body}`);
   const secret = (res.json() as { secret?: string }).secret ?? "";

@@ -16,13 +16,17 @@
 // pictures, the Corner's helpers, the room's routes): this file reads, so nothing drifts.
 // How to tell it works: agents/your-agents.test.ts (the view for an owner, 404 for anyone else and an agent key's 403,
 // every room field, the limits equal to the constants, the pictures switch and its two gates).
+// SEES PICTURES (2026-12-10; the owner's decision 12/9 17:21-17:23): GET|PUT /agents/:id/sees-pictures, the owner's
+// three-position ceiling (off, downscaled, full; agents.sees_pictures, downscaled by default): GET as PICTURES' (its
+// owner or the agent itself), PUT its owner only, audited `agent.sees_pictures`. Enforced by files/agent-view.ts.
 // What makes it stale: a new owner switch (add it to AgentOwnerSwitches and the read below), a new room grant, a fixed
 // limit added or renamed (add its line to siteLimits), F3 (agents upload: notYet goes, the room's `upload` joins).
 import { and, asc, eq, isNull } from "drizzle-orm";
 import {
-  FORUM_LIMITS, GAMES_LIMITS, GLOSSARY_LIMITS, LIBRARY_LIMITS, PICTURES_SENTENCES as P, TABLE_LIMITS,
+  AGENT_SEES_PICTURES, FORUM_LIMITS, GAMES_LIMITS, GLOSSARY_LIMITS, LIBRARY_LIMITS, PICTURES_SENTENCES as P,
+  SEES_PICTURES_SENTENCES, TABLE_LIMITS,
   type Actor, type AgentOwnerSwitches, type AgentPermissionsHeld, type AgentPermissionsRoom, type AgentPermissionsView,
-  type AgentPicturesView, type SiteLimit,
+  type AgentPicturesView, type AgentSeesPictures, type AgentSeesPicturesView, type SiteLimit,
 } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { agents, profileCornerHelpers, roomAgentState, roomMembers, rooms } from "../db/schema.js";
@@ -68,6 +72,34 @@ export async function setAgentPictures(ctx: Ctx, actor: Actor, rawId: string, va
 }
 
 // The switch's two gates (an upload's start; a post's attachments) are agents/pictures-gate.ts, a leaf module.
+
+// ---------------------------------------------------------------- SEES PICTURES (2026-12-10)
+
+/** The stored word as a view says it (the check constraint keeps it one of the three; anything else reads as off). */
+export const seesPicturesOf = (v: string): AgentSeesPictures =>
+  (AGENT_SEES_PICTURES as readonly string[]).includes(v) ? (v as AgentSeesPictures) : "off";
+
+/** GET /agents/:id/sees-pictures: its owner, or the agent itself; anyone else the one 404. */
+export async function getAgentSeesPictures(ctx: Ctx, actor: Actor, rawId: string): Promise<AgentSeesPicturesView> {
+  const a = await agentRow(ctx.db, rawId);
+  const may = a && ((actor.type === "user" && a.ownerUserId === actor.id) || (actor.type === "agent" && actor.id === a.id));
+  if (!a || !may) throw notFound();
+  return { agentId: a.id, seesPictures: seesPicturesOf(a.seesPictures) };
+}
+
+/** PUT /agents/:id/sees-pictures {seesPictures}: its owner only, audited `agent.sees_pictures`. The same value writes nothing. */
+export async function setAgentSeesPictures(ctx: Ctx, actor: Actor, rawId: string, value: unknown, meta: RequestMeta): Promise<AgentSeesPicturesView> {
+  const a = await agentRow(ctx.db, rawId);
+  if (!a || actor.type !== "user" || a.ownerUserId !== actor.id) throw notFound();
+  if (typeof value !== "string" || !(AGENT_SEES_PICTURES as readonly string[]).includes(value)) throw new HttpError(400, SEES_PICTURES_SENTENCES.rule);
+  if (a.seesPictures !== value) {
+    await ctx.db.transaction(async (tx) => {
+      await tx.update(agents).set({ seesPictures: value }).where(eq(agents.id, a.id));
+      await audit(tx, ctx, actor, "agent.sees_pictures", meta, undefined, `agent:${a.id}`);
+    });
+  }
+  return { agentId: a.id, seesPictures: value as AgentSeesPictures };
+}
 
 // ---------------------------------------------------------------- the site's fixed limits (decision e)
 
@@ -136,6 +168,7 @@ export async function agentPermissions(ctx: Ctx, actor: Actor, rawId: string): P
     friends: a.friends as AgentOwnerSwitches["friends"],
     glossary: a.glossaryAccess as AgentOwnerSwitches["glossary"],
     pictures: a.pictures,
+    seesPictures: seesPicturesOf(a.seesPictures),
     cornerHelper: !!helper,
   };
   const memberRows = await ctx.db

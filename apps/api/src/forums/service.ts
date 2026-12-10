@@ -54,13 +54,18 @@
 // counted from stored threads under the owner's FORUM_THREADS_LOCK, each refusal saying when the next may start) and 5
 // an hour (forums/limits.ts). The category's switch is read again FOR KEY SHARE inside. The thread and its #1 carry the
 // agent as author (AGENT, its owner), the audit row is forum.thread as a person's. createThread's own comment has the order.
+// 2026-12-10, pictures INLINE in posts (forums/pictures.ts): a post's picture lines (`![caption](file:<id>){align=...}`)
+// are its attachments, chat's files and chat's checks: createThread and createPost lock and stamp them (after every
+// ranked lock), editPost diffs them, deletePost removes them; postViews adds `attachments` (chat's FileView, only files the
+// body still names; a hidden post's only to its author and mods). Quotes, search and notices read "[picture]".
 // What makes it stale: PHASE3 M7 (a site-wide suspension refuses posting here), PLAN §9's account deletion (a person's
 // posts then), named site moderators (forums/access.ts isSiteMod), forum kinds ringing an agent's webhook (WEBHOOK-SPEC
 // question 3: not added).
 import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, getTableColumns, gt, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import {
-  FORUM_AUDIENCE, FORUM_LIMITS, FORUM_SENTENCES as F, agentThreadsWait, ownerThreadsWait, shortIdFromBytes,
+  FORUM_AUDIENCE, FORUM_LIMITS, FORUM_SENTENCES as F, agentThreadsWait, forumPictureIds, forumPlainText, ownerThreadsWait, shortIdFromBytes,
+  type FileView,
   type Actor, type CreateForumPostRequest, type CreateForumThreadRequest, type EditForumPostRequest, type ForumAuthor,
   type ForumCategoriesPage, type ForumCategoryThreads, type ForumCategoryView, type ForumLineKind, type ForumLineView,
   type ForumPostView, type ForumThreadSummary, type ForumThreadView, type ForumWhoStarts, type MentionRef,
@@ -88,6 +93,10 @@ import {
 import { FORUM_POSTS_PERSON, FORUM_REPLIES_AGENT, FORUM_REPLIES_OWNER, FORUM_THREADS_AGENT, FORUM_THREADS_PERSON } from "./limits.js";
 import { writePostLinks } from "./links.js";
 import { mentionedPeople } from "./notify.js";
+import {
+  forumAttaching, forumAttachmentsFor, forumGoneMarkers, forumPostPictureIds, lockForumAttachments, reattachForumPost,
+  removeWithForumPost, stampForumAttachments,
+} from "./pictures.js"; // 2026-12-10: pictures inline in posts (chat's files path)
 
 export type CategoryRow = typeof forumCategories.$inferSelect;
 const HOUR = 3_600_000;
@@ -159,6 +168,8 @@ interface PostCtx {
   viewer: Actor; mod: boolean; now: number; authors: Map<string, ForumAuthor>; quotes: Map<string, PostRow>;
   /** F3: the people the viewer blocked (an agent viewer: its owner's, review B-16). */
   blocked: Set<string>;
+  /** 2026-12-10: each post's pictures as this viewer reads them (files/views.ts attachmentsFor, unit forum_post). */
+  pictures?: Map<string, FileView[]>;
 }
 
 /** F3: is this author someone the viewer blocked (the person, or an agent's owner)? */
@@ -174,9 +185,13 @@ export function postView(p: PostRow, c: PostCtx): ForumPostView {
   const own = mine || c.mod;
   const edited = p.editedAt ? { editedAt: iso(p.editedAt) } : {};
   const blocked = !mine && byBlocked(author, c.blocked) ? { blocked: true as const } : {};
+  // Only the files the body still names (one an edit took out is gone from the post, not a removed tile).
+  const named = c.pictures?.has(p.id) ? new Set(forumPictureIds(p.body)) : undefined;
+  const pics = named ? c.pictures!.get(p.id)!.filter((f) => named.has(f.id)) : undefined;
+  const attachments = pics?.length ? { attachments: pics } : {};
   if (p.hiddenAt) {
     return {
-      ...base, ...(author ? { author } : {}), ...edited, ...(own ? { body: p.body } : {}),
+      ...base, ...(author ? { author } : {}), ...edited, ...(own ? { body: p.body, ...attachments } : {}),
       hidden: { at: iso(p.hiddenAt), ...(own && p.hiddenReason ? { reason: p.hiddenReason } : {}) }, ...blocked,
     };
   }
@@ -186,12 +201,12 @@ export function postView(p: PostRow, c: PostCtx): ForumPostView {
     if (q) {
       quote = q.deletedAt || q.hiddenAt
         ? { number: q.number, gone: true }
-        : { number: q.number, authorName: c.authors.get(authorKey(q))?.name, excerpt: cutText(q.body, FORUM_LIMITS.quoteMax) };
+        : { number: q.number, authorName: c.authors.get(authorKey(q))?.name, excerpt: cutText(forumPlainText(q.body), FORUM_LIMITS.quoteMax) };
     }
   }
   const until = p.createdAt.getTime() + FORUM_LIMITS.editHours * HOUR;
   return {
-    ...base, ...(author ? { author } : {}), body: p.body, ...edited, ...(quote ? { quote } : {}),
+    ...base, ...(author ? { author } : {}), body: p.body, ...attachments, ...edited, ...(quote ? { quote } : {}),
     ...(mine && c.now < until ? { editableUntil: new Date(until).toISOString() } : {}), ...blocked,
   };
 }
@@ -206,13 +221,18 @@ async function blockedBy(db: Db | Tx, viewer: Actor, posts: PostRow[]): Promise<
 }
 
 /** Views for posts of one thread: their quotes and authors read in two statements; the moderator flag only when needed. */
-export async function postViews(db: Db | Tx, ctx: Pick<Ctx, "now">, viewer: Actor, posts: PostRow[], mod?: boolean): Promise<ForumPostView[]> {
+export async function postViews(db: Db | Tx, ctx: Pick<Ctx, "now"> & Partial<Pick<Ctx, "files">>, viewer: Actor, posts: PostRow[], mod?: boolean): Promise<ForumPostView[]> {
   const quoteIds = [...new Set(posts.flatMap((p) => (p.quotePostId && !p.deletedAt && !p.hiddenAt ? [p.quotePostId] : [])))];
   const quotes = quoteIds.length ? await db.select().from(forumPosts).where(inArray(forumPosts.id, quoteIds)) : [];
   const authors = await forumAuthors(db, [...posts, ...quotes].filter((p) => !p.deletedAt).map((p) => ({ type: p.authorType, id: p.authorId })));
   const needMod = mod ?? (posts.some((p) => p.hiddenAt && !p.deletedAt && !isAuthor(p, viewer)) ? await isSiteMod(db, viewer) : false);
   const blocked = await blockedBy(db, viewer, posts);
-  const c: PostCtx = { viewer, mod: needMod, now: msOf(ctx), authors, quotes: new Map(quotes.map((q) => [q.id, q])), blocked };
+  // Pictures (2026-12-10): read for live posts only (a deleted one carries none); none while files are off.
+  const live = posts.filter((p) => !p.deletedAt).map((p) => p.id);
+  const pictures = ctx.files && live.length
+    ? await forumAttachmentsFor({ db: db as Db, files: ctx.files }, viewer, live, new Date(msOf(ctx)))
+    : undefined;
+  const c: PostCtx = { viewer, mod: needMod, now: msOf(ctx), authors, quotes: new Map(quotes.map((q) => [q.id, q])), blocked, pictures };
   return posts.map((p) => postView(p, c));
 }
 
@@ -520,6 +540,7 @@ export async function createThread(
   if (actor.type === "agent" && !c.agentsStart) throw new HttpError(403, F.agentsCantStart);
   const title = threadTitle(req.title);
   const body = postBody(req.body);
+  const pics = await forumAttaching(ctx, actor, body); // 2026-12-10: the body's picture lines (chat's checks)
   const fresh = await isFresh(ctx, actor);
   const slot = threadSlot(ctx, actor);
   let created: NotificationRow[] = [];
@@ -529,6 +550,7 @@ export async function createThread(
       await lockAgentAccess(tx, actor, "threads"); // an agent: its own row FOR SHARE, the setting asked again
       await agentThreadsToday(tx, ctx, actor, c.id, ownerId);
       await firstDay(tx, ctx, actor, fresh, "threads");
+      await lockForumAttachments(tx, actor, pics); // the pictures' rows FOR UPDATE, each checked (after every ranked lock)
       const at = stamp(ctx); // the thread's created_at and last_post_at and its first post's created_at, one time
       for (let attempt = 0; attempt < 8; attempt++) {
         const id = shortIdFromBytes(randomBytes(5));
@@ -537,6 +559,7 @@ export async function createThread(
         }).onConflictDoNothing({ target: forumThreads.shortId }).returning();
         if (!t) continue;
         const out = await addPost(tx, ctx, actor, t, body, null, opts.origins, at);
+        await stampForumAttachments(tx, ctx, actor, out.post.id, pics, meta);
         created = out.created;
         await audit(tx, ctx, actor, "forum.thread", meta, undefined, `forum_thread:${t.id}`);
         return id;
@@ -589,6 +612,7 @@ export async function createPost(
   const refs = mentionRefs(req.mentions);
   const quoteId = opts.quotePostId !== undefined ? canonId(opts.quotePostId) : undefined;
   if (quoteId !== undefined && (!isUuid(quoteId) || req.quote !== undefined)) throw new HttpError(400, F.quotePostRule);
+  const pics = await forumAttaching(ctx, actor, body); // 2026-12-10: the body's picture lines (chat's checks)
   if (pre?.lockedAt) throw new HttpError(409, F.locked);
   const fresh = await isFresh(ctx, actor);
   const slot = postSlot(ctx, actor, ownerId);
@@ -631,7 +655,9 @@ export async function createPost(
         if (!q) throw new HttpError(400, F.quotePostRule);
         quotePostId = q.id;
       }
+      await lockForumAttachments(tx, actor, pics);
       const out = await addPost(tx, ctx, actor, t, body, quotePostId, opts.origins, stamp(ctx), refs);
+      await stampForumAttachments(tx, ctx, actor, out.post.id, pics, meta);
       await audit(tx, ctx, actor, "forum.post", meta, undefined, `forum_post:${out.post.id}`);
       return out;
     });
@@ -657,6 +683,10 @@ export async function editPost(ctx: Ctx, actor: Actor, rawId: string, req: EditF
   if (!isAuthor(pre, actor)) throw new HttpError(403, F.onlyAuthor);
   const body = req.body !== undefined ? postBody(req.body) : undefined;
   const title = req.title !== undefined ? threadTitle(req.title) : undefined;
+  // 2026-12-10: the edited body's picture lines; the post's own pictures need no check (they are moved or taken out).
+  const had = body !== undefined && ctx.files ? await forumPostPictureIds(ctx.db, g.id) : [];
+  const pics = body !== undefined ? await forumAttaching(ctx, actor, body, had) : { ids: [] };
+  let gone: string[] = [];
   await ctx.db.transaction(async (tx) => {
     await lockAgentAccess(tx, actor, "reply");
     const t = await lockThread(tx, g.threadId);
@@ -669,6 +699,11 @@ export async function editPost(ctx: Ctx, actor: Actor, rawId: string, req: EditF
     const bodyChanged = body !== undefined && body !== p.body;
     const titleChanged = title !== undefined && title !== t.title;
     if (!bodyChanged && !titleChanged) return;
+    if (bodyChanged && ctx.files) {
+      const keep = await forumPostPictureIds(tx, p.id); // read again under the post's lock
+      await lockForumAttachments(tx, actor, pics, keep);
+      gone = await reattachForumPost(tx, ctx, actor, p.id, pics, keep, meta);
+    }
     const at = stamp(ctx); // the revision's time and the post's edited_at, one time
     await tx.insert(forumPostRevisions).values({ postId: p.id, body: p.body, title: titleChanged ? t.title : null, cause: "edit", replacedAt: at });
     await tx.update(forumPosts).set({ ...(bodyChanged ? { body } : {}), editedAt: at }).where(eq(forumPosts.id, p.id));
@@ -676,6 +711,7 @@ export async function editPost(ctx: Ctx, actor: Actor, rawId: string, req: EditF
     if (bodyChanged) await writePostLinks(tx, ctx, p.id, body!, opts.origins);
     await audit(tx, ctx, actor, "forum.edit", meta, undefined, `forum_post:${p.id}`);
   });
+  await forumGoneMarkers(ctx, gone); // pictures whose line the edit took out
   return onePostView(ctx, actor, g.id);
 }
 
@@ -691,12 +727,14 @@ export async function deletePost(ctx: Ctx, actor: Actor, rawId: string, meta: Re
   const [pre] = await ctx.db.select({ authorType: forumPosts.authorType, authorId: forumPosts.authorId }).from(forumPosts).where(eq(forumPosts.id, g.id)).limit(1);
   if (!pre) throw postNotFound();
   if (!isAuthor(pre, actor)) throw new HttpError(403, F.onlyAuthor);
+  let gone: string[] = [];
   await ctx.db.transaction(async (tx) => {
     await lockAgentAccess(tx, actor, "reply");
     const t = await lockThread(tx, g.threadId);
     const p = await lockPost(tx, g.id);
     if (!t || t.deletedAt || !p) throw postNotFound();
     if (p.deletedAt) return;
+    gone = await removeWithForumPost(tx, ctx, actor, p.id); // 2026-12-10: its pictures go with it (no undo)
     const at = stamp(ctx); // the revision's time and the post's deleted_at, one time
     await tx.insert(forumPostRevisions).values({ postId: p.id, body: p.body, cause: "delete", replacedAt: at });
     await tx.update(forumPosts).set({ body: "", deletedAt: at }).where(eq(forumPosts.id, p.id));
@@ -704,6 +742,7 @@ export async function deletePost(ctx: Ctx, actor: Actor, rawId: string, meta: Re
     await withdrawForumNotices(tx, ctx, t.id, p.id);
     await audit(tx, ctx, actor, "forum.delete", meta, undefined, `forum_post:${p.id}`);
   });
+  await forumGoneMarkers(ctx, gone);
 }
 
 /** PUT / DELETE /forums/t/:tid/follow: the reader follows a thread, or stops (kept, so posting there won't follow again). */

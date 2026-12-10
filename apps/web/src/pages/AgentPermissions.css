@@ -24,3 +24,8 @@
 .perm-control { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .perm-control select { max-width: 100%; }
 .perm-onoff .btn { font-size: 8px; padding: 7px 9px; }
+/* SEES PICTURES (2026-12-10): its select under its own class (agents.mjs counts the card's selects by class), drawn like
+   GLOSSARY's (forums/AgentForums.css): the note under it, 36 px tall, 44 on touch. On the card and in this view alike. */
+.perm-control.agent-sees-pictures { flex-direction: column; flex-wrap: nowrap; gap: 4px; align-items: flex-start; }
+.agent-sees-pictures select { max-width: 100%; min-height: 36px; background: var(--navy2); color: var(--cream); border: 2px solid var(--line); font: inherit; padding: 0 6px; }
+@media (pointer: coarse) { .agent-sees-pictures select { min-height: 44px; } }

@@ -19,7 +19,8 @@ import { stamp } from "../core/clock.js";
 import { assertNotMuted } from "../core/access.js";
 import type { FilesRuntime } from "./runtime.js";
 import { fileForActor } from "./access.js";
-import { fileViewFor, type FileRow } from "./views.js";
+import { fileViewFor, isStubRow, liveView, stubView, type FileRow } from "./views.js";
+import { forumFileFor } from "../forums/pictures.js";
 
 const S = FILES_SENTENCES;
 const notFound = () => new HttpError(404, S.fileNotFound);
@@ -29,15 +30,22 @@ export const ALT_REQUIRED = "alt is required";
 /** GET /files/:id. */
 export async function getFile(ctx: Ctx, rt: FilesRuntime, actor: Actor, id: string): Promise<FileView> {
   const found = await fileForActor(ctx.db, actor, id, { removed: true });
-  if (!found) throw notFound();
+  if (!found) {
+    // 2026-12-10: a forum post's picture, read by whoever may read the post (forums/pictures.ts forumFileFor).
+    const forum = await forumFileFor(ctx.db, actor, id, { removed: true });
+    if (!forum) throw notFound();
+    return isStubRow(forum) ? stubView(forum, null, rt.now()) : liveView(forum);
+  }
   return fileViewFor(found.file, { actor, role: found.member.role as RoomRole }, rt.limits, rt.now());
 }
 
 /** The content and thumb routes (GET and HEAD): the ready file this caller may read, or the 404. */
 export async function fileForBytes(ctx: Ctx, actor: Actor, id: string): Promise<FileRow> {
   const found = await fileForActor(ctx.db, actor, id);
-  if (!found) throw notFound();
-  return found.file;
+  if (found) return found.file;
+  const forum = await forumFileFor(ctx.db, actor, id); // 2026-12-10: the forums' door, after the rooms' one
+  if (!forum) throw notFound();
+  return forum;
 }
 
 /** The description as sent: a string (else 400), trimmed, at most altMax characters, never shaped like an agent key. */

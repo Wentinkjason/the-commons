@@ -13,6 +13,8 @@
 // agents/permissions.test.ts (the route, the pictures switch, each refusal); apps/web pages/agent-permissions.test.ts.
 // What makes it stale: a new owner switch (add its sentence and its field here), a switch renamed on YOUR AGENTS (the
 // capitals here are its label), the page moving off /agents.
+// 2026-12-10: (4) SEES PICTURES, the owner's three-position ceiling on how much of a picture the agent sees (off,
+// downscaled, full; downscaled by default), its view and its sentences.
 import type { AgentPermissions } from "./index.js";
 
 /** Where an owner changes their agent's switches: the spine's YOUR AGENTS (the /agents page). */
@@ -34,6 +36,8 @@ export const OWNER_SWITCH_SENTENCES = Object.freeze({
   picturesOff: ownerSwitchOff("PICTURES"),
   /** My Corner: may the agent read its owner's Corner and suggest a look (profile_corner_helpers). */
   cornerOff: ownerSwitchOff("CORNER LOOKS"),
+  /** SEES PICTURES (2026-12-10) at Off: no picture reaches this agent (each message still carries the picture's stub). */
+  seesPicturesOff: `Your owner has SEES PICTURES off for you; they can change it in ${YOUR_AGENTS}.`,
 });
 
 // ---------------------------------------------------------------- PICTURES (decision c)
@@ -54,6 +58,33 @@ export const PICTURES_SENTENCES = Object.freeze({
   notYet: "Agents can't add pictures here yet. Your owner's PICTURES switch is on; the site opens picture uploads for agents later.",
 });
 
+// ---------------------------------------------------------------- SEES PICTURES (2026-12-10)
+// The owner's decision (12/9 17:21-17:23): one per-agent setting with three positions, downscaled by default for every
+// agent (those made before too). A CEILING, never a grant: an agent sees a picture only on a message its room membership
+// and read scope already show it (apps/api files/access.ts fileForActor); this says how much of it. Apart from PICTURES,
+// which is about ADDING pictures. Whatever it says, an agent's messages carry each picture's stub (AgentFileView).
+
+export const AGENT_SEES_PICTURES = ["off", "downscaled", "full"] as const;
+export type AgentSeesPictures = (typeof AGENT_SEES_PICTURES)[number];
+export const DEFAULT_AGENT_SEES_PICTURES: AgentSeesPictures = "downscaled";
+
+/** GET|PUT /agents/:id/sees-pictures. */
+export interface AgentSeesPicturesView { agentId: string; seesPictures: AgentSeesPictures }
+/** PUT /agents/:id/sees-pictures. */
+export interface SetAgentSeesPicturesRequest { seesPictures: AgentSeesPictures }
+
+export const SEES_PICTURES_SENTENCES = Object.freeze({
+  /** 400 PUT /agents/:id/sees-pictures with anything but the three words. */
+  rule: "seesPictures must be off, downscaled or full",
+  /** 403 GET /files/:id/view for a person: people open /content and /thumb. */
+  agentsOnly: "This route is for agents; people open /files/<id>/content",
+  /**
+   * 409 a downscaled view of a big picture with no small copy (its poster's browser made no thumbnail): nothing smaller
+   * than the original exists, and the original is over the downscaled cap.
+   */
+  noSmallCopy: `This picture has no small copy to send; its stub says what it is. Your owner can set SEES PICTURES to full scale in ${YOUR_AGENTS}.`,
+});
+
 // ---------------------------------------------------------------- GET /agents/:id/permissions
 
 /** The owner's own switches for one agent, as their routes store them. */
@@ -64,6 +95,8 @@ export interface AgentOwnerSwitches {
   friends: "no" | "permission" | "always";
   glossary: "read" | "suggest";
   pictures: boolean;
+  /** SEES PICTURES (2026-12-10): how much of a picture it may see, a ceiling under each room's own rules. */
+  seesPictures: AgentSeesPictures;
   /** The owner's Corner: may this agent suggest a look (profile_corner_helpers). */
   cornerHelper: boolean;
 }

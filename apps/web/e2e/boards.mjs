@@ -1,7 +1,8 @@
 // What: browser check for PHASE3-SPEC B2b, boards in the browser, against the REAL API, plus mock mode. Two people share
 // a room; both switch to BOARD (the CHAT | BOARD switch in the room header); the first makes a board (+ NEW KANBAN BOARD), adds
 // a column and renames it; the second sees the board, the new column and the new name without a reload. The first then
-// renames another column with the keyboard alone (Tab to its rename button, Enter, type, Enter). The board page is
+// renames another column with the keyboard alone (Tab to its ⋮ column menu, Enter, Enter on Rename, type, Enter; the
+// column's tools are one menu since Beta card #38, 2026-12-10). The board page is
 // measured at Jason's five widths (344, 390, 768, 1024, 1440): no sideways scroll, and the switch, the board's name,
 // every column's controls and ADD COLUMN lie across the screen. Mock mode: the switch is hidden (as the spec says) and
 // /r/:roomId/board still makes a board and adds a column by the mock's rules.
@@ -242,7 +243,9 @@ async function realFlow({ base }) {
   await A.page.waitForFunction(() => [...document.querySelectorAll(".board-col .col-name")].some((e) => e.textContent === "Review"), { timeout: T });
   await B.page.waitForFunction(() => [...document.querySelectorAll(".board-col .col-name")].some((e) => e.textContent === "Review"), { timeout: T });
   log("Avery added Review; Blake saw it live");
-  await A.page.click('button[aria-label="Rename column Review"]');
+  await A.page.click('button[aria-label="Column tools: Review"]');
+  await A.page.waitForSelector('.col-menu [role="menuitem"]');
+  await A.page.$$eval('.col-menu [role="menuitem"]', (els) => els.find((e) => e.textContent === "Rename").click());
   await A.page.waitForSelector(".col-rename input");
   await A.page.$eval(".col-rename input", (el) => el.select());
   await A.page.keyboard.type("Ready for QA");
@@ -256,11 +259,13 @@ async function realFlow({ base }) {
   if (!(await B.page.evaluate(() => window.__noReload === true))) throw new Error("Blake's page reloaded");
   log(`Avery renamed it "Ready for QA"; Blake saw ${blakeSees.join(", ")} with no reload`);
 
-  // The keyboard alone: Tab to Doing's rename button, Enter, type, Enter.
-  const path = await tabTo(A.page, "Rename column Doing");
-  for (const want of ["BOARD", "+ NEW KANBAN BOARD", "Rename column To do"]) {
+  // The keyboard alone: Tab to Doing's ⋮, Enter (focus lands on Rename), Enter, type, Enter.
+  const path = await tabTo(A.page, "Column tools: Doing");
+  for (const want of ["BOARD", "+ NEW KANBAN BOARD", "Column tools: To do"]) {
     if (!path.includes(want)) throw new Error(`keyboard: "${want}" was not on the way (saw: ${path.join(" | ")})`);
   }
+  await A.page.keyboard.press("Enter");
+  await A.page.waitForFunction(() => document.activeElement?.textContent === "Rename", { timeout: T });
   await A.page.keyboard.press("Enter");
   await A.page.waitForSelector(".col-rename input");
   await A.page.keyboard.down("Control"); await A.page.keyboard.press("KeyA"); await A.page.keyboard.up("Control");
@@ -281,7 +286,7 @@ async function realFlow({ base }) {
     await A.page.waitForFunction(() => document.querySelectorAll(".board-col .col-name").length === 4, { timeout: T });
     await sleep(200);
     await noSidewaysScroll(A.page, `board ${w}`);
-    for (const sel of [".roomhead .room-tab", ".roomhead .nbell-btn", ".board-name", ".board-pick select", ".board-col", ".board-col .col-actions .iconbtn", ".board-add input", ".board-add button"]) {
+    for (const sel of [".roomhead .room-tab", ".roomhead .nbell-btn", ".board-name", ".board-pick select", ".board-col", ".board-col .col-menu-btn", ".board-add input", ".board-add button"]) {
       await across(A.page, sel, `board ${w}`);
     }
     if (w <= 1100) await across(A.page, 'button[aria-label="Show members"]', `board ${w}`);
@@ -300,7 +305,7 @@ async function realFlow({ base }) {
   await B.page.waitForFunction(() => document.querySelectorAll(".board-col .col-name").length === 4, { timeout: T });
   await noSidewaysScroll(B.page, "Blake's phone");
   await across(B.page, ".roomhead .room-tab", "Blake's phone");
-  await across(B.page, ".board-col .col-actions .iconbtn", "Blake's phone");
+  await across(B.page, ".board-col .col-menu-btn", "Blake's phone");
   await B.page.screenshot({ path: join(outDir, "boards-phone.png") });
   log(`five widths (${report.join(", ")}): no sideways scroll; switch, bell, board name, picker, columns, their controls and ADD COLUMN across the screen; Blake's phone (390, touch) the same`);
 

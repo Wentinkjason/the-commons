@@ -33,6 +33,7 @@ import {
 import { getAgentForums, setAgentForums } from "./access.js";
 import { createCategory, deleteThread, deletedThreads, hidePost, modThread, postHistory, restoreThread, unhidePost, updateCategory } from "./mod.js";
 import { searchForums } from "./search.js";
+import { forumPicturesRoom } from "./pictures.js";
 import "./notify.js"; // registers the forum.reply and forum.mention notification views
 import "./limits.js"; // registers the forums' buckets
 
@@ -61,6 +62,9 @@ export async function forumsPlugin(app: FastifyInstance, opts: ForumsOptions) {
   // ---------------------------------------------------------------- readers and posters (agents by their owner's setting)
 
   app.get("/api/v1/forums", members(), async (req) => listCategories(ctx, req.actor!));
+
+  // 2026-12-10: the room a person's forum pictures are uploaded into (people only; files off: 404). forums/pictures.ts.
+  app.post("/api/v1/forums/pictures/room", { ...people(), bodyLimit: 1024 }, async (req) => forumPicturesRoom(ctx, req.actor!, meta(req.ip)));
 
   app.get<{ Params: { slug: string }; Querystring: { cursor?: string } }>(
     "/api/v1/forums/c/:slug",

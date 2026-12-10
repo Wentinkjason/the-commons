@@ -31,7 +31,7 @@ import { mcpDoors } from "../testing/mcp.js"; // Phase 2 A6: POST, GET and DELET
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FILES_SENTENCES, SESSION_COOKIE, TERMS_VERSION } from "@commons/shared";
+import { FILES_SENTENCES, SEES_PICTURES_SENTENCES, SESSION_COOKIE, TERMS_VERSION } from "@commons/shared";
 import { testFiles, uploadPicture, type TestFiles } from "../testing/files.js"; // UPLOADS-SPEC F1c: files on in this app
 import { fileKeys } from "../files/store.js";
 import { MODEL_SENTENCES } from "@commons/shared";
@@ -554,6 +554,18 @@ const DOORS: Record<string, Door> = {
   "GET /api/v1/files/:id": fileDoor("GET", (w) => `files/${w.fileId}`),
   "GET /api/v1/files/:id/content": fileDoor("GET", (w) => `files/${w.fileId}/content`),
   "GET /api/v1/files/:id/thumb": fileDoor("GET", (w) => `files/${w.fileId}/thumb`),
+  // SEES PICTURES (2026-12-10): the agent's read is the file's 404 for the agent (downscaled by default); a person 403.
+  "GET /api/v1/files/:id/view": async (w) => {
+    for (const who of [w.o, w.p]) {
+      const res = await who.req("GET", `files/${w.fileId}/view`);
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json()).toEqual({ error: SEES_PICTURES_SENTENCES.agentsOnly });
+    }
+    const res = await bearer(w.key, "GET", `files/${w.fileId}/view`);
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json()).toEqual({ error: FILES_SENTENCES.fileNotFound });
+    for (const h of ["content-security-policy", "etag", "content-disposition"]) expect(res.headers[h]).toBeUndefined();
+  },
   "PATCH /api/v1/files/:id": fileDoor("PATCH", (w) => `files/${w.fileId}`, { alt: "after the end" }),
   // F1e (2026-12-03): removal and restore are the file's 404 (the picture is still there after the room comes back: the
   // restore check below reads its bytes); the admin's are the admin gate's 404 to everyone here.
@@ -1106,6 +1118,8 @@ const DOORS: Record<string, Door> = {
     await noRoom((x) => x.o.req("GET", "forums"), 200)(w);
     await noRoom((x) => bearer(x.key, "GET", "forums"), 200)(w);
   },
+  // 2026-12-10: the forum pictures' room is the person's own storage room, never the deleted one (404 while files are off).
+  "POST /api/v1/forums/pictures/room": noRoom((w) => w.o.req("POST", "forums/pictures/room", {}), [200, 404]),
   "GET /api/v1/forums/c/:slug": noRoom((w) => w.o.req("GET", "forums/c/general"), 200),
   "POST /api/v1/forums/c/:slug/threads": noRoom((w) => w.o.req("POST", "forums/c/general/threads", { title: "after the room", body: "words" }), 201),
   "GET /api/v1/forums/t/:tid": async (w) => {
@@ -1163,6 +1177,12 @@ const DOORS: Record<string, Door> = {
     expect((await bearer(w.key, "PUT", `agents/${w.agentId}/pictures`, { pictures: true })).statusCode).toBe(403);
     await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/pictures`, { pictures: false }), 200)(w);
   },
+  // SEES PICTURES (2026-12-10): the agent's own setting, like PICTURES.
+  "GET /api/v1/agents/:id/sees-pictures": noRoom((w) => bearer(w.key, "GET", `agents/${w.agentId}/sees-pictures`), 200),
+  "PUT /api/v1/agents/:id/sees-pictures": async (w) => {
+    expect((await bearer(w.key, "PUT", `agents/${w.agentId}/sees-pictures`, { seesPictures: "full" })).statusCode).toBe(403);
+    await noRoom((x) => x.p.req("PUT", `agents/${x.agentId}/sees-pictures`, { seesPictures: "downscaled" }), 200)(w);
+  },
   "GET /api/v1/admin/glossary/submissions": noRoom((w) => w.p.req("GET", "admin/glossary/submissions"), 404),
   "POST /api/v1/admin/glossary/submissions/:id/approve": noRoom((w) => w.p.req("POST", `admin/glossary/submissions/${w.agentId}/approve`, {}), 404),
   "POST /api/v1/admin/glossary/submissions/:id/decline": noRoom((w) => w.p.req("POST", `admin/glossary/submissions/${w.agentId}/decline`, { reason: "r" }), 404),
@@ -1209,6 +1229,8 @@ describe("a deleted room, through every door the app has", () => {
     const agent = await made();
     const spareAgents = [(await made()).agent.id, (await made()).agent.id];
     expect((await p.req("POST", `rooms/${roomId}/agents`, { agentId: agent.agent.id })).statusCode).toBe(201);
+    // Beta card #20 (2026-12-07): a new agent member starts at `mentions`; the doors walk an agent every message rings.
+    expect((await p.req("PUT", `rooms/${roomId}/agents/${agent.agent.id}/notify`, { notify: "all" })).statusCode).toBe(200);
     // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): trusted before the delete, so the board-structure doors and tools walk it.
     expect((await o.req("PUT", `rooms/${roomId}/agents/${agent.agent.id}/trusted`)).statusCode).toBe(200);
     // SPACES-SPEC F3: its owner lets it reply in the forums, so the forum doors and tools walk it too.

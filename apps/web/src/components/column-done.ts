@@ -1,4 +1,4 @@
-// What: the words on a board column's done switch (components/BoardView.tsx ColumnBox, beside Rename and Delete).
+// What: the words on a board column's done switch (in the column's ⋮ menu since Beta card #38: components/ColumnMenu.tsx).
 // Why: agent review (2026-12-04): Jason's "new board" (made 2026-12-03) shows To do, Doing and Done all as done. Every
 // new board, blank or from a template, is made with only its last column done (apps/api/src/boards/service.ts
 // createBoard, the mock the same; mock-boards.test.ts and the API's templates tests pin it), the web draws a column's

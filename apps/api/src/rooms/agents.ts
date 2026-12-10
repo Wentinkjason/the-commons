@@ -46,7 +46,7 @@ import type {
   Actor, AgentPermissions, AgentPolicy, AgentScope, RoomAgentSettings, RoomAgentState, RoomFilesWho, RoomMember, RoomRole, RoomSettingsView,
   UpdateRoomAgentRequest,
 } from "@commons/shared";
-import { FILES_SENTENCES, ROOM_RUNS, roomRunOk } from "@commons/shared";
+import { FILES_SENTENCES, NEW_MEMBER_NOTIFY, ROOM_RUNS, roomRunOk } from "@commons/shared";
 import { filesWho } from "../files/who.js";
 import type { Db } from "../db/index.js";
 import { agents, notifications, roomAgentState, roomMembers, rooms } from "../db/schema.js";
@@ -422,9 +422,13 @@ export async function addAgentToRoom(
         .set({ post: perms.post, react: perms.react, work: perms.work, scope: perms.scope, setBy, at: stamp(ctx) })
         .where(and(eq(roomAgentState.roomId, roomId), eq(roomAgentState.agentId, agentId)));
     }
+    // Beta card #20 (2026-12-07): a newly added agent's bell starts at `mentions`; its owner may turn it up to `all`.
     const [row] = await tx
       .insert(roomMembers)
-      .values({ roomId, memberType: "agent", memberId: agentId, role: "member", permissions: toPermissionsJson(perms), joinedAt: stamp(ctx) })
+      .values({
+        roomId, memberType: "agent", memberId: agentId, role: "member", permissions: toPermissionsJson(perms), joinedAt: stamp(ctx),
+        notify: NEW_MEMBER_NOTIFY.agent,
+      })
       .returning();
     await audit(tx, ctx, actor, "room.agent.add", meta, roomId, `agent:${agentId}`);
     return { row, created: true };

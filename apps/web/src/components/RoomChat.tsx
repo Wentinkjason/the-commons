@@ -52,6 +52,7 @@ import { EmptyState } from "../home/EmptyState";
 import { typerShown, typingParts } from "./typing-line";
 import { EditedMark } from "./MessageHistory";
 import { SystemLine } from "./SystemLine";
+import { useLineNames } from "../live/line-names"; // beta card #8 (2026-12-10): card lines name the card and column
 import { ReplyQuote } from "./ReplyQuote";
 import { isAgentLine, mergeLines, useAgentLines } from "../live/agent-lines";
 import { NameCardButton } from "./NameCard";
@@ -189,6 +190,7 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
   // "keep" anchor still pending wins).
   const agentLines = useAgentLines(api, room.id, members, () => { if (!anchor.current && nearBottom()) anchor.current = { mode: "bottom" }; });
   const items = useMemo(() => mergeLines(messages, agentLines, hasMore), [messages, agentLines, hasMore]);
+  const lineNames = useLineNames(api, messages); // what this reader may load, by id (live/line-names.ts)
   const modView = !room.dm && (room.myRole === "owner" || room.myRole === "mod"); // A7b: history for owner and mods
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const replyShown = useMemo(
@@ -368,7 +370,7 @@ export function RoomChat({ room, members, meId, onRead, addPictures: addRef, vis
           if (isAgentLine(m)) return <Fragment key={m.id}>{divider}<div className="agent-line" role="status">{m.line}</div></Fragment>;
           // PHASE3-SPEC B1: a stored line (or a hidden one) from its kind and ids (SystemLine); never a chat bubble.
           if (m.system && !isDrawnSystemLine(m.system)) {
-            return <Fragment key={m.id}>{divider}<SystemLine m={m} members={members} /></Fragment>;
+            return <Fragment key={m.id}>{divider}<SystemLine m={m} members={members} names={lineNames} /></Fragment>;
           }
           if (m.system && isDrawnSystemLine(m.system)) {
             return (

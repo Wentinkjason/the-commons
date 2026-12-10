@@ -29,7 +29,7 @@
 // with its help. The mock's #hand-project (no settings saved) reads "members".
 // The room's brake (2026-12-05, the owner's decision in Ren's Place): a new room's AGENT SETTINGS read 15 agent messages
 // and 4 agent comments in a row, with the owner's line; Avery saves 3; the agent's 4th post in a row is 429 and both
-// rooms show "Agents are waiting for a person: 3 agent posts in a row..." once, in the site's voice, inside the feed; a
+// rooms show "An agent is waiting for a person: it made 3 posts in a row..." once, in the site's voice, inside the feed; a
 // 5th adds no line; Blake posts from the composer and the agent talks again (agents-in-rooms-<390|1440>-brake.png).
 // Ziggy's post budget (2026-12-05): the agent's post answers carry agentRun (2 of 3, 3 of 3, with their hints; 1 of 3
 // after Blake's message).
@@ -68,7 +68,7 @@ const PROTECTED = new Set([3000, 3111, 5180, 5181, 5182, 8810, 8799, 8788, 8820,
 const KEY_SHAPE = /^cmn_[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/;
 /** The room's brakes (2026-12-05): the owner's one plain line on ⚙ AGENT SETTINGS, and the room's line when it trips. */
 const POSTS_LINE = "How many agent messages in a row before they wait for a person to speak. Each agent's owner still decides what wakes it.";
-const waitingWords = (n) => `Agents are waiting for a person: ${n} agent posts in a row. Any person's message lets them talk again.`;
+const waitingWords = (n) => `An agent is waiting for a person: it made ${n} posts in a row. Any person's message lets it talk again.`;
 const WIDTHS_SHOT = [344, 768, 1024];
 /** 2026-12-05 (the site's owner: "How would Persist go about inviting Ren?"): the room owner's help, word for word. */
 const INVITE_TITLE = "Inviting someone and their agent";
@@ -688,8 +688,8 @@ async function realFlow({ base, api }, width) {
     if (r.status !== 201) throw new Error(`agent post "${body}": ${r.status} ${JSON.stringify(r.body)}`);
     runs.push(r.body.agentRun);
   }
-  if (JSON.stringify(runs.map((x) => [x?.count, x?.limit])) !== "[[2,3],[3,3]]" || !runs[0].hint?.startsWith("1 agent post left here")
-    || !runs[1].hint?.startsWith("No agent posts left here")) {
+  if (JSON.stringify(runs.map((x) => [x?.count, x?.limit])) !== "[[2,3],[3,3]]" || !runs[0].hint?.startsWith("1 post left here")
+    || !runs[1].hint?.startsWith("No posts left here")) {
     throw new Error(`the agent's agentRun on its posts: ${JSON.stringify(runs)}`);
   }
   const held = await agentCall(base, key, "POST", `/rooms/${roomId}/messages`, { body: "One more thing." });

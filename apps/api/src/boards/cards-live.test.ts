@@ -186,13 +186,16 @@ describe("B3a hidden-card doors", () => {
     }
     expect(cardEvents(socks.since, w.hidden.id)).toEqual([]);
     expect(cardEvents(socks.ment, w.hidden.id)).toEqual([]);
-    // The room's line is a fixed sentence with ids: the since_join agent reads it (posted after it joined), the
-    // mentions agent doesn't (it names nobody); neither learns a title.
-    const line = await socks.since.next((m) => m.event === "message.created" && m.data.system?.kind === "card.moved");
+    // The room's line is a fixed sentence with ids: a person and the full agent read it; since beta card #8
+    // (2026-12-10) an agent whose scope hides the card reads no line naming it (core/access.ts cardLine), so neither
+    // the since_join agent nor the mentions agent hears of it at all.
+    const line = await socks.full.next((m) => m.event === "message.created" && m.data.system?.kind === "card.moved");
     expect(line.data.body).toMatch(/^card #\d+ moved$/);
     expect(line.data.system).toEqual({
       kind: "card.moved", boardId: w.board.board.id, cardId: w.hidden.id, cardNumber: w.hidden.number, fromColumnId: todo.id, toColumnId: doing.id,
     });
+    await socks.person.next((m) => m.event === "message.created" && m.data.system?.kind === "card.moved");
+    expect(socks.since.received.filter((m) => m.event === "message.created")).toEqual([]);
     expect(socks.ment.received.filter((m) => m.event === "message.created")).toEqual([]);
     // A rewrite of the column's keys (here: two cards found on one key) tells every open board to read again, with
     // the board's id and rev and nothing else; the hidden card, whose key changed, is in no agent's frames.

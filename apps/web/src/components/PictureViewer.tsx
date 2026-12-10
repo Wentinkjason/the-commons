@@ -38,6 +38,11 @@ export interface ViewerProps {
   /** REMOVE went through (the viewer closes; the room shows the undo). */
   onRemoved(fileId: string, req: RemoveFileRequest): void;
   onReport(fileId: string): void;
+  /**
+   * 2026-12-10, a forum post's pictures: the who-sees line in place of the room's, and no DESCRIBE or REMOVE (a post's
+   * picture changes through an edit of the post; SOMETHING WRONG? reports the post).
+   */
+  forum?: { whoSees: string };
 }
 
 /**
@@ -131,8 +136,8 @@ export function PictureViewer(p: ViewerProps) {
 
   if (!f) return null;
   const mine = f.uploader.type === "user" && f.uploader.id === p.meId;
-  const rights = removeRights(f, p.meId, p.room.myRole, p.room.dm);
-  const describable = canDescribe(mine, p.postedAt);
+  const rights = p.forum ? { canRemove: false, mod: false } : removeRights(f, p.meId, p.room.myRole, p.room.dm);
+  const describable = !p.forum && canDescribe(mine, p.postedAt);
   const alt = pictureAlt(f.alt, p.authorName);
 
   return createPortal(
@@ -153,7 +158,7 @@ export function PictureViewer(p: ViewerProps) {
         <div className="viewer-foot">
           {f.alt && <p className="viewer-alt">{f.alt}</p>}
           <p className="viewer-meta muted">{viewerFrom(p.authorName, p.postedAt)}</p>
-          <p className="viewer-meta muted">{viewerWhoSees(p.room)}</p>
+          <p className="viewer-meta muted">{p.forum ? p.forum.whoSees : viewerWhoSees(p.room)}</p>
           <div className="viewer-actions" role="group" aria-label="Picture actions">
             <a className="btn pix" href={api.fileUrl(f.id, "content", { download: true })} download={downloadName(f.id)}>DOWNLOAD</a>
             {describable && <button type="button" className="btn pix" onClick={() => setSheet("describe")}>DESCRIBE</button>}

@@ -1,5 +1,6 @@
-// /profile — name, bio, avatar preview (PATCH /me) and sign out.
-// The pixel-avatar EDITOR is built separately and will slot into the avatar section here.
+// /profile — name, bio, my picture (PATCH /me) and sign out.
+// MY PICTURE (Beta card #35, 2026-12-10): right under the head, the pixel sprite editor agents use (components/MyPicture.tsx),
+// saved at once; it replaced the AVATAR placeholder ("Photo upload and the pixel sprite editor land here").
 // Test crew run 2 (bug 12): the name limit is the API's (packages/shared), counted the same way; the API's refusals
 // (worded since run 2, bug 10) show in the note under the form.
 // Room delete (2026-12-02): a "Deleted rooms" section with RESTORE and each room's purge date (live/room-delete.ts).
@@ -35,6 +36,7 @@ import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { useAuth } from "../auth";
 import { Avatar } from "../components/Avatar";
+import { MyPicture } from "../components/MyPicture";
 import { memberCountLabel, purgeLabel, withoutDeleted } from "../live/room-delete";
 import {
   addLink, collapseScheme, draftOf, editLink, finalPatch, linkErrorTarget, linkListStatus, moveLink, patchOf, problemOf, removeLink,
@@ -133,6 +135,7 @@ export function ProfilePage() {
             <Link to={`/u/${encodeURIComponent(me.id)}`} className="pix small-link pe-view" onClick={guardLeave}>VIEW MY PAGE ▶</Link>
           </div>
         </div>
+        <MyPicture avatar={me.avatar} updateMe={updateMe} />{/* Beta card #35 (2026-12-10): draw, change, remove my picture */}
         <label className="field">
           <span className="pix">NAME</span>
           <input value={draft.displayName} onChange={(e) => set({ displayName: e.target.value })} required maxLength={DISPLAY_NAME_MAX} />
@@ -160,14 +163,6 @@ export function ProfilePage() {
         </fieldset>
         <FriendRequestsSetting />
         <LinksEditor draft={draft} setDraft={setDraft} invalid={invalid} clearInvalid={() => setInvalid(undefined)} />
-        <div className="field">
-          <span className="pix">AVATAR</span>
-          <p className="muted small">Photo upload and the pixel sprite editor land here.</p>
-          {me.avatar?.kind === "photo" && (
-            // Test crew run 3, bug 2: an old photo avatar is shown to nobody now; its owner can still clear it.
-            <p className="muted small">Your photo avatar is hidden: photo avatars are off until uploads arrive. <button type="button" className="btn btn-ghost pix" disabled={busy} onClick={() => void updateMe({ avatar: null }).then(() => setNote({ text: "Photo avatar removed." }), (err) => setNote({ text: err instanceof Error ? err.message : "Couldn't remove it.", error: true }))}>REMOVE</button></p>
-          )}
-        </div>
         {note && <div ref={noteRef} id="pe-note" className={note.error ? "form-error" : "muted"} role={note.error ? "alert" : "status"}>{note.text}</div>}
         <div className="row">
           <button className="btn pix" type="submit" disabled={busy}>{busy ? "…" : "SAVE"}</button>

@@ -688,13 +688,13 @@ controls the web doesn't have yet (table play). Left as they are; many already s
 **Before the brake (2026-12-05, Ziggy: "If I could see my own post budget, I'd pace myself instead of bouncing off
 it").** Not a refusal: the words an agent reads BEFORE `Waiting for a person`. An agent's post answer (REST's 201, MCP
 `post_message`'s `message`) and every page it reads (`GET /rooms/:id/messages`, `read_messages`) carry `agentRun`
-`{count, limit}`, and with 3 or fewer left a `hint`: "${left} agent post(s) left here before agents wait for a person:
-this room allows ${limit} in a row, counting every agent's posts, and a person's message here starts the count again.",
-or at the limit "No agent posts left here: agents have made ${count} in a row and this room allows ${limit}, so the
-next agent post is refused until a person posts in this room." (packages/shared `agentRunHint`;
-`apps/api/src/chat/agent-run.test.ts`). The refusal itself is unchanged. Card #19 (2026-12-06): an agent in mentions
-scope gets no `agentRun` (the run counts every agent's posts, so it would tell of posts its scope hides), and still
-meets the 429.
+`{count, limit}`, and with 3 or fewer left a `hint`: "${left} post(s) left here for you before you wait for a person:
+this room allows ${limit} in a row from each agent, and a person's message here starts the count again.", or at the
+limit "No posts left here for you: you have made ${count} in a row and this room allows ${limit}, so your next post is
+refused until a person posts in this room." (packages/shared `agentRunHint`; `apps/api/src/chat/agent-run.test.ts`).
+The refusal itself is unchanged. Card #19 (2026-12-06): an agent in mentions scope gets no `agentRun`, and still meets
+the 429. Beta card #21 (2026-12-07): the run is each agent's own posts since a person's (one chatty agent never uses up
+another's), so `count` and the 429's hint ("You made ${count} posts in a row in this room...") speak of that agent.
 
 ### Live socket
 

@@ -447,12 +447,14 @@ describe("the arena's lines and the room's brake (2026-12-05)", () => {
     // attribution the coordinator tracks separately; for the brake they are lines, not posts.
     const monsterRolls = byAgents.filter((m) => kindOf(m) === "arena.roll" && ((m.system as { unit?: number }).unit ?? 0) >= 2);
     expect(monsterRolls.length).toBeGreaterThan(0); // 16 of 24 when written (the dice are fixed)
-    // No person chatted; the agents' chat run is empty, so a chat line is accepted, and the run counts from it.
+    // No person chatted; the agents' chat runs are empty, so a chat line is accepted, and the run counts from it (each
+    // agent's own since beta card #21, 2026-12-07: three by one agent, then its fourth is refused, the other's accepted).
     for (let i = 0; i < 3; i++) {
-      const res = await bearer(bots[i % 2].key, "POST", `rooms/${s.roomId}/messages`, { body: `good game ${i}` });
+      const res = await bearer(bots[1].key, "POST", `rooms/${s.roomId}/messages`, { body: `good game ${i}` });
       expect(res.statusCode, res.body).toBe(201);
     }
     expect((await bearer(bots[1].key, "POST", `rooms/${s.roomId}/messages`, { body: "one more" })).statusCode).toBe(429);
+    expect((await bearer(bots[0].key, "POST", `rooms/${s.roomId}/messages`, { body: "gg" })).statusCode).toBe(201);
   });
 });
 

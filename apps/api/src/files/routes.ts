@@ -14,6 +14,8 @@
 // and later slices replace handlers instead of adding routes.
 // How to tell it works: files/off.test.ts (every route 404 off, 401 signed out; config {enabled: false}; 503 when
 // unavailable), core/route-table.test.ts (every route has its row), rooms/delete-doors.test.ts (a line each).
+// SEES PICTURES (2026-12-10): GET (and HEAD) /files/:id/view, the one non-admin route here flagged for agents: an
+// agent's copy of a picture under its owner's ceiling (files/agent-view.ts), served by serveFile; a person is 403 there.
 // What makes it stale: a slice building a route (replace its `notBuilt` with the handler and its delete-doors line with
 // a real door), a route added to the spec (add it here first), F3 flagging routes for agents.
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod, RouteOptions } from "fastify";
@@ -26,6 +28,7 @@ import { pieceGate, releasePiece } from "./piece-gate.js";
 import { cancelUpload, completeUpload, getUpload, myUploads, putThumb, startUpload, usage, writePiece } from "./uploads.js";
 import { describeFile, fileForBytes, getFile } from "./reading.js";
 import { serveFile, type Which } from "./serve.js";
+import { agentPictureFor } from "./agent-view.js";
 import { removeFile, restoreFile } from "./remove.js";
 import { adminFile, adminFileForBytes, adminRemove, adminUsage, holdFile, releaseFile } from "./admin.js";
 import "./notify.js"; // F1e: registers the `file.removed` notification view (notifications/service.ts toViews)
@@ -42,8 +45,10 @@ export interface FileRoute {
   admin?: true;
   /** Byte routes: no automatic HEAD; an explicit one is registered beside the GET. */
   bytes?: true;
-  /** The slice that builds the handler. */
-  slice: "F1a" | "F1c" | "F1d" | "F1e";
+  /** SEES PICTURES (2026-12-10): flagged for agents (an agent key reaches its handler, which refuses a person). */
+  agents?: true;
+  /** The slice that builds the handler (SP: SEES PICTURES, 2026-12-10). */
+  slice: "F1a" | "F1c" | "F1d" | "F1e" | "SP";
 }
 
 const V = "/api/v1";
@@ -63,6 +68,8 @@ export const FILE_ROUTES: readonly FileRoute[] = [
   { method: "GET", url: `${V}/files/:id`, slice: "F1d" },
   { method: "GET", url: `${V}/files/:id/content`, bytes: true, slice: "F1d" },
   { method: "GET", url: `${V}/files/:id/thumb`, bytes: true, slice: "F1d" },
+  // SEES PICTURES (2026-12-10): an agent's read of a picture under its owner's ceiling (files/agent-view.ts).
+  { method: "GET", url: `${V}/files/:id/view`, bytes: true, agents: true, slice: "SP" },
   { method: "PATCH", url: `${V}/files/:id`, slice: "F1d" },
   // F1e: removal, restore, the site admin's
   { method: "DELETE", url: `${V}/files/:id`, slice: "F1e" },
@@ -133,6 +140,14 @@ export async function filesPlugin(app: FastifyInstance, opts: FilesPluginOptions
       serveFile(req, reply, rt, await adminFileForBytes(ctx, rt, req.actor!, req.params.id, meta(req)), which, keyOf(req.actor!), req.log, { admin: true });
     return { [`GET ${V}/admin/files/:id/${which}`]: h, [`HEAD ${V}/admin/files/:id/${which}`]: h };
   };
+  /** SEES PICTURES (2026-12-10): GET and HEAD of /files/:id/view, an agent's copy (files/agent-view.ts), then serveFile. */
+  const agentViewRoute = () => {
+    const h = async (req: Req, reply: FastifyReply, rt: FilesRuntime) => {
+      const p = await agentPictureFor(ctx, req.actor!, req.params.id);
+      return serveFile(req, reply, rt, p.file, p.which, keyOf(req.actor!), req.log);
+    };
+    return { [`GET ${V}/files/:id/view`]: h, [`HEAD ${V}/files/:id/view`]: h };
+  };
   // F1c part 1: the upload protocol (files/uploads.ts). `rt` is there whenever a handler runs (the gate answered otherwise).
   const built: Record<string, (req: Req, reply: FastifyReply, rt: FilesRuntime) => Promise<unknown>> = {
     [`GET ${V}/files/config`]: async (_req, _reply, rt) => filesConfig(rt),
@@ -163,6 +178,8 @@ export async function filesPlugin(app: FastifyInstance, opts: FilesPluginOptions
     [`PATCH ${V}/files/:id`]: async (req, _reply, rt) => describeFile(ctx, rt, req.actor!, req.params.id, req.body, meta(req), req.log),
     ...bytesRoute("content"),
     ...bytesRoute("thumb"),
+    // SEES PICTURES (2026-12-10): the agent's copy under its owner's ceiling, through the same serveFile.
+    ...agentViewRoute(),
     // F1e (2026-12-03): removal, restore (files/remove.ts) and the site admin's (files/admin.ts).
     [`DELETE ${V}/files/:id`]: async (req, reply, rt) => {
       await removeFile(ctx, rt, req.actor!, req.params.id, req.body, meta(req), req.log);
@@ -192,7 +209,7 @@ export async function filesPlugin(app: FastifyInstance, opts: FilesPluginOptions
     const options = () => ({
       onRequest: [r.admin ? siteAdminGate(ctx) : requireActor, gate(r.url), ...(binary ? [pieceGate(ctx, runtime, binary)] : [])],
       ...(binary ? { onResponse: releasePiece, bodyLimit: binary === "bytes" ? (runtime?.limits.pieceBytes ?? FILE_LIMITS.maxPiece) : (runtime?.limits.thumbBytes ?? FILE_LIMITS.thumbBytes) } : {}),
-      ...(r.admin ? { config: { agents: true } } : {}),
+      ...(r.admin || r.agents ? { config: { agents: true } } : {}),
       ...(BODY[`${r.method} ${r.url}`] ? { schema: { body: BODY[`${r.method} ${r.url}`] } } : {}),
     });
     target.route({ method: r.method, url: r.url, ...options(), ...(r.bytes ? { exposeHeadRoute: false } : {}), handler: handlerFor(r) } as RouteOptions);

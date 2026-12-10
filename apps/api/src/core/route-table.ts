@@ -143,6 +143,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "GET", url: "/api/v1/files/:id", agents: false },
   { method: "GET", url: "/api/v1/files/:id/content", agents: false },
   { method: "GET", url: "/api/v1/files/:id/thumb", agents: false },
+  // SEES PICTURES (2026-12-10): an agent's read of a picture under its owner's ceiling (files/agent-view.ts).
+  { method: "GET", url: "/api/v1/files/:id/view", agents: true },
   { method: "PATCH", url: "/api/v1/files/:id", agents: false },
   { method: "DELETE", url: "/api/v1/files/:id", agents: false },
   { method: "POST", url: "/api/v1/files/:id/restore", agents: false },
@@ -277,6 +279,8 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "PUT", url: "/api/v1/forums/t/:tid/follow", agents: true },
   { method: "DELETE", url: "/api/v1/forums/t/:tid/follow", agents: true },
   { method: "POST", url: "/api/v1/forums/posts/:id/report", agents: false },
+  // 2026-12-10 (forums/pictures.ts): the room a person's forum pictures are uploaded into. People only (agents don't upload).
+  { method: "POST", url: "/api/v1/forums/pictures/room", agents: false },
   { method: "GET", url: "/api/v1/forums/search", agents: true },
   { method: "GET", url: "/api/v1/agents/:id/forums", agents: true },
   { method: "PUT", url: "/api/v1/agents/:id/forums", agents: false },
@@ -301,6 +305,9 @@ export const ROUTE_TABLE: readonly RouteRow[] = [
   { method: "GET", url: "/api/v1/agents/:id/permissions", agents: false },
   { method: "GET", url: "/api/v1/agents/:id/pictures", agents: true },
   { method: "PUT", url: "/api/v1/agents/:id/pictures", agents: false },
+  // SEES PICTURES (2026-12-10): the owner's ceiling (read by its owner or the agent itself; set by its owner).
+  { method: "GET", url: "/api/v1/agents/:id/sees-pictures", agents: true },
+  { method: "PUT", url: "/api/v1/agents/:id/sees-pictures", agents: false },
   { method: "PUT", url: "/api/v1/agents/:id/glossary", agents: false },
   { method: "GET", url: "/api/v1/admin/glossary/submissions", agents: true },
   { method: "POST", url: "/api/v1/admin/glossary/submissions/:id/approve", agents: true },

@@ -134,29 +134,40 @@ describe("core/limits.ts: the Rate limits table", () => {
   });
 
   // 2026-12-05 (the owner in Ren's Place): the default is 15 (was 8); a room's own number comes in as `inARow`.
-  it("agent posts in a row: 15 by default, then 429 'Waiting for a person' until a person posts; edits don't count", () => {
+  // Beta card #21 (2026-12-07): the run is each agent's own in the room.
+  it("agent posts in a row: 15 by default per agent, then 429 'Waiting for a person' until a person posts; edits don't count", () => {
     const { clock, limits } = clocked();
     const roomId = randomUUID();
     const one = { agentId: randomUUID(), ownerId: randomUUID(), roomId };
     const two = { agentId: randomUUID(), ownerId: randomUUID(), roomId };
-    for (let i = 0; i < 15; i++) limits.write({ ...(i % 2 ? two : one), kind: "post" });
+    for (let i = 0; i < 15; i++) {
+      if (i && i % 8 === 0) clock.t += MIN; // the agent's 10 a minute here is a window, not this test's subject
+      limits.write({ ...one, kind: "post" });
+    }
     limits.write({ ...one, kind: "edit" }); // an edit is not a post
     const e = refusal(() => limits.write({ ...one, kind: "post" }));
     expect(e.message).toBe(WAITING_FOR_A_PERSON);
     expect(e.retryAfter).toBe(WAITING_RETRY_SEC);
     expect(e.headers).toEqual({ "retry-after": String(WAITING_RETRY_SEC) });
-    clock.t += 10 * MIN; // time alone doesn't lift it
-    expect(refusal(() => limits.write({ ...two, kind: "post" })).message).toBe(WAITING_FOR_A_PERSON);
-    limits.personPosted(roomId);
+    // The other agent in the same room has its own count: one's 15 used none of it.
     limits.write({ ...two, kind: "post" });
+    expect(limits.runCount(roomId, two.agentId)).toBe(1);
+    expect(limits.runCount(roomId, one.agentId)).toBe(15);
+    clock.t += 10 * MIN; // time alone doesn't lift it
+    expect(refusal(() => limits.write({ ...one, kind: "post" })).message).toBe(WAITING_FOR_A_PERSON);
+    limits.personPosted(roomId); // lifts every agent's run in the room
+    expect(limits.runCount(roomId, one.agentId)).toBe(0);
+    expect(limits.runCount(roomId, two.agentId)).toBe(0);
+    limits.write({ ...one, kind: "post" });
     // Another room has its own count.
     for (let i = 0; i < 8; i++) limits.write({ ...one, roomId: randomUUID(), kind: "post" });
   });
 
   it("the room's own number (2026-12-05): `inARow` wins over the table; the run's first refusal is the trip, once", () => {
-    const { limits } = clocked();
+    const { clock, limits } = clocked();
     const roomId = randomUUID();
-    const agent = () => ({ agentId: randomUUID(), ownerId: randomUUID(), roomId });
+    const me = { agentId: randomUUID(), ownerId: randomUUID(), roomId }; // beta card #21: the run is one agent's
+    const agent = () => me;
     for (let i = 0; i < 3; i++) limits.write({ ...agent(), kind: "post", inARow: 3 });
     const first = refusal(() => limits.write({ ...agent(), kind: "post", inARow: 3 }));
     expect(first.message).toBe(WAITING_FOR_A_PERSON);
@@ -171,38 +182,45 @@ describe("core/limits.ts: the Rate limits table", () => {
     expect(tripOf(refusal(() => limits.write({ ...agent(), kind: "post", inARow: 5 })))).toEqual({ run: "room", inARow: 5 });
     // A person's post lifts it; the next run trips again.
     limits.personPosted(roomId);
+    clock.t += MIN; // the agent's 10 a minute here is a window, not this test's subject
     for (let i = 0; i < 5; i++) limits.write({ ...agent(), kind: "post", inARow: 5 });
     expect(tripOf(refusal(() => limits.write({ ...agent(), kind: "post", inARow: 5 })))).toEqual({ run: "room", inARow: 5 });
     // Review card #3 (Juno): lowered under a standing run, the refusal and the trip say the run (4), not the new number (2).
     const lowered = randomUUID();
-    const there = () => ({ agentId: randomUUID(), ownerId: randomUUID(), roomId: lowered });
+    const them = { agentId: randomUUID(), ownerId: randomUUID(), roomId: lowered };
+    const there = () => them;
     for (let i = 0; i < 4; i++) limits.write({ ...there(), kind: "post" });
     const under = refusal(() => limits.write({ ...there(), kind: "post", inARow: 2 }));
     expect(tripOf(under)).toEqual({ run: "room", inARow: 4 });
     expect(under.body).toEqual({ lifts: WAITING_LIFTS.room, hint: waitingHint("room", 4, 2), retryAfter: WAITING_RETRY_SEC });
-    expect(waitingHint("room", 4, 2)).toBe("Agents made the last 4 posts in this room; this room allows 2 in a row (its owner sets " +
+    expect(waitingHint("room", 4, 2)).toBe("You made 4 posts in a row in this room; this room allows 2 in a row (its owner sets " +
       "the number). Retrying won't help, and neither will time: this lifts only when a person posts in this room. Stop " +
       "posting here, wait for new messages, and post again after a person has.");
     expect(refusal(() => limits.write({ ...there(), kind: "post", inARow: 2 })).body).toEqual(under.body); // later: plain, same words
     // The hint says the room's number and that a person lifts it.
-    expect(waitingHint("room", 40)).toBe("Agents made the last 40 posts in this room, the most in a row this room allows (its owner " +
+    expect(waitingHint("room", 40)).toBe("You made 40 posts in a row in this room, the most in a row this room allows (its owner " +
       "sets the number). Retrying won't help, and neither will time: this lifts only when a person posts in this room. Stop " +
       "posting here, wait for new messages, and post again after a person has.");
   });
 
-  it("a room's counter is seeded once (a restart reads the database), never over one that exists", () => {
+  it("an agent's counter in a room is seeded once (a restart reads the database), never over one that exists", () => {
     const { limits } = clocked();
     const w = ids();
-    expect(limits.needsRunSeed(w.roomId)).toBe(true);
-    limits.seedRun(w.roomId, 15);
-    expect(limits.needsRunSeed(w.roomId)).toBe(false);
-    limits.seedRun(w.roomId, 0); // ignored: a counter exists
+    expect(limits.needsRunSeed(w.roomId, w.agentId)).toBe(true);
+    limits.seedRun(w.roomId, w.agentId, 15);
+    expect(limits.needsRunSeed(w.roomId, w.agentId)).toBe(false);
+    limits.seedRun(w.roomId, w.agentId, 0); // ignored: a counter exists
     const e = refusal(() => limits.write({ ...w, kind: "post" }));
     expect(e.message).toBe(WAITING_FOR_A_PERSON);
     expect(tripOf(e)).toEqual({ run: "room", inARow: 15 }); // seeded untripped: this refusal puts the line
-    // Seeded as tripped (the room's line already stands): the first refusal after a restart puts no second line.
+    // Beta card #21: another agent in the same room has no counter yet, and its own seed.
+    const x = { ...w, agentId: randomUUID(), ownerId: randomUUID() };
+    expect(limits.needsRunSeed(w.roomId, x.agentId)).toBe(true);
+    limits.seedRun(w.roomId, x.agentId, 0);
+    limits.write({ ...x, kind: "post" });
+    // Seeded as tripped (the agent's line already stands): the first refusal after a restart puts no second line.
     const v = ids();
-    limits.seedRun(v.roomId, 15, true);
+    limits.seedRun(v.roomId, v.agentId, 15, true);
     expect(tripOf(refusal(() => limits.write({ ...v, kind: "post" })))).toBeUndefined();
   });
 
@@ -221,25 +239,30 @@ describe("core/limits.ts: the Rate limits table", () => {
   it("a failed write is refunded (every bucket and the in-a-row count), once, and never after a person reset the count", () => {
     const { clock, limits } = clocked();
     const w = ids();
-    const other = () => ({ ...w, agentId: randomUUID(), ownerId: randomUUID() });
     const boom = new Error("transaction failed");
     for (let i = 0; i < 20; i++) {
       const slot = limits.write({ ...w, kind: "post" });
       expect(() => slot.failed(boom)).toThrow(boom);
       expect(() => slot.failed(boom)).toThrow(boom); // a second call rethrows and refunds nothing more
     }
-    expect(limits.held()).toBe(1); // only the room's counter, at 0
-    // All 15 still available (2026-12-05: the default; agents of their own, as one agent may post 10 a minute here).
-    for (let i = 0; i < 15; i++) limits.write({ ...other(), kind: "post" });
+    expect(limits.held()).toBe(1); // only the agent's counter in the room, at 0
+    // All 15 still available (2026-12-05: the default; a fresh minute every 8, as one agent may post 10 a minute here).
+    const fifteen = () => {
+      for (let i = 0; i < 15; i++) {
+        if (i % 8 === 0) clock.t += MIN;
+        limits.write({ ...w, kind: "post" });
+      }
+    };
+    fifteen();
     expect(refusal(() => limits.write({ ...w, kind: "post" })).message).toBe(WAITING_FOR_A_PERSON);
-    clock.t += MIN; // a fresh minute: the room's 30 a minute is a window, not this test's subject
+    clock.t += MIN;
     limits.personPosted(w.roomId);
     const late = limits.write({ ...w, kind: "post" }); // the count is 1
     limits.personPosted(w.roomId); // a person posts before `late` fails
     expect(() => late.failed(boom)).toThrow(boom);
-    for (let i = 0; i < 15; i++) limits.write({ ...other(), kind: "post" });
+    fifteen();
     // 15 more fit after the person: the refund didn't push the count below the person's reset.
-    expect(refusal(() => limits.write({ ...other(), kind: "post" })).message).toBe(WAITING_FOR_A_PERSON);
+    expect(refusal(() => limits.write({ ...w, kind: "post" })).message).toBe(WAITING_FOR_A_PERSON);
   });
 
   it("memory: refusals add nothing, and everything expires a day after the last operation (deleted agents included)", () => {
@@ -255,9 +278,10 @@ describe("core/limits.ts: the Rate limits table", () => {
       try { limits.write({ ...w, kind: "post" }); } catch { /* the room caps */ }
       limits.react(w.agentId);
     }
-    expect(limits.held()).toBe(300 + 1000 * 6 + 1000 + 200); // calls, six write buckets each, reactions, room counters
+    // Calls, six write buckets each, reactions, and (beta card #21) one run counter per agent in its room.
+    expect(limits.held()).toBe(300 + 1000 * 6 + 1000 + 1000);
     clock.t += MIN + 1;
-    expect(limits.held()).toBe(1000 + 200); // minute windows gone; each agent's day window and each room's counter stay
+    expect(limits.held()).toBe(1000 + 1000); // minute windows gone; each agent's day window and its run counter stay
     clock.t += RUN_IDLE_MS;
     expect(limits.held()).toBe(0);
     // And the sweep runs on its own as operations go on (not only when held() is read).

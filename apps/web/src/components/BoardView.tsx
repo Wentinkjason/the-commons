@@ -42,9 +42,20 @@
 // Kanban words (owner's call 2026-12-09): where people read it, a board is a "Kanban board", so they know what it is
 // and how it works: + NEW KANBAN BOARD, KANBAN BOARD over the board's name, the empty states and the how-to line. The
 // picker label, the room tab and every code, API and agent name stay "board".
-// What makes it stale: the description's agent rule changing, DOCS joining the switch, drag (it must send the intents
-// the menu sends, and ask art/reaction-rules.ts the same question).
-import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
+// Beta card #38 (2026-12-10, a fresh-user walk: "board cards can't be dragged; column tools crowd the cards"):
+// 1. Drag. For anyone who may work, a card is draggable (native HTML5 drag, no library): over a column a line shows
+//    where it will land (the gap nearest the pointer), and the drop sends the MOVE menu's own intent
+//    (components/card-drag.ts dropRequest: a column and the card to land before, none for the end), through the same
+//    moveCard as the menu, so the reaction rule is asked the same question. A drop that changes nothing sends nothing.
+//    Only a card from this board is a drop (its own drag type), never a file or a link. MOVE stays on every card: a
+//    phone's touch drag is unreliable, and it is the keyboard's and the screen reader's way.
+// 2. The column's tools (RENAME, MOVE LEFT/RIGHT, the done switch, DELETE) moved from two rows over the cards into
+//    one ⋮ menu in the column's head (components/ColumnMenu.tsx), so the cards get the column.
+// How to tell it works (#38): components/card-drag.test.ts, components/column-menu.test.tsx,
+// components/board-drag.test.tsx, e2e/board-drag.mjs.
+// What makes it stale: the description's agent rule changing, DOCS joining the switch, the move intent's shape (the
+// menu and the drag both send it).
+import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   BLANK_TEMPLATE, BOARD_DESCRIPTION_MAX, BOARD_NAME_MAX, CARD_TITLE_MAX, COLUMN_NAME_MAX, pickableTemplates, siteTemplate,
@@ -62,9 +73,10 @@ import { reactionForCardChange } from "../art/reaction-rules";
 import { playReaction } from "../art/reactions";
 import { CardDialog } from "./CardDialog";
 import { CardMoveMenu } from "./CardMoveMenu";
+import { CARD_DRAG_TYPE, dropRequest, dropSlot } from "./card-drag"; // Beta card #38: drag sends the menu's intents
+import { ColumnMenu } from "./ColumnMenu"; // Beta card #38: the column's tools behind one ⋮
 import { MyCards } from "./MyCards";
 import { nameAfterPick, nameAfterTyping, type NameState } from "./new-board-form";
-import { doneSwitchText } from "./column-done"; // agent review (2026-12-04): the done switch says what it does
 import { NotificationBell } from "./NotificationBell";
 import { refusalOf, type Refusal } from "./refusal-help"; // a column that still holds cards says how to empty it
 import { RefusalText } from "./RefusalText";
@@ -313,6 +325,15 @@ function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArch
   const [name, setName] = useState(board.name);
   const [description, setDescription] = useState(board.description ?? "");
   const [newColumn, setNewColumn] = useState("");
+  // Beta card #38: the card being dragged, and the gap it would land in (a column and a slot among its other cards).
+  const [dragId, setDragId] = useState<string>();
+  const [dropAt, setDropAt] = useState<DropAt>();
+  const drag: DragState = {
+    dragId, dropAt,
+    start: (id) => { setDragId(id); setDropAt(undefined); },
+    over: (at) => setDropAt((prev) => (prev?.columnId === at?.columnId && prev?.slot === at?.slot ? prev : at)),
+    end: () => { setDragId(undefined); setDropAt(undefined); },
+  };
 
   async function saveBoard(e: FormEvent) {
     e.preventDefault();
@@ -393,7 +414,7 @@ function BoardBody({ roomId, view, work, mayChange, busy, act, onSummary, onArch
         {columns.map((c, i) => (
           <ColumnBox
             key={c.id} roomId={roomId} boardId={board.id} view={view} column={c} cards={cardsIn(view, c.id)} left={columns[i - 1]} right={columns[i + 1]}
-            last={columns.length === 1} work={work} busy={busy} act={act} onCard={onCard} meId={meId}
+            last={columns.length === 1} work={work} busy={busy} act={act} onCard={onCard} meId={meId} drag={drag}
           />
         ))}
         {work && (
@@ -428,11 +449,22 @@ interface ColumnProps {
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
   onCard: (c: CardSummary) => void;
   meId: string;
+  /** Beta card #38: the board's one drag (which card, where it would land), shared by every column. */
+  drag: DragState;
 }
 
-function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last, work, busy, act, onCard, meId }: ColumnProps) {
+/** Beta card #38: where a dragged card would land: a column and a gap among its cards (the dragged one left out). */
+interface DropAt { columnId: string; slot: number }
+interface DragState {
+  dragId?: string;
+  dropAt?: DropAt;
+  start: (cardId: string) => void;
+  over: (at: DropAt | undefined) => void;
+  end: () => void;
+}
+
+function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last, work, busy, act, onCard, meId, drag }: ColumnProps) {
   const [renaming, setRenaming] = useState(false);
-  const [deleteAsk, setDeleteAsk] = useState(false);
   const [adding, setAdding] = useState(false);
   const nav = useNavigate();
 
@@ -453,19 +485,83 @@ function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last,
   async function addCard(title: string) {
     if (await act(async () => onCard(await api.createCard(boardId, { title, columnId: c.id })))) setAdding(false);
   }
-  /** B4b: the menu's intent to the API; its answer goes on the board like an event (act reads the board again after). */
-  const moveCard = (cardId: string, req: MoveCardRequest) => act(async () => {
+  /**
+   * B4b: the menu's intent to the API; its answer goes on the board like an event (act reads the board again after).
+   * Beta card #38: a drop sends it too, from the card's own column (`from`), which a drop's column is not.
+   */
+  const moveCard = (cardId: string, req: MoveCardRequest, from = c.id) => act(async () => {
     const out = await api.moveCard(cardId, req);
     onCard(out);
     // Reactions (2026-12-03): my own move into a done column plays the thumbs-up (art/reaction-rules.ts says when).
-    // The card was in this column when MOVE was pressed. Here nothing else says where it went, so the layer says it.
+    // The card was in `from` when MOVE was pressed (or the drag began). Nothing else says where it went, so the layer says it.
     const to = view.columns.find((k) => k.id === out.columnId);
-    const name = reactionForCardChange({ kind: "move", via: "my-answer", actorId: meId, meId, fromColumnId: c.id, toColumnId: out.columnId, columns: view.columns });
+    const name = reactionForCardChange({ kind: "move", via: "my-answer", actorId: meId, meId, fromColumnId: from, toColumnId: out.columnId, columns: view.columns });
     if (name) playReaction(name, { userId: meId, words: `Card ${out.number} moved to ${to?.name ?? "Done"}` });
   });
 
+  // Beta card #38: a card dragged over this column. Only a drag that began on this board's card counts (its own type,
+  // and the board's dragId), so a file or a link dragged in is left to the browser.
+  const { dragId, dropAt } = drag;
+  const ours = (e: ReactDragEvent) => !!dragId && (!e.dataTransfer?.types || [...e.dataTransfer.types].includes(CARD_DRAG_TYPE));
+  function slotAt(e: ReactDragEvent<HTMLLIElement>): number {
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".col-card")].filter((el) => el.dataset.cardId !== dragId);
+    return dropSlot(rows.map((el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }), e.clientY);
+  }
+  function onDragOver(e: ReactDragEvent<HTMLLIElement>) {
+    if (!ours(e)) return;
+    e.preventDefault(); // this column takes the drop
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    drag.over({ columnId: c.id, slot: slotAt(e) });
+  }
+  function onDragLeave(e: ReactDragEvent<HTMLLIElement>) {
+    if (dropAt?.columnId !== c.id) return;
+    const to = e.relatedTarget as Node | null;
+    if (!to || !e.currentTarget.contains(to)) drag.over(undefined);
+  }
+  function onDrop(e: ReactDragEvent<HTMLLIElement>) {
+    if (!ours(e) || !dragId) return;
+    e.preventDefault();
+    const id = dragId;
+    const from = view.cards.find((k) => k.id === id)?.columnId;
+    const req = dropRequest(view, id, c.id, slotAt(e));
+    drag.end();
+    if (req && !busy) void moveCard(id, req, from);
+  }
+  // Where the card would land, none when the drop would change nothing: a bar drawn above the card it lands before
+  // (drop-before) or under the last card (drop-after). The bar takes no room of its own (Board.css), so the cards
+  // never shift under the pointer while it moves.
+  const showAt = dragId && dropAt?.columnId === c.id && dropRequest(view, dragId, c.id, dropAt.slot) ? dropAt.slot : undefined;
+  const others = cards.filter((k) => k.id !== dragId);
+  const markOf = (id: string) => (showAt === undefined ? "" : others[showAt]?.id === id ? " drop-before" : showAt === others.length && others[others.length - 1]?.id === id ? " drop-after" : "");
+  const rows = cards.map((k) => (
+      <li
+        key={k.id} className={`col-card${k.id === dragId ? " dragging" : ""}${markOf(k.id)}`} data-card-id={k.id} onClick={(e) => openFromTap(e, k.id)}
+        draggable={work || undefined}
+        onDragStart={work ? (e) => {
+          if (busy) { e.preventDefault(); return; } // one write at a time, as the menu
+          e.dataTransfer?.setData(CARD_DRAG_TYPE, k.id);
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+          drag.start(k.id);
+        } : undefined}
+        onDragEnd={work ? () => drag.end() : undefined}
+      >
+        {/* Title as text inside a link: nothing in it is parsed or rendered as HTML. Not draggable itself: the row is. */}
+        <Link className="board-card" to={`/r/${roomId}/card/${k.id}`} aria-label={`Card ${k.number}: ${k.title}`} draggable={false}>
+          <span className="card-num pix">#{k.number}</span> <span className="card-chip-title">{k.title}</span>
+        </Link>
+        {work && <CardMoveMenu card={k} view={view} busy={busy} onMove={(req) => moveCard(k.id, req)} />}
+        {/* B5: who it is assigned to, in words, under the card (names as text). */}
+        {k.assignees.length > 0 && <p className="card-chip-assigned muted small">{assignedLine(k)}</p>}
+        {/* B6: how many comments it holds, in words (nothing at none). */}
+        {commentCountWords(k) && <p className="card-chip-comments muted small">{commentCountWords(k)}</p>}
+      </li>
+  ));
+
   return (
-    <li className={`board-col${c.done ? " done" : ""}`} aria-label={`Column ${c.name}`}>
+    <li
+      className={`board-col${c.done ? " done" : ""}${showAt !== undefined ? " drop-target" : ""}`} aria-label={`Column ${c.name}`}
+      onDragOver={work ? onDragOver : undefined} onDragLeave={work ? onDragLeave : undefined} onDrop={work ? onDrop : undefined}
+    >
       <div className="col-head">
         {renaming ? (
           <NameForm label="Name" initial={c.name} max={COLUMN_NAME_MAX} submit="SAVE" busy={busy} onSubmit={rename} onCancel={() => setRenaming(false)} className="col-rename" />
@@ -473,39 +569,20 @@ function ColumnBox({ roomId, boardId, view, column: c, cards, left, right, last,
           <h3 className="col-name">{c.name}</h3>
         )}
         {c.done && !renaming && <span className="board-tag pix" title="Cards here count as done">DONE</span>}
+        {/* Beta card #38: the column's tools behind one ⋮ (components/ColumnMenu.tsx), so the cards get the column. */}
+        {work && !renaming && (
+          <ColumnMenu
+            column={c} canLeft={!!left} canRight={!!right} last={last} busy={busy}
+            onRename={() => setRenaming(true)}
+            onMoveLeft={() => { if (left) void act(() => api.moveColumn(c.id, { before: left.id })); }}
+            onMoveRight={() => { if (right) void act(() => api.moveColumn(c.id, { after: right.id })); }}
+            onToggleDone={() => void act(() => api.updateColumn(c.id, { done: !c.done }))}
+            onDelete={() => void act(() => api.deleteColumn(c.id))}
+          />
+        )}
       </div>
-      {work && !renaming && (
-        <div className="col-actions">
-          <button type="button" className="iconbtn wordbtn" disabled={busy} onClick={() => setRenaming(true)} aria-label={`Rename column ${c.name}`} title="Rename this column">Rename</button>
-          <button type="button" className="iconbtn" disabled={busy || !left} onClick={() => void act(() => api.moveColumn(c.id, { before: left!.id }))} aria-label={`Move column ${c.name} left`} title="Move left">◀</button>
-          <button type="button" className="iconbtn" disabled={busy || !right} onClick={() => void act(() => api.moveColumn(c.id, { after: right!.id }))} aria-label={`Move column ${c.name} right`} title="Move right">▶</button>
-          <button type="button" className="iconbtn wordbtn" disabled={busy} aria-pressed={c.done} onClick={() => void act(() => api.updateColumn(c.id, { done: !c.done }))} aria-label={`Column ${c.name} counts as done`} title={c.done ? "Cards here count as done. Click to turn that off." : "Make this the column where cards count as done"}>{doneSwitchText(c.done)}</button>
-          {deleteAsk ? (
-            <>
-              <button type="button" className="btn pix col-confirm" disabled={busy} onClick={() => void act(() => api.deleteColumn(c.id)).then(() => setDeleteAsk(false))}>DELETE</button>
-              <button type="button" className="btn btn-ghost pix col-confirm" onClick={() => setDeleteAsk(false)}>KEEP</button>
-            </>
-          ) : (
-            <button type="button" className="iconbtn wordbtn" disabled={busy || last} onClick={() => setDeleteAsk(true)} aria-label={`Delete column ${c.name}`} title={last ? "A board keeps at least one column" : "Delete this column"}>Delete</button>
-          )}
-        </div>
-      )}
-      {cards.length ? (
-        <ol className="col-cards" aria-label={`Cards in ${c.name}`}>
-          {cards.map((k) => (
-            <li key={k.id} className="col-card" onClick={(e) => openFromTap(e, k.id)}>
-              {/* Title as text inside a link: nothing in it is parsed or rendered as HTML. */}
-              <Link className="board-card" to={`/r/${roomId}/card/${k.id}`} aria-label={`Card ${k.number}: ${k.title}`}>
-                <span className="card-num pix">#{k.number}</span> <span className="card-chip-title">{k.title}</span>
-              </Link>
-              {work && <CardMoveMenu card={k} view={view} busy={busy} onMove={(req) => moveCard(k.id, req)} />}
-              {/* B5: who it is assigned to, in words, under the card (names as text). */}
-              {k.assignees.length > 0 && <p className="card-chip-assigned muted small">{assignedLine(k)}</p>}
-              {/* B6: how many comments it holds, in words (nothing at none). */}
-              {commentCountWords(k) && <p className="card-chip-comments muted small">{commentCountWords(k)}</p>}
-            </li>
-          ))}
-        </ol>
+      {rows.length ? (
+        <ol className="col-cards" aria-label={`Cards in ${c.name}`}>{rows}</ol>
       ) : (
         <p className="col-empty muted small">No cards yet.</p>
       )}

@@ -67,9 +67,10 @@ export function auditSentence(e: AuditEntry, nameOf: (agentId: string) => string
     case "agent.read": return `${who} read the room ${times(e.count)} in these ten minutes`;
     case "agent.denied": return `${who} was refused ${times(e.count)}${status} in these ten minutes`;
     // Test crew run 3: one code covers every budget, "Waiting for a person" (the room's agent posts in a row) included.
-    case "agent.rate_limited": return `${who} hit a limit ${times(e.count)}${status} in these ten minutes (too fast, or waiting for a person to post after the room's number of agent posts in a row)`;
+    case "agent.rate_limited": return `${who} hit a limit ${times(e.count)}${status} in these ten minutes (too fast, or waiting for a person to post after the room's number of its own posts in a row)`;
     // The room's brakes (2026-12-05): the first refusal of a run, `count` the room's number then.
-    case "room.waiting": return `${who} was held: agents are waiting for a person after ${e.count ?? "the room's number of"} agent posts in a row`;
+    // Beta card #21 (2026-12-07): the run is the held agent's own posts.
+    case "room.waiting": return `${who} was held: waiting for a person after ${e.count ?? "the room's number of"} posts of its own in a row`;
     case "card.waiting": return `${who} was held on a card: agents are waiting for a person after ${e.count ?? "the room's number of"} agent comments in a row there`;
     // Honors (card #15, ruling 5): rows targeting the holder (GET /agents/:id/audit lists them for the agent's owner).
     case "founding.grant": return "Founding badge granted";

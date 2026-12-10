@@ -21,7 +21,8 @@
 //     card:<id>) after `.returning()` gave the row back, and for an edit one unit_revisions row per field it replaced
 //     (cause 'edit'), so text an agent acted on can't be edited away. After commit: card.created or card.updated
 //     (CardSummary, no body; an archive is `archived: true`) with meta {createdAt, creatorKey, addressed}, then the line
-//     (card.created, card.archived) through boards/lines.ts (the skip rule and the room's window).
+//     (card.created, card.archived; card.edited since beta card #8, 2026-12-10) through boards/lines.ts (the skip
+//     rule and the room's window).
 //   - `version` rises on a title or body change only; a PATCH naming an older version is 409 "This card changed, reload
 //     it". A same-value edit, a repeat archive or a repeat restore writes nothing and answers the card as it is.
 //   - Caps (PHASE3-SPEC "Rate limits and caps"): 500 live cards a board; cards made by agents may not pass 125 live on a
@@ -361,7 +362,7 @@ async function underCardLock<T>(
  * the card is archived. The same values write nothing (no version, no rev, no rows, no event).
  */
 export async function updateCard(
-  ctx: Ctx, actor: Actor, cardId: string, input: UpdateCardRequest, meta: RequestMeta,
+  ctx: Ctx, actor: Actor, cardId: string, input: UpdateCardRequest, meta: RequestMeta, log?: LineLog,
 ): Promise<CardView> {
   const title = input.title === undefined ? undefined : cardTitle(input.title);
   const body = input.body === undefined ? undefined : cardBody(input.body);
@@ -391,7 +392,14 @@ export async function updateCard(
     await audit(tx, ctx, actor, "card.edit", meta, c.roomId, `card:${c.id}`);
     return { card: edited, wrote: true };
   });
-  return out.wrote ? announce(ctx, "card.updated", out.card) : cardView(ctx.db, out.card);
+  if (!out.wrote) return cardView(ctx.db, out.card); // the same values: no event, no line
+  const view = await announce(ctx, "card.updated", out.card);
+  // Beta card #8 (2026-12-10): one card.edited line (ids and the number; never the text), through the skip rule.
+  await postBoardLine(ctx, {
+    roomId: out.card.roomId, actor,
+    system: { kind: "card.edited", boardId: out.card.boardId, cardId: out.card.id, cardNumber: out.card.number },
+  }, log);
+  return view;
 }
 
 /** POST /cards/:id/archive → 200 CardView; a repeat writes nothing. Off the board and out of every live count. */

@@ -54,7 +54,7 @@ export function startPilotWorker(ctx: Ctx, pilot: OpenRouterPilot): () => void {
           msg.deletedAt || msg.hiddenAt || age < 0 || age > FRESH_MS || !msg.body || msg.body.length > MAX_INPUT_CHARS ||
           KEY_SHAPED.test(msg.body) || msg.body.includes(lease.key)) return;
       await assertCan(ctx.db, member, "post", nowOf(ctx));
-      const run = await agentRunOf(ctx, pilot.roomId, room.settings);
+      const run = await agentRunOf(ctx, pilot.roomId, room.settings, agent.id);
       if (run.count >= run.limit) return; // avoid a model call while the room's ordinary brake is closed
       return { actor, body: msg.body };
     };

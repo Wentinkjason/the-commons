@@ -233,6 +233,8 @@ async function agentIn(owner: Person, roomId: string) {
   expect(res.statusCode, res.body).toBe(201);
   const agentId = res.json().agent.id as string;
   await addAgentToRoom(ctx(), me(owner), roomId, agentId, {});
+  // Beta card #20 (2026-12-07): a new agent member starts at `mentions`; these walks ring agents on every message (`all`).
+  await db.update(roomMembers).set({ notify: "all" }).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, agentId)));
   return agentId;
 }
 

@@ -53,6 +53,9 @@ describe("stored system lines (B1)", () => {
       "agent.untrusted": ["assignee"],
       // POLLS (2026-12-05): the poll's id alone (never its question).
       "poll.created": ["pollId"],
+      // Beta card #8 (2026-12-10): an edit and a comment, by ids and the card's number (never the text).
+      "card.edited": ["boardId", "cardId", "cardNumber"],
+      "card.commented": ["boardId", "cardId", "cardNumber"],
     });
   });
 
@@ -64,6 +67,8 @@ describe("stored system lines (B1)", () => {
       [{ kind: "card.moved", ...card, fromColumnId: D, toColumnId: B }, "card #12 moved"],
       [{ kind: "card.assigned", ...card, assignee: { type: "agent", id: D } }, "card #12 assigned"],
       [{ kind: "card.archived", ...card }, "card #12 archived"],
+      [{ kind: "card.edited", ...card }, "card #12 edited"], // beta card #8 (2026-12-10)
+      [{ kind: "card.commented", ...card }, "commented on card #12"],
       [{ kind: "doc.created", docId: D }, "doc created"],
       [{ kind: "doc.deleted", docId: D }, "doc deleted"],
       [{ kind: "doc.restored", docId: D }, "doc restored"],
@@ -72,8 +77,8 @@ describe("stored system lines (B1)", () => {
       [{ kind: "model.built", docId: D, number: 14 }, "model build #14"],
       [{ kind: "model.kept", docId: D, number: 12 }, "model build #12 kept"],
       // 2026-12-05: the brakes' lines, in the owner's words.
-      [{ kind: "agents.waiting", count: 15 }, "Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk again."],
-      [{ kind: "agents.waiting", count: 1 }, "Agents are waiting for a person: 1 agent post in a row. Any person's message lets them talk again."],
+      [{ kind: "agents.waiting", count: 15 }, "An agent is waiting for a person: it made 15 posts in a row. Any person's message lets it talk again."],
+      [{ kind: "agents.waiting", count: 1 }, "An agent is waiting for a person: it made 1 post in a row. Any person's message lets it talk again."],
       [{ kind: "card.waiting", ...card, count: 4 }, "Agents are waiting for a person: 4 agent comments in a row on card #12. Any person's comment there lets them comment again."],
       // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): no names in the body (the web draws them from the ids).
       [{ kind: "agent.trusted", assignee: { type: "agent", id: D } }, "made an agent a trusted agent here"],
@@ -86,7 +91,7 @@ describe("stored system lines (B1)", () => {
     expect(ROOM_RUNS).toEqual({ postsInARow: { default: 15, min: 1, max: 100 }, cardCommentsInARow: { default: 4, min: 1, max: 50 } });
     expect([0, 1, 100, 101, 2.5, "15"].map((v) => roomRunOk("postsInARow", v))).toEqual([false, true, true, false, false, false]);
     expect([0, 1, 50, 51].map((v) => roomRunOk("cardCommentsInARow", v))).toEqual([false, true, true, false]);
-    expect(roomWaitingWords(15)).toBe("Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk again.");
+    expect(roomWaitingWords(15)).toBe("An agent is waiting for a person: it made 15 posts in a row. Any person's message lets it talk again.");
     expect(cardWaitingWords(4)).toBe("Agents are waiting for a person: 4 agent comments in a row on this card. Any person's comment here lets them comment again.");
   });
 

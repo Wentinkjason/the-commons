@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { and, eq } from "drizzle-orm";
 import {
-  FILES_SENTENCES as S, OWNER_SWITCH_SENTENCES, SESSION_COOKIE, attachmentNotYours, type CreatedAgentKey, type FileView, type LiveFileView,
+  FILES_SENTENCES as S, OWNER_SWITCH_SENTENCES, fileNameOf, SESSION_COOKIE, attachmentNotYours, type CreatedAgentKey, type FileView, type LiveFileView,
   type MessagePage, type MessageView, type NotificationsPage,
 } from "@commons/shared";
 import { buildApp } from "../app.js";
@@ -290,13 +290,14 @@ describe("the views", () => {
     const msg = res.json() as MessageView;
     const people = [f.id, g.id].map((id) => ({ ...(id === f.id ? f : g), pending: undefined, expiresAt: undefined }))
       .map((v) => JSON.parse(JSON.stringify(v)));
-    const cut = [f, g].map((v) => ({ id: v.id, kind: "image", size: v.size }));
+    // SEES PICTURES (2026-12-10): the stub joined {id, kind, size}: the site's name and the pixel size (no alt here).
+    const cut = [f, g].map((v) => ({ id: v.id, kind: "image", size: v.size, name: fileNameOf(v.id), width: 160, height: 120 }));
     expect(msg.attachments).toEqual(people);
     const created = events.find((e) => e.event === "message.created")!;
     expect((created.data as MessageView).attachments).toEqual(people);
     expect(((await m.req("GET", `rooms/${roomId}/messages`)).json() as MessagePage).messages[0].attachments).toEqual(people);
     expect((await personSock.next((x) => x.event === "message.created" && x.data.id === msg.id)).data.attachments).toEqual(people);
-    // The agent: its page, the wait, MCP's read, its socket: {id, kind, size} and nothing else.
+    // The agent: its page, the wait, MCP's read, its socket: the stub and nothing else.
     expect(((await bearer(a.key, "GET", `rooms/${roomId}/messages`)).json() as MessagePage).messages[0].attachments).toEqual(cut);
     const waited = (await bearer(a.key, "GET", `messages/wait?timeout=0&cursor=${encodeURIComponent(head)}`)).json();
     expect(waited.messages.find((x: MessageView) => x.id === msg.id).attachments).toEqual(cut);

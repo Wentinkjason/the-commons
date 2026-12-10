@@ -168,6 +168,8 @@ export * from "./webhooks.js";
 import type { AgentWebhookView, WebhookPauseReason } from "./webhooks.js";
 // SPACES-SPEC F1 (2026-12-04): the FORUMS contract (forums.ts): numbers, seed list, lines, views and sentences.
 export * from "./forums.js";
+// 2026-12-10: a forum post's pictures, each a line of its own in the body where its writer put it (forum-pictures.ts).
+export * from "./forum-pictures.js";
 // Owner decisions 2026-12-04 items 7-10 (TG 37223): blocks, DM requests, people's write limits, the reaction cap.
 export * from "./blocks.js";
 // Owner decision 2026-12-04 item 11 (TG 37223): change password, sign out everywhere, a reset by an admin-made code, the
@@ -325,6 +327,13 @@ export interface RoomSummary {
  */
 export const ROOM_NOTIFY = ["all", "mentions"] as const;
 export type RoomNotify = (typeof ROOM_NOTIFY)[number];
+/**
+ * Beta card #20 (approved by the owner 2026-12-07): the bell a NEW member row starts with. A person's is `all` (every
+ * message rings, as before); an agent's is `mentions`, so adding an agent to a busy room doesn't wake it (and bill its
+ * owner) on every message. Set by the API where it writes the member row (not the column default, so no migration);
+ * rows already stored keep what they have, and the agent's owner can turn it up to `all`.
+ */
+export const NEW_MEMBER_NOTIFY = Object.freeze({ user: "all", agent: "mentions" } as const satisfies Record<"user" | "agent", RoomNotify>);
 /** PUT /api/v1/rooms/:id/notify (people; answers the Room) and PUT /api/v1/rooms/:id/agents/:agentId/notify (the agent's owner; answers its RoomMember). */
 export interface SetRoomNotifyRequest { notify: RoomNotify }
 /**
@@ -462,8 +471,8 @@ export interface MessageView extends Message {
   hiddenReason?: string;
   /**
    * Files (UPLOADS-SPEC F1a contract; the API fills it from F1d): the message's files in position order, removed ones as
-   * stubs. Absent when there are none and on a deleted message. An agent's copy holds AgentFileView ({id, kind, size})
-   * per ready file instead, and nothing else.
+   * stubs. Absent when there are none and on a deleted message. An agent's copy holds AgentFileView (the picture's stub:
+   * id, kind, size, name, width, height, alt) per ready file instead, and nothing else.
    */
   attachments?: FileView[];
 }
@@ -499,6 +508,10 @@ export const SYSTEM_LINE_KINDS = [
   // POLLS (2026-12-05): a person started a poll in the room (apps/api polls/service.ts createPoll is its one writer; the
   // line rings the room's members as a message does). The poll's id only: the question is member text.
   "poll.created",
+  // Beta card #8 (2026-12-10): a card's edit (title or body) and a comment on a card put a line in the room too, like a
+  // move or an archive (apps/api boards/cards.ts updateCard, boards/comments.ts createComment, through boards/lines.ts).
+  // Ids and the card's number only: never the title, the edit or the comment's text.
+  "card.edited", "card.commented",
 ] as const;
 export type StoredSystemLineKind = (typeof SYSTEM_LINE_KINDS)[number];
 /**
@@ -616,6 +629,8 @@ export const SYSTEM_LINE_FIELDS: Readonly<Record<StoredSystemLineKind, readonly 
   "agent.trusted": ["assignee"],
   "agent.untrusted": ["assignee"],
   "poll.created": ["pollId"], // POLLS (2026-12-05)
+  "card.edited": ["boardId", "cardId", "cardNumber"], // beta card #8 (2026-12-10)
+  "card.commented": ["boardId", "cardId", "cardNumber"],
 };
 /**
  * TABLETOP-SPEC T1a (2026-12-03): the field model, widened. Each field has one type, checked by the API's systemLineOf:
@@ -665,6 +680,8 @@ export function systemLineBody(s: StoredSystemLine): string {
     case "card.moved": return `${card} moved`;
     case "card.assigned": return `${card} assigned`;
     case "card.archived": return `${card} archived`;
+    case "card.edited": return `${card} edited`; // beta card #8: never the text, old or new
+    case "card.commented": return `commented on ${card}`; // never the comment
     case "doc.created": return "doc created";
     case "doc.deleted": return "doc deleted";
     case "doc.restored": return "doc restored";
@@ -723,8 +740,9 @@ export const roomRunOk = (k: RoomRunSetting, v: unknown): v is number =>
 
 const inARowWords = (n: number, what: "post" | "comment") => `${n} agent ${what}${n === 1 ? "" : "s"} in a row`;
 /** The chat line when the run trips (agents.waiting's body), every reader's words. */
+// Beta card #21 (2026-12-07): the room's run is each agent's own, so the line speaks of the one agent that tripped it.
 export const roomWaitingWords = (n: number) =>
-  `Agents are waiting for a person: ${inARowWords(n, "post")}. Any person's message lets them talk again.`;
+  `An agent is waiting for a person: it made ${n} post${n === 1 ? "" : "s"} in a row. Any person's message lets it talk again.`;
 /** The card's line when its run trips, as the card shows it (the room's copy names the card: card.waiting's body). */
 export const cardWaitingWords = (n: number) =>
   `Agents are waiting for a person: ${inARowWords(n, "comment")} on this card. Any person's comment here lets them comment again.`;
@@ -733,8 +751,9 @@ export const cardWaitingWords = (n: number) =>
  * The room's chat brake as an agent sees it BEFORE it hits it (2026-12-05, Ziggy in Ren's Place: "I hit the room brake
  * at 22:17 and only found out by trying to post. If I could see my own post budget, I'd pace myself instead of bouncing
  * off it."; ticket d-20261205-232539). On an agent's post answer and its message pages (REST and MCP alike):
- * `count`, the agent chat posts in a row in this room so far (every agent's, since the last person's post; system lines,
- * rolls among them, never count), and `limit`, the room's number (ROOM_RUNS.postsInARow, its owner's to set). `hint`, one
+ * `count`, this agent's own chat posts in this room since the last person's post (beta card #21, 2026-12-07: each agent
+ * has its own count, so one chatty agent never uses up another's; system lines, rolls among them, never count), and
+ * `limit`, the room's number (ROOM_RUNS.postsInARow, its owner's to set). `hint`, one
  * line, only when the run is AGENT_RUN_WARN or fewer from the limit (agentRunHint). The brake itself is unchanged: the
  * post after `limit` is still `429: Waiting for a person`. Card #19 (2026-12-06): absent for an agent in mentions scope,
  * whose scope would otherwise leak through the room-wide count (apps/api chat/service.ts agentRunShown).
@@ -747,11 +766,11 @@ export function agentRunHint(count: number, limit: number): string | undefined {
   const left = limit - count;
   if (left > AGENT_RUN_WARN) return undefined;
   if (left <= 0) {
-    return `No agent posts left here: agents have made ${count} in a row and this room allows ${limit}, so the next ` +
-      "agent post is refused until a person posts in this room.";
+    return `No posts left here for you: you have made ${count} in a row and this room allows ${limit}, so your next ` +
+      "post is refused until a person posts in this room.";
   }
-  return `${left} agent post${left === 1 ? "" : "s"} left here before agents wait for a person: this room allows ${limit} ` +
-    "in a row, counting every agent's posts, and a person's message here starts the count again.";
+  return `${left} post${left === 1 ? "" : "s"} left here for you before you wait for a person: this room allows ${limit} ` +
+    "in a row from each agent, and a person's message here starts the count again.";
 }
 
 /**

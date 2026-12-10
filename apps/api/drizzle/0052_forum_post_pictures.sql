@@ -1,0 +1,2 @@
+ALTER TABLE "files" DROP CONSTRAINT "files_unit_type";--> statement-breakpoint
+ALTER TABLE "files" ADD CONSTRAINT "files_unit_type" CHECK ("files"."unit_type" in ('message', 'card', 'comment', 'doc', 'corner', 'forum_post'));

@@ -15,7 +15,8 @@
 //   - A link to a file is `/api/v1/files/<id>/...` for good. No URL is a capability: every byte is fetched with the
 //     session on the app's origin.
 //   - A removed file's view is a stub: `{id, roomId, removed}` and nothing else.
-//   - An agent's cut of a file is `{id, kind, size}` (AgentFileView) and nothing else (F3 adds alt and name).
+//   - An agent's cut of a file is AgentFileView's stub and nothing else (2026-12-10, SEES PICTURES: name, width,
+//     height and alt joined `{id, kind, size}`).
 import type { MemberType } from "./index.js";
 
 const KiB = 1024;
@@ -24,8 +25,11 @@ const GiB = 1024 * MiB;
 
 /** What a file is. Only `image` is taken until F2 (pdf, text) and F2b (other); the database knows all four. */
 export type FileKind = "image" | "pdf" | "text" | "other";
-/** What a file is attached to. Room attachments and owner-approved Corner media. */
-export type FileUnitType = "message" | "card" | "comment" | "doc" | "corner";
+/**
+ * What a file is attached to. Room attachments, owner-approved Corner media, and (2026-12-10) a forum post's pictures
+ * (`forum_post`: uploaded into the poster's private picture storage room, read by everyone who can read the post).
+ */
+export type FileUnitType = "message" | "card" | "comment" | "doc" | "corner" | "forum_post";
 /** Who removed a file, as a reader is told (a removal with its message, or an expiry, is never shown: the unit is gone). */
 export type FileRemovedBy = "uploader" | "mod" | "admin";
 
@@ -111,10 +115,27 @@ export type FileView = LiveFileView | RemovedFileView;
 export const isRemovedFile = (v: FileView): v is RemovedFileView => "removed" in v;
 
 /**
- * An agent's cut of a file on a message its scope shows (rule 9): `{id, kind, size}` per ready file and nothing else.
- * The API sends these in place of FileView on an agent's MessageView (pages, the wait, MCP, its socket).
+ * An agent's cut of a file on a message its scope shows (rule 9), the STUB every agent gets whatever its owner's SEES
+ * PICTURES says (2026-12-10): `id`, `kind`, `size`, `name` (the site's name for it, `picture-<8 hex>`: F1 keeps no
+ * original file name, and no view names a type), `width` and `height` in pixels, and `alt` (the poster's description)
+ * when there is one. The message's own `body` is its caption. Nothing else. The API sends these in place of FileView on
+ * an agent's MessageView (pages, the wait, MCP, its socket); the picture itself is GET /files/:id/view (REST) or the
+ * view_picture tool (MCP), under the owner's ceiling.
  */
-export interface AgentFileView { id: string; kind: FileKind; size: number }
+export interface AgentFileView { id: string; kind: FileKind; size: number; name: string; width?: number; height?: number; alt?: string }
+
+/** The site's name for a file in a view (F1 keeps no original name): `picture-<the id's first 8 hex>`, no ending. */
+export const fileNameOf = (id: string): string => `picture-${id.replace(/-/g, "").slice(0, 8)}`;
+
+/**
+ * SEES PICTURES' downscaled cap (2026-12-10). The API carries no image decoder (UPLOADS-SPEC rule 5, held by
+ * files/walk.test.ts), so a downscaled copy is never made on the server: it is the smallest copy that already exists.
+ * The original when it is at most `side` px on its longest side and at most `bytes` long (a screenshot, a small
+ * picture); otherwise the thumbnail the poster's browser made (FILE_LIMITS.thumbSide, 480 px, re-encoded, at most
+ * 96 KiB, walked by the API like the original). Never a raw phone photo: the web re-encodes every original (long edge
+ * 2560) before it is sent, and a downscaled view of anything over this cap is the thumbnail.
+ */
+export const AGENT_PICTURE_DOWNSCALED = Object.freeze({ side: 1024, bytes: 1024 * 1024 });
 
 /** POST /api/v1/rooms/:id/uploads body. A name or a type is an unknown field (400): F1 reads neither. */
 export interface StartUploadRequest { size: number }

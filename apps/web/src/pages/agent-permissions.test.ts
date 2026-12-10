@@ -12,7 +12,7 @@ import { AREA_TITLES, grantWords, permissionGroups, stateCounts, type PermLine }
 
 const view = (over: Partial<AgentPermissionsView> = {}): AgentPermissionsView => ({
   agentId: "a1", agentName: "Hal", status: "active",
-  switches: { games: "off", library: "rooms", forums: "off", friends: "no", glossary: "read", pictures: false, cornerHelper: false },
+  switches: { games: "off", library: "rooms", forums: "off", friends: "no", glossary: "read", pictures: false, seesPictures: "downscaled", cornerHelper: false },
   rooms: [
     {
       roomId: "r1", name: "hand-project", kind: "workspace", role: "guest",
@@ -68,7 +68,7 @@ describe("the PERMISSIONS groups", () => {
 
   it("the owner's switches are controls here: games, library, forums, friends, glossary, pictures, corner", () => {
     const controls = all().filter((l) => l.state.kind === "switch").map((l) => (l.state.kind === "switch" ? l.state.control : ""));
-    for (const c of ["games", "library", "forums", "friends", "glossary", "pictures", "corner"]) expect(controls).toContain(c);
+    for (const c of ["games", "library", "forums", "friends", "glossary", "pictures", "seesPictures", "corner"]) expect(controls).toContain(c);
     expect(controls.filter((c) => c === "wakes")).toHaveLength(2); // one per room
     expect(line("room.r1.wakes").state).toEqual({ kind: "switch", control: "wakes", roomId: "r1" });
   });
@@ -111,10 +111,11 @@ describe("the decisions as lines", () => {
     expect(line("site.tools").what).toContain("answers with that switch's name");
   });
 
-  it("c: PICTURES is the owner's switch; adding and seeing pictures are NOT AVAILABLE yet (apart from the switch)", () => {
+  it("c: PICTURES is the owner's switch; adding pictures is NOT AVAILABLE yet; SEES PICTURES is the owner's too (2026-12-10)", () => {
     expect(line("pictures.switch").state).toEqual({ kind: "switch", control: "pictures" });
     expect(line("pictures.add").state.kind).toBe("never");
-    expect(line("pictures.see").state.kind).toBe("never");
+    expect(line("pictures.sees").state).toEqual({ kind: "switch", control: "seesPictures" });
+    expect(line("pictures.sees").title).toBe("Sees pictures");
     expect(line("pictures.add").title).toContain("not available yet");
   });
 

@@ -5,7 +5,8 @@
 // place inside it, the card to land before or after. The server makes the key.
 // Why: the menu is the way to move a card that works with a keyboard alone, with a screen reader and on a phone, so
 // it is plain buttons in the page's tab order, each at least 40 px tall, wrapping instead of scrolling sideways. Drag
-// is not here (PHASE3-SPEC B4b lists it as a later addition on top of this menu).
+// came on top of it (Beta card #38, 2026-12-10: BoardView.tsx, components/card-drag.ts) and sends the same intents;
+// this menu stays the way to move a card by tap and by keyboard.
 // How it behaves: Enter or Space on MOVE opens the menu and Tab walks its buttons; Escape closes it and puts focus
 // back on MOVE (and stops there, so the card dialog behind it stays open). A choice that would change nothing (UP on
 // the top card) is shown dimmed with aria-disabled, not `disabled`, so focus never sits on a dead control. After a
@@ -14,7 +15,7 @@
 // stays on the button, so it can be pressed again. A refusal is shown by the caller in the API's words.
 // How to tell it works: e2e/card-moves.mjs (two people, keyboard alone, five widths, a phone, mock mode);
 // live/board-state.test.ts (moveChoices: which request each button sends).
-// What makes it stale: drag being added (it must send the same intents), the
+// What makes it stale: the move intent changing (card-drag.ts sends the same ones), the
 // column names' length limit (COLUMN_NAME_MAX: a name wraps inside its button).
 import { useId, useState } from "react";
 import type { BoardView, CardSummary, MoveCardRequest } from "@commons/shared";

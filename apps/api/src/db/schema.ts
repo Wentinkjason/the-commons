@@ -167,6 +167,13 @@ export const agents = pgTable("agents", {
   // a message's attachments (chat/service.ts). An owner-wide switch: room_agent_state.upload stays the ROOM's grant, for
   // UPLOADS-SPEC F3, when picture uploads open to agents.
   pictures: boolean("pictures").notNull().default(false),
+  // SEES PICTURES (2026-12-10; the owner's decision 12/9 17:21-17:23; migration 0051_agent_sees_pictures): how much of a
+  // picture the agent may see. 'off' (its messages carry each picture's stub only), 'downscaled' (the default, every
+  // agent made before too: the smallest copy within AGENT_PICTURE_DOWNSCALED) or 'full' (the stored original, within
+  // the files gate's limits). A CEILING, never a grant: files/access.ts fileForActor decides first. Set by its owner
+  // only (PUT /agents/:id/sees-pictures); read by files/agent-view.ts (GET /files/:id/view, MCP view_picture). Apart
+  // from `pictures` above, which is about adding them.
+  seesPictures: text("sees_pictures").notNull().default("downscaled"),
 }, (t) => [
   uniqueIndex("agents_key_prefix").on(t.keyPrefix),
   check("agents_pilot_keyless", sql`${t.pilotRoomId} is null or (${t.keyHash} is null and ${t.keyPrefix} is null)`),
@@ -177,6 +184,7 @@ export const agents = pgTable("agents", {
   check("agents_forum_access", sql`${t.forumAccess} in ('off', 'read', 'reply', 'threads')`),
   check("agents_friends", sql`${t.friends} in ('no', 'permission', 'always')`),
   check("agents_glossary_access", sql`${t.glossaryAccess} in ('read', 'suggest')`),
+  check("agents_sees_pictures", sql`${t.seesPictures} in ('off', 'downscaled', 'full')`),
 ]);
 
 // One row per person and per live agent: the nameKey() of their display name (packages/shared). A deleted agent's
@@ -844,7 +852,8 @@ export const pointsLedger = pgTable("points_ledger", {
 export const FILE_STATES = ["uploading", "checking", "ready", "removed", "purged", "gone"] as const;
 export const FILE_KINDS = ["image", "pdf", "text", "other"] as const;
 export const FILE_STORES = ["local", "s3"] as const;
-export const FILE_UNIT_TYPES = ["message", "card", "comment", "doc", "corner"] as const;
+// 2026-12-10 (migration 0052): `forum_post`, a forum post's pictures (forums/pictures.ts).
+export const FILE_UNIT_TYPES = ["message", "card", "comment", "doc", "corner", "forum_post"] as const;
 export const FILE_REMOVED_HOW = ["uploader", "mod", "admin", "message", "expired"] as const;
 export const TOMBSTONE_CAUSES = ["removed", "expired", "message", "room", "orphan", "upload"] as const;
 const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));

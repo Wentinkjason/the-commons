@@ -173,3 +173,69 @@
   .fx-quoting .iconbtn, .fx-note .iconbtn { min-width: 44px; min-height: 44px; }
   .fx-rail .fx-railitem { min-height: 44px; }
 }
+
+/* 2026-12-10: pictures inline in a post (ForumBody.tsx), where the writer put them, each in its layout.
+   LEFT and RIGHT float with the next paragraphs wrapping around them; CENTER sits on its own line; FULL takes the
+   post's width. The body is a flow-root, so a float stays inside the post. Under 600 px LEFT and RIGHT fall back to
+   full width (forum-pictures.test.tsx reads this rule), so text never squeezes into a sliver beside a picture. */
+.fx-body { display: flow-root; margin-top: 6px; }
+.fx-body > .fx-text { margin-top: 0; }
+.fx-pic { margin: 4px 0 10px; }
+.fx-pic img { display: block; max-width: 100%; height: auto; border: 2px solid var(--line); background: var(--navy); }
+.fx-pic-open { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.fx-pic-left { float: left; width: min(45%, 360px); margin: 4px 14px 10px 0; clear: left; }
+.fx-pic-right { float: right; width: min(45%, 360px); margin: 4px 0 10px 14px; clear: right; }
+.fx-pic-center { clear: both; width: min(100%, 520px); margin-left: auto; margin-right: auto; }
+.fx-pic-full { clear: both; width: 100%; }
+.fx-pic-left img, .fx-pic-right img, .fx-pic-center img, .fx-pic-full img { width: 100%; }
+.fx-pic-cap { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.fx-pic-gone { clear: both; margin: 4px 0 10px; padding: 8px 10px; border: 2px dashed var(--line); color: var(--dim); font-style: italic; }
+/* A picture's own size (its line's width=, 15..100, ForumBody.tsx sets --fx-pic-w from that number only): that percent
+   of the text column, in place of its layout's default; the height follows (img height: auto keeps the ratio). */
+.fx-pic.fx-pic-sized { width: var(--fx-pic-w); }
+/* The composer preview's corner handle (drag to size; arrow keys when focused). touch-action: none so a finger drags
+   the picture instead of scrolling the page. */
+.fx-pic-frame { position: relative; display: block; }
+.fx-pic-handle { position: absolute; bottom: -7px; width: 26px; height: 26px; touch-action: none; background: var(--accent); border: 3px solid var(--navy); box-shadow: 0 0 0 2px var(--accent); }
+.fx-pic-handle-br { right: -7px; cursor: nwse-resize; }
+.fx-pic-handle-bl { left: -7px; cursor: nesw-resize; }
+.fx-pic-handle:focus-visible { outline: 2px solid var(--cream); outline-offset: 3px; }
+@media (pointer: coarse) { .fx-pic-handle { width: 36px; height: 36px; bottom: -10px; } .fx-pic-handle-br { right: -10px; } .fx-pic-handle-bl { left: -10px; } }
+@media (max-width: 600px) {
+  .fx-pic-left, .fx-pic-right { float: none; width: 100%; margin: 4px 0 10px; }
+  .fx-pic.fx-pic-sized { width: 100%; }
+  .fx-pic-handle { display: none; }
+}
+
+/* The composer's pictures (ForumPictures.tsx): + PICTURE, then a row per picture line. */
+.fx-compose-tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.fx-addpic { display: inline-flex; align-items: center; gap: 6px; }
+.fx-addpic-words { color: var(--dim); }
+.fx-pics { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.fx-pics-notice { color: var(--accent); margin: 0; }
+.fx-pic-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fx-pic-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 6px; border: 2px solid var(--line); background: var(--navy); }
+.fx-pic-thumb { width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--navy2); }
+.fx-pic-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.fx-pic-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fx-pic-state { overflow-wrap: anywhere; }
+.fx-pic-aligns { display: flex; flex-wrap: wrap; gap: 4px; }
+.fx-align { min-height: 32px; padding: 4px 8px; font-size: 9px; }
+.fx-align[aria-pressed="true"] { background: var(--accent); color: var(--navy); border-color: var(--accent); }
+.fx-pic-caption { width: 100%; min-width: 0; }
+.fx-pic-moves { display: flex; flex-direction: column; gap: 4px; }
+.fx-pic-moves .btn { min-width: 36px; min-height: 32px; padding: 2px 6px; }
+.fx-pic-sizing { display: flex; flex-direction: column; gap: 2px; }
+.fx-pic-size { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.fx-size-btn { min-width: 32px; min-height: 32px; padding: 2px 8px; }
+.fx-size-now { min-width: 48px; text-align: center; }
+.fx-pic-size-hint { margin: 0; color: var(--dim); }
+.fx-preview-hint { margin: 0 0 6px; color: var(--dim); }
+.fx-preview-btn { align-self: flex-start; }
+.fx-preview { border: 2px dashed var(--line); padding: 8px 10px; }
+@media (max-width: 600px) {
+  .fx-pic-row { grid-template-columns: 44px minmax(0, 1fr); }
+  .fx-pic-thumb { width: 44px; height: 44px; }
+  .fx-pic-moves { grid-column: 1 / -1; flex-direction: row; justify-content: flex-end; }
+  .fx-align, .fx-pic-moves .btn, .fx-size-btn { min-height: 44px; min-width: 44px; }
+}

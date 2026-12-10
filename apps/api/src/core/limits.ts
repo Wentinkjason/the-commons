@@ -34,6 +34,10 @@
 // nothing here touches them. Tests: chat/room-brake.test.ts.
 // Before it trips (2026-12-05, Ziggy's post budget): agentRunOf says the run and the room's number, so an agent's post
 // answer and its pages carry `agentRun` {count, limit, hint?} (chat/agent-run.test.ts).
+// Each agent its own run (beta card #21, approved by the owner 2026-12-07): the run is one agent's chat posts in the room
+// since the last person's post, so one chatty agent never uses up another's allowance. Other agents' posts neither count
+// toward it nor break it; only a person's chat post lifts every agent's run in the room at once. The number is unchanged
+// (the room's own, default 15). Each agent's trip puts its own line. Tests: chat/room-brake.test.ts ("each agent its own run").
 import { and, desc, eq, sql } from "drizzle-orm";
 import { PERSON_LIMITS, ROOM_RUNS, agentRunHint, roomRunOk, type Actor, type AgentRun, type RoomRunSetting } from "@commons/shared";
 import type { Db } from "../db/index.js";
@@ -106,7 +110,7 @@ export const WAITING_LIFTS: Readonly<Record<PersonRun, string>> = Object.freeze(
  * The answer's `hint`: how many in a row, that retrying won't help, and what to do instead. Since 2026-12-05 the room
  * and card runs' number is the room's own (its owner sets it), and the hint says so. `inARow` is the run as it stands;
  * `allowed` the room's number when it is lower (review card #3, Juno: an owner lowering it mid-run, 10 posts standing
- * against a new 5, read "the last 5"): "Agents made the last 10 posts in this room; this room allows 5 in a row ...".
+ * against a new 5, read "the last 5"): "You made 10 posts in a row in this room; this room allows 5 in a row ...".
  */
 export function waitingHint(run: PersonRun, inARow: number, allowed = inARow): string {
   const [what, instead] = {
@@ -119,7 +123,9 @@ export function waitingHint(run: PersonRun, inARow: number, allowed = inARow): s
   const roomsNumber = run !== "room" && run !== "card" ? ""
     : allowed < inARow ? `; this room allows ${allowed} in a row (its owner sets the number)`
     : `, the most in a row this room allows (its owner sets the number)`;
-  return `Agents made the last ${inARow} ${what}${roomsNumber}. Retrying won't help, and neither will time: this lifts only ` +
+  // Beta card #21 (2026-12-07): the room's run is the refused agent's own posts since a person's, so it says "you".
+  const who = run === "room" ? `You made ${inARow} posts in a row in this room` : `Agents made the last ${inARow} ${what}`;
+  return `${who}${roomsNumber}. Retrying won't help, and neither will time: this lifts only ` +
     `${WAITING_LIFTS[run]}. ${instead}`;
 }
 
@@ -446,6 +452,8 @@ export class Limits {
  * new number trips again.
  */
 interface Run { count: number; gen: number; at: number; tripped: boolean }
+/** Beta card #21 (2026-12-07): a room's runs, one per agent (by agent id). */
+type RoomRuns = Map<string, Run>;
 
 export interface AgentLimitsOptions {
   now?: () => number;
@@ -458,8 +466,8 @@ export interface AgentLimitsOptions {
 /** The app's Limits: every registered bucket, plus agents' calls, writes, reactions and the "in a row" counter. */
 export class AgentLimits extends Limits {
   readonly table: AgentLimitTable;
-  /** Per room: agent posts since the last person's post. */
-  private readonly runs = new Map<string, Run>();
+  /** Per room, per agent (beta card #21): that agent's posts since the last person's post. */
+  private readonly runs = new Map<string, RoomRuns>();
   private gens = 0;
   private readonly tableRows: ReadonlyMap<string, keyof AgentLimitTable>;
   private readonly explicitRows: ReadonlySet<keyof AgentLimitTable>;
@@ -505,9 +513,10 @@ export class AgentLimits extends Limits {
     const roomId = w.roomId;
     const now = this.now();
     const cap = w.inARow ?? this.table.postsInARow;
+    const agentId = w.agentId;
     let run: Run | undefined;
     return this.takeAt(hits, now, () => {
-      run = this.runs.get(roomId); // read after the sweep: a counter idle for RUN_IDLE_MS is gone by now
+      run = this.runs.get(roomId)?.get(agentId); // read after the sweep: a counter idle for RUN_IDLE_MS is gone by now
       if (run && run.count >= cap) {
         // 2026-12-05: the run's first refusal is the trip (one line in the room); every later one is the plain 429.
         // Review card #3 (Juno): both say the run as it stands (run.count), which is more than `cap` when the owner
@@ -521,10 +530,10 @@ export class AgentLimits extends Limits {
       counted.count += 1;
       counted.at = now;
       counted.tripped = false; // a post landed: the run wasn't full (its number was raised), so it may trip again
-      this.runs.set(roomId, counted);
+      this.roomRuns(roomId).set(agentId, counted);
       // Only the counter this post added to: a person who posted meanwhile already reset it (a new gen).
       return () => {
-        if (this.runs.get(roomId) === counted && counted.count > 0) counted.count -= 1;
+        if (this.runs.get(roomId)?.get(agentId) === counted && counted.count > 0) counted.count -= 1;
       };
     }).slot;
   }
@@ -534,9 +543,15 @@ export class AgentLimits extends Limits {
     return this.hit(AGENT_BUCKETS.reactions, limitKey({ agent: agentId }));
   }
 
-  /** True when this process holds no "in a row" counter for the room (never seen, or dropped after RUN_IDLE_MS). */
-  needsRunSeed(roomId: string): boolean {
-    return !this.runs.has(roomId);
+  private roomRuns(roomId: string): RoomRuns {
+    let room = this.runs.get(roomId);
+    if (!room) this.runs.set(roomId, (room = new Map()));
+    return room;
+  }
+
+  /** True when this process holds no "in a row" counter for this agent in the room (never seen, or dropped after RUN_IDLE_MS). */
+  needsRunSeed(roomId: string, agentId: string): boolean {
+    return !this.runs.get(roomId)?.has(agentId);
   }
 
   /**
@@ -544,8 +559,8 @@ export class AgentLimits extends Limits {
    * with; undefined when it holds no live counter (never seen, a restart, or idle RUN_IDLE_MS: the next post seeds one
    * from the rows). A read: it counts, seeds and sweeps nothing.
    */
-  runCount(roomId: string): number | undefined {
-    const run = this.runs.get(roomId);
+  runCount(roomId: string, agentId: string): number | undefined {
+    const run = this.runs.get(roomId)?.get(agentId);
     return run && run.at > this.now() - RUN_IDLE_MS ? run.count : undefined;
   }
 
@@ -554,13 +569,20 @@ export class AgentLimits extends Limits {
    * `tripped` (2026-12-05): the room's agents.waiting line already stands for this run (chat/waiting.ts
    * waitingLineStands), so a restart doesn't put a second one in the room.
    */
-  seedRun(roomId: string, trailingAgentPosts: number, tripped = false): void {
-    if (!this.runs.has(roomId)) this.runs.set(roomId, { count: trailingAgentPosts, gen: ++this.gens, at: this.now(), tripped });
+  seedRun(roomId: string, agentId: string, trailingAgentPosts: number, tripped = false): void {
+    const room = this.roomRuns(roomId);
+    if (!room.has(agentId)) room.set(agentId, { count: trailingAgentPosts, gen: ++this.gens, at: this.now(), tripped });
   }
 
-  /** A person's post committed in this room: agents may post again. */
+  /**
+   * A person's post committed in this room: every agent may post again. Each agent counted here starts over at 0 (a new
+   * gen, so a refund of a post counted before it changes nothing); an agent not counted here seeds from the rows on its
+   * next post, which count only its posts after this one.
+   */
   personPosted(roomId: string): void {
-    this.runs.set(roomId, { count: 0, gen: ++this.gens, at: this.now(), tripped: false });
+    const at = this.now();
+    const room = this.runs.get(roomId);
+    if (room) for (const agentId of [...room.keys()]) room.set(agentId, { count: 0, gen: ++this.gens, at, tripped: false });
     for (const hear of this.postHearers) hear(roomId);
   }
 
@@ -573,11 +595,12 @@ export class AgentLimits extends Limits {
     this.postHearers.push(hear);
   }
 
-  /** The windows' sweep, plus every room counter idle for RUN_IDLE_MS. */
+  /** The windows' sweep, plus every agent counter idle for RUN_IDLE_MS (and rooms left with none). */
   sweep(now: number = this.now()): void {
     super.sweep(now);
-    for (const [room, run] of [...this.runs]) {
-      if (run.at <= now - RUN_IDLE_MS) this.runs.delete(room);
+    for (const [roomId, room] of [...this.runs]) {
+      for (const [agentId, run] of [...room]) if (run.at <= now - RUN_IDLE_MS) room.delete(agentId);
+      if (!room.size) this.runs.delete(roomId);
     }
   }
 
@@ -588,7 +611,9 @@ export class AgentLimits extends Limits {
    */
   held(): number {
     const windows = super.held(); // sweeps, room counters included
-    return windows + this.runs.size;
+    let runs = 0;
+    for (const room of this.runs.values()) runs += room.size;
+    return windows + runs;
   }
 }
 
@@ -598,15 +623,31 @@ export class AgentLimits extends Limits {
  * PHASE3-SPEC B1: chat only. A stored system line (kind 'system') neither counts nor breaks the run, as it takes no
  * write slot and is not a person's post (chat/system-lines.ts postSystemLine never calls reserveWrite).
  */
-export async function trailingAgentPosts(db: Db | Tx, roomId: string, max: number): Promise<number> {
-  return (await trailingAgentRun(db, roomId, max)).length;
+export async function trailingAgentPosts(db: Db | Tx, roomId: string, max: number, agentId?: string): Promise<number> {
+  return (await trailingAgentRun(db, roomId, max, agentId)).length;
 }
 
 /**
  * The ids of the room's trailing agent chat posts (the run), newest first, up to `max`: what trailingAgentPosts counts.
+ * With `agentId` (beta card #21, the brake's own run since 2026-12-07): that agent's chat posts since the room's last
+ * person's chat post. Without it, every agent's trailing posts (the room-wide count some tests and reads still use).
  * 2026-12-05: `max` is the room's own number (a room set to 40 seeds up to 40), and the trip's audit row lists these.
  */
-export async function trailingAgentRun(db: Db | Tx, roomId: string, max: number): Promise<string[]> {
+export async function trailingAgentRun(db: Db | Tx, roomId: string, max: number, agentId?: string): Promise<string[]> {
+  if (agentId !== undefined) {
+    // Beta card #21 (2026-12-07): one agent's run, its chat posts after the room's newest person's chat post (other
+    // agents' posts between neither count nor break it). By seq, the commit order (PGlite gives equal timestamps).
+    const rows = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(
+        eq(messages.roomId, roomId), eq(messages.kind, "chat"), eq(messages.authorType, "agent"), eq(messages.authorId, agentId),
+        sql`${messages.seq} > coalesce((select max(p.seq) from messages p where p.room_id = ${roomId} and p.kind = 'chat' and p.author_type <> 'agent'), 0)`,
+      ))
+      .orderBy(desc(messages.seq))
+      .limit(max);
+    return rows.map((r) => r.id);
+  }
   const rows = await db
     .select({ id: messages.id, type: messages.authorType })
     .from(messages)
@@ -622,22 +663,30 @@ export async function trailingAgentRun(db: Db | Tx, roomId: string, max: number)
 }
 
 /**
- * 2026-12-05: does the room's agents.waiting line stand for the run now (it is newer than the room's newest chat
- * message, so no post, a person's or an agent's, landed since it tripped)? Seeds a counter's `tripped`, and
+ * 2026-12-05: does the agent's agents.waiting line stand for its run now (it is newer than the newest chat post by a
+ * person or by that agent, so its run hasn't moved since it tripped)? Seeds a counter's `tripped`, and
  * chat/waiting.ts asks it again under the message-order lock so two refusals never put two lines in the room.
  */
-export async function waitingLineStands(db: Db | Tx, roomId: string): Promise<boolean> {
+export async function waitingLineStands(db: Db | Tx, roomId: string, agentId: string): Promise<boolean> {
+  // Beta card #21 (2026-12-07): the agent's own line (its author is the refused agent), standing while neither that
+  // agent nor any person has posted chat since; other agents' posts don't end it, as they don't end its run.
   const [line] = await db
     .select({ seq: messages.seq })
     .from(messages)
-    .where(and(eq(messages.roomId, roomId), eq(messages.kind, "system"), sql`${messages.system}->>'kind' = 'agents.waiting'`))
+    .where(and(
+      eq(messages.roomId, roomId), eq(messages.kind, "system"), sql`${messages.system}->>'kind' = 'agents.waiting'`,
+      eq(messages.authorType, "agent"), eq(messages.authorId, agentId),
+    ))
     .orderBy(desc(messages.seq))
     .limit(1);
   if (!line) return false;
   const [chat] = await db
     .select({ seq: messages.seq })
     .from(messages)
-    .where(and(eq(messages.roomId, roomId), eq(messages.kind, "chat")))
+    .where(and(
+      eq(messages.roomId, roomId), eq(messages.kind, "chat"),
+      sql`(${messages.authorType} <> 'agent' or ${messages.authorId} = ${agentId})`,
+    ))
     .orderBy(desc(messages.seq))
     .limit(1);
   return !chat || Number(line.seq) > Number(chat.seq);
@@ -658,17 +707,17 @@ export const roomPostsInARow = (settings: unknown) => roomRunNumber(settings, "p
 /**
  * The room's chat brake as an agent sees it before it hits it (2026-12-05, Ziggy in Ren's Place: "If I could see my own
  * post budget, I'd pace myself instead of bouncing off it"; ticket d-20261205-232539). `limit`: the room's number, as
- * reserveWrite reads it (`settings`, the room row's, else the table's postsInARow). `count`: the run this process's
- * limiter holds (what the next agent post is compared with), or with no counter here the room's trailing agent chat
- * posts up to `limit` (what that post would seed from). System lines (rolls, arena lines, the waiting line) never count,
- * as for the brake itself. `hint` when AGENT_RUN_WARN or fewer are left (packages/shared agentRunHint). A read: it
+ * reserveWrite reads it (`settings`, the room row's, else the table's postsInARow). `count`: THIS agent's run (beta card
+ * #21, 2026-12-07) as this process's limiter holds it (what its next post is compared with), or with no counter here
+ * its chat posts since the room's last person's post, up to `limit` (what that post would seed from). System lines
+ * (rolls, arena lines, the waiting line) never count, as for the brake itself. `hint` when AGENT_RUN_WARN or fewer are left (packages/shared agentRunHint). A read: it
  * counts and seeds nothing. chat/service.ts puts it on an agent's post answer and its pages (so REST and MCP alike).
  * Tests: chat/agent-run.test.ts.
  */
-export async function agentRunOf(ctx: Pick<Ctx, "db" | "limits">, roomId: string, settings: unknown): Promise<AgentRun> {
+export async function agentRunOf(ctx: Pick<Ctx, "db" | "limits">, roomId: string, settings: unknown, agentId: string): Promise<AgentRun> {
   const limits = ctx.limits as AgentLimits | undefined;
   const limit = roomPostsInARow(settings) ?? limits?.table.postsInARow ?? AGENT_LIMITS.postsInARow;
-  const count = limits?.runCount(roomId) ?? (await trailingAgentPosts(ctx.db, roomId, limit));
+  const count = limits?.runCount(roomId, agentId) ?? (await trailingAgentPosts(ctx.db, roomId, limit, agentId));
   const hint = agentRunHint(count, limit);
   return { count, limit, ...(hint ? { hint } : {}) };
 }
@@ -702,9 +751,9 @@ export async function reserveWrite(
   // 2026-12-05: the room's own number (postMessage reads the room's settings on every post); the seed looks back as far
   // as it, so a restart can't hand agents a fresh run in a room set above the default either.
   const cap = inARow ?? limits.table.postsInARow;
-  if (kind === "post" && limits.needsRunSeed(roomId)) {
-    const n = await trailingAgentPosts(ctx.db, roomId, cap);
-    limits.seedRun(roomId, n, n >= cap && (await waitingLineStands(ctx.db, roomId)));
+  if (kind === "post" && limits.needsRunSeed(roomId, actor.id)) {
+    const n = await trailingAgentPosts(ctx.db, roomId, cap, actor.id);
+    limits.seedRun(roomId, actor.id, n, n >= cap && (await waitingLineStands(ctx.db, roomId, actor.id)));
   }
   return limits.write({ agentId: actor.id, ownerId, roomId, kind, inARow: cap });
 }

@@ -65,8 +65,8 @@ export const isFileReply = (reply: FastifyReply) => marked.has(reply.raw);
 const notFound = () => new HttpError(404, FILES_SENTENCES.fileNotFound);
 
 /** What one answer sends: the object's key, its type, its row length (HEAD) and the names it is sent under. */
-interface Pick { key: string; mime: string; rowSize: number }
-function pickOf(f: FileRow, which: Which): Pick | null {
+export interface FilePick { key: string; mime: string; rowSize: number }
+export function pickOf(f: FileRow, which: Which): FilePick | null {
   if (which === "thumb") {
     if (f.thumbSize === null || !f.thumbMime) return null; // no thumbnail: 404, never the original
     // F1e: beside the original's current key (f/, or h/ while held: the admin reads a held file's thumbnail there).

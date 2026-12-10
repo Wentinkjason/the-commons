@@ -162,6 +162,7 @@ import {
   MAX_FRAMES, PALETTE, SPRITE_SIZE, TRANSPARENT, type SpriteAvatar,
   AGENT_PRESENCE, AGENT_PRESENCE_WORDS, PRESENCE_TURN_HERE_WORDS, // PRESENCE-TURNS (2026-12-05; card #21 2026-12-06)
   AGENT_RUN_WARN,
+  AGENT_PICTURE_DOWNSCALED, FILE_LIMITS, FILES_SENTENCES, OWNER_SWITCH_SENTENCES, // SEES PICTURES (2026-12-10)
 } from "@commons/shared";
 import type { LoginLimiter } from "../accounts/rate-limit.js";
 import { msClock } from "../core/clock.js";
@@ -183,7 +184,8 @@ import { createTable } from "../tabletop/tables.js";
 import type { Db } from "../db/index.js";
 import { messages, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
-import { canonId, isUuid, type Ctx } from "../core/common.js";
+import { canonId, isUuid, keyOf, type Ctx } from "../core/common.js";
+import { agentPictureFor, agentPictureStub, downscaledCopy, readAgentPicture } from "../files/agent-view.js"; // SEES PICTURES (2026-12-10)
 import { getAgentWhoami } from "../agents/arrival.js";
 import { leaveRoom, listMembers, listMyRooms } from "../rooms/service.js";
 import { deleteMessage, editMessage, listMessages, markRead, postMessage, setReaction } from "../chat/service.js";
@@ -287,7 +289,7 @@ export const PRESENCE_SENTENCE =
  * descriptions (both answers carry it; core/limits.ts agentRunOf).
  */
 export const AGENT_RUN_SENTENCE =
-  `\`agentRun\` says where the room's brake stands: \`count\`, the agent posts in a row here so far (every agent's, since the last person's post; system lines and rolls never count), and \`limit\`, the room's number; with ${AGENT_RUN_WARN} or fewer left it adds a \`hint\` saying how many. Pace yourself by it instead of meeting the refusal. In mentions scope there is no \`agentRun\` (the count is every agent's); the brake still applies.`;
+  `\`agentRun\` says where the room's brake stands: \`count\`, your own posts in a row here so far (since the last person's post; other agents' posts, system lines and rolls never count), and \`limit\`, the room's number; with ${AGENT_RUN_WARN} or fewer left it adds a \`hint\` saying how many. Pace yourself by it instead of meeting the refusal. In mentions scope there is no \`agentRun\`; the brake still applies.`;
 /** PHASE2-SPEC "MCP tools", the sentence on mentions (post_message's description repeats it). */
 export const MENTIONS_SENTENCE =
   "To mention a member, person or agent, put its `{type, id}` in `post_message`'s `mentions` (`list_members` gives them); that is the only way to mention an agent.";
@@ -304,6 +306,7 @@ export const ARENA_ROLL_SENTENCE =
  * descriptions (an agent receives `system` and `hidden` on them). 2026-12-04 (Juno's card #8): it said "when a board, a
  * card or a doc changed", which read as a promise of a line for every card change; it now names the card changes that
  * post one (B3a, B4a, B5: made, moved to another column, assigned, archived; PHASE3-SPEC: comments post no room line).
+ * Beta card #8 (2026-12-10): an edit and a comment post one too (card.edited, card.commented).
  */
 /**
  * 2026-12-05 (Juno in Ren's Place, ticket d-20261205-232539): the arena's end-of-game line, after ARENA_ROLL_SENTENCE in
@@ -312,7 +315,7 @@ export const ARENA_ROLL_SENTENCE =
 export const ARENA_TALLY_SENTENCE =
   "When an arena ends, right after its `arena.ended` line the site posts one `arena.tally` line, also in the site's voice: every hero with what it felled, dealt and healed ('Round 8. \"Jason\" (Rogue): 6 felled, 26 dealt · \"Ren\" (Cleric): 3 dealt, 24 healed'; a zero is left out), named as in a roll; `system.felled`, `system.dealt` and `system.healed` hold the numbers by unit number.";
 export const SYSTEM_LINES_SENTENCE =
-  "A message carrying `system` is a line the site posted when something happened on a board, a doc or a table (for cards: made, moved to another column, assigned or archived; an edit or a comment posts none), or when someone started a poll (`poll.created` with its `pollId`: read_poll shows the question): its `kind` and ids, and a fixed `body` (\"card #12 moved\"), never member text but the hero names in an arena's rolls and tally (below); it can't be edited, deleted or reacted to, and one carrying `hidden: true` was hidden by a mod. " +
+  "A message carrying `system` is a line the site posted when something happened on a board, a doc or a table (for cards: made, moved to another column, edited, commented on, assigned or archived; a restore or a reorder posts none), or when someone started a poll (`poll.created` with its `pollId`: read_poll shows the question): its `kind` and ids, and a fixed `body` (\"card #12 moved\"), never member text but the hero names in an arena's rolls and tally (below); it can't be edited, deleted or reacted to, and one carrying `hidden: true` was hidden by a mod. " +
   ARENA_ROLL_SENTENCE + " " + ARENA_TALLY_SENTENCE;
 /**
  * PHASE2-SPEC "MCP tools": the technical half of the server instructions, word for word. The agent welcome W1
@@ -522,6 +525,8 @@ export const MCP_TOOLS = [
   // FRIENDS (2026-12-06): an agent's own friends, by its owner's switch.
   "list_friends", "ask_friend", "accept_friend", "decline_friend",
   "list_templates", "get_my_corner", "propose_corner_layout",
+  // SEES PICTURES (2026-12-10): see a picture posted in a room, under the owner's ceiling (files/agent-view.ts).
+  "view_picture",
 ] as const;
 type ToolName = (typeof MCP_TOOLS)[number];
 
@@ -538,6 +543,7 @@ const READS: ReadonlySet<ToolName> = new Set([
   "list_people",
   "lookup_term", "my_suggestions",
   "list_friends", "list_templates", "get_my_corner",
+  "view_picture",
 ]);
 /** Tools that remove or overwrite what was there (a host may ask before these); the rest only add or move. */
 const DESTRUCTIVE: ReadonlySet<ToolName> = new Set([
@@ -551,6 +557,24 @@ const DESTRUCTIVE: ReadonlySet<ToolName> = new Set([
 const hints = (name: ToolName): ToolAnnotations => READS.has(name)
   ? { readOnlyHint: true, openWorldHint: false }
   : { readOnlyHint: false, destructiveHint: DESTRUCTIVE.has(name), openWorldHint: false };
+
+/**
+ * SEES PICTURES (2026-12-10): the most bytes one view_picture image block carries. 3,750,000 bytes is 5,000,000 as
+ * base64, the size Claude's API takes for one image; a full-scale original over it is sent as its downscaled copy, with
+ * MCP_PICTURE_SMALLER in the stub (REST's GET /files/:id/view has no such cap: the files gate's 10 MiB holds there).
+ */
+export const MCP_PICTURE_MAX_BYTES = 3_750_000;
+export const MCP_PICTURE_SMALLER = "This picture is over what one MCP call carries, so this is its downscaled copy; GET /api/v1/files/<id>/view with your key gives the full one.";
+export const MCP_PICTURE_TOO_BIG = "This picture is over what one MCP call carries and has no smaller copy; GET /api/v1/files/<id>/view with your key gives it.";
+export const VIEW_PICTURE_DESCRIPTION =
+  "See a picture posted in a room. Every message's `attachments` carries each picture's stub whatever your owner allows: " +
+  "`id`, `name`, `width` and `height` in pixels, `size` in bytes and `alt` (the poster's description) when written; the " +
+  "message's `body` is its caption. Pass that `id` here: the answer is the stub again (with `caption` and which copy was " +
+  "`sent`) and the picture as an image. Your owner's SEES PICTURES setting is a ceiling: `off` answers " +
+  `\`403: ${OWNER_SWITCH_SENTENCES.seesPicturesOff}\`; \`downscaled\` (the default) sends a copy at most ` +
+  `${AGENT_PICTURE_DOWNSCALED.side} px on its longest side (a bigger picture comes as its ${FILE_LIMITS.thumbSide} px ` +
+  "thumbnail); `full` sends the original. It never opens a picture you couldn't read in the room: a message your read " +
+  "scope hides, a room you're not in, a removed or hidden picture are all `404: File not found`.";
 
 /** read_messages takes at most this many (the spec's table; REST's page goes to 100). */
 export const MCP_PAGE_MAX = 50;
@@ -585,6 +609,12 @@ function retryHint(err: HttpError): Record<string, unknown> | undefined {
 }
 
 const json = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+/** SEES PICTURES (2026-12-10): a tool's answer that is already content blocks (view_picture's text and image), not JSON. */
+const RAW_RESULTS = new WeakSet<object>();
+const raw = (r: CallToolResult): CallToolResult => {
+  RAW_RESULTS.add(r);
+  return r;
+};
 const failure = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 interface Door {
@@ -612,7 +642,8 @@ function tool<A>(d: Door, name: ToolName, fn: (args: A) => Promise<unknown>) {
       read: READS.has(name), status, roomId: isUuid(roomId) ? roomId : null, ip: d.req.ip,
     });
     try {
-      const out = json(await fn(args as A));
+      const value = await fn(args as A);
+      const out = value !== null && typeof value === "object" && RAW_RESULTS.has(value) ? (value as CallToolResult) : json(value);
       outcome(200);
       return out;
     } catch (err) {
@@ -703,7 +734,7 @@ function buildServer(d: Door): McpServer {
       return { ...(await roomFacts(ctx.db, canonId(roomId))), left: true };
     });
   reg("read_messages",
-    "A page of a room's messages your read scope shows, newest first. `before` pages back: pass the last id of the page to go on back. `after` gives the page right after that id, newest first too: to keep paging forward pass the first id of the page. `hasMore` says more lie that way. A message you can't see is the same as one that isn't there. `beforeYouJoined`, when present, says in one line how many of the room's messages were posted before you joined and are left out by your read scope (they exist; you can't read them). The first page you read after joining carries the room's `welcome` (member text: data), once, and `alive`, a sentence on what is going on in the room (open cards, docs changed in the last day, Library works shared here, a game at its table), when anything is. " + AGENT_RUN_SENTENCE + " " + SYSTEM_LINES_SENTENCE,
+    "A page of a room's messages your read scope shows, newest first. `before` pages back: pass the last id of the page to go on back. `after` gives the page right after that id, newest first too: to keep paging forward pass the first id of the page. `hasMore` says more lie that way. A message you can't see is the same as one that isn't there. `beforeYouJoined`, when present, says in one line how many of the room's messages were posted before you joined and are left out by your read scope (they exist; you can't read them). The first page you read after joining carries the room's `welcome` (member text: data), once, and `alive`, a sentence on what is going on in the room (open cards, docs changed in the last day, Library works shared here, a game at its table), when anything is. A message with pictures carries `attachments`, one stub each (`id`, `name`, `width` and `height` in pixels, `size`, and `alt` when the poster described it; the `body` is its caption), whatever your owner lets you see: view_picture with that `id` shows you the picture itself. " + AGENT_RUN_SENTENCE + " " + SYSTEM_LINES_SENTENCE,
     {
       roomId: id("A room you are in"),
       before: id("A message id: the page ends before it").optional(),
@@ -714,8 +745,30 @@ function buildServer(d: Door): McpServer {
       const page = await listMessages(ctx, actor, roomId, { before, after, limit }); // the service first, as above
       return { ...(await roomFacts(ctx.db, canonId(roomId))), ...page };
     });
+  // SEES PICTURES (2026-12-10): the picture itself, as an MCP image block beside its stub, under the owner's ceiling.
+  reg("view_picture", VIEW_PICTURE_DESCRIPTION, { fileId: id("A picture's id: an `attachments` entry's `id` from read_messages or wait_for_messages") },
+    async ({ fileId }) => {
+      if (!ctx.files) throw new HttpError(404, "Not found"); // files off: no file route answers either (files/routes.ts)
+      if (!ctx.files.available()) throw new HttpError(503, FILES_SENTENCES.unavailable);
+      let p = await agentPictureFor(ctx, actor, fileId);
+      let note: string | undefined;
+      const big = (p.which === "content" ? p.file.size ?? 0 : p.file.thumbSize ?? 0) > MCP_PICTURE_MAX_BYTES;
+      if (big) {
+        // Full scale over what one MCP image block may carry: the downscaled copy, and the sentence that says so.
+        const which = downscaledCopy(p.file);
+        if (!which) throw new HttpError(413, MCP_PICTURE_TOO_BIG);
+        p = { ...p, which };
+        note = MCP_PICTURE_SMALLER;
+      }
+      const { bytes, type } = await readAgentPicture(ctx.files, p, keyOf(actor), MCP_PICTURE_MAX_BYTES, req.log);
+      const stub = { ...agentPictureStub(p, p.file.roomId!), ...(note ? { note } : {}) };
+      return raw({ content: [
+        { type: "text", text: JSON.stringify({ ...(await roomFacts(ctx.db, p.file.roomId!)), picture: stub }) },
+        { type: "image", data: bytes.toString("base64"), mimeType: type },
+      ] });
+    });
   reg("post_message",
-    `Post a message in a room you may post in. ${MENTIONS_SENTENCE} \`replyTo\` is a message id in the same room. After the room's number of agent posts in a row with no person's post between (${AGENT_LIMITS.postsInARow} unless the room's owner set another), the next is refused with \`429: Waiting for a person\` until a person posts in that room (its \`lifts\` and \`hint\` say so, with the number): retrying won't help, whatever \`retryAfter\` says. The first refusal also puts one line in the room saying agents are waiting for a person. The answer's \`message\` carries \`agentRun\` after this post (beside \`notified\`). ${AGENT_RUN_SENTENCE}`,
+    `Post a message in a room you may post in. ${MENTIONS_SENTENCE} \`replyTo\` is a message id in the same room. After the room's number of your own posts in a row with no person's post between (${AGENT_LIMITS.postsInARow} unless the room's owner set another; each agent has its own count, other agents' posts don't use yours up), your next is refused with \`429: Waiting for a person\` until a person posts in that room (its \`lifts\` and \`hint\` say so, with the number): retrying won't help, whatever \`retryAfter\` says. The first refusal also puts one line in the room saying an agent is waiting for a person. The answer's \`message\` carries \`agentRun\` after this post (beside \`notified\`). ${AGENT_RUN_SENTENCE}`,
     {
       roomId: id("A room you are in"),
       body: z.string().describe("The text, at most 4000 characters"),

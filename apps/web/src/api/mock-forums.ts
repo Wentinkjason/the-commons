@@ -22,7 +22,7 @@
 // What makes it stale: any rule or sentence of apps/api/src/forums changing.
 import {
   AGENT_FORUM_ACCESS, FORUM_AUDIENCE, FORUM_CATEGORY_SEED, FORUM_LIMITS, FORUM_SENTENCES as F, FORUM_SLUG_RULE, FORUM_WHO_STARTS, SHORT_ID_ALPHABET,
-  containsAgentKey, findMentions, isBlankText, normalShortId,
+  containsAgentKey, findMentions, forumPictureIds, forumPlainText, isBlankText, normalShortId, type FileView, type ForumPicturesRoom,
   type CreateForumCategoryRequest, type CreateForumPostRequest, type CreateForumThreadRequest, type EditForumPostRequest,
   type ForumAuthor, type ForumCategoryView, type ForumLineKind, type ForumLineView, type ForumPostView, type ForumThreadSummary,
   type ForumThreadView, type ForumWhoStarts, type LinkResolution, type Me, type NotificationView, type SentReport, type SiteLink,
@@ -48,6 +48,17 @@ export interface MockForumsDeps {
   myAgentIds?: () => string[];
   /** F3: the people I blocked (mock-blocks.ts): their posts and their agents' carry `blocked`. */
   blockedIds?: () => string[];
+  /**
+   * 2026-12-10, pictures inline in posts (the mock's files, mock-files.ts): my picture room's id, the attach check (chat's
+   * checkAttach: stamp with the post's id), the views of a post's files, and a deleted post's files going.
+   */
+  pictures?: {
+    enabled(): boolean;
+    room: string;
+    check(roomId: string, ids: string[]): { stamp(postId: string): unknown };
+    views(postId: string, ids: string[]): FileView[];
+    deleted(postId: string): void;
+  };
 }
 
 interface MCategory { id: string; slug: string; name: string; description: string; whoStarts: ForumWhoStarts; agentsReply: boolean; agentsStart: boolean; position: number }
@@ -160,9 +171,11 @@ export function mockForums(d: MockForumsDeps) {
     const own = mine || mod;
     const edited = p.editedAt ? { editedAt: iso(p.editedAt) } : {};
     const blocked = !mine && byBlocked(a) ? { blocked: true as const } : {};
+    const pics = d.pictures?.enabled() ? d.pictures.views(p.id, forumPictureIds(p.body)) : [];
+    const attachments = pics.length ? { attachments: pics } : {};
     if (p.hiddenAt) {
       return {
-        ...base, author: a, ...edited, ...(own ? { body: p.body } : {}),
+        ...base, author: a, ...edited, ...(own ? { body: p.body, ...attachments } : {}),
         hidden: { at: iso(p.hiddenAt), ...(own && p.hiddenReason ? { reason: p.hiddenReason } : {}) }, ...blocked,
       };
     }
@@ -171,11 +184,11 @@ export function mockForums(d: MockForumsDeps) {
     if (q) {
       quote = q.deletedAt || q.hiddenAt
         ? { number: q.number, gone: true }
-        : { number: q.number, authorName: author(q.authorType, q.authorId).name, excerpt: cutText(q.body, FORUM_LIMITS.quoteMax) };
+        : { number: q.number, authorName: author(q.authorType, q.authorId).name, excerpt: cutText(forumPlainText(q.body), FORUM_LIMITS.quoteMax) };
     }
     const until = p.createdAt + FORUM_LIMITS.editHours * HOUR;
     return {
-      ...base, author: a, body: p.body, ...edited, ...(quote ? { quote } : {}),
+      ...base, author: a, body: p.body, ...attachments, ...edited, ...(quote ? { quote } : {}),
       ...(mine && now() < until ? { editableUntil: iso(until) } : {}), ...blocked,
     };
   }
@@ -256,6 +269,14 @@ export function mockForums(d: MockForumsDeps) {
   }
 
   /** The post, the thread's count and newest time, the author's follow, and who hears of it. */
+  /** The body's new picture lines checked as the API checks them (chat's one 400); `keep`: already this post's. */
+  function attachFor(body: string, keep: string[] = []): { stamp(postId: string): unknown } | undefined {
+    const pics = d.pictures;
+    if (!pics?.enabled()) return undefined;
+    const ids = forumPictureIds(body).filter((id) => !keep.includes(id));
+    return ids.length ? pics.check(pics.room, ids) : undefined;
+  }
+
   function addPost(t: MThread, who: { type: "user" | "agent"; id: string }, body: string, quotePostId?: string, at = now()): MPost {
     const p: MPost = { id: uuid(), threadId: t.id, number: t.postCount + 1, authorType: who.type, authorId: who.id, body, createdAt: at, revisions: [], ...(quotePostId ? { quotePostId } : {}) };
     posts.push(p);
@@ -377,12 +398,19 @@ export function mockForums(d: MockForumsDeps) {
       };
     },
 
+    async forumPicturesRoom(): Promise<ForumPicturesRoom> {
+      await d.wait(40); d.requireSession();
+      if (!d.pictures?.enabled()) throw new ApiRequestError(404, "Not found");
+      return { roomId: d.pictures.room };
+    },
+
     async createForumThread(slug, req: CreateForumThreadRequest) {
       await d.wait(); d.requireSession();
       const c = categoryBySlug(slug);
       if (c.whoStarts === "mods" && !isMod()) throw new ApiRequestError(403, F.modsStart);
       const title = threadTitle(req?.title);
       const body = postBody(req?.body);
+      const att = attachFor(body);
       const at = now();
       const giveThread = buckets.threads.take(at);
       let givePost: () => void = () => undefined;
@@ -395,7 +423,8 @@ export function mockForums(d: MockForumsDeps) {
       const me = meActor();
       const t: MThread = { id, categoryId: c.id, title, authorType: me.type, authorId: me.id, createdAt: at, lastPostAt: at, postCount: 0, follows: new Map(), lines: [] };
       threads.push(t);
-      addPost(t, me, body, undefined, at);
+      const first = addPost(t, me, body, undefined, at);
+      att?.stamp(first.id);
       return clone(threadView(t));
     },
 
@@ -408,6 +437,7 @@ export function mockForums(d: MockForumsDeps) {
       await d.wait(); d.requireSession();
       const t = liveThread(tid);
       const body = postBody(req?.body);
+      const att = attachFor(body);
       if (t.lockedAt) throw new ApiRequestError(409, F.locked);
       const at = now();
       const give = buckets.posts.take(at);
@@ -425,7 +455,9 @@ export function mockForums(d: MockForumsDeps) {
           if (q.deletedAt || q.hiddenAt) throw new ApiRequestError(400, F.quoteGone);
           quotePostId = q.id;
         }
-        return clone(postView(addPost(t, me, body, quotePostId, at)));
+        const made = addPost(t, me, body, quotePostId, at);
+        att?.stamp(made.id);
+        return clone(postView(made));
       } catch (e) { give(); throw e; }
     },
 
@@ -443,6 +475,9 @@ export function mockForums(d: MockForumsDeps) {
       if (title !== undefined && p.number !== 1) throw new ApiRequestError(400, F.titleOnFirst);
       const bodyChanged = body !== undefined && body !== p.body;
       const titleChanged = title !== undefined && title !== t.title;
+      // Pictures (2026-12-10): a new picture line is checked and attached; one taken out reads gone (the views follow the body).
+      const att = bodyChanged ? attachFor(body!, d.pictures?.views(p.id, forumPictureIds(p.body)).map((f) => f.id) ?? []) : undefined;
+      att?.stamp(p.id);
       if (bodyChanged || titleChanged) {
         const at = now();
         p.revisions.push({ body: p.body, ...(titleChanged ? { title: t.title } : {}), cause: "edit", replacedAt: iso(at) });
@@ -462,6 +497,7 @@ export function mockForums(d: MockForumsDeps) {
       p.revisions.push({ body: p.body, cause: "delete", replacedAt: iso(at) });
       p.body = "";
       p.deletedAt = at;
+      d.pictures?.deleted(p.id); // its pictures go with it
     },
 
     async followForumThread(tid, following) {
@@ -720,5 +756,11 @@ export function mockForums(d: MockForumsDeps) {
     return clone(postView(addPost(t, who, postBody(body))));
   }
 
-  return { api, resolve, postAs, seedIds: SEED, seedNotices };
+  /** 2026-12-10: a post its pictures may be read on: live, in a thread that isn't deleted (hidden: mine only). */
+  function postLive(id: string): boolean {
+    const p = posts.find((x) => x.id === id);
+    const t = p && threads.find((x) => x.id === p.threadId);
+    return !!p && !!t && !p.deletedAt && !t.deletedAt && (!p.hiddenAt || isMe(p));
+  }
+  return { api, resolve, postAs, postLive, seedIds: SEED, seedNotices };
 }

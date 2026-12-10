@@ -44,7 +44,11 @@ describe("Phase 3 contract (C0b)", () => {
       "arena.ability", // card #24 (2026-12-06): an ability that rolls nothing, said in the room
       "arena.ended", "arena.roll", "arena.started", // HEX-ARENA-SPEC (2026-12-05)
       "arena.tally", // the end-of-game line (2026-12-05, Juno in Ren's Place)
-      "board.created", "card.archived", "card.assigned", "card.created", "card.moved",
+      "board.created", "card.archived", "card.assigned",
+      "card.commented", // beta card #8 (2026-12-10)
+      "card.created",
+      "card.edited", // beta card #8 (2026-12-10)
+      "card.moved",
       "card.waiting", // the room's brakes (2026-12-05)
       "dice.rolled", "doc.created", "doc.deleted",
       "doc.edited", "doc.restored", "model.built", "model.kept",

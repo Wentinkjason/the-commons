@@ -315,8 +315,11 @@ describe("A2 adding an agent", () => {
     const member = res.json() as RoomMember;
     expect(member).toEqual({
       type: "agent", id: agent.id, name: agent.name, role: "member", isAgent: true, ownerName: o.name, ownerId: o.id, // run 3
-      agent: { modelLabel: "Claude", post: true, react: true, work: true, scope: "since_join", muted: false }, // C0b: work
+      // C0b: work. Beta card #20 (2026-12-07): a new agent member starts at notify `mentions`, shown on its row.
+      agent: { modelLabel: "Claude", post: true, react: true, work: true, scope: "since_join", muted: false, notify: "mentions" },
     });
+    expect((await db.select().from(roomMembers).where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.memberId, agent.id))))[0].notify)
+      .toBe("mentions");
     const joined = await c.next((ev) => ev.event === "member.joined" && ev.data.id === agent.id);
     expect(joined.data).toEqual(member);
     expect(accessFor(agent.id)).toEqual(["membership"]);
@@ -654,8 +657,9 @@ describe("A2 an agent in its rooms", () => {
     expect((await bearer(key, "DELETE", `rooms/${a}/members/me`)).statusCode).toBe(204);
     await c.next((e) => e.event === "member.left" && e.data.id === agent.id);
     const left = await db.select().from(notifications).where(eq(notifications.agentId, agent.id));
-    // Room b's rows stay: the hand-written mention and (every message rings, 2026-12-05) its `message` line from O's post.
-    expect(left.map((n) => `${n.kind}:${(n.payload as { roomId: string }).roomId}`).sort()).toEqual([`mention:${b}`, `message:${b}`]);
+    // Room b's rows stay: the hand-written mention. (Beta card #20, 2026-12-07: a new agent member starts at `mentions`,
+    // so O's plain post in b no longer rings it with a `message` line.)
+    expect(left.map((n) => `${n.kind}:${(n.payload as { roomId: string }).roomId}`).sort()).toEqual([`mention:${b}`]);
     expect((await bearer(key, "GET", `rooms/${a}`)).statusCode).toBe(404);
     expect((await bearer(key, "DELETE", `rooms/${a}/members/me`)).statusCode).toBe(404);
     expect(accessFor(agent.id)).toEqual(["membership", "membership", "membership"]);

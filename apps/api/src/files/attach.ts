@@ -16,7 +16,7 @@
 import { Readable } from "node:stream";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
-import { FILE_LIMITS, FILES_SENTENCES, attachmentNotYours, type Actor } from "@commons/shared";
+import { FILE_LIMITS, FILES_SENTENCES, attachmentNotYours, type Actor, type FileUnitType } from "@commons/shared";
 import { files } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { audit, isUuid, type Ctx, type MemberRow, type RequestMeta, type RoomRow, type Tx } from "../core/common.js";
@@ -85,13 +85,18 @@ export async function lockAttachments(tx: Tx, actor: Actor, roomId: string, ids:
   });
 }
 
-/** After the message insert: each file stamped with the message and its place in the list; `file.attach` per file. */
-export async function stampAttachments(tx: Tx, ctx: Ctx, actor: Actor, roomId: string, messageId: string, ids: string[], meta: RequestMeta): Promise<void> {
+/**
+ * After the message insert: each file stamped with the message and its place in the list; `file.attach` per file.
+ * `unit` (2026-12-10): a forum post's pictures go through here too, as `forum_post` (forums/pictures.ts).
+ */
+export async function stampAttachments(
+  tx: Tx, ctx: Ctx, actor: Actor, roomId: string, messageId: string, ids: string[], meta: RequestMeta, unit: FileUnitType = "message",
+): Promise<void> {
   for (const [position, id] of ids.entries()) {
     await tx.update(files)
-      .set({ unitType: "message", unitId: messageId, position, attachedAt: stamp(ctx), touchedAt: stamp(ctx) })
+      .set({ unitType: unit, unitId: messageId, position, attachedAt: stamp(ctx), touchedAt: stamp(ctx) })
       .where(eq(files.id, id));
-    await audit(tx, ctx, actor, "file.attach", meta, roomId, `file:${id}:message:${messageId}`);
+    await audit(tx, ctx, actor, "file.attach", meta, roomId, `file:${id}:${unit}:${messageId}`);
   }
 }
 
@@ -99,14 +104,14 @@ export async function stampAttachments(tx: Tx, ctx: Ctx, actor: Actor, roomId: s
  * Inside deleteMessage's transaction, after its message row: the message's ready files become `removed` (how
  * `message`, by the deleter, purge due now, no undo). Returns their ids (for the markers after the commit).
  */
-export async function removeWithMessage(tx: Tx, ctx: Ctx, actor: Actor, messageId: string): Promise<string[]> {
+export async function removeWithMessage(tx: Tx, ctx: Ctx, actor: Actor, messageId: string, unit: FileUnitType = "message"): Promise<string[]> {
   const now = stamp(ctx);
   const gone = await tx.update(files)
     .set({
       state: "removed", removedAt: now, removedByType: actor.type, removedById: actor.id, removedHow: "message",
       restoreUntil: null, purgeAt: now, touchedAt: now,
     })
-    .where(and(eq(files.unitType, "message"), eq(files.unitId, messageId), eq(files.state, "ready")))
+    .where(and(eq(files.unitType, unit), eq(files.unitId, messageId), eq(files.state, "ready")))
     .returning({ id: files.id });
   return gone.map((g) => g.id);
 }
@@ -128,10 +133,10 @@ export async function writeGoneMarkers(ctx: Ctx, rt: FilesRuntime | null | undef
 }
 
 /** Ready, unheld files attached to this message right now (editMessage: a body may be empty while there is one). */
-export async function hasLiveAttachment(db: Ctx["db"], messageId: string): Promise<boolean> {
+export async function hasLiveAttachment(db: Ctx["db"] | Tx, messageId: string, unit: FileUnitType = "message"): Promise<boolean> {
   const [row] = await db
     .select({ n: sql<number>`count(*)::int`.mapWith(Number) })
     .from(files)
-    .where(and(eq(files.unitType, "message"), eq(files.unitId, messageId), eq(files.state, "ready"), sql`${files.heldAt} is null`));
+    .where(and(eq(files.unitType, unit), eq(files.unitId, messageId), eq(files.state, "ready"), sql`${files.heldAt} is null`));
   return (row?.n ?? 0) > 0;
 }

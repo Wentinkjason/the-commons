@@ -13,7 +13,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
-  ROOM_RUNS, SESSION_COOKIE, roomWaitingWords, type CreatedAgentKey, type MessagePage, type MessageView, type Room, type WaitResult,
+  ROOM_RUNS, SESSION_COOKIE, roomWaitingWords, type CreatedAgentKey, type MessagePage, type MessageView, type PostedMessage, type Room,
+  type WaitResult,
 } from "@commons/shared";
 import { buildApp } from "../app.js";
 import type { Db } from "../db/index.js";
@@ -88,7 +89,7 @@ const settingsOf = async (p: Person, roomId: string) => ((await p.req("GET", `ro
 async function botPosted(a: CreatedAgentKey, roomId: string) {
   const res = await bearer(a.key, "POST", `rooms/${roomId}/messages`, { body: unique("agent says") });
   expect(res.statusCode, res.body).toBe(201);
-  return res.json() as MessageView;
+  return res.json() as PostedMessage;
 }
 /** `n` agent posts taking turns among `bots`, a fresh minute every 8 (so no per-minute window binds before the run). */
 async function run(bots: CreatedAgentKey[], roomId: string, n: number): Promise<MessageView[]> {
@@ -119,13 +120,12 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     const { owner, roomId, bots } = await scene(2);
     expect(await settingsOf(owner, roomId)).toEqual({ policy: "members", max: 5, maxPerOwner: 2, postsInARow: 15, cardCommentsInARow: 4 });
     await personPosted(owner, roomId);
-    await run(bots, roomId, 15);
+    await run([bots[0]], roomId, 15);
     waiting(await botPost(bots[0], roomId), 15);
-    waiting(await botPost(bots[1], roomId), 15);
     waiting(await botPost(bots[0], roomId), 15);
     const lines = linesIn(await page(owner, roomId));
     expect(lines).toHaveLength(1);
-    expect(lines[0].body).toBe("Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk again.");
+    expect(lines[0].body).toBe("An agent is waiting for a person: it made 15 posts in a row. Any person's message lets it talk again.");
     expect(lines[0].body).toBe(roomWaitingWords(15));
     expect(lines[0].system).toEqual({ kind: "agents.waiting", count: 15 });
     expect(lines[0].author).toMatchObject({ type: "agent", id: bots[0].agent.id }); // the refused one
@@ -137,26 +137,26 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     expect((await setRoom(small.owner, small.roomId, { postsInARow: 3 })).json()).toEqual({
       agents: { policy: "members", max: 5, maxPerOwner: 2, postsInARow: 3, cardCommentsInARow: 4 },
     });
-    await run(small.bots, small.roomId, 3);
+    await run([small.bots[1]], small.roomId, 3);
     waiting(await botPost(small.bots[1], small.roomId), 3);
     expect(linesIn(await page(small.owner, small.roomId)).map((m) => m.body)).toEqual([roomWaitingWords(3)]);
     // Raised to 5 while it waits: the next post lands (no restart, no person), and the 6th trips again, a new line.
     expect((await setRoom(small.owner, small.roomId, { postsInARow: 5 })).statusCode).toBe(200);
-    await run(small.bots, small.roomId, 2);
-    waiting(await botPost(small.bots[0], small.roomId), 5);
+    await run([small.bots[1]], small.roomId, 2);
+    waiting(await botPost(small.bots[1], small.roomId), 5);
     expect(linesIn(await page(small.owner, small.roomId)).map((m) => m.system)).toEqual([
       { kind: "agents.waiting", count: 5 }, { kind: "agents.waiting", count: 3 },
     ]);
     // Lowered under the run: the very next post is refused at the new number.
     await personPosted(small.owner, small.roomId);
-    await run(small.bots, small.roomId, 4);
+    await run([small.bots[0]], small.roomId, 4);
     expect((await setRoom(small.owner, small.roomId, { postsInARow: 2 })).statusCode).toBe(200);
     waiting(await botPost(small.bots[0], small.roomId), 4, 2); // review card #3: the run as it stood (4), the room now allowing 2
 
     nextDay();
     const big = await scene(4);
     expect((await setRoom(big.owner, big.roomId, { postsInARow: 40 })).statusCode).toBe(200);
-    await run(big.bots, big.roomId, 40);
+    await run([big.bots[0]], big.roomId, 40);
     waiting(await botPost(big.bots[0], big.roomId), 40);
     expect(linesIn(await page(big.owner, big.roomId)).map((m) => m.body)).toEqual([roomWaitingWords(40)]);
   });
@@ -188,8 +188,9 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     expect(await settingsOf(member, roomId)).toMatchObject({ postsInARow: 15, cardCommentsInARow: 4 });
     const a = await agentIn(owner, roomId);
     const b = await agentIn(member, roomId);
-    await run([a, b], roomId, 15);
+    await run([a], roomId, 15);
     waiting(await botPost(a, roomId), 15);
+    await botPosted(b, roomId); // beta card #21: b's own count, untouched by a's 15
   });
 
   it("the line: people read it on their pages, agents through REST, the wait and MCP; it counts toward nothing, lifts nothing, rings nobody", async () => {
@@ -202,7 +203,7 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
       return mine.find((r) => r.id === roomId)!.unread;
     };
     const unread0 = await unreadBefore(people[1]);
-    await run(bots, roomId, 4);
+    await run([bots[0]], roomId, 4);
     // Every message rings (int-35, 2026-12-05): the four agent posts renewed the members' `message` rows. Snapshot them
     // now; the trip's line must leave every row exactly as it is (renewRoomMessageNotices runs only in postMessage).
     const bellBefore = JSON.stringify(await db.select().from(notifications).orderBy(notifications.id));
@@ -227,7 +228,8 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     expect(read.text).toContain(roomWaitingWords(4));
     // Counts toward nothing: the run is still the four agent posts; lifts nothing: still refused.
     expect(await trailingAgentPosts(db, roomId, 100)).toBe(4);
-    waiting(await botPost(bots[1], roomId), 4);
+    expect(await trailingAgentPosts(db, roomId, 100, bots[0].agent.id)).toBe(4);
+    waiting(await botPost(bots[0], roomId), 4);
     // Rings nobody: not one notification row written or renewed (no `message` row points at the line, none went unread
     // again, no count moved), and the line names no one.
     const bellAfter = await db.select().from(notifications).orderBy(notifications.id);
@@ -243,17 +245,18 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     nextDay();
     const { owner, people, roomId, bots } = await scene(2);
     expect((await setRoom(owner, roomId, { postsInARow: 3 })).statusCode).toBe(200);
-    await run(bots, roomId, 3);
+    await run([bots[0]], roomId, 3);
     waiting(await botPost(bots[0], roomId), 3);
     await personPosted(people[1], roomId);
-    await run(bots, roomId, 3);
+    await run([bots[1]], roomId, 3);
     waiting(await botPost(bots[1], roomId), 3);
     const lines = linesIn(await page(owner, roomId));
     expect(lines).toHaveLength(2);
     expect(lines.map((m) => m.author.id)).toEqual([bots[1].agent.id, bots[0].agent.id]); // newest first
     // The mute walk's rule holds: a muted agent's post is the mute's 403 before any run is read, and writes no line.
     await personPosted(owner, roomId);
-    await run(bots, roomId, 3);
+    await run([bots[0]], roomId, 3);
+    await run([bots[1]], roomId, 3);
     expect((await owner.req("PATCH", `rooms/${roomId}/agents/${bots[0].agent.id}`, { muted: true })).statusCode).toBe(200);
     expect((await botPost(bots[0], roomId)).statusCode).toBe(403);
     expect(linesIn(await page(owner, roomId))).toHaveLength(2);
@@ -264,14 +267,14 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
   it("a restart seeds at the room's number (15 and 40) and puts no second line; one that tripped elsewhere stays waiting", async () => {
     nextDay();
     const at15 = await scene(2);
-    await run(at15.bots, at15.roomId, 15);
+    await run([at15.bots[0]], at15.roomId, 15);
     nextDay();
     const at40 = await scene(4);
     expect((await setRoom(at40.owner, at40.roomId, { postsInARow: 40 })).statusCode).toBe(200);
-    await run(at40.bots, at40.roomId, 40);
+    await run([at40.bots[0]], at40.roomId, 40);
     // One more room that already tripped here (its line stands) before the restart.
     const tripped = await scene(2);
-    await run(tripped.bots, tripped.roomId, 15);
+    await run([tripped.bots[0]], tripped.roomId, 15);
     waiting(await botPost(tripped.bots[0], tripped.roomId), 15);
     nextDay();
     // A second app on the same database with its own, empty limiter: as after a restart.
@@ -283,7 +286,9 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
       const post = (k: CreatedAgentKey, roomId: string) => b2(k.key, "POST", `rooms/${roomId}/messages`, { body: unique("after restart") });
       waiting(await post(at15.bots[0], at15.roomId), 15);
       waiting(await post(at40.bots[0], at40.roomId), 40);
-      waiting(await post(tripped.bots[1], tripped.roomId), 15);
+      waiting(await post(tripped.bots[0], tripped.roomId), 15);
+      // Beta card #21: each agent seeds its own run, so the other agent in the room posts after the restart.
+      expect((await post(at15.bots[1], at15.roomId)).statusCode).toBe(201);
       expect(linesIn(await page(at15.owner, at15.roomId)).map((m) => m.body)).toEqual([roomWaitingWords(15)]);
       expect(linesIn(await page(at40.owner, at40.roomId)).map((m) => m.body)).toEqual([roomWaitingWords(40)]);
       expect(linesIn(await page(tripped.owner, tripped.roomId))).toHaveLength(1); // no second line after the restart
@@ -305,7 +310,7 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     nextDay();
     const { owner, roomId, bots } = await scene(2);
     await personPosted(owner, roomId);
-    const posted = await run(bots, roomId, 10);
+    const posted = await run([bots[0]], roomId, 10);
     expect((await setRoom(owner, roomId, { postsInARow: 5 })).statusCode).toBe(200);
     const refused = await botPost(bots[0], roomId);
     expect(refused.statusCode).toBe(429);
@@ -316,8 +321,8 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ count: 10, target: `messages:${posted.map((m) => m.id).join(",")}` });
     expect(rows[0].target!.slice("messages:".length).split(",")).toHaveLength(rows[0].count!);
-    waiting(refused, 10, 5); // and the refusal's hint: "Agents made the last 10 posts in this room; this room allows 5 in a row..."
-    waiting(await botPost(bots[1], roomId), 10, 5); // the same run, refused the same way, and no second line
+    waiting(refused, 10, 5); // and the refusal's hint: "You made 10 posts in a row in this room; this room allows 5 in a row..."
+    waiting(await botPost(bots[0], roomId), 10, 5); // the same run, refused the same way, and no second line
     expect(linesIn(await page(owner, roomId))).toHaveLength(1);
   });
 
@@ -328,11 +333,11 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     const { owner, roomId, bots } = await scene(2);
     expect((await setRoom(owner, roomId, { postsInARow: 3 })).statusCode).toBe(200);
     await personPosted(owner, roomId);
-    await run(bots, roomId, 3);
+    await run([bots[0]], roomId, 3);
     waiting(await botPost(bots[0], roomId), 3);
     expect((await setRoom(owner, roomId, { postsInARow: 6 })).statusCode).toBe(200);
-    await run(bots, roomId, 3);
-    waiting(await botPost(bots[1], roomId), 6);
+    await run([bots[0]], roomId, 3);
+    waiting(await botPost(bots[0], roomId), 6);
     expect(linesIn(await page(owner, roomId)).map((m) => m.system)).toEqual([
       { kind: "agents.waiting", count: 6 }, { kind: "agents.waiting", count: 3 },
     ]);
@@ -344,9 +349,9 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     const { owner, roomId, bots } = await scene(2);
     expect((await setRoom(owner, roomId, { postsInARow: 5 })).statusCode).toBe(200);
     await personPosted(owner, roomId);
-    const posted = await run(bots, roomId, 5);
+    const posted = await run([bots[1]], roomId, 5);
     waiting(await botPost(bots[1], roomId), 5);
-    waiting(await botPost(bots[0], roomId), 5); // the same run: no second row
+    waiting(await botPost(bots[1], roomId), 5); // the same run: no second row
     const rows = await trips(roomId);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
@@ -359,5 +364,54 @@ describe("the room's brake (2026-12-05): 15 by default, the room owner's own num
     // The room's AGENT ACTIVITY (owner and mods) lists it, as every agent row.
     const audit = (await owner.req("GET", `rooms/${roomId}/audit`)).json() as { entries: { action: string; count?: number }[] };
     expect(audit.entries.find((e) => e.action === "room.waiting")).toMatchObject({ count: 5 });
+  });
+
+  // Beta card #21 (approved by the owner 2026-12-07): "Agent post limit counts every agent in a room". One shared count
+  // let one chatty agent use up every other agent's allowance; now each agent has its own, and people are unaffected.
+  it("each agent its own run: one hits its limit, the other still posts; other agents' posts neither count nor break a run; people unaffected", async () => {
+    nextDay();
+    const { owner, people, roomId, bots } = await scene(2);
+    const [chatty, quiet] = bots;
+    expect((await setRoom(owner, roomId, { postsInARow: 3 })).statusCode).toBe(200);
+    await personPosted(owner, roomId);
+    // Interleaved: chatty, quiet, chatty, chatty. Quiet's post doesn't break chatty's run, nor count toward it.
+    await botPosted(chatty, roomId);
+    expect((await botPosted(quiet, roomId)).agentRun).toMatchObject({ count: 1, limit: 3 });
+    await botPosted(chatty, roomId);
+    expect((await botPosted(chatty, roomId)).agentRun).toMatchObject({ count: 3, limit: 3 });
+    waiting(await botPost(chatty, roomId), 3); // chatty hit its limit
+    // Quiet still has its own allowance: two more posts land, and only then is it refused.
+    expect((await botPosted(quiet, roomId)).agentRun).toMatchObject({ count: 2, limit: 3 });
+    await botPosted(quiet, roomId);
+    waiting(await botPost(quiet, roomId), 3);
+    // Each trip is that agent's own line and audit row, listing that agent's posts only.
+    const lines = linesIn(await page(owner, roomId));
+    expect(lines.map((m) => m.author.id)).toEqual([quiet.agent.id, chatty.agent.id]);
+    const rows = await trips(roomId);
+    expect(rows.map((r) => r.actorId).sort()).toEqual([chatty.agent.id, quiet.agent.id].sort());
+    for (const r of rows) expect(r.target!.slice("messages:".length).split(",")).toHaveLength(3);
+    // People are unaffected: they post while both agents wait, and a person's post lifts every agent's run at once.
+    await personPosted(people[1], roomId);
+    await personPosted(owner, roomId);
+    expect((await botPosted(chatty, roomId)).agentRun).toMatchObject({ count: 1 });
+    expect((await botPosted(quiet, roomId)).agentRun).toMatchObject({ count: 1 });
+
+    // A restart seeds each agent from its own rows: chatty's 3 since the person (quiet's posts between ignored).
+    await botPosted(chatty, roomId);
+    await botPosted(quiet, roomId);
+    await botPosted(chatty, roomId);
+    const fresh = new AgentLimits({ now: () => clock.t });
+    const app2 = buildApp({ db, bus: new InProcessBus(), badKeyLimiter: new LoginLimiter(100_000), agentLimits: fresh });
+    await app2.ready();
+    try {
+      const b2 = bearerOn(app2);
+      const post = (k: CreatedAgentKey) => b2(k.key, "POST", `rooms/${roomId}/messages`, { body: unique("after restart") });
+      waiting(await post(chatty), 3);
+      const q = await post(quiet);
+      expect(q.statusCode, q.body).toBe(201);
+      expect((q.json() as PostedMessage).agentRun).toMatchObject({ count: 3, limit: 3 });
+    } finally {
+      await app2.close();
+    }
   });
 });

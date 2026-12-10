@@ -19,6 +19,7 @@ import { FORUM_CATEGORY_SEED, FORUM_LIMITS } from "@commons/shared";
 import { forumCategories, forumPosts, forumThreads, linkRefs } from "../db/schema.js";
 import type { Ctx } from "../core/common.js";
 import { msOf, stamp } from "../core/clock.js";
+import { forumGoneMarkers, removeWithThreads } from "./pictures.js";
 
 export const FORUM_SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
 const PURGE_BATCH = 200;
@@ -44,11 +45,15 @@ export async function purgeDeletedThreads(ctx: Ctx): Promise<number> {
     .limit(PURGE_BATCH);
   if (!due.length) return 0;
   const ids = due.map((d) => d.id);
+  let gone: string[] = [];
   await ctx.db.transaction(async (tx) => {
+    // 2026-12-10: the threads' pictures go too (`removed`, purge due now: the files sweeper erases them).
+    gone = await removeWithThreads(tx, ctx, ids);
     await tx.delete(linkRefs).where(sql`${linkRefs.sourceType} = 'forum_post' and ${linkRefs.sourceId} in (
       select ${forumPosts.id} from ${forumPosts} where ${inArray(forumPosts.threadId, ids)})`);
     await tx.delete(forumThreads).where(and(inArray(forumThreads.id, ids), isNotNull(forumThreads.deletedAt)));
   });
+  await forumGoneMarkers(ctx, gone);
   return ids.length;
 }
 

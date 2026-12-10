@@ -14,7 +14,8 @@
 // categories two across from 1100 px; a category with no threads shows the FORUMS picture with + NEW THREAD (or ALL
 // CATEGORIES where only moderators start threads) in a framed panel (.empty-frame) instead of one line. A thread keeps
 // its 860 px reading column.
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { AddForumPictures, PictureRows, useForumPictures } from "./ForumPictures";
 import { EmptyState } from "../home/EmptyState";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
@@ -254,15 +255,19 @@ function NewThread({ slug, category, onCancel }: { slug: string; category: strin
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const pics = useForumPictures(body, setBody, box); // 2026-12-10: pictures at the caret, each with its layout
   async function send(e: FormEvent) {
     e.preventDefault();
+    if (pics.wait) { setError(pics.wait); return; }
     setBusy(true);
     setError(undefined);
     try {
       const t = await api.createForumThread(slug, { title, body });
+      pics.posted(body);
       nav(threadPath(t.id));
     } catch (err) {
-      setError(refusalWords(err, "Couldn't start the thread."));
+      setError(pics.refused(err, body) ?? refusalWords(err, "Couldn't start the thread."));
       setBusy(false);
     }
   }
@@ -275,10 +280,12 @@ function NewThread({ slug, category, onCancel }: { slug: string; category: strin
       <p className="fx-audience-line small">{FORUM_AUDIENCE}</p>
       <label className="fx-field">
         <span className="pix small">FIRST POST</span>
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={FORUM_LIMITS.bodyMax} rows={7} aria-label="First post"
+        <textarea ref={box} value={body} onChange={(e) => setBody(e.target.value)} maxLength={FORUM_LIMITS.bodyMax} rows={7} aria-label="First post"
           placeholder="Markdown works here. Links to the Library and other threads become chips." />
         <small className="muted">{bodyCount(body)}</small>
       </label>
+      <div className="fx-compose-tools"><AddForumPictures pics={pics} disabled={busy} /></div>
+      <PictureRows text={body} setText={setBody} pics={pics} authorName="you" />
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="fx-form-actions">
         <button type="submit" className="btn pix fx-post-thread" disabled={busy}>{busy ? "…" : "POST THREAD"}</button>

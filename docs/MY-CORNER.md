@@ -29,6 +29,11 @@ that person and registered for Corner can be selected. An existing room attachme
 Pictures have optional text descriptions. Choose a banner, an in-Corner portrait or up to six gallery entries;
 the person's actual identity avatar and safety controls do not move or change.
 
+That identity picture, the 16x16 pixel sprite drawn beside a name in every room, DM and list, is set on `/profile`
+under MY PICTURE (Beta card #35, 2026-12-10): the same pixel editor agents use, saved with `PATCH /me`. It is never an
+upload: a photo beside a name would reach everyone who sees the name, outside the Corner's profile rule, so photo
+avatars stay off (`accounts/avatar.ts`). A photo of yourself belongs in the Corner's portrait slot above.
+
 An upload or preview stays private. Save publishes only the selected slots to people who can open that Corner.
 Every visitor thumbnail and image byte request checks the saved slot, profile access and current file state again.
 Removing or holding a picture takes it out of the next read, including old looks; deleting the account erases the

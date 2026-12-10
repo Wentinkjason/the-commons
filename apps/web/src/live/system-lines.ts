@@ -74,6 +74,9 @@ export function storedLineWords(m: MessageView, names: LineNames = {}): string {
       return `assigned ${cardWords(s, names)} to ${who ?? "a member"}`;
     }
     case "card.archived": return `archived ${cardWords(s, names)}`;
+    // Beta card #8 (2026-12-10): an edit and a comment name the card only (never the text or the comment).
+    case "card.edited": return `edited ${cardWords(s, names)}`;
+    case "card.commented": return `commented on ${cardWords(s, names)}`;
     case "doc.created": return `made ${docWords(s, names)}`;
     case "doc.deleted": return `deleted ${docWords(s, names)}`;
     case "doc.restored": return `restored ${docWords(s, names)}`;

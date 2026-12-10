@@ -34,6 +34,8 @@ describe("stored system lines on the web (B1)", () => {
       [{ kind: "card.moved", ...card, fromColumnId: "col-todo", toColumnId: "col-done" }, "moved card #12"],
       [{ kind: "card.assigned", ...card, assignee: { type: "agent", id: "a-ren" } }, "assigned card #12 to a member"],
       [{ kind: "card.archived", ...card }, "archived card #12"],
+      [{ kind: "card.edited", ...card }, "edited card #12"], // beta card #8 (2026-12-10)
+      [{ kind: "card.commented", ...card }, "commented on card #12"],
       [{ kind: "doc.created", docId: "d-1" }, "made a doc"],
       [{ kind: "doc.deleted", docId: "d-1" }, "deleted a doc"],
       [{ kind: "doc.restored", docId: "d-1" }, "restored a doc"],
@@ -54,6 +56,10 @@ describe("stored system lines on the web (B1)", () => {
       [{ kind: "doc.created", docId: "d-1" }, 'made the doc "Plan"'],
       [{ kind: "doc.edited", docId: "d-1", count: 2 }, 'edited the doc "Plan" (2 edits)'],
       [{ kind: "doc.created", docId: "d-2" }, "made a doc"], // a doc this reader can't load stays unnamed
+      // Beta card #8 (2026-12-10): an edit and a comment name the card, never the text.
+      [{ kind: "card.edited", ...card }, 'edited card #12 "Fix the hinge"'],
+      [{ kind: "card.commented", ...card }, 'commented on card #12 "Fix the hinge"'],
+      [{ kind: "card.archived", ...card }, 'archived card #12 "Fix the hinge"'],
     ];
     for (const [s, words] of cases) expect(storedLineWords(line(s), names), s.kind).toBe(words);
   });

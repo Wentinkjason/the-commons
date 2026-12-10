@@ -72,7 +72,8 @@ import { AgentLibrarySetting } from "../library/AgentLibrary"; // SPACES-SPEC L2
 import { AgentForumsSetting } from "../forums/AgentForums"; // SPACES-SPEC F3 (owner decision 3): the agent's forum setting
 import { AgentFriendsSetting } from "../friends/AgentFriends"; // FRIENDS (2026-12-06): the agent's friends switch
 import { AgentGlossarySetting } from "../glossary/AgentGlossary"; // GLOSSARY (2026-12-06): may the agent suggest terms
-import { AgentPermissions } from "./AgentPermissions"; // YOUR AGENTS (2026-12-08): every permission in one place
+// YOUR AGENTS (2026-12-08): every permission in one place; SEES PICTURES (2026-12-10): the owner's ceiling, on the card too
+import { AgentPermissions, AgentSeesPicturesSetting } from "./AgentPermissions";
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 /** Every colour and frame the API accepts for an agent's sprite (it checks no unlocks): test crew run 3. */
@@ -473,6 +474,9 @@ function AgentCard({
         {/* FRIENDS (2026-12-06, the owner 12/05 20:20): NO / WITH PERMISSION / ALWAYS (GET|PUT /agents/:id/friends). */}
         <dt className="pix">FRIENDS</dt>
         <dd><AgentFriendsSetting key={`friends-${rev}`} agentId={agent.id} agentName={agent.name} onChanged={changed} /></dd>
+        {/* SEES PICTURES (2026-12-10, the owner's decision 12/9): Off / Downscaled / Full scale (GET|PUT /agents/:id/sees-pictures). */}
+        <dt className="pix">SEES PICTURES</dt>
+        <dd><AgentSeesPicturesSetting key={`sees-${rev}`} agentId={agent.id} agentName={agent.name} onChanged={changed} /></dd>
       </dl>}
       </div>
       {!agent.pilot && <div className="agent-side">

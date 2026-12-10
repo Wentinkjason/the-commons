@@ -98,7 +98,12 @@ async function scene() {
   const roomId = await roomWith(o, [p, q], unique("ren's place"));
   expect((await o.req("PATCH", `rooms/${roomId}/settings`, { agents: { policy: "members" } })).statusCode).toBe(200);
   const a = (await o.req("POST", "agents", { name: unique("Juno") })).json() as CreatedAgentKey;
-  expect((await o.req("POST", `rooms/${roomId}/agents`, { agentId: a.agent.id })).statusCode).toBe(201);
+  const added = await o.req("POST", `rooms/${roomId}/agents`, { agentId: a.agent.id });
+  expect(added.statusCode).toBe(201);
+  // Beta card #20 (2026-12-07): a new agent member starts at `mentions`; these tests are about an agent that every
+  // message rings, so its owner turns it up to `all` (the default before the card).
+  expect((added.json() as RoomMember).agent).toMatchObject({ notify: "mentions" });
+  expect((await o.req("PUT", `rooms/${roomId}/agents/${a.agent.id}/notify`, { notify: "all" })).statusCode).toBe(200);
   await sleep(3); // joined_at is compared at millisecond precision
   return { o, p, q, roomId, a };
 }
@@ -178,8 +183,9 @@ describe("every message rings every other member (one row a member a room)", () 
     const { o, p, roomId, a } = await scene();
     const other = await roomWith(o, [p], unique("other room"));
     expect((await o.req("POST", `rooms/${other}/agents`, { agentId: a.agent.id })).statusCode).toBe(201);
+    expect((await o.req("PUT", `rooms/${other}/agents/${a.agent.id}/notify`, { notify: "all" })).statusCode).toBe(200); // card #20
     await sleep(3);
-    const head = (await bearer(a.key, "GET", `messages/wait?roomIds=${roomId}`)).json().cursor as string; // a cursor is per roomIds
+    const head =(await bearer(a.key, "GET", `messages/wait?roomIds=${roomId}`)).json().cursor as string; // a cursor is per roomIds
     const t0 = Date.now();
     const pending = bearer(a.key, "GET", `messages/wait?cursor=${head}&timeout=1&roomIds=${roomId}`);
     await sleep(100);
@@ -359,6 +365,42 @@ describe("the setting: Every message (the default) or Mentions only", () => {
     const back = await o.req("PUT", `rooms/${roomId}/agents/${a.agent.id}/notify`, { notify: "all" });
     expect((back.json() as RoomMember).agent).not.toHaveProperty("notify");
     ws.close();
+  });
+
+  // Beta card #20 (approved by the owner 2026-12-07): new agents default to `mentions` instead of `all`; existing ones
+  // keep whatever they have. Set where the API writes the member row, so no migration rewrote any stored row.
+  it("a newly added agent starts at mentions (a person still at all); an existing agent's setting is unchanged", async () => {
+    const { o, p, roomId, a } = await scene(); // scene's `a` was turned up to `all` by its owner
+    const stored = async (id: string, room = roomId) => (await db.select({ notify: roomMembers.notify }).from(roomMembers)
+      .where(and(eq(roomMembers.roomId, room), eq(roomMembers.memberId, id))))[0]?.notify;
+    expect(await stored(p.id)).toBe("all"); // people: every message, as before
+    // An agent (P's: O already has two here, the room's per-owner cap) whose row was stored before the card (the
+    // column's default, 'all', written without naming it).
+    const old = (await p.req("POST", "agents", { name: unique("Old Timer") })).json() as CreatedAgentKey;
+    const elsewhere = await roomWith(p, [], unique("older room"));
+    await db.insert(roomMembers).values({ roomId: elsewhere, memberType: "agent", memberId: old.agent.id, role: "member" });
+    expect(await stored(old.agent.id, elsewhere)).toBe("all");
+    // A new agent added now: mentions, on the row, the member view, and what rings it.
+    const fresh = (await o.req("POST", "agents", { name: unique("New Kid") })).json() as CreatedAgentKey;
+    const res = await o.req("POST", `rooms/${roomId}/agents`, { agentId: fresh.agent.id });
+    expect(res.statusCode, res.body).toBe(201);
+    expect((res.json() as RoomMember).agent).toMatchObject({ notify: "mentions" });
+    expect(await stored(fresh.agent.id)).toBe("mentions");
+    await sleep(3);
+    await say(p, roomId, "plain words for the room");
+    expect((await agentBell(fresh)).notifications).toEqual([]); // not woken by a plain message
+    expect(messageRows(await agentBell(a))).toHaveLength(1); // the existing agent at `all` still is
+    await say(p, roomId, "you, new one", { mentions: [{ type: "agent", id: fresh.agent.id }] });
+    expect((await agentBell(fresh)).notifications.map((n) => n.kind)).toEqual(["mention"]);
+    // Existing rows are untouched by later adds: `a` stays `all`, the old row stays `all`, even as the old agent joins
+    // a new room (that new row starts at mentions).
+    expect((await p.req("POST", `rooms/${roomId}/agents`, { agentId: old.agent.id })).statusCode).toBe(201);
+    expect(await stored(old.agent.id)).toBe("mentions");
+    expect(await stored(old.agent.id, elsewhere)).toBe("all");
+    expect(await stored(a.agent.id)).toBe("all");
+    // Its owner can still turn the new one up to every message.
+    expect((await o.req("PUT", `rooms/${roomId}/agents/${fresh.agent.id}/notify`, { notify: "all" })).statusCode).toBe(200);
+    expect(await stored(fresh.agent.id)).toBe("all");
   });
 
   it("the refusals: a junk or missing value 400, an unknown key 400, not my room 404, an agent not in the room 404, a DM 409", async () => {

@@ -222,7 +222,8 @@ describe("A5a: agents' rate limits on the real routes", () => {
   });
 
   // 2026-12-05: the default is 15 (was 8: "the ninth post"); chat/room-brake.test.ts has a room's own number and the line.
-  it("two agents alternate: the 16th post is 429 'Waiting for a person'; a person posts and the next passes", async () => {
+  // Beta card #21 (2026-12-07): the run is each agent's own; one agent at its limit never stops another.
+  it("one agent's 16th post is 429 'Waiting for a person' while another agent still posts; a person posts and the next passes", async () => {
     nextDay();
     const owner = await person(app);
     const friend = await person(app);
@@ -232,19 +233,22 @@ describe("A5a: agents' rate limits on the real routes", () => {
     await addAgent(owner, roomId, a);
     await addAgent(friend, roomId, b);
     await personPosted(owner, roomId);
-    for (let i = 0; i < 15; i++) await agentPosted(i % 2 ? b : a, roomId);
+    for (let i = 0; i < 15; i++) {
+      if (i && i % 8 === 0) clock.t += MIN; // one agent's 10 a minute in a room is a window, not this test's subject
+      await agentPosted(a, roomId);
+    }
     expect(expect429(await agentPost(a, roomId), WAITING_FOR_A_PERSON)).toBe(WAITING_RETRY_SEC);
-    expect429(await agentPost(b, roomId), WAITING_FOR_A_PERSON);
+    await agentPosted(b, roomId); // b's own count: a's 15 used none of it
     // Edits and reactions are not posts: they still work while the room waits.
     // The newest chat message (2026-12-05: the newest row is now the room's "Agents are waiting" line, which is fixed).
     const page = (await owner.req("GET", `rooms/${roomId}/messages?limit=5`)).json().messages as MessageView[];
-    expect(page[0].system).toEqual({ kind: "agents.waiting", count: 15 });
+    expect(page[1].system).toEqual({ kind: "agents.waiting", count: 15 }); // under b's post
     const last = page.find((m) => !m.system)!;
     const lastAuthor = last.author.id === a.agent.id ? a : b;
     expect((await bearer(lastAuthor.key, "PATCH", `messages/${last.id}`, { body: "fixed a typo" })).statusCode).toBe(200);
     expect((await bearer(a.key, "PUT", `messages/${last.id}/reactions/${encodeURIComponent("👍")}`)).statusCode).toBe(200);
     clock.t += 30 * MIN; // time alone doesn't lift it
-    expect429(await agentPost(b, roomId), WAITING_FOR_A_PERSON);
+    expect429(await agentPost(a, roomId), WAITING_FOR_A_PERSON);
     await personPosted(friend, roomId);
     await agentPosted(b, roomId);
     await agentPosted(a, roomId);
@@ -261,7 +265,12 @@ describe("A5a: agents' rate limits on the real routes", () => {
     const [a, b] = [await agentOf(owner), await agentOf(owner)];
     await addAgent(owner, roomId, a);
     await addAgent(owner, roomId, b);
-    for (let i = 0; i < 15; i++) await agentPosted(i % 2 ? b : a, roomId); // one owner's 15 a minute here: exactly full
+    for (let i = 0; i < 15; i++) {
+      if (i && i % 8 === 0) clock.t += MIN; // one agent's 10 a minute in a room is a window, not this test's subject
+      await agentPosted(a, roomId); // beta card #21: a's own run
+    }
+    clock.t += MIN;
+    await agentPosted(b, roomId); // another agent's post between neither counts toward a's run nor breaks it
     // A second app on the same database with its own, empty limiter: as after a restart.
     const fresh = new AgentLimits({ now: () => clock.t });
     const app2 = buildApp({ db, bus: new InProcessBus(), badKeyLimiter: new LoginLimiter(100_000), agentLimits: fresh });
@@ -272,12 +281,13 @@ describe("A5a: agents' rate limits on the real routes", () => {
         payload: { body: unique("after restart") },
       });
       expect429(await post(a), WAITING_FOR_A_PERSON);
+      expect((await post(b)).statusCode).toBe(201); // b seeds its own run (1)
       const p = await app2.inject({
         method: "POST", url: `/api/v1/rooms/${roomId}/messages`, headers: { "x-commons": "1" },
         cookies: { [SESSION_COOKIE]: owner.sid }, payload: { body: "I'm here" },
       });
       expect(p.statusCode, p.body).toBe(201);
-      expect((await post(b)).statusCode).toBe(201);
+      expect((await post(a)).statusCode).toBe(201);
     } finally {
       await app2.close();
     }

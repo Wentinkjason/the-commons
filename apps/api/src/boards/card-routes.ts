@@ -102,7 +102,7 @@ export async function cardsPlugin(app: FastifyInstance, ctx: Ctx) {
         },
       },
     },
-    async (req) => updateCard(ctx, req.actor!, req.params.id, req.body, meta(req.ip)),
+    async (req) => updateCard(ctx, req.actor!, req.params.id, req.body, meta(req.ip), req.log),
   );
 
   // B4a: where the card goes, as intent; the server makes the key. A hint that is not a string is the schema's 400.
@@ -163,7 +163,7 @@ export async function cardsPlugin(app: FastifyInstance, ctx: Ctx) {
       config: agents(),
       schema: { body: { type: "object", required: ["body"], additionalProperties: false, properties: { body: str, mentions: {} } } },
     },
-    async (req, reply) => reply.code(201).send(await createComment(ctx, req.actor!, req.params.id, req.body, meta(req.ip))),
+    async (req, reply) => reply.code(201).send(await createComment(ctx, req.actor!, req.params.id, req.body, meta(req.ip), req.log)),
   );
 
   // An edit takes the text only: no `mentions` (an edit never addresses anyone), so that key is 400 like any unknown one.

@@ -419,7 +419,7 @@ export async function listMessages(
     : {};
   // 2026-12-05 (Ziggy's post budget): an agent's every page says where the room's chat brake stands (core/limits.ts),
   // unless it reads in mentions scope (card #19: agentRunShown).
-  const agentRun = actor.type === "agent" && agentRunShown(member) ? await agentRunOf(ctx, room.id, room.settings) : undefined;
+  const agentRun = actor.type === "agent" && agentRunShown(member) ? await agentRunOf(ctx, room.id, room.settings, actor.id) : undefined;
   return {
     messages: views, hasMore, ...(next ? { next } : {}),
     ...(startHere.welcome ? { welcome: startHere.welcome } : {}),
@@ -443,7 +443,7 @@ export async function messageViews(
   const authors = await loadAuthors(db, rows.map((m) => ({ type: m.authorType, id: m.authorId })));
   const tallies = await loadTallies(db, live);
   const agentMentions = await loadAgentMentions(db, live);
-  // F1d: the files on each live message, as this viewer reads them (an agent: {id, kind, size} per ready file); none
+  // F1d: the files on each live message, as this viewer reads them (an agent: the stub {id, kind, size, name, width, height, alt} per ready file); none
   // while files are off (ctx.files, the owner's decision 2026-12-03 item 6).
   const attached = await attachmentsFor(ctx, actor, rows.filter((m) => !m.deletedAt && !isSystemRow(m)).map((m) => m.id), now);
   const viewer = keyOf(actor);
@@ -732,7 +732,7 @@ export async function postMessage(
   // 2026-12-05 (Ziggy's post budget): an agent's answer says where the room's chat brake stands after this post, so it
   // can pace itself instead of meeting the 429. Best-effort: the post is committed, so a failed read leaves it out.
   // Never to an agent in mentions scope (card #19: agentRunShown); the brake still refuses it as before.
-  const agentRun = actor.type === "agent" && agentRunShown(me) ? await agentRunOf(ctx, roomId, room.settings).catch(() => undefined) : undefined;
+  const agentRun = actor.type === "agent" && agentRunShown(me) ? await agentRunOf(ctx, roomId, room.settings, actor.id).catch(() => undefined) : undefined;
   return {
     ...view, notified, ...(unmatched.length ? { unmatched, unmatchedHint: UNMATCHED_HINT } : {}), ...(agentRun ? { agentRun } : {}),
   };

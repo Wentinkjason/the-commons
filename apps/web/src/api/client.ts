@@ -98,6 +98,7 @@ import { mockApi } from "./mock";
 import type { CreateOpenRouterAgent, OpenRouterAuthorization, OpenRouterPilotView, StartOpenRouterPilot } from "@commons/shared";
 import type { CornerHelperSetting, CornerImageView, CornerLayout, CornerLookSummary, CornerView, UploadView } from "@commons/shared";
 import type { AgentPermissionsView, AgentPicturesView, RoomRole } from "@commons/shared"; // YOUR AGENTS (2026-12-08)
+import type { AgentSeesPictures, AgentSeesPicturesView } from "@commons/shared"; // SEES PICTURES (2026-12-10)
 import { mcpAnswered } from "../pages/agents-state";
 import { phase3NotBuilt, type Phase3Api } from "./phase3";
 import { modelsNotBuilt, type ModelsApi } from "./models";
@@ -257,6 +258,9 @@ export interface CommonsApi extends Phase3Api, FilesApi, ModelsApi, LibraryApi, 
   /** YOUR AGENTS (2026-12-08, decision c): GET|PUT /agents/:id/pictures, the owner's PICTURES switch. */
   getAgentPictures(agentId: string): Promise<AgentPicturesView>;
   setAgentPictures(agentId: string, pictures: boolean): Promise<AgentPicturesView>;
+  /** SEES PICTURES (2026-12-10): GET|PUT /agents/:id/sees-pictures, the owner's ceiling (off, downscaled, full). */
+  getAgentSeesPictures(agentId: string): Promise<AgentSeesPicturesView>;
+  setAgentSeesPictures(agentId: string, seesPictures: AgentSeesPictures): Promise<AgentSeesPicturesView>;
   /** GET /rooms/:id/audit?before=&limit= (owner and mods): newest first, never an IP. */
   roomAudit(roomId: string, opts?: { before?: string; limit?: number }): Promise<AuditPage>;
   /** GET /messages/:id/history (the room's owner and mods): earlier bodies, and a deleted message's kept body. */
@@ -1117,6 +1121,8 @@ export const httpApi: CommonsApi = {
   getAgentPermissions: (id) => request("GET", `/agents/${enc(id)}/permissions`), // YOUR AGENTS (2026-12-08)
   getAgentPictures: (id) => request("GET", `/agents/${enc(id)}/pictures`),
   setAgentPictures: (id, pictures) => request("PUT", `/agents/${enc(id)}/pictures`, { pictures }),
+  getAgentSeesPictures: (id) => request("GET", `/agents/${enc(id)}/sees-pictures`), // SEES PICTURES (2026-12-10)
+  setAgentSeesPictures: (id, seesPictures) => request("PUT", `/agents/${enc(id)}/sees-pictures`, { seesPictures }),
   roomAudit: (id, opts = {}) => {
     const q = new URLSearchParams();
     if (opts.before) q.set("before", opts.before);

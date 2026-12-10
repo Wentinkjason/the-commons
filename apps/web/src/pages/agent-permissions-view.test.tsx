@@ -18,7 +18,7 @@ import { AgentPermissions } from "./AgentPermissions";
 
 const VIEW: AgentPermissionsView = {
   agentId: "a1", agentName: "Hal", status: "active",
-  switches: { games: "off", library: "rooms", forums: "off", friends: "always", glossary: "read", pictures: false, cornerHelper: false },
+  switches: { games: "off", library: "rooms", forums: "off", friends: "always", glossary: "read", pictures: false, seesPictures: "downscaled", cornerHelper: false },
   rooms: [{
     roomId: "r1", name: "hand-project", kind: "workspace", role: "guest",
     permissions: { post: true, react: true, work: true, scope: "since_join", muted: false },
@@ -38,6 +38,7 @@ beforeEach(() => {
   vi.spyOn(api, "getAgentForums").mockResolvedValue({ agentId: "a1", access: "off" });
   vi.spyOn(api, "getAgentGlossary").mockResolvedValue({ agentId: "a1", access: "read" });
   vi.spyOn(api, "getAgentPictures").mockResolvedValue({ agentId: "a1", pictures: false });
+  vi.spyOn(api, "getAgentSeesPictures").mockResolvedValue({ agentId: "a1", seesPictures: "downscaled" });
   vi.spyOn(api, "getAgentFriends").mockResolvedValue({
     agentId: "a1", setting: "always", waiting: [], incoming: [], outgoing: [],
     friends: [{ member: { type: "user", id: "u_sam", name: "Sam", isAgent: false }, online: false, since: "" }],
@@ -99,6 +100,25 @@ describe("the PERMISSIONS view", () => {
     expect(buttonIn(pics, "OFF")!.getAttribute("aria-pressed")).toBe("true");
     await act(async () => { buttonIn(pics, "ON")!.click(); });
     expect(set).toHaveBeenCalledWith("a1", true);
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it("SEES PICTURES (2026-12-10): Off / Downscaled / Full scale, downscaled read from the API; a choice writes its route and tells the card", async () => {
+    const set = vi.spyOn(api, "setAgentSeesPictures").mockResolvedValue({ agentId: "a1", seesPictures: "full" });
+    await mount();
+    const sees = line("pictures.sees");
+    expect(sees.dataset.state).toBe("switch");
+    expect(sees.textContent).toContain("Sees pictures");
+    await act(async () => { await Promise.resolve(); });
+    const select = sees.querySelector("select") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(["Off", "Downscaled", "Full scale"]);
+    expect(select.value).toBe("downscaled");
+    await act(async () => {
+      select.value = "full";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(set).toHaveBeenCalledWith("a1", "full");
+    expect(select.value).toBe("full");
     expect(changed).toHaveBeenCalled();
   });
 

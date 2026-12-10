@@ -9,11 +9,12 @@
 // id, a reply to the agent's own message, a reply to a hidden one; edits and reactions on hidden messages).
 // MODEL-DOCS-SPEC CAD1c part 2 (2026-12-03): a system line naming a doc also carries that doc's facts (`doc`), so the
 // hub leaves it out for an agent that can't see the doc, as visibleSql does on every read (models/live.test.ts).
+// Beta card #8 (2026-12-10): a system line naming a card carries that card's facts (`card`) the same way.
 // What makes it stale: anything new that makes a message visible (a new scope, a new kind of mention) must reach this
 // meta too, or isVisible and visibleSql disagree for events (core/access.ts says the same from its side).
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/index.js";
-import { docs, messageMentions, messages, unitMentions } from "../db/schema.js";
+import { cardAssignees, cards, docs, messageMentions, messages, unitMentions } from "../db/schema.js";
 import type { UnitVisibilityMeta, VisibilityMeta } from "../core/access.js";
 import type { EventMeta } from "./bus.js";
 
@@ -40,13 +41,36 @@ async function docFactsOf(db: Db, m: MessageRow): Promise<UnitVisibilityMeta | u
   return { createdAt: doc.createdAt, creatorKey: key(doc.type, doc.by), addressed: [...new Set(rows.map((r) => key(r.type, r.id)))] };
 }
 
+/**
+ * Beta card #8 (2026-12-10): a system line naming a card carries that card's visibility facts (core/access.ts
+ * isVisible's card-line rule, visibleSql's twin): its time, its maker, its assignees and its unit_mentions.
+ */
+async function cardFactsOf(db: Db, m: MessageRow): Promise<UnitVisibilityMeta | undefined> {
+  if (m.kind !== "system" || !m.system || typeof m.system !== "object") return undefined;
+  const cardId = (m.system as { cardId?: unknown }).cardId;
+  if (typeof cardId !== "string" || !UUID.test(cardId)) return undefined;
+  const [card] = await db.select({ id: cards.id, createdAt: cards.createdAt, type: cards.createdByType, by: cards.createdById }).from(cards)
+    .where(eq(cards.id, cardId)).limit(1);
+  if (!card) return undefined;
+  const [assigned, mentioned] = await Promise.all([
+    db.select({ type: cardAssignees.memberType, id: cardAssignees.memberId }).from(cardAssignees).where(eq(cardAssignees.cardId, card.id)),
+    db.select({ type: unitMentions.memberType, id: unitMentions.memberId }).from(unitMentions)
+      .where(and(eq(unitMentions.unitType, "card"), eq(unitMentions.unitId, card.id))),
+  ]);
+  return {
+    createdAt: card.createdAt, creatorKey: key(card.type, card.by),
+    addressed: [...new Set([...assigned, ...mentioned].map((r) => key(r.type, r.id)))],
+  };
+}
+
 async function factsOf(db: Db, m: MessageRow): Promise<VisibilityMeta> {
-  const [mentioned, parent, doc] = await Promise.all([
+  const [mentioned, parent, doc, card] = await Promise.all([
     db.select({ type: messageMentions.memberType, id: messageMentions.memberId }).from(messageMentions).where(eq(messageMentions.messageId, m.id)),
     m.replyTo
       ? db.select({ authorType: messages.authorType, authorId: messages.authorId }).from(messages).where(eq(messages.id, m.replyTo)).limit(1)
       : Promise.resolve([]),
     docFactsOf(db, m),
+    cardFactsOf(db, m),
   ]);
   return {
     createdAt: m.createdAt,
@@ -54,6 +78,7 @@ async function factsOf(db: Db, m: MessageRow): Promise<VisibilityMeta> {
     mentions: mentioned.map((r) => key(r.type, r.id)),
     replyToAuthorKey: parent[0] ? key(parent[0].authorType, parent[0].authorId) : null,
     ...(doc ? { doc } : {}),
+    ...(card ? { card } : {}),
   };
 }
 

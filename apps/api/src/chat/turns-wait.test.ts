@@ -79,6 +79,8 @@ async function arenaScene(): Promise<TableScene & { bot: CreatedAgentKey; roomA:
   const roomA = await roomWith(s.p, [], "Ren's Place");
   const bot = await agentAt(app, s.p, s.roomId);
   await ok(s.p.req("POST", `rooms/${roomA}/agents`, { agentId: bot.agent.id }), 201);
+  // Beta card #20 (2026-12-07): new agent members start at `mentions`; Scout's case counts every message's ring (`all`).
+  for (const r of [roomA, s.roomId]) await ok(s.p.req("PUT", `rooms/${r}/agents/${bot.agent.id}/notify`, { notify: "all" }));
   await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara", hero: "knight" }), 201);
   await tool(bot.key, "take_seat", { roomId: s.roomId, characterName: "Bolt" });
   await tool(bot.key, "choose_hero", { roomId: s.roomId, hero: "rogue" });

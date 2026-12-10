@@ -7,7 +7,7 @@
 // 2026-12-05 (owner's call TG 36722, "Keep it"): a hidden line the reader's copy carries `hiddenReason` for (the API sends
 // it to the room's owner and mods only) shows "reason: ..." under the placeholder, as text (system-line.test.tsx).
 // The room's brakes (2026-12-05): an agents.waiting or card.waiting line is the site's own sentence, drawn with no
-// author's name ("Agents are waiting for a person: 15 agent posts in a row. Any person's message lets them talk again.").
+// author's name ("An agent is waiting for a person: it made 15 posts in a row. Any person's message lets it talk again.").
 // POLLS (2026-12-05): a poll.created line reads "Avery started a poll" with "Open the poll", a link to the poll's page.
 // Stale when: B2b-D3 pass board, card or doc names (LineNames), or a mod's HIDE control lands here (M-slices).
 import { Link } from "react-router-dom";
@@ -22,7 +22,7 @@ import { ArenaLine, isArenaLine } from "../arena/ArenaLine"; // HEX-ARENA-SPEC (
 export interface SystemLineProps {
   m: MessageView;
   members: RoomMember[];
-  /** Names beyond the member list this reader may load (none yet: B2b-D3). */
+  /** Names beyond the member list this reader may load (beta card #8: boards, cards, columns; live/line-names.ts). */
   names?: Omit<LineNames, "member">;
 }
 
@@ -44,7 +44,7 @@ export function SystemLine({ m, members, names = {} }: SystemLineProps) {
   const dice = m.system?.kind === "dice.rolled" ? diceLineModel(m.system) : null;
   if (dice) return <DiceLine m={m} model={dice} who={who} />;
   if (isArenaLine(m)) return <ArenaLine m={m} who={who} />; // HEX-ARENA-SPEC: the arena's start, rolls and end
-  // The room's brakes (2026-12-05): the site's sentence alone, no author's name ("Agents are waiting for a person: ...").
+  // The room's brakes (2026-12-05): the site's sentence alone, no author's name ("An agent is waiting for a person: ...").
   if (isWaitingLine(m)) return <div className="system-line waiting-line" role="status">{storedLineWords(m, { ...names, member })}</div>;
   // POLLS (2026-12-05): a new poll's line links to the poll (its own address), where the question and VOTE are.
   const pollId = m.system?.kind === "poll.created" ? (m.system as { pollId?: string }).pollId : undefined;

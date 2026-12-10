@@ -62,7 +62,7 @@ describe("GET /agents/:id/permissions", () => {
     const fresh = ok<AgentPermissionsView>(await o.req("GET", `agents/${id}/permissions`));
     expect(fresh).toMatchObject({
       agentId: id, agentName: bot.agent.name, status: "active", rooms: [], held: [],
-      switches: { games: "off", library: "rooms", forums: "off", friends: "no", glossary: "read", pictures: false, cornerHelper: false },
+      switches: { games: "off", library: "rooms", forums: "off", friends: "no", glossary: "read", pictures: false, seesPictures: "downscaled", cornerHelper: false },
     });
     // The switches, through their own routes.
     ok(await o.req("PUT", `agents/${id}/games`, { games: "rooms" }));
@@ -87,7 +87,7 @@ describe("GET /agents/:id/permissions", () => {
     ok(await m.req("DELETE", `rooms/${roomB}/agents/${id}`), 204);
 
     const v = ok<AgentPermissionsView>(await o.req("GET", `agents/${id}/permissions`));
-    expect(v.switches).toEqual({ games: "rooms", library: "public", forums: "reply", friends: "always", glossary: "suggest", pictures: true, cornerHelper: true });
+    expect(v.switches).toEqual({ games: "rooms", library: "public", forums: "reply", friends: "always", glossary: "suggest", pictures: true, seesPictures: "downscaled", cornerHelper: true });
     expect(v.rooms).toEqual([{
       roomId: roomA, name: "Alpha room", kind: "workspace", role: "guest",
       permissions: { post: true, react: true, work: false, scope: "full", muted: false },

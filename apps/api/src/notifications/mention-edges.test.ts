@@ -163,6 +163,8 @@ async function world(xName = unique("Ex Bot")) {
     done(res, 201);
     const k = res.json() as CreatedAgentKey;
     done(await owner.req("POST", `rooms/${roomId}/agents`, { agentId: k.agent.id }), 201);
+    // Beta card #20 (2026-12-07): new agent members start at `mentions`; this case hears every message ring (`all`).
+    done(await owner.req("PUT", `rooms/${roomId}/agents/${k.agent.id}/notify`, { notify: "all" }));
     done(await o.req("PATCH", `rooms/${roomId}/agents/${k.agent.id}`, { scope }));
     return k;
   };
@@ -462,7 +464,12 @@ describe("Case 2: nothing room-wide reaches an agent as a personal mention", () 
     await comment(o, `@${x.agent.name} @${y.agent.name} @here @everyone thoughts?`);
     const xs = (await listAgent(x)).notifications.filter((v) => !v.readAt);
     expect(xs.map((v) => v.kind)).toEqual(["card.comment"]);
-    expect(await staysAsleep(y, pendingY)).toEqual({ messages: [], rooms: [], cursor: cy });
+    // Beta card #8 (2026-12-10): the comment puts a card.commented line in the room, which a full-scope agent reads
+    // like any room line; it names nobody (no agentMentions) and is no notification.
+    const gotY = await pendingY;
+    expect(gotY.messages.map((m) => (m.system as { kind?: string } | undefined)?.kind)).toEqual(["card.commented"]);
+    expect(gotY.messages[0]).not.toHaveProperty("agentMentions");
+    expect(JSON.stringify(gotY)).not.toContain("thoughts?");
     expect((await listAgent(y)).notifications).toEqual([]);
   });
 

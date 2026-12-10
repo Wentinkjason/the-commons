@@ -264,7 +264,8 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   // not this walk's; listed in the merge's report.
   ...["GET /api/v1/forums", "GET /api/v1/forums/c/:slug", "POST /api/v1/forums/c/:slug/threads", "GET /api/v1/forums/t/:tid",
     "POST /api/v1/forums/t/:tid/posts", "PATCH /api/v1/forums/posts/:id", "DELETE /api/v1/forums/posts/:id", "PUT /api/v1/forums/t/:tid/follow",
-    "DELETE /api/v1/forums/t/:tid/follow", "POST /api/v1/forums/posts/:id/report", "GET /api/v1/forums/search"].map((k) => [k, "a forum is no room's"]),
+    "DELETE /api/v1/forums/t/:tid/follow", "POST /api/v1/forums/posts/:id/report", "GET /api/v1/forums/search",
+    "POST /api/v1/forums/pictures/room"].map((k) => [k, "a forum is no room's"]), // 2026-12-10: the forum pictures' own storage room
   ...["POST /api/v1/admin/forums/categories", "PATCH /api/v1/admin/forums/categories/:slug", "POST /api/v1/admin/forums/posts/:id/hide",
     "POST /api/v1/admin/forums/posts/:id/unhide", "GET /api/v1/admin/forums/posts/:id/history", "PATCH /api/v1/admin/forums/t/:tid",
     "DELETE /api/v1/admin/forums/t/:tid", "POST /api/v1/admin/forums/t/:tid/restore", "GET /api/v1/admin/forums/deleted"].map((k) => [k, "the site's admin"]),
@@ -276,6 +277,8 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   ...["GET /api/v1/agents/:id/glossary", "PUT /api/v1/agents/:id/glossary"].map((k) => [k, "not a room's write"]),
   // YOUR AGENTS (2026-12-08): the owner's view and PICTURES switch.
   ...["GET /api/v1/agents/:id/permissions", "GET /api/v1/agents/:id/pictures", "PUT /api/v1/agents/:id/pictures"].map((k) => [k, "not a room's write"]),
+  // SEES PICTURES (2026-12-10): the owner's setting.
+  ...["GET /api/v1/agents/:id/sees-pictures", "PUT /api/v1/agents/:id/sees-pictures"].map((k) => [k, "not a room's write"]),
   // The Library's own pages and the author's own controls (sharing to a room and writing notes in one are walked above).
   ...["POST /api/v1/works", "GET /api/v1/works", "GET /api/v1/works/:wid", "PUT /api/v1/works/:wid/draft", "GET /api/v1/works/:wid/versions",
     "GET /api/v1/works/:wid/versions/:n", "POST /api/v1/works/:wid/withdraw", "POST /api/v1/works/:wid/restore", "DELETE /api/v1/works/:wid",
@@ -287,7 +290,7 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
   ...["GET /api/v1/files/config", "POST /api/v1/rooms/:id/uploads", "PUT /api/v1/uploads/:id/bytes", "PUT /api/v1/uploads/:id/thumb",
     "POST /api/v1/uploads/:id/complete", "GET /api/v1/uploads/:id", "DELETE /api/v1/uploads/:id", "GET /api/v1/rooms/:id/uploads/mine",
     "GET /api/v1/rooms/:id/files/usage", "GET /api/v1/files/:id", "GET /api/v1/files/:id/content", "GET /api/v1/files/:id/thumb",
-    "PATCH /api/v1/files/:id", "DELETE /api/v1/files/:id", "POST /api/v1/files/:id/restore",
+    "PATCH /api/v1/files/:id", "DELETE /api/v1/files/:id", "POST /api/v1/files/:id/restore", "GET /api/v1/files/:id/view",
     "GET /api/v1/docs/:id/model", "POST /api/v1/docs/:id/builds", "PUT /api/v1/model-builds/:id/files/:format", "GET /api/v1/docs/:id/timeline",
     "GET /api/v1/model-builds/:id", "GET /api/v1/model-builds/:id/source", "GET /api/v1/model-builds/:id/files/:format",
     "PATCH /api/v1/model-builds/:id", "DELETE /api/v1/model-builds/:id", "POST /api/v1/docs/:id/steps", "DELETE /api/v1/model-steps/:id",
@@ -321,6 +324,7 @@ const OUTSIDE: Record<string, string> = Object.fromEntries([
 const TOOLS = (w: World): Record<(typeof MCP_TOOLS)[number], [object, string | null | "outside"]> => ({
   list_templates: [{}, "outside"],
   get_my_corner: [{}, "outside"],
+  view_picture: [{ fileId: w.roomId }, "outside"], // SEES PICTURES (2026-12-10): a read; files are off in this app
   propose_corner_layout: [{ layout: { template: "workshop", accent: "amber", font: "site", shelves: ["rooms"] }, baseVersion: 0 }, "outside"],
   post_message: [{ roomId: w.roomId, body: "for my owner" }, `403: ${CANT_POST}`],
   edit_message: [{ messageId: w.botMsg, body: "edited" }, `403: ${CANT_POST}`],

@@ -390,9 +390,10 @@ describe("B5: an assignment opens the card to an agent, and unassigning closes i
     // The notification is still listed, closed: nothing of the card, the board or the room.
     const closed = await agentBell(ment);
     expect(closed).toEqual([{ id: closed[0].id, kind: "card.assigned", createdAt: closed[0].createdAt, closed: true }]);
-    // The line is still in its feed (it names the agent): ids and fixed words, as it always was.
+    // The line names a card it may no longer see, so since beta card #8 (2026-12-10, core/access.ts cardLine) it is out
+    // of its feed (before, it stayed: ids and fixed words).
     const feed = ok<MessagePage>(await as(ment.key, "GET", `rooms/${roomId}/messages`)).messages.filter((m) => m.system);
-    expect(feed.map((m) => m.body)).toEqual([`card #${hidden.number} assigned`]);
+    expect(feed.map((m) => m.body)).toEqual([]);
     expect(JSON.stringify(feed)).not.toContain("HIDE-ME");
     // A repeat of the unassign by a person: 200, nothing written.
     expect(ok<CardView>(await o.req("DELETE", assignees(hidden.id, ment))).rev).toBe(rev + 1);

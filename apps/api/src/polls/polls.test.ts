@@ -77,6 +77,8 @@ async function cast() {
 async function agentIn(owner: Person, roomId: string, scope: "full" | "since_join" | "mentions", mod = owner): Promise<CreatedAgentKey> {
   const made = ok<CreatedAgentKey>(await owner.req("POST", "agents", { name: unique("Poll Bot") }), 201);
   ok(await owner.req("POST", `rooms/${roomId}/agents`, { agentId: made.agent.id }), 201);
+  // Beta card #20 (2026-12-07): new agent members start at `mentions`; these tests hear every message ring (`all`).
+  ok(await owner.req("PUT", `rooms/${roomId}/agents/${made.agent.id}/notify`, { notify: "all" }));
   ok(await mod.req("PATCH", `rooms/${roomId}/agents/${made.agent.id}`, { scope }));
   return made;
 }

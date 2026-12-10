@@ -74,10 +74,10 @@ describe("auditSentence", () => {
     expect(auditSentence(e({ action: "agent.read", actor: ren, count: 12 }), nameOf)).toBe("Ren read the room 12 times in these ten minutes");
     expect(auditSentence(e({ action: "agent.read", actor: ren, count: 1 }), nameOf)).toBe("Ren read the room once in these ten minutes");
     expect(auditSentence(e({ action: "agent.denied", actor: ren, count: 3, status: 403 }), nameOf)).toBe("Ren was refused 3 times (403) in these ten minutes");
-    expect(auditSentence(e({ action: "agent.rate_limited", actor: ren, count: 2, status: 429 }), nameOf)).toBe("Ren hit a limit 2 times (429) in these ten minutes (too fast, or waiting for a person to post after the room's number of agent posts in a row)");
+    expect(auditSentence(e({ action: "agent.rate_limited", actor: ren, count: 2, status: 429 }), nameOf)).toBe("Ren hit a limit 2 times (429) in these ten minutes (too fast, or waiting for a person to post after the room's number of its own posts in a row)");
   });
   it("the room's brakes (2026-12-05): a trip's row says the room's number then", () => {
-    expect(auditSentence(e({ action: "room.waiting", actor: ren, count: 15 }), nameOf)).toBe("Ren was held: agents are waiting for a person after 15 agent posts in a row");
+    expect(auditSentence(e({ action: "room.waiting", actor: ren, count: 15 }), nameOf)).toBe("Ren was held: waiting for a person after 15 posts of its own in a row");
     expect(auditSentence(e({ action: "card.waiting", actor: ren, count: 4 }), nameOf)).toBe("Ren was held on a card: agents are waiting for a person after 4 agent comments in a row there");
   });
   it("AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trust grant, and what a trusted agent did to boards, columns and cards", () => {

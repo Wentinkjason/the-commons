@@ -65,7 +65,8 @@
 //     (a tombstone with no text: how an agent holding that comment learns it is gone). Then card.updated for a post or
 //     a delete, then notification.created to each notified member's own sockets: the new rows, and a card.comment
 //     moved to a card.mention again under its own id (since 2026-12-04), so an open bell replaces it and an agent's
-//     wait wakes. No room line.
+//     wait wakes. Then (beta card #8, 2026-12-10; before, no room line) one card.commented line through
+//     boards/lines.ts: the card's ids and number, never the comment's text.
 //   - The notification's view: open (room, board, card number, title cut to 140, the comment it points at with `by`
 //     and an excerpt of its current text; see commentNoticeViews for which comment and whose name) only while the
 //     reader is a member, the room is not deleted and the card is visible to the reader; otherwise {id, kind,
@@ -102,6 +103,8 @@ import { BOARD_ARCHIVED, bumpRev, memberOn, underBoardLock, type BoardRow, type 
 import { CARD_ARCHIVED, CARD_NOT_FOUND, PAGE_DEFAULT, announce, cardForMember, unitMeta } from "./cards.js";
 import { NOTIFIED_TITLE_MAX, cardsOpenTo, openKey, recipientOf } from "./assignees.js";
 import { BOARD_COMMENT_PERSON } from "./limits.js";
+import { postBoardLine } from "./lines.js";
+import type { LineLog } from "../chat/system-lines.js";
 
 export const COMMENT_NOT_FOUND = "Comment not found";
 export const COMMENT_EMPTY = "Comment is empty";
@@ -361,7 +364,7 @@ async function alreadyTold(tx: Tx, cardId: string, targets: readonly Actor[]): P
 
 /** POST /cards/:id/comments {body, mentions?} → 201 CommentView (see the header for every refusal and its order). */
 export async function createComment(
-  ctx: Ctx, actor: Actor, cardId: string, input: CreateCommentRequest, meta: RequestMeta,
+  ctx: Ctx, actor: Actor, cardId: string, input: CreateCommentRequest, meta: RequestMeta, log?: LineLog,
 ): Promise<CommentView> {
   const { card, board, member } = await cardForMember(ctx.db, actor, cardId); // a card I can't see: 404 before anything
   await assertCan(ctx.db, member, "comment", nowOf(ctx));
@@ -549,6 +552,12 @@ export async function createComment(
   await announceComment(ctx, "comment.created", out.comment, out.card);
   await announce(ctx, "card.updated", out.card).catch(() => undefined);
   await publishCreated(ctx, [...out.moved, ...out.created]);
+  // Beta card #8 (2026-12-10): one card.commented line naming the card (never the comment), through the skip rule (a
+  // run of comments by one member on one card within 60 s is one line) and the room's window.
+  await postBoardLine(ctx, {
+    roomId: out.card.roomId, actor,
+    system: { kind: "card.commented", boardId: out.card.boardId, cardId: out.card.id, cardNumber: out.card.number },
+  }, log);
   return (await commentViews(ctx.db, actor, [out.comment]))[0];
 }
 

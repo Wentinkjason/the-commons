@@ -30,6 +30,8 @@ interface DoorWorld {
   docId: string; workId: string; noteId: string; reviewId: string;
   /** POLLS (2026-12-05): the room's poll and one of its options. */
   pollId: string; pollOptionId: string;
+  /** SEES PICTURES (2026-12-10): the room's attached picture (delete-doors' world has one). */
+  fileId: string;
 }
 
 /** One tools/call over app.inject; the tool's text and whether it is an error. */
@@ -59,6 +61,8 @@ export function mcpDoors(app: () => App, secret: string): Record<string, (w: Doo
         delete_message: [msg, "404: Message not found"],
         react: [{ ...msg, emoji: "👍" }, "404: Message not found"],
         wait_for_messages: [{ cursor: "0", timeoutSec: 0, roomIds: [w.roomId] }, "404: Room not found"],
+        // SEES PICTURES (2026-12-10): the picture of the deleted room is the file's 404.
+        view_picture: [{ fileId: w.fileId }, "404: File not found"],
         // X1: the board tools answer as their REST twins (the room's line, or the board's, or the card's 404).
         list_boards: [room, "404: Room not found"],
         list_my_cards: [room, "404: Room not found"],

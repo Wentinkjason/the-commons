@@ -157,15 +157,15 @@ describe("B5 live", () => {
     });
     for (const s of [socks.owner, socks.ment, socks.other, socks.since, socks.full]) expect(notices(s)).toEqual([]);
     // Agents: the card is hidden from the three narrow ones, so only `full` hears card.updated. The line (ids and fixed
-    // words) reaches the agents whose message scope shows it (since_join, full), never the two under mentions.
+    // words) reaches only those who may see the card too (beta card #8, 2026-12-10: before, since_join read it).
     expect(cardFrames(socks.full, hidden.id).map((f) => f.event)).toEqual(["card.updated"]);
     for (const s of [socks.ment, socks.other, socks.since]) expect(cardFrames(s, hidden.id)).toEqual([]);
-    for (const s of [socks.since, socks.full, socks.owner, socks.member]) {
+    for (const s of [socks.full, socks.owner, socks.member]) {
       expect(lines(s).map((m) => [m.data.body, m.data.system])).toEqual([[`card #${hidden.number} assigned`, {
         kind: "card.assigned", boardId: w.board.board.id, cardId: hidden.id, cardNumber: hidden.number, assignee: { type: "user", id: p.id },
       }]]);
     }
-    for (const s of [socks.ment, socks.other]) expect(lines(s)).toEqual([]);
+    for (const s of [socks.ment, socks.other, socks.since]) expect(lines(s)).toEqual([]);
     for (const s of [socks.ment, socks.other, socks.since]) for (const f of s.raw) expect(f).not.toContain("HIDE-ME");
     noMeta(w);
     shut(w);
@@ -217,12 +217,12 @@ describe("B5 live", () => {
     }
     done(await bearer(other.key, "GET", `cards/${hidden.id}`), 404);
     // The since_join agent: the card is still hidden (made before it joined), so no card event and no notification;
-    // its message scope shows the line, which is a fixed sentence and ids.
+    // since beta card #8 (2026-12-10) no line naming that card reaches it either (before, its scope showed the line).
     expect(cardFrames(socks.since, hidden.id)).toEqual([]);
     expect(notices(socks.since)).toEqual([]);
     const sinceWait = (await wait(since)).json() as WaitResult;
-    expect(sinceWait.messages.map((m) => m.body)).toEqual([`card #${hidden.number} assigned`]);
-    expect(sinceWait.messages[0].agentMentions).toBeUndefined(); // which other agent a line names is not shown to it
+    expect(sinceWait.messages).toEqual([]);
+    expect(lines(socks.since)).toEqual([]);
     done(await bearer(since.key, "GET", `cards/${hidden.id}`), 404);
     for (const s of [socks.other, socks.since]) for (const f of s.raw) expect(f).not.toContain("HIDE-ME");
     // An agent never gets its owner's notifications, nor the owner the agent's.

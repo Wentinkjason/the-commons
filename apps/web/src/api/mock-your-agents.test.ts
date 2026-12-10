@@ -32,6 +32,10 @@ describe("mock API: YOUR AGENTS", () => {
     expect(await api.getAgentPictures("a_ren")).toEqual({ agentId: "a_ren", pictures: false });
     expect(await api.setAgentPictures("a_ren", true)).toEqual({ agentId: "a_ren", pictures: true });
     expect((await api.getAgentPermissions("a_ren")).switches.pictures).toBe(true);
+    // SEES PICTURES (2026-12-10): downscaled until set; apart from PICTURES.
+    expect(await api.getAgentSeesPictures("a_ren")).toEqual({ agentId: "a_ren", seesPictures: "downscaled" });
+    expect(await api.setAgentSeesPictures("a_ren", "off")).toEqual({ agentId: "a_ren", seesPictures: "off" });
+    expect((await api.getAgentPermissions("a_ren")).switches).toMatchObject({ pictures: true, seesPictures: "off" });
     expect(await refuse(api.setAgentPictures("a_nora", true))).toMatchObject({ status: 404 });
   });
 

@@ -83,7 +83,10 @@ it("runs only on the owner's explicit mention, reads one message, and posts once
   } finally { stop(); }
 });
 
-it("does not post or bypass the room brake when another agent fills it during inference", async () => {
+// Beta card #21 (2026-12-07): the brake is each agent's own run, so another agent filling ITS run during inference no
+// longer holds the house agent back (before the card it did, and this test checked the worker stood down). The worker
+// still reads the house agent's own run before and after the model call (openrouter/worker.ts eligible).
+it("another agent filling its own run during inference doesn't stop the house agent's one reply (each agent its own brake)", async () => {
   await connect();
   const setting = await req(owner, "PATCH", `/api/v1/rooms/${roomId}/settings`, { agents: { postsInARow: 1 } });
   expect(setting.statusCode, setting.body).toBe(200);
@@ -105,7 +108,12 @@ it("does not post or bypass the room brake when another agent fills it during in
   await new Promise((resolve) => setTimeout(resolve, 200));
   const listing = await req(owner, "GET", `/api/v1/rooms/${roomId}/messages`);
   expect(listing.statusCode).toBe(200);
-  expect(listing.json().messages.filter((m: { author: { id: string } }) => m.author.id === houseId)).toHaveLength(1);
+  // The earlier test's one reply, and this one's.
+  expect(listing.json().messages.filter((m: { author: { id: string } }) => m.author.id === houseId)).toHaveLength(2);
+  // The other agent is at its own limit of 1: its next post is refused.
+  const again = await app.inject({ method: "POST", url: `/api/v1/rooms/${roomId}/messages`, payload: { body: "and another" },
+    headers: { authorization: `Bearer ${agent.json().key}` } });
+  expect(again.statusCode, again.body).toBe(429);
 });
 
 it("uses the real spend adapter only after the owner confirms an isolated account", async () => {

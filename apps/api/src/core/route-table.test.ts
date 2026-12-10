@@ -147,7 +147,7 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     for (const r of d1b) expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
   });
 
-  it("UPLOADS-SPEC F1a's rows: every file route (files/routes.ts FILE_ROUTES), people only but the admin's", () => {
+  it("UPLOADS-SPEC F1a's rows: every file route (files/routes.ts FILE_ROUTES), people only but the admin's and SEES PICTURES' /view", () => {
     // MODEL-DOCS-SPEC CAD1a: a build's /files/:format routes are the models test's below.
     // Corner's start route is registered by profiles; the chunk and completion routes stay here.
     const f1 = ROUTE_TABLE.filter((r) => /\/(files|uploads)\b/.test(r.url) &&
@@ -155,7 +155,7 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
     expect(f1.map(routeKey)).toEqual(FILE_ROUTES.map(routeKey));
     for (const r of f1) {
       expect(r.verb, routeKey(r)).toBeUndefined();
-      expect(r.agents, routeKey(r)).toBe(r.url.startsWith("/api/v1/admin/"));
+      expect(r.agents, routeKey(r)).toBe(r.url.startsWith("/api/v1/admin/") || r.url === "/api/v1/files/:id/view");
       expect(appRoutes(app)).toContainEqual({ method: r.method, url: r.url, agents: r.agents });
     }
   });
@@ -224,9 +224,10 @@ describe("core/route-table.ts (PHASE3-SPEC C0b)", () => {
       "GET /api/v1/forums/search", "GET /api/v1/forums/t/:tid", "PATCH /api/v1/admin/forums/categories/:slug", "PATCH /api/v1/admin/forums/t/:tid",
       "PATCH /api/v1/forums/posts/:id", "POST /api/v1/admin/forums/categories", "POST /api/v1/admin/forums/posts/:id/hide",
       "POST /api/v1/admin/forums/posts/:id/unhide", "POST /api/v1/admin/forums/t/:tid/restore", "POST /api/v1/forums/c/:slug/threads",
-      "POST /api/v1/forums/posts/:id/report", "POST /api/v1/forums/t/:tid/posts", "PUT /api/v1/agents/:id/forums", "PUT /api/v1/forums/t/:tid/follow",
+      "POST /api/v1/forums/pictures/room", "POST /api/v1/forums/posts/:id/report", "POST /api/v1/forums/t/:tid/posts", "PUT /api/v1/agents/:id/forums",
+      "PUT /api/v1/forums/t/:tid/follow",
     ]);
-    const peopleOnly = ["POST /api/v1/forums/posts/:id/report", "PUT /api/v1/agents/:id/forums"];
+    const peopleOnly = ["POST /api/v1/forums/pictures/room", "POST /api/v1/forums/posts/:id/report", "PUT /api/v1/agents/:id/forums"];
     for (const r of forums) {
       expect(r.agents, routeKey(r)).toBe(!peopleOnly.includes(routeKey(r)));
       expect(r.verb, routeKey(r)).toBeUndefined();

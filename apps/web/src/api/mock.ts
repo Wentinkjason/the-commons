@@ -53,7 +53,8 @@ import type {
 import { MAX_DISTINCT_REACTIONS, REACTION_CAP_SENTENCE, isDmRequested } from "@commons/shared";
 import { ACCOUNT_SENTENCES, PASSWORD_MIN } from "@commons/shared"; // the refusals ticket (2026-12-05): the API's sign-up and sign-in words
 import { DELETE_CONFIRM_WORD, TERMS_SENTENCES, TERMS_VERSION, checkBirthYear, checkHadBirthday, oldEnough } from "@commons/shared"; // the terms gate (2026-12-06)
-import { TRUSTED_SENTENCES } from "@commons/shared"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): setAgentTrusted's refusals
+import { TRUSTED_SENTENCES } from "@commons/shared";
+import { AGENT_SEES_PICTURES, DEFAULT_AGENT_SEES_PICTURES, SEES_PICTURES_SENTENCES, type AgentSeesPictures } from "@commons/shared"; // SEES PICTURES (2026-12-10) // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): setAgentTrusted's refusals
 import { FORUM_LIMITS, GAMES_LIMITS, GLOSSARY_LIMITS, LIBRARY_LIMITS, ROOM_RUNS, TABLE_LIMITS, type SiteLimit } from "@commons/shared"; // YOUR AGENTS
 import type { CommonsApi, LiveHandler } from "./client";
 import { ApiRequestError } from "./errors";
@@ -548,13 +549,21 @@ const docs = mockDocs({
 // UPLOADS-SPEC F1f part 1 (2026-12-03): the upload calls with Blobs in memory (mock-files.ts), off unless
 // localStorage commons.mock.files = "1" (as the API with FILES_ENABLED off: 404 Not found, {enabled: false}).
 // Part 2: my unattached files are kept in this tab's sessionStorage across a reload, as the API keeps them on disk.
+/** 2026-12-10: forum pictures go into this room (the API: the person's picture storage room). */
+const FORUM_PICTURE_ROOM = "r_forum_pictures";
+/** A forum post whose pictures may be read (set once the forums' mock is made, below). */
+let forumPostLive: (id: string) => boolean = () => false;
 const files = mockFiles({
   enabled: mockFilesOn, meId: ME_ID,
   persist: (() => { try { return typeof sessionStorage === "undefined" ? undefined : sessionStorage; } catch { return undefined; } })(),
-  room: (id) => { const r = findRoom(id); return { dm: r.dm, myRole: r.myRole, people: r.members.filter((x) => !x.isAgent).length }; },
+  // 2026-12-10: my forum picture room is mine alone (the API's private picture storage room).
+  room: (id) => {
+    if (id === FORUM_PICTURE_ROOM) return { dm: false, myRole: "owner", people: 1 };
+    const r = findRoom(id); return { dm: r.dm, myRole: r.myRole, people: r.members.filter((x) => !x.isAgent).length };
+  },
   // F1g: the hub's file events, a removed file's stub only on a message still there, a report keeping its bytes.
   emit: (event, roomId, data) => emit(event, roomId, data),
-  messageLive: (id) => { try { return !findMessage(id).deleted; } catch { return false; } },
+  messageLive: (id) => { try { return !findMessage(id).deleted; } catch { return forumPostLive(id); } },
   reported: (id) => beta.fileReported(id),
 });
 // F1g: a mod's REMOVE AND REPORT files a report from me, as the API writes one in the same transaction.
@@ -704,7 +713,16 @@ const forums = mockForums({
   sendReport: (body, page, forum) => beta.sendReport({ body, ...(page !== undefined ? { page } : {}) }, undefined, forum),
   myAgentIds: () => myAgents.map((a) => a.view.id), // SPACES-SPEC F3: their forum settings
   blockedIds: () => blocks.blockedIds(), // F3: a post by someone I blocked carries `blocked` (blocks is made below; read at call time)
+  // 2026-12-10: pictures inline in posts, through the mock's files (chat's attach check and views).
+  pictures: {
+    enabled: mockFilesOn,
+    room: FORUM_PICTURE_ROOM,
+    check: (roomId, ids) => files.checkAttach(roomId, ids),
+    views: (postId, ids) => files.viewsOn(postId, ids),
+    deleted: (postId) => files.messageDeleted(postId),
+  },
 });
+forumPostLive = (id) => forums.postLive(id);
 if (typeof window !== "undefined") {
   (window as unknown as { __commonsMockForums?: unknown }).__commonsMockForums = {
     postAs: (personId: string, tid: string, body: string) => forums.postAs({ type: "user", id: personId }, tid, body),
@@ -829,6 +847,8 @@ notifications.push({
 
 /** YOUR AGENTS (2026-12-08): the owner's PICTURES switch per agent (off unless set), as agents.pictures. */
 const agentPictures = new Map<string, boolean>();
+/** SEES PICTURES (2026-12-10): the owner's ceiling per agent (downscaled unless set), as agents.sees_pictures. */
+const agentSeesPictures = new Map<string, AgentSeesPictures>();
 /**
  * YOUR AGENTS (2026-12-08): the mock's site limits. The real list is the API's (agents/your-agents.ts siteLimits, from
  * its constants); here, the shared constants the web can read, so mock mode shows a real-looking list.
@@ -1256,7 +1276,8 @@ export const mockApi: CommonsApi = {
       agentId, agentName: a.view.name, status: a.view.status === "suspended" ? "suspended" : "active",
       switches: {
         games: games.games, library: library.notes, forums: forums.access, friends: friends.setting, glossary: glossary.access,
-        pictures: agentPictures.get(agentId) ?? false, cornerHelper: helpers.agents.some((h) => h.agentId === agentId),
+        pictures: agentPictures.get(agentId) ?? false, seesPictures: agentSeesPictures.get(agentId) ?? DEFAULT_AGENT_SEES_PICTURES,
+        cornerHelper: helpers.agents.some((h) => h.agentId === agentId),
       },
       rooms: inRooms.map((r) => {
         const row = r.members.find((x) => x.type === "agent" && x.id === agentId)!;
@@ -1283,6 +1304,18 @@ export const mockApi: CommonsApi = {
     ownAgent(agentId);
     agentPictures.set(agentId, pictures);
     return { agentId, pictures };
+  },
+  async getAgentSeesPictures(agentId) {
+    await wait(); requireSession();
+    ownAgent(agentId);
+    return { agentId, seesPictures: agentSeesPictures.get(agentId) ?? DEFAULT_AGENT_SEES_PICTURES };
+  },
+  async setAgentSeesPictures(agentId, seesPictures) {
+    await wait(); requireSession();
+    ownAgent(agentId);
+    if (!(AGENT_SEES_PICTURES as readonly string[]).includes(seesPictures)) throw new ApiRequestError(400, SEES_PICTURES_SENTENCES.rule);
+    agentSeesPictures.set(agentId, seesPictures);
+    return { agentId, seesPictures };
   },
 
   async listMessages(id, opts = {}) {

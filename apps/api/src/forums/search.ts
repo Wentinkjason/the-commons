@@ -15,7 +15,7 @@
 // What makes it stale: a blocked author's posts (they are listed as anyone's: the thread page folds them, search doesn't),
 // ranking by relevance (newest first is the spec's order), a category made private (not in v1).
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
-import { FORUM_LIMITS, FORUM_SENTENCES as F, type Actor, type ForumSearchPage } from "@commons/shared";
+import { FORUM_LIMITS, FORUM_SENTENCES as F, forumPlainText, type Actor, type ForumSearchPage } from "@commons/shared";
 import { forumCategories, forumPosts, forumThreads } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, keyOf, type Ctx } from "../core/common.js";
@@ -68,7 +68,7 @@ export async function searchForums(ctx: Ctx, viewer: Actor, query: ForumSearchQu
       thread: { id: r.threadId, title: r.title, category: { slug: r.slug, name: r.categoryName } },
       post: {
         id: r.id, number: r.number, author: authors.get(keyOf({ type: r.authorType, id: r.authorId }))!,
-        excerpt: cutText(r.body, FORUM_LIMITS.quoteMax), createdAt: r.createdAt.toISOString(),
+        excerpt: cutText(forumPlainText(r.body), FORUM_LIMITS.quoteMax), createdAt: r.createdAt.toISOString(),
       },
     })),
     ...(rows.length > size ? { next: Buffer.from(`${page.at(-1)!.us}|${page.at(-1)!.id}`).toString("base64url") } : {}),

@@ -494,7 +494,7 @@ describe("every message rings the doorbell (kind `message`, 2026-12-05)", () => 
     return res.json() as { id: string };
   };
 
-  it("a plain message rings an agent at its default: one POST, kinds [message], count 1, nothing from the room in it", async () => {
+  it("a plain message rings an agent at `all` (its owner's setting since beta card #20): one POST, kinds [message], count 1, nothing from the room in it", async () => {
     const s = await hookScene(w);
     const before = w.stub.received.length;
     const m = await say(s, "m", "the gate code is 9902, anyone?");

@@ -28,6 +28,8 @@
 // MODEL-DOCS-SPEC CAD1c part 2 (2026-12-03, decision 17): visibleSql and isVisible leave out, for an agent, a system line
 // whose `docId` names a doc it can't see (D1b's doc.* lines and CAD1c's model.* lines), on REST, MCP, the wait and the
 // socket alike (chat/scope.test.ts, models/live.test.ts).
+// Beta card #8 (2026-12-10): and a system line whose `cardId` names a card it can't see (every card.* line), the same
+// way (`cardLine`; live/meta.ts carries the card's facts for the socket; boards/card-lines.test.ts).
 // MOD-CONTROLS-SPEC MC-A1 (2026-12-04): assertCan reads people's mutes (room_sanctions, at the caller's `now`, through
 // the caller's transaction): a muted person fails every verb after their role's rule, and an agent whose owner is muted
 // fails after its own checks, in the words it gets when that permission is off. assertNotMuted is the same check for the
@@ -290,6 +292,12 @@ export function visibleSql(m: string, rm: string): SQL {
   const docLine = sql`(${R}.member_type = 'user' or ${M}.kind <> 'system' or (${M}.system->>'docId') is null
     or not exists (select 1 from docs vis_d where vis_d.id::text = ${M}.system->>'docId'
                    and not ${unitVisibleSql("doc", "vis_d", rm)}))`;
+  // Beta card #8 (2026-12-10): the same for a line naming a card (card.created, moved, edited, commented, archived,
+  // assigned, waiting): left out for an agent when that card exists and is not visible to it, so no line tells an
+  // agent of a card its scope hides (not even "card #12 edited").
+  const cardLine = sql`(${R}.member_type = 'user' or ${M}.kind <> 'system' or (${M}.system->>'cardId') is null
+    or not exists (select 1 from cards vis_c where vis_c.id::text = ${M}.system->>'cardId'
+                   and not ${unitVisibleSql("card", "vis_c", rm)}))`;
   return sql`coalesce(((${R}.member_type = 'user'
     or (${M}.author_type = ${R}.member_type and ${M}.author_id = ${R}.member_id)
     or ${R}.permissions->>'scope' = 'full'
@@ -301,7 +309,7 @@ export function visibleSql(m: string, rm: string): SQL {
              or exists (select 1 from messages vis_rt
                         where vis_rt.id = ${M}.reply_to and vis_rt.author_type = ${R}.member_type
                           and vis_rt.author_id = ${R}.member_id))))
-    and ${docLine}), false)`;
+    and ${docLine} and ${cardLine}), false)`;
 }
 
 /**
@@ -319,6 +327,8 @@ export interface VisibilityMeta {
    * other message. An agent sees the line only when it may see the doc.
    */
   doc?: UnitVisibilityMeta;
+  /** Beta card #8 (2026-12-10): the same for a system line naming a card that exists (its card_assignees count too). */
+  card?: UnitVisibilityMeta;
 }
 
 const ms = (t: Date | string) => Math.floor((typeof t === "string" ? new Date(t) : t).getTime());
@@ -344,7 +354,9 @@ export function isVisible(
   if (member.memberType === "user") return true;
   if (!scopeShows(member, meta)) return false;
   // CAD1c: a line naming a doc, only when the doc is visible too (visibleSql's docLine).
-  return meta.doc === undefined || isUnitVisible(member, meta.doc);
+  if (meta.doc !== undefined && !isUnitVisible(member, meta.doc)) return false;
+  // Beta card #8: a line naming a card, only when the card is visible too (visibleSql's cardLine).
+  return meta.card === undefined || isUnitVisible(member, meta.card);
 }
 
 /** An agent's scope alone (isVisible before the doc-line rule). */

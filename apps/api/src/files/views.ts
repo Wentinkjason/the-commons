@@ -8,7 +8,7 @@
 // sha256, storage_key, store, owner_user_id, declared_size (an UploadView's `size` is the declared size the client sent
 // itself, nothing else), mime, received outside an UploadView, any hold or report fact. A stub carries `id`, `roomId`
 // and `removed` only; `canRestore`/`restoreUntil` only for a reader who may undo it, `reason` only for the uploader, the
-// owner and mods. An agent's cut is `{id, kind, size}` per ready file and nothing else (rule 9).
+// owner and mods. An agent's cut is the stub `{id, kind, size, name, width, height, alt}` per ready file and nothing else (rule 9).
 // How to tell it works: files/upload.test.ts checks the exact key set of an UploadView and of a pending FileView;
 // files/attach.test.ts the attached view, the stub and the agent's cut in every builder.
 // F1e (2026-12-03): files/remove.ts writes the columns the stub reads and asks mayRestore (exported) before a restore; a
@@ -19,7 +19,7 @@
 // the web draws nothing then). The rows are never touched; with files back on they read again (files/off-views.test.ts).
 // What makes it stale: F2 (`name`), F3 (the agent's cut gains `alt` and `name`).
 import { and, asc, eq, inArray } from "drizzle-orm";
-import type { Actor, AgentFileView, FileRemovedBy, FileView, LiveFileView, RemovedFileView, RoomRole, UploadView } from "@commons/shared";
+import { fileNameOf, type Actor, type AgentFileView, type FileRemovedBy, type FileUnitType, type FileView, type LiveFileView, type RemovedFileView, type RoomRole, type UploadView } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import type { Ctx } from "../core/common.js";
 import { files, roomMembers } from "../db/schema.js";
@@ -126,18 +126,27 @@ export function fileViewFor(row: FileRow, reader: FileReader, limits: FilesLimit
   return row.unitId === null ? pendingView(row, limits) : liveView(row);
 }
 
-/** An agent's cut of a ready file (rule 9): `{id, kind, size}` and nothing else. */
-export const agentFileView = (v: Pick<LiveFileView, "id" | "kind" | "size">): AgentFileView => ({ id: v.id, kind: v.kind, size: v.size });
+/**
+ * An agent's cut of a ready file (rule 9), the stub every agent gets whatever its owner's SEES PICTURES says
+ * (2026-12-10): `{id, kind, size, name}`, `width` and `height` when known, `alt` when written, and nothing else. Built
+ * from a LiveFileView only, so the socket's copy (live/hub.ts) and the pages' are the same without a read.
+ */
+export const agentFileView = (v: Pick<LiveFileView, "id" | "kind" | "size" | "width" | "height" | "alt">): AgentFileView => ({
+  id: v.id, kind: v.kind, size: v.size, name: fileNameOf(v.id),
+  ...(v.width !== undefined ? { width: v.width } : {}),
+  ...(v.height !== undefined ? { height: v.height } : {}),
+  ...(v.alt ? { alt: v.alt } : {}),
+});
 
 /**
  * MessageView.attachments for these messages (UPLOADS-SPEC F1d "Where the views are built"): each message's files in
  * position order, removed ones as stubs; a message with none has no entry. `viewer`: the person reading (stubs built for
- * them), an agent (`{id, kind, size}` per ready file, nothing else, no stub), or null for a room event (stubs say who and
+ * them), an agent (the stub `{id, kind, size, name, width, height, alt}` per ready file, nothing else, no removed-file stub), or null for a room event (stubs say who and
  * when only). Callers leave deleted messages out (a deleted message carries none). Files off (`ctx.files` absent or
  * null): an empty map, nothing read, so no view carries a picture or a stub (owner's decision 2026-12-03, item 6).
  */
 export async function attachmentsFor(
-  ctx: Pick<Ctx, "db" | "files">, viewer: Actor | null, messageIds: string[], now: Date,
+  ctx: Pick<Ctx, "db" | "files">, viewer: Actor | null, messageIds: string[], now: Date, unit: FileUnitType = "message",
 ): Promise<Map<string, FileView[]>> {
   const out = new Map<string, FileView[]>();
   if (!ctx.files) return out;
@@ -147,7 +156,7 @@ export async function attachmentsFor(
   const rows = await db
     .select()
     .from(files)
-    .where(and(eq(files.unitType, "message"), inArray(files.unitId, ids), inArray(files.state, ["ready", "removed", "purged"])))
+    .where(and(eq(files.unitType, unit), inArray(files.unitId, ids), inArray(files.state, ["ready", "removed", "purged"])))
     .orderBy(asc(files.unitId), asc(files.position), asc(files.id));
   if (!rows.length) return out;
   const roles = new Map<string, RoomRole>();

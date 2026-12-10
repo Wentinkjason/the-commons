@@ -35,7 +35,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import {
-  AGENT_TABLE_SENTENCES, ROOM_NAME_MAX, TABLE_LIMITS, TABLE_NAME_PROBLEM, shortIdFromBytes,
+  AGENT_TABLE_SENTENCES, NEW_MEMBER_NOTIFY, ROOM_NAME_MAX, TABLE_LIMITS, TABLE_NAME_PROBLEM, shortIdFromBytes,
   type Actor, type CreateTableRequest, type RoomMember, type RoomVisibility, type TableView,
 } from "@commons/shared";
 import { agents, roomAgentState, roomMembers, rooms, tables, users } from "../db/schema.js";
@@ -103,6 +103,7 @@ export async function createTable(ctx: Ctx, actor: Actor, input: CreateTableRequ
           .values({
             roomId: room.id, memberType: "agent", memberId: opener.id, role: "member",
             permissions: toPermissionsJson(DEFAULT_AGENT_PERMISSIONS), joinedAt: stamp(ctx),
+            notify: NEW_MEMBER_NOTIFY.agent, // beta card #20 (2026-12-07): a new agent member starts at `mentions`
           })
           .returning();
         members.push(agentMember);

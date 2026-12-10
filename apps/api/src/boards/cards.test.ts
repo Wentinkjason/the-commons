@@ -510,7 +510,7 @@ describe("B3a: numbers and caps", () => {
 });
 
 describe("B3a: lines, buckets", () => {
-  it("the skip rule on a fake clock: one line per actor and card in 60 s; 10 board lines a minute per room", async () => {
+  it("the skip rule on a fake clock: one line per actor, card and kind in 60 s; 10 board lines a minute per room", async () => {
     const { o, m, roomId } = await cast();
     const linesOf = async () =>
       (await db.select().from(messages).where(and(eq(messages.roomId, roomId), eq(messages.kind, "system")))).map((l) => l.system as any);
@@ -518,12 +518,17 @@ describe("B3a: lines, buckets", () => {
     const board = await newBoard(o, roomId); // line 1 (board.created)
     const c1 = await newCard(o, board.board.id); // line 2 (card.created)
     t += 10_000;
-    ok(await o.req("POST", `cards/${c1.id}/archive`)); // skipped: o posted a line for c1 10 s ago
-    expect((await linesOf()).filter((l) => l.cardId === c1.id).map((l) => l.kind)).toEqual(["card.created"]);
-    ok(await o.req("POST", `cards/${c1.id}/restore`)); // restores post no line
-    t += 51_000; // 61 s after the card.created line
-    ok(await o.req("POST", `cards/${c1.id}/archive`));
+    // Beta card #8 (2026-12-10): another KIND of line for the card is not skipped (before, this archive was).
+    ok(await o.req("POST", `cards/${c1.id}/archive`)); // line 3 (card.archived)
     expect((await linesOf()).filter((l) => l.cardId === c1.id).map((l) => l.kind)).toEqual(["card.created", "card.archived"]);
+    ok(await o.req("POST", `cards/${c1.id}/restore`)); // restores post no line
+    t += 10_000;
+    ok(await o.req("POST", `cards/${c1.id}/archive`)); // skipped: o posted a card.archived line for c1 10 s ago
+    expect((await linesOf()).filter((l) => l.cardId === c1.id).map((l) => l.kind)).toEqual(["card.created", "card.archived"]);
+    ok(await o.req("POST", `cards/${c1.id}/restore`));
+    t += 51_000; // 61 s after the card.archived line
+    ok(await o.req("POST", `cards/${c1.id}/archive`));
+    expect((await linesOf()).filter((l) => l.cardId === c1.id).map((l) => l.kind)).toEqual(["card.created", "card.archived", "card.archived"]);
     // Another actor is not skipped.
     const c2 = await newCard(o, board.board.id);
     t += 1000;

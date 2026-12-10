@@ -1,5 +1,27 @@
 # Browser checks (`apps/web/e2e`)
 
+**MY PICTURE (2026-12-10, Beta card #35):** `my-picture.mjs` (mock bundle, under a minute) opens `/profile` as Jason
+with no picture at 1440 (mouse) and 390 (touch): MY PICTURE's sentence and DRAW MY PICTURE (32 px, 44 on a phone), the
+editor opens, a stroke (a tap at 390) paints the board, a face loads through the Sprite text box, SAVE PICTURE says
+"Picture saved", the editor closes and the head draws the sprite; no sideways scroll, no browser errors. Shots
+`my-picture-{editor,saved}-{1440,390}.png` in `out/my-picture/` (never committed).
+
+**PICTURES INLINE IN FORUM POSTS (2026-12-10, the owner's robot arm build log):** `forum-pictures.mjs` (real dev API,
+files on, a few minutes) starts a thread in GENERAL: a paragraph, + PICTURE mid-post (the line goes in at the caret),
+LEFT and a caption, more paragraphs below it, a second picture (CENTER), PREVIEW, POST THREAD; the thread draws text,
+the LEFT picture with the next paragraph wrapping beside it, text, CENTER, text, the bytes from the API; the viewer
+opens ("1 / 2", no REMOVE); at 390 LEFT is full width; a reply's + opens PHOTO LIBRARY / TAKE A PHOTO. SIZE: in PREVIEW
+the LEFT picture's corner is dragged with the mouse to about 30% (the line reads width= mid-drag and after, the aspect
+ratio kept; the thread draws that width, 390 still full width); a reply's SIZE + tapped at 390 writes width=70. Shots
+`forum-pictures-resize-1440.png`, `forum-pictures-size-row-390.png`,
+`forum-pictures-1440.png` and `forum-pictures-390.png` in `FORUM_SHOTS_DIR` (or a temp folder; never committed).
+
+**SEES PICTURES (2026-12-10, the owner's decision 12/9 17:21-17:23):** `sees-pictures.mjs` (mock bundle, about a
+minute) checks each card's SEES PICTURES select on YOUR AGENTS (exactly Off / Downscaled / Full scale, Downscaled by
+default, a change sticks, at least 32 px tall), opens PERMISSIONS and reads the same setting as a YOURS line
+(`pictures.sees`), and finds no sideways scroll at 1440 and 390. `--mockups` writes `docs/mockups/agents-sees-pictures-
+{1440,390}.png` (the card) and `agents-sees-pictures-perms-{1440,390}.png` (the Pictures & files group).
+
 **THE NECROMANCER (2026-12-09, ticket d-20261209-084536):** `necromancer.mjs` (mock bundle, 1440, a few minutes) seats the
 Necromancer at the Sunken Library, presses LIFE TAP once (the green glow at the tapped unit's feet, 3D and FLAT), plays
 GRAVE BOLT with the mock's dice queued to a 20 until a goblin's corpse is in reach, then BORROW BONES frozen mid-rise
@@ -467,6 +489,22 @@ decorative ones are checked for `alt=""` and aria-hidden, the feet and the cover
 
 Run one check at a time, never two together and never while the API test suite runs: each starts its own API, its own
 web server and its own Chrome profiles.
+
+## `board-drag.mjs`: dragging cards and the column menu (2026-12-10, Beta card #38)
+
+**What it is.** Mock mode only (no API, no database): `vite build --mode mock`, `vite preview` on a free port, one
+headless Chrome. A board of three columns and five cards; a card dragged to another column lands at its end, dragged
+above another card it lands before it (in its own column and another); no drag mark stays after a drop. Each column's
+tools are one ⋮ menu: it opens with focus on Rename, Escape closes it back to ⋮, Enter then Enter opens rename. At 390
+with touch the menu opens by tap inside the screen and closes on a tap outside, and MOVE moves a card by tap. No
+sideways scroll at 1440 or 390. Screenshots `board-after-{1440,390}.png` and `-menu` versions; `--before` takes only
+`board-before-{1440,390}.png` (run it on the older code for a before/after pair).
+**Why mock and drag interception.** Headless Chrome starts no native drag from synthetic mouse moves, so the drag uses
+puppeteer's `setDragInterception` + `mouse.dragAndDrop` (DevTools `Input.dispatchDragEvent`): the page still gets its
+own dragstart, dragover, drop and dragend with a real DataTransfer. The first run found a real bug that way: a drop
+marker that took layout space pushed the cards down under the pointer, so the drop never landed; the marker is now
+positioned and takes no room. **Stale when** the column menu's or MOVE's labels change, or the mock's room `r_hand`
+goes. `boards.mjs` reaches a column's Rename through the same menu since this card.
 
 ## `terms-and-delete.mjs`: the terms gate in a real browser (2026-12-06)
 

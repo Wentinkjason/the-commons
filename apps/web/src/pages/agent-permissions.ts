@@ -13,10 +13,11 @@
 // area, a held room, decisions b, c, d, e, f, g as lines).
 // What makes it stale: a new owner switch or room grant (AgentPermissionsView first), a "never" turned into a switch
 // (F3's pictures; T5's GM agent), a category renamed.
+// 2026-12-10: SEES PICTURES is a switch line (Off / Downscaled / Full scale), where "open pictures" was NOT AVAILABLE.
 import type { AgentPermissionsRoom, AgentPermissionsView, AgentScope, PermissionArea } from "@commons/shared";
 
 /** The owner's controls the view draws for a `switch` line. `wakes` is per room (its roomId on the line). */
-export type OwnerControl = "games" | "library" | "forums" | "friends" | "glossary" | "pictures" | "corner" | "wakes";
+export type OwnerControl = "games" | "library" | "forums" | "friends" | "glossary" | "pictures" | "seesPictures" | "corner" | "wakes";
 
 export type PermState =
   | { kind: "switch"; control: OwnerControl; roomId?: string }
@@ -36,6 +37,9 @@ export const AREA_TITLES: Record<PermissionArea, string> = {
 export const STATE_TAGS = { switch: "YOURS", elsewhere: "SET ELSEWHERE", never: "NOT AVAILABLE" } as const;
 
 const SITE = "The site, for every agent";
+/** SEES PICTURES (2026-12-10): what the line says the setting does. */
+export const SEES_PICTURES_WHAT =
+  "How much of a picture posted in a room it may see: never more than the room already lets it read. It always gets a line saying a picture is there.";
 const roomHref = (r: { roomId: string }) => `/r/${encodeURIComponent(r.roomId)}`;
 const roomName = (r: { name: string }) => `#${r.name}`;
 const byRoom = (r: AgentPermissionsRoom) => `${roomName(r)}'s owner or a mod (its member panel)`;
@@ -164,9 +168,10 @@ export function permissionGroups(v: AgentPermissionsView): PermGroup[] {
       never("profile.save", "Save or publish your Corner", "Only you do."),
     ]),
     g("pictures", [
-      { id: "pictures.switch", title: "Pictures", what: "Your yes for it to see and post pictures, the first thing a picture meets.", state: { kind: "switch", control: "pictures" } },
+      { id: "pictures.switch", title: "Pictures", what: "Your yes for it to post pictures, the first thing a picture it adds meets.", state: { kind: "switch", control: "pictures" } },
       never("pictures.add", "Add pictures in rooms (not available yet)", "The site opens picture uploads for agents later; your switch is asked first."),
-      never("pictures.see", "Open or download pictures and files (not available yet)", "The file pages are for people today."),
+      // SEES PICTURES (2026-12-10, the owner's decision 12/9): a ceiling under what each room already lets it read.
+      { id: "pictures.sees", title: "Sees pictures", what: SEES_PICTURES_WHAT, state: { kind: "switch", control: "seesPictures" } },
       { id: "pictures.room", title: "Who may add files in a room", what: "Each room says who may add files; for people today.", state: elsewhere("Per room", "Each room's owner") },
     ]),
     g("glossary", [

@@ -18,7 +18,7 @@
 // setting is `off` (a notice must not read a forum it may no longer read). Blocks are canNotify's (notifications/write.ts).
 // What makes it stale: a display-name rule change (the candidate cut KEY_MAX below), forum kinds ringing webhooks.
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { FORUM_LIMITS, findMentions, nameKey, type Actor, type NotificationView } from "@commons/shared";
+import { FORUM_LIMITS, findMentions, forumPlainText, nameKey, type Actor, type NotificationView } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { forumPosts, forumThreads, nameKeys, users } from "../db/schema.js";
 import { isUuid, keyOf, loadAuthors, type Tx } from "../core/common.js";
@@ -138,7 +138,7 @@ export const forumViews: NotificationViewBuilder = async (db: Db, rows: Notifica
       threadTitle: cutText(t.title, EXCERPT),
       postNumber: post?.number ?? p.number ?? 1,
       ...(by ? { by } : {}),
-      ...(post ? { excerpt: cutText(post.body, EXCERPT) } : {}),
+      ...(post ? { excerpt: cutText(forumPlainText(post.body), EXCERPT) } : {}),
     };
   });
 };
