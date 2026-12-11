@@ -51,12 +51,13 @@ export function attachmentIds(input: unknown, filesOn: boolean, perMessage: numb
 }
 
 /**
- * Before the transaction: an agent has no files (F1), so any id is the one 400 for it; a person whose room's switch
- * changed since the upload (or who is a guest now) meets the start's 403 sentences.
+ * Before the transaction: a poster whose room's switch changed since the upload (or who is a guest now) meets the
+ * start's 403 sentences. Beta card #48 (2026-12-11): an agent too (its owner's PICTURES switch was asked just before,
+ * chat/service.ts); its only files are the ones post_message's `pictures` added (files/agent-post.ts), and any other id
+ * is lockAttachments' one 400, as for a person.
  */
-export function assertMayAttach(actor: Actor, room: RoomRow, member: MemberRow, ids: string[]): void {
+export function assertMayAttach(_actor: Actor, room: RoomRow, member: MemberRow, ids: string[]): void {
   if (!ids.length) return;
-  if (actor.type === "agent") throw new HttpError(400, attachmentNotYours(0));
   assertMayAddFiles(room, member);
 }
 

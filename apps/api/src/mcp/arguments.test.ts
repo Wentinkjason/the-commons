@@ -89,7 +89,7 @@ describe("errors that teach: a refused argument says what the tool wanted", () =
     // A misspelt argument a tool has a near name for.
     const m = await mcpCall(app, bot.key, "post_message", { roomId, body: "hi", mention: [] });
     expect(m.text).toBe(refusal("post_message", [
-      "Unrecognized key(s) in object: 'mention' (did you mean mentions?). post_message takes: roomId, body, replyTo (optional), mentions (optional)",
+      "Unrecognized key(s) in object: 'mention' (did you mean mentions?). post_message takes: roomId, body, replyTo (optional), mentions (optional), pictures (optional)",
     ]));
   });
 

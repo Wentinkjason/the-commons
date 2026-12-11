@@ -12,7 +12,7 @@
 // What makes it stale: a second map (the map comes from the view), animation, fog of war, sprites a player draws.
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  ARENA_COLOURS, ARENA_MAPS, ARENA_SPRITES, PALETTE, SPRITE_SIZE, UNIT_STATS, hexKey, isActive, mapHexes,
+  ARENA_COLOURS, ARENA_MAPS, ARENA_SPRITES, PALETTE, SPRITE_SIZE, UNIT_STATS, hexKey, isActive, mapHexes, maxHpOf,
   type ArenaLegal, type ArenaView,
 } from "@commons/shared";
 import { statusLooks } from "./arena-anim";
@@ -170,7 +170,7 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
           if (!isActive(u)) return null;
           const c = at(u.q, u.r);
           const s = size * 1.25;
-          const max = UNIT_STATS[u.kind].hp;
+          const max = maxHpOf(u) ?? u.hp; // 2026-12-11: a party-scaled monster's own max (maxHp)
           const isTarget = targets.has(i);
           const label = `${unitLabel(arena, i, player)}, ${UNIT_STATS[u.kind].name.toLowerCase()}, ${u.hp} of ${max} HP${i === now ? ", whose turn it is" : ""}`;
           const act = () => !busy && onTarget?.(i);

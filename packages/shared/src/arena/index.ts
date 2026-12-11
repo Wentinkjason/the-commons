@@ -38,12 +38,12 @@ export { HEX_DIRECTIONS, hexDistance, hexKey, hexLine, neighbours, sameHex, type
 export {
   ARENA_MAPS, ARENA_MAP_KEYS, ARENA_TILES, ASHEN_STACKS, BELLFOUNDERS_FLOOR, CAIRN_FIELD, DEFAULT_ARENA_MAP, FLOODED_HALL,
   LAST_STOP, TILE_CHAR, TILE_CHARS, TILE_COST, axialToOffset, blocksSight, isArenaMapKey, lineOfSight, mapHexes,
-  offsetToAxial, tileAt, type ArenaMap, type ArenaMapKey, type ArenaTile, type PartySize,
+  offsetToAxial, tileAt, PARTY_SCALING, scaledMonsterHp, type ArenaMap, type ArenaMapKey, type ArenaTile, type PartySize,
 } from "./maps.js";
 export { ARENA_LIMITS, ARENA_MONSTERS, ARENA_SUMMONS, UNIT_STATS, isHeroKind, type ArenaUnitKind, type MonsterKind, type SummonKind, type UnitStats } from "./units.js";
 export { ARENA_SENTENCES } from "./sentences.js";
 export {
-  ARENA_STATUSES, FACING_WORDS, backHex, cloneArena, currentUnit, isActive, isNpc, isSurvivor, mapOf, npcLabel, statsOf, unitHex, type ArenaSummon,
+  ARENA_STATUSES, FACING_WORDS, backHex, cloneArena, currentUnit, isActive, isNpc, isSurvivor, mapOf, maxHpOf, npcLabel, statsOf, unitHex, type ArenaSummon,
   type ArenaEffect, type ArenaHeroInput, type ArenaReason, type ArenaSide, type ArenaState, type ArenaStatus,
   type ArenaUnit, type Draw,
 } from "./state.js";

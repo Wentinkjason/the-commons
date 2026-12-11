@@ -3,13 +3,13 @@
 // rule (monsterPlan), played by runMonsters.
 import { ARENA_EFFECTS } from "../arena-classes.js";
 import { hexDistance, hexKey } from "./hex.js";
-import { ARENA_MAPS, DEFAULT_ARENA_MAP, isArenaMapKey, type ArenaMapKey, type PartySize } from "./maps.js";
+import { ARENA_MAPS, DEFAULT_ARENA_MAP, isArenaMapKey, scaledMonsterHp, type ArenaMapKey, type PartySize } from "./maps.js";
 import type { SeatMember } from "../play.js";
 import { ARENA_LIMITS, UNIT_STATS, type MonsterKind, type SummonKind } from "./units.js";
 import { isActive, isSurvivor, unitHex, type ArenaHeroInput, type ArenaReason, type ArenaState, type ArenaStatus, type ArenaUnit, type Draw } from "./state.js";
 import { log } from "./events.js";
 import { occupancy, pathCosts, pathTo, speedOf, type PathNode } from "./pathing.js";
-import { actionId, activate, canStrike, crumble, strike, walk } from "./combat.js";
+import { actionId, canStrike, crumble, strike, targetsFrom, walk } from "./combat.js";
 
 /** Monster names: a kind met once is plain ("Ogre"); met more than once, numbered ("Goblin 1"). */
 function monsterNames(roster: readonly MonsterKind[]): string[] {
@@ -23,9 +23,10 @@ function monsterNames(roster: readonly MonsterKind[]): string[] {
 
 /**
  * A new arena on `mapKey` (default the Flooded Hall): the heroes (1 to 5, in seat order) on the map's hero spawns, the
- * map's own roster for their number on its monster spawns, initiative rolled once for every unit (d20 + its bonus:
- * higher first; ties heroes first, then the lower unit number), round 1, and the monsters before the first hero already
- * played (runMonsters). Throws on a party size outside 1..5 or a map that isn't one (the caller checks first: a
+ * map's own roster for their number on its monster spawns (their HP scaled by the heroes at the start, NPCs included:
+ * maps.ts PARTY_SCALING, scaledMonsterHp), initiative rolled once for every unit (d20 + its
+ * bonus: higher first; ties heroes first, then the lower unit number), round 1, and the monsters before the first hero
+ * already played (runMonsters). Throws on a party size outside 1..5 or a map that isn't one (the caller checks first: a
  * programming error, never a member's).
  */
 export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey: ArenaMapKey = DEFAULT_ARENA_MAP): ArenaState {
@@ -42,7 +43,11 @@ export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey
       ...(h.npc ? { npc: true as const } : h.member ? { member: { type: h.member.type, id: h.member.id } } : {}),
       ...map.heroSpawns[i], hp: UNIT_STATS[h.kind].hp, ...tally,
     })),
-    ...roster.map((k, i): ArenaUnit => ({ kind: k, side: "monster", name: names[i], ...map.monsterSpawns[i], hp: UNIT_STATS[k].hp, ...tally, facing: 1 })),
+    // 2026-12-11: the monsters' HP scales with the party (maps.ts PARTY_SCALING); `maxHp` only when it differs.
+    ...roster.map((k, i): ArenaUnit => {
+      const hp = scaledMonsterHp(UNIT_STATS[k].hp, heroes.length as PartySize);
+      return { kind: k, side: "monster", name: names[i], ...map.monsterSpawns[i], hp, ...(hp !== UNIT_STATS[k].hp ? { maxHp: hp } : {}), ...tally, facing: 1 };
+    }),
   ];
   const faces = units.map(() => draw(20) + 1);
   const mods = units.map((u) => UNIT_STATS[u.kind].init);
@@ -241,8 +246,10 @@ export function runMonsters(s: ArenaState, draw: Draw): void {
  */
 export function monsterPlan(s: ArenaState, m: number): { target?: number; to: PathNode | null } {
   const me = s.units[m];
-  // Arena v2: a vanished hero isn't a monster's to go for (the owner's Vanish).
-  const heroes = s.units.flatMap((u, i) => (u.side === "hero" && isActive(u) && !(u.effects ?? []).some((e) => ARENA_EFFECTS[e.kind]?.untargetable) ? [i] : []));
+  // Arena v2: a vanished hero isn't a monster's to go for (the owner's Vanish). 2026-12-11: the same rule walks a Borrow
+  // Bones skeleton (a hero-side unit) toward the monsters (activate), so "heroes" here is the other side.
+  const heroes = s.units.flatMap((u, i) => (u.side !== me.side && isActive(u)
+    && !(me.side === "monster" && (u.effects ?? []).some((e) => ARENA_EFFECTS[e.kind]?.untargetable)) ? [i] : []));
   if (!heroes.length) return { to: null };
   const costs = pathCosts(s, m);
   const occ = occupancy(s);
@@ -283,6 +290,22 @@ export function monsterPlan(s: ArenaState, m: number): { target?: number; to: Pa
     if (d < bestD || tie) { bestD = d; stop = node; }
   }
   return { to: stop };
+}
+
+/**
+ * One activation of a caster-driven summon (2026-12-09, Borrow Bones' skeleton). Since the owner's word 12/11 ("the
+ * skeletons should have regular movement range like everything else... the same mobility as essentially a rogue") it
+ * first walks by the monster rule's plan (monsterPlan, its foes the monsters): toward the cheapest foe to reach, up to
+ * its speed (5, the Rogue's); then it strikes a foe it can reach (the lowest HP, then the lowest unit number), or with
+ * none it guards and the activation is spent all the same.
+ */
+export function activate(s: ArenaState, unit: number, draw: Draw): void {
+  if (s.status !== "playing" || !isActive(s.units[unit])) return;
+  const plan = monsterPlan(s, unit);
+  if (plan.to) walk(s, unit, plan.to);
+  const foes = targetsFrom(s, unit).sort((a, b) => s.units[a].hp - s.units[b].hp || a - b);
+  if (foes.length) strike(s, unit, foes[0], draw);
+  else log(s, { t: "wait", unit, action: "guard" });
 }
 
 function monsterTurn(s: ArenaState, m: number, draw: Draw): void {

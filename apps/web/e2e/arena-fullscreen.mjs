@@ -242,6 +242,35 @@ async function fullScreen(page) {
   return `FULL SCREEN at 1440 x 900: the playing pane, a ${Math.round(inFull.w)}x${Math.round(inFull.h)} 3D board (was ${before.board.w}x${before.board.h}), canvas ${inFull.cw} px, the strip and the action buttons on screen beside it; FLAT ${flatFull.w}x${flatFull.h} at hex ${flatFull.hex}; left by ${left}, back to ${after.board.w}x${after.board.h}`;
 }
 
+/**
+ * 2026-12-11 (the owner's photo of his laptop: "When the arena ended it defaulted to the phone-size summary screen
+ * instead of full screen"): FULL SCREEN during a fight, then the fight ends (END THE ARENA, YES, END IT). The page must
+ * leave full screen by itself, and the summary is drawn in the page, not in the full-screen grid's side column.
+ * Ends the mock's arena, so it runs last in the desktop browser.
+ */
+async function endInFullScreen(page) {
+  await page.click(".arena-tools .fs-btn");
+  await page.waitForFunction(() => document.fullscreenElement?.classList.contains("arena-pane-body"), { timeout: T })
+    .catch((e) => { throw new Error(`END IN FULL SCREEN: the pane never went full screen (${e.message})`); });
+  const press = async (word) => {
+    const ok = await page.evaluate((w) => {
+      const b = [...document.querySelectorAll(".arena-pane-body button")].find((x) => x.textContent.trim() === w);
+      if (b) b.click();
+      return !!b;
+    }, word);
+    if (!ok) throw new Error(`END IN FULL SCREEN: no ${word} button`);
+  };
+  await press("END THE ARENA");
+  await sleep(200);
+  await press("YES, END IT");
+  const left = await page.waitForFunction(() => !document.fullscreenElement, { timeout: 5000 }).then(() => true, () => false);
+  if (!left) throw new Error("END IN FULL SCREEN: the arena ended and the page stayed full screen (the summary squeezed into the side column)");
+  await page.waitForFunction(() => document.querySelector(".arena-pane-body")?.getAttribute("data-arena") !== "playing", { timeout: T });
+  await sleep(400);
+  await shot(page, "1440-ended-after-full");
+  return "END IN FULL SCREEN at 1440: ending the fight left full screen by itself; the summary is in the page";
+}
+
 let failed = false;
 const said = [];
 const numbers = {};
@@ -318,6 +347,10 @@ try {
       const fs = await fullScreen(page);
       log(fs);
       said.push(fs);
+      await settled(page);
+      const ended = await endInFullScreen(page);
+      log(ended);
+      said.push(ended);
     }
     if (errors.length) throw new Error(`browser errors:\n${errors.join("\n")}`);
     await close();

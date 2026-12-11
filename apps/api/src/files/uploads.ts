@@ -19,6 +19,8 @@
 // files/short-write.test.ts.
 // What makes it stale: a new temp name (add it to removeTemps and to sweep.ts TEMP_NAME), F1d (attach: a ready row gains a
 // unit), F1e (files.who from PATCH /rooms/:id/settings; removal of attached files), F3 (agents upload).
+// Beta card #48 (2026-12-11): startUpload's `agentDoor`, the one way an agent starts an upload (post_message's
+// `pictures`, files/agent-post.ts); the row's owner_user_id is the agent's owner, so the day and the share are theirs.
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { mkdir, open, rename, rm, stat, type FileHandle } from "node:fs/promises";
@@ -56,6 +58,9 @@ export { assertMayAddFiles, filesWho, type FilesWho } from "./who.js";
 
 // ---------------------------------------------------------------- start
 
+/** Beta card #48 (2026-12-11): an agent's upload from post_message's `pictures` (files/agent-post.ts), its owner in hand. */
+export interface AgentUploadDoor { ownerId: string }
+
 /** The start's body, worded as the spec says (a name or a type is the edge's "Unknown field"). */
 function declaredSize(body: unknown, limits: FilesRuntime["limits"]): number {
   const size = (body as { size?: unknown } | null | undefined)?.size;
@@ -70,17 +75,25 @@ function declaredSize(body: unknown, limits: FilesRuntime["limits"]): number {
  * POST /rooms/:id/uploads {size}. One transaction: the room FOR KEY SHARE (shareRoom), then the quota lock (2 s, then
  * 503), then the sums, then the insert in `uploading`. Audit `file.start`.
  */
-export async function startUpload(ctx: Ctx, rt: FilesRuntime, actor: Actor, roomIdIn: string, body: unknown, meta: RequestMeta, log?: FastifyBaseLogger): Promise<UploadView> {
+export async function startUpload(
+  ctx: Ctx, rt: FilesRuntime, actor: Actor, roomIdIn: string, body: unknown, meta: RequestMeta, log?: FastifyBaseLogger,
+  agentDoor?: AgentUploadDoor,
+): Promise<UploadView> {
   const roomId = canonId(roomIdIn);
   const { room, member } = await requireMember(ctx.db, roomId, actor);
-  // YOUR AGENTS (2026-12-08, decision c): an agent meets its owner's PICTURES switch first, then "not yet" (F3 unbuilt).
-  // No agent reaches this route today (people only at the door); the gate holds for when F3 flags it.
-  await assertAgentPictures(ctx.db, actor);
+  // YOUR AGENTS (2026-12-08, decision c): on the REST door an agent meets its owner's PICTURES switch, then "not yet".
+  // Beta card #48 (2026-12-11): post_message's `pictures` (files/agent-post.ts) is the one way an agent adds a picture;
+  // it asks the switch itself and comes in here with `agentDoor` (the agent's owner's id).
+  const viaAgentDoor = agentDoor !== undefined && actor.type === "agent";
+  if (!viaAgentDoor) await assertAgentPictures(ctx.db, actor);
+  // Whose day, share and open uploads this counts in: a person's own; an agent's owner's (owner_user_id), so an agent
+  // never adds an allowance beside its owner's.
+  const ownerId = viaAgentDoor ? agentDoor.ownerId : actor.id;
   const size = declaredSize(body, rt.limits);
   assertMayAddFiles(room, member);
   // MOD-CONTROLS-SPEC (2026-12-04): a muted person adds no file (after the room's switch, which keeps its words).
   await assertNotMuted(ctx.db, roomId, actor, rt.now());
-  const slot = rt.starts.hit(actor.id);
+  const slot = rt.starts.hit(ownerId);
   if (!slot.allowed) throw new RateLimitError(slot.retryAfterSec);
   const disk = await rt.readDisk(log);
   // No good reading for diskStaleMs (the probe failing from the start, or for that long since): no space is reserved
@@ -92,11 +105,11 @@ export async function startUpload(ctx: Ctx, rt: FilesRuntime, actor: Actor, room
     await shareRoom(tx, roomId);
     await assertNotMuted(tx, roomId, actor, rt.now()); // MC: again under the room's KEY SHARE
     await takeXactLock(tx, FILES_QUOTA_LOCK, S.uploadsBusy);
-    const facts = await readQuotaFacts(tx, actor, roomId, rt.now().getTime());
+    const facts = await readQuotaFacts(tx, actor, roomId, rt.now().getTime(), ownerId);
     const refused = startRefusal(rt.limits, facts, { isDm: !!room.dmKey }, size, rt.now().getTime());
     if (refused) throw refused;
     const [inserted] = await tx.insert(files).values({
-      id, roomId, uploaderType: actor.type, uploaderId: actor.id, ownerUserId: actor.id, state: "uploading",
+      id, roomId, uploaderType: actor.type, uploaderId: actor.id, ownerUserId: ownerId, state: "uploading",
       declaredSize: size, received: 0, createdAt: stamp(clockOf(rt)), touchedAt: stamp(clockOf(rt)),
     }).returning();
     await audit(tx, clockOf(rt), actor, "file.start", meta, roomId, `file:${id}`);

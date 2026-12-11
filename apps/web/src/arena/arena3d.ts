@@ -56,6 +56,8 @@ type DrawnUnitLike = DrawnState["units"][number];
 
 export interface Arena3DUnit {
   kind: ArenaUnitKind; side: "hero" | "monster"; q: number; r: number; hp: number; down?: boolean; out?: boolean;
+  /** 2026-12-11: its max HP when the party scaling gave it its own (ArenaUnit.maxHp); absent, its kind's. */
+  maxHp?: number;
   /** Standing statuses (arena v2, arena-anim.ts statusLooks): vanished (drawn dim, sparkling), shielded (a ring of light). */
   vanished?: boolean; shielded?: boolean;
   /** Arena v2's other standing effects: pinned (an arrow at its feet), chilled (frost), marked (a reticle), elixir. */
@@ -605,7 +607,7 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
       base.setColorAt(bi, new Color(PALETTE[ARENA_COLOURS[u.kind]]?.hex ?? "#8a8fb5").multiplyScalar(0.85));
       if (fall > 0.3 || sunk > 0.2) continue; // going over, or still rising: no bar, no gem
       // The HP bar over its head, turned (and leaned) with it to the camera: the back, then the fill from its left end.
-      const max = UNIT_STATS[u.kind]?.hp ?? Math.max(1, u.hp);
+      const max = u.maxHp ?? UNIT_STATS[u.kind]?.hp ?? Math.max(1, u.hp);
       const frac = Math.max(0, Math.min(1, u.hp / max));
       const head = km.fig.height * VOXEL + 2.6;
       // (Lifted as the figure leans: lying face up from above, a bar by a low wall would sink under the wall's top.)

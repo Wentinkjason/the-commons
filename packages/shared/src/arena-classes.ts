@@ -574,11 +574,10 @@ const RANGER: HeroClass = {
 
 // The Necromancer (2026-12-09, ticket d-20261209-084536): Scout's 12/6 design with the crew's and the owner's changes
 // (the owner said yes in Ren's Place, 08:40-08:46). Its two actions add a unit mid-fight through the engine's one hook
-// (ArenaApi.summon). ONE skeleton slot a Necromancer, one way: Raise Ally replaces a Borrow Bones skeleton still standing;
-// Borrow Bones never replaces a player's skeleton (while one stands it has no target, so it isn't spent).
-/** The Necromancer's summons still standing, by its own unit number. */
-const mySummons = (s: ArenaState, me: number, control?: "caster" | "player") =>
-  s.units.flatMap((u, i) => (u.summon?.by === me && !u.down && !u.out && (!control || u.summon.control === control) ? [i] : []));
+// (ArenaApi.summon). 2026-12-11, the owner after a test game ("I should be able to cast it every turn if there's a dead
+// body available"; "No I don't think we need to cap it"): Borrow Bones has no once-a-fight limit and no cap on how many
+// of its skeletons stand, and the one-skeleton-slot rule (12/9) is gone with it: Raise Ally no longer crumbles a Borrow
+// Bones skeleton, and Borrow Bones works while a player's skeleton stands. Each body still comes back once (raisedBefore).
 /**
  * A fallen unit that has been raised before (by anyone) stays down. 2026-12-10, the one rule between Raise Ally and the
  * Warden's Resurrection: A BODY COMES BACK ONCE. A hero raised as a skeleton (standing or fallen again) is never
@@ -616,9 +615,10 @@ const NECROMANCER: HeroClass = {
       // Scout's, changed 12/9: the skeleton swings the turn it is raised (on the raise), and once more at the end of the
       // Necromancer's next turn, then crumbles; or sooner, at 0 HP or when the Necromancer goes down. HP 4 (1 in Scout's
       // design; the owner's word after the Necro test game, 12/9 14:50).
-      key: "bones", name: "Borrow Bones", kind: "action", uses: 1, nums: { range: 3, acts: 1 },
-      words: "once a fight, raise a fallen monster within 3 in sight as a skeleton on its hex (4 HP, defence 11, Claw +3 for 2): it claws a foe next to it now and at the end of your next turn, then crumbles",
-      targets: (api, s, me, n) => (mySummons(s, me, "player").length ? [] : corpses(api, s, me, n.range, s.units[me].side === "hero" ? "monster" : "hero")),
+      // 2026-12-11 (the owner): any turn a body is in reach, no uses, no cap; a body comes back once (corpses).
+      key: "bones", name: "Borrow Bones", kind: "action", nums: { range: 3, acts: 1 },
+      words: "any turn, raise a fallen monster within 3 in sight as a skeleton on its hex (4 HP, defence 11, speed 5, Claw +3 for 2): now and at the end of your next turn it walks up to 5 hexes toward the nearest foe it can reach and claws a foe next to it, then crumbles. Each body rises once",
+      targets: (api, s, me, n) => corpses(api, s, me, n.range, s.units[me].side === "hero" ? "monster" : "hero"),
       run(api, s, me, t, n) {
         const k = api.summon(s, { kind: "skeleton", by: me, of: t!, ability: "bones", control: "caster", acts: n.acts, withCaster: true });
         api.activate(s, k);
@@ -627,10 +627,9 @@ const NECROMANCER: HeroClass = {
     {
       // The owner's (12/9): a fallen friend back as a skeleton its own player plays, Jump and Claw only.
       key: "raise", name: "Raise Ally", kind: "action", uses: 1, nums: { range: 3 },
-      words: "once a fight, a fallen hero within 3 in sight rises on its hex as a skeleton its own player plays (6 HP, defence 11, Jump 3, Claw +3 for 2) until destroyed; it replaces your Borrow Bones skeleton",
+      words: "once a fight, a fallen hero within 3 in sight rises on its hex as a skeleton its own player plays (6 HP, defence 11, Jump 3, Claw +3 for 2) until destroyed",
       targets: (api, s, me, n) => corpses(api, s, me, n.range, s.units[me].side),
       run(api, s, me, t) {
-        for (const k of mySummons(s, me, "caster")) api.crumble(s, k);
         const fallen = s.units[t!];
         api.summon(s, { kind: "risen", by: me, of: t!, ability: "raise", control: "player", name: fallen.name, ...(fallen.member ? { member: fallen.member } : {}) });
       },

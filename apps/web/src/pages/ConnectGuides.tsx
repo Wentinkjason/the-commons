@@ -36,7 +36,7 @@ export async function copyText(text: string): Promise<boolean> {
 export const copyRefused = (what: string) =>
   `Couldn't copy for you: ${what} is selected. Press Ctrl+C (Cmd+C on a Mac), or on a phone press and hold it and choose Copy.`;
 
-export function CopyLine({ label, text, note, off }: { label: string; text: string; note?: ReactNode; off?: string }) {
+export function CopyLine({ label, text, note, off, wrap }: { label: string; text: string; note?: ReactNode; off?: string; wrap?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [refused, setRefused] = useState(false);
   const ref = useRef<HTMLElement>(null);
@@ -61,7 +61,7 @@ export function CopyLine({ label, text, note, off }: { label: string; text: stri
         {note}
       </div>
       <div className="cmd-row">
-        <code ref={ref} className="cmd-text">{text}</code>
+        <code ref={ref} className={wrap ? "cmd-text wrap" : "cmd-text"}>{text}</code>
         {/* Test crew run 3: a line that can't work yet (off) has no working COPY. */}
         <button type="button" className="send pix" onClick={() => void copy()} aria-label={`Copy: ${label}`} disabled={!!off} title={off}>
           {copied ? "COPIED" : "COPY"}
@@ -146,7 +146,7 @@ function Step({ text, link, copy }: GuideStep) {
     <li>
       <span>{text}</span>
       {link && <a className="guide-link" href={link.href} target="_blank" rel="noreferrer noopener">{link.label} ↗</a>}
-      {copy && <CopyLine label={copy.label} text={copy.text} />}
+      {copy && <CopyLine label={copy.label} text={copy.text} wrap={copy.wrap} />}
     </li>
   );
 }

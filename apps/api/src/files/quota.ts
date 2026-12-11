@@ -44,11 +44,13 @@ export interface QuotaFacts {
 }
 
 /** The sums, in the order the lock-order test reads them. `nowMs` is the files clock. */
-export async function readQuotaFacts(db: Db | Tx, actor: Actor, roomId: string, nowMs: number): Promise<QuotaFacts> {
+export async function readQuotaFacts(db: Db | Tx, actor: Actor, roomId: string, nowMs: number, ownerId: string = actor.id): Promise<QuotaFacts> {
+  // Beta card #48 (2026-12-11): every count is by owner_user_id, so a person's part includes their agents' pictures and
+  // an agent (`ownerId` its owner) counts in its owner's share, day and open uploads: never an allowance of its own.
   const [room] = await db
     .select({
       room: sql<number>`coalesce(sum(${held}), 0)::bigint`.mapWith(Number),
-      mine: sql<number>`coalesce(sum(${held}) filter (where ${files.uploaderType} = ${actor.type} and ${files.uploaderId} = ${actor.id}), 0)::bigint`.mapWith(Number),
+      mine: sql<number>`coalesce(sum(${held}) filter (where ${files.ownerUserId} = ${ownerId}), 0)::bigint`.mapWith(Number),
     })
     .from(files)
     .where(and(eq(files.roomId, roomId), inArray(files.state, [...HOLDING])));
@@ -59,11 +61,11 @@ export async function readQuotaFacts(db: Db | Tx, actor: Actor, roomId: string, 
   const [open] = await db
     .select({ n: sql<number>`count(*)::int`.mapWith(Number) })
     .from(files)
-    .where(and(eq(files.ownerUserId, actor.id), inArray(files.state, ["uploading", "checking"])));
+    .where(and(eq(files.ownerUserId, ownerId), inArray(files.state, ["uploading", "checking"])));
   const day = await db
     .select({ at: files.createdAt, size: files.declaredSize })
     .from(files)
-    .where(and(eq(files.ownerUserId, actor.id), gt(files.createdAt, new Date(nowMs - DAY_MS))))
+    .where(and(eq(files.ownerUserId, ownerId), gt(files.createdAt, new Date(nowMs - DAY_MS))))
     .orderBy(asc(files.createdAt));
   const [people] = await db
     .select({ n: sql<number>`count(*)::int`.mapWith(Number) })

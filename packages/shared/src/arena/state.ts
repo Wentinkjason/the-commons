@@ -26,6 +26,11 @@ export interface ArenaUnit {
   q: number;
   r: number;
   hp: number;
+  /**
+   * 2026-12-11 (the party scaling, maps.ts PARTY_SCALING): a monster's max HP when it isn't its kind's (a party of 2 or
+   * more scales it up). Absent: the kind's own (UNIT_STATS), as on every unit before. Read it through statsOf / maxHpOf.
+   */
+  maxHp?: number;
   /** HP 0: off the board. */
   down?: true;
   /** A hero whose player left the seat or the room: out of this arena. */
@@ -165,7 +170,12 @@ export type Draw = (n: number) => number;
 export interface ArenaHeroInput { kind: HeroKind; name: string; member?: SeatMember; npc?: boolean }
 
 export const cloneArena = (s: ArenaState): ArenaState => JSON.parse(JSON.stringify(s)) as ArenaState;
-export const statsOf = (u: Pick<ArenaUnit, "kind">): UnitStats => UNIT_STATS[u.kind];
+/** A unit's numbers: its kind's, with its own max HP when the party scaling gave it one (2026-12-11, `maxHp`). */
+export const statsOf = (u: Pick<ArenaUnit, "kind"> & { maxHp?: number }): UnitStats =>
+  u.maxHp === undefined ? UNIT_STATS[u.kind] : { ...UNIT_STATS[u.kind], hp: u.maxHp };
+/** A unit's max HP (the health bars): its own `maxHp`, else its kind's; undefined for a kind nobody knows. */
+export const maxHpOf = (u: Pick<ArenaUnit, "kind"> & { maxHp?: number }): number | undefined =>
+  u.maxHp ?? (UNIT_STATS as Record<string, UnitStats | undefined>)[u.kind]?.hp;
 export const unitHex = (u: Pick<ArenaUnit, "q" | "r">): Hex => ({ q: u.q, r: u.r });
 /** On the board and playing: not down, not out. */
 export const isActive = (u: ArenaUnit): boolean => !u.down && !u.out;

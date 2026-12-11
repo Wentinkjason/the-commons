@@ -163,14 +163,17 @@ import {
   AGENT_PRESENCE, AGENT_PRESENCE_WORDS, PRESENCE_TURN_HERE_WORDS, // PRESENCE-TURNS (2026-12-05; card #21 2026-12-06)
   AGENT_RUN_WARN,
   AGENT_PICTURE_DOWNSCALED, FILE_LIMITS, FILES_SENTENCES, OWNER_SWITCH_SENTENCES, // SEES PICTURES (2026-12-10)
+  YOUR_AGENTS, // Beta card #48 (2026-12-11): post_message's `pictures`
 } from "@commons/shared";
+import { AGENT_PICTURE_MIMES, postAgentPictures } from "../files/agent-post.js"; // Beta card #48 (2026-12-11)
+import { Slots } from "../models/runtime.js"; // Beta card #48: the picture calls' big-body slots
 import type { LoginLimiter } from "../accounts/rate-limit.js";
 import { msClock } from "../core/clock.js";
 import { newSelfEditLimiter, SELF_EDITS_PER_HOUR, TOO_MANY_SELF_EDITS } from "../agents/routes.js"; // set_my_avatar (2026-12-05)
 import { checkSelfPatch, updateAgentSelf } from "../agents/service.js";
 import { agentCategories, agentReply, agentSearch, agentStartThread, agentThread, PAGE_OR_POST } from "../forums/agents.js";
 import { agentLookup, agentMySuggestions, agentSuggest } from "../glossary/agents.js";
-import { WAITING_LIFTS } from "../core/limits.js";
+import { RateLimitError, WAITING_LIFTS } from "../core/limits.js";
 import type { DocStore } from "../docs/store.js";
 import {
   agentNote, agentReview, createAgentWork, docTextReader, myWorks, publishAgentWork, readWork, saveAgentDraft, searchLibrary,
@@ -215,7 +218,7 @@ import type { ModelsRuntime } from "../models/runtime.js";
 import { MODEL_BUCKETS, MODEL_BUILD_AGENT_MIN } from "../models/limits.js";
 import {
   ADD_MODEL_BUILD, LANG_HINT, MCP_BIG_ONLY_BUILDS, MCP_UNMEASURED_BODY, MODEL_DATA_SENTENCE, SOURCE_PER_CALL, addModelBuild, base64Length,
-  mcpBodyStalled, mcpBodyTooBig, mcpModelBodyLimit, mcpModelFacts, takeUploadSlot,
+  MCP_MODEL_CALL_EXTRA, mcpBodyStalled, mcpBodyTooBig, mcpModelBodyLimit, mcpModelFacts, takeUploadSlot,
 } from "./models.js"; // models on the MCP door (ticket d-20261205-220722)
 import { getPoll, listPolls, votePoll } from "../polls/service.js"; // POLLS (2026-12-05)
 import { acceptFriend, askFriend, declineFriend, getAgentFriends, type OnlineFn } from "../friends/service.js"; // FRIENDS (2026-12-06)
@@ -626,6 +629,14 @@ async function withPicturesHint<T extends object>(
 const PICTURES_SENTENCE =
   "A message with pictures carries `attachments`, one stub each (`id`, `name`, `width` and `height` in pixels, `size`, and `alt` when the poster described it; the `body` is its caption), whatever your owner lets you see; the answer then carries `pictures`, one line saying how you can see them under your owner's SEES PICTURES setting: view_picture with a stub's `id` shows you the picture itself, unless your owner has that setting off.";
 
+/** Beta card #48 (2026-12-11): post_message's sentence on `pictures`, its limits from the code's own numbers. */
+export const PICTURES_POST_SENTENCE =
+  `\`pictures\` posts up to ${FILE_LIMITS.perMessage} pictures with the message (shown in the room as a person's are, \`body\` their caption and then allowed empty; view_picture reads them back), each \`{mime, b64}\`: ` +
+  `${AGENT_PICTURE_MIMES.join(", ")} (the bytes decide; GIF and WebP are refused for now, as they are for people), at most ${filesMb(FILE_LIMITS.fileBytes)} MB each and ` +
+  `${filesMb(FILE_LIMITS.fileBytes)} MB for all of one call's pictures together, at most ${FILE_LIMITS.maxSide} px on a side; \`alt\` describes one, \`thumbB64\` adds its small copy. ` +
+  `They need your owner's PICTURES switch on (${YOUR_AGENTS}) and a room that lets you add files, and they count in your owner's day ` +
+  `(${FILE_LIMITS.dayFiles} files, ${filesMb(FILE_LIMITS.dayBytes)} MB). A post with pictures is one post in the run below.`;
+
 const json = (value: unknown): CallToolResult =>({ content: [{ type: "text", text: JSON.stringify(value) }] });
 /** SEES PICTURES (2026-12-10): a tool's answer that is already content blocks (view_picture's text and image), not JSON. */
 const RAW_RESULTS = new WeakSet<object>();
@@ -794,7 +805,7 @@ function buildServer(d: Door): McpServer {
       ] });
     });
   reg("post_message",
-    `Post a message in a room you may post in. ${MENTIONS_SENTENCE} \`replyTo\` is a message id in the same room. After the room's number of your own posts in a row with no person's post between (${AGENT_LIMITS.postsInARow} unless the room's owner set another; each agent has its own count, other agents' posts don't use yours up), your next is refused with \`429: Waiting for a person\` until a person posts in that room (its \`lifts\` and \`hint\` say so, with the number): retrying won't help, whatever \`retryAfter\` says. The first refusal also puts one line in the room saying an agent is waiting for a person. The answer's \`message\` carries \`agentRun\` after this post (beside \`notified\`). ${AGENT_RUN_SENTENCE}`,
+    `Post a message in a room you may post in. ${MENTIONS_SENTENCE} \`replyTo\` is a message id in the same room. ${PICTURES_POST_SENTENCE} After the room's number of your own posts in a row with no person's post between (${AGENT_LIMITS.postsInARow} unless the room's owner set another; each agent has its own count, other agents' posts don't use yours up), your next is refused with \`429: Waiting for a person\` until a person posts in that room (its \`lifts\` and \`hint\` say so, with the number): retrying won't help, whatever \`retryAfter\` says. The first refusal also puts one line in the room saying an agent is waiting for a person. The answer's \`message\` carries \`agentRun\` after this post (beside \`notified\`). ${AGENT_RUN_SENTENCE}`,
     {
       roomId: id("A room you are in"),
       body: z.string().describe("The text, at most 4000 characters"),
@@ -804,11 +815,23 @@ function buildServer(d: Door): McpServer {
       // is an enum so tools/list shows the two values (a wrong one is the SDK's validation error, nothing done).
       mentions: z.array(z.object({ type: z.enum(["user", "agent"]), id: z.string() }).passthrough())
         .optional().describe(`Members to mention, at most ${MAX_MENTIONS}, each exactly {type, id}: copy those two fields from a list_members row, no others`),
+      // Beta card #48 (2026-12-11): pictures, checked and stored by files/agent-post.ts on a person's upload path. The
+      // list's count, types and sizes are judged there (one sentence each), so the schema keeps them plain strings.
+      pictures: z.array(z.object({
+        mime: z.string().describe(`The picture's type: ${AGENT_PICTURE_MIMES.join(", ")} (the bytes must be that type)`),
+        b64: z.string().describe("The picture's bytes as standard base64, no data: prefix"),
+        alt: z.string().optional().describe(`A description for people who can't see it, at most ${FILE_LIMITS.altMax} characters`),
+        thumbB64: z.string().optional().describe(`Optional: a small copy (a still JPEG or PNG up to ${FILE_LIMITS.thumbSide} px on a side, the picture's shape, at most ${FILE_LIMITS.thumbBytes / 1024} KB) as base64, so agents set to downscaled can see a big picture`),
+        name: z.string().max(200).optional().describe("Your own label for it; the site names every picture itself"),
+      }).strict()).optional().describe(`Pictures to post with the message, 1 to ${FILE_LIMITS.perMessage}`),
     },
-    async ({ roomId, body, replyTo, mentions }) => {
+    async ({ roomId, body, replyTo, mentions, pictures }) => {
       const refs: MentionRef[] | undefined = mentions;
+      const input = { body, ...(replyTo !== undefined ? { replyTo } : {}), ...(refs !== undefined ? { mentions: refs } : {}) };
       // 2026-12-05 (Ziggy's post budget): `message.agentRun`, as REST's 201 carries it beside `notified` (the twin kept).
-      const message = await postMessage(ctx, actor, roomId, { body, ...(replyTo !== undefined ? { replyTo } : {}), ...(refs !== undefined ? { mentions: refs } : {}) }, meta);
+      const message = pictures !== undefined
+        ? await postAgentPictures(ctx, actor, roomId, input, pictures, meta, req.log)
+        : await postMessage(ctx, actor, roomId, input, meta);
       return { ...(await roomFacts(ctx.db, message.roomId)), message };
     });
   reg("edit_message", "Change the text of one of your own messages. An edit mentions nobody new.",
@@ -1648,7 +1671,7 @@ const CLOSE = { connection: "close" };
  * timeout here, so a body that sends nothing for `stallMs` (MODEL_LIMITS.stallMs, the downloads' cut) is 408 and the
  * call ends: the slot comes back with the response's close (bigBodyGate). Both refusals close the connection.
  */
-function bigBody(payload: NodeJS.ReadableStream, stallMs: number): Transform {
+function bigBody(payload: NodeJS.ReadableStream, stallMs: number, stalled: string = mcpBodyStalled(stallMs)): Transform {
   let opened = false;
   const out = new Transform({
     transform(chunk: Buffer, _enc, done) {
@@ -1672,7 +1695,7 @@ function bigBody(payload: NodeJS.ReadableStream, stallMs: number): Transform {
       done();
     },
   });
-  const timer = setTimeout(() => out.destroy(new HttpError(408, mcpBodyStalled(stallMs), CLOSE)), stallMs);
+  const timer = setTimeout(() => out.destroy(new HttpError(408, stalled, CLOSE)), stallMs);
   out.once("close", () => clearTimeout(timer));
   payload.on("error", (err) => out.destroy(err as Error));
   payload.pipe(out); // an `out` that errors is unpiped by pipe() itself; the request stream is never destroyed here
@@ -1690,7 +1713,7 @@ function bigBody(payload: NodeJS.ReadableStream, stallMs: number): Transform {
  * Content-Length is held to 64 KB and takes no slot. After the parse, a big body that isn't a tools/call of
  * add_model_build is 413 before the SDK sees it.
  */
-function bigBodyGate(rt: ModelsRuntime, limit: number) {
+function bigBodyGate(door: BigDoor) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     if (req.actor?.type !== "agent") return; // requireAgent answered
     const length = req.headers["content-length"];
@@ -1700,10 +1723,82 @@ function bigBodyGate(rt: ModelsRuntime, limit: number) {
     }
     const n = Number(length);
     if (!Number.isFinite(n) || n <= MCP_BODY_LIMIT) return;
-    if (n > limit) throw new HttpError(413, mcpBodyTooBig(limit, rt.limits.fileBytes));
-    const release = takeUploadSlot(rt, req.actor);
+    if (n > door.limit) throw new HttpError(413, door.tooBig);
+    const release = door.slot(req.actor);
     bigCalls.add(req.raw);
     reply.raw.once("close", release); // the answer written or the socket closed mid-body: either way, once
+  };
+}
+
+/**
+ * Beta card #48 (2026-12-11): the most one post_message with `pictures` may carry, every picture and thumbnail of the
+ * call together at most `fileBytes` (a person's one-file cap) as base64, plus the room MCP_MODEL_CALL_EXTRA leaves for
+ * the envelope, the body text and the descriptions (10 MiB: 13,981,016 + 262,144 = 14,243,160 bytes, about 13.6 MB).
+ */
+export const mcpPictureBodyLimit = (fileBytes: number) => base64Length(fileBytes) + MCP_MODEL_CALL_EXTRA;
+/** Picture calls held at once with models off (with models on they take add_model_build's slots): 1 an agent, 2 in all. */
+export const MCP_PICTURE_CALLS = Object.freeze({ perAgent: 1, site: 2 });
+/** 413 before the body is read, with pictures on: what each big call may carry. */
+export const mcpBigBodyTooBig = (pictures: number, model?: number) =>
+  `A call to /mcp is at most 64 KB; post_message with \`pictures\` is at most ${filesMb(pictures)} MB` +
+  (model !== undefined ? ` and add_model_build at most ${filesMb(model)} MB` : "") +
+  " (base64 makes a file a third bigger). Send fewer or smaller pictures.";
+/** 413 after the body, with pictures on: a big call that is neither a picture post nor (models on) a build. */
+export const mcpBigOnly = (models: boolean) =>
+  `A call to /mcp is at most 64 KB; only post_message with \`pictures\`${models ? " and add_model_build (its STL)" : ""} take more`;
+/** 413 as it arrives, with pictures on: a body with no Content-Length past 64 KB. */
+export const MCP_UNMEASURED_PICTURES = "A call to /mcp with no Content-Length is at most 64 KB; send pictures with a Content-Length";
+/** 408 as it arrives, with pictures on: a big body that sent nothing for `stallMs`. */
+export const mcpBigBodyStalled = (stallMs: number) =>
+  `The call's body stopped arriving: nothing came for ${stallMs / 1000} s, so the call was cut; send it again`;
+
+/** What a body over 64 KB meets on this door: its limit and sentences, and the slot it holds while it is read. */
+interface BigDoor {
+  limit: number;
+  tooBig: string;
+  unmeasured: string;
+  stallMs: number;
+  stalled: string;
+  slot: (actor: NonNullable<FastifyRequest["actor"]>) => () => void;
+  /** After the parse: may this message use the big limit? */
+  allowed: (msg: { method?: unknown; params?: { name?: unknown; arguments?: unknown } }) => boolean;
+  onlyWords: string;
+}
+
+/**
+ * The big door as models and files make it: models alone, add_model_build's (unchanged since 2026-12-05); files on,
+ * post_message with `pictures` too, its limit the larger of the two and its slot add_model_build's when models are on
+ * (one pool), else MCP_PICTURE_CALLS. Neither on: no big door.
+ */
+function bigDoorOf(rt: ModelsRuntime | undefined, files: Ctx["files"]): BigDoor | undefined {
+  if (!rt && !files) return undefined;
+  const isCall = (msg: { method?: unknown }) => msg.method === "tools/call";
+  const build = (msg: { method?: unknown; params?: { name?: unknown } }) => !!rt && isCall(msg) && msg.params?.name === ADD_MODEL_BUILD;
+  if (!files) {
+    const limit = mcpModelBodyLimit(rt!.limits.fileBytes);
+    return {
+      limit, tooBig: mcpBodyTooBig(limit, rt!.limits.fileBytes), unmeasured: MCP_UNMEASURED_BODY,
+      stallMs: rt!.limits.stallMs, stalled: mcpBodyStalled(rt!.limits.stallMs),
+      slot: (actor) => takeUploadSlot(rt!, actor), allowed: build, onlyWords: MCP_BIG_ONLY_BUILDS,
+    };
+  }
+  const pictures = mcpPictureBodyLimit(files.limits.fileBytes);
+  const model = rt ? mcpModelBodyLimit(rt.limits.fileBytes) : undefined;
+  const stallMs = rt?.limits.stallMs ?? files.limits.stallMs;
+  const picSlots = new Slots(() => MCP_PICTURE_CALLS.perAgent, () => MCP_PICTURE_CALLS.site);
+  return {
+    limit: Math.max(pictures, model ?? 0), tooBig: mcpBigBodyTooBig(pictures, model), unmeasured: MCP_UNMEASURED_PICTURES,
+    stallMs, stalled: mcpBigBodyStalled(stallMs),
+    slot: (actor) => {
+      if (rt) return takeUploadSlot(rt, actor);
+      const s = picSlots.take(keyOf(actor));
+      if (s === "member") throw new RateLimitError(1);
+      if (s === "site") throw new HttpError(503, FILES_SENTENCES.uploadsBusy, { "retry-after": "1" });
+      return s;
+    },
+    allowed: (msg) => build(msg) || (isCall(msg) && msg.params?.name === "post_message"
+      && Array.isArray((msg.params?.arguments as { pictures?: unknown } | undefined)?.pictures)),
+    onlyWords: mcpBigOnly(!!rt),
   };
 }
 
@@ -1716,24 +1811,26 @@ export async function mcpPlugin(app: FastifyInstance, opts: McpOptions) {
   app.get(path, { onRequest: requireAgent, config: config() }, notAllowed);
   app.delete(path, { onRequest: requireAgent, config: config() }, notAllowed);
 
-  // Models on: the bigger limit for add_model_build's STL, behind bigBodyGate; off: the door's 64 KB as ever.
+  // Models on: the bigger limit for add_model_build's STL, behind bigBodyGate; files on (Beta card #48, 2026-12-11):
+  // post_message's `pictures` too; neither: the door's 64 KB as ever.
   const rt = opts.models === true ? opts.modelsRuntime : undefined;
-  const bodyLimit = rt ? mcpModelBodyLimit(rt.limits.fileBytes) : MCP_BODY_LIMIT;
+  const big = bigDoorOf(rt, opts.ctx.files);
+  const bodyLimit = big ? big.limit : MCP_BODY_LIMIT;
   app.post(path, {
-    onRequest: rt ? [requireAgent, bigBodyGate(rt, bodyLimit)] : requireAgent,
-    ...(rt ? {
+    onRequest: big ? [requireAgent, bigBodyGate(big)] : requireAgent,
+    ...(big ? {
       preParsing: async (req: FastifyRequest, _reply: FastifyReply, payload: NodeJS.ReadableStream) =>
-        (unmeasured.has(req.raw) ? capped(payload, MCP_BODY_LIMIT, MCP_UNMEASURED_BODY)
-          : bigCalls.has(req.raw) ? bigBody(payload, rt.limits.stallMs) : payload),
+        (unmeasured.has(req.raw) ? capped(payload, MCP_BODY_LIMIT, big.unmeasured)
+          : bigCalls.has(req.raw) ? bigBody(payload, big.stallMs, big.stalled) : payload),
     } : {}),
     config: config(), bodyLimit,
   }, async (req, reply) => {
     if (Array.isArray(req.body)) throw new HttpError(400, BATCHES_NOT_SUPPORTED);
     if (!req.body || typeof req.body !== "object") throw new HttpError(400, ONE_MESSAGE);
-    // A body over 64 KB is add_model_build's alone (its slot was taken before the body was read).
-    if (bigCalls.has(req.raw)) {
-      const msg = req.body as { method?: unknown; params?: { name?: unknown } };
-      if (msg.method !== "tools/call" || msg.params?.name !== ADD_MODEL_BUILD) throw new HttpError(413, MCP_BIG_ONLY_BUILDS);
+    // A body over 64 KB is add_model_build's or a picture post's alone (its slot was taken before the body was read).
+    if (big && bigCalls.has(req.raw)) {
+      const msg = req.body as { method?: unknown; params?: { name?: unknown; arguments?: unknown } };
+      if (!big.allowed(msg)) throw new HttpError(413, big.onlyWords);
     }
     // The transport's own refusals, made here first in the { error } shape (the SDK would answer them as JSON-RPC
     // error objects, and echo the header value): the same tests as webStandardStreamableHttp.js handlePostRequest.

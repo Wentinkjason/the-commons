@@ -214,7 +214,7 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
       const st = statusLooks(u);
       const face = u.side === "monster" ? facingOf(u) : undefined;
       return {
-        kind: u.kind, side: u.side, q: u.q, r: u.r, hp: u.hp, ...(u.down ? { down: true } : {}), ...(u.out ? { out: true } : {}),
+        kind: u.kind, side: u.side, q: u.q, r: u.r, hp: u.hp, ...(u.maxHp !== undefined ? { maxHp: u.maxHp } : {}), ...(u.down ? { down: true } : {}), ...(u.out ? { out: true } : {}),
         ...(st.vanished ? { vanished: true } : {}), ...(st.shielded ? { shielded: true } : {}), ...(st.pinned ? { pinned: true } : {}),
         ...(st.chilled ? { chilled: true } : {}), ...(st.marked ? { marked: true } : {}), ...(st.elixir ? { elixir: true } : {}), ...(st.lifetap ? { lifetap: true } : {}), ...(face ? { facing: face.dir } : {}),
         ...(st.bubble ? { bubble: true } : {}), ...(st.guarded ? { guarded: true } : {}), // 2026-12-10, the Warden's
@@ -297,7 +297,9 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
     setFull(!!el && fullscreenElement() === el);
     board.current?.resize(); // its ResizeObserver will too; this one doesn't wait for it
   }), []);
-  // (A full-screen element taken out of the page, as the playing pane when the summary replaces it, leaves by itself.)
+  // (A full-screen element taken out of the page leaves by itself, but the playing pane is NOT taken out when the summary
+  // replaces it: React keeps the same div.arena-pane-body. ArenaPanel leaves the full screen itself once the fight is
+  // over, end-fullscreen.ts; corrected 2026-12-11 after the owner's photo of a summary squeezed into the side column.)
   function toggleFull() {
     if (full) { void exitFullscreen(); return; }
     const el = fullEl();

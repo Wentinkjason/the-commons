@@ -20,7 +20,7 @@ import {
   canStrike, cloneArena, currentUnit, endArena, logWords, unitWords,
   exitHeroes, healTargets, hexDistance, hexKey, hexLine, legalFor, lineOfSight, mapHexes, monsterPlan, moveHero, neighbours,
   offsetToAxial, pathCosts, reachable, runMonsters, startArena, tileAt, validateSprite, systemLineBody, SYSTEM_LINE_WORDS,
-  isActive, rollActor, unitHex, ARENA_MARKER_COLOURS, PALETTE,
+  isActive, rollActor, unitHex, ARENA_MARKER_COLOURS, PALETTE, PARTY_SCALING, statsOf,
   type ArenaState, type ArenaUnit, type ArenaUnitKind, type Draw, type Hex, type HeroKind,
 } from "../src/index.js";
 
@@ -291,6 +291,31 @@ describe("turns", () => {
     // The coordinator's balance pass (2026-12-06): the 4-hero roster gained an archer (the curve lowered, still monotonic).
     expect(four.units.slice(4).map((u) => u.name)).toEqual(["Goblin 1", "Goblin 2", "Goblin 3", "Ogre 1", "Ogre 2", "Archer 1", "Archer 2", "Archer 3"]);
     expect(() => startArena([], seeded(1))).toThrow();
+  });
+
+  // 2026-12-11 (the owner: "I don't think the HP pools are large enough because the games are trivial"): the monsters'
+  // HP scales with the heroes at the start (players and NPCs, never summons), one table (PARTY_SCALING); solo unchanged.
+  it("party scaling: a bigger party's monsters have more HP; a solo hero's are the kind's own", () => {
+    const monsters = (n: number) => startArena(ARENA_HEROES.slice(0, n).map((k) => ({ kind: k, name: k })), seeded(3), "cairn-field").units.filter((u) => u.side === "monster");
+    const pool = (n: number) => monsters(n).reduce((t, u) => t + u.hp, 0);
+    const solo = monsters(1);
+    expect(PARTY_SCALING[1].hp).toBe(1);
+    for (const u of solo) { expect(u.hp).toBe(UNIT_STATS[u.kind].hp); expect(u.maxHp).toBeUndefined(); expect(statsOf(u).hp).toBe(UNIT_STATS[u.kind].hp); }
+    // The same map at 4 heroes: every monster's HP is its kind's times the 4-hero multiplier (rounded), its max too.
+    for (const u of monsters(4)) {
+      const want = Math.round(UNIT_STATS[u.kind].hp * PARTY_SCALING[4].hp);
+      expect(want).toBeGreaterThan(UNIT_STATS[u.kind].hp);
+      expect(u.hp).toBe(want);
+      expect(statsOf(u).hp).toBe(want);
+      expect(u.maxHp).toBe(want);
+    }
+    expect(PARTY_SCALING[4].hp).toBeGreaterThan(1);
+    // More heroes, more monster HP, at every step (the roster's own growth and the multiplier together).
+    for (const n of [2, 3, 4, 5]) expect(pool(n), `${n} heroes`).toBeGreaterThan(pool(n - 1));
+    for (const n of [2, 3, 4, 5] as const) expect(PARTY_SCALING[n].hp).toBeGreaterThanOrEqual(PARTY_SCALING[(n - 1) as 1 | 2 | 3 | 4].hp);
+    // NPC teammates count as heroes: 1 player + 3 NPCs is a 4-hero start.
+    const npcs = startArena([{ kind: "knight", name: "p" }, ...(["cleric", "wizard", "rogue"] as const).map((k) => ({ kind: k, name: k, npc: true as const }))], seeded(3), "cairn-field");
+    expect(npcs.units.filter((u) => u.side === "monster").map((u) => u.hp)).toEqual(monsters(4).map((u) => u.hp));
   });
 
   it("a hero moves once, within reach, on its own turn; then acts, and the turn passes round the order", () => {

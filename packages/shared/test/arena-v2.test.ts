@@ -79,7 +79,7 @@ describe("the classes are data (arena-classes.ts)", () => {
     expect(nums("alchemist")).toEqual([11, 3, 12, 4, 3, 3, 0]);
     expect(nums("necromancer")).toEqual([12, 3, 12, 4, 4, 3, 0]); // the brief's (12/9), then Ren's balance passes: HP 10 -> 12, Grave Bolt 3 -> 4, defence 11 -> 12
     expect(HERO_CLASSES.necromancer).toMatchObject({ attackName: "Grave Bolt", attackAction: "gravebolt", colour: "f" });
-    expect(HERO_CLASSES.necromancer.abilities.map((a) => [a.key, a.kind, a.uses])).toEqual([["bones", "action", 1], ["raise", "action", 1], ["lifetap", "bonus", undefined]]);
+    expect(HERO_CLASSES.necromancer.abilities.map((a) => [a.key, a.kind, a.uses])).toEqual([["bones", "action", undefined], ["raise", "action", 1], ["lifetap", "bonus", undefined]]); // Borrow Bones every turn (the owner, 12/11)
     // The Warden (12/10): Ren's class-contest numbers, its attack +3 -> +4 from the sims (solo 38% -> 41%, the class spread's middle).
     expect(nums("warden")).toEqual([16, 3, 14, 4, 4, 1, 0]);
     expect(HERO_CLASSES.warden).toMatchObject({ colour: "g" });
@@ -458,7 +458,7 @@ describe("Necromancer: a unit added mid-fight", () => {
     expect(s.log[0]).toMatchObject({ t: "summon", unit: 3, by: 0, of: 1, ability: "bones", action: "bones" });
     // Its claw the same turn: +3 against the goblin's 12, 2 damage, the lowest HP foe next to it.
     expect(s.log[1]).toMatchObject({ t: "attack", unit: 3, target: 2, face: 15, mod: 3, versus: 12, outcome: "hit", amount: 2, action: "claw" });
-    expect(s.units[0].used).toEqual({ bones: 1 });
+    expect(s.units[0].used).toBeUndefined(); // no uses (the owner, 12/11): any turn a body is in reach
     // The line says it in the room (an ability line: the caster, the raise, the corpse), and the roll names the skeleton.
     const lines = arenaLineSystems("ABCDEFGH", "a1", s, s.log.slice(0, 2));
     expect(lines[0]).toEqual({ kind: "arena.ability", tableId: "ABCDEFGH", arenaId: "a1", unit: 0, ability: "bones", target: 1 });
@@ -485,9 +485,10 @@ describe("Necromancer: a unit added mid-fight", () => {
 
   it("with nobody next to it, it guards and the activation is spent", () => {
     const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "ogre", at: H(9, 1) }]), 1);
-    actHero(s, 0, "bones", 1, dice());
-    expect(s.log[1]).toMatchObject({ t: "wait", unit: 3, action: "guard" });
-    expect(logWords(s, s.log[1])).toBe("Skeleton guarded its hex.");
+    actHero(s, 0, "bones", 1, dice()); // since 12/11 it walks toward the ogre first (too far to reach), then guards
+    const guard = s.log.find((e) => e.unit === 3 && e.t === "wait")!;
+    expect(guard).toMatchObject({ t: "wait", unit: 3, action: "guard" });
+    expect(logWords(s, guard)).toBe("Skeleton guarded its hex.");
   });
 
   it("no eligible corpse: the action isn't offered and isn't spent (too far, a hex taken, a hero's corpse, none at all)", () => {
@@ -506,13 +507,14 @@ describe("Necromancer: a unit added mid-fight", () => {
   });
 
   it("allies pass through it but can't stop on it; monsters can't pass through it", () => {
-    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(4, 6) }, { kind: "ogre", at: H(9, 1) }, { kind: "goblin", at: H(6, 6) }]), 1);
+    // The live goblin stands next to the corpse, so the skeleton (speed 5 since 12/11) has no need to walk: it stays.
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(4, 6) }, { kind: "ogre", at: H(9, 1) }, { kind: "goblin", at: H(5, 6) }]), 1);
     actHero(s, 0, "bones", 1, dice());
+    expect(s.units[4]).toMatchObject(H(4, 6));
     const k = hexKey(H(4, 6));
     const mine = pathCosts(s, 0);
     expect(mine.get(k)?.cost).toBe(1); // through
     expect(legalFor(s)?.moves.some((m) => hexKey(m) === k) ?? false).toBe(false);
-    expect(pathCosts(s, 3).has(hexKey(H(5, 6)))).toBe(true);
     expect(pathCosts(s, 2).has(k)).toBe(false); // the ogre can't enter its hex
   });
 
@@ -524,7 +526,7 @@ describe("Necromancer: a unit added mid-fight", () => {
     expect(s.status).toBe("lost");
     // Caster down while it stands: it crumbles.
     const c = fallen(scene([{ kind: "necromancer", at: H(3, 6), hp: 1 }, { kind: "knight", at: H(1, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(2, 6) }, { kind: "ogre", at: H(9, 1) }], [0, 3, 1, 4, 2]), 2);
-    actHero(c, 0, "bones", 2, dice(20)); // the skeleton guards (nobody next to it); goblin 3 crits the necromancer
+    actHero(c, 0, "bones", 2, dice(1, 20)); // the skeleton walks to a goblin and misses (12/11); goblin 3 crits the necromancer
     const downs = c.log.filter((e) => e.t === "down");
     expect(downs.map((e) => e.unit)).toEqual([0, 5]);
     expect(downs[1]).toMatchObject({ crumble: true });
@@ -569,21 +571,95 @@ describe("Necromancer: a unit added mid-fight", () => {
     expect(s.units[k].summon!.home).toBeUndefined();
   });
 
-  it("the one skeleton slot: Raise Ally replaces a Borrow Bones skeleton; Borrow Bones never replaces a player's", () => {
+  it("no skeleton slot (the owner, 12/11): Raise Ally leaves Borrow Bones skeletons standing; Borrow Bones works while a player's skeleton stands", () => {
     const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(2, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "ogre", at: H(9, 1) }], [0, 1, 3]), 1, 2);
     actHero(s, 0, "bones", 2, dice());
     expect(isActive(s.units[4])).toBe(true);
     s.at = 0; s.moved = false;
     actHero(s, 0, "raise", 1, dice());
-    expect(s.units[4]).toMatchObject({ down: true });
-    expect(s.log.find((e) => e.t === "down" && e.unit === 4)).toMatchObject({ crumble: true });
-    // A Necromancer with a player's skeleton up: Borrow Bones has no target, so it isn't spent.
+    expect(s.units[5]).toMatchObject({ kind: "risen", summon: { by: 0, of: 1, control: "player" } });
+    // Raise Ally didn't crumble it: after the risen one's summon, the Borrow Bones skeleton still took its last activation
+    // (at the end of this turn, its second), and only then crumbled, as it always does.
+    const at = (f: (e: (typeof s.log)[number]) => boolean) => s.log.findLastIndex(f);
+    const risen = at((e) => e.t === "summon" && e.unit === 5);
+    const last = at((e) => e.unit === 4 && (e.t === "attack" || e.t === "wait"));
+    const gone = at((e) => e.t === "down" && e.unit === 4);
+    expect(risen).toBeGreaterThanOrEqual(0);
+    expect(last).toBeGreaterThan(risen);
+    expect(gone).toBeGreaterThan(last);
+    // A Necromancer with a player's skeleton up: Borrow Bones still has its target.
     const t = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(2, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "ogre", at: H(9, 1) }], [0, 3, 1]), 1, 2);
     actHero(t, 0, "raise", 1, dice());
-    t.at = 0;
-    expect(abilities(t)).not.toContain("bones");
-    expect(actHero(t, 0, "bones", 2, dice())).toBe(S.abilityTarget);
-    expect(t.units[0].used).toEqual({ raise: 1 });
+    t.at = 0; t.moved = false;
+    expect(abilities(t)).toContain("bones");
+    expect(actHero(t, 0, "bones", 2, dice())).toBeNull();
+    expect(t.units.filter((u) => u.summon && isActive(u)).map((u) => u.kind)).toEqual(["risen", "skeleton"]);
+  });
+
+  it("Borrow Bones every turn a body is in reach (the owner, 12/11): no once-a-fight limit, no cap on standing skeletons; each body once", () => {
+    // 0 necromancer; 1, 2, 3 dead goblins within 3; 4 an ogre far off (so nothing ends the fight).
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(4, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(6, 6) }, { kind: "ogre", at: H(9, 1) }]), 1, 2, 3);
+    expect(legalFor(s)!.abilities.find((a) => a.key === "bones")!.targets).toEqual([1, 2, 3]);
+    expect(actHero(s, 0, "bones", 1, dice())).toBeNull();
+    expect(currentUnit(s)).toBe(0); // the ogre played; the Necromancer's turn again
+    // The first skeleton still stands (one activation left); the raised body is no target, the other two are.
+    expect(isActive(s.units[5])).toBe(true);
+    expect(legalFor(s)!.abilities.find((a) => a.key === "bones")!.targets).toEqual([2, 3]);
+    s.moved = false;
+    expect(actHero(s, 0, "bones", 2, dice())).toBeNull(); // a second raise, the turn after
+    // The first one's last activation went at this turn's end (it crumbled); the second stands.
+    expect(isActive(s.units[5])).toBe(false);
+    expect(isActive(s.units[6])).toBe(true);
+    s.moved = false;
+    expect(actHero(s, 0, "bones", 3, dice())).toBeNull(); // and a third
+    expect(isActive(s.units[7])).toBe(true);
+    expect(s.units[0].used?.bones).toBeUndefined(); // nothing counts down
+    // Every body has come back once: none is offered again, crumbled or standing.
+    s.moved = false;
+    expect(abilities(s)).not.toContain("bones");
+    expect(actHero(s, 0, "bones", 1, dice())).toBe(S.abilityTarget);
+  });
+
+  it("two Borrow Bones skeletons stand at once and both claw at the end of the Necromancer's turn", () => {
+    // 0 necromancer; 1, 2 dead goblins (the pillar at column 4 row 7 would hide the second from column 3); 3 a live goblin
+    // next to both corpses; 4 an ogre far off.
+    const s = fallen(scene([{ kind: "necromancer", at: H(4, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "goblin", at: H(5, 7) }, { kind: "goblin", at: H(6, 6), hp: 20 }, { kind: "ogre", at: H(9, 1) }], [0, 3, 4]), 1, 2);
+    actHero(s, 0, "bones", 1, dice(15)); // skeleton 5 claws the goblin at once
+    s.at = 0; s.moved = false;
+    actHero(s, 0, "bones", 2, dice(15, 15)); // skeleton 6 claws at once; then skeleton 5's last claw at this turn's end
+    const claws = s.log.filter((e) => e.t === "attack" && (e.unit === 5 || e.unit === 6)).map((e) => e.unit);
+    expect(claws).toEqual([5, 6, 5]);
+  });
+
+  it("a skeleton raised with no foe next to it walks (speed 5, the Rogue's) to a foe 4 hexes off and claws on the raise", () => {
+    // 0 necromancer; 1 a dead goblin 2 hexes off; 2 a Lost Walker 4 hexes past the corpse.
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "walker", at: H(9, 6) }]), 1);
+    expect(UNIT_STATS.skeleton.speed).toBe(UNIT_STATS.rogue.speed);
+    expect(actHero(s, 0, "bones", 1, dice(15))).toBeNull();
+    const mine = s.log.filter((e) => e.unit === 3 && e.t !== "summon");
+    expect(mine[0]).toMatchObject({ t: "move", from: H(5, 6), to: H(8, 6), cost: 3 });
+    expect(mine[1]).toMatchObject({ t: "attack", target: 2, face: 15, mod: 3, versus: 10, outcome: "hit", amount: 2, action: "claw" });
+  });
+
+  it("the 12/11 game (unit 14 guarded: speed 0, nobody next to its corpse): now it walks up and claws on both activations", () => {
+    // 0 necromancer; 1 a dead goblin 2 hexes off; 2 a Lost Walker 3 hexes past the corpse (nobody next to it). Before
+    // the owner's 12/11 word the skeleton guarded here, and the walker walked up and downed it before its second turn.
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "walker", at: H(8, 6) }]), 1);
+    expect(actHero(s, 0, "bones", 1, dice(15))).toBeNull(); // it claws on the raise; then the walker swings at it (a natural 1: miss)
+    expect(s.log.find((e) => e.t === "attack" && e.unit === 2)).toMatchObject({ target: 3, outcome: "miss" });
+    expect(actHero(s, 0, "wait", undefined, dice(14))).toBeNull(); // its second activation at the end of this turn
+    const claws = s.log.filter((e) => e.t === "attack" && e.unit === 3);
+    expect(claws.map((e) => e.t === "attack" && [e.target, e.outcome])).toEqual([[2, "hit"], [2, "hit"]]);
+    expect(s.log.filter((e) => e.unit === 3 && e.t === "wait")).toHaveLength(0); // it never guarded
+    expect(s.log.find((e) => e.t === "down" && e.unit === 3)).toMatchObject({ crumble: true }); // then crumbles
+  });
+
+  it("a foe out of its reach (more than 5 hexes of walking to stand next to it): it closes in and guards", () => {
+    const s = fallen(scene([{ kind: "necromancer", at: H(1, 6) }, { kind: "goblin", at: H(2, 6) }, { kind: "ogre", at: H(9, 1) }]), 1);
+    actHero(s, 0, "bones", 1, dice());
+    const mine = s.log.filter((e) => e.unit === 3 && e.t !== "summon");
+    expect(mine.map((e) => e.t)).toEqual(["move", "wait"]);
+    expect(mine[1]).toMatchObject({ action: "guard" });
   });
 
   it("a skeleton is never a survivor, never healed, never in the tally; a raised hero can't be raised again", () => {
@@ -941,5 +1017,15 @@ describe("Warden (the owner's Resurrection, Bubble and Guard)", () => {
       expect(s.status).not.toBe("playing");
     }
     expect([...seen].sort()).toEqual(["absorbed", "bubble", "guard", "guarded", "rise"]);
+  });
+});
+
+describe("refusals are returned, never thrown (d-20261207-110917)", () => {
+  it("an attack on a unit number past the last unit refuses in words; nothing changes", () => {
+    const s = scene([{ kind: "knight", at: H(3, 6) }, { kind: "goblin", at: H(4, 6) }]);
+    const before = JSON.stringify(s);
+    expect(actHero(s, 0, "attack", 99, dice(20))).toBe(S.notInReach);
+    expect(actHero(s, 0, "attack", -1, dice(20))).toBe(S.notInReach);
+    expect(JSON.stringify(s)).toBe(before);
   });
 });

@@ -45,6 +45,8 @@
 .cmd-row { display: flex; gap: 8px; align-items: stretch; min-width: 0; }
 .cmd-text { flex: 1; min-width: 0; display: block; background: var(--navy); border: 2px solid var(--line); padding: 7px 9px; font: 12px/1.5 ui-monospace, Consolas, monospace; color: var(--cream); white-space: pre; overflow-x: auto; }
 .cmd-row .send { flex: none; }
+/* 2026-12-11: a prompt of several lines (the Claude app's stay-live prompt) wraps at a phone's width instead of scrolling sideways. */
+.cmd-text.wrap { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
 /* Repair 2026-12-02: shell switch (bash/zsh, PowerShell), the clipboard-refused line, the not-on-HTTPS warning. */
 .shell-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .shell-pick .btn { font-size: 7px; padding: 7px 8px; }

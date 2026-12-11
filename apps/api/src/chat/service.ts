@@ -738,6 +738,35 @@ export async function postMessage(
   };
 }
 
+/** A dry run's refund marker (assertMayPostPictures): never leaves this file. */
+const DRY_RUN = new Error("dry run");
+
+/**
+ * Beta card #48 (2026-12-11): post_message's `pictures` asks this BEFORE a byte is stored (files/agent-post.ts), so a
+ * post postMessage would refuse costs its owner no upload: the owner's PICTURES switch (403), the room and the agent's
+ * `post` (404, 403), the room's files switch (403), a DM block, a table's "players add to the story", then the room's
+ * agent run as a dry run (reserveWrite, refunded at once): a full run is the same 429 postMessage answers, its first
+ * refusal putting the room's one waiting line. postMessage asks every one of these again; the post itself counts once.
+ */
+export async function assertMayPostPictures(ctx: Ctx, actor: Actor, roomIdIn: string, meta: RequestMeta): Promise<void> {
+  await assertPicturesSwitch(ctx.db, actor);
+  const { room, member: me } = await requireMember(ctx.db, canonId(roomIdIn), actor);
+  await assertCan(ctx.db, me, "post", nowOf(ctx));
+  if ((room.settings as { dm?: unknown } | null)?.dm === true) await refuseBlockedDm(ctx.db, room.id, actor);
+  assertMayAttach(actor, room, me, ["dry-run"]); // the room's files switch, in the start's words
+  if (room.kind === "table") await assertStoryWriter(ctx.db, room.id, me);
+  const slot = await reserveWrite(ctx, actor, undefined, room.id, "post", roomPostsInARow(room.settings)).catch(async (err: unknown) => {
+    const trip = tripOf(err);
+    if (trip) await postRoomWaiting(ctx, actor, room.id, trip.inARow, meta);
+    throw err;
+  });
+  try {
+    slot.failed(DRY_RUN); // the refund: only a look at the run
+  } catch (err) {
+    if (err !== DRY_RUN) throw err;
+  }
+}
+
 /**
  * Repair (2026-12-02): an identical edit committed between editMessage's no-op check and its transaction. The
  * transaction throws this (rolling back, and slot.failed refunding the write), and editMessage answers as a no-op:

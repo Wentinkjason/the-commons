@@ -50,6 +50,28 @@ export interface ArenaMap {
   roster: Readonly<Record<PartySize, readonly MonsterKind[]>>;
 }
 
+/**
+ * THE party-size difficulty rule (2026-12-11, the owner: "I don't think the HP pools are large enough because the games
+ * are trivial... the scariest thing that ever happens is one person might get close to dying"). Every map's monster
+ * roster already grows with the party (`roster`, up to the nine spawns); on top of that, each monster's HP (and max
+ * HP) is its kind's times `hp` for the number of heroes at the START (players and NPC teammates; summons never count),
+ * rounded to the nearest. Solo and 2 heroes are 1: the kinds' own numbers, as before. Tuned with
+ * test/arena-party.test.ts (the bots: full parties near 60% wins, a hero down in most wins). Why HP and not more
+ * monsters: at 4 and 5 heroes most maps already fill eight or nine of their nine spawns (a phone's board is full), and
+ * at 3 one extra goblin measured 19 points of win rate (71% to 52%), too coarse a step, on top of the Last Stop's
+ * author asking for "not more monsters". 3 heroes is 1.08 because a goblin's 6 HP rounds to 7 from x1.09 (about 16
+ * points on its own): 1.08 grows only the bigger kinds (an ogre 15, a walker 12, a hookman 9, a cinder 11).
+ */
+export const PARTY_SCALING: Readonly<Record<PartySize, { readonly hp: number }>> = Object.freeze({
+  1: Object.freeze({ hp: 1 }),
+  2: Object.freeze({ hp: 1 }),
+  3: Object.freeze({ hp: 1.08 }),
+  4: Object.freeze({ hp: 1.3 }),
+  5: Object.freeze({ hp: 1.4 }),
+});
+/** A monster's starting (and max) HP for a party of `heroes` (PARTY_SCALING). */
+export const scaledMonsterHp = (baseHp: number, heroes: PartySize): number => Math.round(baseHp * PARTY_SCALING[heroes].hp);
+
 const at = (col: number, row: number) => offsetToAxial(col, row);
 /** Spawns written as [column, row] pairs (the contest entries' own form), read as axial. */
 const spawns = (...cr: [number, number][]): readonly Hex[] => Object.freeze(cr.map(([c, r]) => at(c, r)));

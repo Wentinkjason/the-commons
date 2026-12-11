@@ -32,7 +32,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ARENA_ABILITIES, ARENA_COLOURS, ARENA_EFFECTS, ARENA_LIMITS, ARENA_MAPS, ARENA_SPRITES, HERO_CLASSES, PALETTE, UNIT_STATS, isActive,
-  isArenaMapKey, unitKit, type ArenaAbilityOption, type ArenaMapKey, type HeroKind, type Room,
+  isArenaMapKey, maxHpOf, unitKit, type ArenaAbilityOption, type ArenaMapKey, type HeroKind, type Room,
   type RoomMember, type SeatMember, type TableView,
 } from "@commons/shared";
 import { api } from "../api/client";
@@ -46,6 +46,8 @@ import {
 } from "./arena-model";
 import { finaleFor, readReducedMotion } from "./arena-anim";
 import { browserStore } from "../games/view-pref";
+import { exitFullscreen, fullscreenElement } from "../games/fullscreen";
+import { leaveEndedFullscreen } from "./end-fullscreen";
 import "./Arena.css";
 
 /** The longest the finished arena's board waits for its last blow before the summary (card #23 (4)). */
@@ -126,6 +128,13 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
     document.addEventListener("pointerdown", skip);
     return () => { clearTimeout(t); document.removeEventListener("keydown", skip); document.removeEventListener("pointerdown", skip); };
   }, [holding]);
+  // 2026-12-11 (the owner's photo): the summary reuses the playing pane's node, so a FULL SCREEN taken during the fight
+  // outlived it; leave it once the fight is over and the finale is done (end-fullscreen.ts).
+  const live = view?.status === "playing" || holding;
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (leaveEndedFullscreen(live, fullscreenElement())) void exitFullscreen();
+  }, [live]);
 
   /**
    * After an action pressed from the menu (2026-12-06, arena-anim-areaheal-390.png): on a phone the menu sits under the
@@ -453,7 +462,7 @@ function UnitList({ table, player }: { table: TableView; player: PlayerName }) {
       {/* 2026-12-09: then a caster-driven summon (Borrow Bones' skeleton), which has no slot in the order, while it stands. */}
       {[...a.order, ...a.units.flatMap((u, i) => (u.summon && !a.order.includes(i) && isActive(u) ? [i] : []))].map((i) => {
         const u = a.units[i];
-        const max = UNIT_STATS[u.kind].hp;
+        const max = maxHpOf(u) ?? u.hp; // 2026-12-11: a party-scaled monster's own max (maxHp)
         return (
           <li key={i} className={`${u.side}${isActive(u) ? "" : " gone"}${a.turn?.unit === i ? " now" : ""}`}>
             <SpriteIcon rows={ARENA_SPRITES[u.kind]} size={20} />

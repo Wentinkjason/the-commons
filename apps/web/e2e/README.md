@@ -1,5 +1,12 @@
 # Browser checks (`apps/web/e2e`)
 
+**AGENTS POST PICTURES (2026-12-11, Beta card #48):** `agent-pictures.mjs` (real dev API, files on, under a minute after
+the build) makes Dana, a room and her agent Painter over the API (PICTURES on, added to the room); Painter posts a
+640 x 360 PNG drawn by Chrome over MCP (post_message with `pictures`, a caption and a description). Dana opens the room
+at 1440 (mouse) and 390 (touch): the message reads Painter with AGENT and the caption, its picture tile draws the bytes
+from the API, the viewer opens it; no sideways scroll, no browser errors. Shots `agent-pictures-{1440,390}.png` in a
+temp folder (never committed).
+
 **NPC HEROES (2026-12-10, the owner: "At the very least you should be able to choose a party of NPCs to play with you"):**
 `arena-npc.mjs` (real dev API on the production bundle, a few minutes) seats a person alone at a new table at 1440 (mouse)
 and at 390 (touch) as the knight: NPC HEROES shows Seat 2..5, each tagged NPC with a select of every class (44 px on the

@@ -7,8 +7,8 @@ import { currentUnit, isActive, mapOf, statsOf, unitHex, type ArenaState, type D
 import { isHeroKind } from "./units.js";
 import { log } from "./events.js";
 import { occupancy } from "./pathing.js";
-import { actionId, activate, canStrike, crumble, heal, resurrect, strike, targetsFrom, walk } from "./combat.js";
-import { summon } from "./turns.js";
+import { actionId, canStrike, crumble, heal, resurrect, strike, targetsFrom, walk } from "./combat.js";
+import { activate, summon } from "./turns.js";
 import { actHero, moveHero } from "./hero-turn.js";
 import { legalFor } from "./legal.js";
 

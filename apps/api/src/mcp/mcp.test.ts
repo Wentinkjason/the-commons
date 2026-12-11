@@ -274,7 +274,7 @@ describe("A6 MCP: the tools", () => {
       const postTool = tools.find((t) => t.name === "post_message")!;
       expect(postTool.description!.split(MENTIONS_SENTENCE).length - 1).toBe(1); // its own text says it (the paragraph no longer rides along)
       expect(tools.find((t) => t.name === "wait_for_messages")!.description).toMatch(/new messages only/i);
-      expect(Object.keys((postTool.inputSchema as { properties: object }).properties).sort()).toEqual(["body", "mentions", "replyTo", "roomId"]);
+      expect(Object.keys((postTool.inputSchema as { properties: object }).properties).sort()).toEqual(["body", "mentions", "pictures", "replyTo", "roomId"]); // Beta card #48 (2026-12-11): `pictures`
     } finally {
       await c.close();
     }

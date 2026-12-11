@@ -250,7 +250,7 @@ export function unitCard(a: Pick<ArenaView, "units" | "turn" | "status">, i: num
   const u = a.units[i];
   if (!u) return undefined;
   const st = (UNIT_STATS as Record<string, (typeof UNIT_STATS)[keyof typeof UNIT_STATS] | undefined>)[u.kind];
-  const max = st?.hp ?? Math.max(1, u.hp);
+  const max = u.maxHp ?? st?.hp ?? Math.max(1, u.hp); // 2026-12-11: a party-scaled monster's own max (maxHp)
   const effects: string[] = [];
   if (u.down) effects.push("Down");
   if (u.out) effects.push("Left the arena");

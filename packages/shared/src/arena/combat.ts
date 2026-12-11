@@ -14,6 +14,7 @@ import type { PathNode } from "./pathing.js";
 export function canStrike(s: ArenaState, attacker: number, target: number, from: Hex = unitHex(s.units[attacker])): boolean {
   const a = s.units[attacker];
   const t = s.units[target];
+  if (!a || !t) return false; // a unit number past either end refuses, never throws (d-20261207-110917)
   if (!isActive(t) || a.side === t.side) return false;
   if (a.side === "monster" && (t.effects ?? []).some((e) => ARENA_EFFECTS[e.kind]?.untargetable)) return false; // Vanish
   const d = hexDistance(from, unitHex(t));
@@ -188,17 +189,6 @@ export function crumble(s: ArenaState, unit: number): void {
 /** Every summon that goes with `caster` (withCaster) crumbles: its caster is down or gone. */
 export function crumbleWith(s: ArenaState, caster: number): void {
   s.units.forEach((u, i) => { if (u.summon?.withCaster && u.summon.by === caster) crumble(s, i); });
-}
-
-/**
- * One activation of a caster-driven summon (2026-12-09, Borrow Bones' skeleton): it strikes a foe it can reach (the
- * lowest HP, then the lowest unit number), or with none it guards its hex and the activation is spent all the same.
- */
-export function activate(s: ArenaState, unit: number, draw: Draw): void {
-  if (s.status !== "playing" || !isActive(s.units[unit])) return;
-  const foes = targetsFrom(s, unit).sort((a, b) => s.units[a].hp - s.units[b].hp || a - b);
-  if (foes.length) strike(s, unit, foes[0], draw);
-  else log(s, { t: "wait", unit, action: "guard" });
 }
 
 /** Card #23: an action's id on its log entries: an ability's key, a bonus ability's with "bonus:" before it. */
