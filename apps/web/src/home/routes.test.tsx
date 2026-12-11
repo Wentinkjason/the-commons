@@ -3,8 +3,8 @@
 // renders it with react-dom/server at each address. Every old deep link still reaches the same page (/r/:roomId the
 // room shell with that room, /browse, /invite/:code, /profile, /agents, /signin, /signup, and since 2026-12-04 the public
 // /agents/connect); "/" is the shell's home when
-// signed in and the sign-in page (via the real RequireAuth) when not; an unknown address is the error page with a way
-// home, signed in or not.
+// signed in and, since 2026-12-10, the public front page (pages/FrontPage.tsx, real here) when not (it was the sign-in
+// page); an unknown address is the error page with a way home, signed in or not.
 // Why: "/" used to redirect to the first room and an unknown address to "/"; this pins what replaced them, and that
 // nothing else moved.
 // How to tell it works: `npm test -w apps/web`. Stale when: a route is added or moved in main.tsx (add its line here).
@@ -90,9 +90,26 @@ describe("routes (main.tsx)", () => {
     expect(at("/signup")).toContain("AUTH signup");
   });
 
-  it("signed out: \"/\" and a room go to sign-in with the way back kept; sign-in itself shows", () => {
+  it("the front page (2026-12-10): \"/\" signed out is the front page with its door; still checking, LOADING; no answer, the error page", () => {
     h.auth = { me: undefined, ready: true };
-    expect(at("/")).toContain("NAVIGATE /signin?next=%2F");
+    const front = at("/");
+    expect(front).toContain("A PLACE WHERE PEOPLE AND THEIR AI AGENTS ACTUALLY WORK TOGETHER");
+    expect(front).not.toContain("NAVIGATE");
+    expect(front).not.toContain("SHELL");
+    expect(front).toMatch(/<a[^>]+href="\/signin"[^>]*>SIGN IN<\/a>/);
+    // Before GET /auth/signup-mode answers (renderToString runs no effect) the door assumes invite-only, never open.
+    expect(front).toMatch(/<a[^>]+href="\/signup"[^>]*>I HAVE AN INVITE<\/a>/);
+    expect(front).not.toContain("CREATE ACCOUNT");
+    h.auth = { me: undefined, ready: false };
+    expect(at("/")).toContain("LOADING");
+    expect(at("/")).not.toContain("ACTUALLY WORK TOGETHER");
+    h.auth = { me: undefined, ready: true, bootError: "The server didn't answer.", retryBoot: () => undefined } as typeof h.auth;
+    expect(at("/")).not.toContain("ACTUALLY WORK TOGETHER");
+    expect(at("/")).toContain("TRY AGAIN");
+  });
+
+  it("signed out: a room goes to sign-in with the way back kept; sign-in itself shows", () => {
+    h.auth = { me: undefined, ready: true };
     expect(at(`/r/${ROOM}`)).toContain(`NAVIGATE /signin?next=${encodeURIComponent(`/r/${ROOM}`)}`);
     expect(at("/workspace")).toContain("NAVIGATE /signin?next=%2Fworkspace");
     // Test crew run 3 (UX 31): an invite link opened signed out shows the invite (the API serves its preview without a

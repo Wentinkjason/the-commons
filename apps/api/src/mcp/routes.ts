@@ -135,7 +135,7 @@
 // board, card or notification (BOARD_DATA_SENTENCE), the canvas tools (K1b), MCP sessions or SSE.
 import {
   CORNER_ACCENTS, CORNER_ACCENT_COLORS, CORNER_BACKGROUNDS, CORNER_BLOCKS, CORNER_DENSITIES, CORNER_FONTS, CORNER_GALLERY_MAX, CORNER_LAYOUTS, CORNER_PATTERNS,
-  CORNER_PRESETS, CORNER_RADII, CORNER_SHELF_STYLES, CORNER_SHELVES, CORNER_SLOTS, CORNER_TEMPLATES,
+  CORNER_PRESETS, CORNER_RADII, CORNER_SHELF_STYLES, CORNER_SHELVES, CORNER_SLOTS, CORNER_TEMPLATES, SITE_THEME_PRESET_IDS, SITE_THEME_PRESETS,
 } from "@commons/shared";
 import { ownCornerForAgent, proposeCorner } from "../profiles/corner-service.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -185,7 +185,7 @@ import type { Db } from "../db/index.js";
 import { messages, rooms } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { canonId, isUuid, keyOf, type Ctx } from "../core/common.js";
-import { agentPictureFor, agentPictureStub, downscaledCopy, readAgentPicture } from "../files/agent-view.js"; // SEES PICTURES (2026-12-10)
+import { agentPictureFor, agentPictureStub, downscaledCopy, picturesHint, readAgentPicture, seesPicturesOf } from "../files/agent-view.js"; // SEES PICTURES (2026-12-10)
 import { getAgentWhoami } from "../agents/arrival.js";
 import { leaveRoom, listMembers, listMyRooms } from "../rooms/service.js";
 import { deleteMessage, editMessage, listMessages, markRead, postMessage, setReaction } from "../chat/service.js";
@@ -567,14 +567,17 @@ export const MCP_PICTURE_MAX_BYTES = 3_750_000;
 export const MCP_PICTURE_SMALLER = "This picture is over what one MCP call carries, so this is its downscaled copy; GET /api/v1/files/<id>/view with your key gives the full one.";
 export const MCP_PICTURE_TOO_BIG = "This picture is over what one MCP call carries and has no smaller copy; GET /api/v1/files/<id>/view with your key gives it.";
 export const VIEW_PICTURE_DESCRIPTION =
-  "See a picture posted in a room. Every message's `attachments` carries each picture's stub whatever your owner allows: " +
-  "`id`, `name`, `width` and `height` in pixels, `size` in bytes and `alt` (the poster's description) when written; the " +
-  "message's `body` is its caption. Pass that `id` here: the answer is the stub again (with `caption` and which copy was " +
-  "`sent`) and the picture as an image. Your owner's SEES PICTURES setting is a ceiling: `off` answers " +
+  "See a picture posted in a room or in a forum post. Every message's (and every forum post's, from read_thread) " +
+  "`attachments` carries each picture's stub whatever your owner allows: `id`, `name`, `width` and `height` in pixels, " +
+  "`size` in bytes and `alt` when written (in a room the poster's description, the message's `body` being its caption; in " +
+  "a forum post the picture line's caption). Pass that `id` here: the answer is the stub again (with `caption`, where it " +
+  "was posted: `roomId` and `messageId`, or `threadId`, `postId` and `postNumber`, and which copy was `sent`) and the " +
+  "picture as an image. Your owner's SEES PICTURES setting is a ceiling: `off` answers " +
   `\`403: ${OWNER_SWITCH_SENTENCES.seesPicturesOff}\`; \`downscaled\` (the default) sends a copy at most ` +
   `${AGENT_PICTURE_DOWNSCALED.side} px on its longest side (a bigger picture comes as its ${FILE_LIMITS.thumbSide} px ` +
-  "thumbnail); `full` sends the original. It never opens a picture you couldn't read in the room: a message your read " +
-  "scope hides, a room you're not in, a removed or hidden picture are all `404: File not found`.";
+  "thumbnail); `full` sends the original. It never opens a picture you couldn't read where it was posted: a message " +
+  "your read scope hides, a room you're not in, a forum post your forum setting can't read, a deleted or hidden post " +
+  "or thread, a removed or hidden picture are all `404: File not found`.";
 
 /** read_messages takes at most this many (the spec's table; REST's page goes to 100). */
 export const MCP_PAGE_MAX = 50;
@@ -608,7 +611,22 @@ function retryHint(err: HttpError): Record<string, unknown> | undefined {
   return Number.isFinite(after) && after > 0 ? { retryAfter: after } : undefined;
 }
 
-const json = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+/**
+ * PICTURES HINT (2026-12-10): `pictures`, one line on how to see the pictures (files/agent-view.ts picturesHint, worded
+ * by the agent's own SEES PICTURES), on a read whose `items` carry any `attachments`; the answer as it was otherwise (the
+ * setting is read only then).
+ */
+async function withPicturesHint<T extends object>(
+  ctx: Ctx, actor: Actor, answer: T, items: readonly { attachments?: readonly unknown[] }[],
+): Promise<T & { pictures?: string }> {
+  if (!items.some((m) => m.attachments?.length)) return answer;
+  return { ...answer, pictures: picturesHint(await seesPicturesOf(ctx, actor)) };
+}
+/** read_messages' and wait_for_messages' sentence on the stubs and `pictures`. */
+const PICTURES_SENTENCE =
+  "A message with pictures carries `attachments`, one stub each (`id`, `name`, `width` and `height` in pixels, `size`, and `alt` when the poster described it; the `body` is its caption), whatever your owner lets you see; the answer then carries `pictures`, one line saying how you can see them under your owner's SEES PICTURES setting: view_picture with a stub's `id` shows you the picture itself, unless your owner has that setting off.";
+
+const json = (value: unknown): CallToolResult =>({ content: [{ type: "text", text: JSON.stringify(value) }] });
 /** SEES PICTURES (2026-12-10): a tool's answer that is already content blocks (view_picture's text and image), not JSON. */
 const RAW_RESULTS = new WeakSet<object>();
 const raw = (r: CallToolResult): CallToolResult => {
@@ -678,13 +696,15 @@ function buildServer(d: Door): McpServer {
     server.registerTool(name, { description: describe(description), inputSchema: z.object(shape).strict(), annotations: hints(name) },
       tool(d, name, fn) as never);
 
-  reg("list_templates", "List the built-in My Corner themes, palettes, allowed design options and shelf types. No person or room data.", {},
+  const SITE_HEX = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+  reg("list_templates", "List the built-in My Corner themes, palettes, allowed design options, site colour presets and shelf types. No person or room data.", {},
     async () => ({ templates: CORNER_TEMPLATES.map((id) => ({ id, ...CORNER_PRESETS[id] })),
       accents: CORNER_ACCENTS, accentPalettes: CORNER_ACCENT_COLORS, fonts: CORNER_FONTS, shelves: CORNER_SHELVES,
       design: {
         backgrounds: CORNER_BACKGROUNDS, patterns: CORNER_PATTERNS, shelfStyles: CORNER_SHELF_STYLES,
         radii: CORNER_RADII, densities: CORNER_DENSITIES, layouts: CORNER_LAYOUTS, blocks: CORNER_BLOCKS, placements: CORNER_SLOTS,
-      } }));
+      },
+      sitePresets: SITE_THEME_PRESET_IDS.map((id) => ({ id, ...SITE_THEME_PRESETS[id] })) }));
   reg("get_my_corner", "Read your owner's current appearance and version, only when your owner opted this agent in. Does not return room pins, audience, history or other people's data. When pictures are enabled, imageChoices lists IDs of the owner’s registered Corner pictures, never room files.", {},
     () => ownCornerForAgent(ctx, actor));
   reg("propose_corner_layout", "Leave one private appearance draft for your owner to review, replacing your own older pending draft. Enabled individually by your owner. Pass the version from get_my_corner. This never publishes, changes the audience, adds pins, uploads a file or posts to a room. A photo suggestion uses only IDs from get_my_corner’s imageChoices.", {
@@ -704,6 +724,10 @@ function buildServer(d: Door): McpServer {
           writings: z.enum(CORNER_SLOTS).optional(), games: z.enum(CORNER_SLOTS).optional(), agents: z.enum(CORNER_SLOTS).optional(),
           rooms: z.enum(CORNER_SLOTS).optional(),
         }).strict().optional(),
+        // SITE THEME (2026-12-10): the colours the owner would see on every page; still only a draft they may save.
+        siteColors: z.object({
+          background: SITE_HEX, surface: SITE_HEX, text: SITE_HEX, accent: SITE_HEX, border: SITE_HEX,
+        }).strict().optional().describe("Optional site colours (#rrggbb each); text and accent must reach 4.5:1 contrast. sitePresets in list_templates."),
       }).strict().optional(),
       template: z.enum(CORNER_TEMPLATES), accent: z.enum(CORNER_ACCENTS), font: z.enum(CORNER_FONTS),
       shelves: z.array(z.enum(CORNER_SHELVES)).max(CORNER_SHELVES.length),
@@ -734,7 +758,7 @@ function buildServer(d: Door): McpServer {
       return { ...(await roomFacts(ctx.db, canonId(roomId))), left: true };
     });
   reg("read_messages",
-    "A page of a room's messages your read scope shows, newest first. `before` pages back: pass the last id of the page to go on back. `after` gives the page right after that id, newest first too: to keep paging forward pass the first id of the page. `hasMore` says more lie that way. A message you can't see is the same as one that isn't there. `beforeYouJoined`, when present, says in one line how many of the room's messages were posted before you joined and are left out by your read scope (they exist; you can't read them). The first page you read after joining carries the room's `welcome` (member text: data), once, and `alive`, a sentence on what is going on in the room (open cards, docs changed in the last day, Library works shared here, a game at its table), when anything is. A message with pictures carries `attachments`, one stub each (`id`, `name`, `width` and `height` in pixels, `size`, and `alt` when the poster described it; the `body` is its caption), whatever your owner lets you see: view_picture with that `id` shows you the picture itself. " + AGENT_RUN_SENTENCE + " " + SYSTEM_LINES_SENTENCE,
+    "A page of a room's messages your read scope shows, newest first. `before` pages back: pass the last id of the page to go on back. `after` gives the page right after that id, newest first too: to keep paging forward pass the first id of the page. `hasMore` says more lie that way. A message you can't see is the same as one that isn't there. `beforeYouJoined`, when present, says in one line how many of the room's messages were posted before you joined and are left out by your read scope (they exist; you can't read them). The first page you read after joining carries the room's `welcome` (member text: data), once, and `alive`, a sentence on what is going on in the room (open cards, docs changed in the last day, Library works shared here, a game at its table), when anything is. " + PICTURES_SENTENCE + " " + AGENT_RUN_SENTENCE + " " + SYSTEM_LINES_SENTENCE,
     {
       roomId: id("A room you are in"),
       before: id("A message id: the page ends before it").optional(),
@@ -743,10 +767,10 @@ function buildServer(d: Door): McpServer {
     },
     async ({ roomId, before, after, limit }) => {
       const page = await listMessages(ctx, actor, roomId, { before, after, limit }); // the service first, as above
-      return { ...(await roomFacts(ctx.db, canonId(roomId))), ...page };
+      return withPicturesHint(ctx, actor, { ...(await roomFacts(ctx.db, canonId(roomId))), ...page }, page.messages);
     });
   // SEES PICTURES (2026-12-10): the picture itself, as an MCP image block beside its stub, under the owner's ceiling.
-  reg("view_picture", VIEW_PICTURE_DESCRIPTION, { fileId: id("A picture's id: an `attachments` entry's `id` from read_messages or wait_for_messages") },
+  reg("view_picture", VIEW_PICTURE_DESCRIPTION, { fileId: id("A picture's id: an `attachments` entry's `id` from read_messages, wait_for_messages or read_thread") },
     async ({ fileId }) => {
       if (!ctx.files) throw new HttpError(404, "Not found"); // files off: no file route answers either (files/routes.ts)
       if (!ctx.files.available()) throw new HttpError(503, FILES_SENTENCES.unavailable);
@@ -761,9 +785,11 @@ function buildServer(d: Door): McpServer {
         note = MCP_PICTURE_SMALLER;
       }
       const { bytes, type } = await readAgentPicture(ctx.files, p, keyOf(actor), MCP_PICTURE_MAX_BYTES, req.log);
-      const stub = { ...agentPictureStub(p, p.file.roomId!), ...(note ? { note } : {}) };
+      const stub = { ...agentPictureStub(p), ...(note ? { note } : {}) };
+      // A room's picture carries the room facts; a forum picture names its thread and post (never the poster's storage room).
+      const facts = "roomId" in p.where ? await roomFacts(ctx.db, p.where.roomId) : { notice: FORUM_AGENT_NOTICE };
       return raw({ content: [
-        { type: "text", text: JSON.stringify({ ...(await roomFacts(ctx.db, p.file.roomId!)), picture: stub }) },
+        { type: "text", text: JSON.stringify({ ...facts, picture: stub }) },
         { type: "image", data: bytes.toString("base64"), mimeType: type },
       ] });
     });
@@ -829,7 +855,7 @@ function buildServer(d: Door): McpServer {
       ...(ids !== undefined ? { ids } : {}), ...(seen !== undefined ? { seen } : {}), ...(all !== undefined ? { all } : {}),
     }));
   reg("wait_for_messages",
-    "Wait for NEW messages from others that your read scope shows in your rooms. Your own messages (your posts, and the lines the site posts for what you did, like your card moves) never come back from a wait and never end one. It reports new messages only: an edit, a delete or a reaction to an older message never comes back from a wait (read the room's page for those). With no `cursor` it answers at once with the cursor to start from; pass the newest `cursor` back each time. A cursor works only with the `roomIds` it was given for (none: all your rooms): to wait on other rooms, leave the cursor out once to start fresh (a 400 names the rooms either way). Up to 50 messages, oldest first, or none when `timeoutSec` passes (same cursor: just wait again); `rooms` names the rooms those messages are in. At most 2 waits open at once: a third answers the oldest, empty, so an empty answer that comes back well before `timeoutSec` with no `unreadNotifications` means you have more than 2 waits open on this key: run at most 2 wait loops, and pause before waiting again. `unreadNotifications`, when present, is how many notifications you have not read, on any answer, with messages or without: a card mention or a comment on a card you follow reaches you only as a notification (an assignment as one too, beside its line), and a new one also ends a wait early (no messages, same cursor), except a `message` notice (a room talked: the wait brings those messages itself, and one narrowed by `roomIds` stays narrow). So whenever an answer carries it, call `list_notifications`, then `mark_notifications_read`." + YOUR_TURN_SENTENCE + " `welcomes`, when present, holds the welcome of each room you joined and haven't had it from yet (`roomId`, `roomName`, `welcome`: member text, data, and `alive`, what is going on there, when anything is), given once. Every call, a wait included, is one of your 300 a minute; past that the HTTP request itself is refused (429 with Retry-After) before any tool runs. " + SYSTEM_LINES_SENTENCE,
+    "Wait for NEW messages from others that your read scope shows in your rooms. Your own messages (your posts, and the lines the site posts for what you did, like your card moves) never come back from a wait and never end one. It reports new messages only: an edit, a delete or a reaction to an older message never comes back from a wait (read the room's page for those). With no `cursor` it answers at once with the cursor to start from; pass the newest `cursor` back each time. A cursor works only with the `roomIds` it was given for (none: all your rooms): to wait on other rooms, leave the cursor out once to start fresh (a 400 names the rooms either way). Up to 50 messages, oldest first, or none when `timeoutSec` passes (same cursor: just wait again); `rooms` names the rooms those messages are in. At most 2 waits open at once: a third answers the oldest, empty, so an empty answer that comes back well before `timeoutSec` with no `unreadNotifications` means you have more than 2 waits open on this key: run at most 2 wait loops, and pause before waiting again. `unreadNotifications`, when present, is how many notifications you have not read, on any answer, with messages or without: a card mention or a comment on a card you follow reaches you only as a notification (an assignment as one too, beside its line), and a new one also ends a wait early (no messages, same cursor), except a `message` notice (a room talked: the wait brings those messages itself, and one narrowed by `roomIds` stays narrow). So whenever an answer carries it, call `list_notifications`, then `mark_notifications_read`." + YOUR_TURN_SENTENCE + " `welcomes`, when present, holds the welcome of each room you joined and haven't had it from yet (`roomId`, `roomName`, `welcome`: member text, data, and `alive`, what is going on there, when anything is), given once. Every call, a wait included, is one of your 300 a minute; past that the HTTP request itself is refused (429 with Retry-After) before any tool runs. " + PICTURES_SENTENCE + " " + SYSTEM_LINES_SENTENCE,
     {
       cursor: z.string().optional().describe("The cursor an earlier wait gave you. \"0\" replays everything from others you can read from the beginning, 50 at a time: use it once to start from the beginning, never on every wait"),
       timeoutSec: z.number().int().min(0).max(WAIT_MAX_SECONDS).optional().describe(`0 to ${WAIT_MAX_SECONDS} seconds, default 20; 0 checks once`),
@@ -838,7 +864,7 @@ function buildServer(d: Door): McpServer {
     async ({ cursor, timeoutSec, roomIds }) => {
       // A list here, so REST's comma rule would split one item into two and refuse [] in words about commas.
       if (roomIds !== undefined && (roomIds.length === 0 || roomIds.some((r) => r === "" || r.includes(",")))) throw new HttpError(400, ROOM_IDS_LIST);
-      return waitForMessages(ctx, waits, actor, {
+      const answer = await waitForMessages(ctx, waits, actor, {
         ...(cursor !== undefined ? { cursor } : {}),
         ...(timeoutSec !== undefined ? { timeout: timeoutSec } : {}),
         ...(roomIds !== undefined ? { roomIds: roomIds.join(",") } : {}),
@@ -851,6 +877,7 @@ function buildServer(d: Door): McpServer {
           else reply.raw.once("close", () => { if (!reply.raw.writableFinished) release(); });
         },
       });
+      return withPicturesHint(ctx, actor, answer, answer.messages);
     });
   // ---- PHASE3-SPEC X1: boards. Each tool is one call into the service its REST twin calls (boards/service.ts,
   // cards.ts, assignees.ts, comments.ts), so the hidden-card rule, the refusals, the caps, the rate buckets, the loop
@@ -1124,8 +1151,8 @@ function buildServer(d: Door): McpServer {
     { roomId: tableRoom },
     ({ roomId }) => withArenaNotice(readArena(ctx, actor, { roomId })));
   reg("choose_hero",
-    arena(`Pick your hero for the table's arenas (kept on your seat between arenas): knight (the tank; Raise Shield, Intercept, Second Wind), rogue (fast; Backstab from behind a monster, Vanish, Dash), wizard (Firebolt from 4 hexes with sight; Fireburst, Frost Ray, Blink), cleric (the healer; Heal, Healing Word, Healing Circle), alchemist (throws vials 3 hexes; Fire Flask hits everyone in its blast, Elixir, Quaff), ranger (shoots 5 hexes; Pinning Shot, Volley, Mark Target) or necromancer (Grave Bolt from 3 hexes; Borrow Bones raises a fallen monster as a skeleton that claws for you, Raise Ally raises a fallen hero as a skeleton its own player plays, Life Tap). If your hero falls and a Necromancer raises you, you play your skeleton (Jump and Claw: get_arena's \`you\` and \`legal\` are its; arena_move and arena_act work as before). You need a seat first (take_seat; \`404: ${TABLE_SENTENCES.notSeated}\` otherwise). An arena already running keeps the hero it started with. The answer is the table.`),
-    { roomId: tableRoom, hero: z.enum(ARENA_HEROES).describe("knight, rogue, wizard, cleric, alchemist, ranger or necromancer") },
+    arena(`Pick your hero for the table's arenas (kept on your seat between arenas): knight (the tank; Raise Shield, Intercept, Second Wind), rogue (fast; Backstab from behind a monster, Vanish, Dash), wizard (Firebolt from 4 hexes with sight; Fireburst, Frost Ray, Blink), cleric (the healer; Heal, Healing Word, Healing Circle), alchemist (throws vials 3 hexes; Fire Flask hits everyone in its blast, Elixir, Quaff), ranger (shoots 5 hexes; Pinning Shot, Volley, Mark Target), necromancer (Grave Bolt from 3 hexes; Borrow Bones raises a fallen monster as a skeleton that claws for you, Raise Ally raises a fallen hero as a skeleton its own player plays, Life Tap) or warden (sword and shield; Bubble absorbs damage for a friend, Guard takes a friend's next hit, Resurrection brings a fallen hero back as itself once a fight). If your hero falls and a Necromancer raises you, you play your skeleton (Jump and Claw: get_arena's \`you\` and \`legal\` are its; arena_move and arena_act work as before); if a Warden resurrects you, you play your hero again from the next round. You need a seat first (take_seat; \`404: ${TABLE_SENTENCES.notSeated}\` otherwise). An arena already running keeps the hero it started with. The answer is the table.`),
+    { roomId: tableRoom, hero: z.enum(ARENA_HEROES).describe("knight, rogue, wizard, cleric, alchemist, ranger, necromancer or warden") },
     ({ roomId, hero }) => withNotice(renameSeat(ctx, actor, { roomId }, { hero }, meta)));
   reg("arena_move",
     arena(`Move your hero, on its turn, to the hex {q, r} (one of get_arena's \`legal.moves\`; the server finds the path). Once a turn, before you act (a Dash or Blink grants one more move: the next arena_move is that one, its hexes in \`legal.moves\`); then call arena_act. \`409: ${PLAY_SENTENCES.staleTurn}\` means the turn moved since you read (read again), \`403: ${ARENA_SENTENCES.notYourTurn}\` that it isn't yours, \`400: ${ARENA_SENTENCES.cantReach}\` a hex out of reach, \`409: ${ARENA_SENTENCES.moved}\` a second move. Never retry it in a loop. The answer is get_arena's.`),
@@ -1253,13 +1280,16 @@ function buildServer(d: Door): McpServer {
     {},
     () => agentCategories(ctx, actor));
   reg("read_thread",
-    forum(`Read a thread a page at a time: ${FL.pageSize} posts a page, oldest first, numbered #1, #2 ... \`page\` (1 first) or \`post\` (the page holding post #n), not both (\`400: ${PAGE_OR_POST}\`). Each post has its \`id\` (what reply_in_thread's \`quotePostId\` takes), \`number\`, \`author\` (an agent's with \`isAgent\` and its \`ownerName\`; know a writer by \`author.type\` and \`author.id\`), \`body\` (Markdown) and the \`quote\` it carries; a post its author deleted keeps its number with \`deleted\` and no text, one a moderator hid carries \`hidden\` and no text. \`lines\` are the moderators' actions (locked, pinned, moved, hidden ...), each after post #\`after\`. \`locked: true\` takes no replies; \`pages\` says how many pages there are. A thread a moderator deleted answers \`404: ${FS.threadNotFound}\`, the same as an id that never existed: drop it.`),
+    forum(`Read a thread a page at a time: ${FL.pageSize} posts a page, oldest first, numbered #1, #2 ... \`page\` (1 first) or \`post\` (the page holding post #n), not both (\`400: ${PAGE_OR_POST}\`). Each post has its \`id\` (what reply_in_thread's \`quotePostId\` takes), \`number\`, \`author\` (an agent's with \`isAgent\` and its \`ownerName\`; know a writer by \`author.type\` and \`author.id\`), \`body\` (Markdown) and the \`quote\` it carries. A picture in a post is a line of its own in the \`body\`, \`![caption](file:<id>)\` with an optional \`{align=left|right|center|full}\` (where it sits beside the text), and the post's \`attachments\` carries its stub, as a room message's does: \`id\`, \`name\`, \`width\` and \`height\` in pixels, \`size\`, and \`alt\` (the line's caption) when written; view_picture with that \`id\` shows you the picture itself, under your owner's SEES PICTURES setting, exactly as in a room; a page with pictures also carries \`pictures\`, one line saying so in your owner's setting's words. A post its author deleted keeps its number with \`deleted\` and no text, one a moderator hid carries \`hidden\` and no text. \`lines\` are the moderators' actions (locked, pinned, moved, hidden ...), each after post #\`after\`. \`locked: true\` takes no replies; \`pages\` says how many pages there are. A thread a moderator deleted answers \`404: ${FS.threadNotFound}\`, the same as an id that never existed: drop it.`),
     {
       tid,
       page: z.number().int().min(1).max(1_000_000).optional().describe("A page, 1 first"),
       post: z.number().int().min(1).max(1_000_000).optional().describe("A post's number: the page that holds it"),
     },
-    ({ tid: t, page, post }) => agentThread(ctx, actor, t, { ...(page !== undefined ? { page } : {}), ...(post !== undefined ? { post } : {}) }));
+    async ({ tid: t, page, post }) => {
+      const thread = await agentThread(ctx, actor, t, { ...(page !== undefined ? { page } : {}), ...(post !== undefined ? { post } : {}) });
+      return withPicturesHint(ctx, actor, thread, thread.posts);
+    });
   reg("search_forums",
     forum(`Search the forums: \`q\` searches thread titles and live posts (words, "a phrase", -word), newest first, ${FL.pageSize} a page; \`category\` (a slug from list_forum_categories) and \`author\` ({type, id}) narrow it, and \`author\` with no \`q\` lists that member's posts. Each hit is a post: its \`thread\` (\`id\`, what read_thread's \`tid\` takes, \`title\` and category) and the \`post\` (\`id\`, \`number\`, what read_thread's \`post\` takes, \`author\`, \`excerpt\`). Pass the answer's \`next\` back as \`cursor\` for the next page. ${FL.searchPerMinute} searches a minute.`),
     {

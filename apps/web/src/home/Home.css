@@ -114,9 +114,9 @@
 .loadscreen-art { display: block; height: auto; max-width: 100%; max-height: 100%; object-fit: contain;
   width: min(100%, calc((100vh - max(120px, 22vh) - 38px) * var(--ar) + 6px));
   width: min(100%, calc((100cqh - 6px) * var(--ar) + 6px)); image-rendering: pixelated;
-  border: var(--bar) solid var(--line); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--line); background: #14183a; }
+  border: var(--bar) solid var(--line); box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--line); background: var(--navy); }
 .loadscreen-card { position: absolute; left: 50%; bottom: max(24px, 8vh); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 12px;
-  width: max-content; max-width: calc(100vw - 32px); padding: 14px 18px; background: rgba(20, 24, 58, .82); border: var(--bar) solid var(--cream);
+  width: max-content; max-width: calc(100vw - 32px); padding: 14px 18px; background: color-mix(in srgb, var(--navy) 82%, transparent); border: var(--bar) solid var(--cream);
   box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--line); }
 .loadscreen-title { margin: 0; font-size: 16px; color: var(--accent); text-align: center; }
 .loadscreen-hint { margin: 0; font-size: 8px; color: var(--dim); }

@@ -43,7 +43,7 @@ export {
 export { ARENA_LIMITS, ARENA_MONSTERS, ARENA_SUMMONS, UNIT_STATS, isHeroKind, type ArenaUnitKind, type MonsterKind, type SummonKind, type UnitStats } from "./units.js";
 export { ARENA_SENTENCES } from "./sentences.js";
 export {
-  ARENA_STATUSES, FACING_WORDS, backHex, cloneArena, currentUnit, isActive, isSurvivor, mapOf, statsOf, unitHex, type ArenaSummon,
+  ARENA_STATUSES, FACING_WORDS, backHex, cloneArena, currentUnit, isActive, isNpc, isSurvivor, mapOf, npcLabel, statsOf, unitHex, type ArenaSummon,
   type ArenaEffect, type ArenaHeroInput, type ArenaReason, type ArenaSide, type ArenaState, type ArenaStatus,
   type ArenaUnit, type Draw,
 } from "./state.js";
@@ -57,6 +57,10 @@ export {
 } from "./hero-turn.js";
 export { legalFor, type ArenaAbilityOption, type ArenaLegal, type ArenaMoveOption } from "./legal.js";
 export { engineApi, playBotTurn } from "./engine-api.js";
+// 2026-12-10: NPC heroes (the owner's "choose a party of NPCs to play with you"), played by the same bots.
+export {
+  NPC_FILL, NPC_LIMITS, driveNpcs, isNpcPick, npcHeroes, npcParty, npcRole, npcRoom, npcsAgain, type NpcDrive, type NpcPick, type NpcRole,
+} from "./npc.js";
 export {
   arenaView, stateOfView, type ArenaActRequest, type ArenaMoveRequest, type ArenaRead, type ArenaStartRequest,
   type ArenaView,

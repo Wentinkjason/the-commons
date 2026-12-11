@@ -57,6 +57,24 @@ export interface ArenaUnit {
    * end-of-game tally. Absent on every unit before.
    */
   summon?: ArenaSummon;
+  /**
+   * 2026-12-10 (the Warden's Resurrection, card #12): a fallen hero brought back as itself, by this unit number. A body
+   * comes back once: a hero resurrected before is never raised as a skeleton nor resurrected again, and a hero a
+   * Necromancer raised is never resurrected (arena-classes.ts raisedBefore). Absent on every unit before.
+   */
+  resurrected?: number;
+  /**
+   * Resurrected this round: standing (monsters target it, it blocks its hex), but its turns come back from the next
+   * round (nextTurn skips it, and clears this when the round turns).
+   */
+  waking?: true;
+  /**
+   * 2026-12-10 (the owner: "At the very least you should be able to choose a party of NPCs to play with you"): a hero the
+   * SERVER plays with its class's bot (npc.ts driveNpcs), never a person or an agent: no `member`, no seat, no key, no
+   * notice. Labelled NPC wherever a unit is named (words.ts unitWords, the text board, the web). A risen skeleton raised
+   * from an NPC is one too (turns.ts summon). Absent on every unit before.
+   */
+  npc?: true;
 }
 
 /**
@@ -109,6 +127,8 @@ export interface ArenaEffect {
   turns?: number;
   /** Card #24: put on its holder during the holder's own turn, which doesn't count (gone once that turn ends). */
   fresh?: true;
+  /** 2026-12-10, an effect that absorbs damage (the Warden's Bubble): the damage it can still take; gone at 0. */
+  pool?: number;
 }
 
 export interface ArenaState {
@@ -141,7 +161,8 @@ export interface ArenaState {
 /** A whole number from 0 to n - 1. */
 export type Draw = (n: number) => number;
 
-export interface ArenaHeroInput { kind: HeroKind; name: string; member?: SeatMember }
+/** A hero for startArena: a seat's (with its member), or (2026-12-10) an NPC the server plays (`npc`, no member). */
+export interface ArenaHeroInput { kind: HeroKind; name: string; member?: SeatMember; npc?: boolean }
 
 export const cloneArena = (s: ArenaState): ArenaState => JSON.parse(JSON.stringify(s)) as ArenaState;
 export const statsOf = (u: Pick<ArenaUnit, "kind">): UnitStats => UNIT_STATS[u.kind];
@@ -151,5 +172,12 @@ export const isActive = (u: ArenaUnit): boolean => !u.down && !u.out;
 /** A real hero still standing (2026-12-09): active, on the heroes' side, and not a summoned unit. Keeps the match alive. */
 export const isSurvivor = (u: ArenaUnit): boolean => u.side === "hero" && !u.summon && isActive(u);
 export const mapOf = (s: Pick<ArenaState, "map">): ArenaMap => ARENA_MAPS[s.map];
+/** 2026-12-10: a hero the server plays (an NPC; npc.ts driveNpcs). */
+export const isNpc = (u: Pick<ArenaUnit, "side" | "npc"> | undefined): boolean => !!u && u.side === "hero" && !!u.npc;
+/**
+ * An NPC's name wherever a unit is named (the lines, the text board, the web): "NPC Knight", "NPC Knight 2"; a fallen
+ * NPC's risen skeleton "NPC Knight's skeleton". The name is the site's (the class's), never member text.
+ */
+export const npcLabel = (u: Pick<ArenaUnit, "name" | "summon">): string => `NPC ${u.name}${u.summon ? "'s skeleton" : ""}`;
 /** The unit whose turn it is (while playing). */
 export const currentUnit = (s: ArenaState): number | undefined => (s.status === "playing" ? s.order[s.at] : undefined);

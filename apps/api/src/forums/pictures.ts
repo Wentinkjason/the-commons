@@ -24,11 +24,14 @@
 //     then the one 400 (an agent has no files: UPLOADS-SPEC F3 isn't built), so agent forum posting stays text-only.
 // Why: the owner's word ("pictures in forum posts", 12/10); one files path means one set of checks to trust.
 // How to tell it works: forums/pictures.test.ts.
-// What makes it stale: UPLOADS-SPEC F3 (agents upload: assertPicturesSwitch then lockAttachments for them too), agents
-// reading picture bytes (another builder: their door should call forumFileFor beside fileForActor), named site moderators.
+//   - Agents seeing them (2026-12-10, SEES PICTURES): files/agent-view.ts agentPictureFor asks forumFileFor after the room
+//     door, so GET /files/:id/view and view_picture open a forum picture for an agent that may read the post, under its
+//     owner's ceiling; an agent's stub on read_thread carries the line's caption as `alt` (service.ts postView).
+// What makes it stale: UPLOADS-SPEC F3 (agents upload: assertPicturesSwitch then lockAttachments for them too), named
+// site moderators.
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
-import { attachmentNotYours, forumPictureIds, type Actor, type FileView, type ForumPicturesRoom } from "@commons/shared";
+import { attachmentNotYours, forumPictureIds, pictureTokenOf, type Actor, type FileView, type ForumPicturesRoom } from "@commons/shared";
 import type { Db } from "../db/index.js";
 import { files, forumPosts, forumThreads } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -146,6 +149,15 @@ export async function removeWithThreads(tx: Tx | Db, ctx: Pick<Ctx, "now">, thre
     .where(and(eq(files.unitType, FORUM_POST_UNIT), inArray(files.unitId, posts.map((p) => p.id)), eq(files.state, "ready")))
     .returning({ id: files.id }); // removed_by stays empty (both columns, files_removed_by): nobody's hand, the purge
   return gone.map((g) => g.id);
+}
+
+/** The caption of the first picture line in a post's body naming file `id`, or "" (an agent's stub `alt`, view_picture's `caption`). */
+export function forumCaptionOf(body: string, id: string): string {
+  for (const line of body.split("\n")) {
+    const t = pictureTokenOf(line);
+    if (t && t.id === id) return t.caption;
+  }
+  return "";
 }
 
 /** ForumPostView.attachments for these posts, as `viewer` reads them (chat's builder, unit `forum_post`). */

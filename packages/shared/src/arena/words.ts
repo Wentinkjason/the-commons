@@ -4,7 +4,7 @@ import type { SeatMember } from "../play.js";
 import { ARENA_EFFECTS, abilityName } from "../arena-classes.js";
 import type { Hex } from "./hex.js";
 import { ARENA_LIMITS, UNIT_STATS } from "./units.js";
-import type { ArenaSide, ArenaState, ArenaUnit } from "./state.js";
+import { npcLabel, type ArenaSide, type ArenaState, type ArenaUnit } from "./state.js";
 import type { ArenaLogEntry } from "./events.js";
 
 // ---------------------------------------------------------------- words
@@ -26,6 +26,7 @@ export const hexText = (h: Hex) => `(${h.q},${h.r})`;
 const plainName = (s: Pick<ArenaState, "units">, i: number): string => {
   const u = s.units[i];
   if (!u) return `unit ${i}`;
+  if (u.side === "hero" && u.npc) return npcLabel(u); // 2026-12-10: an NPC says so, wherever it is named
   return u.side === "hero" && !siteNamed(u) ? nameInLine(u.name) || `unit ${i}` : u.name;
 };
 /** A summon nobody plays (Borrow Bones' skeleton) carries the site's name ("Skeleton"), never member text. */
@@ -33,7 +34,7 @@ const siteNamed = (u: { summon?: unknown; member?: unknown }) => !!u.summon && !
 export const unitText = (s: Pick<ArenaState, "units">, i: number) => `${unitLetter(s, i)} ${plainName(s, i)}`;
 
 /** What a reader needs of a unit to name it: an ArenaUnit, or ArenaView.units' entry. */
-export type ArenaUnitNaming = Pick<ArenaUnit, "name" | "kind" | "side"> & Partial<Pick<ArenaUnit, "summon" | "member">>;
+export type ArenaUnitNaming = Pick<ArenaUnit, "name" | "kind" | "side"> & Partial<Pick<ArenaUnit, "summon" | "member" | "npc">>;
 
 /** The longest a hero's name runs in the arena's words (TABLE_LIMITS.characterNameMax: no seat takes a longer one). */
 export const ARENA_NAME_MAX = 40;
@@ -64,6 +65,8 @@ export function unitWords(units: readonly ArenaUnitNaming[] | undefined, i: numb
   if (i === undefined) return "a unit";
   const u = units?.[i];
   if (!u) return `unit ${i}`;
+  // 2026-12-10: an NPC in the site's words, unquoted (its name is its class's, never member text): `NPC Knight`.
+  if (u.side === "hero" && u.npc) return npcLabel(u);
   if (u.side !== "hero" || siteNamed(u)) return u.name;
   const name = nameInLine(u.name);
   return `${name ? `"${name}"` : `unit ${i}`} (${UNIT_STATS[u.kind]?.name ?? u.kind})`;
@@ -74,11 +77,13 @@ export function unitWords(units: readonly ArenaUnitNaming[] | undefined, i: numb
  * never member text). A read-time fact on a roll line's copy (`system.actor`, from the line's own arena), never stored:
  * a roll is in the site's voice for an agent, and this is how it still tells a person's act from a monster's.
  */
-export interface ArenaRollActor { side: ArenaSide; member?: SeatMember }
-export function rollActor(units: readonly Pick<ArenaUnit, "side" | "member">[] | undefined, i: number | undefined): ArenaRollActor | undefined {
+/** 2026-12-10: `npc` on an NPC's roll (a hero the server plays: never a member). */
+export interface ArenaRollActor { side: ArenaSide; member?: SeatMember; npc?: true }
+export function rollActor(units: readonly Pick<ArenaUnit, "side" | "member" | "npc">[] | undefined, i: number | undefined): ArenaRollActor | undefined {
   const u = i === undefined ? undefined : units?.[i];
   if (!u) return undefined;
   if (u.side !== "hero") return { side: "monster" };
+  if (u.npc) return { side: "hero", npc: true };
   return { side: "hero", ...(u.member ? { member: { type: u.member.type, id: u.member.id } } : {}) };
 }
 
@@ -100,6 +105,11 @@ export interface ArenaRollFacts {
   ability?: string;
   /** Raise Shield's d20 (11+ blocks), when the target's shield rolled. */
   block?: number;
+  /**
+   * 2026-12-10, the Warden's Bubble: the part of the hit a bubble took (a log entry's; a line has none, and a hit that
+   * left its target standing with less than it carried can only have been a bubble's, so its words say so too).
+   */
+  absorbed?: number;
 }
 
 /**
@@ -135,8 +145,10 @@ export function arenaRollWords(r: ArenaRollFacts, units?: readonly ArenaUnitNami
   if (r.outcome !== "hit" && r.outcome !== "crit") return `${head}, miss`;
   const word = r.outcome === "crit" ? "critical hit" : "hit";
   const shield = r.block !== undefined ? ` (shield roll ${r.block}: not blocked)` : "";
-  if (hp > 0) return `${head}, ${word} for ${amount}${shield}`;
   const damage = r.damage ?? amount;
+  const bubbled = r.absorbed ?? (hp > 0 && damage > amount ? damage - amount : 0);
+  if (bubbled > 0) return `${head}, ${word} for ${damage}${shield}, the bubble took ${bubbled}${hp > 0 ? `, ${amount} got through` : ` (down)`}`;
+  if (hp > 0) return `${head}, ${word} for ${amount}${shield}`;
   return damage > amount ? `${head}, ${word} for ${damage} (it had ${amount}: down)` : `${head}, ${word} for ${amount} (down)`;
 }
 
@@ -190,6 +202,7 @@ export function logWords(s: Pick<ArenaState, "units">, e: ArenaLogEntry): string
     case "move": return e.how === "shove" ? `${name(e.unit)} was shoved ${hexText(e.from)} to ${hexText(e.to)}.`
       : `${name(e.unit)} ${e.how === "dash" ? "dashed" : e.how === "blink" ? "blinked" : s.units[e.unit]?.kind === "risen" ? "jumped" : "moved"} ${hexText(e.from)} to ${hexText(e.to)}.`;
     case "summon": return `${name(e.by)} used ${abilityName(e.ability)} on ${name(e.of)}: ${name(e.unit)} rises at ${hexText(e.at)}.`;
+    case "rise": return `${name(e.by)} used ${abilityName(e.ability)} on ${name(e.unit)}: it stands again with ${e.hp} HP (its turns from the next round).`;
     case "attack": return `${arenaRollWords(e, s.units)}${e.meant !== undefined ? ` (meant for ${name(e.meant)}: guarded)` : ""}.`;
     case "swap": return `${name(e.unit)} used ${abilityName(e.ability)}: swapped places with ${name(e.other)} (${hexText(e.from)} and ${hexText(e.to)}).`;
     case "ability": return `${name(e.unit)} used ${abilityName(e.ability)}${e.target !== undefined ? ` on ${name(e.target)}` : ""}.`;

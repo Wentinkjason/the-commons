@@ -8,6 +8,7 @@ import { currentUnit, type ArenaReason, type ArenaState, type ArenaStatus, type 
 import type { ArenaLogEntry } from "./events.js";
 import type { ArenaLegal } from "./legal.js";
 import type { ArenaAction } from "./hero-turn.js";
+import type { NpcPick } from "./npc.js";
 
 // ---------------------------------------------------------------- the view
 
@@ -42,8 +43,12 @@ export interface ArenaRead {
   yourTurn: boolean;
 }
 
-/** POST /tables/:tid/arena (START): `map`, one of ARENA_MAP_KEYS; left out, the Flooded Hall (2026-12-05). */
-export interface ArenaStartRequest { map?: ArenaMapKey }
+/**
+ * POST /tables/:tid/arena (START): `map`, one of ARENA_MAP_KEYS; left out, the Flooded Hall (2026-12-05). `npcs`
+ * (2026-12-10): the NPC heroes beside the seated ones, one entry a seat (a class, or "auto" for a balanced pick), or
+ * "fill" (every empty seat auto, up to ARENA_LIMITS.heroesMax); left out, the last arena's NPCs (npc.ts npcsAgain).
+ */
+export interface ArenaStartRequest { map?: ArenaMapKey; npcs?: NpcPick[] | "fill" }
 /** POST /tables/:tid/arena/move. */
 export interface ArenaMoveRequest { to: Hex; expectTurn: number }
 /** POST /tables/:tid/arena/act. */

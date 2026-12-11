@@ -60,7 +60,7 @@ export function strike(s: ArenaState, attacker: number, target: number, draw: Dr
       && (u.effects ?? []).some((e) => ARENA_EFFECTS[e.kind]?.guards) && hexDistance(unitHex(u), unitHex(s.units[target])) === 1);
     if (g >= 0) { meant = target; target = g; }
   }
-  const t = s.units[target];
+  let t = s.units[target];
   const st = statsOf(a);
   // Backstab: from the hex behind the target (read before the attacker turns to face it).
   const back = backHex(t);
@@ -80,9 +80,32 @@ export function strike(s: ArenaState, attacker: number, target: number, draw: Dr
   }
   let amount = 0;
   let damage = 0;
+  let absorbed = 0;
   if (outcome === "hit" || outcome === "crit") {
     damage = ((o.damage ?? st.damage) + (o.plusDamage ?? 0) + (behind ? st.backstab! : 0) + effectSum(a, "damageBy")) * (outcome === "crit" ? 2 : 1);
-    amount = Math.min(t.hp, damage); // the target takes no more than it has
+    // 2026-12-10, the Warden's Guard: the first hit from the other side on a guarded hero lands on its guard instead (the
+    // roll was against the guarded hero; the damage, the bubble and the down are the guard's). One hit, then it is gone.
+    if (a.side !== t.side) {
+      const g = (t.effects ?? []).find((e) => ARENA_EFFECTS[e.kind]?.takesHitFor && e.by !== target && isActive(s.units[e.by]));
+      if (g) {
+        t.effects = (t.effects ?? []).filter((e) => e !== g);
+        if (!t.effects.length) delete t.effects;
+        meant = target;
+        target = g.by;
+        t = s.units[target];
+      }
+    }
+    // 2026-12-10, the Warden's Bubble: an absorbing effect on the target takes the damage first, from its pool.
+    const bubble = (t.effects ?? []).find((e) => ARENA_EFFECTS[e.kind]?.absorbs && (e.pool ?? 0) > 0);
+    if (bubble) {
+      absorbed = Math.min(bubble.pool!, damage);
+      bubble.pool! -= absorbed;
+      if (bubble.pool! <= 0) {
+        t.effects = (t.effects ?? []).filter((e) => e !== bubble);
+        if (!t.effects.length) delete t.effects;
+      }
+    }
+    amount = Math.min(t.hp, damage - absorbed); // the target takes no more than it has
   }
   t.hp -= amount;
   const foe = a.side !== t.side;
@@ -95,6 +118,7 @@ export function strike(s: ArenaState, attacker: number, target: number, draw: Dr
     t: "attack", unit: attacker, target, face, mod, versus, outcome, amount, hp: t.hp, ...(outcome === "hit" || outcome === "crit" ? { damage } : {}),
     ...(o.ability ? { ability: o.ability } : {}), ...(meant !== undefined ? { meant } : {}),
     action: o.ability ? actionId(o.ability) : attackActionOf(a), ...(block !== undefined ? { block } : {}), ...(behind ? { behind: true } : {}),
+    ...(absorbed ? { absorbed } : {}),
   });
   const down = t.hp <= 0;
   if (down) {
@@ -135,6 +159,20 @@ export function creditOf(s: ArenaState, unit: number): number {
   const m = s.units[unit].summon;
   if (!m) return unit;
   return m.control === "player" ? m.of : m.by;
+}
+
+/**
+ * 2026-12-10, the Warden's Resurrection (card #12): a fallen hero stands again as itself on its own hex with `hp`. Its
+ * cooldowns and spent uses stay as they were; it is marked `resurrected` (a body comes back once) and `waking` (its turns
+ * come back from the next round: nextTurn). One `rise` entry. The ability's rule checks the target first.
+ */
+export function resurrect(s: ArenaState, unit: number, by: number, ability: string, hp: number): void {
+  const u = s.units[unit];
+  delete u.down;
+  u.hp = Math.max(1, Math.min(hp, statsOf(u).hp));
+  u.resurrected = by;
+  u.waking = true;
+  log(s, { t: "rise", unit, by, ability, action: actionId(ability), hp: u.hp });
 }
 
 /** A summon falls apart (2026-12-09): down without a blow, logged as a crumble. */

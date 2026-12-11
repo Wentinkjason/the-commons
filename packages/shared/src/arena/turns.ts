@@ -37,7 +37,9 @@ export function startArena(heroes: readonly ArenaHeroInput[], draw: Draw, mapKey
   const tally = { dealt: 0, felled: 0, healed: 0 };
   const units: ArenaUnit[] = [
     ...heroes.map((h, i): ArenaUnit => ({
-      kind: h.kind, side: "hero", name: h.name, ...(h.member ? { member: { type: h.member.type, id: h.member.id } } : {}),
+      kind: h.kind, side: "hero", name: h.name,
+      // 2026-12-10: an NPC has no member, ever (it is never a person's or an agent's).
+      ...(h.npc ? { npc: true as const } : h.member ? { member: { type: h.member.type, id: h.member.id } } : {}),
       ...map.heroSpawns[i], hp: UNIT_STATS[h.kind].hp, ...tally,
     })),
     ...roster.map((k, i): ArenaUnit => ({ kind: k, side: "monster", name: names[i], ...map.monsterSpawns[i], hp: UNIT_STATS[k].hp, ...tally, facing: 1 })),
@@ -104,6 +106,8 @@ export function summon(s: ArenaState, spec: SummonSpec): number {
   const unit: ArenaUnit = {
     kind: spec.kind, side: caster.side, name: spec.name ?? (same ? `${st.name} ${same + 1}` : st.name),
     ...(spec.member ? { member: { type: spec.member.type, id: spec.member.id } } : {}),
+    // 2026-12-10: a fallen NPC's risen skeleton is the server's to play too (npc.ts driveNpcs).
+    ...(from.npc && spec.control === "player" && !spec.member ? { npc: true as const } : {}),
     q: from.q, r: from.r, hp: st.hp, dealt: 0, felled: 0, healed: 0,
     ...(from.facing !== undefined ? { facing: from.facing } : {}),
     summon: {
@@ -183,6 +187,8 @@ export function nextTurn(s: ArenaState): void {
         s.order.splice(k, 1);
         s.order.splice(home, 0, i);
       });
+      // 2026-12-10: a hero resurrected last round has its turns back from this one.
+      for (const u of s.units) delete u.waking;
       if (s.round > ARENA_LIMITS.roundLimit) {
         s.round = ARENA_LIMITS.roundLimit;
         finish(s, "lost", "time");
@@ -191,7 +197,8 @@ export function nextTurn(s: ArenaState): void {
       }
       log(s, { t: "round" });
     }
-    if (isActive(s.units[s.order[s.at]])) break;
+    const u = s.units[s.order[s.at]];
+    if (isActive(u) && !u.waking) break; // a hero resurrected this round waits for the next
   }
   s.moved = false;
   s.turns += 1;

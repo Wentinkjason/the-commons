@@ -15,7 +15,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
-  ARENA_MAP_KEYS, ARENA_MAPS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, PLAY_SENTENCES, TABLE_SENTENCES as S,
+  ARENA_MAP_KEYS, ARENA_MAPS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, PLAY_SENTENCES, TABLE_SENTENCES as S, UNIT_STATS,
   type ArenaRead, type MessagePage, type MessageView, type NotificationView, type ServerEvent, type TableView,
 } from "@commons/shared";
 import { buildApp } from "../app.js";
@@ -578,5 +578,48 @@ describe("the Necromancer: Raise Ally over REST, the raised player's skeleton ov
     // The raise said so in the room, named from the arena: Mara used Raise Ally on Bolt.
     const said = (await lines(s)).filter((m) => kindOf(m) === "arena.ability").map((m) => m.body);
     expect(said).toContain('"Mara" (Necromancer) uses Raise Ally on "Bolt" (Knight)');
+  });
+});
+
+// The Warden (2026-12-10, card #12; migration 0053_arena_warden widened table_seats.hero's CHECK): a seat takes it; the
+// act route refuses Resurrection on a living hero; Resurrection stands a fallen agent's hero up again, which the agent
+// plays over MCP from the next round. The rules: packages/shared arena-v2.test.ts "Warden".
+describe("the Warden: Resurrection over REST, the risen agent's hero over MCP the next round", () => {
+  it("a seat takes the warden; a living target is refused; a fallen agent's hero stands again and plays its next round", async () => {
+    const s = await tableScene(app);
+    await ok(s.o.req("POST", `tables/${s.tid}/seats`, { characterName: "Mara", hero: "warden" }), 201);
+    const agent = await agentAt(app, s.p, s.roomId);
+    expect((await bearer(agent.key, "POST", `tables/${s.tid}/seats`, { characterName: "Bolt", hero: "knight" })).statusCode).toBe(201);
+    dice(1, 20, 19, 1, 1, 1, 1, 1, 1);
+    await ok(s.o.req("POST", `tables/${s.tid}/arena`), 201);
+    // Set the board by hand: Mara (unit 0) and Bolt (unit 1) side by side on the Flooded Hall's row 6, Mara's turn first.
+    const [table] = await db.select().from(tables).where(eq(tables.shortId, s.tid));
+    const [mine] = await db.select().from(tableArenas).where(and(eq(tableArenas.tableId, table.id), eq(tableArenas.status, "playing")));
+    const st = mine.state as { units: { q: number; r: number; hp: number; down?: boolean }[]; order: number[]; at: number; moved: boolean };
+    st.units[0].q = 0; st.units[0].r = 6;
+    Object.assign(st.units[1], { q: 1, r: 6 });
+    st.order = [0, 1, ...st.order.filter((i) => i > 1)];
+    st.at = 0; st.moved = false;
+    await db.update(tableArenas).set({ state: st }).where(eq(tableArenas.id, mine.id));
+    const alive = arenaOf(await ok(s.o.req("GET", `tables/${s.tid}`)));
+    await refused(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "resurrect", target: 1, expectTurn: alive.turn!.number }), 400, A.abilityTarget);
+    // Now Bolt has fallen where he stood.
+    Object.assign(st.units[1], { hp: 0, down: true });
+    await db.update(tableArenas).set({ state: st }).where(eq(tableArenas.id, mine.id));
+    const before = arenaOf(await ok(s.o.req("GET", `tables/${s.tid}`)));
+    const risen = arenaOf(await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "resurrect", target: 1, expectTurn: before.turn!.number })));
+    expect(risen.units[1]).toMatchObject({ kind: "knight", hp: Math.ceil(UNIT_STATS.knight.hp / 4), resurrected: 0 });
+    expect(risen.units[1].down).toBeUndefined();
+    expect(risen.round).toBe(2); // Bolt's slot this round was skipped; the round turned
+    expect(risen.turn!.unit).toBe(0);
+    const early = JSON.parse((await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId })).text) as ArenaRead;
+    expect(early).toMatchObject({ you: 1, yourTurn: false });
+    await ok(s.o.req("POST", `tables/${s.tid}/arena/act`, { action: "wait", expectTurn: risen.turn!.number }));
+    const read = JSON.parse((await mcpCall(app, agent.key, "get_arena", { roomId: s.roomId })).text) as ArenaRead;
+    expect(read).toMatchObject({ you: 1, yourTurn: true });
+    const waited = await mcpCall(app, agent.key, "arena_act", { roomId: s.roomId, action: "wait", expectTurn: read.arena.turn!.number });
+    expect(waited.isError, waited.text).toBe(false);
+    const said = (await lines(s)).filter((m) => kindOf(m) === "arena.ability").map((m) => m.body);
+    expect(said).toContain('"Mara" (Warden) uses Resurrection on "Bolt" (Knight)');
   });
 });

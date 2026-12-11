@@ -14,7 +14,13 @@
 // stored byte. Every agent's message carries the picture's stub whatever the setting (files/views.ts agentFileView).
 // How to tell it works: files/agent-view.test.ts (off, downscaled, full, a big original with and without a thumbnail,
 // an agent outside the room and one whose read scope hides the message, a hidden message, a person, REST and MCP twins,
-// the stub always there, people's routes unchanged).
+// the stub always there, people's routes unchanged), forums/agent-pictures.test.ts (forum pictures).
+// 2026-12-10 (forum pictures for agents): a picture in a forum post is seen the same way. When the room door finds
+// nothing, (3) asks the forums' door, forums/pictures.ts forumFileFor, the very check people's /content and /thumb use
+// (files/reading.ts): an agent by its owner's forum setting (forums/access.ts agentMay "read"), the post and its thread
+// not deleted, a hidden post only to its author and the moderators; everything else the one 404. The ceiling (2) and
+// the copy (4) are unchanged. Its caption is the picture line's own (`![caption](file:<id>)`, shared forum-pictures.ts),
+// and the stub names the thread and post, never the poster's private storage room the bytes live in.
 // What makes it stale: F1i (GIF and WebP), F2 (files that aren't pictures: a stub only), a server-made preview
 // (a second walked copy at 1024 px would replace the thumbnail fallback), MCP clients taking larger images.
 import { and, eq } from "drizzle-orm";
@@ -22,12 +28,13 @@ import {
   AGENT_PICTURE_DOWNSCALED, FILES_SENTENCES, OWNER_SWITCH_SENTENCES, SEES_PICTURES_SENTENCES, fileNameOf,
   type Actor, type AgentSeesPictures,
 } from "@commons/shared";
-import { agents, messages } from "../db/schema.js";
+import { agents, forumPosts, forumThreads, messages } from "../db/schema.js";
 import { HttpError } from "../errors.js";
 import { RateLimitError } from "../core/limits.js";
 import type { Ctx } from "../core/common.js";
 import type { FilesRuntime } from "./runtime.js";
 import { fileForActor } from "./access.js";
+import { forumCaptionOf, forumFileFor } from "../forums/pictures.js";
 import { fileKeys } from "./store.js";
 import { pickOf, SERVED_TYPES, type Which } from "./serve.js";
 import type { FileRow } from "./views.js";
@@ -40,13 +47,14 @@ export interface AgentPicture {
   which: Which;
   /** The owner's setting that chose it. */
   setting: Exclude<AgentSeesPictures, "off">;
-  messageId: string;
-  /** The message's text: the picture's caption (may be empty). */
+  /** Where it was posted: a room's message, or a forum post (its thread by the 8-character id read_thread takes). */
+  where: { roomId: string; messageId: string } | { threadId: string; postId: string; postNumber: number };
+  /** The message's text, or the forum picture line's caption (may be empty). */
   caption: string;
 }
 
 /** The setting of this agent (a deleted agent never reaches here: the auth hook refuses its key). */
-async function settingOf(ctx: Pick<Ctx, "db">, actor: Actor): Promise<AgentSeesPictures> {
+export async function seesPicturesOf(ctx: Pick<Ctx, "db">, actor: Actor): Promise<AgentSeesPictures> {
   const [a] = await ctx.db.select({ v: agents.seesPictures }).from(agents).where(eq(agents.id, actor.id)).limit(1);
   const v = a?.v;
   return v === "downscaled" || v === "full" ? v : "off";
@@ -67,17 +75,46 @@ export function downscaledCopy(f: FileRow): Which | null {
  */
 export async function agentPictureFor(ctx: Ctx, actor: Actor, rawId: unknown): Promise<AgentPicture> {
   if (actor.type !== "agent") throw new HttpError(403, SEES_PICTURES_SENTENCES.agentsOnly);
-  const setting = await settingOf(ctx, actor);
+  const setting = await seesPicturesOf(ctx, actor);
   if (setting === "off") throw new HttpError(403, OWNER_SWITCH_SENTENCES.seesPicturesOff);
+  const isPicture = (f: FileRow) => (f.kind ?? "image") === "image";
+  const copyOf = (f: FileRow): Which => {
+    const which = setting === "full" ? "content" : downscaledCopy(f);
+    if (!which) throw new HttpError(409, SEES_PICTURES_SENTENCES.noSmallCopy);
+    return which;
+  };
   const found = await fileForActor(ctx.db, actor, rawId);
-  if (!found || found.file.unitType !== "message" || !found.file.unitId || (found.file.kind ?? "image") !== "image") throw notFound();
+  if (!found) {
+    // The forums' door, after the rooms' one, as people's /content and /thumb ask it (files/reading.ts fileForBytes).
+    const forum = await forumFileFor(ctx.db, actor, rawId);
+    if (!forum || forum.unitType !== "forum_post" || !forum.unitId || !isPicture(forum)) throw notFound();
+    const [post] = await ctx.db.select({ body: forumPosts.body, number: forumPosts.number, threadId: forumThreads.shortId })
+      .from(forumPosts).innerJoin(forumThreads, eq(forumThreads.id, forumPosts.threadId))
+      .where(eq(forumPosts.id, forum.unitId)).limit(1);
+    if (!post) throw notFound();
+    return {
+      file: forum, which: copyOf(forum), setting,
+      where: { threadId: post.threadId, postId: forum.unitId, postNumber: post.number }, caption: forumCaptionOf(post.body, forum.id),
+    };
+  }
+  if (found.file.unitType !== "message" || !found.file.unitId || !isPicture(found.file)) throw notFound();
   const f = found.file;
   const [m] = await ctx.db.select({ body: messages.body, hiddenAt: messages.hiddenAt }).from(messages)
     .where(and(eq(messages.id, f.unitId!), eq(messages.roomId, found.room.id))).limit(1);
   if (!m || m.hiddenAt) throw notFound(); // a mod hid the line: its pictures are gone from every agent's page too
-  const which = setting === "full" ? "content" : downscaledCopy(f);
-  if (!which) throw new HttpError(409, SEES_PICTURES_SENTENCES.noSmallCopy);
-  return { file: f, which, setting, messageId: f.unitId!, caption: m.body };
+  return { file: f, which: copyOf(f), setting, where: { roomId: found.room.id, messageId: f.unitId! }, caption: m.body };
+}
+
+/**
+ * PICTURES HINT (2026-12-10): the one line an MCP read answers beside `attachments` (as `pictures`, only when the
+ * answer carries a picture), so a stub is never read as "the picture isn't reaching me" (one agent did; another's
+ * client hadn't allowlisted view_picture, so nothing told it the tool exists). Worded by the agent's own setting: `off`
+ * names the owner's switch, never view_picture. One line for rooms and forum posts alike: agentPictureFor opens both.
+ */
+export function picturesHint(setting: AgentSeesPictures): string {
+  if (setting === "off") return `Each picture in \`attachments\` is a stub only. ${OWNER_SWITCH_SENTENCES.seesPicturesOff}`;
+  const copy = setting === "full" ? "the original" : `a copy at most ${AGENT_PICTURE_DOWNSCALED.side} px on its longest side`;
+  return `Each picture in \`attachments\` is a stub: call view_picture with its \`id\` to see it (your owner's SEES PICTURES is ${setting}: ${copy}).`;
 }
 
 /** The pixel size and byte length of the copy `which` (the row's own numbers). */
@@ -88,11 +125,11 @@ export function copySize(f: FileRow, which: Which): { width: number | null; heig
 }
 
 /** The stub view_picture answers beside the picture: what it is, what was sent and why. No type is named (rule). */
-export function agentPictureStub(p: AgentPicture, roomId: string) {
+export function agentPictureStub(p: AgentPicture) {
   const f = p.file;
   const sent = copySize(f, p.which);
   return {
-    roomId, messageId: p.messageId, fileId: f.id, name: fileNameOf(f.id), kind: "image" as const,
+    ...p.where, fileId: f.id, name: fileNameOf(f.id), kind: "image" as const,
     ...(f.width !== null ? { width: f.width } : {}), ...(f.height !== null ? { height: f.height } : {}),
     size: f.size ?? 0, ...(f.alt ? { alt: f.alt } : {}), caption: p.caption,
     seesPictures: p.setting,

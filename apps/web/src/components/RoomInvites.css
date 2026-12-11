@@ -10,14 +10,14 @@
 .invite-row:last-child { border-bottom: 2px solid var(--line); }
 .invite-row-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .invite-code { flex: 1; min-width: 0; font: 15px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--cream); overflow-wrap: anywhere; }
-.invite-row:not(.is-active) .invite-code { color: var(--dim); text-decoration: line-through; text-decoration-color: rgba(169, 166, 196, .5); }
+.invite-row:not(.is-active) .invite-code { color: var(--dim); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--dim) 50%, transparent); }
 .invite-status { flex: none; font-size: 7px; line-height: 1; padding: 4px 5px; border: 2px solid currentColor; }
 .invite-status.is-active { color: var(--green); }
 .invite-status.is-used_up, .invite-status.is-expired { color: var(--dim); }
 .invite-status.is-revoked { color: var(--pink); }
 .invite-meta { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
 .invite-revoke { align-self: flex-start; padding: 8px 12px; font-size: 8px; min-height: 36px; border-color: var(--pink); color: var(--pink); }
-.invite-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin-top: 4px; border: 2px solid var(--pink); background: rgba(239, 111, 140, .08); }
+.invite-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin-top: 4px; border: 2px solid var(--pink); background: color-mix(in srgb, var(--pink) 8%, transparent); }
 .invite-confirm p { font-size: 14px; color: var(--cream); }
 .invite-confirm-btns { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .invite-confirm-btns .btn { padding: 8px 12px; font-size: 8px; min-height: 36px; }

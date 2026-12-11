@@ -20,7 +20,7 @@
 import type { ArenaLegal, ArenaState, ArenaUnit, Draw, Hex, SummonSpec, UnitStats } from "./arena.js";
 
 /** The heroes a seat may pick, in the cards' order. Adding a class: its key here AND its entry in HERO_CLASSES. */
-export const ARENA_HEROES = ["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer"] as const;
+export const ARENA_HEROES = ["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer", "warden"] as const;
 export type HeroKind = (typeof ARENA_HEROES)[number];
 
 // ---------------------------------------------------------------- the engine's hands, given to every rule and bot
@@ -60,9 +60,15 @@ export interface ArenaApi {
    * Put an effect on `holder`, given by `by` (the same kind from anyone is replaced, never stacked). `turns`, for an
    * effect that lasts the holder's own turns: how many of the holder's next turns it lasts (default 1), so `turns: 4` on
    * the Knight's own turn covers the monsters' next 4 rounds and ends at the end of its 4th turn from now (card #24: the
-   * end of the turn it was put on does not count).
+   * end of the turn it was put on does not count). `pool`, for an absorbing effect (the Warden's Bubble): the damage it
+   * can take before it is gone.
    */
-  addEffect(s: ArenaState, holder: number, kind: string, by: number, turns?: number): void;
+  addEffect(s: ArenaState, holder: number, kind: string, by: number, turns?: number, pool?: number): void;
+  /**
+   * 2026-12-10 (the Warden's Resurrection): the fallen hero `unit` stands again as itself with `hp`, its cooldowns and
+   * spent uses as they were; its turns come back from the next round.
+   */
+  resurrect(s: ArenaState, unit: number, by: number, ability: string, hp: number): void;
   /** Shove `t` one hex straight away from `from`, when that hex is open and empty (no class uses it now). */
   shove(s: ArenaState, from: number, t: number): void;
   /** Swap two units' hexes, logged as one `swap` entry (both units, both hexes). */
@@ -169,6 +175,16 @@ export interface EffectDef {
    */
   healOnHit?(dealt: number): number;
   endsOnHit?: true;
+  /**
+   * 2026-12-10 (the Warden's Bubble): the effect takes a hit's damage first, from its `pool` (ArenaEffect.pool); what is
+   * left gets through; at 0 it is gone. The attack's entry carries `absorbed`.
+   */
+  absorbs?: true;
+  /**
+   * 2026-12-10 (the Warden's Guard): the first hit from the other side that lands on the holder lands on the effect's
+   * giver instead (a miss or a block doesn't use it); then it is gone. No hexes change (not the Knight's Intercept).
+   */
+  takesHitFor?: true;
 }
 
 export const ARENA_EFFECTS: Readonly<Record<string, EffectDef>> = Object.freeze({
@@ -181,6 +197,10 @@ export const ARENA_EFFECTS: Readonly<Record<string, EffectDef>> = Object.freeze(
   // The owner's Life Tap (12/9, as corrected 09:05): the holder's next hit before the end of its next turn heals it a
   // quarter of the damage it dealt, rounded up, at most 3; then it is gone.
   lifetap: { kind: "lifetap", name: "life tapped (its next hit heals it a quarter of the damage, rounded up, at most 3)", lasts: "own", healOnHit: (dealt: number) => Math.min(3, Math.ceil(dealt / 4)), endsOnHit: true },
+  // The owner's Warden (12/10, card #12): Bubble absorbs a quarter of the holder's max HP until the Warden's next turn;
+  // Guard sends the holder's next hit to the Warden until the Warden's next turn.
+  bubble: { kind: "bubble", name: "bubbled (the bubble takes damage first)", lasts: "giver", absorbs: true },
+  guarded: { kind: "guarded", name: "guarded (its next hit lands on its guard)", lasts: "giver", takesHitFor: true },
 });
 
 /** An area's catch: every active unit within `radius` of `centre`'s hex (`side`: that side only). */
@@ -234,7 +254,11 @@ const besides = (api: ArenaApi, s: ArenaState, i: number) => api.side(s, "monste
 
 const KNIGHT: HeroClass = {
   key: "knight",
-  stats: { name: "Knight", role: "the tank: Raise Shield blocks half the hits, Intercept swaps it in for a friend", hp: 18, speed: 3, defense: 15, attack: 4, damage: 5, reach: 1, init: 0 },
+  // HP 18 -> 15 and defence 15 -> 14 (2026-12-10, the solo run test/arena-solo.test.ts): the owner, after playing it, "a
+  // knight can clear solo every single arena by itself". Alone it won 86% (the next class 79%, the median 40%): its 18 HP
+  // and Second Wind outlasted every roster at 1.4 damage taken a round. 14 / 14 was measured first (67% alone); the
+  // owner picked 15 / 14 (72% alone). The shield and Second Wind are untouched (the owner's 50%).
+  stats: { name: "Knight", role: "the tank: Raise Shield blocks half the hits, Intercept swaps it in for a friend", hp: 15, speed: 3, defense: 14, attack: 4, damage: 5, reach: 1, init: 0 },
   // Drawn by Ren ("Lamplit Five", 4XDMS26A); picked by Jason 12/5 (the pixel contest).
   sprite: [
     ".....krrrk..kwk.", ".....kgggrk.kgk.", "....kggggmk.kgk.", "....kmkkkmk.kgk.", "....kgggggk.kgk.", "kkkkkgmgmgk.kgk.",
@@ -555,11 +579,15 @@ const RANGER: HeroClass = {
 /** The Necromancer's summons still standing, by its own unit number. */
 const mySummons = (s: ArenaState, me: number, control?: "caster" | "player") =>
   s.units.flatMap((u, i) => (u.summon?.by === me && !u.down && !u.out && (!control || u.summon.control === control) ? [i] : []));
-/** A fallen unit that has been raised before (by anyone) stays down. */
-const raisedBefore = (s: ArenaState, i: number) => s.units.some((u) => u.summon?.of === i);
+/**
+ * A fallen unit that has been raised before (by anyone) stays down. 2026-12-10, the one rule between Raise Ally and the
+ * Warden's Resurrection: A BODY COMES BACK ONCE. A hero raised as a skeleton (standing or fallen again) is never
+ * resurrected; a hero resurrected before (and fallen again) is never raised nor resurrected again.
+ */
+const raisedBefore = (s: ArenaState, i: number) => s.units[i]?.resurrected !== undefined || s.units.some((u) => u.summon?.of === i);
 /** A fallen unit `me` could raise: down (not gone), never raised, within `range` in sight, its hex walkable and empty. */
-function corpses(api: ArenaApi, s: ArenaState, me: number, range: number, side: "hero" | "monster"): number[] {
-  const m = s.units[me];
+function corpses(api: ArenaApi, s: ArenaState, me: number, range: number, side: "hero" | "monster", from: Hex = s.units[me]): number[] {
+  const m = from;
   return s.units.flatMap((u, i) => (
     u.down && !u.out && !u.summon && u.side === side && !raisedBefore(s, i) && api.dist(u, m) <= range && api.sees(s, m, u)
       && api.open(s, u) && api.at(s, u) === undefined ? [i] : []
@@ -664,13 +692,94 @@ const NECROMANCER: HeroClass = {
   },
 };
 
+// The Warden (2026-12-10, card #12): the owner's design ("a sword-and-shield warrior that can bubble allies to help
+// absorb damage and has a resurrection spell"; "it heals a percentage, let's say 25% to start with. I think the shields
+// are the same, 25%"; the third ability "on guard or protection, where you can tank one hit for the nearest ally to you
+// or an ally within one square that you select"). Base numbers from Ren's 12/5 class-contest Warden, tuned by the sims.
+/** A quarter (the owner's 25%) of a hero's max HP, rounded up. */
+const share = (api: ArenaApi, s: ArenaState, i: number, pct: number) => Math.ceil((api.stats(s.units[i]).hp * pct) / 100);
+/** Resurrection's numbers (its bot also reads the range to walk a fallen hero into reach). */
+const REZ: AbilityNums = Object.freeze({ range: 3, pct: 25 });
+
+const WARDEN: HeroClass = {
+  key: "warden",
+  stats: { name: "Warden", role: "sword and shield for the others: Bubble a friend, Guard the one beside you, Resurrection once a fight", hp: 16, speed: 3, defense: 14, attack: 4, damage: 4, reach: 1, init: 0 },
+  // Drawn by the Warden's builder for Ren (2026-12-10): a silver helm with a gold band, a cream tabard with a gold cross,
+  // a sky kite shield with a gold cross on the left, a sword held up on the right (amber guard, gold pommel), slate boots.
+  sprite: [
+    "......kkkk...k..", ".....kggggk.kgk.", ".....kgaagk.kgk.", ".....ksesek.kgk.", ".....kssssk.kgk.", "..kkk.kwwk..kgk.",
+    ".kcackwwwwwkkgk.", "kccacckwwawwkgk.", "kcaaackwwawwkgk.", "kccacckwwwwwkgk.", "kccacckddddkyyyk", ".kcackwwwwwksdk.",
+    "..kck.kwwwwkkak.", "...k..kwkkwk.k..", "......kmk.kmk...", "......kkk.kkk...",
+  ],
+  // Its ring (silver, the plate of its helm): SHARED with the Lost Walker's, as the Necromancer's is with the Hookman's
+  // (no palette letter is free that reads on the dark floor; a hero vs a one-map monster, a round base vs a hex base).
+  colour: "g",
+  credit: "art: drawn for Ren by the Warden builder; class: Ren (the class contest's Warden, 12/5), Bubble, Guard and Resurrection the owner's (12/10)",
+  abilities: [
+    {
+      // The owner (12/10): "a resurrection spell", "it heals a percentage, let's say 25% to start with".
+      key: "resurrect", name: "Resurrection", kind: "action", uses: 1, nums: REZ,
+      words: "once a fight, a fallen hero within 3 in sight stands again as itself on its hex with a quarter of its HP (rounded up); its cooldowns and uses stay as they were, and its turns come back from the next round. A body comes back once: never one a Necromancer raised",
+      targets: (api, s, me, n) => corpses(api, s, me, n.range, s.units[me].side),
+      run(api, s, me, t, n) { api.resurrect(s, t!, me, "resurrect", share(api, s, t!, n.pct)); },
+    },
+    {
+      // The owner (12/10): "on guard or protection, where you can tank one hit for the nearest ally to you or an ally
+      // within one square that you select". No place swap (that is the Knight's Intercept).
+      key: "guard", name: "Guard", kind: "action", nums: { range: 1 },
+      words: "a hero next to you: until your next turn, the next hit that lands on it lands on you instead (a miss doesn't use it up); nobody moves",
+      targets: (api, s, me, n) => api.side(s, "hero").filter((h) => h !== me && api.dist(s.units[h], s.units[me]) <= n.range),
+      run(api, s, me, t) { api.addEffect(s, t!, "guarded", me); api.note(s, me, "guard", t); },
+    },
+    {
+      // The owner (12/10): "bubble allies to help absorb damage", "the shields are the same, 25%".
+      key: "bubble", name: "Bubble", kind: "bonus", nums: { range: 2, pct: 25 },
+      words: "a hero within 2 in sight (not you): a bubble that takes damage first, up to a quarter of that hero's max HP (rounded up), until your next turn",
+      targets: (api, s, me, n) => inSight(api, s, me, n.range, "hero").filter((h) => h !== me),
+      run(api, s, me, t, n) { api.addEffect(s, t!, "bubble", me, undefined, share(api, s, t!, n.pct)); api.note(s, me, "bubble", t); },
+    },
+  ],
+  botRule: "Resurrection on a fallen hero in reach (walking to a hex that puts one in reach first, when it can). Bubble (the bonus) the hero in reach with a monster next to it, the lowest HP share first, before and after its move. Guard a hero next to it with a monster next to that hero at half HP or less while the Warden has more HP, or any such hero when nothing is in its own reach. Otherwise the simple hero.",
+  bot(api, s, me) {
+    const rez = () => {
+      const t = targetsOf(api, s, "resurrect");
+      if (!t.length) return false;
+      api.act(s, me, "resurrect", t[0]);
+      return true;
+    };
+    const bubble = () => {
+      if (!usable(api, s, me, "bubble")) return;
+      const t = targetsOf(api, s, "bubble").filter((h) => !has(s, h, "bubble") && besides(api, s, h).length)
+        .sort((a, b) => frac(api, s, a) - frac(api, s, b) || a - b)[0];
+      if (t !== undefined) api.act(s, me, "bubble", t);
+    };
+    if (rez()) return;
+    bubble();
+    // A fallen hero it could bring back from a hex it can walk to: go there.
+    if (!s.units[me].used?.resurrect) {
+      const to = api.legal(s).moves.filter((m) => corpses(api, s, me, REZ.range, "hero", m).length).sort((a, b) => a.cost - b.cost)[0];
+      if (to) { api.move(s, me, to); if (rez()) return; }
+    }
+    api.simpleMove(s, me);
+    bubble();
+    if (rez()) return;
+    const mine = s.units[me].hp;
+    const reachNow = api.legal(s).attack.length > 0;
+    const guard = targetsOf(api, s, "guard").filter((h) => besides(api, s, h).length && !has(s, h, "guarded")
+      && (!reachNow || (frac(api, s, h) <= 0.5 && mine > s.units[h].hp)))
+      .sort((a, b) => frac(api, s, a) - frac(api, s, b) || a - b)[0];
+    if (guard !== undefined) return api.act(s, me, "guard", guard);
+    attackOrWait(api, s, me);
+  },
+};
+
 /** The Necromancer's allies other than itself: active units of its side, summons included (Life Tap's reach). */
 const allies = (api: ArenaApi, s: ArenaState, me: number) =>
   s.units.flatMap((u, i) => (i !== me && u.side === s.units[me].side && api.active(u) ? [i] : []));
 
 /** Every class, by key (the order of ARENA_HEROES). */
 export const HERO_CLASSES: Readonly<Record<HeroKind, HeroClass>> = Object.freeze({
-  knight: KNIGHT, rogue: ROGUE, wizard: WIZARD, cleric: CLERIC, alchemist: ALCHEMIST, ranger: RANGER, necromancer: NECROMANCER,
+  knight: KNIGHT, rogue: ROGUE, wizard: WIZARD, cleric: CLERIC, alchemist: ALCHEMIST, ranger: RANGER, necromancer: NECROMANCER, warden: WARDEN,
 });
 
 /** Every ability of every class, by key (keys are unique across classes; test/arena-v2.test.ts holds them so). */

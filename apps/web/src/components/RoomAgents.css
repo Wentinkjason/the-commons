@@ -59,7 +59,7 @@
 .ra-go { background: var(--accent); color: var(--navy); border-color: var(--accent); }
 .ra-danger { background: var(--pink); color: var(--navy); border-color: var(--pink); }
 .ra-danger-line { border-color: var(--pink); color: var(--pink); background: none; }
-.ra-confirm { border: 2px solid var(--pink); background: rgba(239, 111, 140, .08); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.ra-confirm { border: 2px solid var(--pink); background: color-mix(in srgb, var(--pink) 8%, transparent); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .ra-confirm p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .ra-tag { font-size: 6px; padding: 3px 4px; background: var(--pink); color: var(--navy); flex: none; }
 /* AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the TRUSTED tag (green, a grant: not the pink of a warning) beside the AGENT tag,

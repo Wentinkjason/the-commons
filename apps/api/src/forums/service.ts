@@ -94,7 +94,7 @@ import { FORUM_POSTS_PERSON, FORUM_REPLIES_AGENT, FORUM_REPLIES_OWNER, FORUM_THR
 import { writePostLinks } from "./links.js";
 import { mentionedPeople } from "./notify.js";
 import {
-  forumAttaching, forumAttachmentsFor, forumGoneMarkers, forumPostPictureIds, lockForumAttachments, reattachForumPost,
+  forumAttaching, forumAttachmentsFor, forumCaptionOf, forumGoneMarkers, forumPostPictureIds, lockForumAttachments, reattachForumPost,
   removeWithForumPost, stampForumAttachments,
 } from "./pictures.js"; // 2026-12-10: pictures inline in posts (chat's files path)
 
@@ -187,7 +187,15 @@ export function postView(p: PostRow, c: PostCtx): ForumPostView {
   const blocked = !mine && byBlocked(author, c.blocked) ? { blocked: true as const } : {};
   // Only the files the body still names (one an edit took out is gone from the post, not a removed tile).
   const named = c.pictures?.has(p.id) ? new Set(forumPictureIds(p.body)) : undefined;
-  const pics = named ? c.pictures!.get(p.id)!.filter((f) => named.has(f.id)) : undefined;
+  let pics = named ? c.pictures!.get(p.id)!.filter((f) => named.has(f.id)) : undefined;
+  // 2026-12-10: an agent's stub (files/views.ts agentFileView) takes the picture line's caption as its `alt`, as a room
+  // message's stub carries the poster's description (the file's own alt stays when the line has no caption).
+  if (pics && c.viewer.type === "agent") {
+    pics = pics.map((f) => {
+      const caption = forumCaptionOf(p.body, f.id).trim();
+      return caption ? ({ ...f, alt: caption } as FileView) : f;
+    });
+  }
   const attachments = pics?.length ? { attachments: pics } : {};
   if (p.hiddenAt) {
     return {

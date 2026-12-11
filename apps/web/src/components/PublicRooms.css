@@ -35,7 +35,7 @@
 
 /* The ⚙ menu's switch. */
 .roommenu-item { background: none; border: 2px solid var(--cyan); color: var(--cyan); font-size: 8px; padding: 8px; cursor: pointer; text-align: left; }
-.roommenu-item:hover, .roommenu-item:focus-visible { background: rgba(108, 199, 224, .12); }
+.roommenu-item:hover, .roommenu-item:focus-visible { background: color-mix(in srgb, var(--cyan) 12%, transparent); }
 .roommenu-item:disabled { opacity: .7; cursor: default; }
 .roommenu-note { margin: 0; font-size: 13px; color: var(--cream); overflow-wrap: anywhere; }
 .roommenu-note.is-error { color: var(--pink); }

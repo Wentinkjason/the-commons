@@ -13,8 +13,8 @@
 // What makes it stale: the API's arena routes changing (tabletop/arena.ts), T2b's seat and GM controls on the mock.
 import {
   ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, PLAY_SENTENCES, TABLE_SENTENCES as S, actHero, arenaLineSystems,
-  arenaLineBody, arenaText, arenaView, cloneArena, currentUnit, endArena, heroOf, hexDistance, isArenaMapKey, isHeroKind, legalFor, moveHero,
-  startArena, systemLineBody,
+  arenaLineBody, arenaText, arenaView, cloneArena, currentUnit, driveNpcs, endArena, heroOf, hexDistance, isArenaMapKey, isHeroKind, isNpc,
+  isNpcPick, legalFor, moveHero, NPC_FILL, npcHeroes, npcParty, npcRoom, npcsAgain, startArena, systemLineBody, type NpcPick,
   type ArenaActRequest, type ArenaMapKey, type ArenaMoveRequest, type ArenaRead, type ArenaStartRequest, type ArenaState, type HeroKind,
   type RenameSeatRequest, type SeatMember,
   type StoredSystemLine, type TableSeat, type TableView, type TakeSeatRequest,
@@ -103,13 +103,16 @@ export function mockArena(deps: MockArenaDeps) {
   /** Apply a played change: the turn number, the lines, the event; then Ren's turn if it is Ren's. */
   function played(tid: string, roomId: string, actor: SeatMember, before: ArenaState, s: ArenaState, extra = 0): TableView {
     const t = stateOf(tid);
+    // 2026-12-10: the NPCs whose turns come up play them now, as the API's driveOn does (every entry kept for the lines).
+    const added = s.log.filter((e) => e.n >= before.seq);
+    driveNpcs(s, draw, (more) => added.push(...more));
     const ended = before.status === "playing" && s.status !== "playing";
     t.turnNumber += s.turns - before.turns + extra + (ended ? 1 : 0);
     t.arena!.state = s;
     if (ended) t.arena!.finishedAt = new Date().toISOString();
     // 2026-12-05: a roll's body (and the end's tally's) named from this arena, as the API's message views give every
     // reader (arena-lines.ts).
-    const lines = arenaLineSystems(tid, t.arena!.id, s, s.log.filter((e) => e.n >= before.seq)).map((system) => ({
+    const lines = arenaLineSystems(tid, t.arena!.id, s, added).map((system) => ({
       system,
       body: arenaLineBody(system, s.units), // a roll, the tally or (card #24) an ability, named from this arena
     }));
@@ -222,8 +225,15 @@ export function mockArena(deps: MockArenaDeps) {
       if (!t.seats.some((x) => same(x.member, me)) && room.role !== "owner" && room.role !== "mod") throw bad(403, A.startWho);
       if (t.arena?.state.status === "playing") throw bad(409, A.running);
       const heroes = t.seats.filter((x) => x.hero).slice(0, ARENA_LIMITS.heroesMax);
+      // 2026-12-10: `npcs` as the API reads it (tabletop/arena.ts startArenaAt).
+      const rawNpcs: unknown = req?.npcs;
+      if (rawNpcs !== undefined && rawNpcs !== NPC_FILL && (!Array.isArray(rawNpcs) || rawNpcs.length > ARENA_LIMITS.heroesMax || !rawNpcs.every(isNpcPick))) throw bad(400, A.npcsWord);
       if (!heroes.length) throw bad(409, A.noHeroes);
-      const s = startArena(heroes.map((x) => ({ kind: x.hero!, name: x.characterName, member: { ...x.member } })), draw, map);
+      if (Array.isArray(rawNpcs) && heroes.length + rawNpcs.length > ARENA_LIMITS.heroesMax) throw bad(409, A.partyFull);
+      const seated = heroes.map((x) => ({ kind: x.hero!, member: { ...x.member } }));
+      const npcs = rawNpcs === undefined ? npcsAgain(t.arena?.state.units, seated)
+        : npcParty(seated.map((x) => x.kind), rawNpcs === NPC_FILL ? Array<NpcPick>(npcRoom(heroes.length)).fill("auto") : rawNpcs as NpcPick[], draw);
+      const s = startArena([...heroes.map((x) => ({ kind: x.hero!, name: x.characterName, member: { ...x.member } })), ...npcHeroes(npcs)], draw, map);
       const key = tid.toUpperCase();
       stateOf(key).arena = { id: crypto.randomUUID(), state: s, startedBy: me, startedAt: new Date().toISOString() };
       const empty: ArenaState = { ...s, status: "playing", turns: 0, seq: 1 };
@@ -257,6 +267,7 @@ export function mockArena(deps: MockArenaDeps) {
       const mine = heroOf(s, deps.me());
       let unit: number;
       if (mine !== undefined && mine === now) unit = mine;
+      else if (isNpc(s.units[now])) throw bad(409, A.npcTurn); // 2026-12-10: nobody acts for an NPC
       else if ((room.role === "owner" || room.role === "mod") && s.units[now]?.side === "hero") {
         if (req.action !== "wait") throw bad(403, A.onlyWait);
         unit = now;

@@ -66,7 +66,9 @@ export type AnimEvent = Kept & (
    * 2026-12-09, a unit added mid-fight (a `summon` entry: Borrow Bones, Raise Ally): `unit` the new unit rising at `at`
    * (a red ring opens, chunky smoke, it rises through it, the ring fades once it is up); `by` its caster.
    */
-  | { kind: "raise"; n: number; unit: number; by: number; at: Hex; look: Look }
+  | { kind: "raise"; n: number; unit: number; by: number; at: Hex; look: Look; rise?: true }
+  // 2026-12-10 (the Warden's Resurrection, a `rise` entry): the same raise, `rise` set: the fallen hero itself stands up
+  // through a gold ring (lying there, down, until it plays).
 );
 
 /** Ms a walk takes a hex, and each other event's length; the impact's moment in a swing or a shot (0..1). */
@@ -130,13 +132,19 @@ export const ACTION_LOOKS: Readonly<Record<string, Look>> = Object.freeze({
   bones: { style: "raise", colour: 0xc8141e },
   raise: { style: "raise", colour: 0xc8141e },
   // A Borrow Bones skeleton with nobody to claw guards its hex (a wait entry, action "guard"): a pale ward rising round it.
+  // 2026-12-10: the Warden's Guard (an ability entry on the hero it guards) has the same id and the same pale ward, there.
   guard: { style: "shield", colour: 0xd8d0c0 },
+  // The Warden (2026-12-10): Bubble a pale sky ward on its hero; Resurrection a gold ring the fallen hero rises through.
+  "bonus:bubble": { style: "shield", colour: 0x9fe6ff },
+  resurrect: { style: "raise", colour: 0xffd86b },
 });
+/** Resurrection's ring colour (a rise: gold, where a Necromancer's raise is red). */
+export const RISE_COLOUR = 0xffd86b;
 /** A class's basic attack when its entry names none (monsters' `attack`, entries from before v2). */
 export const CLASS_LOOKS: Readonly<Record<string, LookStyle>> = Object.freeze({
   wizard: "bolt", cinder: "bolt", alchemist: "lob", archer: "dart", hookman: "dart", ranger: "dart",
   knight: "swing", rogue: "swing", cleric: "swing", goblin: "swing", ogre: "swing", walker: "swing",
-  necromancer: "bolt", skeleton: "swing", risen: "swing",
+  necromancer: "bolt", skeleton: "swing", risen: "swing", warden: "swing",
 });
 export const NEUTRAL_COLOUR = 0xd9dcef;
 /** Attacks whose look is a missile (a shot), not a lunge (a melee). */
@@ -252,6 +260,7 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
     if (!u) continue;
     if (e.t === "move") { u.q = e.from.q; u.r = e.from.r; }
     else if (e.t === "summon") u.out = true; // 2026-12-09: raised in this batch: not on the board before it
+    else if (e.t === "rise") u.down = true; // 2026-12-10: resurrected in this batch: lying there before it
     else if (e.t === "down") u.down = false;
     else if (e.t === "out") u.out = false;
   }
@@ -302,6 +311,12 @@ export function eventsFromLog(log: readonly ArenaLogEntry[], after: number, unit
       // 2026-12-09: a unit added mid-fight rises on its hex.
       out.push({ kind: "raise", n: e.n, unit: e.unit, by: e.by, at: e.at, look: resolveLook(units[e.by]?.kind ?? "", action) });
       if (at[e.unit]) at[e.unit].out = false;
+    } else if (e.t === "rise") {
+      // 2026-12-10: the Warden's Resurrection: the fallen hero stands up on its own hex through a gold ring.
+      const u = at[e.unit];
+      const hex = u && u.q !== undefined && u.r !== undefined ? { q: u.q, r: u.r } : { q: units[e.unit]?.q ?? 0, r: units[e.unit]?.r ?? 0 };
+      out.push({ kind: "raise", n: e.n, unit: e.unit, by: e.by, at: hex, look: resolveLook(units[e.by]?.kind ?? "", action), rise: true });
+      if (u) u.down = false;
     } else if (e.t === "down") { out.push({ kind: "down", n: e.n, unit: e.unit }); if (at[e.unit]) at[e.unit].down = true; }
     else if (e.t === "out") { if (at[e.unit]) at[e.unit].out = true; }
     else if (e.t === "end") {
@@ -491,7 +506,10 @@ export function drawnState(
     else if (e.kind === "melee" || e.kind === "shot") u.hp = e.hp + e.amount;
     else if (e.kind === "heal") u.hp = e.hp - e.amount;
     else if (e.kind === "down") u.down = false;
-    else if (e.kind === "raise" && e !== now?.event) u.out = true; // still to rise: not drawn yet (rising now: drawn, arena3d lifts it)
+    else if (e.kind === "raise" && e !== now?.event) {
+      // Still to rise: a summon not drawn yet; a resurrected hero still lying down (rising now: drawn, arena3d lifts it).
+      if (e.rise) { u.down = true; u.hp = 0; } else u.out = true;
+    }
   }
   if (now) {
     const e = now.event;
@@ -955,7 +973,9 @@ export function effectVoxels(e: AnimEvent, t: number, p: EffectPlaces): Voxel[] 
       if (k <= 0 || k >= 1) continue;
       const a = rand01(n, i, 191) * Math.PI * 2 + k * 2.2;
       const r = 3 + 4 * rand01(n, i, 192) + k * 2;
-      add(p.floorFrom[0] + Math.cos(a) * r, p.floorFrom[1] + 1 + easeOut(k) * 14, p.floorFrom[2] + Math.sin(a) * r, 2.2 * (1 - k) + 0.4, i % 3 ? SMOKE_COLOUR : 0x4a3d5e, false);
+      // A resurrection (2026-12-10): gold and cream motes instead of grave smoke.
+      const mote = e.rise ? (i % 3 ? 0xf3e9d2 : RISE_COLOUR) : i % 3 ? SMOKE_COLOUR : 0x4a3d5e;
+      add(p.floorFrom[0] + Math.cos(a) * r, p.floorFrom[1] + 1 + easeOut(k) * 14, p.floorFrom[2] + Math.sin(a) * r, (e.rise ? 1.2 : 2.2) * (1 - k) + 0.4, mote, false);
     }
   } else if (e.kind === "walk" && e.how === "dash") {
     // A dash's sprint: dust kicked up behind.
@@ -999,13 +1019,14 @@ export function effectLight(e: AnimEvent, t: number, p: EffectPlaces): EffectLig
  * (`hidden`: drawn dim and sparkling), shielded (`shield`: a ring of light), pinned (a stake at its feet), chilled (frost
  * round its base), marked (a red reticle over it), elixir (a golden glow at its base). Unknown kinds are none of these.
  */
-export interface StandingLooks { vanished: boolean; shielded: boolean; pinned: boolean; chilled: boolean; marked: boolean; elixir: boolean; lifetap: boolean }
+export interface StandingLooks { vanished: boolean; shielded: boolean; pinned: boolean; chilled: boolean; marked: boolean; elixir: boolean; lifetap: boolean; bubble: boolean; guarded: boolean }
 export function statusLooks(u: { effects?: readonly { kind: string }[] } | unknown): StandingLooks {
   const kinds = new Set(((u as { effects?: unknown }).effects as { kind?: unknown }[] | undefined ?? []).flatMap((x) => (x && typeof x.kind === "string" ? [x.kind] : [])));
   return {
     vanished: kinds.has("hidden"), shielded: kinds.has("shield"), pinned: kinds.has("pinned"),
     chilled: kinds.has("chilled"), marked: kinds.has("mark"), elixir: kinds.has("elixir"),
     lifetap: kinds.has("lifetap"), // 2026-12-09: Life Tap waiting on its hit: a thin green glow at its feet
+    bubble: kinds.has("bubble"), guarded: kinds.has("guarded"), // 2026-12-10, the Warden's Bubble and Guard
   };
 }
 

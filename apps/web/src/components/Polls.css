@@ -49,7 +49,7 @@
 .poll-later { margin: 6px 0 8px; }
 .poll-voted { margin: 6px 0 0; color: var(--cream); overflow-wrap: anywhere; }
 .polls-privacy { margin: 0; overflow-wrap: anywhere; }
-.poll-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(242, 165, 65, .08); overflow-wrap: anywhere; }
+.poll-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); overflow-wrap: anywhere; }
 
 /* The results: a bar an option, people's part then agents' part, one scale for all. */
 .poll-results { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

@@ -20,7 +20,7 @@
 .spine-mark, .spine-link, .spine-me { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   width: 100%; min-height: 56px; padding: 6px 0; color: var(--dim); text-decoration: none; background: none; border: 0; cursor: pointer; flex: none; }
 .spine-mark { color: var(--accent); min-height: 64px; }
-.spine-mark:hover, .spine-link:hover, .spine-me:hover { color: var(--cream); background: rgba(255, 255, 255, .03); }
+.spine-mark:hover, .spine-link:hover, .spine-me:hover { color: var(--cream); background: color-mix(in srgb, var(--cream) 3%, transparent); }
 /* The current one: a 3 px bar on the left edge and the word in cream (never colour alone). */
 .spine-link[aria-current="page"], .spine-mark[aria-current="page"] { color: var(--cream); background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); }
 .spine-mark[aria-current="page"] { color: var(--accent); }

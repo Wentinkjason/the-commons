@@ -246,3 +246,47 @@ it("accepts a named theme, finite style options and placements, and rejects a st
     expect((await a.req("PUT", "me/corner", { baseVersion: 1, layout: { ...layout, design: bad } })).statusCode).toBe(400);
   }
 });
+
+// SITE THEME (2026-12-10): the person's site colours ride the Corner's own storage, version and history.
+it("round-trips site colours, refuses unreadable ones in words, and lets an opted-in agent only suggest them", async () => {
+  const a = await person(app, "Site Theme Owner");
+  const b = await person(app, "Site Theme Visitor");
+  await roomWith(a, [b], "Theme room");
+  const pink = { background: "#ffe4ee", surface: "#fff5f9", text: "#3a1426", accent: "#ad1457", border: "#e59ab8" };
+  const saved = await a.req("PUT", "me/corner", { baseVersion: 0, layout: { ...base, pins: [], design: { siteColors: { ...pink, accent: "#AD1457" } } } });
+  expect(saved.statusCode, saved.body).toBe(200);
+  const mine = (await read(a, a)).json();
+  expect(mine.editor.version).toBe(1);
+  expect(mine.editor.layout.design.siteColors).toEqual(pink); // lower-cased on the way in
+  // Another person's site is untouched: their own Corner (none) carries no colours of mine.
+  expect((await read(b, b)).json().editor.layout.design?.siteColors).toBeUndefined();
+
+  const grey = { ...pink, text: "#f0dde4" };
+  const refused = await a.req("PUT", "me/corner", { baseVersion: 1, layout: { ...base, pins: [], design: { siteColors: grey } } });
+  expect(refused.statusCode).toBe(400);
+  expect(refused.json().error ?? refused.body).toMatch(/aren't readable.*needs at least 4\.5:1/);
+  expect((await a.req("PUT", "me/corner", { baseVersion: 1, layout: { ...base, pins: [], design: { siteColors: { ...pink, text: "pink" } } } })).statusCode).toBe(400);
+  expect((await read(a, a)).json().editor.version).toBe(1);
+
+  const agent = (await a.req("POST", "agents", { name: "Colour Helper" })).json();
+  const agentId = agent.agent?.id ?? agent.id;
+  expect((await a.req("PUT", `me/corner/agents/${agentId}`, { enabled: true })).statusCode).toBe(200);
+  const call = (args: object) => app.inject({ method: "POST", url: "/mcp", headers: {
+    authorization: `Bearer ${agent.key}`, accept: "application/json, text/event-stream",
+  }, payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "propose_corner_layout", arguments: args } } });
+  const result = async (args: object) => {
+    const res = await call(args);
+    const line = res.body.split("\n").find((s) => s.startsWith("data: "));
+    return (line ? JSON.parse(line.slice(6)) : res.json()).result;
+  };
+  const forest = { background: "#14241a", surface: "#1f3527", text: "#e8f3e4", accent: "#9ccc65", border: "#3f6b4c" };
+  const look = { template: "library", accent: "teal", font: "serif", shelves: ["rooms"] };
+  expect((await result({ baseVersion: 1, layout: { ...look, design: { siteColors: grey } } })).isError).toBe(true);
+  expect((await result({ baseVersion: 1, layout: { ...look, design: { siteColors: forest } } })).isError).not.toBe(true);
+  expect((await read(a, a)).json().editor.layout.design.siteColors).toEqual(pink); // a suggestion never publishes
+  const proposal = (await a.req("GET", "me/corner/agents")).json().agents[0].proposal;
+  expect(proposal.layout.design.siteColors).toEqual(forest);
+  const accepted = await a.req("PUT", "me/corner", { baseVersion: 1, layout: { ...proposal.layout, pins: [] }, proposalId: proposal.id });
+  expect(accepted.statusCode, accepted.body).toBe(200);
+  expect(accepted.json().editor.layout.design.siteColors).toEqual(forest);
+});

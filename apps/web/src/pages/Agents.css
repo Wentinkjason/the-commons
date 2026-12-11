@@ -30,7 +30,7 @@
 .suspended-tag { background: var(--pink); }
 .soon-tag { background: var(--line); color: var(--cream); margin-left: 8px; }
 
-.confirm { border: 2px solid var(--pink); background: rgba(239, 111, 140, .08); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.confirm { border: 2px solid var(--pink); background: color-mix(in srgb, var(--pink) 8%, transparent); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 
 .keybox { background: linear-gradient(var(--dialog-top), var(--dialog-bottom)); border: 3px solid var(--cream); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; outline: none; }
 .keybox:focus-visible { box-shadow: 0 0 0 3px var(--green); }

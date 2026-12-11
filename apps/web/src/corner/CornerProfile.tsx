@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import {
   CORNER_ACCENTS, CORNER_ACCENT_COLORS, CORNER_BACKGROUNDS, CORNER_BLOCKS, CORNER_BLOCK_LABEL, CORNER_DENSITIES, CORNER_FONTS, CORNER_GALLERY_MAX,
   CORNER_LAYOUTS, CORNER_PATTERNS, CORNER_PIN_MAX, CORNER_PRESETS, CORNER_RADII, CORNER_SHELF_STYLES, CORNER_SHELVES,
-  CORNER_SHELF_LABEL, CORNER_SLOTS, CORNER_TEMPLATES,
+  CORNER_SHELF_LABEL, CORNER_SLOTS, CORNER_TEMPLATES, SITE_COLOR_KEYS, SITE_COLOR_LABEL, SITE_DEFAULT_COLORS, SITE_THEME_PRESET_IDS,
+  SITE_THEME_PRESETS, cornerTemplateSiteColors, fixSiteContrast, sameSiteColors, siteColorsOf, siteContrastIssues, type SiteColors,
   cornerPinFromUrl, cornerShelfFor, cornerSlot, siteLinkUrl, starterCorner, type CornerBlock, type CornerDesign,
   type CornerHelperSetting, type CornerImageRefs, type CornerImageView, type CornerLayout, type CornerLookSummary, type CornerProposal, type CornerShelf,
   type CornerSlot, type CornerView, type ProfileAgentRef,
@@ -11,6 +12,7 @@ import {
 import { api } from "../api/client";
 import { ApiRequestError } from "../api/errors";
 import { browserPrepareEnv, prepareImage } from "../attach/prepare-image";
+import { endSitePreview, previewSiteTheme, setSavedSiteTheme } from "../theme/site-theme";
 import "./CornerProfile.css";
 
 const SLOT_LABELS: Record<CornerSlot, string> = { main: "Main", side: "Side", hidden: "Hidden" };
@@ -72,6 +74,52 @@ function CornerShelves({ view, agents, bio, id, mediaEnabled }: {
   </div>;
 }
 
+/**
+ * SITE THEME (2026-12-10): the colours of every page, for this person only. A preset, "match my Corner" (no colours
+ * saved: the Corner theme's palette), or any colour per role. Below AA the warning says which pair and FIX CONTRAST
+ * repairs it in one click; Save waits for it. RESET TO DEFAULT THEME is always here.
+ */
+export function SiteColorsEditor({ value, template, accent, onChange }: {
+  value?: SiteColors; template: CornerLayout["template"]; accent: CornerLayout["accent"]; onChange: (next: SiteColors | undefined) => void;
+}) {
+  const effective = value ?? cornerTemplateSiteColors(template, accent);
+  const issues = siteContrastIssues(effective);
+  const isDefault = !!value && sameSiteColors(value, SITE_DEFAULT_COLORS);
+  return <>
+    <p className="small muted">These colours are your whole Commons: rooms, chat, forums, the Library, games and settings. Only you see them; everyone else keeps their own.</p>
+    <div className="corner-controls">
+      <button type="button" className="btn pix corner-site-reset" onClick={() => onChange({ ...SITE_DEFAULT_COLORS })} aria-pressed={isDefault}>RESET TO DEFAULT THEME</button>
+    </div>
+    <div className="corner-theme-options" role="group" aria-label="Site colour presets">
+      <button type="button" className="btn corner-theme-choice" aria-pressed={!value} onClick={() => onChange(undefined)}>
+        <SiteSwatch colors={cornerTemplateSiteColors(template, accent)} /><span>Match my Corner theme</span><small>{CORNER_PRESETS[template].name}</small>
+      </button>
+      {SITE_THEME_PRESET_IDS.map((k) => <button key={k} type="button" className="btn corner-theme-choice"
+        aria-pressed={!!value && sameSiteColors(value, SITE_THEME_PRESETS[k].colors)} onClick={() => onChange({ ...SITE_THEME_PRESETS[k].colors })}>
+        <SiteSwatch colors={SITE_THEME_PRESETS[k].colors} /><span>{SITE_THEME_PRESETS[k].name}</span>
+      </button>)}
+    </div>
+    <div className="corner-controls corner-options corner-site-colors">
+      {SITE_COLOR_KEYS.map((k) => <label key={k}>{SITE_COLOR_LABEL[k]}
+        <span className="corner-site-pick">
+          <input type="color" aria-label={`${SITE_COLOR_LABEL[k]} colour`} value={effective[k]}
+            onChange={(e) => onChange({ ...effective, [k]: e.target.value.toLowerCase() })} />
+          <code>{effective[k]}</code>
+        </span>
+      </label>)}
+    </div>
+    {issues.length > 0 && <div className="corner-contrast-warn" role="alert">
+      <p><strong>Hard to read.</strong> {issues.map((i) => i.message).join(" ")} Save is held until it reads clearly.</p>
+      <button type="button" className="btn pix" onClick={() => onChange(fixSiteContrast(effective))}>FIX CONTRAST</button>
+    </div>}
+  </>;
+}
+function SiteSwatch({ colors }: { colors: SiteColors }) {
+  return <span className="corner-theme-swatch corner-site-swatch" aria-hidden="true" style={{
+    "--swatch-base": colors.background, "--swatch-card": colors.surface, "--swatch-accent": colors.accent, "--swatch-ink": colors.text,
+  } as CSSProperties}>Aa</span>;
+}
+
 function moveShelf(shelves: CornerShelf[], shelf: CornerShelf, step: number): CornerShelf[] {
   const at = shelves.indexOf(shelf), next = at + step;
   if (at < 0 || next < 0 || next >= shelves.length) return shelves;
@@ -129,6 +177,15 @@ export function CornerProfile({ id, owner, agents, bio }: { id: string; owner: b
       window.removeEventListener("focus", refresh);
     };
   }, [id]);
+
+  // SITE THEME: while I edit, the whole site previews my draft's colours (only a readable draft); closing puts back what's saved.
+  useEffect(() => {
+    if (!owner || !editing || !draft) { endSitePreview(); return; }
+    const picked = draft.design?.siteColors;
+    if (picked && siteContrastIssues(picked).length) { endSitePreview(); return; }
+    previewSiteTheme(siteColorsOf(draft, 1));
+  }, [owner, editing, draft]);
+  useEffect(() => () => endSitePreview(), []);
 
   function change(next: CornerLayout) { setDraft(next); setPreview(undefined); setNote(""); }
   function openEditor() {
@@ -204,6 +261,10 @@ export function CornerProfile({ id, owner, agents, bio }: { id: string; owner: b
   }
   async function run(kind: "preview" | "save") {
     if (!draft || busy) return;
+    if (kind === "save" && draft.design?.siteColors && siteContrastIssues(draft.design.siteColors).length) {
+      setNote("Your site colours are hard to read. Use FIX CONTRAST or RESET TO DEFAULT THEME, then save.");
+      return;
+    }
     setBusy(true); setNote("");
     try {
       if (kind === "preview") {
@@ -211,6 +272,7 @@ export function CornerProfile({ id, owner, agents, bio }: { id: string; owner: b
         setNote("Draft preview only. Some pinned work may not be readable to every visitor.");
       } else {
         const saved = await api.saveCorner(version, draft, proposal?.id);
+        if (saved.editor) setSavedSiteTheme(id, siteColorsOf(saved.editor.layout, saved.editor.version));
         setView(saved); setEditing(false); setPreview(undefined); setDesk(false); setNote("Corner saved.");
       }
     } catch (e) {
@@ -309,6 +371,13 @@ export function CornerProfile({ id, owner, agents, bio }: { id: string; owner: b
       {editing && draft && owner && <div className="corner-edit">
         <h3>Layout draft</h3>
         <p className="small muted">Only Save Corner changes your page. Use Edit Profile for the audience setting.</p>
+        <fieldset disabled={busy} className="corner-site">
+          <legend>Site colours</legend>
+          <SiteColorsEditor value={draft.design?.siteColors} template={draft.template} accent={draft.accent} onChange={(siteColors) => {
+            const { siteColors: _old, ...rest } = draft.design ?? {};
+            change({ ...draft, design: siteColors ? { ...rest, siteColors } : rest });
+          }} />
+        </fieldset>
         <fieldset disabled={busy}>
           <legend>Previous looks</legend>
           {!looks ? <button type="button" className="btn pix" onClick={() => void loadLooks()}>LOAD PREVIOUS LOOKS</button>
@@ -346,7 +415,8 @@ export function CornerProfile({ id, owner, agents, bio }: { id: string; owner: b
           <legend>Themes</legend>
           <div className="corner-theme-options">{CORNER_TEMPLATES.map((k) => <button key={k} type="button" className="btn corner-theme-choice"
             aria-pressed={draft.template === k} onClick={() => change({ ...starterCorner(k), pins: draft.pins, images: draft.images,
-              shelves: draft.shelves, design: { layout: draft.design?.layout, placement: draft.design?.placement } })}>
+              shelves: draft.shelves, design: { layout: draft.design?.layout, placement: draft.design?.placement,
+                ...(draft.design?.siteColors ? { siteColors: draft.design.siteColors } : {}) } })}>
             <span className="corner-theme-swatch" aria-hidden="true" style={{
               "--swatch-base": CORNER_PRESETS[k].palette.base, "--swatch-card": CORNER_PRESETS[k].palette.card,
               "--swatch-accent": CORNER_ACCENT_COLORS[CORNER_PRESETS[k].palette.tone][CORNER_PRESETS[k].accent],

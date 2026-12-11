@@ -11,7 +11,7 @@ import {
   type ArenaLogEntry, type Draw, type HeroKind,
 } from "@commons/shared";
 import {
-  ACTION_LOOKS, DURATION, createAnimQueue, drawnState, effectLight, effectVoxels, eventsFromLog, facingOf, resolveLook, riseOf, statusLooks,
+  ACTION_LOOKS, DURATION, RISE_COLOUR, createAnimQueue, drawnState, effectLight, effectVoxels, eventsFromLog, facingOf, resolveLook, riseOf, statusLooks,
   type AnimEvent, type EffectPlaces,
 } from "./arena-anim";
 
@@ -161,11 +161,37 @@ describe("arena v2's looks, one test a real field shape", () => {
     expect(effectVoxels(ev[1], 0.25, places).length).toBeGreaterThan(5);
     expect(playThrough(ev, hp)).toBeGreaterThan(5);
   });
+  // 2026-12-10, the Warden: a `rise` entry is a raise of the fallen hero itself (lying down until it plays, a gold ring and
+  // gold motes, never red); Bubble and Guard standing looks; Bubble's and Guard's ability entries are wards on the hero.
+  it("a rise entry (Resurrection) is a gold raise of the fallen hero: lying down before it plays, standing after; Bubble and Guard looks", () => {
+    const after: { kind: string; side: "hero" | "monster"; q: number; r: number; down?: boolean }[] = [...units, { kind: "warden", side: "hero", q: 1, r: 2 }];
+    const ev = eventsFromLog([
+      { n: 7, t: "rise", round: 1, unit: 0, by: 6, ability: "resurrect", action: "resurrect", hp: 3 },
+    ] as unknown as LogIn, 6, after, "flooded-hall");
+    expect(ev[0]).toMatchObject({ kind: "raise", n: 7, unit: 0, by: 6, at: { q: after[0].q, r: after[0].r }, look: { style: "raise", colour: RISE_COLOUR }, rise: true });
+    const us = after.map((u) => ({ ...u, hp: 9 }));
+    const before = drawnState(us, undefined, ev).units[0];
+    expect([before.down, before.out, before.hp]).toEqual([true, false, 0]); // still lying there
+    expect(drawnState(us, { event: ev[0], t: 0.4 }, []).units[0].down).toBe(false); // rising now
+    expect(drawnState(us, undefined, []).units[0].down).toBe(false);
+    const gold = (v: { colour: number }) => v.colour === RISE_COLOUR;
+    const red = (v: { colour: number }) => ((v.colour >> 16) & 0xff) > ((v.colour >> 8) & 0xff) + 60;
+    expect(effectVoxels(ev[0], 0.3, places).filter((v) => !v.glow && gold(v) && v.y < 2).length).toBeGreaterThan(10);
+    expect(effectVoxels(ev[0], 0.3, places).filter(red).length).toBe(0);
+    expect(statusLooks({ effects: [{ kind: "bubble", by: 6, pool: 3 }] })).toMatchObject({ bubble: true, guarded: false });
+    expect(statusLooks({ effects: [{ kind: "guarded", by: 6 }] })).toMatchObject({ bubble: false, guarded: true });
+    const fx = eventsFromLog([
+      { n: 1, t: "ability", round: 1, unit: 6, ability: "bubble", action: "bonus:bubble", target: 0 },
+      { n: 2, t: "ability", round: 1, unit: 6, ability: "guard", action: "guard", target: 0 },
+    ] as unknown as LogIn, 0, after, "flooded-hall");
+    expect(fx.map((e) => [e.kind, style(e)])).toEqual([["hit", "shield"], ["hit", "shield"]]);
+    expect(resolveLook("warden").style).toBe("swing");
+  });
   it("a unit's `effects` (by kind) and `facing` (a HEX_DIRECTIONS index, shared backHex)", () => {
     expect(statusLooks({ effects: [{ kind: "hidden", by: 1, turns: 2 }] })).toMatchObject({ vanished: true, shielded: false });
     expect(statusLooks({ effects: [{ kind: "shield", by: 0, turns: 4 }, { kind: "mark", by: 5 }] })).toMatchObject({ shielded: true, marked: true });
     expect(statusLooks({ effects: [{ kind: "pinned", by: 5 }, { kind: "chilled", by: 2 }, { kind: "elixir", by: 4 }] })).toMatchObject({ pinned: true, chilled: true, elixir: true });
-    expect(statusLooks({ effects: [{ kind: "something-new", by: 1 }] })).toEqual({ vanished: false, shielded: false, pinned: false, chilled: false, marked: false, elixir: false, lifetap: false });
+    expect(statusLooks({ effects: [{ kind: "something-new", by: 1 }] })).toEqual({ vanished: false, shielded: false, pinned: false, chilled: false, marked: false, elixir: false, lifetap: false, bubble: false, guarded: false });
     for (let f = 0; f < 6; f++) {
       const d = HEX_DIRECTIONS[f];
       expect(facingOf({ q: 5, r: 2, facing: f })).toEqual({ dir: d, behind: { q: 5 - d.q, r: 2 - d.r } });

@@ -2,7 +2,7 @@
 import { and, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import {
   checkCornerAppearance, checkCornerLayout, CORNER_LOOK_LIMIT, cornerAppearance, cornerShelfFor, cornerSlot, starterCorner,
-  OWNER_SWITCH_SENTENCES, type Actor, type CornerImageRefs, type CornerHelperSetting, type CornerLayout, type CornerLookSummary, type CornerPin, type CornerPinView, type CornerView,
+  OWNER_SWITCH_SENTENCES, siteContrastIssues, type Actor, type CornerImageRefs, type CornerHelperSetting, type CornerLayout, type CornerLookSummary, type CornerPin, type CornerPinView, type CornerView,
 } from "@commons/shared";
 import { audit, canonId, isUuid, type Ctx, type RequestMeta } from "../core/common.js";
 import { nowOf, stamp } from "../core/clock.js";
@@ -18,6 +18,15 @@ export const CORNER_LAYOUT_BAD = "Use only the available Corner options and up t
 export const CORNER_VERSION_BAD = "baseVersion must be a non-negative integer";
 export const CORNER_STALE = "Your Corner has changed. Refresh before applying this layout.";
 const missing = () => new HttpError(404, PROFILE_NOT_FOUND);
+/**
+ * SITE THEME (2026-12-10, shared/site-theme.ts): picked site colours become the person's whole site, so a save or an
+ * agent's draft below WCAG AA (4.5:1) is refused in words; the editor offers the one-click fix before it gets here.
+ */
+export const SITE_COLORS_UNREADABLE = "Those site colours aren't readable: ";
+function needReadableSite(layout: { design?: CornerLayout["design"] }) {
+  const issues = layout.design?.siteColors ? siteContrastIssues(layout.design.siteColors) : [];
+  if (issues.length) throw new HttpError(400, SITE_COLORS_UNREADABLE + issues.map((i) => i.message).join(" "));
+}
 
 function personOnly(actor: Actor) {
   if (actor.type !== "user") throw new HttpError(403, "Only people can use this Corner control");
@@ -234,6 +243,7 @@ export async function proposeCorner(ctx: Ctx, actor: Actor, raw: unknown, versio
   if (actor.type !== "agent") throw suggestionOff();
   const layout = checkCornerAppearance(raw);
   if (!layout) throw new HttpError(400, "Use the built-in Corner template, accent, font and shelves only");
+  needReadableSite(layout);
   const baseVersion = needCornerVersion(version);
   return ctx.db.transaction(async (tx) => {
     const [owner] = await tx.select({ id: agents.ownerUserId }).from(agents)
@@ -264,6 +274,7 @@ export async function proposeCorner(ctx: Ctx, actor: Actor, raw: unknown, versio
 export async function saveCorner(ctx: Ctx, actor: Actor, raw: unknown, baseVersion: unknown, meta: RequestMeta, proposalId?: unknown): Promise<CornerView> {
   personOnly(actor);
   const draft = needCornerLayout(raw);
+  needReadableSite(draft);
   const expected = needCornerVersion(baseVersion);
   if (proposalId !== undefined && (typeof proposalId !== "string" || !isUuid(proposalId))) {
     throw new HttpError(400, "Invalid Corner proposal ID");

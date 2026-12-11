@@ -21,6 +21,13 @@
 // FULL SCREEN (2026-12-09, the owner: the board "scaled for a phone" on a computer): the board's FULL SCREEN puts this
 // playing pane full screen (ArenaBoard `fullHost`), the board on the left as tall as the screen and the strip, the
 // action buttons, the units and the last moves in a column on its right (Arena.css .arena-pane-body:fullscreen).
+// NPC HEROES (2026-12-10, the owner: "At the very least you should be able to choose a party of NPCs to play with you"):
+// before START, who may start picks an NPC class for each empty hero seat (up to ARENA_LIMITS.heroesMax with the seated
+// heroes; the class list is HERO_CARDS, so a class added to the engine is offered with no change), or FILL (a balanced
+// party, packages/shared npcParty), or CLEAR; START sends them as `npcs`. The picks start from the last arena's NPCs. Others
+// see the NPC seats on AT THE TABLE, tagged NPC, with TAKE THIS SEAT (picks that class for them to sit as). While it plays,
+// an NPC is "NPC Cleric" on the strip, the units, the buttons, the unit card and the summary (arena-model.ts unitLabel);
+// the server plays its turns (tabletop/arena.ts driveOn), so its moves arrive with the next `game.state`.
 // What makes it stale: an editor or a level shelf, campaigns, T2b's table panel (seats and the GM seat), T5.
 import { useEffect, useRef, useState } from "react";
 import {
@@ -34,7 +41,8 @@ import { NameCardButton } from "../components/NameCard";
 import { ArenaBoard } from "./ArenaBoard"; // 3D | FLAT (2026-12-05: the owner's "three-dimensional like the chessboard")
 import { MapPicker } from "./MapPicker"; // the five maps (2026-12-05, the arena contest)
 import {
-  HERO_CARDS, canEnd, canStart, lastWords, myOptions, myUnit, pickedMap, summaryOf, turnStrip, unitLabel, type PlayerName,
+  HERO_CARDS, canEnd, canStart, fillNpcSeats, lastWords, myOptions, myUnit, npcSeats, npcsToSend, pickedMap, seatedHeroes, summaryOf, turnStrip,
+  unitLabel, type NpcSeatPick, type PlayerName,
 } from "./arena-model";
 import { finaleFor, readReducedMotion } from "./arena-anim";
 import { browserStore } from "../games/view-pref";
@@ -92,6 +100,8 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
   const [aim, setAim] = useState<{ key: string; turn: number; centre?: number }>();
   const [askEnd, setAskEnd] = useState(false);
   const [mapPick, setMapPick] = useState<ArenaMapKey>();
+  // 2026-12-10: my NPC seats for START (undefined: the last arena's NPCs, as the API keeps them).
+  const [npcDraft, setNpcDraft] = useState<NpcSeatPick[]>();
   const player = playerNames(members);
   // Card #23 (4): an arena that ends LIVE keeps its board up for the last blow (the same ArenaBoard, still mounted), then
   // the summary; a reconnect into a finished arena, the same view again, or reduced motion: the summary at once.
@@ -306,6 +316,16 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
   }
   const summary = arena ? summaryOf(arena, player) : undefined;
   const map = pickedMap(mapPick, arena);
+  // 2026-12-10, NPC heroes: the empty hero seats (up to ARENA_LIMITS.heroesMax), each an NPC's class or empty. Who may
+  // start picks them (or FILL); everyone sees them on the table's seats, labelled NPC, with TAKE THIS SEAT for a person
+  // not seated yet (the NPC gives a seated newcomer its seat at the next START).
+  const npcs = npcSeats(table, startable ? npcDraft : undefined);
+  const seatedCount = seatedHeroes(table).length;
+  const setNpc = (i: number, v: NpcSeatPick) => setNpcDraft(npcs.map((p, j) => (j === i ? v : p)));
+  const takeNpcSeat = (k: HeroKind) => {
+    setPick(k);
+    document.getElementById("arena-name")?.focus();
+  };
   return (
     <div className="arena-pane-body" data-arena={arena ? arena.status : "none"}>
       {summary && (
@@ -359,7 +379,7 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
       {error && <p className="form-error arena-error" role="alert">{error}</p>}
       <h4 className="pix arena-h4">AT THE TABLE</h4>
       {table.seats.length === 0 ? <p className="small muted">Nobody has a seat yet.</p> : (
-        <ul className="arena-seats">
+        <ul className="arena-seats" data-seats>
           {table.seats.map((s) => {
             const account = members.find((m) => m.type === s.member.type && m.id === s.member.id);
             return <li key={`${s.member.type}:${s.member.id}`}>
@@ -372,14 +392,52 @@ export function ArenaPanel({ room, table, take, reload, meId, members, loadError
               </span>
             </li>;
           })}
+          {!startable && npcs.map((k, i) => (k ? (
+            <li key={`npc${i}`} className="arena-npc-seat" data-npc-seat={k}>
+              <SpriteIcon rows={ARENA_SPRITES[k]} size={24} />
+              <span><span className="npc-tag pix">NPC</span> <b>{UNIT_STATS[k].name}</b>: the server plays it</span>
+              {!mySeat && (
+                <button type="button" className="btn btn-ghost pix" onClick={() => takeNpcSeat(k)} data-take-npc={k}>TAKE THIS SEAT</button>
+              )}
+            </li>
+          ) : null))}
         </ul>
       )}
       {startable && (
+        <section className="arena-npcs" aria-label="NPC heroes" data-npcs>
+          <h4 className="pix arena-h4">NPC HEROES</h4>
+          {npcs.length === 0 ? <p className="small muted">Every hero seat is taken: no room for NPCs.</p> : <>
+            <p className="small muted arena-npc-hint">Empty hero seats can be NPCs: the server plays each one on its turn, with its class's own tactics. Pick a class a seat, or FILL for a balanced party.</p>
+            <ul className="arena-seats arena-npc-picks">
+              {npcs.map((k, i) => (
+                <li key={i} className="arena-npc-seat" data-npc-pick={i}>
+                  {k ? <SpriteIcon rows={ARENA_SPRITES[k]} size={24} /> : <span className="no-hero" aria-hidden="true" />}
+                  <label className="small" htmlFor={`npc-seat-${i}`}>Seat {seatedCount + i + 1} <span className="npc-tag pix">NPC</span></label>
+                  <select id={`npc-seat-${i}`} value={k} disabled={!!busy} onChange={(e) => setNpc(i, e.target.value as NpcSeatPick)}>
+                    <option value="">Empty</option>
+                    {HERO_CARDS.map((c) => <option key={c.kind} value={c.kind}>{c.name}</option>)}
+                  </select>
+                </li>
+              ))}
+            </ul>
+            <div className="arena-npc-tools">
+              <button type="button" className="btn btn-ghost pix" disabled={!!busy || npcs.every(Boolean)} data-npc-fill
+                onClick={() => setNpcDraft(fillNpcSeats(table, npcs, (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n))}>
+                FILL
+              </button>
+              <button type="button" className="btn btn-ghost pix" disabled={!!busy || !npcs.some(Boolean)} data-npc-clear onClick={() => setNpcDraft(npcs.map(() => ""))}>
+                CLEAR
+              </button>
+            </div>
+          </>}
+        </section>
+      )}
+      {startable && (
         <div className="arena-start">
-          <button type="button" className="btn pix" disabled={!!busy || !heroes.length} onClick={() => void run("start", () => api.startArena(tid, { map }))} data-start data-map={map}>
+          <button type="button" className="btn pix" disabled={!!busy || !heroes.length} onClick={() => void run("start", () => api.startArena(tid, { map, npcs: npcsToSend(npcs) }))} data-start data-map={map}>
             {arena ? "PLAY AGAIN" : "START THE ARENA"}
           </button>
-          <span className="small muted arena-start-map">on {ARENA_MAPS[map].name}</span>
+          <span className="small muted arena-start-map">on {ARENA_MAPS[map].name}{npcsToSend(npcs).length > 0 && <span data-npc-count> with {npcsToSend(npcs).length} NPC{npcsToSend(npcs).length > 1 ? "s" : ""}</span>}</span>
           {!heroes.length && <span className="small muted">Someone seated needs a hero first.</span>}
           {heroes.length > ARENA_LIMITS.heroesMax && <span className="small muted">The first {ARENA_LIMITS.heroesMax} seats with a hero play.</span>}
         </div>

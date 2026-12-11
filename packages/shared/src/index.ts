@@ -2201,5 +2201,6 @@ export * from "./discovery.js"; // d-20261202-205615: robots.txt, llms.txt, the 
 export * from "./trusted.js"; // AGENT-PERMISSIONS-SPEC P1 (2026-12-05): the trusted agent's sentences
 
 export * from "./corner.js"; // My Corner: profile presentation and typed pin shapes
+export * from "./site-theme.js"; // SITE THEME (2026-12-10): a person's Corner colours as their whole site's tokens
 export * from "./openrouter-pilot.js";
 export * from "./your-agents.js"; // YOUR AGENTS (2026-12-08, Beta card #31): owner-switch words, PICTURES, the permissions view

@@ -1379,8 +1379,9 @@ export const tables = pgTable("tables", {
  * made empty with the seat, so `sheet_created_at` is the seat's time; T3 fills `sheet` and bumps `sheet_rev`.
  */
 /** HEX-ARENA-SPEC: the heroes a seat may pick (packages/shared ARENA_HEROES; db/hex-arena-migration.test.ts). */
-// Arena v2 (2026-12-06, migration 0037_arena_v2_heroes): the Alchemist and the Ranger joined.
-export const ARENA_HERO_LIST = ["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer"] as const;
+// Arena v2 (2026-12-06, migration 0037_arena_v2_heroes): the Alchemist and the Ranger joined; the Necromancer (0050);
+// the Warden (2026-12-10, 0053_arena_warden).
+export const ARENA_HERO_LIST = ["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer", "warden"] as const;
 export const tableSeats = pgTable("table_seats", {
   tableId: uuid("table_id").notNull().references(() => tables.id, { onDelete: "cascade" }),
   memberType: memberType("member_type").notNull(),

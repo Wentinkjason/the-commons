@@ -13,6 +13,8 @@ describe("httpArena", () => {
     await a.getArena("7KQ2M9AB");
     await a.startArena("7KQ2M9AB");
     await a.startArena("7KQ2M9AB", { map: "cairn-field" });
+    await a.startArena("7KQ2M9AB", { map: "last-stop", npcs: ["cleric", "auto"] }); // 2026-12-10: NPC heroes
+    await a.startArena("7KQ2M9AB", { npcs: [] });
     await a.arenaMove("7KQ2M9AB", { to: { q: 1, r: 3 }, expectTurn: 4 });
     await a.arenaAct("7KQ2M9AB", { action: "attack", target: 2, expectTurn: 4 });
     await a.endArena("7KQ2M9AB");
@@ -22,6 +24,8 @@ describe("httpArena", () => {
       ["GET", "/tables/7KQ2M9AB/arena"],
       ["POST", "/tables/7KQ2M9AB/arena", {}],
       ["POST", "/tables/7KQ2M9AB/arena", { map: "cairn-field" }],
+      ["POST", "/tables/7KQ2M9AB/arena", { map: "last-stop", npcs: ["cleric", "auto"] }],
+      ["POST", "/tables/7KQ2M9AB/arena", { npcs: [] }],
       ["POST", "/tables/7KQ2M9AB/arena/move", { to: { q: 1, r: 3 }, expectTurn: 4 }],
       ["POST", "/tables/7KQ2M9AB/arena/act", { action: "attack", target: 2, expectTurn: 4 }],
       ["POST", "/tables/7KQ2M9AB/arena/end", {}],

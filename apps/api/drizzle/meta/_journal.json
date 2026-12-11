@@ -372,6 +372,13 @@
       "when": 1796911040575,
       "tag": "0052_forum_post_pictures",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796933278067,
+      "tag": "0053_arena_warden",
+      "breakpoints": true
     }
   ]
 }

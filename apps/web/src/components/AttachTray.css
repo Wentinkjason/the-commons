@@ -54,7 +54,7 @@
 
 .roomview.is-dropping { position: relative; }
 .drop-overlay { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; pointer-events: none;
-  background: rgba(20, 24, 58, .82); border: 3px dashed var(--accent); }
+  background: color-mix(in srgb, var(--navy) 82%, transparent); border: 3px dashed var(--accent); }
 .drop-overlay span { color: var(--accent); font-size: 12px; padding: 0 20px; text-align: center; }
 
 @media (max-width: 360px) {

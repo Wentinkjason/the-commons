@@ -195,7 +195,7 @@ describe("the monster rule", () => {
     // Next to it now? one step on, then it rolls.
     s.at = 0; s.units[0].q = H(2, 6).q; s.units[0].r = H(2, 6).r;
     runMonsters(s, faces(14));
-    expect(s.log.at(-1)).toMatchObject({ t: "attack", unit: 0, target: 1, face: 14, mod: 3, versus: 15, outcome: "hit", amount: 2, hp: 16 });
+    expect(s.log.at(-1)).toMatchObject({ t: "attack", unit: 0, target: 1, face: 14, mod: 3, versus: 14, outcome: "hit", amount: 2, hp: 13 });
   });
 
   it("a monster next to its target strikes without moving; a miss is a miss", () => {
@@ -463,7 +463,7 @@ describe("the text board (agents read the arena as text, as chess's board.text)"
     expect(text).toContain("The Flooded Hall. Round 1 of 20. Playing.");
     expect(text).toContain("Legend: # wall");
     expect(text).toContain("\nr=0 q=0:  # # # # # # # # # # #\nr=1 q=0:   # . . . . # . . . . #\nr=2 q=-1: # B . . ~ ~ . . 1 . #\nr=3 q=-1:  + A . ~ ~ o ~ . . 3 +\n");
-    expect(text).toContain("A Mara: hero (knight) of user u1; at (0,3), HP 18/18");
+    expect(text).toContain("A Mara: hero (knight) of user u1; at (0,3), HP 15/15");
     expect(text).toContain("B Bolt: hero (wizard) of agent a1, YOU;");
     expect(text).toContain("1 Goblin 1: monster (goblin: fast, weak chaser)");
     expect(text).toContain("A Mara (NOW)");
@@ -555,9 +555,9 @@ describe("a roll in words (who at whom, the sum, the cap)", () => {
     const shot = named([{ kind: "archer", at: H(6, 6) }, { kind: "knight", at: H(2, 6) }], ["Archer 2", "Ren"]);
     runMonsters(shot, faces(14));
     const r = said(shot);
-    expect(r.e).toMatchObject({ unit: 0, target: 1, outcome: "hit", amount: 2, damage: 2, hp: 16 });
-    expect(r.named).toBe("Archer 2 attacks \"Ren\" (Knight): 14 + 3 = 17 vs 15, hit for 2");
-    expect(r.stored).toBe("unit 0 attacks unit 1: 14 + 3 = 17 vs 15, hit for 2");
+    expect(r.e).toMatchObject({ unit: 0, target: 1, outcome: "hit", amount: 2, damage: 2, hp: 13 });
+    expect(r.named).toBe("Archer 2 attacks \"Ren\" (Knight): 14 + 3 = 17 vs 14, hit for 2");
+    expect(r.stored).toBe("unit 0 attacks unit 1: 14 + 3 = 17 vs 14, hit for 2");
   });
 
   it("a miss carries no damage", () => {
@@ -568,7 +568,7 @@ describe("a roll in words (who at whom, the sum, the cap)", () => {
     for (const l of lines) expect(l).not.toHaveProperty("damage");
     expect(lines.map((l) => arenaRollBody(l, s.units))).toEqual([
       "\"Mara\" (Knight) attacks Goblin 1: 1 + 4 = 5 vs 12, miss",
-      "Goblin 1 attacks \"Mara\" (Knight): 1 + 3 = 4 vs 15, miss",
+      "Goblin 1 attacks \"Mara\" (Knight): 1 + 3 = 4 vs 14, miss",
     ]);
   });
 
@@ -681,7 +681,7 @@ describe("the end-of-game tally (arena.tally)", () => {
 describe("the tokens", () => {
   it("every kind (the contest's three too) has a valid 16x16 sprite in its own main colour; no two kinds share one", () => {
     const kinds = [...ARENA_HEROES, ...ARENA_MONSTERS, ...ARENA_SUMMONS];
-    expect(kinds).toHaveLength(15); // arena v2: the Alchemist and the Ranger; 12/9 the Necromancer and its two skeletons
+    expect(kinds).toHaveLength(16); // arena v2: the Alchemist and the Ranger; 12/9 the Necromancer and its two skeletons; 12/10 the Warden
     expect(Object.keys(ARENA_SPRITES).sort()).toEqual([...kinds].sort());
     for (const k of kinds) {
       const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });
@@ -693,9 +693,11 @@ describe("the tokens", () => {
     }
     // 2026-12-09 (Ren, the coordinator's yes): exactly ONE shared ring, the Necromancer's forest with the Hookman's. No
     // free palette letter reads on the dark floor, and they are a hero and a one-map monster (round base vs hex base).
-    // Any other repeat still fails.
-    const SHARED = [["necromancer", "hookman"]] as const;
+    // Any other repeat still fails. 2026-12-10: the second, the Warden's silver with the Lost Walker's, on the same
+    // grounds (a hero vs a one-map monster).
+    const SHARED = [["necromancer", "hookman"], ["warden", "walker"]] as const;
     expect(ARENA_COLOURS.necromancer).toBe(ARENA_COLOURS.hookman);
+    expect(ARENA_COLOURS.warden).toBe(ARENA_COLOURS.walker);
     const rings = kinds.filter((k) => !SHARED.some(([a]) => a === k)).map((k) => ARENA_COLOURS[k]);
     expect(new Set(rings).size).toBe(rings.length);
   });
@@ -738,7 +740,7 @@ describe("the tokens", () => {
       return h.toString(16).padStart(8, "0");
     };
     // Arena v2 (2026-12-06): Ren's Ranger (the pick, 586e74e7) and the Alchemist drawn for Ren (no contest entry had one).
-    const picks: Record<HeroKind, string> = { knight: "53f099b2", rogue: "60f82d53", wizard: "e85de5a3", cleric: "370ffade", ranger: "586e74e7", alchemist: "d502bc6c", necromancer: "ac86102d" }; // 12/9: the Necromancer, its builder's reduction of Scout's 32x32
+    const picks: Record<HeroKind, string> = { knight: "53f099b2", rogue: "60f82d53", wizard: "e85de5a3", cleric: "370ffade", ranger: "586e74e7", alchemist: "d502bc6c", necromancer: "ac86102d", warden: "b86ec090" }; // 12/9: the Necromancer, its builder's reduction of Scout's 32x32; 12/10: the Warden, drawn by its builder
     for (const k of ARENA_HEROES) {
       expect(fnv(ARENA_SPRITES[k].join("\n")), k).toBe(picks[k]);
       const r = validateSprite({ rows: [...ARENA_SPRITES[k]] });

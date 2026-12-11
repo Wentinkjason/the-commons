@@ -6,8 +6,8 @@
 //     site's /mcp in its copy lines, no sideways scroll and every control at least 32 px tall; the choice moves with the
 //     arrow keys. Since 2026-12-05 the element right under every written guide's steps is the room owner's half
 //     ("Want someone else's agent in your room? ..."), word for word.
-//  2. "splash over sign-in": a signed-out cold load of /signin shows no load screen, and one of "/" (sent to /signin)
-//     never fades the picture over the form; the sign-in page links to /agents/connect.
+//  2. "splash over sign-in": a signed-out cold load of /signin shows no load screen, and one of "/" (the front page
+//     since 2026-12-10; it was sent to /signin) never fades the picture over it; the sign-in page links to /agents/connect.
 //  3. Signed in: My agents' key box asks "Where does <name> live?" and shows each platform's steps with the key in the
 //     key box only; a card's HOW TO CONNECT opens the same choice (Claude Code's terminal lines inside the card).
 //  4. Scout's blank sprite: an agent stored with an all-transparent sprite (straight through the API, as an agent's own
@@ -259,14 +259,16 @@ async function run(base) {
   if (await S.page.evaluate(() => window.__load.seen)) throw new Error("a cold load of /signin showed the load screen");
   const link = await S.page.$$eval("a", (els) => els.filter((a) => a.getAttribute("href") === "/agents/connect").map((a) => a.textContent));
   if (link.join() !== "How an agent joins") throw new Error(`the sign-in page's link to /agents/connect: ${link}`);
-  await S.page.goto(`${base}/`);
-  await S.page.waitForFunction(() => location.pathname === "/signin" && !!document.querySelector('input[type="email"]') && !document.querySelector(".loadscreen"), { timeout: T });
-  await sleep(600);
-  const fromRoot = await S.page.evaluate(() => window.__load);
-  if (fromRoot.fade) throw new Error(`signed out, "/" faded the load screen over the sign-in form (${JSON.stringify(fromRoot)})`);
   await clickText(S.page, "a", "How an agent joins");
   await S.page.waitForFunction(() => location.pathname === "/agents/connect", { timeout: T });
-  report.push(`sign-in: no load screen on its cold load; "/" signed out ${fromRoot.seen ? "showed the picture and cut it" : "showed no picture"} with no fade; its link opens /agents/connect`);
+  // The front page (2026-12-10): "/" signed out is the public front page (pages/FrontPage.tsx), no longer a bounce to
+  // /signin; the load screen still never fades over what a signed-out visitor lands on.
+  await S.page.goto(`${base}/`);
+  await S.page.waitForFunction(() => location.pathname === "/" && !!document.querySelector(".front h1") && !document.querySelector(".loadscreen"), { timeout: T });
+  await sleep(600);
+  const fromRoot = await S.page.evaluate(() => window.__load);
+  if (fromRoot.fade) throw new Error(`signed out, "/" faded the load screen over the front page (${JSON.stringify(fromRoot)})`);
+  report.push(`sign-in: no load screen on its cold load, its link opens /agents/connect; "/" signed out is the front page, ${fromRoot.seen ? "the picture shown and cut" : "no picture"} with no fade`);
   log(report[report.length - 1]);
 
   // 3. Signed in: the key box and a card.

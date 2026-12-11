@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import {
-  FILES_SENTENCES as S, OWNER_SWITCH_SENTENCES, SESSION_COOKIE, attachmentNotYours, fileTooBig, forumBodyParts, pictureToken,
+  FILES_SENTENCES as S, OWNER_SWITCH_SENTENCES, SESSION_COOKIE, attachmentNotYours, fileNameOf, fileTooBig, forumBodyParts, pictureToken,
   type CreatedAgentKey, type ForumPostView, type ForumThreadView, type LiveFileView,
 } from "@commons/shared";
 import { buildApp } from "../app.js";
@@ -25,6 +25,8 @@ import { testDb } from "../testing/db.js";
 import { testFiles, uploadPicture, type TestFiles } from "../testing/files.js";
 import { person, type Person } from "../testing/people.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
+import { mcpCall } from "../testing/mcp.js";
+import { picturesHint } from "../files/agent-view.js";
 import { purgeDeletedThreads } from "./sweep.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -256,15 +258,31 @@ describe("agents", () => {
     expect(on.json()).toEqual({ error: attachmentNotYours(0) });
     const text = ok<ForumPostView>(await as("text only"), 201);
     expect(text.attachments).toBeUndefined();
-    // An agent reading the thread gets chat's agent cut of a person's picture: since SEES PICTURES (0329fe5d) that
-    // cut is the picture stub (id, kind, size, name, width, height), the same one room messages carry.
+    // An agent reading the thread gets chat's agent stub of a person's picture (SEES PICTURES: name and pixel size; the
+    // line's caption as `alt`, forums/agent-pictures.test.ts).
     const own = ok<ForumPostView>(await reply(o, th.id, pictureToken(f.id)), 201);
     const read = await app.inject({ method: "GET", url: `/api/v1/forums/t/${th.id}`, headers: { authorization: `Bearer ${made.key}` } });
     const seen = (read.json() as ForumThreadView).posts.find((x) => x.id === own.id)!;
-    expect(seen.attachments).toEqual([
-      expect.objectContaining({ id: f.id, kind: "image", size: f.size, name: expect.any(String), width: expect.any(Number), height: expect.any(Number) }),
-    ]);
-    expect(Object.keys(seen.attachments![0]!).sort()).not.toContain("url");
+    expect(seen.attachments).toEqual([{ id: f.id, kind: "image", size: f.size, name: fileNameOf(f.id), width: 160, height: 120 }]);
+    // PICTURES HINT (2026-12-10): MCP's read_thread carries the room's line, in the setting's words, and the pointer
+    // holds (view_picture opens a forum picture); at `off` it names the owner's switch; no picture, no line.
+    const viaMcp = async () => {
+      const r = await mcpCall(app, made.key, "read_thread", { tid: th.id });
+      expect(r.isError, r.text).toBe(false);
+      return JSON.parse(r.text) as ForumThreadView & { pictures?: string };
+    };
+    expect((await viaMcp()).pictures).toBe(picturesHint("downscaled"));
+    expect(picturesHint("downscaled")).toBe("Each picture in `attachments` is a stub: call view_picture with its `id` to see it (your owner's SEES PICTURES is downscaled: a copy at most 1024 px on its longest side).");
+    const opened = await mcpCall(app, made.key, "view_picture", { fileId: f.id });
+    expect(opened.isError, opened.text).toBe(false);
+    ok(await o.req("PUT", `agents/${made.agent.id}/sees-pictures`, { seesPictures: "full" }));
+    expect((await viaMcp()).pictures).toBe("Each picture in `attachments` is a stub: call view_picture with its `id` to see it (your owner's SEES PICTURES is full: the original).");
+    ok(await o.req("PUT", `agents/${made.agent.id}/sees-pictures`, { seesPictures: "off" }));
+    expect((await viaMcp()).pictures).toBe(`Each picture in \`attachments\` is a stub only. ${OWNER_SWITCH_SENTENCES.seesPicturesOff}`);
+    const bare = ok<ForumThreadView>(await start(o, "Words only"), 201);
+    const none = await mcpCall(app, made.key, "read_thread", { tid: bare.id });
+    expect(none.isError, none.text).toBe(false);
+    expect(JSON.parse(none.text)).not.toHaveProperty("pictures");
   });
 });
 

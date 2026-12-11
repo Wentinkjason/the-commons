@@ -265,7 +265,7 @@ describe("the unit card's data (2026-12-06, hover or tap a unit)", () => {
   it("name with its player, kind, HP of max with the bar's share, defence, attack, damage, reach, move, what is on it", () => {
     const a = arenaFor("me");
     const me = unitCard(a, 0, players)!;
-    expect(me).toMatchObject({ unit: 0, name: "Mara (Jason)", kind: "Knight", side: "hero", hp: 18, max: 18, frac: 1, low: false, defense: 15, attack: "+4", damage: 5, reach: "next to it", speed: 3 });
+    expect(me).toMatchObject({ unit: 0, name: "Mara (Jason)", kind: "Knight", side: "hero", hp: 15, max: 15, frac: 1, low: false, defense: 14, attack: "+4", damage: 5, reach: "next to it", speed: 3 });
     expect(me.effects).toContain("Its turn");
     const pip = unitCard(a, 1, players)!;
     expect(pip.reach).toBe("4 hexes");

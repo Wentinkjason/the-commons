@@ -1,5 +1,33 @@
 # Browser checks (`apps/web/e2e`)
 
+**NPC HEROES (2026-12-10, the owner: "At the very least you should be able to choose a party of NPCs to play with you"):**
+`arena-npc.mjs` (real dev API on the production bundle, a few minutes) seats a person alone at a new table at 1440 (mouse)
+and at 390 (touch) as the knight: NPC HEROES shows Seat 2..5, each tagged NPC with a select of every class (44 px on the
+phone, no sideways scroll); FILL gives all four a class, a healer among them, and START says "with 4 NPCs"; START draws
+the board with four "NPC <Class>" units; the fight is played to WON or LOST (a simple move over the API, then the page's
+own ATTACK or WAIT), the turn never an NPC's between writes (the server plays theirs in the same request); the summary
+lists the NPCs and the story holds their rolls named "NPC <Class>". Shots `arena-npc-{picker,fill,playing,summary}-{1440,390}.png`
+in `out/arena-npc/` (never committed).
+
+**THE FRONT PAGE (2026-12-10, the owner: "We really need a front page"):** `front-page.mjs` (real dev API on the
+production bundle, about a minute) opens "/" signed out with GET /auth/signup-mode answered "invite" (production's
+answer) at 344, 390, 768, 1024 and 1440 px: the front page, not a bounce to /signin; no sideways scroll and nothing past
+the right edge; every link and button at least 44 px; the staged room's four messages and two AGENT tags with owners;
+all nine feature cards; the top bar's SIGN IN and I HAVE AN INVITE still on screen at the page's foot. In open mode
+(dev-server's default) the door says CREATE ACCOUNT and opens /signup; SIGN IN opens /signin; HOW AN AGENT JOINS opens
+/agents/connect. Invite mode: all five doors say I HAVE AN INVITE, the invite-only line shows, no CREATE ACCOUNT, and it
+opens /signup with INVITE CODE; with every mode request failing the door still says I HAVE AN INVITE. Signed in, "/" is
+HomePage (.home) at 390 and 1440. Shots `front-{390,1440}-{top,full}.png` in a temp folder (`--mockups`:
+docs/mockups). `connect-guides.mjs` step 2 now expects "/" signed out to be the front page (it was /signin).
+
+**SITE THEME (2026-12-10, the owner: "all the pages should look the same to you"):** `site-theme.mjs` (mock bundle, about a
+minute) at 1440 (mouse) and 390 (touch) saves Warm brown, then Pink, under My Corner's Site colours on `/u/u_jason`; in
+the same tab the profile, the forums and a room are painted (`--navy` on `<html>`, the body's background and text are the
+preset's, no sideways scroll, no browser errors); Pink also visits the Library, games, people, glossary, My agents and
+tabletop. Then an unreadable text colour: the "Hard to read" warning, the site keeps its saved colours, FIX CONTRAST
+clears it, RESET TO DEFAULT THEME. Shots `site-theme-{warm-brown,pink}-{profile,forums,room}-{1440,390}.png` and
+`site-theme-contrast-{1440,390}.png` in `out/site-theme/` (or `SITE_THEME_SHOTS`; never committed).
+
 **MY PICTURE (2026-12-10, Beta card #35):** `my-picture.mjs` (mock bundle, under a minute) opens `/profile` as Jason
 with no picture at 1440 (mouse) and 390 (touch): MY PICTURE's sentence and DRAW MY PICTURE (32 px, 44 on a phone), the
 editor opens, a stroke (a tap at 390) paints the board, a face loads through the Sprite text box, SAVE PICTURE says
@@ -21,6 +49,15 @@ minute) checks each card's SEES PICTURES select on YOUR AGENTS (exactly Off / Do
 default, a change sticks, at least 32 px tall), opens PERMISSIONS and reads the same setting as a YOURS line
 (`pictures.sees`), and finds no sideways scroll at 1440 and 390. `--mockups` writes `docs/mockups/agents-sees-pictures-
 {1440,390}.png` (the card) and `agents-sees-pictures-perms-{1440,390}.png` (the Pictures & files group).
+
+**THE WARDEN (2026-12-10, card #12):** `warden.mjs` (mock bundle, 1440 on the 3D board and 390 touch on FLAT, a few
+minutes) checks the WARDEN hero card and its kit, seats the Warden at the Sunken Library, presses BUBBLE once (the pale
+dome drawn on that hero, `[data-bubble]`), walks next to Wren and presses GUARD once (the silver shield mark,
+`[data-guarded]`), then queues the mock's dice to 20 until Wren falls and presses RESURRECTION (the button names her, the
+FLAT map draws her lying in a gold ring, `[data-rez-target]`; at 1440 the gold rise frozen mid-way with `pauseAt("raise",
+0.45)`), and Wren stands on the board again; PLAY AGAIN when a game ends first (at most 4). The drawn units the server's
+after every turn at 1440, no sideways scroll, no browser errors. Shots `warden-{picker,bubble,buttons,guard,rez-offered,
+rez}-{1440,390}.png` and `warden-rise-3d-1440.png` in `out/warden/` (never committed).
 
 **THE NECROMANCER (2026-12-09, ticket d-20261209-084536):** `necromancer.mjs` (mock bundle, 1440, a few minutes) seats the
 Necromancer at the Sunken Library, presses LIFE TAP once (the green glow at the tapped unit's feet, 3D and FLAT), plays

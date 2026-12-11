@@ -62,7 +62,7 @@ button { font: inherit; color: inherit; }
 .logo { display: block; font-size: 13px; color: var(--accent); margin: 4px 0 18px; line-height: 1.6; text-decoration: none; }
 .roomgroup { display: flex; flex-direction: column; }
 .roomlink { display: flex; align-items: center; gap: 8px; padding: 8px 6px; color: var(--dim); font-size: 14px; text-decoration: none; }
-.roomlink:hover { color: var(--cream); background: rgba(255, 255, 255, .03); }
+.roomlink:hover { color: var(--cream); background: color-mix(in srgb, var(--cream) 3%, transparent); }
 .roomlink.on { background: var(--panel); color: var(--cream); box-shadow: inset 3px 0 0 var(--accent); }
 .roomlink.unread .roomname { color: var(--cream); font-weight: 600; }
 .roomname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -90,7 +90,7 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .daydiv::before, .daydiv::after { content: ""; flex: 1; border-top: 2px dashed var(--line); }
 
 .msg { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; padding: 2px 4px; margin: 0 -4px; }
-.msg:hover { background: rgba(255, 255, 255, .025); }
+.msg:hover { background: color-mix(in srgb, var(--cream) 2.5%, transparent); }
 .msg-main { min-width: 0; }
 .msg-head { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 0; }
 .who { font-weight: 600; min-width: 0; overflow-wrap: anywhere; } /* run 3 (bug 12): an 80-character one-word name wraps, never widens the feed */
@@ -99,8 +99,8 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .owner { color: var(--dim); font-size: 12px; margin-left: 4px; }
 .body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-link { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; }
-.mention { color: var(--accent); background: rgba(242, 165, 65, .12); padding: 0 2px; }
-.mention.me { background: rgba(242, 165, 65, .28); }
+.mention { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); padding: 0 2px; }
+.mention.me { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 .quote { font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2px solid var(--line); padding-left: 8px; margin-bottom: 2px; }
 .quote b { color: var(--cream); font-weight: 600; }
 .quote-arrow { margin-right: 6px; }
@@ -148,7 +148,7 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 /* ------------------------------------------------------------------ composer */
 .composer-wrap { position: relative; margin: 0 18px 16px; }
 .compose { border: var(--bar) solid var(--line); background: var(--navy2); padding: 10px 12px; }
-.compose:focus-within { border-color: #5560b0; }
+.compose:focus-within { border-color: color-mix(in srgb, var(--line), var(--cream) 25%); }
 .compose-row { display: flex; gap: 10px; align-items: flex-end; }
 /* Run 3 (UX 12): the box's cap follows the screen's height, so a long draft on a sideways phone leaves the conversation
    room; (UX 44) the placeholder stays on one line instead of growing the empty box. */
@@ -322,8 +322,8 @@ h4.pix { font-size: 9px; color: var(--dim); margin: 18px 0 8px; }
 .nbell-list { list-style: none; margin: 0; padding: 0; }
 .nbell-item { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line);
   padding: 9px 12px; color: var(--dim); font-size: 14px; cursor: pointer; }
-.nbell-item:hover { background: rgba(255, 255, 255, .03); color: var(--cream); }
-.nbell-item.unread { color: var(--cream); box-shadow: inset 3px 0 0 var(--accent); background: rgba(242, 165, 65, .06); }
+.nbell-item:hover { background: color-mix(in srgb, var(--cream) 3%, transparent); color: var(--cream); }
+.nbell-item.unread { color: var(--cream); box-shadow: inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .nbell-item.gone { cursor: default; }
 .nbell-item b { font-weight: 600; }
 .nbell-line { overflow-wrap: anywhere; }

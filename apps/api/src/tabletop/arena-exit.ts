@@ -13,7 +13,7 @@
 // How to tell it works: tabletop/arena.test.ts ("a player who leaves").
 // What makes it stale: M1's removeMember and M3's suspend and ban (they reach here through dropMember).
 import { eq } from "drizzle-orm";
-import { cloneArena, currentUnit, exitHeroes, type ArenaState, type SeatMember } from "@commons/shared";
+import { cloneArena, currentUnit, driveNpcs, exitHeroes, type ArenaState, type SeatMember } from "@commons/shared";
 import { tableArenas } from "../db/schema.js";
 import type { Ctx, Tx } from "../core/common.js";
 import { stamp } from "../core/clock.js";
@@ -41,6 +41,8 @@ export async function arenaExit(
   const before = arena.state as ArenaState;
   const s = cloneArena(before);
   if (!exitHeroes(s, leaving, playRandomInt)) return null;
+  // 2026-12-10: the NPCs whose turns come up next play them now (tabletop/arena.ts driveOn; no lines here, as above).
+  driveNpcs(s, playRandomInt);
   await saveArena(tx, ctx, arena, s);
   // An arena that ended here moves the turn pointer once more, so its last turn notices are settled.
   const ended = s.status !== "playing";

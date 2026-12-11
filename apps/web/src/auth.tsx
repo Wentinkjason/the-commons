@@ -127,12 +127,19 @@ export function useAuth(): AuthState {
 /** Home page (2026-12-02): exported for routes.test.tsx only, which renders the real RequireAuth under a given session. */
 export { Ctx as AuthContext };
 
-export function RequireAuth({ children }: { children: ReactNode }) {
+/**
+ * `signedOut` (the front page, 2026-12-10): what a visitor the API says is signed out sees here instead of the bounce to
+ * /signin ("/" passes pages/FrontPage.tsx). It is a prop, not a wrapper around RequireAuth, so "/" keeps the same element
+ * tree as /r/:roomId and the rest (RequireAuth > HomePage): moving between them never remounts HomePage, which would open
+ * a second socket (e2e/home.mjs "home -> room -> home").
+ */
+export function RequireAuth({ children, signedOut }: { children: ReactNode; signedOut?: ReactNode }) {
   const { me, ready, bootError, retryBoot } = useAuth();
   const loc = useLocation();
   if (!ready) return <div className="splash pix">LOADING…</div>;
   // M26: the server didn't say whether I'm signed in: say so and offer to try again, never the sign-in page.
   if (!me && bootError) return <ErrorPage kind="load" detail={bootError} onRetry={retryBoot} />;
+  if (!me && signedOut) return <>{signedOut}</>;
   if (!me) return <Navigate to={`/signin?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
   // The terms gate (2026-12-06): a member who hasn't agreed to the current terms meets the one-time box on every
   // signed-in page until they do (the three pages it links to are public routes, outside RequireAuth).

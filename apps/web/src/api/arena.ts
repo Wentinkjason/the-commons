@@ -34,7 +34,10 @@ export function httpArena(request: Requester): ArenaApi {
     takeSeat: (tid, req) => request("POST", `/tables/${enc(tid)}/seats`, req),
     updateMySeat: (tid, req) => request("PATCH", `/tables/${enc(tid)}/seats/me`, req),
     getArena: (tid) => request("GET", `/tables/${enc(tid)}/arena`),
-    startArena: (tid, req) => request("POST", `/tables/${enc(tid)}/arena`, req?.map ? { map: req.map } : {}),
+    // 2026-12-10: and `npcs` when given (the START seat picker's NPCs; left out, the API keeps the last arena's).
+    startArena: (tid, req) => request("POST", `/tables/${enc(tid)}/arena`, {
+      ...(req?.map ? { map: req.map } : {}), ...(req?.npcs !== undefined ? { npcs: req.npcs } : {}),
+    }),
     arenaMove: (tid, req) => request("POST", `/tables/${enc(tid)}/arena/move`, req),
     arenaAct: (tid, req) => request("POST", `/tables/${enc(tid)}/arena/act`, req),
     endArena: (tid) => request("POST", `/tables/${enc(tid)}/arena/end`, {}),

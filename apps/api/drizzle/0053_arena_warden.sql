@@ -1,0 +1,2 @@
+ALTER TABLE "table_seats" DROP CONSTRAINT "table_seats_hero";--> statement-breakpoint
+ALTER TABLE "table_seats" ADD CONSTRAINT "table_seats_hero" CHECK ("table_seats"."hero" is null or "table_seats"."hero" in ('knight', 'rogue', 'wizard', 'cleric', 'alchemist', 'ranger', 'necromancer', 'warden'));

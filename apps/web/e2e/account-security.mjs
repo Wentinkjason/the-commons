@@ -190,7 +190,11 @@ async function signUp(page, base, name, email, password) {
   await clickText(page, "button", "CREATE ACCOUNT");
   await inShell(page);
 }
-const onSignIn = (page, ms = T) => page.waitForFunction(() => location.pathname === "/signin", { timeout: ms });
+// Signed out shows one of two pages since the front page (2026-12-10): /signin, or "/" itself showing the front page
+// (RequireAuth's signedOut, apps/web/src/auth.tsx). A tab sitting on "/" when its session ends lands on the front page.
+const onSignIn = (page, ms = T) => page.waitForFunction(
+  () => location.pathname === "/signin" || (location.pathname === "/" && !!document.querySelector(".front-bar")),
+  { timeout: ms });
 
 /** CHANGE PASSWORD's three boxes, then its button. */
 async function changePassword(page, current, next, again = next) {

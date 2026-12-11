@@ -22,9 +22,9 @@
 .docs-link:hover .docs-title, .docs-link:focus-visible .docs-title { text-decoration: underline; text-underline-offset: 3px; }
 .docs-meta { overflow-wrap: anywhere; }
 .docs-archived, .doc-confirm, .doc-notice, .doc-stop {
-  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(242, 165, 65, .08); overflow-wrap: anywhere;
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); overflow-wrap: anywhere;
 }
-.doc-notice, .doc-stop { border-left-color: var(--pink); background: rgba(239, 111, 140, .08); }
+.doc-notice, .doc-stop { border-left-color: var(--pink); background: color-mix(in srgb, var(--pink) 8%, transparent); }
 .doc-notice p, .doc-stop p { margin: 0; }
 .docs-page .btn { min-height: 40px; }
 
@@ -39,7 +39,7 @@
 .docs-peer-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .doc-agent-edit { margin: 0; color: var(--cyan); }
 .doc-line { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.doc-readonly { margin: 0; padding: 8px 10px; border-left: 3px solid var(--cyan); background: rgba(108, 199, 224, .08); overflow-wrap: anywhere; }
+.doc-readonly { margin: 0; padding: 8px 10px; border-left: 3px solid var(--cyan); background: color-mix(in srgb, var(--cyan) 8%, transparent); overflow-wrap: anywhere; }
 .doc-unsent { width: 100%; box-sizing: border-box; min-height: 90px; background: var(--navy); color: var(--cream); border: 2px solid var(--line); font: 14px/1.45 var(--font-body); padding: 8px; }
 
 .doc-panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }

@@ -27,6 +27,8 @@
 // The first-time tour (2026-12-05): tour/TourHost.tsx sits beside the load screen, once for every page.
 // The Admin home (2026-12-05, ticket d-20261205-233802): /admin, every code a site admin issues and every admin page in
 // one place (admin/AdminHomePage.tsx; docs/ADMIN.md); anyone else sees the not-found page.
+// The front page (2026-12-10, the owner: "We really need a front page"): "/" signed out is pages/FrontPage.tsx
+// (RequireAuth's signedOut); signed in it is HomePage exactly as before. /signin and /signup keep their own routes.
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
@@ -39,6 +41,7 @@ import { AuthPage } from "./pages/AuthPage";
 import { ResetPage } from "./pages/ResetPage"; // decision 11 (2026-12-04): /reset
 import { LegalPage } from "./legal/LegalPage"; // the terms gate (2026-12-06): /rules, /terms, /privacy
 import { HomePage } from "./pages/HomePage";
+import { FrontPage } from "./pages/FrontPage"; // the front page (2026-12-10): "/" signed out
 import { InvitePage } from "./pages/InvitePage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { DmRequestsPage } from "./pages/DmRequestsPage"; // decision 8 (2026-12-04): /requests
@@ -63,6 +66,8 @@ import { AdminFilesPage } from "./admin/AdminFilesPage"; // UPLOADS-SPEC F1g: /a
 import { AdminAgentsPage } from "./admin/AdminAgentsPage"; // d-20261203-052254 item 1: /admin/agents
 import { AdminHomePage } from "./admin/AdminHomePage"; // d-20261205-233802: /admin, the Admin home
 import { installDropGuard } from "./components/composer-pictures";
+import { SiteThemeSync } from "./theme/SiteThemeSync";
+import { bootSiteTheme } from "./theme/site-theme";
 import { ErrorBoundary } from "./home/ErrorBoundary"; // outside review 2026-12-02, M24: a render error shows the error page
 
 function App() {
@@ -150,7 +155,10 @@ function App() {
         {/* SPACES-SPEC G2 (5.4): the profile hub's PLAY tab. */}
         <Route path="/u/:id/play" element={<RequireAuth><PersonPlayPage /></RequireAuth>} />
         <Route path="/agent/:id/play" element={<RequireAuth><AgentPlayPage /></RequireAuth>} />
-        <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
+        {/* The front page (2026-12-10): signed out, "/" is FrontPage (RequireAuth's signedOut, so the tree stays RequireAuth >
+            HomePage like every room route and nothing remounts between them); signed in, HomePage exactly as before; still
+            checking, LOADING; no answer, the error page with TRY AGAIN. */}
+        <Route path="/" element={<RequireAuth signedOut={<FrontPage />}><HomePage /></RequireAuth>} />
         <Route path="*" element={<ErrorPage kind="notfound" />} />
       </Routes>
       <ChipPageView />
@@ -164,6 +172,8 @@ function App() {
       <TourHost />
       {/* Grok walk fix 4 (2026-12-06): a tab older than the served bundle says so; it never reloads by itself. */}
       <NewVersionBar />
+      {/* SITE THEME (2026-12-10): my Corner's colours on every page, for me only (theme/SiteThemeSync.tsx). */}
+      <SiteThemeSync />
     </AuthProvider>
     </ErrorBoundary>
   );
@@ -172,6 +182,8 @@ function App() {
 // Uploads spec F0 (2026-12-03): a file dropped anywhere on the app is never opened in the tab (components/composer-pictures.ts).
 // (home/routes.test.tsx imports this file in Node, where there is no window.)
 if (typeof window !== "undefined") installDropGuard(window);
+// SITE THEME (2026-12-10): the last signed-in person's colours before the first paint, so there is no flash of navy.
+if (typeof window !== "undefined") bootSiteTheme();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

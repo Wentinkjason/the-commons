@@ -43,16 +43,20 @@ export function arenaText(s: ArenaState, turnNumber: number, you?: number): stri
   s.units.forEach((u, i) => {
     const stt = statsOf(u);
     const m = u.summon;
+    // 2026-12-10: an NPC is the server's to play, never a member's.
+    const npc = u.npc ? ", an NPC the server plays" : "";
     const whose = m
-      ? `${stt.name.toLowerCase()} (${stt.role}) raised by ${unitText(s, m.by)} from ${unitText(s, m.of)}${u.member ? `, played by ${u.member.type} ${u.member.id}` : ""}${m.control === "caster" && isActive(u) ? `, ${m.acts ?? 0} claw left (at the end of ${unitLetter(s, m.by)}'s next turn; then it crumbles)` : ""}${you === i ? ", YOU" : ""}`
-      : u.side === "hero" ? `hero (${stt.name.toLowerCase()})${u.member ? ` of ${u.member.type} ${u.member.id}` : ""}${you === i ? ", YOU" : ""}` : `monster (${stt.name.toLowerCase()}: ${stt.role})`;
+      ? `${stt.name.toLowerCase()} (${stt.role}) raised by ${unitText(s, m.by)} from ${unitText(s, m.of)}${u.member ? `, played by ${u.member.type} ${u.member.id}` : ""}${npc}${m.control === "caster" && isActive(u) ? `, ${m.acts ?? 0} claw left (at the end of ${unitLetter(s, m.by)}'s next turn; then it crumbles)` : ""}${you === i ? ", YOU" : ""}`
+      : u.side === "hero" ? `hero (${stt.name.toLowerCase()})${u.member ? ` of ${u.member.type} ${u.member.id}` : ""}${npc}${you === i ? ", YOU" : ""}` : `monster (${stt.name.toLowerCase()}: ${stt.role})`;
     const back = isActive(u) ? backHex(u) : undefined; // arena v2: which way it faces, and the hex behind it (Backstab)
     const where = u.down ? "down" : u.out ? "left the arena" : `at ${hexText(u)}, HP ${u.hp}/${stt.hp}${back && u.facing !== undefined ? `, facing ${FACING_WORDS[u.facing]} (behind it: ${hexText(back)})` : ""}`;
     // Arena v2: a hero's kit (each ability with its cooldown or uses) and every unit's effects.
     const kit = unitKit(u).map((k) => `${k.name} (${k.key}, ${k.kind}${k.usesLeft !== undefined ? `, ${k.usesLeft} ${k.usesLeft === 1 ? "use" : "uses"} left` : ""}${k.cooldown ? `, ready in ${k.cooldown} ${k.cooldown === 1 ? "turn" : "turns"}` : k.ready ? ", ready" : ""})`);
     const passive = isHeroKind(u.kind) ? HERO_CLASSES[u.kind].passive : undefined;
-    const fx = (u.effects ?? []).map((e) => `${ARENA_EFFECTS[e.kind]?.name ?? e.kind} by ${unitLetter(s, e.by)}${ARENA_EFFECTS[e.kind]?.lasts === "own" ? " (its next turn)" : ` (until ${unitLetter(s, e.by)}'s turn)`}`);
-    L.push(`${unitText(s, i)}: ${whose}; ${where}; speed ${stt.speed}, defence ${stt.defense}, attack +${stt.attack}, damage ${stt.damage}, reach ${stt.reach}.`
+    const fx = (u.effects ?? []).map((e) => `${ARENA_EFFECTS[e.kind]?.name ?? e.kind} by ${unitLetter(s, e.by)}${e.pool !== undefined ? `, ${e.pool} damage left in it` : ""}${ARENA_EFFECTS[e.kind]?.lasts === "own" ? " (its next turn)" : ` (until ${unitLetter(s, e.by)}'s turn)`}`);
+    // 2026-12-10: a hero the Warden brought back this round says so (only then: older text stays byte for byte).
+    const woke = u.waking && isActive(u) ? `, resurrected by ${unitLetter(s, u.resurrected ?? i)}: its turns come back next round` : "";
+    L.push(`${unitText(s, i)}: ${whose}; ${where}${woke}; speed ${stt.speed}, defence ${stt.defense}, attack +${stt.attack}, damage ${stt.damage}, reach ${stt.reach}.`
       + `${passive ? ` ${passive}.` : ""}${kit.length ? ` Abilities: ${kit.join("; ")}.` : ""}${fx.length && isActive(u) ? ` Effects: ${fx.join("; ")}.` : ""}`);
   });
   const now = currentUnit(s);
@@ -108,7 +112,7 @@ export function arenaText(s: ArenaState, turnNumber: number, you?: number): stri
 export function nextActive(s: Pick<ArenaState, "order" | "units" | "status">, afterAt: number): number | undefined {
   for (let k = 1; k <= s.order.length; k++) {
     const i = s.order[(afterAt + k) % s.order.length];
-    if (isActive(s.units[i])) return i;
+    if (isActive(s.units[i]) && !s.units[i].waking) return i; // 2026-12-10: a hero resurrected this round waits a round
   }
   return undefined;
 }

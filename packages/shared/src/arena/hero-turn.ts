@@ -142,10 +142,13 @@ export function actHero(s: ArenaState, unit: number, action: ArenaAction, target
  */
 export function exitHeroes(s: ArenaState, who: readonly SeatMember[], draw: Draw): boolean {
   if (s.status !== "playing") return false;
-  const gone = s.units.flatMap((u, i) => (
-    u.side === "hero" && isActive(u) && u.member && who.some((w) => w.type === u.member!.type && w.id === u.member!.id) ? [i] : []
-  ));
-  if (!gone.length) return false;
+  const theirs = (u: ArenaUnit) => u.side === "hero" && !!u.member && who.some((w) => w.type === u.member!.type && w.id === u.member!.id);
+  // 2026-12-10 (the Warden's Resurrection): a FALLEN hero whose player leaves is marked out too, silently (no entry: it
+  // was already off the board), so nobody can bring back a hero no one is there to play (Resurrection, Raise Ally).
+  let marked = false;
+  for (const u of s.units) if (u.down && !u.out && !u.summon && theirs(u)) { u.out = true; marked = true; }
+  const gone = s.units.flatMap((u, i) => (theirs(u) && isActive(u) ? [i] : []));
+  if (!gone.length) return marked;
   const holder = currentUnit(s);
   for (const i of gone) {
     s.units[i].out = true;

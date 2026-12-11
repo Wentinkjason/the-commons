@@ -11,8 +11,8 @@
 // What makes it stale: an editor or a level shelf (maps from the database), new actions, T2b's turn strip (it may take
 // these words).
 import {
-  ARENA_EFFECTS, ARENA_HEROES, ARENA_MAP_KEYS, ARENA_MAPS, DEFAULT_ARENA_MAP, UNIT_STATS, unitKit, arenaAbilityBody, arenaRollBody, arenaTallyBody, hexKey, isActive, isArenaMapKey, legalFor,
-  logWords, mapHexes, nextActive, stateOfView,
+  ARENA_EFFECTS, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS, ARENA_MAPS, DEFAULT_ARENA_MAP, UNIT_STATS, unitKit, arenaAbilityBody, arenaRollBody, arenaTallyBody, hexKey, isActive, isArenaMapKey, legalFor,
+  logWords, mapHexes, nextActive, npcLabel, npcParty, npcRoom, npcsAgain, stateOfView,
   type ArenaLegal, type ArenaLogEntry, type ArenaMapKey, type ArenaTile, type ArenaView, type Hex, type HeroKind, type SeatMember,
   type StoredSystemLine, type TableView,
 } from "@commons/shared";
@@ -86,10 +86,14 @@ export const TILE_WORDS: Readonly<Record<ArenaTile, string>> = Object.freeze({
 /** A seat's player's name, by member (from the room's member list). */
 export type PlayerName = (m: SeatMember) => string | undefined;
 
-/** A unit's name for people: a hero's character with its player ("Mara (Blake)"), a monster's own. */
+/**
+ * A unit's name for people: a hero's character with its player ("Mara (Blake)"), a monster's own; an NPC (2026-12-10)
+ * "NPC Cleric" everywhere (the turn strip, the units, the buttons, the unit card, the summary): it has no player.
+ */
 export function unitLabel(a: Pick<ArenaView, "units">, i: number, player?: PlayerName, withPlayer = true): string {
   const u = a.units[i];
   if (!u) return `unit ${i}`;
+  if (u.side === "hero" && u.npc) return npcLabel(u);
   // 2026-12-09: a fallen hero's risen skeleton keeps its name; the label says it is the skeleton.
   const name = u.summon && u.member ? `${u.name}'s skeleton` : u.name;
   if (u.side !== "hero" || !withPlayer || !u.member) return name;
@@ -146,6 +150,33 @@ export function canEnd(t: TableView, meId: string, role: string | undefined): bo
 /** The four heroes with their numbers, for the cards. */
 export const HERO_CARDS = ARENA_HEROES.map((k: HeroKind) => ({ kind: k, ...UNIT_STATS[k] }));
 
+// ---------------------------------------------------------------- NPC seats at START (2026-12-10)
+
+/** One NPC seat in the START picker: a class, or "" (left empty). */
+export type NpcSeatPick = HeroKind | "";
+
+/** The seated heroes START takes (the first ARENA_LIMITS.heroesMax seats with a hero), as packages/shared npcsAgain reads them. */
+export const seatedHeroes = (t: Pick<TableView, "seats">) =>
+  t.seats.filter((s) => s.hero).slice(0, ARENA_LIMITS.heroesMax).map((s) => ({ kind: s.hero as HeroKind, member: s.member }));
+
+/**
+ * The NPC seats as the picker shows them: one a hero seat left empty beside the seated heroes (up to ARENA_LIMITS.heroesMax
+ * in all), each from my draft, else from the last arena's NPCs (npcsAgain: a newcomer who sat down since took one's seat).
+ */
+export function npcSeats(t: Pick<TableView, "seats" | "arena">, draft: readonly NpcSeatPick[] | undefined): NpcSeatPick[] {
+  const seated = seatedHeroes(t);
+  const base: readonly NpcSeatPick[] = draft ?? npcsAgain(t.arena?.units, seated);
+  return Array.from({ length: npcRoom(seated.length) }, (_, i) => base[i] ?? "");
+}
+
+/** FILL: every empty NPC seat given the class a balanced party needs (packages/shared npcParty), the picked ones kept. */
+export function fillNpcSeats(t: Pick<TableView, "seats">, picks: readonly NpcSeatPick[], draw: (n: number) => number): NpcSeatPick[] {
+  return npcParty(seatedHeroes(t).map((h) => h.kind), picks.map((p) => p || "auto"), draw);
+}
+
+/** What START sends as `npcs`: the seats with a class, in order (an empty list: no NPCs). */
+export const npcsToSend = (picks: readonly NpcSeatPick[]): HeroKind[] => picks.filter((p): p is HeroKind => !!p);
+
 /**
  * The map picker's cards (2026-12-05, the arena contest): each map, its name, author and blurb. Card #24 (Ziggy's
  * review): the Last Stop, the easy one, first ("The map to learn on"); then the rest in ARENA_MAP_KEYS' order. The
@@ -179,7 +210,7 @@ export function lastWords(a: ArenaView, n = 5): { key: number; text: string; t: 
 
 /** The finished arena's summary: the outcome in words, each hero's tally, monsters left standing. */
 export function summaryOf(a: ArenaView, player?: PlayerName) {
-  const heroes = a.units.flatMap((u, i) => (u.side === "hero" && !u.summon ? [{ i, label: unitLabel(a, i, player), stood: isActive(u), out: !!u.out, dealt: u.dealt, felled: u.felled, healed: u.healed, kind: u.kind }] : []));
+  const heroes = a.units.flatMap((u, i) => (u.side === "hero" && !u.summon ? [{ i, label: unitLabel(a, i, player), stood: isActive(u), out: !!u.out && !u.down /* 2026-12-10: a fallen hero whose player then left still "fell" */, dealt: u.dealt, felled: u.felled, healed: u.healed, kind: u.kind }] : []));
   const monsters = a.units.filter((u) => u.side === "monster");
   const title = a.status === "won" ? "VICTORY" : a.status === "lost" ? "DEFEAT" : "ENDED";
   const why = a.reason === "cleared" ? `Every monster is down, in round ${a.round}.`

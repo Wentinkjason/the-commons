@@ -149,3 +149,73 @@ describe.skipIf(!GAMES)("arena v2 balance (ARENA_BALANCE games a cell)", () => {
     console.log(out.join("\n"));
   }, 3_600_000);
 });
+
+// 2026-12-10 (the Warden, card #12): one seat, every class in it. For every map, party size and game, the other seats are
+// the same (the classes other than ARENA_SEAT, rotated by game number) and so is the seed; the swapped seat (its place in
+// the party rotates too) is played once by each class. So "with a Warden" and "with a Cleric (or a Knight) instead" are
+// the same games but for that one seat: whether bringing a Warden ever makes a party worse, and how it compares to the
+// other classes, without the rotation's mix in the way. With ARENA_SEAT=warden it also counts, a Warden game:
+// resurrections cast and how the risen did afterwards, the damage Bubble absorbed, and the hits Guard took.
+//   ARENA_BALANCE=200 ARENA_SEAT=warden npx vitest run test/arena-balance.test.ts   (in packages/shared)
+const SEAT = process.env.ARENA_SEAT as HeroKind | undefined;
+describe.skipIf(!GAMES || !SEAT)("one seat, every class in it (ARENA_BALANCE games a cell, ARENA_SEAT the class)", () => {
+  it("paired: the same games with each class in the one seat", () => {
+    const sizes = (process.env.ARENA_SIZES ? process.env.ARENA_SIZES.split(",").map(Number) : [1, 2, 3, 4, 5]) as number[];
+    const others = ARENA_HEROES.filter((k) => k !== SEAT);
+    const wins: Record<number, Record<string, number>> = {};
+    const per: Record<number, number> = {};
+    const w = { games: 0, rezzes: 0, rezStood: 0, rezRounds: 0, rezSwings: 0, rezDealt: 0, bubbles: 0, absorbed: 0, guards: 0, guardHits: 0, guardDamage: 0, guardDowns: 0 };
+    for (const key of ARENA_MAP_KEYS) {
+      for (const n of sizes) {
+        for (let g = 0; g < GAMES; g++) {
+          const rest = Array.from({ length: n - 1 }, (_, i) => others[(g + i) % others.length]);
+          const at = g % n;
+          per[n] = (per[n] ?? 0) + 1;
+          for (const x of ARENA_HEROES) {
+            const kinds = [...rest.slice(0, at), x, ...rest.slice(at)];
+            const party = kinds.map((kind, i) => ({ kind, name: `H${i}` }));
+            const draw = seeded(1000 + 7 * g + n);
+            const s = startArena(party, draw, key);
+            const watch = x === "warden";
+            const rez: { unit: number; round: number }[] = [];
+            let seen = 0;
+            const count = () => {
+              for (const e of s.log) {
+                if (e.n <= seen) continue;
+                seen = e.n;
+                if (!watch) continue;
+                if (e.t === "rise") { w.rezzes++; rez.push({ unit: e.unit, round: e.round }); }
+                if (e.t === "ability" && e.ability === "bubble") w.bubbles++;
+                if (e.t === "ability" && e.ability === "guard") w.guards++;
+                if (e.t === "attack") {
+                  if (e.absorbed) w.absorbed += e.absorbed;
+                  if (e.meant !== undefined) { w.guardHits++; w.guardDamage += e.amount; if (e.hp <= 0) w.guardDowns++; }
+                  if (rez.some((r) => r.unit === e.unit)) { w.rezSwings++; if (s.units[e.target]?.side === "monster") w.rezDealt += e.amount; }
+                }
+              }
+            };
+            count();
+            for (let guard = 0; s.status === "playing" && guard < 1000; guard++) { playBotTurn(s, draw); count(); }
+            expect(s.status).not.toBe("playing");
+            if (watch) {
+              w.games++;
+              for (const r of rez) { if (isActive(s.units[r.unit])) w.rezStood++; w.rezRounds += s.round - r.round; }
+            }
+            const c = (wins[n] ??= {});
+            c[x] = (c[x] ?? 0) + (s.status === "won" ? 1 : 0);
+          }
+        }
+      }
+    }
+    const pct = (x: number) => `${Math.round(100 * x)}%`;
+    const out: string[] = [`One seat, every class in it (${GAMES} games a map and party size; the other seats and the seed the same; ${SEAT} marked):`, ""];
+    out.push(`| Heroes | ${ARENA_HEROES.map((k) => (k === SEAT ? `**${k}**` : k)).join(" | ")} |`, `|---|${ARENA_HEROES.map(() => "---").join("|")}|`);
+    for (const n of sizes) out.push(`| ${n} | ${ARENA_HEROES.map((k) => pct((wins[n][k] ?? 0) / per[n])).join(" | ")} |`);
+    if (SEAT === "warden") {
+      const a = (v: number) => (w.games ? (v / w.games).toFixed(2) : "0");
+      out.push("", `The Warden, a game (${w.games} games): Resurrections ${a(w.rezzes)}; of the ${w.rezzes} risen, ${w.rezStood} still standing at the end (${w.rezzes ? pct(w.rezStood / w.rezzes) : "-"}), ${w.rezzes ? (w.rezRounds / w.rezzes).toFixed(1) : 0} rounds lived on, ${w.rezSwings} swings and ${w.rezDealt} damage to monsters after rising.`);
+      out.push(`Bubbles ${a(w.bubbles)}, damage absorbed ${a(w.absorbed)} (${w.bubbles ? (w.absorbed / w.bubbles).toFixed(2) : 0} a bubble). Guards ${a(w.guards)}, hits taken for an ally ${a(w.guardHits)} (${w.guards ? pct(w.guardHits / w.guards) : "-"} of guards), ${a(w.guardDamage)} damage taken that way, ${w.guardDowns} of those hits downed the Warden.`);
+    }
+    console.log(out.join("\n"));
+  }, 3_600_000);
+});

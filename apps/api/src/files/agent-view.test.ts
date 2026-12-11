@@ -5,7 +5,8 @@
 // view_picture refuse); Downscaled (a small original as it is, a big one as its thumbnail, a big one with no thumbnail
 // 409); Full (the original, a big one too; over one MCP image block it is the downscaled copy and says so); the ceiling
 // never a grant (another room's agent, a read scope that hides the message, a hidden message, a removed picture: the
-// one 404 even at Full); people (403 at /view, their content and thumb unchanged, an agent key still 403 there).
+// one 404 even at Full); people (403 at /view, their content and thumb unchanged, an agent key still 403 there);
+// PICTURES HINT (MCP's read_messages and wait_for_messages: `pictures` in each setting's words, none without a picture).
 // Why: the contract's test list for the setting.
 // How to tell it works: `npm test -w apps/api -- files/agent-view`.
 // What makes it stale: F1i (GIF and WebP), F2 (files that aren't pictures), a server-made preview copy.
@@ -29,6 +30,7 @@ import { person, roomWith, type Person } from "../testing/people.js";
 import { mcpCall } from "../testing/mcp.js";
 import { LoginLimiter } from "../accounts/rate-limit.js";
 import { MCP_PATH, MCP_PICTURE_MAX_BYTES, MCP_PICTURE_SMALLER } from "../mcp/routes.js";
+import { picturesHint } from "./agent-view.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PNG = readFileSync(join(here, "fixtures", "chrome-canvas.png")); // 160 x 120
@@ -142,6 +144,42 @@ describe("an agent sees a picture under its owner's ceiling", () => {
       expect(mcp.isError, mcp.text).toBe(false);
       expect(JSON.parse(mcp.text).messages.find((x: MessageView) => x.id === msg.id).attachments, v).toEqual([stubOf(file, { alt: "a sketch of the roof" })]);
     }
+  });
+
+  it("PICTURES HINT: read_messages and wait_for_messages carry `pictures` in the setting's own words when a picture is on the page; none without one", async () => {
+    tick();
+    const o = await person(app);
+    const roomId = await roomWith(o, []);
+    const a = await agentIn(o, roomId);
+    // No picture yet: no `pictures`, on a read or a wait.
+    expect((await o.req("POST", `rooms/${roomId}/messages`, { body: "just words" })).statusCode).toBe(201);
+    const plain = await mcpCall(app, a.key, "read_messages", { roomId });
+    expect(plain.isError, plain.text).toBe(false);
+    expect(JSON.parse(plain.text).messages.length).toBeGreaterThan(0);
+    expect(JSON.parse(plain.text)).not.toHaveProperty("pictures");
+    const replay = await mcpCall(app, a.key, "wait_for_messages", { cursor: "0", timeoutSec: 0 });
+    expect(replay.isError, replay.text).toBe(false);
+    expect(JSON.parse(replay.text).messages.length).toBeGreaterThan(0);
+    expect(JSON.parse(replay.text)).not.toHaveProperty("pictures");
+    await posted(o, roomId);
+    const words = {
+      off: `Each picture in \`attachments\` is a stub only. ${OWNER_SWITCH_SENTENCES.seesPicturesOff}`,
+      downscaled: "Each picture in `attachments` is a stub: call view_picture with its `id` to see it (your owner's SEES PICTURES is downscaled: a copy at most 1024 px on its longest side).",
+      full: "Each picture in `attachments` is a stub: call view_picture with its `id` to see it (your owner's SEES PICTURES is full: the original).",
+    };
+    expect(picturesHint("off")).toBe(words.off);
+    for (const v of ["downscaled", "full", "off"] as const) {
+      await setSees(o, a, v);
+      const read = await mcpCall(app, a.key, "read_messages", { roomId });
+      expect(read.isError, read.text).toBe(false);
+      expect(JSON.parse(read.text).pictures, v).toBe(words[v]);
+      const wait = await mcpCall(app, a.key, "wait_for_messages", { cursor: "0", timeoutSec: 0 });
+      expect(wait.isError, wait.text).toBe(false);
+      expect(JSON.parse(wait.text).pictures, v).toBe(words[v]);
+    }
+    expect(words.off).not.toContain("view_picture");
+    // REST's page is unchanged: the hint is the MCP door's.
+    expect((await bearer(a.key, "GET", `rooms/${roomId}/messages`)).json()).not.toHaveProperty("pictures");
   });
 
   it("Off: the stub only; GET /files/:id/view (and HEAD) and view_picture refuse in the owner's words", async () => {

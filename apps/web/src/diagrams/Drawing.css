@@ -23,5 +23,5 @@
 }
 .drawing .drawing-source code { background: none; padding: 0; white-space: pre; font: inherit; }
 .drawing .drawing-line { display: block; padding: 0 10px 0 0; }
-.drawing .drawing-line.bad { background: rgba(239, 111, 140, .22); box-shadow: inset 3px 0 0 var(--pink); }
+.drawing .drawing-line.bad { background: color-mix(in srgb, var(--pink) 22%, transparent); box-shadow: inset 3px 0 0 var(--pink); }
 .drawing .drawing-lno { display: inline-block; min-width: 3.2em; padding-right: .8em; text-align: right; color: var(--dim); user-select: none; }

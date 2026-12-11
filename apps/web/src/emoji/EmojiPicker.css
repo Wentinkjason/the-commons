@@ -38,7 +38,7 @@
   font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--font-body); }
 .emoji-cell:hover { background: var(--panel); }
 .emoji-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--panel); }
-.emoji-cell.is-mine { border-color: var(--accent); background: rgba(242, 165, 65, .14); }
+.emoji-cell.is-mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .emoji-none { font-size: 13px; padding: 4px 2px; margin: 0; }
 
 .emoji-preview { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 10px; border-top: 2px solid var(--line); font-size: 13px; }

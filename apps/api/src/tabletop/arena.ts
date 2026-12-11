@@ -30,13 +30,20 @@
 // How to tell it works: tabletop/arena.test.ts (every answer, a whole game to a win and a loss over REST, live events,
 // lines, notices, an agent's text board and move), tabletop/arena-mcp.test.ts, core/lock-order.test.ts,
 // core/route-table.test.ts, rooms/delete-doors.test.ts.
+// NPC heroes (2026-12-10, the owner: "At the very least you should be able to choose a party of NPCs to play with you"):
+// START's `npcs` fills the empty hero seats with NPCs (a class a seat, "auto", or "fill"; left out, the last arena's), held
+// only in the arena's state (ArenaUnit.npc: no member, no seat row, no key, so nothing that counts people counts one).
+// Every write that moves the turn (START, ACT, a hero leaving: arena-exit.ts) then plays each NPC turn that comes up with
+// its class's bot (driveOn), so between writes the turn is always a played hero's or the arena is over; nobody acts for
+// an NPC (409 npcTurn). Tests: tabletop/arena-npc.test.ts.
 // What makes it stale: an editor or a level shelf (maps from the database, not ARENA_MAP_KEYS), the contest maps'
 // twists, campaigns (an arena is a stage), T5 (an agent GM: END and the GM's WAIT for agents), new actions.
 import { randomUUID } from "node:crypto";
 import {
-  ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, actHero, arenaLineSystems, arenaText, cloneArena, currentUnit, endArena,
-  heroOf, isArenaMapKey, isHeroKind, legalFor, moveHero, startArena, type Actor, type ArenaAction, type ArenaLogEntry, type ArenaMapKey,
-  type ArenaRead, type ArenaState, type Hex, type HeroKind, type TableView,
+  ARENA_ACTIONS, ARENA_LIMITS, ARENA_SENTENCES as A, DEFAULT_ARENA_MAP, NPC_FILL, actHero, arenaLineSystems, arenaText, cloneArena, currentUnit,
+  driveNpcs, endArena, heroOf, isArenaMapKey, isHeroKind, isNpc, isNpcPick, legalFor, moveHero, npcHeroes, npcParty, npcRoom, npcsAgain,
+  startArena, type Actor, type ArenaAction, type ArenaLogEntry, type ArenaMapKey, type ArenaRead, type ArenaState, type Hex, type HeroKind,
+  type NpcPick, type TableView,
 } from "@commons/shared";
 import { tableArenas } from "../db/schema.js";
 import { HttpError } from "../errors.js";
@@ -96,17 +103,32 @@ function linesOf(tableId: string, arenaId: string, s: ArenaState, added: readonl
  * What a played write changes: the arena row (in the step), the turn number by the game's turn changes (plus `extra`),
  * the lines for what it added to the log, and the notice for whoever's hero holds the turn now (when the turn moved).
  */
-async function played(w: Work, row: ArenaRow, before: ArenaState, s: ArenaState, action: string, extra = 0): Promise<Change> {
+async function played(
+  w: Work, row: ArenaRow, before: ArenaState, s: ArenaState, action: string, extra = 0, added: readonly ArenaLogEntry[] = s.log.filter((e) => e.n >= before.seq),
+): Promise<Change> {
   await saveArena(w.tx, w.ctx, row, s);
   const t = w.s.table;
   const ended = before.status === "playing" && s.status !== "playing";
   const delta = s.turns - before.turns + extra + (ended ? 1 : 0);
   return {
     ...(delta ? { patch: { turnNumber: t.turnNumber + delta } } : {}),
-    lines: linesOf(t.shortId, row.id, s, s.log.filter((e) => e.n >= before.seq)),
+    lines: linesOf(t.shortId, row.id, s, added),
     ...(delta ? { turnTo: turnHolder(s) } : {}),
     audit: { action, target: tableTarget(t) },
   };
+}
+
+/**
+ * NPC heroes (2026-12-10): after a write's own play, every NPC turn that comes up is played here, in the same
+ * transaction, by its class's bot (packages/shared driveNpcs: the monsters play theirs after each, as after any hero's
+ * action), until a hero somebody plays holds the turn or the arena ends; at most NPC_LIMITS.turnsPerWrite NPC turns a
+ * write (then the arena ends: a guard). Returns every log entry since `fromSeq`, the NPCs' as each landed, so each roll
+ * of theirs is posted as an arena line like anyone's.
+ */
+function driveOn(s: ArenaState, fromSeq: number): ArenaLogEntry[] {
+  const added = s.log.filter((e) => e.n >= fromSeq);
+  driveNpcs(s, playRandomInt, (more) => added.push(...more));
+  return added;
 }
 
 /** The table's arena that is playing: 404 when it never had one, 409 when the newest is over. */
@@ -127,11 +149,24 @@ function mapOfBody(raw: unknown): ArenaMapKey {
 }
 
 /**
- * POST /tables/:tid/arena {map?}: start an arena on `map` (default the Flooded Hall) with the first four seats that
- * picked a hero (people only).
+ * START's `npcs` (2026-12-10): left out (undefined: the last arena's NPCs), "fill", or a list of at most
+ * ARENA_LIMITS.heroesMax picks (a class or "auto"); anything else 400 npcsWord.
  */
-export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: { map?: unknown }, meta: RequestMeta): Promise<TableView> {
-  return writeTable(ctx, actor, ref, "post", meta, () => ({ map: mapOfBody(body.map) }), async (w, p) => {
+function npcsOfBody(raw: unknown): NpcPick[] | typeof NPC_FILL | undefined {
+  if (raw === undefined || raw === NPC_FILL) return raw;
+  if (!Array.isArray(raw) || raw.length > ARENA_LIMITS.heroesMax || !raw.every(isNpcPick)) throw new HttpError(400, A.npcsWord);
+  return raw;
+}
+
+/**
+ * POST /tables/:tid/arena {map?, npcs?}: start an arena on `map` (default the Flooded Hall) with the first five seats
+ * that picked a hero (people only), then (2026-12-10) the NPC heroes in the empty hero seats: `npcs` a list (one entry a
+ * seat: a class or "auto"), "fill" (every empty seat auto: a balanced party), or left out (the last arena's NPCs, each
+ * seated newcomer taking one's seat: packages/shared npcsAgain). Seated heroes and NPCs are at most five (409 partyFull).
+ * At least one seated hero (409 noHeroes): an arena is played by somebody. An NPC first in the order plays at once.
+ */
+export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: { map?: unknown; npcs?: unknown }, meta: RequestMeta): Promise<TableView> {
+  return writeTable(ctx, actor, ref, "post", meta, () => ({ map: mapOfBody(body.map), npcs: npcsOfBody(body.npcs) }), async (w, p) => {
     const t = w.s.table;
     if (!seatFor(w.s, w.actor) && !manages(w)) throw new HttpError(403, A.startWho);
     assertPlaying(t);
@@ -139,9 +174,16 @@ export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: 
     if (t.turnEntryId) throw new HttpError(409, A.fightRunning);
     const heroes = w.s.seats.filter((x) => isHeroKind(x.hero)).slice(0, ARENA_LIMITS.heroesMax);
     if (!heroes.length) throw new HttpError(409, A.noHeroes);
-    const s = startArena(heroes.map((x) => ({
-      kind: x.hero as HeroKind, name: x.characterName, member: { type: x.memberType, id: x.memberId },
-    })), playRandomInt, p.map);
+    const seated = heroes.map((x) => ({ kind: x.hero as HeroKind, member: { type: x.memberType, id: x.memberId } }));
+    const kinds = seated.map((x) => x.kind);
+    if (Array.isArray(p.npcs) && heroes.length + p.npcs.length > ARENA_LIMITS.heroesMax) throw new HttpError(409, A.partyFull);
+    const npcs = p.npcs === undefined ? npcsAgain((w.s.arena?.state as ArenaState | undefined)?.units, seated)
+      : npcParty(kinds, p.npcs === NPC_FILL ? Array<NpcPick>(npcRoom(heroes.length)).fill("auto") : p.npcs, playRandomInt);
+    const s = startArena([
+      ...heroes.map((x) => ({ kind: x.hero as HeroKind, name: x.characterName, member: { type: x.memberType, id: x.memberId } })),
+      ...npcHeroes(npcs),
+    ], playRandomInt, p.map);
+    const added = driveOn(s, 1); // NPCs first in the order play at once
     const at = stamp(w.ctx);
     const [row] = await w.tx.insert(tableArenas).values({
       id: randomUUID(), tableId: t.id, map: s.map, status: s.status, state: s, startedByType: w.actor.type, startedById: w.actor.id,
@@ -149,7 +191,7 @@ export async function startArenaAt(ctx: Ctx, actor: Actor, ref: TableRef, body: 
     }).returning();
     // The start is a turn change of its own (a stale expectTurn from before never lands), then the game's own.
     const empty: ArenaState = { ...s, status: "playing", turns: 0, seq: 1 };
-    return played(w, row, empty, s, "arena.start", 1);
+    return played(w, row, empty, s, "arena.start", 1, added);
   });
 }
 
@@ -162,11 +204,16 @@ function hexOf(raw: unknown): Hex {
   return { q: q as number, r: r as number };
 }
 
-/** The caller's own hero, on its turn (403 when they have none, or it isn't its turn). */
+/**
+ * The caller's own hero, on its turn (403 when they have none, or it isn't its turn). An NPC's turn (2026-12-10) is
+ * nobody's: 409 npcTurn (the server plays it in the write that brings it up, so a reader only meets one in a stale view).
+ */
 function myHeroNow(s: ArenaState, actor: Actor): number {
   const mine = heroOf(s, actor);
   if (mine === undefined) throw new HttpError(403, A.noHero);
-  if (currentUnit(s) !== mine) throw new HttpError(403, A.notYourTurn);
+  const now = currentUnit(s);
+  if (now !== mine && now !== undefined && isNpc(s.units[now])) throw new HttpError(409, A.npcTurn);
+  if (now !== mine) throw new HttpError(403, A.notYourTurn);
   return mine;
 }
 
@@ -206,13 +253,15 @@ export async function arenaAct(
     const mine = heroOf(s, w.actor);
     let unit: number;
     if (mine !== undefined && mine === now) unit = mine;
+    else if (isNpc(s.units[now])) throw new HttpError(409, A.npcTurn); // 2026-12-10: nobody acts for an NPC, the GM neither
     else if (runsTurns(w) && s.units[now]?.side === "hero") {
       if (p.action !== "wait") throw new HttpError(403, A.onlyWait);
       unit = now;
     } else unit = myHeroNow(s, w.actor); // throws: no hero, or not its turn
     if (p.target !== undefined && p.target >= s.units.length) throw new HttpError(400, p.action === "heal" ? A.healWho : A.notInReach);
     refuse(actHero(s, unit, p.action, p.target, playRandomInt));
-    return played(w, row, before, s, "arena.act");
+    // The NPCs whose turns come up next play theirs now, in this write (2026-12-10).
+    return played(w, row, before, s, "arena.act", 0, driveOn(s, before.seq));
   });
 }
 

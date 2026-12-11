@@ -26,10 +26,10 @@
 .board-new { flex-direction: column; align-items: stretch; }
 .board-new .field { flex: none; }
 .board-new select { width: 100%; min-width: 0; min-height: 40px; box-sizing: border-box; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 8px; font: 14px var(--font-body); }
-.board-preview { margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: rgba(255, 255, 255, .04); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.board-preview { margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--cream) 4%, transparent); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .board-preview p { margin: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .board-form-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-.board-error { margin: 0; padding: 8px 10px; border-left: 3px solid var(--pink); background: rgba(239, 111, 140, .08); color: var(--cream); overflow-wrap: anywhere; }
+.board-error { margin: 0; padding: 8px 10px; border-left: 3px solid var(--pink); background: color-mix(in srgb, var(--pink) 8%, transparent); color: var(--cream); overflow-wrap: anywhere; }
 .board-empty { margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
 .board-empty .pix { font-size: 10px; line-height: 1.8; margin: 0; overflow-wrap: anywhere; }
 .board-empty .muted { margin: 0; }
@@ -64,7 +64,7 @@
 .col-menu-item:hover, .col-menu-item:focus-visible, .col-menu-item:focus { border-color: var(--accent); outline: none; }
 .col-menu-item[aria-checked="true"] { color: var(--green); }
 .col-menu-item.danger { border-color: var(--pink); color: var(--pink); }
-.col-menu-item.danger:hover, .col-menu-item.danger:focus { background: rgba(239, 111, 140, .12); }
+.col-menu-item.danger:hover, .col-menu-item.danger:focus { background: color-mix(in srgb, var(--pink) 12%, transparent); }
 .col-menu-item[aria-disabled="true"] { opacity: .4; cursor: default; }
 .col-menu-ask { margin: 0; font-size: 13px; color: var(--cream); overflow-wrap: anywhere; }
 .board-how { margin: 0; font-size: 14px; }
@@ -148,7 +148,7 @@
 .card-assign .field { flex: 1 1 220px; min-width: 0; }
 .card-assign select { width: 100%; min-width: 0; min-height: 40px; box-sizing: border-box; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 8px; font: 14px var(--font-body); }
 .card-assign-go { min-height: 40px; }
-.card-assign-note { order: 1; flex: 1 1 100%; margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: rgba(255, 255, 255, .04); overflow-wrap: anywhere; line-height: 1.4; }
+.card-assign-note { order: 1; flex: 1 1 100%; margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--cream) 4%, transparent); overflow-wrap: anywhere; line-height: 1.4; }
 .my-cards-toggle { min-height: 40px; }
 .my-cards-toggle[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
 .my-cards { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 720px; padding: 10px; border: 2px solid var(--line); background: var(--navy2); }
@@ -189,7 +189,7 @@
 /* B6 followers (2026-12-03): under each picked name, its own line: "<name> will be told when you press COMMENT." */
 .comment-pick-told { flex: 1 1 100%; order: 3; min-width: 0; overflow-wrap: anywhere; color: var(--cream); line-height: 1.4; }
 /* What COMMENT says by the box when nothing is written (it is never a silent nothing), and who a comment reaches. */
-.comment-refusal { margin: 0; padding: 8px 10px; border-left: 3px solid var(--pink); background: rgba(239, 111, 140, .08); color: var(--cream); overflow-wrap: anywhere; line-height: 1.4; }
+.comment-refusal { margin: 0; padding: 8px 10px; border-left: 3px solid var(--pink); background: color-mix(in srgb, var(--pink) 8%, transparent); color: var(--cream); overflow-wrap: anywhere; line-height: 1.4; }
 .comment-reach { margin: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .comment-send { align-self: flex-start; min-height: 40px; }
 .comment-edit .btn { min-height: 40px; }
@@ -200,7 +200,7 @@
 .comment-mention .field { flex: 1 1 220px; min-width: 0; }
 .comment-mention select { width: 100%; min-width: 0; min-height: 40px; box-sizing: border-box; background: var(--navy); color: var(--cream); border: 2px solid var(--line); padding: 8px; font: 14px var(--font-body); }
 .comment-mention-add { min-height: 40px; }
-.comment-note, .comment-waiting { margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: rgba(255, 255, 255, .04); overflow-wrap: anywhere; line-height: 1.4; }
+.comment-note, .comment-waiting { margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--cream) 4%, transparent); overflow-wrap: anywhere; line-height: 1.4; }
 .card-comments .ra-confirm .ra-btn { min-height: 40px; }
 
 @media (min-width: 1200px) {

@@ -118,6 +118,23 @@ describe("every arena line the engine writes passes systemLineOf (the 2026-12-09
     expect(refused.size, report(refused)).toBe(0);
   });
 
+  // 2026-12-10 (the Warden): a bubbled hit's line carries `damage` over `amount` with the target still standing (and an
+  // `amount` of 0 when the bubble took it all); a guarded hit is a roll on the Warden; a resurrection an ability line.
+  it("a Warden party: Bubble's absorbed hits, Guard's redirected hits and Resurrection all write lines the check takes", () => {
+    const refused = new Map<string, Refusal>();
+    const seen = new Set<string>();
+    const parties: HeroKind[][] = [["warden", "wizard"], ["knight", "warden", "rogue"], ["warden", "cleric", "wizard", "ranger"], ["necromancer", "warden", "rogue", "wizard", "alchemist"]];
+    for (const key of ARENA_MAP_KEYS) for (let i = 0; i < 20; i++) for (const p of parties) {
+      const party = p.map((kind, j) => ({ kind, name: `H${j}` }));
+      play(party, 40000 + i * 13 + p.length, key, false, refused, seen);
+      play(party, 50000 + i * 13 + p.length, key, true, refused, seen);
+    }
+    for (const shape of ["arena.ability//bubble", "arena.ability//guard", "arena.ability//resurrect"]) expect([...seen].some((x) => x.startsWith(shape)), shape).toBe(true);
+    expect(refused.size, report(refused)).toBe(0);
+    const bubbled = { kind: "arena.roll", tableId: TABLE, arenaId: ARENA, unit: 3, target: 1, faces: [15], mods: [4], outcome: "hit", amount: 0, hp: 10, versus: 11, damage: 3 };
+    expect(() => systemLineOf(bubbled)).not.toThrow();
+  });
+
   it("the refused shape itself: a blocked hit carries no `damage` (nothing landed)", () => {
     // The 12/9 line as the engine wrote it before the fix; a blocked roll is a whole line without `damage`.
     const blocked = {

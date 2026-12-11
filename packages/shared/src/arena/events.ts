@@ -21,7 +21,9 @@ export type ArenaLogEntry =
   // "flask", "aimed"), a bonus ability "bonus:" and its key ("bonus:secondwind", "bonus:dash"), a wait "wait". Absent on
   // entries from before.
   // `block`: the target's Raise Shield die (a d20, 11+ blocks), rolled when the attack would have hit; outcome `blocked`.
-  | { n: number; t: "attack"; round: number; unit: number; target: number; face: number; mod: number; versus: number; outcome: "hit" | "miss" | "crit" | "blocked"; amount: number; hp: number; damage?: number; ability?: string; meant?: number; action?: string; block?: number; behind?: true }
+  // 2026-12-10 (the Warden): `absorbed`, the part of a hit's damage a Bubble took (`amount` is what got through); `meant`
+  // is also set when a Guard took the hit: the roll was against the guarded hero, the damage landed on its Warden.
+  | { n: number; t: "attack"; round: number; unit: number; target: number; face: number; mod: number; versus: number; outcome: "hit" | "miss" | "crit" | "blocked"; amount: number; hp: number; damage?: number; ability?: string; meant?: number; action?: string; block?: number; behind?: true; absorbed?: number }
   | { n: number; t: "heal"; round: number; unit: number; target: number; face: number; mod: number; amount: number; hp: number; ability?: string; action?: string }
   // Arena v2: an ability that rolls nothing (Raise Shield, Vanish, Dash, Blink, Mark).
   | { n: number; t: "ability"; round: number; unit: number; ability: string; target?: number; action?: string }
@@ -36,6 +38,9 @@ export type ArenaLogEntry =
   // from, `at` its hex (the fallen's), `ability` the raise. `crumble` on a down: a summon that fell apart (its time
   // up, its caster down or gone, or replaced), not felled by a blow.
   | { n: number; t: "summon"; round: number; unit: number; by: number; of: number; at: Hex; ability: string; action: string }
+  // 2026-12-10 (the Warden's Resurrection): a fallen hero stands again as itself: `unit` the hero, `by` who brought it
+  // back, `hp` what it rose with; its turns come back from the next round.
+  | { n: number; t: "rise"; round: number; unit: number; by: number; ability: string; action: string; hp: number }
   | { n: number; t: "down"; round: number; unit: number; crumble?: true }
   | { n: number; t: "out"; round: number; unit: number }
   | { n: number; t: "end"; round: number; result: Exclude<ArenaStatus, "playing">; reason: ArenaReason };
@@ -77,6 +82,9 @@ export function arenaLineSystems(tableId: string, arenaId: string, s: ArenaState
     } else if (e.t === "summon") {
       // 2026-12-09: a raise rolls nothing, so it says so as an ability line: the caster, the raise, the fallen it raised.
       out.push({ kind: "arena.ability", tableId, arenaId, unit: e.by, ability: e.ability, target: e.of });
+    } else if (e.t === "rise") {
+      // 2026-12-10: a resurrection rolls nothing: an ability line (the Warden, Resurrection, the hero it brought back).
+      out.push({ kind: "arena.ability", tableId, arenaId, unit: e.by, ability: e.ability, target: e.unit });
     } else if (e.t === "swap") {
       out.push({ kind: "arena.ability", tableId, arenaId, unit: e.unit, ability: e.ability, target: e.other });
     } else if (e.t === "end") {

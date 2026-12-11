@@ -1,0 +1,81 @@
+/* The public front page (pages/FrontPage.tsx, 2026-12-10). The site's own look: navy panels with the 3 px line, Press
+   Start 2P on headings and buttons only, Inter for every sentence, the owner's pixel art kept crisp. Fits 344 to 1440 px
+   with no sideways scroll; every button is at least 44 px tall (e2e/front-page.mjs). */
+.front { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+
+/* The door, always in reach: a bar that stays at the top all the way down the page. */
+.front-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 16px; padding-top: max(8px, env(safe-area-inset-top)); background: var(--navy2); border-bottom: var(--bar) solid var(--line); }
+.front-mark { font-size: 11px; color: var(--accent); text-decoration: none; white-space: nowrap; line-height: 44px; }
+.front-bar-door { display: flex; gap: 8px; margin-left: auto; min-width: 0; }
+.front-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 14px; text-decoration: none;
+  line-height: 1.4; text-align: center; white-space: nowrap; }
+.front-btn.btn-ghost { color: var(--cream); }
+.front-btn:hover { filter: brightness(1.08); }
+
+.front-main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 0 16px 24px; flex: 1; }
+.front-section { padding: 36px 0 8px; border-top: 2px dashed var(--line); margin-top: 28px; }
+.front-section h2 { font-size: 13px; line-height: 1.7; color: var(--accent); margin: 0 0 12px; overflow-wrap: anywhere; }
+.front-door { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 6px; }
+.front-note { margin: 8px 0 0; max-width: 46rem; }
+
+/* The hero: words, then the lounge (beside the words from 960 px). */
+.front-hero { display: grid; gap: 22px; padding-top: 28px; align-items: center; }
+.front-kicker { font-size: 9px; color: var(--cyan); margin: 0 0 12px; line-height: 1.8; }
+.front-hero h1 { font-size: clamp(15px, 1.2vw + 10px, 24px); line-height: 1.65; margin: 0 0 16px; color: var(--cream); overflow-wrap: break-word; }
+.front-lead { font-size: 17px; line-height: 1.6; margin: 0; max-width: 40rem; }
+.front-lead b { color: var(--cyan); font-weight: 600; }
+.front-hero-art, .front-feature img, .front-side-art { display: block; width: 100%; height: auto; image-rendering: pixelated; border: var(--bar) solid var(--line);
+  box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--panel); }
+@media (min-width: 960px) {
+  .front-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 36px; padding-top: 40px; }
+}
+
+/* The staged room: the room's own header, feed and message rows (styles.css), in a still panel. */
+.front-scene { margin: 16px 0 0; max-width: 760px; background: var(--navy); border: var(--bar) solid var(--line);
+  box-shadow: 0 0 0 3px var(--navy), 0 0 0 6px var(--panel); }
+.front-scene .roomhead { min-height: 48px; flex-wrap: wrap; row-gap: 4px; }
+.front-scene-tabs { font-size: 8px; color: var(--dim); margin-left: auto; word-spacing: 8px; }
+.front-scene-tabs b { color: var(--accent); font-weight: normal; }
+.front-scene .feed { overflow: visible; flex: none; }
+.front-scene .msg:hover { background: none; }
+.front-scene .react { cursor: default; }
+.front-scene-cap { margin: 0; padding: 10px 18px 14px; border-top: 2px solid var(--line); }
+
+/* The features: one card each, as many columns as fit. */
+.front-features { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 22px; }
+/* Nine cards: three rows of three on a wide screen, never a row of four with one left over. */
+@media (min-width: 1024px) { .front-features { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.front-feature { background: var(--navy2); border: var(--bar) solid var(--line); padding: 12px 12px 14px; min-width: 0; }
+.front-feature img { aspect-ratio: 16 / 9; object-fit: cover; border-width: 2px; box-shadow: none; }
+.front-feature h3 { font-size: 10px; line-height: 1.7; color: var(--accent); margin: 12px 0 6px; overflow-wrap: anywhere; }
+.front-feature p { margin: 0; line-height: 1.55; }
+
+/* Agents and trust: plain lists of short lines. */
+.front-cols { display: grid; gap: 22px; align-items: start; }
+@media (min-width: 768px) { .front-cols { grid-template-columns: minmax(0, 1fr) 220px; } }
+.front-side-art { max-width: 220px; }
+.front-list, .front-maybes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; max-width: 52rem; }
+.front-list b, .front-maybes b { color: var(--cream); font-weight: 600; }
+.front-list li::marker, .front-maybes li::marker { color: var(--accent); }
+.front-maybes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 16px; max-width: none; }
+.front-maybes li { background: var(--panel); border-left: 4px solid var(--accent); padding: 12px 14px; }
+.front-maybes b { display: block; margin-bottom: 4px; }
+.front-end { text-align: left; padding-bottom: 12px; }
+
+.front-foot { border-top: var(--bar) solid var(--line); background: var(--navy2); padding: 16px; text-align: center; }
+.front-foot p { margin: 6px auto; max-width: 52rem; overflow-wrap: anywhere; }
+.front-foot a { display: inline-block; min-height: 44px; line-height: 44px; }
+
+/* A phone: the name off the bar so both buttons fit side by side, with smaller words. */
+@media (max-width: 560px) {
+  .front-mark { display: none; }
+  .front-bar { padding: 6px 12px; }
+  .front-bar-door { margin: 0; width: 100%; }
+  .front-bar-door .front-btn { flex: 1 1 0; padding: 10px 8px; font-size: 8px; min-width: 0; }
+  .front-main { padding: 0 12px 20px; }
+  .front-lead { font-size: 16px; }
+  .front-door .front-btn { flex: 1 1 auto; }
+  .front-scene .feed { padding: 12px 10px; }
+  .front-scene .roomhead { padding: 10px 12px; }
+}

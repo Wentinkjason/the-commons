@@ -130,16 +130,16 @@
 .fb-sq.light { background: #c9a27e; }
 .fb-sq.dark { background: #8a6d55; }
 .fb-sq.last::after { content: ""; position: absolute; inset: 2px; border: 3px solid var(--accent); pointer-events: none; }
-.fb-sq.sel { box-shadow: inset 0 0 0 999px rgba(242, 165, 65, .5); }
+.fb-sq.sel { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 50%, transparent); }
 .fb-sq.target::before {
   content: ""; position: absolute; left: 37%; top: 37%; width: 26%; height: 26%; border-radius: 50%;
-  background: rgba(20, 24, 58, .55); pointer-events: none; z-index: 2;
+  background: color-mix(in srgb, var(--navy) 55%, transparent); pointer-events: none; z-index: 2;
 }
 .fb-sq.target.take::before { left: 3px; top: 3px; width: auto; height: auto; right: 3px; bottom: 3px; border-radius: 0; background: none; border: 3px dashed #6cc7e0; }
 .fb-sq.check { box-shadow: inset 0 0 0 4px var(--pink); }
-.fb-sq.check.sel { box-shadow: inset 0 0 0 4px var(--pink), inset 0 0 0 999px rgba(242, 165, 65, .5); }
+.fb-sq.check.sel { box-shadow: inset 0 0 0 4px var(--pink), inset 0 0 0 999px color-mix(in srgb, var(--accent) 50%, transparent); }
 .fb-sq:focus-visible { outline: 3px solid var(--cream); outline-offset: -3px; z-index: 3; }
-.fb-rank, .fb-file { position: absolute; font-size: 7px; line-height: 1; color: rgba(20, 24, 58, .7); pointer-events: none; }
+.fb-rank, .fb-file { position: absolute; font-size: 7px; line-height: 1; color: rgba(20, 24, 58, .7); pointer-events: none; } /* on the wood squares, not the theme */
 .fb-rank { left: 2px; top: 2px; }
 .fb-file { right: 2px; bottom: 2px; }
 .piece-sprite { display: block; position: relative; z-index: 1; }
@@ -147,7 +147,7 @@
 .board3d { position: relative; width: 100%; aspect-ratio: 1 / 1; border: 2px solid var(--line); background: #10142f; overflow: hidden; }
 .board3d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .board3d-wait { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; font-size: 9px; color: var(--dim); pointer-events: none; }
-.board3d-lost { position: absolute; inset: 0; width: 100%; border: 0; background: rgba(16, 20, 47, .85); color: var(--cream); font-size: 9px; cursor: pointer; }
+.board3d-lost { position: absolute; inset: 0; width: 100%; border: 0; background: color-mix(in srgb, var(--navy) 85%, transparent); color: var(--cream); font-size: 9px; cursor: pointer; }
 /* The 3D board's text twin: the same 64 buttons, for a screen reader and the keyboard (focus shows on the 3D board). */
 .board-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 

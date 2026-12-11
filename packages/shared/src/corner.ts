@@ -1,6 +1,7 @@
 // My Corner carries settings and typed references, never stylesheets, scripts, URLs or copied source content.
 import { normalShortId } from "./library.js";
 import { parseSiteLink, type SiteLink } from "./links.js";
+import { checkSiteColors, type SiteColors } from "./site-theme.js";
 
 export const CORNER_TEMPLATES = [
   "workshop", "library", "game-den", "neon-arcade", "parchment", "midnight-garden",
@@ -42,6 +43,11 @@ export interface CornerDesign {
   bodyFont?: CornerFont;
   layout?: (typeof CORNER_LAYOUTS)[number];
   placement?: Partial<Record<CornerBlock, CornerSlot>>;
+  /**
+   * SITE THEME (2026-12-10, site-theme.ts): the colours this person sees on EVERY page (only them). Absent: the site
+   * follows this Corner's theme palette. Classic blue's colours: the site's default.
+   */
+  siteColors?: SiteColors;
 }
 export type CornerPinType = (typeof CORNER_PIN_TYPES)[number];
 export interface CornerPin extends SiteLink { type: CornerPinType }
@@ -160,7 +166,7 @@ export function cornerShelfFor(pin: CornerPin): CornerShelf {
 
 export function checkCornerDesign(input: unknown): CornerDesign | null {
   const x = record(input);
-  if (!x || !only(x, ["background", "pattern", "shelfStyle", "radius", "density", "headingFont", "bodyFont", "layout", "placement"])) return null;
+  if (!x || !only(x, ["background", "pattern", "shelfStyle", "radius", "density", "headingFont", "bodyFont", "layout", "placement", "siteColors"])) return null;
   const d: CornerDesign = {};
   if (x.background !== undefined) { if (!inValues(x.background, CORNER_BACKGROUNDS)) return null; d.background = x.background; }
   if (x.pattern !== undefined) { if (!inValues(x.pattern, CORNER_PATTERNS)) return null; d.pattern = x.pattern; }
@@ -170,6 +176,7 @@ export function checkCornerDesign(input: unknown): CornerDesign | null {
   if (x.headingFont !== undefined) { if (!inValues(x.headingFont, CORNER_FONTS)) return null; d.headingFont = x.headingFont; }
   if (x.bodyFont !== undefined) { if (!inValues(x.bodyFont, CORNER_FONTS)) return null; d.bodyFont = x.bodyFont; }
   if (x.layout !== undefined) { if (!inValues(x.layout, CORNER_LAYOUTS)) return null; d.layout = x.layout; }
+  if (x.siteColors !== undefined) { const c = checkSiteColors(x.siteColors); if (!c) return null; d.siteColors = c; }
   if (x.placement !== undefined) {
     const placement = record(x.placement);
     if (!placement || !only(placement, CORNER_BLOCKS)) return null;

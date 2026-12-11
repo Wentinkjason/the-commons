@@ -5,6 +5,13 @@ are the copies Telegram compressed; replace a file in place when he sends its or
 
 ## Status
 
+- 2026-12-10: the public front page (`src/pages/FrontPage.tsx`, "/" signed out) uses the art as plain stills, outside
+  the registry: `commons-lounge.jpg` is its hero (its first place since 2026-12-02; the picture carries the site's
+  name), and the feature cards reuse `cozy-office-still`, `cover-workshop`, `commons-window`, `cover-library`,
+  `forums-quest-board-still`, `chess-night-still`, `games-critical-roll-tavern-still`, `tabletop-party-march-still`,
+  `friends-laughing-still` and `robot-wave-still`. No new art. `commons-lounge-tall.jpg` and `commons-banner-chess.jpg`
+  are still unplaced.
+
 - 2026-12-05: the dead space (the art sheet's "Do these first", research folder
   `people-and-agents-platform/ART-PLACEMENT-2026-12-05.md`; the owner: "We got a lot of dead space and blank blue canvas
   that doesn't really do much. I don't want it to look crowded but I don't want it to look bare either."). Six new
@@ -61,7 +68,7 @@ come in from there; tabletop-ogre-battle is that folder's edited copy (the banne
 | reaction-thumbs-up.webp | the robot rising out of the bottom corner with a thumbs-up: a sprite sheet, 9 frames of 280x280 side by side on a transparent ground (the flat navy cut away), played once at 140 ms a frame. From Jason's "reaction1-robot-peek.gif" (2026-12-03, approved for "a card moved to Done") | the reaction layer when I move a card into a done column (`src/art/ReactionLayer.tsx`) |
 | commons-room.jpg | daylight room, people and agents at one table (still) | the sign-in page, in the rotation with the laughing friends |
 | empty-no-rooms.jpg, empty-room.jpg | an empty room with its door open; a quiet desk with a smiling laptop (stills) | the home page with no rooms and an empty room, in the rotation with the robot's wave and the robot alone at chess |
-| commons-lounge.jpg, commons-lounge-tall.jpg | night lounge, wide and phone-shaped | not placed since 2026-12-02 20:15 (they were the load screen's picture until the chess loop took that place) |
+| commons-lounge.jpg, commons-lounge-tall.jpg | night lounge, wide and phone-shaped | the wide one is the front page's hero since 2026-12-10; the tall one not placed (both were the load screen's picture until 2026-12-02 20:15) |
 | commons-banner.jpg | name banner | sign-in form |
 | commons-banner-chess.jpg | spare banner (has "The Commons" title) | not placed (the invite landing may suit it; look at that page first) |
 | commons-window.jpg | a person and the robot at a window table with two mugs and a laptop (square) | the profile card's cover strip, cropped at 50% 55% (since 2026-12-05); also a fake upload in the mock data and `e2e/files.mjs` |

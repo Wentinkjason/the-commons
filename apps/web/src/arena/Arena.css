@@ -121,6 +121,15 @@
 .arena-seats, .arena-units, .arena-summary ul, .arena-last ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .arena-seats li, .arena-summary li { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .no-hero { width: 24px; height: 24px; border: 2px dashed var(--line); flex: none; }
+/* 2026-12-10, NPC heroes: the empty hero seats START fills with NPCs (a class a seat, FILL, CLEAR), tagged NPC. */
+.npc-tag { font-size: 7px; padding: 2px 4px; border: 1px solid var(--accent); color: var(--accent); vertical-align: middle; }
+.arena-npcs { display: flex; flex-direction: column; gap: 6px; }
+.arena-npc-hint { margin: 0; }
+.arena-npc-seat { flex-wrap: wrap; }
+.arena-npc-seat label { min-width: 84px; }
+.arena-npc-seat select { min-height: 44px; min-width: 150px; padding: 0 8px; background: var(--navy); color: var(--cream); border: 2px solid var(--line); font: inherit; }
+.arena-npc-seat .btn, .arena-npc-tools .btn { min-height: 44px; }
+.arena-npc-tools { display: flex; flex-wrap: wrap; gap: 8px; }
 .sprite-icon { flex: none; image-rendering: pixelated; }
 
 /* the units, in turn order */
@@ -152,13 +161,13 @@
 .hexmap .pit-core { fill: #000; }
 .hexmap .wall-top { fill: #2b3474; }
 .hexmap .door-boards { fill: #c9a27e; opacity: .55; }
-.hexmap .lit { fill: rgba(242, 165, 65, .28); stroke: var(--accent); stroke-width: 2; cursor: pointer; }
-.hexmap .lit.lit-reach { fill: rgba(239, 111, 140, .28); }
-.hexmap .lit:hover, .hexmap .lit:focus-visible { fill: rgba(242, 165, 65, .6); outline: none; }
-.hexmap .token-ring { fill: rgba(20, 24, 58, .55); stroke-width: 2; }
+.hexmap .lit { fill: color-mix(in srgb, var(--accent) 28%, transparent); stroke: var(--accent); stroke-width: 2; cursor: pointer; }
+.hexmap .lit.lit-reach { fill: color-mix(in srgb, var(--pink) 28%, transparent); }
+.hexmap .lit:hover, .hexmap .lit:focus-visible { fill: color-mix(in srgb, var(--accent) 60%, transparent); outline: none; }
+.hexmap .token-ring { fill: color-mix(in srgb, var(--navy) 55%, transparent); stroke-width: 2; }
 .hexmap .token.now .token-ring { stroke: var(--accent) !important; stroke-width: 4; }
 .hexmap .token.target { cursor: pointer; }
-.hexmap .token-hit { fill: rgba(239, 111, 140, .18); stroke: none; }
+.hexmap .token-hit { fill: color-mix(in srgb, var(--pink) 18%, transparent); stroke: none; }
 .hexmap .token.target .token-ring { stroke: var(--pink) !important; stroke-width: 4; stroke-dasharray: 5 3; animation: arena-pulse 1s ease-in-out infinite alternate; }
 .hexmap .token.target:focus-visible { outline: none; }
 .hexmap .token.target:focus-visible .token-ring { stroke: var(--cream) !important; }
@@ -217,7 +226,7 @@
 .unit-card-bar > span.low { background: var(--pink); }
 .unit-card-hpnum { font-size: 12px; white-space: nowrap; }
 .unit-card-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 0; }
-.unit-card-stats div { text-align: center; background: rgba(11, 14, 36, .6); padding: 3px 0; }
+.unit-card-stats div { text-align: center; background: color-mix(in srgb, var(--navy) 60%, transparent); padding: 3px 0; }
 .unit-card-stats dt { font-size: 9px; color: var(--dim); }
 .unit-card-stats dd { margin: 0; font-weight: 700; }
 .unit-card-reach { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
@@ -231,6 +240,13 @@
 @keyframes arena-raise-in { 0% { opacity: 0; transform: translateY(6px); } 100% { opacity: 1; transform: none; } }
 .hexmap .lifetap-glow { fill: none; stroke: #59ff94; stroke-width: 1.5; opacity: .85; filter: drop-shadow(0 0 2px #59ff94); pointer-events: none; }
 .hexmap .raise-ring.still { animation: none; }
+/* The Warden (2026-12-10, FLAT): a Resurrection's ring is gold; a fallen hero it can bring back lies dimmed in a dashed gold
+   ring; a Bubble is a pale sky dome over the token; a Guard a small silver shield at its side. None of them move. */
+.hexmap .raise-ring.gold { stroke: #ffd86b; }
+.hexmap .rez-ring { fill: none; stroke: #ffd86b; stroke-width: 2; stroke-dasharray: 4 3; pointer-events: none; }
+.hexmap .rez-target { pointer-events: none; }
+.hexmap .bubble-dome { fill: rgba(159, 230, 255, .14); stroke: #9fe6ff; stroke-width: 1.5; pointer-events: none; }
+.hexmap .guard-mark { fill: #c9d3e0; stroke: #14183a; stroke-width: 1; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .hexmap .raise-ring { animation: none; } .hexmap .token.raising svg { animation: none; } }
 .arena-confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; border: 2px solid var(--accent); background: var(--panel); }
 .arena-confirm .btn { min-height: 44px; }

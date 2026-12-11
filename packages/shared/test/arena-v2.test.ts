@@ -11,7 +11,7 @@ import {
   ARENA_ABILITIES, ARENA_ABILITY_KEYS, ARENA_ACTIONS, ARENA_COLOURS, ARENA_EFFECTS, ARENA_HEROES, ARENA_LIMITS, ARENA_MAP_KEYS,
   ARENA_MAPS, ARENA_SENTENCES as S, ARENA_SPRITES, HERO_CLASSES, SYSTEM_LINE_KINDS, SYSTEM_LINE_WORDS, UNIT_STATS, actHero, arenaAbilityBody, arenaLineSystems, isSiteVoiced,
   arenaText, arenaView, backHex, currentUnit, hexKey, isActive, legalFor, moveHero, offsetToAxial, playBotTurn, speedOf, startArena,
-  stateOfView, systemLineBody, unitKit, validateSprite, engineApi, heroOf, healTargets, logWords, pathCosts,
+  stateOfView, systemLineBody, unitKit, validateSprite, engineApi, exitHeroes, heroOf, healTargets, logWords, pathCosts,
   type ArenaState, type ArenaUnit, type ArenaUnitKind, type Draw, type Hex, type HeroKind,
 } from "../src/index.js";
 
@@ -47,8 +47,8 @@ const fx = (u: ArenaUnit) => (u.effects ?? []).map((e) => `${e.kind}:${e.by}`);
 const abilities = (s: ArenaState) => legalFor(s)!.abilities.map((a) => a.key);
 
 describe("the classes are data (arena-classes.ts)", () => {
-  it("seven classes (the Necromancer 12/9), one entry each: numbers, a valid token in its own ring colour, abilities with unique keys", () => {
-    expect([...ARENA_HEROES]).toEqual(["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer"]);
+  it("eight classes (the Necromancer 12/9, the Warden 12/10), one entry each: numbers, a valid token in its own ring colour, abilities with unique keys", () => {
+    expect([...ARENA_HEROES]).toEqual(["knight", "rogue", "wizard", "cleric", "alchemist", "ranger", "necromancer", "warden"]);
     expect(Object.keys(HERO_CLASSES)).toEqual([...ARENA_HEROES]);
     const keys = ARENA_HEROES.flatMap((k) => HERO_CLASSES[k].abilities.map((a) => a.key));
     expect(new Set(keys).size).toBe(keys.length);
@@ -80,6 +80,10 @@ describe("the classes are data (arena-classes.ts)", () => {
     expect(nums("necromancer")).toEqual([12, 3, 12, 4, 4, 3, 0]); // the brief's (12/9), then Ren's balance passes: HP 10 -> 12, Grave Bolt 3 -> 4, defence 11 -> 12
     expect(HERO_CLASSES.necromancer).toMatchObject({ attackName: "Grave Bolt", attackAction: "gravebolt", colour: "f" });
     expect(HERO_CLASSES.necromancer.abilities.map((a) => [a.key, a.kind, a.uses])).toEqual([["bones", "action", 1], ["raise", "action", 1], ["lifetap", "bonus", undefined]]);
+    // The Warden (12/10): Ren's class-contest numbers, its attack +3 -> +4 from the sims (solo 38% -> 41%, the class spread's middle).
+    expect(nums("warden")).toEqual([16, 3, 14, 4, 4, 1, 0]);
+    expect(HERO_CLASSES.warden).toMatchObject({ colour: "g" });
+    expect(HERO_CLASSES.warden.abilities.map((a) => [a.key, a.kind, a.uses, a.cooldown])).toEqual([["resurrect", "action", 1, undefined], ["guard", "action", undefined, undefined], ["bubble", "bonus", undefined, undefined]]);
   });
 
   it("the Ranger's token is Ren's grid byte for byte (FNV-1a 586e74e7); every effect has a known hook", () => {
@@ -121,20 +125,20 @@ describe("Knight (the owner's Raise Shield and Intercept)", () => {
     expect(actHero(s, 0, "shield", undefined, dice(15, 11))).toBeNull(); // the goblin: 15 + 3 hits; the shield's 11 blocks
     const hit = s.log.find((e) => e.t === "attack")!;
     expect(hit).toMatchObject({ unit: 1, target: 0, face: 15, outcome: "blocked", amount: 0, block: 11 });
-    expect(s.units[0].hp).toBe(18);
+    expect(s.units[0].hp).toBe(15);
     expect(s.units[0].effects).toEqual([{ kind: "shield", by: 0, turns: 4 }]);
     // Card #24: its cooldown counts from the shield's EXPIRY: 4 rounds up + 6 = 10, one of its turns already begun.
     expect(s.units[0].cooldowns).toEqual({ shield: 9 });
     expect(HERO_CLASSES.knight.abilities.find((a) => a.key === "shield")).toMatchObject({ cooldown: 6, cooldownFrom: "expiry", nums: { turns: 4 } });
     // Card #24: the block shows in the room: the attack's own line carries the shield's die, deals 0, and says so.
     const line = arenaLineSystems("ABCDEFGH", "a1", s, [hit])[0];
-    expect(line).toMatchObject({ kind: "arena.roll", faces: [15, 11], outcome: "blocked", amount: 0, hp: 18 });
-    expect(systemLineBody(line)).toBe("unit 1 attacks unit 0: 15 + 3 = 18 vs 15, blocked by a raised shield (shield roll 11)");
+    expect(line).toMatchObject({ kind: "arena.roll", faces: [15, 11], outcome: "blocked", amount: 0, hp: 15 });
+    expect(systemLineBody(line)).toBe("unit 1 attacks unit 0: 15 + 3 = 18 vs 14, blocked by a raised shield (shield roll 11)");
     actHero(s, 0, "wait", undefined, dice(15, 10)); // 10: not blocked
     const second = s.log.filter((e) => e.t === "attack").at(-1)!;
     expect(second).toMatchObject({ outcome: "hit", amount: 2, block: 10 });
     expect(systemLineBody(arenaLineSystems("ABCDEFGH", "a1", s, [second])[0]))
-      .toBe("unit 1 attacks unit 0: 15 + 3 = 18 vs 15, hit for 2 (shield roll 10: not blocked)");
+      .toBe("unit 1 attacks unit 0: 15 + 3 = 18 vs 14, hit for 2 (shield roll 10: not blocked)");
     for (let i = 0; i < 3; i++) actHero(s, 0, "wait", undefined, dice());
     expect(s.units[0].effects).toBeUndefined(); // its 4 rounds are over
     actHero(s, 0, "wait", undefined, dice(15)); // a hit with no shield rolls no block die
@@ -220,7 +224,7 @@ describe("Wizard", () => {
     expect(s.log[0]).toEqual({ n: 1, round: 1, t: "area", unit: 0, ability: "burst", action: "burst", center: H(6, 6), radius: 1, hit: [1, 2] });
     const rolls = s.log.filter((e) => e.t === "attack" && e.unit === 0);
     expect(rolls.map((e) => e.t === "attack" && [e.target, e.outcome, e.amount, e.ability])).toEqual([[1, "hit", 3, "burst"], [2, "miss", 0, "burst"]]);
-    expect(s.units[3].hp).toBe(18);
+    expect(s.units[3].hp).toBe(15);
     expect(s.units[0].cooldowns).toEqual({ burst: 3 });
   });
 
@@ -282,7 +286,7 @@ describe("Alchemist", () => {
     expect(s.log[0]).toMatchObject({ t: "area", action: "flask", center: H(6, 6), radius: 1, hit: [1, 2, 3] });
     const rolls = s.log.filter((e) => e.t === "attack" && e.unit === 0);
     expect(rolls.map((e) => e.t === "attack" && [e.target, e.mod, e.amount])).toEqual([[1, 4, 2], [2, 4, 2], [3, 4, 2]]);
-    expect(s.units[3].hp).toBe(16);
+    expect(s.units[3].hp).toBe(13);
     expect(s.units[0].dealt).toBe(4);
   });
 
@@ -640,12 +644,12 @@ describe("Necromancer: a unit added mid-fight", () => {
     const heals = w.log.filter((e) => e.t === "heal");
     expect(heals).toHaveLength(1);
     expect(heals[0]).toMatchObject({ target: 1, face: 1, amount: 1, hp: 6 });
-    // Never past full: a knight at 17 of 18 hits for 5: the rule gives 2, it takes 1.
-    const k = scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(5, 6), hp: 17 }, { kind: "ogre", at: H(6, 6) }]);
+    // Never past full: a knight at 14 of 15 hits for 5: the rule gives 2, it takes 1.
+    const k = scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(5, 6), hp: 14 }, { kind: "ogre", at: H(6, 6) }]);
     actHero(k, 0, "lifetap", 1, dice());
     actHero(k, 0, "wait", undefined, dice());
     actHero(k, 1, "attack", 2, dice(15));
-    expect(k.log.find((e) => e.t === "heal")).toMatchObject({ face: 2, amount: 1, hp: 18 });
+    expect(k.log.find((e) => e.t === "heal")).toMatchObject({ face: 2, amount: 1, hp: 15 });
     // The expiry: a miss on its next turn, and the turn ends: gone; a later hit heals nothing.
     const x = scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(5, 6), hp: 10 }, { kind: "ogre", at: H(6, 6) }]);
     actHero(x, 0, "lifetap", 1, dice());
@@ -721,4 +725,221 @@ describe("five heroes", () => {
     expect(used.size, [...used].join(",")).toBeGreaterThanOrEqual(12);
     expect([...used].every((k) => ARENA_ABILITIES[k])).toBe(true);
   }, 120_000);
+});
+
+// The Warden (2026-12-10, card #12, the owner's design): Resurrection, Bubble and Guard. Row 6 of the Flooded Hall is
+// open floor from column 1 to 9. `dice()` after its listed faces throws natural 1s: every later monster swing misses.
+describe("Warden (the owner's Resurrection, Bubble and Guard)", () => {
+  const fallen = (s: ArenaState, ...down: number[]) => { for (const i of down) { s.units[i].down = true; s.units[i].hp = 0; } return s; };
+  const rezTargets = (s: ArenaState, me: number) => ARENA_ABILITIES.resurrect.targets!(engineApiReadOnly(), s, me, ARENA_ABILITIES.resurrect.nums);
+
+  it("Resurrection: a fallen hero within 3 stands again as itself with a quarter of its HP (rounded up), its cooldowns and uses as they were", () => {
+    const s = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(5, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+    s.units[1].cooldowns = { shield: 3 };
+    s.units[1].used = { secondwind: 1 };
+    expect(legalFor(s)!.abilities.find((a) => a.key === "resurrect")!.targets).toEqual([1]);
+    expect(actHero(s, 0, "resurrect", 1, dice())).toBeNull();
+    const k = s.units[1];
+    expect(k).toMatchObject({ hp: Math.ceil(UNIT_STATS.knight.hp / 4), resurrected: 0, cooldowns: { shield: 3 }, used: { secondwind: 1 } });
+    expect(k.down).toBeUndefined();
+    expect(isActive(k)).toBe(true);
+    const rise = s.log.find((e) => e.t === "rise")!;
+    expect(rise).toMatchObject({ unit: 1, by: 0, ability: "resurrect", action: "resurrect", hp: k.hp });
+    expect(logWords(s, rise)).toBe(`warden 0 used Resurrection on knight 1: it stands again with ${k.hp} HP (its turns from the next round).`);
+    const line = arenaLineSystems("ABCDEFGH", "a1", s, [rise])[0];
+    expect(line).toEqual({ kind: "arena.ability", tableId: "ABCDEFGH", arenaId: "a1", unit: 0, ability: "resurrect", target: 1 });
+    expect(arenaAbilityBody(line, s.units)).toBe('"warden 0" (Warden) uses Resurrection on "knight 1" (Knight)');
+    expect(s.units[0].used).toEqual({ resurrect: 1 });
+    expect(ARENA_ABILITIES.resurrect).toMatchObject({ kind: "action", uses: 1, nums: { range: 3, pct: 25 } });
+    // A quarter, rounded up, of each class's max HP.
+    for (const [kind, hp] of [["wizard", 3], ["cleric", 4], ["rogue", 3]] as const) {
+      const w = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind, at: H(4, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+      actHero(w, 0, "resurrect", 1, dice());
+      expect(w.units[1].hp, kind).toBe(hp);
+    }
+  });
+
+  it("a resurrected hero's turns come back from the next round, its slot ahead this round or already passed", () => {
+    // Its slot still ahead this round: skipped now, its turn in round 2 (after the Warden's).
+    const s = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(5, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+    s.units[1].cooldowns = { shield: 3 };
+    actHero(s, 0, "resurrect", 1, dice());
+    expect(s.round).toBe(2);
+    expect(currentUnit(s)).toBe(0);
+    expect(s.units[1].waking).toBeUndefined();
+    actHero(s, 0, "wait", undefined, dice());
+    expect(currentUnit(s)).toBe(1);
+    expect(s.units[1].cooldowns).toEqual({ shield: 2 }); // its own turns count again
+    // Its slot already passed: its next turn is the next round's.
+    const t = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(5, 6) }, { kind: "goblin", at: H(9, 1) }], [1, 0, 2]), 1);
+    t.at = 1;
+    actHero(t, 0, "resurrect", 1, dice());
+    expect(t.round).toBe(2);
+    expect(currentUnit(t)).toBe(1);
+    // Before then it stands (monsters target it), and the text board says when it acts.
+    const u = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(5, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+    ARENA_ABILITIES.resurrect.run(engineApi(dice()), u, 0, 1, ARENA_ABILITIES.resurrect.nums);
+    expect(arenaText(u, 3)).toContain(`B knight 1: hero (knight); at (${H(5, 6).q},${H(5, 6).r}), HP ${u.units[1].hp}/${UNIT_STATS.knight.hp}, resurrected by A: its turns come back next round;`);
+  });
+
+  it("Resurrection is refused on a living hero, an unseated one, a monster's corpse, a body out of reach or under a unit; once a fight", () => {
+    const live = scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(4, 6) }, { kind: "goblin", at: H(9, 1) }]);
+    expect(abilities(live)).not.toContain("resurrect");
+    expect(actHero(live, 0, "resurrect", 1, dice())).toBe(S.abilityTarget);
+    expect(actHero(live, 0, "resurrect", undefined, dice())).toBe(S.needTarget);
+    expect(live.units[0].used).toBeUndefined();
+    // Unseated: its player left the seat after it fell (exitHeroes marks a fallen hero out too, with no entry).
+    const mara = { type: "person" as const, id: "p-mara" };
+    const gone = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(4, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+    gone.units[1].member = mara;
+    expect(rezTargets(gone, 0)).toEqual([1]);
+    const n = gone.log.length;
+    expect(exitHeroes(gone, [mara], dice())).toBe(true);
+    expect(gone.units[1].out).toBe(true);
+    expect(gone.log.length).toBe(n);
+    expect(rezTargets(gone, 0)).toEqual([]);
+    expect(actHero(gone, 0, "resurrect", 1, dice())).toBe(S.abilityTarget);
+    // A monster's corpse, a body 4 hexes off, a body a goblin stands on, a summon's remains.
+    const corpse = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "goblin", at: H(4, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+    expect(rezTargets(corpse, 0)).toEqual([]);
+    const far = fallen(scene([{ kind: "warden", at: H(2, 6) }, { kind: "knight", at: H(6, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+    expect(rezTargets(far, 0)).toEqual([]);
+    const under = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(5, 6) }, { kind: "goblin", at: H(5, 6) }]), 1);
+    expect(rezTargets(under, 0)).toEqual([]);
+    // Once a fight.
+    const twice = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(4, 6) }, { kind: "cleric", at: H(2, 6) }, { kind: "goblin", at: H(9, 1) }], [0, 3, 1, 2]), 1, 2);
+    actHero(twice, 0, "resurrect", 1, dice());
+    twice.at = 0;
+    twice.moved = false;
+    expect(abilities(twice)).not.toContain("resurrect");
+    expect(actHero(twice, 0, "resurrect", 2, dice())).toBe(S.noUses);
+  });
+
+  it("Raise Ally and Resurrection never both take one body: a body comes back once", () => {
+    // A hero raised as a skeleton is never resurrected: not while its skeleton stands, nor after it falls.
+    const s = fallen(scene([{ kind: "necromancer", at: H(3, 6) }, { kind: "knight", at: H(4, 6) }, { kind: "warden", at: H(2, 6) }, { kind: "goblin", at: H(9, 1) }], [0, 2, 3]), 1);
+    actHero(s, 0, "raise", 1, dice());
+    const k = s.units.length - 1;
+    expect(rezTargets(s, 2)).toEqual([]);
+    s.units[k].down = true; s.units[k].hp = 0;
+    expect(rezTargets(s, 2)).toEqual([]);
+    // A hero resurrected once and fallen again: never raised, never resurrected again (by a second Warden either).
+    const t = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(4, 6) }, { kind: "necromancer", at: H(2, 6) }, { kind: "warden", at: H(5, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+    actHero(t, 0, "resurrect", 1, dice());
+    fallen(t, 1);
+    expect(ARENA_ABILITIES.raise.targets!(engineApiReadOnly(), t, 2, ARENA_ABILITIES.raise.nums)).toEqual([]);
+    expect(rezTargets(t, 3)).toEqual([]);
+    // The plain case still works both ways: the same scene without the resurrection.
+    const u = fallen(scene([{ kind: "warden", at: H(3, 6) }, { kind: "knight", at: H(4, 6) }, { kind: "necromancer", at: H(2, 6) }, { kind: "goblin", at: H(9, 1) }]), 1);
+    expect(ARENA_ABILITIES.raise.targets!(engineApiReadOnly(), u, 2, ARENA_ABILITIES.raise.nums)).toEqual([1]);
+    expect(rezTargets(u, 0)).toEqual([1]);
+  });
+
+  it("Bubble (the bonus): a hero within 2 in sight, never itself; it takes damage first, up to a quarter of that hero's max HP", () => {
+    // 0 warden, 1 wizard (10 HP: a bubble of 3) two hexes off, 2 an ogre next to the wizard.
+    const s = scene([{ kind: "warden", at: H(3, 6) }, { kind: "wizard", at: H(5, 6) }, { kind: "ogre", at: H(6, 6) }]);
+    expect(legalFor(s)!.abilities.find((a) => a.key === "bubble")).toMatchObject({ kind: "bonus", targets: [1] });
+    expect(actHero(s, 0, "bubble", 1, dice())).toBeNull();
+    expect(currentUnit(s)).toBe(0); // a bonus: the turn goes on
+    expect(s.units[1].effects).toEqual([{ kind: "bubble", by: 0, pool: 3 }]);
+    expect(s.log.at(-1)).toMatchObject({ t: "ability", unit: 0, ability: "bubble", target: 1, action: "bonus:bubble" });
+    actHero(s, 0, "wait", undefined, dice());
+    // The ogre hits the wizard for 4: the bubble takes 3 and is gone, 1 gets through.
+    actHero(s, 1, "wait", undefined, dice(15));
+    const hit = s.log.find((e) => e.t === "attack" && e.unit === 2)!;
+    expect(hit).toMatchObject({ target: 1, outcome: "hit", damage: 4, absorbed: 3, amount: 1, hp: 9 });
+    expect(s.units[1].effects).toBeUndefined();
+    expect(logWords(s, hit)).toBe('ogre 2 attacks "wizard 1" (Wizard): 15 + 4 = 19 vs 11, hit for 4, the bubble took 3, 1 got through.');
+    // The room's line carries no `absorbed`; its words still say what the bubble took.
+    const line = arenaLineSystems("ABCDEFGH", "a1", s, [hit])[0];
+    expect(line).toMatchObject({ kind: "arena.roll", damage: 4, amount: 1, hp: 9 });
+    expect(systemLineBody(line)).toBe("unit 2 attacks unit 1: 15 + 4 = 19 vs 11, hit for 4, the bubble took 3, 1 got through");
+    // A smaller hit leaves the rest in it; nothing gets through.
+    const g = scene([{ kind: "warden", at: H(3, 6) }, { kind: "cleric", at: H(4, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "rogue", at: H(1, 6) }]); // the rogue holds the turn after the goblin
+    actHero(g, 0, "bubble", 1, dice());
+    expect(g.units[1].effects).toEqual([{ kind: "bubble", by: 0, pool: 4 }]); // 14 / 4: 4
+    actHero(g, 0, "wait", undefined, dice());
+    actHero(g, 1, "wait", undefined, dice(15)); // 15 + 3 vs the cleric's 14: hit for 2
+    expect(g.log.find((e) => e.t === "attack" && e.unit === 2)).toMatchObject({ target: 1, damage: 2, absorbed: 2, amount: 0, hp: 14 });
+    expect(g.units[1].effects).toEqual([{ kind: "bubble", by: 0, pool: 2 }]);
+    expect(arenaText(g, 3)).toContain("bubbled (the bubble takes damage first) by A, 2 damage left in it (until A's turn)");
+    // Its range: 2, in sight; never the Warden itself.
+    const far = scene([{ kind: "warden", at: H(2, 6) }, { kind: "wizard", at: H(5, 6) }, { kind: "ogre", at: H(9, 1) }]);
+    expect(abilities(far)).not.toContain("bubble");
+    expect(actHero(far, 0, "bubble", 0, dice())).toBe(S.abilityTarget);
+  });
+
+  it("Bubble ends at the Warden's next turn, used or not; a new one replaces the old, never stacks", () => {
+    const s = scene([{ kind: "warden", at: H(3, 6) }, { kind: "wizard", at: H(4, 6) }, { kind: "ogre", at: H(9, 1) }]);
+    actHero(s, 0, "bubble", 1, dice());
+    actHero(s, 0, "wait", undefined, dice());
+    expect(s.units[1].effects).toEqual([{ kind: "bubble", by: 0, pool: 3 }]);
+    actHero(s, 1, "wait", undefined, dice()); // the ogre walks (or misses); the round turns: the Warden's turn
+    expect(currentUnit(s)).toBe(0);
+    expect(s.units[1].effects).toBeUndefined();
+    actHero(s, 0, "bubble", 1, dice());
+    delete s.bonus;
+    s.units[1].effects![0].pool = 1;
+    s.units[0].cooldowns = undefined;
+    actHero(s, 0, "bubble", 1, dice());
+    expect(s.units[1].effects).toEqual([{ kind: "bubble", by: 0, pool: 3 }]);
+  });
+
+  it("Guard: the next hit on the hero next to it lands on the Warden instead; a miss doesn't use it; exactly one hit; nobody moves", () => {
+    // 0 warden, 1 wizard next to it, 2 a goblin next to the wizard, 3 an archer down the row (both go for the wizard).
+    const s = scene([{ kind: "warden", at: H(3, 6) }, { kind: "wizard", at: H(4, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "archer", at: H(8, 6) }]);
+    expect(legalFor(s)!.abilities.find((a) => a.key === "guard")).toMatchObject({ kind: "action", targets: [1] });
+    expect(actHero(s, 0, "guard", 1, dice())).toBeNull(); // an action: the turn passes to the wizard
+    expect(s.units[1].effects).toEqual([{ kind: "guarded", by: 0 }]);
+    expect(s.log.at(-1)).toMatchObject({ t: "ability", unit: 0, ability: "guard", target: 1, action: "guard" });
+    // The goblin misses the wizard (2 + 3 vs 11): the guard stays. The archer hits (15 + 3): the Warden takes it.
+    actHero(s, 1, "wait", undefined, dice(2, 15));
+    const swings = s.log.filter((e) => e.t === "attack");
+    expect(swings[0]).toMatchObject({ unit: 2, target: 1, outcome: "miss" });
+    expect(swings[1]).toMatchObject({ unit: 3, target: 0, meant: 1, versus: 11, outcome: "hit", amount: 2, hp: UNIT_STATS.warden.hp - 2 });
+    expect(logWords(s, swings[1])).toBe('archer 3 attacks "warden 0" (Warden): 15 + 3 = 18 vs 11, hit for 2 (meant for wizard 1: guarded).');
+    expect(s.units[1].hp).toBe(10);
+    expect(s.units[1].effects).toBeUndefined();
+    expect([s.units[0].q, s.units[0].r, s.units[1].q, s.units[1].r]).toEqual([H(3, 6).q, H(3, 6).r, H(4, 6).q, H(4, 6).r]);
+    // Exactly one: two hits in a row, the second lands on the wizard.
+    const t = scene([{ kind: "warden", at: H(3, 6) }, { kind: "wizard", at: H(4, 6) }, { kind: "goblin", at: H(5, 6) }, { kind: "archer", at: H(8, 6) }]);
+    actHero(t, 0, "guard", 1, dice());
+    actHero(t, 1, "wait", undefined, dice(15, 15));
+    expect(t.log.filter((e) => e.t === "attack").map((e) => e.t === "attack" && [e.unit, e.target, e.meant])).toEqual([[2, 0, 1], [3, 1, undefined]]);
+    expect([t.units[0].hp, t.units[1].hp]).toEqual([UNIT_STATS.warden.hp - 2, 8]);
+  });
+
+  it("Guard reaches only a hero next to it and ends at the Warden's next turn", () => {
+    const far = scene([{ kind: "warden", at: H(3, 6) }, { kind: "wizard", at: H(5, 6) }, { kind: "ogre", at: H(9, 1) }]);
+    expect(abilities(far)).not.toContain("guard");
+    const s = scene([{ kind: "warden", at: H(3, 6) }, { kind: "wizard", at: H(4, 6) }, { kind: "ogre", at: H(9, 1) }]);
+    actHero(s, 0, "guard", 1, dice());
+    expect(s.units[1].effects).toEqual([{ kind: "guarded", by: 0 }]);
+    actHero(s, 1, "wait", undefined, dice());
+    expect(currentUnit(s)).toBe(0);
+    expect(s.units[1].effects).toBeUndefined();
+  });
+
+  it("the Warden's bot plays whole games: it resurrects, bubbles and guards", () => {
+    const seen = new Set<string>();
+    for (let g = 0; g < 60; g++) {
+      const party = (["warden", "wizard", "rogue", "ranger"] as const).map((kind, i) => ({ kind, name: `H${i}` }));
+      const draw = seeded(777 + g);
+      const s = startArena(party, draw, ARENA_MAP_KEYS[g % ARENA_MAP_KEYS.length]);
+      let at = 0;
+      for (let guard = 0; s.status === "playing" && guard < 1000; guard++) {
+        playBotTurn(s, draw);
+        for (const e of s.log) {
+          if (e.n <= at) continue;
+          at = e.n;
+          if (e.t === "rise") seen.add("rise");
+          if (e.t === "ability" && s.units[e.unit].kind === "warden") seen.add(e.ability);
+          if (e.t === "attack" && e.absorbed) seen.add("absorbed");
+          if (e.t === "attack" && e.meant !== undefined) seen.add("guarded");
+        }
+      }
+      expect(s.status).not.toBe("playing");
+    }
+    expect([...seen].sort()).toEqual(["absorbed", "bubble", "guard", "guarded", "rise"]);
+  });
 });

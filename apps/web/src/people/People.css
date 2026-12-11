@@ -9,7 +9,7 @@
 .people-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 24px; display: flex; flex-direction: column; gap: 12px; }
 .people-tabs { display: flex; gap: 6px; }
 .people-tab { font-size: 8px; padding: 10px 12px; border: 2px solid var(--line); color: var(--dim); text-decoration: none; }
-.people-tab.on { border-color: var(--cyan); color: var(--cyan); background: rgba(108, 199, 224, .08); }
+.people-tab.on { border-color: var(--cyan); color: var(--cyan); background: color-mix(in srgb, var(--cyan) 8%, transparent); }
 .people-q { width: 100%; max-width: 520px; box-sizing: border-box; padding: 10px 12px; font: inherit; color: var(--cream); background: var(--panel); border: 2px solid var(--line); }
 .people-q:focus { outline: none; border-color: var(--cyan); }
 .people-hidden-me { border: 2px dashed var(--cyan); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }

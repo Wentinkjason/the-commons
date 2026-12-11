@@ -63,6 +63,8 @@ export interface HexMapProps {
   raising?: number;
   /** Under REDUCE MOTION: no fade, the ring drawn still for its one beat. */
   raiseStill?: boolean;
+  /** 2026-12-10: the raise is a Warden's Resurrection (the fallen hero itself): the ring is gold, not red. */
+  raiseGold?: boolean;
   /**
    * 2026-12-09 (the owner: the board "scaled for a phone" on a computer): the height FLAT may fill (arena/ArenaBoard.tsx:
    * most of the window, as the 3D board's box, or the screen less the tools in FULL SCREEN). Given, the hexes grow with
@@ -71,7 +73,7 @@ export interface HexMapProps {
   fitHeight?: number;
 }
 
-export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash, raising, raiseStill, fitHeight }: HexMapProps) {
+export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, onFocusHex, onInspect, flash, raising, raiseStill, raiseGold, fitHeight }: HexMapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -91,6 +93,9 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
   const lit = new Map((legal?.moves ?? []).map((m) => [hexKey(m), m]));
   const targets = new Set(healing ? legal?.heal ?? [] : legal?.attack ?? []);
   const now = arena.turn?.unit;
+  const looks = arena.units.map((u) => statusLooks(u));
+  /** 2026-12-10: the fallen heroes the Warden whose turn it is could resurrect now (legal's targets). */
+  const rez = (legal?.abilities.find((a) => a.key === "resurrect")?.targets ?? []).filter((i) => arena.units[i] && !isActive(arena.units[i]));
   const at = (q: number, r: number) => { const c = hexCenter({ q, r }, size); return { x: c.x + x0, y: c.y + y0 }; };
   const key = (fn: () => void) => (e: KeyboardEvent) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); }
@@ -143,6 +148,23 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
             />
           );
         })}
+        {/*
+          2026-12-10, the Warden's Resurrection: a fallen hero it could bring back this turn lies on its hex, dimmed, in a gold
+          ring (FLAT draws no fallen unit otherwise); the RESURRECTION button names it.
+        */}
+        {rez.map((i) => {
+          const u = arena.units[i];
+          const c = at(u.q, u.r);
+          const s = size * 1.25;
+          return (
+            <g key={`rez${i}`} className="rez-target" data-rez-target={i} role="img" aria-label={`${unitLabel(arena, i, player)} lies fallen here: Resurrection can bring it back`}>
+              <circle cx={c.x} cy={c.y} r={size * 0.7} className="rez-ring" />
+              <svg x={c.x - s / 2} y={c.y - s / 2 - size * 0.08} width={s} height={s} viewBox="0 0 16 16" shapeRendering="crispEdges" opacity={0.45}>
+                <SpriteRects rows={ARENA_SPRITES[u.kind]} />
+              </svg>
+            </g>
+          );
+        })}
         {/* The units. */}
         {arena.units.map((u, i) => {
           if (!isActive(u)) return null;
@@ -167,12 +189,17 @@ export function HexMap({ arena, legal, player, busy, onMove, onTarget, healing, 
             >
               {/* The whole hex is the tap target (45 px across at the smallest size), the ring drawn inside it. */}
               {isTarget && <polygon points={hexCorners(c.x, c.y, size - 0.5)} className="token-hit" />}
-              {raising === i && <circle cx={c.x} cy={c.y} r={size * 0.7} className={`raise-ring${raiseStill ? " still" : ""}`} />}
+              {raising === i && <circle cx={c.x} cy={c.y} r={size * 0.7} className={`raise-ring${raiseStill ? " still" : ""}${raiseGold ? " gold" : ""}`} />}
               <polygon points={hexCorners(c.x, c.y, size - 4)} className="token-ring" stroke={PALETTE[ARENA_COLOURS[u.kind]].hex} />
-              {statusLooks(u).lifetap && <ellipse cx={c.x} cy={c.y + size * 0.5} rx={size * 0.42} ry={size * 0.12} className="lifetap-glow" data-lifetap />}
+              {looks[i].lifetap && <ellipse cx={c.x} cy={c.y + size * 0.5} rx={size * 0.42} ry={size * 0.12} className="lifetap-glow" data-lifetap />}
               <svg x={c.x - s / 2} y={c.y - s / 2 - size * 0.08} width={s} height={s} viewBox="0 0 16 16" shapeRendering="crispEdges">
                 <SpriteRects rows={ARENA_SPRITES[u.kind]} />
               </svg>
+              {/* 2026-12-10, the Warden's: a Bubble (a pale sky dome over the token) and a Guard (a small silver shield at its side). */}
+              {looks[i].bubble && <circle cx={c.x} cy={c.y - size * 0.06} r={size * 0.66} className="bubble-dome" data-bubble />}
+              {looks[i].guarded && (
+                <path d={`M${c.x - size * 0.78},${c.y - size * 0.3} h${size * 0.3} v${size * 0.26} l${-size * 0.15},${size * 0.2} l${-size * 0.15},${-size * 0.2} z`} className="guard-mark" data-guarded />
+              )}
               <rect x={c.x - size * 0.55} y={c.y + size * 0.55} width={size * 1.1} height={4} className="hp-back" />
               <rect x={c.x - size * 0.55} y={c.y + size * 0.55} width={(size * 1.1 * u.hp) / max} height={4} className={`hp-bar${u.hp * 3 <= max ? " low" : ""}`} />
             </g>

@@ -126,8 +126,9 @@ export async function tabletopPlugin(app: FastifyInstance, ctx: Ctx) {
   // is any JSON here so the service answers its sentence; no body, an empty one or `null` is fine (the edge's
   // NO_BODY_FIELDS rule, with `map` added), any other key 400 "Unknown field: <key>".
   app.post<T>("/api/v1/tables/:tid/arena", {
-    onRequest: requireActor, preValidation: refuseUnknownKeys(["map"]),
-    schema: { body: { type: ["object", "null"], additionalProperties: false, properties: { map: {} } } },
+    // 2026-12-10: and `npcs` (tabletop/arena.ts startArenaAt: the NPC heroes in the empty hero seats).
+    onRequest: requireActor, preValidation: refuseUnknownKeys(["map", "npcs"]),
+    schema: { body: { type: ["object", "null"], additionalProperties: false, properties: { map: {}, npcs: {} } } },
   }, async (req, reply) =>
     reply.code(201).send(await startArenaAt(ctx, req.actor!, ref(req.params.tid), req.body ?? {}, { ip: req.ip })));
   app.post<T>("/api/v1/tables/:tid/arena/move", { ...agentsToo, ...bodyOf(["to", "expectTurn"], { to: ["q", "r"] }) }, async (req) =>

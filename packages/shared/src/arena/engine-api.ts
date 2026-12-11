@@ -7,7 +7,7 @@ import { currentUnit, isActive, mapOf, statsOf, unitHex, type ArenaState, type D
 import { isHeroKind } from "./units.js";
 import { log } from "./events.js";
 import { occupancy } from "./pathing.js";
-import { actionId, activate, canStrike, crumble, heal, strike, targetsFrom, walk } from "./combat.js";
+import { actionId, activate, canStrike, crumble, heal, resurrect, strike, targetsFrom, walk } from "./combat.js";
 import { summon } from "./turns.js";
 import { actHero, moveHero } from "./hero-turn.js";
 import { legalFor } from "./legal.js";
@@ -56,13 +56,16 @@ export function engineApi(draw: Draw): ArenaApi {
     targetsFrom,
     strike: (s, a, t, o) => strike(s, a, t, draw, o),
     heal: (s, h, t, die, plus, ability) => heal(s, h, t, draw, die, plus, ability),
-    addEffect(s, holder, kind, by, turns) {
+    addEffect(s, holder, kind, by, turns, pool) {
       const u = s.units[holder];
       // Card #24: an own-turn effect put on its holder during the holder's own turn is `fresh`: the end of that turn
       // doesn't count, so `turns` is the holder's NEXT turns (Raise Shield 4: the monsters' next 4 rounds).
       const fresh = ARENA_EFFECTS[kind]?.lasts === "own" && currentUnit(s) === holder;
-      u.effects = [...(u.effects ?? []).filter((e) => e.kind !== kind), { kind, by, ...(turns !== undefined ? { turns } : {}), ...(fresh ? { fresh: true } : {}) }];
+      u.effects = [...(u.effects ?? []).filter((e) => e.kind !== kind), {
+        kind, by, ...(turns !== undefined ? { turns } : {}), ...(fresh ? { fresh: true } : {}), ...(pool !== undefined ? { pool } : {}),
+      }];
     },
+    resurrect: (s, unit, by, ability, hp) => resurrect(s, unit, by, ability, hp),
     shove(s, from, t) {
       const to = shoveTo(s, from, t);
       if (to) walk(s, t, { hex: to, cost: 0 }, "shove");

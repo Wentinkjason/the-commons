@@ -23,12 +23,12 @@
 .num-track { display: flex; height: 14px; background: var(--navy); border: 2px solid var(--line); min-width: 0; overflow: hidden; }
 .num-fill { display: block; height: 100%; background: var(--accent); }
 .num-fill.people { background: var(--accent); }
-.num-fill.agents { background: var(--cyan); background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(20, 24, 58, .45) 3px 5px); }
+.num-fill.agents { background: var(--cyan); background-image: repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--navy) 45%, transparent) 3px 5px); }
 .num-val { color: var(--cream); overflow-wrap: anywhere; }
 .num-key { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
 .num-key > span { display: inline-flex; align-items: center; gap: 6px; }
 .num-swatch { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); background: var(--accent); }
-.num-swatch.agents { background: var(--cyan); background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(20, 24, 58, .45) 3px 5px); }
+.num-swatch.agents { background: var(--cyan); background-image: repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--navy) 45%, transparent) 3px 5px); }
 
 .num-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .num-table th { text-align: left; font-weight: normal; color: var(--dim); padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

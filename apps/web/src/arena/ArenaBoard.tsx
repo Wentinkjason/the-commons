@@ -124,7 +124,7 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
   const inspectRef = useRef(inspect);
   inspectRef.current = inspect;
   const [flash, setFlash] = useState<{ unit: number; n: number }>();
-  const [raising, setRaising] = useState<{ unit: number; n: number }>();
+  const [raising, setRaising] = useState<{ unit: number; n: number; gold?: boolean }>();
   const [view3d, setView3d] = useState<View3D>("off");
   const [viewKey, setViewKey] = useState(0);
   const [top, setTop] = useState(false);
@@ -217,6 +217,7 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
         kind: u.kind, side: u.side, q: u.q, r: u.r, hp: u.hp, ...(u.down ? { down: true } : {}), ...(u.out ? { out: true } : {}),
         ...(st.vanished ? { vanished: true } : {}), ...(st.shielded ? { shielded: true } : {}), ...(st.pinned ? { pinned: true } : {}),
         ...(st.chilled ? { chilled: true } : {}), ...(st.marked ? { marked: true } : {}), ...(st.elixir ? { elixir: true } : {}), ...(st.lifetap ? { lifetap: true } : {}), ...(face ? { facing: face.dir } : {}),
+        ...(st.bubble ? { bubble: true } : {}), ...(st.guarded ? { guarded: true } : {}), // 2026-12-10, the Warden's
       };
     }),
     ...(arena.status === "playing" && arena.turn ? { now: arena.turn.unit } : {}),
@@ -245,8 +246,9 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
     if (hit && "target" in hit && !reducedRef.current) setFlash({ unit: hit.target, n: hit.n });
     // FLAT, a raise (2026-12-09): a red ring flashes on its hex and the token fades in (under reduced motion: just there,
     // the ring for one beat).
+    // 2026-12-10: a Warden's Resurrection (`rise`) the same, its ring gold.
     const rise = [...events].reverse().find((e) => e.kind === "raise");
-    if (rise) setRaising({ unit: rise.unit, n: rise.n });
+    if (rise && rise.kind === "raise") setRaising({ unit: rise.unit, n: rise.n, ...(rise.rise ? { gold: true } : {}) });
   }, [view3d, sceneKey, lastN]);
   useEffect(() => {
     if (!raising) return;
@@ -392,7 +394,7 @@ export function ArenaBoard(allProps: ArenaBoardProps) {
             <p className="arena-said" aria-live="polite" data-said>{said}</p>
           </div>
         </div>
-      ) : <HexMap {...props} {...(flash && !reduced ? { flash: flash.unit } : {})} {...(raising ? { raising: raising.unit, raiseStill: reduced } : {})} fitHeight={fitH} onInspect={(u, x, y, how) => inspect(u, x, y, how)} />}
+      ) : <HexMap {...props} {...(flash && !reduced ? { flash: flash.unit } : {})} {...(raising ? { raising: raising.unit, raiseStill: reduced, ...(raising.gold ? { raiseGold: true } : {}) } : {})} fitHeight={fitH} onInspect={(u, x, y, how) => inspect(u, x, y, how)} />}
       {card && <UnitCard data={unitCard(arena, card.unit, player)} x={card.x} y={card.y} host={boardRef} />}
       {pending && show3d && (
         <div className="arena-confirm" role="group" aria-label="Confirm">

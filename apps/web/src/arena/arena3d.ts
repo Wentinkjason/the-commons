@@ -62,6 +62,8 @@ export interface Arena3DUnit {
   pinned?: boolean; chilled?: boolean; marked?: boolean; elixir?: boolean;
   /** 2026-12-09: Life Tap waiting on its hit (a thin green glow round its feet). */
   lifetap?: boolean;
+  /** 2026-12-10, the Warden: a Bubble on it (a pale sky dome), a Guard on it (a small silver shield at its side). */
+  bubble?: boolean; guarded?: boolean;
   /** Where it faces (arena v2's backstab), as a direction {q, r}: a small arrow at its base. */
   facing?: { q: number; r: number };
 }
@@ -726,6 +728,26 @@ export function createArena3D(canvas: HTMLCanvasElement, opts: Arena3DOptions): 
             const a = (k / 28) * Math.PI * 2;
             put(f.x + Math.cos(a) * 5.6, f.floor + BASE_H + 0.5, f.z + Math.sin(a) * 5.6, 0.95, 0x3fd870, true);
             if (k % 2 === 0) put(f.x + Math.cos(a) * 4.6, f.floor + BASE_H + 0.4, f.z + Math.sin(a) * 4.6, 0.7, 0x2a9a50, true);
+          }
+        }
+        if (u.bubble) {
+          // Bubble (the Warden, 12/10): a thin dome of pale sky round the whole figure, open at the feet.
+          const h = (kinds.get(u.kind)?.fig.height ?? 14) * VOXEL + 3;
+          for (let ring = 0; ring < 4; ring++) {
+            const lat = (ring + 1) / 5; // from the waist up to the crown
+            const rr = 7.2 * Math.sqrt(1 - lat * lat) + 1.4;
+            const y = f.floor + BASE_H + h * (0.35 + 0.65 * lat);
+            const count = 16 - ring * 3;
+            for (let k = 0; k < count; k++) {
+              const a = (k / count) * Math.PI * 2 + ring * 0.4;
+              put(f.x + Math.cos(a) * rr, y, f.z + Math.sin(a) * rr, 0.55, 0x5fb8d8, true);
+            }
+          }
+        }
+        if (u.guarded) {
+          // Guarded (the Warden's Guard): a small silver kite shield standing on the floor at its side.
+          for (const [dy, w] of [[0.6, 0], [1.4, 1], [2.2, 1], [3.0, 1], [3.8, 0]] as const) {
+            for (let k = -w; k <= w; k++) put(f.x - 5.4, f.floor + BASE_H + dy, f.z + 3 + k * 0.8, 0.75, dy === 2.2 && k === 0 ? 0x8a6d1e : 0x9aa6b8, true);
           }
         }
         if (u.marked) {
